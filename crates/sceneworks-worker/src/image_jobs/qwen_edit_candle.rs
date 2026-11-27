@@ -26,7 +26,6 @@ use super::quantization::gate_tier_key_resolved;
 use super::quantization::tier_key_from_resolved_dir;
 use super::resolve_seed;
 use super::sampling::resolved_option_or_manifest_u32_with;
-use super::standard_tier_subdir;
 #[cfg(test)]
 use super::standard_tier_subdir_gated;
 use super::stream::drive_gen_items;
@@ -565,15 +564,40 @@ pub(crate) fn resolve_qwen_edit_candle_base(
         return resolve_app_managed_model_dir(settings, &path, "Qwen edit modelPath").map(Some);
     }
     let repo = qwen_edit_candle_repo(request);
+    let variant = requested_receipt_variant(request);
+    // SW-7285: a packed tier the catalog platform-splits onto a Candle twin is installed (and
+    // receipted) under the twin repo on this OS; its tier descent probes the twin snapshot too.
+    let entry = Value::Object(request.model_manifest_entry.clone());
+    let os = crate::platform_tier_roots::worker_os();
+    let receipt_repo = variant
+        .as_deref()
+        .and_then(|variant| {
+            sceneworks_core::model_artifacts::platform_tiers::platform_tier_source(
+                &entry, variant, os, &repo,
+            )
+        })
+        .map_or_else(|| repo.clone(), |source| source.repo);
     let receipt = crate::model_jobs::huggingface_receipt_weights_dir(
         &settings.data_dir,
-        &repo,
+        &receipt_repo,
         Some(&request.model),
-        requested_receipt_variant(request).as_deref(),
+        variant.as_deref(),
     );
-    Ok(qwen_edit_candle_base_dir(
+    let twin_receipt = receipt_repo != repo;
+    let snapshot = huggingface_snapshot_dir(&settings.data_dir, &repo);
+    Ok(qwen_edit_candle_base_dir_in_roots(
         receipt,
-        huggingface_snapshot_dir(&settings.data_dir, &repo),
+        twin_receipt,
+        |default| {
+            crate::platform_tier_roots::TierRoots::for_entry(
+                &settings.data_dir,
+                &entry,
+                os,
+                &repo,
+                default,
+            )
+        },
+        snapshot,
         request,
     ))
 }
@@ -603,8 +627,14 @@ pub(crate) fn resolve_qwen_edit_candle_base(
 ///
 /// Everything `None` ⇒ `None`: an absent turnkey stays "not candle-runnable" rather than becoming a bogus
 /// path that fails deep inside the loader.
-fn qwen_edit_candle_base_dir(
+///
+/// SW-7285: `roots_for` turns the resolved default root into per-tier roots, so a platform-split q4/q8
+/// is probed in its Candle-twin snapshot; a `twin_receipt` (a receipt of the TWIN repo) is never
+/// used as the family root.
+fn qwen_edit_candle_base_dir_in_roots(
     receipt: Option<PathBuf>,
+    twin_receipt: bool,
+    roots_for: impl FnOnce(Option<PathBuf>) -> crate::platform_tier_roots::TierRoots,
     snapshot: Option<PathBuf>,
     request: &ImageRequest,
 ) -> Option<PathBuf> {
@@ -617,9 +647,32 @@ fn qwen_edit_candle_base_dir(
     {
         return receipt;
     }
-    receipt
-        .or(snapshot)
-        .map(|root| standard_tier_subdir(&root, request))
+    let default = receipt.filter(|_| !twin_receipt).or(snapshot);
+    super::tier_resolver::standard_tier_subdir_in_roots(
+        &roots_for(default),
+        request,
+        super::nvfp4_host_eligible(),
+    )
+}
+
+/// [`qwen_edit_candle_base_dir_in_roots`] for an untwinned family: every tier under one root.
+#[cfg(test)]
+fn qwen_edit_candle_base_dir(
+    receipt: Option<PathBuf>,
+    snapshot: Option<PathBuf>,
+    request: &ImageRequest,
+) -> Option<PathBuf> {
+    qwen_edit_candle_base_dir_in_roots(
+        receipt,
+        false,
+        |default| {
+            default
+                .map(crate::platform_tier_roots::TierRoots::single)
+                .unwrap_or_default()
+        },
+        snapshot,
+        request,
+    )
 }
 
 /// True when this is a candle-eligible Qwen edit job (a Qwen-Image-Edit `edit_image` job with a source)

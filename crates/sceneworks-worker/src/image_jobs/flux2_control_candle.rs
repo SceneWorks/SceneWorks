@@ -1,4 +1,5 @@
 use super::adapters::resolve_adapters;
+use super::artifact_resolution::standard_tier_dir_for_repo;
 use super::candle_strict_control::completed_control_image;
 use super::load_policy::apply_candle_image_load_shape;
 use super::load_spec::attach_manifest_text_encoder;
@@ -12,7 +13,6 @@ use super::pid::resolve_pid_weights;
 use super::run_candle_strict_control;
 use super::sampling::resolved_option_or_manifest_f32;
 use super::sampling::resolved_option_or_manifest_u32;
-use super::standard_tier_subdir;
 use super::strict_control::trusted_control_weight_revision;
 use super::CancelFlag;
 use super::CandleStrictControl;
@@ -135,8 +135,12 @@ fn resolve_flux2_control_base(
             crate::engines::default_repo_for(&request.model)
                 .unwrap_or(FLUX2_CONTROL_CANDLE_BASE_REPO)
         });
-    Ok(huggingface_snapshot_dir(&settings.data_dir, repo)
-        .map(|root| standard_tier_subdir(&root, request)))
+    Ok(standard_tier_dir_for_repo(
+        settings,
+        request,
+        repo,
+        huggingface_snapshot_dir(&settings.data_dir, repo),
+    ))
 }
 
 /// True when this is a candle-eligible FLUX.2-dev strict-pose job: `flux2_dev` with a non-empty
@@ -595,14 +599,19 @@ pub(super) async fn generate_candle_flux2_control_stream(
         &control_repo,
         &control_file,
     )?;
-    let artifact_is_certified = candle_certified_artifact_path("flux2_dev", settings, &base, tier)
-        && candle_certified_hf_artifact_path(
-            settings,
-            &control_repo,
-            &control_revision,
-            Path::new(&control_file),
-            &control,
-        );
+    let artifact_is_certified = candle_certified_artifact_path(
+        "flux2_dev",
+        settings,
+        &base,
+        tier,
+        &request.model_manifest_entry,
+    ) && candle_certified_hf_artifact_path(
+        settings,
+        &control_repo,
+        &control_revision,
+        Path::new(&control_file),
+        &control,
+    );
     let pag_workspace_bytes = crate::execution_planner::request_pag_workspace_bytes(
         request, width, height, 1, steps, None,
     );

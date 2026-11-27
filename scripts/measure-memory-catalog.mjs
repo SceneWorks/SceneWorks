@@ -1112,17 +1112,6 @@ export const MINIMAX_TIER_DIT_FILES = Object.freeze([
 ]);
 
 /**
- * The Candle lane's q4/q8 MiniMax-H3 tiers: `SceneWorks/minimax-h3-candle`, the MLX rehost's
- * `{q4,q8}/{transformer,transformer_ref,text_encoder}` layout with every packed projection stored as
- * GGML blocks. Shared by both catalog entries' `artifacts.candle` (the reference entry keeps the MLX
- * rehost for its dense `bf16` tier, the only place `bf16/transformer_ref/` is published).
- */
-const MINIMAX_CANDLE_TIERS = Object.freeze({
-  q4: { env: "MINIMAX_H3", repo: "SceneWorks/minimax-h3-candle" },
-  q8: { env: "MINIMAX_H3", repo: "SceneWorks/minimax-h3-candle" },
-});
-
-/**
  * The files a required-file declaration demands for `tier`.
  *
  * A declaration is either a flat list (every tier needs the same files — the SenseNova `_fast`
@@ -1487,9 +1476,8 @@ export const PROVIDER_FAMILIES = Object.freeze({
           env: "MINIMAX_H3_UPSTREAM", repo: "MiniMaxAI/MiniMax-H3", layout: "flat",
           requiredTierFiles: MINIMAX_TIER_DIT_FILES,
         },
-        // The Candle-native GGML tiers: the manifest ships the MLX-affine q4/q8 rehost for macOS
-        // only, and Windows/Linux read the same tier layout from this repository instead.
-        ...MINIMAX_CANDLE_TIERS,
+        // q4/q8 are the Candle-native GGML twin (`SceneWorks/minimax-h3-candle`): derived from the
+        // manifest's windows/linux rows by `candleTwinRepo` (SW-7285), never declared here.
       },
     },
     // The reference entry stages the tier tree at EVERY tier, on both lanes, because
@@ -1497,7 +1485,7 @@ export const PROVIDER_FAMILIES = Object.freeze({
     // `bf16` rehost download for `["macos","windows","linux"]` while the base entry's is macOS-only.
     // Dropping the base entry's candle-bf16 override is therefore not a tidy-up: it is the whole
     // difference between the two entries' artifact axes.
-    variants: { minimax_h3_ref: { artifacts: { candle: MINIMAX_CANDLE_TIERS } } },
+    variants: { minimax_h3_ref: { artifacts: undefined } },
   },
   // MiniMax-H3-Image (SW-7100, feature SW-F363). The load ROOT on every tier is the upstream
   // `MiniMaxAI/MiniMax-H3-Image` snapshot (`vae_diffusers/`, `tokenizer/`), whose own
@@ -2220,7 +2208,36 @@ export function tierVariantDownload(models, modelId, repo, tier) {
  * shape above — probing `<snapshot>/bf16` there would report `weights_missing` for a cell that is
  * staged, which is the wrong answer in the direction that hides work.
  */
-export function familyArtifact(family, backend, tier) {
+/** The packed tiers a Candle-native twin may replace (SW-7285); bf16 keeps its family's source. */
+export const PLATFORM_SPLIT_TIERS = Object.freeze(["q4", "q8"]);
+
+/**
+ * The Candle-native twin repository the manifest installs for `tier` of `modelId` on a Candle host,
+ * or `undefined` (SW-7285). The same rule as the Rust `platform_tier_source`: a packed tier whose
+ * primary row visible on windows/linux is PLATFORM-SCOPED (declares `platforms` that exclude some
+ * OS), published (not `pendingArtifact`) and names a repository other than `baseRepo`. An untwinned
+ * family — unscoped or every-OS rows, or rows from `baseRepo` itself — answers `undefined`, so its
+ * artifact stays exactly the family row.
+ */
+export function candleTwinRepo(models, modelId, tier, baseRepo) {
+  if (!PLATFORM_SPLIT_TIERS.includes(tier)) return undefined;
+  const model = (models ?? []).find((entry) => entry.id === modelId);
+  for (const os of ["windows", "linux"]) {
+    const row = (model?.downloads ?? []).find(
+      (download) => download.variant === tier && !download.coRequisite
+        && (!Array.isArray(download.platforms) || download.platforms.includes(os)),
+    );
+    if (!row) continue;
+    const platforms = row.platforms;
+    const split = Array.isArray(platforms)
+      && !["macos", "windows", "linux"].every((name) => platforms.includes(name));
+    if (split && row.pendingArtifact !== true && row.repo && row.repo !== baseRepo) return row.repo;
+    return undefined;
+  }
+  return undefined;
+}
+
+export function familyArtifact(family, backend, tier, { models, modelId } = {}) {
   // Two override shapes stack, narrowest last:
   //
   // * `lanes[backend]` (sc-22731) — a whole lane loads a different repository, and `tiered: false`
@@ -2252,6 +2269,12 @@ export function familyArtifact(family, backend, tier) {
   // `subdir` (sc-25690) is the third shape: the load root is ONE named folder of the snapshot that
   // is not the tier — an Iris task export (`depth/`, `upscaler/`).
   const layout = merged.layout ?? (merged.subdir ? "subdir" : merged.tiered === false ? "flat" : "tiered");
+  // SW-7285: a Candle cell of a packed tier the manifest platform-splits onto a Candle twin binds
+  // the twin (same env, same tier layout) — unless the row already overrides that cell explicitly.
+  if (backend === "candle" && models && modelId && override === undefined) {
+    const twin = candleTwinRepo(models, modelId, tier, merged.repo);
+    if (twin) return { ...merged, repo: twin, layout };
+  }
   return { ...merged, layout };
 }
 
@@ -2806,7 +2829,7 @@ export async function classifyAnchor(key, planned, { models, backend, hubs, curr
   // The artifact is resolved per (lane, tier), not per family: SANA's two lanes load different
   // repositories (sc-22731) and a Wan 2.2 candle bf16 cell loads the upstream Diffusers checkpoint
   // rather than the packed rehost its q4/q8 siblings live in (sc-22736).
-  const artifact = familyArtifact(family, backend, parts.tier);
+  const artifact = familyArtifact(family, backend, parts.tier, { models, modelId: parts.modelId });
   const resolved = await resolveArtifactRoot(models, parts.modelId, parts.tier, artifact, hubs);
   row.roots.push({
     label: artifact.layout === "flat" ? "snapshot root" : artifact.layout === "subdir" ? "task root" : "tier root",
@@ -3215,7 +3238,10 @@ export function anchorDownloadTargets(row, models, { families = PROVIDER_FAMILIE
 
   const repositories = [];
   if (family.ltx25) repositories.push({ label: "ltx25 snapshot", repo: family.repo });
-  else repositories.push({ label: "tier root", repo: familyArtifact(family, row.backend, row.tier).repo });
+  else {
+    const artifact = familyArtifact(family, row.backend, row.tier, { models, modelId: row.modelId });
+    repositories.push({ label: "tier root", repo: artifact.repo });
+  }
   if (family.upstream) repositories.push({ label: "upstream root", repo: family.upstream.repo });
   for (const component of requiredComponentsFor(family, row.backend, row.tier)) {
     repositories.push({ label: `component ${component.env}`, repo: component.repo });

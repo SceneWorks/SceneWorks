@@ -1,5 +1,6 @@
 use super::adapters::resolve_adapters;
 use super::artifact_resolution::dense_tier_subdir;
+use super::artifact_resolution::standard_tier_dir_for_repo;
 use super::conditioning::load_reference_image;
 use super::conditioning::non_empty;
 use super::events::consume_gen_events;
@@ -12,7 +13,6 @@ use super::pid::resolve_pid_weights;
 use super::resolve_seed;
 use super::sampling::resolved_option_or_manifest_f32;
 use super::sampling::resolved_option_or_manifest_u32;
-use super::standard_tier_subdir;
 use super::stream::drive_gen_items;
 use super::stream::start_gen_stream;
 use super::uses_standard_tier_layout;
@@ -137,15 +137,12 @@ fn resolve_sdxl_edit_candle_base(
     // packed-detects the tier. A flat upstream diffusers snapshot (no q4/q8/bf16 subdirs) has no present
     // tier, so `standard_tier_subdir` returns its root untouched; a NON-standard tiered turnkey keeps the
     // dense `bf16/` descent (sc-10614). Both fall through `dense_tier_subdir` on the non-standard branch.
-    Ok(
-        huggingface_snapshot_dir(&settings.data_dir, repo).map(|root| {
-            if uses_standard_tier_layout(request) {
-                standard_tier_subdir(&root, request)
-            } else {
-                dense_tier_subdir(root)
-            }
-        }),
-    )
+    let root = huggingface_snapshot_dir(&settings.data_dir, repo);
+    Ok(if uses_standard_tier_layout(request) {
+        standard_tier_dir_for_repo(settings, request, repo, root)
+    } else {
+        root.map(dense_tier_subdir)
+    })
 }
 
 /// True when this is a candle-eligible SDXL edit job: an sdxl-family `edit_image` job with a source (an

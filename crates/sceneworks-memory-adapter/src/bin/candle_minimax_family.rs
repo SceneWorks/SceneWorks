@@ -88,12 +88,12 @@ pub(super) fn minimax_candle_load_plan(
     let staged = if quant.is_some() || is_reference {
         let repository = protocol::required_env("SCENEWORKS_MINIMAX_H3_REPOSITORY")?;
         let revision = protocol::required_env("SCENEWORKS_MINIMAX_H3_REVISION")?;
-        // q4/q8 bind the Candle-native GGML tiers; only the dense reference tier binds the MLX rehost.
-        let expected_repository = if quant.is_some() {
-            protocol::MINIMAX_CANDLE_REPOSITORY
-        } else {
-            protocol::MINIMAX_REPOSITORY
-        };
+        // q4/q8 bind the catalog's Candle-native GGML twin (`SceneWorks/minimax-h3-candle`)
+        // EXCLUSIVELY and only the dense reference tier binds the MLX rehost — the shared SW-7285
+        // per-tier switch, read from the catalog's twin rows rather than a constant here.
+        let expected_repository =
+            protocol::host_tier_repository(protocol::MINIMAX_REPOSITORY, &target.tier);
+        let expected_repository = expected_repository.as_str();
         protocol::validate_artifact_identity(&repository, &revision, expected_repository)?;
         let tier_root = std::fs::canonicalize(PathBuf::from(protocol::required_env(
             "SCENEWORKS_MINIMAX_H3_ROOT",

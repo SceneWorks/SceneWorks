@@ -1,4 +1,5 @@
 use super::adapters::resolve_adapters;
+use super::artifact_resolution::standard_tier_dir_for_repo;
 use super::candle_strict_control::completed_control_image;
 use super::conditioning::pose_entries;
 use super::load_spec::attach_manifest_text_encoder;
@@ -11,7 +12,6 @@ use super::qwen::QWEN_CONTROL_FILE;
 use super::run_candle_strict_control;
 use super::sampling::resolved_option_or_manifest_f32;
 use super::sampling::resolved_option_or_manifest_u32;
-use super::standard_tier_subdir;
 use super::strict_control::trusted_control_weight_revision;
 use super::tier_resolver::qwen_control_tier_subdir;
 use super::CancelFlag;
@@ -132,8 +132,12 @@ fn resolve_qwen_control_base(
         .unwrap_or_else(|| {
             crate::engines::default_repo_for(&request.model).unwrap_or(QWEN_CONTROL_DEFAULT_REPO)
         });
-    Ok(huggingface_snapshot_dir(&settings.data_dir, repo)
-        .map(|root| standard_tier_subdir(&root, request)))
+    Ok(standard_tier_dir_for_repo(
+        settings,
+        request,
+        repo,
+        huggingface_snapshot_dir(&settings.data_dir, repo),
+    ))
 }
 
 /// True when this is a candle-eligible Qwen strict-pose job: `qwen_image` with a non-empty

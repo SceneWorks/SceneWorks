@@ -1,4 +1,5 @@
 use super::artifact_resolution::resolved_mlx_artifact_tier;
+use super::artifact_resolution::standard_tier_dir_for_repo;
 use super::conditioning::load_reference_image;
 use super::conditioning::non_empty;
 use super::conditioning::stage_likeness;
@@ -17,7 +18,6 @@ use super::sampling::normalize_sampling_knob;
 use super::sampling::read_resolved_image_sampling_knobs;
 use super::sampling::resolved_option_or_manifest_f32;
 use super::sampling::resolved_option_or_manifest_u32;
-use super::standard_tier_subdir;
 use super::stream::drive_gen_items_scored;
 use super::stream::start_cached_gen_stream_with_request_state_using_prepared;
 use super::uses_standard_tier_layout;
@@ -132,13 +132,11 @@ fn resolve_pulid_flux_base(
     let root = huggingface_snapshot_dir(&settings.data_dir, repo);
     // Quant-matrix turnkey (sc-9947): descend into the selected q4/q8/bf16 tier subdir. A non-turnkey
     // `repo`/root (no tier subdirs) falls through to the root untouched inside `standard_tier_subdir`.
-    Ok(root.map(|root| {
-        if uses_standard_tier_layout(request) {
-            standard_tier_subdir(&root, request)
-        } else {
-            root
-        }
-    }))
+    Ok(if uses_standard_tier_layout(request) {
+        standard_tier_dir_for_repo(settings, request, repo, root)
+    } else {
+        root
+    })
 }
 
 /// True when this is a native-MLX-eligible PuLID-FLUX job: the production model in

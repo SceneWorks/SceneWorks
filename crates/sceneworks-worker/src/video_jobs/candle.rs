@@ -393,6 +393,56 @@ pub(super) fn candle_ltx_tier_subdir(
     candle_ltx_bundle_tier_across_revisions(root, tier).map(|dir| (dir, None))
 }
 
+/// SW-7285: the Candle-twin source of the requested packed LTX tier, when the catalog platform-splits
+/// it for this OS (`None` for bf16, for an untwinned bundle, and for any engine/model pair the
+/// Candle LTX resolver does not serve). The twin mirrors the bundle's tier layout at its own pinned
+/// revision, so the tier is resolved under that one exact snapshot.
+#[cfg(all(not(target_os = "macos"), feature = "backend-candle"))]
+pub(super) fn candle_ltx_twin_source(
+    request: &VideoRequest,
+    engine_id: &str,
+) -> Option<sceneworks_core::model_artifacts::platform_tiers::PlatformTierSource> {
+    let base_repo = match (engine_id, request.model.as_str()) {
+        ("ltx_2_3_distilled", "ltx_2_3") => LTX_BUNDLE_REPO,
+        ("ltx_2_5_distilled", "ltx_2_5") => LTX25_BUNDLE_REPO,
+        _ => return None,
+    };
+    let tier = match candle_ltx_requested_tier(request)? {
+        CandleLtxTier::Q4 => "q4",
+        CandleLtxTier::Q8 => "q8",
+        CandleLtxTier::Bf16 => return None,
+    };
+    crate::platform_tier_roots::tier_source(
+        &request.model_manifest_entry,
+        &request.model,
+        tier,
+        base_repo,
+    )
+}
+
+/// [`candle_ltx_tier_subdir`] under a Candle-twin snapshot `root` (SW-7285). LTX-2.5's nested
+/// layout already resolves under its one exact root; LTX-2.3's tier is `<root>/<tier>` of the twin's
+/// pinned snapshot alone — the MLX bundle's parent-revision compatibility scan does not apply to a
+/// different repository.
+#[cfg(all(not(target_os = "macos"), feature = "backend-candle"))]
+pub(super) fn candle_ltx_twin_tier_subdir(
+    root: &Path,
+    engine_id: &str,
+    model: &str,
+    request: &VideoRequest,
+) -> Option<(PathBuf, Option<Quant>)> {
+    if model != "ltx_2_3" {
+        return candle_ltx_tier_subdir(root, engine_id, model, request);
+    }
+    let tier = match candle_ltx_requested_tier(request)? {
+        CandleLtxTier::Q4 => "q4",
+        CandleLtxTier::Q8 => "q8",
+        CandleLtxTier::Bf16 => return None,
+    };
+    let dir = root.join(tier);
+    candle_ltx_tier_complete(&dir).then_some((dir, None))
+}
+
 /// Fetch the base LTX packed `q8/` tier on demand for the off-Mac Candle provider. A q8 request
 /// must resolve q8 after this completes; it may never silently downgrade to the default q4 tier.
 /// The bundle is intentionally fixed to the same immutable revision as the MLX resolver.
@@ -405,6 +455,25 @@ pub(super) async fn ensure_candle_ltx_q8_present(
 ) -> WorkerResult<()> {
     if request.model != "ltx_2_3" || candle_ltx_requested_tier(request) != Some(CandleLtxTier::Q8) {
         return Ok(());
+    }
+    // SW-7285: a platform-split q8 is fetched from (and probed in) the Candle twin this OS installs.
+    if let Some(twin) = candle_ltx_twin_source(request, "ltx_2_3_distilled") {
+        let present =
+            crate::platform_tier_roots::platform_tier_snapshot_root(&settings.data_dir, &twin)
+                .is_some_and(|root| candle_ltx_tier_complete(&root.join("q8")));
+        if present {
+            return Ok(());
+        }
+        return crate::model_jobs::ensure_hf_files_cached(
+            api,
+            settings,
+            job,
+            &twin.repo,
+            &twin.revision,
+            &["q8/*".to_owned()],
+        )
+        .await
+        .map(|_| ());
     }
     let Some(root) = huggingface_snapshot_dir(&settings.data_dir, LTX_BUNDLE_REPO) else {
         return Ok(());
@@ -1247,10 +1316,21 @@ async fn prepare_candle_video_route(
     } else {
         None
     };
+    // SW-7285: a packed LTX tier the catalog platform-splits onto a Candle twin loads from the twin
+    // snapshot this OS installs, at the twin row's pinned revision.
+    let ltx_twin = candle_ltx_twin_source(request, engine_id);
     let snapshot_dir = if is_mochi {
         // Resolve-or-error; never a stub (the candle generic arm has no stub fallback once
         // `candle_video_engine_id` resolves the id).
         resolve_mochi_model_dir(settings, request)?
+    } else if let Some(twin) = &ltx_twin {
+        crate::platform_tier_roots::platform_tier_snapshot_root(&settings.data_dir, twin)
+            .ok_or_else(|| {
+                WorkerError::InvalidPayload(format!(
+                    "candle video weights snapshot not found for {} at immutable revision {}",
+                    twin.repo, twin.revision
+                ))
+            })?
     } else if engine_id == "ltx_2_5_distilled" {
         crate::model_jobs::huggingface_pinned_snapshot_dir(
             &settings.data_dir,
@@ -1289,7 +1369,11 @@ async fn prepare_candle_video_route(
         // disguise it as an ordinary missing-model error.
         ltx25_transformer_variant(request)?;
     }
-    let ltx_tier = candle_ltx_tier_subdir(&snapshot_dir, engine_id, &request.model, request);
+    let ltx_tier = if ltx_twin.is_some() {
+        candle_ltx_twin_tier_subdir(&snapshot_dir, engine_id, &request.model, request)
+    } else {
+        candle_ltx_tier_subdir(&snapshot_dir, engine_id, &request.model, request)
+    };
     if is_ltx && ltx_tier.is_none() {
         return Err(WorkerError::InvalidPayload(format!(
             "{} requires a complete Candle LTX packed tier matching advanced.mlxQuantize \
@@ -2310,19 +2394,36 @@ pub(super) fn resolve_candle_scail2_model(
             });
         }
     }
-    resolve_managed_candle_scail2_model(settings, tier)
+    resolve_managed_candle_scail2_model_for_entry(settings, &request.model_manifest_entry, tier)
 }
 
-#[cfg(all(not(target_os = "macos"), feature = "backend-candle"))]
+/// [`resolve_managed_candle_scail2_model_for_entry`] against the shipped builtin catalog entry.
+#[cfg(all(test, not(target_os = "macos"), feature = "backend-candle"))]
 pub(super) fn resolve_managed_candle_scail2_model(
     settings: &Settings,
     tier: Scail2CandleTier,
 ) -> WorkerResult<ResolvedCandleScail2Model> {
-    if let Some(snapshot) = crate::model_jobs::huggingface_pinned_snapshot_dir(
-        &settings.data_dir,
-        SCAIL2_REPO,
-        SCAIL2_REVISION,
-    ) {
+    resolve_managed_candle_scail2_model_for_entry(settings, &crate::JsonObject::new(), tier)
+}
+
+/// The Model-Manager-installed SCAIL-2 tier. SW-7285: a packed tier the catalog platform-splits onto
+/// a Candle twin resolves from the twin row this OS installs (same `{q4,q8}/` layout); bf16 and
+/// every untwinned tier keep the pinned [`SCAIL2_REPO`] binding.
+#[cfg(all(not(target_os = "macos"), feature = "backend-candle"))]
+pub(super) fn resolve_managed_candle_scail2_model_for_entry(
+    settings: &Settings,
+    entry: &crate::JsonObject,
+    tier: Scail2CandleTier,
+) -> WorkerResult<ResolvedCandleScail2Model> {
+    let (repo, revision) =
+        crate::platform_tier_roots::tier_source(entry, "scail2_14b", tier.key(), SCAIL2_REPO)
+            .map_or_else(
+                || (SCAIL2_REPO.to_owned(), SCAIL2_REVISION.to_owned()),
+                |source| (source.repo, source.revision),
+            );
+    if let Some(snapshot) =
+        crate::model_jobs::huggingface_pinned_snapshot_dir(&settings.data_dir, &repo, &revision)
+    {
         let selected = snapshot.join(tier.key());
         if validate_candle_scail2_tier_dir(&selected, tier).is_ok() {
             return Ok(ResolvedCandleScail2Model {
@@ -2345,7 +2446,7 @@ pub(super) fn resolve_managed_candle_scail2_model(
         });
     }
     Err(WorkerError::InvalidPayload(format!(
-        "scail2 (candle): the requested {} package is not installed or is incomplete. Install the exact {} tier from Model Manager ({SCAIL2_REPO} at {SCAIL2_REVISION}) and repair that download before retrying.{}",
+        "scail2 (candle): the requested {} package is not installed or is incomplete. Install the exact {} tier from Model Manager ({repo} at {revision}) and repair that download before retrying.{}",
         tier.key(),
         tier.key(),
         if tier == Scail2CandleTier::Bf16 {

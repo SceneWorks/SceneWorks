@@ -1,5 +1,6 @@
 use super::adapters::resolve_adapters;
 use super::admit_conditioning_paths;
+use super::artifact_resolution::standard_tier_dir_for_repo;
 use super::conditioning::load_reference_image;
 use super::conditioning::non_empty;
 use super::conditioning::resolve_character_image_likeness_source;
@@ -17,7 +18,6 @@ use super::sampling::normalize_sampling_knob;
 use super::sampling::read_resolved_image_sampling_knobs;
 use super::sampling::resolved_option_or_manifest_f32;
 use super::sampling::resolved_option_or_manifest_u32;
-use super::standard_tier_subdir;
 use super::stream::drive_gen_items_scored;
 use super::stream::start_gen_stream_with_cancel;
 use super::GenerationOutput;
@@ -64,7 +64,7 @@ const PULID_CANDLE_MODEL: &str = "pulid_flux_dev";
 /// ungated `SceneWorks/flux1-dev-mlx` quant-matrix turnkey — the SAME repo `flux_dev` uses — so the
 /// candle PuLID lane consumes the packed q4/q8 + bf16 tiers instead of the gated dense BFL checkpoint
 /// (the candle twin of the MLX repoint, sc-9947). The tier subdir is resolved by
-/// [`resolve_pulid_candle_base`] via [`standard_tier_subdir`]; `candle_gen_pulid`'s `FluxRefBackbone`
+/// [`resolve_pulid_candle_base`] via `standard_tier_subdir`; `candle_gen_pulid`'s `FluxRefBackbone`
 /// packed-detects whichever tier landed.
 const PULID_CANDLE_FLUX_REPO: &str = "SceneWorks/flux1-dev-mlx";
 /// The PuLID-FLUX adapter (IDFormer + the 20 PerceiverAttention CA blocks). Public repo.
@@ -140,7 +140,7 @@ fn pulid_memory_tier_key(paths: &PulidFluxPaths) -> WorkerResult<&'static str> {
 /// Resolve the FLUX.1-dev backbone snapshot for candle PuLID-FLUX: an explicit `modelPath` dir
 /// (advanced or manifest) wins (used verbatim — an app-managed override picks its own layout), else the
 /// HF cache snapshot for the manifest `repo` (default `SceneWorks/flux1-dev-mlx`) descended into the
-/// selected quant-matrix **tier subdir** via [`standard_tier_subdir`] (sc-10103): `bf16/` when the
+/// selected quant-matrix **tier subdir** via `standard_tier_subdir` (sc-10103): `bf16/` when the
 /// request opts out of quant, `q8/` for Q8, else `q4/`. `candle_gen_pulid`'s `FluxRefBackbone`
 /// packed-detects whichever tier landed (or a dense BFL snapshot for a legacy `modelPath`). `None` means
 /// the base is not present locally, so the candle lane refuses the job and no fallback is attempted. Mirrors
@@ -154,8 +154,12 @@ fn resolve_pulid_candle_base(
     }
     let repo = crate::payload::trimmed_string(request.model_manifest_entry.get("repo"))
         .unwrap_or(PULID_CANDLE_FLUX_REPO);
-    Ok(huggingface_snapshot_dir(&settings.data_dir, repo)
-        .map(|root| standard_tier_subdir(&root, request)))
+    Ok(standard_tier_dir_for_repo(
+        settings,
+        request,
+        repo,
+        huggingface_snapshot_dir(&settings.data_dir, repo),
+    ))
 }
 
 /// True when this is a candle-eligible PuLID-FLUX job: the `pulid_flux_dev` model in `character_image`
@@ -538,26 +542,28 @@ pub(super) async fn generate_candle_pulid_stream(
         tier,
         runtime_overlay_bytes,
     );
-    let artifact_is_certified =
-        candle_certified_artifact_path("flux1_dev", settings, &flux_base, tier)
-            && candle_certified_hf_artifact_path(
-                settings,
-                PULID_CANDLE_ADAPTER_REPO,
-                PULID_CANDLE_ADAPTER_REVISION,
-                Path::new(PULID_CANDLE_ADAPTER_FILE),
-                &adapter,
-            )
-            && candle_certified_hf_artifact_path(
-                settings,
-                PULID_CANDLE_MLX_REPO,
-                PULID_CANDLE_MLX_REVISION,
-                Path::new(PULID_CANDLE_EVA_FILE),
-                &eva,
-            )
-            && candle_artifact_path_matches(
-                &face_dir,
-                &settings.data_dir.join("cache").join("pulid-flux"),
-            );
+    let artifact_is_certified = candle_certified_artifact_path(
+        "flux1_dev",
+        settings,
+        &flux_base,
+        tier,
+        &request.model_manifest_entry,
+    ) && candle_certified_hf_artifact_path(
+        settings,
+        PULID_CANDLE_ADAPTER_REPO,
+        PULID_CANDLE_ADAPTER_REVISION,
+        Path::new(PULID_CANDLE_ADAPTER_FILE),
+        &adapter,
+    ) && candle_certified_hf_artifact_path(
+        settings,
+        PULID_CANDLE_MLX_REPO,
+        PULID_CANDLE_MLX_REVISION,
+        Path::new(PULID_CANDLE_EVA_FILE),
+        &eva,
+    ) && candle_artifact_path_matches(
+        &face_dir,
+        &settings.data_dir.join("cache").join("pulid-flux"),
+    );
     let pag_workspace_bytes =
         crate::execution_planner::pag_workspace_bytes(width, height, 1, steps, None, pag.as_ref());
     let memory_evaluation = if pulid_memory_ladder_eligible(request, use_pid) {

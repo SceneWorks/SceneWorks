@@ -35,6 +35,7 @@ pub(super) fn candle_certified_artifact_path(
     settings: &Settings,
     weights_dir: &Path,
     tier: &str,
+    manifest_entry: &JsonObject,
 ) -> bool {
     let (repo, revision) = match engine_id {
         "z_image" | "z_image_turbo" => (ZIMAGE_MLX_TURNKEY_REPO, ZIMAGE_MLX_TURNKEY_REVISION),
@@ -66,7 +67,21 @@ pub(super) fn candle_certified_artifact_path(
         }
         _ => return false,
     };
-    candle_certified_hf_artifact_path(settings, repo, revision, Path::new(tier), weights_dir)
+    // SW-7285: a packed tier the catalog platform-splits onto a Candle twin is certified against
+    // the twin row this OS installs (same tier subdir), never the MLX re-host's pin.
+    // The FLUX.1 engine ids predate the catalog's `flux_dev` / `flux_schnell` ids.
+    let catalog_id = match engine_id {
+        "flux1_dev" => "flux_dev",
+        "flux1_schnell" => "flux_schnell",
+        other => other,
+    };
+    let (repo, revision) =
+        crate::platform_tier_roots::tier_source(manifest_entry, catalog_id, tier, repo)
+            .map_or_else(
+                || (repo.to_owned(), revision.to_owned()),
+                |source| (source.repo, source.revision),
+            );
+    candle_certified_hf_artifact_path(settings, &repo, &revision, Path::new(tier), weights_dir)
 }
 
 /// The numeric tier key the SHARED memory selector binds a request to.
@@ -126,7 +141,13 @@ pub(crate) fn candle_certified_load_spec(
                 engine_id,
             );
     if !is_mage_engine(engine_id) && !declaration_owned {
-        return candle_certified_artifact_path(engine_id, settings, weights_dir, tier);
+        return candle_certified_artifact_path(
+            engine_id,
+            settings,
+            weights_dir,
+            tier,
+            manifest_entry,
+        );
     }
     let Some(downloads) = manifest_entry.get("downloads").and_then(Value::as_array) else {
         return false;

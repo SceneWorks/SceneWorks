@@ -521,6 +521,9 @@ mod worker_loop;
 pub use worker_loop::run_worker_loop;
 mod converted_install;
 mod model_jobs;
+// SW-7285: per-tier snapshot roots for catalog-declared platform-split (MLX / Candle-twin) tiers.
+#[cfg(native_lane)]
+mod platform_tier_roots;
 mod portable_aux_sources;
 mod portable_source_claims;
 pub use model_jobs::recover_stranded_model_conversions;

@@ -1,5 +1,5 @@
+use super::artifact_resolution::standard_tier_dir_for_repo;
 use super::conditioning::non_empty;
-use super::standard_tier_subdir;
 use super::ImageRequest;
 use crate::huggingface_snapshot_dir;
 use crate::resolve_app_managed_model_dir;
@@ -49,8 +49,12 @@ pub(super) fn resolve_zimage_edit_candle_base(
             crate::engines::default_repo_for(&request.model)
                 .unwrap_or(ZIMAGE_EDIT_CANDLE_DEFAULT_REPO)
         });
-    Ok(huggingface_snapshot_dir(&settings.data_dir, repo)
-        .map(|root| standard_tier_subdir(&root, request)))
+    Ok(standard_tier_dir_for_repo(
+        settings,
+        request,
+        repo,
+        huggingface_snapshot_dir(&settings.data_dir, repo),
+    ))
 }
 
 /// True when this is a candle-eligible Z-Image edit job: a z-image-family `edit_image` job with a source

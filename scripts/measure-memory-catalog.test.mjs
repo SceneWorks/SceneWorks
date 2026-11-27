@@ -65,6 +65,7 @@ import {
   readPlan,
   snapshotPath,
   tierDownload,
+  candleTwinRepo,
   familyArtifact,
   resolveArtifactRoot,
   parseSdxlRoutes,
@@ -8897,4 +8898,53 @@ test("the results PR body reports a resume rather than claiming the branch was c
     fresh.body,
   );
   assert.doesNotMatch(fresh.body, /RESUMED/);
+});
+
+// SW-7285: a Candle cell of a platform-split packed tier binds the manifest's `-candle` twin row,
+// derived from the rows rather than a per-family override; untwinned families are unchanged.
+test("candle packed-tier cells follow the manifest's candle twin rows", async () => {
+  const models = await readManifestModels();
+  // MiniMax-H3 ships the twin today and declares no q4/q8 override any more.
+  for (const modelId of ["minimax_h3", "minimax_h3_ref"]) {
+    const family = familyFor(modelId, "minimax_h3", PROVIDER_FAMILIES);
+    for (const tier of ["q4", "q8"]) {
+      assert.equal(
+        familyArtifact(family, "candle", tier, { models, modelId }).repo,
+        "SceneWorks/minimax-h3-candle", `${modelId}:${tier}`,
+      );
+      assert.equal(
+        familyArtifact(family, "mlx", tier, { models, modelId }).repo,
+        "SceneWorks/minimax-h3-mlx", `${modelId}:${tier}:mlx`,
+      );
+    }
+  }
+  // An untwinned family keeps its row on every lane, with or without the manifest in hand.
+  for (const tier of ["q4", "q8", "bf16"]) {
+    assert.equal(
+      familyArtifact(PROVIDER_FAMILIES.qwen_image, "candle", tier, { models, modelId: "qwen_image" }).repo,
+      PROVIDER_FAMILIES.qwen_image.repo,
+    );
+  }
+  // A synthetic twin: MLX q4/q8 narrowed to macOS plus a windows/linux `-candle` twin.
+  const qwen = structuredClone(models.find((model) => model.id === "qwen_image"));
+  const twins = [];
+  for (const row of qwen.downloads) {
+    if ((row.variant === "q4" || row.variant === "q8") && row.repo === "SceneWorks/qwen-image-mlx") {
+      row.platforms = ["macos"];
+      twins.push({ ...row, repo: "SceneWorks/qwen-image-candle", platforms: ["windows", "linux"] });
+    }
+  }
+  qwen.downloads.push(...twins);
+  const fixture = [qwen];
+  assert.equal(candleTwinRepo(fixture, "qwen_image", "q4", "SceneWorks/qwen-image-mlx"), "SceneWorks/qwen-image-candle");
+  assert.equal(candleTwinRepo(fixture, "qwen_image", "bf16", "SceneWorks/qwen-image-mlx"), undefined);
+  assert.equal(candleTwinRepo(models, "qwen_image", "q4", "SceneWorks/qwen-image-mlx"), undefined);
+  const artifact = familyArtifact(PROVIDER_FAMILIES.qwen_image, "candle", "q8", { models: fixture, modelId: "qwen_image" });
+  assert.equal(artifact.repo, "SceneWorks/qwen-image-candle");
+  assert.equal(artifact.env, PROVIDER_FAMILIES.qwen_image.env);
+  assert.equal(artifact.layout, "tiered");
+  assert.equal(
+    familyArtifact(PROVIDER_FAMILIES.qwen_image, "mlx", "q8", { models: fixture, modelId: "qwen_image" }).repo,
+    "SceneWorks/qwen-image-mlx",
+  );
 });

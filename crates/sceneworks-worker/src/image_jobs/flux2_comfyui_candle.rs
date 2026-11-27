@@ -89,10 +89,18 @@ fn resolve_plan_backed_flux2_comfyui_paths(
 
 /// The first fully-present `SceneWorks/flux2-dev-mlx` tier, or `None`. One probe, both routes.
 fn flux2_comfyui_snapshot_dir(settings: &Settings) -> Option<PathBuf> {
-    let root = huggingface_snapshot_dir(&settings.data_dir, FLUX2_COMFYUI_SNAPSHOT_REPO)?;
+    // SW-7285: a packed tier the catalog platform-splits onto a Candle twin is probed in the twin
+    // snapshot this OS installs; bf16 (and every tier of an untwinned family) in `FLUX2_COMFYUI_SNAPSHOT_REPO`.
+    let roots = crate::platform_tier_roots::TierRoots::for_builtin(
+        &settings.data_dir,
+        "flux2_dev",
+        crate::platform_tier_roots::worker_os(),
+        FLUX2_COMFYUI_SNAPSHOT_REPO,
+        huggingface_snapshot_dir(&settings.data_dir, FLUX2_COMFYUI_SNAPSHOT_REPO),
+    );
     FLUX2_COMFYUI_SNAPSHOT_TIERS
         .iter()
-        .map(|tier| root.join(tier))
+        .filter_map(|tier| roots.dir(tier, tier))
         .find(|dir| {
             dir.join("text_encoder").is_dir()
                 && dir.join("vae").is_dir()

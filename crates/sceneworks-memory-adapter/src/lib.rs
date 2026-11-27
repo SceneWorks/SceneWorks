@@ -3185,12 +3185,90 @@ pub fn pulid_identity_bundle() -> Result<PulidIdentityBundle, String> {
     pulid_identity_bundle_at(root)
 }
 
+/// The `(MLX re-host, Candle twin)` repository pairs the shipped catalog platform-splits (SW-7285),
+/// read once from the builtin entries ([`sceneworks_core::model_artifacts::platform_tiers`]).
+fn catalog_candle_twins() -> &'static std::collections::BTreeSet<(String, String)> {
+    static TWINS: std::sync::OnceLock<std::collections::BTreeSet<(String, String)>> =
+        std::sync::OnceLock::new();
+    TWINS.get_or_init(|| {
+        sceneworks_core::registry::builtin_model_specs()
+            .filter_map(|spec| {
+                let downloads = spec.product.fields.get("downloads")?;
+                Some(
+                    sceneworks_core::model_artifacts::platform_tiers::candle_twin_repo_pairs(
+                        &json!({ "downloads": downloads }),
+                    ),
+                )
+            })
+            .flatten()
+            .collect()
+    })
+}
+
+/// Whether `repository` is the catalog-declared Candle-native twin of the MLX re-host
+/// `mlx_repository` (SW-7285). Host-independent: callers decide whether this host binds it.
+pub fn is_catalog_candle_twin(repository: &str, mlx_repository: &str) -> bool {
+    catalog_candle_twins().contains(&(mlx_repository.to_owned(), repository.to_owned()))
+}
+
+/// The repository a capture of `tier` binds on THIS host where the family's MLX re-host is
+/// `mlx_repository` (SW-7285): the catalog's Candle twin for a packed `q4`/`q8` tier on a
+/// Windows/Linux host — the row the API installs there — else `mlx_repository` unchanged (macOS,
+/// bf16, and every family without a twin). The ONE switch every Candle arm's snapshot validation
+/// goes through, so a family gaining a twin needs no per-arm constant.
+pub fn host_tier_repository(mlx_repository: &str, tier: &str) -> String {
+    host_tier_repository_on(mlx_repository, tier, std::env::consts::OS)
+}
+
+/// [`host_tier_repository`] for an explicit host OS (testable on every host).
+pub fn host_tier_repository_on(mlx_repository: &str, tier: &str, os: &str) -> String {
+    let packed = sceneworks_core::model_artifacts::platform_tiers::PLATFORM_SPLIT_TIERS
+        .contains(&tier.trim().to_ascii_lowercase().as_str());
+    if !packed || os == "macos" {
+        return mlx_repository.to_owned();
+    }
+    catalog_candle_twins()
+        .iter()
+        .find(|(mlx, _)| mlx == mlx_repository)
+        .map_or_else(|| mlx_repository.to_owned(), |(_, candle)| candle.clone())
+}
+
+/// The repository whose snapshot a `tier` root must sit in, given that [`validate_artifact_identity`]
+/// already accepted `repository` for `expected_repository` (SW-7285): `expected_repository` itself,
+/// or — only for a packed tier on a non-macOS host — its catalog Candle twin, which is what the
+/// measurement runner hands a Candle arm once the family ships one. A twin handed for a tier it does
+/// not serve (bf16) is refused. An arm that must bind the twin EXCLUSIVELY (MiniMax-H3) passes
+/// [`host_tier_repository`] as its expected repository instead.
+fn twin_bound_repository(
+    repository: &str,
+    expected_repository: &str,
+    tier: &str,
+) -> Result<String, String> {
+    if repository == expected_repository {
+        return Ok(expected_repository.to_owned());
+    }
+    let host = host_tier_repository(expected_repository, tier);
+    if repository != host {
+        return Err(format!(
+            "artifact repository for the {tier} tier on this host must be {expected_repository} or \
+             its Candle twin {host}, not {repository}"
+        ));
+    }
+    Ok(host)
+}
+
+/// Validate a calibration artifact's repository and revision. `repository` must be
+/// `expected_repository` or — on a non-macOS host — the catalog-declared Candle twin of it
+/// ([`is_catalog_candle_twin`]); which of the two a TIER binds is enforced by the snapshot-root
+/// validators through [`host_tier_repository`].
 pub fn validate_artifact_identity(
     repository: &str,
     revision: &str,
     expected_repository: &str,
 ) -> Result<(), String> {
-    if repository != expected_repository {
+    let host_twin =
+        std::env::consts::OS != "macos" && is_catalog_candle_twin(repository, expected_repository);
+    if repository != expected_repository && !host_twin {
         // The OFFENDING repository is named as well as the expected one: a sibling-member root
         // handed to the wrong arm is the failure this check exists for, and an operator (or a
         // test) cannot tell that refusal apart from any other without seeing what was passed.
@@ -3264,6 +3342,12 @@ pub fn validate_huggingface_snapshot_subpath(
     {
         return Err("artifact snapshot subpath must contain plain non-empty components".to_owned());
     }
+    // SW-7285: the tier is the subpath's last selector (`<transformer-variant>/<tier>`).
+    let expected_repository = twin_bound_repository(
+        repository,
+        expected_repository,
+        subpath.last().copied().unwrap_or_default(),
+    )?;
     let repository_component = format!("models--{}", expected_repository.replace('/', "--"));
     let mut expected = vec![repository_component.as_str(), "snapshots", revision];
     expected.extend(subpath.iter().copied());
@@ -3288,6 +3372,10 @@ fn validate_snapshot_suffix(
     expected_repository: &str,
 ) -> Result<(), String> {
     validate_artifact_identity(repository, revision, expected_repository)?;
+    let expected_repository = match variant {
+        Some(tier) => twin_bound_repository(repository, expected_repository, tier)?,
+        None => expected_repository.to_owned(),
+    };
     let repository_component = format!("models--{}", expected_repository.replace('/', "--"));
     let mut expected = vec![repository_component.as_str(), "snapshots", revision];
     expected.extend(variant);
@@ -4783,5 +4871,72 @@ mod tests {
             .unwrap_err()
             .contains("runs 2 warm passes"));
         assert!(image.not_run_warm_repeat_scenario().is_err());
+    }
+}
+
+#[cfg(test)]
+mod platform_split_tier_tests {
+    use super::*;
+
+    /// SW-7285: a Candle arm binds the catalog's Candle twin for a packed tier off-Mac, the MLX
+    /// re-host everywhere else, and an untwinned family's constant unchanged.
+    #[test]
+    fn host_tier_repository_follows_the_catalog_twin_rows() {
+        for os in ["windows", "linux"] {
+            for tier in ["q4", "q8"] {
+                assert_eq!(
+                    host_tier_repository_on(MINIMAX_REPOSITORY, tier, os),
+                    MINIMAX_CANDLE_REPOSITORY
+                );
+                assert_eq!(
+                    host_tier_repository_on(QWEN_REPOSITORY, tier, os),
+                    QWEN_REPOSITORY,
+                    "qwen_image has no twin yet"
+                );
+            }
+            assert_eq!(
+                host_tier_repository_on(MINIMAX_REPOSITORY, "bf16", os),
+                MINIMAX_REPOSITORY
+            );
+        }
+        assert_eq!(
+            host_tier_repository_on(MINIMAX_REPOSITORY, "q4", "macos"),
+            MINIMAX_REPOSITORY
+        );
+        assert!(is_catalog_candle_twin(
+            MINIMAX_CANDLE_REPOSITORY,
+            MINIMAX_REPOSITORY
+        ));
+        assert!(!is_catalog_candle_twin(QWEN_REPOSITORY, MINIMAX_REPOSITORY));
+    }
+
+    /// A tier root may sit in the expected MLX re-host or — for a packed tier off-Mac — in its
+    /// catalog Candle twin, never in the twin for a tier it does not serve.
+    #[test]
+    fn a_packed_tier_root_may_bind_the_catalog_twin_off_mac_only() {
+        let revision = "0ea7911bc8d456a264f20dd1b5821ade49ec8d24";
+        let root = |repo: &str, tier: &str| {
+            PathBuf::from(format!(
+                "/cache/models--{}/snapshots/{revision}/{tier}",
+                repo.replace('/', "--")
+            ))
+        };
+        let validate = |repo: &str, tier: &str| {
+            validate_huggingface_snapshot_root(
+                &root(repo, tier),
+                repo,
+                revision,
+                tier,
+                MINIMAX_REPOSITORY,
+            )
+        };
+        assert!(validate(MINIMAX_REPOSITORY, "q4").is_ok());
+        assert!(validate(MINIMAX_REPOSITORY, "bf16").is_ok());
+        assert!(validate(MINIMAX_CANDLE_REPOSITORY, "bf16").is_err());
+        assert_eq!(
+            validate(MINIMAX_CANDLE_REPOSITORY, "q4").is_ok(),
+            std::env::consts::OS != "macos"
+        );
+        assert!(validate(QWEN_REPOSITORY, "q4").is_err());
     }
 }

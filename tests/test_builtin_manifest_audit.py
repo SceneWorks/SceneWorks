@@ -477,12 +477,22 @@ def test_minimax_h3_sibling_dit_partition_ships_wherever_its_tier_does():
     dense leg loads from the ``MiniMaxAI/MiniMax-H3`` snapshot root instead.
     """
     models = {model["id"]: model for model in _load_builtin_models_manifest()["models"]}
-    rehost = "SceneWorks/minimax-h3-mlx"
-    for model_id, primary_partition, sibling_partition in [
-        ("minimax_h3", "transformer", "transformer_ref"),
-        ("minimax_h3_ref", "transformer_ref", "transformer"),
+    mlx_rehost = "SceneWorks/minimax-h3-mlx"
+    for (model_id, primary_partition, sibling_partition), os_name in [
+        (pair, os_name)
+        for pair in [
+            ("minimax_h3", "transformer", "transformer_ref"),
+            ("minimax_h3_ref", "transformer_ref", "transformer"),
+        ]
+        for os_name in _OSES
     ]:
-        rows = [d for d in models[model_id]["downloads"] if d["repo"] == rehost]
+        # Per OS, the tier rows of whichever re-host that OS installs packed tiers from (SW-7285:
+        # the Candle-native twin off-Mac), plus the MLX re-host for the dense bf16 partitions.
+        packed = _packed_tier_repo_for_os(models[model_id], mlx_rehost, os_name)
+        rows = [
+            d for d in _downloads_for_os(models[model_id], os_name)
+            if d["repo"] == (mlx_rehost if d.get("variant") == "bf16" else packed)
+        ]
         for tier in TIERS:
             primary = [
                 d for d in rows
@@ -494,8 +504,12 @@ def test_minimax_h3_sibling_dit_partition_ships_wherever_its_tier_does():
                 if d.get("variant") == tier
                 and d.get("files") == [f"{tier}/{sibling_partition}/*"]
             ]
-            assert len(primary) == 1, (model_id, tier, primary_partition)
-            assert len(sibling) == 1, (model_id, tier, sibling_partition)
+            if not primary and not sibling:
+                # This OS installs the tier's DiT pair from elsewhere (the off-Mac base-entry
+                # bf16 is the upstream snapshot root).
+                continue
+            assert len(primary) == 1, (model_id, os_name, tier, primary_partition)
+            assert len(sibling) == 1, (model_id, os_name, tier, sibling_partition)
             assert sibling[0]["platforms"] == primary[0]["platforms"], (
                 f"{model_id}:{tier}: {sibling_partition} ships to "
                 f"{sibling[0]['platforms']} but {primary_partition} ships to "
@@ -4633,6 +4647,148 @@ def test_a_pending_artifact_is_never_the_default_download():
     )
 
 
+#: The host OSes a download row's `platforms` key names.
+_OSES = ("macos", "windows", "linux")
+
+
+def _downloads_for_os(model: dict, os_name: str) -> list[dict]:
+    """The rows the API installs on `os_name` (`retain_downloads_for_os`): unscoped rows apply
+    everywhere."""
+    return [
+        row
+        for row in model.get("downloads", [])
+        if row.get("platforms") is None or os_name in row["platforms"]
+    ]
+
+
+def _narrowed_for_os(model: dict, os_name: str) -> dict:
+    return {**model, "downloads": _downloads_for_os(model, os_name)}
+
+
+def _packed_tier_repo_for_os(model: dict, mlx_repo: str, os_name: str) -> str:
+    """Where a family's packed q4/q8 tier comes from on `os_name` (SW-7285): the MLX re-host on
+    macOS; off-Mac its `<stem>-candle` twin when the entry declares one (the platform-split shape the
+    Rust guard `every_candle_twin_family_platform_splits_its_packed_tiers` enforces), else the MLX
+    re-host. Lets a family-specific audit keep stating its re-host once while a twin is added purely
+    in the catalog."""
+    if os_name == "macos" or not mlx_repo.endswith("-mlx"):
+        return mlx_repo
+    twin = mlx_repo[: -len("-mlx")] + "-candle"
+    declares_twin = any(
+        row.get("repo") == twin and row.get("variant") in ("q4", "q8")
+        for row in model.get("downloads", [])
+    )
+    return twin if declares_twin else mlx_repo
+
+
+def _candle_twin_violations(model: dict) -> list[str]:
+    """Python mirror of `platform_tiers::candle_twin_violations` (SW-7285): for every
+    `<stem>-mlx` / `<stem>-candle` packed-tier pair, macOS sees only MLX rows, Windows/Linux only
+    Candle rows, one row per tier/component pattern per OS, and every MLX row has a twin sharing
+    variant/subdir/componentId/coRequisite/default and its files (exactly, for a mirrored glob
+    tree; by tier directory for a re-sharded LLM file list)."""
+    rows = [row for row in model.get("downloads", []) if row.get("variant") in ("q4", "q8")]
+    repos = {row.get("repo") for row in rows}
+    pairs = sorted(
+        (repo[: -len("-candle")] + "-mlx", repo)
+        for repo in repos
+        if isinstance(repo, str)
+        and repo.endswith("-candle")
+        and repo[: -len("-candle")] + "-mlx" in repos
+    )
+
+    def pattern(row: dict) -> str:
+        files = row.get("files") or []
+        if len(files) == 1:
+            return files[0]
+        directories = [file.split("/")[:-1] for file in files]
+        common: list[str] = []
+        for parts in zip(*directories):
+            if len(set(parts)) != 1:
+                break
+            common.append(parts[0])
+        return "/".join(common)
+
+    def shape(row: dict) -> tuple:
+        files = row.get("files") or []
+        mirrored = bool(files) and all(file.endswith("/*") for file in files)
+        return (
+            row.get("variant"),
+            pattern(row),
+            row.get("subdir"),
+            row.get("componentId"),
+            row.get("coRequisite") is True,
+            row.get("default") is True,
+            tuple(files) if mirrored else None,
+        )
+
+    violations = []
+    for mlx, candle in pairs:
+        pair_rows = [row for row in rows if row.get("repo") in (mlx, candle)]
+        for os_name in _OSES:
+            expected = mlx if os_name == "macos" else candle
+            for tier in ("q4", "q8"):
+                visible = [
+                    row
+                    for row in pair_rows
+                    if row.get("variant") == tier
+                    and (row.get("platforms") is None or os_name in row["platforms"])
+                ]
+                violations += [
+                    f"{model['id']} {tier} on {os_name} must come from {expected}: {row}"
+                    for row in visible
+                    if row.get("repo") != expected
+                ]
+                keys = [pattern(row) for row in visible]
+                violations += [
+                    f"{model['id']} {tier} on {os_name}: more than one `{key}` row"
+                    for key in sorted(set(keys))
+                    if keys.count(key) > 1
+                ]
+        mlx_shapes = [shape(row) for row in pair_rows if row.get("repo") == mlx]
+        candle_shapes = [shape(row) for row in pair_rows if row.get("repo") == candle]
+        violations += [
+            f"{model['id']}: {mlx} row {item} has no {candle} twin" for item in mlx_shapes
+            if item not in candle_shapes
+        ]
+        violations += [
+            f"{model['id']}: {candle} row {item} has no {mlx} twin" for item in candle_shapes
+            if item not in mlx_shapes
+        ]
+    return violations
+
+
+def test_every_candle_twin_family_platform_splits_its_packed_tiers():
+    """SW-7285: the catalog-driven twin contract holds for every entry that declares one, and the
+    shipped twins (MiniMax-H3, Wan 2.2) are among those checked so the audit cannot pass vacuously."""
+    models = _load_builtin_models_manifest()["models"]
+    twinned = {model["id"] for model in models if _candle_twin_violations(model) == []
+               and any(str(row.get("repo", "")).endswith("-candle") for row in model.get("downloads", []))}
+    for model_id in ("minimax_h3", "minimax_h3_ref", "minimax_h3_image", "wan_2_2"):
+        assert model_id in twinned, model_id
+    violations = [violation for model in models for violation in _candle_twin_violations(model)]
+    assert violations == []
+
+
+def test_the_candle_twin_audit_catches_an_mlx_tier_left_visible_off_mac():
+    models = {model["id"]: model for model in _load_builtin_models_manifest()["models"]}
+    broken = copy.deepcopy(models["wan_2_2"])
+    mlx_q4 = next(
+        row for row in broken["downloads"]
+        if row.get("repo") == "SceneWorks/wan2.2-ti2v-5b-mlx" and row.get("variant") == "q4"
+    )
+    del mlx_q4["platforms"]
+    violations = _candle_twin_violations(broken)
+    assert any("q4 on windows must come from SceneWorks/wan2.2-ti2v-5b-candle" in v for v in violations)
+    assert any("more than one `q4/*` row" in v for v in violations)
+    drifted = copy.deepcopy(models["wan_2_2"])
+    next(
+        row for row in drifted["downloads"]
+        if row.get("repo") == "SceneWorks/wan2.2-ti2v-5b-candle" and row.get("variant") == "q8"
+    )["files"] = ["q8/transformer/*"]
+    assert _candle_twin_violations(drifted) != []
+
+
 def test_qwen_image_2_1_defaults_to_its_lightest_installable_tier():
     """`qwen_image_2_1` installs its LIGHTEST INSTALLABLE tier by default, so a first install is
     the smallest download that works.
@@ -4689,33 +4845,36 @@ def test_the_pending_pairing_guard_catches_each_half():
 def test_qwen_image_2_1_ships_three_tiers_on_both_backends_from_pinned_bundles():
     """sc-24112 — the tier surface, stated where a reviewer looks for it.
 
-    Three tiers, each from a reproducible bundle, none platform-scoped: the same three are
-    installable on macOS/MLX and on Windows/Linux/Candle, which is what "both backends" means for
-    a catalog whose `platforms` key would otherwise strip a row per host.
+    Three tiers, each from a reproducible bundle, installable on EVERY host: the same three are
+    offered on macOS/MLX and on Windows/Linux/Candle, which is what "both backends" means for a
+    catalog whose `platforms` key strips a row per host. Checked per OS on the rows the API keeps
+    there, so a Candle-native q8/q4 twin (SW-7285: MLX rows narrowed to macOS, `-candle` rows for
+    windows/linux) satisfies it without an edit here.
     """
     qwen = _qwen_image_2_1_entry()
-    downloads = qwen["downloads"]
-    assert [d.get("variant") for d in downloads] == ["bf16", "q8", "q4"], (
-        "three tiers, densest first"
-    )
-    assert all(d.get("platforms") is None for d in downloads), (
-        "a platform-scoped tier would leave a picker entry a host cannot obtain"
-    )
-    assert all(d.get("provider") == "huggingface" for d in downloads)
-
-    # bf16 is the released upstream snapshot; the packed pair is the SceneWorks re-host, one
-    # complete standalone snapshot per subdir. The converter refuses to emit a bf16 tier, which is
-    # why the dense tier alone stays upstream.
-    by_variant = {d["variant"]: d for d in downloads}
-    assert by_variant["bf16"]["repo"] == "Qwen/Qwen-Image-2.1"
-    assert by_variant["bf16"]["revision"] == "790c92633540aa0cb11d9abf19eb46d861714758"
-    assert by_variant["bf16"]["files"] == [], "the whole-repo snapshot convention"
-    for tier in ("q8", "q4"):
-        assert by_variant[tier]["repo"] == "SceneWorks/qwen-image-2-1-mlx"
-        assert by_variant[tier]["files"] == [f"{tier}/*"], (
-            "the per-tier file scope is what makes the per-tier DELETE able to reclaim this tier "
-            "on its own"
+    for os_name in _OSES:
+        downloads = _qwen_image_2_1_entry(os_name)["downloads"]
+        assert [d.get("variant") for d in downloads] == ["bf16", "q8", "q4"], (
+            f"{os_name}: three tiers, densest first — a tier missing on a host would leave a "
+            "picker entry it cannot obtain"
         )
+        assert all(d.get("provider") == "huggingface" for d in downloads)
+
+        # bf16 is the released upstream snapshot; the packed pair is the SceneWorks re-host (its
+        # Candle twin off-Mac, once declared), one complete standalone snapshot per subdir. The
+        # converter refuses to emit a bf16 tier, which is why the dense tier alone stays upstream.
+        by_variant = {d["variant"]: d for d in downloads}
+        assert by_variant["bf16"]["repo"] == "Qwen/Qwen-Image-2.1"
+        assert by_variant["bf16"]["revision"] == "790c92633540aa0cb11d9abf19eb46d861714758"
+        assert by_variant["bf16"]["files"] == [], "the whole-repo snapshot convention"
+        for tier in ("q8", "q4"):
+            assert by_variant[tier]["repo"] == _packed_tier_repo_for_os(
+                qwen, "SceneWorks/qwen-image-2-1-mlx", os_name
+            ), (os_name, tier)
+            assert by_variant[tier]["files"] == [f"{tier}/*"], (
+                "the per-tier file scope is what makes the per-tier DELETE able to reclaim this "
+                "tier on its own"
+            )
 
     # The licence travels with EVERY tier: one model-level acknowledgment gate, one notice, one
     # URL, and the non-commercial flag that keeps the packaging guard fatal.
@@ -5031,11 +5190,17 @@ def test_qwen_image_2_1_declares_the_admission_geometry_its_gate_consumes():
     ]
 
 
-def _qwen_image_2_1_entry() -> dict:
-    return next(
-        model
-        for model in _load_builtin_models_manifest()["models"]
-        if model["id"] == "qwen_image_2_1"
+def _qwen_image_2_1_entry(os_name: str = "macos") -> dict:
+    """The entry as the API installs it on `os_name`. The default (macOS) is the MLX re-host view,
+    which is what the published-blob facts below describe; a Candle twin added for Windows/Linux
+    (SW-7285) therefore needs no edit to them."""
+    return _narrowed_for_os(
+        next(
+            model
+            for model in _load_builtin_models_manifest()["models"]
+            if model["id"] == "qwen_image_2_1"
+        ),
+        os_name,
     )
 
 
@@ -5062,11 +5227,15 @@ def test_flux3_prompt_upsampler_is_a_pinned_optional_whole_repository_component(
 # ── Qwen-Image 2.1 Turbo (sc-25907, epic 25899) ────────────────────────────────────────────────
 
 
-def _qwen_image_2_1_turbo_entry() -> dict:
-    return next(
-        model
-        for model in _load_builtin_models_manifest()["models"]
-        if model["id"] == "qwen_image_2_1_turbo"
+def _qwen_image_2_1_turbo_entry(os_name: str = "macos") -> dict:
+    """See [`_qwen_image_2_1_entry`]: narrowed to `os_name`, the MLX re-host view by default."""
+    return _narrowed_for_os(
+        next(
+            model
+            for model in _load_builtin_models_manifest()["models"]
+            if model["id"] == "qwen_image_2_1_turbo"
+        ),
+        os_name,
     )
 
 
@@ -5148,9 +5317,17 @@ def test_qwen_image_2_1_turbo_ships_three_tiers_bf16_upstream_and_the_published_
     *Mutation that reds this:* pointing bf16 at base's repo/revision, rounding its size, restoring
     the 40-zero placeholder or the flag, or leaving the default on bf16.
     """
-    downloads = _qwen_image_2_1_turbo_entry()["downloads"]
-    assert [d.get("variant") for d in downloads] == ["bf16", "q8", "q4"]
-    assert all(d.get("platforms") is None for d in downloads)
+    turbo = _qwen_image_2_1_turbo_entry()
+    for os_name in _OSES:
+        rows = _qwen_image_2_1_turbo_entry(os_name)["downloads"]
+        assert [d.get("variant") for d in rows] == ["bf16", "q8", "q4"], os_name
+        for row in rows:
+            if row["variant"] in ("q8", "q4"):
+                assert row["repo"] == _packed_tier_repo_for_os(
+                    turbo, "SceneWorks/qwen-image-2-1-turbo-mlx", os_name
+                ), (os_name, row["variant"])
+    # The published re-host facts below are the MLX re-host's (the macOS view).
+    downloads = turbo["downloads"]
     by_variant = {d["variant"]: d for d in downloads}
     bf16 = by_variant["bf16"]
     assert bf16["repo"] == "Qwen/Qwen-Image-2.1-Turbo"
