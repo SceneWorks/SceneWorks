@@ -259,7 +259,7 @@ export function ImagePromptComposer({
       type="submit"
     >
       <Icon.Sparkle size={14} />
-      {submitting ? (expanding ? "Expanding…" : "Queueing…") : "Generate"}
+      {submitting ? (expanding ? "Expanding…" : "Preparing model…") : "Generate"}
       <span className="kbd" aria-hidden="true">{SUBMIT_SHORTCUT_LABEL}</span>
     </button>
   );
