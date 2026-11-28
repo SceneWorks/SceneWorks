@@ -690,10 +690,15 @@ mod tests {
             .iter()
             .find(|model| model["id"].as_str() == Some("ltx_2_5"))
             .expect("ltx_2_5 is present");
+        // Exact published-directory bytes per (repository, tier). SW-7285: off-Mac the packed q4/q8
+        // tiers come from the Candle-native GGML twin (its own published sizes); bf16 stays the MLX
+        // bundle on every platform.
         let expected = [
-            ("q4", 82_001_054_462_u64),
-            ("q8", 83_672_150_720_u64),
-            ("bf16", 145_561_765_732_u64),
+            ("SceneWorks/ltx-2.5-mlx", "q4", 82_001_054_462_u64),
+            ("SceneWorks/ltx-2.5-mlx", "q8", 83_672_150_720_u64),
+            ("SceneWorks/ltx-2.5-mlx", "bf16", 145_561_765_732_u64),
+            ("SceneWorks/ltx-2.5-candle", "q4", 84_763_815_118_u64),
+            ("SceneWorks/ltx-2.5-candle", "q8", 83_671_205_120_u64),
         ];
 
         let downloads = model["downloads"]
@@ -704,11 +709,13 @@ mod tests {
             .filter(|row| row["coRequisite"].as_bool() != Some(true))
             .collect();
         assert_eq!(tiers.len(), expected.len());
-        for (tier, measured_bytes) in expected {
+        for (repo, tier, measured_bytes) in expected {
             let row = tiers
                 .iter()
-                .find(|row| row["variant"].as_str() == Some(tier))
-                .unwrap_or_else(|| panic!("ltx_2_5 has a {tier} download"));
+                .find(|row| {
+                    row["variant"].as_str() == Some(tier) && row["repo"].as_str() == Some(repo)
+                })
+                .unwrap_or_else(|| panic!("ltx_2_5 has a {repo} {tier} download"));
             let expected_files = [format!("distilled/{tier}/*"), format!("dev/{tier}/*")];
             assert_eq!(
                 row["files"]
@@ -722,9 +729,13 @@ mod tests {
                     .map(String::as_str)
                     .collect::<Vec<_>>()
             );
-            // Every tier — q4, q8, bf16 — ships on every platform: the candle lane consumes the
-            // same split bundle as MLX, so q8 carries no macOS-only exclusion.
-            let expected_platforms = serde_json::json!(["macos", "windows", "linux"]);
+            // bf16 ships on every platform from the MLX bundle; the packed tiers are split per OS:
+            // MLX on macOS, the Candle twin on Windows/Linux, so each host installs one row per tier.
+            let expected_platforms = match (repo, tier) {
+                (_, "bf16") => serde_json::json!(["macos", "windows", "linux"]),
+                ("SceneWorks/ltx-2.5-mlx", _) => serde_json::json!(["macos"]),
+                _ => serde_json::json!(["windows", "linux"]),
+            };
             assert_eq!(
                 row["platforms"].as_array().expect("tier has platforms"),
                 expected_platforms.as_array().expect("expected platforms")

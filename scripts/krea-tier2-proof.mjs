@@ -16,7 +16,19 @@ export const KREA_SUITE = "krea-scoped-acceptance";
 export const KREA_HF_ORIGIN = "https://huggingface.co";
 export const KREA_BASE_APP = "2aa525dfb2fb1ab889bd6a15f80c0a0cc1df1e2d";
 export const KREA_BASE_ENGINE = "e86b8d5fc493c16b2d9d852e0c9ecbdefee58294";
-const RAW = { repo: "SceneWorks/krea-2-raw-mlx", revision: "b88090c79762ba34b1de23a892da239eb76962e4" };
+// The pinned q4 Raw tier each lane installs (SW-7285): the MLX re-host on a Mac, its Candle-native
+// GGML twin on CUDA (the catalog's windows/linux row, same tier tree, packed projections as GGML).
+const RAW_SOURCES = Object.freeze({
+  mlx: Object.freeze({ repo: "SceneWorks/krea-2-raw-mlx", revision: "b88090c79762ba34b1de23a892da239eb76962e4" }),
+  cuda: Object.freeze({ repo: "SceneWorks/krea-2-raw-candle", revision: "9c623a2cb4bca8f9e21e1f0f2406d15320e918a6" }),
+});
+export function kreaRawSource(backend) {
+  return backend === "mlx" ? RAW_SOURCES.mlx : RAW_SOURCES.cuda;
+}
+// The repository the worker RECORDS in a Raw render's `rawAdapterSettings.repo`: the family repo
+// (`model_repo` = the MODEL_TABLE default `SceneWorks/krea-2-raw-mlx`) on BOTH lanes. It is lineage
+// for the model, not the snapshot that loaded, so a CUDA render that read the twin still names it.
+const KREA_RAW_RECIPE_REPO = RAW_SOURCES.mlx.repo;
 export const COMPANION = Object.freeze({ repo: "SceneWorks/krea-2-turbo-mlx", revision: "d009674080cc1bccf2b629d834c34bf5eccdb723" });
 const COMFY = { repo: "Comfy-Org/Krea-2", revision: "952f49d49653cb42e7d6cf7cbfad74738073ec7d" };
 export const KREA_RAW_ADAPTER = Object.freeze({ ...COMFY, file: "loras/krea2_darkbrush.safetensors", bytes: 469291992, sha256: "f47c4316dd93af66e0518c93b582f459571d4925b519133770c73a52cd5db7c6" });
@@ -75,7 +87,8 @@ function tierEntries(evidence, source, tier, sharedOnly) {
 
 export function kreaAssetInventory(evidence, routes) {
   return [
-    ...(routes.some(({ proof }) => proof === "raw") ? [...tierEntries(evidence, RAW, "q4", false), KREA_RAW_ADAPTER] : []),
+    ...routes.filter(({ proof }) => proof === "raw").slice(0, 1)
+      .flatMap((route) => [...tierEntries(evidence, kreaRawSource(route.backend), "q4", false), KREA_RAW_ADAPTER]),
     ...(routes.some(({ proof }) => proof === "hires") ? [...tierEntries(evidence, COMPANION, "bf16", true), CHECKPOINT] : []),
   ];
 }
@@ -286,7 +299,7 @@ export async function assertStagedKreaAssets(hub, price, inventory) {
 }
 
 export function assertKreaCatalogRows(route, rows, evidence) {
-  const source = route.proof === "raw" ? RAW : COMPANION;
+  const source = route.proof === "raw" ? kreaRawSource(route.backend) : COMPANION;
   assert.equal(rows.required.length, 1);
   assert.equal(keyOf(rows.required[0]), keyOf(source), `public catalog no longer binds the exact ${route.model} snapshot`);
   return { tier: route.tier, optional: [], required: kreaAssetInventory(evidence, [route]).map((row) => ({ ...row, files: [row.file] })) };
@@ -547,7 +560,7 @@ function publicKreaRawAsset(sidecar, route, adapterImport, dataRoot) {
 
 function hydratedKreaRawRecipe(recipe) {
   const raw = recipe?.rawAdapterSettings;
-  assert.equal(raw?.repo, RAW.repo);
+  assert.equal(raw?.repo, KREA_RAW_RECIPE_REPO);
   // Asset history upgrades the recipe's options: "repo" is retained and mirrored to "modelRepo".
   assert.ok(!Object.hasOwn(raw, "modelRepo") || raw.modelRepo === raw.repo, "Raw repo aliases must agree");
   return { ...recipe, rawAdapterSettings: { ...raw, modelRepo: raw.repo } };
@@ -559,7 +572,7 @@ function kreaRawShareLoras(route) {
 
 function assertKreaRawSampling(raw, route) {
   assert.equal(raw?.realModelInference, true);
-  assert.equal(raw.repo, RAW.repo);
+  assert.equal(raw.repo, KREA_RAW_RECIPE_REPO);
   assert.equal(raw.samplingRegime, "krea_2_raw_multiphase");
   assert.equal(raw.multiPhase, true);
   assert.equal(raw.mlxQuantize, 4);

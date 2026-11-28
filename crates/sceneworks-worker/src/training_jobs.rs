@@ -2073,6 +2073,45 @@ fn preflight_latent_perceptual(
 /// same pinned revision), E-LatentLPIPS's family weights. A missing checkpoint is refused naming
 /// the catalog model to install; nothing is downloaded mid-job. Off (the default) leaves the
 /// config untouched.
+/// The installed FLUX.2 VAE the VAE anchor loads: the `flux2_vae` component or any FLUX.2 [dev]
+/// tier's `vae/`, which is the same float VAE in every tier. The MLX re-host's tiers are probed at
+/// its pinned revision (the component install, and any MLX tier already on disk); SW-7285 adds the
+/// packed q8/q4 tiers this OS installs from the Candle-native GGML twin — byte-identical `vae/` at
+/// the twin row's own pin — so a twin-only FLUX.2 [dev] install off-Mac satisfies the anchor
+/// instead of failing closed on the MLX re-host it never downloaded.
+#[cfg(native_lane)]
+fn installed_flux2_vae_dir(data_dir: &std::path::Path, os: &str) -> Option<PathBuf> {
+    use sceneworks_core::training::latent_perceptual::{FLUX2_VAE_MODEL, FLUX2_VAE_TIER_DIRS};
+    const WEIGHTS: &str = "diffusion_pytorch_model.safetensors";
+    let mlx = crate::model_jobs::huggingface_pinned_snapshot_dir(
+        data_dir,
+        FLUX2_VAE_MODEL.repo,
+        FLUX2_VAE_MODEL.revision,
+    );
+    let roots = crate::platform_tier_roots::TierRoots::for_builtin(
+        data_dir,
+        "flux2_dev",
+        os,
+        FLUX2_VAE_MODEL.repo,
+        mlx.clone(),
+    );
+    let mlx_dirs = mlx
+        .iter()
+        .flat_map(|snapshot| {
+            FLUX2_VAE_TIER_DIRS
+                .iter()
+                .map(move |dir| snapshot.join(dir))
+        })
+        .collect::<Vec<_>>();
+    let twin_dirs = sceneworks_core::model_artifacts::platform_tiers::PLATFORM_SPLIT_TIERS
+        .iter()
+        .filter_map(|tier| roots.dir(tier, tier).map(|dir| dir.join("vae")));
+    mlx_dirs
+        .into_iter()
+        .chain(twin_dirs)
+        .find(|dir| dir.join(WEIGHTS).is_file())
+}
+
 #[cfg(native_lane)]
 fn apply_latent_perceptual_resolved(
     settings: &Settings,
@@ -2080,9 +2119,7 @@ fn apply_latent_perceptual_resolved(
     config: &mut TrainingConfig,
     options: &sceneworks_core::resolved_options::TrainingExecutionOptions,
 ) -> WorkerResult<()> {
-    use sceneworks_core::training::latent_perceptual::{
-        LatentLossSettings, FLUX2_VAE_MODEL, FLUX2_VAE_TIER_DIRS,
-    };
+    use sceneworks_core::training::latent_perceptual::{LatentLossSettings, FLUX2_VAE_MODEL};
     let (vae_anchor, latent_lpips) = (&options.vae_anchor, &options.latent_lpips);
     if vae_anchor.is_none() && latent_lpips.is_none() {
         return Ok(());
@@ -2122,18 +2159,8 @@ fn apply_latent_perceptual_resolved(
             }
             path
         } else {
-            crate::model_jobs::huggingface_pinned_snapshot_dir(
-                &settings.data_dir,
-                FLUX2_VAE_MODEL.repo,
-                FLUX2_VAE_MODEL.revision,
-            )
-            .and_then(|snapshot| {
-                FLUX2_VAE_TIER_DIRS
-                    .iter()
-                    .map(|tier| snapshot.join(tier))
-                    .find(|dir| dir.join("diffusion_pytorch_model.safetensors").is_file())
-            })
-            .ok_or_else(|| not_installed(&FLUX2_VAE_MODEL, "The VAE anchor loss"))?
+            installed_flux2_vae_dir(&settings.data_dir, crate::platform_tier_roots::worker_os())
+                .ok_or_else(|| not_installed(&FLUX2_VAE_MODEL, "The VAE anchor loss"))?
         };
         config.vae_anchor = gen_core::VaeAnchorConfig {
             schedule: schedule(va),
@@ -8115,6 +8142,65 @@ mod tests {
     /// checkpoints are refused naming the model; off leaves the config untouched. Mutations: resolve
     /// the VAE with the unpinned revision ⇒ the wrong-revision case resolves ⇒ red; map Z-Image to
     /// the SDXL weights ⇒ the resolution names the wrong model ⇒ red.
+    /// SW-7285: off-Mac a FLUX.2 [dev] install may hold only the Candle-native GGML twin's packed
+    /// tier; its byte-identical `vae/` serves the VAE anchor at the twin row's pin. macOS never reads
+    /// the twin, and the MLX re-host (component or tier) is still preferred where it is installed.
+    #[cfg(all(native_lane, not(target_os = "macos")))]
+    #[test]
+    fn flux2_vae_anchor_reads_the_candle_twin_tier_off_mac() {
+        use sceneworks_core::training::latent_perceptual::FLUX2_VAE_MODEL;
+        let dir = tempfile::tempdir().expect("tempdir");
+        let hub = dir.path().join("cache").join("huggingface").join("hub");
+        let _env = crate::test_env::EnvVars::set(&[
+            ("HF_HUB_CACHE", hub.to_str().unwrap()),
+            ("HUGGINGFACE_HUB_CACHE", ""),
+            ("HF_HOME", ""),
+        ]);
+        let settings = test_settings(dir.path());
+        let os = crate::platform_tier_roots::worker_os();
+        let canon = |p: &Path| std::fs::canonicalize(p).unwrap();
+        let twin = sceneworks_core::model_artifacts::platform_tiers::builtin_platform_tier_source(
+            "flux2_dev",
+            "q4",
+            os,
+            FLUX2_VAE_MODEL.repo,
+        )
+        .expect("flux2_dev q4 is twinned off-Mac");
+        assert_eq!(twin.repo, "SceneWorks/flux2-dev-candle");
+        assert_eq!(installed_flux2_vae_dir(&settings.data_dir, os), None);
+        // A twin snapshot at any other revision is not the installed row.
+        fake_snapshot(
+            &hub,
+            &twin.repo,
+            "0123456789abcdef0123456789abcdef01234567",
+            "q4/vae/diffusion_pytorch_model.safetensors",
+        );
+        assert_eq!(installed_flux2_vae_dir(&settings.data_dir, os), None);
+
+        let twin_snapshot = fake_snapshot(
+            &hub,
+            &twin.repo,
+            &twin.revision,
+            "q4/vae/diffusion_pytorch_model.safetensors",
+        );
+        assert_eq!(
+            installed_flux2_vae_dir(&settings.data_dir, os).map(|dir| canon(&dir)),
+            Some(canon(&twin_snapshot.join("q4").join("vae")))
+        );
+        assert_eq!(installed_flux2_vae_dir(&settings.data_dir, "macos"), None);
+
+        let mlx = fake_snapshot(
+            &hub,
+            FLUX2_VAE_MODEL.repo,
+            FLUX2_VAE_MODEL.revision,
+            "bf16/vae/diffusion_pytorch_model.safetensors",
+        );
+        assert_eq!(
+            installed_flux2_vae_dir(&settings.data_dir, os).map(|dir| canon(&dir)),
+            Some(canon(&mlx.join("bf16").join("vae")))
+        );
+    }
+
     #[cfg(native_lane)]
     #[test]
     fn latent_perceptual_losses_map_schedules_and_resolve_installed_aux_models() {

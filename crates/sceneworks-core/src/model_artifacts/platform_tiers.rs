@@ -177,8 +177,14 @@ pub fn builtin_tier_repo_revision(
         .unwrap_or_else(|| (base_repo.to_owned(), base_revision.to_owned()))
 }
 
+/// The repo suffixes a Candle-native twin of `<stem>-mlx` may carry: `<stem>-candle`, or — where an
+/// older MLX-affine `<stem>-candle` re-host already existed (Wan 2.2) — the GGML successor
+/// `<stem>-candle-ggml`. Longest first, so `-candle-ggml` never reads as a `-candle` stem.
+pub const CANDLE_TWIN_SUFFIXES: [&str; 2] = ["-candle-ggml", "-candle"];
+
 /// The `(MLX re-host, Candle twin)` repo pairs an entry platform-splits: every packed-tier row whose
-/// repo is `<stem>-candle` while a packed-tier row of the same entry comes from `<stem>-mlx`. Sorted,
+/// repo is `<stem>-candle` (or `<stem>-candle-ggml`, [`CANDLE_TWIN_SUFFIXES`]) while a packed-tier
+/// row of the same entry comes from `<stem>-mlx`. Sorted,
 /// deduplicated. Empty for an entry with no twin (including Candle-only families such as YuE, whose
 /// `-candle` rows have no MLX counterpart).
 pub fn candle_twin_repo_pairs(entry: &Value) -> Vec<(String, String)> {
@@ -197,7 +203,9 @@ pub fn candle_twin_repo_pairs(entry: &Value) -> Vec<(String, String)> {
     packed_repos
         .iter()
         .filter_map(|repo| {
-            let stem = repo.strip_suffix("-candle")?;
+            let stem = CANDLE_TWIN_SUFFIXES
+                .iter()
+                .find_map(|suffix| repo.strip_suffix(suffix))?;
             let mlx = format!("{stem}-mlx");
             packed_repos
                 .contains(mlx.as_str())
@@ -471,32 +479,32 @@ mod tests {
             (
                 "flux2_dev",
                 "flux2-dev",
-                "99294f2180f9c30e1976188ea26084e08e7c9065",
+                "3ef72cdf3a7e767e83672f7e7d833989bd98f0d4",
             ),
             (
                 "qwen_image",
                 "qwen-image",
-                "ba0e083dd818df564d2b5eb56f775858d512f094",
+                "574b223f0461219e347f399aa62cf9eec430fbfb",
             ),
             (
                 "qwen_image_edit_2511",
                 "qwen-image-edit-2511",
-                "decd173ca654ae367231e3f08cadcad62a0d0d7f",
+                "c8cb2566415852b1f3c9929b3462b3e828e49b5f",
             ),
             (
                 "qwen_image_edit_2511_lightning",
                 "qwen-image-edit-2511",
-                "decd173ca654ae367231e3f08cadcad62a0d0d7f",
+                "c8cb2566415852b1f3c9929b3462b3e828e49b5f",
             ),
             (
                 "flux_dev",
                 "flux1-dev",
-                "e5143de7ae08d6d9d16639d376c862b0bb731aaa",
+                "19e03f6b9fde0c80613c9fa3d221d92cd2be2f53",
             ),
             (
                 "pulid_flux_dev",
                 "flux1-dev",
-                "e5143de7ae08d6d9d16639d376c862b0bb731aaa",
+                "19e03f6b9fde0c80613c9fa3d221d92cd2be2f53",
             ),
             (
                 "flux_schnell",
@@ -506,7 +514,7 @@ mod tests {
             (
                 "flux2_klein_9b_kv",
                 "flux2-klein-9b-kv",
-                "c86c6e1cd7d9b4d5d6783c0680c61061ddd44527",
+                "e7fe8e0a5afe29d69bc1b684d666dfbd0e1d393e",
             ),
             (
                 "krea_2_turbo",
@@ -521,9 +529,9 @@ mod tests {
             (
                 "scail2_14b",
                 "scail2",
-                "b813a5922619c768fd84226143d481ea20657ce2",
+                "b091ec1e6b8e528b55707d4dc88c4f49a4c1ae6e",
             ),
-            ("lens", "lens", "42447b435b780d1f19ee65809afc530b8b62405b"),
+            ("lens", "lens", "f75a41b4c8ee010d8b0bfc94a1a9231628c0d3e6"),
             (
                 "lens_turbo",
                 "lens-turbo",
@@ -532,17 +540,48 @@ mod tests {
             (
                 "sd3_5_large",
                 "sd3.5-large",
-                "dcd575d1e360cba23a41d097297d287192476edc",
+                "4924caaf5648ea61562a6e9bdd780d7b4bfc1426",
             ),
             (
                 "sd3_5_large_turbo",
                 "sd3.5-large-turbo",
-                "7aedbd5e4f9b4f81e0aacb533b201c9c5c767d66",
+                "478ff0921a9170e8d9ced8d53023ad9fba97530c",
             ),
             (
                 "sd3_5_medium",
                 "sd3.5-medium",
-                "098bb70d214dc5060d4180e46a8308db2c55463a",
+                "546b11d6e36a74caa8bf0add74fa2e31af861406",
+            ),
+            // SW-7285 wave 2.
+            (
+                "qwen_image_2_1",
+                "qwen-image-2-1",
+                "2add6a6358b5e4fdd2bb4f39b09166b6a09934ba",
+            ),
+            (
+                "qwen_image_2_1_turbo",
+                "qwen-image-2-1-turbo",
+                "61ce0852674b911d00ea1d372f97c3cee3a29945",
+            ),
+            (
+                "ltx_2_5",
+                "ltx-2.5",
+                "7ff1e7230bb555f37c55cd55a343e51289e3897e",
+            ),
+            (
+                "ltx_2_3",
+                "ltx-2.3",
+                "b308ef3423d6320f325a2ef52333e7c2f7fc6591",
+            ),
+            (
+                "ideogram_4",
+                "ideogram-4",
+                "67ac436b1e5d9f59ce75921e3d7f4dced8d02473",
+            ),
+            (
+                "ideogram_4_turbo",
+                "ideogram-4",
+                "67ac436b1e5d9f59ce75921e3d7f4dced8d02473",
             ),
         ];
         for (model_id, stem, revision) in twins {
@@ -567,6 +606,44 @@ mod tests {
                     builtin_platform_tier_source(model_id, "bf16", os, &mlx),
                     None,
                     "{model_id} bf16 {os}"
+                );
+            }
+        }
+        // Wan 2.2's GGML twins succeed the older MLX-affine `-candle` re-hosts: off-Mac q4/q8 bind
+        // `<stem>-candle-ggml`, and nothing resolves the superseded `<stem>-candle` any more.
+        for (model_id, stem, revision) in [
+            (
+                "wan_2_2",
+                "wan2.2-ti2v-5b",
+                "45cd1dabd86292ae99101302c561205718cbdfc4",
+            ),
+            (
+                "wan_2_2_t2v_14b",
+                "wan2.2-t2v-a14b",
+                "4593ce24df61a6232754725187f2a4087ba3e43d",
+            ),
+            (
+                "wan_2_2_i2v_14b",
+                "wan2.2-i2v-a14b",
+                "9333bd5da34230b050b0efbfa9e497939c3eda72",
+            ),
+        ] {
+            let mlx = format!("SceneWorks/{stem}-mlx");
+            for tier in ["q4", "q8"] {
+                for os in ["windows", "linux"] {
+                    assert_eq!(
+                        builtin_tier_repo_revision(model_id, tier, os, &mlx, "rev"),
+                        (
+                            format!("SceneWorks/{stem}-candle-ggml"),
+                            revision.to_owned()
+                        ),
+                        "{model_id} {tier} {os}"
+                    );
+                }
+                assert_eq!(
+                    builtin_platform_tier_source(model_id, tier, "macos", &mlx),
+                    None,
+                    "{model_id} {tier} macos"
                 );
             }
         }
@@ -642,6 +719,24 @@ mod tests {
                        "q4-full/model-*.safetensors"], "default": true,
              "platforms": ["windows", "linux"]},
         ]});
+        assert_eq!(candle_twin_violations(&entry), Vec::<String>::new());
+    }
+
+    #[test]
+    fn a_ggml_successor_repo_is_the_twin_of_its_mlx_stem() {
+        let entry = json!({"id": "wan", "downloads": [
+            {"provider": "huggingface", "variant": "q4", "repo": "SceneWorks/wan-mlx", "revision": MLX_REV,
+             "files": ["q4/*"], "default": true, "platforms": ["macos"]},
+            {"provider": "huggingface", "variant": "q4", "repo": "SceneWorks/wan-candle-ggml",
+             "revision": CANDLE_REV, "files": ["q4/*"], "default": true, "platforms": ["windows", "linux"]},
+        ]});
+        assert_eq!(
+            candle_twin_repo_pairs(&entry),
+            vec![(
+                "SceneWorks/wan-mlx".to_owned(),
+                "SceneWorks/wan-candle-ggml".to_owned()
+            )]
+        );
         assert_eq!(candle_twin_violations(&entry), Vec::<String>::new());
     }
 

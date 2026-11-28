@@ -10,8 +10,8 @@ import { createHash } from "node:crypto";
 import { fileURLToPath } from "node:url";
 
 import {
-  ANCHOR_PLAN_SCHEMA, ANCHOR_STRATEGY, HARNESS_VERSION, LTX25_CAPTURE_REPOSITORY,
-  LTX25_CAPTURE_REVISION, SCHEMA_VERSION, atomicWrite, canonicalJson, captureAnchor,
+  ANCHOR_PLAN_SCHEMA, ANCHOR_STRATEGY, HARNESS_VERSION, LTX25_CANDLE_TWIN_REPOSITORY,
+  LTX25_CANDLE_TWIN_REVISION, LTX25_CAPTURE_REPOSITORY, LTX25_CAPTURE_REVISION, SCHEMA_VERSION, atomicWrite, canonicalJson, captureAnchor,
   projectPhaseMetricsToSchemaV5,
   evidenceSemantics, logicalCaseId, parseAnchorKey, planAnchor, planAnchors, recordId,
   ANCHOR_REGIMES, baseAnchorKey, ENGINES_THAT_ALWAYS_STAGE,
@@ -2588,6 +2588,55 @@ async function runLaneCapture({ plan, key, closureDigestFor, onProviderInvocatio
     onProviderInvocation,
   });
 }
+
+// SW-7285: a Candle q4/q8 LTX-2.5 capture binds its tier tree in the Candle-native GGML twin and the
+// enhancer / refinement LoRA in the MLX bundle; the provider is handed the twin's identity.
+test("an LTX-2.5 Candle q4/q8 capture binds its tier root in the Candle twin snapshot", async () => {
+  const plan = JSON.parse(
+    await readFile(new URL("../config/memory-calibration-plan.json", import.meta.url)),
+  );
+  const candleKeys = Object.keys(plan.anchors)
+    .filter((key) => key.startsWith("ltx_2_5:") && key.endsWith(":candle"));
+  const packedKeys = candleKeys.filter((key) => /:q[48]:/.test(key));
+  assert.ok(packedKeys.length > 0, "the plan declares LTX-2.5 Candle packed anchors");
+  const bundle = await ltx25FixtureSnapshot();
+  const cache = await mkdtemp(path.join(tmpdir(), "memory-ltx25-twin-"));
+  const twin = path.join(cache, "models--SceneWorks--ltx-2.5-candle", "snapshots", LTX25_CANDLE_TWIN_REVISION);
+  for (const variant of ["distilled", "dev"]) {
+    for (const tier of ["q4", "q8"]) {
+      const root = path.join(twin, variant, tier);
+      await mkdir(root, { recursive: true });
+      await writeFile(path.join(root, "split_model.json"), JSON.stringify({ variant, tier, storage: "ggml" }));
+      await writeFile(path.join(root, "transformer.safetensors"), `${variant}:${tier}:ggml`);
+      await writeFile(path.join(root, "vae_decoder.safetensors"), `${variant}:${tier}:conv`);
+      await writeFile(path.join(root, "vae_diffusion_decoder.safetensors"), `${variant}:${tier}:diffvae`);
+    }
+  }
+  const twinRoot = await realpath(twin);
+  for (const key of packedKeys) {
+    const planned = planAnchor(plan, key);
+    const prepared = await prepareLtx25CaptureArtifacts(bundle, [planned], undefined, twinRoot);
+    assert.equal(prepared.repository, LTX25_CANDLE_TWIN_REPOSITORY);
+    assert.equal(prepared.revision, LTX25_CANDLE_TWIN_REVISION);
+    assert.equal(prepared.enhancer.root, path.join(bundle, "enhancer"), "the enhancer stays in the MLX bundle");
+    const artifactKey = `${planned.target.transformerVariant}/${planned.target.tier}`;
+    const artifact = prepared.artifacts.get(artifactKey);
+    assert.equal(artifact.root, path.join(twinRoot, artifactKey));
+    const environment = ltx25ProviderEnvironment(prepared, planned, {});
+    assert.equal(environment.SCENEWORKS_LTX25_REPOSITORY, LTX25_CANDLE_TWIN_REPOSITORY);
+    assert.equal(environment.SCENEWORKS_LTX25_ROOT, artifact.root);
+  }
+  // The twin root is refused for an MLX capture, and a root that is not the pinned twin is refused.
+  const mlxKey = Object.keys(plan.anchors).find((key) => key.startsWith("ltx_2_5:q4") && key.endsWith(":mlx"));
+  await assert.rejects(
+    prepareLtx25CaptureArtifacts(bundle, [planAnchor(plan, mlxKey)], undefined, twinRoot),
+    /binds only a Candle q4\/q8/,
+  );
+  await assert.rejects(
+    prepareLtx25CaptureArtifacts(bundle, [planAnchor(plan, packedKeys[0])], undefined, bundle),
+    /ltx-2\.5-candle\/snapshots/,
+  );
+});
 
 test("the LTX-2.5 snapshot driver binds the anchor's nested root to an exact inventory", async () => {
   const downloadEvidence = JSON.parse(

@@ -20541,14 +20541,21 @@ async fn qwen_image_2_1_turbo_is_listed_with_its_defaults_tiers_and_licence_gate
     )
     .await;
     assert_eq!(status, StatusCode::CREATED, "{job}");
-    assert_eq!(
-        job["payload"]["repo"], "SceneWorks/qwen-image-2-1-turbo-mlx",
-        "{job}"
-    );
-    assert_eq!(
-        job["payload"]["revision"], "9095dfbbb7e3edc753fbeb6bde8b92e0cf803912",
-        "{job}"
-    );
+    // SW-7285: the packed default installs from the row THIS host carries — the MLX re-host on
+    // macOS, its Candle-native GGML twin on Windows/Linux.
+    let (default_repo, default_revision) = if cfg!(target_os = "macos") {
+        (
+            "SceneWorks/qwen-image-2-1-turbo-mlx",
+            "9095dfbbb7e3edc753fbeb6bde8b92e0cf803912",
+        )
+    } else {
+        (
+            "SceneWorks/qwen-image-2-1-turbo-candle",
+            "61ce0852674b911d00ea1d372f97c3cee3a29945",
+        )
+    };
+    assert_eq!(job["payload"]["repo"], default_repo, "{job}");
+    assert_eq!(job["payload"]["revision"], default_revision, "{job}");
     assert_eq!(job["payload"]["files"], json!(["q4/*"]), "{job}");
 }
 

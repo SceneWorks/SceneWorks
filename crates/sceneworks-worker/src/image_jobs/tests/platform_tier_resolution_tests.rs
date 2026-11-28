@@ -209,7 +209,7 @@ fn standard_tier_family_reads_packed_tiers_from_the_os_twin_and_bf16_from_mlx() 
     let published_revision = revision_of(&published, CANDLE, "q4");
     assert_eq!(
         published_revision,
-        "ba0e083dd818df564d2b5eb56f775858d512f094"
+        "574b223f0461219e347f399aa62cf9eec430fbfb"
     );
     let published_q4 = hub.stage(CANDLE, &published_revision, "q4", weights);
     assert_resolves(
@@ -317,7 +317,7 @@ fn qwen_image_2_1_split_tiers_read_the_os_twin_row() {
     const CANDLE: &str = "SceneWorks/qwen-image-2-1-candle";
     let hub = Hub::new();
     let settings = hub.settings();
-    let shipped = shipped_entry("qwen_image_2_1");
+    let shipped = untwinned(shipped_entry("qwen_image_2_1"), MLX, CANDLE);
     let mlx_revision = revision_of(&shipped, MLX, "q4");
     let stage_packed = |repo: &str, revision: &str, tier: &str| {
         let dir = hub.stage(repo, revision, tier, "transformer/model.safetensors");

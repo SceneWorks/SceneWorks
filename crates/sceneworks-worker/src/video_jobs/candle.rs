@@ -1742,11 +1742,19 @@ pub(super) const WAN_COMFYUI_T2V_ENGINE: &str = "wan2_2_t2v_14b";
 #[cfg(all(not(target_os = "macos"), feature = "backend-candle"))]
 const WAN_COMFYUI_CANDLE_ADAPTER: &str = "candle_wan_comfyui";
 
-/// The resident Wan2.2 T2V-A14B snapshot repo supplying the dense UMT5 TE / VAE / tokenizer (the
+/// The resident Wan2.2 T2V-A14B snapshot repos supplying the dense UMT5 TE / VAE / tokenizer (the
 /// experts are read from the ComfyUI tree). Any complete tier subdir serves — the TE/VAE stay dense
 /// across tiers; only the transformer (which we don't use here) is quantized.
+///
+/// SW-7285: the catalog now installs the GGML successor `-candle-ggml` off-Mac, whose TE/VAE/
+/// tokenizer are byte-identical to the superseded MLX-affine `-candle` re-host. The current repo is
+/// probed first; an install that predates the switch still serves from the legacy repo, because
+/// this lane never reads the (differently packed) transformer from either.
 #[cfg(all(not(target_os = "macos"), feature = "backend-candle"))]
-const WAN_COMFYUI_SNAPSHOT_REPO: &str = "SceneWorks/wan2.2-t2v-a14b-candle";
+const WAN_COMFYUI_SNAPSHOT_REPOS: &[&str] = &[
+    "SceneWorks/wan2.2-t2v-a14b-candle-ggml",
+    "SceneWorks/wan2.2-t2v-a14b-candle",
+];
 
 /// Tier subdirs probed for the dense TE/VAE/tokenizer (first fully-present tree wins).
 #[cfg(all(not(target_os = "macos"), feature = "backend-candle"))]
@@ -1979,9 +1987,10 @@ fn resolve_plan_backed_wan_comfyui_paths(
     let Some(snapshot_dir) = wan_comfyui_snapshot_dir(settings) else {
         return Err(WorkerError::InvalidPayload(format!(
             "[checkpoint-plan:missing-component] a compiled Wan checkpoint needs the UMT5 encoder, \
-             VAE and tokenizer from a resident {WAN_COMFYUI_SNAPSHOT_REPO} tier, which a ComfyUI \
+             VAE and tokenizer from a resident {} tier, which a ComfyUI \
              expert pair does not ship — install Wan 2.2 T2V from the Model Manager, then run this \
-             checkpoint again"
+             checkpoint again",
+            WAN_COMFYUI_SNAPSHOT_REPOS[0]
         )));
     };
     let high = plan
@@ -2020,20 +2029,22 @@ fn resolve_plan_backed_wan_comfyui_paths(
     }))
 }
 
-/// The first fully-present `SceneWorks/wan2.2-t2v-a14b-candle` tier, or `None`. One probe, both
+/// The first fully-present tier of [`WAN_COMFYUI_SNAPSHOT_REPOS`] (current repo first), or `None`. One probe, both
 /// routes — the catalog scan answers `Ok(None)` ("not this lane's"), the plan route answers with a
 /// typed refusal, because a plan-backed checkpoint has already been claimed.
 #[cfg(all(not(target_os = "macos"), feature = "backend-candle"))]
 fn wan_comfyui_snapshot_dir(settings: &Settings) -> Option<PathBuf> {
-    let root = huggingface_snapshot_dir(&settings.data_dir, WAN_COMFYUI_SNAPSHOT_REPO)?;
-    WAN_COMFYUI_SNAPSHOT_TIERS
-        .iter()
-        .map(|tier| root.join(tier))
-        .find(|dir| {
-            dir.join("text_encoder").is_dir()
-                && dir.join("vae").is_dir()
-                && dir.join("tokenizer").join("tokenizer.json").is_file()
-        })
+    WAN_COMFYUI_SNAPSHOT_REPOS.iter().find_map(|repo| {
+        let root = huggingface_snapshot_dir(&settings.data_dir, repo)?;
+        WAN_COMFYUI_SNAPSHOT_TIERS
+            .iter()
+            .map(|tier| root.join(tier))
+            .find(|dir| {
+                dir.join("text_encoder").is_dir()
+                    && dir.join("vae").is_dir()
+                    && dir.join("tokenizer").join("tokenizer.json").is_file()
+            })
+    })
 }
 
 /// True when this is a candle-runnable in-place ComfyUI Wan2.2 T2V job: an `external_base_*` model whose
@@ -2177,7 +2188,7 @@ pub(super) async fn generate_candle_wan_comfyui(
         )),
         ..VideoGenInput::default()
     };
-    let raw_settings = candle_video_raw_settings(request, WAN_COMFYUI_SNAPSHOT_REPO);
+    let raw_settings = candle_video_raw_settings(request, WAN_COMFYUI_SNAPSHOT_REPOS[0]);
     let decoded = generate_video(
         api,
         settings,
@@ -3283,7 +3294,7 @@ mod plan_backed_wan_tests {
         std::fs::write(path, bytes).unwrap();
     }
 
-    /// Plant a resident `SceneWorks/wan2.2-t2v-a14b-candle` tier inside `data_dir`'s Hugging Face
+    /// Plant a resident `SceneWorks/wan2.2-t2v-a14b-candle-ggml` tier inside `data_dir`'s Hugging Face
     /// cache, and PIN the cache-location env vars at it until the returned guard drops.
     ///
     /// Both halves are required, and the second is the one the fixture was missing.
@@ -3301,7 +3312,7 @@ mod plan_backed_wan_tests {
     #[must_use = "the env pin lives only as long as the guard; bind it for the whole test body"]
     fn resident_wan_snapshot(data_dir: &Path) -> crate::test_env::EnvVars {
         let hub = data_dir.join("cache").join("huggingface").join("hub");
-        let repo = hub.join("models--SceneWorks--wan2.2-t2v-a14b-candle");
+        let repo = hub.join("models--SceneWorks--wan2.2-t2v-a14b-candle-ggml");
         // A deliberately NON-hex snapshot name: `discover_installed_snapshot_path` resolves a
         // mutable name by a direct `is_dir()`, while a 40-hex one re-enters the lease-aware
         // `discover_snapshot` — a dependency this fixture has no reason to take on.
@@ -3598,5 +3609,44 @@ mod safetensors_header_tests {
         assert_eq!(wan_expert_in_channels(&path), None);
         std::fs::write(&path, 0_u64.to_le_bytes()).unwrap();
         assert_eq!(wan_expert_in_channels(&path), None);
+    }
+}
+
+/// SW-7285: the ComfyUI Wan lane's dense TE/VAE/tokenizer come from the GGML successor the catalog
+/// installs off-Mac, and an install of the superseded MLX-affine re-host still serves them.
+#[cfg(all(test, not(target_os = "macos"), feature = "backend-candle"))]
+mod wan_comfyui_snapshot_repo_tests {
+    use super::*;
+
+    fn plant(hub: &Path, repo_dir: &str) -> PathBuf {
+        let repo = hub.join(repo_dir);
+        let tier = repo.join("snapshots").join("resident").join("q8");
+        for component in ["text_encoder", "vae", "tokenizer"] {
+            std::fs::create_dir_all(tier.join(component)).unwrap();
+        }
+        std::fs::write(tier.join("tokenizer").join("tokenizer.json"), b"{}").unwrap();
+        std::fs::create_dir_all(repo.join("refs")).unwrap();
+        std::fs::write(repo.join("refs").join("main"), b"resident").unwrap();
+        tier
+    }
+
+    #[test]
+    fn the_ggml_repo_wins_and_a_legacy_install_still_serves() {
+        let data = tempfile::tempdir().unwrap();
+        let hub = data.path().join("hub");
+        let _env = crate::test_env::EnvVars::set(&[
+            ("HF_HUB_CACHE", hub.to_str().unwrap()),
+            ("HUGGINGFACE_HUB_CACHE", ""),
+            ("HF_HOME", ""),
+        ]);
+        let settings = Settings {
+            data_dir: data.path().to_path_buf(),
+            ..crate::test_env::offline_settings()
+        };
+        assert_eq!(wan_comfyui_snapshot_dir(&settings), None);
+        let legacy = plant(&hub, "models--SceneWorks--wan2.2-t2v-a14b-candle");
+        assert_eq!(wan_comfyui_snapshot_dir(&settings), Some(legacy));
+        let current = plant(&hub, "models--SceneWorks--wan2.2-t2v-a14b-candle-ggml");
+        assert_eq!(wan_comfyui_snapshot_dir(&settings), Some(current));
     }
 }

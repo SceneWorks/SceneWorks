@@ -1900,7 +1900,7 @@ mod qwen_edit_tier_reconcile_tests {
     #[test]
     fn optimized_recipe_certification_binds_the_candle_twin_off_mac() {
         const TWIN_REPO: &str = "SceneWorks/qwen-image-edit-2511-candle";
-        const TWIN_REVISION: &str = "decd173ca654ae367231e3f08cadcad62a0d0d7f";
+        const TWIN_REVISION: &str = "c8cb2566415852b1f3c9929b3462b3e828e49b5f";
         let _env = crate::test_env::EnvVars::set(&[
             ("HF_HUB_CACHE", ""),
             ("HUGGINGFACE_HUB_CACHE", ""),

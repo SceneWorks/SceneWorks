@@ -14,7 +14,7 @@ import {
 import {
   KREA_SUITE, KREA_BASE_APP, KREA_BASE_ENGINE, KREA_RAW_ADAPTER, KREA_RAW_LORA, CHECKPOINT, LINKED_MODEL, assertKreaEvents,
   assertKreaImportStamp, assertKreaEnhancementRefused, assertKreaOutput, assertKreaRawAdapterFactors, importKreaRawAdapter, kreaRoutes,
-  kreaAssetInventory, kreaExpectedStepEvents, kreaPerformance, kreaRawOutputDiagnostics, kreaSnapshotFile, openKreaEvents, priceKreaAssets, stageKreaAssets,
+  kreaAssetInventory, kreaExpectedStepEvents, kreaPerformance, kreaRawOutputDiagnostics, kreaRawSource, kreaSnapshotFile, openKreaEvents, priceKreaAssets, stageKreaAssets,
 } from "./krea-tier2-proof.mjs";
 
 const HEAD = "1".repeat(40);
@@ -266,6 +266,29 @@ test("pinned inventory preserves the Raw q4 tier, exact adapter and linked BF16 
   changed.find((model) => model.id === "krea_2_raw").downloads.find((row) => row.variant === "q4").revision = "1".repeat(40);
   const drifted = await planRoutes({ routes: [RAW], hubs: ["/missing"], baseCatalog: changed, headCatalog: changed, platform: "darwin", evidence });
   assert.match(drifted[0].skipReason, /exact krea_2_raw snapshot/);
+});
+
+// SW-7285: CUDA installs the Raw q4 tier from the Candle-native GGML twin, so the CUDA route binds
+// and stages that snapshot (same tier tree) while macOS keeps the MLX re-host.
+test("the CUDA Raw route binds the Candle twin q4 tier and macOS keeps the MLX re-host", async () => {
+  const evidence = await readPatternEvidence(".");
+  const catalog = await readCatalog(".");
+  const twin = { repo: "SceneWorks/krea-2-raw-candle", revision: "9c623a2cb4bca8f9e21e1f0f2406d15320e918a6" };
+  assert.deepEqual(kreaRawSource("cuda"), twin);
+  assert.deepEqual(kreaRawSource("mlx"), { repo: "SceneWorks/krea-2-raw-mlx", revision: "b88090c79762ba34b1de23a892da239eb76962e4" });
+  const [cudaRaw, cudaHires] = kreaRoutes("cuda");
+  const inventory = kreaAssetInventory(evidence, [cudaRaw, cudaHires]);
+  const rawTier = inventory.filter((item) => item.file.startsWith("q4/"));
+  assert.ok(rawTier.length > 0);
+  assert.ok(rawTier.every((item) => item.repo === twin.repo && item.revision === twin.revision), "CUDA stages the twin");
+  assert.ok(rawTier.some((item) => item.file.match(/^q4\/transformer\/.*\.safetensors$/)));
+  assert.equal(inventory.length, 23, "the twin mirrors the MLX tier tree file for file");
+  const macInventory = kreaAssetInventory(evidence, [RAW]);
+  assert.ok(macInventory.filter((item) => item.file.startsWith("q4/")).every((item) => item.repo === "SceneWorks/krea-2-raw-mlx"));
+  const plan = await planRoutes({ routes: [cudaRaw], hubs: ["Z:\\sw7285-missing-hub"], baseCatalog: catalog, headCatalog: catalog, platform: "win32", evidence });
+  assert.equal(plan[0].status, "skipped", JSON.stringify(plan[0]));
+  assert.ok(plan[0].rows?.required?.length > 0, plan[0].skipReason);
+  assert.ok(plan[0].rows.required.every((row) => row.repo !== "SceneWorks/krea-2-raw-mlx"), "CUDA never binds the MLX q4");
 });
 
 test("Darkbrush factors must be complete PEFT pairs and cannot include a merge-only bias", () => {

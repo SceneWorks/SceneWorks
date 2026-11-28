@@ -831,8 +831,19 @@ describe("qwen_image_2_1 tier surface", () => {
     return projected;
   }
 
-  const entry = manifestById.get("qwen_image_2_1");
+  // GET /models serves the rows THIS host installs (`retain_downloads_for_os`). SW-7285 platform-splits
+  // the packed q8/q4 rows (MLX re-host on macOS, Candle-native GGML twin off-Mac), so each host's
+  // projection is taken from its own narrowed entry — three tiers on every host.
+  const forHost = (raw, os) => ({
+    ...raw,
+    downloads: raw.downloads.filter(
+      (download) => !Array.isArray(download.platforms) || download.platforms.includes(os),
+    ),
+  });
+  const shipped = manifestById.get("qwen_image_2_1");
+  const entry = forHost(shipped, "macos");
   const qwenImage21 = projectTierShapes(entry);
+  const qwenImage21Windows = projectTierShapes(forHost(shipped, "windows"));
 
   it("is in the shipped catalog with three tier artifacts and no convert-at-install tiers", () => {
     // The facts the projection above rests on, asserted directly so a catalog change cannot slip
@@ -875,7 +886,7 @@ describe("qwen_image_2_1 tier surface", () => {
       { convRotEligible: true, nvfp4Eligible: true },
       { convRotEligible: false, nvfp4Eligible: false },
     ]) {
-      expect(allPossibleTiers(qwenImage21, options)).toEqual(["q4", "q8", "bf16"]);
+      expect(allPossibleTiers(qwenImage21Windows, options)).toEqual(["q4", "q8", "bf16"]);
     }
   });
 

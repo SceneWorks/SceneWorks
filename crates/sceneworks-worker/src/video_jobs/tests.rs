@@ -18195,8 +18195,29 @@ mod candle_video_label_tests {
             "createdAt": "2026-08-13T00:00:00Z", "updatedAt": "2026-08-13T00:00:00Z"
         }))
         .expect("job snapshot");
+        // The MLX bundle's cross-revision compatibility is exercised on an UNTWINNED entry (the
+        // pre-SW-7285 shape: no Candle twin rows, packed rows on every OS). The shipped catalog now
+        // routes off-Mac q8 to the Candle-native GGML twin, which
+        // `candle_ltx_packed_tiers_bind_the_os_candle_twin_row` covers.
+        let mut untwinned =
+            sceneworks_core::builtin_manifests::builtin_manifest("builtin.models.jsonc").unwrap()
+                ["models"]
+                .as_array()
+                .unwrap()
+                .iter()
+                .find(|entry| entry["id"] == "ltx_2_3")
+                .unwrap()
+                .clone();
+        let downloads = untwinned["downloads"].as_array_mut().unwrap();
+        downloads.retain(|row| row["repo"] != "SceneWorks/ltx-2.3-candle");
+        for row in downloads.iter_mut() {
+            if matches!(row["variant"].as_str(), Some("q4" | "q8")) {
+                row["platforms"] = json!(["macos", "windows", "linux"]);
+            }
+        }
         let q8 = request(json!({
-            "projectId": "p", "model": "ltx_2_3", "advanced": { "mlxQuantize": 8 }
+            "projectId": "p", "model": "ltx_2_3", "advanced": { "mlxQuantize": 8 },
+            "modelManifestEntry": untwinned,
         }));
 
         let cached = temp_env_vars(
@@ -23591,22 +23612,24 @@ fn sw7285_twinned_entry(model_id: &str, mlx_repo: &str, candle_repo: &str) -> Va
 }
 
 /// SW-7285 S1: the Candle LTX bundle binds the OS twin row for a packed tier (LTX-2.5 and 2.3), and
-/// keeps the immutable MLX bundle for bf16 and for the shipped untwinned catalog.
+/// keeps the immutable MLX bundle for bf16.
 #[cfg(all(not(target_os = "macos"), feature = "backend-candle"))]
 #[test]
 fn candle_ltx_packed_tiers_bind_the_os_candle_twin_row() {
-    for (model, engine, mlx, candle) in [
+    for (model, engine, mlx, candle, published_revision) in [
         (
             "ltx_2_5",
             "ltx_2_5_distilled",
             LTX25_BUNDLE_REPO,
             "SceneWorks/ltx-2.5-candle",
+            "7ff1e7230bb555f37c55cd55a343e51289e3897e",
         ),
         (
             "ltx_2_3",
             "ltx_2_3_distilled",
             LTX_BUNDLE_REPO,
             "SceneWorks/ltx-2.3-candle",
+            "b308ef3423d6320f325a2ef52333e7c2f7fc6591",
         ),
     ] {
         let twin = sw7285_twinned_entry(model, mlx, candle);
@@ -23636,11 +23659,17 @@ fn candle_ltx_packed_tiers_bind_the_os_candle_twin_row() {
             if let Some(source) = source {
                 assert_eq!(source.revision, "c0ffee0000000000000000000000000000000002");
             }
+            // The shipped catalog declares the published twin (SW-7285 wave 2): packed tiers bind
+            // it at its own pin; bf16 keeps the MLX bundle.
+            let published = candle_ltx_twin_source(&with(&shipped), engine);
             assert_eq!(
-                candle_ltx_twin_source(&with(&shipped), engine),
-                None,
-                "{model}"
+                published.as_ref().map(|source| source.repo.as_str()),
+                twinned.then_some(candle),
+                "{model} bits={bits} (shipped)"
             );
+            if let Some(source) = published {
+                assert_eq!(source.revision, published_revision, "{model}");
+            }
         }
         // A mismatched engine/model pair is never redirected.
         let eros = request(json!({
@@ -23708,7 +23737,7 @@ fn candle_scail2_packed_tiers_bind_the_os_candle_twin_row() {
             .to_string();
         assert!(
             shipped.contains(CANDLE)
-                && shipped.contains("b813a5922619c768fd84226143d481ea20657ce2"),
+                && shipped.contains("b091ec1e6b8e528b55707d4dc88c4f49a4c1ae6e"),
             "{shipped}"
         );
     }

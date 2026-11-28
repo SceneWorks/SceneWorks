@@ -4197,10 +4197,15 @@ pub(crate) fn training_base_model_status(
 /// target's `base_model_repo`). Qwen Image 2.1 ships bf16 as the upstream `Qwen/Qwen-Image-2.1`
 /// snapshot and q8/q4 as the `SceneWorks/qwen-image-2-1-mlx` re-host (epic 24107 S5), and its
 /// trainer runs only on the dense base (sc-24159; QLoRA is an epic non-goal). Pinned to the
-/// manifest by `quantized_generation_repos_match_the_manifest_tiers`.
+/// manifest by `quantized_generation_repos_match_the_manifest_tiers`. SW-7285: off-Mac those tiers
+/// install from the Candle-native GGML twin `SceneWorks/qwen-image-2-1-candle`, so an install of
+/// either re-host is a generation-tier install the "training tier missing" message must recognise.
 pub(crate) fn quantized_generation_repos(base_model: &str) -> &'static [&'static str] {
     match base_model {
-        "qwen_image_2_1" => &["SceneWorks/qwen-image-2-1-mlx"],
+        "qwen_image_2_1" => &[
+            "SceneWorks/qwen-image-2-1-candle",
+            "SceneWorks/qwen-image-2-1-mlx",
+        ],
         _ => &[],
     }
 }

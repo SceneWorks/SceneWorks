@@ -480,10 +480,32 @@ pub(super) fn ltx23_candle_load_plan(
         "SCENEWORKS_LTX_TEXT_ENCODER_ROOT",
     )?))
     .map_err(|error| format!("canonicalize SCENEWORKS_LTX_TEXT_ENCODER_ROOT: {error}"))?;
+    // SW-7285: a packed tier root off-Mac is the Candle-native twin, which does not carry `gemma/`;
+    // the runner then names the encoder's own identity (the MLX bundle at its co-requisite pin).
+    // Absent, the encoder shares the tier root's snapshot exactly as before.
+    let (text_encoder_repository, text_encoder_revision) = match (
+        std::env::var("SCENEWORKS_LTX_TEXT_ENCODER_REPOSITORY").ok(),
+        std::env::var("SCENEWORKS_LTX_TEXT_ENCODER_REVISION").ok(),
+    ) {
+        (Some(repository), Some(revision)) => (repository, revision),
+        (None, None) => (repository.clone(), revision.clone()),
+        _ => {
+            return Err(
+                "SCENEWORKS_LTX_TEXT_ENCODER_REPOSITORY and _REVISION must be set together"
+                    .to_owned(),
+            )
+        }
+    };
+    if text_encoder_repository != protocol::LTX_REPOSITORY {
+        return Err(format!(
+            "the LTX-2.3 Gemma encoder must come from {}, not {text_encoder_repository}",
+            protocol::LTX_REPOSITORY
+        ));
+    }
     protocol::validate_huggingface_snapshot_root(
         &text_encoder,
-        &repository,
-        &revision,
+        &text_encoder_repository,
+        &text_encoder_revision,
         "gemma",
         protocol::LTX_REPOSITORY,
     )?;

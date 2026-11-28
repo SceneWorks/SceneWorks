@@ -35,7 +35,12 @@ const BASE_ENTRY = entryOf("qwen_image_2_1");
 // The `/models` projection of a manifest entry's tier matrix (apps/rust-api/src/models.rs): a
 // `pendingArtifact` row is still a variant, in the API's `pending` install state.
 function catalogModel(entry) {
-  const { downloads, ...rest } = entry;
+  // GET /models serves the rows THIS host installs; SW-7285 platform-splits the packed q8/q4 rows
+  // (MLX re-host on macOS, Candle-native GGML twin off-Mac), so project the macOS view.
+  const { downloads: allDownloads, ...rest } = entry;
+  const downloads = allDownloads.filter(
+    (download) => !Array.isArray(download.platforms) || download.platforms.includes("macos"),
+  );
   return {
     ...rest,
     ...servedCatalogFacts(entry.id),

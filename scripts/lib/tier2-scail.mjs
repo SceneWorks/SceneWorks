@@ -38,7 +38,7 @@ const candleWeights = {
 const SOURCES = Object.freeze({
   mlx: Object.freeze({ repo: "SceneWorks/scail2-mlx", revision: SCAIL_REVISION, weights }),
   candle: Object.freeze({
-    repo: "SceneWorks/scail2-candle", revision: "b813a5922619c768fd84226143d481ea20657ce2", weights: candleWeights,
+    repo: "SceneWorks/scail2-candle", revision: "b091ec1e6b8e528b55707d4dc88c4f49a4c1ae6e", weights: candleWeights,
   }),
 });
 /** The pinned q4 source one lane installs: the MLX re-host on MLX, its Candle twin on CUDA. */

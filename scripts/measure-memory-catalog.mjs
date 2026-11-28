@@ -1676,7 +1676,7 @@ export const PROVIDER_FAMILIES = Object.freeze({
     env: "WAN22_TI2V_5B_MLX", repo: "SceneWorks/wan2.2-ti2v-5b-mlx", arms: ["mlx", "candle"],
     artifacts: {
       candle: {
-        "*": { env: "WAN22_TI2V_5B_CANDLE", repo: "SceneWorks/wan2.2-ti2v-5b-candle" },
+        "*": { env: "WAN22_TI2V_5B_CANDLE", repo: "SceneWorks/wan2.2-ti2v-5b-candle-ggml" },
         bf16: { env: "WAN22_TI2V_5B_DENSE", repo: "Wan-AI/Wan2.2-TI2V-5B-Diffusers", layout: "flat" },
       },
     },
@@ -1688,7 +1688,7 @@ export const PROVIDER_FAMILIES = Object.freeze({
     env: "WAN22_T2V_A14B_MLX", repo: "SceneWorks/wan2.2-t2v-a14b-mlx", arms: ["mlx", "candle"],
     artifacts: {
       candle: {
-        "*": { env: "WAN22_T2V_A14B_CANDLE", repo: "SceneWorks/wan2.2-t2v-a14b-candle" },
+        "*": { env: "WAN22_T2V_A14B_CANDLE", repo: "SceneWorks/wan2.2-t2v-a14b-candle-ggml" },
         bf16: { env: "WAN22_T2V_A14B_DENSE", repo: "Wan-AI/Wan2.2-T2V-A14B-Diffusers", layout: "flat" },
       },
     },
@@ -1700,7 +1700,7 @@ export const PROVIDER_FAMILIES = Object.freeze({
     env: "WAN22_I2V_A14B_MLX", repo: "SceneWorks/wan2.2-i2v-a14b-mlx", arms: ["mlx", "candle"],
     artifacts: {
       candle: {
-        "*": { env: "WAN22_I2V_A14B_CANDLE", repo: "SceneWorks/wan2.2-i2v-a14b-candle" },
+        "*": { env: "WAN22_I2V_A14B_CANDLE", repo: "SceneWorks/wan2.2-i2v-a14b-candle-ggml" },
         bf16: { env: "WAN22_I2V_A14B_DENSE", repo: "Wan-AI/Wan2.2-I2V-A14B-Diffusers", layout: "flat" },
       },
     },
@@ -2793,6 +2793,20 @@ export async function classifyAnchor(key, planned, { models, backend, hubs, curr
   if (family.flux3) return classifyFlux3Anchor(row, parts, models, hubs);
 
   if (family.ltx25) {
+    // SW-7285: off-Mac the packed q4/q8 LTX-2.5 tiers install from the Candle-native GGML twin, while
+    // the enhancer and the official dev refinement LoRA stay in the MLX bundle. Such a cell binds TWO
+    // snapshots: the bundle (`--ltx25-snapshot-root`) and the twin's tier tree
+    // (`--ltx25-tier-snapshot-root`), and its artifact identity is the twin's.
+    const twin = backend === "candle" ? candleTwinRepo(models, parts.modelId, parts.tier, family.repo) : undefined;
+    let tierArtifact = null;
+    if (twin) {
+      const twinDownload = tierVariantDownload(models, parts.modelId, twin, parts.tier);
+      if (!twinDownload) return { ...row, status: "weights_missing", reason: `the manifest ships no ${twin} ${parts.tier} row` };
+      const twinSnapshot = await firstExistingDirectory(hubs.map((hub) => snapshotPath(hub, twin, twinDownload.revision)));
+      row.roots.push({ label: "ltx25 tier snapshot", path: twinSnapshot ?? snapshotPath(hubs[0], twin, twinDownload.revision) });
+      if (!twinSnapshot) return { ...row, status: "weights_missing", reason: `no ${twin}@${twinDownload.revision.slice(0, 8)} snapshot on this host` };
+      tierArtifact = { root: twinSnapshot, repository: twin, revision: twinDownload.revision };
+    }
     const download = tierDownload(models, parts.modelId, family.repo, parts.tier);
     const snapshot = await firstExistingDirectory(hubs.map((hub) => snapshotPath(hub, family.repo, download.revision)));
     row.roots.push({ label: "ltx25 snapshot", path: snapshot ?? snapshotPath(hubs[0], family.repo, download.revision) });
@@ -2812,6 +2826,7 @@ export async function classifyAnchor(key, planned, { models, backend, hubs, curr
       };
     }
     row.ltx25SnapshotRoot = snapshot;
+    if (tierArtifact) row.ltx25TierSnapshotRoot = tierArtifact.root;
     row.sourceCapture = backend === "mlx" && family.sourceCapture === true;
     row.physical = backend === "mlx" && family.physical === true;
     // sc-22738: the weights identity a footprint hard stop would be bound against. It is the
@@ -2819,8 +2834,8 @@ export async function classifyAnchor(key, planned, { models, backend, hubs, curr
     // run attests nothing — so it names exactly the snapshot the row resolved above. LTX-2.5 rows
     // carry no inventory digest because the harness seals the snapshot itself.
     row.artifact = {
-      repository: family.repo,
-      resolvedRevision: download.revision,
+      repository: tierArtifact?.repository ?? family.repo,
+      resolvedRevision: tierArtifact?.revision ?? download.revision,
       variant: parts.tier,
     };
     return row;
@@ -2926,16 +2941,35 @@ export async function classifyAnchor(key, planned, { models, backend, hubs, curr
   // "gemma", …)`). Absent is `weights_missing` for the same reason a missing tier root is: the
   // load cannot open, and calling the cell `runnable` would send an operator to book a capture
   // that fails on its text encoder.
+  // SW-7285: when the tier root is a Candle-native twin (a different repository), the sibling is not
+  // in the twin's snapshot — it stays in the family's own re-host (LTX-2.3's Gemma encoder in
+  // `SceneWorks/ltx-2.3-mlx`) at that co-requisite row's pin, and the adapter is handed that
+  // identity separately so it validates each root against the repository it actually came from.
+  const siblingHome = artifact.repo === family.repo ? null : family.repo;
   for (const sibling of family.siblingRoots ?? []) {
-    const siblingRoot = await firstExistingDirectory([path.join(path.dirname(resolved.root), sibling.dir)]);
+    let base = path.dirname(resolved.root);
+    let label = `${artifact.repo}@${resolved.revision.slice(0, 8)}/${parts.tier}`;
+    if (siblingHome) {
+      const home = tierDownloadRows(models, parts.modelId, siblingHome, parts.tier)
+        .find((download) => /^[0-9a-f]{40}$/.test(download.revision ?? ""));
+      if (!home) {
+        return { ...row, status: "weights_missing", reason: `the manifest ships no pinned ${siblingHome} ${sibling.dir}/ for ${parts.modelId}` };
+      }
+      base = (await firstExistingDirectory(hubs.map((hub) => snapshotPath(hub, siblingHome, home.revision))))
+        ?? snapshotPath(hubs[0], siblingHome, home.revision);
+      label = `${siblingHome}@${home.revision.slice(0, 8)}`;
+      row.env[`SCENEWORKS_${sibling.env}_REPOSITORY`] = siblingHome;
+      row.env[`SCENEWORKS_${sibling.env}_REVISION`] = home.revision;
+    }
+    const siblingRoot = await firstExistingDirectory([path.join(base, sibling.dir)]);
     row.roots.push({
       label: `${sibling.dir} root`,
-      path: siblingRoot ?? path.join(path.dirname(resolved.root), sibling.dir),
+      path: siblingRoot ?? path.join(base, sibling.dir),
     });
     if (!siblingRoot) {
       return {
         ...row, status: "weights_missing",
-        reason: `no ${sibling.dir}/ beside ${artifact.repo}@${resolved.revision.slice(0, 8)}/${parts.tier} on this host`,
+        reason: `no ${sibling.dir}/ beside ${label} on this host`,
       };
     }
     row.env[`SCENEWORKS_${sibling.env}_ROOT`] = siblingRoot;
@@ -3219,8 +3253,9 @@ export function tierDownloadRows(models, modelId, repo, tier, platform = manifes
  * `familyArtifact` resolves; the `upstream` root; the caller-staged `components` in both their array
  * (SDXL — lane-filtered by `requiredComponentsFor`, so a lane whose engine never opens a co-requisite
  * is never asked to fetch it) and object (Mage-Flow) shapes; and the member's `sideArtifact`.
- * `siblingRoots` need no entry: a sibling lives INSIDE the artifact's own snapshot at the same
- * revision, so the tier root's co-requisite rows already carry its globs.
+ * `siblingRoots` need no entry while a sibling lives INSIDE the artifact's own snapshot at the same
+ * revision, so the tier root's co-requisite rows already carry its globs; a Candle-twin tier root
+ * (SW-7285) adds the family's own re-host for the sibling's co-requisite rows.
  *
  * Two things are deliberately NOT fetchable, and are reported rather than guessed at:
  *
@@ -3237,10 +3272,20 @@ export function anchorDownloadTargets(row, models, { families = PROVIDER_FAMILIE
   if (!family) return { targets, unfetchable: [`no artifact family declares ${row.modelId} on provider ${row.provider}`] };
 
   const repositories = [];
-  if (family.ltx25) repositories.push({ label: "ltx25 snapshot", repo: family.repo });
+  if (family.ltx25) {
+    repositories.push({ label: "ltx25 snapshot", repo: family.repo });
+    // SW-7285: a Candle q4/q8 cell's tier tree lives in the twin (see `classifyAnchor`).
+    const twin = row.backend === "candle" ? candleTwinRepo(models, row.modelId, row.tier, family.repo) : undefined;
+    if (twin) repositories.push({ label: "ltx25 tier snapshot", repo: twin });
+  }
   else {
     const artifact = familyArtifact(family, row.backend, row.tier, { models, modelId: row.modelId });
     repositories.push({ label: "tier root", repo: artifact.repo });
+    // SW-7285: a twin tier root does not carry the family's sibling (LTX-2.3's `gemma/`); fetch it
+    // from the family's own re-host, which is where `classifyAnchor` probes it.
+    if ((family.siblingRoots ?? []).length > 0 && artifact.repo !== family.repo) {
+      repositories.push({ label: "sibling root", repo: family.repo });
+    }
   }
   if (family.upstream) repositories.push({ label: "upstream root", repo: family.upstream.repo });
   for (const component of requiredComponentsFor(family, row.backend, row.tier)) {
@@ -4906,6 +4951,7 @@ export async function measureAnchor(row, context) {
   ];
   if (row.sourceCapture) captureArgs.push("--raw-log-dir", rawLogDir, "--source-path-prefix", campaignPrefix);
   if (row.ltx25SnapshotRoot) captureArgs.push("--ltx25-snapshot-root", row.ltx25SnapshotRoot);
+  if (row.ltx25TierSnapshotRoot) captureArgs.push("--ltx25-tier-snapshot-root", row.ltx25TierSnapshotRoot);
   const watchdogEvents = path.join(workDir, "logs", `${slug}-watchdog.jsonl`);
   const providerStderrFile = path.join(workDir, "logs", `${slug}-provider-stderr.txt`);
   // The host's Metal wired ceiling as THIS anchor's probe read it, kept for the refusal arm below:

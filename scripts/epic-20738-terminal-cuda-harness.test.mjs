@@ -258,8 +258,9 @@ test("current and legacy Illustrious download selectors fail closed independentl
   // SW-7203 adds the two Qwen3.8-27B block-draft listings and SW-7202 re-pins three tier listings (164 keys).
   // MiniMax-H3's Candle-native GGML tiers add the SceneWorks/minimax-h3-candle listing (166 keys).
   // SW-7285 adds the fourteen Candle-native GGML twins of the packed MLX re-hosts (180 keys).
+  // SW-7285 wave 2 re-pins eleven twins, adds five more and moves Wan to its -candle-ggml repos (185 keys).
   assert.equal(current.downloadEvidenceSha256,
-    "fb5374ea032d39a5109ba2eedc2629b85af70779b17db47d283d273df3dc4b21");
+    "a265517232a777230a685ad4a3f2ddd35c21fbb6d12fa23d92b2d07e87c4b7a9");
   assert.equal(current.artifactExpectedFiles["illustrious-v1-q4"].length, 19);
   assert.equal(current.artifactExpectedFiles["illustrious-v2-q4"].length, 19);
 

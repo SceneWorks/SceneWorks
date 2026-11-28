@@ -2003,14 +2003,18 @@ pub const MAGE_COMPONENT_VAE: &str = "vae";
 /// peaks. `measure-memory-catalog.test.mjs` derives the same set from `PROVIDER_FAMILIES` and
 /// asserts each appears here, so editing either side alone is a red test rather than a runner that
 /// stages a root the adapter refuses by name mid-campaign.
+///
+/// SW-7285: the Candle lane's packed tiers are the GGML successors (`<stem>-candle-ggml`) the
+/// catalog installs off-Mac; the superseded MLX-affine `<stem>-candle` re-hosts are no longer a
+/// measurement target.
 pub const WAN22_TI2V_5B_MLX_REPOSITORY: &str = "SceneWorks/wan2.2-ti2v-5b-mlx";
-pub const WAN22_TI2V_5B_CANDLE_REPOSITORY: &str = "SceneWorks/wan2.2-ti2v-5b-candle";
+pub const WAN22_TI2V_5B_CANDLE_REPOSITORY: &str = "SceneWorks/wan2.2-ti2v-5b-candle-ggml";
 pub const WAN22_TI2V_5B_DENSE_REPOSITORY: &str = "Wan-AI/Wan2.2-TI2V-5B-Diffusers";
 pub const WAN22_T2V_A14B_MLX_REPOSITORY: &str = "SceneWorks/wan2.2-t2v-a14b-mlx";
-pub const WAN22_T2V_A14B_CANDLE_REPOSITORY: &str = "SceneWorks/wan2.2-t2v-a14b-candle";
+pub const WAN22_T2V_A14B_CANDLE_REPOSITORY: &str = "SceneWorks/wan2.2-t2v-a14b-candle-ggml";
 pub const WAN22_T2V_A14B_DENSE_REPOSITORY: &str = "Wan-AI/Wan2.2-T2V-A14B-Diffusers";
 pub const WAN22_I2V_A14B_MLX_REPOSITORY: &str = "SceneWorks/wan2.2-i2v-a14b-mlx";
-pub const WAN22_I2V_A14B_CANDLE_REPOSITORY: &str = "SceneWorks/wan2.2-i2v-a14b-candle";
+pub const WAN22_I2V_A14B_CANDLE_REPOSITORY: &str = "SceneWorks/wan2.2-i2v-a14b-candle-ggml";
 pub const WAN22_I2V_A14B_DENSE_REPOSITORY: &str = "Wan-AI/Wan2.2-I2V-A14B-Diffusers";
 /// SCAIL-2 (sc-22736) is the opposite shape: ONE repository, all three tiers, and BOTH engine
 /// lanes open it — which is exactly why the two lanes' calibration identities carry a backend
@@ -4909,7 +4913,33 @@ mod platform_split_tier_tests {
             (LENS_REPOSITORY, "SceneWorks/lens-candle"),
             (LENS_TURBO_REPOSITORY, "SceneWorks/lens-turbo-candle"),
             (SCAIL2_REPOSITORY, "SceneWorks/scail2-candle"),
+            // Wave 2.
+            (
+                QWEN_IMAGE_2_1_REPOSITORY,
+                "SceneWorks/qwen-image-2-1-candle",
+            ),
+            (
+                QWEN_IMAGE_2_1_TURBO_REPOSITORY,
+                "SceneWorks/qwen-image-2-1-turbo-candle",
+            ),
+            (LTX_REPOSITORY, "SceneWorks/ltx-2.3-candle"),
+            (LTX25_REPOSITORY, "SceneWorks/ltx-2.5-candle"),
+            (IDEOGRAM_REPOSITORY, "SceneWorks/ideogram-4-candle"),
+            // Wan 2.2's GGML successors of its MLX-affine `-candle` re-hosts.
+            (
+                WAN22_TI2V_5B_MLX_REPOSITORY,
+                WAN22_TI2V_5B_CANDLE_REPOSITORY,
+            ),
+            (
+                WAN22_T2V_A14B_MLX_REPOSITORY,
+                WAN22_T2V_A14B_CANDLE_REPOSITORY,
+            ),
+            (
+                WAN22_I2V_A14B_MLX_REPOSITORY,
+                WAN22_I2V_A14B_CANDLE_REPOSITORY,
+            ),
         ];
+        assert!(WAN22_TI2V_5B_CANDLE_REPOSITORY.ends_with("-candle-ggml"));
         for (mlx, candle) in twinned {
             assert!(is_catalog_candle_twin(candle, mlx), "{mlx}");
             for os in ["windows", "linux"] {

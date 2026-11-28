@@ -4636,10 +4636,11 @@ test("the wan candle dense leg binds pinned upstream snapshots flat", async () =
     assert.equal(targets[0].repo, repo);
     assert.equal(targets[0].revision, revision);
     assert.ok(hfDownloadArgvs(targets[0], "/hub").every(args => args.includes(revision)));
-    // The packed siblings are the opposite: a pinned, tier-suffixed SceneWorks rehost.
+    // The packed siblings are the opposite: a pinned, tier-suffixed SceneWorks rehost — since
+    // SW-7285 the GGML successor (`-candle-ggml`) of the superseded MLX-affine `-candle` re-host.
     for (const tier of ["q4", "q8"]) {
       const packed = familyArtifact(PROVIDER_FAMILIES[provider], "candle", tier);
-      assert.match(packed.repo, /^SceneWorks\/.*-candle$/, `${id}:${tier}`);
+      assert.match(packed.repo, /^SceneWorks\/.*-candle-ggml$/, `${id}:${tier}`);
       assert.equal(packed.layout, "tiered", `${id}:${tier}`);
     }
     // And the MLX lane opens its own rehost for every tier.
@@ -7911,8 +7912,10 @@ test("--download-missing resolves the FULL inventory each failing CUDA cell need
     assert.ok(ltx.includes(`${tier}/*`), `ltx_2_3:${tier}: the tier root is not fetched`);
   }
 
-  // And every one of those is reachable only because no invocation drops a glob.
-  for (const key of ["mage_flow:bf16:candle", "minimax_h3_ref:q4:candle", "ltx_2_3:q4:candle"]) {
+  // And every one of those is reachable only because no invocation drops a glob. (SW-7285: the
+  // LTX-2.3 Candle q4 cell is no longer one multi-glob fetch — its tier comes from the Candle twin
+  // and `gemma/` from the MLX bundle, two single-glob targets asserted above.)
+  for (const key of ["mage_flow:bf16:candle", "minimax_h3_ref:q4:candle"]) {
     const parts = anchorParts(key);
     const { targets } = anchorDownloadTargets(
       { key, ...parts, provider: parts.modelId === "minimax_h3_ref" ? "minimax_h3" : parts.modelId },

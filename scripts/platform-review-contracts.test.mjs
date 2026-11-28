@@ -5010,7 +5010,9 @@ test("the MLX LTX arm's manifest constants match the shipped ltx_2_3 limits", as
     limits.resolutions.includes(productResolution),
     "the product-envelope resolution must remain inside the shipped envelope",
   );
-  const defaultDownloads = model.downloads.filter((download) => download.default === true);
+  // The MLX arm's view: the rows macOS installs (SW-7285 adds a windows/linux Candle twin default).
+  const defaultDownloads = model.downloads.filter((download) => download.default === true
+    && (!Array.isArray(download.platforms) || download.platforms.includes("macos")));
   assert.equal(defaultDownloads.length, 1, "LTX must retain exactly one default artifact variant");
   assert.equal(
     defaultDownloads[0].variant,

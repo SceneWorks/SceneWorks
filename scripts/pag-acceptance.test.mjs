@@ -156,7 +156,8 @@ test("resolveMissingSnapshotFiles expands exact checked-in manifest and conditio
   // SW-7285: off-Mac the FLUX.1 [dev] q4 tier installs from its Candle-native GGML twin.
   assert.ok(files.some((f) => f.repo === "SceneWorks/flux1-dev-candle" && f.relpath.startsWith("q4/")));
   assert.ok(!files.some((f) => f.repo === "SceneWorks/flux1-dev-mlx"), "CUDA staging must not fetch the MLX q4 tier");
-  assert.ok(files.some((f) => f.repo === "SceneWorks/qwen-image-2-1-turbo-mlx" && f.relpath.startsWith("q4/")));
+  assert.ok(files.some((f) => f.repo === "SceneWorks/qwen-image-2-1-turbo-candle" && f.relpath.startsWith("q4/")));
+  assert.ok(!files.some((f) => f.repo === "SceneWorks/qwen-image-2-1-turbo-mlx"), "CUDA staging must not fetch the MLX q4 tier");
   assert.ok(!files.some((f) => f.repo === "SceneWorks/qwen-image-edit-2511-mlx"), "CUDA staging must skip MLX-only qwen_image_edit_2511");
   assert.ok(files.every((f) => !f.relpath.split("/").some((seg) => seg.startsWith("."))));
 

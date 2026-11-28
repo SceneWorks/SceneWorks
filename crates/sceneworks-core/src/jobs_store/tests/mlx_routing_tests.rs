@@ -2187,6 +2187,13 @@ fn every_candle_twin_family_platform_splits_its_packed_tiers() {
         "sd3_5_large",
         "sd3_5_large_turbo",
         "sd3_5_medium",
+        // SW-7285 wave 2.
+        "qwen_image_2_1",
+        "qwen_image_2_1_turbo",
+        "ltx_2_5",
+        "ltx_2_3",
+        "ideogram_4",
+        "ideogram_4_turbo",
     ] {
         assert!(
             twinned.contains(&id),

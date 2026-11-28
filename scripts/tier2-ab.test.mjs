@@ -160,7 +160,7 @@ test("Wan A14B routes freeze the supported product matrix and the I2V input thro
     const [plan] = await planRoutes({ routes: [route], hubs: [dir], baseCatalog: models, headCatalog: models,
       evidence: await readPatternEvidence(root), platform, fs });
     assert.equal(plan.status, "ready", plan.skipReason);
-    assert.match(plan.rows.required.find((r) => r.variant)?.repo, new RegExp(`wan2.2-${mode}-a14b-${platform === "darwin" ? "mlx" : "candle"}$`));
+    assert.match(plan.rows.required.find((r) => r.variant)?.repo, new RegExp(`wan2.2-${mode}-a14b-${platform === "darwin" ? "mlx" : "candle-ggml"}$`));
     if (!route.referenceImage) { assert.equal(Object.hasOwn(plan.request.body, "sourceAssetId"), false); continue; }
     const endpoint = { async exchange(method, url, form, options) {
       assert.equal(method, "POST"); assert.equal(url, "/api/v1/projects/proj1/assets");

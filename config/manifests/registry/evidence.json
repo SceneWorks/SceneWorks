@@ -44690,8 +44690,8 @@
       },
       {
         "provider": "huggingface",
-        "repo": "SceneWorks/wan2.2-ti2v-5b-candle",
-        "revision": "9b173dc8660334a87a11e67de58939afe68f8cb2",
+        "repo": "SceneWorks/wan2.2-ti2v-5b-candle-ggml",
+        "revision": "45cd1dabd86292ae99101302c561205718cbdfc4",
         "variant": "q4",
         "files": [
           "q4/*"
@@ -44703,8 +44703,8 @@
       },
       {
         "provider": "huggingface",
-        "repo": "SceneWorks/wan2.2-ti2v-5b-candle",
-        "revision": "9b173dc8660334a87a11e67de58939afe68f8cb2",
+        "repo": "SceneWorks/wan2.2-ti2v-5b-candle-ggml",
+        "revision": "45cd1dabd86292ae99101302c561205718cbdfc4",
         "variant": "q8",
         "files": [
           "q8/*"
@@ -44774,8 +44774,8 @@
       },
       {
         "provider": "huggingface",
-        "repo": "SceneWorks/wan2.2-t2v-a14b-candle",
-        "revision": "da1909b66b360e1ea8cdeb3e39e40dca172cfa32",
+        "repo": "SceneWorks/wan2.2-t2v-a14b-candle-ggml",
+        "revision": "4593ce24df61a6232754725187f2a4087ba3e43d",
         "variant": "q4",
         "files": [
           "q4/*"
@@ -44787,8 +44787,8 @@
       },
       {
         "provider": "huggingface",
-        "repo": "SceneWorks/wan2.2-t2v-a14b-candle",
-        "revision": "da1909b66b360e1ea8cdeb3e39e40dca172cfa32",
+        "repo": "SceneWorks/wan2.2-t2v-a14b-candle-ggml",
+        "revision": "4593ce24df61a6232754725187f2a4087ba3e43d",
         "variant": "q8",
         "files": [
           "q8/*"
@@ -44858,8 +44858,8 @@
       },
       {
         "provider": "huggingface",
-        "repo": "SceneWorks/wan2.2-i2v-a14b-candle",
-        "revision": "d01bf1ea995c01a5bc545cefb977a320c9cb9fd0",
+        "repo": "SceneWorks/wan2.2-i2v-a14b-candle-ggml",
+        "revision": "9333bd5da34230b050b0efbfa9e497939c3eda72",
         "variant": "q4",
         "files": [
           "q4/*"
@@ -44871,8 +44871,8 @@
       },
       {
         "provider": "huggingface",
-        "repo": "SceneWorks/wan2.2-i2v-a14b-candle",
-        "revision": "d01bf1ea995c01a5bc545cefb977a320c9cb9fd0",
+        "repo": "SceneWorks/wan2.2-i2v-a14b-candle-ggml",
+        "revision": "9333bd5da34230b050b0efbfa9e497939c3eda72",
         "variant": "q8",
         "files": [
           "q8/*"

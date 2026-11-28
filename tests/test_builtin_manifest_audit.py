@@ -244,27 +244,32 @@ def test_ltx25_builtin_manifest_uses_published_tier_sizes_and_geometry():
     manifest = _load_builtin_models_manifest()
     model = next(model for model in manifest["models"] if model["id"] == "ltx_2_5")
     co_requisites = [row for row in model["downloads"] if row.get("coRequisite")]
-    tiers = {
-        row["variant"]: row
-        for row in model["downloads"]
-        if not row.get("coRequisite")
-    }
+    # Exact published-directory bytes per (repository, tier). SW-7285: off-Mac the packed q4/q8 come
+    # from the Candle-native GGML twin (its own published sizes); bf16 is the MLX re-host everywhere.
     expected_bytes = {
-        "q4": 82_001_054_462,
-        "q8": 83_672_150_720,
-        "bf16": 145_561_765_732,
+        ("SceneWorks/ltx-2.5-mlx", "q4"): 82_001_054_462,
+        ("SceneWorks/ltx-2.5-mlx", "q8"): 83_672_150_720,
+        ("SceneWorks/ltx-2.5-mlx", "bf16"): 145_561_765_732,
+        ("SceneWorks/ltx-2.5-candle", "q4"): 84_763_815_118,
+        ("SceneWorks/ltx-2.5-candle", "q8"): 83_671_205_120,
     }
-
-    assert set(tiers) == set(expected_bytes)
-    for tier, measured_bytes in expected_bytes.items():
-        row = tiers[tier]
-        assert row["files"] == [f"distilled/{tier}/*", f"dev/{tier}/*"]
-        # q8 is a first-class candle tier, so every tier row ships on every platform.
-        assert row["platforms"] == ["macos", "windows", "linux"]
-        assert row["estimatedSizeBytes"] == measured_bytes
-        assert row["footprint"]["diskSizeBytes"] == measured_bytes
-        assert row["footprint"]["residentMemoryBytes"] is None
-        assert row["footprint"]["peakMemoryBytes"] is None
+    for os_name in _OSES:
+        tiers = {
+            row["variant"]: row
+            for row in _downloads_for_os(model, os_name)
+            if not row.get("coRequisite")
+        }
+        assert set(tiers) == {"q4", "q8", "bf16"}, os_name
+        for tier, row in tiers.items():
+            expected_repo = _packed_tier_repo_for_os(model, "SceneWorks/ltx-2.5-mlx", os_name)                 if tier != "bf16" else "SceneWorks/ltx-2.5-mlx"
+            assert row["repo"] == expected_repo, (os_name, tier)
+            assert row["files"] == [f"distilled/{tier}/*", f"dev/{tier}/*"]
+            measured_bytes = expected_bytes[(row["repo"], tier)]
+            assert row["estimatedSizeBytes"] == measured_bytes
+            assert row["footprint"]["diskSizeBytes"] == measured_bytes
+            # Unmeasured: the MLX rows declare it as null evidence; the twin carries no evidence row.
+            assert row["footprint"].get("residentMemoryBytes") is None
+            assert row["footprint"].get("peakMemoryBytes") is None
 
     expected_co_requisites = {
         ("enhancer/*",): 23_951_748_129,
@@ -1495,7 +1500,7 @@ def test_scail2_candle_admission_matches_the_validated_shared_package_evidence()
     # Candle-native GGML twin built from that same MLX revision; bf16 is the MLX re-host everywhere.
     twin_revision = {
         "SceneWorks/scail2-mlx": "ce88cfdb1008f395e9c820e525e6db7b6695f7b3",
-        "SceneWorks/scail2-candle": "b813a5922619c768fd84226143d481ea20657ce2",
+        "SceneWorks/scail2-candle": "b091ec1e6b8e528b55707d4dc88c4f49a4c1ae6e",
     }
     for os_name in _OSES:
         variants = {
@@ -4675,6 +4680,11 @@ def _downloads_for_os(model: dict, os_name: str) -> list[dict]:
     ]
 
 
+def _unnarrowed(model_id: str) -> dict:
+    """The shipped entry with every OS's rows, which a twin lookup needs to see the twin."""
+    return next(m for m in _load_builtin_models_manifest()["models"] if m["id"] == model_id)
+
+
 def _narrowed_for_os(model: dict, os_name: str) -> dict:
     return {**model, "downloads": _downloads_for_os(model, os_name)}
 
@@ -4687,12 +4697,29 @@ def _packed_tier_repo_for_os(model: dict, mlx_repo: str, os_name: str) -> str:
     in the catalog."""
     if os_name == "macos" or not mlx_repo.endswith("-mlx"):
         return mlx_repo
-    twin = mlx_repo[: -len("-mlx")] + "-candle"
-    declares_twin = any(
-        row.get("repo") == twin and row.get("variant") in ("q4", "q8")
-        for row in model.get("downloads", [])
-    )
-    return twin if declares_twin else mlx_repo
+    stem = mlx_repo[: -len("-mlx")]
+    for suffix in _CANDLE_TWIN_SUFFIXES:
+        twin = stem + suffix
+        if any(
+            row.get("repo") == twin and row.get("variant") in ("q4", "q8")
+            for row in model.get("downloads", [])
+        ):
+            return twin
+    return mlx_repo
+
+
+#: `platform_tiers::CANDLE_TWIN_SUFFIXES`: a twin of `<stem>-mlx` is `<stem>-candle`, or the GGML
+#: successor `<stem>-candle-ggml` where an MLX-affine `<stem>-candle` already existed (Wan 2.2).
+_CANDLE_TWIN_SUFFIXES = ("-candle-ggml", "-candle")
+
+
+def _twin_stem(repo: object) -> str | None:
+    if not isinstance(repo, str):
+        return None
+    for suffix in _CANDLE_TWIN_SUFFIXES:
+        if repo.endswith(suffix):
+            return repo[: -len(suffix)]
+    return None
 
 
 def _candle_twin_violations(model: dict) -> list[str]:
@@ -4704,11 +4731,9 @@ def _candle_twin_violations(model: dict) -> list[str]:
     rows = [row for row in model.get("downloads", []) if row.get("variant") in ("q4", "q8")]
     repos = {row.get("repo") for row in rows}
     pairs = sorted(
-        (repo[: -len("-candle")] + "-mlx", repo)
+        (_twin_stem(repo) + "-mlx", repo)
         for repo in repos
-        if isinstance(repo, str)
-        and repo.endswith("-candle")
-        and repo[: -len("-candle")] + "-mlx" in repos
+        if _twin_stem(repo) is not None and _twin_stem(repo) + "-mlx" in repos
     )
 
     def pattern(row: dict) -> str:
@@ -4777,7 +4802,7 @@ def test_every_candle_twin_family_platform_splits_its_packed_tiers():
     shipped twins (MiniMax-H3, Wan 2.2) are among those checked so the audit cannot pass vacuously."""
     models = _load_builtin_models_manifest()["models"]
     twinned = {model["id"] for model in models if _candle_twin_violations(model) == []
-               and any(str(row.get("repo", "")).endswith("-candle") for row in model.get("downloads", []))}
+               and any(_twin_stem(row.get("repo")) for row in model.get("downloads", []))}
     for model_id in (
         "minimax_h3", "minimax_h3_ref", "minimax_h3_image", "wan_2_2",
         # SW-7285: the fourteen Candle-native GGML image/video re-hosts.
@@ -4785,6 +4810,9 @@ def test_every_candle_twin_family_platform_splits_its_packed_tiers():
         "flux_dev", "pulid_flux_dev", "flux_schnell", "flux2_klein_9b_kv", "krea_2_turbo",
         "krea_2_raw", "scail2_14b", "lens", "lens_turbo", "sd3_5_large", "sd3_5_large_turbo",
         "sd3_5_medium",
+        # SW-7285 wave 2, including Wan 2.2's GGML successors of its MLX-affine `-candle` re-hosts.
+        "qwen_image_2_1", "qwen_image_2_1_turbo", "ltx_2_5", "ltx_2_3", "ideogram_4",
+        "ideogram_4_turbo", "wan_2_2_t2v_14b", "wan_2_2_i2v_14b",
     ):
         assert model_id in twinned, model_id
     violations = [violation for model in models for violation in _candle_twin_violations(model)]
@@ -4800,12 +4828,12 @@ def test_the_candle_twin_audit_catches_an_mlx_tier_left_visible_off_mac():
     )
     del mlx_q4["platforms"]
     violations = _candle_twin_violations(broken)
-    assert any("q4 on windows must come from SceneWorks/wan2.2-ti2v-5b-candle" in v for v in violations)
+    assert any("q4 on windows must come from SceneWorks/wan2.2-ti2v-5b-candle-ggml" in v for v in violations)
     assert any("more than one `q4/*` row" in v for v in violations)
     drifted = copy.deepcopy(models["wan_2_2"])
     next(
         row for row in drifted["downloads"]
-        if row.get("repo") == "SceneWorks/wan2.2-ti2v-5b-candle" and row.get("variant") == "q8"
+        if row.get("repo") == "SceneWorks/wan2.2-ti2v-5b-candle-ggml" and row.get("variant") == "q8"
     )["files"] = ["q8/transformer/*"]
     assert _candle_twin_violations(drifted) != []
 
@@ -4890,7 +4918,7 @@ def test_qwen_image_2_1_ships_three_tiers_on_both_backends_from_pinned_bundles()
         assert by_variant["bf16"]["files"] == [], "the whole-repo snapshot convention"
         for tier in ("q8", "q4"):
             assert by_variant[tier]["repo"] == _packed_tier_repo_for_os(
-                qwen, "SceneWorks/qwen-image-2-1-mlx", os_name
+                _unnarrowed("qwen_image_2_1"), "SceneWorks/qwen-image-2-1-mlx", os_name
             ), (os_name, tier)
             assert by_variant[tier]["files"] == [f"{tier}/*"], (
                 "the per-tier file scope is what makes the per-tier DELETE able to reclaim this "
@@ -5345,7 +5373,7 @@ def test_qwen_image_2_1_turbo_ships_three_tiers_bf16_upstream_and_the_published_
         for row in rows:
             if row["variant"] in ("q8", "q4"):
                 assert row["repo"] == _packed_tier_repo_for_os(
-                    turbo, "SceneWorks/qwen-image-2-1-turbo-mlx", os_name
+                    _unnarrowed("qwen_image_2_1_turbo"), "SceneWorks/qwen-image-2-1-turbo-mlx", os_name
                 ), (os_name, row["variant"])
     # The published re-host facts below are the MLX re-host's (the macOS view).
     downloads = turbo["downloads"]

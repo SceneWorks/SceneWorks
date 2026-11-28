@@ -334,7 +334,7 @@
           ],
           "provider": "huggingface",
           "repo": "SceneWorks/flux1-dev-candle",
-          "revision": "e5143de7ae08d6d9d16639d376c862b0bb731aaa",
+          "revision": "19e03f6b9fde0c80613c9fa3d221d92cd2be2f53",
           "variant": "q4"
         },
         {
@@ -369,7 +369,7 @@
           ],
           "provider": "huggingface",
           "repo": "SceneWorks/flux1-dev-candle",
-          "revision": "e5143de7ae08d6d9d16639d376c862b0bb731aaa",
+          "revision": "19e03f6b9fde0c80613c9fa3d221d92cd2be2f53",
           "variant": "q8"
         },
         {
@@ -2322,9 +2322,29 @@
             "peakMemoryBytes": null,
             "residentMemoryBytes": null
           },
+          "platforms": [
+            "macos"
+          ],
           "provider": "huggingface",
           "repo": "SceneWorks/qwen-image-2-1-mlx",
           "revision": "ef03535eac756dd21feb7ac47c4f2df3e9b5b3c0",
+          "variant": "q8"
+        },
+        {
+          "estimatedSizeBytes": 19949445133,
+          "files": [
+            "q8/*"
+          ],
+          "footprint": {
+            "diskSizeBytes": 19949445133
+          },
+          "platforms": [
+            "windows",
+            "linux"
+          ],
+          "provider": "huggingface",
+          "repo": "SceneWorks/qwen-image-2-1-candle",
+          "revision": "2add6a6358b5e4fdd2bb4f39b09166b6a09934ba",
           "variant": "q8"
         },
         {
@@ -2338,9 +2358,30 @@
             "peakMemoryBytes": null,
             "residentMemoryBytes": null
           },
+          "platforms": [
+            "macos"
+          ],
           "provider": "huggingface",
           "repo": "SceneWorks/qwen-image-2-1-mlx",
           "revision": "ef03535eac756dd21feb7ac47c4f2df3e9b5b3c0",
+          "variant": "q4"
+        },
+        {
+          "default": true,
+          "estimatedSizeBytes": 13797810321,
+          "files": [
+            "q4/*"
+          ],
+          "footprint": {
+            "diskSizeBytes": 13797810321
+          },
+          "platforms": [
+            "windows",
+            "linux"
+          ],
+          "provider": "huggingface",
+          "repo": "SceneWorks/qwen-image-2-1-candle",
+          "revision": "2add6a6358b5e4fdd2bb4f39b09166b6a09934ba",
           "variant": "q4"
         }
       ],
@@ -3203,13 +3244,30 @@
             "residentMemoryBytes": null
           },
           "platforms": [
-            "macos",
-            "windows",
-            "linux"
+            "macos"
           ],
           "provider": "huggingface",
           "repo": "SceneWorks/ltx-2.5-mlx",
           "revision": "081658ce6886cacba20817ce0359bbefef706ff2",
+          "variant": "q4"
+        },
+        {
+          "default": true,
+          "estimatedSizeBytes": 84763815118,
+          "files": [
+            "distilled/q4/*",
+            "dev/q4/*"
+          ],
+          "footprint": {
+            "diskSizeBytes": 84763815118
+          },
+          "platforms": [
+            "windows",
+            "linux"
+          ],
+          "provider": "huggingface",
+          "repo": "SceneWorks/ltx-2.5-candle",
+          "revision": "7ff1e7230bb555f37c55cd55a343e51289e3897e",
           "variant": "q4"
         },
         {
@@ -3224,13 +3282,29 @@
             "residentMemoryBytes": null
           },
           "platforms": [
-            "macos",
-            "windows",
-            "linux"
+            "macos"
           ],
           "provider": "huggingface",
           "repo": "SceneWorks/ltx-2.5-mlx",
           "revision": "081658ce6886cacba20817ce0359bbefef706ff2",
+          "variant": "q8"
+        },
+        {
+          "estimatedSizeBytes": 83671205120,
+          "files": [
+            "distilled/q8/*",
+            "dev/q8/*"
+          ],
+          "footprint": {
+            "diskSizeBytes": 83671205120
+          },
+          "platforms": [
+            "windows",
+            "linux"
+          ],
+          "provider": "huggingface",
+          "repo": "SceneWorks/ltx-2.5-candle",
+          "revision": "7ff1e7230bb555f37c55cd55a343e51289e3897e",
           "variant": "q8"
         },
         {
@@ -3505,12 +3579,12 @@
         },
         {
           "default": true,
-          "estimatedSizeBytes": 29792232225,
+          "estimatedSizeBytes": 29792061051,
           "files": [
             "q4/*"
           ],
           "footprint": {
-            "diskSizeBytes": 29792232225,
+            "diskSizeBytes": 29792061051,
             "peakMemoryBytes": null,
             "residentMemoryBytes": null
           },
@@ -3519,17 +3593,17 @@
             "linux"
           ],
           "provider": "huggingface",
-          "repo": "SceneWorks/wan2.2-i2v-a14b-candle",
-          "revision": "d01bf1ea995c01a5bc545cefb977a320c9cb9fd0",
+          "repo": "SceneWorks/wan2.2-i2v-a14b-candle-ggml",
+          "revision": "9333bd5da34230b050b0efbfa9e497939c3eda72",
           "variant": "q4"
         },
         {
-          "estimatedSizeBytes": 44075477169,
+          "estimatedSizeBytes": 42289899755,
           "files": [
             "q8/*"
           ],
           "footprint": {
-            "diskSizeBytes": 44075477169,
+            "diskSizeBytes": 42289899755,
             "peakMemoryBytes": null,
             "residentMemoryBytes": null
           },
@@ -3538,8 +3612,8 @@
             "linux"
           ],
           "provider": "huggingface",
-          "repo": "SceneWorks/wan2.2-i2v-a14b-candle",
-          "revision": "d01bf1ea995c01a5bc545cefb977a320c9cb9fd0",
+          "repo": "SceneWorks/wan2.2-i2v-a14b-candle-ggml",
+          "revision": "9333bd5da34230b050b0efbfa9e497939c3eda72",
           "variant": "q8"
         },
         {
@@ -4320,7 +4394,7 @@
           ],
           "provider": "huggingface",
           "repo": "SceneWorks/scail2-candle",
-          "revision": "b813a5922619c768fd84226143d481ea20657ce2",
+          "revision": "b091ec1e6b8e528b55707d4dc88c4f49a4c1ae6e",
           "variant": "q4"
         },
         {
@@ -4355,7 +4429,7 @@
           ],
           "provider": "huggingface",
           "repo": "SceneWorks/scail2-candle",
-          "revision": "b813a5922619c768fd84226143d481ea20657ce2",
+          "revision": "b091ec1e6b8e528b55707d4dc88c4f49a4c1ae6e",
           "variant": "q8"
         },
         {
@@ -5614,7 +5688,7 @@
             ],
             "provider": "huggingface",
             "repo": "SceneWorks/flux1-dev-candle",
-            "revision": "e5143de7ae08d6d9d16639d376c862b0bb731aaa",
+            "revision": "19e03f6b9fde0c80613c9fa3d221d92cd2be2f53",
             "variant": "q4"
           },
           {
@@ -5649,7 +5723,7 @@
             ],
             "provider": "huggingface",
             "repo": "SceneWorks/flux1-dev-candle",
-            "revision": "e5143de7ae08d6d9d16639d376c862b0bb731aaa",
+            "revision": "19e03f6b9fde0c80613c9fa3d221d92cd2be2f53",
             "variant": "q8"
           },
           {
