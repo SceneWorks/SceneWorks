@@ -8057,6 +8057,10 @@ async fn retired_model_history_is_readable_but_cannot_be_replayed() {
     .await;
     assert_eq!(status, StatusCode::OK);
     assert_eq!(historical["payload"]["model"], "lens");
+    assert_eq!(
+        historical["exactReplay"],
+        json!({"supported": false, "reason": "retired_model"})
+    );
     for (kind, payload) in [
         ("retry", json!({"payloadChanges":{}})),
         ("duplicate", json!({"payloadChanges":{}})),
