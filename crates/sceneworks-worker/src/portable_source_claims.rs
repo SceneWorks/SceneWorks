@@ -243,14 +243,19 @@ fn prove_registered_challenge_with(
     else {
         return false;
     };
+    let proved = std::cell::Cell::new(false);
     let matches = |kind: &str, id: &str, component: Option<&str>| {
-        sceneworks_core::portable_sources::registered_digest_claim_id(kind, id, component, &ledger)
+        !proved.get()
+            && sceneworks_core::portable_sources::registered_digest_claim_id(
+                kind, id, component, &ledger,
+            )
             .is_ok_and(|candidate| candidate == challenge.source_id)
     };
-    let mut proved = false;
     let mut matching_claim = |claim: PortableSourceClaim| {
-        if !proved && claim.source_id == challenge.source_id && claim.files == challenge.files {
-            proved = true;
+        if claim.source_id == challenge.source_id
+            && claim.files == challenge.files
+            && !proved.replace(true)
+        {
             publish(claim);
         }
     };
@@ -263,6 +268,9 @@ fn prove_registered_challenge_with(
         match kind {
             "model" | "model-bytes" | "component" | "control" => {
                 registered_model_digest_source_claims(settings, &matches, &mut matching_claim);
+                if proved.get() {
+                    return;
+                }
                 if kind == "control" {
                     registered_priority_overlay_source_claims(
                         settings,
@@ -275,12 +283,16 @@ fn prove_registered_challenge_with(
             }
             "lora" => {
                 registered_priority_overlay_source_claims(settings, &matches, &mut matching_claim);
-                registered_unreceipted_builtin_lora_source_claims(
-                    settings,
-                    &matches,
-                    &mut matching_claim,
-                );
-                external_lora_source_claims(settings, &matches, &mut matching_claim);
+                if !proved.get() {
+                    registered_unreceipted_builtin_lora_source_claims(
+                        settings,
+                        &matches,
+                        &mut matching_claim,
+                    );
+                }
+                if !proved.get() {
+                    external_lora_source_claims(settings, &matches, &mut matching_claim);
+                }
             }
             "text-encoder" => {
                 registered_text_encoder_source_claims(settings, &matches, &mut matching_claim)
@@ -288,7 +300,7 @@ fn prove_registered_challenge_with(
             _ => {}
         }
     });
-    proved
+    proved.get()
 }
 
 /// One complete verification pass on demand: every registered source is captured, hashing what
@@ -1111,7 +1123,7 @@ fn registered_model_digest_source_claims(
     let manifests = settings.config_dir.join("manifests");
     let checkpoint_plans =
         sceneworks_core::checkpoint_plan_store::CheckpointPlanStore::open(&settings.data_dir);
-    let roots = crate::paths::allowed_model_roots(settings).unwrap_or_default();
+    let mut roots = None;
     for model in catalog_records(&manifests.join("user.models.jsonc"), "models") {
         let Some(id) = model.get("id").and_then(serde_json::Value::as_str) else {
             continue;
@@ -1156,7 +1168,10 @@ fn registered_model_digest_source_claims(
                 let files = if let Some(files) = captured.get(&path) {
                     Some(files.clone())
                 } else {
-                    capture_registered_files_with_roots(&source_store(settings), &path, &roots)
+                    let roots = roots.get_or_insert_with(|| {
+                        crate::paths::allowed_model_roots(settings).unwrap_or_default()
+                    });
+                    capture_registered_files_with_roots(&source_store(settings), &path, roots)
                         .ok()
                         .inspect(|files| {
                             captured.insert(path.clone(), files.clone());
