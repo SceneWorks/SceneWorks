@@ -5,11 +5,6 @@ pub(super) fn gib_to_bytes(gib: f64) -> u64 {
     sceneworks_core::memory_anchor::gib_to_bytes(gib)
 }
 
-#[cfg_attr(not(target_os = "macos"), allow(dead_code))]
-pub(super) fn decimal_gb_to_bytes(gb: f64) -> u64 {
-    (gb * 1_000_000_000.0).round().clamp(0.0, u64::MAX as f64) as u64
-}
-
 /// Whether `engine_id`'s provider drops components in phase order under [`OffloadPolicy::Sequential`]
 /// — derived at query time from the engine's REGISTERED descriptor
 /// [`Capabilities`](gen_core::Capabilities)`::supports_sequential_offload` bit, not a hand-maintained

@@ -970,7 +970,6 @@ pub(super) async fn generate_flux2_edit_stream(
             request.mode.clone()
         },
         overlay: provider_overlay,
-        adapter_count,
         has_reference: true,
         reference_count: provider_reference_count,
         use_pid,
@@ -1606,7 +1605,6 @@ pub(super) async fn generate_flux2_dev_control_stream(
             &spec,
             Some("control".to_owned()),
         ),
-        adapter_count,
         has_reference: true,
         reference_count: 1,
         use_pid: false,

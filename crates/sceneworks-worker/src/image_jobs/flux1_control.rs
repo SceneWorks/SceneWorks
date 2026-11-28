@@ -533,7 +533,6 @@ pub(super) async fn generate_flux1_dev_control_stream(
             &spec,
             Some("control".to_owned()),
         ),
-        adapter_count,
         has_reference: true,
         reference_count: 1,
         use_pid: false,

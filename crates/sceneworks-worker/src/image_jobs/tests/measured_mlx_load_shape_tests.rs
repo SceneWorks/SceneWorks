@@ -84,17 +84,6 @@ fn weights_free_contract(
     .unwrap_or_else(|error| panic!("{provider_id} weights-free contract: {error}"))
 }
 
-fn rung_four_support(engine_id: &str, spec: &LoadSpec) -> MemoryStrategySupport {
-    crate::inference_runtime::media()
-        .memory_strategy_contract(engine_id, spec)
-        .unwrap()
-        .expect("measured provider registers a memory-strategy contract")
-        .capability(MemoryStrategy::BoundedTransformerResidency)
-        .expect("compatibility contract contains rung 4")
-        .support
-        .clone()
-}
-
 #[test]
 fn worker_qwen_specs_reach_the_shared_base_edit_and_lightning_contract() {
     let bf16_root = std::path::PathBuf::from("/__sceneworks_qwen_bf16_contract_fixture__");

@@ -1119,7 +1119,7 @@ pub(super) async fn generate_krea_imported_control_stream(
     // Imported and builtin Krea pose routes send the same one-Control request. Keep their admitted
     // geometry and measured lane identity on the shared constructor so neither call site can drift
     // back to declaring zero references while gen-core derives one from `Conditioning::Control`.
-    let memory_inputs = krea_control_memory_inputs(width, height, &request.mode, adapter_count);
+    let memory_inputs = krea_control_memory_inputs(width, height, &request.mode);
 
     let (cancel, rx, blocking) = start_cached_gen_stream_with_request_state(
         job.id.clone(),
@@ -1818,7 +1818,6 @@ pub(super) fn krea_imported_memory_inputs(
         count: request.count,
         mode: request.mode.clone(),
         overlay: (!overlays.is_empty()).then(|| overlays.join("+")),
-        adapter_count,
         has_reference: reference_count > 0,
         reference_count,
         use_pid: false,

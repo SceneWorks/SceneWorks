@@ -18436,7 +18436,7 @@ fn build_control_conditioning_matches_legacy_shape() {
 #[cfg(target_os = "macos")]
 #[test]
 fn krea_control_declares_the_reference_count_gen_core_derives_from_its_request() {
-    let inputs = krea_control_memory_inputs(1024, 1024, "character_image", 0);
+    let inputs = krea_control_memory_inputs(1024, 1024, "character_image");
 
     // The conditioning the lane builds for one pose: the pose `Control`, no identity init.
     let conditioning = build_control_conditioning(
@@ -18476,7 +18476,7 @@ fn krea_control_declares_the_reference_count_gen_core_derives_from_its_request()
          Krea pose-control calibration identity"
     );
 
-    let image_studio_inputs = krea_control_memory_inputs(1024, 1024, "image_generation", 0);
+    let image_studio_inputs = krea_control_memory_inputs(1024, 1024, "image_generation");
     assert_eq!(
         image_studio_inputs.mode, inputs.mode,
         "both product entry points execute the same noise-to-image pose-control provider"
@@ -18490,8 +18490,7 @@ fn krea_control_declares_the_reference_count_gen_core_derives_from_its_request()
     // on merge order.
     let imported_source = include_str!("krea_imported.rs");
     assert!(
-        imported_source
-            .contains("krea_control_memory_inputs(width, height, &request.mode, adapter_count)"),
+        imported_source.contains("krea_control_memory_inputs(width, height, &request.mode)"),
         "the imported-checkpoint pose route must use the shared Krea control geometry constructor"
     );
     assert!(
@@ -22890,7 +22889,7 @@ fn krea_imported_control_mlx_gpu_smoke() {
         Some(&req.model_manifest_entry),
         None,
     );
-    let memory_inputs = krea_control_memory_inputs(w, h, &req.mode, 0);
+    let memory_inputs = krea_control_memory_inputs(w, h, &req.mode);
     assert_eq!(
         memory_inputs.reference_count, 1,
         "a pose Control is one image reference; declaring zero is the shipped defect this smoke \
@@ -25895,7 +25894,10 @@ fn the_plan_route_admits_through_the_same_mlx_seam_as_the_legacy_krea_lane() {
     assert_eq!(plan.count, legacy.count);
     assert_eq!(plan.mode, legacy.mode);
     assert_eq!(plan.overlay, legacy.overlay);
-    assert_eq!(plan.adapter_count, legacy.adapter_count);
+    assert!(
+        plan.overlay.is_none(),
+        "plain request has no provider overlay"
+    );
     assert_eq!(plan.has_reference, legacy.has_reference);
     assert_eq!(plan.reference_count, legacy.reference_count);
     assert_eq!(plan.use_pid, legacy.use_pid);

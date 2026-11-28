@@ -2324,7 +2324,6 @@ pub(super) fn checkpoint_plan_memory_inputs(
         count: request.count,
         mode: request.mode.clone(),
         overlay: None,
-        adapter_count: 0,
         has_reference: false,
         reference_count: 0,
         use_pid: false,

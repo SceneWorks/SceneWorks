@@ -229,7 +229,7 @@ fn imported_generate_request_has_unsupported_shape_with_pose_count(
             .is_some_and(|mode| !mode.trim().is_empty())
 }
 
-#[cfg(any(not(target_os = "macos"), test))]
+#[cfg(all(not(target_os = "macos"), feature = "backend-candle"))]
 pub(super) fn imported_generate_request_supported(
     request: &ImageRequest,
     family: &str,
@@ -243,6 +243,7 @@ pub(super) fn imported_generate_request_supported(
     )
 }
 
+#[cfg(all(not(target_os = "macos"), feature = "backend-candle"))]
 pub(super) fn imported_generate_request_supported_resolved(
     execution: &ResolvedImageExecution,
     family: &str,
@@ -256,14 +257,14 @@ pub(super) fn imported_generate_request_supported_resolved(
     )
 }
 
+#[cfg(all(not(target_os = "macos"), feature = "backend-candle"))]
 fn imported_generate_request_supported_with_shape(
     request: &ImageRequest,
     family: &str,
     source: gen_core::ImportedModelSource,
     unsupported_shape: bool,
 ) -> Option<gen_core::ModelDescriptor> {
-    // Reject shape before registry/path resolution so every shared Generate consumer (Mage and the
-    // three ComfyUI Candle lanes) refuses material control intent at the same admission seam.
+    // Reject unsupported control intent before resolving the exact Candle provider.
     if unsupported_shape {
         return None;
     }

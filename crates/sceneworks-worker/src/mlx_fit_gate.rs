@@ -370,7 +370,6 @@ pub(crate) struct MlxRequestInputs {
     pub native_batch: u32,
     pub mode: String,
     pub overlay: Option<String>,
-    pub adapter_count: usize,
     pub has_reference: bool,
     pub reference_count: u32,
     /// Actual owned reference geometry/tokens, never a client numeric memory hint. The selected

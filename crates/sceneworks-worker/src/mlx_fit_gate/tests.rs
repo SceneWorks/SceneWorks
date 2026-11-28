@@ -1855,7 +1855,6 @@ fn request_inputs(width: u32, height: u32, count: u32) -> MlxRequestInputs {
         count,
         mode: "edit_image".to_owned(),
         overlay: Some("references:2+mask+adapters:1".to_owned()),
-        adapter_count: 0,
         has_reference: true,
         reference_count: 2,
         use_pid: false,
@@ -1877,7 +1876,6 @@ fn krea_raw_true_cfg_and_reference_img2img_keep_exact_public_and_provider_shapes
         count: 4,
         mode: "image_generation".to_owned(),
         overlay: None,
-        adapter_count: 0,
         has_reference: false,
         reference_count: 0,
         use_pid: false,
@@ -1942,13 +1940,11 @@ fn krea_raw_true_cfg_and_reference_img2img_keep_exact_public_and_provider_shapes
     let reference_low_rank_pid = MlxRequestInputs {
         native_batch: 1,
         overlay: Some("references:1+adapters:1".to_owned()),
-        adapter_count: 1,
         use_pid: true,
         ..reference.clone()
     };
     let provider_inputs = provider_request_inputs("krea_2_raw", &reference_low_rank_pid);
     assert_eq!(provider_inputs.as_ref().overlay, None);
-    assert_eq!(provider_inputs.as_ref().adapter_count, 1);
     assert!(provider_inputs.as_ref().use_pid);
     assert_eq!(provider_inputs.as_ref().reference_count, 1);
 
@@ -1968,7 +1964,6 @@ fn krea_raw_true_cfg_and_reference_img2img_keep_exact_public_and_provider_shapes
         native_batch: 1,
         mode: "edit_image".to_owned(),
         overlay: Some("adapters:1+pid".to_owned()),
-        adapter_count: 1,
         has_reference: true,
         reference_count: 2,
         use_pid: true,
@@ -1981,7 +1976,6 @@ fn krea_raw_true_cfg_and_reference_img2img_keep_exact_public_and_provider_shapes
         );
         let normalized = provider_request_inputs(provider, &edit);
         assert_eq!(normalized.as_ref().overlay, None, "{provider}");
-        assert_eq!(normalized.as_ref().adapter_count, 1, "{provider}");
         assert!(normalized.as_ref().use_pid, "{provider}");
         assert_eq!(normalized.as_ref().reference_count, 2, "{provider}");
     }
@@ -2039,7 +2033,6 @@ fn flux1_provider_overlay_is_derived_from_the_complete_load_identity() {
         count: 1,
         mode: "text_to_image".to_owned(),
         overlay: None,
-        adapter_count: 0,
         has_reference: false,
         reference_count: 0,
         use_pid: false,
@@ -2888,7 +2881,6 @@ fn fixture_inputs(width: u32, height: u32) -> MlxRequestInputs {
         count: 1,
         mode: "text_to_image".to_owned(),
         overlay: None,
-        adapter_count: 0,
         has_reference: false,
         reference_count: 0,
         use_pid: false,
@@ -3991,15 +3983,15 @@ fn krea_raw_estimate_floor_selects_exact_native_and_pid_decode_domains() {
     plan.engine_id = "krea_2_raw";
     plan.model_id = "krea_2_raw".to_owned();
     plan.calibration = MlxCalibrationConfig::Absent;
-    for (profile, adapter_count, use_pid, expected_edge, expected_overlap) in [
-        ("plain", 0, false, 512, 64),
-        ("low-rank", 1, false, 512, 64),
-        ("plain+pid", 0, true, 2048, 256),
-        ("low-rank+pid", 1, true, 2048, 256),
+    for (profile, has_adapters, use_pid, expected_edge, expected_overlap) in [
+        ("plain", false, false, 512, 64),
+        ("low-rank", true, false, 512, 64),
+        ("plain+pid", false, true, 2048, 256),
+        ("low-rank+pid", true, true, 2048, 256),
     ] {
         let mut inputs = fixture_inputs(1024, 1024);
         inputs.use_pid = use_pid;
-        inputs.adapter_count = adapter_count;
+        inputs.overlay = has_adapters.then(|| "adapters:1".to_owned());
         let evaluation = evaluate_request_with_budget(
             &generator,
             &plan,
@@ -4070,7 +4062,6 @@ fn flux2_klein_provider_axes_and_estimate_floor_keep_native_and_pid_domains_exac
         count: 1,
         mode: "text_to_image".to_owned(),
         overlay: Some("adapters".to_owned()),
-        adapter_count: 1,
         has_reference: false,
         reference_count: 0,
         use_pid: false,
@@ -4170,7 +4161,6 @@ fn flux2_klein_provider_axes_and_estimate_floor_keep_native_and_pid_domains_exac
                 count: 1,
                 mode: mode.to_owned(),
                 overlay: None,
-                adapter_count: 0,
                 has_reference: references > 0,
                 reference_count: references,
                 use_pid,
@@ -4223,7 +4213,6 @@ fn flux2_klein_provider_axes_and_estimate_floor_keep_native_and_pid_domains_exac
             count: 1,
             mode: mode.to_owned(),
             overlay: Some("adapters".to_owned()),
-            adapter_count: 1,
             has_reference: references > 0,
             reference_count: references,
             use_pid: true,
@@ -4358,7 +4347,6 @@ fn flux2_klein_refused_low_rank_routes_remain_executable_through_real_provider_s
                 count: 1,
                 mode: public_mode.to_owned(),
                 overlay: provider_overlay_for_load_spec(provider, &spec, None),
-                adapter_count: usize::from(kind.is_some()),
                 has_reference: reference_count > 0,
                 reference_count,
                 use_pid: false,
@@ -4431,7 +4419,6 @@ fn krea_turbo_and_edit_routes_use_provider_exact_estimated_authority() {
         let mut inputs = fixture_inputs(1024, 1024);
         inputs.mode = mode.to_owned();
         inputs.overlay = Some("adapters:1".to_owned());
-        inputs.adapter_count = 1;
         inputs.has_reference = references > 0;
         inputs.reference_count = references;
         inputs.use_pid = false;

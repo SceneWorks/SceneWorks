@@ -339,7 +339,6 @@ fn pulid_memory_inputs_with_pag(
         count: 1,
         mode: "character_image".to_owned(),
         overlay: Some("identity".to_owned()),
-        adapter_count: 0,
         has_reference: true,
         reference_count: 1,
         use_pid: false,
@@ -791,7 +790,6 @@ mod pulid_tests {
             inputs.count, 1,
             "PuLID scopes each queued output independently"
         );
-        assert_eq!(inputs.adapter_count, 0);
         assert!(!inputs.use_pid);
         assert!(!inputs.has_phases);
 
@@ -820,6 +818,7 @@ mod pulid_tests {
             applied.load_shape_declaration_result,
             gen_core::LoadShapeDeclarationResult::Applied
         );
+        assert!(applied.adapters.is_empty());
         assert_eq!(applied.offload_policy, gen_core::OffloadPolicy::Sequential);
         assert_eq!(
             applied.load_shape,

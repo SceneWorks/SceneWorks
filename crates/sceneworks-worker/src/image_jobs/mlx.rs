@@ -766,7 +766,6 @@ pub(super) async fn generate_stream_using(
             count: request.count,
             mode: reference_memory_mode.to_owned(),
             overlay: provider_overlay,
-            adapter_count,
             has_reference: reference_count > 0,
             reference_count,
             use_pid,
