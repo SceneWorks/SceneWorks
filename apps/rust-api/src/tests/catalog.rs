@@ -9071,10 +9071,9 @@ async fn model_import_accepts_a_linked_library_root_and_refuses_unconfined_ones(
 /// Stage a superseded Qwen-Image 2.1 re-host tier the way a v0.9.0 download left it: every carried
 /// file at its exact declared size (sparse) under `snapshots/<legacy>/`, plus the install receipt
 /// that download wrote. Returns the legacy snapshot.
-/// Only caller is the cfg(unix) supersession-health test below, so gate it the same way —
-/// ungated it is dead code on win32 clippy, which fails the pre-push 'neither' build for
-/// every Windows push even though Linux CI (which compiles the caller) stays green.
-#[cfg(unix)]
+/// Only caller is the macOS supersession-health test below, so gate it the same way —
+/// ungated it is dead code on win32/Linux clippy (`-D warnings`).
+#[cfg(target_os = "macos")]
 fn stage_superseded_qwen_image_2_1_tier(
     data_dir: &std::path::Path,
     supersession: &sceneworks_core::hf_revision_supersessions::HuggingFaceRevisionSupersession,
@@ -9133,7 +9132,9 @@ fn stage_superseded_qwen_image_2_1_tier(
 ///
 /// *Mutation that reds this:* dropping `superseded_revision_tier_cache_health` from
 /// `model_variant_states` (the revision-agnostic probe calls the partial tier installed).
-#[cfg(unix)]
+// SW-7285: the superseded revision is the MLX re-host's; off-Mac the q4 row is the Candle twin
+// (`qwen-image-2-1-candle@2add6a63`), so the supersession applies only where macOS installs it.
+#[cfg(target_os = "macos")]
 #[tokio::test]
 async fn qwen_image_2_1_tier_at_the_superseded_rehost_revision_reads_as_the_worker_resolves_it() {
     let _env = isolate_hf_cache();
