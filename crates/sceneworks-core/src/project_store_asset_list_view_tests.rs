@@ -85,6 +85,7 @@ fn persist(fixture: &Fixture, asset_id: &str, created_at: &str) {
                 "rawAdapterSettings": {
                     "faceLikeness": { "score": 0.91, "detected": true },
                     "vedaExecution": { "applied": true },
+                    "attentionExecution": { "int8": 228, "sol": 0, "total": 264 },
                     "promptBatch": ["y".repeat(4096)],
                     "mossImageEditExecutionReport": { "samples": ["z".repeat(4096)] },
                 },
@@ -167,6 +168,7 @@ fn summary_view_drops_replay_bulk_but_keeps_catalog_fields_and_detail_stays_full
         "/recipe/normalizedSettings",
         "/recipe/rawAdapterSettings/faceLikeness",
         "/recipe/rawAdapterSettings/vedaExecution",
+        "/recipe/rawAdapterSettings/attentionExecution",
     ] {
         assert_eq!(
             summary.pointer(pointer),
@@ -448,8 +450,20 @@ fn listing_and_change_scan_use_indexes() {
     };
     let listing = plan("select id from assets order by created_at desc");
     assert!(
-        listing.contains("idx_assets_created_at") && !listing.contains("TEMP B-TREE"),
+        listing.contains("idx_assets_listing") && !listing.contains("TEMP B-TREE"),
         "the listing order must come from the index, not a sort: {listing}"
+    );
+    // The scoped Library read filters on columns the listing index carries, so
+    // hidden (e.g. Character Studio) rows are rejected from the index entry.
+    let scoped = plan(
+        "select id, asset_json from assets \
+         where (0 or rejected = 0) and (0 or trashed = 0) and (null is null or type = null) \
+           and (origin is null or origin not in ('character_studio', 'vector_workflow_intermediate')) \
+         order by created_at desc",
+    );
+    assert!(
+        scoped.contains("idx_assets_listing") && !scoped.contains("TEMP B-TREE"),
+        "the scoped listing must scan the listing index in order: {scoped}"
     );
     let changes = plan("select asset_id from asset_changes where seq > 10");
     assert!(
