@@ -471,8 +471,11 @@ export async function planRoutes({ routes, hubs, baseCatalog, headCatalog, platf
             set.required.push(...segmenter);
           }
         }
+        // A Krea proof route binds each arm to the snapshot its own catalog installs (the frozen
+        // baseline's CUDA Raw row is the MLX re-host, the candidate's the Candle twin) and records both.
+        if (route.proof) { rowsByTier.push(assertKreaCatalogRows(route, { base: baseRows, head: rows }, evidence)); continue; }
         if (JSON.stringify(baseRows) !== JSON.stringify(rows)) { refusal = { skipReason: `pinned download rows for ${route.model} (${rows.tier ?? "untiered"}) differ between base and head catalogs`, rows: { base: baseRows, head: rows } }; break; }
-        rowsByTier.push(route.proof ? assertKreaCatalogRows(route, rows, evidence) : rows);
+        rowsByTier.push(rows);
       } catch (error) { if (!route.tierCandidates) { refusal = { skipReason: error.message }; break; } }
     }
     if (refusal) { planned.push({ ...entry, status: "skipped", ...refusal }); continue; }
@@ -1054,6 +1057,10 @@ export function renderMarkdown(report) {
   }
   if (report.allocationProtocol) lines.push(`- Allocation witness: ${report.allocationProtocol}.`, "");
   if (report.performanceProtocol) lines.push(`- Performance protocol: ${report.performanceProtocol}; results remain separate from output evidence.`, "");
+  // SW-7285: name each arm's weights when the two catalogs install different snapshots of one tier.
+  for (const route of (report.kind === KREA_SUITE ? report.routes ?? [] : []).filter((item) => item.rows?.weights && item.rows.weights.base !== item.rows.weights.head)) {
+    lines.push(`- ${route.id}: the baseline arm loads \`${route.rows.weights.base}\` and the candidate arm \`${route.rows.weights.head}\` (the Candle GGML twin, a lossless Q4_1 conversion of the same MLX q4 weights). Both snapshots are staged in the attempt hub.`, "");
+  }
   if (report.kind === KREA_SUITE && report.staging) lines.push(`- Exact asset inventory: ${report.staging.files.length} files, ${gib(report.staging.bytes)}. ${report.staging.stagedFileCount ? "Digest-verified in the attempt-owned hub." : "Metadata pricing only."}`, "");
   if (report.fatal) lines.push(`**Fatal:** ${report.fatal}`, "");
   lines.push("| route | model | status | verdict | base#1 time | head time | base#2 time | base#1 mem | head mem | notes |", "|---|---|---|---|---|---|---|---|---|---|");

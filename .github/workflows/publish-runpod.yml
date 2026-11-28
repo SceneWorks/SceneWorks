@@ -116,6 +116,10 @@ jobs:
           set -euo pipefail
           git fetch --no-tags --depth=1 origin 7090f742a7d2973dc3cc1c144aa8a272cdc293c9
           test "$(git rev-parse 7090f742a7d2973dc3cc1c144aa8a272cdc293c9:Cargo.lock)" = 93b2c6e0634b1493ae8621f85e5154fc25ca2aab
+          # The Krea scoped-acceptance planner test reads the FROZEN baseline catalog (SW-F336 app
+          # 2aa525df) from Git; one more immutable commit, same posture as the fixture above.
+          git fetch --no-tags --depth=1 origin 2aa525dfb2fb1ab889bd6a15f80c0a0cc1df1e2d
+          git cat-file -e 2aa525dfb2fb1ab889bd6a15f80c0a0cc1df1e2d:config/manifests/builtin.models.jsonc
 
       # Do the cheap repository invariants before spending runner time on nvcc.
       # The Dockerfile itself performs the web + embed-web/backend-candle release

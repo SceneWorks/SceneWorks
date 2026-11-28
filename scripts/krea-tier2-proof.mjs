@@ -25,6 +25,18 @@ const RAW_SOURCES = Object.freeze({
 export function kreaRawSource(backend) {
   return backend === "mlx" ? RAW_SOURCES.mlx : RAW_SOURCES.cuda;
 }
+// The Raw q4 snapshot EACH ARM installs (PR #3542 review). The frozen baseline app (KREA_BASE_APP)
+// predates the twins: its catalog names the MLX re-host on every OS, and its CUDA arm repacks that
+// MLX-affine q4 to GGML Q4_1 on first load. The candidate's CUDA arm loads the twin instead, whose
+// stored Q4_1 blocks are the LOSSLESS conversion of those same MLX q4 weights (inference #1536;
+// proof `stored_ggml_krea_projection_forward_equals_the_mlx_tier`). The comparison is about app
+// behaviour on the same weights, so it keeps its exact-pixel requirement — on CUDA it now also
+// witnesses that the twin reproduces the repack — and each arm stages, binds and records its own
+// artifact identity rather than pretending the two catalogs name one snapshot. Migrating the
+// baseline instead is not possible: its frozen engine cannot load a stored-GGML tier.
+export function kreaRawSources(backend) {
+  return Object.freeze({ base: RAW_SOURCES.mlx, head: kreaRawSource(backend) });
+}
 // The repository the worker RECORDS in a Raw render's `rawAdapterSettings.repo`: the family repo
 // (`model_repo` = the MODEL_TABLE default `SceneWorks/krea-2-raw-mlx`) on BOTH lanes. It is lineage
 // for the model, not the snapshot that loaded, so a CUDA render that read the twin still names it.
@@ -85,10 +97,15 @@ function tierEntries(evidence, source, tier, sharedOnly) {
   });
 }
 
+function rawSnapshotsFor(backend) {
+  const { base, head } = kreaRawSources(backend);
+  return keyOf(base) === keyOf(head) ? [base] : [base, head];
+}
+
 export function kreaAssetInventory(evidence, routes) {
   return [
     ...routes.filter(({ proof }) => proof === "raw").slice(0, 1)
-      .flatMap((route) => [...tierEntries(evidence, kreaRawSource(route.backend), "q4", false), KREA_RAW_ADAPTER]),
+      .flatMap((route) => [...rawSnapshotsFor(route.backend).flatMap((source) => tierEntries(evidence, source, "q4", false)), KREA_RAW_ADAPTER]),
     ...(routes.some(({ proof }) => proof === "hires") ? [...tierEntries(evidence, COMPANION, "bf16", true), CHECKPOINT] : []),
   ];
 }
@@ -298,11 +315,24 @@ export async function assertStagedKreaAssets(hub, price, inventory) {
   }
 }
 
-export function assertKreaCatalogRows(route, rows, evidence) {
-  const source = route.proof === "raw" ? kreaRawSource(route.backend) : COMPANION;
-  assert.equal(rows.required.length, 1);
-  assert.equal(keyOf(rows.required[0]), keyOf(source), `public catalog no longer binds the exact ${route.model} snapshot`);
-  return { tier: route.tier, optional: [], required: kreaAssetInventory(evidence, [route]).map((row) => ({ ...row, files: [row.file] })) };
+// Each arm's catalog must bind exactly the snapshot that arm installs (`kreaRawSources`; the Hires
+// companion is one snapshot on both). The planned rows require every arm's snapshot in the one
+// attempt hub, and `weights` records which identity each arm loads.
+export function assertKreaCatalogRows(route, { base, head }, evidence) {
+  const sources = route.proof === "raw" ? kreaRawSources(route.backend) : { base: COMPANION, head: COMPANION };
+  for (const [side, rows] of [["base", base], ["head", head]]) {
+    assert.equal(rows.required.length, 1, `${side} catalog binds more than the ${route.model} snapshot`);
+    assert.equal(keyOf(rows.required[0]), keyOf(sources[side]), `${side} public catalog no longer binds the exact ${route.model} snapshot`);
+  }
+  // Only the artifact identity may differ between the arms: the same tier, tree selectors and
+  // optional set, so the comparison still renders one tier on each side.
+  const shape = (rows) => JSON.stringify({ ...rows, required: rows.required.map(({ repo: _repo, revision: _revision, ...row }) => row) });
+  assert.equal(shape(base), shape(head), `pinned ${route.model} (${route.tier}) rows differ between base and head beyond the artifact identity`);
+  return {
+    tier: route.tier, optional: [],
+    required: kreaAssetInventory(evidence, [route]).map((row) => ({ ...row, files: [row.file] })),
+    weights: { base: keyOf(sources.base), head: keyOf(sources.head) },
+  };
 }
 
 async function waitKreaImport({ endpoint, wait, ownsWorker }, jobId, label) {
