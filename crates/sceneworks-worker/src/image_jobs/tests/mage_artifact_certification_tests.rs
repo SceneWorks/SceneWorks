@@ -62,19 +62,27 @@ fn chroma_certification_binds_exact_route_revision_and_physical_tier() {
     ]);
     let data = tempfile::tempdir().expect("temp data dir");
     let settings = settings(data.path());
-    for (model, repo, revision) in [
+    // SW-7285: this Candle certification only runs off-Mac, where the packed q4 tier is the
+    // catalog's Candle twin; the macOS MLX re-host's q4 snapshot is not the artifact loaded here.
+    for (model, repo, revision, mlx_repo, mlx_revision) in [
         (
             "chroma1_hd",
+            "SceneWorks/chroma1-hd-candle",
+            "3155327b2dacb32a3c7c99120e4357e0c228b3e6",
             "SceneWorks/chroma1-hd-mlx",
             "9d99afe1ebca67032476756bc70d4a7152bc1bd5",
         ),
         (
             "chroma1_base",
+            "SceneWorks/chroma1-base-candle",
+            "97eb0a64249717d4f738079acf95fb177c419131",
             "SceneWorks/chroma1-base-mlx",
             "e7330dda29d00ffdeeb719b28e92ee74cff0884c",
         ),
         (
             "chroma1_flash",
+            "SceneWorks/chroma1-flash-candle",
+            "43deb464e00e36e364e8b8304add8a7e72f809e5",
             "SceneWorks/chroma1-flash-mlx",
             "6a9cb6178709559461506bf247f708d0d1008d00",
         ),
@@ -87,6 +95,14 @@ fn chroma_certification_binds_exact_route_revision_and_physical_tier() {
         assert!(candle_certified_load_spec(
             model, &settings, &spec, &manifest, "q4"
         ));
+
+        let mlx_tier = cached_snapshot(data.path(), mlx_repo, mlx_revision).join("q4");
+        fs::create_dir_all(&mlx_tier).expect("mlx tier dir");
+        let mlx_spec = LoadSpec::new(WeightsSource::Dir(mlx_tier)).with_resolved_route(model);
+        assert!(
+            !candle_certified_load_spec(model, &settings, &mlx_spec, &manifest, "q4"),
+            "{model}: the macOS MLX q4 snapshot must not certify a Candle load"
+        );
 
         let wrong_tier =
             LoadSpec::new(WeightsSource::Dir(snapshot.join("q8"))).with_resolved_route(model);

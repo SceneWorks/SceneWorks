@@ -583,6 +583,57 @@ mod tests {
                 "ideogram-4",
                 "67ac436b1e5d9f59ce75921e3d7f4dced8d02473",
             ),
+            // SW-7285 wave 3.
+            (
+                "flux2_klein_9b",
+                "flux2-klein-9b",
+                "cdb3eabb892378c2e46637a2c5c78a37107587aa",
+            ),
+            (
+                "chroma1_hd",
+                "chroma1-hd",
+                "3155327b2dacb32a3c7c99120e4357e0c228b3e6",
+            ),
+            (
+                "chroma1_base",
+                "chroma1-base",
+                "97eb0a64249717d4f738079acf95fb177c419131",
+            ),
+            (
+                "chroma1_flash",
+                "chroma1-flash",
+                "43deb464e00e36e364e8b8304add8a7e72f809e5",
+            ),
+            (
+                "sensenova_u1_8b",
+                "sensenova-u1-8b",
+                "7ecedfae635cf04c2a22a3afcd73f25d3054f52b",
+            ),
+            (
+                "sensenova_u1_8b_fast",
+                "sensenova-u1-8b-fast",
+                "e0f59c035b7986ff2e940419d022b7223f49f6f6",
+            ),
+            (
+                "sensenova_u1_8b_infographic_v2",
+                "sensenova-u1-8b-infographic-v2",
+                "738070842bad2d9cc7ee5a01d64bdb74902a7801",
+            ),
+            (
+                "sensenova_u1_8b_infographic_v2_fast",
+                "sensenova-u1-8b-infographic-v2-fast",
+                "94ddf3faccc4e64a614405876c036a16081592eb",
+            ),
+            (
+                "sensenova_u1_8b_infographic_v3",
+                "sensenova-u1-8b-infographic-v3",
+                "dfac137ebc8fa6faba13e420812dcdac04492fe8",
+            ),
+            (
+                "sensenova_u1_8b_infographic_v3_fast",
+                "sensenova-u1-8b-infographic-v3-fast",
+                "bd99b2ee7dc1ddf5cf5e8599a72648d4ecdc2209",
+            ),
         ];
         for (model_id, stem, revision) in twins {
             let mlx = format!("SceneWorks/{stem}-mlx");

@@ -8921,7 +8921,7 @@ test("candle packed-tier cells follow the manifest's candle twin rows", async ()
       );
     }
   }
-  // SW-7285's fourteen published twins: each catalog id's Candle q4/q8 cell binds the `-candle`
+  // SW-7285's published twins: each catalog id's Candle q4/q8 cell binds the `-candle`
   // re-host (same env, same tiered layout); its bf16 cell and every MLX cell keep the MLX row.
   for (const [modelId, provider, stem] of [
     ["flux2_dev", "flux2_dev", "flux2-dev"],
@@ -8940,6 +8940,18 @@ test("candle packed-tier cells follow the manifest's candle twin rows", async ()
     ["sd3_5_large", "sd3_5_large", "sd3.5-large"],
     ["sd3_5_large_turbo", "sd3_5_large_turbo", "sd3.5-large-turbo"],
     ["sd3_5_medium", "sd3_5_medium", "sd3.5-medium"],
+    // Wave 3: klein 9B base (its KV variant above), the three Chroma1 routes and the six
+    // model-keyed SenseNova-U1 re-hosts behind their two engine ids.
+    ["flux2_klein_9b", "flux2_klein_9b", "flux2-klein-9b"],
+    ["chroma1_hd", "chroma1_hd", "chroma1-hd"],
+    ["chroma1_base", "chroma1_base", "chroma1-base"],
+    ["chroma1_flash", "chroma1_flash", "chroma1-flash"],
+    ["sensenova_u1_8b", "sensenova_u1_8b", "sensenova-u1-8b"],
+    ["sensenova_u1_8b_infographic_v2", "sensenova_u1_8b", "sensenova-u1-8b-infographic-v2"],
+    ["sensenova_u1_8b_infographic_v3", "sensenova_u1_8b", "sensenova-u1-8b-infographic-v3"],
+    ["sensenova_u1_8b_fast", "sensenova_u1_8b_fast", "sensenova-u1-8b-fast"],
+    ["sensenova_u1_8b_infographic_v2_fast", "sensenova_u1_8b_fast", "sensenova-u1-8b-infographic-v2-fast"],
+    ["sensenova_u1_8b_infographic_v3_fast", "sensenova_u1_8b_fast", "sensenova-u1-8b-infographic-v3-fast"],
   ]) {
     const family = familyFor(modelId, provider, PROVIDER_FAMILIES);
     const mlx = `SceneWorks/${stem}-mlx`;

@@ -4886,8 +4886,8 @@ mod platform_split_tier_tests {
     /// re-host everywhere else, and an untwinned family's constant unchanged.
     #[test]
     fn host_tier_repository_follows_the_catalog_twin_rows() {
-        // Every family the catalog platform-splits (MiniMax-H3, then the fourteen SW-7285
-        // image/video families) binds its `-candle` twin for q4/q8 off-Mac.
+        // Every family the catalog platform-splits (MiniMax-H3, then the SW-7285 image/video
+        // families) binds its `-candle` twin for q4/q8 off-Mac.
         let twinned = [
             (MINIMAX_REPOSITORY, MINIMAX_CANDLE_REPOSITORY),
             (QWEN_REPOSITORY, "SceneWorks/qwen-image-candle"),
@@ -4937,6 +4937,35 @@ mod platform_split_tier_tests {
             (
                 WAN22_I2V_A14B_MLX_REPOSITORY,
                 WAN22_I2V_A14B_CANDLE_REPOSITORY,
+            ),
+            // Wave 3.
+            (FLUX2_KLEIN_REPOSITORY, "SceneWorks/flux2-klein-9b-candle"),
+            (CHROMA1_HD_REPOSITORY, "SceneWorks/chroma1-hd-candle"),
+            (CHROMA1_BASE_REPOSITORY, "SceneWorks/chroma1-base-candle"),
+            (CHROMA1_FLASH_REPOSITORY, "SceneWorks/chroma1-flash-candle"),
+            (
+                SENSENOVA_U1_8B_REPOSITORY,
+                "SceneWorks/sensenova-u1-8b-candle",
+            ),
+            (
+                SENSENOVA_U1_8B_FAST_REPOSITORY,
+                "SceneWorks/sensenova-u1-8b-fast-candle",
+            ),
+            (
+                SENSENOVA_U1_8B_INFOGRAPHIC_V2_REPOSITORY,
+                "SceneWorks/sensenova-u1-8b-infographic-v2-candle",
+            ),
+            (
+                SENSENOVA_U1_8B_INFOGRAPHIC_V2_FAST_REPOSITORY,
+                "SceneWorks/sensenova-u1-8b-infographic-v2-fast-candle",
+            ),
+            (
+                SENSENOVA_U1_8B_INFOGRAPHIC_V3_REPOSITORY,
+                "SceneWorks/sensenova-u1-8b-infographic-v3-candle",
+            ),
+            (
+                SENSENOVA_U1_8B_INFOGRAPHIC_V3_FAST_REPOSITORY,
+                "SceneWorks/sensenova-u1-8b-infographic-v3-fast-candle",
             ),
         ];
         assert!(WAN22_TI2V_5B_CANDLE_REPOSITORY.ends_with("-candle-ggml"));

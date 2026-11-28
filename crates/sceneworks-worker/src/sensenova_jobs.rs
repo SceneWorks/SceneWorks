@@ -274,6 +274,9 @@ async fn sensenova_direct_admission(
 /// because `resolve_weights_dir` resolves through `engines::default_repo_for`, whose `default_repo`
 /// for every SenseNova route is exactly `SceneWorks/<route-with-dashes>-mlx` — see
 /// `worker_resolves_every_public_route_under_its_rehost_repository` below, which pins the coupling.
+/// Off-Mac a packed q4/q8 tier instead resolves (SW-7285) under the catalog's Candle twin
+/// `SceneWorks/<route-with-dashes>-candle`, which `candle-gen-sensenova` admits by its exact
+/// repository + revision (its `CANDLE_TWINS`) rather than by the `-mlx` component.
 #[cfg(native_lane)]
 fn sensenova_direct_spec(
     weights_dir: &Path,

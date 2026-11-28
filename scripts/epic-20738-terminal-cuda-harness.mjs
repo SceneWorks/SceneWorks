@@ -229,9 +229,12 @@ const REQUEST_MEMORY_STRATEGY_KEYS = [
 // SW-7285 wave 2 re-pins eleven of those twins (root LICENSE / config.json added), adds the
 // qwen-image-2-1{,-turbo}, ltx-2.5, ltx-2.3 and ideogram-4 twins, and replaces the three Wan 2.2
 // MLX-affine -candle keys with their -candle-ggml successors: 185 keys; every other row is unchanged.
+// SW-7285 wave 3 adds the flux2-klein-9b, chroma1-{hd,base,flash} and six SenseNova-U1 8B
+// (sensenova-u1-8b{,-fast,-infographic-v2{,-fast},-infographic-v3{,-fast}}) -candle twins: 195
+// keys; every other row is unchanged.
 // The digest moves with any honest re-record; what it guards is a HAND EDIT of the evidence file,
 // which is why it is pinned here rather than recomputed.
-const CURRENT_DOWNLOAD_EVIDENCE_SHA256 = "a265517232a777230a685ad4a3f2ddd35c21fbb6d12fa23d92b2d07e87c4b7a9";
+const CURRENT_DOWNLOAD_EVIDENCE_SHA256 = "8e8e03fec60eb51e499fddbd5affbf46abbf576a405ea0bbeca9e8047aa42804";
 const LEGACY_DOWNLOAD_EVIDENCE_SHA256 = "9eda09eeacb9386167ca4a080b4805b9c7dd3cd5134ca037ce342ad434b17e0b";
 const SCAIL2_REFERENCE_DELTA_FLOOR = 1e-6;
 

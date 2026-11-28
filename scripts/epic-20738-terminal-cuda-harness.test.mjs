@@ -259,8 +259,9 @@ test("current and legacy Illustrious download selectors fail closed independentl
   // MiniMax-H3's Candle-native GGML tiers add the SceneWorks/minimax-h3-candle listing (166 keys).
   // SW-7285 adds the fourteen Candle-native GGML twins of the packed MLX re-hosts (180 keys).
   // SW-7285 wave 2 re-pins eleven twins, adds five more and moves Wan to its -candle-ggml repos (185 keys).
+  // SW-7285 wave 3 adds the klein 9B, three Chroma1 and six SenseNova-U1 twins (195 keys).
   assert.equal(current.downloadEvidenceSha256,
-    "a265517232a777230a685ad4a3f2ddd35c21fbb6d12fa23d92b2d07e87c4b7a9");
+    "8e8e03fec60eb51e499fddbd5affbf46abbf576a405ea0bbeca9e8047aa42804");
   assert.equal(current.artifactExpectedFiles["illustrious-v1-q4"].length, 19);
   assert.equal(current.artifactExpectedFiles["illustrious-v2-q4"].length, 19);
 

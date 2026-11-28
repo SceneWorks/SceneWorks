@@ -152,9 +152,23 @@ pub(crate) fn candle_certified_load_spec(
     let Some(downloads) = manifest_entry.get("downloads").and_then(Value::as_array) else {
         return false;
     };
+    // SW-7285: a platform-split packed tier carries one row per host (the macOS MLX re-host and
+    // its off-Mac Candle twin), so only the rows this OS installs are candidates; an unscoped row
+    // applies everywhere.
+    let installs_here = |download: &Value| {
+        download
+            .get("platforms")
+            .and_then(Value::as_array)
+            .is_none_or(|platforms| {
+                platforms.iter().any(|platform| {
+                    platform.as_str() == Some(crate::platform_tier_roots::worker_os())
+                })
+            })
+    };
     let certify = |component_id: Option<&str>, actual: &Path| {
         let mut matches = downloads.iter().filter(|download| {
-            download.get("provider").and_then(Value::as_str) == Some("huggingface")
+            installs_here(download)
+                && download.get("provider").and_then(Value::as_str) == Some("huggingface")
                 && (download.get("variant").and_then(Value::as_str) == Some(tier)
                     || (component_id.is_some() && download.get("variant").is_none()))
                 && download.get("componentId").and_then(Value::as_str) == component_id

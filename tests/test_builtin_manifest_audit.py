@@ -4813,6 +4813,11 @@ def test_every_candle_twin_family_platform_splits_its_packed_tiers():
         # SW-7285 wave 2, including Wan 2.2's GGML successors of its MLX-affine `-candle` re-hosts.
         "qwen_image_2_1", "qwen_image_2_1_turbo", "ltx_2_5", "ltx_2_3", "ideogram_4",
         "ideogram_4_turbo", "wan_2_2_t2v_14b", "wan_2_2_i2v_14b",
+        # SW-7285 wave 3.
+        "flux2_klein_9b", "chroma1_hd", "chroma1_base", "chroma1_flash", "sensenova_u1_8b",
+        "sensenova_u1_8b_fast", "sensenova_u1_8b_infographic_v2",
+        "sensenova_u1_8b_infographic_v2_fast", "sensenova_u1_8b_infographic_v3",
+        "sensenova_u1_8b_infographic_v3_fast",
     ):
         assert model_id in twinned, model_id
     violations = [violation for model in models for violation in _candle_twin_violations(model)]

@@ -2194,6 +2194,17 @@ fn every_candle_twin_family_platform_splits_its_packed_tiers() {
         "ltx_2_3",
         "ideogram_4",
         "ideogram_4_turbo",
+        // SW-7285 wave 3.
+        "flux2_klein_9b",
+        "chroma1_hd",
+        "chroma1_base",
+        "chroma1_flash",
+        "sensenova_u1_8b",
+        "sensenova_u1_8b_fast",
+        "sensenova_u1_8b_infographic_v2",
+        "sensenova_u1_8b_infographic_v2_fast",
+        "sensenova_u1_8b_infographic_v3",
+        "sensenova_u1_8b_infographic_v3_fast",
     ] {
         assert!(
             twinned.contains(&id),

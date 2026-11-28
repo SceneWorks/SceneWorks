@@ -1118,8 +1118,7 @@ pub(crate) async fn remove_tier_artifacts_at_revision(
     let scan_dirs = repo_cache
         .as_ref()
         .filter(|repo_cache| huggingface_repo_cache_exists(repo_cache))
-        .map(|repo_cache| repo_cache.join("snapshots").join(revision))
-        .filter(|snapshot| snapshot.is_dir())
+        .and_then(|repo_cache| snapshot_at_revision(repo_cache, revision))
         .into_iter()
         .collect();
     remove_tier_artifacts_from(
@@ -1132,6 +1131,15 @@ pub(crate) async fn remove_tier_artifacts_at_revision(
         permanent,
     )
     .await
+}
+
+/// The `snapshots/<revision>` directory of one repo cache, found through the shared snapshot scan
+/// rather than a hand-built path, so the reclaim reads exactly the snapshots every other model-cache
+/// consumer sees.
+fn snapshot_at_revision(repo_cache: &FsPath, revision: &str) -> Option<PathBuf> {
+    huggingface_snapshot_dirs(repo_cache)
+        .into_iter()
+        .find(|snapshot| snapshot.file_name().and_then(|name| name.to_str()) == Some(revision))
 }
 
 /// Reclaim the RETIRED repository tiers the `rows` supersede (SW-7285,
@@ -1169,12 +1177,9 @@ pub(crate) async fn reclaim_retired_repo_tiers<'a>(
             continue;
         }
         if require_replacement {
-            let replacement =
-                huggingface_repo_cache_path(data_dir, retirement.current_repo).map(|root| {
-                    root.join("snapshots")
-                        .join(retirement.current_revision)
-                        .join(tier)
-                });
+            let replacement = huggingface_repo_cache_path(data_dir, retirement.current_repo)
+                .and_then(|root| snapshot_at_revision(&root, retirement.current_revision))
+                .map(|snapshot| snapshot.join(tier));
             let installed = replacement.is_some_and(|tier_dir| {
                 std::fs::read_dir(tier_dir).is_ok_and(|mut entries| entries.next().is_some())
             });

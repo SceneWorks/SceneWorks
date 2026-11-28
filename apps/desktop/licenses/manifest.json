@@ -689,7 +689,7 @@
       "publisher": "Lodestone Rock",
       "license": "Apache-2.0",
       "homepage": "https://huggingface.co/lodestones/Chroma1-Base",
-      "usage": "Image generation model (Base / HD / Flash). SceneWorks downloads on first use a converted copy of the upstream Apache-2.0 weights, re-hosted at SceneWorks/chroma1-{base,hd,flash}-mlx. Redistributed with attribution as permitted by Apache-2.0.",
+      "usage": "Image generation model (Base / HD / Flash). SceneWorks downloads on first use a converted copy of the upstream Apache-2.0 weights, re-hosted at SceneWorks/chroma1-{base,hd,flash}-mlx; on Windows and Linux the quantized tiers are instead a converted copy in GGML block format, re-hosted at SceneWorks/chroma1-{base,hd,flash}-candle. Redistributed with attribution as permitted by Apache-2.0.",
       "documents": [
         {
           "label": "Apache License 2.0",
@@ -760,7 +760,7 @@
       "publisher": "Black Forest Labs Inc.",
       "license": "FLUX Non-Commercial License",
       "homepage": "https://huggingface.co/black-forest-labs/FLUX.2-klein-9B",
-      "usage": "Distilled image generation model (klein 9B, its KV-cache variant, and the community True-V2 finetune wikeeyang/Flux2-Klein-9B-True-V2). SceneWorks downloads on first use a converted copy re-hosted at SceneWorks/flux2-klein-9b{,-kv}-mlx; on Windows and Linux the quantized tiers of the KV-cache variant are instead a converted copy in GGML block format, re-hosted at SceneWorks/flux2-klein-9b-kv-candle. NON-COMMERCIAL: the license restricts the model weights and derivatives; generated Outputs are not restricted.",
+      "usage": "Distilled image generation model (klein 9B, its KV-cache variant, and the community True-V2 finetune wikeeyang/Flux2-Klein-9B-True-V2). SceneWorks downloads on first use a converted copy re-hosted at SceneWorks/flux2-klein-9b{,-kv}-mlx; on Windows and Linux the quantized tiers of klein 9B and its KV-cache variant are instead a converted copy in GGML block format, re-hosted at SceneWorks/flux2-klein-9b{,-kv}-candle. NON-COMMERCIAL: the license restricts the model weights and derivatives; generated Outputs are not restricted.",
       "documents": [
         {
           "label": "FLUX Non-Commercial License",
@@ -1041,7 +1041,7 @@
       "publisher": "SenseTime",
       "license": "Apache-2.0",
       "homepage": "https://huggingface.co/SceneWorks/sensenova-u1-8b-mlx",
-      "usage": "Unified multimodal image generation model (base, 8-step distilled Fast, and the Infographic V2/V3 checkpoint refreshes). SceneWorks downloads on first use converted copies re-hosted on its Hugging Face org; each snapshot ships the Apache-2.0 LICENSE reproduced here. Redistributed with attribution as permitted by Apache-2.0.",
+      "usage": "Unified multimodal image generation model (base, 8-step distilled Fast, and the Infographic V2/V3 checkpoint refreshes). SceneWorks downloads on first use converted copies re-hosted on its Hugging Face org (SceneWorks/sensenova-u1-8b*-mlx; on Windows and Linux the quantized tiers are instead converted copies in GGML block format, re-hosted at SceneWorks/sensenova-u1-8b*-candle); each snapshot ships the Apache-2.0 LICENSE reproduced here. Redistributed with attribution as permitted by Apache-2.0.",
       "documents": [
         {
           "label": "Apache License 2.0",

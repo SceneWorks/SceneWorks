@@ -4191,9 +4191,30 @@
             "peakMemoryBytes": null,
             "residentMemoryBytes": null
           },
+          "platforms": [
+            "macos"
+          ],
           "provider": "huggingface",
           "repo": "SceneWorks/sensenova-u1-8b-mlx",
           "revision": "b6206ea2e888198418b92f3bed31f5506c6183f9",
+          "variant": "q4"
+        },
+        {
+          "default": true,
+          "estimatedSizeBytes": 12837241278,
+          "files": [
+            "q4/*"
+          ],
+          "footprint": {
+            "diskSizeBytes": 12837241278
+          },
+          "platforms": [
+            "windows",
+            "linux"
+          ],
+          "provider": "huggingface",
+          "repo": "SceneWorks/sensenova-u1-8b-candle",
+          "revision": "7ecedfae635cf04c2a22a3afcd73f25d3054f52b",
           "variant": "q4"
         },
         {
@@ -4206,9 +4227,29 @@
             "peakMemoryBytes": null,
             "residentMemoryBytes": null
           },
+          "platforms": [
+            "macos"
+          ],
           "provider": "huggingface",
           "repo": "SceneWorks/sensenova-u1-8b-mlx",
           "revision": "b6206ea2e888198418b92f3bed31f5506c6183f9",
+          "variant": "q8"
+        },
+        {
+          "estimatedSizeBytes": 19927712542,
+          "files": [
+            "q8/*"
+          ],
+          "footprint": {
+            "diskSizeBytes": 19927712542
+          },
+          "platforms": [
+            "windows",
+            "linux"
+          ],
+          "provider": "huggingface",
+          "repo": "SceneWorks/sensenova-u1-8b-candle",
+          "revision": "7ecedfae635cf04c2a22a3afcd73f25d3054f52b",
           "variant": "q8"
         },
         {
