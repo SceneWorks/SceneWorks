@@ -2223,12 +2223,110 @@ pub fn ltx25_candle_target(request: &Value) -> Result<Ltx25CandleTarget, String>
     })
 }
 
-pub fn validate_ltx25_artifact_identity(repository: &str, revision: &str) -> Result<(), String> {
-    validate_artifact_identity(repository, revision, LTX_2_5_REPOSITORY)?;
-    if revision != LTX_2_5_REVISION {
+/// The LTX-2.5 capture identity for `tier` (SW-7285): the MLX bundle at exactly
+/// [`LTX_2_5_REVISION`] at any tier, or — for a packed `q4`/`q8` tier on a Windows/Linux host — the
+/// catalog's Candle twin (`SceneWorks/ltx-2.5-candle`) at exactly ITS catalog revision. Each
+/// approved repository is bound to its own immutable pin ([`validate_pinned_tier_identity`]).
+pub fn validate_ltx25_artifact_identity(
+    repository: &str,
+    revision: &str,
+    tier: &str,
+) -> Result<(), String> {
+    validate_pinned_tier_identity(
+        "LTX-2.5",
+        "ltx_2_5",
+        repository,
+        revision,
+        tier,
+        LTX_2_5_REPOSITORY,
+        LTX_2_5_REVISION,
+    )
+}
+
+/// Bind a capture artifact to the immutable pin OF THE REPOSITORY IT NAMES (SW-7285): the MLX
+/// re-host `mlx_repository` at exactly `mlx_revision` at any tier, or — only where this host installs
+/// it, a packed `q4`/`q8` tier off-Mac ([`host_tier_repository`]) — the catalog's Candle twin at the
+/// exact revision of the builtin `model_id` row that installs that tier
+/// ([`sceneworks_core::model_artifacts::platform_tiers::builtin_tier_repo_revision`]). A twin at
+/// the MLX revision, the MLX bundle at the twin's, and a twin handed for bf16 all refuse.
+pub fn validate_pinned_tier_identity(
+    label: &str,
+    model_id: &str,
+    repository: &str,
+    revision: &str,
+    tier: &str,
+    mlx_repository: &str,
+    mlx_revision: &str,
+) -> Result<(), String> {
+    validate_pinned_tier_identity_on(
+        label,
+        model_id,
+        repository,
+        revision,
+        tier,
+        mlx_repository,
+        mlx_revision,
+        std::env::consts::OS,
+    )
+}
+
+/// [`validate_pinned_tier_identity`] for an explicit host OS (testable on every host).
+#[allow(clippy::too_many_arguments)]
+pub fn validate_pinned_tier_identity_on(
+    label: &str,
+    model_id: &str,
+    repository: &str,
+    revision: &str,
+    tier: &str,
+    mlx_repository: &str,
+    mlx_revision: &str,
+    os: &str,
+) -> Result<(), String> {
+    validate_exact_revision(revision)?;
+    let (bound, pinned) = if repository == mlx_repository {
+        (mlx_repository.to_owned(), mlx_revision.to_owned())
+    } else {
+        let host = host_tier_repository_on(mlx_repository, tier, os);
+        if repository != host || host == mlx_repository {
+            return Err(format!(
+                "{label} artifact repository for the {tier} tier on {os} must be                  {mlx_repository}{}, not {repository}",
+                if host == mlx_repository {
+                    String::new()
+                } else {
+                    format!(" or its Candle twin {host}")
+                }
+            ));
+        }
+        let (catalog_repository, catalog_revision) =
+            sceneworks_core::model_artifacts::platform_tiers::builtin_tier_repo_revision(
+                model_id,
+                tier,
+                os,
+                mlx_repository,
+                mlx_revision,
+            );
+        if catalog_repository != host {
+            return Err(format!(
+                "{label}: the builtin {model_id} catalog has no {tier} row for {host} on {os}"
+            ));
+        }
+        (host, catalog_revision)
+    };
+    if revision != pinned {
         return Err(format!(
-            "LTX-2.5 calibration requires exact public revision {LTX_2_5_REVISION}, got {revision}"
+            "{label} calibration requires {bound} at exact public revision {pinned}, got {revision}"
         ));
+    }
+    Ok(())
+}
+
+fn validate_exact_revision(revision: &str) -> Result<(), String> {
+    if revision.len() != 40
+        || !revision
+            .bytes()
+            .all(|byte| byte.is_ascii_digit() || (b'a'..=b'f').contains(&byte))
+    {
+        return Err("artifact revision must be an exact lowercase 40-hex commit".to_owned());
     }
     Ok(())
 }
@@ -3281,14 +3379,7 @@ pub fn validate_artifact_identity(
              not {repository}"
         ));
     }
-    if revision.len() != 40
-        || !revision
-            .bytes()
-            .all(|byte| byte.is_ascii_digit() || (b'a'..=b'f').contains(&byte))
-    {
-        return Err("artifact revision must be an exact lowercase 40-hex commit".to_owned());
-    }
-    Ok(())
+    validate_exact_revision(revision)
 }
 
 pub fn validate_huggingface_snapshot_root(
@@ -3867,11 +3958,54 @@ mod tests {
         .is_err());
     }
 
+    /// PR #3542 review: each approved LTX-2.5 repository binds ITS OWN immutable pin — the MLX
+    /// bundle at `081658ce…` at any tier, the Candle twin at its catalog revision at q4/q8 only and
+    /// only where this host installs it.
+    #[test]
+    fn ltx25_identity_binds_each_repository_to_its_own_pin() {
+        const TWIN: &str = "SceneWorks/ltx-2.5-candle";
+        const TWIN_REVISION: &str = "7ff1e7230bb555f37c55cd55a343e51289e3897e";
+        let check = |repository: &str, revision: &str, tier: &str, os: &str| {
+            validate_pinned_tier_identity_on(
+                "LTX-2.5",
+                "ltx_2_5",
+                repository,
+                revision,
+                tier,
+                LTX_2_5_REPOSITORY,
+                LTX_2_5_REVISION,
+                os,
+            )
+        };
+        for os in ["windows", "linux"] {
+            for tier in ["q4", "q8"] {
+                check(TWIN, TWIN_REVISION, tier, os).unwrap();
+                let error = check(TWIN, LTX_2_5_REVISION, tier, os).unwrap_err();
+                assert!(error.contains(TWIN_REVISION), "{error}");
+                let error = check(LTX_2_5_REPOSITORY, TWIN_REVISION, tier, os).unwrap_err();
+                assert!(error.contains(LTX_2_5_REVISION), "{error}");
+            }
+            // The twin serves no bf16 tier.
+            assert!(check(TWIN, TWIN_REVISION, "bf16", os).is_err());
+        }
+        for os in ["macos", "windows", "linux"] {
+            for tier in ["q4", "q8", "bf16"] {
+                check(LTX_2_5_REPOSITORY, LTX_2_5_REVISION, tier, os).unwrap();
+            }
+        }
+        // macOS installs the MLX rows: the twin is refused there at every tier.
+        for tier in ["q4", "q8", "bf16"] {
+            assert!(check(TWIN, TWIN_REVISION, tier, "macos").is_err());
+        }
+        assert!(check("SceneWorks/ltx-2.3-candle", TWIN_REVISION, "q4", "linux").is_err());
+        assert!(check(TWIN, "main", "q4", "linux").is_err());
+    }
+
     #[test]
     fn ltx25_identity_requires_the_exact_public_revision_and_inventory_digest() {
-        validate_ltx25_artifact_identity(LTX_2_5_REPOSITORY, LTX_2_5_REVISION).unwrap();
-        let error =
-            validate_ltx25_artifact_identity(LTX_2_5_REPOSITORY, &"a".repeat(40)).unwrap_err();
+        validate_ltx25_artifact_identity(LTX_2_5_REPOSITORY, LTX_2_5_REVISION, "q4").unwrap();
+        let error = validate_ltx25_artifact_identity(LTX_2_5_REPOSITORY, &"a".repeat(40), "q4")
+            .unwrap_err();
         assert!(error.contains(LTX_2_5_REVISION));
         validate_lowercase_sha256(&"b".repeat(64), "inventory").unwrap();
         for invalid in ["b".repeat(63), "B".repeat(64), "g".repeat(64)] {

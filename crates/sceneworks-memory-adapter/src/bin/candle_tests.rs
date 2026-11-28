@@ -2435,3 +2435,102 @@ fn the_turnkey_candle_spec_binds_the_tier_quant_per_member() {
         ]
     );
 }
+
+/// PR #3542 review: the harness hands a Candle q4/q8 LTX-2.5 cell the Candle twin's identity
+/// (`SceneWorks/ltx-2.5-candle@7ff1e723…`), and the load plan must accept it — each approved
+/// repository is bound to its own pin — while still refusing the twin at the MLX revision and the
+/// MLX bundle at the twin's. Off-Mac only: macOS installs the MLX rows.
+#[test]
+fn the_ltx25_load_plan_accepts_the_candle_twin_at_its_own_pin() {
+    const TWIN: &str = "SceneWorks/ltx-2.5-candle";
+    const TWIN_REVISION: &str = "7ff1e7230bb555f37c55cd55a343e51289e3897e";
+    const NAMES: [&str; 4] = [
+        "SCENEWORKS_LTX25_REPOSITORY",
+        "SCENEWORKS_LTX25_REVISION",
+        "SCENEWORKS_LTX25_ROOT",
+        "SCENEWORKS_MEMORY_MODEL_INVENTORY_SHA256",
+    ];
+    let _guard = LTX25_ENV_LOCK
+        .lock()
+        .unwrap_or_else(std::sync::PoisonError::into_inner);
+    struct Restore(Vec<(&'static str, Option<std::ffi::OsString>)>);
+    impl Drop for Restore {
+        fn drop(&mut self) {
+            for (name, value) in &self.0 {
+                match value {
+                    Some(value) => std::env::set_var(name, value),
+                    None => std::env::remove_var(name),
+                }
+            }
+        }
+    }
+    let _restore = Restore(
+        NAMES
+            .iter()
+            .map(|name| (*name, std::env::var_os(name)))
+            .collect(),
+    );
+    let temporary = tempfile::tempdir().unwrap();
+    let snapshot = |repository: &str, revision: &str| {
+        let root = temporary
+            .path()
+            .join(format!("models--{}", repository.replace('/', "--")))
+            .join("snapshots")
+            .join(revision)
+            .join("distilled")
+            .join("q4");
+        std::fs::create_dir_all(&root).unwrap();
+        root
+    };
+    let request = json!({
+        "planned": {
+            "loadShape": protocol::LOAD_SHAPE_EAGER,
+            "target": {
+                "provider": "ltx_2_5_distilled",
+                "modelId": "ltx_2_5",
+                "tier": "q4",
+                "mode": "text_to_video",
+                "overlay": "none",
+                "transformerVariant": "distilled",
+                "decoder": "conv",
+                "geometry": { "width": 768, "height": 512, "batch": 1, "frames": 145 }
+            },
+            "fixture": "ltx-2-5-candle-q4-768x512-f145-fps24-seed18755"
+        }
+    });
+    let target = protocol::ltx25_candle_target(&request).unwrap();
+    let plan = |repository: &str, revision: &str, root: &std::path::Path| {
+        std::env::set_var("SCENEWORKS_LTX25_REPOSITORY", repository);
+        std::env::set_var("SCENEWORKS_LTX25_REVISION", revision);
+        std::env::set_var("SCENEWORKS_LTX25_ROOT", root);
+        std::env::set_var("SCENEWORKS_MEMORY_MODEL_INVENTORY_SHA256", "b".repeat(64));
+        ltx25_load_spec(&request, &target)
+    };
+
+    let twin_root = snapshot(TWIN, TWIN_REVISION);
+    let loaded = plan(TWIN, TWIN_REVISION, &twin_root).expect("the twin at its own pin loads");
+    assert_eq!(
+        (loaded.repository.as_str(), loaded.revision.as_str()),
+        (TWIN, TWIN_REVISION)
+    );
+    // The MLX bundle still binds at its own pin.
+    let mlx_root = snapshot(protocol::LTX_2_5_REPOSITORY, protocol::LTX_2_5_REVISION);
+    plan(
+        protocol::LTX_2_5_REPOSITORY,
+        protocol::LTX_2_5_REVISION,
+        &mlx_root,
+    )
+    .expect("the MLX bundle at its pin loads");
+    // Crossed pins refuse before any root is trusted.
+    let error = plan(TWIN, protocol::LTX_2_5_REVISION, &twin_root)
+        .err()
+        .expect("the twin at the MLX revision refuses");
+    assert!(error.contains(TWIN_REVISION), "{error}");
+    let error = plan(protocol::LTX_2_5_REPOSITORY, TWIN_REVISION, &mlx_root)
+        .err()
+        .expect("the MLX bundle at the twin revision refuses");
+    assert!(error.contains(protocol::LTX_2_5_REVISION), "{error}");
+}
+
+/// Serializes the tests that mutate the LTX-2.5 capture env.
+static LTX25_ENV_LOCK: std::sync::Mutex<()> = std::sync::Mutex::new(());

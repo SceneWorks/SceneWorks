@@ -411,7 +411,7 @@ fn load_artifact(
     let revision = protocol::required_env("SCENEWORKS_LTX25_REVISION")?;
     // Refuse stale or merely SHA-shaped artifact revisions before canonicalization, provider
     // construction, and especially before any Metal materialization.
-    protocol::validate_ltx25_artifact_identity(&repository, &revision)?;
+    protocol::validate_ltx25_artifact_identity(&repository, &revision, tier)?;
     let root = std::fs::canonicalize(PathBuf::from(protocol::required_env(
         "SCENEWORKS_LTX25_ROOT",
     )?))
@@ -1744,11 +1744,13 @@ mod tests {
         protocol::validate_ltx25_artifact_identity(
             protocol::LTX25_REPOSITORY,
             protocol::LTX_2_5_REVISION,
+            "q4",
         )
         .unwrap();
         let error = protocol::validate_ltx25_artifact_identity(
             protocol::LTX25_REPOSITORY,
             "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+            "q4",
         )
         .unwrap_err();
         assert!(error.contains(protocol::LTX_2_5_REVISION), "{error}");

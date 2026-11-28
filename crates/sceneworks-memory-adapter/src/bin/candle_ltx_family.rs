@@ -47,7 +47,9 @@ pub(super) fn ltx25_load_spec(
     let load_shape = ltx25_planned_load_shape(request, target.transformer_variant)?;
     let repository = protocol::required_env("SCENEWORKS_LTX25_REPOSITORY")?;
     let revision = protocol::required_env("SCENEWORKS_LTX25_REVISION")?;
-    protocol::validate_ltx25_artifact_identity(&repository, &revision)?;
+    // SW-7285: each approved repository at ITS OWN pin — the MLX bundle at its revision, or for a
+    // q4/q8 tier off-Mac the Candle twin at the twin's catalog revision.
+    protocol::validate_ltx25_artifact_identity(&repository, &revision, &target.tier)?;
     let inventory_sha256 = protocol::required_env("SCENEWORKS_MEMORY_MODEL_INVENTORY_SHA256")?;
     protocol::validate_lowercase_sha256(
         &inventory_sha256,
@@ -68,7 +70,9 @@ pub(super) fn ltx25_load_spec(
         .transformer_variant
         .requires_official_refinement_lora()
     {
-        vec![ltx25_official_dev_adapter(&revision)?]
+        // The refinement LoRA lives in the MLX bundle's own snapshot (the harness binds the MLX
+        // snapshot root), never in the twin, so it is validated at the MLX bundle's pin.
+        vec![ltx25_official_dev_adapter(protocol::LTX_2_5_REVISION)?]
     } else {
         Vec::new()
     };
