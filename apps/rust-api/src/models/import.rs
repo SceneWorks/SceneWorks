@@ -728,7 +728,8 @@ pub(crate) async fn queue_model_import_job(
         .model_id
         .clone()
         .unwrap_or_else(|| slugify_lora_id(&name));
-    let existing_ids = model_catalog_snapshot(&state)
+    // Retired user checkpoints still own their manifest ids until they are removed.
+    let existing_ids = model_catalog_for_cleanup(&state)
         .await?
         .iter()
         .filter_map(|model| model.get("id").and_then(Value::as_str).map(str::to_owned))

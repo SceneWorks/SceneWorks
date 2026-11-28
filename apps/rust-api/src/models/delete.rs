@@ -168,9 +168,10 @@ pub(crate) async fn delete_model(
 ) -> Result<Json<Value>, ApiError> {
     let permanent = query.permanent.unwrap_or(false);
     let catalogs = JobCatalogSnapshot::default();
-    let model = catalogs
-        .models(&state)
-        .await?
+    // Populate the request's ordinary model view before cleanup can invalidate the cache.
+    catalogs.models(&state).await?;
+    let ownership_catalog = model_catalog_for_cleanup(&state).await?;
+    let model = ownership_catalog
         .iter()
         .find(|item| item.get("id").and_then(Value::as_str) == Some(model_id.as_str()))
         .cloned()
@@ -212,7 +213,7 @@ pub(crate) async fn delete_model(
             .to_owned(),
     ];
     let removal = match remove_whole_model_artifacts(
-        catalogs.models(&state).await?,
+        &ownership_catalog,
         &model_id,
         cleanup_source,
         &state.settings.data_dir,

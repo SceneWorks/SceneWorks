@@ -2495,6 +2495,28 @@ describe("ModelManagerScreen model & LoRA delete confirms (sc-12068)", () => {
     }
   });
 
+  it("shows a retired user checkpoint with only its cleanup action", async () => {
+    await render({
+      models: [{
+        id: "customer_mage_checkpoint",
+        name: "Customer Mage Checkpoint",
+        type: "image",
+        family: "mage-flow",
+        installState: "installed",
+        cacheState: "complete",
+        platformCleanupOnly: true,
+        retiredCleanupOnly: true,
+        usable: false,
+        downloadable: false,
+        removable: true,
+      }],
+    });
+    await selectTab(container, "Image Models");
+    const card = container.querySelector(".model-card");
+    expect(card?.textContent).toContain("This model is retired.");
+    expect([...card.querySelectorAll("button")].map((button) => button.textContent)).toEqual(["Delete"]);
+  });
+
   it("confirms a model delete via appConfirm (danger) and removes it when accepted", async () => {
     appConfirmMock.mockReset();
     appConfirmMock.mockResolvedValue(true);

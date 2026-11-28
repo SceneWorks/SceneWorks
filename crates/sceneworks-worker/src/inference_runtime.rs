@@ -992,13 +992,15 @@ mod tests {
     #[test]
     fn every_shipped_partial_component_floor_table_uses_the_provider_entry_rule() {
         use gen_core::Quant;
-        let mut partial_tables = 0;
-        for registration in crate::inference_runtime::media().generators() {
+        let mut registrations = super::media().generators().peekable();
+        assert!(
+            registrations.peek().is_some(),
+            "the native media bundle must register providers"
+        );
+        let mut floor_providers = Vec::new();
+        for registration in registrations {
             let descriptor = (registration.descriptor)();
             let floors = descriptor.capabilities.component_precision_floors;
-            if floors.is_empty() {
-                continue;
-            }
             for selected in [
                 None,
                 Some(Quant::Q4),
@@ -1011,19 +1013,24 @@ mod tests {
                     .copied()
                     .filter(|floor| selected.is_some_and(|tier| floor.applies_to(tier)))
                     .collect();
-                if expected.len() != floors.len() {
-                    partial_tables += 1;
-                }
                 assert_eq!(
                     sceneworks_core::memory_contracts::active_component_floors(floors, selected),
-                    expected
+                    expected,
+                    "component floors for {} at {selected:?}",
+                    descriptor.id
                 );
             }
+            if !floors.is_empty() {
+                floor_providers.push(descriptor.id);
+            }
         }
-        assert!(
-            partial_tables > 0,
-            "linked bundle must exercise its real floor declarations"
-        );
+        floor_providers.sort_unstable();
+        let expected: &[&str] = if cfg!(target_os = "macos") {
+            &["wan2_2_ti2v_5b"]
+        } else {
+            &[]
+        };
+        assert_eq!(floor_providers.as_slice(), expected);
     }
 
     /// The candle half of sc-18408 item (d) / sc-22736: every candle plan row resolves a

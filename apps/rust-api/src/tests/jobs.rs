@@ -8023,6 +8023,182 @@ async fn retired_image_models_stay_unavailable_at_image_enqueue() {
 }
 
 #[tokio::test]
+async fn retired_user_checkpoint_can_only_be_managed_and_deleted() {
+    let directory = tempfile::tempdir().unwrap();
+    let settings = test_settings(&directory);
+    let model_id = "customer_mage_checkpoint";
+    let owned_path = settings.data_dir.join("models/customer-mage");
+    let retained_path = settings.data_dir.join("models/retained-model");
+    for path in [&owned_path, &retained_path] {
+        std::fs::create_dir_all(path).unwrap();
+        std::fs::write(path.join("model.safetensors"), b"fixture").unwrap();
+        std::fs::write(path.join(".sceneworks-download-complete.json"), b"{}").unwrap();
+    }
+    let retired = json!({
+        "id": model_id, "name": "Customer Mage Checkpoint",
+        "type": "image", "family": "mage-flow", "adapter": "candle_mage_finetuned",
+        "baseModel": "mage_flow_base", "capabilities": ["text_to_image"],
+        "importSourceShape": "transformer_directory", "paths": {"model": owned_path}
+    });
+    let manifest_dir = settings.config_dir.join("manifests");
+    std::fs::create_dir_all(&manifest_dir).unwrap();
+    write_empty_sibling_manifests(&manifest_dir);
+    std::fs::write(
+        manifest_dir.join("builtin.models.jsonc"),
+        r#"{ "schemaVersion": 1, "models": [] }"#,
+    )
+    .unwrap();
+    let user_manifest_path = manifest_dir.join("user.models.jsonc");
+    std::fs::write(
+        &user_manifest_path,
+        json!({"schemaVersion": 1, "models": [
+            retired,
+            {"id": "mage_flow", "type": "image", "family": "mage-flow"},
+            {"id": "retained_checkpoint", "name": "Retained", "type": "image",
+             "family": "flux", "paths": {"model": retained_path}}
+        ]})
+        .to_string(),
+    )
+    .unwrap();
+    let jobs_db_path = settings.jobs_db_path.clone();
+    let (app, state) = create_app_with_state(settings).unwrap();
+    let payload = json!({
+        "model": model_id, "mode": "text_to_image", "prompt": "historical image",
+        "modelManifestEntry": retired,
+    });
+    let original = state
+        .jobs_store
+        .create_job(crate::CreateJob {
+            job_type: crate::JobType::ImageGenerate,
+            project_id: None,
+            project_name: None,
+            payload: payload.as_object().unwrap().clone(),
+            requested_gpu: "auto".into(),
+            source_job_id: None,
+            duplicate_of_job_id: None,
+            attempts: 0,
+            initial_status: None,
+        })
+        .unwrap();
+    // Re-create the saved completed record without running a retired provider.
+    let connection = rusqlite::Connection::open(jobs_db_path).unwrap();
+    assert_eq!(
+        connection
+            .execute(
+                "update jobs set status = 'completed' where id = ?1",
+                [&original.id]
+            )
+            .unwrap(),
+        1
+    );
+    drop(connection);
+
+    let (status, catalog) = request(app.clone(), "GET", "/api/v1/models", Value::Null).await;
+    assert_eq!(status, StatusCode::OK, "{catalog}");
+    let rows = catalog.as_array().unwrap();
+    let cleanup = rows.iter().find(|row| row["id"] == model_id).unwrap();
+    assert_eq!(cleanup["retiredCleanupOnly"], true);
+    assert_eq!(cleanup["platformCleanupOnly"], true);
+    assert_eq!(cleanup["catalogScope"], "user");
+    assert_eq!(cleanup["installState"], "installed");
+    assert_eq!(
+        std::path::Path::new(cleanup["installedPath"].as_str().unwrap()),
+        owned_path
+    );
+    assert_eq!(cleanup["removable"], true);
+    assert_eq!(cleanup["usable"], false);
+    assert_eq!(cleanup["downloadable"], false);
+    assert_eq!(cleanup["capabilities"], json!([]));
+    for field in [
+        "downloads",
+        "variants",
+        "adapter",
+        "baseModel",
+        "memoryGuidance",
+    ] {
+        assert!(cleanup.get(field).is_none(), "{field}: {cleanup}");
+    }
+    assert!(!rows.iter().any(|row| row["id"] == "mage_flow"));
+    assert!(rows.iter().any(|row| row["id"] == "retained_checkpoint"));
+    assert!(crate::models::model_catalog_snapshot(&state)
+        .await
+        .unwrap()
+        .iter()
+        .all(|row| row["id"] != model_id));
+
+    let (status, registry) =
+        request(app.clone(), "GET", "/api/v1/training/targets", Value::Null).await;
+    assert_eq!(status, StatusCode::OK);
+    assert!(registry["targets"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .all(|target| { target["id"] != model_id && target["baseModel"] != "mage_flow_base" }));
+    let (status, error) = request(
+        app.clone(),
+        "POST",
+        &format!("/api/v1/models/{model_id}/download"),
+        json!({}),
+    )
+    .await;
+    assert_eq!(status, StatusCode::NOT_FOUND, "{error}");
+    let (status, error) = request(
+        app.clone(),
+        "POST",
+        "/api/v1/image/jobs",
+        json!({"projectId":"project-1","model":model_id,"mode":"text_to_image","prompt":"new image","count":1}),
+    )
+    .await;
+    assert_eq!(status, StatusCode::BAD_REQUEST, "{error}");
+    assert_eq!(error["code"], "retired_model");
+
+    let job_url = format!("/api/v1/jobs/{}", original.id);
+    let (status, saved) = request(app.clone(), "GET", &job_url, Value::Null).await;
+    assert_eq!(status, StatusCode::OK);
+    assert_eq!(saved["payload"]["model"], model_id);
+    assert_eq!(
+        saved["exactReplay"],
+        json!({"supported": false, "reason": "retired_model"})
+    );
+    for (operation, body) in [
+        ("retry", json!({"payloadChanges": {}})),
+        ("duplicate", json!({"payloadChanges": {}})),
+        ("exact-replay", json!({})),
+    ] {
+        let (status, error) =
+            request(app.clone(), "POST", &format!("{job_url}/{operation}"), body).await;
+        assert_eq!(status, StatusCode::BAD_REQUEST, "{operation}: {error}");
+        assert_eq!(error["code"], "retired_model", "{operation}: {error}");
+    }
+
+    let (status, removal) = request(
+        app.clone(),
+        "DELETE",
+        &format!("/api/v1/models/{model_id}?permanent=true"),
+        Value::Null,
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK, "{removal}");
+    assert_eq!(removal["removedManifestEntry"], true);
+    assert_eq!(removal["removedLocalArtifacts"], true);
+    assert!(!owned_path.exists());
+    assert_eq!(
+        std::fs::read(retained_path.join("model.safetensors")).unwrap(),
+        b"fixture"
+    );
+    let (status, catalog) = request(app.clone(), "GET", "/api/v1/models", Value::Null).await;
+    assert_eq!(status, StatusCode::OK);
+    assert!(catalog
+        .as_array()
+        .unwrap()
+        .iter()
+        .all(|row| row["id"] != model_id));
+    let (status, saved) = request(app, "GET", &job_url, Value::Null).await;
+    assert_eq!(status, StatusCode::OK);
+    assert_eq!(saved["payload"]["model"], model_id);
+}
+
+#[tokio::test]
 async fn retired_model_history_is_readable_but_cannot_be_replayed() {
     let directory = tempfile::tempdir().unwrap();
     let settings = test_settings(&directory);

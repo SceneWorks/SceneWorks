@@ -160,7 +160,10 @@ async fn sized_catalog_is_byte_identical_to_the_per_model_encoder_computation() 
         cache.snapshot = Some((
             cache.generation,
             crate::generation::enqueue_backend(&state),
-            Arc::new(snapshot),
+            Arc::new(ModelCatalogSnapshot {
+                models: Arc::new(snapshot),
+                retired: Vec::new(),
+            }),
         ));
     }
 

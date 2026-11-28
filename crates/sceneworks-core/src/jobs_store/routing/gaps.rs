@@ -438,11 +438,10 @@ pub(crate) fn lossy_attention_mlx_gap(job: &JobSnapshot) -> Option<UnsupportedRe
 /// routing by construction — anything `job_is_any_mlx_eligible` accepts is `Ok`.
 pub fn mac_rust_supported(job: &JobSnapshot) -> Result<(), UnsupportedReason> {
     let model = job.payload.get("model").and_then(Value::as_str);
-    let retired = match job.job_type {
-        JobType::ImageGenerate | JobType::ImageEdit => model.and_then(retired_image_reason),
-        _ => None,
-    };
-    if let Some(reason) = retired {
+    if let Some(reason) = model
+        .filter(|_| matches!(job.job_type, JobType::ImageGenerate | JobType::ImageEdit))
+        .and_then(retired_image_reason)
+    {
         return Err(reason);
     }
     if let Some(gap) = lossy_attention_mlx_gap(job) {
