@@ -1089,6 +1089,7 @@ pub(crate) async fn remove_tier_artifacts(
     }
     remove_tier_artifacts_from(
         scan_dirs,
+        &[],
         repo_cache,
         managed_dir,
         tier_files,
@@ -1101,6 +1102,11 @@ pub(crate) async fn remove_tier_artifacts(
 
 /// [`remove_tier_artifacts`] confined to ONE exact snapshot revision of a repo cache (SW-7285): a
 /// retired repository's tier is reclaimed at its declared revision only, never another snapshot.
+///
+/// Only entries of the declared revision are SELECTED, but every other snapshot of the repo is
+/// still read for the blobs it references: on macOS/Linux two revisions that share a file's etag
+/// symlink to ONE `blobs/<etag>`, so reclaiming the legacy entry must leave a blob any other
+/// snapshot (and so any tier still installed there) still resolves to.
 pub(crate) async fn remove_tier_artifacts_at_revision(
     repo_cache: Option<PathBuf>,
     revision: &str,
@@ -1115,14 +1121,20 @@ pub(crate) async fn remove_tier_artifacts_at_revision(
     if tier_files.is_empty() || !immutable {
         return Ok(TierRemoval::default());
     }
-    let scan_dirs = repo_cache
+    let snapshots = repo_cache
         .as_ref()
         .filter(|repo_cache| huggingface_repo_cache_exists(repo_cache))
-        .and_then(|repo_cache| snapshot_at_revision(repo_cache, revision))
+        .map(|repo_cache| huggingface_snapshot_dirs(repo_cache))
+        .unwrap_or_default();
+    let (scan_dirs, protected_dirs): (Vec<PathBuf>, Vec<PathBuf>) = snapshots
         .into_iter()
-        .collect();
+        .partition(|snapshot| snapshot_revision(snapshot) == Some(revision));
+    if scan_dirs.is_empty() {
+        return Ok(TierRemoval::default());
+    }
     remove_tier_artifacts_from(
         scan_dirs,
+        &protected_dirs,
         repo_cache,
         None,
         tier_files,
@@ -1133,13 +1145,18 @@ pub(crate) async fn remove_tier_artifacts_at_revision(
     .await
 }
 
-/// The `snapshots/<revision>` directory of one repo cache, found through the shared snapshot scan
-/// rather than a hand-built path, so the reclaim reads exactly the snapshots every other model-cache
-/// consumer sees.
+/// The revision a `snapshots/<revision>` directory holds. The snapshots come from the shared
+/// snapshot scan rather than a hand-built path, so the reclaim reads exactly the snapshots every
+/// other model-cache consumer sees.
+fn snapshot_revision(snapshot: &FsPath) -> Option<&str> {
+    snapshot.file_name().and_then(|name| name.to_str())
+}
+
+/// The `snapshots/<revision>` directory of one repo cache, through the same shared snapshot scan.
 fn snapshot_at_revision(repo_cache: &FsPath, revision: &str) -> Option<PathBuf> {
     huggingface_snapshot_dirs(repo_cache)
         .into_iter()
-        .find(|snapshot| snapshot.file_name().and_then(|name| name.to_str()) == Some(revision))
+        .find(|snapshot| snapshot_revision(snapshot) == Some(revision))
 }
 
 /// Reclaim the RETIRED repository tiers the `rows` supersede (SW-7285,
@@ -1204,8 +1221,10 @@ pub(crate) async fn reclaim_retired_repo_tiers<'a>(
 }
 
 /// The shared body of [`remove_tier_artifacts`] over an explicit set of scan directories.
+#[allow(clippy::too_many_arguments)]
 async fn remove_tier_artifacts_from(
     scan_dirs: Vec<PathBuf>,
+    protected_dirs: &[PathBuf],
     repo_cache: Option<PathBuf>,
     managed_dir: Option<PathBuf>,
     tier_files: &[String],
@@ -1232,6 +1251,15 @@ async fn remove_tier_artifacts_from(
                 if let Ok(real) = tokio::fs::canonicalize(&abs).await {
                     retained_reals.insert(real);
                 }
+            }
+        }
+    }
+    // Snapshots outside the removal's scope select nothing, but every blob they reference is
+    // protected: a removal scoped to one revision must not delete a blob another revision shares.
+    for dir in protected_dirs {
+        for rel in snapshot_files(dir) {
+            if let Ok(real) = tokio::fs::canonicalize(dir.join(&rel)).await {
+                retained_reals.insert(real);
             }
         }
     }

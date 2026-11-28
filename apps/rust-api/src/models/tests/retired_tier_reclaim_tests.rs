@@ -60,8 +60,67 @@ fn roots(data_dir: &FsPath) -> Vec<PathBuf> {
     vec![data_dir.join("models"), huggingface_hub_cache_dir(data_dir)]
 }
 
+/// The hub-cache layout a fixture seeds: plain files (Windows / managed), or the macOS/Linux HF
+/// layout where every snapshot entry is a relative symlink into `blobs/<etag>`.
+#[derive(Clone, Copy, Debug)]
+enum Layout {
+    PlainFiles,
+    SharedBlobSymlinks,
+}
+
+/// Seed `rel` at `revision` as a relative symlink to `blobs/<etag>`, writing the blob when it is
+/// new. `Ok(None)` when this host cannot create symlinks (Windows without Developer Mode).
+fn seed_linked(
+    data_dir: &FsPath,
+    repo: &str,
+    revision: &str,
+    rel: &str,
+    etag: &str,
+    size: usize,
+) -> Option<(PathBuf, PathBuf)> {
+    let repo_root = huggingface_repo_cache_path(data_dir, repo).unwrap();
+    assert!(
+        repo_root.starts_with(data_dir),
+        "fixture stays in its temp dir"
+    );
+    let blob = repo_root.join("blobs").join(etag);
+    std::fs::create_dir_all(blob.parent().unwrap()).unwrap();
+    if !blob.exists() {
+        std::fs::write(&blob, vec![0u8; size]).unwrap();
+    }
+    let link = repo_root.join("snapshots").join(revision).join(rel);
+    std::fs::create_dir_all(link.parent().unwrap()).unwrap();
+    // snapshots/<rev>/<rel> -> ../(one per rel component)../../blobs/<etag>
+    let mut target = PathBuf::new();
+    for _ in 0..rel.split('/').count() + 1 {
+        target.push("..");
+    }
+    target.push("blobs");
+    target.push(etag);
+    match crate::tests::support::create_test_symlink_file(&target, &link) {
+        Ok(()) => Some((link, blob)),
+        Err(error) if cfg!(windows) => {
+            eprintln!("SKIP SharedBlobSymlinks: this Windows host cannot create symlinks ({error}); the layout runs on Linux/macOS CI");
+            None
+        }
+        Err(error) => panic!("create test symlink {}: {error}", link.display()),
+    }
+}
+
 #[tokio::test]
 async fn a_completed_replacement_reclaims_only_the_exact_legacy_tier() {
+    exact_legacy_tier_reclaim(Layout::PlainFiles).await;
+}
+
+/// PR #3542 review: on macOS/Linux another revision of the retired repository can symlink to the
+/// SAME blob as the legacy tier. Reclaiming the legacy revision removes only its own entry; the
+/// blob another snapshot still resolves to survives.
+#[tokio::test]
+async fn a_completed_replacement_keeps_a_blob_another_revision_shares() {
+    exact_legacy_tier_reclaim(Layout::SharedBlobSymlinks).await;
+}
+
+async fn exact_legacy_tier_reclaim(layout: Layout) {
     let _env = isolate_hf_cache();
     let tmp = tempfile::tempdir().unwrap();
     let data_dir = tmp.path();
@@ -69,28 +128,57 @@ async fn a_completed_replacement_reclaims_only_the_exact_legacy_tier() {
     let entry = linux_entry("wan_2_2_t2v_14b");
     let catalog = vec![entry.clone()];
     let q4 = row(&entry, CURRENT, "q4");
+    const OTHER_REV: &str = "0123456789abcdef0123456789abcdef01234567";
+    const WEIGHTS: &str = "q4/transformer/model.safetensors";
 
-    let legacy_q4 = seed(
-        data_dir,
-        LEGACY,
-        LEGACY_REV,
-        "q4/transformer/model.safetensors",
-        300,
-    );
-    let legacy_q8 = seed(
-        data_dir,
-        LEGACY,
-        LEGACY_REV,
-        "q8/transformer/model.safetensors",
-        500,
-    );
-    let other_revision = seed(
-        data_dir,
-        LEGACY,
-        "0123456789abcdef0123456789abcdef01234567",
-        "q4/transformer/model.safetensors",
-        70,
-    );
+    // Plain files: three independent payloads. Shared blobs: the legacy q4 weights and the other
+    // revision's q4 weights are two snapshot symlinks to ONE blob, beside an exclusive q4 blob.
+    let mut shared_blob = None;
+    let mut exclusive_blob = None;
+    let (legacy_q4, legacy_q8, other_revision) = match layout {
+        Layout::PlainFiles => (
+            seed(data_dir, LEGACY, LEGACY_REV, WEIGHTS, 300),
+            seed(
+                data_dir,
+                LEGACY,
+                LEGACY_REV,
+                "q8/transformer/model.safetensors",
+                500,
+            ),
+            seed(data_dir, LEGACY, OTHER_REV, WEIGHTS, 70),
+        ),
+        Layout::SharedBlobSymlinks => {
+            let Some((legacy_q4, blob)) =
+                seed_linked(data_dir, LEGACY, LEGACY_REV, WEIGHTS, "shared-etag", 300)
+            else {
+                return;
+            };
+            let (other_revision, same_blob) =
+                seed_linked(data_dir, LEGACY, OTHER_REV, WEIGHTS, "shared-etag", 300).unwrap();
+            assert_eq!(blob, same_blob, "both revisions reference one blob");
+            let (_, exclusive) = seed_linked(
+                data_dir,
+                LEGACY,
+                LEGACY_REV,
+                "q4/transformer/extra.safetensors",
+                "exclusive-etag",
+                40,
+            )
+            .unwrap();
+            let (legacy_q8, _) = seed_linked(
+                data_dir,
+                LEGACY,
+                LEGACY_REV,
+                "q8/transformer/model.safetensors",
+                "q8-etag",
+                500,
+            )
+            .unwrap();
+            shared_blob = Some(blob);
+            exclusive_blob = Some(exclusive);
+            (legacy_q4, legacy_q8, other_revision)
+        }
+    };
 
     // The superseding tier is not on disk yet: the user's only copy is kept.
     let kept = reclaim_retired_repo_tiers(&catalog, [&q4], data_dir, &roots(data_dir), true)
@@ -99,35 +187,47 @@ async fn a_completed_replacement_reclaims_only_the_exact_legacy_tier() {
     assert!(kept.removed_paths.is_empty());
     assert!(legacy_q4.is_file());
 
-    seed(
-        data_dir,
-        CURRENT,
-        CURRENT_REV,
-        "q4/transformer/model.safetensors",
-        320,
-    );
+    seed(data_dir, CURRENT, CURRENT_REV, WEIGHTS, 320);
     let reclaimed = reclaim_retired_repo_tiers(&catalog, [&q4], data_dir, &roots(data_dir), true)
         .await
         .unwrap();
-    assert_eq!(reclaimed.reclaimed_bytes, 300);
     assert!(
-        !legacy_q4.exists(),
-        "the superseded legacy q4 tier is reclaimed"
+        std::fs::symlink_metadata(&legacy_q4).is_err(),
+        "the superseded legacy q4 entry is reclaimed ({layout:?})"
     );
     assert!(
         legacy_q8.is_file(),
-        "a legacy tier with no installed successor is kept"
+        "a legacy tier with no installed successor is kept ({layout:?})"
     );
     assert!(
         other_revision.is_file(),
-        "another revision of the legacy repo is never touched"
+        "another revision of the legacy repo is never touched and still resolves ({layout:?})"
     );
+    match layout {
+        Layout::PlainFiles => assert_eq!(reclaimed.reclaimed_bytes, 300),
+        Layout::SharedBlobSymlinks => {
+            let shared = shared_blob.unwrap();
+            assert!(
+                shared.is_file(),
+                "a blob another snapshot references is never deleted"
+            );
+            assert_eq!(std::fs::metadata(&other_revision).unwrap().len(), 300);
+            assert!(
+                !exclusive_blob.unwrap().exists(),
+                "a blob only the legacy tier referenced is reclaimed"
+            );
+            assert_eq!(
+                reclaimed.reclaimed_bytes, 40,
+                "only the exclusive blob's bytes left disk"
+            );
+        }
+    }
     assert!(
         huggingface_repo_cache_path(data_dir, CURRENT)
             .unwrap()
             .join("snapshots")
             .join(CURRENT_REV)
-            .join("q4/transformer/model.safetensors")
+            .join(WEIGHTS)
             .is_file(),
         "the superseding tier is untouched"
     );
