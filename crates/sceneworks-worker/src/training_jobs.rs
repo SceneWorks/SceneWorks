@@ -6688,6 +6688,17 @@ mod tests {
         assert_eq!(mapped.gradient_noise_gamma, 0.75);
     }
 
+    #[test]
+    fn iris_generation_training_routes_by_kernel() {
+        let iris = sceneworks_core::training::iris::iris_generation_target();
+        assert_eq!(iris.kernel, "iris_train");
+        assert_eq!(
+            engine_trainer_id_for(&iris.kernel, &iris.base_model),
+            Some("iris_3b")
+        );
+        assert_eq!(engine_trainer_id_for(&iris.id, &iris.base_model), None);
+    }
+
     /// sc-24826/sc-24827 (epic 2123 E3/E5): the shared dry/real preflight admits weight noise and
     /// gradient noise on every target that advertises them and whose trainer is registered on this
     /// backend, refuses them on the Krea control-branch trainer, refuses them with a full base
@@ -6788,12 +6799,28 @@ mod tests {
             );
         }
 
-        // Iris full base fine-tune refuses adapter noise.
+        let iris = sceneworks_core::training::iris::iris_generation_target();
+        let mut full = plan_json(
+            dir.path(),
+            &iris.kernel,
+            &iris.base_model,
+            "full",
+            &[&image],
+        );
+        full["target"]["outputKind"] = json!("base_checkpoint");
+        full["target"]["baseModelRepo"] = json!(iris.base_model_repo);
+        full["config"] = serde_json::to_value(&iris.defaults).expect("Iris target defaults");
+        full["config"]["advanced"]["networkType"] = json!("full");
+        validate_training_target_config(&parse(full.clone()))
+            .expect("the registered Iris trainer admits a full plan without adapter noise");
         for (key, on, _) in techniques.clone() {
+            let mut noisy = full.clone();
+            noisy["config"]["advanced"][key] = on;
+            let message = err(parse(noisy));
             assert!(
-                err(plan("iris_3b_generation", "iris_3b", "full", key, on))
-                    .contains("networkType 'full'"),
-                "{key}"
+                message.contains(key)
+                    && message.contains("cannot be combined with networkType 'full'"),
+                "{message}"
             );
         }
 
@@ -10170,7 +10197,7 @@ mod tests {
         let mapped = |network_type: &str| {
             let mut value = plan_json(
                 dir.path(),
-                "iris_3b_generation",
+                "iris_train",
                 "iris_3b",
                 network_type,
                 &[&image.display().to_string()],
@@ -10238,7 +10265,7 @@ mod tests {
         let image = dir.path().join("datasets").join("ds-1").join("x.png");
         let mut value = plan_json(
             dir.path(),
-            "iris_3b_generation",
+            "iris_train",
             "iris_3b",
             "full",
             &[&image.display().to_string()],
