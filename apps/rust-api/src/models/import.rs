@@ -728,6 +728,8 @@ pub(crate) async fn queue_model_import_job(
         .model_id
         .clone()
         .unwrap_or_else(|| slugify_lora_id(&name));
+    sceneworks_core::request_validation::reject_retired_image_identity("modelId", &model_id)
+        .map_err(crate::jobs::retired_model_error)?;
     // Retired user checkpoints still own their manifest ids until they are removed.
     let existing_ids = model_catalog_for_cleanup(&state)
         .await?

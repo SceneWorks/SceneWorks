@@ -2492,7 +2492,7 @@ pub(super) async fn load_model_catalog_inputs(
     let builtin_model_ids = manifest.builtin_model_ids.clone();
     let mut models = manifest.merged.clone();
     models.retain_mut(|model| {
-        use sceneworks_core::model_family::{retired_image_entry, retired_image_family};
+        use sceneworks_core::model_family::{retired_image_entry, RETIRED_BUILTIN_IMAGE_IDS};
         let Some(object) = model.as_object_mut() else {
             return true;
         };
@@ -2505,7 +2505,7 @@ pub(super) async fn load_model_catalog_inputs(
         };
         if !user_model_ids.contains(id)
             || builtin_model_ids.contains(id)
-            || retired_image_family(id).is_some()
+            || RETIRED_BUILTIN_IMAGE_IDS.contains(&id)
         {
             return false;
         }

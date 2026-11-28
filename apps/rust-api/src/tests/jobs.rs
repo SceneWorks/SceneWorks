@@ -7956,6 +7956,20 @@ async fn native_imported_control_requires_pose_but_preserves_krea_pose_user_map(
     assert_eq!(count, 1, "only the supported imported Pose request queues");
 }
 
+const FORMER_SHIPPED_IMAGE_IDS: [&str; 11] = [
+    "boogu_image",
+    "boogu_image_turbo",
+    "boogu_image_edit",
+    "lens",
+    "lens_turbo",
+    "mage_flow_base",
+    "mage_flow",
+    "mage_flow_turbo",
+    "mage_flow_edit_base",
+    "mage_flow_edit",
+    "mage_flow_edit_turbo",
+];
+
 #[tokio::test]
 async fn retired_image_models_stay_unavailable_at_image_enqueue() {
     let temp_dir = tempfile::tempdir().expect("temp dir creates");
@@ -7984,20 +7998,10 @@ async fn retired_image_models_stay_unavailable_at_image_enqueue() {
     let settings = test_settings(&temp_dir);
     let jobs_db_path = settings.jobs_db_path.clone();
     let app = create_app(settings).expect("app creates");
-    for model in [
-        "boogu_image",
-        "boogu_image_turbo",
-        "boogu_image_edit",
-        "lens",
-        "lens_turbo",
-        "mage_flow_base",
-        "mage_flow",
-        "mage_flow_turbo",
-        "mage_flow_edit_base",
-        "mage_flow_edit",
-        "mage_flow_edit_turbo",
-        "finetune_mage",
-    ] {
+    for model in FORMER_SHIPPED_IMAGE_IDS
+        .into_iter()
+        .chain(["finetune_mage"])
+    {
         let (status, error) = request(
             app.clone(),
             "POST",
@@ -8024,10 +8028,19 @@ async fn retired_image_models_stay_unavailable_at_image_enqueue() {
 
 #[tokio::test]
 async fn retired_user_checkpoint_can_only_be_managed_and_deleted() {
+    for (model_id, alias_name) in [
+        ("customer_mage_checkpoint", None),
+        ("mage_flow_lora", Some("Mage Flow LoRA")),
+        ("candle_mage_finetuned", Some("Candle Mage Finetuned")),
+    ] {
+        assert_retired_user_checkpoint_cleanup(model_id, alias_name).await;
+    }
+}
+
+async fn assert_retired_user_checkpoint_cleanup(model_id: &str, alias_name: Option<&str>) {
     let directory = tempfile::tempdir().unwrap();
     let settings = test_settings(&directory);
-    let model_id = "customer_mage_checkpoint";
-    let owned_path = settings.data_dir.join("models/customer-mage");
+    let owned_path = settings.data_dir.join("models/imports").join(model_id);
     let retained_path = settings.data_dir.join("models/retained-model");
     for path in [&owned_path, &retained_path] {
         std::fs::create_dir_all(path).unwrap();
@@ -8048,16 +8061,16 @@ async fn retired_user_checkpoint_can_only_be_managed_and_deleted() {
         r#"{ "schemaVersion": 1, "models": [] }"#,
     )
     .unwrap();
-    let user_manifest_path = manifest_dir.join("user.models.jsonc");
+    let mut user_models = vec![
+        retired.clone(),
+        json!({"id": "retained_checkpoint", "name": "Retained", "type": "image",
+               "family": "flux", "paths": {"model": retained_path}}),
+    ];
+    // Stale user overrides of real built-in IDs must never return to the management catalog.
+    user_models.extend(FORMER_SHIPPED_IMAGE_IDS.map(|id| json!({"id": id, "type": "image"})));
     std::fs::write(
-        &user_manifest_path,
-        json!({"schemaVersion": 1, "models": [
-            retired,
-            {"id": "mage_flow", "type": "image", "family": "mage-flow"},
-            {"id": "retained_checkpoint", "name": "Retained", "type": "image",
-             "family": "flux", "paths": {"model": retained_path}}
-        ]})
-        .to_string(),
+        manifest_dir.join("user.models.jsonc"),
+        json!({"schemaVersion": 1, "models": user_models}).to_string(),
     )
     .unwrap();
     let jobs_db_path = settings.jobs_db_path.clone();
@@ -8096,7 +8109,10 @@ async fn retired_user_checkpoint_can_only_be_managed_and_deleted() {
     let (status, catalog) = request(app.clone(), "GET", "/api/v1/models", Value::Null).await;
     assert_eq!(status, StatusCode::OK, "{catalog}");
     let rows = catalog.as_array().unwrap();
-    let cleanup = rows.iter().find(|row| row["id"] == model_id).unwrap();
+    let cleanup = rows
+        .iter()
+        .find(|row| row["id"] == model_id)
+        .unwrap_or_else(|| panic!("{model_id}: no cleanup row"));
     assert_eq!(cleanup["retiredCleanupOnly"], true);
     assert_eq!(cleanup["platformCleanupOnly"], true);
     assert_eq!(cleanup["catalogScope"], "user");
@@ -8118,7 +8134,12 @@ async fn retired_user_checkpoint_can_only_be_managed_and_deleted() {
     ] {
         assert!(cleanup.get(field).is_none(), "{field}: {cleanup}");
     }
-    assert!(!rows.iter().any(|row| row["id"] == "mage_flow"));
+    for former_builtin in FORMER_SHIPPED_IMAGE_IDS {
+        assert!(
+            !rows.iter().any(|row| row["id"] == former_builtin),
+            "{former_builtin}"
+        );
+    }
     assert!(rows.iter().any(|row| row["id"] == "retained_checkpoint"));
     assert!(crate::models::model_catalog_snapshot(&state)
         .await
@@ -8141,7 +8162,12 @@ async fn retired_user_checkpoint_can_only_be_managed_and_deleted() {
         json!({}),
     )
     .await;
-    assert_eq!(status, StatusCode::NOT_FOUND, "{error}");
+    if alias_name.is_some() {
+        assert_eq!(status, StatusCode::BAD_REQUEST, "{model_id}: {error}");
+        assert_eq!(error["code"], "retired_model", "{model_id}: {error}");
+    } else {
+        assert_eq!(status, StatusCode::NOT_FOUND, "{model_id}: {error}");
+    }
     let (status, error) = request(
         app.clone(),
         "POST",
@@ -8193,9 +8219,26 @@ async fn retired_user_checkpoint_can_only_be_managed_and_deleted() {
         .unwrap()
         .iter()
         .all(|row| row["id"] != model_id));
-    let (status, saved) = request(app, "GET", &job_url, Value::Null).await;
+    let (status, saved) = request(app.clone(), "GET", &job_url, Value::Null).await;
     assert_eq!(status, StatusCode::OK);
     assert_eq!(saved["payload"]["model"], model_id);
+
+    if let Some(name) = alias_name {
+        for body in [
+            json!({"repo": "owner/import-fixture", "family": "flux", "modelId": model_id}),
+            json!({"repo": "owner/import-fixture", "family": "flux", "name": name}),
+        ] {
+            let (status, error) = request(app.clone(), "POST", "/api/v1/models/import", body).await;
+            assert_eq!(status, StatusCode::BAD_REQUEST, "{model_id}: {error}");
+            assert_eq!(error["code"], "retired_model", "{model_id}: {error}");
+            assert_eq!(error["context"]["field"], "modelId");
+            assert_eq!(error["context"]["identity"], model_id);
+        }
+    }
+    let jobs = state.jobs_store.list_jobs(None, None, 10).unwrap();
+    assert_eq!(jobs.len(), 1, "{model_id}: rejected actions added jobs");
+    assert_eq!(jobs[0].id, original.id);
+    assert!(!owned_path.exists());
 }
 
 #[tokio::test]

@@ -38,6 +38,22 @@ pub const KOLORS: &str = "kolors";
 pub const SVD: &str = "svd";
 pub const BERNINI: &str = "bernini";
 
+/// Exact catalog IDs of the retired built-ins. A family or adapter alias may instead be
+/// the ID of a persisted user checkpoint whose files still need a cleanup action.
+pub const RETIRED_BUILTIN_IMAGE_IDS: &[&str] = &[
+    "boogu_image",
+    "boogu_image_turbo",
+    "boogu_image_edit",
+    "lens",
+    "lens_turbo",
+    "mage_flow_base",
+    "mage_flow",
+    "mage_flow_turbo",
+    "mage_flow_edit_base",
+    "mage_flow_edit",
+    "mage_flow_edit_turbo",
+];
+
 /// Retired image identities are recognized only to refuse execution and new imports.
 pub fn retired_image_family(identity: &str) -> Option<&'static str> {
     match identity
