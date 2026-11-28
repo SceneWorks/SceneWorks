@@ -344,7 +344,6 @@ pub(super) async fn generate_krea_edit_stream(
         count: request.count,
         mode: request.mode.clone(),
         overlay: (adapter_count > 0).then(|| format!("adapters:{adapter_count}")),
-        adapter_count,
         has_reference: true,
         reference_count: u32::try_from(reference_count).unwrap_or(u32::MAX),
         use_pid,

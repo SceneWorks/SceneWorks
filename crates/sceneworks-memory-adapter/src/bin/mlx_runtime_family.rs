@@ -624,28 +624,6 @@ pub(super) fn sweep(parameters: &serde_json::Map<String, Value>, passed: bool) -
     })
 }
 
-/// The component precision floors the LOADED provider actually promotes at the selected tier.
-///
-/// [`planned_selection`] cannot carry these and does not try: it parses a plan row before any
-/// provider exists, while the floor table is a property of the engine build. The pinned engine
-/// compares the caller's *selected* tier against the tier it *loaded* including those promotions
-/// (`gen_core::standard_memory_strategy_safety_check`: "selected tier … does not match loaded
-/// tier", built from `mlx-gen-mage`'s `quant::active_component_precision_floors`), so a caller must
-/// re-state the descriptor's declaration filtered to the floors active at this tier — which is
-/// exactly what the worker does before it admits a request (`mlx_fit_gate.rs`
-/// `active_component_floors`, whose filter this mirrors). Mage promotes its Qwen3-VL text encoder
-/// and the transformer head to Q8 on the q4 tier and nothing anywhere else; every other MLX arm's
-/// descriptor declares no floors at all, so this stays `&[]` for them.
-pub(super) fn active_component_floors(
-    declared: &'static [ComponentPrecisionFloor],
-    selected: Option<Quant>,
-) -> &'static [ComponentPrecisionFloor] {
-    match selected {
-        Some(selected) if declared.iter().any(|floor| floor.applies_to(selected)) => declared,
-        _ => &[],
-    }
-}
-
 /// Unwrap the video output, refusing an image-shaped or audio-shaped return.
 pub(super) fn video_frames(output: GenerationOutput) -> Result<(Vec<Image>, u32, bool), String> {
     match output {

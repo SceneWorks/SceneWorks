@@ -1212,7 +1212,6 @@ pub(super) fn sdxl_imported_memory_inputs(
         count: request.count,
         mode: request.mode.clone(),
         overlay: (!overlays.is_empty()).then(|| overlays.join("+")),
-        adapter_count,
         has_reference: reference_count > 0,
         reference_count,
         use_pid: if hires.is_some() { false } else { use_pid },
