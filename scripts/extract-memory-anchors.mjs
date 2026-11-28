@@ -579,6 +579,9 @@ export function stagedResidencyExemptLanes(manifest) {
  * anchored, carries no currency key, so extraction refuses outright (`loaderClosureDigestFor`). So
  * among renders none of which is current, the one the store already anchors (`incumbent`) keeps
  * the cell; a render current at the pin still replaces it, and with no incumbent size decides.
+ * The incumbent preference applies ONLY between two stale renders: among renders current at the
+ * pin the largest envelope wins, incumbent or not, so a fresh capture that measures more corrects
+ * an underestimated anchor.
  *
  * Ordering the two terms the other way would let a cell be anchored by a render the law rejects,
  * which reads as coverage and admits nothing: krea's resident-only capture is the largest envelope
@@ -600,12 +603,17 @@ export function selectRepresentative(
     if (candidateSeen !== (best.residentSetSeen === true))
       return candidateSeen ? candidate : best;
     const candidateCurrent = candidate.current === true;
-    if (candidateCurrent !== (best.current === true))
+    const bestCurrent = best.current === true;
+    if (candidateCurrent !== bestCurrent)
       return candidateCurrent ? candidate : best;
-    // SW-7285: neither is current (or both are) — the render the store already anchors holds.
-    const candidateIncumbent = candidate.incumbent === true;
-    if (candidateIncumbent !== (best.incumbent === true))
-      return candidateIncumbent ? candidate : best;
+    // SW-7285: when NEITHER is current, the render the store already anchors holds. Between two
+    // renders current at the pin, size decides as before — a fresh capture that measures a larger
+    // envelope must be able to correct an underestimated incumbent.
+    if (!candidateCurrent && !bestCurrent) {
+      const candidateIncumbent = candidate.incumbent === true;
+      if (candidateIncumbent !== (best.incumbent === true))
+        return candidateIncumbent ? candidate : best;
+    }
     if (
       candidate.overallAllocatorEnvelopeBytes !==
       best.overallAllocatorEnvelopeBytes

@@ -772,6 +772,15 @@ test("with no render current at the pin, the render the store already anchors ke
   assert.equal(selectRepresentative([incumbent, fresh, older]).recordId, "fresh");
   // With no incumbent the unchanged rule: the largest stale render represents the cell.
   assert.equal(selectRepresentative([make("a", 40e9, false, false), make("b", 41e9, false, false)]).recordId, "b");
+  // Between two CURRENT renders the incumbent preference does not apply: the largest envelope
+  // wins, so a fresh capture measuring more corrects an underestimated anchor (PR #3542 review).
+  const currentIncumbent = make("current-incumbent", 40e9, true, true);
+  const largerCurrent = make("larger-current", 50e9, true, false);
+  assert.equal(selectRepresentative([currentIncumbent, largerCurrent]).recordId, "larger-current");
+  assert.equal(selectRepresentative([largerCurrent, currentIncumbent]).recordId, "larger-current");
+  // ...and a smaller current capture does not displace a larger current incumbent.
+  const smallerCurrent = make("smaller-current", 30e9, true, false);
+  assert.equal(selectRepresentative([smallerCurrent, currentIncumbent]).recordId, "current-incumbent");
   // The incumbent is read from the store's anchor ids, regime anchors included.
   const candidate = {
     modelId: "krea_2_turbo", backend: "candle", tier: "bf16", transformerVariant: null, decoder: null,
