@@ -8287,12 +8287,15 @@ test("a packed DiT tier root holding only transformer/ is weights_missing on bot
   for (const modelId of ["krea_2_turbo", "krea_2_raw", "z_image_turbo", "z_image"]) {
     const family = PROVIDER_FAMILIES[modelId];
     assert.deepEqual([...family.requiredTensorComponents], ["text_encoder", "transformer", "vae"], modelId);
-    const download = tierDownload(models, modelId, family.repo, "q4");
-    const hub = await mkdtemp(path.join(tmpdir(), "catalog-hub-partial-"));
-    const transformer = snapshotPath(hub, family.repo, download.revision, "q4", "transformer");
-    await mkdir(transformer, { recursive: true });
-    await writeFile(path.join(transformer, "diffusion_pytorch_model.safetensors"), "w");
     for (const backend of ["mlx", "candle"]) {
+      // SW-7285: each lane's packed tier is the row it installs — Krea's Candle q4 is the
+      // `-candle` twin, so the partial tier is staged under the repo the lane resolves.
+      const repo = familyArtifact(family, backend, "q4", { models, modelId }).repo;
+      const download = tierDownload(models, modelId, repo, "q4");
+      const hub = await mkdtemp(path.join(tmpdir(), "catalog-hub-partial-"));
+      const transformer = snapshotPath(hub, repo, download.revision, "q4", "transformer");
+      await mkdir(transformer, { recursive: true });
+      await writeFile(path.join(transformer, "diffusion_pytorch_model.safetensors"), "w");
       const row = await classifyAnchor(`${modelId}:q4:${backend}`, { provider: modelId },
         { models, backend, hubs: [hub], current: new Map(), captured: new Map() });
       assert.equal(row.status, "weights_missing", `${modelId}:${backend}`);
