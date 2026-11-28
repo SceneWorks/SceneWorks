@@ -123,7 +123,7 @@ const REVIEWED_CANDIDATES = [
   ]],
   // SW-F384 and SW-F287 retain the Krea BF16 resident companions and the in-place source guard.
   // The CUDA W4A8 tier freezes its packed checkpoint with the same dense-base source shape.
-  ["d625c310f807a59b107cf3d7d41adbb6116ca854", [
+  ["c61392426af244aa6d53d46612a875e80ea15b81", [
     "0422af9cd9e0f23fe2ab41228f44b5085436da7598ce46dd6ca467f56bb72395",
     "beda363a2e2f974bd07dd2853b9365254187508306c48d86d65b450be0fe5619",
     "b86e12014ffbd75cba5a2c8e7d4d75be5e30c9357740dd5403e4f4e256ebf228",
