@@ -965,14 +965,13 @@ jobs:
     # hosted images cannot run this lane at all, so capacity is exactly the Macs
     # somebody provisioned (scripts/setup-nax-runner.sh, docs/rust-mlx-build.md).
     # A wedge therefore removes a whole box from a pool of a couple, and the
-    # remaining boxes absorb every queued PR/main run (sc-13603). Only an explicit
-    # calibration+provisioning dispatch gets four hours for the approximately 57 GiB
-    # public snapshot.
+    # remaining boxes absorb every queued PR/main run (sc-13603).
     #
-    # Run 46144902229 exhausted 45 minutes while its managed cold cache was still
-    # compiling dependencies. Match the hosted lane's finite two-hour cold-build
-    # allowance, preserving the four-hour explicit provisioning profiles.
-    timeout-minutes: ${{ github.event_name == 'workflow_dispatch' && ((inputs.run_memory_calibration && inputs.provision_qwen_snapshot) || (inputs.run_five_rung_reference && inputs.provision_z_image_snapshot)) && 240 || 120 }}
+    # Run 46169479954 reused 416 artifacts and compiled 207 more, still making
+    # progress when the two-hour limit fired. Allow four hours for a native cold
+    # build on the managed volume; explicit provisioning keeps its existing cap.
+    # Compiler parallelism and incremental state remain bounded above.
+    timeout-minutes: 240
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
       - uses: dtolnay/rust-toolchain@4be7066ada62dd38de10e7b70166bc74ed198c30 # stable branch
