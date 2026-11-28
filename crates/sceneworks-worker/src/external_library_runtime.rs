@@ -1201,6 +1201,7 @@ fn snapshot_matches_frozen_files(
 /// its own hub snapshot, or a local source's original.
 struct InPlaceSourceFile {
     real: PathBuf,
+    loader_path: PathBuf,
     expected: PortableArtifactFile,
 }
 
@@ -1237,7 +1238,8 @@ fn in_place_revision_files(
             {
                 return Err(invalid_binding("a frozen member path escapes its snapshot"));
             }
-            let real = std::fs::canonicalize(snapshot.join(&file.relative_path))
+            let loader_path = snapshot.join(&file.relative_path);
+            let real = std::fs::canonicalize(&loader_path)
                 .map_err(|_| invalid_binding("a frozen member is missing from its snapshot"))?;
             if !real.starts_with(&repository_real) {
                 return Err(invalid_binding(
@@ -1252,6 +1254,7 @@ fn in_place_revision_files(
             }
             Ok(InPlaceSourceFile {
                 real,
+                loader_path,
                 expected: file.clone(),
             })
         })
@@ -1384,10 +1387,15 @@ fn local_members_in_place(
     plan_layers: &[Vec<Option<SelectedCheckpointPlanLayer>>],
     locals: &[Vec<Option<PathBuf>>],
 ) -> Vec<Vec<Option<Vec<InPlaceSourceFile>>>> {
-    fn sized(real: PathBuf, expected: &PortableArtifactFile) -> Option<InPlaceSourceFile> {
+    fn sized(
+        real: PathBuf,
+        loader_path: PathBuf,
+        expected: &PortableArtifactFile,
+    ) -> Option<InPlaceSourceFile> {
         let metadata = std::fs::metadata(&real).ok()?;
         (metadata.is_file() && metadata.len() == expected.size_bytes).then(|| InPlaceSourceFile {
             real,
+            loader_path,
             expected: expected.clone(),
         })
     }
@@ -1402,6 +1410,7 @@ fn local_members_in_place(
             };
             return Some(vec![sized(
                 std::fs::canonicalize(selected).ok()?,
+                selected.to_path_buf(),
                 expected,
             )?]);
         }
@@ -1418,9 +1427,10 @@ fn local_members_in_place(
                 {
                     return None;
                 }
-                let real = std::fs::canonicalize(root.join(&expected.relative_path)).ok()?;
+                let loader_path = selected.join(&expected.relative_path);
+                let real = std::fs::canonicalize(&loader_path).ok()?;
                 real.starts_with(&root).then_some(())?;
-                sized(real, expected)
+                sized(real, loader_path, expected)
             })
             .collect()
     }
@@ -1563,6 +1573,24 @@ fn verify_in_place_source_files(
                         WorkerError::Io(error)
                     }
                 })?;
+            if matches!(
+                file.loader_path
+                    .extension()
+                    .and_then(std::ffi::OsStr::to_str),
+                Some("safetensors" | "gguf" | "ggml" | "bin" | "npz" | "ckpt" | "pt" | "pth")
+            ) {
+                if let Some(attestation) = cache.attest_recorded(&file.real, &file.expected.sha256)
+                {
+                    let seal =
+                        gen_core::ArtifactSeal::pin_attested(&file.loader_path, &attestation)
+                            .map_err(|error| invalid_binding(error.to_string()))?;
+                    if seal.require_content_sha256().ok() != Some(attestation.content_sha256()) {
+                        return Err(invalid_binding(
+                            "a frozen member changed before it was sealed",
+                        ));
+                    }
+                }
+            }
         }
         Ok(())
     })
@@ -2343,6 +2371,7 @@ pub(crate) fn test_record_route_frozen_sources(route_dir: &Path, reals: &[&Path]
             let bytes = std::fs::read(real).unwrap();
             InPlaceSourceFile {
                 real: std::fs::canonicalize(real).unwrap(),
+                loader_path: real.to_path_buf(),
                 expected: PortableArtifactFile {
                     relative_path: real.file_name().unwrap().into(),
                     size_bytes: bytes.len() as u64,

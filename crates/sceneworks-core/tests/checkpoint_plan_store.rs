@@ -775,6 +775,10 @@ fn a_trusted_layer_seals_for_load_without_reading_and_a_changed_one_attests_noth
     let compiled = store
         .compile_linked(&root.root_id, "kreamania.safetensors")
         .unwrap();
+    let canonical = fs::canonicalize(&file).unwrap();
+    let shared =
+        sceneworks_core::verified_source_cache::VerifiedSourceCache::for_data_dir(&fx.data_dir);
+    assert!(shared.recorded(&canonical).is_none());
     let resolved = store
         .resolve_with_check(&compiled.checkpoint_id, &|| Ok(()))
         .unwrap();
@@ -782,6 +786,26 @@ fn a_trusted_layer_seals_for_load_without_reading_and_a_changed_one_attests_noth
     let attestation = store
         .attest_resolved_layer(&resolved, layer)
         .expect("a trusted stamp attests the import's digest");
+    let expected = format!(
+        "sha256:{}",
+        layer
+            .layer
+            .source
+            .content_digest()
+            .unwrap()
+            .trim_start_matches("sha256:")
+    );
+    assert_eq!(
+        shared.recorded(&canonical).as_deref(),
+        Some(expected.as_str())
+    );
+    let admission_proof = shared
+        .attest_recorded(&canonical, &expected)
+        .expect("the loader can reuse the digest shared with API admission");
+    assert_eq!(
+        admission_proof.content_sha256(),
+        attestation.content_sha256()
+    );
     let mut work = Vec::new();
     let pin = gen_core::PinnedWeightsFile::pin_attested_with_progress(
         &layer.path,
@@ -806,6 +830,7 @@ fn a_trusted_layer_seals_for_load_without_reading_and_a_changed_one_attests_noth
     bytes[last] ^= 0xff;
     std::thread::sleep(Duration::from_millis(20));
     fs::write(&file, &bytes).unwrap();
+    assert!(shared.attest_recorded(&canonical, &expected).is_none());
     assert!(
         store.attest_resolved_layer(&resolved, layer).is_none(),
         "a changed layer must be read, never attested"

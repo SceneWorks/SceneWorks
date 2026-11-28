@@ -310,6 +310,45 @@ impl VerifiedSourceCache {
         Ok(self.record(&observed.real_path, sha256, &observed.before))
     }
 
+    /// Carry a recorded content proof to a loader seal for the same file. Capture the
+    /// target identity before looking up the proof so a replacement cannot inherit it.
+    pub fn attest_recorded(
+        &self,
+        real_path: &Path,
+        expected_sha256: &str,
+    ) -> Option<gen_core::ArtifactDigestAttestation> {
+        let digest =
+            crate::hashing::sha256_digest_from_hex(expected_sha256.strip_prefix("sha256:")?)?;
+        let before = SourceStampV1::of(real_path, clock()).ok()?;
+        let attestation = gen_core::ArtifactDigestAttestation::capture(real_path, digest).ok()?;
+        let after = SourceStampV1::of(real_path, clock()).ok()?;
+        (before.identifies_same_entry(&after)
+            && self.recorded_sha256(real_path, &after).as_deref() == Some(expected_sha256))
+        .then_some(attestation)
+    }
+
+    /// Publish a proof already established by the checkpoint plan store. The stamp belongs
+    /// to the content check, and must still identify the canonical file.
+    pub(crate) fn record_verified_stamp(
+        &self,
+        path: &Path,
+        sha256: &str,
+        stamp: &SourceStampV1,
+    ) -> io::Result<bool> {
+        if stamp.is_weak() || stamp.is_racy() {
+            return Ok(false);
+        }
+        let real_path = std::fs::canonicalize(path)?;
+        let current = SourceStampV1::of(&real_path, clock())?;
+        if !stamp.identifies_same_entry(&current) {
+            return Ok(false);
+        }
+        Ok(
+            self.recorded_sha256(&real_path, &current).as_deref() == Some(sha256)
+                || self.record(&real_path, sha256, stamp),
+        )
+    }
+
     fn tree_record_path(&self, real_root: &Path) -> PathBuf {
         let digest = Sha256::digest(real_root.as_os_str().as_encoded_bytes());
         self.root.join(format!("tree-{digest:x}.json"))
