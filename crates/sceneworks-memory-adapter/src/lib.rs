@@ -4910,8 +4910,6 @@ mod platform_split_tier_tests {
                 "SceneWorks/sd3.5-large-turbo-candle",
             ),
             (SD3_5_MEDIUM_REPOSITORY, "SceneWorks/sd3.5-medium-candle"),
-            (LENS_REPOSITORY, "SceneWorks/lens-candle"),
-            (LENS_TURBO_REPOSITORY, "SceneWorks/lens-turbo-candle"),
             (SCAIL2_REPOSITORY, "SceneWorks/scail2-candle"),
             // Wave 2.
             (

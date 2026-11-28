@@ -42676,29 +42676,13 @@
             "diskSizeBytes": 18998339228
           },
           "platforms": [
-            "macos"
-          ],
-          "provider": "huggingface",
-          "repo": "SceneWorks/lens-mlx",
-          "revision": "4e1349c1962950eee328c69537904631ebc64283",
-          "variant": "q4"
-        },
-        {
-          "default": true,
-          "estimatedSizeBytes": 20363608640,
-          "files": [
-            "q4/*"
-          ],
-          "footprint": {
-            "diskSizeBytes": 20363608640
-          },
-          "platforms": [
+            "macos",
             "windows",
             "linux"
           ],
           "provider": "huggingface",
-          "repo": "SceneWorks/lens-candle",
-          "revision": "f75a41b4c8ee010d8b0bfc94a1a9231628c0d3e6",
+          "repo": "SceneWorks/lens-mlx",
+          "revision": "4e1349c1962950eee328c69537904631ebc64283",
           "variant": "q4"
         },
         {
@@ -42710,28 +42694,13 @@
             "diskSizeBytes": 29921486998
           },
           "platforms": [
-            "macos"
-          ],
-          "provider": "huggingface",
-          "repo": "SceneWorks/lens-mlx",
-          "revision": "4e1349c1962950eee328c69537904631ebc64283",
-          "variant": "q8"
-        },
-        {
-          "estimatedSizeBytes": 29921362520,
-          "files": [
-            "q8/*"
-          ],
-          "footprint": {
-            "diskSizeBytes": 29921362520
-          },
-          "platforms": [
+            "macos",
             "windows",
             "linux"
           ],
           "provider": "huggingface",
-          "repo": "SceneWorks/lens-candle",
-          "revision": "f75a41b4c8ee010d8b0bfc94a1a9231628c0d3e6",
+          "repo": "SceneWorks/lens-mlx",
+          "revision": "4e1349c1962950eee328c69537904631ebc64283",
           "variant": "q8"
         },
         {
@@ -43766,29 +43735,13 @@
             "diskSizeBytes": 21830326407
           },
           "platforms": [
-            "macos"
-          ],
-          "provider": "huggingface",
-          "repo": "SceneWorks/lens-turbo-mlx",
-          "revision": "d3f485c320039595cff16d4f686a5f9378714f25",
-          "variant": "q4"
-        },
-        {
-          "default": true,
-          "estimatedSizeBytes": 23195595768,
-          "files": [
-            "q4/*"
-          ],
-          "footprint": {
-            "diskSizeBytes": 23195595768
-          },
-          "platforms": [
+            "macos",
             "windows",
             "linux"
           ],
           "provider": "huggingface",
-          "repo": "SceneWorks/lens-turbo-candle",
-          "revision": "838b0b3122783071ca77d1e16f54f5f3c30987ea",
+          "repo": "SceneWorks/lens-turbo-mlx",
+          "revision": "d3f485c320039595cff16d4f686a5f9378714f25",
           "variant": "q4"
         },
         {
@@ -43800,28 +43753,13 @@
             "diskSizeBytes": 32753474289
           },
           "platforms": [
-            "macos"
-          ],
-          "provider": "huggingface",
-          "repo": "SceneWorks/lens-turbo-mlx",
-          "revision": "d3f485c320039595cff16d4f686a5f9378714f25",
-          "variant": "q8"
-        },
-        {
-          "estimatedSizeBytes": 32753349648,
-          "files": [
-            "q8/*"
-          ],
-          "footprint": {
-            "diskSizeBytes": 32753349648
-          },
-          "platforms": [
+            "macos",
             "windows",
             "linux"
           ],
           "provider": "huggingface",
-          "repo": "SceneWorks/lens-turbo-candle",
-          "revision": "838b0b3122783071ca77d1e16f54f5f3c30987ea",
+          "repo": "SceneWorks/lens-turbo-mlx",
+          "revision": "d3f485c320039595cff16d4f686a5f9378714f25",
           "variant": "q8"
         },
         {

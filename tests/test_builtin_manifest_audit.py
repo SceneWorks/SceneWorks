@@ -4805,10 +4805,10 @@ def test_every_candle_twin_family_platform_splits_its_packed_tiers():
                and any(_twin_stem(row.get("repo")) for row in model.get("downloads", []))}
     for model_id in (
         "minimax_h3", "minimax_h3_ref", "minimax_h3_image", "wan_2_2",
-        # SW-7285: the fourteen Candle-native GGML image/video re-hosts.
+        # SW-7285: the twelve Candle-native GGML image/video re-hosts.
         "flux2_dev", "qwen_image", "qwen_image_edit_2511", "qwen_image_edit_2511_lightning",
         "flux_dev", "pulid_flux_dev", "flux_schnell", "flux2_klein_9b_kv", "krea_2_turbo",
-        "krea_2_raw", "scail2_14b", "lens", "lens_turbo", "sd3_5_large", "sd3_5_large_turbo",
+        "krea_2_raw", "scail2_14b", "sd3_5_large", "sd3_5_large_turbo",
         "sd3_5_medium",
         # SW-7285 wave 2, including Wan 2.2's GGML successors of its MLX-affine `-candle` re-hosts.
         "qwen_image_2_1", "qwen_image_2_1_turbo", "ltx_2_5", "ltx_2_3", "ideogram_4",

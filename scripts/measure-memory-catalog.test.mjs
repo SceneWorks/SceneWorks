@@ -8935,8 +8935,6 @@ test("candle packed-tier cells follow the manifest's candle twin rows", async ()
     ["krea_2_turbo", "krea_2_turbo", "krea-2-turbo"],
     ["krea_2_raw", "krea_2_raw", "krea-2-raw"],
     ["scail2_14b", "scail2_14b", "scail2"],
-    ["lens", "lens", "lens"],
-    ["lens_turbo", "lens_turbo", "lens-turbo"],
     ["sd3_5_large", "sd3_5_large", "sd3.5-large"],
     ["sd3_5_large_turbo", "sd3_5_large_turbo", "sd3.5-large-turbo"],
     ["sd3_5_medium", "sd3_5_medium", "sd3.5-medium"],

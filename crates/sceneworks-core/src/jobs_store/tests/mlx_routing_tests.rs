@@ -2170,7 +2170,7 @@ fn every_candle_twin_family_platform_splits_its_packed_tiers() {
         "wan_2_2",
         "wan_2_2_t2v_14b",
         "wan_2_2_i2v_14b",
-        // SW-7285: the fourteen Candle-native GGML image/video re-hosts.
+        // SW-7285: the twelve Candle-native GGML image/video re-hosts.
         "flux2_dev",
         "qwen_image",
         "qwen_image_edit_2511",
@@ -2182,8 +2182,6 @@ fn every_candle_twin_family_platform_splits_its_packed_tiers() {
         "krea_2_turbo",
         "krea_2_raw",
         "scail2_14b",
-        "lens",
-        "lens_turbo",
         "sd3_5_large",
         "sd3_5_large_turbo",
         "sd3_5_medium",

@@ -865,7 +865,7 @@
       "publisher": "Lens",
       "license": "MIT",
       "homepage": "https://huggingface.co/SceneWorks/Lens",
-      "usage": "Image generation model (base + turbo). SceneWorks downloads on first use a converted copy of the upstream MIT weights, re-hosted at SceneWorks/lens-mlx and SceneWorks/lens-turbo-mlx; on Windows and Linux the quantized tiers are instead a converted copy in GGML block format, re-hosted at SceneWorks/lens-candle and SceneWorks/lens-turbo-candle. Redistributed with attribution as permitted by the MIT License.",
+      "usage": "Image generation model (base + turbo). SceneWorks downloads on first use a converted copy of the upstream MIT weights, re-hosted at SceneWorks/lens-mlx and SceneWorks/lens-turbo-mlx. Redistributed with attribution as permitted by the MIT License.",
       "documents": [
         {
           "label": "MIT License",

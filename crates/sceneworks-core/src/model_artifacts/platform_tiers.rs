@@ -473,7 +473,7 @@ mod tests {
             builtin_platform_tier_source("minimax_h3", "q4", "macos", "SceneWorks/minimax-h3-mlx"),
             None
         );
-        // SW-7285's fourteen published twins: off-Mac q4/q8 bind the `-candle` re-host at its exact
+        // SW-7285's published twins: off-Mac q4/q8 bind the `-candle` re-host at its exact
         // pin; macOS and bf16 keep the constant binding.
         let twins = [
             (
@@ -530,12 +530,6 @@ mod tests {
                 "scail2_14b",
                 "scail2",
                 "b091ec1e6b8e528b55707d4dc88c4f49a4c1ae6e",
-            ),
-            ("lens", "lens", "f75a41b4c8ee010d8b0bfc94a1a9231628c0d3e6"),
-            (
-                "lens_turbo",
-                "lens-turbo",
-                "838b0b3122783071ca77d1e16f54f5f3c30987ea",
             ),
             (
                 "sd3_5_large",

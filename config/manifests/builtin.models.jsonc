@@ -3518,8 +3518,6 @@
         // q4/q8/bf16 tier the macOS path loads (candle-gen sc-8799), so the off-Mac lane picks its tier
         // at download exactly like macOS, and the separate `SceneWorks/Lens` bf16 diffusers INFERENCE
         // entry (the retired `candle_lens_repo` target) is removed.
-        // SW-7285: off-Mac now installs only the bf16 tier from here; q4/q8 come from the Candle-native
-        // GGML twin `SceneWorks/lens-candle` (the platform-split rows below).
         {
           "provider": "huggingface",
           "repo": "SceneWorks/lens-mlx",
@@ -3527,44 +3525,19 @@
           "variant": "q4",
           "default": true,
           "files": ["q4/*"],
-          "platforms": ["macos"],
+          "platforms": ["macos", "windows", "linux"],
           "estimatedSizeBytes": 18998339228,
           "footprint": { "diskSizeBytes": 18998339228 }
         },
-        // Off-Mac twin of the row above (SW-7285): the same `q4/` tree from the Candle re-host, each
-        // packed projection stored as a GGML block, so Candle loads it as-is instead of repacking.
-        {
-          "provider": "huggingface",
-          "repo": "SceneWorks/lens-candle",
-          "revision": "f75a41b4c8ee010d8b0bfc94a1a9231628c0d3e6",
-          "variant": "q4",
-          "default": true,
-          "files": ["q4/*"],
-          "platforms": ["windows", "linux"],
-          "estimatedSizeBytes": 20363608640,
-          "footprint": { "diskSizeBytes": 20363608640 }
-        },
         {
           "provider": "huggingface",
           "repo": "SceneWorks/lens-mlx",
           "revision": "4e1349c1962950eee328c69537904631ebc64283",
           "variant": "q8",
           "files": ["q8/*"],
-          "platforms": ["macos"],
+          "platforms": ["macos", "windows", "linux"],
           "estimatedSizeBytes": 29921486998,
           "footprint": { "diskSizeBytes": 29921486998 }
-        },
-        // Off-Mac twin of the row above (SW-7285): the same `q8/` tree from the Candle re-host, each
-        // packed projection stored as a GGML block, so Candle loads it as-is instead of repacking.
-        {
-          "provider": "huggingface",
-          "repo": "SceneWorks/lens-candle",
-          "revision": "f75a41b4c8ee010d8b0bfc94a1a9231628c0d3e6",
-          "variant": "q8",
-          "files": ["q8/*"],
-          "platforms": ["windows", "linux"],
-          "estimatedSizeBytes": 29921362520,
-          "footprint": { "diskSizeBytes": 29921362520 }
         },
         {
           "provider": "huggingface",
@@ -3681,8 +3654,6 @@
         // (candle-gen sc-8799), so the off-Mac lane picks its tier at download exactly like macOS, and
         // the separate `SceneWorks/Lens-Turbo` bf16 diffusers entry (the retired `candle_lens_repo`
         // target) is removed.
-        // SW-7285: off-Mac now installs only the bf16 tier from here; q4/q8 come from the Candle-native
-        // GGML twin `SceneWorks/lens-turbo-candle` (the platform-split rows below).
         {
           "provider": "huggingface",
           "repo": "SceneWorks/lens-turbo-mlx",
@@ -3690,7 +3661,7 @@
           "variant": "q4",
           "default": true,
           "files": ["q4/*"],
-          "platforms": ["macos"],
+          "platforms": ["macos", "windows", "linux"],
           "estimatedSizeBytes": 21830326407,
           // Measured on-device (sc-8516, harness crates/sceneworks-worker/src/footprint_measure.rs):
           // Apple Silicon, 1024², fresh process, via mlx_rs::memory::{get_active_memory,get_peak_memory}.
@@ -3701,40 +3672,15 @@
           // 30.50 GiB → suggested only on ≥48 GB hosts (48×0.9=43.2 fits; 32×0.9=28.8 does not).
           "footprint": { "diskSizeBytes": 21830326407 }
         },
-        // Off-Mac twin of the row above (SW-7285): the same `q4/` tree from the Candle re-host, each
-        // packed projection stored as a GGML block, so Candle loads it as-is instead of repacking.
-        {
-          "provider": "huggingface",
-          "repo": "SceneWorks/lens-turbo-candle",
-          "revision": "838b0b3122783071ca77d1e16f54f5f3c30987ea",
-          "variant": "q4",
-          "default": true,
-          "files": ["q4/*"],
-          "platforms": ["windows", "linux"],
-          "estimatedSizeBytes": 23195595768,
-          "footprint": { "diskSizeBytes": 23195595768 }
-        },
         {
           "provider": "huggingface",
           "repo": "SceneWorks/lens-turbo-mlx",
           "revision": "d3f485c320039595cff16d4f686a5f9378714f25",
           "variant": "q8",
           "files": ["q8/*"],
-          "platforms": ["macos"],
+          "platforms": ["macos", "windows", "linux"],
           "estimatedSizeBytes": 32753474289,
           "footprint": { "diskSizeBytes": 32753474289 }
-        },
-        // Off-Mac twin of the row above (SW-7285): the same `q8/` tree from the Candle re-host, each
-        // packed projection stored as a GGML block, so Candle loads it as-is instead of repacking.
-        {
-          "provider": "huggingface",
-          "repo": "SceneWorks/lens-turbo-candle",
-          "revision": "838b0b3122783071ca77d1e16f54f5f3c30987ea",
-          "variant": "q8",
-          "files": ["q8/*"],
-          "platforms": ["windows", "linux"],
-          "estimatedSizeBytes": 32753349648,
-          "footprint": { "diskSizeBytes": 32753349648 }
         },
         {
           "provider": "huggingface",
