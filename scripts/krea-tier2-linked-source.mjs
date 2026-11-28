@@ -138,6 +138,14 @@ const REVIEWED_CANDIDATES = [
     "5473ca1414e2e886c562fff6e9085853d3d52ac50c52c8c2e8a42750d4656d6b",
     "70a958de82e4f0bf3a8e53a15cf415325ad9bda3215d21c49d0ad198aa432c19",
   ]],
+  // The terminal merge keeps the selected Krea resident companions and CUDA W4A8 artifact rows.
+  // LayerKit II contributes the reviewed in-place proof reuse and bounded source capture.
+  ["730a53b79502012d37738af5663a74944f5d07e2", [
+    "327eac227c77f4fa31eb2acc980ebd52d0556f500b3c421285f99f605bdf57eb",
+    "beda363a2e2f974bd07dd2853b9365254187508306c48d86d65b450be0fe5619",
+    "b86e12014ffbd75cba5a2c8e7d4d75be5e30c9357740dd5403e4f4e256ebf228",
+    "70a958de82e4f0bf3a8e53a15cf415325ad9bda3215d21c49d0ad198aa432c19",
+  ]],
 ];
 
 async function readSource(root, file) {
