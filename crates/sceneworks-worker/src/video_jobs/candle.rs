@@ -2334,19 +2334,21 @@ pub(super) fn validate_candle_scail2_tier_dir(
     let marker = config.get("quantization");
     let marker_matches = match tier {
         Scail2CandleTier::Bf16 => marker.is_none() || marker.is_some_and(Value::is_null),
-        Scail2CandleTier::Q4 | Scail2CandleTier::Q8 => marker
-            .and_then(Value::as_object)
-            .is_some_and(|quantization| {
-                quantization.get("bits").and_then(Value::as_i64)
-                    == Some(if tier == Scail2CandleTier::Q4 { 4 } else { 8 })
-                    && quantization.get("group_size").and_then(Value::as_i64) == Some(64)
-            }),
+        // SW-7285: the MLX group-64 marker, or the Candle-native GGML twin's `storage: "ggml"`
+        // marker (`SceneWorks/scail2-candle`, the row this OS installs for q4/q8).
+        Scail2CandleTier::Q4 | Scail2CandleTier::Q8 => {
+            sceneworks_core::mlx_tier_completeness::scail2_packed_marker_matches(
+                marker,
+                if tier == Scail2CandleTier::Q4 { 4 } else { 8 },
+                crate::platform_tier_roots::worker_os(),
+            )
+        }
     };
     if marker_matches {
         return Ok(());
     }
     Err(WorkerError::InvalidPayload(format!(
-        "scail2 (candle): {} does not carry the required {} package marker (q4/q8 require quantization.bits and group_size=64; bf16 must be dense).",
+        "scail2 (candle): {} does not carry the required {} package marker (q4/q8 require quantization.bits with group_size=64 or the Candle GGML storage marker; bf16 must be dense).",
         path.display(),
         tier.key(),
     )))

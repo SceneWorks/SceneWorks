@@ -4882,32 +4882,64 @@ mod platform_split_tier_tests {
     /// re-host everywhere else, and an untwinned family's constant unchanged.
     #[test]
     fn host_tier_repository_follows_the_catalog_twin_rows() {
-        for os in ["windows", "linux"] {
-            for tier in ["q4", "q8"] {
+        // Every family the catalog platform-splits (MiniMax-H3, then the fourteen SW-7285
+        // image/video families) binds its `-candle` twin for q4/q8 off-Mac.
+        let twinned = [
+            (MINIMAX_REPOSITORY, MINIMAX_CANDLE_REPOSITORY),
+            (QWEN_REPOSITORY, "SceneWorks/qwen-image-candle"),
+            (
+                QWEN_EDIT_REPOSITORY,
+                "SceneWorks/qwen-image-edit-2511-candle",
+            ),
+            (FLUX2_REPOSITORY, "SceneWorks/flux2-dev-candle"),
+            (
+                FLUX2_KLEIN_KV_REPOSITORY,
+                "SceneWorks/flux2-klein-9b-kv-candle",
+            ),
+            (KREA_REPOSITORY, "SceneWorks/krea-2-turbo-candle"),
+            (KREA_RAW_REPOSITORY, "SceneWorks/krea-2-raw-candle"),
+            (FLUX1_DEV_REPOSITORY, "SceneWorks/flux1-dev-candle"),
+            (FLUX1_SCHNELL_REPOSITORY, "SceneWorks/flux1-schnell-candle"),
+            (SD3_5_LARGE_REPOSITORY, "SceneWorks/sd3.5-large-candle"),
+            (
+                SD3_5_LARGE_TURBO_REPOSITORY,
+                "SceneWorks/sd3.5-large-turbo-candle",
+            ),
+            (SD3_5_MEDIUM_REPOSITORY, "SceneWorks/sd3.5-medium-candle"),
+            (LENS_REPOSITORY, "SceneWorks/lens-candle"),
+            (LENS_TURBO_REPOSITORY, "SceneWorks/lens-turbo-candle"),
+            (SCAIL2_REPOSITORY, "SceneWorks/scail2-candle"),
+        ];
+        for (mlx, candle) in twinned {
+            assert!(is_catalog_candle_twin(candle, mlx), "{mlx}");
+            for os in ["windows", "linux"] {
+                for tier in ["q4", "q8"] {
+                    assert_eq!(
+                        host_tier_repository_on(mlx, tier, os),
+                        candle,
+                        "{mlx} {tier}"
+                    );
+                }
+                assert_eq!(host_tier_repository_on(mlx, "bf16", os), mlx, "{mlx} bf16");
+            }
+            for tier in ["q4", "q8", "bf16"] {
+                assert_eq!(host_tier_repository_on(mlx, tier, "macos"), mlx, "{mlx}");
+            }
+        }
+        // An untwinned family keeps its constant on every host and tier.
+        for os in ["macos", "windows", "linux"] {
+            for tier in ["q4", "q8", "bf16"] {
                 assert_eq!(
-                    host_tier_repository_on(MINIMAX_REPOSITORY, tier, os),
-                    MINIMAX_CANDLE_REPOSITORY
-                );
-                assert_eq!(
-                    host_tier_repository_on(QWEN_REPOSITORY, tier, os),
-                    QWEN_REPOSITORY,
-                    "qwen_image has no twin yet"
+                    host_tier_repository_on(Z_IMAGE_REPOSITORY, tier, os),
+                    Z_IMAGE_REPOSITORY
                 );
             }
-            assert_eq!(
-                host_tier_repository_on(MINIMAX_REPOSITORY, "bf16", os),
-                MINIMAX_REPOSITORY
-            );
         }
-        assert_eq!(
-            host_tier_repository_on(MINIMAX_REPOSITORY, "q4", "macos"),
-            MINIMAX_REPOSITORY
-        );
-        assert!(is_catalog_candle_twin(
-            MINIMAX_CANDLE_REPOSITORY,
-            MINIMAX_REPOSITORY
-        ));
         assert!(!is_catalog_candle_twin(QWEN_REPOSITORY, MINIMAX_REPOSITORY));
+        assert!(!is_catalog_candle_twin(
+            "SceneWorks/qwen-image-candle",
+            QWEN_EDIT_REPOSITORY
+        ));
     }
 
     /// A tier root may sit in the expected MLX re-host or — for a packed tier off-Mac — in its

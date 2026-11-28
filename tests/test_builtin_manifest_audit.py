@@ -1491,14 +1491,28 @@ def test_scail2_candle_admission_matches_the_validated_shared_package_evidence()
     )
     assert "64 GB for q4, 67 GB for q8, and 105 GB for bf16" in scail["ui"]["description"]
 
-    variants = {download["variant"]: download for download in scail["downloads"]}
-    assert set(variants) == {"q4", "q8", "bf16"}
-    for tier in ("q4", "q8"):
-        assert variants[tier]["files"] == [f"{tier}/*"]
-        assert variants[tier]["platforms"] == ["macos", "windows", "linux"]
-        assert variants[tier]["revision"] == "ce88cfdb1008f395e9c820e525e6db7b6695f7b3"
-    assert variants["bf16"]["platforms"] == ["macos", "windows", "linux"]
-    assert variants["q4"]["default"] is True
+    # Per OS (SW-7285): macOS installs the packed tiers from the MLX re-host, Windows/Linux from the
+    # Candle-native GGML twin built from that same MLX revision; bf16 is the MLX re-host everywhere.
+    twin_revision = {
+        "SceneWorks/scail2-mlx": "ce88cfdb1008f395e9c820e525e6db7b6695f7b3",
+        "SceneWorks/scail2-candle": "b813a5922619c768fd84226143d481ea20657ce2",
+    }
+    for os_name in _OSES:
+        variants = {
+            download["variant"]: download for download in _downloads_for_os(scail, os_name)
+        }
+        assert set(variants) == {"q4", "q8", "bf16"}, os_name
+        packed = _packed_tier_repo_for_os(scail, "SceneWorks/scail2-mlx", os_name)
+        assert packed == (
+            "SceneWorks/scail2-mlx" if os_name == "macos" else "SceneWorks/scail2-candle"
+        )
+        for tier in ("q4", "q8"):
+            assert variants[tier]["files"] == [f"{tier}/*"]
+            assert variants[tier]["repo"] == packed, (os_name, tier)
+            assert variants[tier]["revision"] == twin_revision[packed], (os_name, tier)
+        assert variants["bf16"]["repo"] == "SceneWorks/scail2-mlx"
+        assert variants["bf16"]["platforms"] == ["macos", "windows", "linux"]
+        assert variants["q4"]["default"] is True
 
     raw = MANIFEST_PATH.read_text(encoding="utf-8")
     scail_section = raw.split('"id": "scail2_14b"', 1)[1].split(
@@ -4764,7 +4778,14 @@ def test_every_candle_twin_family_platform_splits_its_packed_tiers():
     models = _load_builtin_models_manifest()["models"]
     twinned = {model["id"] for model in models if _candle_twin_violations(model) == []
                and any(str(row.get("repo", "")).endswith("-candle") for row in model.get("downloads", []))}
-    for model_id in ("minimax_h3", "minimax_h3_ref", "minimax_h3_image", "wan_2_2"):
+    for model_id in (
+        "minimax_h3", "minimax_h3_ref", "minimax_h3_image", "wan_2_2",
+        # SW-7285: the fourteen Candle-native GGML image/video re-hosts.
+        "flux2_dev", "qwen_image", "qwen_image_edit_2511", "qwen_image_edit_2511_lightning",
+        "flux_dev", "pulid_flux_dev", "flux_schnell", "flux2_klein_9b_kv", "krea_2_turbo",
+        "krea_2_raw", "scail2_14b", "lens", "lens_turbo", "sd3_5_large", "sd3_5_large_turbo",
+        "sd3_5_medium",
+    ):
         assert model_id in twinned, model_id
     violations = [violation for model in models for violation in _candle_twin_violations(model)]
     assert violations == []

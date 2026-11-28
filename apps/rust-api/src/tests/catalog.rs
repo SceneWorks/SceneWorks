@@ -4571,8 +4571,19 @@ async fn deleting_a_model_keeps_a_sibling_that_names_the_identical_primary_files
     write_empty_sibling_manifests(&config_dir);
 
     let data_dir = temp_dir.path().join("data");
-    let snapshot =
-        data_dir.join("cache/huggingface/hub/models--SceneWorks--flux1-dev-mlx/snapshots/a1b2c3d4");
+    // Both ids are registered, so their rows come from the compiled registry for THIS host: the
+    // q4 tier is the MLX re-host on macOS and its Candle-native GGML twin off-Mac (SW-7285).
+    let q4_repo = registered_entry_for_api_host("flux_dev")["downloads"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|row| row["variant"] == "q4")
+        .and_then(|row| row["repo"].as_str())
+        .expect("flux_dev q4 row")
+        .replace('/', "--");
+    let snapshot = data_dir.join(format!(
+        "cache/huggingface/hub/models--{q4_repo}/snapshots/a1b2c3d4"
+    ));
     // One installed tier, shared by both entries — the single copy on disk that BOTH rows name.
     let q4 = snapshot.join("q4");
     std::fs::create_dir_all(&q4).expect("tier dir creates");

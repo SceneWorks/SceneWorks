@@ -36,7 +36,7 @@ import { fileURLToPath } from "node:url";
 import { promisify } from "node:util";
 import { inflateSync } from "node:zlib";
 import { createHash } from "node:crypto";
-import { scailRoutes, scailBinding, scailMedia, uploadScailMedia, verifyScailOutput, scailFitEvents, SAM3, SCAIL_REVISION, verifySam3, verifyScailClaim, scailMembers, scailFitEvidence, scailRefusalCapBytes, scailRefusalBudget, scailPackagedRefusalCapBytes, scailPackageDigests, verifyScailRefusal, meetsMacosMinimum, MACOS_MINIMUM_PRODUCT_VERSION } from "./lib/tier2-scail.mjs";
+import { scailRoutes, scailBinding, scailMedia, uploadScailMedia, verifyScailOutput, scailFitEvents, SAM3, scailSource, verifySam3, verifyScailClaim, scailMembers, scailFitEvidence, scailRefusalCapBytes, scailRefusalBudget, scailPackagedRefusalCapBytes, scailPackageDigests, verifyScailRefusal, meetsMacosMinimum, MACOS_MINIMUM_PRODUCT_VERSION } from "./lib/tier2-scail.mjs";
 import { fileSha256, sha256 } from "./lib/file-sha256.mjs";
 import { captureKreaCompanionLedger, replayKreaCompanionLedger } from "./krea-tier2-ledger.mjs";
 import { assertTerminalPhysicalContainment } from "./lib/starvector-terminal-pin-paths.mjs";
@@ -459,7 +459,9 @@ export async function planRoutes({ routes, hubs, baseCatalog, headCatalog, platf
         }
         if (route.scailCandidate) {
           for (const [set, catalog] of [[baseRows, baseCatalog], [rows, headCatalog]]) {
-            fact(set.required.length === 1 && set.required[0].repo === "SceneWorks/scail2-mlx" && set.required[0].revision === SCAIL_REVISION
+            // SW-7285: the MLX re-host on a Mac, its Candle-native GGML twin on CUDA.
+            const source = scailSource(route.backend);
+            fact(set.required.length === 1 && set.required[0].repo === source.repo && set.required[0].revision === source.revision
               && set.required[0].variant === "q4" && JSON.stringify(set.required[0].files) === '["q4/*"]', "SCAIL q4 source changed");
             const segmenter = routeDownloadRows(catalog.find((m) => m.id === "sam3_person_segment"), { platform }).required;
             fact(segmenter.length === 1 && segmenter[0].repo === SAM3.repo && segmenter[0].revision === SAM3.revision
@@ -556,7 +558,7 @@ export function wanClaimSource(route, plan, selected) {
     && source.identity.revision === expected.revision && source.identity.variant === "q4", "Wan selected snapshot differs from the pinned q4 source");
   fact(primary[0].files?.length && primary[0].files.every((file) => /^q4[/\\]/.test(file.relativePath)
     && /^sha256:[0-9a-f]{64}$/.test(file.sha256) && file.sizeBytes > 0), "Wan q4 file closure missing");
-  if (route.scailCandidate) verifyScailClaim(primary[0].files);
+  if (route.scailCandidate) verifyScailClaim(primary[0].files, route.backend);
   const members = model.members.map(({ role, source, tier, files }) => ({
     role, source, tier, files: [...files].sort((a, b) => a.relativePath.localeCompare(b.relativePath)),
   }));
@@ -1271,7 +1273,7 @@ async function literalDownloadArgs(row, hub, evidence, fs) {
   const key = `${row.repo}@${row.revision}`;
   const [base, head] = evidence.map((listing) => row.files.flatMap((selector) => expandSelector(selector, listing.get(key) ?? [])).sort());
   fact(head.length && JSON.stringify(base) === JSON.stringify(head), `missing or divergent pinned q4 file listings for ${key}`);
-  if (segmenter || row.repo === "SceneWorks/scail2-mlx") {
+  if (segmenter || row.repo === scailSource("mlx").repo || row.repo === scailSource("cuda").repo) {
     const expected = segmenter ? Object.keys(SAM3.files).sort() : scailMembers;
     fact(JSON.stringify(head) === JSON.stringify(expected), `incomplete or unrecognized product file listing for ${key}`);
   }

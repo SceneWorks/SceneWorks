@@ -31,8 +31,23 @@ fn shipped_entry(model_id: &str) -> Value {
         .clone()
 }
 
-/// `entry` with its `mlx_repo` q4/q8 rows twinned onto `candle_repo` (SW-7285 manifest shape).
-fn twinned(mut entry: Value, mlx_repo: &str, candle_repo: &str) -> Value {
+/// `entry` in its pre-twin shape: any shipped `candle_repo` rows dropped and the `mlx_repo` packed
+/// rows visible on every OS — the regression fixture for a family without a twin.
+fn untwinned(mut entry: Value, mlx_repo: &str, candle_repo: &str) -> Value {
+    let downloads = entry["downloads"].as_array_mut().unwrap();
+    downloads.retain(|row| row["repo"] != candle_repo);
+    for row in downloads.iter_mut() {
+        if row["repo"] == mlx_repo && matches!(row["variant"].as_str(), Some("q4" | "q8")) {
+            row["platforms"] = json!(["macos", "windows", "linux"]);
+        }
+    }
+    entry
+}
+
+/// `entry` with its `mlx_repo` q4/q8 rows twinned onto `candle_repo` at [`CANDLE_REVISION`]
+/// (SW-7285 manifest shape); a shipped twin is replaced so the fixture pin is the only one.
+fn twinned(entry: Value, mlx_repo: &str, candle_repo: &str) -> Value {
+    let mut entry = untwinned(entry, mlx_repo, candle_repo);
     let downloads = entry["downloads"].as_array_mut().unwrap();
     let mut twins = Vec::new();
     for row in downloads.iter_mut() {
@@ -149,7 +164,7 @@ fn standard_tier_family_reads_packed_tiers_from_the_os_twin_and_bf16_from_mlx() 
     const CANDLE: &str = "SceneWorks/qwen-image-candle";
     let hub = Hub::new();
     let settings = hub.settings();
-    let shipped = shipped_entry("qwen_image");
+    let shipped = untwinned(shipped_entry("qwen_image"), MLX, CANDLE);
     let mlx_revision = revision_of(&shipped, MLX, "q4");
     let weights = "transformer/diffusion_pytorch_model.safetensors";
     let mlx = ["q4", "q8", "bf16"].map(|tier| hub.stage(MLX, &mlx_revision, tier, weights));
@@ -168,7 +183,7 @@ fn standard_tier_family_reads_packed_tiers_from_the_os_twin_and_bf16_from_mlx() 
     );
     assert_resolves(&request("qwen_image", Some(0), &twin), &settings, &mlx[2]);
 
-    // Untwinned (today's catalog): exactly as before.
+    // Untwinned (the pre-SW-7285 shape every untwinned family still has): exactly as before.
     assert_resolves(
         &request("qwen_image", Some(4), &shipped),
         &settings,
@@ -188,6 +203,20 @@ fn standard_tier_family_reads_packed_tiers_from_the_os_twin_and_bf16_from_mlx() 
     // macOS keeps the MLX re-host for the same twinned fixture.
     let roots = TierRoots::for_entry(&hub.data, &twin, "macos", MLX, Some(PathBuf::from("mlx")));
     assert_eq!(roots, TierRoots::single(PathBuf::from("mlx")));
+
+    // The SHIPPED entry declares the published twin: its q4 resolves off the twin's own pin.
+    let published = shipped_entry("qwen_image");
+    let published_revision = revision_of(&published, CANDLE, "q4");
+    assert_eq!(
+        published_revision,
+        "ba0e083dd818df564d2b5eb56f775858d512f094"
+    );
+    let published_q4 = hub.stage(CANDLE, &published_revision, "q4", weights);
+    assert_resolves(
+        &request("qwen_image", Some(4), &published),
+        &settings,
+        &published_q4,
+    );
 }
 
 /// With ONLY the Candle twin installed (a fresh Windows install never fetches the MLX q4/q8), the
@@ -228,7 +257,7 @@ fn krea_turnkey_reads_packed_tiers_from_the_os_twin() {
     const CANDLE: &str = "SceneWorks/krea-2-turbo-candle";
     let hub = Hub::new();
     let settings = hub.settings();
-    let shipped = shipped_entry("krea_2_turbo");
+    let shipped = untwinned(shipped_entry("krea_2_turbo"), MLX, CANDLE);
     let mlx_revision = revision_of(&shipped, MLX, "q8");
     let weights = "transformer/diffusion_pytorch_model.safetensors";
     let mlx_q8 = hub.stage(MLX, &mlx_revision, "q8", weights);
@@ -260,7 +289,7 @@ fn certified_artifact_path_binds_the_os_twin_row() {
     const CANDLE: &str = "SceneWorks/flux2-dev-candle";
     let hub = Hub::new();
     let settings = hub.settings();
-    let shipped = shipped_entry("flux2_dev");
+    let shipped = untwinned(shipped_entry("flux2_dev"), MLX, CANDLE);
     let mlx_revision = revision_of(&shipped, MLX, "q4");
     let weights = "transformer/diffusion_pytorch_model.safetensors";
     let mlx_q4 = hub.stage(MLX, &mlx_revision, "q4", weights);

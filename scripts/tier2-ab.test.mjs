@@ -1119,7 +1119,9 @@ test("SCAIL requires an enabled candidate catalog and both pinned product compon
       assert.deepEqual(plan.pluralCharacterSupport, { base: false, head: true });
       assert.equal(plan.status, "ready");
       assert.equal(plan.request.body.referenceAssetIds.length, routes[i].references);
-      assert.deepEqual(plan.rows.required.map((r) => r.repo), ["SceneWorks/scail2-mlx", "SceneWorks/sam3-mlx"]);
+      // SW-7285: CUDA installs the q4 tier from the Candle-native GGML twin.
+      assert.deepEqual(plan.rows.required.map((r) => r.repo),
+        [backend === "mlx" ? "SceneWorks/scail2-mlx" : "SceneWorks/scail2-candle", "SceneWorks/sam3-mlx"]);
       assert.deepEqual(plan.rows.required[1].files, ["model.safetensors", "tokenizer.json"]);
       const report = { mode: "run", routes: [{ ...plan, status: "ran", verdict: "verified" }], summary: { ran: 1 } };
       assert.equal(exitCodeFor(report), 0);
@@ -1168,7 +1170,7 @@ test("CUDA grouped and standalone SCAIL refusals preserve the worker reserve abo
 });
 
 test("SCAIL workers must observe the exact file seal, ordered RGB inputs and live cold and execution budgets", async () => {
-  const { scailFitEvents, scailArtifactSha256, scailRefusalCapBytes, verifyScailRefusal } = await import("./lib/tier2-scail.mjs");
+  const { scailFitEvents, scailArtifactSha256For, scailRefusalCapBytes, verifyScailRefusal } = await import("./lib/tier2-scail.mjs");
   for (const backend of ["mlx", "cuda"]) {
     for (const n of [2, 3, 4, 5, 6]) {
       const route = ROUTES[`${backend}-scail2-q4-animate-${n}`];
@@ -1180,7 +1182,7 @@ test("SCAIL workers must observe the exact file seal, ordered RGB inputs and liv
       const price = { grossHostBytes: backend === "mlx" ? 0 : 100, grossDeviceBytes: backend === "mlx" ? 0 : 100,
         grossUnifiedBytes: backend === "mlx" ? 100 : 0 };
       const cold = { ...price, event: "scail2_plural_fit", evidenceSha256: sha256("shared-receipt"), evidenceArtifactId: 781, evidenceReferences: n, jobId: "owned", stage: "cold_load", backend: lane, tier: "q4", artifactTier: "q4",
-        width: 832, height: 480, frames: 45, referenceCount: n, artifactSha256: scailArtifactSha256, carrierReceipt: carrier,
+        width: 832, height: 480, frames: 45, referenceCount: n, artifactSha256: scailArtifactSha256For(lane), carrierReceipt: carrier,
         referenceRgbSha256: sources.references.map((r) => r.rgbSha256).join(","), requiredAcceleratorBytes: 100,
         availableAcceleratorBytes: 100, acceleratorReserveBytes: 2 * 1024 ** 3, requiredPhysicalHostBytes: 100, availablePhysicalHostBytes: 100, providerCreditBytes: 0, admitted: true };
       const execution = { ...cold, stage: "execution" };
@@ -1346,7 +1348,7 @@ test("standalone SCAIL refusal authenticates the compiled capture index and iden
 });
 
 test("SCAIL product reads the actual projector output, including shared receipt IDs and reviewed prices", async (t) => {
-  const { scailFitEvidence, scailArtifactSha256, scailPackagedRefusalCapBytes } = await import("./lib/tier2-scail.mjs");
+  const { scailFitEvidence, scailArtifactSha256For, scailPackagedRefusalCapBytes } = await import("./lib/tier2-scail.mjs");
   const dir = await mkdtemp(path.join(os.tmpdir(), "scail-project-"));
   t.after(() => rm(dir, { recursive: true, force: true }));
   const put = async (name, data) => {
@@ -1369,7 +1371,7 @@ test("SCAIL product reads the actual projector output, including shared receipt 
       const window = { latent_frames: 12, history_frames: 0, decoded_frames: mlx ? 48 : 45, tokens,
         mlx_unsplit_ffn: mlx, mlx_ffn_chunks: 4, mlx_ffn_tail: tail,
         self_attention_query_rows: mlx ? 0 : rows, self_attention_score_elements: mlx ? 0 : scores };
-      const axes = { backend, artifact_sha256: scailArtifactSha256, artifact_tier:"q4", effective_tier:"q4", width:832, height:480,
+      const axes = { backend, artifact_sha256: scailArtifactSha256For(backend), artifact_tier:"q4", effective_tier:"q4", width:832, height:480,
         references:n, history_order:4, classifier_free_guidance:true, mlx_dpmpp:false, windows:[window],
         source_bytes:(2*n+90)*832*480*3, driving_stack_bytes:45*832*480*24, schedule_bytes:320, source_resize_bytes:0,
         source_shape_sha256:sha256("fixture shape "+n), load_policy:(mlx?"None":"Some(Q4)")+"/Bf16/Resident/EagerMaterialization",
@@ -1606,7 +1608,7 @@ test("SCAIL product reads the actual projector output, including shared receipt 
 });
 
 test("SCAIL staging downloads only exact absent q4 and SAM3 filenames on both hosts", async () => {
-  const { SAM3, SCAIL_REVISION } = await import("./lib/tier2-scail.mjs");
+  const { SAM3, scailSource } = await import("./lib/tier2-scail.mjs");
   const catalog = await readCatalog(root), evidence = await readPatternEvidence(root);
   const baseCatalog = scailCatalog(catalog, false), headCatalog = scailCatalog(catalog, true);
   for (const backend of ["mlx", "cuda"]) {
@@ -1626,7 +1628,7 @@ test("SCAIL staging downloads only exact absent q4 and SAM3 filenames on both ho
       calls.push(args); absent.delete(args[2]);
     }, fs);
     assert.deepEqual(calls, [
-      ["download", "SceneWorks/scail2-mlx", "q4/dit.safetensors", "--revision", SCAIL_REVISION, "--cache-dir", hubs[0]],
+      ["download", scailSource(backend).repo, "q4/dit.safetensors", "--revision", scailSource(backend).revision, "--cache-dir", hubs[0]],
       ["download", SAM3.repo, "model.safetensors", "--revision", SAM3.revision, "--cache-dir", hubs[0]],
     ]);
     const after = await plan(); assert.equal(after[0].status, "ready");

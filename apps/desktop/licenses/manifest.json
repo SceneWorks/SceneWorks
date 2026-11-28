@@ -707,7 +707,7 @@
       "publisher": "Black Forest Labs Inc.",
       "license": "FLUX.1 [dev] Non-Commercial License v1.1.1",
       "homepage": "https://huggingface.co/black-forest-labs/FLUX.1-dev",
-      "usage": "Image generation model, also the backbone for the PuLID identity lane. SceneWorks downloads on first use a converted copy re-hosted at SceneWorks/flux1-dev-mlx. NON-COMMERCIAL: the license restricts the model weights and derivatives; generated Outputs are not restricted.",
+      "usage": "Image generation model, also the backbone for the PuLID identity lane. SceneWorks downloads on first use a converted copy re-hosted at SceneWorks/flux1-dev-mlx; on Windows and Linux the quantized tiers are instead a converted copy in GGML block format, re-hosted at SceneWorks/flux1-dev-candle. NON-COMMERCIAL: the license restricts the model weights and derivatives; generated Outputs are not restricted.",
       "documents": [
         {
           "label": "FLUX.1 [dev] Non-Commercial License v1.1.1",
@@ -724,7 +724,7 @@
       "publisher": "Black Forest Labs Inc.",
       "license": "Apache-2.0",
       "homepage": "https://huggingface.co/black-forest-labs/FLUX.1-schnell",
-      "usage": "Distilled few-step image generation model. SceneWorks downloads on first use a converted copy of the upstream Apache-2.0 weights, re-hosted at SceneWorks/flux1-schnell-mlx. Redistributed with attribution as permitted by Apache-2.0.",
+      "usage": "Distilled few-step image generation model. SceneWorks downloads on first use a converted copy of the upstream Apache-2.0 weights, re-hosted at SceneWorks/flux1-schnell-mlx; on Windows and Linux the quantized tiers are instead a converted copy in GGML block format, re-hosted at SceneWorks/flux1-schnell-candle. Redistributed with attribution as permitted by Apache-2.0.",
       "documents": [
         {
           "label": "Apache License 2.0",
@@ -741,7 +741,7 @@
       "publisher": "Black Forest Labs Inc.",
       "license": "FLUX.2 [dev] Non-Commercial License",
       "homepage": "https://huggingface.co/black-forest-labs/FLUX.2-dev",
-      "usage": "Flagship image generation model. SceneWorks downloads on first use a converted copy re-hosted at SceneWorks/flux2-dev-mlx. NON-COMMERCIAL: the license restricts the model weights and derivatives; generated Outputs are not restricted.",
+      "usage": "Flagship image generation model. SceneWorks downloads on first use a converted copy re-hosted at SceneWorks/flux2-dev-mlx; on Windows and Linux the quantized tiers are instead a converted copy in GGML block format, re-hosted at SceneWorks/flux2-dev-candle. NON-COMMERCIAL: the license restricts the model weights and derivatives; generated Outputs are not restricted.",
       "documents": [
         {
           "label": "FLUX.2 [dev] Non-Commercial License",
@@ -760,7 +760,7 @@
       "publisher": "Black Forest Labs Inc.",
       "license": "FLUX Non-Commercial License",
       "homepage": "https://huggingface.co/black-forest-labs/FLUX.2-klein-9B",
-      "usage": "Distilled image generation model (klein 9B, its KV-cache variant, and the community True-V2 finetune wikeeyang/Flux2-Klein-9B-True-V2). SceneWorks downloads on first use a converted copy re-hosted at SceneWorks/flux2-klein-9b{,-kv}-mlx. NON-COMMERCIAL: the license restricts the model weights and derivatives; generated Outputs are not restricted.",
+      "usage": "Distilled image generation model (klein 9B, its KV-cache variant, and the community True-V2 finetune wikeeyang/Flux2-Klein-9B-True-V2). SceneWorks downloads on first use a converted copy re-hosted at SceneWorks/flux2-klein-9b{,-kv}-mlx; on Windows and Linux the quantized tiers of the KV-cache variant are instead a converted copy in GGML block format, re-hosted at SceneWorks/flux2-klein-9b-kv-candle. NON-COMMERCIAL: the license restricts the model weights and derivatives; generated Outputs are not restricted.",
       "documents": [
         {
           "label": "FLUX Non-Commercial License",
@@ -847,7 +847,7 @@
       "publisher": "Krea AI",
       "license": "Krea 2 Community License",
       "homepage": "https://www.krea.ai/krea-2-licensing",
-      "usage": "Image generation model (undistilled Raw + distilled Turbo, plus the INT8-ConvRot tier). SceneWorks downloads on first use converted copies re-hosted on its Hugging Face org. The Krea 2 Community License is published upstream as a PDF; this notice reproduces the reference rather than the text.",
+      "usage": "Image generation model (undistilled Raw + distilled Turbo, plus the INT8-ConvRot tier). SceneWorks downloads on first use converted copies re-hosted on its Hugging Face org (SceneWorks/krea-2-raw-mlx and SceneWorks/krea-2-turbo-mlx; on Windows and Linux the quantized tiers are instead converted copies in GGML block format, re-hosted at SceneWorks/krea-2-raw-candle and SceneWorks/krea-2-turbo-candle). The Krea 2 Community License is published upstream as a PDF; this notice reproduces the reference rather than the text.",
       "documents": [
         {
           "label": "Notice & Krea 2 Community License reference",
@@ -865,7 +865,7 @@
       "publisher": "Lens",
       "license": "MIT",
       "homepage": "https://huggingface.co/SceneWorks/Lens",
-      "usage": "Image generation model (base + turbo). SceneWorks downloads on first use a converted copy of the upstream MIT weights, re-hosted at SceneWorks/lens-mlx and SceneWorks/lens-turbo-mlx. Redistributed with attribution as permitted by the MIT License.",
+      "usage": "Image generation model (base + turbo). SceneWorks downloads on first use a converted copy of the upstream MIT weights, re-hosted at SceneWorks/lens-mlx and SceneWorks/lens-turbo-mlx; on Windows and Linux the quantized tiers are instead a converted copy in GGML block format, re-hosted at SceneWorks/lens-candle and SceneWorks/lens-turbo-candle. Redistributed with attribution as permitted by the MIT License.",
       "documents": [
         {
           "label": "MIT License",
@@ -884,7 +884,7 @@
       "publisher": "Alibaba Qwen Team",
       "license": "Apache-2.0",
       "homepage": "https://huggingface.co/Qwen/Qwen-Image",
-      "usage": "Image generation + Edit-2511 model (including the Lightning distilled variant). SceneWorks downloads on first use a converted copy of the upstream Apache-2.0 weights, re-hosted at SceneWorks/qwen-image-mlx and SceneWorks/qwen-image-edit-2511-mlx. Redistributed with attribution as permitted by Apache-2.0.",
+      "usage": "Image generation + Edit-2511 model (including the Lightning distilled variant). SceneWorks downloads on first use a converted copy of the upstream Apache-2.0 weights, re-hosted at SceneWorks/qwen-image-mlx and SceneWorks/qwen-image-edit-2511-mlx; on Windows and Linux the quantized tiers are instead a converted copy in GGML block format, re-hosted at SceneWorks/qwen-image-candle and SceneWorks/qwen-image-edit-2511-candle. Redistributed with attribution as permitted by Apache-2.0.",
       "documents": [
         {
           "label": "Apache License 2.0",
@@ -1002,7 +1002,7 @@
       "publisher": "Stability AI Ltd.",
       "license": "Stability AI Community License",
       "homepage": "https://huggingface.co/stabilityai/stable-diffusion-3.5-large",
-      "usage": "Image generation model (Large / Large Turbo / Medium). SceneWorks downloads on first use converted copies re-hosted at SceneWorks/sd3.5-{large,large-turbo,medium}-mlx. The Community License is free for non-commercial use and for commercial use below an annual-revenue threshold; above it a separate Stability licence is required.",
+      "usage": "Image generation model (Large / Large Turbo / Medium). SceneWorks downloads on first use converted copies re-hosted at SceneWorks/sd3.5-{large,large-turbo,medium}-mlx; on Windows and Linux the quantized tiers are instead a converted copy in GGML block format, re-hosted at SceneWorks/sd3.5-{large,large-turbo,medium}-candle. The Community License is free for non-commercial use and for commercial use below an annual-revenue threshold; above it a separate Stability licence is required.",
       "documents": [
         {
           "label": "Stability AI Community License",
@@ -1089,7 +1089,7 @@
       "publisher": "Zhipu AI (zai-org)",
       "license": "MIT",
       "homepage": "https://huggingface.co/SceneWorks/scail2-mlx",
-      "usage": "Video generation model. SceneWorks downloads on first use a converted copy of the upstream MIT weights (zai-org/SCAIL-2), re-hosted at SceneWorks/scail2-mlx. Redistributed with attribution as permitted by the MIT License.",
+      "usage": "Video generation model. SceneWorks downloads on first use a converted copy of the upstream MIT weights (zai-org/SCAIL-2), re-hosted at SceneWorks/scail2-mlx; on Windows and Linux the quantized tiers are instead a converted copy in GGML block format, re-hosted at SceneWorks/scail2-candle. Redistributed with attribution as permitted by the MIT License.",
       "documents": [
         {
           "label": "MIT License",

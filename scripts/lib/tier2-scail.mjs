@@ -27,12 +27,36 @@ const weights = {
   "clip.safetensors": "90ddb7ff2d56e640b8ef991f498ec1f597fd86794e5c4790eb91622c5f551a5d",
   "vae.safetensors": "42159a8b571dbeb3ea40327b88a6161a5342c0511202af7c031360629757163d",
 };
+// SW-7285: off-Mac the q4 tier installs from the Candle-native GGML twin built from the MLX q4 at
+// SCAIL_REVISION. Only the packed DiT and its config (`quantization.storage: "ggml"`) differ; the
+// other four files are byte-identical (HF tree LFS sha256 / content sha256 at the pinned revision).
+const candleWeights = {
+  ...weights,
+  "config.json": "8441849410b1790a52f99fb39f22cba590c15b8b49118680082ae0ff3c25a103",
+  "dit.safetensors": "f5a70462fa2eff9be3355b81a5cbf7ba89f99967d121c82c26ec939b32d88ad5",
+};
+const SOURCES = Object.freeze({
+  mlx: Object.freeze({ repo: "SceneWorks/scail2-mlx", revision: SCAIL_REVISION, weights }),
+  candle: Object.freeze({
+    repo: "SceneWorks/scail2-candle", revision: "b813a5922619c768fd84226143d481ea20657ce2", weights: candleWeights,
+  }),
+});
+/** The pinned q4 source one lane installs: the MLX re-host on MLX, its Candle twin on CUDA. */
+export function scailSource(backend) {
+  return backend === "mlx" ? SOURCES.mlx : SOURCES.candle;
+}
 export const scailMembers = Object.keys(weights).map((name) => "q4/" + name).sort();
-export const scailArtifactSha256 = sha256(Buffer.concat([Buffer.from("scail2-plural-weights-v1"),
-  ...Object.values(weights).map((digest) => Buffer.from(digest, "hex"))]));
-export function verifyScailClaim(files) {
+const artifactDigest = (table) => sha256(Buffer.concat([Buffer.from("scail2-plural-weights-v1"),
+  ...Object.values(table).map((digest) => Buffer.from(digest, "hex"))]));
+/** The MLX lane's native fit artifact digest (kept as the historical export). */
+export const scailArtifactSha256 = artifactDigest(weights);
+/** The native fit artifact digest of the q4 bytes `backend` loads. */
+export function scailArtifactSha256For(backend) {
+  return artifactDigest(scailSource(backend).weights);
+}
+export function verifyScailClaim(files, backend = "mlx") {
   const actual = files.map(({ relativePath, sha256 }) => [relativePath.replaceAll("\\", "/"), sha256]).sort();
-  assert.deepEqual(actual, Object.entries(weights).map(([name, digest]) => ["q4/" + name, "sha256:" + digest]).sort(),
+  assert.deepEqual(actual, Object.entries(scailSource(backend).weights).map(([name, digest]) => ["q4/" + name, "sha256:" + digest]).sort(),
     "claimed SCAIL weights differ from the fit fixture");
 }
 export const SAM3 = { repo: "SceneWorks/sam3-mlx", revision: "3ed10b164a755c00b1a4d671dde95719c127e1a7",
@@ -156,7 +180,7 @@ export function scailFitEvidence(pool, backend, { host } = {}) {
   for (const row of pool) {
     if (row.platform !== platform) continue;
     const a = row.axes;
-    if (a?.backend !== backend || a.artifact_sha256 !== scailArtifactSha256 || a.effective_tier !== "q4"
+    if (a?.backend !== backend || a.artifact_sha256 !== scailArtifactSha256For(backend) || a.effective_tier !== "q4"
       || a.artifact_tier !== "q4" || a.width !== 832 || a.height !== 480 || !Number.isInteger(a.references) || a.references < 2 || a.references > 6) continue;
     assert.ok(acceptedCapture(row, mlx) && row.post_execution_verified === true && row.guard_exit_code === 0
       && Number.isSafeInteger(row.artifact_id) && row.artifact_id > 0 && digestPattern.test(row.receipt_sha256)
@@ -354,7 +378,7 @@ export function scailFitEvents(text, route, jobId, admitted, sources, evidence) 
     assert.equal(fields.backend, backend);
     assert.equal(fields.tier, "q4");
     assert.equal(fields.artifactTier, "q4");
-    assert.equal(fields.artifactSha256, scailArtifactSha256);
+    assert.equal(fields.artifactSha256, scailArtifactSha256For(backend));
     const measured = donor(fields, evidence, route.references);
     for (const [key, expected] of Object.entries({ width: 832, height: 480, frames: 45, referenceCount: route.references }))
       assert.equal(Number(fields[key]), expected, key);

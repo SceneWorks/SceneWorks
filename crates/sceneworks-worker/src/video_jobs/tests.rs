@@ -10615,10 +10615,20 @@ fn candle_scail2_resolves_exact_model_manager_tier_fail_closed() {
         .prefix("sw_candle_scail2_shared_")
         .tempdir()
         .expect("temp dir");
-    let snapshot = huggingface_repo_cache_path(data.path(), SCAIL2_REPO)
+    // SW-7285: off-Mac the packed q4/q8 tiers install from the catalog's Candle-native GGML twin,
+    // so the Model Manager snapshot this resolver reads is the twin row's.
+    let twin = crate::platform_tier_roots::tier_source(
+        &crate::JsonObject::new(),
+        "scail2_14b",
+        "q4",
+        SCAIL2_REPO,
+    )
+    .expect("scail2 q4 is twinned off-Mac");
+    assert_eq!(twin.repo, "SceneWorks/scail2-candle");
+    let snapshot = huggingface_repo_cache_path(data.path(), &twin.repo)
         .expect("repo cache path")
         .join("snapshots")
-        .join(SCAIL2_REVISION);
+        .join(&twin.revision);
     let settings = Settings {
         data_dir: data.path().to_path_buf(),
         ..crate::test_env::offline_settings()
@@ -10651,7 +10661,7 @@ fn candle_scail2_resolves_exact_model_manager_tier_fail_closed() {
 
     let q4 = write_complete_tier(
         Scail2CandleTier::Q4,
-        json!({ "quantization": { "bits": 4, "group_size": 64 } }),
+        json!({ "quantization": { "bits": 4, "storage": "ggml" } }),
     );
     assert_eq!(
         resolve_managed_candle_scail2_model(&settings, Scail2CandleTier::Q4)
@@ -10668,7 +10678,7 @@ fn candle_scail2_resolves_exact_model_manager_tier_fail_closed() {
 
     let q8 = write_complete_tier(
         Scail2CandleTier::Q8,
-        json!({ "quantization": { "bits": 8, "group_size": 64 } }),
+        json!({ "quantization": { "bits": 8, "storage": "ggml" } }),
     );
     assert_eq!(
         resolve_managed_candle_scail2_model(&settings, Scail2CandleTier::Q8)
@@ -10681,7 +10691,7 @@ fn candle_scail2_resolves_exact_model_manager_tier_fail_closed() {
     // directory name so a mixed or copied package cannot be misreported as q8.
     std::fs::write(
         q8.join("config.json"),
-        serde_json::to_vec(&json!({ "quantization": { "bits": 4, "group_size": 64 } })).unwrap(),
+        serde_json::to_vec(&json!({ "quantization": { "bits": 4, "storage": "ggml" } })).unwrap(),
     )
     .unwrap();
     let mixed = resolve_managed_candle_scail2_model(&settings, Scail2CandleTier::Q8)
@@ -10691,7 +10701,7 @@ fn candle_scail2_resolves_exact_model_manager_tier_fail_closed() {
     assert!(mixed.contains("No q4/q8 fallback"), "got: {mixed}");
     std::fs::write(
         q8.join("config.json"),
-        serde_json::to_vec(&json!({ "quantization": { "bits": 8, "group_size": 64 } })).unwrap(),
+        serde_json::to_vec(&json!({ "quantization": { "bits": 8, "storage": "ggml" } })).unwrap(),
     )
     .unwrap();
 
@@ -23562,6 +23572,8 @@ fn sw7285_twinned_entry(model_id: &str, mlx_repo: &str, candle_repo: &str) -> Va
         .unwrap()
         .clone();
     let downloads = entry["downloads"].as_array_mut().unwrap();
+    // A family whose twin already ships (SW-7285) drops it, so the fixture pin is the only twin.
+    downloads.retain(|row| row["repo"] != candle_repo);
     let mut twins = Vec::new();
     for row in downloads.iter_mut() {
         if matches!(row["variant"].as_str(), Some("q4" | "q8")) && row["repo"] == mlx_repo {
@@ -23689,11 +23701,14 @@ fn candle_scail2_packed_tiers_bind_the_os_candle_twin_row() {
             error.contains(CANDLE) && error.contains("c0ffee0000000000000000000000000000000002"),
             "{error}"
         );
+        // The shipped catalog declares the published twin (SW-7285): its packed tiers bind
+        // `SceneWorks/scail2-candle` at its own pin, never the MLX re-host.
         let shipped = resolve_managed_candle_scail2_model(&settings, tier)
             .unwrap_err()
             .to_string();
         assert!(
-            shipped.contains(SCAIL2_REPO) && shipped.contains(SCAIL2_REVISION),
+            shipped.contains(CANDLE)
+                && shipped.contains("b813a5922619c768fd84226143d481ea20657ce2"),
             "{shipped}"
         );
     }
@@ -23713,9 +23728,10 @@ fn candle_scail2_packed_tiers_bind_the_os_candle_twin_row() {
     for file in runtime_cuda::providers::scail2::SHARED_TIER_FILES {
         std::fs::write(snapshot.join(file), b"").unwrap();
     }
+    // The twin's real marker: GGML block storage, no MLX group size.
     std::fs::write(
         snapshot.join("config.json"),
-        serde_json::to_vec(&json!({ "quantization": { "bits": 4, "group_size": 64 } })).unwrap(),
+        serde_json::to_vec(&json!({ "quantization": { "bits": 4, "storage": "ggml" } })).unwrap(),
     )
     .unwrap();
     assert_eq!(
@@ -23723,5 +23739,15 @@ fn candle_scail2_packed_tiers_bind_the_os_candle_twin_row() {
             .unwrap()
             .model_dir,
         snapshot
+    );
+    // A GGML marker that names the wrong width is still refused.
+    std::fs::write(
+        snapshot.join("config.json"),
+        serde_json::to_vec(&json!({ "quantization": { "bits": 8, "storage": "ggml" } })).unwrap(),
+    )
+    .unwrap();
+    assert!(
+        resolve_managed_candle_scail2_model_for_entry(&settings, twin, Scail2CandleTier::Q4)
+            .is_err()
     );
 }

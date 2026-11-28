@@ -239,15 +239,35 @@ fn is_qwen_edit_lightning(model: &str) -> bool {
     model == "qwen_image_edit_2511_lightning"
 }
 
-fn qwen_manifest_has_exact_base_download(manifest: &JsonObject, tier: &str) -> bool {
+fn qwen_manifest_has_exact_base_download(
+    manifest: &JsonObject,
+    model_id: &str,
+    tier: &str,
+) -> bool {
     let Some(downloads) = manifest.get("downloads").and_then(Value::as_array) else {
         return false;
     };
+    // SW-7285: off-Mac the packed q4/q8 tiers install from the catalog's Candle-native twin, so the
+    // exact base is the twin row this OS installs (its repo and its own pin), never the MLX re-host.
+    let (repo, revision) = crate::platform_tier_roots::tier_source(
+        manifest,
+        model_id,
+        tier,
+        QWEN_EDIT_CANDLE_TURNKEY_REPO,
+    )
+    .map_or_else(
+        || {
+            (
+                QWEN_EDIT_CANDLE_TURNKEY_REPO.to_owned(),
+                QWEN_EDIT_CANDLE_TURNKEY_REVISION.to_owned(),
+            )
+        },
+        |source| (source.repo, source.revision),
+    );
     let mut matches = downloads.iter().filter(|download| {
         download.get("provider").and_then(Value::as_str) == Some("huggingface")
-            && download.get("repo").and_then(Value::as_str) == Some(QWEN_EDIT_CANDLE_TURNKEY_REPO)
-            && download.get("revision").and_then(Value::as_str)
-                == Some(QWEN_EDIT_CANDLE_TURNKEY_REVISION)
+            && download.get("repo").and_then(Value::as_str) == Some(repo.as_str())
+            && download.get("revision").and_then(Value::as_str) == Some(revision.as_str())
             && download.get("variant").and_then(Value::as_str) == Some(tier)
             && !download
                 .get("coRequisite")
@@ -293,7 +313,7 @@ fn qwen_edit_artifact_recipe_is_certified(
     ) || manifest.get("id").and_then(Value::as_str) != Some(model_id)
         || spec.resolved_route.as_deref() != Some(model_id)
         || spec.quantize != expected_quant
-        || !qwen_manifest_has_exact_base_download(manifest, tier)
+        || !qwen_manifest_has_exact_base_download(manifest, model_id, tier)
         || !candle_certified_load_spec(QWEN_EDIT_PROVIDER_ID, settings, spec, manifest, tier)
         || !spec.adapters.iter().all(|adapter| {
             matches!(spec.prepared_file_pin_for(&adapter.path), Ok(Some(_)))
@@ -1871,6 +1891,77 @@ mod qwen_edit_tier_reconcile_tests {
             "q4",
             Some(&lightning),
         ));
+    }
+
+    /// SW-7285: off-Mac the packed tiers install from the Candle-native GGML twin, so the exact base
+    /// an optimized recipe certifies is the twin row's repo and pin, loaded with `quantize` equal to
+    /// the tier (the engine's edit memory path requires it). The MLX re-host root no longer
+    /// certifies there, and neither does a twin root loaded without the tier's quant.
+    #[test]
+    fn optimized_recipe_certification_binds_the_candle_twin_off_mac() {
+        const TWIN_REPO: &str = "SceneWorks/qwen-image-edit-2511-candle";
+        const TWIN_REVISION: &str = "decd173ca654ae367231e3f08cadcad62a0d0d7f";
+        let _env = crate::test_env::EnvVars::set(&[
+            ("HF_HUB_CACHE", ""),
+            ("HUGGINGFACE_HUB_CACHE", ""),
+            ("HF_HOME", ""),
+        ]);
+        let data = tempfile::tempdir().expect("temp data dir");
+        let mut settings = crate::test_env::offline_settings();
+        settings.data_dir = data.path().to_path_buf();
+        let tier_root = |repo: &str, revision: &str, tier: &str| {
+            let dir = sceneworks_core::hf_home::huggingface_repo_cache_path(data.path(), repo)
+                .expect("safe repo")
+                .join("snapshots")
+                .join(revision)
+                .join(tier);
+            std::fs::create_dir_all(&dir).expect("tier root");
+            dir
+        };
+        let twin_q4 = tier_root(TWIN_REPO, TWIN_REVISION, "q4");
+        let mlx_q4 = tier_root(
+            QWEN_EDIT_CANDLE_TURNKEY_REPO,
+            QWEN_EDIT_CANDLE_TURNKEY_REVISION,
+            "q4",
+        );
+
+        // The shipped entry as the API installs it on this (non-macOS) host.
+        let mut entry = serde_json::to_value(
+            sceneworks_core::registry::builtin_model_spec("qwen_image_edit_2511")
+                .expect("builtin qwen edit")
+                .product
+                .fields
+                .clone(),
+        )
+        .expect("entry json");
+        entry["id"] = json!("qwen_image_edit_2511");
+        sceneworks_core::model_artifacts::artifact_selection::retain_downloads_for_os(
+            &mut entry,
+            crate::platform_tier_roots::worker_os(),
+        );
+        let manifest = request("qwen_image_edit_2511", entry, json!({})).model_manifest_entry;
+        let spec = |dir: &Path, quant: Option<gen_core::Quant>| {
+            let spec = gen_core::LoadSpec::new(gen_core::WeightsSource::Dir(dir.to_path_buf()))
+                .with_resolved_route("qwen_image_edit_2511");
+            match quant {
+                Some(quant) => spec.with_quant(quant),
+                None => spec,
+            }
+        };
+        let certified = |dir: &Path, quant: Option<gen_core::Quant>| {
+            qwen_edit_artifact_recipe_is_certified(
+                &settings,
+                "qwen_image_edit_2511",
+                &spec(dir, quant),
+                &manifest,
+                "q4",
+                None,
+            )
+        };
+        assert!(certified(&twin_q4, Some(gen_core::Quant::Q4)));
+        assert!(!certified(&twin_q4, None), "quantize must equal the tier");
+        assert!(!certified(&twin_q4, Some(gen_core::Quant::Q8)));
+        assert!(!certified(&mlx_q4, Some(gen_core::Quant::Q4)));
     }
 
     /// The upstream repos this lane used to default to. No download flow ever fetches either — they are

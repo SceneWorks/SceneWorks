@@ -152,31 +152,40 @@ async fn handwritten_job_source_without_immutable_revision_still_fails_admission
     // no revision, or a mutable `main`, must fail closed with `model_artifact_incomplete`.
     let shipped = sceneworks_core::builtin_manifests::builtin_model_entry("krea_2_turbo")
         .expect("krea_2_turbo is registered");
-    let default_index = shipped["downloads"]
+    // One default package per OS: the MLX q8 on macOS and, since SW-7285, its Candle-native GGML
+    // twin on Windows/Linux. Every one is hand-edited so no route can bind a pinned default.
+    let default_indices: Vec<usize> = shipped["downloads"]
         .as_array()
         .expect("shipped downloads")
         .iter()
-        .position(|row| row["default"] == true)
-        .expect("shipped default package");
-    assert!(
-        shipped["downloads"][default_index]["revision"]
-            .as_str()
-            .is_some_and(|revision| revision.len() == 40),
-        "the registered row itself is pinned"
-    );
+        .enumerate()
+        .filter(|(_, row)| row["default"] == true)
+        .map(|(index, _)| index)
+        .collect();
+    assert!(!default_indices.is_empty(), "shipped default package");
+    for &default_index in &default_indices {
+        assert!(
+            shipped["downloads"][default_index]["revision"]
+                .as_str()
+                .is_some_and(|revision| revision.len() == 40),
+            "the registered row itself is pinned"
+        );
+    }
     for revision in [None, Some("main")] {
         let temp = tempfile::tempdir().expect("temp dir");
         let (_, state) = create_app_with_state(test_settings(&temp)).expect("admission state");
         let mut entry = Value::Object(shipped.clone());
-        let download = entry["downloads"][default_index]
-            .as_object_mut()
-            .expect("download row");
-        match revision {
-            Some(revision) => {
-                download.insert("revision".into(), json!(revision));
-            }
-            None => {
-                download.remove("revision");
+        for &default_index in &default_indices {
+            let download = entry["downloads"][default_index]
+                .as_object_mut()
+                .expect("download row");
+            match revision {
+                Some(revision) => {
+                    download.insert("revision".into(), json!(revision));
+                }
+                None => {
+                    download.remove("revision");
+                }
             }
         }
         let payload = json!({"projectId":"project-1","model":"krea_2_turbo",
@@ -690,7 +699,13 @@ fn write_vector_workflow_test_manifest(
     );
     let spec = sceneworks_core::registry::builtin_model_spec("flux_schnell")
         .expect("registered raster model");
-    let raster = spec.project(None);
+    let mut raster = spec.project(None);
+    // The row THIS host installs: the MLX re-host on macOS, the Candle-native GGML twin off-Mac
+    // (SW-7285).
+    sceneworks_core::model_artifacts::artifact_selection::retain_downloads_for_os(
+        &mut raster,
+        API_HOST_OS,
+    );
     let download = raster["downloads"]
         .as_array()
         .unwrap()
@@ -865,6 +880,57 @@ fn prompt_vector_revision_identity_rejects_mutable_missing_and_conflicting_prima
         .expect_err("ambiguous identity refuses");
         assert_eq!(error.code, Some("vector_workflow_artifact_ambiguous"));
     }
+
+    // SW-7285: a platform-split family's identity is the default tier set THIS host installs.
+    let mlx = "3333333333333333333333333333333333333333";
+    let twin = "4444444444444444444444444444444444444444";
+    let split = json!({ "downloads": [
+        { "repo": "SceneWorks/fam-mlx", "revision": mlx, "variant": "q4", "default": true, "platforms": ["macos"] },
+        { "repo": "SceneWorks/fam-candle", "revision": twin, "variant": "q4", "default": true, "platforms": ["windows", "linux"] },
+        { "repo": "SceneWorks/fam-mlx", "revision": mlx, "variant": "q8", "platforms": ["macos"] },
+        { "repo": "SceneWorks/fam-candle", "revision": twin, "variant": "q8", "platforms": ["windows", "linux"] },
+        { "repo": "SceneWorks/fam-mlx", "revision": mlx, "variant": "bf16" }
+    ]});
+    for (os, expected) in [("macos", mlx), ("windows", twin), ("linux", twin)] {
+        assert_eq!(
+            crate::generation::authoritative_workflow_revision_on(&split, os)
+                .expect("the host's default tier set"),
+            expected,
+            "{os}"
+        );
+    }
+    // The shipped raster default binds the twin's pin off-Mac and the MLX pin on macOS.
+    let schnell = Value::Object(
+        sceneworks_core::builtin_manifests::builtin_model_entry("flux_schnell")
+            .expect("flux_schnell is registered")
+            .clone(),
+    );
+    assert_eq!(
+        crate::generation::authoritative_workflow_revision_on(&schnell, "windows").unwrap(),
+        "dfe21c043c813ae79662c2ca7e5434f599015dfd"
+    );
+    assert_eq!(
+        crate::generation::authoritative_workflow_revision_on(&schnell, "macos").unwrap(),
+        "bba3ae01dfd94089f173c05edd4e1a4c551f2599"
+    );
+    // Two revisions inside the default repository still refuse, as does a second visible default.
+    for downloads in [
+        json!([
+            { "repo": "a/b", "revision": mlx, "variant": "q4", "default": true },
+            { "repo": "a/b", "revision": twin, "variant": "q8" }
+        ]),
+        json!([
+            { "repo": "a/b", "revision": mlx, "variant": "q4", "default": true },
+            { "repo": "a/c", "revision": twin, "variant": "q4", "default": true }
+        ]),
+    ] {
+        let error = crate::generation::authoritative_workflow_revision_on(
+            &json!({ "downloads": downloads }),
+            "windows",
+        )
+        .expect_err("ambiguous identity refuses");
+        assert_eq!(error.code, Some("vector_workflow_artifact_ambiguous"));
+    }
 }
 
 #[test]
@@ -968,9 +1034,7 @@ async fn prompt_vector_workflow_persists_a_nonclaimable_parent_and_cancel_cascad
     );
     assert_eq!(
         workflow["rasterStage"]["revision"],
-        sceneworks_core::registry::builtin_model_spec("flux_schnell")
-            .unwrap()
-            .project(None)["downloads"]
+        registered_entry_for_api_host("flux_schnell")["downloads"]
             .as_array()
             .unwrap()
             .iter()

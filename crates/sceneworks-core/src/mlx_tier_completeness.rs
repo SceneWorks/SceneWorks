@@ -146,18 +146,38 @@ pub fn scail2_tier_complete(dir: &Path) -> bool {
     let marker = config.get("quantization");
     match tier {
         "bf16" => marker.is_none() || marker.is_some_and(serde_json::Value::is_null),
-        "q4" | "q8" => marker
-            .and_then(serde_json::Value::as_object)
-            .is_some_and(|quantization| {
-                quantization.get("bits").and_then(serde_json::Value::as_i64)
-                    == Some(if tier == "q4" { 4 } else { 8 })
-                    && quantization
-                        .get("group_size")
-                        .and_then(serde_json::Value::as_i64)
-                        == Some(64)
-            }),
+        "q4" => scail2_packed_marker_matches(marker, 4, std::env::consts::OS),
+        "q8" => scail2_packed_marker_matches(marker, 8, std::env::consts::OS),
         _ => false,
     }
+}
+
+/// Whether a SCAIL-2 q4/q8 `config.json` `quantization` marker declares `bits` in a packing the
+/// host's native provider loads: the MLX-affine group-64 marker (`{"bits", "group_size": 64}`) on
+/// every host, and — off macOS only (SW-7285) — the Candle-native GGML twin's
+/// `{"bits", "storage": "ggml"}` marker (`SceneWorks/scail2-candle`, which carries no group size
+/// because each packed projection is one GGML block tensor). macOS never installs the GGML tier, so
+/// it keeps refusing that marker exactly as before.
+pub fn scail2_packed_marker_matches(
+    marker: Option<&serde_json::Value>,
+    bits: i64,
+    os: &str,
+) -> bool {
+    marker
+        .and_then(serde_json::Value::as_object)
+        .is_some_and(|quantization| {
+            let affine = quantization
+                .get("group_size")
+                .and_then(serde_json::Value::as_i64)
+                == Some(64);
+            let ggml = os != "macos"
+                && quantization
+                    .get("storage")
+                    .and_then(serde_json::Value::as_str)
+                    == Some("ggml");
+            quantization.get("bits").and_then(serde_json::Value::as_i64) == Some(bits)
+                && (affine || ggml)
+        })
 }
 
 /// Whether a Wan2.2 MLX turnkey tier `dir` is COMPLETE and loadable by the native MLX Wan trainer
@@ -1448,5 +1468,28 @@ mod tests {
         assert!(!sensenova_tier_complete(&absent));
         assert!(!minimax_h3_tier_complete(&absent));
         assert!(!minimax_h3_ref_tier_complete(&absent));
+    }
+
+    /// SW-7285: the Candle-native GGML SCAIL-2 twin's `{"bits", "storage": "ggml"}` marker is a
+    /// complete packed tier off macOS only; the MLX group-64 marker stays accepted everywhere, and
+    /// the bit width is still exact.
+    #[test]
+    fn scail2_packed_marker_accepts_the_ggml_twin_off_mac_only() {
+        let ggml = |bits: i64| serde_json::json!({ "bits": bits, "storage": "ggml" });
+        let affine = |bits: i64| serde_json::json!({ "bits": bits, "group_size": 64 });
+        for os in ["windows", "linux"] {
+            assert!(scail2_packed_marker_matches(Some(&ggml(4)), 4, os));
+            assert!(scail2_packed_marker_matches(Some(&ggml(8)), 8, os));
+            assert!(!scail2_packed_marker_matches(Some(&ggml(4)), 8, os));
+            assert!(scail2_packed_marker_matches(Some(&affine(4)), 4, os));
+        }
+        assert!(!scail2_packed_marker_matches(Some(&ggml(4)), 4, "macos"));
+        assert!(scail2_packed_marker_matches(Some(&affine(8)), 8, "macos"));
+        assert!(!scail2_packed_marker_matches(
+            Some(&serde_json::json!({ "bits": 4 })),
+            4,
+            "windows"
+        ));
+        assert!(!scail2_packed_marker_matches(None, 4, "windows"));
     }
 }

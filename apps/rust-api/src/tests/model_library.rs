@@ -91,11 +91,8 @@ fn install_then_disconnect_for_model(data_dir: &Path, repository: &str, model_id
 /// file in `dir`). A registered id resolves through the compiled registry row, so a config-dir row
 /// cannot substitute another repository for it.
 fn registered_default_requirement(model_id: &str) -> ExternalArtifactRequirement {
-    let entry = Value::Object(
-        sceneworks_core::builtin_manifests::builtin_model_entry(model_id)
-            .expect("registered builtin")
-            .clone(),
-    );
+    // The row THIS host installs (SW-7285: a packed tier may come from a Candle twin off-Mac).
+    let entry = crate::tests::support::registered_entry_for_api_host(model_id);
     let row = sceneworks_core::model_artifacts::artifact_selection::model_download(&entry)
         .expect("registered default primary row");
     let files = row["files"]

@@ -465,17 +465,116 @@ mod tests {
             builtin_platform_tier_source("minimax_h3", "q4", "macos", "SceneWorks/minimax-h3-mlx"),
             None
         );
-        // flux2_dev has no twin yet: its constant binding is returned unchanged on every OS.
+        // SW-7285's fourteen published twins: off-Mac q4/q8 bind the `-candle` re-host at its exact
+        // pin; macOS and bf16 keep the constant binding.
+        let twins = [
+            (
+                "flux2_dev",
+                "flux2-dev",
+                "99294f2180f9c30e1976188ea26084e08e7c9065",
+            ),
+            (
+                "qwen_image",
+                "qwen-image",
+                "ba0e083dd818df564d2b5eb56f775858d512f094",
+            ),
+            (
+                "qwen_image_edit_2511",
+                "qwen-image-edit-2511",
+                "decd173ca654ae367231e3f08cadcad62a0d0d7f",
+            ),
+            (
+                "qwen_image_edit_2511_lightning",
+                "qwen-image-edit-2511",
+                "decd173ca654ae367231e3f08cadcad62a0d0d7f",
+            ),
+            (
+                "flux_dev",
+                "flux1-dev",
+                "e5143de7ae08d6d9d16639d376c862b0bb731aaa",
+            ),
+            (
+                "pulid_flux_dev",
+                "flux1-dev",
+                "e5143de7ae08d6d9d16639d376c862b0bb731aaa",
+            ),
+            (
+                "flux_schnell",
+                "flux1-schnell",
+                "dfe21c043c813ae79662c2ca7e5434f599015dfd",
+            ),
+            (
+                "flux2_klein_9b_kv",
+                "flux2-klein-9b-kv",
+                "c86c6e1cd7d9b4d5d6783c0680c61061ddd44527",
+            ),
+            (
+                "krea_2_turbo",
+                "krea-2-turbo",
+                "fcbf32a0956b5c7d3e4785e537177c7519be20b1",
+            ),
+            (
+                "krea_2_raw",
+                "krea-2-raw",
+                "9c623a2cb4bca8f9e21e1f0f2406d15320e918a6",
+            ),
+            (
+                "scail2_14b",
+                "scail2",
+                "b813a5922619c768fd84226143d481ea20657ce2",
+            ),
+            ("lens", "lens", "42447b435b780d1f19ee65809afc530b8b62405b"),
+            (
+                "lens_turbo",
+                "lens-turbo",
+                "838b0b3122783071ca77d1e16f54f5f3c30987ea",
+            ),
+            (
+                "sd3_5_large",
+                "sd3.5-large",
+                "dcd575d1e360cba23a41d097297d287192476edc",
+            ),
+            (
+                "sd3_5_large_turbo",
+                "sd3.5-large-turbo",
+                "7aedbd5e4f9b4f81e0aacb533b201c9c5c767d66",
+            ),
+            (
+                "sd3_5_medium",
+                "sd3.5-medium",
+                "098bb70d214dc5060d4180e46a8308db2c55463a",
+            ),
+        ];
+        for (model_id, stem, revision) in twins {
+            let mlx = format!("SceneWorks/{stem}-mlx");
+            let candle = format!("SceneWorks/{stem}-candle");
+            for tier in ["q4", "q8"] {
+                for os in ["windows", "linux"] {
+                    assert_eq!(
+                        builtin_tier_repo_revision(model_id, tier, os, &mlx, "rev"),
+                        (candle.clone(), revision.to_owned()),
+                        "{model_id} {tier} {os}"
+                    );
+                }
+                assert_eq!(
+                    builtin_tier_repo_revision(model_id, tier, "macos", &mlx, "rev"),
+                    (mlx.clone(), "rev".to_owned()),
+                    "{model_id} {tier} macos"
+                );
+            }
+            for os in ["macos", "windows", "linux"] {
+                assert_eq!(
+                    builtin_platform_tier_source(model_id, "bf16", os, &mlx),
+                    None,
+                    "{model_id} bf16 {os}"
+                );
+            }
+        }
+        // An untwinned family: its constant binding is returned unchanged on every OS.
         for os in ["macos", "windows", "linux"] {
             assert_eq!(
-                builtin_tier_repo_revision(
-                    "flux2_dev",
-                    "q4",
-                    os,
-                    "SceneWorks/flux2-dev-mlx",
-                    "rev"
-                ),
-                ("SceneWorks/flux2-dev-mlx".to_owned(), "rev".to_owned())
+                builtin_tier_repo_revision("z_image", "q4", os, "SceneWorks/z-image-mlx", "rev"),
+                ("SceneWorks/z-image-mlx".to_owned(), "rev".to_owned())
             );
         }
         assert_eq!(

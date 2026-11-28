@@ -2750,16 +2750,26 @@ fn scail2_shared_variants_are_installable_off_macos_and_advertise_admitted_candl
 
     let mut model = original;
     retain_downloads_for_os(&mut model, "windows");
-    let download = model_download(&model).unwrap();
-    let repo = download["repo"].as_str().unwrap();
-    let revision = download["revision"].as_str().unwrap();
-    let snapshot = huggingface_repo_cache_path(data.path(), repo)
-        .unwrap()
-        .join("snapshots")
-        .join(revision);
-    let q4 = snapshot.join("q4");
-    let q8 = snapshot.join("q8");
-    let bf16 = snapshot.join("bf16");
+    // Each tier lives in the snapshot of the row Windows installs it from: SW-7285 moves q4/q8 to
+    // the Candle-native GGML twin, while bf16 stays on the MLX re-host.
+    let tier_dir = |tier: &str| {
+        let row = model["downloads"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .find(|row| row["variant"] == tier)
+            .unwrap();
+        huggingface_repo_cache_path(data.path(), row["repo"].as_str().unwrap())
+            .unwrap()
+            .join("snapshots")
+            .join(row["revision"].as_str().unwrap())
+            .join(tier)
+    };
+    let q4 = tier_dir("q4");
+    let q8 = tier_dir("q8");
+    let bf16 = tier_dir("bf16");
+    assert!(q4.to_string_lossy().contains("scail2-candle"));
+    assert!(bf16.to_string_lossy().contains("scail2-mlx"));
 
     let write_tier = |dir: &FsPath, marker: Value| {
         std::fs::create_dir_all(dir).unwrap();

@@ -90,21 +90,29 @@ test("Lens q4/q8 use re-hosted packed turnkeys with no text-encoder exception", 
   );
   for (const modelId of ["lens", "lens_turbo"]) {
     const model = manifest.models.find((entry) => entry.id === modelId);
-    const expectedRepo =
-      modelId === "lens" ? "SceneWorks/lens-mlx" : "SceneWorks/lens-turbo-mlx";
+    const stem = modelId === "lens" ? "SceneWorks/lens" : "SceneWorks/lens-turbo";
     assert.equal(model.mlx.standardTierLayout, true);
     assert.equal(model.mlx.denseTextEncoderTier, undefined);
-    assert.deepEqual(
-      model.downloads
-        .filter((download) => ["q4", "q8"].includes(download.variant))
-        .map(({ variant, repo }) => ({ variant, repo }))
-        .sort((left, right) => left.variant.localeCompare(right.variant)),
-      [
-        { variant: "q4", repo: expectedRepo },
-        { variant: "q8", repo: expectedRepo },
-      ],
-      `${modelId} must host both packed tiers instead of routing them through the bf16 encoder`,
-    );
+    // Per OS (SW-7285): macOS installs the MLX re-host's packed tiers, Windows/Linux their
+    // Candle-native GGML twin. Either way both packed tiers are hosted.
+    for (const [os, expectedRepo] of [
+      ["macos", `${stem}-mlx`],
+      ["windows", `${stem}-candle`],
+      ["linux", `${stem}-candle`],
+    ]) {
+      assert.deepEqual(
+        model.downloads
+          .filter((download) => ["q4", "q8"].includes(download.variant))
+          .filter((download) => !download.platforms || download.platforms.includes(os))
+          .map(({ variant, repo }) => ({ variant, repo }))
+          .sort((left, right) => left.variant.localeCompare(right.variant)),
+        [
+          { variant: "q4", repo: expectedRepo },
+          { variant: "q8", repo: expectedRepo },
+        ],
+        `${modelId} on ${os} must host both packed tiers instead of routing them through the bf16 encoder`,
+      );
+    }
   }
 });
 

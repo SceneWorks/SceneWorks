@@ -8918,33 +8918,50 @@ test("candle packed-tier cells follow the manifest's candle twin rows", async ()
       );
     }
   }
+  // SW-7285's fourteen published twins: each catalog id's Candle q4/q8 cell binds the `-candle`
+  // re-host (same env, same tiered layout); its bf16 cell and every MLX cell keep the MLX row.
+  for (const [modelId, provider, stem] of [
+    ["flux2_dev", "flux2_dev", "flux2-dev"],
+    ["qwen_image", "qwen_image", "qwen-image"],
+    ["qwen_image_edit_2511", "qwen_image_edit", "qwen-image-edit-2511"],
+    ["qwen_image_edit_2511_lightning", "qwen_image_edit", "qwen-image-edit-2511"],
+    ["flux_dev", "flux1_dev", "flux1-dev"],
+    ["pulid_flux_dev", "pulid_flux", "flux1-dev"],
+    ["flux_schnell", "flux1_schnell", "flux1-schnell"],
+    ["flux2_klein_9b_kv", "flux2_klein_9b", "flux2-klein-9b-kv"],
+    ["krea_2_turbo", "krea_2_turbo", "krea-2-turbo"],
+    ["krea_2_raw", "krea_2_raw", "krea-2-raw"],
+    ["scail2_14b", "scail2_14b", "scail2"],
+    ["lens", "lens", "lens"],
+    ["lens_turbo", "lens_turbo", "lens-turbo"],
+    ["sd3_5_large", "sd3_5_large", "sd3.5-large"],
+    ["sd3_5_large_turbo", "sd3_5_large_turbo", "sd3.5-large-turbo"],
+    ["sd3_5_medium", "sd3_5_medium", "sd3.5-medium"],
+  ]) {
+    const family = familyFor(modelId, provider, PROVIDER_FAMILIES);
+    const mlx = `SceneWorks/${stem}-mlx`;
+    assert.equal(family.repo, mlx, modelId);
+    for (const tier of ["q4", "q8"]) {
+      const artifact = familyArtifact(family, "candle", tier, { models, modelId });
+      assert.equal(artifact.repo, `SceneWorks/${stem}-candle`, `${modelId}:${tier}`);
+      assert.equal(artifact.env, family.env, `${modelId}:${tier}`);
+      assert.equal(artifact.layout, "tiered", `${modelId}:${tier}`);
+      assert.equal(familyArtifact(family, "mlx", tier, { models, modelId }).repo, mlx, `${modelId}:${tier}:mlx`);
+    }
+    assert.equal(familyArtifact(family, "candle", "bf16", { models, modelId }).repo, mlx, `${modelId}:bf16`);
+    assert.equal(candleTwinRepo(models, modelId, "bf16", mlx), undefined, `${modelId}:bf16`);
+  }
   // An untwinned family keeps its row on every lane, with or without the manifest in hand.
   for (const tier of ["q4", "q8", "bf16"]) {
     assert.equal(
-      familyArtifact(PROVIDER_FAMILIES.qwen_image, "candle", tier, { models, modelId: "qwen_image" }).repo,
-      PROVIDER_FAMILIES.qwen_image.repo,
+      familyArtifact(PROVIDER_FAMILIES.z_image, "candle", tier, { models, modelId: "z_image" }).repo,
+      PROVIDER_FAMILIES.z_image.repo,
     );
+    assert.equal(candleTwinRepo(models, "z_image", tier, PROVIDER_FAMILIES.z_image.repo), undefined);
   }
-  // A synthetic twin: MLX q4/q8 narrowed to macOS plus a windows/linux `-candle` twin.
+  // An explicit twin row is required: the same family with its twin rows removed stays on MLX.
   const qwen = structuredClone(models.find((model) => model.id === "qwen_image"));
-  const twins = [];
-  for (const row of qwen.downloads) {
-    if ((row.variant === "q4" || row.variant === "q8") && row.repo === "SceneWorks/qwen-image-mlx") {
-      row.platforms = ["macos"];
-      twins.push({ ...row, repo: "SceneWorks/qwen-image-candle", platforms: ["windows", "linux"] });
-    }
-  }
-  qwen.downloads.push(...twins);
-  const fixture = [qwen];
-  assert.equal(candleTwinRepo(fixture, "qwen_image", "q4", "SceneWorks/qwen-image-mlx"), "SceneWorks/qwen-image-candle");
-  assert.equal(candleTwinRepo(fixture, "qwen_image", "bf16", "SceneWorks/qwen-image-mlx"), undefined);
-  assert.equal(candleTwinRepo(models, "qwen_image", "q4", "SceneWorks/qwen-image-mlx"), undefined);
-  const artifact = familyArtifact(PROVIDER_FAMILIES.qwen_image, "candle", "q8", { models: fixture, modelId: "qwen_image" });
-  assert.equal(artifact.repo, "SceneWorks/qwen-image-candle");
-  assert.equal(artifact.env, PROVIDER_FAMILIES.qwen_image.env);
-  assert.equal(artifact.layout, "tiered");
-  assert.equal(
-    familyArtifact(PROVIDER_FAMILIES.qwen_image, "mlx", "q8", { models: fixture, modelId: "qwen_image" }).repo,
-    "SceneWorks/qwen-image-mlx",
-  );
+  qwen.downloads = qwen.downloads.filter((row) => row.repo !== "SceneWorks/qwen-image-candle");
+  for (const row of qwen.downloads) delete row.platforms;
+  assert.equal(candleTwinRepo([qwen], "qwen_image", "q4", "SceneWorks/qwen-image-mlx"), undefined);
 });

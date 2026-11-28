@@ -222,9 +222,13 @@ const REQUEST_MEMORY_STRATEGY_KEYS = [
 // their selected file lists are unchanged.
 // MiniMax-H3's Candle-native GGML tiers add SceneWorks/minimax-h3-candle @0ea7911b…: 166 keys;
 // every other row is unchanged.
+// SW-7285 adds the fourteen Candle-native GGML q4/q8 twins of the packed MLX image/video re-hosts
+// (SceneWorks/{flux1-dev,flux1-schnell,flux2-dev,flux2-klein-9b-kv,krea-2-raw,krea-2-turbo,lens,
+// lens-turbo,qwen-image,qwen-image-edit-2511,scail2,sd3.5-large,sd3.5-large-turbo,sd3.5-medium}
+// -candle): 180 keys; every other row is unchanged.
 // The digest moves with any honest re-record; what it guards is a HAND EDIT of the evidence file,
 // which is why it is pinned here rather than recomputed.
-const CURRENT_DOWNLOAD_EVIDENCE_SHA256 = "804efda080c3c94e22ea11db86767755852da2530dfab25482e680f8e2734e45";
+const CURRENT_DOWNLOAD_EVIDENCE_SHA256 = "fb5374ea032d39a5109ba2eedc2629b85af70779b17db47d283d273df3dc4b21";
 const LEGACY_DOWNLOAD_EVIDENCE_SHA256 = "9eda09eeacb9386167ca4a080b4805b9c7dd3cd5134ca037ce342ad434b17e0b";
 const SCAIL2_REFERENCE_DELTA_FLOOR = 1e-6;
 
