@@ -1749,7 +1749,10 @@ const WAN_COMFYUI_CANDLE_ADAPTER: &str = "candle_wan_comfyui";
 /// SW-7285: the catalog now installs the GGML successor `-candle-ggml` off-Mac, whose TE/VAE/
 /// tokenizer are byte-identical to the superseded MLX-affine `-candle` re-host. The current repo is
 /// probed first; an install that predates the switch still serves from the legacy repo, because
-/// this lane never reads the (differently packed) transformer from either.
+/// this lane never reads the (differently packed) transformer from either. The legacy tier is only
+/// reclaimed once its GGML successor tier is installed (`hf_revision_supersessions`
+/// `HuggingFaceRepoRetirement`), which this probe then finds first — so the fallback never loses
+/// the only copy it reads.
 #[cfg(all(not(target_os = "macos"), feature = "backend-candle"))]
 const WAN_COMFYUI_SNAPSHOT_REPOS: &[&str] = &[
     "SceneWorks/wan2.2-t2v-a14b-candle-ggml",

@@ -3384,6 +3384,14 @@ pub(crate) async fn update_job_progress(
     if accepted.applied && terminal_model_job_changes_catalog(&job.job_type, &job.status) {
         state.model_catalog_cache.invalidate();
     }
+    // SW-7285: a completed download of a SUPERSEDING tier reclaims the retired repository's exact
+    // legacy tier it replaces (`hf_revision_supersessions::HuggingFaceRepoRetirement`).
+    if accepted.applied
+        && matches!(job.job_type, JobType::ModelDownload)
+        && matches!(job.status, JobStatus::Completed)
+    {
+        crate::models::spawn_retired_tier_reclaim(state.clone(), job.payload.clone());
+    }
 
     if terminal_side_effects_pending {
         // The request that accepted the terminal state gets the first chance to

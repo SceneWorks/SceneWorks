@@ -685,6 +685,25 @@ pub(super) async fn remove_whole_model_artifacts(
         removal.retained_paths.extend(scoped.retained_paths);
         removal.trash_failed_paths.extend(scoped.trash_failed_paths);
     }
+    // SW-7285: an install that predates a repository retirement still holds the legacy tier, which
+    // no row names any more; deleting the model reclaims it too (exact legacy revision only).
+    let retired = reclaim_retired_repo_tiers(
+        catalog,
+        cleanup_source
+            .get("downloads")
+            .and_then(Value::as_array)
+            .into_iter()
+            .flatten(),
+        data_dir,
+        allowed_roots,
+        false,
+    )
+    .await?;
+    removal.removed_paths.extend(retired.removed_paths);
+    removal.retained_paths.extend(retired.retained_paths);
+    removal
+        .trash_failed_paths
+        .extend(retired.trash_failed_paths);
     Ok(removal)
 }
 
@@ -827,7 +846,7 @@ pub(crate) async fn delete_model_variant(
         let repo_cache = huggingface_repo_cache_path(data_dir, &scope.repo);
         let managed_dir = Some(data_dir.join("models").join(safe_download_dir(&scope.repo)));
         // Always permanent (skip the OS trash) — see the fn doc (sc-12088).
-        remove_tier_artifacts(
+        let mut tier = remove_tier_artifacts(
             repo_cache,
             managed_dir,
             &scope.files,
@@ -835,7 +854,22 @@ pub(crate) async fn delete_model_variant(
             &allowed_roots,
             true,
         )
-        .await
+        .await;
+        // SW-7285: the tier's retired predecessor (an install made before the repository moved) is
+        // this tier's bytes too; the per-tier delete reclaims it at its exact legacy revision.
+        if let Ok(removal) = tier.as_mut() {
+            let (catalog, _) = crate::models::merged_model_manifest_entries(&state).await?;
+            let retired =
+                reclaim_retired_repo_tiers(&catalog, [&download], data_dir, &allowed_roots, false)
+                    .await?;
+            removal.removed_paths.extend(retired.removed_paths);
+            removal.retained_paths.extend(retired.retained_paths);
+            removal
+                .trash_failed_paths
+                .extend(retired.trash_failed_paths);
+            removal.reclaimed_bytes += retired.reclaimed_bytes;
+        }
+        tier
     } else if model_has_convert_tier(&model, &variant) {
         // Convert-at-install: the tier is a real dir under the converted MLX tree. Prefer the
         // catalog's resolved `mlxConvertedPath`; fall back to the canonical convert output dir.
@@ -1053,7 +1087,127 @@ pub(crate) async fn remove_tier_artifacts(
             scan_dirs.push(managed_dir.clone());
         }
     }
+    remove_tier_artifacts_from(
+        scan_dirs,
+        repo_cache,
+        managed_dir,
+        tier_files,
+        retained_files,
+        allowed_roots,
+        permanent,
+    )
+    .await
+}
 
+/// [`remove_tier_artifacts`] confined to ONE exact snapshot revision of a repo cache (SW-7285): a
+/// retired repository's tier is reclaimed at its declared revision only, never another snapshot.
+pub(crate) async fn remove_tier_artifacts_at_revision(
+    repo_cache: Option<PathBuf>,
+    revision: &str,
+    tier_files: &[String],
+    allowed_roots: &[PathBuf],
+    permanent: bool,
+) -> Result<TierRemoval, ApiError> {
+    let immutable = revision.len() == 40
+        && revision
+            .bytes()
+            .all(|byte| byte.is_ascii_digit() || (b'a'..=b'f').contains(&byte));
+    if tier_files.is_empty() || !immutable {
+        return Ok(TierRemoval::default());
+    }
+    let scan_dirs = repo_cache
+        .as_ref()
+        .filter(|repo_cache| huggingface_repo_cache_exists(repo_cache))
+        .map(|repo_cache| repo_cache.join("snapshots").join(revision))
+        .filter(|snapshot| snapshot.is_dir())
+        .into_iter()
+        .collect();
+    remove_tier_artifacts_from(
+        scan_dirs,
+        repo_cache,
+        None,
+        tier_files,
+        &[],
+        allowed_roots,
+        permanent,
+    )
+    .await
+}
+
+/// Reclaim the RETIRED repository tiers the `rows` supersede (SW-7285,
+/// [`sceneworks_core::hf_revision_supersessions::HuggingFaceRepoRetirement`]): for each row whose
+/// repo, revision and `files` match a declaration exactly, remove that declaration's legacy tier at
+/// its exact legacy revision — and nothing else. Skipped while any `catalog` row still names the
+/// legacy repository, and (`require_replacement`) until the superseding tier is on disk, so a user
+/// who has not fetched the replacement keeps the only copy they have.
+pub(crate) async fn reclaim_retired_repo_tiers<'a>(
+    catalog: &[Value],
+    rows: impl IntoIterator<Item = &'a Value>,
+    data_dir: &FsPath,
+    allowed_roots: &[PathBuf],
+    require_replacement: bool,
+) -> Result<TierRemoval, ApiError> {
+    use sceneworks_core::hf_revision_supersessions::{
+        exact_huggingface_repo_retirement, repository_bound_by_any_row, retirement_tier,
+    };
+    let mut total = TierRemoval::default();
+    for row in rows {
+        let (Some(repo), Some(revision)) = (
+            row.get("repo").and_then(Value::as_str),
+            row.get("revision").and_then(Value::as_str),
+        ) else {
+            continue;
+        };
+        let files = string_array_field(row, "files");
+        let Some(retirement) = exact_huggingface_repo_retirement(repo, revision, &files) else {
+            continue;
+        };
+        let Some(tier) = retirement_tier(retirement) else {
+            continue;
+        };
+        if repository_bound_by_any_row(catalog, retirement.legacy_repo) {
+            continue;
+        }
+        if require_replacement {
+            let replacement =
+                huggingface_repo_cache_path(data_dir, retirement.current_repo).map(|root| {
+                    root.join("snapshots")
+                        .join(retirement.current_revision)
+                        .join(tier)
+                });
+            let installed = replacement.is_some_and(|tier_dir| {
+                std::fs::read_dir(tier_dir).is_ok_and(|mut entries| entries.next().is_some())
+            });
+            if !installed {
+                continue;
+            }
+        }
+        let removal = remove_tier_artifacts_at_revision(
+            huggingface_repo_cache_path(data_dir, retirement.legacy_repo),
+            retirement.legacy_revision,
+            &[format!("{tier}/*")],
+            allowed_roots,
+            true,
+        )
+        .await?;
+        total.removed_paths.extend(removal.removed_paths);
+        total.retained_paths.extend(removal.retained_paths);
+        total.trash_failed_paths.extend(removal.trash_failed_paths);
+        total.reclaimed_bytes += removal.reclaimed_bytes;
+    }
+    Ok(total)
+}
+
+/// The shared body of [`remove_tier_artifacts`] over an explicit set of scan directories.
+async fn remove_tier_artifacts_from(
+    scan_dirs: Vec<PathBuf>,
+    repo_cache: Option<PathBuf>,
+    managed_dir: Option<PathBuf>,
+    tier_files: &[String],
+    retained_files: &[String],
+    allowed_roots: &[PathBuf],
+    permanent: bool,
+) -> Result<TierRemoval, ApiError> {
     // Split every file under the scan dirs into this tier's entries vs the retained rest. A
     // retained file's real data (blob) must survive even if a tier symlink shares its etag.
     let mut tier_entries: Vec<PathBuf> = Vec::new();
@@ -1303,4 +1457,53 @@ pub(super) fn converted_tier_real_bytes(tier_dir: &FsPath) -> u64 {
         }
     }
     total
+}
+
+/// SW-7285: once a `model_download` that installs a SUPERSEDING tier completes, reclaim the
+/// retired repository's exact legacy tier it replaces (no row installs it any more). Best-effort
+/// and off the request path: a refusal or I/O error leaves the cache untouched and is logged, and a
+/// download of any other row is a no-op. Like a supersession's cache-local carry, the user is not
+/// prompted — the superseding tier is already on disk, so nothing they can load is removed.
+pub(crate) fn spawn_retired_tier_reclaim(state: AppState, payload: serde_json::Map<String, Value>) {
+    let row = Value::Object(payload);
+    let declared = sceneworks_core::hf_revision_supersessions::exact_huggingface_repo_retirement(
+        row.get("repo").and_then(Value::as_str).unwrap_or_default(),
+        row.get("revision")
+            .and_then(Value::as_str)
+            .unwrap_or_default(),
+        &string_array_field(&row, "files"),
+    )
+    .is_some();
+    if !declared {
+        return;
+    }
+    tokio::spawn(async move {
+        let data_dir = state.settings.data_dir.clone();
+        let allowed_roots = vec![
+            data_dir.join("models"),
+            sceneworks_core::hf_home::model_source_library(&data_dir)
+                .root()
+                .to_owned(),
+        ];
+        let catalog = match crate::models::merged_model_manifest_entries(&state).await {
+            Ok((catalog, _)) => catalog,
+            Err(error) => {
+                tracing::warn!(error = %error.detail, "retired tier reclaim skipped: catalog unavailable");
+                return;
+            }
+        };
+        match reclaim_retired_repo_tiers(&catalog, [&row], &data_dir, &allowed_roots, true).await {
+            Ok(removal) if !removal.removed_paths.is_empty() => {
+                tracing::info!(
+                    reclaimed_bytes = removal.reclaimed_bytes,
+                    "reclaimed a retired repository tier superseded by a completed download"
+                );
+                state.model_catalog_cache.invalidate();
+            }
+            Ok(_) => {}
+            Err(error) => {
+                tracing::warn!(error = %error.detail, "retired tier reclaim failed; cache left as is");
+            }
+        }
+    });
 }
