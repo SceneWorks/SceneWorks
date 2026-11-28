@@ -20,6 +20,7 @@ import {
   STORE_PATH,
   anchorCandidate,
   isCurrentAtPin,
+  isIncumbent,
   observedOperatingEnvelope,
   assertEveryDerivableCorpusIsPackaged,
   assertPackagedSources,
@@ -748,6 +749,39 @@ test("a LOWER render current at the pin outranks a HIGHER stale one; with none c
   const underivable = { ...make("fresh-raw", 30e9, true), ...still(false) };
   const derivable = { ...make("stale-staged", 50e9, false), ...still(true) };
   assert.equal(selectRepresentative([underivable, derivable]).recordId, "stale-staged");
+});
+
+test("with no render current at the pin, the render the store already anchors keeps its cell", () => {
+  // SW-7285: a pin bump that moves the lane's loader closure turns the render that won BY
+  // currency stale again. Size must not then hand the cell back to an older, larger render: that
+  // would be a runtime change made by staleness alone (sc-22738), and the older render — never
+  // anchored — carries no currency key to extract with.
+  const make = (id, envelope, current, incumbent) => ({
+    overallAllocatorEnvelopeBytes: envelope,
+    recordId: id,
+    sourcePath: `${id}.json`,
+    current,
+    incumbent,
+  });
+  const incumbent = make("recaptured", 48_070_000_000, false, true);
+  const older = make("older-larger", 53_280_000_000, false, false);
+  assert.equal(selectRepresentative([older, incumbent]).recordId, "recaptured");
+  assert.equal(selectRepresentative([incumbent, older]).recordId, "recaptured");
+  // A render current at the pin still replaces the incumbent, whatever its size.
+  const fresh = make("fresh", 40e9, true, false);
+  assert.equal(selectRepresentative([incumbent, fresh, older]).recordId, "fresh");
+  // With no incumbent the unchanged rule: the largest stale render represents the cell.
+  assert.equal(selectRepresentative([make("a", 40e9, false, false), make("b", 41e9, false, false)]).recordId, "b");
+  // The incumbent is read from the store's anchor ids, regime anchors included.
+  const candidate = {
+    modelId: "krea_2_turbo", backend: "candle", tier: "bf16", transformerVariant: null, decoder: null,
+    regime: null, calibrationFingerprint: "fp", recordId: "imc-1",
+  };
+  const id = "krea_2_turbo:candle:bf16:base:base:fp:imc-1";
+  assert.equal(isIncumbent(candidate, { anchors: [{ id }] }), true);
+  assert.equal(isIncumbent(candidate, { anchors: [], regimeAnchors: [{ id }] }), true);
+  assert.equal(isIncumbent(candidate, { anchors: [{ id: `${id}0` }] }), false);
+  assert.equal(isIncumbent(candidate, null), false);
 });
 
 test("currency at the pin: captured AT the declared revision, or carrying the declared digest", () => {
