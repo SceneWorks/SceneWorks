@@ -1,15 +1,15 @@
 {
   "schemaVersion": 11,
   "generatedFrom": {
-    "sceneWorksRevision": "source-tree:ffd4e68ae5b954e31ef8928e9f31df4d1c0a5817395f50905048a1f16531ead6",
+    "sceneWorksRevision": "source-tree:ce81809bfc4f06e9d0eaca12f3f9a913ffe3f130c4d43f274509bbefc9a7e444",
     "sources": {
       "manifest": {
         "path": "config/manifests/builtin.models.jsonc",
-        "sha256": "270f9f0708243edf419d6d71a2b3a21b3ce73dae921e16121492ecdc9888e946"
+        "sha256": "fdc1858371de361cd84d4d36dd1b73aecca5085f32ae6bb65ef241bd26fad345"
       },
       "memoryEvidence": {
         "path": "config/manifests/registry/evidence.json",
-        "sha256": "bddd23abda6ff051c07498035a455274dae5ad59ade8a706727eaf07331353ee"
+        "sha256": "2abe6306e596c94c541a18e6ef32365a3446b719be013cfd0847a2e372c568c6"
       },
       "routePolicy": {
         "path": "config/manifests/registry/route-policy.json",
@@ -17,11 +17,11 @@
       },
       "registrySpecs": {
         "path": "config/manifests/registry/specs.json",
-        "sha256": "6440b06654f8959954658eff7480767cc4525488ee28c707f54fe9f97b7c43d5"
+        "sha256": "3b68eeadcabe3b9f4283867b0c710e909c5ae1b4e7f03cb9b8da8f2bd298fd7d"
       },
       "routingCatalog": {
         "path": "crates/sceneworks-core/src/jobs_store/routing/catalog.rs",
-        "sha256": "84b2c6603605ce1faf755bbf5c1c432608d3024a656d58318530be18bf70c504"
+        "sha256": "8d8414cdec1c36dbeff084c4c7a09fd86f5020031feba519577cc68485df6fef"
       },
       "routingCandle": {
         "path": "crates/sceneworks-core/src/jobs_store/routing/candle.rs",
@@ -29,11 +29,11 @@
       },
       "routingMlx": {
         "path": "crates/sceneworks-core/src/jobs_store/routing/mlx.rs",
-        "sha256": "70a8fb9098425ad692b0300c57728e6e8790074b734779e25c00afb31de53014"
+        "sha256": "8c2e855627b68f8199cec4d7815d356535943cecf12acb9d89463209ab7fb8de"
       },
       "engines": {
         "path": "crates/sceneworks-worker/src/engines.rs",
-        "sha256": "ba2dbfa68d6e2589a989032e7de616bb80e5b5859b46bbf8ec17b68cd748c4f0"
+        "sha256": "2c4b083417250ae8c888140e91041dbfc65933f163b52749520ecbc13d695db3"
       },
       "strictControl": {
         "path": "crates/sceneworks-worker/src/image_jobs/strict_control.rs",
@@ -69,7 +69,7 @@
       },
       "mlxFitGate": {
         "path": "crates/sceneworks-worker/src/mlx_fit_gate.rs",
-        "sha256": "bc91317ab612a2717ec696eeab1548767913f2f4a8600cc818cf33dfebb818c5"
+        "sha256": "0e5c19810f4f4cef48c256b6277479af85c40d4dcc37f32f382d462328b98668"
       },
       "memoryRouteRegistry": {
         "path": "crates/sceneworks-worker/src/memory_route_registry.rs",
@@ -85,15 +85,15 @@
       },
       "anchorStore": {
         "path": "config/memory-anchors.json",
-        "sha256": "544b6a48be5aecb6eb8f19822f05f8efdd8910e744e6285be6098109600dcf65"
+        "sha256": "37a95d357f7c96f78e02063ed1d34cf0ea9a0fa3ffa91fb47e581db7c20d80db"
       },
       "anchorLoaderClosures": {
         "path": "config/anchor-loader-closures.json",
-        "sha256": "7a8f8871b67a32e1b71c0a33476df827058b6941a3e6bb861373f9e990a71dbb"
+        "sha256": "bf8ffaa4154fbddd0a9d2abd6168b1fc90b8b39a8eb5d498515c94bf5e3fde59"
       },
       "anchorDerivation": {
         "path": "crates/sceneworks-core/src/memory_anchor.rs",
-        "sha256": "44d440b1e82a06015919af69893786c7391a7ce6ad910c6bbbc11e4ba9400e89"
+        "sha256": "76849d5a6e15c5d6ed6194adf42d4ea474574a65e067ce4c8f951ab3a529662e"
       },
       "anchorAdmission": {
         "path": "crates/sceneworks-worker/src/video_admission.rs",
@@ -109,7 +109,7 @@
       },
       "anchorExtractor": {
         "path": "scripts/extract-memory-anchors.mjs",
-        "sha256": "62a90ad8fede03ba96ed6ef6ea14b5d8e1410d0abf3f9bd7b88f128acc8d1ed3"
+        "sha256": "08890b8ab5e9016434b2e8899617c26fe5013408ccd32a57f6a94d01b0ba15e1"
       }
     }
   },
@@ -154,10 +154,10 @@
       "video": 11
     },
     "cells": 10660,
-    "publishedCells": 3733,
-    "elidedCells": 6927,
+    "publishedCells": 3735,
+    "elidedCells": 6925,
     "elidedByState": {
-      "Implemented": 1578,
+      "Implemented": 1576,
       "Missing": 5349
     },
     "publicationPredicate": "A coordinate is published when it carries a claim a per-lane census cannot: a measured memory anchor covers its (model, tier, backend lane), or it is structurally exempt. A bare `Implemented` or `Missing` state is a property of the whole lane, replicated across every tier x mode x overlay, and is counted in `summary.elidedByState` and the per-(entry, backend, rung) `coverage` census instead of restated thousands of times.",
@@ -190,10 +190,10 @@
         "reason": "a utility-modality entry with its own engine memory-strategy contract (a composed, resident-only route registered by mlx-gen-iris and candle-gen-iris): outside the image/video matrix universe by modality, and anchored — planned, armed and closed over on both lanes"
       }
     ],
-    "anchors": 217,
-    "analyticOnlyCells": 114,
-    "anchoredCells": 3733,
-    "staleAnchors": 217,
+    "anchors": 218,
+    "analyticOnlyCells": 113,
+    "anchoredCells": 3735,
+    "staleAnchors": 218,
     "attestedAnchors": 0,
     "fullModels": 0
   },
@@ -5026,7 +5026,7 @@
       "cells": 13
     },
     {
-      "id": "flux_dev:mlx:q4:base:base:flux1-dev-q4-mlx-shared-ladder-2026-08-03-v1:imc-4cd8238201e0179ab82d",
+      "id": "flux_dev:mlx:q4:base:base:flux1-dev-q4-mlx-shared-ladder-2026-08-03-v1:imc-46107e77f4f356743da0",
       "modelId": "flux_dev",
       "backend": "mlx",
       "tier": "q4",
@@ -5038,7 +5038,7 @@
         "frames": 1,
         "fps": null
       },
-      "source": "docs/calibration/sc-22738/flux-dev-q4-mlx-evidence.json",
+      "source": "docs/calibration/sw-f287/flux-dev-q4-mlx-evidence.json",
       "current": false,
       "currencyAttestation": null,
       "cells": 13
@@ -6078,7 +6078,7 @@
       "cells": 22
     },
     {
-      "id": "krea_2_turbo:mlx:q4:base:base:krea-2-turbo-q4-mlx-shared-ladder-v1:imc-8bcf5e9fcda82036aec7",
+      "id": "krea_2_turbo:mlx:q4:base:base:krea-2-turbo-q4-mlx-shared-ladder-v1:imc-9184d2790e209fb8abf5",
       "modelId": "krea_2_turbo",
       "backend": "mlx",
       "tier": "q4",
@@ -6090,7 +6090,7 @@
         "frames": 1,
         "fps": null
       },
-      "source": "docs/calibration/sc-22738/krea-2-turbo-q4-mlx-evidence.json",
+      "source": "docs/calibration/sw-f287/krea-2-turbo-q4-mlx-evidence.json",
       "current": false,
       "currencyAttestation": null,
       "cells": 23
@@ -8130,6 +8130,24 @@
       "cells": 2
     },
     {
+      "id": "wan_2_2_t2v_14b:candle:q4:base:base:sc-22736-wan2-2-t2v-a14b-candle-q4-v1:imc-5d7b09000cf98eca0b0b",
+      "modelId": "wan_2_2_t2v_14b",
+      "backend": "candle",
+      "tier": "q4",
+      "provider": "wan2_2_t2v_14b",
+      "mode": "text_to_video",
+      "geometry": {
+        "width": 1280,
+        "height": 720,
+        "frames": 77,
+        "fps": null
+      },
+      "source": "docs/calibration/sw-f287/wan-2-2-t2v-14b-q4-candle-evidence.json",
+      "current": false,
+      "currencyAttestation": null,
+      "cells": 2
+    },
+    {
       "id": "wan_2_2:candle:bf16:base:base:sc-19223-wan2-2-ti2v-5b-candle-sequential-load-v1:imc-db5cb0e04263aef07197",
       "modelId": "wan_2_2",
       "backend": "candle",
@@ -8388,7 +8406,7 @@
       "cells": 15
     },
     {
-      "id": "z_image_turbo:mlx:q4:base:base:z-image-mlx-independent-materialization-v4:imc-2284d75c08c2a13f1b7e",
+      "id": "z_image_turbo:mlx:q4:base:base:z-image-mlx-independent-materialization-v4:imc-bc730ba3201b870a4ad9",
       "modelId": "z_image_turbo",
       "backend": "mlx",
       "tier": "q4",
@@ -8400,7 +8418,7 @@
         "frames": 1,
         "fps": null
       },
-      "source": "docs/generated/memory-calibration-evidence.json",
+      "source": "docs/calibration/sw-f287/z-image-turbo-q4-mlx-evidence.json",
       "current": false,
       "currencyAttestation": null,
       "cells": 15
@@ -17148,11 +17166,12 @@
       "backend": "candle",
       "rung": "resident",
       "coordinates": 6,
-      "published": 0,
-      "elided": 6,
+      "published": 2,
+      "elided": 4,
       "implemented": 6,
       "states": {
-        "Implemented": 6
+        "Anchored/underived": 2,
+        "Implemented": 4
       }
     },
     {
@@ -22319,9 +22338,9 @@
       },
       "implementation": "implemented",
       "anchor": {
-        "id": "flux_dev:mlx:q4:base:base:flux1-dev-q4-mlx-shared-ladder-2026-08-03-v1:imc-4cd8238201e0179ab82d",
+        "id": "flux_dev:mlx:q4:base:base:flux1-dev-q4-mlx-shared-ladder-2026-08-03-v1:imc-46107e77f4f356743da0",
         "tier": "q4",
-        "source": "config/memory-anchors.json#flux_dev:mlx:q4:base:base:flux1-dev-q4-mlx-shared-ladder-2026-08-03-v1:imc-4cd8238201e0179ab82d",
+        "source": "config/memory-anchors.json#flux_dev:mlx:q4:base:base:flux1-dev-q4-mlx-shared-ladder-2026-08-03-v1:imc-46107e77f4f356743da0",
         "current": false,
         "currencyAttestation": null,
         "derivable": false,
@@ -22340,7 +22359,7 @@
         "structural": [],
         "anchor": [
           {
-            "source": "config/memory-anchors.json#flux_dev:mlx:q4:base:base:flux1-dev-q4-mlx-shared-ladder-2026-08-03-v1:imc-4cd8238201e0179ab82d"
+            "source": "config/memory-anchors.json#flux_dev:mlx:q4:base:base:flux1-dev-q4-mlx-shared-ladder-2026-08-03-v1:imc-46107e77f4f356743da0"
           }
         ]
       }
@@ -22369,9 +22388,9 @@
       },
       "implementation": "implemented",
       "anchor": {
-        "id": "flux_dev:mlx:q4:base:base:flux1-dev-q4-mlx-shared-ladder-2026-08-03-v1:imc-4cd8238201e0179ab82d",
+        "id": "flux_dev:mlx:q4:base:base:flux1-dev-q4-mlx-shared-ladder-2026-08-03-v1:imc-46107e77f4f356743da0",
         "tier": "q4",
-        "source": "config/memory-anchors.json#flux_dev:mlx:q4:base:base:flux1-dev-q4-mlx-shared-ladder-2026-08-03-v1:imc-4cd8238201e0179ab82d",
+        "source": "config/memory-anchors.json#flux_dev:mlx:q4:base:base:flux1-dev-q4-mlx-shared-ladder-2026-08-03-v1:imc-46107e77f4f356743da0",
         "current": false,
         "currencyAttestation": null,
         "derivable": false,
@@ -22390,7 +22409,7 @@
         "structural": [],
         "anchor": [
           {
-            "source": "config/memory-anchors.json#flux_dev:mlx:q4:base:base:flux1-dev-q4-mlx-shared-ladder-2026-08-03-v1:imc-4cd8238201e0179ab82d"
+            "source": "config/memory-anchors.json#flux_dev:mlx:q4:base:base:flux1-dev-q4-mlx-shared-ladder-2026-08-03-v1:imc-46107e77f4f356743da0"
           }
         ]
       }
@@ -22419,9 +22438,9 @@
       },
       "implementation": "implemented",
       "anchor": {
-        "id": "flux_dev:mlx:q4:base:base:flux1-dev-q4-mlx-shared-ladder-2026-08-03-v1:imc-4cd8238201e0179ab82d",
+        "id": "flux_dev:mlx:q4:base:base:flux1-dev-q4-mlx-shared-ladder-2026-08-03-v1:imc-46107e77f4f356743da0",
         "tier": "q4",
-        "source": "config/memory-anchors.json#flux_dev:mlx:q4:base:base:flux1-dev-q4-mlx-shared-ladder-2026-08-03-v1:imc-4cd8238201e0179ab82d",
+        "source": "config/memory-anchors.json#flux_dev:mlx:q4:base:base:flux1-dev-q4-mlx-shared-ladder-2026-08-03-v1:imc-46107e77f4f356743da0",
         "current": false,
         "currencyAttestation": null,
         "derivable": false,
@@ -22440,7 +22459,7 @@
         "structural": [],
         "anchor": [
           {
-            "source": "config/memory-anchors.json#flux_dev:mlx:q4:base:base:flux1-dev-q4-mlx-shared-ladder-2026-08-03-v1:imc-4cd8238201e0179ab82d"
+            "source": "config/memory-anchors.json#flux_dev:mlx:q4:base:base:flux1-dev-q4-mlx-shared-ladder-2026-08-03-v1:imc-46107e77f4f356743da0"
           }
         ]
       }
@@ -22469,9 +22488,9 @@
       },
       "implementation": "implemented",
       "anchor": {
-        "id": "flux_dev:mlx:q4:base:base:flux1-dev-q4-mlx-shared-ladder-2026-08-03-v1:imc-4cd8238201e0179ab82d",
+        "id": "flux_dev:mlx:q4:base:base:flux1-dev-q4-mlx-shared-ladder-2026-08-03-v1:imc-46107e77f4f356743da0",
         "tier": "q4",
-        "source": "config/memory-anchors.json#flux_dev:mlx:q4:base:base:flux1-dev-q4-mlx-shared-ladder-2026-08-03-v1:imc-4cd8238201e0179ab82d",
+        "source": "config/memory-anchors.json#flux_dev:mlx:q4:base:base:flux1-dev-q4-mlx-shared-ladder-2026-08-03-v1:imc-46107e77f4f356743da0",
         "current": false,
         "currencyAttestation": null,
         "derivable": false,
@@ -22490,7 +22509,7 @@
         "structural": [],
         "anchor": [
           {
-            "source": "config/memory-anchors.json#flux_dev:mlx:q4:base:base:flux1-dev-q4-mlx-shared-ladder-2026-08-03-v1:imc-4cd8238201e0179ab82d"
+            "source": "config/memory-anchors.json#flux_dev:mlx:q4:base:base:flux1-dev-q4-mlx-shared-ladder-2026-08-03-v1:imc-46107e77f4f356743da0"
           }
         ]
       }
@@ -27981,9 +28000,9 @@
       },
       "implementation": "implemented",
       "anchor": {
-        "id": "flux_dev:mlx:q4:base:base:flux1-dev-q4-mlx-shared-ladder-2026-08-03-v1:imc-4cd8238201e0179ab82d",
+        "id": "flux_dev:mlx:q4:base:base:flux1-dev-q4-mlx-shared-ladder-2026-08-03-v1:imc-46107e77f4f356743da0",
         "tier": "q4",
-        "source": "config/memory-anchors.json#flux_dev:mlx:q4:base:base:flux1-dev-q4-mlx-shared-ladder-2026-08-03-v1:imc-4cd8238201e0179ab82d",
+        "source": "config/memory-anchors.json#flux_dev:mlx:q4:base:base:flux1-dev-q4-mlx-shared-ladder-2026-08-03-v1:imc-46107e77f4f356743da0",
         "current": false,
         "currencyAttestation": null,
         "derivable": false,
@@ -28002,7 +28021,7 @@
         "structural": [],
         "anchor": [
           {
-            "source": "config/memory-anchors.json#flux_dev:mlx:q4:base:base:flux1-dev-q4-mlx-shared-ladder-2026-08-03-v1:imc-4cd8238201e0179ab82d"
+            "source": "config/memory-anchors.json#flux_dev:mlx:q4:base:base:flux1-dev-q4-mlx-shared-ladder-2026-08-03-v1:imc-46107e77f4f356743da0"
           }
         ]
       }
@@ -28031,9 +28050,9 @@
       },
       "implementation": "implemented",
       "anchor": {
-        "id": "flux_dev:mlx:q4:base:base:flux1-dev-q4-mlx-shared-ladder-2026-08-03-v1:imc-4cd8238201e0179ab82d",
+        "id": "flux_dev:mlx:q4:base:base:flux1-dev-q4-mlx-shared-ladder-2026-08-03-v1:imc-46107e77f4f356743da0",
         "tier": "q4",
-        "source": "config/memory-anchors.json#flux_dev:mlx:q4:base:base:flux1-dev-q4-mlx-shared-ladder-2026-08-03-v1:imc-4cd8238201e0179ab82d",
+        "source": "config/memory-anchors.json#flux_dev:mlx:q4:base:base:flux1-dev-q4-mlx-shared-ladder-2026-08-03-v1:imc-46107e77f4f356743da0",
         "current": false,
         "currencyAttestation": null,
         "derivable": false,
@@ -28052,7 +28071,7 @@
         "structural": [],
         "anchor": [
           {
-            "source": "config/memory-anchors.json#flux_dev:mlx:q4:base:base:flux1-dev-q4-mlx-shared-ladder-2026-08-03-v1:imc-4cd8238201e0179ab82d"
+            "source": "config/memory-anchors.json#flux_dev:mlx:q4:base:base:flux1-dev-q4-mlx-shared-ladder-2026-08-03-v1:imc-46107e77f4f356743da0"
           }
         ]
       }
@@ -28081,9 +28100,9 @@
       },
       "implementation": "implemented",
       "anchor": {
-        "id": "flux_dev:mlx:q4:base:base:flux1-dev-q4-mlx-shared-ladder-2026-08-03-v1:imc-4cd8238201e0179ab82d",
+        "id": "flux_dev:mlx:q4:base:base:flux1-dev-q4-mlx-shared-ladder-2026-08-03-v1:imc-46107e77f4f356743da0",
         "tier": "q4",
-        "source": "config/memory-anchors.json#flux_dev:mlx:q4:base:base:flux1-dev-q4-mlx-shared-ladder-2026-08-03-v1:imc-4cd8238201e0179ab82d",
+        "source": "config/memory-anchors.json#flux_dev:mlx:q4:base:base:flux1-dev-q4-mlx-shared-ladder-2026-08-03-v1:imc-46107e77f4f356743da0",
         "current": false,
         "currencyAttestation": null,
         "derivable": false,
@@ -28102,7 +28121,7 @@
         "structural": [],
         "anchor": [
           {
-            "source": "config/memory-anchors.json#flux_dev:mlx:q4:base:base:flux1-dev-q4-mlx-shared-ladder-2026-08-03-v1:imc-4cd8238201e0179ab82d"
+            "source": "config/memory-anchors.json#flux_dev:mlx:q4:base:base:flux1-dev-q4-mlx-shared-ladder-2026-08-03-v1:imc-46107e77f4f356743da0"
           }
         ]
       }
@@ -28131,9 +28150,9 @@
       },
       "implementation": "implemented",
       "anchor": {
-        "id": "flux_dev:mlx:q4:base:base:flux1-dev-q4-mlx-shared-ladder-2026-08-03-v1:imc-4cd8238201e0179ab82d",
+        "id": "flux_dev:mlx:q4:base:base:flux1-dev-q4-mlx-shared-ladder-2026-08-03-v1:imc-46107e77f4f356743da0",
         "tier": "q4",
-        "source": "config/memory-anchors.json#flux_dev:mlx:q4:base:base:flux1-dev-q4-mlx-shared-ladder-2026-08-03-v1:imc-4cd8238201e0179ab82d",
+        "source": "config/memory-anchors.json#flux_dev:mlx:q4:base:base:flux1-dev-q4-mlx-shared-ladder-2026-08-03-v1:imc-46107e77f4f356743da0",
         "current": false,
         "currencyAttestation": null,
         "derivable": false,
@@ -28152,7 +28171,7 @@
         "structural": [],
         "anchor": [
           {
-            "source": "config/memory-anchors.json#flux_dev:mlx:q4:base:base:flux1-dev-q4-mlx-shared-ladder-2026-08-03-v1:imc-4cd8238201e0179ab82d"
+            "source": "config/memory-anchors.json#flux_dev:mlx:q4:base:base:flux1-dev-q4-mlx-shared-ladder-2026-08-03-v1:imc-46107e77f4f356743da0"
           }
         ]
       }
@@ -28196,9 +28215,9 @@
       },
       "implementation": "implemented",
       "anchor": {
-        "id": "flux_dev:mlx:q4:base:base:flux1-dev-q4-mlx-shared-ladder-2026-08-03-v1:imc-4cd8238201e0179ab82d",
+        "id": "flux_dev:mlx:q4:base:base:flux1-dev-q4-mlx-shared-ladder-2026-08-03-v1:imc-46107e77f4f356743da0",
         "tier": "q4",
-        "source": "config/memory-anchors.json#flux_dev:mlx:q4:base:base:flux1-dev-q4-mlx-shared-ladder-2026-08-03-v1:imc-4cd8238201e0179ab82d",
+        "source": "config/memory-anchors.json#flux_dev:mlx:q4:base:base:flux1-dev-q4-mlx-shared-ladder-2026-08-03-v1:imc-46107e77f4f356743da0",
         "current": false,
         "currencyAttestation": null,
         "derivable": false,
@@ -28217,7 +28236,7 @@
         "structural": [],
         "anchor": [
           {
-            "source": "config/memory-anchors.json#flux_dev:mlx:q4:base:base:flux1-dev-q4-mlx-shared-ladder-2026-08-03-v1:imc-4cd8238201e0179ab82d"
+            "source": "config/memory-anchors.json#flux_dev:mlx:q4:base:base:flux1-dev-q4-mlx-shared-ladder-2026-08-03-v1:imc-46107e77f4f356743da0"
           }
         ]
       }
@@ -28257,9 +28276,9 @@
       },
       "implementation": "implemented",
       "anchor": {
-        "id": "flux_dev:mlx:q4:base:base:flux1-dev-q4-mlx-shared-ladder-2026-08-03-v1:imc-4cd8238201e0179ab82d",
+        "id": "flux_dev:mlx:q4:base:base:flux1-dev-q4-mlx-shared-ladder-2026-08-03-v1:imc-46107e77f4f356743da0",
         "tier": "q4",
-        "source": "config/memory-anchors.json#flux_dev:mlx:q4:base:base:flux1-dev-q4-mlx-shared-ladder-2026-08-03-v1:imc-4cd8238201e0179ab82d",
+        "source": "config/memory-anchors.json#flux_dev:mlx:q4:base:base:flux1-dev-q4-mlx-shared-ladder-2026-08-03-v1:imc-46107e77f4f356743da0",
         "current": false,
         "currencyAttestation": null,
         "derivable": false,
@@ -28278,7 +28297,7 @@
         "structural": [],
         "anchor": [
           {
-            "source": "config/memory-anchors.json#flux_dev:mlx:q4:base:base:flux1-dev-q4-mlx-shared-ladder-2026-08-03-v1:imc-4cd8238201e0179ab82d"
+            "source": "config/memory-anchors.json#flux_dev:mlx:q4:base:base:flux1-dev-q4-mlx-shared-ladder-2026-08-03-v1:imc-46107e77f4f356743da0"
           }
         ]
       }
@@ -28330,9 +28349,9 @@
       },
       "implementation": "implemented",
       "anchor": {
-        "id": "flux_dev:mlx:q4:base:base:flux1-dev-q4-mlx-shared-ladder-2026-08-03-v1:imc-4cd8238201e0179ab82d",
+        "id": "flux_dev:mlx:q4:base:base:flux1-dev-q4-mlx-shared-ladder-2026-08-03-v1:imc-46107e77f4f356743da0",
         "tier": "q4",
-        "source": "config/memory-anchors.json#flux_dev:mlx:q4:base:base:flux1-dev-q4-mlx-shared-ladder-2026-08-03-v1:imc-4cd8238201e0179ab82d",
+        "source": "config/memory-anchors.json#flux_dev:mlx:q4:base:base:flux1-dev-q4-mlx-shared-ladder-2026-08-03-v1:imc-46107e77f4f356743da0",
         "current": false,
         "currencyAttestation": null,
         "derivable": false,
@@ -28351,7 +28370,7 @@
         "structural": [],
         "anchor": [
           {
-            "source": "config/memory-anchors.json#flux_dev:mlx:q4:base:base:flux1-dev-q4-mlx-shared-ladder-2026-08-03-v1:imc-4cd8238201e0179ab82d"
+            "source": "config/memory-anchors.json#flux_dev:mlx:q4:base:base:flux1-dev-q4-mlx-shared-ladder-2026-08-03-v1:imc-46107e77f4f356743da0"
           }
         ]
       }
@@ -28380,9 +28399,9 @@
       },
       "implementation": "implemented",
       "anchor": {
-        "id": "flux_dev:mlx:q4:base:base:flux1-dev-q4-mlx-shared-ladder-2026-08-03-v1:imc-4cd8238201e0179ab82d",
+        "id": "flux_dev:mlx:q4:base:base:flux1-dev-q4-mlx-shared-ladder-2026-08-03-v1:imc-46107e77f4f356743da0",
         "tier": "q4",
-        "source": "config/memory-anchors.json#flux_dev:mlx:q4:base:base:flux1-dev-q4-mlx-shared-ladder-2026-08-03-v1:imc-4cd8238201e0179ab82d",
+        "source": "config/memory-anchors.json#flux_dev:mlx:q4:base:base:flux1-dev-q4-mlx-shared-ladder-2026-08-03-v1:imc-46107e77f4f356743da0",
         "current": false,
         "currencyAttestation": null,
         "derivable": false,
@@ -28401,7 +28420,7 @@
         "structural": [],
         "anchor": [
           {
-            "source": "config/memory-anchors.json#flux_dev:mlx:q4:base:base:flux1-dev-q4-mlx-shared-ladder-2026-08-03-v1:imc-4cd8238201e0179ab82d"
+            "source": "config/memory-anchors.json#flux_dev:mlx:q4:base:base:flux1-dev-q4-mlx-shared-ladder-2026-08-03-v1:imc-46107e77f4f356743da0"
           }
         ]
       }
@@ -28430,9 +28449,9 @@
       },
       "implementation": "implemented",
       "anchor": {
-        "id": "flux_dev:mlx:q4:base:base:flux1-dev-q4-mlx-shared-ladder-2026-08-03-v1:imc-4cd8238201e0179ab82d",
+        "id": "flux_dev:mlx:q4:base:base:flux1-dev-q4-mlx-shared-ladder-2026-08-03-v1:imc-46107e77f4f356743da0",
         "tier": "q4",
-        "source": "config/memory-anchors.json#flux_dev:mlx:q4:base:base:flux1-dev-q4-mlx-shared-ladder-2026-08-03-v1:imc-4cd8238201e0179ab82d",
+        "source": "config/memory-anchors.json#flux_dev:mlx:q4:base:base:flux1-dev-q4-mlx-shared-ladder-2026-08-03-v1:imc-46107e77f4f356743da0",
         "current": false,
         "currencyAttestation": null,
         "derivable": false,
@@ -28451,7 +28470,7 @@
         "structural": [],
         "anchor": [
           {
-            "source": "config/memory-anchors.json#flux_dev:mlx:q4:base:base:flux1-dev-q4-mlx-shared-ladder-2026-08-03-v1:imc-4cd8238201e0179ab82d"
+            "source": "config/memory-anchors.json#flux_dev:mlx:q4:base:base:flux1-dev-q4-mlx-shared-ladder-2026-08-03-v1:imc-46107e77f4f356743da0"
           }
         ]
       }
@@ -97454,9 +97473,9 @@
       "strategyParameters": {},
       "implementation": "implemented",
       "anchor": {
-        "id": "krea_2_turbo:mlx:q4:base:base:krea-2-turbo-q4-mlx-shared-ladder-v1:imc-8bcf5e9fcda82036aec7",
+        "id": "krea_2_turbo:mlx:q4:base:base:krea-2-turbo-q4-mlx-shared-ladder-v1:imc-9184d2790e209fb8abf5",
         "tier": "q4",
-        "source": "config/memory-anchors.json#krea_2_turbo:mlx:q4:base:base:krea-2-turbo-q4-mlx-shared-ladder-v1:imc-8bcf5e9fcda82036aec7",
+        "source": "config/memory-anchors.json#krea_2_turbo:mlx:q4:base:base:krea-2-turbo-q4-mlx-shared-ladder-v1:imc-9184d2790e209fb8abf5",
         "current": false,
         "currencyAttestation": null,
         "derivable": false,
@@ -97475,7 +97494,7 @@
         "structural": [],
         "anchor": [
           {
-            "source": "config/memory-anchors.json#krea_2_turbo:mlx:q4:base:base:krea-2-turbo-q4-mlx-shared-ladder-v1:imc-8bcf5e9fcda82036aec7"
+            "source": "config/memory-anchors.json#krea_2_turbo:mlx:q4:base:base:krea-2-turbo-q4-mlx-shared-ladder-v1:imc-9184d2790e209fb8abf5"
           }
         ]
       }
@@ -97521,9 +97540,9 @@
       },
       "implementation": "implemented",
       "anchor": {
-        "id": "krea_2_turbo:mlx:q4:base:base:krea-2-turbo-q4-mlx-shared-ladder-v1:imc-8bcf5e9fcda82036aec7",
+        "id": "krea_2_turbo:mlx:q4:base:base:krea-2-turbo-q4-mlx-shared-ladder-v1:imc-9184d2790e209fb8abf5",
         "tier": "q4",
-        "source": "config/memory-anchors.json#krea_2_turbo:mlx:q4:base:base:krea-2-turbo-q4-mlx-shared-ladder-v1:imc-8bcf5e9fcda82036aec7",
+        "source": "config/memory-anchors.json#krea_2_turbo:mlx:q4:base:base:krea-2-turbo-q4-mlx-shared-ladder-v1:imc-9184d2790e209fb8abf5",
         "current": false,
         "currencyAttestation": null,
         "derivable": false,
@@ -97542,7 +97561,7 @@
         "structural": [],
         "anchor": [
           {
-            "source": "config/memory-anchors.json#krea_2_turbo:mlx:q4:base:base:krea-2-turbo-q4-mlx-shared-ladder-v1:imc-8bcf5e9fcda82036aec7"
+            "source": "config/memory-anchors.json#krea_2_turbo:mlx:q4:base:base:krea-2-turbo-q4-mlx-shared-ladder-v1:imc-9184d2790e209fb8abf5"
           }
         ]
       }
@@ -97585,9 +97604,9 @@
       },
       "implementation": "implemented",
       "anchor": {
-        "id": "krea_2_turbo:mlx:q4:base:base:krea-2-turbo-q4-mlx-shared-ladder-v1:imc-8bcf5e9fcda82036aec7",
+        "id": "krea_2_turbo:mlx:q4:base:base:krea-2-turbo-q4-mlx-shared-ladder-v1:imc-9184d2790e209fb8abf5",
         "tier": "q4",
-        "source": "config/memory-anchors.json#krea_2_turbo:mlx:q4:base:base:krea-2-turbo-q4-mlx-shared-ladder-v1:imc-8bcf5e9fcda82036aec7",
+        "source": "config/memory-anchors.json#krea_2_turbo:mlx:q4:base:base:krea-2-turbo-q4-mlx-shared-ladder-v1:imc-9184d2790e209fb8abf5",
         "current": false,
         "currencyAttestation": null,
         "derivable": false,
@@ -97606,7 +97625,7 @@
         "structural": [],
         "anchor": [
           {
-            "source": "config/memory-anchors.json#krea_2_turbo:mlx:q4:base:base:krea-2-turbo-q4-mlx-shared-ladder-v1:imc-8bcf5e9fcda82036aec7"
+            "source": "config/memory-anchors.json#krea_2_turbo:mlx:q4:base:base:krea-2-turbo-q4-mlx-shared-ladder-v1:imc-9184d2790e209fb8abf5"
           }
         ]
       }
@@ -97646,9 +97665,9 @@
       "strategyParameters": {},
       "implementation": "implemented",
       "anchor": {
-        "id": "krea_2_turbo:mlx:q4:base:base:krea-2-turbo-q4-mlx-shared-ladder-v1:imc-8bcf5e9fcda82036aec7",
+        "id": "krea_2_turbo:mlx:q4:base:base:krea-2-turbo-q4-mlx-shared-ladder-v1:imc-9184d2790e209fb8abf5",
         "tier": "q4",
-        "source": "config/memory-anchors.json#krea_2_turbo:mlx:q4:base:base:krea-2-turbo-q4-mlx-shared-ladder-v1:imc-8bcf5e9fcda82036aec7",
+        "source": "config/memory-anchors.json#krea_2_turbo:mlx:q4:base:base:krea-2-turbo-q4-mlx-shared-ladder-v1:imc-9184d2790e209fb8abf5",
         "current": false,
         "currencyAttestation": null,
         "derivable": false,
@@ -97667,7 +97686,7 @@
         "structural": [],
         "anchor": [
           {
-            "source": "config/memory-anchors.json#krea_2_turbo:mlx:q4:base:base:krea-2-turbo-q4-mlx-shared-ladder-v1:imc-8bcf5e9fcda82036aec7"
+            "source": "config/memory-anchors.json#krea_2_turbo:mlx:q4:base:base:krea-2-turbo-q4-mlx-shared-ladder-v1:imc-9184d2790e209fb8abf5"
           }
         ]
       }
@@ -97713,9 +97732,9 @@
       },
       "implementation": "implemented",
       "anchor": {
-        "id": "krea_2_turbo:mlx:q4:base:base:krea-2-turbo-q4-mlx-shared-ladder-v1:imc-8bcf5e9fcda82036aec7",
+        "id": "krea_2_turbo:mlx:q4:base:base:krea-2-turbo-q4-mlx-shared-ladder-v1:imc-9184d2790e209fb8abf5",
         "tier": "q4",
-        "source": "config/memory-anchors.json#krea_2_turbo:mlx:q4:base:base:krea-2-turbo-q4-mlx-shared-ladder-v1:imc-8bcf5e9fcda82036aec7",
+        "source": "config/memory-anchors.json#krea_2_turbo:mlx:q4:base:base:krea-2-turbo-q4-mlx-shared-ladder-v1:imc-9184d2790e209fb8abf5",
         "current": false,
         "currencyAttestation": null,
         "derivable": false,
@@ -97734,7 +97753,7 @@
         "structural": [],
         "anchor": [
           {
-            "source": "config/memory-anchors.json#krea_2_turbo:mlx:q4:base:base:krea-2-turbo-q4-mlx-shared-ladder-v1:imc-8bcf5e9fcda82036aec7"
+            "source": "config/memory-anchors.json#krea_2_turbo:mlx:q4:base:base:krea-2-turbo-q4-mlx-shared-ladder-v1:imc-9184d2790e209fb8abf5"
           }
         ]
       }
@@ -98607,9 +98626,9 @@
       },
       "implementation": "implemented",
       "anchor": {
-        "id": "krea_2_turbo:mlx:q4:base:base:krea-2-turbo-q4-mlx-shared-ladder-v1:imc-8bcf5e9fcda82036aec7",
+        "id": "krea_2_turbo:mlx:q4:base:base:krea-2-turbo-q4-mlx-shared-ladder-v1:imc-9184d2790e209fb8abf5",
         "tier": "q4",
-        "source": "config/memory-anchors.json#krea_2_turbo:mlx:q4:base:base:krea-2-turbo-q4-mlx-shared-ladder-v1:imc-8bcf5e9fcda82036aec7",
+        "source": "config/memory-anchors.json#krea_2_turbo:mlx:q4:base:base:krea-2-turbo-q4-mlx-shared-ladder-v1:imc-9184d2790e209fb8abf5",
         "current": false,
         "currencyAttestation": null,
         "derivable": false,
@@ -98628,7 +98647,7 @@
         "structural": [],
         "anchor": [
           {
-            "source": "config/memory-anchors.json#krea_2_turbo:mlx:q4:base:base:krea-2-turbo-q4-mlx-shared-ladder-v1:imc-8bcf5e9fcda82036aec7"
+            "source": "config/memory-anchors.json#krea_2_turbo:mlx:q4:base:base:krea-2-turbo-q4-mlx-shared-ladder-v1:imc-9184d2790e209fb8abf5"
           }
         ]
       }
@@ -98681,9 +98700,9 @@
       },
       "implementation": "implemented",
       "anchor": {
-        "id": "krea_2_turbo:mlx:q4:base:base:krea-2-turbo-q4-mlx-shared-ladder-v1:imc-8bcf5e9fcda82036aec7",
+        "id": "krea_2_turbo:mlx:q4:base:base:krea-2-turbo-q4-mlx-shared-ladder-v1:imc-9184d2790e209fb8abf5",
         "tier": "q4",
-        "source": "config/memory-anchors.json#krea_2_turbo:mlx:q4:base:base:krea-2-turbo-q4-mlx-shared-ladder-v1:imc-8bcf5e9fcda82036aec7",
+        "source": "config/memory-anchors.json#krea_2_turbo:mlx:q4:base:base:krea-2-turbo-q4-mlx-shared-ladder-v1:imc-9184d2790e209fb8abf5",
         "current": false,
         "currencyAttestation": null,
         "derivable": false,
@@ -98702,7 +98721,7 @@
         "structural": [],
         "anchor": [
           {
-            "source": "config/memory-anchors.json#krea_2_turbo:mlx:q4:base:base:krea-2-turbo-q4-mlx-shared-ladder-v1:imc-8bcf5e9fcda82036aec7"
+            "source": "config/memory-anchors.json#krea_2_turbo:mlx:q4:base:base:krea-2-turbo-q4-mlx-shared-ladder-v1:imc-9184d2790e209fb8abf5"
           }
         ]
       }
@@ -98767,9 +98786,9 @@
       },
       "implementation": "implemented",
       "anchor": {
-        "id": "krea_2_turbo:mlx:q4:base:base:krea-2-turbo-q4-mlx-shared-ladder-v1:imc-8bcf5e9fcda82036aec7",
+        "id": "krea_2_turbo:mlx:q4:base:base:krea-2-turbo-q4-mlx-shared-ladder-v1:imc-9184d2790e209fb8abf5",
         "tier": "q4",
-        "source": "config/memory-anchors.json#krea_2_turbo:mlx:q4:base:base:krea-2-turbo-q4-mlx-shared-ladder-v1:imc-8bcf5e9fcda82036aec7",
+        "source": "config/memory-anchors.json#krea_2_turbo:mlx:q4:base:base:krea-2-turbo-q4-mlx-shared-ladder-v1:imc-9184d2790e209fb8abf5",
         "current": false,
         "currencyAttestation": null,
         "derivable": false,
@@ -98788,7 +98807,7 @@
         "structural": [],
         "anchor": [
           {
-            "source": "config/memory-anchors.json#krea_2_turbo:mlx:q4:base:base:krea-2-turbo-q4-mlx-shared-ladder-v1:imc-8bcf5e9fcda82036aec7"
+            "source": "config/memory-anchors.json#krea_2_turbo:mlx:q4:base:base:krea-2-turbo-q4-mlx-shared-ladder-v1:imc-9184d2790e209fb8abf5"
           }
         ]
       }
@@ -98828,9 +98847,9 @@
       "strategyParameters": {},
       "implementation": "implemented",
       "anchor": {
-        "id": "krea_2_turbo:mlx:q4:base:base:krea-2-turbo-q4-mlx-shared-ladder-v1:imc-8bcf5e9fcda82036aec7",
+        "id": "krea_2_turbo:mlx:q4:base:base:krea-2-turbo-q4-mlx-shared-ladder-v1:imc-9184d2790e209fb8abf5",
         "tier": "q4",
-        "source": "config/memory-anchors.json#krea_2_turbo:mlx:q4:base:base:krea-2-turbo-q4-mlx-shared-ladder-v1:imc-8bcf5e9fcda82036aec7",
+        "source": "config/memory-anchors.json#krea_2_turbo:mlx:q4:base:base:krea-2-turbo-q4-mlx-shared-ladder-v1:imc-9184d2790e209fb8abf5",
         "current": false,
         "currencyAttestation": null,
         "derivable": false,
@@ -98849,7 +98868,7 @@
         "structural": [],
         "anchor": [
           {
-            "source": "config/memory-anchors.json#krea_2_turbo:mlx:q4:base:base:krea-2-turbo-q4-mlx-shared-ladder-v1:imc-8bcf5e9fcda82036aec7"
+            "source": "config/memory-anchors.json#krea_2_turbo:mlx:q4:base:base:krea-2-turbo-q4-mlx-shared-ladder-v1:imc-9184d2790e209fb8abf5"
           }
         ]
       }
@@ -98895,9 +98914,9 @@
       },
       "implementation": "implemented",
       "anchor": {
-        "id": "krea_2_turbo:mlx:q4:base:base:krea-2-turbo-q4-mlx-shared-ladder-v1:imc-8bcf5e9fcda82036aec7",
+        "id": "krea_2_turbo:mlx:q4:base:base:krea-2-turbo-q4-mlx-shared-ladder-v1:imc-9184d2790e209fb8abf5",
         "tier": "q4",
-        "source": "config/memory-anchors.json#krea_2_turbo:mlx:q4:base:base:krea-2-turbo-q4-mlx-shared-ladder-v1:imc-8bcf5e9fcda82036aec7",
+        "source": "config/memory-anchors.json#krea_2_turbo:mlx:q4:base:base:krea-2-turbo-q4-mlx-shared-ladder-v1:imc-9184d2790e209fb8abf5",
         "current": false,
         "currencyAttestation": null,
         "derivable": false,
@@ -98916,7 +98935,7 @@
         "structural": [],
         "anchor": [
           {
-            "source": "config/memory-anchors.json#krea_2_turbo:mlx:q4:base:base:krea-2-turbo-q4-mlx-shared-ladder-v1:imc-8bcf5e9fcda82036aec7"
+            "source": "config/memory-anchors.json#krea_2_turbo:mlx:q4:base:base:krea-2-turbo-q4-mlx-shared-ladder-v1:imc-9184d2790e209fb8abf5"
           }
         ]
       }
@@ -102065,9 +102084,9 @@
       },
       "implementation": "implemented",
       "anchor": {
-        "id": "krea_2_turbo:mlx:q4:base:base:krea-2-turbo-q4-mlx-shared-ladder-v1:imc-8bcf5e9fcda82036aec7",
+        "id": "krea_2_turbo:mlx:q4:base:base:krea-2-turbo-q4-mlx-shared-ladder-v1:imc-9184d2790e209fb8abf5",
         "tier": "q4",
-        "source": "config/memory-anchors.json#krea_2_turbo:mlx:q4:base:base:krea-2-turbo-q4-mlx-shared-ladder-v1:imc-8bcf5e9fcda82036aec7",
+        "source": "config/memory-anchors.json#krea_2_turbo:mlx:q4:base:base:krea-2-turbo-q4-mlx-shared-ladder-v1:imc-9184d2790e209fb8abf5",
         "current": false,
         "currencyAttestation": null,
         "derivable": false,
@@ -102086,7 +102105,7 @@
         "structural": [],
         "anchor": [
           {
-            "source": "config/memory-anchors.json#krea_2_turbo:mlx:q4:base:base:krea-2-turbo-q4-mlx-shared-ladder-v1:imc-8bcf5e9fcda82036aec7"
+            "source": "config/memory-anchors.json#krea_2_turbo:mlx:q4:base:base:krea-2-turbo-q4-mlx-shared-ladder-v1:imc-9184d2790e209fb8abf5"
           }
         ]
       }
@@ -102126,9 +102145,9 @@
       "strategyParameters": {},
       "implementation": "implemented",
       "anchor": {
-        "id": "krea_2_turbo:mlx:q4:base:base:krea-2-turbo-q4-mlx-shared-ladder-v1:imc-8bcf5e9fcda82036aec7",
+        "id": "krea_2_turbo:mlx:q4:base:base:krea-2-turbo-q4-mlx-shared-ladder-v1:imc-9184d2790e209fb8abf5",
         "tier": "q4",
-        "source": "config/memory-anchors.json#krea_2_turbo:mlx:q4:base:base:krea-2-turbo-q4-mlx-shared-ladder-v1:imc-8bcf5e9fcda82036aec7",
+        "source": "config/memory-anchors.json#krea_2_turbo:mlx:q4:base:base:krea-2-turbo-q4-mlx-shared-ladder-v1:imc-9184d2790e209fb8abf5",
         "current": false,
         "currencyAttestation": null,
         "derivable": false,
@@ -102147,7 +102166,7 @@
         "structural": [],
         "anchor": [
           {
-            "source": "config/memory-anchors.json#krea_2_turbo:mlx:q4:base:base:krea-2-turbo-q4-mlx-shared-ladder-v1:imc-8bcf5e9fcda82036aec7"
+            "source": "config/memory-anchors.json#krea_2_turbo:mlx:q4:base:base:krea-2-turbo-q4-mlx-shared-ladder-v1:imc-9184d2790e209fb8abf5"
           }
         ]
       }
@@ -102193,9 +102212,9 @@
       },
       "implementation": "implemented",
       "anchor": {
-        "id": "krea_2_turbo:mlx:q4:base:base:krea-2-turbo-q4-mlx-shared-ladder-v1:imc-8bcf5e9fcda82036aec7",
+        "id": "krea_2_turbo:mlx:q4:base:base:krea-2-turbo-q4-mlx-shared-ladder-v1:imc-9184d2790e209fb8abf5",
         "tier": "q4",
-        "source": "config/memory-anchors.json#krea_2_turbo:mlx:q4:base:base:krea-2-turbo-q4-mlx-shared-ladder-v1:imc-8bcf5e9fcda82036aec7",
+        "source": "config/memory-anchors.json#krea_2_turbo:mlx:q4:base:base:krea-2-turbo-q4-mlx-shared-ladder-v1:imc-9184d2790e209fb8abf5",
         "current": false,
         "currencyAttestation": null,
         "derivable": false,
@@ -102214,7 +102233,7 @@
         "structural": [],
         "anchor": [
           {
-            "source": "config/memory-anchors.json#krea_2_turbo:mlx:q4:base:base:krea-2-turbo-q4-mlx-shared-ladder-v1:imc-8bcf5e9fcda82036aec7"
+            "source": "config/memory-anchors.json#krea_2_turbo:mlx:q4:base:base:krea-2-turbo-q4-mlx-shared-ladder-v1:imc-9184d2790e209fb8abf5"
           }
         ]
       }
@@ -102271,9 +102290,9 @@
       },
       "implementation": "implemented",
       "anchor": {
-        "id": "krea_2_turbo:mlx:q4:base:base:krea-2-turbo-q4-mlx-shared-ladder-v1:imc-8bcf5e9fcda82036aec7",
+        "id": "krea_2_turbo:mlx:q4:base:base:krea-2-turbo-q4-mlx-shared-ladder-v1:imc-9184d2790e209fb8abf5",
         "tier": "q4",
-        "source": "config/memory-anchors.json#krea_2_turbo:mlx:q4:base:base:krea-2-turbo-q4-mlx-shared-ladder-v1:imc-8bcf5e9fcda82036aec7",
+        "source": "config/memory-anchors.json#krea_2_turbo:mlx:q4:base:base:krea-2-turbo-q4-mlx-shared-ladder-v1:imc-9184d2790e209fb8abf5",
         "current": false,
         "currencyAttestation": null,
         "derivable": false,
@@ -102292,7 +102311,7 @@
         "structural": [],
         "anchor": [
           {
-            "source": "config/memory-anchors.json#krea_2_turbo:mlx:q4:base:base:krea-2-turbo-q4-mlx-shared-ladder-v1:imc-8bcf5e9fcda82036aec7"
+            "source": "config/memory-anchors.json#krea_2_turbo:mlx:q4:base:base:krea-2-turbo-q4-mlx-shared-ladder-v1:imc-9184d2790e209fb8abf5"
           }
         ]
       }
@@ -102345,9 +102364,9 @@
       },
       "implementation": "implemented",
       "anchor": {
-        "id": "krea_2_turbo:mlx:q4:base:base:krea-2-turbo-q4-mlx-shared-ladder-v1:imc-8bcf5e9fcda82036aec7",
+        "id": "krea_2_turbo:mlx:q4:base:base:krea-2-turbo-q4-mlx-shared-ladder-v1:imc-9184d2790e209fb8abf5",
         "tier": "q4",
-        "source": "config/memory-anchors.json#krea_2_turbo:mlx:q4:base:base:krea-2-turbo-q4-mlx-shared-ladder-v1:imc-8bcf5e9fcda82036aec7",
+        "source": "config/memory-anchors.json#krea_2_turbo:mlx:q4:base:base:krea-2-turbo-q4-mlx-shared-ladder-v1:imc-9184d2790e209fb8abf5",
         "current": false,
         "currencyAttestation": null,
         "derivable": false,
@@ -102366,7 +102385,7 @@
         "structural": [],
         "anchor": [
           {
-            "source": "config/memory-anchors.json#krea_2_turbo:mlx:q4:base:base:krea-2-turbo-q4-mlx-shared-ladder-v1:imc-8bcf5e9fcda82036aec7"
+            "source": "config/memory-anchors.json#krea_2_turbo:mlx:q4:base:base:krea-2-turbo-q4-mlx-shared-ladder-v1:imc-9184d2790e209fb8abf5"
           }
         ]
       }
@@ -102431,9 +102450,9 @@
       },
       "implementation": "implemented",
       "anchor": {
-        "id": "krea_2_turbo:mlx:q4:base:base:krea-2-turbo-q4-mlx-shared-ladder-v1:imc-8bcf5e9fcda82036aec7",
+        "id": "krea_2_turbo:mlx:q4:base:base:krea-2-turbo-q4-mlx-shared-ladder-v1:imc-9184d2790e209fb8abf5",
         "tier": "q4",
-        "source": "config/memory-anchors.json#krea_2_turbo:mlx:q4:base:base:krea-2-turbo-q4-mlx-shared-ladder-v1:imc-8bcf5e9fcda82036aec7",
+        "source": "config/memory-anchors.json#krea_2_turbo:mlx:q4:base:base:krea-2-turbo-q4-mlx-shared-ladder-v1:imc-9184d2790e209fb8abf5",
         "current": false,
         "currencyAttestation": null,
         "derivable": false,
@@ -102452,7 +102471,7 @@
         "structural": [],
         "anchor": [
           {
-            "source": "config/memory-anchors.json#krea_2_turbo:mlx:q4:base:base:krea-2-turbo-q4-mlx-shared-ladder-v1:imc-8bcf5e9fcda82036aec7"
+            "source": "config/memory-anchors.json#krea_2_turbo:mlx:q4:base:base:krea-2-turbo-q4-mlx-shared-ladder-v1:imc-9184d2790e209fb8abf5"
           }
         ]
       }
@@ -102492,9 +102511,9 @@
       "strategyParameters": {},
       "implementation": "implemented",
       "anchor": {
-        "id": "krea_2_turbo:mlx:q4:base:base:krea-2-turbo-q4-mlx-shared-ladder-v1:imc-8bcf5e9fcda82036aec7",
+        "id": "krea_2_turbo:mlx:q4:base:base:krea-2-turbo-q4-mlx-shared-ladder-v1:imc-9184d2790e209fb8abf5",
         "tier": "q4",
-        "source": "config/memory-anchors.json#krea_2_turbo:mlx:q4:base:base:krea-2-turbo-q4-mlx-shared-ladder-v1:imc-8bcf5e9fcda82036aec7",
+        "source": "config/memory-anchors.json#krea_2_turbo:mlx:q4:base:base:krea-2-turbo-q4-mlx-shared-ladder-v1:imc-9184d2790e209fb8abf5",
         "current": false,
         "currencyAttestation": null,
         "derivable": false,
@@ -102513,7 +102532,7 @@
         "structural": [],
         "anchor": [
           {
-            "source": "config/memory-anchors.json#krea_2_turbo:mlx:q4:base:base:krea-2-turbo-q4-mlx-shared-ladder-v1:imc-8bcf5e9fcda82036aec7"
+            "source": "config/memory-anchors.json#krea_2_turbo:mlx:q4:base:base:krea-2-turbo-q4-mlx-shared-ladder-v1:imc-9184d2790e209fb8abf5"
           }
         ]
       }
@@ -102559,9 +102578,9 @@
       },
       "implementation": "implemented",
       "anchor": {
-        "id": "krea_2_turbo:mlx:q4:base:base:krea-2-turbo-q4-mlx-shared-ladder-v1:imc-8bcf5e9fcda82036aec7",
+        "id": "krea_2_turbo:mlx:q4:base:base:krea-2-turbo-q4-mlx-shared-ladder-v1:imc-9184d2790e209fb8abf5",
         "tier": "q4",
-        "source": "config/memory-anchors.json#krea_2_turbo:mlx:q4:base:base:krea-2-turbo-q4-mlx-shared-ladder-v1:imc-8bcf5e9fcda82036aec7",
+        "source": "config/memory-anchors.json#krea_2_turbo:mlx:q4:base:base:krea-2-turbo-q4-mlx-shared-ladder-v1:imc-9184d2790e209fb8abf5",
         "current": false,
         "currencyAttestation": null,
         "derivable": false,
@@ -102580,7 +102599,7 @@
         "structural": [],
         "anchor": [
           {
-            "source": "config/memory-anchors.json#krea_2_turbo:mlx:q4:base:base:krea-2-turbo-q4-mlx-shared-ladder-v1:imc-8bcf5e9fcda82036aec7"
+            "source": "config/memory-anchors.json#krea_2_turbo:mlx:q4:base:base:krea-2-turbo-q4-mlx-shared-ladder-v1:imc-9184d2790e209fb8abf5"
           }
         ]
       }
@@ -102637,9 +102656,9 @@
       },
       "implementation": "implemented",
       "anchor": {
-        "id": "krea_2_turbo:mlx:q4:base:base:krea-2-turbo-q4-mlx-shared-ladder-v1:imc-8bcf5e9fcda82036aec7",
+        "id": "krea_2_turbo:mlx:q4:base:base:krea-2-turbo-q4-mlx-shared-ladder-v1:imc-9184d2790e209fb8abf5",
         "tier": "q4",
-        "source": "config/memory-anchors.json#krea_2_turbo:mlx:q4:base:base:krea-2-turbo-q4-mlx-shared-ladder-v1:imc-8bcf5e9fcda82036aec7",
+        "source": "config/memory-anchors.json#krea_2_turbo:mlx:q4:base:base:krea-2-turbo-q4-mlx-shared-ladder-v1:imc-9184d2790e209fb8abf5",
         "current": false,
         "currencyAttestation": null,
         "derivable": false,
@@ -102658,7 +102677,7 @@
         "structural": [],
         "anchor": [
           {
-            "source": "config/memory-anchors.json#krea_2_turbo:mlx:q4:base:base:krea-2-turbo-q4-mlx-shared-ladder-v1:imc-8bcf5e9fcda82036aec7"
+            "source": "config/memory-anchors.json#krea_2_turbo:mlx:q4:base:base:krea-2-turbo-q4-mlx-shared-ladder-v1:imc-9184d2790e209fb8abf5"
           }
         ]
       }
@@ -102711,9 +102730,9 @@
       },
       "implementation": "implemented",
       "anchor": {
-        "id": "krea_2_turbo:mlx:q4:base:base:krea-2-turbo-q4-mlx-shared-ladder-v1:imc-8bcf5e9fcda82036aec7",
+        "id": "krea_2_turbo:mlx:q4:base:base:krea-2-turbo-q4-mlx-shared-ladder-v1:imc-9184d2790e209fb8abf5",
         "tier": "q4",
-        "source": "config/memory-anchors.json#krea_2_turbo:mlx:q4:base:base:krea-2-turbo-q4-mlx-shared-ladder-v1:imc-8bcf5e9fcda82036aec7",
+        "source": "config/memory-anchors.json#krea_2_turbo:mlx:q4:base:base:krea-2-turbo-q4-mlx-shared-ladder-v1:imc-9184d2790e209fb8abf5",
         "current": false,
         "currencyAttestation": null,
         "derivable": false,
@@ -102732,7 +102751,7 @@
         "structural": [],
         "anchor": [
           {
-            "source": "config/memory-anchors.json#krea_2_turbo:mlx:q4:base:base:krea-2-turbo-q4-mlx-shared-ladder-v1:imc-8bcf5e9fcda82036aec7"
+            "source": "config/memory-anchors.json#krea_2_turbo:mlx:q4:base:base:krea-2-turbo-q4-mlx-shared-ladder-v1:imc-9184d2790e209fb8abf5"
           }
         ]
       }
@@ -102797,9 +102816,9 @@
       },
       "implementation": "implemented",
       "anchor": {
-        "id": "krea_2_turbo:mlx:q4:base:base:krea-2-turbo-q4-mlx-shared-ladder-v1:imc-8bcf5e9fcda82036aec7",
+        "id": "krea_2_turbo:mlx:q4:base:base:krea-2-turbo-q4-mlx-shared-ladder-v1:imc-9184d2790e209fb8abf5",
         "tier": "q4",
-        "source": "config/memory-anchors.json#krea_2_turbo:mlx:q4:base:base:krea-2-turbo-q4-mlx-shared-ladder-v1:imc-8bcf5e9fcda82036aec7",
+        "source": "config/memory-anchors.json#krea_2_turbo:mlx:q4:base:base:krea-2-turbo-q4-mlx-shared-ladder-v1:imc-9184d2790e209fb8abf5",
         "current": false,
         "currencyAttestation": null,
         "derivable": false,
@@ -102818,7 +102837,7 @@
         "structural": [],
         "anchor": [
           {
-            "source": "config/memory-anchors.json#krea_2_turbo:mlx:q4:base:base:krea-2-turbo-q4-mlx-shared-ladder-v1:imc-8bcf5e9fcda82036aec7"
+            "source": "config/memory-anchors.json#krea_2_turbo:mlx:q4:base:base:krea-2-turbo-q4-mlx-shared-ladder-v1:imc-9184d2790e209fb8abf5"
           }
         ]
       }
@@ -102858,9 +102877,9 @@
       "strategyParameters": {},
       "implementation": "implemented",
       "anchor": {
-        "id": "krea_2_turbo:mlx:q4:base:base:krea-2-turbo-q4-mlx-shared-ladder-v1:imc-8bcf5e9fcda82036aec7",
+        "id": "krea_2_turbo:mlx:q4:base:base:krea-2-turbo-q4-mlx-shared-ladder-v1:imc-9184d2790e209fb8abf5",
         "tier": "q4",
-        "source": "config/memory-anchors.json#krea_2_turbo:mlx:q4:base:base:krea-2-turbo-q4-mlx-shared-ladder-v1:imc-8bcf5e9fcda82036aec7",
+        "source": "config/memory-anchors.json#krea_2_turbo:mlx:q4:base:base:krea-2-turbo-q4-mlx-shared-ladder-v1:imc-9184d2790e209fb8abf5",
         "current": false,
         "currencyAttestation": null,
         "derivable": false,
@@ -102879,7 +102898,7 @@
         "structural": [],
         "anchor": [
           {
-            "source": "config/memory-anchors.json#krea_2_turbo:mlx:q4:base:base:krea-2-turbo-q4-mlx-shared-ladder-v1:imc-8bcf5e9fcda82036aec7"
+            "source": "config/memory-anchors.json#krea_2_turbo:mlx:q4:base:base:krea-2-turbo-q4-mlx-shared-ladder-v1:imc-9184d2790e209fb8abf5"
           }
         ]
       }
@@ -102925,9 +102944,9 @@
       },
       "implementation": "implemented",
       "anchor": {
-        "id": "krea_2_turbo:mlx:q4:base:base:krea-2-turbo-q4-mlx-shared-ladder-v1:imc-8bcf5e9fcda82036aec7",
+        "id": "krea_2_turbo:mlx:q4:base:base:krea-2-turbo-q4-mlx-shared-ladder-v1:imc-9184d2790e209fb8abf5",
         "tier": "q4",
-        "source": "config/memory-anchors.json#krea_2_turbo:mlx:q4:base:base:krea-2-turbo-q4-mlx-shared-ladder-v1:imc-8bcf5e9fcda82036aec7",
+        "source": "config/memory-anchors.json#krea_2_turbo:mlx:q4:base:base:krea-2-turbo-q4-mlx-shared-ladder-v1:imc-9184d2790e209fb8abf5",
         "current": false,
         "currencyAttestation": null,
         "derivable": false,
@@ -102946,7 +102965,7 @@
         "structural": [],
         "anchor": [
           {
-            "source": "config/memory-anchors.json#krea_2_turbo:mlx:q4:base:base:krea-2-turbo-q4-mlx-shared-ladder-v1:imc-8bcf5e9fcda82036aec7"
+            "source": "config/memory-anchors.json#krea_2_turbo:mlx:q4:base:base:krea-2-turbo-q4-mlx-shared-ladder-v1:imc-9184d2790e209fb8abf5"
           }
         ]
       }
@@ -211312,6 +211331,124 @@
       }
     },
     {
+      "id": "wan_2_2_t2v_14b:wan2_2_t2v_14b:candle:q4:text_to_video:lora:resident",
+      "modelId": "wan_2_2_t2v_14b",
+      "resolvedRoute": "wan2_2_t2v_14b",
+      "provider": "wan2_2_t2v_14b",
+      "backend": "candle",
+      "tier": "q4",
+      "mode": "text_to_video",
+      "overlay": "lora",
+      "rung": "resident",
+      "geometryEnvelope": {
+        "defaultResolution": "1280x720",
+        "resolutions": [
+          "832x480",
+          "480x832",
+          "1280x720",
+          "720x1280"
+        ],
+        "defaultDuration": 5,
+        "durations": [
+          3,
+          4,
+          5
+        ],
+        "hardMaxDuration": 5,
+        "defaultFps": 16,
+        "fps": [
+          16
+        ]
+      },
+      "strategyParameters": {},
+      "implementation": "implemented",
+      "anchor": {
+        "id": "wan_2_2_t2v_14b:candle:q4:base:base:sc-22736-wan2-2-t2v-a14b-candle-q4-v1:imc-5d7b09000cf98eca0b0b",
+        "tier": "q4",
+        "source": "config/memory-anchors.json#wan_2_2_t2v_14b:candle:q4:base:base:sc-22736-wan2-2-t2v-a14b-candle-q4-v1:imc-5d7b09000cf98eca0b0b",
+        "current": false,
+        "currencyAttestation": null,
+        "derivable": false,
+        "underivedReason": "the source record states no (transformer variant, decoder) pipeline axes and the video law's per-token coefficients are keyed on them; this anchor validates its measured point and prices nothing beyond it"
+      },
+      "derivationDefined": true,
+      "state": "Anchored/underived",
+      "owningFamilyStory": 18826,
+      "owningModelStory": null,
+      "evidence": {
+        "staticImplementation": [
+          {
+            "source": "crates/sceneworks-worker/src/engines.rs#bespoke_advertised"
+          }
+        ],
+        "structural": [],
+        "anchor": [
+          {
+            "source": "config/memory-anchors.json#wan_2_2_t2v_14b:candle:q4:base:base:sc-22736-wan2-2-t2v-a14b-candle-q4-v1:imc-5d7b09000cf98eca0b0b"
+          }
+        ]
+      }
+    },
+    {
+      "id": "wan_2_2_t2v_14b:wan2_2_t2v_14b:candle:q4:text_to_video:none:resident",
+      "modelId": "wan_2_2_t2v_14b",
+      "resolvedRoute": "wan2_2_t2v_14b",
+      "provider": "wan2_2_t2v_14b",
+      "backend": "candle",
+      "tier": "q4",
+      "mode": "text_to_video",
+      "overlay": "none",
+      "rung": "resident",
+      "geometryEnvelope": {
+        "defaultResolution": "1280x720",
+        "resolutions": [
+          "832x480",
+          "480x832",
+          "1280x720",
+          "720x1280"
+        ],
+        "defaultDuration": 5,
+        "durations": [
+          3,
+          4,
+          5
+        ],
+        "hardMaxDuration": 5,
+        "defaultFps": 16,
+        "fps": [
+          16
+        ]
+      },
+      "strategyParameters": {},
+      "implementation": "implemented",
+      "anchor": {
+        "id": "wan_2_2_t2v_14b:candle:q4:base:base:sc-22736-wan2-2-t2v-a14b-candle-q4-v1:imc-5d7b09000cf98eca0b0b",
+        "tier": "q4",
+        "source": "config/memory-anchors.json#wan_2_2_t2v_14b:candle:q4:base:base:sc-22736-wan2-2-t2v-a14b-candle-q4-v1:imc-5d7b09000cf98eca0b0b",
+        "current": false,
+        "currencyAttestation": null,
+        "derivable": false,
+        "underivedReason": "the source record states no (transformer variant, decoder) pipeline axes and the video law's per-token coefficients are keyed on them; this anchor validates its measured point and prices nothing beyond it"
+      },
+      "derivationDefined": true,
+      "state": "Anchored/underived",
+      "owningFamilyStory": 18826,
+      "owningModelStory": null,
+      "evidence": {
+        "staticImplementation": [
+          {
+            "source": "crates/sceneworks-worker/src/engines.rs#bespoke_advertised"
+          }
+        ],
+        "structural": [],
+        "anchor": [
+          {
+            "source": "config/memory-anchors.json#wan_2_2_t2v_14b:candle:q4:base:base:sc-22736-wan2-2-t2v-a14b-candle-q4-v1:imc-5d7b09000cf98eca0b0b"
+          }
+        ]
+      }
+    },
+    {
       "id": "wan_2_2:wan2_2_ti2v_5b:candle:bf16:extend_clip:lora:resident",
       "modelId": "wan_2_2",
       "resolvedRoute": "wan2_2_ti2v_5b",
@@ -221860,9 +221997,9 @@
       },
       "implementation": "implemented",
       "anchor": {
-        "id": "z_image_turbo:mlx:q4:base:base:z-image-mlx-independent-materialization-v4:imc-2284d75c08c2a13f1b7e",
+        "id": "z_image_turbo:mlx:q4:base:base:z-image-mlx-independent-materialization-v4:imc-bc730ba3201b870a4ad9",
         "tier": "q4",
-        "source": "config/memory-anchors.json#z_image_turbo:mlx:q4:base:base:z-image-mlx-independent-materialization-v4:imc-2284d75c08c2a13f1b7e",
+        "source": "config/memory-anchors.json#z_image_turbo:mlx:q4:base:base:z-image-mlx-independent-materialization-v4:imc-bc730ba3201b870a4ad9",
         "current": false,
         "currencyAttestation": null,
         "derivable": true
@@ -221880,7 +222017,7 @@
         "structural": [],
         "anchor": [
           {
-            "source": "config/memory-anchors.json#z_image_turbo:mlx:q4:base:base:z-image-mlx-independent-materialization-v4:imc-2284d75c08c2a13f1b7e"
+            "source": "config/memory-anchors.json#z_image_turbo:mlx:q4:base:base:z-image-mlx-independent-materialization-v4:imc-bc730ba3201b870a4ad9"
           }
         ]
       }
@@ -221926,9 +222063,9 @@
       },
       "implementation": "implemented",
       "anchor": {
-        "id": "z_image_turbo:mlx:q4:base:base:z-image-mlx-independent-materialization-v4:imc-2284d75c08c2a13f1b7e",
+        "id": "z_image_turbo:mlx:q4:base:base:z-image-mlx-independent-materialization-v4:imc-bc730ba3201b870a4ad9",
         "tier": "q4",
-        "source": "config/memory-anchors.json#z_image_turbo:mlx:q4:base:base:z-image-mlx-independent-materialization-v4:imc-2284d75c08c2a13f1b7e",
+        "source": "config/memory-anchors.json#z_image_turbo:mlx:q4:base:base:z-image-mlx-independent-materialization-v4:imc-bc730ba3201b870a4ad9",
         "current": false,
         "currencyAttestation": null,
         "derivable": true
@@ -221946,7 +222083,7 @@
         "structural": [],
         "anchor": [
           {
-            "source": "config/memory-anchors.json#z_image_turbo:mlx:q4:base:base:z-image-mlx-independent-materialization-v4:imc-2284d75c08c2a13f1b7e"
+            "source": "config/memory-anchors.json#z_image_turbo:mlx:q4:base:base:z-image-mlx-independent-materialization-v4:imc-bc730ba3201b870a4ad9"
           }
         ]
       }
@@ -222006,9 +222143,9 @@
       },
       "implementation": "implemented",
       "anchor": {
-        "id": "z_image_turbo:mlx:q4:base:base:z-image-mlx-independent-materialization-v4:imc-2284d75c08c2a13f1b7e",
+        "id": "z_image_turbo:mlx:q4:base:base:z-image-mlx-independent-materialization-v4:imc-bc730ba3201b870a4ad9",
         "tier": "q4",
-        "source": "config/memory-anchors.json#z_image_turbo:mlx:q4:base:base:z-image-mlx-independent-materialization-v4:imc-2284d75c08c2a13f1b7e",
+        "source": "config/memory-anchors.json#z_image_turbo:mlx:q4:base:base:z-image-mlx-independent-materialization-v4:imc-bc730ba3201b870a4ad9",
         "current": false,
         "currencyAttestation": null,
         "derivable": true
@@ -222026,7 +222163,7 @@
         "structural": [],
         "anchor": [
           {
-            "source": "config/memory-anchors.json#z_image_turbo:mlx:q4:base:base:z-image-mlx-independent-materialization-v4:imc-2284d75c08c2a13f1b7e"
+            "source": "config/memory-anchors.json#z_image_turbo:mlx:q4:base:base:z-image-mlx-independent-materialization-v4:imc-bc730ba3201b870a4ad9"
           }
         ]
       }
@@ -222053,9 +222190,9 @@
       "strategyParameters": {},
       "implementation": "implemented",
       "anchor": {
-        "id": "z_image_turbo:mlx:q4:base:base:z-image-mlx-independent-materialization-v4:imc-2284d75c08c2a13f1b7e",
+        "id": "z_image_turbo:mlx:q4:base:base:z-image-mlx-independent-materialization-v4:imc-bc730ba3201b870a4ad9",
         "tier": "q4",
-        "source": "config/memory-anchors.json#z_image_turbo:mlx:q4:base:base:z-image-mlx-independent-materialization-v4:imc-2284d75c08c2a13f1b7e",
+        "source": "config/memory-anchors.json#z_image_turbo:mlx:q4:base:base:z-image-mlx-independent-materialization-v4:imc-bc730ba3201b870a4ad9",
         "current": false,
         "currencyAttestation": null,
         "derivable": true
@@ -222073,7 +222210,7 @@
         "structural": [],
         "anchor": [
           {
-            "source": "config/memory-anchors.json#z_image_turbo:mlx:q4:base:base:z-image-mlx-independent-materialization-v4:imc-2284d75c08c2a13f1b7e"
+            "source": "config/memory-anchors.json#z_image_turbo:mlx:q4:base:base:z-image-mlx-independent-materialization-v4:imc-bc730ba3201b870a4ad9"
           }
         ]
       }
@@ -222106,9 +222243,9 @@
       },
       "implementation": "implemented",
       "anchor": {
-        "id": "z_image_turbo:mlx:q4:base:base:z-image-mlx-independent-materialization-v4:imc-2284d75c08c2a13f1b7e",
+        "id": "z_image_turbo:mlx:q4:base:base:z-image-mlx-independent-materialization-v4:imc-bc730ba3201b870a4ad9",
         "tier": "q4",
-        "source": "config/memory-anchors.json#z_image_turbo:mlx:q4:base:base:z-image-mlx-independent-materialization-v4:imc-2284d75c08c2a13f1b7e",
+        "source": "config/memory-anchors.json#z_image_turbo:mlx:q4:base:base:z-image-mlx-independent-materialization-v4:imc-bc730ba3201b870a4ad9",
         "current": false,
         "currencyAttestation": null,
         "derivable": true
@@ -222126,7 +222263,7 @@
         "structural": [],
         "anchor": [
           {
-            "source": "config/memory-anchors.json#z_image_turbo:mlx:q4:base:base:z-image-mlx-independent-materialization-v4:imc-2284d75c08c2a13f1b7e"
+            "source": "config/memory-anchors.json#z_image_turbo:mlx:q4:base:base:z-image-mlx-independent-materialization-v4:imc-bc730ba3201b870a4ad9"
           }
         ]
       }
@@ -225104,9 +225241,9 @@
       },
       "implementation": "implemented",
       "anchor": {
-        "id": "z_image_turbo:mlx:q4:base:base:z-image-mlx-independent-materialization-v4:imc-2284d75c08c2a13f1b7e",
+        "id": "z_image_turbo:mlx:q4:base:base:z-image-mlx-independent-materialization-v4:imc-bc730ba3201b870a4ad9",
         "tier": "q4",
-        "source": "config/memory-anchors.json#z_image_turbo:mlx:q4:base:base:z-image-mlx-independent-materialization-v4:imc-2284d75c08c2a13f1b7e",
+        "source": "config/memory-anchors.json#z_image_turbo:mlx:q4:base:base:z-image-mlx-independent-materialization-v4:imc-bc730ba3201b870a4ad9",
         "current": false,
         "currencyAttestation": null,
         "derivable": true
@@ -225124,7 +225261,7 @@
         "structural": [],
         "anchor": [
           {
-            "source": "config/memory-anchors.json#z_image_turbo:mlx:q4:base:base:z-image-mlx-independent-materialization-v4:imc-2284d75c08c2a13f1b7e"
+            "source": "config/memory-anchors.json#z_image_turbo:mlx:q4:base:base:z-image-mlx-independent-materialization-v4:imc-bc730ba3201b870a4ad9"
           }
         ]
       }
@@ -225170,9 +225307,9 @@
       },
       "implementation": "implemented",
       "anchor": {
-        "id": "z_image_turbo:mlx:q4:base:base:z-image-mlx-independent-materialization-v4:imc-2284d75c08c2a13f1b7e",
+        "id": "z_image_turbo:mlx:q4:base:base:z-image-mlx-independent-materialization-v4:imc-bc730ba3201b870a4ad9",
         "tier": "q4",
-        "source": "config/memory-anchors.json#z_image_turbo:mlx:q4:base:base:z-image-mlx-independent-materialization-v4:imc-2284d75c08c2a13f1b7e",
+        "source": "config/memory-anchors.json#z_image_turbo:mlx:q4:base:base:z-image-mlx-independent-materialization-v4:imc-bc730ba3201b870a4ad9",
         "current": false,
         "currencyAttestation": null,
         "derivable": true
@@ -225190,7 +225327,7 @@
         "structural": [],
         "anchor": [
           {
-            "source": "config/memory-anchors.json#z_image_turbo:mlx:q4:base:base:z-image-mlx-independent-materialization-v4:imc-2284d75c08c2a13f1b7e"
+            "source": "config/memory-anchors.json#z_image_turbo:mlx:q4:base:base:z-image-mlx-independent-materialization-v4:imc-bc730ba3201b870a4ad9"
           }
         ]
       }
@@ -225250,9 +225387,9 @@
       },
       "implementation": "implemented",
       "anchor": {
-        "id": "z_image_turbo:mlx:q4:base:base:z-image-mlx-independent-materialization-v4:imc-2284d75c08c2a13f1b7e",
+        "id": "z_image_turbo:mlx:q4:base:base:z-image-mlx-independent-materialization-v4:imc-bc730ba3201b870a4ad9",
         "tier": "q4",
-        "source": "config/memory-anchors.json#z_image_turbo:mlx:q4:base:base:z-image-mlx-independent-materialization-v4:imc-2284d75c08c2a13f1b7e",
+        "source": "config/memory-anchors.json#z_image_turbo:mlx:q4:base:base:z-image-mlx-independent-materialization-v4:imc-bc730ba3201b870a4ad9",
         "current": false,
         "currencyAttestation": null,
         "derivable": true
@@ -225270,7 +225407,7 @@
         "structural": [],
         "anchor": [
           {
-            "source": "config/memory-anchors.json#z_image_turbo:mlx:q4:base:base:z-image-mlx-independent-materialization-v4:imc-2284d75c08c2a13f1b7e"
+            "source": "config/memory-anchors.json#z_image_turbo:mlx:q4:base:base:z-image-mlx-independent-materialization-v4:imc-bc730ba3201b870a4ad9"
           }
         ]
       }
@@ -225297,9 +225434,9 @@
       "strategyParameters": {},
       "implementation": "implemented",
       "anchor": {
-        "id": "z_image_turbo:mlx:q4:base:base:z-image-mlx-independent-materialization-v4:imc-2284d75c08c2a13f1b7e",
+        "id": "z_image_turbo:mlx:q4:base:base:z-image-mlx-independent-materialization-v4:imc-bc730ba3201b870a4ad9",
         "tier": "q4",
-        "source": "config/memory-anchors.json#z_image_turbo:mlx:q4:base:base:z-image-mlx-independent-materialization-v4:imc-2284d75c08c2a13f1b7e",
+        "source": "config/memory-anchors.json#z_image_turbo:mlx:q4:base:base:z-image-mlx-independent-materialization-v4:imc-bc730ba3201b870a4ad9",
         "current": false,
         "currencyAttestation": null,
         "derivable": true
@@ -225317,7 +225454,7 @@
         "structural": [],
         "anchor": [
           {
-            "source": "config/memory-anchors.json#z_image_turbo:mlx:q4:base:base:z-image-mlx-independent-materialization-v4:imc-2284d75c08c2a13f1b7e"
+            "source": "config/memory-anchors.json#z_image_turbo:mlx:q4:base:base:z-image-mlx-independent-materialization-v4:imc-bc730ba3201b870a4ad9"
           }
         ]
       }
@@ -225350,9 +225487,9 @@
       },
       "implementation": "implemented",
       "anchor": {
-        "id": "z_image_turbo:mlx:q4:base:base:z-image-mlx-independent-materialization-v4:imc-2284d75c08c2a13f1b7e",
+        "id": "z_image_turbo:mlx:q4:base:base:z-image-mlx-independent-materialization-v4:imc-bc730ba3201b870a4ad9",
         "tier": "q4",
-        "source": "config/memory-anchors.json#z_image_turbo:mlx:q4:base:base:z-image-mlx-independent-materialization-v4:imc-2284d75c08c2a13f1b7e",
+        "source": "config/memory-anchors.json#z_image_turbo:mlx:q4:base:base:z-image-mlx-independent-materialization-v4:imc-bc730ba3201b870a4ad9",
         "current": false,
         "currencyAttestation": null,
         "derivable": true
@@ -225370,7 +225507,7 @@
         "structural": [],
         "anchor": [
           {
-            "source": "config/memory-anchors.json#z_image_turbo:mlx:q4:base:base:z-image-mlx-independent-materialization-v4:imc-2284d75c08c2a13f1b7e"
+            "source": "config/memory-anchors.json#z_image_turbo:mlx:q4:base:base:z-image-mlx-independent-materialization-v4:imc-bc730ba3201b870a4ad9"
           }
         ]
       }
@@ -225420,9 +225557,9 @@
       },
       "implementation": "implemented",
       "anchor": {
-        "id": "z_image_turbo:mlx:q4:base:base:z-image-mlx-independent-materialization-v4:imc-2284d75c08c2a13f1b7e",
+        "id": "z_image_turbo:mlx:q4:base:base:z-image-mlx-independent-materialization-v4:imc-bc730ba3201b870a4ad9",
         "tier": "q4",
-        "source": "config/memory-anchors.json#z_image_turbo:mlx:q4:base:base:z-image-mlx-independent-materialization-v4:imc-2284d75c08c2a13f1b7e",
+        "source": "config/memory-anchors.json#z_image_turbo:mlx:q4:base:base:z-image-mlx-independent-materialization-v4:imc-bc730ba3201b870a4ad9",
         "current": false,
         "currencyAttestation": null,
         "derivable": true
@@ -225440,7 +225577,7 @@
         "structural": [],
         "anchor": [
           {
-            "source": "config/memory-anchors.json#z_image_turbo:mlx:q4:base:base:z-image-mlx-independent-materialization-v4:imc-2284d75c08c2a13f1b7e"
+            "source": "config/memory-anchors.json#z_image_turbo:mlx:q4:base:base:z-image-mlx-independent-materialization-v4:imc-bc730ba3201b870a4ad9"
           }
         ]
       }
@@ -225486,9 +225623,9 @@
       },
       "implementation": "implemented",
       "anchor": {
-        "id": "z_image_turbo:mlx:q4:base:base:z-image-mlx-independent-materialization-v4:imc-2284d75c08c2a13f1b7e",
+        "id": "z_image_turbo:mlx:q4:base:base:z-image-mlx-independent-materialization-v4:imc-bc730ba3201b870a4ad9",
         "tier": "q4",
-        "source": "config/memory-anchors.json#z_image_turbo:mlx:q4:base:base:z-image-mlx-independent-materialization-v4:imc-2284d75c08c2a13f1b7e",
+        "source": "config/memory-anchors.json#z_image_turbo:mlx:q4:base:base:z-image-mlx-independent-materialization-v4:imc-bc730ba3201b870a4ad9",
         "current": false,
         "currencyAttestation": null,
         "derivable": true
@@ -225506,7 +225643,7 @@
         "structural": [],
         "anchor": [
           {
-            "source": "config/memory-anchors.json#z_image_turbo:mlx:q4:base:base:z-image-mlx-independent-materialization-v4:imc-2284d75c08c2a13f1b7e"
+            "source": "config/memory-anchors.json#z_image_turbo:mlx:q4:base:base:z-image-mlx-independent-materialization-v4:imc-bc730ba3201b870a4ad9"
           }
         ]
       }
@@ -225566,9 +225703,9 @@
       },
       "implementation": "implemented",
       "anchor": {
-        "id": "z_image_turbo:mlx:q4:base:base:z-image-mlx-independent-materialization-v4:imc-2284d75c08c2a13f1b7e",
+        "id": "z_image_turbo:mlx:q4:base:base:z-image-mlx-independent-materialization-v4:imc-bc730ba3201b870a4ad9",
         "tier": "q4",
-        "source": "config/memory-anchors.json#z_image_turbo:mlx:q4:base:base:z-image-mlx-independent-materialization-v4:imc-2284d75c08c2a13f1b7e",
+        "source": "config/memory-anchors.json#z_image_turbo:mlx:q4:base:base:z-image-mlx-independent-materialization-v4:imc-bc730ba3201b870a4ad9",
         "current": false,
         "currencyAttestation": null,
         "derivable": true
@@ -225586,7 +225723,7 @@
         "structural": [],
         "anchor": [
           {
-            "source": "config/memory-anchors.json#z_image_turbo:mlx:q4:base:base:z-image-mlx-independent-materialization-v4:imc-2284d75c08c2a13f1b7e"
+            "source": "config/memory-anchors.json#z_image_turbo:mlx:q4:base:base:z-image-mlx-independent-materialization-v4:imc-bc730ba3201b870a4ad9"
           }
         ]
       }
@@ -225613,9 +225750,9 @@
       "strategyParameters": {},
       "implementation": "implemented",
       "anchor": {
-        "id": "z_image_turbo:mlx:q4:base:base:z-image-mlx-independent-materialization-v4:imc-2284d75c08c2a13f1b7e",
+        "id": "z_image_turbo:mlx:q4:base:base:z-image-mlx-independent-materialization-v4:imc-bc730ba3201b870a4ad9",
         "tier": "q4",
-        "source": "config/memory-anchors.json#z_image_turbo:mlx:q4:base:base:z-image-mlx-independent-materialization-v4:imc-2284d75c08c2a13f1b7e",
+        "source": "config/memory-anchors.json#z_image_turbo:mlx:q4:base:base:z-image-mlx-independent-materialization-v4:imc-bc730ba3201b870a4ad9",
         "current": false,
         "currencyAttestation": null,
         "derivable": true
@@ -225633,7 +225770,7 @@
         "structural": [],
         "anchor": [
           {
-            "source": "config/memory-anchors.json#z_image_turbo:mlx:q4:base:base:z-image-mlx-independent-materialization-v4:imc-2284d75c08c2a13f1b7e"
+            "source": "config/memory-anchors.json#z_image_turbo:mlx:q4:base:base:z-image-mlx-independent-materialization-v4:imc-bc730ba3201b870a4ad9"
           }
         ]
       }
@@ -225660,9 +225797,9 @@
       "strategyParameters": {},
       "implementation": "implemented",
       "anchor": {
-        "id": "z_image_turbo:mlx:q4:base:base:z-image-mlx-independent-materialization-v4:imc-2284d75c08c2a13f1b7e",
+        "id": "z_image_turbo:mlx:q4:base:base:z-image-mlx-independent-materialization-v4:imc-bc730ba3201b870a4ad9",
         "tier": "q4",
-        "source": "config/memory-anchors.json#z_image_turbo:mlx:q4:base:base:z-image-mlx-independent-materialization-v4:imc-2284d75c08c2a13f1b7e",
+        "source": "config/memory-anchors.json#z_image_turbo:mlx:q4:base:base:z-image-mlx-independent-materialization-v4:imc-bc730ba3201b870a4ad9",
         "current": false,
         "currencyAttestation": null,
         "derivable": true
@@ -225680,7 +225817,7 @@
         "structural": [],
         "anchor": [
           {
-            "source": "config/memory-anchors.json#z_image_turbo:mlx:q4:base:base:z-image-mlx-independent-materialization-v4:imc-2284d75c08c2a13f1b7e"
+            "source": "config/memory-anchors.json#z_image_turbo:mlx:q4:base:base:z-image-mlx-independent-materialization-v4:imc-bc730ba3201b870a4ad9"
           }
         ]
       }
@@ -235303,7 +235440,10 @@
       "wan_2_2:wan2_2_ti2v_5b:candle:q8:video_bridge:none:resident"
     ],
     "wan_2_2_i2v_14b": [],
-    "wan_2_2_t2v_14b": [],
+    "wan_2_2_t2v_14b": [
+      "wan_2_2_t2v_14b:wan2_2_t2v_14b:candle:q4:text_to_video:lora:resident",
+      "wan_2_2_t2v_14b:wan2_2_t2v_14b:candle:q4:text_to_video:none:resident"
+    ],
     "wan_2_2_vace_fun_14b": [],
     "z_image": [
       "z_image:z_image_control:candle:bf16:text_to_image:control:bounded_attention",
