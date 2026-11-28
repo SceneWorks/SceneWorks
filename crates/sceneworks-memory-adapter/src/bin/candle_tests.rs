@@ -2534,3 +2534,57 @@ fn the_ltx25_load_plan_accepts_the_candle_twin_at_its_own_pin() {
 
 /// Serializes the tests that mutate the LTX-2.5 capture env.
 static LTX25_ENV_LOCK: std::sync::Mutex<()> = std::sync::Mutex::new(());
+
+/// A Krea staged deeper rung (tiledVae / chunkedAttention / streamedBlocks) carries
+/// `stageResidency: true` with no `sdxlEndpoint`. Its reference sweep must parse — the flag is a
+/// discrete composition, never a numeric axis — while the executed case keeps the boolean. Before
+/// the fix the flag reached the numeric sweep and every staged Krea cell exited with
+/// "fresh-reference strategy parameter stageResidency must be an unsigned integer".
+#[test]
+fn a_krea_staged_rung_sweep_excludes_stage_residency_without_an_sdxl_endpoint() {
+    for rung in ["tiledVae", "chunkedAttention", "streamedBlocks"] {
+        let request = json!({
+            "planned": {
+                "target": { "provider": KREA_ID, "tier": "bf16" },
+                "strategy": {
+                    "rung": rung,
+                    "parameters": {
+                        "stageResidency": true,
+                        "decodeTileEdge": 256,
+                        "decodeOverlap": 64,
+                        "attentionChunkSize": 8_388_608
+                    }
+                }
+            }
+        });
+        assert!(request.get("sdxlEndpoint").is_none());
+        let sweep = five_rung_reference_sweep(&request).expect("the staged rung parses");
+        let axes = sweep["axes"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .map(|axis| axis["parameter"].as_str().unwrap())
+            .collect::<Vec<_>>();
+        assert!(!axes.contains(&"stageResidency"), "{rung}: {axes:?}");
+        assert_eq!(axes.len(), 3, "{rung}: every numeric knob stays an axis");
+        assert_eq!(
+            sweep["cases"][0]["parameters"]["stageResidency"],
+            json!(true),
+            "{rung}: the executed case keeps the boolean"
+        );
+        assert_eq!(sweep["cases"][0]["parameters"]["decodeTileEdge"], 256);
+    }
+    // A plan without the flag is the unchanged numeric sweep; a non-boolean non-numeric knob is
+    // still refused.
+    let plain = json!({ "planned": { "strategy": { "parameters": { "decodeTileEdge": 256 } } } });
+    assert_eq!(
+        five_rung_reference_sweep(&plain).unwrap(),
+        protocol::reference_sweep(&plain, "passed").unwrap()
+    );
+    let bad = json!({ "planned": { "strategy": { "parameters": {
+        "stageResidency": true, "decodeTileEdge": "wide"
+    } } } });
+    assert!(five_rung_reference_sweep(&bad)
+        .unwrap_err()
+        .contains("decodeTileEdge"));
+}

@@ -734,6 +734,26 @@ pub(super) fn load_five_rung_generator(request: &Value) -> Result<LoadedFiveRung
     ))
 }
 
+/// The five-rung reference sweep. `stageResidency` names a discrete composition, not a numeric
+/// sweep axis, so it is stripped from the numeric axes whenever a plan carries it — the SDXL
+/// endpoint and every staged deeper rung (Krea's tiledVae, chunkedAttention and streamedBlocks
+/// cells set `stageResidency: true` with no `sdxlEndpoint`) — while the executed case keeps the
+/// full parameter set, boolean included.
+pub(super) fn five_rung_reference_sweep(request: &Value) -> Result<Value, String> {
+    let parameters = protocol::strategy_parameters(request)?;
+    if !parameters.contains_key("stageResidency") {
+        return protocol::reference_sweep(request, "passed");
+    }
+    let mut numeric_request = request.clone();
+    numeric_request["planned"]["strategy"]["parameters"]
+        .as_object_mut()
+        .ok_or("missing strategy parameters")?
+        .remove("stageResidency");
+    let mut sweep = protocol::reference_sweep(&numeric_request, "passed")?;
+    sweep["cases"][0]["parameters"] = json!(parameters);
+    Ok(sweep)
+}
+
 pub(super) fn run_five_rung_reference_loaded(
     request: &Value,
     provider_id: &str,
@@ -1040,20 +1060,7 @@ pub(super) fn run_five_rung_reference_loaded(
             "promotion-quality, negative-mutation, and lifecycle scenario suite"
         )
     };
-    // stageResidency names a discrete composition, not a numeric sweep axis. Keep its boolean
-    // in the executed case while the existing sweep schema describes numeric knobs only.
-    let sweep = if request.get("sdxlEndpoint").is_some() {
-        let mut numeric_request = request.clone();
-        numeric_request["planned"]["strategy"]["parameters"]
-            .as_object_mut()
-            .ok_or("missing endpoint strategy parameters")?
-            .remove("stageResidency");
-        let mut sweep = protocol::reference_sweep(&numeric_request, "passed")?;
-        sweep["cases"][0]["parameters"] = json!(protocol::strategy_parameters(request)?);
-        sweep
-    } else {
-        protocol::reference_sweep(request, "passed")?
-    };
+    let sweep = five_rung_reference_sweep(request)?;
     let mut fragment = protocol::plain_gated_fragment(
         request,
         execution_path,
