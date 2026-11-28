@@ -28271,16 +28271,10 @@ fn checkpoint_plan_sources_declared_components_from_the_plans_own_layers() {
 #[test]
 fn checkpoint_plan_family_truth_is_read_from_the_registered_adapter() {
     let id = "linked/root-test/x";
-    // The three families the MLX catalog registers adapters for, and the source shape each one's
-    // dialect table declares. The shapes differ (a single DiT file, a fused LDM checkpoint, a
-    // diffusers component directory), which is exactly why the route must not guess.
+    // Krea and SDXL exercise distinct source shapes declared by the registered dialects.
     for (family, expected) in [
         ("krea_2", gen_core::ImportedModelSource::TransformerFile),
         ("sdxl", gen_core::ImportedModelSource::FusedCheckpoint),
-        (
-            "mage-flow",
-            gen_core::ImportedModelSource::TransformerDirectory,
-        ),
     ] {
         let adapter = checkpoint_plan_adapter(family, id)
             .unwrap_or_else(|error| panic!("{family} must have a registered adapter: {error}"));
@@ -28293,15 +28287,16 @@ fn checkpoint_plan_family_truth_is_read_from_the_registered_adapter() {
             .unwrap_or_else(|error| panic!("{family} declares MLX eligible: {error}"));
     }
 
-    // A family this build registers no adapter for refuses BY NAME during planning, rather than
-    // reaching a loader or falling through to the procedural stub (E7).
-    let unknown = checkpoint_plan_adapter("wan-video", id)
-        .expect_err("an unregistered family must refuse, not resolve");
-    let message = unknown.to_string();
-    assert!(
-        message.contains("[checkpoint-plan:no-adapter-binding]") && message.contains("wan-video"),
-        "{message}"
-    );
+    // Retired and unregistered families are named in the refusal before any loader is reached.
+    for family in ["mage-flow", "wan-video"] {
+        let error = checkpoint_plan_adapter(family, id)
+            .expect_err("a family without a registered adapter must be refused");
+        let message = error.to_string();
+        assert!(
+            message.contains("[checkpoint-plan:no-adapter-binding]") && message.contains(family),
+            "{family}: {message}"
+        );
+    }
 
     // Backend eligibility is the ADAPTER's declaration, not "did a provider happen to bind". Today
     // every registered adapter declares the backend it was registered on, so the refusing case is
