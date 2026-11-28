@@ -2972,8 +2972,9 @@ test("macOS memory-strategy calibration dispatch is opt-in and secret-scoped", a
     /qwen_tier:\s+description:[^\n]+\s+required: false\s+type: choice\s+options:\s+- bf16\s+- q4\s+- q8\s+default: bf16/,
   );
   assert.match(
-    workflow,
-    /timeout-minutes: \$\{\{ github\.event_name == 'workflow_dispatch' && \(\(inputs\.run_memory_calibration && inputs\.provision_qwen_snapshot\) \|\| \(inputs\.run_five_rung_reference && inputs\.provision_z_image_snapshot\)\) && 240 \|\| github\.event_name == 'workflow_dispatch' && inputs\.run_five_rung_reference && 120 \|\| 45 \}\}/,
+    workflowJob(workflow, "nax-worker"),
+    /^ {4}timeout-minutes: 240$/m,
+    "native cold builds and explicit provisioning keep a finite four-hour budget",
   );
   assert.match(
     workflow,
