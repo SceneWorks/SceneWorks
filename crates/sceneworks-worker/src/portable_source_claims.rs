@@ -236,16 +236,71 @@ fn prove_registered_challenge_with(
     challenge: &PortableSourceChallenge,
     mut publish: impl FnMut(PortableSourceClaim),
 ) -> bool {
-    let mut proved = false;
+    let Ok(ledger) =
+        sceneworks_core::model_artifacts::portable_binding::portable_file_ledger_sha256(
+            &challenge.files,
+        )
+    else {
+        return false;
+    };
+    let proved = std::cell::Cell::new(false);
+    let matches = |kind: &str, id: &str, component: Option<&str>| {
+        !proved.get()
+            && sceneworks_core::portable_sources::registered_digest_claim_id(
+                kind, id, component, &ledger,
+            )
+            .is_ok_and(|candidate| candidate == challenge.source_id)
+    };
+    let mut matching_claim = |claim: PortableSourceClaim| {
+        if claim.source_id == challenge.source_id
+            && claim.files == challenge.files
+            && !proved.replace(true)
+        {
+            publish(claim);
+        }
+    };
     with_hash_permission(HashPermission::for_proof(&challenge.files), || {
-        collect_source_claims(settings, |claim| {
-            if !proved && claim.source_id == challenge.source_id && claim.files == challenge.files {
-                proved = true;
-                publish(claim);
+        let mut parts = challenge.source_id.split(':');
+        let kind = match (parts.next(), parts.next()) {
+            (Some("registered_digest"), Some(kind)) => kind,
+            _ => return,
+        };
+        match kind {
+            "model" | "model-bytes" | "component" | "control" => {
+                registered_model_digest_source_claims(settings, &matches, &mut matching_claim);
+                if proved.get() {
+                    return;
+                }
+                if kind == "control" {
+                    registered_priority_overlay_source_claims(
+                        settings,
+                        &matches,
+                        &mut matching_claim,
+                    );
+                } else if kind != "model-bytes" {
+                    external_base_source_claims(settings, &matches, &mut matching_claim);
+                }
             }
-        });
+            "lora" => {
+                registered_priority_overlay_source_claims(settings, &matches, &mut matching_claim);
+                if !proved.get() {
+                    registered_unreceipted_builtin_lora_source_claims(
+                        settings,
+                        &matches,
+                        &mut matching_claim,
+                    );
+                }
+                if !proved.get() {
+                    external_lora_source_claims(settings, &matches, &mut matching_claim);
+                }
+            }
+            "text-encoder" => {
+                registered_text_encoder_source_claims(settings, &matches, &mut matching_claim)
+            }
+            _ => {}
+        }
     });
-    proved
+    proved.get()
 }
 
 /// One complete verification pass on demand: every registered source is captured, hashing what
@@ -601,12 +656,16 @@ pub(crate) fn refresh_background_inventory(settings: Settings) {
                     #[cfg(test)]
                     let _fixture_cache_root = fixture_cache_root;
                     with_hash_permission(HashPermission::RecordedOnly, || {
-                        registered_priority_overlay_source_claims(&settings, |claim| {
-                            pending_inventory()
-                                .lock()
-                                .unwrap_or_else(std::sync::PoisonError::into_inner)
-                                .publish(claim);
-                        });
+                        registered_priority_overlay_source_claims(
+                            &settings,
+                            &all_registered_sources,
+                            |claim| {
+                                pending_inventory()
+                                    .lock()
+                                    .unwrap_or_else(std::sync::PoisonError::into_inner)
+                                    .publish(claim);
+                            },
+                        );
                     });
                 })
                 .await;
@@ -722,13 +781,23 @@ fn static_source_claims(settings: &Settings) -> Vec<PortableSourceClaim> {
     claims
 }
 
+type RegisteredSourceFilter<'a> = dyn Fn(&str, &str, Option<&str>) -> bool + 'a;
+
+fn all_registered_sources(_: &str, _: &str, _: Option<&str>) -> bool {
+    true
+}
+
 fn collect_source_claims(settings: &Settings, mut publish: impl FnMut(PortableSourceClaim)) {
     // Publish user/project overlays and explicitly receipted built-in LoRAs first so freshly
     // imported or installed adapters become admissible on the first heartbeat instead of waiting
     // behind multi-GiB unreceipted hub caches or `STATIC_SOURCE_IDS`.
-    registered_priority_overlay_source_claims(settings, &mut publish);
-    external_lora_source_claims(settings, &mut publish);
-    registered_unreceipted_builtin_lora_source_claims(settings, &mut publish);
+    registered_priority_overlay_source_claims(settings, &all_registered_sources, &mut publish);
+    external_lora_source_claims(settings, &all_registered_sources, &mut publish);
+    registered_unreceipted_builtin_lora_source_claims(
+        settings,
+        &all_registered_sources,
+        &mut publish,
+    );
     let empty = JsonObject::new();
     for source_id in STATIC_SOURCE_IDS {
         let captured = if OPERATOR_OVERRIDE_SOURCE_IDS.contains(source_id) {
@@ -747,30 +816,36 @@ fn collect_source_claims(settings: &Settings, mut publish: impl FnMut(PortableSo
         }
     }
     flux2_conversion_source_claims(settings, &mut publish);
+    registered_text_encoder_source_claims(settings, &all_registered_sources, &mut publish);
+    external_base_source_claims(settings, &all_registered_sources, &mut publish);
+    registered_model_digest_source_claims(settings, &all_registered_sources, &mut publish);
+    // Re-sweep priority overlays before `replace_scanned` so any adapter imported mid-scan stays
+    // in `scanned` (unchanged files hit `VerifiedSourceCache` without re-reading bytes).
+    registered_priority_overlay_source_claims(settings, &all_registered_sources, publish);
+}
+
+fn registered_text_encoder_source_claims(
+    settings: &Settings,
+    matches: &RegisteredSourceFilter,
+    mut publish: impl FnMut(PortableSourceClaim),
+) {
     for (model_id, path, is_file) in
         crate::text_encoder_selection::portable_registered_source_paths(settings)
     {
+        let id = format!("{model_id}:{}", if is_file { "file" } else { "directory" });
+        if !matches("text-encoder", &id, None) {
+            continue;
+        }
         if let Ok((_, files)) =
             selected_text_encoder_root_and_files(&source_store(settings), &path, is_file)
         {
             let mut claims = Vec::new();
-            append_registered_claim_files(
-                &mut claims,
-                "text-encoder",
-                &format!("{model_id}:{}", if is_file { "file" } else { "directory" }),
-                None,
-                files,
-            );
+            append_registered_claim_files(&mut claims, "text-encoder", &id, None, files);
             for claim in claims {
                 publish(claim);
             }
         }
     }
-    external_base_source_claims(settings, &mut publish);
-    registered_model_digest_source_claims(settings, &mut publish);
-    // Re-sweep priority overlays before `replace_scanned` so any adapter imported mid-scan stays
-    // in `scanned` (unchanged files hit `VerifiedSourceCache` without re-reading bytes).
-    registered_priority_overlay_source_claims(settings, publish);
 }
 
 /// Advertise the operator's externally scanned ComfyUI base models (SW-7030,
@@ -782,7 +857,11 @@ fn collect_source_claims(settings: &Settings, mut publish: impl FnMut(PortableSo
 /// component. The assembly scan is shared with the API through
 /// `sceneworks_core::external_base_models`, so both sides assign the same id
 /// to the same tree.
-fn external_base_source_claims(settings: &Settings, publish: &mut impl FnMut(PortableSourceClaim)) {
+fn external_base_source_claims(
+    settings: &Settings,
+    matches: &RegisteredSourceFilter,
+    publish: &mut impl FnMut(PortableSourceClaim),
+) {
     if settings.external_model_roots.is_empty() {
         return;
     }
@@ -793,6 +872,7 @@ fn external_base_source_claims(settings: &Settings, publish: &mut impl FnMut(Por
         };
         if let Some(anchor) = row
             .get("installedPath")
+            .filter(|_| matches("model", id, None))
             .and_then(serde_json::Value::as_str)
             .and_then(|path| confine_managed_path(settings, Path::new(path)))
         {
@@ -800,6 +880,10 @@ fn external_base_source_claims(settings: &Settings, publish: &mut impl FnMut(Por
         }
         if let Some(components) = row.get("components").and_then(serde_json::Value::as_array) {
             for (index, component) in components.iter().enumerate() {
+                let key = format!("components/{index}");
+                if !matches("component", id, Some(&key)) {
+                    continue;
+                }
                 let Some(confined) = component
                     .get("path")
                     .and_then(serde_json::Value::as_str)
@@ -812,7 +896,7 @@ fn external_base_source_claims(settings: &Settings, publish: &mut impl FnMut(Por
                     &mut claims,
                     "component",
                     id,
-                    Some(&format!("components/{index}")),
+                    Some(&key),
                     &confined,
                 );
             }
@@ -899,12 +983,19 @@ pub(crate) fn registered_external_base_path(
 /// `normalize_app_managed_lora_path` before its bytes are hashed, exactly like
 /// manifest-backed adapters. This runs regardless of `config_dir`: external
 /// roots come from the process environment, never from a manifest.
-fn external_lora_source_claims(settings: &Settings, publish: &mut impl FnMut(PortableSourceClaim)) {
+fn external_lora_source_claims(
+    settings: &Settings,
+    matches: &RegisteredSourceFilter,
+    publish: &mut impl FnMut(PortableSourceClaim),
+) {
     if settings.external_model_roots.is_empty() {
         return;
     }
     let mut claims = Vec::new();
     for (id, path) in external_lora_entries(settings) {
+        if !matches("lora", &id, None) {
+            continue;
+        }
         let Ok(confined) = crate::paths::normalize_app_managed_lora_path(settings, &path) else {
             continue;
         };
@@ -1015,13 +1106,14 @@ fn registered_digest_source_claims(
     settings: &Settings,
     mut publish: impl FnMut(PortableSourceClaim),
 ) {
-    registered_priority_overlay_source_claims(settings, &mut publish);
-    registered_model_digest_source_claims(settings, &mut publish);
-    registered_unreceipted_builtin_lora_source_claims(settings, publish);
+    registered_priority_overlay_source_claims(settings, &all_registered_sources, &mut publish);
+    registered_model_digest_source_claims(settings, &all_registered_sources, &mut publish);
+    registered_unreceipted_builtin_lora_source_claims(settings, &all_registered_sources, publish);
 }
 
 fn registered_model_digest_source_claims(
     settings: &Settings,
+    matches: &RegisteredSourceFilter,
     mut publish: impl FnMut(PortableSourceClaim),
 ) {
     if settings.config_dir.as_os_str().is_empty() {
@@ -1031,13 +1123,43 @@ fn registered_model_digest_source_claims(
     let manifests = settings.config_dir.join("manifests");
     let checkpoint_plans =
         sceneworks_core::checkpoint_plan_store::CheckpointPlanStore::open(&settings.data_dir);
-    let roots = crate::paths::allowed_model_roots(settings).unwrap_or_default();
+    let mut roots = None;
     for model in catalog_records(&manifests.join("user.models.jsonc"), "models") {
         let Some(id) = model.get("id").and_then(serde_json::Value::as_str) else {
             continue;
         };
+        if let Some(checkpoint_id) = model
+            .pointer("/importPlan/checkpointId")
+            .and_then(serde_json::Value::as_str)
+            .filter(|_| matches("model-bytes", id, None))
+        {
+            // Only the trusted plan store may expose a linked library layer. It verifies the
+            // approved root, compiled plan, and source bytes before availability is advertised.
+            if let Ok(resolved) = resolve_checkpoint_plan(&checkpoint_plans, checkpoint_id) {
+                for layer in resolved.layers {
+                    if let Ok(files) =
+                        capture_registered_files(&source_store(settings), &layer.path)
+                    {
+                        // The same bytes may have another linked root ID or filename on a
+                        // different host. The private plan binds each logical layer; availability
+                        // advertises canonical file content for this registered model ID.
+                        append_registered_model_bytes(&mut claims, id, &files);
+                    }
+                }
+                for claim in claims.drain(..) {
+                    publish(claim);
+                }
+            }
+        }
         let mut captured = std::collections::BTreeMap::<PathBuf, Vec<PortableArtifactFile>>::new();
         for (key, path) in registered_model_locators(&model) {
+            if !matches("model", id, None)
+                && !matches("control", id, None)
+                && !matches("component", id, Some(&key))
+                && !matches("model-bytes", id, None)
+            {
+                continue;
+            }
             if let Ok(path) = crate::paths::normalize_app_managed_model_entry_path(
                 settings,
                 &path,
@@ -1046,7 +1168,10 @@ fn registered_model_digest_source_claims(
                 let files = if let Some(files) = captured.get(&path) {
                     Some(files.clone())
                 } else {
-                    capture_registered_files_with_roots(&source_store(settings), &path, &roots)
+                    let roots = roots.get_or_insert_with(|| {
+                        crate::paths::allowed_model_roots(settings).unwrap_or_default()
+                    });
+                    capture_registered_files_with_roots(&source_store(settings), &path, roots)
                         .ok()
                         .inspect(|files| {
                             captured.insert(path.clone(), files.clone());
@@ -1069,30 +1194,11 @@ fn registered_model_digest_source_claims(
                 publish(claim);
             }
         }
-        if let Some(checkpoint_id) = model
-            .pointer("/importPlan/checkpointId")
-            .and_then(serde_json::Value::as_str)
-        {
-            // Only the trusted plan store may expose a linked library layer. It verifies the
-            // approved root, compiled plan, and source bytes before availability is advertised.
-            if let Ok(resolved) = resolve_checkpoint_plan(&checkpoint_plans, checkpoint_id) {
-                for layer in resolved.layers {
-                    if let Ok(files) =
-                        capture_registered_files(&source_store(settings), &layer.path)
-                    {
-                        // The same bytes may have another linked root ID or filename on a
-                        // different host. The private plan binds each logical layer; availability
-                        // advertises canonical file content for this registered model ID.
-                        append_registered_model_bytes(&mut claims, id, &files);
-                    }
-                }
-                for claim in claims.drain(..) {
-                    publish(claim);
-                }
-            }
-        }
     }
     for id in converted_builtin_model_ids() {
+        if !matches("model", &id, None) {
+            continue;
+        }
         let Some(root) = registered_converted_builtin_model_root(settings, &id) else {
             continue;
         };
@@ -1116,6 +1222,7 @@ fn builtin_lora_has_download_receipt(settings: &Settings, id: &str) -> bool {
 
 fn registered_priority_overlay_source_claims(
     settings: &Settings,
+    matches: &RegisteredSourceFilter,
     mut publish: impl FnMut(PortableSourceClaim),
 ) {
     if settings.config_dir.as_os_str().is_empty() {
@@ -1134,6 +1241,9 @@ fn registered_priority_overlay_source_claims(
             let Some(id) = lora.get("id").and_then(serde_json::Value::as_str) else {
                 continue;
             };
+            if !matches("lora", id, None) {
+                continue;
+            }
             let Some(path) = sceneworks_core::lora_family::adapter_record_path(&lora) else {
                 continue;
             };
@@ -1162,6 +1272,9 @@ fn registered_priority_overlay_source_claims(
                 let Some(id) = link.get("id").and_then(serde_json::Value::as_str) else {
                     continue;
                 };
+                if !matches("lora", id, None) {
+                    continue;
+                }
                 if let Some(path) = character_lora_copy_path(settings, project_path, link) {
                     append_registered_claim(settings, &mut claims, "lora", id, None, &path);
                 }
@@ -1176,6 +1289,9 @@ fn registered_priority_overlay_source_claims(
             let Some(id) = overlay.get("id").and_then(serde_json::Value::as_str) else {
                 continue;
             };
+            if !matches("control", id, None) {
+                continue;
+            }
             let Some(path) = control_overlay_entry_file(settings, &manifest, &overlay) else {
                 continue;
             };
@@ -1189,6 +1305,9 @@ fn registered_priority_overlay_source_claims(
         let Some(id) = lora.get("id").and_then(serde_json::Value::as_str) else {
             continue;
         };
+        if !matches("lora", id, None) {
+            continue;
+        }
         if !builtin_lora_has_download_receipt(settings, id) {
             continue;
         }
@@ -1203,6 +1322,7 @@ fn registered_priority_overlay_source_claims(
 
 fn registered_unreceipted_builtin_lora_source_claims(
     settings: &Settings,
+    matches: &RegisteredSourceFilter,
     mut publish: impl FnMut(PortableSourceClaim),
 ) {
     if settings.config_dir.as_os_str().is_empty() {
@@ -1214,6 +1334,9 @@ fn registered_unreceipted_builtin_lora_source_claims(
         let Some(id) = lora.get("id").and_then(serde_json::Value::as_str) else {
             continue;
         };
+        if !matches("lora", id, None) {
+            continue;
+        }
         if builtin_lora_has_download_receipt(settings, id) {
             continue;
         }
@@ -2466,6 +2589,16 @@ mod tests {
             .unwrap(),
             files,
         };
+        let unrelated = settings.data_dir.join("unrelated.safetensors");
+        std::fs::write(&unrelated, transformer).unwrap();
+        let manifest = settings.config_dir.join("manifests/user.models.jsonc");
+        let mut catalog: serde_json::Value =
+            serde_json::from_slice(&std::fs::read(&manifest).unwrap()).unwrap();
+        catalog["models"].as_array_mut().unwrap().insert(
+            0,
+            json!({"id":"unrelated", "type":"image", "installedPath": unrelated}),
+        );
+        std::fs::write(&manifest, catalog.to_string()).unwrap();
         let mut published = Vec::new();
         assert!(
             prove_registered_challenge_with(&settings, &challenge, |claim| published.push(claim)),
@@ -2477,6 +2610,13 @@ mod tests {
             "exactly the challenged claim is published"
         );
         assert_eq!(published[0].source_id, challenge.source_id);
+        assert_eq!(
+            sceneworks_core::verified_source_cache::read_counts::of(
+                &std::fs::canonicalize(unrelated).unwrap(),
+            ),
+            0,
+            "a same-size unrelated checkpoint must not be read for this challenge"
+        );
     }
 
     /// A challenge for a source whose last attempt is running or cooling down is left pending —
@@ -3784,7 +3924,9 @@ mod tests {
         // Scope to the external-LoRA pass: the full inventory also hashes any
         // real weights installed on the host for unrelated static sources.
         let mut claims = Vec::new();
-        external_lora_source_claims(&settings, &mut |claim| claims.push(claim));
+        external_lora_source_claims(&settings, &all_registered_sources, &mut |claim| {
+            claims.push(claim)
+        });
         let ledger =
             sceneworks_core::model_artifacts::portable_binding::portable_file_ledger_sha256(
                 &frozen,
@@ -3855,7 +3997,9 @@ mod tests {
         )
         .unwrap();
         let mut claims = Vec::new();
-        external_base_source_claims(&settings, &mut |claim| claims.push(claim));
+        external_base_source_claims(&settings, &all_registered_sources, &mut |claim| {
+            claims.push(claim)
+        });
         assert!(
             claims
                 .iter()

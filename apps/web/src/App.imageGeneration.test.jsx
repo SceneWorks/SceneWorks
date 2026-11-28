@@ -87,6 +87,9 @@ describe("SceneWorks app shell", () => {
       document.body.querySelector(".image-studio form").requestSubmit();
     });
 
+    const submit = container.querySelector(".studio-generate");
+    expect(submit.textContent).toContain("Preparing model…");
+    expect(submit.disabled).toBe(true);
     expect(createImageJob).toHaveBeenCalledTimes(1);
 
     await act(async () => {
@@ -94,6 +97,7 @@ describe("SceneWorks app shell", () => {
     });
     await settle();
 
+    expect(submit.textContent).toContain("Generate");
     expect(onLocalJobCreated).toHaveBeenCalledWith({ id: "image-job-1" });
   });
 

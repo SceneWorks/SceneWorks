@@ -55,6 +55,12 @@ pub(crate) struct PortableSourceChallenge {
 }
 
 const SOURCE_CHALLENGE_TIMEOUT: Duration = Duration::from_secs(3 * 60);
+// The initial capture can block in a filesystem call before there is a worker challenge.
+const SOURCE_CAPTURE_TIMEOUT: Duration = Duration::from_secs(5 * 60);
+
+fn source_capture_timeout() -> ApiError {
+    incomplete("Model-file verification timed out. Check that the model library is reachable, then retry Generate.")
+}
 
 /// Preserve authored syntax for omission-sensitive source choices, then bind execution choices
 /// only from the shared resolver's owner-issued effective request.
@@ -1287,15 +1293,19 @@ pub(crate) async fn capture_portable_model_binding(
 ) -> Result<Option<PortableJobBinding>, ApiError> {
     crate::models::ensure_payload_run_licenses_acknowledged(state, job_type, payload).await?;
     let requests = SourceProofRequests::default();
-    let first = capture_portable_model_binding_inner(
-        state,
-        job_type,
-        payload,
-        requested_gpu,
-        None,
-        Some(&requests),
+    let first = tokio::time::timeout(
+        SOURCE_CAPTURE_TIMEOUT,
+        capture_portable_model_binding_inner(
+            state,
+            job_type,
+            payload,
+            requested_gpu,
+            None,
+            Some(&requests),
+        ),
     )
-    .await;
+    .await
+    .map_err(|_| source_capture_timeout())?;
     finish_with_on_demand_source_proof(state, &requests, first, || {
         capture_portable_model_binding_inner(state, job_type, payload, requested_gpu, None, None)
     })
@@ -1321,21 +1331,24 @@ where
         Err(error) if is_incomplete_source_refusal(error) && !requests.is_empty() => {}
         _ => return first,
     }
-    let _capacity = state
-        .portable_source_probe_slots
-        .clone()
-        .acquire_owned()
-        .await
-        .map_err(|_| incomplete("local source proof capacity is closed"))?;
-    let (challenges, workers) = issue_source_proof_challenges(state, requests);
     let deadline = Instant::now() + SOURCE_CHALLENGE_TIMEOUT;
+    let _capacity = tokio::time::timeout_at(
+        deadline.into(),
+        state.portable_source_probe_slots.clone().acquire_owned(),
+    )
+    .await
+    .map_err(|_| source_capture_timeout())?
+    .map_err(|_| incomplete("local source proof capacity is closed"))?;
+    let (challenges, workers) = issue_source_proof_challenges(state, requests);
     let mut answered_at: Option<Instant> = None;
     // Each asked worker's heartbeat count when the last answer arrived.
     let mut heartbeats_at_answer = None;
     let mut settled = false;
     let outcome = loop {
         tokio::time::sleep(Duration::from_secs(1)).await;
-        let attempt = retry().await;
+        let Ok(attempt) = tokio::time::timeout_at(deadline.into(), retry()).await else {
+            break Err(source_capture_timeout());
+        };
         if !matches!(&attempt, Err(error) if is_incomplete_source_refusal(error)) {
             break attempt;
         }

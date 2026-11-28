@@ -105,6 +105,15 @@ const REVIEWED_CANDIDATES = [
     "5473ca1414e2e886c562fff6e9085853d3d52ac50c52c8c2e8a42750d4656d6b",
     "a5ce0fc14c82e819d6f7394e7567b2f764e835854cbc9e7af69c1835af7df047",
   ]],
+  // SW-7306 reuses the checkpoint plan and loader proofs for the same frozen source bytes.
+  // Admission now bounds the wait for source proof. These fingerprints record the reviewed
+  // implementation; the paired benchmark keeps its existing baseline and repair inputs.
+  ["ae6b15093e4bdb7f41c69b2ce44d534f0165f580", [
+    "327eac227c77f4fa31eb2acc980ebd52d0556f500b3c421285f99f605bdf57eb",
+    REPAIR_SHA256[1],
+    "5473ca1414e2e886c562fff6e9085853d3d52ac50c52c8c2e8a42750d4656d6b",
+    "70a958de82e4f0bf3a8e53a15cf415325ad9bda3215d21c49d0ad198aa432c19",
+  ]],
 ];
 
 async function readSource(root, file) {
