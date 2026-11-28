@@ -1339,6 +1339,7 @@ pub fn source_file_sha256_with_check(
 #[derive(Clone, Debug)]
 pub struct CheckpointPlanStore {
     root: PathBuf,
+    verified_sources: crate::verified_source_cache::VerifiedSourceCache,
     /// Both derived from the data dir in [`Self::open`], never supplied by a caller: the tree
     /// `remove_managed` may delete from cannot be steered by any argument.
     installs_root: PathBuf,
@@ -1351,6 +1352,9 @@ impl CheckpointPlanStore {
     pub fn open(data_dir: &Path) -> Self {
         Self {
             root: data_dir.join(CHECKPOINTS_DIR),
+            verified_sources: crate::verified_source_cache::VerifiedSourceCache::for_data_dir(
+                data_dir,
+            ),
             installs_root: data_dir.join(MANAGED_INSTALLS_RELATIVE_DIR),
             staging_root: data_dir.join(MANAGED_STAGING_RELATIVE_DIR),
             clock: StoreClockV1::SYSTEM,
@@ -2669,6 +2673,17 @@ impl CheckpointPlanStore {
                     .stamps
                     .insert(layer.layer_id.clone(), verified_stamp);
                 refreshed = true;
+            }
+            // API admission and worker claims use this same digest under a canonical path.
+            // Reuse the verification this plan just resolved instead of hashing its layers again.
+            if let (Some(stamp), Ok(digest)) = (
+                bindings.stamps.get(&layer.layer_id),
+                layer.source.content_digest(),
+            ) {
+                let digest = format!("sha256:{}", digest.trim_start_matches("sha256:"));
+                let _ = self
+                    .verified_sources
+                    .record_verified_stamp(&path, &digest, stamp);
             }
             checking.checked(index + 1, Some(plan.layers.len()));
             layers.push(ResolvedLayerV1 {
