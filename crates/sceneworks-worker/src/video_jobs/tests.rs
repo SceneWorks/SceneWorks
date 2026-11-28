@@ -23845,7 +23845,7 @@ fn candle_scail2_packed_tiers_bind_the_os_candle_twin_row() {
         .join("c0ffee0000000000000000000000000000000002")
         .join("q4");
     std::fs::create_dir_all(&snapshot).unwrap();
-    for file in runtime_cuda::providers::scail2::SHARED_TIER_FILES {
+    for file in runtime_cuda::converters::scail2::SHARED_TIER_FILES {
         std::fs::write(snapshot.join(file), b"").unwrap();
     }
     // The twin's real marker: GGML block storage, no MLX group size.
