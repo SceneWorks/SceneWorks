@@ -88,8 +88,9 @@ impl TierRoots {
     }
 
     /// Roots for a constant-bound consumer, read off the shipped builtin entry for `model_id`
-    /// (the Candle ComfyUI lanes, which carry no catalog entry of their own).
-    #[cfg(all(not(target_os = "macos"), feature = "backend-candle"))]
+    /// (the Candle ComfyUI lanes, which carry no catalog entry of their own, and the native-lane
+    /// FLUX.2 VAE anchor, which on macOS resolves the MLX rows and never the twin).
+    #[cfg(native_lane)]
     pub(crate) fn for_builtin(
         data_dir: &Path,
         model_id: &str,
