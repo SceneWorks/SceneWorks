@@ -87,6 +87,38 @@ mod tests {
     use serde_json::json;
 
     #[test]
+    fn every_loop_tier_admits_the_catalog_pinned_mtp_component() {
+        let entry = Value::Object(
+            crate::builtin_manifests::builtin_model_entry(MODEL_ID)
+                .unwrap()
+                .clone(),
+        );
+        for platform in ["windows", "linux", "macos"] {
+            for tier in TIERS {
+                assert!(download(&entry, platform, tier).is_some());
+                let closure =
+                    crate::model_artifacts::artifact_selection::selected_model_artifact_closure(
+                        &entry,
+                        platform,
+                        Some(tier),
+                    );
+                let rows = closure["downloads"].as_array().unwrap();
+                let heads: Vec<_> = rows
+                    .iter()
+                    .filter(|row| row["componentId"] == "mtp_head")
+                    .collect();
+                assert_eq!(heads.len(), 1, "{platform}/{tier}");
+                assert_eq!(heads[0]["repo"], MODEL_REPO);
+                assert_eq!(
+                    heads[0]["revision"],
+                    "3e1ba6e8ac98090f9f7c03a55f26269eb3850fb6"
+                );
+                assert_eq!(heads[0]["files"], json!(["config.json", "mtp.safetensors"]));
+            }
+        }
+    }
+
+    #[test]
     fn loop_variant_selection_requires_one_published_exact_platform_tier() {
         let entry = json!({
             "id": MODEL_ID,

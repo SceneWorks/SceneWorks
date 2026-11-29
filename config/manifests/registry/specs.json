@@ -68965,6 +68965,22 @@
           "repo": "sensenova/SenseNova-Loop-9B",
           "revision": "3e1ba6e8ac98090f9f7c03a55f26269eb3850fb6",
           "variant": "bf16"
+        },
+        {
+          "coRequisite": true,
+          "componentId": "mtp_head",
+          "estimatedSizeBytes": 486586559,
+          "files": [
+            "config.json",
+            "mtp.safetensors"
+          ],
+          "footprint": {
+            "diskSizeBytes": 486586559
+          },
+          "license": "Apache-2.0",
+          "provider": "huggingface",
+          "repo": "sensenova/SenseNova-Loop-9B",
+          "revision": "3e1ba6e8ac98090f9f7c03a55f26269eb3850fb6"
         }
       ],
       "family": "vision-caption",

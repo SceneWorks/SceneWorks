@@ -333,10 +333,14 @@ async fn run_training_caption_job_using(
         json!({ "jobId": job.id, "engine": engine }),
     );
     let blocking = if loop_model {
-        let spec = gen_core::core_llm::LoadSpec {
-            source: weights_dir.to_string_lossy().into_owned(),
-            ..Default::default()
-        };
+        let spec = crate::loop_utility::with_mtp_head(
+            gen_core::core_llm::LoadSpec {
+                source: weights_dir.to_string_lossy().into_owned(),
+                ..Default::default()
+            },
+            &settings.data_dir,
+            &job.payload,
+        );
         crate::load_progress::spawn(crate::refine_model_cache::with_cached_refiner(
             spec,
             crate::loop_utility::requirements(),
@@ -545,6 +549,7 @@ fn loop_caption(
         seed: sampling.seed,
         cancel,
         thinking: ThinkingMode::Disabled,
+        speculative: Some(gen_core::core_llm::Speculative::Auto),
         ..Default::default()
     };
     let output = crate::load_progress::generate_text(refiner, &request, &mut |event| {

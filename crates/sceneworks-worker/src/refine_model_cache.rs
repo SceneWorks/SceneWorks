@@ -17,7 +17,7 @@
 //! (`SCENEWORKS_GENERATOR_CACHE_IDLE_SECONDS`, default 300 s), so the two caches age out together and
 //! a single setting bounds resident model memory across both lanes.
 
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 use std::sync::{mpsc, OnceLock};
 use std::thread;
 use std::time::Duration;
@@ -64,6 +64,7 @@ pub(crate) struct RefineModelCacheKey {
     /// draft is not the model a load naming it asks for.
     draft_source: Option<String>,
     draft_quantize: Option<Quantize>,
+    mtp_head: Option<(String, Fingerprint)>,
     vision: bool,
     video: bool,
     constraints: Vec<Constraint>,
@@ -79,6 +80,10 @@ impl RefineModelCacheKey {
             quantize: spec.quantize,
             draft_source: spec.draft_source.clone(),
             draft_quantize: spec.draft_quantize,
+            mtp_head: spec
+                .mtp_head_source
+                .as_ref()
+                .map(|source| (source.clone(), Fingerprint::of(Path::new(source)))),
             vision: reqs.vision,
             video: reqs.video,
             constraints: reqs.constraints.clone(),
@@ -416,6 +421,22 @@ pub(crate) mod tests {
             base,
             RefineModelCacheKey::new(&q4, &ModelRequirements::default())
         );
+    }
+
+    #[test]
+    fn cache_key_distinguishes_optional_mtp_heads() {
+        let requirements = ModelRequirements::default();
+        let plain = spec("/models/loop");
+        let mut with_head = plain.clone();
+        with_head.mtp_head_source = Some("/models/loop-head".to_owned());
+        assert_ne!(
+            RefineModelCacheKey::new(&plain, &requirements),
+            RefineModelCacheKey::new(&with_head, &requirements)
+        );
+        let same = RefineModelCacheKey::new(&with_head, &requirements);
+        assert_eq!(same, RefineModelCacheKey::new(&with_head, &requirements));
+        with_head.mtp_head_source = Some("/models/other-head".to_owned());
+        assert_ne!(same, RefineModelCacheKey::new(&with_head, &requirements));
     }
 
     // A snapshot re-converted/re-imported at the SAME path (new bytes → new dir mtime/size) must
