@@ -688,8 +688,27 @@ jobs:
           fi
           printf '%s\n' "SDKROOT=$sdkroot" "MACOSX_DEPLOYMENT_TARGET=$deployment" \
             "MAC_PACKAGE_OUTPUT=$RUNNER_TEMP/cv-macos-package-$GITHUB_RUN_ID-$GITHUB_RUN_ATTEMPT" >> "$GITHUB_ENV"
-      - name: Select the provisioned arm64 CPython 3.12
-        run: bash scripts/select-cv-python.sh
+      - name: Select or provision arm64 CPython 3.12 for packaging
+        run: |
+          set -euo pipefail
+          # A listener's service PATH can omit Homebrew even when Python is provisioned.
+          for py in "$(command -v python3.12 || true)" /opt/homebrew/bin/python3.12 /usr/local/bin/python3.12; do # dev-host: allow-path existing Homebrew interpreter locations
+            if [[ "$py" == /* && -x "$py" ]] && "$py" -I -B -c 'import platform, sys; sys.exit(not (sys.implementation.name == "cpython" and sys.version_info[:2] == (3, 12) and sys.platform == "darwin" and platform.machine() == "arm64"))'; then
+              PATH="$(dirname "$py"):$PATH" bash scripts/select-cv-python.sh
+              exit 0
+            fi
+          done
+
+          # The immutable archive is relocatable and needs no host installer or shared toolcache.
+          root="$(mktemp -d "$RUNNER_TEMP/cv-package-python.XXXXXX")"
+          archive="$root/python.tar.gz"
+          url='https://github.com/astral-sh/python-build-standalone/releases/download/20261124/cpython-3.12.16%2B20261124-aarch64-apple-darwin-install_only.tar.gz'
+          sha256='431b99a9c2cdd37ad9b06e425be0e520d2dbce0552abe454257abef592fe3634'
+          curl --fail --silent --show-error --location --proto '=https' --proto-redir '=https' --retry 3 --connect-timeout 15 --max-time 180 --output "$archive" "$url"
+          printf '%s  %s\n' "$sha256" "$archive" | shasum -a 256 -c -
+          tar -xzf "$archive" -C "$root"
+          rm "$archive"
+          PATH="$root/python/bin:$PATH" bash scripts/select-cv-python.sh
       - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
         with:
           node-version: "22"
