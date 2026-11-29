@@ -21,7 +21,7 @@ To start as soon as one package is ready, set `platform` in `installed_inputs` t
 
 By default the requested package producers must match `source_sha`. To reuse packages from an earlier commit, include their common full commit as `packageSha` in `installed_inputs`. The job compares it with the dispatch commit in the same repository. It accepts changes only to the CV validation workflow and the individually listed installed-witness files in `installed-inputs.mjs`. The source receipt records both commits and the changed paths.
 
-Each artifact must come from a manual SceneWorks run. Use the independent qualification run's exact artifact, including its frozen model decision, corpus and category counts. The dispatch checks those counts against the launch targets and uses the corpus manifest committed at the tested revision.
+Each artifact must come from a manual SceneWorks run. Use the independent qualification run's exact artifact, including its frozen model decision, corpus and category counts. The dispatch checks those counts against the launch targets and uses the corpus manifest committed at the tested revision. It verifies the qualification receipt against the inference pin from that run's exact source commit and verifies the installed app against the current dispatch pin.
 
 Prepare the fixture artifact in a same-repository manual workflow after qualification. Its root must contain `fixture.json` and the files named in it. Follow the [installed WebView fixture contract](../../apps/desktop/docs/installed-image-analysis-acceptance.md) for score references, tolerances, encoded files and model metadata. Add this object to the fixture JSON so a fixture prepared for a different scorer fails before installation.
 

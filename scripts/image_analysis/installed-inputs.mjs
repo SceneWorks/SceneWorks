@@ -126,6 +126,18 @@ export async function resolvePrecisionFixture(request, resolveArtifact) {
   return fixture;
 }
 
+export async function resolveQualificationInference(sourceSha, readRepository) {
+  assert.match(sourceSha, sha);
+  const file = await readRepository(`contents/Cargo.lock?ref=${sourceSha}`);
+  assert.equal(file.path, "Cargo.lock");
+  assert.equal(file.type, "file");
+  assert.equal(file.encoding, "base64");
+  assert.ok(typeof file.content === "string" && file.content.length > 0);
+  const lock = Buffer.from(file.content, "base64");
+  assert.equal(lock.length, file.size, "incomplete qualification Cargo lock");
+  return lockedInferenceRevision(lock.toString("utf8"));
+}
+
 async function metadata(command) {
   const { INSTALLED_INPUTS, SOURCE_SHA, INFERENCE_SHA, GITHUB_REPOSITORY, GITHUB_SHA, RUNNER_OS } = process.env;
   const request = JSON.parse(INSTALLED_INPUTS);
@@ -169,6 +181,8 @@ async function metadata(command) {
   assert.equal(e4.digest, request.e4Digest);
   assert.equal(e4.workflow, ".github/workflows/cv-provider-validation.yml");
   assert.equal(e4.name, `image-analysis-${profile}-${e4.runId}-${e4.attempt}`);
+  // The frozen scorer uses the two verified ONNX graphs, independent of the app's inference source.
+  e4.inferenceSha = await resolveQualificationInference(e4.sourceSha, readRepository);
   assert.equal(fixture.name, "installed-image-analysis-fixtures");
   assert.equal(fixture.digest, request.fixtureDigest);
   const sources = { package: app, e4, fixture };
@@ -235,7 +249,8 @@ async function preflight() {
   assert.equal(roots.length, 1, "expected one qualification report directory");
   const read = name => readFileSync(join(roots[0], name));
   const dispatch = JSON.parse(read("dispatch.json"));
-  for (const [key, expected] of Object.entries({ source_sha: sources.e4.sourceSha, inference_sha: sources.inferenceSha,
+  assert.match(sources.e4.inferenceSha, sha, "missing exact qualification inference revision");
+  for (const [key, expected] of Object.entries({ source_sha: sources.e4.sourceSha, inference_sha: sources.e4.inferenceSha,
     profile, run_id: sources.e4.runId, run_attempt: sources.e4.attempt, execution: "cpu", platform: "Linux",
     architecture: "X64", candidates: "mixture" })) assert.equal(dispatch[key], expected, `E4 dispatch ${key}`);
   const report = JSON.parse(read("global-report.json"));

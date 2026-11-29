@@ -1,6 +1,7 @@
 import assert from "node:assert/strict";
 import test from "node:test";
-import { packageChanges, resolveInstalledPackage, resolvePrecisionFixture, resolveSource, verifyGate } from "./installed-inputs.mjs";
+import { packageChanges, resolveInstalledPackage, resolvePrecisionFixture, resolveQualificationInference,
+  resolveSource, verifyGate } from "./installed-inputs.mjs";
 
 const revision = "a".repeat(40);
 const hash = "b".repeat(64);
@@ -22,6 +23,20 @@ test("source must belong to the exact same-repo manual run and commit", async ()
   artifact.expired = false;
   artifact.workflow_run.head_sha = "c".repeat(40);
   await assert.rejects(resolve);
+});
+
+test("the qualification inference revision comes from the exact producer lock", async () => {
+  const provenancePin = "c".repeat(40);
+  const lock = Buffer.from(`source = "git+https://github.com/SceneWorks/inference?rev=${provenancePin}#${provenancePin}"\n`);
+  const file = { path: "Cargo.lock", type: "file", encoding: "base64", content: lock.toString("base64"), size: lock.length };
+  const read = async path => {
+    assert.equal(path, `contents/Cargo.lock?ref=${revision}`);
+    return file;
+  };
+  assert.equal(await resolveQualificationInference(revision, read), provenancePin);
+  await assert.rejects(resolveQualificationInference("main", assert.fail));
+  await assert.rejects(resolveQualificationInference(revision, async () => ({ ...file, path: "Cargo.toml" })));
+  await assert.rejects(resolveQualificationInference(revision, async () => ({ ...file, size: file.size + 1 })));
 });
 
 test("installed platform selects only its exact package and default verifies both", async () => {
