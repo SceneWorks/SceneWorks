@@ -55,7 +55,7 @@ export function SimplePreview({
   });
   const audio = assetCanRenderAsAudio(asset);
   const title = assetCanRenderAsVideo(asset) ? "Clip" : audio ? "Audio" : "Image";
-  const favorite = Boolean(asset.status?.favorite);
+  const favorite = Boolean(displayedAsset.status?.favorite);
   const phone = breakpoint === "phone";
   const player = useAudioTakePlayer();
 
@@ -132,7 +132,7 @@ export function SimplePreview({
         <button aria-label="Close preview" className="su-preview-close" onClick={onClose} type="button">
           <Icon.Close size={18} />
         </button>
-        <strong>{asset.displayName ?? title}</strong>
+        <strong>{displayedAsset.displayName ?? title}</strong>
         {position ? (
           <span className="su-preview-position">
             {position.index} / {position.total}
@@ -205,12 +205,12 @@ export function SimplePreview({
           </button>
         )}
         <div className="su-preview-row">
-          <button onClick={() => onToggleFavorite(asset)} type="button">
+          <button onClick={() => onToggleFavorite(displayedAsset)} type="button">
             <Icon.Star filled={favorite} size={15} />
             {favorite ? "Favorited" : "Favorite"}
           </button>
           <DownloadButton asset={displayedAsset} className="" label="Download" />
-          <button className="danger" onClick={() => onDelete(asset)} type="button">
+          <button className="danger" onClick={() => onDelete(displayedAsset)} type="button">
             <Icon.Trash size={15} />
             Delete
           </button>

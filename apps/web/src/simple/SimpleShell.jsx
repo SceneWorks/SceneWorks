@@ -331,7 +331,7 @@ export function SimpleShell({
       const asset = assets.find((item) => item.id === preview.id) ?? preview;
       const folded = foldUpscaledAssetVariants(assets.filter((item) => !item.status?.trashed));
       const variants = findFoldedAssetById(folded, asset.id)?.variants;
-      // Preserve the launching member's identity for navigation and asset actions.
+      // Keep navigation anchored to the grid tile while the preview switches variants.
       return variants ? { ...asset, variants } : asset;
     },
     [preview, assets],
