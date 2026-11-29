@@ -62,7 +62,7 @@ test("Krea candidate fingerprints must belong to one exact reviewed source set",
 test("the current Krea linked-source checkout matches the reviewed candidate", async () => {
   const source = await Promise.all(LINKED_SOURCE_FILES.map((file) => readFile(new URL(`../${file}`, import.meta.url), "utf8")));
   const fingerprints = source.map((bytes) => sha256(bytes.replaceAll("\r\n", "\n")));
-  assert.equal(reviewedKreaLinkedSourceCandidate(fingerprints), "ae6b15093e4bdb7f41c69b2ce44d534f0165f580");
+  assert.equal(reviewedKreaLinkedSourceCandidate(fingerprints), "730a53b79502012d37738af5663a74944f5d07e2");
   for (let i = 0; i < fingerprints.length; i++) {
     assert.throws(() => reviewedKreaLinkedSourceCandidate(fingerprints.with(i, "0".repeat(64))), /one reviewed source set/);
   }

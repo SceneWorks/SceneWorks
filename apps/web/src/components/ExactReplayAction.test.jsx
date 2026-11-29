@@ -34,6 +34,7 @@ it("offers exact replay for a completed image job and explains a typed refusal",
 
 it.each([
   [undefined, "Exact replay support is unavailable for this job. Use Duplicate to generate again."],
+  [{ supported: false, reason: "retired_model" }, "This model is retired. Choose a supported model to generate a new image."],
   [{ supported: false, reason: "receipt_missing" }, "This job has no complete execution receipt."],
   [{ supported: false, reason: "execution_unavailable" }, "This run did not record the execution details required for exact replay. Use Duplicate to generate again."],
   [{ supported: false, reason: "deterministic_replay_unavailable" }, "The provider has not verified exact replay for this run."],

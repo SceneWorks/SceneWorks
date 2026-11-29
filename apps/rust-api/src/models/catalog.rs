@@ -33,11 +33,20 @@ pub(crate) struct ModelCatalogCache {
 #[derive(Default)]
 pub(super) struct ModelCatalogCacheState {
     pub(super) generation: u64,
-    pub(super) snapshot: Option<(u64, &'static str, Arc<Vec<Value>>)>,
+    pub(super) snapshot: Option<(u64, &'static str, Arc<ModelCatalogSnapshot>)>,
     /// Last observed resolved-cache publish key. `None` until the first observation, which is why
     /// the first reading never counts as a change — an API that has not looked yet has nothing to
     /// have gone stale against.
     pub(super) local_tier_key: Option<u64>,
+}
+
+pub(super) struct ModelCatalogSnapshot {
+    pub(super) models: Arc<Vec<Value>>,
+    pub(super) retired: Vec<Value>,
+}
+
+pub(super) fn retired_model_cleanup(model: &Value) -> bool {
+    model.get("retiredCleanupOnly").and_then(Value::as_bool) == Some(true)
 }
 
 impl ModelCatalogCache {
@@ -160,10 +169,11 @@ pub(crate) async fn model_catalog_sized(state: &AppState) -> Result<Vec<Value>, 
     // begins from the cheap manifest inputs while the shared install-state
     // snapshot is being built (or joined) independently.
     let size_estimates = estimate_current_model_catalog_sizes(state);
-    let snapshot = model_catalog_snapshot(state);
+    let snapshot = model_catalog_snapshot_with_cleanup(state);
     let (size_estimates, snapshot) = tokio::join!(size_estimates, snapshot);
     let size_estimates = size_estimates?;
-    let mut models = snapshot?.as_ref().clone();
+    let snapshot = snapshot?;
+    let mut models = snapshot.models.as_ref().clone();
     crate::model_sources::refresh_live_external_availability(&state.settings.data_dir, &mut models)
         .await?;
     let selection_catalog = Arc::new(models.clone());
@@ -185,7 +195,37 @@ pub(crate) async fn model_catalog_sized(state: &AppState) -> Result<Vec<Value>, 
         set_runtime_text_encoder_options(model, text_encoder_options)?;
         annotate_commercial_use_alternatives(model, &selection_catalog);
     }
+    models.extend(snapshot.retired.iter().map(|model| {
+        // The management card needs identity, install state, and the whole-model Delete action.
+        // Keep the original ownership metadata private to the shared snapshot for cleanup.
+        json!({
+            "id": model["id"],
+            "name": model.get("name").unwrap_or(&model["id"]),
+            "type": model["type"],
+            "family": model["family"],
+            "installState": model["installState"],
+            "cacheState": model["cacheState"],
+            "installedPath": model["installedPath"],
+            "catalogScope": model["catalogScope"],
+            "platformCleanupOnly": true,
+            "retiredCleanupOnly": true,
+            "capabilities": [],
+            "usable": false,
+            "downloadable": false,
+            "removable": true,
+        })
+    }));
     Ok(models)
+}
+
+pub(super) async fn model_catalog_for_cleanup(state: &AppState) -> Result<Vec<Value>, ApiError> {
+    let snapshot = model_catalog_snapshot_with_cleanup(state).await?;
+    Ok(snapshot
+        .models
+        .iter()
+        .chain(&snapshot.retired)
+        .cloned()
+        .collect())
 }
 
 /// Resolve a declared `commercialUse` pointer against this catalog (sc-22998): a model whose
@@ -366,6 +406,15 @@ pub(super) fn set_runtime_text_encoder_options(
 }
 
 pub(crate) async fn model_catalog_snapshot(state: &AppState) -> Result<Arc<Vec<Value>>, ApiError> {
+    Ok(model_catalog_snapshot_with_cleanup(state)
+        .await?
+        .models
+        .clone())
+}
+
+async fn model_catalog_snapshot_with_cleanup(
+    state: &AppState,
+) -> Result<Arc<ModelCatalogSnapshot>, ApiError> {
     let backend = crate::generation::enqueue_backend(state);
     // Before trusting the cached snapshot, check whether the resolved cache's published set moved
     // under us — the worker publishes promotions in another process, so this is the only signal
@@ -399,7 +448,7 @@ pub(crate) async fn model_catalog_snapshot(state: &AppState) -> Result<Arc<Vec<V
 pub(super) async fn build_and_publish_model_catalog_snapshot(
     state: &AppState,
     backend: &'static str,
-) -> Result<Arc<Vec<Value>>, ApiError> {
+) -> Result<Arc<ModelCatalogSnapshot>, ApiError> {
     // Serialize only builders. The synchronous generation/snapshot state lock
     // is never held across the expensive filesystem sweep.
     let _build_guard = state.model_catalog_cache.build_serializer.lock().await;
@@ -418,11 +467,16 @@ pub(super) async fn build_and_publish_model_catalog_snapshot(
             cache_state.generation
         };
 
-        let mut models = build_model_catalog_snapshot(state).await?;
+        let models = build_model_catalog_snapshot(state).await?;
+        let (retired, mut models): (Vec<_>, Vec<_>) =
+            models.into_iter().partition(retired_model_cleanup);
         for model in &mut models {
             project_moss_edit_surface(model, backend);
         }
-        let snapshot = Arc::new(models);
+        let snapshot = Arc::new(ModelCatalogSnapshot {
+            models: Arc::new(models),
+            retired,
+        });
 
         #[cfg(test)]
         state.test_hooks.pause_model_catalog_before_publish().await;
@@ -2168,21 +2222,6 @@ pub(super) fn stamp_legacy_import_source_shape(
     let Some(path) = legacy_import_installed_path(object, data_dir) else {
         return;
     };
-    if object.get("family").and_then(Value::as_str) == Some("mage-flow")
-        && path.is_dir()
-        && sceneworks_core::base_weights::is_mage_flow_transformer_dir(&path)
-    {
-        object.insert(
-            "importSourceShape".to_owned(),
-            Value::String("transformer_directory".to_owned()),
-        );
-        if let Some(file) = confined_primary_weight_file(&path) {
-            if let Ok(BaseWeightDetection::Recognized(verdict)) = detect_base_weight_file(&file) {
-                object.insert("importQuantFormat".into(), json!(verdict.quant.as_str()));
-            }
-        }
-        return;
-    }
     let Some(weight_file) = confined_primary_weight_file(&path) else {
         return;
     };
@@ -2452,10 +2491,36 @@ pub(super) async fn load_model_catalog_inputs(
     let user_model_ids = manifest.user_model_ids.clone();
     let builtin_model_ids = manifest.builtin_model_ids.clone();
     let mut models = manifest.merged.clone();
+    models.retain_mut(|model| {
+        use sceneworks_core::model_family::{retired_image_entry, RETIRED_BUILTIN_IMAGE_IDS};
+        let Some(object) = model.as_object_mut() else {
+            return true;
+        };
+        object.remove("retiredCleanupOnly");
+        if retired_image_entry(object).is_none() {
+            return true;
+        }
+        let Some(id) = object.get("id").and_then(Value::as_str) else {
+            return false;
+        };
+        if !user_model_ids.contains(id)
+            || builtin_model_ids.contains(id)
+            || RETIRED_BUILTIN_IMAGE_IDS.contains(&id)
+        {
+            return false;
+        }
+        // Only a persisted user checkpoint survives as a management record.
+        // The cached generation view excludes it, and the original row still owns cleanup paths.
+        object.insert("platformCleanupOnly".into(), Value::Bool(true));
+        object.insert("retiredCleanupOnly".into(), Value::Bool(true));
+        true
+    });
     // A trained checkpoint (Iris full export) takes its generation surface from its engine's entry
     // on every read, never from a registration-time snapshot.
     for model in &mut models {
-        crate::iris_training::overlay_trained_checkpoint_surface(model, decoder_providers)?;
+        if !retired_model_cleanup(model) {
+            crate::iris_training::overlay_trained_checkpoint_surface(model, decoder_providers)?;
+        }
     }
     retain_models_for_os(&mut models, std::env::consts::OS, &state.settings.data_dir)?;
     // Resolve per-platform download sources before computing install state/size: some video models
@@ -2463,6 +2528,9 @@ pub(super) async fn load_model_catalog_inputs(
     // (Windows/Linux). Keep only the entries applicable to this OS so the download job, status,
     // size, and the frontend all agree on the right repo (sc-3240).
     for model in &mut models {
+        if retired_model_cleanup(model) {
+            continue;
+        }
         inherit_provider_decoder_downloads(model, decoder_providers);
         if model.get("platformCleanupOnly").and_then(Value::as_bool) != Some(true) {
             retain_downloads_for_os(model, std::env::consts::OS);
@@ -2530,6 +2598,9 @@ pub(super) async fn build_model_catalog_snapshot(state: &AppState) -> Result<Vec
     let (models, external) = tokio::join!(catalog_sweep, external_scan);
     let mut models = models?.into_iter().flatten().collect::<Vec<_>>();
     for model in &mut models {
+        if retired_model_cleanup(model) {
+            continue;
+        }
         let context = model_download_context(model)?;
         // The shared snapshot carries deterministic manifest fallbacks only.
         // `/models` overlays live estimates on its response clone; presets and
@@ -2539,6 +2610,12 @@ pub(super) async fn build_model_catalog_snapshot(state: &AppState) -> Result<Vec
     let mut external = external.map_err(|err| {
         ApiError::internal(format!("external model catalog scan task failed: {err}"))
     })?;
+    external.retain(|model| {
+        model
+            .as_object()
+            .and_then(sceneworks_core::model_family::retired_image_entry)
+            .is_none()
+    });
     for model in &mut external {
         if let Some(object) = model.as_object_mut() {
             apply_imported_provider_surface(object);
@@ -2578,6 +2655,10 @@ pub(crate) async fn resolve_model_manifest_entry(
     state: &AppState,
     model_id: &str,
 ) -> Result<Value, ApiError> {
+    use sceneworks_core::request_validation::{
+        reject_retired_image_entry, reject_retired_image_identity,
+    };
+    reject_retired_image_identity("model", model_id).map_err(crate::jobs::retired_model_error)?;
     // External ComfyUI base models (epic 10451 Phase 2, sc-10667/10668) are synthesized in the
     // catalog, not declared in a jsonc manifest, so the jsonc lookup below would return `{}` and
     // the worker would never receive their `components[]` (the DiT/TE/VAE paths). Forward the
@@ -2597,6 +2678,9 @@ pub(crate) async fn resolve_model_manifest_entry(
         .map_err(|err| ApiError::internal(format!("external base scan task failed: {err}")))?;
         // Absent (root unconfigured, file vanished) → `{}`, the same fall-back the worker already
         // handles for an unknown model id.
+        if let Some(entry) = row.as_ref().and_then(Value::as_object) {
+            reject_retired_image_entry(entry).map_err(crate::jobs::retired_model_error)?;
+        }
         return Ok(row.unwrap_or_else(|| json!({})));
     }
     let manifest_dir = state.settings.config_dir.join("manifests");
@@ -2642,6 +2726,9 @@ pub(crate) async fn resolve_model_manifest_entry(
             entry = embedded;
             catalog_scope = Some("builtin");
         }
+    }
+    if let Some(object) = entry.as_object() {
+        reject_retired_image_entry(object).map_err(crate::jobs::retired_model_error)?;
     }
     sceneworks_core::registry::project_option_route_facts(&mut entry);
     inherit_provider_decoder_downloads(&mut entry, &builtin);

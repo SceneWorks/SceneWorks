@@ -76,6 +76,14 @@ const REVIEWED_CANDIDATES = [
     REPAIR_SHA256[1], REPAIR_SHA256[2],
     "2b79936713a3157a71abc4e79cf02f7151bcda26ecb70a3c49bf9213347bd26f",
   ]],
+  // SW-7300 removes the Mage test case from portable routes and the Mage resident-base row.
+  // The Krea companion assertions and resident family, model, tier, and shape are the same.
+  ["310b9b6d2a43d9389d8e3267495dd97bb47d294d", [
+    "0422af9cd9e0f23fe2ab41228f44b5085436da7598ce46dd6ca467f56bb72395",
+    "beda363a2e2f974bd07dd2853b9365254187508306c48d86d65b450be0fe5619",
+    "97b1c43b7486c202e8b9c713380e765ae8e07148dfddcdf14f9f277747b11072",
+    "2b79936713a3157a71abc4e79cf02f7151bcda26ecb70a3c49bf9213347bd26f",
+  ]],
   // SW-6135: artifact selection gains the Krea W4A8 tier's checkpoint + dense-base co-requisite
   // branch (the ConvRot branch moved, unchanged, into a shared helper). No existing tier selects
   // differently, so this records source review, not a new physical proof.
@@ -95,6 +103,14 @@ const REVIEWED_CANDIDATES = [
     REPAIR_SHA256[1], REPAIR_SHA256[2],
     "a5ce0fc14c82e819d6f7394e7567b2f764e835854cbc9e7af69c1835af7df047",
   ]],
+  // SW-7300 keeps the reviewed Krea BF16 companion selection and adopts the
+  // reviewed in-place runtime guard from main. This tuple records the merged source bytes.
+  ["decdbeadc814909c7aec9983cc9bc5fde1ceb3ab", [
+    "0422af9cd9e0f23fe2ab41228f44b5085436da7598ce46dd6ca467f56bb72395",
+    "beda363a2e2f974bd07dd2853b9365254187508306c48d86d65b450be0fe5619",
+    "97b1c43b7486c202e8b9c713380e765ae8e07148dfddcdf14f9f277747b11072",
+    "a5ce0fc14c82e819d6f7394e7567b2f764e835854cbc9e7af69c1835af7df047",
+  ]],
   // SW-6138 feature/main integration: the SW-6135 W4A8 artifact-selection bytes (7ce2d2864) beside
   // main's in-place local-source guard (6ffb4ef84). Each file is exactly one reviewed side; the W4A8
   // tier selects the same checkpoint + co-requisite dense-base row shape as ConvRot, which the
@@ -105,6 +121,14 @@ const REVIEWED_CANDIDATES = [
     "5473ca1414e2e886c562fff6e9085853d3d52ac50c52c8c2e8a42750d4656d6b",
     "a5ce0fc14c82e819d6f7394e7567b2f764e835854cbc9e7af69c1835af7df047",
   ]],
+  // SW-F384 and SW-F287 retain the Krea BF16 resident companions and the in-place source guard.
+  // The CUDA W4A8 tier freezes its packed checkpoint with the same dense-base source shape.
+  ["c61392426af244aa6d53d46612a875e80ea15b81", [
+    "0422af9cd9e0f23fe2ab41228f44b5085436da7598ce46dd6ca467f56bb72395",
+    "beda363a2e2f974bd07dd2853b9365254187508306c48d86d65b450be0fe5619",
+    "b86e12014ffbd75cba5a2c8e7d4d75be5e30c9357740dd5403e4f4e256ebf228",
+    "a5ce0fc14c82e819d6f7394e7567b2f764e835854cbc9e7af69c1835af7df047",
+  ]],
   // SW-7306 reuses the checkpoint plan and loader proofs for the same frozen source bytes.
   // Admission now bounds the wait for source proof. These fingerprints record the reviewed
   // implementation; the paired benchmark keeps its existing baseline and repair inputs.
@@ -112,6 +136,14 @@ const REVIEWED_CANDIDATES = [
     "327eac227c77f4fa31eb2acc980ebd52d0556f500b3c421285f99f605bdf57eb",
     REPAIR_SHA256[1],
     "5473ca1414e2e886c562fff6e9085853d3d52ac50c52c8c2e8a42750d4656d6b",
+    "70a958de82e4f0bf3a8e53a15cf415325ad9bda3215d21c49d0ad198aa432c19",
+  ]],
+  // The terminal merge keeps the selected Krea resident companions and CUDA W4A8 artifact rows.
+  // LayerKit II contributes the reviewed in-place proof reuse and bounded source capture.
+  ["730a53b79502012d37738af5663a74944f5d07e2", [
+    "327eac227c77f4fa31eb2acc980ebd52d0556f500b3c421285f99f605bdf57eb",
+    "beda363a2e2f974bd07dd2853b9365254187508306c48d86d65b450be0fe5619",
+    "b86e12014ffbd75cba5a2c8e7d4d75be5e30c9357740dd5403e4f4e256ebf228",
     "70a958de82e4f0bf3a8e53a15cf415325ad9bda3215d21c49d0ad198aa432c19",
   ]],
 ];

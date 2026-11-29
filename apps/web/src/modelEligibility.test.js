@@ -290,9 +290,10 @@ describe("modelEligibility predicates", () => {
     expect(hasUsableModelFor([missing], imageModelUsable, caps)).toBe(false);
   });
 
-  it("generation pickers retain usable stale models and exclude missing or torn models", () => {
+  it("generation pickers retain usable stale models and exclude missing, torn, and cleanup-only models", () => {
     const models = [
       { id: "stale-image", type: "image", installState: "installed", updateAvailable: true },
+      { id: "retired-checkpoint", type: "image", installState: "installed", usable: false, retiredCleanupOnly: true },
       { id: "torn-image", type: "image", installState: "incomplete" },
       { id: "missing-image", type: "image", installState: "missing" },
       { id: "stale-video", type: "video", installState: "installed", updateAvailable: true },

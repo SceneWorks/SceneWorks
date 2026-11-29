@@ -66,7 +66,10 @@ async fn selected_lookup_refreshes_only_the_selected_current_row_and_keeps_snaps
         cache.snapshot = Some((
             cache.generation,
             crate::generation::enqueue_backend(&state),
-            snapshot.clone(),
+            Arc::new(ModelCatalogSnapshot {
+                models: snapshot.clone(),
+                retired: Vec::new(),
+            }),
         ));
     }
     let detached = temp.path().join("detached");

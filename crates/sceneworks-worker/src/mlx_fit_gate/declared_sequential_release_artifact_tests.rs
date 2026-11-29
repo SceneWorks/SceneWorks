@@ -85,7 +85,6 @@ fn declared_sequential_release_matches_the_request_admission() {
                 count: 2,
                 mode: "text_to_image".to_owned(),
                 overlay: provider_overlay_for_load_spec(engine, candidate, None),
-                adapter_count: 0,
                 has_reference: false,
                 reference_count: 0,
                 use_pid: false,

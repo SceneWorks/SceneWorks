@@ -47,33 +47,6 @@
         "served": true
       }
     },
-    "boogu_image": {
-      "routing": "shared_helpers",
-      "int8": {
-        "served": true
-      },
-      "sol": {
-        "served": true
-      }
-    },
-    "boogu_image_edit": {
-      "routing": "shared_helpers",
-      "int8": {
-        "served": true
-      },
-      "sol": {
-        "served": true
-      }
-    },
-    "boogu_image_turbo": {
-      "routing": "shared_helpers",
-      "int8": {
-        "served": true
-      },
-      "sol": {
-        "served": true
-      }
-    },
     "chroma1_base": {
       "routing": "shared_helpers",
       "int8": {
@@ -339,24 +312,6 @@
         "served": true
       }
     },
-    "lens": {
-      "routing": "shared_helpers",
-      "int8": {
-        "served": true
-      },
-      "sol": {
-        "served": true
-      }
-    },
-    "lens_turbo": {
-      "routing": "shared_helpers",
-      "int8": {
-        "served": true
-      },
-      "sol": {
-        "served": true
-      }
-    },
     "ltx_2_3_distilled": {
       "routing": "shared_helpers",
       "int8": {
@@ -367,60 +322,6 @@
       }
     },
     "ltx_2_5_distilled": {
-      "routing": "shared_helpers",
-      "int8": {
-        "served": true
-      },
-      "sol": {
-        "served": true
-      }
-    },
-    "mage_flow": {
-      "routing": "shared_helpers",
-      "int8": {
-        "served": true
-      },
-      "sol": {
-        "served": true
-      }
-    },
-    "mage_flow_base": {
-      "routing": "shared_helpers",
-      "int8": {
-        "served": true
-      },
-      "sol": {
-        "served": true
-      }
-    },
-    "mage_flow_edit": {
-      "routing": "shared_helpers",
-      "int8": {
-        "served": true
-      },
-      "sol": {
-        "served": true
-      }
-    },
-    "mage_flow_edit_base": {
-      "routing": "shared_helpers",
-      "int8": {
-        "served": true
-      },
-      "sol": {
-        "served": true
-      }
-    },
-    "mage_flow_edit_turbo": {
-      "routing": "shared_helpers",
-      "int8": {
-        "served": true
-      },
-      "sol": {
-        "served": true
-      }
-    },
-    "mage_flow_turbo": {
       "routing": "shared_helpers",
       "int8": {
         "served": true

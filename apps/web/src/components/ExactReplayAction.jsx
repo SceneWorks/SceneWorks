@@ -3,6 +3,7 @@ import { isLowResStartActive } from "../workflowShare.js";
 
 const reasonText = (reason) => ({
   support_unknown: "Exact replay support is unavailable for this job. Use Duplicate to generate again.",
+  retired_model: "This model is retired. Choose a supported model to generate a new image.",
   receipt_missing: "This job has no complete execution receipt.",
   execution_unavailable: "This run did not record the execution details required for exact replay. Use Duplicate to generate again.",
   invalid_execution_identity: "This run's recorded execution details are incomplete.",

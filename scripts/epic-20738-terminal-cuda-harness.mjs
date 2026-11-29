@@ -232,9 +232,10 @@ const REQUEST_MEMORY_STRATEGY_KEYS = [
 // SW-7285 wave 3 adds the flux2-klein-9b, chroma1-{hd,base,flash} and six SenseNova-U1 8B
 // (sensenova-u1-8b{,-fast,-infographic-v2{,-fast},-infographic-v3{,-fast}}) -candle twins: 193
 // keys; every other row is unchanged.
+// SW-F384 removes eleven retired listings; the integrated native-tier listing has 182 keys.
 // The digest moves with any honest re-record; what it guards is a HAND EDIT of the evidence file,
 // which is why it is pinned here rather than recomputed.
-const CURRENT_DOWNLOAD_EVIDENCE_SHA256 = "d8f46f3856165d0238fd810f4d8a26fb7e1fe5c7f7088f5e2f617bf716d4dd29";
+const CURRENT_DOWNLOAD_EVIDENCE_SHA256 = "f1916217bbea91b128888bf899b6dac911a476f8850a2d867c24e0d6a6f91498";
 const LEGACY_DOWNLOAD_EVIDENCE_SHA256 = "9eda09eeacb9386167ca4a080b4805b9c7dd3cd5134ca037ce342ad434b17e0b";
 const SCAIL2_REFERENCE_DELTA_FLOOR = 1e-6;
 
