@@ -1058,6 +1058,22 @@ fn sweep_stale_uploads_retaining(
     should_continue: impl Fn() -> bool,
     retained: &[PathBuf],
 ) -> std::io::Result<usize> {
+    sweep_stale_upload_entries(data_dir, subdir, cutoff, should_continue, |entry| {
+        !retained.is_empty()
+            && entry
+                .path()
+                .canonicalize()
+                .is_ok_and(|path| retained.iter().any(|source| source.starts_with(&path)))
+    })
+}
+
+fn sweep_stale_upload_entries(
+    data_dir: &FsPath,
+    subdir: &str,
+    cutoff: SystemTime,
+    should_continue: impl Fn() -> bool,
+    retained: impl Fn(&std::fs::DirEntry) -> bool,
+) -> std::io::Result<usize> {
     let upload_root = data_dir.join("cache").join(subdir);
     let entries = match std::fs::read_dir(upload_root) {
         Ok(entries) => entries,
@@ -1084,11 +1100,7 @@ fn sweep_stale_uploads_retaining(
         if !entry.file_name().to_string_lossy().starts_with("upload-") {
             continue;
         }
-        if entry
-            .path()
-            .canonicalize()
-            .is_ok_and(|path| retained.iter().any(|source| source.starts_with(&path)))
-        {
+        if retained(&entry) {
             continue;
         }
         if !should_continue() {

@@ -9,6 +9,21 @@ use std::path::{Path, PathBuf};
 pub const CACHE_DIR: &str = "image-ai-analysis";
 pub const INPUT_KEY: &str = "analysisInputId";
 pub const ORIGINAL: &str = "original";
+pub const DIGEST_KEY: &str = "analysisOriginalSha256";
+
+/// A random per-submission nonce is scoped to the project and namespace. The client cannot
+/// supply a queue job ID or cancel a job of a different kind through this route.
+pub fn submission_job_id(project_id: &str, request_id: &str) -> io::Result<String> {
+    let nonce = uuid::Uuid::parse_str(request_id)
+        .map_err(|_| invalid("requestId must be a random UUIDv4"))?;
+    if nonce.get_version_num() != 4 || nonce.get_variant() != uuid::Variant::RFC4122 {
+        return Err(invalid("requestId must be a random UUIDv4"));
+    }
+    let digest = crate::hashing::sha256_bytes(
+        format!("image_ai_analysis/{project_id}/{}", nonce.hyphenated()).as_bytes(),
+    );
+    Ok(format!("job_{}", &digest[..32]))
+}
 
 fn invalid(message: &'static str) -> io::Error {
     io::Error::new(io::ErrorKind::InvalidInput, message)
@@ -102,7 +117,8 @@ pub fn read_original(data_dir: &Path, job: &JobSnapshot, max_bytes: usize) -> io
         ));
     }
     let mut bytes = Vec::with_capacity(length as usize);
-    file.take(max_bytes as u64 + 1).read_to_end(&mut bytes)?;
+    file.take((max_bytes as u64).saturating_add(1))
+        .read_to_end(&mut bytes)?;
     if bytes.len() > max_bytes || bytes.is_empty() {
         return Err(invalid(
             "Image analysis original exceeds the supported size or is empty",
@@ -243,6 +259,38 @@ mod tests {
     use super::*;
     use crate::jobs_store::{CreateJob, DuplicateJob, JobsStore, RetryJob};
     use serde_json::json;
+
+    #[test]
+    fn canceled_upload_reservations_share_job_retention_and_stay_project_scoped() {
+        let temp = tempfile::tempdir().unwrap();
+        let store = JobsStore::new(temp.path().join("jobs.sqlite"));
+        store.initialize().unwrap();
+        let nonce = "c0fe168c-68a9-4652-8264-74bb7dc22534";
+        let job = store
+            .cancel_analysis_submission("project_a", nonce)
+            .unwrap();
+        let other = store
+            .cancel_analysis_submission("project_b", nonce)
+            .unwrap();
+        assert_ne!(job.id, other.id);
+        assert_eq!(job.status, JobStatus::Canceled);
+        assert!(job.completed_at.is_some() && job.canceled_at.is_some());
+        assert_eq!(
+            store
+                .cancel_analysis_submission("project_a", nonce)
+                .unwrap()
+                .id,
+            job.id
+        );
+        assert!(store.image_analysis_attachments().unwrap().is_empty());
+        assert_eq!(
+            store
+                .purge_terminal_jobs_completed_before("9999-01-01T00:00:00Z")
+                .unwrap(),
+            2
+        );
+        assert!(store.get_job(&job.id).is_err());
+    }
 
     #[test]
     fn originals_survive_replay_and_attachments_belong_to_one_completed_job() {

@@ -3,6 +3,10 @@ use super::*;
 pub(super) fn routes() -> Router<AppState> {
     Router::new()
         .route(
+            "/api/v1/projects/:project_id/ai-analysis/submissions/:request_id/cancel",
+            post(image_ai_analysis::cancel_submission),
+        )
+        .route(
             "/api/v1/projects/:project_id/ai-analysis/jobs",
             post(image_ai_analysis::create_job).layer(DefaultBodyLimit::max(
                 image_ai_analysis::MAX_MULTIPART_BYTES,

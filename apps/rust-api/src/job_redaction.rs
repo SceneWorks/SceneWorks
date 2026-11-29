@@ -11,6 +11,8 @@ pub(super) fn public_job_snapshot(mut job: JobSnapshot) -> JobSnapshot {
     if job.job_type == JobType::ImageAiAnalysis {
         job.payload
             .remove(sceneworks_core::image_ai_analysis::INPUT_KEY);
+        job.payload
+            .remove(sceneworks_core::image_ai_analysis::DIGEST_KEY);
     }
     let private_resolution = job
         .payload

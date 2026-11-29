@@ -35,7 +35,7 @@ async fn stage_original(
     project_id: &str,
     mut multipart: Multipart,
 ) -> Result<(tempfile::TempDir, String), ApiError> {
-    let project_path = project_path_for_id(state.clone(), project_id).await?;
+    project_path_for_id(state.clone(), project_id).await?;
     let root = analysis::cache_root(&state.settings.data_dir).map_err(io_error)?;
     tokio::fs::create_dir_all(&root).await.map_err(io_error)?;
     let token = Uuid::new_v4().simple().to_string();
@@ -63,12 +63,10 @@ async fn stage_original(
         }
         Some("assetId") => {
             let asset_id = asset_id_field(field).await?;
-            let path = resolve_project_confined_asset_path(
-                state.clone(),
-                project_id,
-                &asset_id,
-                &project_path,
-            )
+            let owning_project = project_id.to_owned();
+            let path = project_call(state.clone(), move |store| {
+                store.analysis_original_path(&owning_project, &asset_id)
+            })
             .await?;
             let source = tokio::fs::File::open(path).await.map_err(io_error)?;
             let mut target = tokio::fs::File::create_new(&original)
@@ -106,31 +104,117 @@ async fn stage_original(
     Ok((staged, token))
 }
 
+#[derive(Deserialize)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub(super) struct SubmissionQuery {
+    request_id: Option<String>,
+}
+
+async fn existing_submission(
+    state: &AppState,
+    id: &str,
+    project_id: &str,
+    digest: &str,
+) -> Result<Option<JobSnapshot>, ApiError> {
+    let id = id.to_owned();
+    let existing = store_call(state.clone(), move |store, _| match store.get_job(&id) {
+        Ok(job) => Ok(Some(job)),
+        Err(JobsStoreError::NotFound(_)) => Ok(None),
+        Err(e) => Err(e),
+    })
+    .await?;
+    let Some(job) = existing else {
+        return Ok(None);
+    };
+    if job.job_type != JobType::ImageAiAnalysis || job.project_id.as_deref() != Some(project_id) {
+        return Err(ApiError::conflict(
+            "Image analysis request ID is unavailable",
+        ));
+    }
+    if job.status == JobStatus::Canceled && !job.payload.contains_key(analysis::INPUT_KEY)
+        || job
+            .payload
+            .get(analysis::DIGEST_KEY)
+            .and_then(Value::as_str)
+            == Some(digest)
+    {
+        return Ok(Some(job));
+    }
+    Err(ApiError::conflict(
+        "Image analysis request ID was already used for a different original",
+    ))
+}
+
+pub(super) async fn cancel_submission(
+    State(state): State<AppState>,
+    Path((project_id, request_id)): Path<(String, String)>,
+) -> Result<Json<JobSnapshot>, ApiError> {
+    project_path_for_id(state.clone(), &project_id).await?;
+    let job = store_call(state.clone(), move |store, _| {
+        store.cancel_analysis_submission(&project_id, &request_id)
+    })
+    .await?;
+    let job = public_job_snapshot(job);
+    publish(&state, "job.updated", &job);
+    request_queue_publish(&state);
+    Ok(Json(job))
+}
+
 pub(super) async fn create_job(
     State(state): State<AppState>,
     Path(project_id): Path<String>,
+    Query(query): Query<SubmissionQuery>,
     multipart: Multipart,
 ) -> Result<(StatusCode, Json<JobSnapshot>), ApiError> {
+    let id = query
+        .request_id
+        .as_deref()
+        .map(|nonce| analysis::submission_job_id(&project_id, nonce))
+        .transpose()
+        .map_err(|e| ApiError::bad_request(e.to_string()))?;
     let (staged, token) = stage_original(&state, &project_id, multipart).await?;
     let mut payload = JsonObject::new();
     payload.insert(analysis::INPUT_KEY.into(), json!(token));
-    // The enqueue runs a blocking DB transaction. Keeping the path first also covers a client
-    // disconnect after SQLite commits but before this future observes success. Startup reclaims
-    // an interrupted pre-enqueue directory by comparing its token with retained job rows.
+    let digest = if let Some(id) = &id {
+        let path = staged.path().join(analysis::ORIGINAL);
+        let digest =
+            tokio::task::spawn_blocking(move || sceneworks_core::hashing::sha256_file(&path))
+                .await
+                .map_err(|e| ApiError::internal(e.to_string()))?
+                .map_err(io_error)?;
+        if let Some(job) = existing_submission(&state, id, &project_id, &digest).await? {
+            return Ok((StatusCode::CREATED, Json(public_job_snapshot(job))));
+        }
+        payload.insert(analysis::DIGEST_KEY.into(), json!(&digest));
+        Some(digest)
+    } else {
+        None
+    };
+
+    // Enqueue runs a blocking DB transaction. Persist first so disconnecting between commit
+    // and response cannot invalidate an accepted original. Startup reclaims abandoned inputs.
     let retained = staged.keep();
-    match create_generation_job(
-        state,
+    let created = crate::generation::create_generation_job_with_binding_once(
+        state.clone(),
         JobType::ImageAiAnalysis,
-        Some(project_id),
+        Some(project_id.clone()),
         None,
         payload,
         "cpu".to_owned(),
+        (None, None, id.clone()),
     )
-    .await
-    {
+    .await;
+    match created {
         Ok(job) => Ok((StatusCode::CREATED, Json(public_job_snapshot(job)))),
         Err(error) => {
+            // A racing cancellation or identical replay can win the explicit-ID transaction.
+            // The ordinary store refuses the loser's different staging token. Keep the winner.
             let _ = tokio::fs::remove_dir_all(retained).await;
+            if let Some((id, digest)) = id.zip(digest) {
+                if let Some(job) = existing_submission(&state, &id, &project_id, &digest).await? {
+                    return Ok((StatusCode::CREATED, Json(public_job_snapshot(job))));
+                }
+            }
             Err(error)
         }
     }
@@ -176,27 +260,25 @@ pub(super) fn sweep(
     should_continue: impl Fn() -> bool,
 ) -> std::io::Result<usize> {
     let root = analysis::cache_root(data_dir)?;
-    let root = match root.canonicalize() {
-        Ok(root) => root,
-        Err(e) if e.kind() == std::io::ErrorKind::NotFound => return Ok(0),
-        Err(e) => return Err(e),
-    };
-    let mut retained = Vec::new();
+    if !root.try_exists()? {
+        return Ok(0);
+    }
+    let mut retained = std::collections::HashSet::<std::ffi::OsString>::new();
     for (job, input, result_active) in jobs
         .image_analysis_attachments()
         .map_err(std::io::Error::other)?
     {
-        retained.push(root.join(analysis::input_directory_name(&input)?));
+        retained.insert(analysis::input_directory_name(&input)?.into());
         if result_active {
-            retained.push(root.join(analysis::output_directory_name(&job)?));
+            retained.insert(analysis::output_directory_name(&job)?.into());
         }
     }
-    sweep_stale_uploads_retaining(
+    sweep_stale_upload_entries(
         data_dir,
         analysis::CACHE_DIR,
         cutoff,
         should_continue,
-        &retained,
+        |entry| retained.contains(&entry.file_name()),
     )
 }
 
@@ -378,5 +460,208 @@ mod tests {
                 .0,
             StatusCode::NOT_FOUND
         );
+    }
+
+    #[tokio::test]
+    async fn normalized_library_import_preserves_the_exact_original_and_owns_its_lifetime() {
+        let temp = tempfile::tempdir().unwrap();
+        let (app, state) = create_app_with_state(test_settings(&temp)).unwrap();
+        let project = state.project_store.create_project("Rotated AVIF").unwrap();
+        let bytes = include_bytes!(
+            "../../../crates/sceneworks-image-quality/src/forensics/fixtures/rotated-alpha.avif"
+        )
+        .as_slice();
+        let (status, asset) = crate::tests::support::request_multipart_upload(
+            app.clone(),
+            &format!("/api/v1/projects/{}/assets", project.id),
+            "rotated.avif",
+            "image/avif",
+            bytes,
+        )
+        .await;
+        assert_eq!(status, StatusCode::CREATED, "{asset}");
+        let id = asset["id"].as_str().unwrap();
+        assert_eq!(asset["file"]["hasOriginalUpload"], true);
+        let stored = state
+            .project_store
+            .analysis_original_path(&project.id, id)
+            .unwrap();
+        let preview = state
+            .project_store
+            .project_file(&project.id, asset["file"]["path"].as_str().unwrap())
+            .unwrap();
+        assert_ne!(std::fs::read(preview.path).unwrap(), bytes);
+        let (via_asset, _) = stage_original(
+            &state,
+            &project.id,
+            multipart(&[("assetId", id.as_bytes())]).await,
+        )
+        .await
+        .unwrap();
+        let (direct, _) = stage_original(&state, &project.id, multipart(&[("file", bytes)]).await)
+            .await
+            .unwrap();
+        for folder in [via_asset, direct] {
+            assert_eq!(
+                std::fs::read(folder.path().join(analysis::ORIGINAL)).unwrap(),
+                bytes
+            );
+        }
+        let private = format!(
+            "/api/v1/projects/{}/files/assets/uploads/{id}.sceneworks.original",
+            project.id
+        );
+        assert_eq!(
+            request_raw(app, "GET", &private, Body::empty(), &[])
+                .await
+                .0,
+            StatusCode::NOT_FOUND
+        );
+        state.project_store.delete_asset(&project.id, id).unwrap();
+        assert!(stored.is_file());
+        state
+            .project_store
+            .purge_asset(&project.id, id, true)
+            .unwrap();
+        assert!(!stored.exists());
+    }
+
+    #[tokio::test]
+    async fn canceled_submission_cannot_be_enqueued_by_a_late_or_repeated_post() {
+        let temp = tempfile::tempdir().unwrap();
+        let (app, state) = create_app_with_state(test_settings(&temp)).unwrap();
+        let project = state.project_store.create_project("Cancel upload").unwrap();
+        let nonce = Uuid::new_v4().to_string();
+        let job_id = analysis::submission_job_id(&project.id, &nonce).unwrap();
+        let cancel_url = format!(
+            "/api/v1/projects/{}/ai-analysis/submissions/{nonce}/cancel",
+            project.id
+        );
+        let (status, _, received) =
+            request_raw(app.clone(), "POST", &cancel_url, Body::empty(), &[]).await;
+        assert_eq!(status, StatusCode::OK);
+        assert_eq!(
+            serde_json::from_slice::<Value>(&received).unwrap()["id"],
+            job_id
+        );
+        let submitted = format!(
+            "/api/v1/projects/{}/ai-analysis/jobs?requestId={nonce}",
+            project.id
+        );
+        for _ in 0..2 {
+            let (status, body) = crate::tests::support::request_multipart_upload(
+                app.clone(),
+                &submitted,
+                "source.png",
+                "image/png",
+                b"bytes",
+            )
+            .await;
+            assert_eq!(status, StatusCode::CREATED, "{body}");
+            assert_eq!(body["id"], job_id);
+            assert_eq!(body["status"], "canceled");
+        }
+        assert!(state
+            .jobs_store
+            .image_analysis_attachments()
+            .unwrap()
+            .is_empty());
+        assert_eq!(
+            std::fs::read_dir(analysis::cache_root(&state.settings.data_dir).unwrap())
+                .unwrap()
+                .count(),
+            0
+        );
+    }
+
+    #[tokio::test]
+    async fn lost_receipt_reuses_identical_bytes_rejects_collisions_and_retains_shared_inputs() {
+        let temp = tempfile::tempdir().unwrap();
+        let (app, state) = create_app_with_state(test_settings(&temp)).unwrap();
+        let project = state
+            .project_store
+            .create_project("Recovered request")
+            .unwrap();
+        let nonce = Uuid::new_v4().to_string();
+        let id = analysis::submission_job_id(&project.id, &nonce).unwrap();
+        let token = Uuid::new_v4().simple().to_string();
+        let root = analysis::cache_root(&state.settings.data_dir).unwrap();
+        std::fs::create_dir_all(&root).unwrap();
+        let input = root.join(analysis::input_directory_name(&token).unwrap());
+        std::fs::create_dir(&input).unwrap();
+        let bytes = b"frame";
+        std::fs::write(input.join(analysis::ORIGINAL), bytes).unwrap();
+        let mut payload = JsonObject::new();
+        payload.insert(analysis::INPUT_KEY.into(), json!(token));
+        payload.insert(
+            analysis::DIGEST_KEY.into(),
+            json!(sceneworks_core::hashing::sha256_bytes(bytes)),
+        );
+        let source = state
+            .jobs_store
+            .create_job_with_id(
+                id.clone(),
+                CreateJob {
+                    job_type: JobType::ImageAiAnalysis,
+                    project_id: Some(project.id.clone()),
+                    project_name: None,
+                    payload,
+                    requested_gpu: "cpu".into(),
+                    source_job_id: None,
+                    duplicate_of_job_id: None,
+                    attempts: 1,
+                    initial_status: None,
+                },
+            )
+            .unwrap();
+        state
+            .jobs_store
+            .duplicate_job(
+                &id,
+                sceneworks_core::jobs_store::DuplicateJob {
+                    payload_changes: Default::default(),
+                    requested_gpu: None,
+                },
+            )
+            .unwrap();
+        let uri = format!(
+            "/api/v1/projects/{}/ai-analysis/jobs?requestId={nonce}",
+            project.id
+        );
+        let (status, result) = crate::tests::support::request_multipart_upload(
+            app.clone(),
+            &uri,
+            "renamed.png",
+            "image/png",
+            bytes,
+        )
+        .await;
+        assert_eq!(status, StatusCode::CREATED);
+        assert_eq!(result["id"], id);
+        assert!(result["payload"].get(analysis::INPUT_KEY).is_none());
+        let (status, _) = crate::tests::support::request_multipart_upload(
+            app,
+            &uri,
+            "renamed.png",
+            "image/png",
+            b"different",
+        )
+        .await;
+        assert_eq!(status, StatusCode::CONFLICT);
+        let orphan = root.join(format!("upload-input-{}", Uuid::new_v4().simple()));
+        std::fs::create_dir(&orphan).unwrap();
+        let active_result = root.join(analysis::output_directory_name(&source.id).unwrap());
+        std::fs::create_dir(&active_result).unwrap();
+        assert_eq!(
+            sweep(
+                &state.settings.data_dir,
+                &state.jobs_store,
+                SystemTime::now() + Duration::from_secs(1),
+                || true
+            )
+            .unwrap(),
+            1
+        );
+        assert!(input.is_dir() && active_result.is_dir() && !orphan.exists());
     }
 }

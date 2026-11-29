@@ -1618,6 +1618,15 @@ async fn validate_and_canonicalize_merged_generation_payload(
         })
         .await?;
     if job.job_type == JobType::ImageAiAnalysis
+        && !job
+            .payload
+            .contains_key(sceneworks_core::image_ai_analysis::INPUT_KEY)
+    {
+        return Err(ApiError::conflict(
+            "This analysis was canceled before receiving an original. Submit the image again.",
+        ));
+    }
+    if job.job_type == JobType::ImageAiAnalysis
         && (!payload_changes.is_empty() || requested_gpu_override.is_some_and(|gpu| gpu != "cpu"))
     {
         return Err(ApiError::bad_request(

@@ -593,6 +593,18 @@ impl ProjectStore {
                 "Asset preview",
             )?)
         };
+        let original = if asset
+            .pointer("/file/hasOriginalUpload")
+            .and_then(Value::as_bool)
+            == Some(true)
+        {
+            Some(super::uploads::original_upload_path(
+                &project_path,
+                asset_id,
+            )?)
+        } else {
+            None
+        };
         let project_root = fs::canonicalize(&project_path)?;
         let trash_dir = project_root.join("trash");
         let asset_trash_dir = sidecar_path
@@ -627,6 +639,9 @@ impl ProjectStore {
             {
                 targets.push(preview_path.clone());
             }
+            if let Some(path) = original.as_ref().filter(|path| path.is_file()) {
+                targets.push(path.clone());
+            }
             let index_mutation = AssetIndexMutation::begin(&project_path)?;
             remove_sibling_poster_no_symlinks(&project_path, media_rel)?;
             if !targets.is_empty() && trash::delete_all(&targets).is_err() {
@@ -656,6 +671,9 @@ impl ProjectStore {
         }
         if let Some(preview_path) = preview_path.filter(|path| path.exists() && path.is_file()) {
             fs::remove_file(preview_path)?;
+        }
+        if let Some(path) = original.filter(|path| path.is_file()) {
+            fs::remove_file(path)?;
         }
         remove_asset_sidecar(&sidecar_path)?;
         if let Some(parent) = asset_trash_dir {
