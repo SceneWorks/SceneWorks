@@ -15431,6 +15431,41 @@
           "provider": "huggingface",
           "repo": "sensenova/SenseNova-Loop-9B",
           "revision": "3e1ba6e8ac98090f9f7c03a55f26269eb3850fb6",
+          "variant": "bf16",
+          "componentId": "mtp_head",
+          "coRequisite": true,
+          "license": "Apache-2.0",
+          "files": [
+            "config.json",
+            "mtp.safetensors"
+          ],
+          "estimatedSizeBytes": 486586559,
+          "footprint": {
+            "diskSizeBytes": 486586559
+          }
+        },
+        {
+          "provider": "huggingface",
+          "repo": "sensenova/SenseNova-Loop-9B",
+          "revision": "3e1ba6e8ac98090f9f7c03a55f26269eb3850fb6",
+          "variant": "q8",
+          "componentId": "mtp_head",
+          "coRequisite": true,
+          "license": "Apache-2.0",
+          "files": [
+            "config.json",
+            "mtp.safetensors"
+          ],
+          "estimatedSizeBytes": 486586559,
+          "footprint": {
+            "diskSizeBytes": 486586559
+          }
+        },
+        {
+          "provider": "huggingface",
+          "repo": "sensenova/SenseNova-Loop-9B",
+          "revision": "3e1ba6e8ac98090f9f7c03a55f26269eb3850fb6",
+          "variant": "q4",
           "componentId": "mtp_head",
           "coRequisite": true,
           "license": "Apache-2.0",

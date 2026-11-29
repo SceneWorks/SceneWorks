@@ -108,12 +108,48 @@ mod tests {
                     .filter(|row| row["componentId"] == "mtp_head")
                     .collect();
                 assert_eq!(heads.len(), 1, "{platform}/{tier}");
+                assert_eq!(heads[0]["variant"], tier);
                 assert_eq!(heads[0]["repo"], MODEL_REPO);
                 assert_eq!(
                     heads[0]["revision"],
                     "3e1ba6e8ac98090f9f7c03a55f26269eb3850fb6"
                 );
                 assert_eq!(heads[0]["files"], json!(["config.json", "mtp.safetensors"]));
+
+                // BF16 shares config.json with the head. Matching tier identities let the
+                // shared promotion path union that file rather than emit duplicate outputs.
+                let requirements = crate::model_artifacts::artifact_selection::declared_exact_requirements_for_model(&closure);
+                let temp = tempfile::tempdir().unwrap();
+                for requirement in &requirements {
+                    let snapshot = temp
+                        .path()
+                        .join(format!(
+                            "models--{}",
+                            requirement.repository.replace('/', "--")
+                        ))
+                        .join("snapshots")
+                        .join(requirement.revision.as_ref().unwrap());
+                    for file in &requirement.files {
+                        let path = snapshot.join(file);
+                        std::fs::create_dir_all(path.parent().unwrap()).unwrap();
+                        std::fs::write(path, b"fixture").unwrap();
+                    }
+                }
+                let resolver = crate::model_artifacts::ModelArtifactResolver::new(
+                    crate::model_artifacts::ArtifactSourceLibrary::new(temp.path()).unwrap(),
+                );
+                let candidate =
+                    crate::model_artifacts::promotion::promotion_candidate_for_requirements(
+                        &resolver,
+                        &requirements,
+                    )
+                    .unwrap();
+                assert!(candidate.artifact.closure.members.iter().any(|member| {
+                    member
+                        .files
+                        .iter()
+                        .any(|file| file.relative_path == Path::new("mtp.safetensors"))
+                }));
             }
         }
     }
