@@ -4,6 +4,34 @@ use sceneworks_core::loop_utility;
 use serde_json::Value;
 use std::path::{Path, PathBuf};
 
+/// The optional, catalog-pinned predictor uses the shared companion-head admission and fallback.
+/// Its snapshot may also contain BF16 target shards; the engine opens only `mtp.safetensors`.
+pub(crate) fn installed_mtp_head(data_dir: &Path, payload: &JsonObject) -> Option<PathBuf> {
+    let entry = manifest_entry(payload)?;
+    let row = entry.get("downloads")?.as_array()?.iter().find(|row| {
+        row.get("componentId").and_then(Value::as_str) == Some("mtp_head")
+            && row.get("coRequisite").and_then(Value::as_bool) == Some(true)
+    })?;
+    let snapshot = crate::huggingface_pinned_snapshot_dir(
+        data_dir,
+        row.get("repo")?.as_str()?,
+        row.get("revision")?.as_str()?,
+    )?;
+    loop_utility::missing_snapshot_files(row, &snapshot)?
+        .is_empty()
+        .then_some(snapshot)
+}
+
+pub(crate) fn with_mtp_head(
+    mut spec: gen_core::core_llm::LoadSpec,
+    data_dir: &Path,
+    payload: &JsonObject,
+) -> gen_core::core_llm::LoadSpec {
+    spec.mtp_head_source =
+        installed_mtp_head(data_dir, payload).map(|dir| dir.to_string_lossy().into_owned());
+    spec
+}
+
 /// All Loop utility paths use the same vision-capable provider and resident snapshot. Only JSON
 /// tasks apply a constraint to the decoding request itself.
 pub(crate) fn requirements() -> gen_core::core_llm::ModelRequirements {
@@ -25,13 +53,7 @@ pub(crate) async fn weights_dir(
         loop_utility::MODEL_NAME
     ))
     };
-    let entry = payload
-        .get("modelManifestEntries")
-        .and_then(Value::as_array)
-        .into_iter()
-        .flatten()
-        .find(|entry| entry.get("id").and_then(Value::as_str) == Some(loop_utility::MODEL_ID))
-        .ok_or_else(missing)?;
+    let entry = manifest_entry(payload).ok_or_else(missing)?;
     let row = loop_utility::download(entry, std::env::consts::OS, tier).ok_or_else(missing)?;
     let repo = row
         .get("repo")
@@ -62,10 +84,14 @@ pub(crate) async fn weights_dir(
     let available = crate::fit_gate::unified_total_gb();
     #[cfg(not(target_os = "macos"))]
     let available = {
-        let spec = gen_core::core_llm::LoadSpec {
-            source: weights.to_string_lossy().into_owned(),
-            ..Default::default()
-        };
+        let spec = with_mtp_head(
+            gen_core::core_llm::LoadSpec {
+                source: weights.to_string_lossy().into_owned(),
+                ..Default::default()
+            },
+            &settings.data_dir,
+            payload,
+        );
         let (access, free) = crate::refine_model_cache::candle_refiner_budget(
             &spec,
             &requirements(),
@@ -88,6 +114,14 @@ pub(crate) async fn weights_dir(
         )));
     }
     Ok(weights)
+}
+
+fn manifest_entry(payload: &JsonObject) -> Option<&Value> {
+    payload
+        .get("modelManifestEntries")?
+        .as_array()?
+        .iter()
+        .find(|entry| entry.get("id").and_then(Value::as_str) == Some(loop_utility::MODEL_ID))
 }
 
 fn weights_directory(row: &Value, snapshot: &Path) -> Option<PathBuf> {
@@ -113,6 +147,58 @@ fn weights_directory(row: &Value, snapshot: &Path) -> Option<PathBuf> {
 mod tests {
     use super::*;
     use serde_json::json;
+
+    #[test]
+    fn legacy_job_without_a_declared_head_stays_target_only() {
+        let temp = tempfile::tempdir().unwrap();
+        let payload = serde_json::json!({"modelManifestEntries":[{"id":loop_utility::MODEL_ID,"downloads":[]}]}).as_object().unwrap().clone();
+        let spec = with_mtp_head(
+            gen_core::core_llm::LoadSpec::dense("fixture"),
+            temp.path(),
+            &payload,
+        );
+        assert!(spec.mtp_head_source.is_none());
+    }
+
+    #[test]
+    fn head_requires_complete_files_at_the_jobs_frozen_revision() {
+        let temp = tempfile::tempdir().unwrap();
+        let hub = temp.path().join("hub");
+        let _cache = sceneworks_core::hf_home::test_support::CacheRootGuard::new(
+            temp.path().to_path_buf(),
+            hub.clone(),
+        );
+        let revision = "1111111111111111111111111111111111111111";
+        let snapshots = hub.join("models--fixture--loop-head/snapshots");
+        let snapshot = snapshots.join(revision);
+        let other = snapshots.join("2222222222222222222222222222222222222222");
+        std::fs::create_dir_all(&snapshot).unwrap();
+        std::fs::create_dir_all(&other).unwrap();
+        for directory in [&snapshot, &other] {
+            std::fs::write(directory.join("config.json"), b"{}").unwrap();
+        }
+        std::fs::write(other.join("mtp.safetensors"), b"other revision").unwrap();
+        let mut payload = json!({"modelManifestEntries":[{
+            "id":loop_utility::MODEL_ID,
+            "downloads":[{
+                "componentId":"mtp_head", "coRequisite":true,
+                "repo":"fixture/loop-head", "revision":revision,
+                "files":["config.json", "mtp.safetensors"]
+            }]
+        }]})
+        .as_object()
+        .unwrap()
+        .clone();
+        assert!(installed_mtp_head(temp.path(), &payload).is_none());
+        std::fs::write(snapshot.join("mtp.safetensors"), b"").unwrap();
+        assert!(installed_mtp_head(temp.path(), &payload).is_none());
+        std::fs::write(snapshot.join("mtp.safetensors"), b"selected head").unwrap();
+        assert_eq!(installed_mtp_head(temp.path(), &payload), Some(snapshot));
+
+        // A later catalog install cannot supply a head omitted by this saved job.
+        payload["modelManifestEntries"][0]["downloads"] = json!([]);
+        assert!(installed_mtp_head(temp.path(), &payload).is_none());
+    }
 
     #[test]
     fn tier_folder_requires_every_file_in_its_own_snapshot() {
