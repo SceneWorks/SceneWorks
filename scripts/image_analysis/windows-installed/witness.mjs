@@ -517,7 +517,10 @@ async function run(app, evidence, manifest, mode) {
         const uploadControl = await waitFor("native file upload control in Open image", async () =>
           editorUploadControl(await ui.snapshot(editorFilePicker)));
         await ui.act("invoke", button(uploadControl.name, editorFilePicker));
-        const chooser = await waitFor("the desktop-owned native Open file dialog", () => ui.panel("native-file"));
+        const chooser = await waitFor("the desktop-owned native Open dialog and its controls", async () => {
+          const dialog = await ui.panel("native-file");
+          return dialog?.native?.dialogClass === "#32770" && dialog.native.fileNameHwnd > 0 && dialog.native.openHwnd > 0 && dialog;
+        });
         await ui.act("set", query("File name", "Edit", { panel: "native-file", prefix: true, value: original.file }));
         await ui.act("invoke", button("Open", "native-file"));
         const direct = await waitFor("Image Editor's direct JPEG and proxy note", async () => {
@@ -547,13 +550,10 @@ async function run(app, evidence, manifest, mode) {
       failure.analysisModal = await ui.snapshot(analysis, { includeOffscreen: true, limit: 120 }).catch(() => []);
       if (runs.length >= 3) {
         failure.editorFilePicker = await ui.snapshot(editorFilePicker, { includeOffscreen: true, limit: 60 }).catch(() => []);
-        failure.nativeFileDialog = {
-          dialog: await ui.panel("native-file").catch(() => null),
-          fileName: await ui.find(query("File name", "Edit", { panel: "native-file", prefix: true })).catch(() => null),
-          open: await ui.find(button("Open", "native-file")).catch(() => null),
-        };
+        failure.nativeFileDialog = await ui.panel("native-file").catch(() => null);
       }
-      failure.tree = await ui.snapshot(null, { includeOffscreen: true, limit: runs.length >= 3 ? 240 : 120 }).catch(() => []);
+      const appPane = runs.length >= 3 ? "SceneWorks - Web content" : null;
+      failure.tree = await ui.snapshot(appPane, { includeOffscreen: true, limit: runs.length >= 3 ? 240 : 120 }).catch(() => []);
       save(path, failure);
       throw error;
     } finally {

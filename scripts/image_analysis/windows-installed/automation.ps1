@@ -6,11 +6,39 @@ Add-Type -AssemblyName UIAutomationClient, UIAutomationTypes
 Add-Type -TypeDefinition @'
 using System;
 using System.Runtime.InteropServices;
+using System.Text;
 public static class BrowserWindow {
     [DllImport("user32.dll")] public static extern IntPtr GetAncestor(IntPtr hwnd, uint flags);
     [DllImport("user32.dll")] public static extern IntPtr GetForegroundWindow();
     [DllImport("user32.dll")] public static extern bool SetCursorPos(int x, int y);
     [DllImport("user32.dll")] public static extern void mouse_event(uint flags, uint dx, uint dy, uint data, UIntPtr extra);
+    [DllImport("user32.dll")] public static extern bool IsChild(IntPtr parent, IntPtr child);
+    [DllImport("user32.dll")] public static extern IntPtr GetDlgItem(IntPtr hwnd, int id);
+    [DllImport("user32.dll")] public static extern int GetDlgCtrlID(IntPtr hwnd);
+    [DllImport("user32.dll", CharSet = CharSet.Unicode)] static extern int GetClassName(IntPtr hwnd, StringBuilder name, int length);
+    [DllImport("user32.dll", CharSet = CharSet.Unicode)] static extern IntPtr FindWindowEx(IntPtr parent, IntPtr child, string name, string title);
+    [DllImport("user32.dll", CharSet = CharSet.Unicode)] static extern IntPtr SendMessageTimeout(IntPtr hwnd, uint message, UIntPtr wParam, string text, uint flags, uint timeout, out UIntPtr result);
+    [DllImport("user32.dll")] public static extern bool PostMessage(IntPtr hwnd, uint message, UIntPtr wParam, IntPtr lParam);
+
+    public static string WindowClass(IntPtr hwnd) {
+        var name = new StringBuilder(128);
+        GetClassName(hwnd, name, name.Capacity);
+        return name.ToString();
+    }
+
+    public static IntPtr FileNameEdit(IntPtr field) {
+        if (WindowClass(field) == "Edit") return field;
+        var edit = FindWindowEx(field, IntPtr.Zero, "Edit", null);
+        if (edit != IntPtr.Zero) return edit;
+        var combo = FindWindowEx(field, IntPtr.Zero, "ComboBox", null);
+        return combo == IntPtr.Zero ? IntPtr.Zero : FindWindowEx(combo, IntPtr.Zero, "Edit", null);
+    }
+
+    public static bool SetFileName(IntPtr edit, string path) {
+        UIntPtr result;
+        // WM_SETTEXT, abort if the native dialog stops responding.
+        return SendMessageTimeout(edit, 0x000C, UIntPtr.Zero, path, 2, 2000, out result) != IntPtr.Zero && result != UIntPtr.Zero;
+    }
 }
 '@
 
@@ -79,21 +107,57 @@ function App-Root {
     $root
 }
 function Native-FileDialog($root) {
-    $desktop = [System.Windows.Automation.AutomationElement]::RootElement
     $owner = [IntPtr]$root.Current.NativeWindowHandle
-    $condition = [System.Windows.Automation.PropertyCondition]::new(
-        [System.Windows.Automation.AutomationElement]::ControlTypeProperty,
-        [System.Windows.Automation.ControlType]::Window)
-    # Check native ownership before reading a top-level window's title.
-    $matches = @(foreach ($candidate in $desktop.FindAll([System.Windows.Automation.TreeScope]::Children, $condition)) {
+    # WebView2 puts the Win32 chooser inside the verified desktop's UIA tree.
+    $matches = @(foreach ($candidate in (Find-Elements $root @{ name = 'Open'; type = 'Window'; retryOnStale = $true })) {
         $handle = [IntPtr]$candidate.Current.NativeWindowHandle
-        if ($handle -eq [IntPtr]::Zero -or $handle -eq $owner -or
-            [BrowserWindow]::GetAncestor($handle, 3) -ne $owner) {
-            continue
+        if ($handle -ne [IntPtr]::Zero -and $handle -ne $owner) {
+            $candidate
         }
-        if ($candidate.Current.Name -eq 'Open' -and -not $candidate.Current.IsOffscreen) { $candidate }
     })
+    if ($matches.Count -gt 1) { throw 'More than one native Open dialog in the installed desktop' }
     if ($matches.Count -eq 1) { $matches[0] }
+}
+function Native-FileDialogControl($window, [IntPtr]$dialog, [int]$id, [string]$name) {
+    $control = [BrowserWindow]::GetDlgItem($dialog, $id)
+    if ($control -ne [IntPtr]::Zero -and [BrowserWindow]::IsChild($dialog, $control)) { return $control }
+    $matches = @(foreach ($item in (Find-Elements $window @{ name = $name; retryOnStale = $true })) {
+        $handle = [IntPtr]$item.Current.NativeWindowHandle
+        if ($handle -ne [IntPtr]::Zero -and [BrowserWindow]::IsChild($dialog, $handle) -and
+            [BrowserWindow]::GetDlgCtrlID($handle) -eq $id) { $handle }
+    })
+    if ($matches.Count -eq 1) { return $matches[0] }
+    return [IntPtr]::Zero
+}
+function Run-NativeFileCommand($root, $window, $request) {
+    $dialog = [IntPtr]$window.Current.NativeWindowHandle
+    $class = [BrowserWindow]::WindowClass($dialog)
+    $field = Native-FileDialogControl $window $dialog 1148 'File name:'
+    $edit = if ($field -ne [IntPtr]::Zero) { [BrowserWindow]::FileNameEdit($field) } else { [IntPtr]::Zero }
+    $open = Native-FileDialogControl $window $dialog 1 'Open'
+    if ($request.action -eq 'panel') {
+        $owner = [IntPtr]$root.Current.NativeWindowHandle
+        $proof = Element-Snapshot $window
+        $proof.native = @{
+            desktopHwnd = $owner.ToInt64(); dialogHwnd = $dialog.ToInt64(); dialogPid = $window.Current.ProcessId
+            dialogClass = $class
+            rootOwnerHwnd = [BrowserWindow]::GetAncestor($dialog, 3).ToInt64()
+            foregroundHwnd = [BrowserWindow]::GetForegroundWindow().ToInt64()
+            fileNameFieldHwnd = $field.ToInt64(); fileNameHwnd = $edit.ToInt64(); openHwnd = $open.ToInt64()
+        }
+        return $proof
+    }
+    if ($class -ne '#32770') { throw 'The owned Open window is not a native Win32 dialog' }
+    if ($request.action -eq 'set' -and $request.name -eq 'File name') {
+        if ($edit -eq [IntPtr]::Zero -or -not [BrowserWindow]::IsChild($dialog, $edit)) { return }
+        return [BrowserWindow]::SetFileName($edit, [string]$request.value)
+    }
+    if ($request.action -eq 'invoke' -and $request.name -eq 'Open') {
+        if ($open -eq [IntPtr]::Zero -or [BrowserWindow]::WindowClass($open) -ne 'Button') { return }
+        # BM_CLICK on the owned dialog's IDOK stock button.
+        return [BrowserWindow]::PostMessage($open, 0x00F5, [UIntPtr]::Zero, [IntPtr]::Zero)
+    }
+    throw 'Unsupported native file chooser command'
 }
 function Select-Control($root, $query) {
     $matches = @(Find-Elements $root $query)
@@ -113,6 +177,8 @@ function Run-Command($request) {
     $window = $root
     if ($request.panel -eq 'native-file') {
         $window = Native-FileDialog $root
+        if ($window) { return Run-NativeFileCommand $root $window $request }
+        return
     } elseif ($request.panel -in @('Analyze for AI', 'Open image')) {
         $matches = @(Find-Elements $root @{ name = $request.panel; type = 'Window'; retryOnStale = $completeRead })
         if ($matches.Count -gt 1) { throw "More than one visible $($request.panel) Window in the owned application" }
@@ -138,10 +204,6 @@ function Run-Command($request) {
     }
     if ($request.action -eq 'panel') { return Element-Snapshot $window }
     $target = Select-Control $window $request
-    if (-not $target -and $request.panel -eq 'native-file' -and
-        $request.action -eq 'set' -and $request.name -eq 'File name') {
-        $target = Select-Control $window @{ type = 'Edit'; id = '1148' }
-    }
     if (-not $target) { return }
     if ($request.action -eq 'find') { return Element-Snapshot $target }
     if (-not $target.Current.IsEnabled) { return }
