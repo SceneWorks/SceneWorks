@@ -91,6 +91,57 @@ class CorpusTests(unittest.TestCase):
                 fetch.assert_called_once_with(url, None)
                 sleep.assert_not_called()
 
+    def test_iiif_requests_hold_the_shared_lock_through_the_delay(self):
+        url = corpus.artic_entries(self.qualification)[0]["source"]["uri"]
+
+        def request(*_args):
+            self.assertTrue(corpus.ARTIC_REQUEST.locked())
+            return b"image"
+
+        def delay(seconds):
+            self.assertTrue(corpus.ARTIC_REQUEST.locked())
+            self.assertEqual(seconds, 1)
+
+        with patch.object(corpus, "request_bytes", side_effect=request) as download, \
+             patch.object(corpus.time, "sleep", side_effect=delay) as sleep:
+            self.assertEqual(corpus.fetch_bytes(url, None), b"image")
+            download.assert_called_once_with(url, None)
+            sleep.assert_called_once_with(1)
+        self.assertFalse(corpus.ARTIC_REQUEST.locked())
+
+    def test_artic_subset_accepts_only_the_pinned_cc0_843_route(self):
+        self.assertEqual(len(corpus.artic_entries(self.qualification)), 100)
+        blocked = copy.deepcopy(self.qualification)
+        corpus.artic_entries(blocked)[0]["source"]["rights"] = "restricted"
+        with self.assertRaisesRegex(ValueError, "pinned ArtIC CC0 843 JPEG"):
+            corpus.artic_entries(blocked)
+
+    def test_only_illustration_cache_bytes_are_staged_and_verified_offline(self):
+        entry = copy.deepcopy(corpus.artic_entries(self.qualification)[0])
+        data = b"\xff\xd8\xff" + b"test-image"
+        entry["sha256"] = corpus.digest(data)
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory).resolve()
+            cache = root / "cache"
+            cache.mkdir()
+            filename = f"{entry['id']}.jpg"
+            (cache / filename).write_bytes(data)
+            (cache / "unrelated.jpg").write_bytes(data)
+            stage = root / "stage"
+            with patch.object(corpus, "download_source") as download:
+                corpus.stage_artic([entry], stage, cache)
+                self.assertEqual([file.name for file in stage.iterdir()], [filename])
+                (root / "images").mkdir()
+                row = corpus.materialize_image(entry, root, root, stage)
+                self.assertEqual((root / row["path"]).read_bytes(), data)
+                (stage / filename).write_bytes(b"altered")
+                with self.assertRaisesRegex(ValueError, "source SHA-256 mismatch"):
+                    corpus.materialize_image(entry, root, root, stage)
+                (stage / filename).unlink()
+                with self.assertRaises(FileNotFoundError):
+                    corpus.materialize_image(entry, root, root, stage)
+                download.assert_not_called()
+
 
 if __name__ == "__main__":
     unittest.main()

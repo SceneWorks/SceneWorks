@@ -60,6 +60,10 @@ on:
         type: choice
         options: [original, frontier]
         default: original
+      analysis_artic_cache_task:
+        description: Optional verified SW-7307 scratch task name for the Art Institute qualification JPEGs
+        required: false
+        type: string
 permissions:
   contents: read
 jobs:
@@ -193,8 +197,79 @@ jobs:
           if-no-files-found: error
           retention-days: 30
 
+  image-analysis-artic:
+    if: ${{ github.event_name == 'workflow_dispatch' && inputs.backend == 'image-analysis-cpu' && inputs.analysis_profile == 'qualification' }}
+    runs-on: ${{ inputs.analysis_artic_cache_task != '' && fromJSON('["self-hosted","macOS","ARM64","nax","signing"]') || fromJSON('["self-hosted","macOS","ARM64","nax"]') }}
+    timeout-minutes: 12
+    concurrency:
+      group: cv-qualification-artic-iiif
+      cancel-in-progress: false
+    outputs:
+      artifact_name: ${{ steps.artwork.outputs.artifact_name }}
+    env:
+      ARTIC_CACHE_TASK: ${{ inputs.analysis_artic_cache_task }}
+      REQUESTED_SHA: ${{ inputs.source_sha }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          ref: ${{ github.sha }}
+          persist-credentials: false
+      - name: Select native CPython 3.12
+        shell: bash
+        run: bash scripts/select-cv-python.sh
+      - name: Verify and stage the pinned Art Institute images
+        id: artwork
+        shell: bash
+        run: |
+          test "$REQUESTED_SHA" = "$GITHUB_SHA"
+          test "$(git rev-parse HEAD)" = "$GITHUB_SHA"
+          ARTIC_STAGE="$RUNNER_TEMP/image-analysis-artic-$GITHUB_RUN_ID-$GITHUB_RUN_ATTEMPT"
+          echo "ARTIC_STAGE=$ARTIC_STAGE" >> "$GITHUB_ENV"
+          args=()
+          if [[ -n "$ARTIC_CACHE_TASK" ]]; then
+            [[ "$ARTIC_CACHE_TASK" =~ ^sw-f385-aic-[a-zA-Z0-9]{1,64}$ ]]
+            : "${DEV_HOST_ROOT:?The selected cache task requires a configured dev-host root}"
+            cache=$(python -I -B - "$(scutil --get LocalHostName)" <<'PY'
+          import os
+          from pathlib import Path
+          import sys
+
+          root = Path(os.environ['DEV_HOST_ROOT']).resolve(strict=True)
+          for directory in (root / 'hosts' / sys.argv[1] / 't', root / 't'):
+              scratch = directory.resolve()
+              cache = (scratch / os.environ['ARTIC_CACHE_TASK']).resolve()
+              if scratch.is_relative_to(root) and cache.is_relative_to(scratch) and cache.is_dir():
+                  print(cache)
+                  break
+          else:
+              raise SystemExit('Art Institute cache task is missing from runner dev-host scratch')
+          PY
+            )
+            args+=(--artic-cache "$cache")
+          fi
+          python -I -B scripts/image_analysis/corpus.py "$ARTIC_STAGE" \
+            --manifest scripts/image_analysis/corpus-qualification.json --stage-artic "${args[@]}"
+          echo "artifact_name=image-analysis-artic-$GITHUB_RUN_ID-$GITHUB_RUN_ATTEMPT" >> "$GITHUB_OUTPUT"
+      - name: Transfer the pinned CC0 JPEGs to the CPU job
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: ${{ steps.artwork.outputs.artifact_name }}
+          path: ${{ env.ARTIC_STAGE }}/aic-*.jpg
+          if-no-files-found: error
+          retention-days: 1
+          compression-level: 0
+      - name: Remove the run's staging directory
+        if: ${{ always() }}
+        shell: bash
+        run: |
+          if [[ -n "${ARTIC_STAGE:-}" && -d "$ARTIC_STAGE" ]]; then
+            rm -f -- "$ARTIC_STAGE"/aic-*.jpg
+            rmdir "$ARTIC_STAGE"
+          fi
+
   image-analysis:
-    if: ${{ github.event_name == 'workflow_dispatch' && inputs.backend == 'image-analysis-cpu' }}
+    needs: image-analysis-artic
+    if: ${{ github.event_name == 'workflow_dispatch' && inputs.backend == 'image-analysis-cpu' && !cancelled() && (needs.image-analysis-artic.result == 'success' || needs.image-analysis-artic.result == 'skipped') }}
     runs-on: ubuntu-24.04
     timeout-minutes: 340
     env:
@@ -221,8 +296,9 @@ jobs:
         run: |
           test "$REQUESTED_SHA" = "$GITHUB_SHA"
           test "$(git rev-parse HEAD)" = "$GITHUB_SHA"
-          echo "ANALYSIS_WORK=$RUNNER_TEMP/image-analysis" >> "$GITHUB_ENV"
-          echo "ANALYSIS_OUTPUT=$RUNNER_TEMP/image-analysis-report" >> "$GITHUB_ENV"
+          printf '%s\n' "ANALYSIS_WORK=$RUNNER_TEMP/image-analysis" \
+            "ANALYSIS_OUTPUT=$RUNNER_TEMP/image-analysis-report" \
+            "ARTIC_STAGE=$RUNNER_TEMP/image-analysis-artic" >> "$GITHUB_ENV"
           mkdir -p "$RUNNER_TEMP/image-analysis-report"
           node --input-type=module <<'JS'
           import { readFileSync, writeFileSync } from 'node:fs';
@@ -251,13 +327,19 @@ jobs:
         run: |
           /usr/bin/python3.12 -m venv "$RUNNER_TEMP/global"
           echo "$RUNNER_TEMP/global/bin" >> "$GITHUB_PATH"
+      - name: Receive the pinned Art Institute JPEGs
+        if: ${{ inputs.analysis_profile == 'qualification' }}
+        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: ${{ needs.image-analysis-artic.outputs.artifact_name }}
+          path: ${{ env.ARTIC_STAGE }}
       - name: Materialize and verify disjoint corpus
         run: |
           python -m pip install Pillow==11.3.0
           args=()
           case "$ANALYSIS_PROFILE" in
             pilot) ;;
-            qualification) args+=(--manifest scripts/image_analysis/corpus-qualification.json) ;;
+            qualification) args+=(--manifest scripts/image_analysis/corpus-qualification.json --artic-cache "$ARTIC_STAGE") ;;
             *) exit 2 ;;
           esac
           python scripts/image_analysis/corpus.py "$ANALYSIS_WORK" "${args[@]}"

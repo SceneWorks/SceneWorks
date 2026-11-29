@@ -14,6 +14,7 @@ from io import BytesIO
 import json
 from pathlib import Path
 import re
+from threading import Lock
 import time
 from urllib.error import HTTPError, URLError
 from urllib.parse import urlencode, urlsplit
@@ -29,6 +30,9 @@ SPLITS = {"calibration", "test"}
 MAX_DOWNLOAD_BYTES = 12 * 1024 * 1024
 FILE_ID = re.compile(r"[a-z0-9][a-z0-9_.-]{0,160}")
 SHA256 = re.compile(r"[0-9a-f]{64}")
+ARTIC_ID = re.compile(r"aic-[0-9]+")
+ARTIC_843 = re.compile(r"https://www\.artic\.edu/iiif/2/[0-9a-f-]+/full/843,/0/default\.jpg")
+ARTIC_REQUEST = Lock()
 
 
 def digest(data):
@@ -132,6 +136,18 @@ def retry_after_seconds(value):
 
 
 def fetch_bytes(url, byte_range):
+    target = urlsplit(url)
+    if target.hostname == "www.artic.edu" and target.path.startswith("/iiif/"):
+        with ARTIC_REQUEST:
+            try:
+                return request_bytes(url, byte_range)
+            finally:
+                # ArtIC asks for serial IIIF downloads with a second between images.
+                time.sleep(1)
+    return request_bytes(url, byte_range)
+
+
+def request_bytes(url, byte_range):
     if urlsplit(url).scheme != "https":
         raise ValueError("expected an HTTPS source")
     headers = {"User-Agent": "SceneWorks/ImageAnalysisCorpus"}
@@ -187,11 +203,13 @@ def conventional_edit(data, edit):
     return png.getvalue()
 
 
-def materialize_image(entry, workdir, manifest_root):
+def materialize_image(entry, workdir, manifest_root, artic_cache=None):
     source = entry["source"]
     image_id = entry["id"]
     kind = source["transport"]
-    if kind == "repository":
+    if artic_cache is not None and ARTIC_ID.fullmatch(image_id):
+        data = cached_artic_image(entry, artic_cache)
+    elif kind == "repository":
         data = checked_path(REPOSITORY, source["path"]).read_bytes()
     elif kind == "local":
         data = checked_path(manifest_root, source["path"]).read_bytes()
@@ -212,6 +230,39 @@ def materialize_image(entry, workdir, manifest_root):
     # Preserve the exact reporting source without passing source attributes to the detector.
     return {**row, "path": output.as_posix(), "sha256": digest(data),
             **({"family": entry["family"]} if "family" in entry else {})}
+
+
+def artic_entries(manifest):
+    entries = [entry for entry in manifest["images"] if ARTIC_ID.fullmatch(entry["id"])]
+    for entry in entries:
+        source = entry["source"]
+        if (entry["category"] != "illustration" or "edit" in entry or source["rights"] != "CC0"
+                or source["transport"] != "https" or not ARTIC_843.fullmatch(source["uri"])):
+            raise ValueError(f"{entry['id']}: expected a pinned ArtIC CC0 843 JPEG")
+    if not entries:
+        raise ValueError("qualification manifest has no pinned ArtIC images")
+    return entries
+
+
+def cached_artic_image(entry, cache):
+    file = checked_path(cache, f"{entry['id']}.jpg")
+    with file.open("rb") as handle:
+        return handle.read(MAX_DOWNLOAD_BYTES + 1)
+
+
+def stage_artic(entries, output, cache):
+    output.mkdir(parents=True)
+    for entry in entries:
+        image_id = entry["id"]
+        if cache is None:
+            data = download_source(entry["source"], image_id)
+        else:
+            data = cached_artic_image(entry, cache)
+        if (len(data) > MAX_DOWNLOAD_BYTES or not data.startswith(b"\xff\xd8\xff")
+                or digest(data) != entry["sha256"]):
+            raise ValueError(f"invalid or changed ArtIC JPEG for {image_id}")
+        (output / f"{image_id}.jpg").write_bytes(data)
+    print(f"Staged {len(entries)} pinned ArtIC CC0 JPEGs at {output}")
 
 
 def download_source(source, image_id):
@@ -246,13 +297,23 @@ def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("workdir", type=Path)
     parser.add_argument("--manifest", type=Path, help="Use a separately acquired qualification source manifest.")
+    parser.add_argument("--artic-cache", type=Path, help="Read the pinned ArtIC JPEGs from this directory.")
+    parser.add_argument("--stage-artic", action="store_true", help="Stage only the pinned ArtIC JPEGs.")
     args = parser.parse_args()
+    if (args.stage_artic or args.artic_cache) and args.manifest is None:
+        parser.error("ArtIC staging and offline reads require a qualification manifest")
     manifest_path = (args.manifest or PILOT).resolve()
     manifest = json.loads(manifest_path.read_text(encoding="utf-8"))
     validate(manifest, args.manifest is not None)
     if args.manifest is not None:
         validate_pilot_separation(manifest, json.loads(PILOT.read_text(encoding="utf-8")))
     workdir = args.workdir.resolve()
+    artic_cache = args.artic_cache.resolve() if args.artic_cache else None
+    if args.stage_artic:
+        stage_artic(artic_entries(manifest), workdir, artic_cache)
+        return
+    if artic_cache is not None:
+        artic_entries(manifest)
     workdir.mkdir(parents=True, exist_ok=True)
     checked_path(workdir, "images").mkdir(exist_ok=True)
     # Publish the scorer's input only after every checked source is materialized.
@@ -263,7 +324,7 @@ def main():
         if index.exists():
             parser.error(f"corpus already exists at {index}; choose a new output directory")
         with ThreadPoolExecutor(max_workers=6) as pool:
-            rows = list(pool.map(lambda entry: materialize_image(entry, workdir, manifest_path.parent),
+            rows = list(pool.map(lambda entry: materialize_image(entry, workdir, manifest_path.parent, artic_cache),
                                  manifest["images"]))
         index_data = (json.dumps(rows, indent=2) + "\n").encode("utf-8")
         provenance = {"scope": manifest["scope"], "manifest_sha256": digest(manifest_path.read_bytes()),
