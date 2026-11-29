@@ -85,8 +85,8 @@ function uiAutomation(desktopPid) {
     },
     find: (params) => request("find", params),
     panel: (panel) => request("panel", { panel }),
-    snapshot: async (panel) => {
-      const result = await request("snapshot", { panel });
+    snapshot: async (panel, options = {}) => {
+      const result = await request("snapshot", { panel, ...options });
       return result ? Array.isArray(result) ? result : [result] : [];
     },
     act: (action, params) => waitFor(`native ${action} ${params.name}`, () => request(action, params)),
@@ -149,7 +149,7 @@ async function withInstalledApp(app, evidence, reuseSettings, callback) {
       ownedWindowsRuntime(app, child.pid, apiPid, webViewData));
     ui = uiAutomation(child.pid);
     Object.assign(processes, await ui.processIdentity());
-    await waitFor("accessible React Assets navigation", () => ui.find(button("Assets")));
+    await waitFor("mounted React Assets navigation", () => ui.find(button("Assets", null, { includeOffscreen: true })));
     return await callback({ ...api, ui, pidfile, processes, apiLog });
   } finally {
     ui?.close();
@@ -178,6 +178,33 @@ async function withInstalledApp(app, evidence, reuseSettings, callback) {
 const text = (tree, name) => tree.some(({ name: value }) => value === name);
 const selected = (control) => control?.toggle === "On" || control?.selected === true;
 const control = (tree, name) => tree.find((item) => item.name === name && item.role === "ControlType.Button");
+
+const modeNavigation = { Advanced: "Models", Simple: "Model Manager" };
+
+export async function ensureInterfaceMode(ui, expected) {
+  async function active() {
+    const markers = [];
+    for (const [mode, name] of Object.entries(modeNavigation)) {
+      const navigation = await ui.find(button(name, null, { includeOffscreen: true }));
+      if (navigation) markers.push({ mode, navigation });
+    }
+    return markers.length === 1 ? markers[0] : null;
+  }
+  const current = await waitFor("the mounted workspace interface", active);
+  if (current.mode === expected) return current;
+
+  const select = await waitFor(`the ${expected} interface switch`, async () => {
+    for (const target of [query(expected, "RadioButton"), button(`Switch to ${expected} UI`)]) {
+      const control = await ui.find({ ...target, includeOffscreen: true });
+      if (control?.enabled) return { ...target, reveal: true };
+    }
+  });
+  await ui.act("invoke", select);
+  return waitFor(`the ${expected} interface navigation after switching`, async () => {
+    const actual = await active();
+    return actual?.mode === expected && actual;
+  });
+}
 
 async function proveVariant(ui, panel, mode) {
   const other = mode === "Original" ? "Upscaled" : "Original";
@@ -302,10 +329,12 @@ async function run(app, evidence, manifest, mode) {
     const currentJobs = () => jobs.all(projectId);
     const runs = [];
     async function openAdvancedPreview() {
+      const interfaceMode = await ensureInterfaceMode(ui, "Advanced");
+      await ui.act("invoke", button("Assets", null, { reveal: true }));
       await ui.act("double-click", button(upscaledAsset.displayName, null, { prefix: true, prefer: "smallest" }));
       await waitFor("Advanced image preview", () => ui.panel(advancedPreview));
       assert.ok(await ui.find(button("Enter full screen", advancedPreview)));
-      return proveVariant(ui, advancedPreview, "Original");
+      return { interfaceMode, variant: await proveVariant(ui, advancedPreview, "Original") };
     }
     async function analyze(label, panel, source, sourceCheckpoint) {
       const before = new Set(currentJobs().map(({ id }) => id));
@@ -363,8 +392,9 @@ async function run(app, evidence, manifest, mode) {
         assert.equal(currentJobs().length, 0);
         await ui.act("invoke", button("Close", analysis));
         await ui.act("invoke", button("Close", advancedPreview));
-        await ui.act("invoke", button("Models"));
-        await ui.act("invoke", query("Utility Models", "TabItem", { prefix: true }));
+        await ensureInterfaceMode(ui, "Advanced");
+        await ui.act("invoke", button("Models", null, { reveal: true }));
+        await ui.act("invoke", query("Utility Models", "TabItem", { prefix: true, reveal: true }));
         await ui.act("set", query("Search models", "Edit", { value: "AI Image Analysis" }));
         const modelAction = await waitFor("visible enabled AI Image Analysis download", async () => {
           const tree = await ui.snapshot();
@@ -376,13 +406,12 @@ async function run(app, evidence, manifest, mode) {
       } else {
         const first = await analyze("Advanced preview original JPEG", advancedPreview, original, initial);
         await ui.act("invoke", button("Close", advancedPreview));
-        await ui.act("invoke", query("Simple", "RadioButton"));
-        await ui.act("invoke", button("Assets"));
+        const simple = await ensureInterfaceMode(ui, "Simple");
+        await ui.act("invoke", button("Assets", null, { reveal: true }));
         await ui.act("invoke", button(upscaledAsset.displayName, null, { prefix: true }));
         const upscaledSelection = await proveVariant(ui, simplePreview, "Upscaled");
-        await analyze("Simple preview upscaled PNG", simplePreview, upscaled, upscaledSelection);
+        await analyze("Simple preview upscaled PNG", simplePreview, upscaled, { interfaceMode: simple, variant: upscaledSelection });
         await ui.act("invoke", button("Close preview", simplePreview));
-        await ui.act("invoke", query("Advanced", "RadioButton"));
         const catalogSelection = await openAdvancedPreview();
         await ui.act("invoke", button("Edit", advancedPreview));
         const catalog = await waitFor("Image Editor catalog source and Analyze action", async () => {
@@ -414,7 +443,7 @@ async function run(app, evidence, manifest, mode) {
       };
     } catch (error) {
       save(join(evidence, "native-failure.json"), {
-        error: error.message, runs, tree: await ui.snapshot().catch(() => []),
+        error: error.message, runs, tree: await ui.snapshot(null, { includeOffscreen: true, limit: 120 }).catch(() => []),
       });
       throw error;
     } finally {

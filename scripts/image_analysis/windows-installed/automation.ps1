@@ -25,7 +25,7 @@ function Find-Elements($root, $query) {
     foreach ($element in $root.FindAll([System.Windows.Automation.TreeScope]::Descendants, $condition)) {
         $state = $element.Current
         $name = $state.Name
-        if (-not $state.IsOffscreen -and ($query.scope -ne 'dialog' -or
+        if (($query.includeOffscreen -or $query.reveal -or -not $state.IsOffscreen) -and ($query.scope -ne 'dialog' -or
                 $state.ControlType.ProgrammaticName -in @('ControlType.Window','ControlType.Pane','ControlType.Group','ControlType.Custom')) -and
             (-not $query.id -or $state.AutomationId -eq $query.id) -and
             (-not $query.name -or $name -eq $query.name -or
@@ -49,6 +49,7 @@ function Element-Snapshot($element) {
     @{
         name = $state.Name; role = $state.ControlType.ProgrammaticName; enabled = $state.IsEnabled
         selected = $selection; toggle = $toggle; focus = $state.HasKeyboardFocus
+        offscreen = $state.IsOffscreen
         rect = if (-not $rect.IsEmpty) { @($rect.X, $rect.Y, $rect.Width, $rect.Height) } else { @() }
     }
 }
@@ -110,8 +111,10 @@ function Run-Command($request) {
     }
     if (-not $window) { return }
     if ($request.action -eq 'snapshot') {
-        return @(Find-Elements $window @{ } | Where-Object { $_.Current.Name } |
-            ForEach-Object { Element-Snapshot $_ })
+        $controls = Find-Elements $window @{ includeOffscreen = $request.includeOffscreen } |
+            Where-Object { $_.Current.Name }
+        if ($request.limit) { $controls = $controls | Select-Object -First $request.limit }
+        return @($controls | ForEach-Object { Element-Snapshot $_ })
     }
     if ($request.action -eq 'panel') { return Element-Snapshot $window }
     $target = Select-Control $window $request
@@ -122,6 +125,15 @@ function Run-Command($request) {
     if (-not $target) { return }
     if ($request.action -eq 'find') { return Element-Snapshot $target }
     if (-not $target.Current.IsEnabled) { return }
+    if ($request.reveal -and $target.Current.IsOffscreen) {
+        $scroll = $null
+        if ($target.TryGetCurrentPattern([System.Windows.Automation.ScrollItemPattern]::Pattern, [ref]$scroll)) {
+            $scroll.ScrollIntoView()
+        } else {
+            $target.SetFocus()
+        }
+        if ($target.Current.IsOffscreen) { return }
+    }
     switch ($request.action) {
         'invoke' { Invoke-Element $target }
         'set' { $target.GetCurrentPattern([System.Windows.Automation.ValuePattern]::Pattern).SetValue([string]$request.value) }

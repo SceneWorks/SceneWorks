@@ -27,15 +27,30 @@ function Wait-For([string]$description, [scriptblock]$action) {
     } while ($clock.Elapsed.TotalSeconds -lt 18)
     throw "Timed out waiting for $description in the installed application"
 }
-function Find-Control([string]$name, [string]$controlType, [switch]$prefix) {
+function Find-Control([string]$name, [string]$controlType, [switch]$includeOffscreen) {
     $type = [System.Windows.Automation.ControlType]::$controlType
     $condition = [System.Windows.Automation.PropertyCondition]::new(
         [System.Windows.Automation.AutomationElement]::ControlTypeProperty, $type)
     foreach ($candidate in $window.FindAll([System.Windows.Automation.TreeScope]::Descendants, $condition)) {
-        $candidateName = $candidate.Current.Name
-        if (-not $candidate.Current.IsOffscreen -and ($candidateName -eq $name -or
-                ($prefix -and $candidateName.StartsWith($name, [StringComparison]::Ordinal)))) {
+        $state = $candidate.Current
+        if (($includeOffscreen -or -not $state.IsOffscreen) -and $state.Name -eq $name) {
             return $candidate
+        }
+    }
+}
+function Get-OwnedControls {
+    $seen = [Collections.Generic.HashSet[string]]::new()
+    $clock = [Diagnostics.Stopwatch]::StartNew()
+    foreach ($element in $window.FindAll([System.Windows.Automation.TreeScope]::Descendants,
+            [System.Windows.Automation.Condition]::TrueCondition)) {
+        if ($seen.Count -ge 120 -or $clock.Elapsed.TotalSeconds -gt 3) { break }
+        try {
+            $state = $element.Current
+            if ($state.Name -and $seen.Add("$($state.ControlType.ProgrammaticName):$($state.Name)")) {
+                @{ name = $state.Name; role = $state.ControlType.ProgrammaticName; offscreen = $state.IsOffscreen }
+            }
+        } catch [System.Windows.Automation.ElementNotAvailableException] {
+            # A changing descendant is absent from the last available snapshot.
         }
     }
 }
@@ -119,16 +134,28 @@ try {
     Save-Probe
     [void](Wait-For 'the workspace gate to close' { -not (Find-Control 'Workspace name' 'Edit') })
 
-    Set-Phase 'opening-models'
-    $models = Wait-For 'the Models button' { Find-Control 'Models' 'Button' }
-    Invoke-Control $models
-    $utility = Wait-For 'the rendered Utility Models tab' { Find-Control 'Utility Models' 'TabItem' -Prefix }
-    $report.utilityModelsTab = @{ name = $utility.Current.Name; provider = $utility.Current.FrameworkId }
+    Set-Phase 'observing-workspace-mode'
+    $report.workspaceNavigation = Wait-For 'the Advanced or Simple workspace navigation' {
+        $advanced = Find-Control 'Models' 'Button' -IncludeOffscreen
+        $simple = Find-Control 'Model Manager' 'Button' -IncludeOffscreen
+        if ([bool]$advanced -eq [bool]$simple) { return }
+        $control = if ($advanced) { $advanced } else { $simple }
+        $state = $control.Current
+        @{ mode = if ($advanced) { 'Advanced' } else { 'Simple' }
+            name = $state.Name; role = $state.ControlType.ProgrammaticName
+            provider = $state.FrameworkId; offscreen = $state.IsOffscreen }
+    }
     $report.webViewAccessibilityObserved = $true
     Set-Phase 'complete'
 } catch {
-    $report.error = $_.Exception.Message
-    throw
+    $failure = $_
+    $report.error = $failure.Exception.Message
+    Save-Probe
+    if ($window -and $report.window.pid -eq $DesktopPid) {
+        try { $report.lastOwnedControls = @(Get-OwnedControls) }
+        catch { $report.controlSnapshotError = $_.Exception.Message }
+    }
+    throw $failure
 } finally {
     Save-Probe
 }

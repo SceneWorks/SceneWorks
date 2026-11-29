@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import test from "node:test";
 import { legacyPowerShellEnvironment } from "../../../apps/desktop/scripts/check-installed-image-analysis.mjs";
-import { assertNativeNumerator, countMissingDetectorAdmissions } from "./witness.mjs";
+import { assertNativeNumerator, countMissingDetectorAdmissions, ensureInterfaceMode } from "./witness.mjs";
 
 test("reads the actual displayed score numerator, not another number in the native dialog", () => {
   const names = (...items) => items.map(name => ({ name }));
@@ -34,4 +34,31 @@ test("replaces case-insensitive inherited module paths with the selected legacy 
     SW_UIA_APP_PID: "1234",
     PSModulePath: "D:\\Windows\\System32\\WindowsPowerShell\\v1.0\\Modules",
   });
+});
+
+test("selects explicit native Simple and Advanced interfaces using mounted shell labels", async () => {
+  let current = "Simple";
+  const actions = [];
+  const ui = {
+    async find(target) {
+      if (target.name === (current === "Simple" ? "Model Manager" : "Models")) {
+        assert.equal(target.includeOffscreen, true);
+        return { name: target.name, offscreen: true, enabled: true };
+      }
+      if (target.name === "Switch to Advanced UI" || target.name === "Simple" && current === "Advanced") {
+        return { name: target.name, enabled: true };
+      }
+      return null;
+    },
+    async act(action, target) {
+      assert.equal(action, "invoke");
+      assert.equal(target.reveal, true);
+      actions.push(target.name);
+      current = target.name === "Switch to Advanced UI" ? "Advanced" : "Simple";
+    },
+  };
+  assert.equal((await ensureInterfaceMode(ui, "Advanced")).navigation.name, "Models");
+  assert.equal((await ensureInterfaceMode(ui, "Advanced")).mode, "Advanced");
+  assert.equal((await ensureInterfaceMode(ui, "Simple")).navigation.name, "Model Manager");
+  assert.deepEqual(actions, ["Switch to Advanced UI", "Simple"]);
 });
