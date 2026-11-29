@@ -31,7 +31,7 @@ describe("prompt option transport", () => {
       return null;
     }
     await act(async () => root.render(<Harness />));
-    const promptExclusions = ["identifyingCharacteristics", "clothingAndAccessories", "colorMode", "style"];
+    const promptExclusions = ["identifyingCharacteristics", "clothingAndAccessories", "colorMode", "style", "textAndWatermarks"];
     const result = await callbacks.onImageDescribe(["ref-1", "ref-2"], variant, promptExclusions);
     expect(result).toBe("A scene description");
     expect(pollJobToCompletion).toHaveBeenLastCalledWith(expect.objectContaining({

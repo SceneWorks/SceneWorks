@@ -34,7 +34,10 @@ First establish visible support points and torso/hip direction. Trace each visib
 Describe visible garments, footwear, accessories and worn/carried equipment with their placement. Distinguish worn objects from loose props; never infer nudity.
 
 ## ENVIRONMENT
-Describe the room, furniture, surfaces, props and foreground/background placement. Quote only legible text.
+Describe the room, furniture, surfaces, props and foreground/background placement.
+
+## TEXT
+Quote only legible text.
 
 ## CAMERA
 Describe framing, viewpoint, crop, composition and visible focus/blur. Do not guess camera gear or numerical settings.

@@ -83,7 +83,8 @@ async fn batch_describe_forwards_content_exclusions_without_replacing_the_prompt
         "identifyingCharacteristics",
         "clothingAndAccessories",
         "colorMode",
-        "style"
+        "style",
+        "textAndWatermarks"
     ]);
     let (status, job) = request(
         app.clone(),

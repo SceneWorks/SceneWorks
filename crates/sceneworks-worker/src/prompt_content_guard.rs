@@ -626,6 +626,7 @@ pub(crate) fn known_leaks(text: &str, exclusions: &[PromptExclusion]) -> Vec<Str
         (PromptExclusion::IdentifyingCharacteristics, "hair hairstyle haircut haired skin complexion tattoo tattooed tattoos makeup piercing piercings brunette blonde blond adult youthful elderly"),
         (PromptExclusion::ClothingAndAccessories, "bra brassiere underwear lingerie bodysuit trousers pants breeches tights leggings stocking boot shoe footwear garment clothing clothes nude naked unclothed undressed barefoot outfit necklace choker jewelry jewellery earring bracelet accessory accessories hat shirt blouse dress dresses coat jacket skirt gown glove handbag backpack belt buckle strap saddle stirrup harness garter scarf"),
         (PromptExclusion::Style, "photograph photographs photography photographic photo illustration illustrated painting drawing render sketch cinematic editorial aesthetic stylized timeless vintage glamour sculptural"),
+        (PromptExclusion::TextAndWatermarks, "text watermark watermarked lettering typography inscription subtitle signature wordmark"),
     ] {
         if exclusions.contains(&category) {
             for term in terms.split_whitespace() {
@@ -1250,11 +1251,12 @@ mod tests {
     }
     use gen_core::core_llm::{Content, ImageRef, Role};
     use std::collections::VecDeque;
-    const ALL: [PromptExclusion; 4] = [
+    const ALL: [PromptExclusion; 5] = [
         PromptExclusion::IdentifyingCharacteristics,
         PromptExclusion::ClothingAndAccessories,
         PromptExclusion::ColorMode,
         PromptExclusion::Style,
+        PromptExclusion::TextAndWatermarks,
     ];
 
     #[test]
@@ -1264,6 +1266,7 @@ mod tests {
             (ALL[1], "boots beside a saddle with stirrups"),
             (ALL[2], "a high-quality black-and-white print"),
             (ALL[3], "a timeless vintage aesthetic"),
+            (ALL[4], "A watermark in the corner reads SAMPLE"),
         ] {
             assert!(!known_leaks(bad, &[key]).is_empty(), "{bad}");
             assert!(known_leaks(bad, &[]).is_empty());
@@ -1294,8 +1297,32 @@ mod tests {
             (ALL[1], "black_boots"),
             (ALL[2], "black_and_white"),
             (ALL[3], "photographic_style"),
+            (ALL[4], "english_text, watermark"),
         ] {
             assert!(!known_leaks(tags, &[key]).is_empty());
+        }
+    }
+
+    #[test]
+    fn text_and_watermark_checks_cover_prose_tags_and_json_values() {
+        let exclusions = [PromptExclusion::TextAndWatermarks];
+        for excluded in [
+            "The sign has red text.",
+            "A translucent watermark covers the corner.",
+            "An artist's signature appears below the subject.",
+            "english_text, subtitles",
+            r#"{"environment":"Gold lettering on a sign"}"#,
+        ] {
+            assert!(!known_leaks(excluded, &exclusions).is_empty(), "{excluded}");
+            assert!(known_leaks(excluded, &[]).is_empty());
+        }
+        for allowed in [
+            "Two people stand beside a textured wall and a blank sign.",
+            "woman_1 stands at frame-left beside man_1.",
+            r#"{"text":"A person stands beside a sign","watermark":""}"#,
+            "<think>Remove the watermark and text.</think>A person stands beside a sign.",
+        ] {
+            assert!(known_leaks(allowed, &exclusions).is_empty(), "{allowed}");
         }
     }
 

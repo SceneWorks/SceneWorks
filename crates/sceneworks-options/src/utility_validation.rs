@@ -311,7 +311,7 @@ mod prompt_exclusion_tests {
     fn prompt_exclusions_are_validated_for_the_supported_tasks() {
         for task in ["refine", "image_describe"] {
             let payload = json!({"task": task, "prompt": "a room", "imagePath": "image.png",
-                "promptExclusions": ["identifyingCharacteristics", "clothingAndAccessories", "colorMode", "style"]});
+                "promptExclusions": ["identifyingCharacteristics", "clothingAndAccessories", "colorMode", "style", "textAndWatermarks"]});
             crate::request_validation::validate_shape("promptRefine", payload.as_object().unwrap())
                 .unwrap();
         }

@@ -96,12 +96,12 @@ describe("ReferenceCaptionPicker", () => {
     await mount({ onCaption, showPromptOptions: true });
     await selectReference();
     const options = [...container.querySelectorAll('input[type="checkbox"]')];
-    expect(options).toHaveLength(4);
+    expect(options).toHaveLength(5);
     expect(options.every((option) => !option.checked)).toBe(true);
     for (const option of options) await clickAndSettle(option);
     await clickAndSettle(buttonByText("✨ Describe image"));
     expect(onCaption).toHaveBeenCalledWith("ref-1", undefined,
-      ["identifyingCharacteristics", "clothingAndAccessories", "colorMode", "style"]);
+      ["identifyingCharacteristics", "clothingAndAccessories", "colorMode", "style", "textAndWatermarks"]);
   });
 
   it.each(["q4", "q8", "bf16"])("describes with the installed Qwen3.8-27B %s tier when the 8B is missing", async (tier) => {

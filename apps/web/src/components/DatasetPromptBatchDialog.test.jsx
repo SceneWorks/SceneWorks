@@ -279,14 +279,14 @@ describe("DatasetPromptBatchDialog", () => {
   it("sends optional exclusions independently of the built-in or edited prompt", async () => {
     await render();
     const options = [...document.body.querySelectorAll('fieldset.dataset-caption-options input')];
-    expect(options).toHaveLength(4);
+    expect(options).toHaveLength(5);
     expect(options.every((option) => !option.checked)).toBe(true);
     for (const option of options) await click(option);
     await click(options[1]);
     await click(button("Describe images"));
     const body = JSON.parse(trainingApi.batchDescribeJobs.mock.calls.at(-1)[3].body);
     expect(body.prompt).toBeUndefined();
-    expect(body.promptExclusions).toEqual(["identifyingCharacteristics", "colorMode", "style"]);
+    expect(body.promptExclusions).toEqual(["identifyingCharacteristics", "colorMode", "style", "textAndWatermarks"]);
   });
 
   it("shows a model that is not installed as unavailable with a download route", async () => {
@@ -1640,7 +1640,7 @@ describe("DatasetPromptBatchDialog", () => {
     serveStoredRuns({ job_q8: [described("item_a", 300, 400)], job_q4: [described("item_b", 400, 300)] });
     await render();
     for (const option of document.body.querySelectorAll('fieldset.dataset-caption-options input')) await click(option);
-    const exclusions = ["identifyingCharacteristics", "clothingAndAccessories", "colorMode", "style"];
+    const exclusions = ["identifyingCharacteristics", "clothingAndAccessories", "colorMode", "style", "textAndWatermarks"];
     jobsApi.resultItems.mockReset().mockImplementation(async () => ({ items: [], total: 0, nextOffset: null }));
     await chooseFitTo("krea_2_turbo");
     // One condense-only job per tier, each naming the tier its rows were described with.

@@ -25,7 +25,10 @@ Include clearly visible personal appearance, without guessing hidden characteris
 Describe visible garments, footwear, jewelry, accessories and worn/carried equipment: type, material, fit, layering and placement. Use a broad category when the exact garment cut or material cannot be seen; never invent hidden fasteners or layers. Distinguish worn objects from separate objects nearby. Trace visible legs through the ankle and foot before deciding footwear is a loose prop. Keep equipment separate from anatomy. Do not turn worn footwear into loose objects or infer nudity from missing garment details.
 
 ## ENVIRONMENT
-Describe architecture, furniture, surfaces, props and vegetation, positioned at frame-left/right and in foreground/background. Distinguish bedding from upholstery. Quote only legible text.
+Describe architecture, furniture, surfaces, props and vegetation, positioned at frame-left/right and in foreground/background. Distinguish bedding from upholstery.
+
+## TEXT
+Quote only legible text.
 
 ## CAMERA
 Describe framing, viewpoint, crop, subject placement, perspective and visible focus/blur. Do not guess a camera format, make, lens, aperture, film stock or numerical settings. Describe depth of field from the actual sharpness of scene layers.
