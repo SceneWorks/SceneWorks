@@ -3,7 +3,8 @@ name: Desktop (Linux packages)
 # Build the complete Linux/NVIDIA desktop packages on the Ubuntu 22.04
 # compatibility baseline. Manual-only, like server-candle-linux.yml: compiling
 # the candle sidecar runs nvcc for every provider and is too heavy for the
-# standing PR lanes. A GPU is not required to compile or package it.
+# standing PR lanes. A separate hosted job launches both packages without
+# installing the CUDA Toolkit or NVIDIA driver.
 
 on:
   workflow_dispatch:
@@ -117,3 +118,59 @@ jobs:
             target/release/bundle/appimage/*.AppImage
             target/release/bundle/deb/*.deb
           if-no-files-found: error
+
+  smoke-linux-cpu:
+    name: Launch Linux packages without NVIDIA
+    needs: package-linux
+    runs-on: ubuntu-22.04
+    timeout-minutes: 12
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
+        with:
+          node-version: "20"
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: sceneworks-desktop-linux
+          path: ${{ runner.temp }}/desktop-linux-packages
+
+      - name: Validate the CPU startup witness
+        run: node --test apps/desktop/scripts/check-installed-cpu-startup.test.mjs
+
+      - name: Prepare the headless desktop host
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y xvfb xauth
+
+      - name: Launch the AppImage
+        run: |
+          shopt -s nullglob
+          candidates=("$RUNNER_TEMP"/desktop-linux-packages/appimage/*.AppImage)
+          [[ "${#candidates[@]}" -eq 1 ]]
+          chmod +x "${candidates[0]}"
+          xvfb-run -a node apps/desktop/scripts/check-installed-cpu-startup.mjs \
+            "${candidates[0]}" "$RUNNER_TEMP/desktop-cpu-appimage"
+
+      - name: Install and launch the deb package
+        if: ${{ !cancelled() }}
+        run: |
+          shopt -s nullglob
+          candidates=("$RUNNER_TEMP"/desktop-linux-packages/deb/*.deb)
+          [[ "${#candidates[@]}" -eq 1 ]]
+          sudo apt-get install -y "${candidates[0]}"
+          package="$(dpkg-deb --field "${candidates[0]}" Package)"
+          mapfile -t binaries < <(dpkg-query -L "$package" | awk '/^\/usr\/bin\/[^/]+$/ && !/\/sceneworks-api(-candle)?$/')
+          [[ "${#binaries[@]}" -eq 1 && -x "${binaries[0]}" ]]
+          xvfb-run -a node apps/desktop/scripts/check-installed-cpu-startup.mjs \
+            "${binaries[0]}" "$RUNNER_TEMP/desktop-cpu-deb"
+
+      - name: Upload Linux CPU startup evidence
+        if: ${{ always() }}
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: sceneworks-linux-cpu-startup
+          path: |
+            ${{ runner.temp }}/desktop-cpu-*/startup.json
+            ${{ runner.temp }}/desktop-cpu-*/profile/**/logs/*.log
+          if-no-files-found: ignore
+          retention-days: 7
