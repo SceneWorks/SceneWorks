@@ -141,7 +141,7 @@ pub(super) fn run(request: &Value) -> Result<Value, String> {
     let attention = protocol::parameter(request, "attentionChunkSize")?;
     let window = protocol::parameter(request, "transformerWindowSize")?;
     let selected = MemoryStrategyParameters {
-        stage_residency: None,
+        stage_residency: parameters.get("stageResidency").and_then(Value::as_bool),
         decode_tile_edge: Some(edge),
         decode_overlap: Some(overlap),
         attention_chunk_size: Some(attention),
@@ -206,6 +206,7 @@ pub(super) fn run(request: &Value) -> Result<Value, String> {
         );
     }
 
+    let sweep = complete_sweep(request, parameters)?;
     let hardware = request
         .get("hardware")
         .and_then(Value::as_object)
@@ -543,7 +544,7 @@ pub(super) fn run(request: &Value) -> Result<Value, String> {
         "strategy": strategy,
         "loadShape": load_shape_key(actual_calibration.load_shape),
         "artifact": artifact(&repository, &revision, tier),
-        "sweep": complete_sweep(request, parameters)?,
+        "sweep": sweep,
         "scenarios": [
             { "name": "exact_fit", "result": "passed", "predictedBytes": overall_bytes, "effectiveBudgetBytes": overall_bytes },
             { "name": "unknown_budget", "result": "passed" },

@@ -181,16 +181,16 @@ fn historical_constrained_q8_reject_never_capability_downtiers_to_q4() {
     };
 
     let manifest = historical_builtin_krea_turbo_manifest();
-    // sc-17097 re-measurement moved both streamed floors (q4 6.32 GiB, q8 7.01 GiB including the
-    // 2 GiB reserve). This budget still sits in the only window that makes the test meaningful:
-    // Q8 cannot fit at any rung while Q4 can, so a downtier is available and must NOT be taken.
+    // This budget fits the native q4 streamed rung while every native q8 rung is too large.
     let available_gb = 7.00;
     let budget = Some(VramBudget {
         free_gb: available_gb,
         total_gb: available_gb,
     });
     let fit = |tier| {
-        let runtime = crate::vram_gate::KreaRuntimeEvidenceContext::verified_for_test(tier);
+        let runtime = crate::vram_gate::KreaRuntimeEvidenceContext::verified_for_manifest_test(
+            &manifest, tier,
+        );
         // The legacy 2 GB reserve these historical thresholds were calibrated against, which
         // `ladder_reserve_gb` reproduces for a card with >= 1.75 GB idle residency (sc-22667).
         match krea_turbo_fit(
@@ -247,7 +247,9 @@ fn historical_constrained_bf16_reject_never_capability_downtiers_to_q8_or_q4() {
         total_gb: available_gb,
     });
     let fit = |tier| {
-        let runtime = crate::vram_gate::KreaRuntimeEvidenceContext::verified_for_test(tier);
+        let runtime = crate::vram_gate::KreaRuntimeEvidenceContext::verified_for_manifest_test(
+            &manifest, tier,
+        );
         // The legacy 2 GB reserve these historical thresholds were calibrated against, which
         // `ladder_reserve_gb` reproduces for a card with >= 1.75 GB idle residency (sc-22667).
         match krea_turbo_fit(

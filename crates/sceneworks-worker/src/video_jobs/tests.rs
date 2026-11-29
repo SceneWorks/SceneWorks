@@ -8803,12 +8803,17 @@ fn ltx_bundle_manifest_rows_match_the_worker_pin() {
         .iter()
         .find(|model| model["id"].as_str() == Some("ltx_2_3"))
         .expect("ltx_2_3 present in the builtin catalog");
-    let downloads = model["downloads"]
+    let downloads: Vec<_> = model["downloads"]
         .as_array()
-        .expect("ltx_2_3 declares downloads");
+        .expect("ltx_2_3 declares downloads")
+        .iter()
+        .filter(|row| {
+            sceneworks_core::model_artifacts::platform_tiers::download_visible_on_os(row, "macos")
+        })
+        .collect();
 
-    assert_eq!(downloads.len(), 4, "gemma plus q4/q8/bf16 rows");
-    for download in downloads {
+    assert_eq!(downloads.len(), 4, "macOS gemma plus q4/q8/bf16 rows");
+    for download in &downloads {
         assert_eq!(download["repo"].as_str(), Some(LTX_BUNDLE_REPO));
         assert_eq!(
             download["revision"].as_str(),
@@ -10648,10 +10653,20 @@ fn candle_scail2_resolves_exact_model_manager_tier_fail_closed() {
         .prefix("sw_candle_scail2_shared_")
         .tempdir()
         .expect("temp dir");
-    let snapshot = huggingface_repo_cache_path(data.path(), SCAIL2_REPO)
+    // SW-7285: off-Mac the packed q4/q8 tiers install from the catalog's Candle-native GGML twin,
+    // so the Model Manager snapshot this resolver reads is the twin row's.
+    let twin = crate::platform_tier_roots::tier_source(
+        &crate::JsonObject::new(),
+        "scail2_14b",
+        "q4",
+        SCAIL2_REPO,
+    )
+    .expect("scail2 q4 is twinned off-Mac");
+    assert_eq!(twin.repo, "SceneWorks/scail2-candle");
+    let snapshot = huggingface_repo_cache_path(data.path(), &twin.repo)
         .expect("repo cache path")
         .join("snapshots")
-        .join(SCAIL2_REVISION);
+        .join(&twin.revision);
     let settings = Settings {
         data_dir: data.path().to_path_buf(),
         ..crate::test_env::offline_settings()
@@ -10684,7 +10699,7 @@ fn candle_scail2_resolves_exact_model_manager_tier_fail_closed() {
 
     let q4 = write_complete_tier(
         Scail2CandleTier::Q4,
-        json!({ "quantization": { "bits": 4, "group_size": 64 } }),
+        json!({ "quantization": { "bits": 4, "storage": "ggml" } }),
     );
     assert_eq!(
         resolve_managed_candle_scail2_model(&settings, Scail2CandleTier::Q4)
@@ -10701,7 +10716,7 @@ fn candle_scail2_resolves_exact_model_manager_tier_fail_closed() {
 
     let q8 = write_complete_tier(
         Scail2CandleTier::Q8,
-        json!({ "quantization": { "bits": 8, "group_size": 64 } }),
+        json!({ "quantization": { "bits": 8, "storage": "ggml" } }),
     );
     assert_eq!(
         resolve_managed_candle_scail2_model(&settings, Scail2CandleTier::Q8)
@@ -10714,7 +10729,7 @@ fn candle_scail2_resolves_exact_model_manager_tier_fail_closed() {
     // directory name so a mixed or copied package cannot be misreported as q8.
     std::fs::write(
         q8.join("config.json"),
-        serde_json::to_vec(&json!({ "quantization": { "bits": 4, "group_size": 64 } })).unwrap(),
+        serde_json::to_vec(&json!({ "quantization": { "bits": 4, "storage": "ggml" } })).unwrap(),
     )
     .unwrap();
     let mixed = resolve_managed_candle_scail2_model(&settings, Scail2CandleTier::Q8)
@@ -10724,7 +10739,7 @@ fn candle_scail2_resolves_exact_model_manager_tier_fail_closed() {
     assert!(mixed.contains("No q4/q8 fallback"), "got: {mixed}");
     std::fs::write(
         q8.join("config.json"),
-        serde_json::to_vec(&json!({ "quantization": { "bits": 8, "group_size": 64 } })).unwrap(),
+        serde_json::to_vec(&json!({ "quantization": { "bits": 8, "storage": "ggml" } })).unwrap(),
     )
     .unwrap();
 
@@ -16143,20 +16158,79 @@ fn wan5_conditioning_rejects_stale_media_before_asset_io() {
 
 #[cfg(all(not(target_os = "macos"), feature = "backend-candle"))]
 #[test]
-fn candle_eros_resolves_the_manifest_managed_bundle_gemma() {
-    let bundle_guard = tempfile::Builder::new()
-        .prefix("sw_candle_eros_bundle_")
-        .tempdir()
-        .expect("temp dir");
-    let gemma = bundle_guard.path().join("gemma");
-    write_complete_gemma_dir(&gemma);
+fn candle_ltx_twin_load_plan_reaches_older_catalog_gemma() {
+    let data = tempfile::tempdir().unwrap();
+    let hub = data.path().join("hub");
+    let no_override = data.path().join("no-operator-override");
+    let _env = crate::test_env::EnvVars::set(&[
+        ("HF_HUB_CACHE", hub.to_str().unwrap()),
+        ("LTX_GEMMA_DIR", no_override.to_str().unwrap()),
+    ]);
+    let settings = Settings {
+        data_dir: data.path().to_path_buf(),
+        ..offline_settings()
+    };
+    let ml = hub.join("models--SceneWorks--ltx-2.3-mlx");
+    let snapshots = ml.join("snapshots");
+    let older = snapshots.join(LTX_BUNDLE_PRE_BF16_REVISION).join("gemma");
+    write_complete_gemma_dir(&older);
+    let current = snapshots.join(LTX_BUNDLE_REVISION);
+    std::fs::create_dir_all(current.join("gemma")).unwrap();
+    std::fs::write(current.join("gemma").join("config.json"), b"{}").unwrap();
+    std::fs::create_dir_all(ml.join("refs")).unwrap();
+    std::fs::write(ml.join("refs").join("main"), LTX_BUNDLE_REVISION).unwrap();
+
+    let engine = "ltx_2_3_distilled";
+    let payload = json!({
+        "projectId": "p",
+        "model": "ltx_2_3",
+        "mode": "text_to_video",
+        "prompt": "test metadata only",
+        "advanced": { "mlxQuantize": 4 },
+    });
+    let request = request(payload.clone());
+    let twin = candle_ltx_twin_source(&request, engine).expect("shipped Candle q4 row");
+    let tier = hub
+        .join(format!(
+            "models--{}",
+            sceneworks_core::hf_home::safe_repo_dir_name(&twin.repo).unwrap()
+        ))
+        .join("snapshots")
+        .join(&twin.revision)
+        .join("q4");
+    std::fs::create_dir_all(&tier).unwrap();
+    std::fs::write(tier.join("transformer.safetensors"), b"metadata fixture").unwrap();
+    std::fs::write(tier.join("quantize_config.json"), b"{}").unwrap();
+
     assert_eq!(
-        complete_ltx_bundle_gemma_dir(Some(bundle_guard.path().to_path_buf())).as_deref(),
-        Some(gemma.as_path()),
-        "fresh Eros installs must consume SceneWorks/ltx-2.3-mlx/gemma"
+        crate::model_jobs::huggingface_snapshot_dir(&settings.data_dir, LTX_BUNDLE_REPO),
+        Some(current),
+        "refs/main selects the newer MLX snapshot with the torn encoder"
     );
-    std::fs::remove_file(gemma.join("model-00002-of-00002.safetensors")).unwrap();
-    assert!(complete_ltx_bundle_gemma_dir(Some(bundle_guard.path().to_path_buf())).is_none());
+    let mut job = reference_audio_job_snapshot("job-ltx-older-catalog-gemma");
+    job.payload = payload.as_object().unwrap().clone();
+    let prepared = tokio::runtime::Builder::new_current_thread()
+        .enable_all()
+        .build()
+        .unwrap()
+        .block_on(prepare_candle_video_route(
+            &ApiClient::new(&settings),
+            &settings,
+            &job,
+            &request,
+        ))
+        .expect("the offline generation load plan resolves");
+    let spec = video_load_spec(&VideoGenInput {
+        engine_id: engine,
+        model_dir: prepared.model_dir,
+        text_encoder_dir: prepared.ltx_gemma_dir,
+        ..VideoGenInput::default()
+    });
+    assert!(matches!(spec.weights, WeightsSource::Dir(path) if path == tier));
+    assert!(matches!(spec.text_encoder, Some(WeightsSource::Dir(path)) if path == older));
+
+    std::fs::remove_file(older.join("model-00002-of-00002.safetensors")).unwrap();
+    assert!(resolve_ltx_gemma_dir(&settings).is_none());
 }
 
 #[cfg(target_os = "macos")]
@@ -18218,8 +18292,29 @@ mod candle_video_label_tests {
             "createdAt": "2026-08-13T00:00:00Z", "updatedAt": "2026-08-13T00:00:00Z"
         }))
         .expect("job snapshot");
+        // The MLX bundle's cross-revision compatibility is exercised on an UNTWINNED entry (the
+        // pre-SW-7285 shape: no Candle twin rows, packed rows on every OS). The shipped catalog now
+        // routes off-Mac q8 to the Candle-native GGML twin, which
+        // `candle_ltx_packed_tiers_bind_the_os_candle_twin_row` covers.
+        let mut untwinned =
+            sceneworks_core::builtin_manifests::builtin_manifest("builtin.models.jsonc").unwrap()
+                ["models"]
+                .as_array()
+                .unwrap()
+                .iter()
+                .find(|entry| entry["id"] == "ltx_2_3")
+                .unwrap()
+                .clone();
+        let downloads = untwinned["downloads"].as_array_mut().unwrap();
+        downloads.retain(|row| row["repo"] != "SceneWorks/ltx-2.3-candle");
+        for row in downloads.iter_mut() {
+            if matches!(row["variant"].as_str(), Some("q4" | "q8")) {
+                row["platforms"] = json!(["macos", "windows", "linux"]);
+            }
+        }
         let q8 = request(json!({
-            "projectId": "p", "model": "ltx_2_3", "advanced": { "mlxQuantize": 8 }
+            "projectId": "p", "model": "ltx_2_3", "advanced": { "mlxQuantize": 8 },
+            "modelManifestEntry": untwinned,
         }));
 
         let cached = temp_env_vars(
@@ -23636,6 +23731,209 @@ async fn seedvr2_streaming_probe_uses_the_shared_process_lifecycle_for_long_logs
         }
     );
     assert_eq!(timing.frames, Seedvr2Timing::Constant { num: 30, den: 1 });
+}
+
+/// SW-7285 S1 fixture: the shipped `model_id` entry with its `mlx_repo` packed q4/q8 rows twinned
+/// onto `candle_repo` (MLX narrowed to macOS, the twin for windows/linux) — the manifest shape a
+/// family's Candle-twin story ships.
+#[cfg(all(not(target_os = "macos"), feature = "backend-candle"))]
+fn sw7285_twinned_entry(model_id: &str, mlx_repo: &str, candle_repo: &str) -> Value {
+    let manifest =
+        sceneworks_core::builtin_manifests::builtin_manifest("builtin.models.jsonc").unwrap();
+    let mut entry = manifest["models"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|model| model["id"] == model_id)
+        .unwrap()
+        .clone();
+    let downloads = entry["downloads"].as_array_mut().unwrap();
+    // A family whose twin already ships (SW-7285) drops it, so the fixture pin is the only twin.
+    downloads.retain(|row| row["repo"] != candle_repo);
+    let mut twins = Vec::new();
+    for row in downloads.iter_mut() {
+        if matches!(row["variant"].as_str(), Some("q4" | "q8")) && row["repo"] == mlx_repo {
+            row["platforms"] = json!(["macos"]);
+            let mut twin = row.clone();
+            twin["repo"] = json!(candle_repo);
+            twin["revision"] = json!("c0ffee0000000000000000000000000000000002");
+            twin["platforms"] = json!(["windows", "linux"]);
+            twins.push(twin);
+        }
+    }
+    assert!(!twins.is_empty());
+    downloads.extend(twins);
+    entry
+}
+
+/// SW-7285 S1: the Candle LTX bundle binds the OS twin row for a packed tier (LTX-2.5 and 2.3), and
+/// keeps the immutable MLX bundle for bf16.
+#[cfg(all(not(target_os = "macos"), feature = "backend-candle"))]
+#[test]
+fn candle_ltx_packed_tiers_bind_the_os_candle_twin_row() {
+    for (model, engine, mlx, candle, published_revision) in [
+        (
+            "ltx_2_5",
+            "ltx_2_5_distilled",
+            LTX25_BUNDLE_REPO,
+            "SceneWorks/ltx-2.5-candle",
+            "7ff1e7230bb555f37c55cd55a343e51289e3897e",
+        ),
+        (
+            "ltx_2_3",
+            "ltx_2_3_distilled",
+            LTX_BUNDLE_REPO,
+            "SceneWorks/ltx-2.3-candle",
+            "b308ef3423d6320f325a2ef52333e7c2f7fc6591",
+        ),
+    ] {
+        let twin = sw7285_twinned_entry(model, mlx, candle);
+        let shipped = sceneworks_core::builtin_manifests::builtin_manifest("builtin.models.jsonc")
+            .unwrap()["models"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .find(|entry| entry["id"] == model)
+            .unwrap()
+            .clone();
+        for (bits, twinned) in [(4, true), (8, true), (0, false)] {
+            let with = |entry: &Value| {
+                request(json!({
+                    "projectId": "p",
+                    "model": model,
+                    "advanced": { "mlxQuantize": bits },
+                    "modelManifestEntry": entry,
+                }))
+            };
+            let source = candle_ltx_twin_source(&with(&twin), engine);
+            assert_eq!(
+                source.as_ref().map(|source| source.repo.as_str()),
+                twinned.then_some(candle),
+                "{model} bits={bits}"
+            );
+            if let Some(source) = source {
+                assert_eq!(source.revision, "c0ffee0000000000000000000000000000000002");
+            }
+            // The shipped catalog declares the published twin (SW-7285 wave 2): packed tiers bind
+            // it at its own pin; bf16 keeps the MLX bundle.
+            let published = candle_ltx_twin_source(&with(&shipped), engine);
+            assert_eq!(
+                published.as_ref().map(|source| source.repo.as_str()),
+                twinned.then_some(candle),
+                "{model} bits={bits} (shipped)"
+            );
+            if let Some(source) = published {
+                assert_eq!(source.revision, published_revision, "{model}");
+            }
+        }
+        // A mismatched engine/model pair is never redirected.
+        let eros = request(json!({
+            "projectId": "p", "model": "ltx_2_3_eros", "advanced": { "mlxQuantize": 4 },
+            "modelManifestEntry": twin,
+        }));
+        assert_eq!(candle_ltx_twin_source(&eros, "ltx_2_3_distilled"), None);
+    }
+}
+
+/// SW-7285 S1: the Candle LTX-2.3 twin tier is `<twin snapshot>/<tier>` exactly (no MLX bundle
+/// parent-revision scan), and only a complete tier resolves.
+#[cfg(all(not(target_os = "macos"), feature = "backend-candle"))]
+#[test]
+fn candle_ltx_2_3_twin_tier_resolves_under_the_twin_root_only() {
+    let root = tempfile::tempdir().unwrap();
+    let q4 = root.path().join("q4");
+    std::fs::create_dir_all(&q4).unwrap();
+    let req = request(json!({
+        "projectId": "p", "model": "ltx_2_3", "advanced": { "mlxQuantize": 4 },
+    }));
+    assert_eq!(
+        candle_ltx_twin_tier_subdir(root.path(), "ltx_2_3_distilled", "ltx_2_3", &req),
+        None,
+        "an incomplete tier never resolves"
+    );
+    std::fs::write(q4.join("transformer.safetensors"), b"w").unwrap();
+    std::fs::write(q4.join("quantize_config.json"), b"{}").unwrap();
+    assert_eq!(
+        candle_ltx_twin_tier_subdir(root.path(), "ltx_2_3_distilled", "ltx_2_3", &req),
+        Some((q4, None))
+    );
+}
+
+/// SW-7285 S1: SCAIL-2's Model-Manager tier binds the OS twin row for q4/q8 (its error names the
+/// twin pin it looked for) and the pinned MLX re-host for bf16 and the shipped catalog.
+#[cfg(all(not(target_os = "macos"), feature = "backend-candle"))]
+#[test]
+fn candle_scail2_packed_tiers_bind_the_os_candle_twin_row() {
+    let _env = crate::test_env::EnvVars::set(&[
+        ("HF_HUB_CACHE", ""),
+        ("HUGGINGFACE_HUB_CACHE", ""),
+        ("HF_HOME", ""),
+    ]);
+    let data = tempfile::tempdir().unwrap();
+    let settings = Settings {
+        data_dir: data.path().to_path_buf(),
+        ..crate::test_env::offline_settings()
+    };
+    const CANDLE: &str = "SceneWorks/scail2-candle";
+    let twin = sw7285_twinned_entry("scail2_14b", SCAIL2_REPO, CANDLE);
+    let twin = twin.as_object().unwrap();
+    for tier in [Scail2CandleTier::Q4, Scail2CandleTier::Q8] {
+        let error = resolve_managed_candle_scail2_model_for_entry(&settings, twin, tier)
+            .unwrap_err()
+            .to_string();
+        assert!(
+            error.contains(CANDLE) && error.contains("c0ffee0000000000000000000000000000000002"),
+            "{error}"
+        );
+        // The shipped catalog declares the published twin (SW-7285): its packed tiers bind
+        // `SceneWorks/scail2-candle` at its own pin, never the MLX re-host.
+        let shipped = resolve_managed_candle_scail2_model(&settings, tier)
+            .unwrap_err()
+            .to_string();
+        assert!(
+            shipped.contains(CANDLE)
+                && shipped.contains("b091ec1e6b8e528b55707d4dc88c4f49a4c1ae6e"),
+            "{shipped}"
+        );
+    }
+    let bf16 =
+        resolve_managed_candle_scail2_model_for_entry(&settings, twin, Scail2CandleTier::Bf16)
+            .unwrap_err()
+            .to_string();
+    assert!(bf16.contains(SCAIL2_REPO), "{bf16}");
+
+    // A complete twin q4 tier resolves from the twin snapshot.
+    let snapshot = huggingface_repo_cache_path(data.path(), CANDLE)
+        .unwrap()
+        .join("snapshots")
+        .join("c0ffee0000000000000000000000000000000002")
+        .join("q4");
+    std::fs::create_dir_all(&snapshot).unwrap();
+    for file in runtime_cuda::converters::scail2::SHARED_TIER_FILES {
+        std::fs::write(snapshot.join(file), b"").unwrap();
+    }
+    // The twin's real marker: GGML block storage, no MLX group size.
+    std::fs::write(
+        snapshot.join("config.json"),
+        serde_json::to_vec(&json!({ "quantization": { "bits": 4, "storage": "ggml" } })).unwrap(),
+    )
+    .unwrap();
+    assert_eq!(
+        resolve_managed_candle_scail2_model_for_entry(&settings, twin, Scail2CandleTier::Q4)
+            .unwrap()
+            .model_dir,
+        snapshot
+    );
+    // A GGML marker that names the wrong width is still refused.
+    std::fs::write(
+        snapshot.join("config.json"),
+        serde_json::to_vec(&json!({ "quantization": { "bits": 8, "storage": "ggml" } })).unwrap(),
+    )
+    .unwrap();
+    assert!(
+        resolve_managed_candle_scail2_model_for_entry(&settings, twin, Scail2CandleTier::Q4)
+            .is_err()
+    );
 }
 
 #[cfg(native_lane)]

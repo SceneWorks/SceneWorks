@@ -27,12 +27,36 @@ const weights = {
   "clip.safetensors": "90ddb7ff2d56e640b8ef991f498ec1f597fd86794e5c4790eb91622c5f551a5d",
   "vae.safetensors": "42159a8b571dbeb3ea40327b88a6161a5342c0511202af7c031360629757163d",
 };
+// SW-7285: off-Mac the q4 tier installs from the Candle-native GGML twin built from the MLX q4 at
+// SCAIL_REVISION. Only the packed DiT and its config (`quantization.storage: "ggml"`) differ; the
+// other four files are byte-identical (HF tree LFS sha256 / content sha256 at the pinned revision).
+const candleWeights = {
+  ...weights,
+  "config.json": "8441849410b1790a52f99fb39f22cba590c15b8b49118680082ae0ff3c25a103",
+  "dit.safetensors": "f5a70462fa2eff9be3355b81a5cbf7ba89f99967d121c82c26ec939b32d88ad5",
+};
+const SOURCES = Object.freeze({
+  mlx: Object.freeze({ repo: "SceneWorks/scail2-mlx", revision: SCAIL_REVISION, weights }),
+  candle: Object.freeze({
+    repo: "SceneWorks/scail2-candle", revision: "b091ec1e6b8e528b55707d4dc88c4f49a4c1ae6e", weights: candleWeights,
+  }),
+});
+/** The pinned q4 source one lane installs: the MLX re-host on MLX, its Candle twin on CUDA. */
+export function scailSource(backend) {
+  return backend === "mlx" ? SOURCES.mlx : SOURCES.candle;
+}
 export const scailMembers = Object.keys(weights).map((name) => "q4/" + name).sort();
-export const scailArtifactSha256 = sha256(Buffer.concat([Buffer.from("scail2-plural-weights-v1"),
-  ...Object.values(weights).map((digest) => Buffer.from(digest, "hex"))]));
-export function verifyScailClaim(files) {
+const artifactDigest = (table) => sha256(Buffer.concat([Buffer.from("scail2-plural-weights-v1"),
+  ...Object.values(table).map((digest) => Buffer.from(digest, "hex"))]));
+/** The MLX lane's native fit artifact digest (kept as the historical export). */
+export const scailArtifactSha256 = artifactDigest(weights);
+/** The native fit artifact digest of the q4 bytes `backend` loads. */
+export function scailArtifactSha256For(backend) {
+  return artifactDigest(scailSource(backend).weights);
+}
+export function verifyScailClaim(files, backend = "mlx") {
   const actual = files.map(({ relativePath, sha256 }) => [relativePath.replaceAll("\\", "/"), sha256]).sort();
-  assert.deepEqual(actual, Object.entries(weights).map(([name, digest]) => ["q4/" + name, "sha256:" + digest]).sort(),
+  assert.deepEqual(actual, Object.entries(scailSource(backend).weights).map(([name, digest]) => ["q4/" + name, "sha256:" + digest]).sort(),
     "claimed SCAIL weights differ from the fit fixture");
 }
 export const SAM3 = { repo: "SceneWorks/sam3-mlx", revision: "3ed10b164a755c00b1a4d671dde95719c127e1a7",
@@ -111,6 +135,12 @@ export function scailPackageDigests(index, source) {
 
 const partialCaptures = [
   {
+    artifact:15286332977, receipt:"8ad25202a879d59fd8144589b808c150652fb0d4c3c54905d9b12a4c1c05db57",
+    revision:"d7f6cbabb41cccb1718d898dc7620248d168dffc", acceptedCounts:[2,3,4,5], intervalCounts:[2],
+    cudaUuid:"GPU-e4b79931-7be6-f216-460a-f5405cfafffe", luid:"luid_0x00000000_0x0001e268",
+    assetSha256:scailArtifactSha256For("cuda"), certificates:{},
+  },
+  {
     artifact:14725116132, receipt:"d423f72d816ac6145c7553623a26e99f67fd59db8e83ab228a89ede8698ce8af",
     revision:"f5c9ff80acd00334fd668e4ecc8d56be3347affd", acceptedCounts:[2,4], intervalCounts:[3,5],
     certificates:{3:"c18632894d2d40c7d2b0eea519657714d873a611ca9e6f0845b0809dab4a024d", 5:"bd8567c64d120f24e9821747d94b63faec3e5919930ce65dccb5a79f7df86fe7"},
@@ -129,8 +159,9 @@ function acceptedCapture(row, mlx) {
     const bounds = row.bounds, adapter = bounds.capture_adapter;
     if (mlx || partial.artifact !== row.artifact_id || partial.receipt !== row.receipt_sha256 || row.accepted !== false
       || row.inference_revision !== partial.revision
-      || adapter?.cuda_uuid !== "GPU-b1a31911-c7b4-2901-3d8b-9a62e228bfc0"
-      || adapter.luid !== "luid_0x00000000_0x0001f603" || adapter.node_mask !== 1
+      || (partial.assetSha256 && a.artifact_sha256 !== partial.assetSha256)
+      || adapter?.cuda_uuid !== (partial.cudaUuid ?? "GPU-b1a31911-c7b4-2901-3d8b-9a62e228bfc0")
+      || adapter.luid !== (partial.luid ?? "luid_0x00000000_0x0001f603") || adapter.node_mask !== 1
       || bounds.device.basis !== "measured_aggregate"
       || bounds.device_interval !== (partial.intervalCounts.includes(a.references) ? "load_through_completed_rgb" : undefined)) return false;
     if (partial.acceptedCounts.includes(a.references)) return row.count_accepted === true && row.recovery_certificate_sha256 === undefined;
@@ -156,7 +187,7 @@ export function scailFitEvidence(pool, backend, { host } = {}) {
   for (const row of pool) {
     if (row.platform !== platform) continue;
     const a = row.axes;
-    if (a?.backend !== backend || a.artifact_sha256 !== scailArtifactSha256 || a.effective_tier !== "q4"
+    if (a?.backend !== backend || a.artifact_sha256 !== scailArtifactSha256For(backend) || a.effective_tier !== "q4"
       || a.artifact_tier !== "q4" || a.width !== 832 || a.height !== 480 || !Number.isInteger(a.references) || a.references < 2 || a.references > 6) continue;
     assert.ok(acceptedCapture(row, mlx) && row.post_execution_verified === true && row.guard_exit_code === 0
       && Number.isSafeInteger(row.artifact_id) && row.artifact_id > 0 && digestPattern.test(row.receipt_sha256)
@@ -354,7 +385,7 @@ export function scailFitEvents(text, route, jobId, admitted, sources, evidence) 
     assert.equal(fields.backend, backend);
     assert.equal(fields.tier, "q4");
     assert.equal(fields.artifactTier, "q4");
-    assert.equal(fields.artifactSha256, scailArtifactSha256);
+    assert.equal(fields.artifactSha256, scailArtifactSha256For(backend));
     const measured = donor(fields, evidence, route.references);
     for (const [key, expected] of Object.entries({ width: 832, height: 480, frames: 45, referenceCount: route.references }))
       assert.equal(Number(fields[key]), expected, key);

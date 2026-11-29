@@ -1,4 +1,5 @@
 use super::admit_conditioning_paths;
+use super::artifact_resolution::standard_tier_dir_for_repo;
 use super::conditioning::load_reference_image;
 use super::conditioning::non_empty;
 use super::conditioning::resolve_character_image_likeness_source;
@@ -11,7 +12,6 @@ use super::load_spec::candle_pinned_hf_artifact_path;
 use super::resolve_seed;
 use super::sampling::resolved_option_or_manifest_f32_with;
 use super::sampling::resolved_option_or_manifest_u32_with;
-use super::standard_tier_subdir;
 use super::stream::drive_gen_items_scored;
 use super::stream::start_gen_stream_with_cancel;
 use super::GenerationOutput;
@@ -140,8 +140,12 @@ fn resolve_flux_ipadapter_base(
     }
     let repo = crate::payload::trimmed_string(request.model_manifest_entry.get("repo"))
         .unwrap_or_else(|| flux_ipadapter_default_repo(&request.model));
-    Ok(huggingface_snapshot_dir(&settings.data_dir, repo)
-        .map(|root| standard_tier_subdir(&root, request)))
+    Ok(standard_tier_dir_for_repo(
+        settings,
+        request,
+        repo,
+        huggingface_snapshot_dir(&settings.data_dir, repo),
+    ))
 }
 
 /// True when this is a candle-eligible FLUX IP-Adapter job: a `flux_dev`/`flux_schnell` model with a
@@ -477,14 +481,18 @@ pub(super) async fn generate_candle_flux_ipadapter_stream(
         FLUX_IPADAPTER_ENCODER_REVISION,
         Path::new(""),
     );
-    let artifact_is_certified =
-        candle_certified_artifact_path(engine_id, settings, &flux_base, tier)
-            && flux_ipadapter_overlay_paths_are_certified(
-                &adapter_file,
-                &encoder_dir,
-                expected_adapter,
-                expected_encoder,
-            );
+    let artifact_is_certified = candle_certified_artifact_path(
+        engine_id,
+        settings,
+        &flux_base,
+        tier,
+        &request.model_manifest_entry,
+    ) && flux_ipadapter_overlay_paths_are_certified(
+        &adapter_file,
+        &encoder_dir,
+        expected_adapter,
+        expected_encoder,
+    );
     let pag_workspace_bytes = crate::execution_planner::request_pag_workspace_bytes(
         request, width, height, 1, steps, None,
     );

@@ -2080,65 +2080,101 @@ fn candle_video_routed_models_have_an_installable_off_mac_download() {
     }
 }
 
-/// Off-Mac q4/q8 MiniMax-H3 tiers are the Candle-native GGML ones, never the MLX-affine rehost.
+/// Off-Mac q4/q8 tiers of every platform-split family are the Candle-native GGML twin, never the
+/// MLX-affine re-host (SW-7285; MiniMax-H3 was the first, PR #3523).
 ///
-/// An MLX q4/q8 row visible on Windows/Linux makes Candle repack every packed projection (~60 GB at
-/// q4) into the saved-quantization cache on first load; a GGML row visible on macOS would hand the
-/// MLX engine blocks it cannot read. So per entry, per OS, every packed-tier row of either rehost is
-/// the right one, and each tiered component has exactly one row per (OS, tier).
+/// An MLX q4/q8 row visible on Windows/Linux makes Candle repack every packed projection into the
+/// saved-quantization cache on first load (~60 GB for MiniMax-H3 at q4); a GGML row visible on macOS
+/// would hand the MLX engine blocks it cannot read. The contract is manifest-driven
+/// ([`crate::model_artifacts::platform_tiers::candle_twin_violations`]): every entry that declares a
+/// `<stem>-candle` twin of a `<stem>-mlx` packed tier is checked, so adding a twin to a family needs
+/// no edit here. The floor below keeps the guard from passing vacuously if the pairing ever stops
+/// recognising the families that ship a twin today.
 #[test]
-fn minimax_h3_packed_tiers_are_platform_split_between_mlx_and_candle_rehosts() {
+fn every_candle_twin_family_platform_splits_its_packed_tiers() {
     use super::builtin_models;
-    const MLX: &str = "SceneWorks/minimax-h3-mlx";
-    const CANDLE: &str = "SceneWorks/minimax-h3-candle";
+    use crate::model_artifacts::platform_tiers::{candle_twin_repo_pairs, candle_twin_violations};
 
     let models = builtin_models();
-    for (id, components) in [
-        (
-            "minimax_h3",
-            &["transformer", "transformer_ref", "text_encoder"][..],
-        ),
-        (
-            "minimax_h3_ref",
-            &["transformer", "transformer_ref", "text_encoder"][..],
-        ),
-        ("minimax_h3_image", &["text_encoder"][..]),
+    let twinned: Vec<&str> = models
+        .iter()
+        .filter(|model| !candle_twin_repo_pairs(model).is_empty())
+        .filter_map(|model| model["id"].as_str())
+        .collect();
+    for id in [
+        "minimax_h3",
+        "minimax_h3_ref",
+        "minimax_h3_image",
+        "wan_2_2",
+        "wan_2_2_t2v_14b",
+        "wan_2_2_i2v_14b",
+        // SW-7285: the twelve Candle-native GGML image/video re-hosts.
+        "flux2_dev",
+        "qwen_image",
+        "qwen_image_edit_2511",
+        "qwen_image_edit_2511_lightning",
+        "flux_dev",
+        "pulid_flux_dev",
+        "flux_schnell",
+        "flux2_klein_9b_kv",
+        "krea_2_turbo",
+        "krea_2_raw",
+        "scail2_14b",
+        "sd3_5_large",
+        "sd3_5_large_turbo",
+        "sd3_5_medium",
+        // SW-7285 wave 2.
+        "qwen_image_2_1",
+        "qwen_image_2_1_turbo",
+        "ltx_2_5",
+        "ltx_2_3",
+        "ideogram_4",
+        "ideogram_4_turbo",
+        // SW-7285 wave 3.
+        "flux2_klein_9b",
+        "chroma1_hd",
+        "chroma1_base",
+        "chroma1_flash",
+        "sensenova_u1_8b",
+        "sensenova_u1_8b_fast",
+        "sensenova_u1_8b_infographic_v2",
+        "sensenova_u1_8b_infographic_v2_fast",
+        "sensenova_u1_8b_infographic_v3",
+        "sensenova_u1_8b_infographic_v3_fast",
     ] {
-        let model = models
-            .iter()
-            .find(|model| model["id"].as_str() == Some(id))
-            .unwrap_or_else(|| panic!("{id} is in the builtin catalog"));
-        let downloads = model["downloads"].as_array().expect("downloads");
-        for (os, expected) in [("macos", MLX), ("windows", CANDLE), ("linux", CANDLE)] {
-            for tier in ["q4", "q8"] {
-                let rows: Vec<_> = downloads
-                    .iter()
-                    .filter(|d| d["variant"].as_str() == Some(tier))
-                    .filter(|d| matches!(d["repo"].as_str(), Some(MLX | CANDLE)))
-                    .filter(|d| {
-                        d["platforms"]
-                            .as_array()
-                            .is_some_and(|platforms| platforms.iter().any(|p| p == os))
-                    })
-                    .collect();
-                for row in &rows {
-                    assert_eq!(
-                        row["repo"].as_str(),
-                        Some(expected),
-                        "{id} {tier} on {os} must come from {expected}: {row}"
-                    );
-                }
-                for component in components {
-                    let pattern = format!("{tier}/{component}/*");
-                    let n = rows
-                        .iter()
-                        .filter(|d| d["files"][0].as_str() == Some(pattern.as_str()))
-                        .count();
-                    assert_eq!(n, 1, "{id} {tier} on {os}: exactly one `{pattern}` row");
-                }
-            }
-        }
+        assert!(
+            twinned.contains(&id),
+            "{id} ships a Candle twin, so the guard must cover it (covered: {twinned:?})"
+        );
     }
+    let violations: Vec<String> = models.iter().flat_map(candle_twin_violations).collect();
+    assert!(violations.is_empty(), "{violations:#?}");
+}
+
+/// The guard is not vacuous: a twin family whose MLX q4 row is left visible off-Mac fails it.
+#[test]
+fn the_candle_twin_guard_rejects_an_mlx_tier_left_visible_off_mac() {
+    use super::builtin_models;
+    use crate::model_artifacts::platform_tiers::candle_twin_violations;
+
+    let mut broken = builtin_models()
+        .into_iter()
+        .find(|model| model["id"] == "minimax_h3")
+        .expect("minimax_h3 is builtin");
+    let row = broken["downloads"]
+        .as_array_mut()
+        .unwrap()
+        .iter_mut()
+        .find(|row| row["repo"] == "SceneWorks/minimax-h3-mlx" && row["variant"] == "q4")
+        .unwrap();
+    row["platforms"] = serde_json::json!(["macos", "windows", "linux"]);
+    let violations = candle_twin_violations(&broken);
+    assert!(
+        violations
+            .iter()
+            .any(|v| v.contains("q4 on windows must come from SceneWorks/minimax-h3-candle")),
+        "{violations:#?}"
+    );
 }
 
 /// sc-25679: Iris-3B generation routes to MLX only as plain text-to-image. Every carrier the

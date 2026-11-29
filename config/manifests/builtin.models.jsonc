@@ -779,8 +779,22 @@
           "variant": "q4",
           "default": true,
           "files": ["q4/*"],
+          "platforms": ["macos"],
           "estimatedSizeBytes": 28387655680,
           "footprint": { "diskSizeBytes": 28387655680 }
+        },
+        // Off-Mac twin of the row above (SW-7285): the same `q4/` tree from the Candle re-host, each
+        // packed projection stored as a GGML block, so Candle loads it as-is instead of repacking.
+        {
+          "provider": "huggingface",
+          "repo": "SceneWorks/qwen-image-candle",
+          "revision": "574b223f0461219e347f399aa62cf9eec430fbfb",
+          "variant": "q4",
+          "default": true,
+          "files": ["q4/*"],
+          "platforms": ["windows", "linux"],
+          "estimatedSizeBytes": 31118053676,
+          "footprint": { "diskSizeBytes": 31118053676 }
         },
         {
           "provider": "huggingface",
@@ -788,8 +802,21 @@
           "revision": "8080a4171f1c8b7fca6c30491eafbe6ffab754bf",
           "variant": "q8",
           "files": ["q8/*"],
+          "platforms": ["macos"],
           "estimatedSizeBytes": 38583632655,
           "footprint": { "diskSizeBytes": 38583632655 }
+        },
+        // Off-Mac twin of the row above (SW-7285): the same `q8/` tree from the Candle re-host, each
+        // packed projection stored as a GGML block, so Candle loads it as-is instead of repacking.
+        {
+          "provider": "huggingface",
+          "repo": "SceneWorks/qwen-image-candle",
+          "revision": "574b223f0461219e347f399aa62cf9eec430fbfb",
+          "variant": "q8",
+          "files": ["q8/*"],
+          "platforms": ["windows", "linux"],
+          "estimatedSizeBytes": 38567555675,
+          "footprint": { "diskSizeBytes": 38567555675 }
         },
         {
           "provider": "huggingface",
@@ -1141,8 +1168,21 @@
           "revision": "ef03535eac756dd21feb7ac47c4f2df3e9b5b3c0",
           "variant": "q8",
           "files": ["q8/*"],
+          "platforms": ["macos"],
           "estimatedSizeBytes": 19949564155,
           "footprint": { "diskSizeBytes": 19949564155 }
+        },
+        // Off-Mac twin of the row above (SW-7285): the same `q8/` tree from the Candle re-host, each
+        // packed projection stored as a GGML block, so Candle loads it as-is instead of repacking.
+        {
+          "provider": "huggingface",
+          "repo": "SceneWorks/qwen-image-2-1-candle",
+          "revision": "2add6a6358b5e4fdd2bb4f39b09166b6a09934ba",
+          "variant": "q8",
+          "files": ["q8/*"],
+          "platforms": ["windows", "linux"],
+          "estimatedSizeBytes": 19949445133,
+          "footprint": { "diskSizeBytes": 19949445133 }
         },
         {
           "provider": "huggingface",
@@ -1151,8 +1191,22 @@
           "variant": "q4",
           "default": true,
           "files": ["q4/*"],
+          "platforms": ["macos"],
           "estimatedSizeBytes": 12919123359,
           "footprint": { "diskSizeBytes": 12919123359 }
+        },
+        // Off-Mac twin of the row above (SW-7285): the same `q4/` tree from the Candle re-host, each
+        // packed projection stored as a GGML block, so Candle loads it as-is instead of repacking.
+        {
+          "provider": "huggingface",
+          "repo": "SceneWorks/qwen-image-2-1-candle",
+          "revision": "2add6a6358b5e4fdd2bb4f39b09166b6a09934ba",
+          "variant": "q4",
+          "default": true,
+          "files": ["q4/*"],
+          "platforms": ["windows", "linux"],
+          "estimatedSizeBytes": 13797810321,
+          "footprint": { "diskSizeBytes": 13797810321 }
         }
       ],
       "paths": {
@@ -1617,8 +1671,21 @@
           "revision": "9095dfbbb7e3edc753fbeb6bde8b92e0cf803912",
           "variant": "q8",
           "files": ["q8/*"],
+          "platforms": ["macos"],
           "estimatedSizeBytes": 19269638211,
           "footprint": { "diskSizeBytes": 19269638211 }
+        },
+        // Off-Mac twin of the row above (SW-7285): the same `q8/` tree from the Candle re-host, each
+        // packed projection stored as a GGML block, so Candle loads it as-is instead of repacking.
+        {
+          "provider": "huggingface",
+          "repo": "SceneWorks/qwen-image-2-1-turbo-candle",
+          "revision": "61ce0852674b911d00ea1d372f97c3cee3a29945",
+          "variant": "q8",
+          "files": ["q8/*"],
+          "platforms": ["windows", "linux"],
+          "estimatedSizeBytes": 19269519118,
+          "footprint": { "diskSizeBytes": 19269519118 }
         },
         {
           "provider": "huggingface",
@@ -1627,8 +1694,22 @@
           "variant": "q4",
           "default": true,
           "files": ["q4/*"],
+          "platforms": ["macos"],
           "estimatedSizeBytes": 12239197415,
           "footprint": { "diskSizeBytes": 12239197415 }
+        },
+        // Off-Mac twin of the row above (SW-7285): the same `q4/` tree from the Candle re-host, each
+        // packed projection stored as a GGML block, so Candle loads it as-is instead of repacking.
+        {
+          "provider": "huggingface",
+          "repo": "SceneWorks/qwen-image-2-1-turbo-candle",
+          "revision": "61ce0852674b911d00ea1d372f97c3cee3a29945",
+          "variant": "q4",
+          "default": true,
+          "files": ["q4/*"],
+          "platforms": ["windows", "linux"],
+          "estimatedSizeBytes": 13117884318,
+          "footprint": { "diskSizeBytes": 13117884318 }
         }
       ],
       "paths": {
@@ -1790,8 +1871,22 @@
           "variant": "q4",
           "default": true,
           "files": ["q4/*"],
+          "platforms": ["macos"],
           "estimatedSizeBytes": 28387655680,
           "footprint": { "diskSizeBytes": 28387655680 }
+        },
+        // Off-Mac twin of the row above (SW-7285): the same `q4/` tree from the Candle re-host, each
+        // packed projection stored as a GGML block, so Candle loads it as-is instead of repacking.
+        {
+          "provider": "huggingface",
+          "repo": "SceneWorks/qwen-image-edit-2511-candle",
+          "revision": "c8cb2566415852b1f3c9929b3462b3e828e49b5f",
+          "variant": "q4",
+          "default": true,
+          "files": ["q4/*"],
+          "platforms": ["windows", "linux"],
+          "estimatedSizeBytes": 31133920925,
+          "footprint": { "diskSizeBytes": 31133920925 }
         },
         {
           "provider": "huggingface",
@@ -1799,8 +1894,21 @@
           "revision": "0dfbf3a018bcee42d77de14494c35f97a7531def",
           "variant": "q8",
           "files": ["q8/*"],
+          "platforms": ["macos"],
           "estimatedSizeBytes": 38583632655,
           "footprint": { "diskSizeBytes": 38583632655 }
+        },
+        // Off-Mac twin of the row above (SW-7285): the same `q8/` tree from the Candle re-host, each
+        // packed projection stored as a GGML block, so Candle loads it as-is instead of repacking.
+        {
+          "provider": "huggingface",
+          "repo": "SceneWorks/qwen-image-edit-2511-candle",
+          "revision": "c8cb2566415852b1f3c9929b3462b3e828e49b5f",
+          "variant": "q8",
+          "files": ["q8/*"],
+          "platforms": ["windows", "linux"],
+          "estimatedSizeBytes": 38583422924,
+          "footprint": { "diskSizeBytes": 38583422924 }
         },
         {
           "provider": "huggingface",
@@ -1943,8 +2051,22 @@
           "variant": "q4",
           "default": true,
           "files": ["q4/*"],
+          "platforms": ["macos"],
           "estimatedSizeBytes": 28387655680,
           "footprint": { "diskSizeBytes": 28387655680 }
+        },
+        // Off-Mac twin of the row above (SW-7285): the same `q4/` tree from the Candle re-host, each
+        // packed projection stored as a GGML block, so Candle loads it as-is instead of repacking.
+        {
+          "provider": "huggingface",
+          "repo": "SceneWorks/qwen-image-edit-2511-candle",
+          "revision": "c8cb2566415852b1f3c9929b3462b3e828e49b5f",
+          "variant": "q4",
+          "default": true,
+          "files": ["q4/*"],
+          "platforms": ["windows", "linux"],
+          "estimatedSizeBytes": 31133920925,
+          "footprint": { "diskSizeBytes": 31133920925 }
         },
         {
           "provider": "huggingface",
@@ -1952,8 +2074,21 @@
           "revision": "0dfbf3a018bcee42d77de14494c35f97a7531def",
           "variant": "q8",
           "files": ["q8/*"],
+          "platforms": ["macos"],
           "estimatedSizeBytes": 38583632655,
           "footprint": { "diskSizeBytes": 38583632655 }
+        },
+        // Off-Mac twin of the row above (SW-7285): the same `q8/` tree from the Candle re-host, each
+        // packed projection stored as a GGML block, so Candle loads it as-is instead of repacking.
+        {
+          "provider": "huggingface",
+          "repo": "SceneWorks/qwen-image-edit-2511-candle",
+          "revision": "c8cb2566415852b1f3c9929b3462b3e828e49b5f",
+          "variant": "q8",
+          "files": ["q8/*"],
+          "platforms": ["windows", "linux"],
+          "estimatedSizeBytes": 38583422924,
+          "footprint": { "diskSizeBytes": 38583422924 }
         },
         {
           "provider": "huggingface",
@@ -2133,8 +2268,22 @@
           "variant": "q4",
           "default": true,
           "files": ["q4/*"],
+          "platforms": ["macos"],
           "estimatedSizeBytes": 11824472971,
           "footprint": { "diskSizeBytes": 11824472971 }
+        },
+        // Off-Mac twin of the row above (SW-7285): the same `q4/` tree from the Candle re-host, each
+        // packed projection stored as a GGML block, so Candle loads it as-is instead of repacking.
+        {
+          "provider": "huggingface",
+          "repo": "SceneWorks/sensenova-u1-8b-candle",
+          "revision": "7ecedfae635cf04c2a22a3afcd73f25d3054f52b",
+          "variant": "q4",
+          "default": true,
+          "files": ["q4/*"],
+          "platforms": ["windows", "linux"],
+          "estimatedSizeBytes": 12837241278,
+          "footprint": { "diskSizeBytes": 12837241278 }
         },
         {
           "provider": "huggingface",
@@ -2142,8 +2291,21 @@
           "revision": "b6206ea2e888198418b92f3bed31f5506c6183f9",
           "variant": "q8",
           "files": ["q8/*"],
+          "platforms": ["macos"],
           "estimatedSizeBytes": 19927870461,
           "footprint": { "diskSizeBytes": 19927870461 }
+        },
+        // Off-Mac twin of the row above (SW-7285): the same `q8/` tree from the Candle re-host, each
+        // packed projection stored as a GGML block, so Candle loads it as-is instead of repacking.
+        {
+          "provider": "huggingface",
+          "repo": "SceneWorks/sensenova-u1-8b-candle",
+          "revision": "7ecedfae635cf04c2a22a3afcd73f25d3054f52b",
+          "variant": "q8",
+          "files": ["q8/*"],
+          "platforms": ["windows", "linux"],
+          "estimatedSizeBytes": 19927712542,
+          "footprint": { "diskSizeBytes": 19927712542 }
         },
         {
           "provider": "huggingface",
@@ -2285,8 +2447,22 @@
           "variant": "q4",
           "default": true,
           "files": ["q4/*"],
+          "platforms": ["macos"],
           "estimatedSizeBytes": 11824526363,
           "footprint": { "diskSizeBytes": 11824526363 }
+        },
+        // Off-Mac twin of the row above (SW-7285): the same `q4/` tree from the Candle re-host, each
+        // packed projection stored as a GGML block, so Candle loads it as-is instead of repacking.
+        {
+          "provider": "huggingface",
+          "repo": "SceneWorks/sensenova-u1-8b-infographic-v2-candle",
+          "revision": "738070842bad2d9cc7ee5a01d64bdb74902a7801",
+          "variant": "q4",
+          "default": true,
+          "files": ["q4/*"],
+          "platforms": ["windows", "linux"],
+          "estimatedSizeBytes": 12837294710,
+          "footprint": { "diskSizeBytes": 12837294710 }
         },
         {
           "provider": "huggingface",
@@ -2294,8 +2470,21 @@
           "revision": "9c2f476b136ff146691fc7c792e46c8a8df6a10b",
           "variant": "q8",
           "files": ["q8/*"],
+          "platforms": ["macos"],
           "estimatedSizeBytes": 19927923905,
           "footprint": { "diskSizeBytes": 19927923905 }
+        },
+        // Off-Mac twin of the row above (SW-7285): the same `q8/` tree from the Candle re-host, each
+        // packed projection stored as a GGML block, so Candle loads it as-is instead of repacking.
+        {
+          "provider": "huggingface",
+          "repo": "SceneWorks/sensenova-u1-8b-infographic-v2-candle",
+          "revision": "738070842bad2d9cc7ee5a01d64bdb74902a7801",
+          "variant": "q8",
+          "files": ["q8/*"],
+          "platforms": ["windows", "linux"],
+          "estimatedSizeBytes": 19927765974,
+          "footprint": { "diskSizeBytes": 19927765974 }
         },
         {
           "provider": "huggingface",
@@ -2410,8 +2599,22 @@
           "variant": "q4",
           "default": true,
           "files": ["q4/*"],
+          "platforms": ["macos"],
           "estimatedSizeBytes": 11824378614,
           "footprint": { "diskSizeBytes": 11824378614 }
+        },
+        // Off-Mac twin of the row above (SW-7285): the same `q4/` tree from the Candle re-host, each
+        // packed projection stored as a GGML block, so Candle loads it as-is instead of repacking.
+        {
+          "provider": "huggingface",
+          "repo": "SceneWorks/sensenova-u1-8b-infographic-v3-candle",
+          "revision": "dfac137ebc8fa6faba13e420812dcdac04492fe8",
+          "variant": "q4",
+          "default": true,
+          "files": ["q4/*"],
+          "platforms": ["windows", "linux"],
+          "estimatedSizeBytes": 12837147007,
+          "footprint": { "diskSizeBytes": 12837147007 }
         },
         {
           "provider": "huggingface",
@@ -2419,8 +2622,21 @@
           "revision": "34f24bc8195f601cb90cb207acd4233eb7d0e2d3",
           "variant": "q8",
           "files": ["q8/*"],
+          "platforms": ["macos"],
           "estimatedSizeBytes": 19927776248,
           "footprint": { "diskSizeBytes": 19927776248 }
+        },
+        // Off-Mac twin of the row above (SW-7285): the same `q8/` tree from the Candle re-host, each
+        // packed projection stored as a GGML block, so Candle loads it as-is instead of repacking.
+        {
+          "provider": "huggingface",
+          "repo": "SceneWorks/sensenova-u1-8b-infographic-v3-candle",
+          "revision": "dfac137ebc8fa6faba13e420812dcdac04492fe8",
+          "variant": "q8",
+          "files": ["q8/*"],
+          "platforms": ["windows", "linux"],
+          "estimatedSizeBytes": 19927618271,
+          "footprint": { "diskSizeBytes": 19927618271 }
         },
         {
           "provider": "huggingface",
@@ -2537,8 +2753,22 @@
           "variant": "q4",
           "default": true,
           "files": ["q4/*"],
+          "platforms": ["macos"],
           "estimatedSizeBytes": 11824473055,
           "footprint": { "diskSizeBytes": 11824473055 }
+        },
+        // Off-Mac twin of the row above (SW-7285): the same `q4/` tree from the Candle re-host, each
+        // packed projection stored as a GGML block, so Candle loads it as-is instead of repacking.
+        {
+          "provider": "huggingface",
+          "repo": "SceneWorks/sensenova-u1-8b-fast-candle",
+          "revision": "e0f59c035b7986ff2e940419d022b7223f49f6f6",
+          "variant": "q4",
+          "default": true,
+          "files": ["q4/*"],
+          "platforms": ["windows", "linux"],
+          "estimatedSizeBytes": 12837241468,
+          "footprint": { "diskSizeBytes": 12837241468 }
         },
         {
           "provider": "huggingface",
@@ -2546,8 +2776,21 @@
           "revision": "d432225e00e5b6f59a86602e237876c9298b3a77",
           "variant": "q8",
           "files": ["q8/*"],
+          "platforms": ["macos"],
           "estimatedSizeBytes": 19927870497,
           "footprint": { "diskSizeBytes": 19927870497 }
+        },
+        // Off-Mac twin of the row above (SW-7285): the same `q8/` tree from the Candle re-host, each
+        // packed projection stored as a GGML block, so Candle loads it as-is instead of repacking.
+        {
+          "provider": "huggingface",
+          "repo": "SceneWorks/sensenova-u1-8b-fast-candle",
+          "revision": "e0f59c035b7986ff2e940419d022b7223f49f6f6",
+          "variant": "q8",
+          "files": ["q8/*"],
+          "platforms": ["windows", "linux"],
+          "estimatedSizeBytes": 19927712732,
+          "footprint": { "diskSizeBytes": 19927712732 }
         },
         {
           "provider": "huggingface",
@@ -2682,8 +2925,22 @@
           "variant": "q4",
           "default": true,
           "files": ["q4/*"],
+          "platforms": ["macos"],
           "estimatedSizeBytes": 11824526409,
           "footprint": { "diskSizeBytes": 11824526409 }
+        },
+        // Off-Mac twin of the row above (SW-7285): the same `q4/` tree from the Candle re-host, each
+        // packed projection stored as a GGML block, so Candle loads it as-is instead of repacking.
+        {
+          "provider": "huggingface",
+          "repo": "SceneWorks/sensenova-u1-8b-infographic-v2-fast-candle",
+          "revision": "94ddf3faccc4e64a614405876c036a16081592eb",
+          "variant": "q4",
+          "default": true,
+          "files": ["q4/*"],
+          "platforms": ["windows", "linux"],
+          "estimatedSizeBytes": 12837294900,
+          "footprint": { "diskSizeBytes": 12837294900 }
         },
         {
           "provider": "huggingface",
@@ -2691,8 +2948,21 @@
           "revision": "33d42d2e3b2c3dce102f8982d173c98ef361d098",
           "variant": "q8",
           "files": ["q8/*"],
+          "platforms": ["macos"],
           "estimatedSizeBytes": 19927924235,
           "footprint": { "diskSizeBytes": 19927924235 }
+        },
+        // Off-Mac twin of the row above (SW-7285): the same `q8/` tree from the Candle re-host, each
+        // packed projection stored as a GGML block, so Candle loads it as-is instead of repacking.
+        {
+          "provider": "huggingface",
+          "repo": "SceneWorks/sensenova-u1-8b-infographic-v2-fast-candle",
+          "revision": "94ddf3faccc4e64a614405876c036a16081592eb",
+          "variant": "q8",
+          "files": ["q8/*"],
+          "platforms": ["windows", "linux"],
+          "estimatedSizeBytes": 19927766164,
+          "footprint": { "diskSizeBytes": 19927766164 }
         },
         {
           "provider": "huggingface",
@@ -2816,8 +3086,22 @@
           "variant": "q4",
           "default": true,
           "files": ["q4/*"],
+          "platforms": ["macos"],
           "estimatedSizeBytes": 11824378215,
           "footprint": { "diskSizeBytes": 11824378215 }
+        },
+        // Off-Mac twin of the row above (SW-7285): the same `q4/` tree from the Candle re-host, each
+        // packed projection stored as a GGML block, so Candle loads it as-is instead of repacking.
+        {
+          "provider": "huggingface",
+          "repo": "SceneWorks/sensenova-u1-8b-infographic-v3-fast-candle",
+          "revision": "bd99b2ee7dc1ddf5cf5e8599a72648d4ecdc2209",
+          "variant": "q4",
+          "default": true,
+          "files": ["q4/*"],
+          "platforms": ["windows", "linux"],
+          "estimatedSizeBytes": 12837147196,
+          "footprint": { "diskSizeBytes": 12837147196 }
         },
         {
           "provider": "huggingface",
@@ -2825,8 +3109,21 @@
           "revision": "660506e94bf0b0898476949f9e661dc58611d70f",
           "variant": "q8",
           "files": ["q8/*"],
+          "platforms": ["macos"],
           "estimatedSizeBytes": 19927776291,
           "footprint": { "diskSizeBytes": 19927776291 }
+        },
+        // Off-Mac twin of the row above (SW-7285): the same `q8/` tree from the Candle re-host, each
+        // packed projection stored as a GGML block, so Candle loads it as-is instead of repacking.
+        {
+          "provider": "huggingface",
+          "repo": "SceneWorks/sensenova-u1-8b-infographic-v3-fast-candle",
+          "revision": "bd99b2ee7dc1ddf5cf5e8599a72648d4ecdc2209",
+          "variant": "q8",
+          "files": ["q8/*"],
+          "platforms": ["windows", "linux"],
+          "estimatedSizeBytes": 19927618460,
+          "footprint": { "diskSizeBytes": 19927618460 }
         },
         {
           "provider": "huggingface",
@@ -3970,8 +4267,22 @@
           "variant": "q4",
           "default": true,
           "files": ["q4/*"],
+          "platforms": ["macos"],
           "estimatedSizeBytes": 9611551284,
           "footprint": { "diskSizeBytes": 9611551284 }
+        },
+        // Off-Mac twin of the row above (SW-7285): the same `q4/` tree from the Candle re-host, each
+        // packed projection stored as a GGML block, so Candle loads it as-is instead of repacking.
+        {
+          "provider": "huggingface",
+          "repo": "SceneWorks/flux1-schnell-candle",
+          "revision": "dfe21c043c813ae79662c2ca7e5434f599015dfd",
+          "variant": "q4",
+          "default": true,
+          "files": ["q4/*"],
+          "platforms": ["windows", "linux"],
+          "estimatedSizeBytes": 10659817493,
+          "footprint": { "diskSizeBytes": 10659817493 }
         },
         {
           "provider": "huggingface",
@@ -3979,8 +4290,21 @@
           "revision": "bba3ae01dfd94089f173c05edd4e1a4c551f2599",
           "variant": "q8",
           "files": ["q8/*"],
+          "platforms": ["macos"],
           "estimatedSizeBytes": 17999175703,
           "footprint": { "diskSizeBytes": 17999175703 }
+        },
+        // Off-Mac twin of the row above (SW-7285): the same `q8/` tree from the Candle re-host, each
+        // packed projection stored as a GGML block, so Candle loads it as-is instead of repacking.
+        {
+          "provider": "huggingface",
+          "repo": "SceneWorks/flux1-schnell-candle",
+          "revision": "dfe21c043c813ae79662c2ca7e5434f599015dfd",
+          "variant": "q8",
+          "files": ["q8/*"],
+          "platforms": ["windows", "linux"],
+          "estimatedSizeBytes": 17998987789,
+          "footprint": { "diskSizeBytes": 17998987789 }
         },
         {
           "provider": "huggingface",
@@ -4088,8 +4412,22 @@
           "variant": "q4",
           "default": true,
           "files": ["q4/*"],
+          "platforms": ["macos"],
           "estimatedSizeBytes": 9617334683,
           "footprint": { "diskSizeBytes": 9617334683 }
+        },
+        // Off-Mac twin of the row above (SW-7285): the same `q4/` tree from the Candle re-host, each
+        // packed projection stored as a GGML block, so Candle loads it as-is instead of repacking.
+        {
+          "provider": "huggingface",
+          "repo": "SceneWorks/flux1-dev-candle",
+          "revision": "19e03f6b9fde0c80613c9fa3d221d92cd2be2f53",
+          "variant": "q4",
+          "default": true,
+          "files": ["q4/*"],
+          "platforms": ["windows", "linux"],
+          "estimatedSizeBytes": 10666239465,
+          "footprint": { "diskSizeBytes": 10666239465 }
         },
         {
           "provider": "huggingface",
@@ -4097,8 +4435,21 @@
           "revision": "323fd12d79f78ad444e882e8d8e871914584f2b9",
           "variant": "q8",
           "files": ["q8/*"],
+          "platforms": ["macos"],
           "estimatedSizeBytes": 18010071290,
           "footprint": { "diskSizeBytes": 18010071290 }
+        },
+        // Off-Mac twin of the row above (SW-7285): the same `q8/` tree from the Candle re-host, each
+        // packed projection stored as a GGML block, so Candle loads it as-is instead of repacking.
+        {
+          "provider": "huggingface",
+          "repo": "SceneWorks/flux1-dev-candle",
+          "revision": "19e03f6b9fde0c80613c9fa3d221d92cd2be2f53",
+          "variant": "q8",
+          "files": ["q8/*"],
+          "platforms": ["windows", "linux"],
+          "estimatedSizeBytes": 18009882593,
+          "footprint": { "diskSizeBytes": 18009882593 }
         },
         {
           "provider": "huggingface",
@@ -4265,9 +4616,22 @@
           "variant": "q4",
           "default": true,
           "files": ["q4/*"],
-          "platforms": ["macos", "windows", "linux"],
+          "platforms": ["macos"],
           "estimatedSizeBytes": 15400562623,
           "footprint": { "diskSizeBytes": 15400562623 }
+        },
+        // Off-Mac twin of the row above (SW-7285): the same `q4/` tree from the Candle re-host, each
+        // packed projection stored as a GGML block, so Candle loads it as-is instead of repacking.
+        {
+          "provider": "huggingface",
+          "repo": "SceneWorks/ideogram-4-candle",
+          "revision": "67ac436b1e5d9f59ce75921e3d7f4dced8d02473",
+          "variant": "q4",
+          "default": true,
+          "files": ["q4/*"],
+          "platforms": ["windows", "linux"],
+          "estimatedSizeBytes": 17907429590,
+          "footprint": { "diskSizeBytes": 17907429590 }
         },
         {
           // q8 packed tier (sc-9642): the SAME `SceneWorks/ideogram-4-mlx` turnkey's `q8/` subdir (both
@@ -4284,9 +4648,21 @@
           "revision": "a3095855b8819dc0d6b067cb1354aaa7da189ff8",
           "variant": "q8",
           "files": ["q8/*"],
-          "platforms": ["macos", "windows", "linux"],
+          "platforms": ["macos"],
           "estimatedSizeBytes": 28682662418,
           "footprint": { "diskSizeBytes": 28682662418 }
+        },
+        // Off-Mac twin of the row above (SW-7285): the same `q8/` tree from the Candle re-host, each
+        // packed projection stored as a GGML block, so Candle loads it as-is instead of repacking.
+        {
+          "provider": "huggingface",
+          "repo": "SceneWorks/ideogram-4-candle",
+          "revision": "67ac436b1e5d9f59ce75921e3d7f4dced8d02473",
+          "variant": "q8",
+          "files": ["q8/*"],
+          "platforms": ["windows", "linux"],
+          "estimatedSizeBytes": 29529287102,
+          "footprint": { "diskSizeBytes": 29529287102 }
         },
         {
           // bf16 snapshot — shared from the separate `SceneWorks/ideogram-4` repo's `bf16/` subdir (the
@@ -4448,9 +4824,22 @@
           "variant": "q4",
           "default": true,
           "files": ["q4/*", "q4/turbo_lora.safetensors"],
-          "platforms": ["macos", "windows", "linux"],
+          "platforms": ["macos"],
           "estimatedSizeBytes": 16247340792,
           "footprint": { "diskSizeBytes": 16247340792 }
+        },
+        // Off-Mac twin of the row above (SW-7285): the same `q4/` tree from the Candle re-host, each
+        // packed projection stored as a GGML block, so Candle loads it as-is instead of repacking.
+        {
+          "provider": "huggingface",
+          "repo": "SceneWorks/ideogram-4-candle",
+          "revision": "67ac436b1e5d9f59ce75921e3d7f4dced8d02473",
+          "variant": "q4",
+          "default": true,
+          "files": ["q4/*", "q4/turbo_lora.safetensors"],
+          "platforms": ["windows", "linux"],
+          "estimatedSizeBytes": 17907429590,
+          "footprint": { "diskSizeBytes": 17907429590 }
         },
         {
           // q8 packed tier (sc-9642): the SAME `SceneWorks/ideogram-4-mlx` turnkey's `q8/` subdir,
@@ -4462,9 +4851,21 @@
           "revision": "a3095855b8819dc0d6b067cb1354aaa7da189ff8",
           "variant": "q8",
           "files": ["q8/*", "q8/turbo_lora.safetensors"],
-          "platforms": ["macos", "windows", "linux"],
+          "platforms": ["macos"],
           "estimatedSizeBytes": 29529440587,
           "footprint": { "diskSizeBytes": 29529440587 }
+        },
+        // Off-Mac twin of the row above (SW-7285): the same `q8/` tree from the Candle re-host, each
+        // packed projection stored as a GGML block, so Candle loads it as-is instead of repacking.
+        {
+          "provider": "huggingface",
+          "repo": "SceneWorks/ideogram-4-candle",
+          "revision": "67ac436b1e5d9f59ce75921e3d7f4dced8d02473",
+          "variant": "q8",
+          "files": ["q8/*", "q8/turbo_lora.safetensors"],
+          "platforms": ["windows", "linux"],
+          "estimatedSizeBytes": 29529287102,
+          "footprint": { "diskSizeBytes": 29529287102 }
         },
         {
           // bf16 snapshot — shared from the separate `SceneWorks/ideogram-4` repo's `bf16/` subdir,
@@ -4625,7 +5026,9 @@
       // (Windows/Linux) lane now packed-loads the SAME `SceneWorks/krea-2-turbo-mlx` q4/q8/bf16 turnkey
       // tiers the macOS path loads (candle-gen sc-9411 packed-detect via `krea_model_subdir`), so the
       // per-tier turnkey downloads below are installable off-Mac and the separate `krea/Krea-2-Turbo`
-      // diffusers entry (the retired `candle_krea_repo` target) is removed.
+      // diffusers entry (the retired `candle_krea_repo` target) is removed. SW-7285: off-Mac q4/q8 now
+      // install from the Candle-native GGML twin `SceneWorks/krea-2-turbo-candle` (platform-split rows
+      // below); bf16 stays on the MLX turnkey everywhere.
       "macOnly": false,
       "downloads": [
         {
@@ -4649,8 +5052,27 @@
             "q8/scheduler/*",
             "q8/model_index.json"
           ],
-          "platforms": ["macos", "windows", "linux"],
+          "platforms": ["macos"],
           "estimatedSizeBytes": 20600000000
+        },
+        // Off-Mac twin of the row above (SW-7285): the same `q8/` tree from the Candle re-host, each
+        // packed projection stored as a GGML block, so Candle loads it as-is instead of repacking.
+        {
+          "provider": "huggingface",
+          "repo": "SceneWorks/krea-2-turbo-candle",
+          "revision": "fcbf32a0956b5c7d3e4785e537177c7519be20b1",
+          "variant": "q8",
+          "default": true,
+          "files": [
+            "q8/transformer/*",
+            "q8/text_encoder/*",
+            "q8/vae/*",
+            "q8/tokenizer/*",
+            "q8/scheduler/*",
+            "q8/model_index.json"
+          ],
+          "platforms": ["windows", "linux"],
+          "estimatedSizeBytes": 20554498223
         },
         {
           // Q4 `q4/` subdir of the same MLX turnkey (sc-8513, epic 8506) — the lighter quant tier,
@@ -4667,8 +5089,26 @@
             "q4/scheduler/*",
             "q4/model_index.json"
           ],
-          "platforms": ["macos", "windows", "linux"],
+          "platforms": ["macos"],
           "estimatedSizeBytes": 12488709648
+        },
+        // Off-Mac twin of the row above (SW-7285): the same `q4/` tree from the Candle re-host, each
+        // packed projection stored as a GGML block, so Candle loads it as-is instead of repacking.
+        {
+          "provider": "huggingface",
+          "repo": "SceneWorks/krea-2-turbo-candle",
+          "revision": "fcbf32a0956b5c7d3e4785e537177c7519be20b1",
+          "variant": "q4",
+          "files": [
+            "q4/transformer/*",
+            "q4/text_encoder/*",
+            "q4/vae/*",
+            "q4/tokenizer/*",
+            "q4/scheduler/*",
+            "q4/model_index.json"
+          ],
+          "platforms": ["windows", "linux"],
+          "estimatedSizeBytes": 13496827919
         },
         {
           // bf16 `bf16/` subdir of the MLX turnkey (sc-8513) — the dense max-fidelity tier (SHARDED
@@ -4946,8 +5386,27 @@
             "q8/scheduler/*",
             "q8/model_index.json"
           ],
-          "platforms": ["macos", "windows", "linux"],
+          "platforms": ["macos"],
           "estimatedSizeBytes": 20554619432
+        },
+        // Off-Mac twin of the row above (SW-7285): the same `q8/` tree from the Candle re-host, each
+        // packed projection stored as a GGML block, so Candle loads it as-is instead of repacking.
+        {
+          "provider": "huggingface",
+          "repo": "SceneWorks/krea-2-raw-candle",
+          "revision": "9c623a2cb4bca8f9e21e1f0f2406d15320e918a6",
+          "variant": "q8",
+          "default": true,
+          "files": [
+            "q8/transformer/*",
+            "q8/text_encoder/*",
+            "q8/vae/*",
+            "q8/tokenizer/*",
+            "q8/scheduler/*",
+            "q8/model_index.json"
+          ],
+          "platforms": ["windows", "linux"],
+          "estimatedSizeBytes": 20554498224
         },
         {
           // Q4 `q4/` subdir — the lighter quant tier, selectable via advanced mlxQuantize<=4. Same
@@ -4964,8 +5423,26 @@
             "q4/scheduler/*",
             "q4/model_index.json"
           ],
-          "platforms": ["macos", "windows", "linux"],
+          "platforms": ["macos"],
           "estimatedSizeBytes": 12488709625
+        },
+        // Off-Mac twin of the row above (SW-7285): the same `q4/` tree from the Candle re-host, each
+        // packed projection stored as a GGML block, so Candle loads it as-is instead of repacking.
+        {
+          "provider": "huggingface",
+          "repo": "SceneWorks/krea-2-raw-candle",
+          "revision": "9c623a2cb4bca8f9e21e1f0f2406d15320e918a6",
+          "variant": "q4",
+          "files": [
+            "q4/transformer/*",
+            "q4/text_encoder/*",
+            "q4/vae/*",
+            "q4/tokenizer/*",
+            "q4/scheduler/*",
+            "q4/model_index.json"
+          ],
+          "platforms": ["windows", "linux"],
+          "estimatedSizeBytes": 13496827920
         },
         {
           // bf16 `bf16/` subdir — the dense max-fidelity tier (SHARDED transformer; krea's loader takes
@@ -5170,8 +5647,22 @@
           "variant": "q4",
           "default": true,
           "files": ["q4/*"],
+          "platforms": ["macos"],
           "estimatedSizeBytes": 21700000000,
           "footprint": { "diskSizeBytes": 21700000000 }
+        },
+        // Off-Mac twin of the row above (SW-7285): the same `q4/` tree from the Candle re-host, each
+        // packed projection stored as a GGML block, so Candle loads it as-is instead of repacking.
+        {
+          "provider": "huggingface",
+          "repo": "SceneWorks/flux2-klein-9b-candle",
+          "revision": "cdb3eabb892378c2e46637a2c5c78a37107587aa",
+          "variant": "q4",
+          "default": true,
+          "files": ["q4/*"],
+          "platforms": ["windows", "linux"],
+          "estimatedSizeBytes": 22239678837,
+          "footprint": { "diskSizeBytes": 22239678837 }
         },
         {
           "provider": "huggingface",
@@ -5179,8 +5670,21 @@
           "revision": "1902693279fcfb828919370dfac2b8922d99499a",
           "variant": "q8",
           "files": ["q8/*"],
+          "platforms": ["macos"],
           "estimatedSizeBytes": 26100000000,
           "footprint": { "diskSizeBytes": 26100000000 }
+        },
+        // Off-Mac twin of the row above (SW-7285): the same `q8/` tree from the Candle re-host, each
+        // packed projection stored as a GGML block, so Candle loads it as-is instead of repacking.
+        {
+          "provider": "huggingface",
+          "repo": "SceneWorks/flux2-klein-9b-candle",
+          "revision": "cdb3eabb892378c2e46637a2c5c78a37107587aa",
+          "variant": "q8",
+          "files": ["q8/*"],
+          "platforms": ["windows", "linux"],
+          "estimatedSizeBytes": 26211553721,
+          "footprint": { "diskSizeBytes": 26211553721 }
         },
         {
           // bf16/ — dense transformer + dense Qwen3 TE, the max-fidelity tier. Selectable via
@@ -5353,8 +5857,22 @@
           "variant": "q4",
           "default": true,
           "files": ["q4/*"],
+          "platforms": ["macos"],
           "estimatedSizeBytes": 21700000000,
           "footprint": { "diskSizeBytes": 21700000000 }
+        },
+        // Off-Mac twin of the row above (SW-7285): the same `q4/` tree from the Candle re-host, each
+        // packed projection stored as a GGML block, so Candle loads it as-is instead of repacking.
+        {
+          "provider": "huggingface",
+          "repo": "SceneWorks/flux2-klein-9b-kv-candle",
+          "revision": "e7fe8e0a5afe29d69bc1b684d666dfbd0e1d393e",
+          "variant": "q4",
+          "default": true,
+          "files": ["q4/*"],
+          "platforms": ["windows", "linux"],
+          "estimatedSizeBytes": 22239678779,
+          "footprint": { "diskSizeBytes": 22239678779 }
         },
         {
           "provider": "huggingface",
@@ -5362,8 +5880,21 @@
           "revision": "bbf22de8d654789de3b177632d2e283cc4f77729",
           "variant": "q8",
           "files": ["q8/*"],
+          "platforms": ["macos"],
           "estimatedSizeBytes": 26100000000,
           "footprint": { "diskSizeBytes": 26100000000 }
+        },
+        // Off-Mac twin of the row above (SW-7285): the same `q8/` tree from the Candle re-host, each
+        // packed projection stored as a GGML block, so Candle loads it as-is instead of repacking.
+        {
+          "provider": "huggingface",
+          "repo": "SceneWorks/flux2-klein-9b-kv-candle",
+          "revision": "e7fe8e0a5afe29d69bc1b684d666dfbd0e1d393e",
+          "variant": "q8",
+          "files": ["q8/*"],
+          "platforms": ["windows", "linux"],
+          "estimatedSizeBytes": 26211553609,
+          "footprint": { "diskSizeBytes": 26211553609 }
         },
         {
           "provider": "huggingface",
@@ -5635,8 +6166,22 @@
           "variant": "q4",
           "default": true,
           "files": ["q4/*"],
+          "platforms": ["macos"],
           "estimatedSizeBytes": 33600000000,
           "footprint": { "diskSizeBytes": 33600000000 }
+        },
+        // Off-Mac twin of the row above (SW-7285): the same `q4/` tree from the Candle re-host, each
+        // packed projection stored as a GGML block, so Candle loads it as-is instead of repacking.
+        {
+          "provider": "huggingface",
+          "repo": "SceneWorks/flux2-dev-candle",
+          "revision": "3ef72cdf3a7e767e83672f7e7d833989bd98f0d4",
+          "variant": "q4",
+          "default": true,
+          "files": ["q4/*"],
+          "platforms": ["windows", "linux"],
+          "estimatedSizeBytes": 37027212441,
+          "footprint": { "diskSizeBytes": 37027212441 }
         },
         {
           "provider": "huggingface",
@@ -5644,8 +6189,21 @@
           "revision": "2868b1461b2b6e6e05d84e52534df3632b4c7d5d",
           "variant": "q8",
           "files": ["q8/*"],
+          "platforms": ["macos"],
           "estimatedSizeBytes": 55000000000,
           "footprint": { "diskSizeBytes": 55000000000 }
+        },
+        // Off-Mac twin of the row above (SW-7285): the same `q8/` tree from the Candle re-host, each
+        // packed projection stored as a GGML block, so Candle loads it as-is instead of repacking.
+        {
+          "provider": "huggingface",
+          "repo": "SceneWorks/flux2-dev-candle",
+          "revision": "3ef72cdf3a7e767e83672f7e7d833989bd98f0d4",
+          "variant": "q8",
+          "files": ["q8/*"],
+          "platforms": ["windows", "linux"],
+          "estimatedSizeBytes": 61144034641,
+          "footprint": { "diskSizeBytes": 61144034641 }
         },
         {
           // bf16/ — the dense diffusers tree (sharded), the max-fidelity tier for high-memory Macs
@@ -5820,8 +6378,22 @@
           "variant": "q4",
           "default": true,
           "files": ["q4/*"],
+          "platforms": ["macos"],
           "estimatedSizeBytes": 15121207891,
           "footprint": { "diskSizeBytes": 15121207891 }
+        },
+        // Off-Mac twin of the row above (SW-7285): the same `q4/` tree from the Candle re-host, each
+        // packed projection stored as a GGML block, so Candle loads it as-is instead of repacking.
+        {
+          "provider": "huggingface",
+          "repo": "SceneWorks/chroma1-hd-candle",
+          "revision": "3155327b2dacb32a3c7c99120e4357e0c228b3e6",
+          "variant": "q4",
+          "default": true,
+          "files": ["q4/*"],
+          "platforms": ["windows", "linux"],
+          "estimatedSizeBytes": 15659026842,
+          "footprint": { "diskSizeBytes": 15659026842 }
         },
         {
           "provider": "huggingface",
@@ -5829,8 +6401,21 @@
           "revision": "9d99afe1ebca67032476756bc70d4a7152bc1bd5",
           "variant": "q8",
           "files": ["q8/*"],
+          "platforms": ["macos"],
           "estimatedSizeBytes": 19424564251,
           "footprint": { "diskSizeBytes": 19424564251 }
+        },
+        // Off-Mac twin of the row above (SW-7285): the same `q8/` tree from the Candle re-host, each
+        // packed projection stored as a GGML block, so Candle loads it as-is instead of repacking.
+        {
+          "provider": "huggingface",
+          "repo": "SceneWorks/chroma1-hd-candle",
+          "revision": "3155327b2dacb32a3c7c99120e4357e0c228b3e6",
+          "variant": "q8",
+          "files": ["q8/*"],
+          "platforms": ["windows", "linux"],
+          "estimatedSizeBytes": 19424463282,
+          "footprint": { "diskSizeBytes": 19424463282 }
         },
         {
           "provider": "huggingface",
@@ -5913,8 +6498,22 @@
           "variant": "q4",
           "default": true,
           "files": ["q4/*"],
+          "platforms": ["macos"],
           "estimatedSizeBytes": 15121207547,
           "footprint": { "diskSizeBytes": 15121207547 }
+        },
+        // Off-Mac twin of the row above (SW-7285): the same `q4/` tree from the Candle re-host, each
+        // packed projection stored as a GGML block, so Candle loads it as-is instead of repacking.
+        {
+          "provider": "huggingface",
+          "repo": "SceneWorks/chroma1-base-candle",
+          "revision": "97eb0a64249717d4f738079acf95fb177c419131",
+          "variant": "q4",
+          "default": true,
+          "files": ["q4/*"],
+          "platforms": ["windows", "linux"],
+          "estimatedSizeBytes": 15659026512,
+          "footprint": { "diskSizeBytes": 15659026512 }
         },
         {
           "provider": "huggingface",
@@ -5922,8 +6521,21 @@
           "revision": "e7330dda29d00ffdeeb719b28e92ee74cff0884c",
           "variant": "q8",
           "files": ["q8/*"],
+          "platforms": ["macos"],
           "estimatedSizeBytes": 19424563899,
           "footprint": { "diskSizeBytes": 19424563899 }
+        },
+        // Off-Mac twin of the row above (SW-7285): the same `q8/` tree from the Candle re-host, each
+        // packed projection stored as a GGML block, so Candle loads it as-is instead of repacking.
+        {
+          "provider": "huggingface",
+          "repo": "SceneWorks/chroma1-base-candle",
+          "revision": "97eb0a64249717d4f738079acf95fb177c419131",
+          "variant": "q8",
+          "files": ["q8/*"],
+          "platforms": ["windows", "linux"],
+          "estimatedSizeBytes": 19424462952,
+          "footprint": { "diskSizeBytes": 19424462952 }
         },
         {
           "provider": "huggingface",
@@ -6006,8 +6618,22 @@
           "variant": "q4",
           "default": true,
           "files": ["q4/*"],
+          "platforms": ["macos"],
           "estimatedSizeBytes": 15121207973,
           "footprint": { "diskSizeBytes": 15121207973 }
+        },
+        // Off-Mac twin of the row above (SW-7285): the same `q4/` tree from the Candle re-host, each
+        // packed projection stored as a GGML block, so Candle loads it as-is instead of repacking.
+        {
+          "provider": "huggingface",
+          "repo": "SceneWorks/chroma1-flash-candle",
+          "revision": "43deb464e00e36e364e8b8304add8a7e72f809e5",
+          "variant": "q4",
+          "default": true,
+          "files": ["q4/*"],
+          "platforms": ["windows", "linux"],
+          "estimatedSizeBytes": 15659026882,
+          "footprint": { "diskSizeBytes": 15659026882 }
         },
         {
           "provider": "huggingface",
@@ -6015,8 +6641,21 @@
           "revision": "6a9cb6178709559461506bf247f708d0d1008d00",
           "variant": "q8",
           "files": ["q8/*"],
+          "platforms": ["macos"],
           "estimatedSizeBytes": 19424564095,
           "footprint": { "diskSizeBytes": 19424564095 }
+        },
+        // Off-Mac twin of the row above (SW-7285): the same `q8/` tree from the Candle re-host, each
+        // packed projection stored as a GGML block, so Candle loads it as-is instead of repacking.
+        {
+          "provider": "huggingface",
+          "repo": "SceneWorks/chroma1-flash-candle",
+          "revision": "43deb464e00e36e364e8b8304add8a7e72f809e5",
+          "variant": "q8",
+          "files": ["q8/*"],
+          "platforms": ["windows", "linux"],
+          "estimatedSizeBytes": 19424463322,
+          "footprint": { "diskSizeBytes": 19424463322 }
         },
         {
           "provider": "huggingface",
@@ -6242,8 +6881,22 @@
           "variant": "q4",
           "default": true,
           "files": ["q4/*"],
+          "platforms": ["macos"],
           "estimatedSizeBytes": 27212570624,
           "footprint": { "diskSizeBytes": 27212570624 }
+        },
+        // Off-Mac twin of the row above (SW-7285): the same `q4/` tree from the Candle re-host, each
+        // packed projection stored as a GGML block, so Candle loads it as-is instead of repacking.
+        {
+          "provider": "huggingface",
+          "repo": "SceneWorks/sd3.5-large-candle",
+          "revision": "4924caaf5648ea61562a6e9bdd780d7b4bfc1426",
+          "variant": "q4",
+          "default": true,
+          "files": ["q4/*"],
+          "platforms": ["windows", "linux"],
+          "estimatedSizeBytes": 27715716741,
+          "footprint": { "diskSizeBytes": 27715716741 }
         },
         {
           "provider": "huggingface",
@@ -6251,8 +6904,21 @@
           "revision": "0cf819d00d30d296cee58e02c59b0daa5b8ede89",
           "variant": "q8",
           "files": ["q8/*"],
+          "platforms": ["macos"],
           "estimatedSizeBytes": 31248461824,
           "footprint": { "diskSizeBytes": 31248461824 }
+        },
+        // Off-Mac twin of the row above (SW-7285): the same `q8/` tree from the Candle re-host, each
+        // packed projection stored as a GGML block, so Candle loads it as-is instead of repacking.
+        {
+          "provider": "huggingface",
+          "repo": "SceneWorks/sd3.5-large-candle",
+          "revision": "4924caaf5648ea61562a6e9bdd780d7b4bfc1426",
+          "variant": "q8",
+          "files": ["q8/*"],
+          "platforms": ["windows", "linux"],
+          "estimatedSizeBytes": 31239208133,
+          "footprint": { "diskSizeBytes": 31239208133 }
         },
         {
           // bf16/ — the dense diffusers tree (sharded transformer), the max-fidelity tier.
@@ -6382,8 +7048,22 @@
           "variant": "q4",
           "default": true,
           "files": ["q4/*"],
+          "platforms": ["macos"],
           "estimatedSizeBytes": 27212570624,
           "footprint": { "diskSizeBytes": 27212570624 }
+        },
+        // Off-Mac twin of the row above (SW-7285): the same `q4/` tree from the Candle re-host, each
+        // packed projection stored as a GGML block, so Candle loads it as-is instead of repacking.
+        {
+          "provider": "huggingface",
+          "repo": "SceneWorks/sd3.5-large-turbo-candle",
+          "revision": "478ff0921a9170e8d9ced8d53023ad9fba97530c",
+          "variant": "q4",
+          "default": true,
+          "files": ["q4/*"],
+          "platforms": ["windows", "linux"],
+          "estimatedSizeBytes": 27715716741,
+          "footprint": { "diskSizeBytes": 27715716741 }
         },
         {
           "provider": "huggingface",
@@ -6391,8 +7071,21 @@
           "revision": "e9166f4632ec64f74d560be3ac778d346f89a364",
           "variant": "q8",
           "files": ["q8/*"],
+          "platforms": ["macos"],
           "estimatedSizeBytes": 31239405568,
           "footprint": { "diskSizeBytes": 31239405568 }
+        },
+        // Off-Mac twin of the row above (SW-7285): the same `q8/` tree from the Candle re-host, each
+        // packed projection stored as a GGML block, so Candle loads it as-is instead of repacking.
+        {
+          "provider": "huggingface",
+          "repo": "SceneWorks/sd3.5-large-turbo-candle",
+          "revision": "478ff0921a9170e8d9ced8d53023ad9fba97530c",
+          "variant": "q8",
+          "files": ["q8/*"],
+          "platforms": ["windows", "linux"],
+          "estimatedSizeBytes": 31239208133,
+          "footprint": { "diskSizeBytes": 31239208133 }
         },
         {
           // bf16/ — the dense diffusers tree (sharded transformer), max-fidelity tier (sc-8508/8509).
@@ -6501,8 +7194,22 @@
           "variant": "q4",
           "default": true,
           "files": ["q4/*"],
+          "platforms": ["macos"],
           "estimatedSizeBytes": 24213819392,
           "footprint": { "diskSizeBytes": 24213819392 }
+        },
+        // Off-Mac twin of the row above (SW-7285): the same `q4/` tree from the Candle re-host, each
+        // packed projection stored as a GGML block, so Candle loads it as-is instead of repacking.
+        {
+          "provider": "huggingface",
+          "repo": "SceneWorks/sd3.5-medium-candle",
+          "revision": "546b11d6e36a74caa8bf0add74fa2e31af861406",
+          "variant": "q4",
+          "default": true,
+          "files": ["q4/*"],
+          "platforms": ["windows", "linux"],
+          "estimatedSizeBytes": 24353769188,
+          "footprint": { "diskSizeBytes": 24353769188 }
         },
         {
           "provider": "huggingface",
@@ -6510,8 +7217,21 @@
           "revision": "5413e962bb326db248be2026a93b147c323392b6",
           "variant": "q8",
           "files": ["q8/*"],
+          "platforms": ["macos"],
           "estimatedSizeBytes": 25334730752,
           "footprint": { "diskSizeBytes": 25334730752 }
+        },
+        // Off-Mac twin of the row above (SW-7285): the same `q8/` tree from the Candle re-host, each
+        // packed projection stored as a GGML block, so Candle loads it as-is instead of repacking.
+        {
+          "provider": "huggingface",
+          "repo": "SceneWorks/sd3.5-medium-candle",
+          "revision": "546b11d6e36a74caa8bf0add74fa2e31af861406",
+          "variant": "q8",
+          "files": ["q8/*"],
+          "platforms": ["windows", "linux"],
+          "estimatedSizeBytes": 25334566748,
+          "footprint": { "diskSizeBytes": 25334566748 }
         },
         {
           // bf16/ — the dense diffusers tree, max-fidelity tier (sc-8508/8509).
@@ -8563,8 +9283,22 @@
           "variant": "q4",
           "default": true,
           "files": ["q4/*"],
+          "platforms": ["macos"],
           "estimatedSizeBytes": 9617334683,
           "footprint": { "diskSizeBytes": 9617334683 }
+        },
+        // Off-Mac twin of the row above (SW-7285): the same `q4/` tree from the Candle re-host, each
+        // packed projection stored as a GGML block, so Candle loads it as-is instead of repacking.
+        {
+          "provider": "huggingface",
+          "repo": "SceneWorks/flux1-dev-candle",
+          "revision": "19e03f6b9fde0c80613c9fa3d221d92cd2be2f53",
+          "variant": "q4",
+          "default": true,
+          "files": ["q4/*"],
+          "platforms": ["windows", "linux"],
+          "estimatedSizeBytes": 10666239465,
+          "footprint": { "diskSizeBytes": 10666239465 }
         },
         {
           "provider": "huggingface",
@@ -8572,8 +9306,21 @@
           "revision": "323fd12d79f78ad444e882e8d8e871914584f2b9",
           "variant": "q8",
           "files": ["q8/*"],
+          "platforms": ["macos"],
           "estimatedSizeBytes": 18010071290,
           "footprint": { "diskSizeBytes": 18010071290 }
+        },
+        // Off-Mac twin of the row above (SW-7285): the same `q8/` tree from the Candle re-host, each
+        // packed projection stored as a GGML block, so Candle loads it as-is instead of repacking.
+        {
+          "provider": "huggingface",
+          "repo": "SceneWorks/flux1-dev-candle",
+          "revision": "19e03f6b9fde0c80613c9fa3d221d92cd2be2f53",
+          "variant": "q8",
+          "files": ["q8/*"],
+          "platforms": ["windows", "linux"],
+          "estimatedSizeBytes": 18009882593,
+          "footprint": { "diskSizeBytes": 18009882593 }
         },
         {
           "provider": "huggingface",
@@ -8722,10 +9469,23 @@
           "variant": "q4",
           "default": true,
           "files": ["distilled/q4/*", "dev/q4/*"],
-          "platforms": ["macos", "windows", "linux"],
+          "platforms": ["macos"],
           // Exact published-directory bytes for both transformer identities selected by this row.
           "estimatedSizeBytes": 82001054462,
           "footprint": { "diskSizeBytes": 82001054462 }
+        },
+        // Off-Mac twin of the row above (SW-7285): the same `distilled/q4/` and `dev/q4/` trees from the
+        // Candle re-host, each packed projection stored as a GGML block, so Candle loads it as-is.
+        {
+          "provider": "huggingface",
+          "repo": "SceneWorks/ltx-2.5-candle",
+          "revision": "7ff1e7230bb555f37c55cd55a343e51289e3897e",
+          "variant": "q4",
+          "default": true,
+          "files": ["distilled/q4/*", "dev/q4/*"],
+          "platforms": ["windows", "linux"],
+          "estimatedSizeBytes": 84763815118,
+          "footprint": { "diskSizeBytes": 84763815118 }
         },
         {
           "provider": "huggingface",
@@ -8733,11 +9493,23 @@
           "revision": "081658ce6886cacba20817ce0359bbefef706ff2",
           "variant": "q8",
           "files": ["distilled/q8/*", "dev/q8/*"],
-          // q8 is a first-class Candle tier alongside MLX: the CUDA hosts consume the same split
-          // q8 bundle from this rehost, so the row carries the full platform set like q4/bf16.
-          "platforms": ["macos", "windows", "linux"],
+          // q8 is a first-class Candle tier alongside MLX. SW-7285: the CUDA hosts now read it from
+          // the Candle-native GGML twin below, so this MLX row is macOS-only like q4.
+          "platforms": ["macos"],
           "estimatedSizeBytes": 83672150720,
           "footprint": { "diskSizeBytes": 83672150720 }
+        },
+        // Off-Mac twin of the row above (SW-7285): the same `distilled/q8/` and `dev/q8/` trees from the
+        // Candle re-host, each packed projection stored as a GGML block, so Candle loads it as-is.
+        {
+          "provider": "huggingface",
+          "repo": "SceneWorks/ltx-2.5-candle",
+          "revision": "7ff1e7230bb555f37c55cd55a343e51289e3897e",
+          "variant": "q8",
+          "files": ["distilled/q8/*", "dev/q8/*"],
+          "platforms": ["windows", "linux"],
+          "estimatedSizeBytes": 83671205120,
+          "footprint": { "diskSizeBytes": 83671205120 }
         },
         {
           "provider": "huggingface",
@@ -8855,9 +9627,22 @@
           "variant": "q4",
           "default": true,
           "files": ["q4/*"],
-          "platforms": ["macos", "windows", "linux"],
+          "platforms": ["macos"],
           "estimatedSizeBytes": 20467690460,
           "footprint": { "diskSizeBytes": 20467690460 }
+        },
+        // Off-Mac twin of the row above (SW-7285): the same `q4/` tree from the Candle re-host, each
+        // packed projection stored as a GGML block, so Candle loads it as-is instead of repacking.
+        {
+          "provider": "huggingface",
+          "repo": "SceneWorks/ltx-2.3-candle",
+          "revision": "b308ef3423d6320f325a2ef52333e7c2f7fc6591",
+          "variant": "q4",
+          "default": true,
+          "files": ["q4/*"],
+          "platforms": ["windows", "linux"],
+          "estimatedSizeBytes": 21624986238,
+          "footprint": { "diskSizeBytes": 21624986238 }
         },
         {
           "provider": "huggingface",
@@ -8865,9 +9650,21 @@
           "revision": "01df27d308466533aa09d251e3aebdcc627d07eb",
           "variant": "q8",
           "files": ["q8/*"],
-          "platforms": ["macos", "windows", "linux"],
+          "platforms": ["macos"],
           "estimatedSizeBytes": 29728720716,
           "footprint": { "diskSizeBytes": 29728720716 }
+        },
+        // Off-Mac twin of the row above (SW-7285): the same `q8/` tree from the Candle re-host, each
+        // packed projection stored as a GGML block, so Candle loads it as-is instead of repacking.
+        {
+          "provider": "huggingface",
+          "repo": "SceneWorks/ltx-2.3-candle",
+          "revision": "b308ef3423d6320f325a2ef52333e7c2f7fc6591",
+          "variant": "q8",
+          "files": ["q8/*"],
+          "platforms": ["windows", "linux"],
+          "estimatedSizeBytes": 29728381283,
+          "footprint": { "diskSizeBytes": 29728381283 }
         },
         {
           "provider": "huggingface",
@@ -9313,26 +10110,31 @@
         // packed-detect seam loads unchanged; bf16 stays the dense Wan-AI diffusers snapshot.
         // estimatedSizeBytes/footprint are the built local subdir sizes (backfilled with exact hosted
         // sizes if they differ).
+        // SW-7285: the q4/q8 rows below now name SceneWorks/wan2.2-ti2v-5b-candle-ggml, the same diffusers
+        // tier layout built from SceneWorks/wan2.2-ti2v-5b-candle with each packed projection stored as a GGML
+        // block (loaded as-is, no load-time repack). The superseded wan2.2-ti2v-5b-candle rows are removed (one
+        // row per tier per OS): an old-repo install reads as this tier not installed, and jobs get the
+        // typed Model Manager download refusal until the GGML tier is fetched.
         {
           "provider": "huggingface",
-          "repo": "SceneWorks/wan2.2-ti2v-5b-candle",
-          "revision": "9b173dc8660334a87a11e67de58939afe68f8cb2",
+          "repo": "SceneWorks/wan2.2-ti2v-5b-candle-ggml",
+          "revision": "45cd1dabd86292ae99101302c561205718cbdfc4",
           "variant": "q4",
           "default": true,
           "files": ["q4/*"],
           "platforms": ["windows", "linux"],
-          "estimatedSizeBytes": 17338835457,
-          "footprint": { "diskSizeBytes": 17338835457 }
+          "estimatedSizeBytes": 17338771358,
+          "footprint": { "diskSizeBytes": 17338771358 }
         },
         {
           "provider": "huggingface",
-          "repo": "SceneWorks/wan2.2-ti2v-5b-candle",
-          "revision": "9b173dc8660334a87a11e67de58939afe68f8cb2",
+          "repo": "SceneWorks/wan2.2-ti2v-5b-candle-ggml",
+          "revision": "45cd1dabd86292ae99101302c561205718cbdfc4",
           "variant": "q8",
           "files": ["q8/*"],
           "platforms": ["windows", "linux"],
-          "estimatedSizeBytes": 19837231673,
-          "footprint": { "diskSizeBytes": 19837231673 }
+          "estimatedSizeBytes": 19524868078,
+          "footprint": { "diskSizeBytes": 19524868078 }
         },
         {
           "provider": "huggingface",
@@ -9592,26 +10394,31 @@
         },
         // Windows/Linux candle quant matrix (sc-10027, epic 10043): SceneWorks/wan2.2-t2v-a14b-candle
         // (sc-10026) — q4 (default) / q8 packed dual-expert tiers; bf16 stays the dense Wan-AI snapshot.
+        // SW-7285: the q4/q8 rows below now name SceneWorks/wan2.2-t2v-a14b-candle-ggml, the same diffusers
+        // tier layout built from SceneWorks/wan2.2-t2v-a14b-candle with each packed projection stored as a GGML
+        // block (loaded as-is, no load-time repack). The superseded wan2.2-t2v-a14b-candle rows are removed (one
+        // row per tier per OS): an old-repo install reads as this tier not installed, and jobs get the
+        // typed Model Manager download refusal until the GGML tier is fetched.
         {
           "provider": "huggingface",
-          "repo": "SceneWorks/wan2.2-t2v-a14b-candle",
-          "revision": "da1909b66b360e1ea8cdeb3e39e40dca172cfa32",
+          "repo": "SceneWorks/wan2.2-t2v-a14b-candle-ggml",
+          "revision": "4593ce24df61a6232754725187f2a4087ba3e43d",
           "variant": "q4",
           "default": true,
           "files": ["q4/*"],
           "platforms": ["windows", "linux"],
-          "estimatedSizeBytes": 29788704888,
-          "footprint": { "diskSizeBytes": 29788704888 }
+          "estimatedSizeBytes": 29788533714,
+          "footprint": { "diskSizeBytes": 29788533714 }
         },
         {
           "provider": "huggingface",
-          "repo": "SceneWorks/wan2.2-t2v-a14b-candle",
-          "revision": "da1909b66b360e1ea8cdeb3e39e40dca172cfa32",
+          "repo": "SceneWorks/wan2.2-t2v-a14b-candle-ggml",
+          "revision": "4593ce24df61a6232754725187f2a4087ba3e43d",
           "variant": "q8",
           "files": ["q8/*"],
           "platforms": ["windows", "linux"],
-          "estimatedSizeBytes": 44071949832,
-          "footprint": { "diskSizeBytes": 44071949832 }
+          "estimatedSizeBytes": 42286372418,
+          "footprint": { "diskSizeBytes": 42286372418 }
         },
         {
           "provider": "huggingface",
@@ -9887,26 +10694,31 @@
         },
         // Windows/Linux candle quant matrix (sc-10027, epic 10043): SceneWorks/wan2.2-i2v-a14b-candle
         // (sc-10026) — q4 (default) / q8 packed dual-expert tiers; bf16 stays the dense Wan-AI snapshot.
+        // SW-7285: the q4/q8 rows below now name SceneWorks/wan2.2-i2v-a14b-candle-ggml, the same diffusers
+        // tier layout built from SceneWorks/wan2.2-i2v-a14b-candle with each packed projection stored as a GGML
+        // block (loaded as-is, no load-time repack). The superseded wan2.2-i2v-a14b-candle rows are removed (one
+        // row per tier per OS): an old-repo install reads as this tier not installed, and jobs get the
+        // typed Model Manager download refusal until the GGML tier is fetched.
         {
           "provider": "huggingface",
-          "repo": "SceneWorks/wan2.2-i2v-a14b-candle",
-          "revision": "d01bf1ea995c01a5bc545cefb977a320c9cb9fd0",
+          "repo": "SceneWorks/wan2.2-i2v-a14b-candle-ggml",
+          "revision": "9333bd5da34230b050b0efbfa9e497939c3eda72",
           "variant": "q4",
           "default": true,
           "files": ["q4/*"],
           "platforms": ["windows", "linux"],
-          "estimatedSizeBytes": 29792232225,
-          "footprint": { "diskSizeBytes": 29792232225 }
+          "estimatedSizeBytes": 29792061051,
+          "footprint": { "diskSizeBytes": 29792061051 }
         },
         {
           "provider": "huggingface",
-          "repo": "SceneWorks/wan2.2-i2v-a14b-candle",
-          "revision": "d01bf1ea995c01a5bc545cefb977a320c9cb9fd0",
+          "repo": "SceneWorks/wan2.2-i2v-a14b-candle-ggml",
+          "revision": "9333bd5da34230b050b0efbfa9e497939c3eda72",
           "variant": "q8",
           "files": ["q8/*"],
           "platforms": ["windows", "linux"],
-          "estimatedSizeBytes": 44075477169,
-          "footprint": { "diskSizeBytes": 44075477169 }
+          "estimatedSizeBytes": 42289899755,
+          "footprint": { "diskSizeBytes": 42289899755 }
         },
         {
           "provider": "huggingface",
@@ -10585,11 +11397,24 @@
           "variant": "q4",
           "default": true,
           "files": ["q4/*"],
-          "platforms": ["macos", "windows", "linux"],
+          "platforms": ["macos"],
           // The dense T5 (~11.4 GB) + open-CLIP tower (~2.5 GB) are shared bf16 in every tier, so the
           // Q4 DiT (~9.6 GB) makes this only modestly smaller than q8/bf16 (same shape as SD3.5).
           "estimatedSizeBytes": 23993093306,
           "footprint": { "diskSizeBytes": 23993093306 }
+        },
+        // Off-Mac twin of the row above (SW-7285): the same `q4/` tree from the Candle re-host, each
+        // packed projection stored as a GGML block, so Candle loads it as-is instead of repacking.
+        {
+          "provider": "huggingface",
+          "repo": "SceneWorks/scail2-candle",
+          "revision": "b091ec1e6b8e528b55707d4dc88c4f49a4c1ae6e",
+          "variant": "q4",
+          "default": true,
+          "files": ["q4/*"],
+          "platforms": ["windows", "linux"],
+          "estimatedSizeBytes": 25002243362,
+          "footprint": { "diskSizeBytes": 25002243362 }
         },
         {
           "provider": "huggingface",
@@ -10597,9 +11422,21 @@
           "revision": "ce88cfdb1008f395e9c820e525e6db7b6695f7b3",
           "variant": "q8",
           "files": ["q8/*"],
-          "platforms": ["macos", "windows", "linux"],
+          "platforms": ["macos"],
           "estimatedSizeBytes": 32067131269,
           "footprint": { "diskSizeBytes": 32067131269 }
+        },
+        // Off-Mac twin of the row above (SW-7285): the same `q8/` tree from the Candle re-host, each
+        // packed projection stored as a GGML block, so Candle loads it as-is instead of repacking.
+        {
+          "provider": "huggingface",
+          "repo": "SceneWorks/scail2-candle",
+          "revision": "b091ec1e6b8e528b55707d4dc88c4f49a4c1ae6e",
+          "variant": "q8",
+          "files": ["q8/*"],
+          "platforms": ["windows", "linux"],
+          "estimatedSizeBytes": 32067024554,
+          "footprint": { "diskSizeBytes": 32067024554 }
         },
         {
           "provider": "huggingface",

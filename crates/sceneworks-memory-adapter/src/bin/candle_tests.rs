@@ -226,22 +226,26 @@ fn candle_krea_negative_mutation_breaches_the_certifying_mean_envelope() {
 
 #[test]
 fn candle_krea_complete_sweep_certifies_only_the_v1_production_tuple() {
-    let request = json!({
-        "planned": {
-            "calibrationFingerprint": "krea-turbo-cuda-phase-curves-v1"
-        }
-    });
     let parameters = Map::from_iter([
         ("decodeTileEdge".to_owned(), json!(512)),
         ("decodeOverlap".to_owned(), json!(128)),
         ("attentionChunkSize".to_owned(), json!(134_217_728)),
         ("transformerWindowSize".to_owned(), json!(1)),
+        ("stageResidency".to_owned(), json!(true)),
     ]);
-    let sweep = complete_sweep(&request, &parameters).unwrap();
-    assert_eq!(sweep["rangeVerified"], json!(true));
-    assert_eq!(sweep["cases"].as_array().unwrap().len(), 1);
-    assert_eq!(sweep["cases"][0]["result"], json!("passed"));
-    assert_eq!(sweep["cases"][0]["parameters"], json!(parameters));
+    for fingerprint in [
+        "krea-turbo-cuda-phase-curves-v1",
+        "krea-2-turbo-q8-cuda-phase-curves-v1",
+        "krea-2-turbo-bf16-cuda-phase-curves-v1",
+    ] {
+        let request = json!({ "planned": { "calibrationFingerprint": fingerprint } });
+        let sweep = complete_sweep(&request, &parameters).unwrap();
+        assert_eq!(sweep["rangeVerified"], json!(true));
+        assert_eq!(sweep["axes"].as_array().unwrap().len(), 4);
+        assert_eq!(sweep["cases"].as_array().unwrap().len(), 1);
+        assert_eq!(sweep["cases"][0]["result"], json!("passed"));
+        assert_eq!(sweep["cases"][0]["parameters"], json!(parameters));
+    }
 }
 
 fn qwen_request() -> Value {
@@ -2383,4 +2387,157 @@ fn the_turnkey_candle_spec_binds_the_tier_quant_per_member() {
             (QWEN_IMAGE_2_1_TURBO_ID, "q8", Some(Quant::Q8)),
         ]
     );
+}
+
+/// PR #3542 review: the harness hands a Candle q4/q8 LTX-2.5 cell the Candle twin's identity
+/// (`SceneWorks/ltx-2.5-candle@7ff1e723…`), and the load plan must accept it — each approved
+/// repository is bound to its own pin — while still refusing the twin at the MLX revision and the
+/// MLX bundle at the twin's. Off-Mac only: macOS installs the MLX rows.
+#[test]
+fn the_ltx25_load_plan_accepts_the_candle_twin_at_its_own_pin() {
+    const TWIN: &str = "SceneWorks/ltx-2.5-candle";
+    const TWIN_REVISION: &str = "7ff1e7230bb555f37c55cd55a343e51289e3897e";
+    const NAMES: [&str; 4] = [
+        "SCENEWORKS_LTX25_REPOSITORY",
+        "SCENEWORKS_LTX25_REVISION",
+        "SCENEWORKS_LTX25_ROOT",
+        "SCENEWORKS_MEMORY_MODEL_INVENTORY_SHA256",
+    ];
+    let _guard = LTX25_ENV_LOCK
+        .lock()
+        .unwrap_or_else(std::sync::PoisonError::into_inner);
+    struct Restore(Vec<(&'static str, Option<std::ffi::OsString>)>);
+    impl Drop for Restore {
+        fn drop(&mut self) {
+            for (name, value) in &self.0 {
+                match value {
+                    Some(value) => std::env::set_var(name, value),
+                    None => std::env::remove_var(name),
+                }
+            }
+        }
+    }
+    let _restore = Restore(
+        NAMES
+            .iter()
+            .map(|name| (*name, std::env::var_os(name)))
+            .collect(),
+    );
+    let temporary = tempfile::tempdir().unwrap();
+    let snapshot = |repository: &str, revision: &str| {
+        let root = temporary
+            .path()
+            .join(format!("models--{}", repository.replace('/', "--")))
+            .join("snapshots")
+            .join(revision)
+            .join("distilled")
+            .join("q4");
+        std::fs::create_dir_all(&root).unwrap();
+        root
+    };
+    let request = json!({
+        "planned": {
+            "loadShape": protocol::LOAD_SHAPE_EAGER,
+            "target": {
+                "provider": "ltx_2_5_distilled",
+                "modelId": "ltx_2_5",
+                "tier": "q4",
+                "mode": "text_to_video",
+                "overlay": "none",
+                "transformerVariant": "distilled",
+                "decoder": "conv",
+                "geometry": { "width": 768, "height": 512, "batch": 1, "frames": 145 }
+            },
+            "fixture": "ltx-2-5-candle-q4-768x512-f145-fps24-seed18755"
+        }
+    });
+    let target = protocol::ltx25_candle_target(&request).unwrap();
+    let plan = |repository: &str, revision: &str, root: &std::path::Path| {
+        std::env::set_var("SCENEWORKS_LTX25_REPOSITORY", repository);
+        std::env::set_var("SCENEWORKS_LTX25_REVISION", revision);
+        std::env::set_var("SCENEWORKS_LTX25_ROOT", root);
+        std::env::set_var("SCENEWORKS_MEMORY_MODEL_INVENTORY_SHA256", "b".repeat(64));
+        ltx25_load_spec(&request, &target)
+    };
+
+    let twin_root = snapshot(TWIN, TWIN_REVISION);
+    let loaded = plan(TWIN, TWIN_REVISION, &twin_root).expect("the twin at its own pin loads");
+    assert_eq!(
+        (loaded.repository.as_str(), loaded.revision.as_str()),
+        (TWIN, TWIN_REVISION)
+    );
+    // The MLX bundle still binds at its own pin.
+    let mlx_root = snapshot(protocol::LTX_2_5_REPOSITORY, protocol::LTX_2_5_REVISION);
+    plan(
+        protocol::LTX_2_5_REPOSITORY,
+        protocol::LTX_2_5_REVISION,
+        &mlx_root,
+    )
+    .expect("the MLX bundle at its pin loads");
+    // Crossed pins refuse before any root is trusted.
+    let error = plan(TWIN, protocol::LTX_2_5_REVISION, &twin_root)
+        .err()
+        .expect("the twin at the MLX revision refuses");
+    assert!(error.contains(TWIN_REVISION), "{error}");
+    let error = plan(protocol::LTX_2_5_REPOSITORY, TWIN_REVISION, &mlx_root)
+        .err()
+        .expect("the MLX bundle at the twin revision refuses");
+    assert!(error.contains(protocol::LTX_2_5_REVISION), "{error}");
+}
+
+/// Serializes the tests that mutate the LTX-2.5 capture env.
+static LTX25_ENV_LOCK: std::sync::Mutex<()> = std::sync::Mutex::new(());
+
+/// A Krea staged deeper rung (tiledVae / chunkedAttention / streamedBlocks) carries
+/// `stageResidency: true` with no `sdxlEndpoint`. Its reference sweep must parse — the flag is a
+/// discrete composition, never a numeric axis — while the executed case keeps the boolean. Before
+/// the fix the flag reached the numeric sweep and every staged Krea cell exited with
+/// "fresh-reference strategy parameter stageResidency must be an unsigned integer".
+#[test]
+fn a_krea_staged_rung_sweep_excludes_stage_residency_without_an_sdxl_endpoint() {
+    for rung in ["tiledVae", "chunkedAttention", "streamedBlocks"] {
+        let request = json!({
+            "planned": {
+                "target": { "provider": KREA_ID, "tier": "bf16" },
+                "strategy": {
+                    "rung": rung,
+                    "parameters": {
+                        "stageResidency": true,
+                        "decodeTileEdge": 256,
+                        "decodeOverlap": 64,
+                        "attentionChunkSize": 8_388_608
+                    }
+                }
+            }
+        });
+        assert!(request.get("sdxlEndpoint").is_none());
+        let sweep = five_rung_reference_sweep(&request).expect("the staged rung parses");
+        let axes = sweep["axes"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .map(|axis| axis["parameter"].as_str().unwrap())
+            .collect::<Vec<_>>();
+        assert!(!axes.contains(&"stageResidency"), "{rung}: {axes:?}");
+        assert_eq!(axes.len(), 3, "{rung}: every numeric knob stays an axis");
+        assert_eq!(
+            sweep["cases"][0]["parameters"]["stageResidency"],
+            json!(true),
+            "{rung}: the executed case keeps the boolean"
+        );
+        assert_eq!(sweep["cases"][0]["parameters"]["decodeTileEdge"], 256);
+    }
+    // A plan without the flag is the unchanged numeric sweep; a non-boolean non-numeric knob is
+    // still refused.
+    let plain = json!({ "planned": { "strategy": { "parameters": { "decodeTileEdge": 256 } } } });
+    assert_eq!(
+        five_rung_reference_sweep(&plain).unwrap(),
+        protocol::reference_sweep(&plain, "passed").unwrap()
+    );
+    let bad = json!({ "planned": { "strategy": { "parameters": {
+        "stageResidency": true, "decodeTileEdge": "wide"
+    } } } });
+    assert!(five_rung_reference_sweep(&bad)
+        .unwrap_err()
+        .contains("decodeTileEdge"));
 }

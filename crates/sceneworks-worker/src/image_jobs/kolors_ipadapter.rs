@@ -1,5 +1,6 @@
 use super::adapters::resolve_adapters;
 use super::admit_conditioning_paths;
+use super::artifact_resolution::standard_tier_dir_for_repo;
 use super::conditioning::load_reference_image;
 use super::conditioning::non_empty;
 use super::conditioning::resolve_character_image_likeness_source;
@@ -14,7 +15,6 @@ use super::sampling::normalize_sampling_knob;
 use super::sampling::read_resolved_image_sampling_knobs;
 use super::sampling::resolved_option_or_manifest_f32;
 use super::sampling::resolved_option_or_manifest_u32;
-use super::standard_tier_subdir;
 use super::stream::drive_gen_items_scored;
 use super::stream::start_gen_stream;
 use super::GenerationOutput;
@@ -99,12 +99,16 @@ fn resolve_kolors_ipadapter_base(
         return resolve_app_managed_model_dir(settings, &path, "Kolors IP-Adapter modelPath")
             .map(Some);
     }
-    Ok(crate::model_jobs::huggingface_pinned_snapshot_dir(
-        &settings.data_dir,
+    Ok(standard_tier_dir_for_repo(
+        settings,
+        request,
         KOLORS_BASE_REPO,
-        KOLORS_BASE_REVISION,
-    )
-    .map(|root| standard_tier_subdir(&root, request)))
+        crate::model_jobs::huggingface_pinned_snapshot_dir(
+            &settings.data_dir,
+            KOLORS_BASE_REPO,
+            KOLORS_BASE_REVISION,
+        ),
+    ))
 }
 
 /// True when this is a candle-eligible Kolors IP-Adapter job: the `kolors` model with a reference image

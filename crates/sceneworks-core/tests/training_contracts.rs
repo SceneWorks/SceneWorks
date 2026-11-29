@@ -4031,13 +4031,23 @@ fn latent_perceptual_aux_models_are_cataloged_at_the_loaded_revision() {
         );
     }
     assert!(FLUX2_VAE_MODEL.file.starts_with(FLUX2_VAE_TIER_DIRS[0]));
-    // Every FLUX.2 [dev] tier download is the same repo + revision, and each tier directory is one
-    // the worker accepts the VAE from.
+    // Every FLUX.2 [dev] MLX tier download is the same repo + revision, and each tier directory is
+    // one the worker accepts the VAE from. SW-7285: off-Mac the packed q4/q8 tiers install from the
+    // Candle-native GGML twin instead (byte-identical VAE, different repository), so those rows are
+    // platform-split away from the VAE source rather than counted as it.
     let dev = models
         .iter()
         .find(|m| m["id"] == "flux2_dev")
         .expect("flux2_dev entry");
     for download in dev["downloads"].as_array().unwrap() {
+        if download["repo"] == "SceneWorks/flux2-dev-candle" {
+            assert!(matches!(download["variant"].as_str(), Some("q4" | "q8")));
+            assert_eq!(
+                download["platforms"],
+                serde_json::json!(["windows", "linux"])
+            );
+            continue;
+        }
         assert_eq!(download["repo"], FLUX2_VAE_MODEL.repo);
         assert_eq!(download["revision"], FLUX2_VAE_MODEL.revision);
         let tier = download["variant"].as_str().unwrap();

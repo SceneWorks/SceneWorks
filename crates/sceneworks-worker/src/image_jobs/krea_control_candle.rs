@@ -1,6 +1,6 @@
 use super::adapters::resolve_adapters;
 use super::admit_conditioning_paths;
-use super::artifact_resolution::krea_model_subdir;
+use super::artifact_resolution::krea_model_subdir_in_roots;
 use super::candle_strict_control::completed_control_image;
 use super::conditioning::pose_entries;
 use super::conditioning::resolve_text_style_gain;
@@ -98,7 +98,7 @@ const KREA_CONTROL_BASE_REPO: &str = "krea/Krea-2-Turbo";
 /// The `SceneWorks/krea-2-turbo-mlx` turnkey (q8 default / q4 / bf16 self-contained subdirs) — the SAME
 /// base the txt2img `krea_2_turbo` lane installs and loads. Now that the dense `krea/Krea-2-Turbo` download
 /// is retired, this is what a user actually has on disk, so the control base resolves the installed tier
-/// here (via the shared [`krea_model_subdir`]) when the legacy dense repo is absent. candle-gen packed-
+/// here (via the shared `krea_model_subdir`) when the legacy dense repo is absent. candle-gen packed-
 /// detects the tier and the composable control DiT dequantizes it on load (candle-gen #471, sc-11727):
 /// q8 renders ≈ bf16, q4 stays pose-locked (mild haze) — GPU-proven.
 const KREA_CONTROL_MLX_REPO: &str = "SceneWorks/krea-2-turbo-mlx";
@@ -310,13 +310,8 @@ pub(super) fn resolve_krea_control_base(
         .unwrap_or_else(|| {
             crate::engines::default_repo_for(&request.model).unwrap_or(KREA_CONTROL_BASE_REPO)
         });
-    if let Some(root) = huggingface_snapshot_dir(&settings.data_dir, repo) {
-        if repo == KREA_CONTROL_MLX_REPO {
-            let tier = krea_model_subdir(&root, request);
-            if tier.join("transformer").is_dir() {
-                return Ok(Some(tier));
-            }
-        } else {
+    if repo != KREA_CONTROL_MLX_REPO {
+        if let Some(root) = huggingface_snapshot_dir(&settings.data_dir, repo) {
             // Explicit legacy / bring-your-own dense diffusers base.
             return Ok(Some(root));
         }
@@ -327,13 +322,21 @@ pub(super) fn resolve_krea_control_base(
     // packed-detects the tier; the composable control DiT dequantizes the packed base on load (candle-gen
     // #471, sc-11727). Gate on `transformer/` so a partial download surfaces "base not installed" rather
     // than half-loading.
-    if let Some(root) = huggingface_snapshot_dir(&settings.data_dir, KREA_CONTROL_MLX_REPO) {
-        let tier = krea_model_subdir(&root, request);
-        if tier.join("transformer").is_dir() {
-            return Ok(Some(tier));
-        }
-    }
-    Ok(None)
+    //
+    // SW-7285: a packed q4/q8 the catalog platform-splits onto a Candle twin is probed in the twin
+    // snapshot this OS installs (bf16 stays in the turnkey).
+    let entry = Value::Object(request.model_manifest_entry.clone());
+    let roots = crate::platform_tier_roots::TierRoots::for_entry(
+        &settings.data_dir,
+        &entry,
+        crate::platform_tier_roots::worker_os(),
+        KREA_CONTROL_MLX_REPO,
+        huggingface_snapshot_dir(&settings.data_dir, KREA_CONTROL_MLX_REPO),
+    );
+    Ok(
+        krea_model_subdir_in_roots(&roots, request, super::nvfp4_host_eligible())
+            .filter(|tier| tier.join("transformer").is_dir()),
+    )
 }
 
 /// True when this is a candle-eligible Krea 2 strict-pose job: `krea_2_turbo` with a non-empty

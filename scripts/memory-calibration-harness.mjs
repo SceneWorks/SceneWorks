@@ -56,6 +56,11 @@ export const LTX25_DECODERS = ["conv", "diffvae"];
 // The focused selector test binds these literals back to config/download-pattern-evidence.json.
 export const LTX25_CAPTURE_REPOSITORY = "SceneWorks/ltx-2.5-mlx";
 export const LTX25_CAPTURE_REVISION = "081658ce6886cacba20817ce0359bbefef706ff2";
+// SW-7285: off-Mac the packed q4/q8 LTX-2.5 tiers install from the Candle-native GGML twin. A Candle
+// q4/q8 capture binds its tier root there (`--ltx25-tier-snapshot-root`) while the enhancer and the
+// official refinement LoRA stay in the MLX bundle above.
+export const LTX25_CANDLE_TWIN_REPOSITORY = "SceneWorks/ltx-2.5-candle";
+export const LTX25_CANDLE_TWIN_REVISION = "7ff1e7230bb555f37c55cd55a343e51289e3897e";
 const PHYSICAL_MLX_SESSION_OUTPUT_ROLES = Object.freeze([
   "request", "selected_rgb", "reference_rgb",
 ]);
@@ -1941,6 +1946,7 @@ export async function prepareLtx25CaptureArtifacts(
   snapshotRoot,
   plannedCases,
   inventoryFor = hashArtifactInventory,
+  tierSnapshotRoot = null,
 ) {
   if (typeof snapshotRoot !== "string" || !snapshotRoot || !path.isAbsolute(snapshotRoot)) {
     fail("--ltx25-snapshot-root must be one absolute path");
@@ -2018,10 +2024,43 @@ export async function prepareLtx25CaptureArtifacts(
       )
     : null;
 
+  // The tier roots' own snapshot: the MLX bundle, or (SW-7285) the Candle twin for a Candle q4/q8
+  // capture, validated as exactly the twin's pinned snapshot.
+  let tierResolved = resolved;
+  let tierRepositoryDirectory = repositoryDirectory;
+  let tierIdentity = { repository: LTX25_CAPTURE_REPOSITORY, revision: LTX25_CAPTURE_REVISION };
+  if (tierSnapshotRoot !== null) {
+    if (typeof tierSnapshotRoot !== "string" || !path.isAbsolute(tierSnapshotRoot)) {
+      fail("--ltx25-tier-snapshot-root must be one absolute path");
+    }
+    if (plannedCases.some((planned) => planned.backend !== "candle" || !["q4", "q8"].includes(planned.target.tier))) {
+      fail("--ltx25-tier-snapshot-root binds only a Candle q4/q8 LTX-2.5 capture");
+    }
+    const requestedTier = path.resolve(tierSnapshotRoot);
+    try {
+      tierResolved = await realpath(requestedTier);
+    } catch (error) {
+      fail(`cannot canonicalize --ltx25-tier-snapshot-root ${requestedTier}: ${error.message}`);
+    }
+    if (tierResolved !== requestedTier) {
+      fail(`--ltx25-tier-snapshot-root must be the canonical snapshot path, got ${requestedTier} -> ${tierResolved}`);
+    }
+    tierRepositoryDirectory = path.dirname(path.dirname(tierResolved));
+    const expectedTwin = `models--${LTX25_CANDLE_TWIN_REPOSITORY.replaceAll("/", "--")}`;
+    if (
+      path.basename(tierResolved) !== LTX25_CANDLE_TWIN_REVISION ||
+      path.basename(path.dirname(tierResolved)) !== "snapshots" ||
+      path.basename(tierRepositoryDirectory) !== expectedTwin
+    ) {
+      fail(`--ltx25-tier-snapshot-root must be ${expectedTwin}/snapshots/${LTX25_CANDLE_TWIN_REVISION}`);
+    }
+    tierIdentity = { repository: LTX25_CANDLE_TWIN_REPOSITORY, revision: LTX25_CANDLE_TWIN_REVISION };
+  }
+
   const artifacts = new Map();
   const keys = [...new Set(plannedCases.map(ltx25ArtifactKey))].sort();
   for (const key of keys) {
-    const root = path.join(resolved, ...key.split("/"));
+    const root = path.join(tierResolved, ...key.split("/"));
     let canonicalRoot;
     try {
       canonicalRoot = await realpath(root);
@@ -2042,7 +2081,7 @@ export async function prepareLtx25CaptureArtifacts(
     }
     let inventory;
     try {
-      inventory = await inventoryFor(root, { trustedRoot: repositoryDirectory });
+      inventory = await inventoryFor(root, { trustedRoot: tierRepositoryDirectory });
     } catch (error) {
       fail(`hash LTX-2.5 ${key} artifact inventory: ${error.message}`);
     }
@@ -2054,8 +2093,9 @@ export async function prepareLtx25CaptureArtifacts(
   }
   return {
     snapshotRoot: resolved,
-    repository: LTX25_CAPTURE_REPOSITORY,
-    revision: LTX25_CAPTURE_REVISION,
+    tierSnapshotRoot: tierSnapshotRoot === null ? null : tierResolved,
+    repository: tierIdentity.repository,
+    revision: tierIdentity.revision,
     enhancer: enhancerArtifact,
     devAdapter,
     artifacts,
@@ -2067,8 +2107,9 @@ async function assertLtx25ArtifactsStable(sealed, plannedCases, inventoryFor = h
     sealed.snapshotRoot,
     plannedCases,
     inventoryFor,
+    sealed.tierSnapshotRoot ?? null,
   );
-  for (const field of ["snapshotRoot", "repository", "revision", "enhancer"]) {
+  for (const field of ["snapshotRoot", "tierSnapshotRoot", "repository", "revision", "enhancer"]) {
     if (!equal(observed[field], sealed[field])) {
       fail(`LTX-2.5 ${field} changed after campaign preparation`);
     }
@@ -2561,6 +2602,7 @@ export async function recordExceededBound({
 export async function capturePlannedCase({
   planned, providerCommand, sceneWorksRepo, inferenceRepo,
   onProviderInvocation, rawLogDir = null, sourcePathPrefix = null, ltx25SnapshotRoot = null,
+  ltx25TierSnapshotRoot = null,
   // sc-17774: injectable so this runner's own tests can drive synthetic repositories, which have no
   // inference crate layout to derive a real closure from. Production always uses the default.
   closureDigestFor = null,
@@ -2614,8 +2656,11 @@ export async function capturePlannedCase({
   if (planned.target.modelId === "ltx_2_5" && !ltx25SnapshotRoot) {
     fail("an ltx_2_5 anchor requires --ltx25-snapshot-root for artifact binding");
   }
+  if (ltx25TierSnapshotRoot && !ltx25SnapshotRoot) {
+    fail("--ltx25-tier-snapshot-root requires --ltx25-snapshot-root for the enhancer and refinement LoRA");
+  }
   const ltx25Artifacts = ltx25SnapshotRoot
-    ? await prepareLtx25CaptureArtifacts(ltx25SnapshotRoot, [planned])
+    ? await prepareLtx25CaptureArtifacts(ltx25SnapshotRoot, [planned], undefined, ltx25TierSnapshotRoot)
     : null;
   let probeOutput;
   try {
@@ -2947,6 +2992,7 @@ async function main() {
           rawLogDir: value("--raw-log-dir") ? path.resolve(value("--raw-log-dir")) : null,
           sourcePathPrefix: value("--source-path-prefix"),
           ltx25SnapshotRoot: value("--ltx25-snapshot-root") ?? null,
+          ltx25TierSnapshotRoot: value("--ltx25-tier-snapshot-root") ?? null,
         }));
       } catch (error) {
         failure = error;

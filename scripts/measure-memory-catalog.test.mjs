@@ -63,6 +63,7 @@ import {
   readPlan,
   snapshotPath,
   tierDownload,
+  candleTwinRepo,
   familyArtifact,
   resolveArtifactRoot,
   parseSdxlRoutes,
@@ -4575,10 +4576,11 @@ test("the wan candle dense leg binds pinned upstream snapshots flat", async () =
     assert.equal(targets[0].repo, repo);
     assert.equal(targets[0].revision, revision);
     assert.ok(hfDownloadArgvs(targets[0], "/hub").every(args => args.includes(revision)));
-    // The packed siblings are the opposite: a pinned, tier-suffixed SceneWorks rehost.
+    // The packed siblings are the opposite: a pinned, tier-suffixed SceneWorks rehost — since
+    // SW-7285 the GGML successor (`-candle-ggml`) of the superseded MLX-affine `-candle` re-host.
     for (const tier of ["q4", "q8"]) {
       const packed = familyArtifact(PROVIDER_FAMILIES[provider], "candle", tier);
-      assert.match(packed.repo, /^SceneWorks\/.*-candle$/, `${id}:${tier}`);
+      assert.match(packed.repo, /^SceneWorks\/.*-candle-ggml$/, `${id}:${tier}`);
       assert.equal(packed.layout, "tiered", `${id}:${tier}`);
     }
     // And the MLX lane opens its own rehost for every tier.
@@ -7911,8 +7913,10 @@ test("--download-missing resolves the FULL inventory each failing CUDA cell need
     assert.ok(ltx.includes(`${tier}/*`), `ltx_2_3:${tier}: the tier root is not fetched`);
   }
 
-  // And every one of those is reachable only because no invocation drops a glob.
-  for (const key of ["minimax_h3_ref:q4:candle", "ltx_2_3:q4:candle"]) {
+  // And every one of those is reachable only because no invocation drops a glob. (SW-7285: the
+  // LTX-2.3 Candle q4 cell is no longer one multi-glob fetch — its tier comes from the Candle twin
+  // and `gemma/` from the MLX bundle, two single-glob targets asserted above.)
+  for (const key of ["minimax_h3_ref:q4:candle"]) {
     const parts = anchorParts(key);
     const { targets } = anchorDownloadTargets(
       { key, ...parts, provider: parts.modelId === "minimax_h3_ref" ? "minimax_h3" : parts.modelId },
@@ -8085,12 +8089,15 @@ test("a packed DiT tier root holding only transformer/ is weights_missing on bot
   for (const modelId of ["krea_2_turbo", "krea_2_raw", "z_image_turbo", "z_image"]) {
     const family = PROVIDER_FAMILIES[modelId];
     assert.deepEqual([...family.requiredTensorComponents], ["text_encoder", "transformer", "vae"], modelId);
-    const download = tierDownload(models, modelId, family.repo, "q4");
-    const hub = await mkdtemp(path.join(tmpdir(), "catalog-hub-partial-"));
-    const transformer = snapshotPath(hub, family.repo, download.revision, "q4", "transformer");
-    await mkdir(transformer, { recursive: true });
-    await writeFile(path.join(transformer, "diffusion_pytorch_model.safetensors"), "w");
     for (const backend of ["mlx", "candle"]) {
+      // SW-7285: each lane's packed tier is the row it installs — Krea's Candle q4 is the
+      // `-candle` twin, so the partial tier is staged under the repo the lane resolves.
+      const repo = familyArtifact(family, backend, "q4", { models, modelId }).repo;
+      const download = tierDownload(models, modelId, repo, "q4");
+      const hub = await mkdtemp(path.join(tmpdir(), "catalog-hub-partial-"));
+      const transformer = snapshotPath(hub, repo, download.revision, "q4", "transformer");
+      await mkdir(transformer, { recursive: true });
+      await writeFile(path.join(transformer, "diffusion_pytorch_model.safetensors"), "w");
       const row = await classifyAnchor(`${modelId}:q4:${backend}`, { provider: modelId },
         { models, backend, hubs: [hub], current: new Map(), captured: new Map() });
       assert.equal(row.status, "weights_missing", `${modelId}:${backend}`);
@@ -8995,4 +9002,80 @@ test("the results PR body reports a resume rather than claiming the branch was c
     fresh.body,
   );
   assert.doesNotMatch(fresh.body, /RESUMED/);
+});
+
+// SW-7285: a Candle cell of a platform-split packed tier binds the manifest's `-candle` twin row,
+// derived from the rows rather than a per-family override; untwinned families are unchanged.
+test("candle packed-tier cells follow the manifest's candle twin rows", async () => {
+  const models = await readManifestModels();
+  // MiniMax-H3 ships the twin today and declares no q4/q8 override any more.
+  for (const modelId of ["minimax_h3", "minimax_h3_ref"]) {
+    const family = familyFor(modelId, "minimax_h3", PROVIDER_FAMILIES);
+    for (const tier of ["q4", "q8"]) {
+      assert.equal(
+        familyArtifact(family, "candle", tier, { models, modelId }).repo,
+        "SceneWorks/minimax-h3-candle", `${modelId}:${tier}`,
+      );
+      assert.equal(
+        familyArtifact(family, "mlx", tier, { models, modelId }).repo,
+        "SceneWorks/minimax-h3-mlx", `${modelId}:${tier}:mlx`,
+      );
+    }
+  }
+  // SW-7285's published twins: each catalog id's Candle q4/q8 cell binds the `-candle`
+  // re-host (same env, same tiered layout); its bf16 cell and every MLX cell keep the MLX row.
+  for (const [modelId, provider, stem] of [
+    ["flux2_dev", "flux2_dev", "flux2-dev"],
+    ["qwen_image", "qwen_image", "qwen-image"],
+    ["qwen_image_edit_2511", "qwen_image_edit", "qwen-image-edit-2511"],
+    ["qwen_image_edit_2511_lightning", "qwen_image_edit", "qwen-image-edit-2511"],
+    ["flux_dev", "flux1_dev", "flux1-dev"],
+    ["pulid_flux_dev", "pulid_flux", "flux1-dev"],
+    ["flux_schnell", "flux1_schnell", "flux1-schnell"],
+    ["flux2_klein_9b_kv", "flux2_klein_9b", "flux2-klein-9b-kv"],
+    ["krea_2_turbo", "krea_2_turbo", "krea-2-turbo"],
+    ["krea_2_raw", "krea_2_raw", "krea-2-raw"],
+    ["scail2_14b", "scail2_14b", "scail2"],
+    ["sd3_5_large", "sd3_5_large", "sd3.5-large"],
+    ["sd3_5_large_turbo", "sd3_5_large_turbo", "sd3.5-large-turbo"],
+    ["sd3_5_medium", "sd3_5_medium", "sd3.5-medium"],
+    // Wave 3: klein 9B base (its KV variant above), the three Chroma1 routes and the six
+    // model-keyed SenseNova-U1 re-hosts behind their two engine ids.
+    ["flux2_klein_9b", "flux2_klein_9b", "flux2-klein-9b"],
+    ["chroma1_hd", "chroma1_hd", "chroma1-hd"],
+    ["chroma1_base", "chroma1_base", "chroma1-base"],
+    ["chroma1_flash", "chroma1_flash", "chroma1-flash"],
+    ["sensenova_u1_8b", "sensenova_u1_8b", "sensenova-u1-8b"],
+    ["sensenova_u1_8b_infographic_v2", "sensenova_u1_8b", "sensenova-u1-8b-infographic-v2"],
+    ["sensenova_u1_8b_infographic_v3", "sensenova_u1_8b", "sensenova-u1-8b-infographic-v3"],
+    ["sensenova_u1_8b_fast", "sensenova_u1_8b_fast", "sensenova-u1-8b-fast"],
+    ["sensenova_u1_8b_infographic_v2_fast", "sensenova_u1_8b_fast", "sensenova-u1-8b-infographic-v2-fast"],
+    ["sensenova_u1_8b_infographic_v3_fast", "sensenova_u1_8b_fast", "sensenova-u1-8b-infographic-v3-fast"],
+  ]) {
+    const family = familyFor(modelId, provider, PROVIDER_FAMILIES);
+    const mlx = `SceneWorks/${stem}-mlx`;
+    assert.equal(family.repo, mlx, modelId);
+    for (const tier of ["q4", "q8"]) {
+      const artifact = familyArtifact(family, "candle", tier, { models, modelId });
+      assert.equal(artifact.repo, `SceneWorks/${stem}-candle`, `${modelId}:${tier}`);
+      assert.equal(artifact.env, family.env, `${modelId}:${tier}`);
+      assert.equal(artifact.layout, "tiered", `${modelId}:${tier}`);
+      assert.equal(familyArtifact(family, "mlx", tier, { models, modelId }).repo, mlx, `${modelId}:${tier}:mlx`);
+    }
+    assert.equal(familyArtifact(family, "candle", "bf16", { models, modelId }).repo, mlx, `${modelId}:bf16`);
+    assert.equal(candleTwinRepo(models, modelId, "bf16", mlx), undefined, `${modelId}:bf16`);
+  }
+  // An untwinned family keeps its row on every lane, with or without the manifest in hand.
+  for (const tier of ["q4", "q8", "bf16"]) {
+    assert.equal(
+      familyArtifact(PROVIDER_FAMILIES.z_image, "candle", tier, { models, modelId: "z_image" }).repo,
+      PROVIDER_FAMILIES.z_image.repo,
+    );
+    assert.equal(candleTwinRepo(models, "z_image", tier, PROVIDER_FAMILIES.z_image.repo), undefined);
+  }
+  // An explicit twin row is required: the same family with its twin rows removed stays on MLX.
+  const qwen = structuredClone(models.find((model) => model.id === "qwen_image"));
+  qwen.downloads = qwen.downloads.filter((row) => row.repo !== "SceneWorks/qwen-image-candle");
+  for (const row of qwen.downloads) delete row.platforms;
+  assert.equal(candleTwinRepo([qwen], "qwen_image", "q4", "SceneWorks/qwen-image-mlx"), undefined);
 });

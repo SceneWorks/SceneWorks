@@ -2277,24 +2277,39 @@ fn qwen_image_2_1_declares_each_lanes_tier_surface_without_merging_them() {
     // The INSTALL axis: exactly three tiers, each a distinct `variant`, and the two packed ones
     // come from the SceneWorks re-host while bf16 stays the upstream snapshot (the converter
     // refuses to emit a bf16 tier — it IS the released snapshot).
-    let tiers: Vec<(&str, &str)> = downloads
-        .iter()
-        .map(|download| {
-            (
-                download["variant"].as_str().expect("every row is a tier"),
-                download["repo"].as_str().expect("repo"),
-            )
-        })
-        .collect();
-    assert_eq!(
-        tiers,
-        vec![
-            ("bf16", "Qwen/Qwen-Image-2.1"),
-            ("q8", "SceneWorks/qwen-image-2-1-mlx"),
-            ("q4", "SceneWorks/qwen-image-2-1-mlx"),
-        ],
-        "three tiers, densest first; bf16 upstream and the packed pair from the re-host"
-    );
+    // SW-7285: the packed pair is platform-split — the MLX re-host on macOS, its Candle-native GGML
+    // twin on Windows/Linux — so each OS installs exactly one row per tier.
+    for (os, packed) in [
+        ("macos", "SceneWorks/qwen-image-2-1-mlx"),
+        ("windows", "SceneWorks/qwen-image-2-1-candle"),
+        ("linux", "SceneWorks/qwen-image-2-1-candle"),
+    ] {
+        let tiers: Vec<(&str, &str)> = downloads
+            .iter()
+            .filter(|download| {
+                download["platforms"].as_array().is_none_or(|platforms| {
+                    platforms
+                        .iter()
+                        .any(|platform| platform.as_str() == Some(os))
+                })
+            })
+            .map(|download| {
+                (
+                    download["variant"].as_str().expect("every row is a tier"),
+                    download["repo"].as_str().expect("repo"),
+                )
+            })
+            .collect();
+        assert_eq!(
+            tiers,
+            vec![
+                ("bf16", "Qwen/Qwen-Image-2.1"),
+                ("q8", packed),
+                ("q4", packed),
+            ],
+            "{os}: three tiers, densest first; bf16 upstream and the packed pair from the re-host"
+        );
+    }
 
     // …and all three are installable OFF-MAC. "The same three tiers on both backends" is only a
     // meaningful claim if the candle route can obtain each of them: with `platforms: ["macos"]` on

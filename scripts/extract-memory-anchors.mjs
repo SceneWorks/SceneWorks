@@ -142,6 +142,17 @@ export function isCurrentAtPin(candidate, { closures, previousStore }) {
 }
 
 /**
+ * SW-7285: whether the checked-in store already anchors this render — the incumbent
+ * `selectRepresentative` keeps when no render of the cell is current at the pin.
+ */
+export function isIncumbent(candidate, previousStore) {
+  const id = anchorId(candidate);
+  return [...(previousStore?.anchors ?? []), ...(previousStore?.regimeAnchors ?? [])].some(
+    (entry) => entry.id === id,
+  );
+}
+
+/**
  * The three phase peaks an anchor is made of, keyed by BACKEND LANE. Absent any one of them, the
  * record cannot anchor. The two lanes name the same three peaks differently — the MLX adapter
  * reports unified ACTIVE peaks, the candle adapter reports discrete-device peak DELTAS — and the
@@ -561,6 +572,17 @@ export function stagedResidencyExemptLanes(manifest) {
  * unchanged — the largest stale one still represents the cell, and staleness alone still changes
  * nothing at runtime (sc-22738): only a re-measurement at the pin retires an older anchor.
  *
+ * SW-7285: THE INCUMBENT HOLDS WHEN NOTHING IS CURRENT. Currency is a property of the pin, so a
+ * bump that moves a lane's loader closure turns the render that won BY currency stale again. Were
+ * size then to decide, the bump alone would hand the cell back to an older, larger render — a
+ * runtime change made by staleness, the exact thing sc-22738 forbids — and that render, never
+ * anchored, carries no currency key, so extraction refuses outright (`loaderClosureDigestFor`). So
+ * among renders none of which is current, the one the store already anchors (`incumbent`) keeps
+ * the cell; a render current at the pin still replaces it, and with no incumbent size decides.
+ * The incumbent preference applies ONLY between two stale renders: among renders current at the
+ * pin the largest envelope wins, incumbent or not, so a fresh capture that measures more corrects
+ * an underestimated anchor.
+ *
  * Ordering the two terms the other way would let a cell be anchored by a render the law rejects,
  * which reads as coverage and admits nothing: krea's resident-only capture is the largest envelope
  * its corpus retains AND the one composition `derive_image_phase_peaks` refuses.
@@ -581,8 +603,17 @@ export function selectRepresentative(
     if (candidateSeen !== (best.residentSetSeen === true))
       return candidateSeen ? candidate : best;
     const candidateCurrent = candidate.current === true;
-    if (candidateCurrent !== (best.current === true))
+    const bestCurrent = best.current === true;
+    if (candidateCurrent !== bestCurrent)
       return candidateCurrent ? candidate : best;
+    // SW-7285: when NEITHER is current, the render the store already anchors holds. Between two
+    // renders current at the pin, size decides as before — a fresh capture that measures a larger
+    // envelope must be able to correct an underestimated incumbent.
+    if (!candidateCurrent && !bestCurrent) {
+      const candidateIncumbent = candidate.incumbent === true;
+      if (candidateIncumbent !== (best.incumbent === true))
+        return candidateIncumbent ? candidate : best;
+    }
     if (
       candidate.overallAllocatorEnvelopeBytes !==
       best.overallAllocatorEnvelopeBytes
@@ -1959,6 +1990,7 @@ export async function buildAnchorStore({
       const candidate = anchorCandidate(record, corpus);
       if (candidate === null) continue;
       candidate.current = isCurrentAtPin(candidate, { closures, previousStore });
+      candidate.incumbent = isIncumbent(candidate, previousStore);
       completedRenders.push(candidate);
       // SW-F363: a REGIME render is filed under its own identity, never under the cell's
       // derivation anchor — it is a deliberately different composition (or overlay) of the cell.

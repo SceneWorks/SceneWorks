@@ -30489,6 +30489,20 @@ mod qwen_image_2_1_tiers {
     /// sc-25909). The shipped catalog pins it, and
     /// `the_shipped_catalog_pins_the_published_rehost` asserts so.
     const REHOST_REVISION: &str = "ef03535eac756dd21feb7ac47c4f2df3e9b5b3c0";
+    /// SW-7285: off-Mac the packed tiers install from the Candle-native GGML twin of the re-host.
+    const TWIN_REPO: &str = "SceneWorks/qwen-image-2-1-candle";
+    const TWIN_REVISION: &str = "2add6a6358b5e4fdd2bb4f39b09166b6a09934ba";
+    /// The snapshot THIS host installs the packed q8/q4 tiers from.
+    const PACKED_REPO: &str = if cfg!(target_os = "macos") {
+        REHOST_REPO
+    } else {
+        TWIN_REPO
+    };
+    const PACKED_REVISION: &str = if cfg!(target_os = "macos") {
+        REHOST_REVISION
+    } else {
+        TWIN_REVISION
+    };
 
     fn tier_root(data_dir: &Path, repo: &str, revision: &str, subdir: Option<&str>) -> PathBuf {
         let snapshot = sceneworks_core::hf_home::huggingface_repo_cache_path(data_dir, repo)
@@ -30543,7 +30557,10 @@ mod qwen_image_2_1_tiers {
             .expect("downloads array")
         {
             let object = download.as_object_mut().expect("download object");
-            if object.get("repo").and_then(Value::as_str) == Some(REHOST_REPO) {
+            if matches!(
+                object.get("repo").and_then(Value::as_str),
+                Some(REHOST_REPO | TWIN_REPO)
+            ) {
                 object.insert(
                     "revision".to_owned(),
                     Value::String("0000000000000000000000000000000000000000".to_owned()),
@@ -30588,8 +30605,8 @@ mod qwen_image_2_1_tiers {
         let data = tempfile::tempdir().expect("temp data dir");
         let entry = entry_after_upload();
         stage_tier(data.path(), UPSTREAM_REPO, UPSTREAM_REVISION, None);
-        stage_tier(data.path(), REHOST_REPO, REHOST_REVISION, Some("q8"));
-        let q8 = tier_root(data.path(), REHOST_REPO, REHOST_REVISION, Some("q8"));
+        stage_tier(data.path(), PACKED_REPO, PACKED_REVISION, Some("q8"));
+        let q8 = tier_root(data.path(), PACKED_REPO, PACKED_REVISION, Some("q8"));
         assert!(
             !q8.join("transformer/diffusion_pytorch_model.safetensors.index.json")
                 .exists()
@@ -30629,7 +30646,7 @@ mod qwen_image_2_1_tiers {
 
         // A `model.safetensors` WITHOUT the `quantization` marker is not a packed tier.
         let q4 =
-            tier_root(data.path(), REHOST_REPO, REHOST_REVISION, Some("q4")).join("transformer");
+            tier_root(data.path(), PACKED_REPO, PACKED_REVISION, Some("q4")).join("transformer");
         std::fs::create_dir_all(&q4).expect("create q4 transformer");
         std::fs::write(q4.join("model.safetensors"), b"x").expect("write q4 weights");
         std::fs::write(q4.join("config.json"), b"{}").expect("write unmarked config");
@@ -30649,7 +30666,9 @@ mod qwen_image_2_1_tiers {
     ///
     /// *Mutation that reds this:* `qwen_image_2_1_declared_tier_dir` calling
     /// `huggingface_pinned_snapshot_dir` directly again (no supersession step).
-    #[cfg(unix)]
+    // SW-7285: the superseded revision is the MLX re-host's; off-Mac the packed tiers come from
+    // the Candle twin, so the migration is exercised where the MLX tier is still installed.
+    #[cfg(target_os = "macos")]
     #[test]
     fn a_tier_installed_at_the_superseded_revision_resolves_after_the_pin_bump() {
         let _env = crate::test_env::isolate_hf_cache();
@@ -30721,8 +30740,8 @@ mod qwen_image_2_1_tiers {
         let data = tempfile::tempdir().expect("temp data dir");
         let entry = entry_after_upload();
         stage_tier(data.path(), UPSTREAM_REPO, UPSTREAM_REVISION, None);
-        stage_tier(data.path(), REHOST_REPO, REHOST_REVISION, Some("q8"));
-        stage_tier(data.path(), REHOST_REPO, REHOST_REVISION, Some("q4"));
+        stage_tier(data.path(), PACKED_REPO, PACKED_REVISION, Some("q8"));
+        stage_tier(data.path(), PACKED_REPO, PACKED_REVISION, Some("q4"));
         let with_advanced = |advanced: Value| {
             let mut payload = serde_json::Map::new();
             payload.insert("projectId".to_owned(), json!("p"));
@@ -30799,8 +30818,8 @@ mod qwen_image_2_1_tiers {
         let data = tempfile::tempdir().expect("temp data dir");
         let entry = entry_after_upload();
         stage_tier(data.path(), UPSTREAM_REPO, UPSTREAM_REVISION, None);
-        stage_tier(data.path(), REHOST_REPO, REHOST_REVISION, Some("q8"));
-        stage_tier(data.path(), REHOST_REPO, REHOST_REVISION, Some("q4"));
+        stage_tier(data.path(), PACKED_REPO, PACKED_REVISION, Some("q8"));
+        stage_tier(data.path(), PACKED_REPO, PACKED_REVISION, Some("q4"));
 
         let bf16 = resolved(data.path(), &entry, Some(0)).expect("bf16 installed");
         assert!(
@@ -30843,7 +30862,7 @@ mod qwen_image_2_1_tiers {
         let entry = entry_after_upload();
         // Only bf16 and q4 on disk; the q8 default must land on bf16, not on q4.
         stage_tier(data.path(), UPSTREAM_REPO, UPSTREAM_REVISION, None);
-        stage_tier(data.path(), REHOST_REPO, REHOST_REVISION, Some("q4"));
+        stage_tier(data.path(), PACKED_REPO, PACKED_REVISION, Some("q4"));
         let fallback = resolved(data.path(), &entry, None).expect("something is installed");
         assert!(
             fallback.ends_with(UPSTREAM_REVISION),
@@ -30865,7 +30884,7 @@ mod qwen_image_2_1_tiers {
         let _env = crate::test_env::isolate_hf_cache();
         let data = tempfile::tempdir().expect("temp data dir");
         let entry = entry_after_upload();
-        stage_tier(data.path(), REHOST_REPO, REHOST_REVISION, Some("q4"));
+        stage_tier(data.path(), PACKED_REPO, PACKED_REVISION, Some("q4"));
         for (bits, tier) in [(8, "q8"), (0, "bf16")] {
             let answer = crate::image_jobs::artifact_resolution::qwen_image_2_1_tier_dir(
                 &settings(data.path()),
@@ -30923,8 +30942,8 @@ mod qwen_image_2_1_tiers {
         let data = tempfile::tempdir().expect("temp data dir");
         let entry = entry_after_upload();
         stage_tier(data.path(), UPSTREAM_REPO, UPSTREAM_REVISION, None);
-        stage_tier(data.path(), REHOST_REPO, REHOST_REVISION, Some("q8"));
-        stage_tier(data.path(), REHOST_REPO, REHOST_REVISION, Some("q4"));
+        stage_tier(data.path(), PACKED_REPO, PACKED_REVISION, Some("q8"));
+        stage_tier(data.path(), PACKED_REPO, PACKED_REVISION, Some("q4"));
         for (bits, tier) in [
             (16, "bf16"),
             (32, "bf16"),
@@ -30959,7 +30978,7 @@ mod qwen_image_2_1_tiers {
         // resolved, which is what makes the assertion meaningful.
         stage_tier(
             data.path(),
-            REHOST_REPO,
+            PACKED_REPO,
             "0000000000000000000000000000000000000000",
             Some("q4"),
         );
@@ -31056,7 +31075,7 @@ mod qwen_image_2_1_tiers {
         let entry = entry_after_upload();
         stage_tier(data.path(), UPSTREAM_REPO, UPSTREAM_REVISION, None);
         for tier in ["q8", "q4"] {
-            stage_tier(data.path(), REHOST_REPO, REHOST_REVISION, Some(tier));
+            stage_tier(data.path(), PACKED_REPO, PACKED_REVISION, Some(tier));
         }
         for (bits, expected) in [(0, "bf16"), (8, "q8"), (4, "q4")] {
             let (dir, tier) =

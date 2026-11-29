@@ -2086,6 +2086,45 @@ fn preflight_latent_perceptual(
 /// same pinned revision), E-LatentLPIPS's family weights. A missing checkpoint is refused naming
 /// the catalog model to install; nothing is downloaded mid-job. Off (the default) leaves the
 /// config untouched.
+/// The installed FLUX.2 VAE the VAE anchor loads: the `flux2_vae` component or any FLUX.2 [dev]
+/// tier's `vae/`, which is the same float VAE in every tier. The MLX re-host's tiers are probed at
+/// its pinned revision (the component install, and any MLX tier already on disk); SW-7285 adds the
+/// packed q8/q4 tiers this OS installs from the Candle-native GGML twin — byte-identical `vae/` at
+/// the twin row's own pin — so a twin-only FLUX.2 [dev] install off-Mac satisfies the anchor
+/// instead of failing closed on the MLX re-host it never downloaded.
+#[cfg(native_lane)]
+fn installed_flux2_vae_dir(data_dir: &std::path::Path, os: &str) -> Option<PathBuf> {
+    use sceneworks_core::training::latent_perceptual::{FLUX2_VAE_MODEL, FLUX2_VAE_TIER_DIRS};
+    const WEIGHTS: &str = "diffusion_pytorch_model.safetensors";
+    let mlx = crate::model_jobs::huggingface_pinned_snapshot_dir(
+        data_dir,
+        FLUX2_VAE_MODEL.repo,
+        FLUX2_VAE_MODEL.revision,
+    );
+    let roots = crate::platform_tier_roots::TierRoots::for_builtin(
+        data_dir,
+        "flux2_dev",
+        os,
+        FLUX2_VAE_MODEL.repo,
+        mlx.clone(),
+    );
+    let mlx_dirs = mlx
+        .iter()
+        .flat_map(|snapshot| {
+            FLUX2_VAE_TIER_DIRS
+                .iter()
+                .map(move |dir| snapshot.join(dir))
+        })
+        .collect::<Vec<_>>();
+    let twin_dirs = sceneworks_core::model_artifacts::platform_tiers::PLATFORM_SPLIT_TIERS
+        .iter()
+        .filter_map(|tier| roots.dir(tier, tier).map(|dir| dir.join("vae")));
+    mlx_dirs
+        .into_iter()
+        .chain(twin_dirs)
+        .find(|dir| dir.join(WEIGHTS).is_file())
+}
+
 #[cfg(native_lane)]
 fn apply_latent_perceptual_resolved(
     settings: &Settings,
@@ -2093,9 +2132,7 @@ fn apply_latent_perceptual_resolved(
     config: &mut TrainingConfig,
     options: &sceneworks_core::resolved_options::TrainingExecutionOptions,
 ) -> WorkerResult<()> {
-    use sceneworks_core::training::latent_perceptual::{
-        LatentLossSettings, FLUX2_VAE_MODEL, FLUX2_VAE_TIER_DIRS,
-    };
+    use sceneworks_core::training::latent_perceptual::{LatentLossSettings, FLUX2_VAE_MODEL};
     let (vae_anchor, latent_lpips) = (&options.vae_anchor, &options.latent_lpips);
     if vae_anchor.is_none() && latent_lpips.is_none() {
         return Ok(());
@@ -2135,18 +2172,8 @@ fn apply_latent_perceptual_resolved(
             }
             path
         } else {
-            crate::model_jobs::huggingface_pinned_snapshot_dir(
-                &settings.data_dir,
-                FLUX2_VAE_MODEL.repo,
-                FLUX2_VAE_MODEL.revision,
-            )
-            .and_then(|snapshot| {
-                FLUX2_VAE_TIER_DIRS
-                    .iter()
-                    .map(|tier| snapshot.join(tier))
-                    .find(|dir| dir.join("diffusion_pytorch_model.safetensors").is_file())
-            })
-            .ok_or_else(|| not_installed(&FLUX2_VAE_MODEL, "The VAE anchor loss"))?
+            installed_flux2_vae_dir(&settings.data_dir, crate::platform_tier_roots::worker_os())
+                .ok_or_else(|| not_installed(&FLUX2_VAE_MODEL, "The VAE anchor loss"))?
         };
         config.vae_anchor = gen_core::VaeAnchorConfig {
             schedule: schedule(va),
@@ -2913,18 +2940,17 @@ pub(crate) enum TrainEvent {
     Done(TrainingOutput),
 }
 
-/// The trainer's `LoadSpec::text_encoder` override for `engine_id`, or `None` to keep the engine's
-/// own resolution. Only LTX-2.3 needs one: its Gemma-3 TE lives OUTSIDE the weights dir (the turnkey
-/// bundle ships it as a sibling `gemma/`, sc-5608), so — mirroring the inference path (sc-8827) —
-/// resolve the bundled sibling and thread it on, letting a self-contained install train without a
-/// separate `mlx-community/gemma-3-12b-it-bf16` download (sc-9989). `None` for every other family (TE
-/// lives inside the weights dir) and for a legacy LTX conversion with no sibling or an operator
-/// `$LTX_GEMMA_DIR`. LTX-2.5 self-contains Gemma-4 in the selected tier, so it deliberately keeps
-/// the engine's own resolution. The same resolver is used by MLX and candle.
+/// LTX-2.3 uses a separate Gemma-3 text encoder. Resolve the operator override or bundled
+/// sibling first, then use the pinned catalog co-requisite for the split Candle install.
+/// LTX-2.5 keeps its self-contained Gemma-4 encoder in the selected Dev tier.
 #[cfg(native_lane)]
-fn training_text_encoder(engine_id: &str, weights_dir: &std::path::Path) -> Option<WeightsSource> {
+fn training_text_encoder(
+    engine_id: &str,
+    weights_dir: &std::path::Path,
+    data_dir: Option<&std::path::Path>,
+) -> Option<WeightsSource> {
     if engine_id == "ltx_2_3" {
-        return crate::video_jobs::ltx::resolve_bundled_ltx_gemma_dir(weights_dir)
+        return crate::video_jobs::ltx::resolve_ltx_training_gemma_dir(weights_dir, data_dir)
             .map(WeightsSource::Dir);
     }
     None
@@ -3148,7 +3174,7 @@ impl TrainerLoadInputs {
                     })?;
                 Some(WeightsSource::Dir(PathBuf::from(path)))
             } else {
-                training_text_encoder(engine_id, &weights_dir)
+                training_text_encoder(engine_id, &weights_dir, Some(&settings.data_dir))
             };
         // Caller-staged model components (epic 13657, sc-13682): the base model's pinned
         // `coRequisite` downloads the trainer's engine consumes — SDXL's CLIP-L/bigG tokenizers +
@@ -3225,7 +3251,7 @@ impl TrainerLoadInputs {
         components: std::collections::BTreeMap<String, WeightsSource>,
     ) -> Self {
         Self {
-            text_encoder: training_text_encoder(engine_id, &weights_dir),
+            text_encoder: training_text_encoder(engine_id, &weights_dir, None),
             weights_dir,
             components,
             quantize: None,
@@ -4885,6 +4911,12 @@ mod tests {
             .tempdir()
             .expect("temp dir");
         let root = root_guard.path();
+        let hub = root.join("hub");
+        let unset_override = root.join("no-operator-override");
+        let _env = crate::test_env::EnvVars::set(&[
+            ("HF_HUB_CACHE", hub.to_str().unwrap()),
+            ("LTX_GEMMA_DIR", unset_override.to_str().unwrap()),
+        ]);
         let (tier, gemma) = (root.join("q4"), root.join("gemma"));
         std::fs::create_dir_all(&tier).unwrap();
         std::fs::create_dir_all(&gemma).unwrap();
@@ -4901,24 +4933,34 @@ mod tests {
         std::fs::write(gemma.join("model.safetensors"), weights).unwrap();
 
         // Non-LTX engines never resolve an external TE (theirs lives inside the weights dir).
-        assert!(training_text_encoder("kolors", &tier).is_none());
-        assert!(training_text_encoder("sdxl", &tier).is_none());
+        assert!(training_text_encoder("kolors", &tier, None).is_none());
+        assert!(training_text_encoder("sdxl", &tier, None).is_none());
 
-        // LTX with a complete bundled `gemma/` sibling → threads it unless a complete operator
-        // `$LTX_GEMMA_DIR` override wins.
-        let te = training_text_encoder("ltx_2_3", &tier);
-        if std::env::var_os("LTX_GEMMA_DIR").is_none() {
-            assert!(
-                matches!(&te, Some(WeightsSource::Dir(p)) if *p == gemma),
-                "expected the bundled gemma sibling to be threaded onto the trainer LoadSpec"
-            );
-        }
+        // An incomplete operator override still lets the complete bundled sibling win.
+        let te = training_text_encoder("ltx_2_3", &tier, None);
+        assert!(
+            matches!(&te, Some(WeightsSource::Dir(path)) if *path == gemma),
+            "expected the bundled gemma sibling to be threaded onto the trainer LoadSpec"
+        );
 
         // LTX with no `gemma/` sibling → `None` (the required-slot error remains actionable).
         let bare = root.join("no_sibling").join("q4");
         std::fs::create_dir_all(&bare).unwrap();
-        assert!(training_text_encoder("ltx_2_3", &bare).is_none());
-        assert!(training_text_encoder("ltx_2_5", &tier).is_none());
+        assert!(training_text_encoder("ltx_2_3", &bare, None).is_none());
+        assert!(training_text_encoder("ltx_2_5", &tier, None).is_none());
+
+        // An installed Candle tier has no sibling encoder. Resolve it from the older Gemma-only
+        // catalog snapshot through the same training LoadSpec input used by real jobs.
+        let older = hub
+            .join("models--SceneWorks--ltx-2.3-mlx")
+            .join("snapshots")
+            .join("254989c3ca7ee691187647f350b112c0c448789d");
+        std::fs::create_dir_all(&older).unwrap();
+        let encoder = older.join("gemma");
+        std::fs::rename(&gemma, &encoder).unwrap();
+        assert!(
+            matches!(training_text_encoder("ltx_2_3", &bare, Some(root)), Some(WeightsSource::Dir(path)) if path == encoder),
+        );
     }
 
     /// sc-22738: a released snapshot ownership lock must be free IMMEDIATELY, even while a
@@ -8075,6 +8117,65 @@ mod tests {
     /// checkpoints are refused naming the model; off leaves the config untouched. Mutations: resolve
     /// the VAE with the unpinned revision ⇒ the wrong-revision case resolves ⇒ red; map Z-Image to
     /// the SDXL weights ⇒ the resolution names the wrong model ⇒ red.
+    /// SW-7285: off-Mac a FLUX.2 [dev] install may hold only the Candle-native GGML twin's packed
+    /// tier; its byte-identical `vae/` serves the VAE anchor at the twin row's pin. macOS never reads
+    /// the twin, and the MLX re-host (component or tier) is still preferred where it is installed.
+    #[cfg(all(native_lane, not(target_os = "macos")))]
+    #[test]
+    fn flux2_vae_anchor_reads_the_candle_twin_tier_off_mac() {
+        use sceneworks_core::training::latent_perceptual::FLUX2_VAE_MODEL;
+        let dir = tempfile::tempdir().expect("tempdir");
+        let hub = dir.path().join("cache").join("huggingface").join("hub");
+        let _env = crate::test_env::EnvVars::set(&[
+            ("HF_HUB_CACHE", hub.to_str().unwrap()),
+            ("HUGGINGFACE_HUB_CACHE", ""),
+            ("HF_HOME", ""),
+        ]);
+        let settings = test_settings(dir.path());
+        let os = crate::platform_tier_roots::worker_os();
+        let canon = |p: &Path| std::fs::canonicalize(p).unwrap();
+        let twin = sceneworks_core::model_artifacts::platform_tiers::builtin_platform_tier_source(
+            "flux2_dev",
+            "q4",
+            os,
+            FLUX2_VAE_MODEL.repo,
+        )
+        .expect("flux2_dev q4 is twinned off-Mac");
+        assert_eq!(twin.repo, "SceneWorks/flux2-dev-candle");
+        assert_eq!(installed_flux2_vae_dir(&settings.data_dir, os), None);
+        // A twin snapshot at any other revision is not the installed row.
+        fake_snapshot(
+            &hub,
+            &twin.repo,
+            "0123456789abcdef0123456789abcdef01234567",
+            "q4/vae/diffusion_pytorch_model.safetensors",
+        );
+        assert_eq!(installed_flux2_vae_dir(&settings.data_dir, os), None);
+
+        let twin_snapshot = fake_snapshot(
+            &hub,
+            &twin.repo,
+            &twin.revision,
+            "q4/vae/diffusion_pytorch_model.safetensors",
+        );
+        assert_eq!(
+            installed_flux2_vae_dir(&settings.data_dir, os).map(|dir| canon(&dir)),
+            Some(canon(&twin_snapshot.join("q4").join("vae")))
+        );
+        assert_eq!(installed_flux2_vae_dir(&settings.data_dir, "macos"), None);
+
+        let mlx = fake_snapshot(
+            &hub,
+            FLUX2_VAE_MODEL.repo,
+            FLUX2_VAE_MODEL.revision,
+            "bf16/vae/diffusion_pytorch_model.safetensors",
+        );
+        assert_eq!(
+            installed_flux2_vae_dir(&settings.data_dir, os).map(|dir| canon(&dir)),
+            Some(canon(&mlx.join("bf16").join("vae")))
+        );
+    }
+
     #[cfg(native_lane)]
     #[test]
     fn latent_perceptual_losses_map_schedules_and_resolve_installed_aux_models() {
@@ -11521,8 +11622,8 @@ mod tests {
             "candle LTX's validated train dtype"
         );
 
-        let text_encoder =
-            training_text_encoder(engine_id, &q4).expect("worker resolves bundled sibling Gemma");
+        let text_encoder = training_text_encoder(engine_id, &q4, None)
+            .expect("worker resolves bundled sibling Gemma");
         let gemma = match &text_encoder {
             WeightsSource::Dir(path) => path,
             WeightsSource::File(_) => panic!("Gemma must resolve as a directory"),

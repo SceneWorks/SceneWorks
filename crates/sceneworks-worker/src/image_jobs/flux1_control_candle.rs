@@ -1,4 +1,5 @@
 use super::adapters::resolve_adapters;
+use super::artifact_resolution::standard_tier_dir_for_repo;
 use super::candle_strict_control::completed_control_image;
 use super::conditioning::pose_entries;
 use super::load_policy::apply_candle_image_load_shape;
@@ -8,7 +9,6 @@ use super::load_spec::candle_pinned_hf_artifact_path;
 use super::run_candle_strict_control;
 use super::sampling::resolved_option_or_manifest_f32;
 use super::sampling::resolved_option_or_manifest_u32;
-use super::standard_tier_subdir;
 use super::strict_control::control_kind_label;
 use super::strict_control::requested_control_kind;
 use super::strict_control::trusted_control_weight_revision;
@@ -133,8 +133,12 @@ fn resolve_flux1_control_base(
             crate::engines::default_repo_for(&request.model)
                 .unwrap_or(FLUX1_CONTROL_CANDLE_BASE_REPO)
         });
-    Ok(huggingface_snapshot_dir(&settings.data_dir, repo)
-        .map(|root| standard_tier_subdir(&root, request)))
+    Ok(standard_tier_dir_for_repo(
+        settings,
+        request,
+        repo,
+        huggingface_snapshot_dir(&settings.data_dir, repo),
+    ))
 }
 
 /// True when this is a candle-eligible FLUX.1-dev strict-control job: `flux_dev` with a non-empty
@@ -589,14 +593,19 @@ pub(super) async fn generate_candle_flux1_control_stream(
         &control_revision,
         Path::new(&control_file),
     );
-    let artifact_is_certified = candle_certified_artifact_path("flux1_dev", settings, &base, tier)
-        && flux1_control_overlay_identity_is_certified(
-            &control_repo,
-            &control_file,
-            &control_revision,
-            &control,
-            expected_control,
-        );
+    let artifact_is_certified = candle_certified_artifact_path(
+        "flux1_dev",
+        settings,
+        &base,
+        tier,
+        &request.model_manifest_entry,
+    ) && flux1_control_overlay_identity_is_certified(
+        &control_repo,
+        &control_file,
+        &control_revision,
+        &control,
+        expected_control,
+    );
     let pag_workspace_bytes = crate::execution_planner::request_pag_workspace_bytes(
         request,
         request.width,

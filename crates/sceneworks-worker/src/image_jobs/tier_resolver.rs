@@ -430,6 +430,23 @@ pub(super) fn standard_tier_subdir_gated(
     request: &ImageRequest,
     nvfp4_host: bool,
 ) -> PathBuf {
+    standard_tier_subdir_in_roots(
+        &crate::platform_tier_roots::TierRoots::single(root.to_path_buf()),
+        request,
+        nvfp4_host,
+    )
+    .unwrap_or_else(|| root.to_path_buf())
+}
+
+/// [`standard_tier_subdir_gated`] over per-tier snapshot roots (SW-7285): each tier is probed under
+/// the root the catalog installs it from on this OS (a platform-split packed tier under its
+/// Candle-twin snapshot, everything else under the family's own root). `None` only when no root
+/// exists at all; with a single root this is exactly [`standard_tier_subdir_gated`].
+pub(super) fn standard_tier_subdir_in_roots(
+    roots: &crate::platform_tier_roots::TierRoots,
+    request: &ImageRequest,
+    nvfp4_host: bool,
+) -> Option<PathBuf> {
     let bits = request.resolved_quant_bits();
     // A component dir "has weights" when it holds a packed/dense safetensors or a shard index.
     // Hidden entries don't count: a dir holding only a `._model.safetensors` AppleDouble sidecar has
@@ -449,7 +466,7 @@ pub(super) fn standard_tier_subdir_gated(
         })
     };
     let present = |name: &str| -> Option<PathBuf> {
-        let dir = root.join(name);
+        let dir = roots.dir(name, name)?;
         // DiT turnkeys pack the backbone under `transformer/`; SDXL-family turnkeys under `unet/`.
         // Unified-model turnkeys (SenseNova-U1 MoT, sc-8771) have NO component subdirs — the whole
         // backbone is a flat `model.safetensors` (or sharded `*.index.json`) directly in the tier
@@ -511,7 +528,7 @@ pub(super) fn standard_tier_subdir_gated(
             }
     };
     pick_loadable_tier(&[preferred, "q8", "bf16", "q4"], &present, &complete)
-        .unwrap_or_else(|| root.to_path_buf())
+        .or_else(|| roots.fallback_root())
 }
 
 #[cfg(test)]

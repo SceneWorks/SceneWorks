@@ -1,4 +1,5 @@
 use super::adapters::resolve_adapters;
+use super::artifact_resolution::standard_tier_dir_for_repo;
 use super::candle_strict_control::completed_control_image;
 use super::conditioning::pose_entries;
 use super::load_spec::attach_manifest_text_encoder;
@@ -11,7 +12,6 @@ use super::pid::resolve_pid_weights;
 use super::run_candle_strict_control;
 use super::sampling::resolved_option_or_manifest_f32;
 use super::sampling::resolved_option_or_manifest_u32_with;
-use super::standard_tier_subdir;
 use super::strict_control::trusted_control_weight_revision;
 #[cfg(target_os = "macos")]
 use super::zimage::zimage_control_raw_settings;
@@ -161,7 +161,9 @@ pub(super) fn resolve_zimage_control_base(
     } else {
         huggingface_snapshot_dir(&settings.data_dir, repo)
     };
-    Ok(snapshot.map(|root| standard_tier_subdir(&root, request)))
+    Ok(standard_tier_dir_for_repo(
+        settings, request, repo, snapshot,
+    ))
 }
 
 /// True when this is a candle-eligible Z-Image strict-control job: `z_image_turbo` or the base `z_image`

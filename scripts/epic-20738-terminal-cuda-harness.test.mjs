@@ -257,9 +257,12 @@ test("current and legacy Illustrious download selectors fail closed independentl
   // SW-F369 adds ostris' MiniMax-H3-Image training adapter listing (162 keys).
   // SW-7203 adds the two Qwen3.8-27B block-draft listings and SW-7202 re-pins three tier listings (164 keys).
   // MiniMax-H3's Candle-native GGML tiers add the SceneWorks/minimax-h3-candle listing (166 keys).
-  // The provider retirement removes eleven listings without changing the frozen Q4 authorities.
+  // SW-7285 adds the twelve Candle-native GGML twins of the packed MLX re-hosts (178 keys).
+  // SW-7285 wave 2 re-pins those twins, adds five more and moves Wan to its -candle-ggml repos (183 keys).
+  // SW-7285 wave 3 adds the klein 9B, three Chroma1 and six SenseNova-U1 twins (193 keys).
+  // SW-F384 removes eleven retired listings, leaving 182.
   assert.equal(current.downloadEvidenceSha256,
-    "dfb8995b6df02c70071f2307fc63c1b3a36a1d0ee0787e9d5fbbeea7aaa9f8dd");
+    "f1916217bbea91b128888bf899b6dac911a476f8850a2d867c24e0d6a6f91498");
   assert.equal(current.artifactExpectedFiles["illustrious-v1-q4"].length, 19);
   assert.equal(current.artifactExpectedFiles["illustrious-v2-q4"].length, 19);
 

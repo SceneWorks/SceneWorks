@@ -118,6 +118,11 @@ mod mlx_tier_probe_tests;
 #[path = "tests/variant_delete_tests.rs"]
 mod variant_delete_tests;
 
+// SW-7285: retired-repository tier reclamation (plain-file fixtures, so it runs on every host).
+#[cfg(test)]
+#[path = "tests/retired_tier_reclaim_tests.rs"]
+mod retired_tier_reclaim_tests;
+
 /// Lane-parameterized coverage for the imported-model LoRA advertisement withdrawal.
 ///
 /// These drive `apply_imported_lora_advertisement_for_lanes` directly rather than through the

@@ -292,8 +292,7 @@ fn confined_renamed_hf_single_file(
 /// NOTICE) would otherwise strand every install made at the previous commit — the Model Manager
 /// still sees the tier on disk while a render fails "not installed". Rows without a declaration
 /// resolve exactly as [`huggingface_pinned_snapshot_dir`] always has.
-#[cfg_attr(not(native_lane), allow(dead_code))]
-pub(crate) fn huggingface_pinned_tier_snapshot_dir(
+pub fn huggingface_pinned_tier_snapshot_dir(
     data_dir: &Path,
     repo: &str,
     revision: &str,

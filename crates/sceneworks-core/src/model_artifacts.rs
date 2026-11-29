@@ -11,6 +11,8 @@ pub mod artifact_selection;
 pub mod external_library;
 #[path = "model_artifacts/local_preference.rs"]
 pub mod local_preference;
+#[path = "model_artifacts/platform_tiers.rs"]
+pub mod platform_tiers;
 pub mod portable_binding;
 #[path = "model_artifacts/promotion.rs"]
 pub mod promotion;

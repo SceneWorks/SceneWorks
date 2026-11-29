@@ -1,0 +1,21 @@
+{
+  "artifact_id": 15293809215,
+  "domains": {
+    "device": {
+      "basis": "measured_aggregate",
+      "co_live_extra_bytes": 0,
+      "uncertainty_allowance_bytes": 16844455936
+    },
+    "host": {
+      "basis": "measured_aggregate",
+      "co_live_extra_bytes": 0,
+      "uncertainty_allowance_bytes": 77594624
+    }
+  },
+  "hosted_plan_sha256": "dafe7e0f3d920aaf919c13dd560f3331a7c913369c220736d6fdfb5e5688726d",
+  "rationale": "NVIDIA RTX PRO 6000 Blackwell Max-Q Workstation Edition physical index 1 (GPU-e4b79931-7be6-f216-460a-f5405cfafffe), driver 596.36, inference c31ab57b59, 6 references, run 46219426313/1, supervisor-owned Windows Job. The six-reference retry used shared headroom on the original physical card. The producer did not collect process inventory. The complete owned Job and WDDM observations and tenant-adjusted upper bound cover the measured interval. Candle GGML twin SceneWorks/scail2-candle@b091ec1e6b8e528b55707d4dc88c4f49a4c1ae6e q4 (SW-7285). Accepted by inference --verify-artifacts. Device: the classified peak already takes the largest of native pool, owned PID, WDDM dedicated, floor and tenant-adjusted growth, so co_live_extra is 0; the uncertainty allowance is the whole allocation burst (16844455936 B): the growth across the continuous rising run of 250 ms polls that holds the largest single step, taking the larger of the owned WDDM dedicated and card owned/fallback series, so a burst split across polls is not understated. Host: the classified Job commit plus WDDM shared peak covers co-live memory; the allowance is the WDDM shared burst by the same rule (77594624 B).",
+  "receipt_sha256": "50842807e4e69addfaeb16e35c14d6c0736052e7af8ff0a9c76abad7cf076232",
+  "references": 6,
+  "run_attempt": 1,
+  "run_id": 46219426313
+}
