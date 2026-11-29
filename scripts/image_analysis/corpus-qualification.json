@@ -5278,7 +5278,7 @@
       "id": "screenspotv2-pc_140cfa7d-6933-4591-ae0d-a1eadda2d7b5",
       "category": "screenshot",
       "split": "test",
-      "group": "screenspotv2-pc_140cfa7d-6933-4591-ae0d-a1eadda2d7b5",
+      "group": "screenspotv2-pc_133ac2cd-3eb3-4d45-be35-255a83831f97",
       "source": {
         "transport": "https_range",
         "uri": "https://huggingface.co/datasets/OS-Copilot/ScreenSpot-v2/resolve/5efbb1f1b5463a575f2eb7bc30fe29e49c15f93c/screenspotv2_image.zip",
@@ -5432,7 +5432,7 @@
       "id": "screenspotv2-pc_92e1062b-0d4a-4e14-8b25-b79e4b6c9b55",
       "category": "screenshot",
       "split": "test",
-      "group": "screenspotv2-pc_92e1062b-0d4a-4e14-8b25-b79e4b6c9b55",
+      "group": "screenspotv2-pc_133ac2cd-3eb3-4d45-be35-255a83831f97",
       "source": {
         "transport": "https_range",
         "uri": "https://huggingface.co/datasets/OS-Copilot/ScreenSpot-v2/resolve/5efbb1f1b5463a575f2eb7bc30fe29e49c15f93c/screenspotv2_image.zip",
@@ -6708,7 +6708,7 @@
       "id": "screenspotv2-web_dbd7514b-9ca3-40cd-b09a-990f7b955da1",
       "category": "screenshot",
       "split": "test",
-      "group": "screenspotv2-web_dbd7514b-9ca3-40cd-b09a-990f7b955da1",
+      "group": "screenspotv2-web_bbe84736-3a87-4cc1-b9f1-e10144d28f94",
       "source": {
         "transport": "https_range",
         "uri": "https://huggingface.co/datasets/OS-Copilot/ScreenSpot-v2/resolve/5efbb1f1b5463a575f2eb7bc30fe29e49c15f93c/screenspotv2_image.zip",
@@ -14198,6 +14198,7 @@
     "The two native SceneWorks smoke cases also appear in the pilot. They are product provenance cases and are excluded from calibration threshold selection and fully generated recall.",
     "Camera photos primarily depict nature and wildlife. The conventional cohort is a distinct CC0 set processed with recorded non-generative color recipes. The artwork cohort consists of pre-1921 human print or drawing records. ScreenSpot-v2 screenshots use distinct files and source strata across splits. Multiple scenes within one product can share UI content, and the Apache-2.0 dataset label does not license underlying third-party interface art.",
     "Khronos showcases and independent Kubric scene renders provide CGI tests. Kubric validation and test have distinct asset and HDRI pools. A single frame per scene prevents frame leakage.",
-    "EvalGEN evidence uses the authors' released Q96 JPEGs across families and disjoint benchmark prompts. The suite measures the frozen draws and does not measure every release, topic, or mixing weight."
+    "EvalGEN evidence uses the authors' released Q96 JPEGs across families and disjoint benchmark prompts. The suite measures the frozen draws and does not measure every release, topic, or mixing weight.",
+    "Near-identical screenshots identified through decoded RGB comparison share the same group. Source strata remain split-disjoint. Related interface layouts within one platform can still correlate."
   ]
 }
