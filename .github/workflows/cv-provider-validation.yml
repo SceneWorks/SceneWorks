@@ -52,7 +52,7 @@ on:
         description: Image analysis corpus (applies only to image-analysis-cpu)
         required: false
         type: choice
-        options: [pilot, qualification, confirmation, robust-confirmation, regional]
+        options: [pilot, qualification, confirmation, robust-confirmation, regional, fixtures]
         default: pilot
       analysis_candidates:
         description: Original five detectors or the two pinned Community Forensics fine-tunes
@@ -66,6 +66,10 @@ on:
         type: string
       installed_inputs:
         description: Installed acceptance artifact IDs, producer SHAs and digests (scripts/image_analysis/installed.md)
+        required: false
+        type: string
+      fixture_e4:
+        description: Fixture producer only, independently qualified artifact ID:archive SHA-256
         required: false
         type: string
 permissions:
@@ -277,7 +281,7 @@ jobs:
       contents: read
       actions: read
     needs: image-analysis-artic
-    if: ${{ github.event_name == 'workflow_dispatch' && inputs.backend == 'image-analysis-cpu' && !cancelled() && (needs.image-analysis-artic.result == 'success' || needs.image-analysis-artic.result == 'skipped') }}
+    if: ${{ github.event_name == 'workflow_dispatch' && inputs.backend == 'image-analysis-cpu' && inputs.analysis_profile != 'fixtures' && !cancelled() && (needs.image-analysis-artic.result == 'success' || needs.image-analysis-artic.result == 'skipped') }}
     runs-on: ubuntu-24.04
     timeout-minutes: 340
     env:
@@ -583,5 +587,59 @@ jobs:
             ${{ runner.temp }}/installed-evidence/*/image-analysis.json
             ${{ runner.temp }}/installed-evidence/*/firewall.json
             ${{ runner.temp }}/installed-evidence/*/webview-failure.png
+          if-no-files-found: error
+          retention-days: 30
+
+  image-analysis-fixtures:
+    if: ${{ github.event_name == 'workflow_dispatch' && inputs.backend == 'image-analysis-cpu' && inputs.analysis_profile == 'fixtures' }}
+    runs-on: ubuntu-24.04
+    timeout-minutes: 20
+    permissions:
+      actions: read
+      contents: read
+    env:
+      IMAGE_ANALYSIS_CPU_QUALIFICATION: "1"
+      OMP_NUM_THREADS: "2"
+      OPENBLAS_NUM_THREADS: "2"
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          ref: ${{ github.sha }}
+          persist-credentials: false
+      - name: Verify fixture producer and qualification identities
+        env:
+          REQUESTED_SHA: ${{ inputs.source_sha }}
+          INFERENCE_SHA: ${{ inputs.inference_sha }}
+          FIXTURE_E4: ${{ inputs.fixture_e4 }}
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          test "$GITHUB_SHA" = "$REQUESTED_SHA"
+          test "$GITHUB_SHA" = "$(git rev-parse HEAD)"
+          node --input-type=module <<'JS'
+          import { readFileSync } from 'node:fs';
+          import { lockedInferenceRevision } from './scripts/select-windows-cargo-cache.mjs';
+          if (lockedInferenceRevision(readFileSync('Cargo.lock', 'utf8')) !== process.env.INFERENCE_SHA) {
+            throw new Error('Fixture producer inference pin mismatch');
+          }
+          JS
+          /usr/bin/python3.12 scripts/image_analysis/fixtures.py acquire "$RUNNER_TEMP/fixture-work" "$RUNNER_TEMP/fixtures"
+      - name: Check the independent E4 gate and exact source bytes
+        run: |
+          /usr/bin/python3.12 -m venv "$RUNNER_TEMP/fixture-env"
+          echo "$RUNNER_TEMP/fixture-env/bin" >> "$GITHUB_PATH"
+          "$RUNNER_TEMP/fixture-env/bin/pip" install Pillow==11.3.0
+          "$RUNNER_TEMP/fixture-env/bin/python" scripts/image_analysis/fixtures.py preflight "$RUNNER_TEMP/fixture-work" "$RUNNER_TEMP/fixtures"
+      - name: Produce exact product and native CPU references
+        if: ${{ !inputs.build_only }}
+        run: |
+          python -m pip install numpy==1.26.4 onnxruntime==1.26.0
+          python scripts/image_analysis/fixtures.py produce "$RUNNER_TEMP/fixture-work" "$RUNNER_TEMP/fixtures"
+          sha256sum "$RUNNER_TEMP/fixtures/parity.json"
+      - name: Retain installed acceptance and parity references
+        if: ${{ !inputs.build_only }}
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: installed-image-analysis-fixtures
+          path: ${{ runner.temp }}/fixtures/
           if-no-files-found: error
           retention-days: 30
