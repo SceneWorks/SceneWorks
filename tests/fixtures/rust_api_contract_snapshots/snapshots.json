@@ -4275,12 +4275,12 @@
           },
           {
             "default": true,
-            "estimatedSizeBytes": 17338835457,
+            "estimatedSizeBytes": 17338771358,
             "files": [
               "q4/*"
             ],
             "footprint": {
-              "diskSizeBytes": 17338835457,
+              "diskSizeBytes": 17338771358,
               "peakMemoryBytes": "<registry-evidence>",
               "residentMemoryBytes": "<registry-evidence>"
             },
@@ -4289,17 +4289,17 @@
               "linux"
             ],
             "provider": "huggingface",
-            "repo": "SceneWorks/wan2.2-ti2v-5b-candle",
-            "revision": "9b173dc8660334a87a11e67de58939afe68f8cb2",
+            "repo": "SceneWorks/wan2.2-ti2v-5b-candle-ggml",
+            "revision": "45cd1dabd86292ae99101302c561205718cbdfc4",
             "variant": "q4"
           },
           {
-            "estimatedSizeBytes": 19837231673,
+            "estimatedSizeBytes": 19524868078,
             "files": [
               "q8/*"
             ],
             "footprint": {
-              "diskSizeBytes": 19837231673,
+              "diskSizeBytes": 19524868078,
               "peakMemoryBytes": "<registry-evidence>",
               "residentMemoryBytes": "<registry-evidence>"
             },
@@ -4308,8 +4308,8 @@
               "linux"
             ],
             "provider": "huggingface",
-            "repo": "SceneWorks/wan2.2-ti2v-5b-candle",
-            "revision": "9b173dc8660334a87a11e67de58939afe68f8cb2",
+            "repo": "SceneWorks/wan2.2-ti2v-5b-candle-ggml",
+            "revision": "45cd1dabd86292ae99101302c561205718cbdfc4",
             "variant": "q8"
           },
           {

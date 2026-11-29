@@ -8803,12 +8803,17 @@ fn ltx_bundle_manifest_rows_match_the_worker_pin() {
         .iter()
         .find(|model| model["id"].as_str() == Some("ltx_2_3"))
         .expect("ltx_2_3 present in the builtin catalog");
-    let downloads = model["downloads"]
+    let downloads: Vec<_> = model["downloads"]
         .as_array()
-        .expect("ltx_2_3 declares downloads");
+        .expect("ltx_2_3 declares downloads")
+        .iter()
+        .filter(|row| {
+            sceneworks_core::model_artifacts::platform_tiers::download_visible_on_os(row, "macos")
+        })
+        .collect();
 
-    assert_eq!(downloads.len(), 4, "gemma plus q4/q8/bf16 rows");
-    for download in downloads {
+    assert_eq!(downloads.len(), 4, "macOS gemma plus q4/q8/bf16 rows");
+    for download in &downloads {
         assert_eq!(download["repo"].as_str(), Some(LTX_BUNDLE_REPO));
         assert_eq!(
             download["revision"].as_str(),
