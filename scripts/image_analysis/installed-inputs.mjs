@@ -30,7 +30,14 @@ export async function resolveSource(id, expectedSha, readApi, repository) {
     runId: String(run.id), attempt: String(run.run_attempt), sourceSha: expectedSha };
 }
 
+const macosWitnessFiles = new Set([
+  "scripts/image_analysis/macos-installed/README.md",
+  "scripts/image_analysis/macos-installed/launch.py",
+  "scripts/image_analysis/macos-installed/scene_ax.swift",
+  "scripts/image_analysis/macos-installed/witness.py",
+]);
 const witnessFiles = new Set([
+  ...macosWitnessFiles,
   ".github/workflows/cv-provider-validation.yml",
   "scripts/image_analysis/installed-inputs.mjs",
   "scripts/image_analysis/installed-inputs.test.mjs",
@@ -55,7 +62,8 @@ export async function packageChanges(packageSha, sourceSha, readRepository) {
   assert.ok(Array.isArray(files) && files.length > 0 && files.length <= witnessFiles.size, "unexpected changed-file count");
   const paths = files.map(file => {
     assert.ok(witnessFiles.has(file.filename), `package reuse excludes ${file.filename}`);
-    assert.ok(file.status === "modified" && !("previous_filename" in file), "expected an existing, unrenamed witness file");
+    assert.ok((file.status === "modified" || (file.status === "added" && macosWitnessFiles.has(file.filename))) &&
+      !("previous_filename" in file), "expected an unrenamed witness file");
     assert.ok(typeof file.patch === "string" && file.patch.startsWith("@@ "), "missing text diff");
     const lines = file.patch.split("\n");
     assert.equal(lines.filter(line => line.startsWith("+")).length, file.additions, "incomplete text diff");
@@ -82,25 +90,37 @@ async function metadata() {
   const readApi = path => readRepository(`actions/${path}`);
   const packageSha = request.packageSha === undefined ? SOURCE_SHA : request.packageSha;
   const changedPaths = await packageChanges(packageSha, SOURCE_SHA, readRepository);
-  const platform = { Windows: "windows", Linux: "linux" }[RUNNER_OS];
+  const platform = { Windows: "windows", Linux: "linux", macOS: "macos" }[RUNNER_OS];
   assert.ok(platform);
-  const [linux, windows, e4, fixture] = await Promise.all([
-    resolveSource(request.linux, packageSha, readApi, GITHUB_REPOSITORY),
-    resolveSource(request.windows, packageSha, readApi, GITHUB_REPOSITORY),
-    resolveSource(request.e4, request.e4Sha, readApi, GITHUB_REPOSITORY),
-    resolveSource(request.fixture, request.fixtureSha, readApi, GITHUB_REPOSITORY),
+  const resolveArtifact = (id, sha) => resolveSource(id, sha, readApi, GITHUB_REPOSITORY);
+  async function resolvePackage() {
+    if (platform === "macos") {
+      const app = await resolveArtifact(request.macos, packageSha);
+      assert.equal(app.workflow, ".github/workflows/cv-provider-validation.yml");
+      assert.equal(app.name, `macos-acceptance-app-${app.runId}-${app.attempt}`);
+      return app;
+    }
+    const [linux, windows] = await Promise.all([
+      resolveArtifact(request.linux, packageSha), resolveArtifact(request.windows, packageSha),
+    ]);
+    assert.equal(linux.workflow, ".github/workflows/desktop-linux.yml");
+    assert.equal(linux.name, "sceneworks-desktop-linux");
+    assert.equal(windows.workflow, ".github/workflows/desktop-windows.yml");
+    assert.equal(windows.name, "sceneworks-desktop-windows-nsis");
+    return platform === "windows" ? windows : linux;
+  }
+  const [app, e4, fixture] = await Promise.all([
+    resolvePackage(),
+    resolveArtifact(request.e4, request.e4Sha),
+    resolveArtifact(request.fixture, request.fixtureSha),
   ]);
-  assert.equal(linux.workflow, ".github/workflows/desktop-linux.yml");
-  assert.equal(linux.name, "sceneworks-desktop-linux");
-  assert.equal(windows.workflow, ".github/workflows/desktop-windows.yml");
-  assert.equal(windows.name, "sceneworks-desktop-windows-nsis");
   assert.equal(e4.digest, request.e4Digest);
   assert.equal(e4.workflow, ".github/workflows/cv-provider-validation.yml");
   assert.equal(e4.name, `image-analysis-${profile}-${e4.runId}-${e4.attempt}`);
   assert.equal(fixture.name, "installed-image-analysis-fixtures");
   assert.equal(fixture.digest, request.fixtureDigest);
-  const sources = { package: platform === "windows" ? windows : linux, e4, fixture };
-  const output = join(process.env.RUNNER_TEMP, "installed-evidence");
+  const sources = { package: app, e4, fixture };
+  const output = join(process.env.INSTALLED_ROOT ?? process.env.RUNNER_TEMP, "installed-evidence");
   mkdirSync(output);
   writeFileSync(join(output, "sources.json"), JSON.stringify({ repository: GITHUB_REPOSITORY,
     sourceSha: SOURCE_SHA, packageSha, changedPaths, inferenceSha: INFERENCE_SHA, platform, ...sources }, null, 2));
@@ -156,7 +176,7 @@ export function verifyGate(report, frozen, corpus, provenance, fixture, e4Id) {
 }
 
 async function preflight() {
-  const root = process.env.RUNNER_TEMP;
+  const root = process.env.INSTALLED_ROOT ?? process.env.RUNNER_TEMP;
   const sources = json(join(root, "installed-evidence", "sources.json"));
   const base = join(root, "installed-e4");
   const roots = [base, join(base, "image-analysis-report")].filter(dir => existsSync(join(dir, "dispatch.json")));

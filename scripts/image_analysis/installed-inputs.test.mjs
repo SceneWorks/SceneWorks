@@ -64,6 +64,15 @@ test("package reuse rejects missing files, overflow, rename, truncated patch and
   }
 });
 
+test("package reuse accepts only the named new macOS witness files", async () => {
+  const filename = "scripts/image_analysis/macos-installed/witness.py";
+  const added = { filename, status: "added", additions: 1, deletions: 0, patch: "@@ -0,0 +1 @@\n+test" };
+  const compare = (file) => async () => ({ ...comparison(), files: [file] });
+  assert.deepEqual(await packageChanges(revision, dispatchSha, compare(added)), [filename]);
+  await assert.rejects(packageChanges(revision, dispatchSha, compare({ ...added, filename: workflowPath })));
+  await assert.rejects(packageChanges(revision, dispatchSha, compare({ ...added, filename: "apps/desktop/new.rs" })));
+});
+
 function gate() {
   const names = ["camera", "illustration", "screenshot", "cgi", "edited", "generated"];
   const corpus = names.flatMap(category => Array.from({ length: 20 }, () => ({ category, split: "test" })));

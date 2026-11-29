@@ -37,7 +37,7 @@ on:
         description: Native CV, CPU image analysis, installed acceptance, or a macOS package
         required: true
         type: choice
-        options: [mlx, cuda, image-analysis-cpu, installed, macos-package]
+        options: [mlx, cuda, image-analysis-cpu, installed, macos-package, macos-installed]
       build_only:
         description: Compile and discover proofs without model execution
         required: true
@@ -847,3 +847,98 @@ jobs:
           if-no-files-found: error
           compression-level: 0
           retention-days: 7
+
+  macos-installed:
+    if: ${{ github.event_name == 'workflow_dispatch' && github.repository == 'SceneWorks/SceneWorks' && inputs.backend == 'macos-installed' }}
+    # Use the primary console runner for interactive WKWebView. The placement
+    # label does not grant this job signing credentials or release permissions.
+    runs-on: ${{ fromJSON('["self-hosted","macOS","ARM64","nax","signing"]') }}
+    permissions:
+      actions: read
+      contents: read
+    concurrency:
+      group: native-image-analysis-macos-console
+      cancel-in-progress: false
+    timeout-minutes: 45
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
+        with:
+          node-version: 22
+      - name: Select native console tools
+        env:
+          MAC_GO: ${{ inputs.mac_go }}
+        run: |
+          set -euo pipefail
+          test "$MAC_GO" = false
+          root="$RUNNER_TEMP/cv-macos-installed-$GITHUB_RUN_ID-$GITHUB_RUN_ATTEMPT"
+          mkdir "$root"
+          printf 'INSTALLED_ROOT=%s\n' "$root" >> "$GITHUB_ENV"
+          PATH="/opt/homebrew/bin:/usr/local/bin:$PATH" bash scripts/select-cv-python.sh
+      - name: Require authenticated package, E4 and fixture artifacts
+        id: sources
+        env:
+          GH_TOKEN: ${{ github.token }}
+          SOURCE_SHA: ${{ inputs.source_sha }}
+          INFERENCE_SHA: ${{ inputs.inference_sha }}
+          INSTALLED_INPUTS: ${{ inputs.installed_inputs }}
+        run: node scripts/image_analysis/installed-inputs.mjs metadata
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          artifact-ids: ${{ steps.sources.outputs.e4_id }}
+          run-id: ${{ steps.sources.outputs.e4_run }}
+          github-token: ${{ github.token }}
+          digest-mismatch: error
+          merge-multiple: true
+          path: ${{ env.INSTALLED_ROOT }}/installed-e4
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          artifact-ids: ${{ steps.sources.outputs.fixture_id }}
+          run-id: ${{ steps.sources.outputs.fixture_run }}
+          github-token: ${{ github.token }}
+          digest-mismatch: error
+          merge-multiple: true
+          path: ${{ env.INSTALLED_ROOT }}/installed-fixture
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          artifact-ids: ${{ steps.sources.outputs.package_id }}
+          run-id: ${{ steps.sources.outputs.package_run }}
+          github-token: ${{ github.token }}
+          digest-mismatch: error
+          merge-multiple: true
+          path: ${{ env.INSTALLED_ROOT }}/macos-package
+      - name: Verify the independent gate, exact app and model snapshots
+        run: |
+          set -euo pipefail
+          node scripts/image_analysis/installed-inputs.mjs preflight
+          "$CV_NATIVE_PYTHON" -B scripts/image_analysis/macos-installed/witness.py prepare "$INSTALLED_ROOT"
+      - name: Check the native console and observe approved in-app analysis
+        env:
+          BUILD_ONLY: ${{ inputs.build_only }}
+        shell: bash
+        run: |
+          set -euo pipefail
+          if [ "$(stat -f %Su /dev/console)" != "$(id -un)" ]; then
+            echo "::error::This runner has no logged-in task GUI console."
+            exit 1
+          fi
+          export SCENEWORKS_MACOS_INPUTS="$INSTALLED_ROOT"
+          evidence="$INSTALLED_ROOT/installed-evidence/native"
+          args=(--app "$INSTALLED_ROOT/macos-app/SceneWorks.app" --evidence "$evidence" --hf-home "$INSTALLED_ROOT/macos-models")
+          if [ "$BUILD_ONLY" = false ]; then
+            args+=(--steps scripts/image_analysis/macos-installed/witness.py)
+          fi
+          "$CV_NATIVE_PYTHON" -B scripts/image_analysis/macos-installed/launch.py "${args[@]}"
+          if [ "$BUILD_ONLY" = false ]; then
+            test -s "$evidence/image-analysis.json"
+          fi
+      - name: Retain macOS installed acceptance evidence
+        if: ${{ always() }}
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: macos-installed-image-analysis-${{ github.run_id }}-${{ github.run_attempt }}
+          path: ${{ env.INSTALLED_ROOT }}/installed-evidence/
+          if-no-files-found: warn
+          retention-days: 30

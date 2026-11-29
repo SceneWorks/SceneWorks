@@ -1,0 +1,246 @@
+#!/usr/bin/env python3
+"""Observe a dedicated native macOS installed-application acceptance run."""
+import contextlib
+import hashlib
+import json
+import math
+import os
+from pathlib import Path
+import shutil
+import sqlite3
+import struct
+import subprocess
+import sys
+import time
+from urllib.request import ProxyHandler, Request, build_opener
+from uuid import uuid4
+
+from launch import sha256
+
+FLOWS = (
+    ("Advanced fullscreen preview, Original", "original"),
+    ("Simple preview, Upscaled", "upscaled"),
+    ("Image Editor, catalog Original", "original"),
+    ("Image Editor, native direct upload", "original"),
+)
+VIEWS = {
+    "base": ("Analyzed image", "Image as analyzed by the detector"),
+    "residual": ("High-pass residual", "High-pass residual over the analyzed image"),
+    "spectrum": ("FFT spectrum", "Two-dimensional frequency spectrum"),
+    "ela": ("Error Level Analysis", "Differences after JPEG recompression"),
+    "region": ("Regional evidence", "Regional detector evidence over the analyzed image"),
+}
+INTERPRETATION = {"strong": "Strong evidence", "low": "Low evidence", "inconclusive": "Inconclusive"}
+OPENER = build_opener(ProxyHandler({}))
+
+
+def read(path):
+    return json.loads(path.read_text())
+
+
+def save(path, data):
+    path.write_text(json.dumps(data, indent=2) + "\n")
+
+
+def verified_file(root, relative, digest):
+    file = (root / relative).resolve(strict=True)
+    assert file.is_relative_to(root.resolve()) and sha256(file) == digest, f"Incorrect bytes: {file}"
+    return file
+
+
+def prepare(root):
+    sources = read(root / "installed-evidence/sources.json")
+    qualification = read(root / "installed-evidence/qualification.json")
+    manifest = root / "installed-fixture/fixture.json"
+    assert sha256(manifest) == qualification["fixtureSha256"]
+    spec = read(manifest)
+    assert spec["qualification"]["archiveSha256"] == sources["e4"]["digest"].removeprefix("sha256:")
+    assert spec["qualification"]["sourceSha"] == sources["e4"]["sourceSha"]
+    assert spec["qualification"]["frozenSha256"] == qualification["frozenSha256"]
+    package = root / "macos-package"
+    receipt = read(package / "provenance.json")
+    assert receipt["source_sha"] == receipt["workflow_sha"] == sources["packageSha"]
+    assert receipt["inference_sha"] == sources["inferenceSha"]
+    assert receipt["run_id"] == sources["package"]["runId"] and receipt["run_attempt"] == sources["package"]["attempt"]
+    assert receipt["signing"] == "ad-hoc" and receipt["architecture"] == "arm64"
+    archive = (package / "SHA256SUMS").read_text().split()
+    assert len(archive) == 2 and archive[1] == "SceneWorks-macos-arm64.zip"
+    verified_file(package, archive[1], archive[0])
+    app_root = root / "macos-app"
+    app_root.mkdir()
+    subprocess.run(["/usr/bin/ditto", "-x", "-k", str(package / archive[1]), str(app_root)], check=True)
+    app = app_root / "SceneWorks.app"
+    subprocess.run(["/usr/bin/codesign", "--verify", "--deep", "--strict", str(app)], check=True)
+    verified_file(app, receipt["metallib"]["path"], receipt["metallib"]["sha256"])
+    verified_file(app, receipt["onnxruntime"]["path"], receipt["onnxruntime"]["sha256"])
+    check_ort = json.loads(subprocess.check_output([
+        sys.executable, "-I", "-B", "apps/desktop/scripts/stage-onnxruntime.py", "--verify-bundle", str(app),
+    ]))
+    assert check_ort == receipt["onnxruntime"]
+    save(root / "installed-evidence/package.json", receipt)
+
+    reports = list((root / "installed-e4").glob("**/frozen-mixture.json"))
+    assert len(reports) == 1 and sha256(reports[0]) == qualification["frozenSha256"]
+    by_hash = {model["sha256"]: model["asset"] for model in read(reports[0])["models"].values()}
+    hf = root / "macos-models"
+    hf.mkdir()
+    for model in spec["models"]:
+        path = Path(model["path"]).relative_to("cache/huggingface")
+        destination = hf / path
+        destination.parent.mkdir(parents=True)
+        url = by_hash[model["sha256"]]
+        assert url.startswith("https://huggingface.co/")
+        with OPENER.open(url, timeout=60) as response, destination.open("xb") as output:
+            shutil.copyfileobj(response, output)
+        verified_file(hf, path, model["sha256"])
+    # The packaged app's native upload needs a local file while the app is offline.
+    upload = root / "native-original.jpg"
+    shutil.copyfile(verified_file(manifest.parent, spec["original"]["path"], spec["original"]["sha256"]), upload)
+    assert sha256(upload) == spec["original"]["sha256"]
+
+
+def runtime():
+    env = os.environ
+    root = Path(env["SCENEWORKS_MACOS_INPUTS"])
+    evidence = Path(env["SCENEWORKS_TEST_EVIDENCE"])
+    endpoint = env["SCENEWORKS_TEST_ENDPOINT"]
+    assert endpoint.startswith("http://127.0.0.1:")
+    manifest = root / "installed-fixture/fixture.json"
+    spec = read(manifest)
+    upload = root / "native-original.jpg"
+    assert sha256(upload) == spec["original"]["sha256"]
+    hf = Path(env["SCENEWORKS_TEST_HF"])
+    for model in spec["models"]:
+        verified_file(hf, Path(model["path"]).relative_to("cache/huggingface"), model["sha256"])
+    ax = [env["SCENEWORKS_TEST_AX"], env["SCENEWORKS_TEST_PID"], env["SCENEWORKS_TEST_APP"]]
+
+    def ui(*args):
+        return subprocess.check_output([*ax, *args], text=True, timeout=20)
+
+    def request(route, data=None, headers=None, png=False):
+        assert route.startswith("/api/v1/")
+        with OPENER.open(Request(endpoint + route, data, headers or {}), timeout=8) as response:
+            if png:
+                assert response.headers.get_content_type() == "image/png"
+                return response.read()
+            return json.load(response)
+
+    def wait_for(check, seconds, description):
+        deadline = time.monotonic() + seconds
+        while time.monotonic() < deadline:
+            if result := check():
+                return result
+            time.sleep(0.25)
+        raise RuntimeError(f"Timed out waiting for {description}")
+
+    health = request("/api/v1/health")
+    assert health["readiness"]["status"] == "ready"
+    jobs_db = Path(health["directories"]["jobsDb"]).resolve(strict=True)
+    assert jobs_db.is_relative_to(Path(env["SCENEWORKS_TEST_DATA"]).resolve())
+    workers = request("/api/v1/workers")
+    utility = [item["id"] for item in workers if item["gpuId"] == "cpu" and
+               {"cpu", "image_ai_analysis"}.issubset(item["capabilities"])]
+    assert len(utility) == 1, "Expected the registered CPU image-analysis worker"
+    projects = request("/api/v1/projects")
+    if not projects:
+        ui("wait", "AXButton", "Create workspace")
+        ui("set", "AXTextField", "Workspace name", "Installed image analysis")
+        ui("press", "AXButton", "Create workspace")
+        projects = wait_for(lambda: request("/api/v1/projects"), 12, "workspace creation")
+    assert len(projects) == 1
+    project = projects[0]["id"]
+    route = f"/api/v1/projects/{project}/assets"
+    assert request(route) == []
+    assets = {}
+    for key, content_type in (("original", "image/jpeg"), ("upscaled", "image/png")):
+        fixture = verified_file(manifest.parent, spec[key]["path"], spec[key]["sha256"])
+        data = fixture.read_bytes()
+        boundary = str(uuid4())
+        body = f'--{boundary}\r\nContent-Disposition: form-data; name="file"; filename="{fixture.name}"\r\nContent-Type: {content_type}\r\n\r\n'.encode() + data + b"\r\n"
+        if key == "upscaled":
+            provenance = json.dumps({"isUpscaled": True, "upscaledFromAssetId": assets["original"]["id"]})
+            body += f'--{boundary}\r\nContent-Disposition: form-data; name="provenance"\r\n\r\n{provenance}\r\n'.encode()
+        assets[key] = request(route, body + f"--{boundary}--\r\n".encode(),
+                              {"Content-Type": f"multipart/form-data; boundary={boundary}"})
+    assert assets["upscaled"]["extra"]["upscaledFromAssetId"] == assets["original"]["id"]
+    save(evidence / "operator.json", {"pid": int(ax[1]), "app": ax[2], "endpoint": endpoint,
+         "workspace": project, "assets": assets, "nativeUpload": str(upload), "flows": [label for label, _ in FLOWS]})
+    print(f"Task native UI ready. Use the exact bundle in {evidence / 'operator.json'}", flush=True)
+
+    with contextlib.closing(sqlite3.connect(jobs_db.as_uri() + "?mode=ro", uri=True)) as db:
+        db.row_factory = sqlite3.Row
+        runs = []
+        for index, (label, key) in enumerate(FLOWS, 1):
+            def completed():
+                rows = db.execute("SELECT id,status,requested_gpu,assigned_gpu,worker_id,result_json,"
+                                  "json_extract(payload_json,'$.analysisOriginalSha256') AS digest "
+                                  "FROM jobs WHERE type='image_ai_analysis' AND project_id=? ORDER BY rowid",
+                                  (project,)).fetchall()
+                assert len(rows) <= index, "Unexpected extra image analysis submission"
+                if len(rows) == index and rows[-1]["status"] in {"completed", "failed", "canceled", "interrupted"}:
+                    return rows[-1]
+                return None
+
+            job = wait_for(completed, 300, label)
+            source = spec[key]
+            assert job["status"] == "completed" and job["digest"] == source["sha256"], label
+            assert job["requested_gpu"] == job["assigned_gpu"] == "cpu" and job["worker_id"] == utility[0], label
+            result = json.loads(job["result_json"])
+            score = result["score"]
+            assert math.isfinite(score) and 0 <= score <= 100
+            assert 0 <= source["scoreTolerance"] <= 0.001 and abs(score - source["expectedScore"]) <= source["scoreTolerance"]
+            assert result["detectorVersion"] == spec["detectorVersion"] and result["interpretation"] == source["interpretation"]
+            keys = {"base", "residual", "spectrum"}
+            if key == "original":
+                keys.add("ela")
+            if source["regionalExpected"]:
+                keys.add("region")
+            assert set(result["diagnostics"]) == keys
+            diagnostics = {}
+            for kind in VIEWS:
+                if kind not in keys:
+                    continue
+                path = f"/api/v1/projects/{project}/ai-analysis/jobs/{job['id']}/diagnostics/{kind}"
+                assert result["diagnostics"][kind] == path
+                png = request(path, png=True)
+                assert png[:16] == b"\x89PNG\r\n\x1a\n\x00\x00\x00\rIHDR"
+                dimensions = list(struct.unpack(">II", png[16:24]))
+                if kind != "spectrum":
+                    assert dimensions == source["diagnosticSize"]
+                diagnostics[kind] = {"dimensions": dimensions, "sha256": hashlib.sha256(png).hexdigest()}
+
+            def view():
+                tree = ui("dump")
+                if (INTERPRETATION[result["interpretation"]] not in tree or
+                    spec["detectorVersion"] not in tree or "AI evidence score" not in tree or
+                    f"{score:.1f}".rstrip("0").rstrip(".") not in tree):
+                    return False
+                for kind, (control, alt) in VIEWS.items():
+                    if kind not in keys:
+                        assert not any("AXButton" in line and control in line for line in tree.splitlines())
+                    elif alt in tree:
+                        (evidence / f"flow-{index}-{kind}.txt").write_text(tree)
+                return all((evidence / f"flow-{index}-{kind}.txt").is_file() for kind in keys)
+
+            wait_for(view, 180, f"{label} score and all diagnostic tabs")
+            runs.append({"flow": label, "jobId": job["id"], "originalSha256": job["digest"],
+                         "workerId": job["worker_id"], "gpuId": "cpu", "score": score,
+                         "expectedScore": source["expectedScore"], "scoreTolerance": source["scoreTolerance"],
+                         "interpretation": result["interpretation"], "detectorVersion": result["detectorVersion"],
+                         "diagnostics": diagnostics})
+            save(evidence / f"flow-{index}.json", runs[-1])
+            print(f"Verified native flow {index}/{len(FLOWS)}: {label}", flush=True)
+        original = [run for run in runs if run["originalSha256"] == spec["original"]["sha256"]]
+        assert all(run["diagnostics"] == original[0]["diagnostics"] and run["score"] == original[0]["score"] for run in original)
+        save(evidence / "image-analysis.json", {"platform": "macos", "scope": "packaged native WKWebView",
+             "network": "external INET denied for desktop and inherited API/workers; WebKit XPC not covered",
+             "models": spec["models"], "workers": workers, "runs": runs})
+
+
+if __name__ == "__main__":
+    if len(sys.argv) == 3 and sys.argv[1] == "prepare":
+        prepare(Path(sys.argv[2]).resolve())
+    elif len(sys.argv) == 1:
+        runtime()
+    else:
+        raise SystemExit("Usage: witness.py prepare <run directory> | witness.py")
