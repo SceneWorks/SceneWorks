@@ -323,6 +323,14 @@ const DISPATCH_RECOVERED_MEMORY_USAGE_THRESHOLD_PERCENT: f64 = 80.0;
 
 pub type JobsStoreResult<T> = Result<T, JobsStoreError>;
 
+/// The API authenticates these independently for each claim. Registration metadata alone
+/// never conveys authority to open private files staged by the API.
+#[derive(Clone, Copy, Default)]
+pub struct WorkerClaimProofs {
+    pub dynamic_source: bool,
+    pub api_local: bool,
+}
+
 #[derive(Debug)]
 pub enum JobsStoreError {
     Io(std::io::Error),
@@ -4280,7 +4288,7 @@ impl JobsStore {
             portable_binding_version,
             portable_backend,
             portable_platform,
-            false,
+            WorkerClaimProofs::default(),
         )
     }
 
@@ -4291,8 +4299,9 @@ impl JobsStore {
         portable_binding_version: u32,
         portable_backend: Option<&str>,
         portable_platform: Option<&str>,
-        authenticated_for_dynamic_source: bool,
+        proofs: WorkerClaimProofs,
     ) -> JobsStoreResult<(Option<JobSnapshot>, Option<RouteDecision>, Option<Value>)> {
+        let authenticated_for_dynamic_source = proofs.dynamic_source;
         let mut guard = self.lock.lock();
         let connection = self.write_connection(&mut guard)?;
         // BEGIN IMMEDIATE: take the write lock up front. The claim reads the worker, the
@@ -4382,6 +4391,7 @@ impl JobsStore {
                    claim_model_key_2, claim_model_key_3, claim_model_key_4
               from jobs
              where status = 'queued'
+               and (type != 'image_ai_analysis' or ?7 = 1)
                and (exact_replay_expected_json is null
                     or (json_extract(exact_replay_expected_json, '$.workerId') = ?5
                         and ?6 = 1))
@@ -4405,6 +4415,7 @@ impl JobsStore {
                 route_key,
                 worker_id,
                 i64::from(authenticated_for_dynamic_source),
+                i64::from(proofs.api_local),
             ],
             row_to_claim_candidate,
         )?)?;

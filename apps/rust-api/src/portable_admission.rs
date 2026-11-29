@@ -2088,6 +2088,13 @@ async fn capture_portable_model_binding_inner(
             break;
         }
         if let Some(route) = selected_route {
+            if *job_type == JobType::ImageAiAnalysis
+                && !sceneworks_core::image_ai_analysis::is_detector_route(&route)
+            {
+                return Err(incomplete(
+                    sceneworks_core::image_ai_analysis::INSTALL_MESSAGE,
+                ));
+            }
             routes.insert(route.key(), route);
         } else {
             // Verify on use: an exact local source no live claim covers is challenged by its files;
@@ -3714,7 +3721,22 @@ async fn capture_download_member(
         // outside the frozen identity.
         selectors.push("*".to_owned());
     }
-    let files = resolve_trusted_pinned_files(state, repo, revision, &selectors).await?;
+    let detector = sceneworks_core::image_ai_analysis::detector_weights().and_then(|weights| {
+        weights.into_iter().find(|weight| {
+            weight.repo == repo
+                && weight.revision == revision
+                && selectors.as_slice() == [weight.file.as_str()]
+        })
+    });
+    let files = if let Some(weight) = &detector {
+        vec![PortableArtifactFile {
+            relative_path: PathBuf::from(&weight.file),
+            size_bytes: weight.bytes,
+            sha256: format!("sha256:{}", weight.sha256),
+        }]
+    } else {
+        resolve_trusted_pinned_files(state, repo, revision, &selectors).await?
+    };
     let local = {
         let state = state.clone();
         let repo = repo.to_owned();
@@ -3725,8 +3747,24 @@ async fn capture_download_member(
         blocking_source_capture(move || {
             capture_receipted_local_files(&state, &repo, &revision, &variant, &selectors, &pinned)
         })
-        .await?
+        .await
+        .map_err(|error| {
+            if detector.is_some() {
+                incomplete(format!(
+                    "{} {}",
+                    sceneworks_core::image_ai_analysis::INSTALL_MESSAGE,
+                    error.detail
+                ))
+            } else {
+                error
+            }
+        })?
     };
+    if detector.is_some() && local.as_ref() != Some(&files) {
+        return Err(incomplete(
+            sceneworks_core::image_ai_analysis::INSTALL_MESSAGE,
+        ));
+    }
     if let Some(local) = local {
         if local != files {
             return Err(incomplete(format!(
@@ -4696,6 +4734,61 @@ async fn capture_selected_request_overlays_offloaded(
 
 #[cfg(test)]
 mod tests {
+    #[tokio::test]
+    async fn image_detector_requires_local_install_receipts_for_both_exact_files_offline() {
+        use sceneworks_core::image_ai_analysis as analysis;
+        let dir = tempfile::tempdir().unwrap();
+        let (_, state) =
+            crate::create_app_with_state(crate::tests::support::test_settings(&dir)).unwrap();
+        *state.test_hooks.pinned_metadata_remote.lock() = Some(std::sync::Arc::new(|_, _, _| {
+            panic!("detector must not request remote metadata")
+        }));
+        let entry =
+            sceneworks_core::builtin_manifests::builtin_model_entry(analysis::MODEL_ID).unwrap();
+        for (row, role) in entry["downloads"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .zip([ArtifactMemberRole::Primary, ArtifactMemberRole::CoRequisite])
+        {
+            let err = capture_download_member(&state, row, role, None)
+                .await
+                .unwrap_err();
+            assert!(
+                err.detail.contains(analysis::INSTALL_MESSAGE),
+                "{}",
+                err.detail
+            );
+        }
+        let mut payload = JsonObject::new();
+        crate::model_sources::ensure_runtime_model_sources(
+            &state,
+            &JobType::ImageAiAnalysis,
+            &mut payload,
+        )
+        .await
+        .unwrap();
+        assert_eq!(
+            payload["modelManifestEntry"]["downloads"],
+            entry["downloads"]
+        );
+        let err = capture_portable_model_binding_inner(
+            &state,
+            &JobType::ImageAiAnalysis,
+            &payload,
+            "cpu",
+            None,
+            None,
+        )
+        .await
+        .unwrap_err();
+        assert!(
+            err.detail.contains(analysis::INSTALL_MESSAGE),
+            "{}",
+            err.detail
+        );
+    }
+
     use super::*;
 
     /// A verdict store outside the captured trees, so its records never join a closure.

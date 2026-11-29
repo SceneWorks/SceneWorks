@@ -45,6 +45,7 @@ enum PayloadModelRef {
 fn payload_reference_spec(job_type: &JobType) -> &'static [PayloadModelRef] {
     use PayloadModelRef::{CatalogId, Repository};
     match job_type {
+        JobType::ImageAiAnalysis => &[],
         JobType::PromptRefine | JobType::DatasetBatchDescribe => &[Repository("model")],
         JobType::TrainingCaption => &[Repository("modelNameOrPath")],
         JobType::DatasetAnalysis => &[CatalogId("embedder")],
@@ -62,7 +63,11 @@ fn payload_reference_spec(job_type: &JobType) -> &'static [PayloadModelRef] {
 pub(crate) fn canonical_utility_model_carrier(job_type: &JobType) -> bool {
     matches!(
         job_type,
-        JobType::ImageVqa | JobType::ImageInterleave | JobType::ImageDepth | JobType::ImageUpscale
+        JobType::ImageAiAnalysis
+            | JobType::ImageVqa
+            | JobType::ImageInterleave
+            | JobType::ImageDepth
+            | JobType::ImageUpscale
     )
 }
 
@@ -116,6 +121,7 @@ pub(crate) fn fixed_runtime_model_ids(
             Vec::new()
         }
         JobType::ImageVqa | JobType::ImageInterleave => vec!["sensenova_u1_8b"],
+        JobType::ImageAiAnalysis => vec![sceneworks_core::image_ai_analysis::MODEL_ID],
         JobType::PersonDetect => vec!["person_detector"],
         JobType::PersonTrack => vec!["person_detector", "sam3_person_segment"],
         JobType::PoseDetect => vec!["dwpose_pose_detector"],
@@ -472,7 +478,17 @@ pub(crate) async fn ensure_runtime_model_sources(
         if payload_has_model_entry(payload, &model_id) {
             continue;
         }
-        let entry = crate::models::resolve_model_manifest_entry(state, &model_id).await?;
+        let entry = if *job_type == JobType::ImageAiAnalysis
+            && model_id == sceneworks_core::image_ai_analysis::MODEL_ID
+        {
+            Value::Object(
+                sceneworks_core::builtin_manifests::builtin_model_entry(&model_id)
+                    .ok_or_else(|| ApiError::internal("Missing built-in image detector"))?
+                    .clone(),
+            )
+        } else {
+            crate::models::resolve_model_manifest_entry(state, &model_id).await?
+        };
         if entry.as_object().is_none_or(JsonObject::is_empty) {
             return Err(ApiError::model_artifact_conflict(
                 format!("Runtime model '{model_id}' is not registered in the model catalog."),
@@ -509,6 +525,11 @@ pub(crate) async fn ensure_runtime_model_sources(
                 ApiError::internal("Canonical utility model carrier was not resolved")
             })?;
         payload.insert("modelManifestEntry".to_owned(), entry);
+        if *job_type == JobType::ImageAiAnalysis {
+            // This fixed utility has exactly one model carrier. Both required checkpoints
+            // belong to its downloads; a duplicate slot would freeze both weights twice.
+            payload.remove("modelManifestEntries");
+        }
     }
 
     preflight_payload_model_sources(state, job_type, payload).await

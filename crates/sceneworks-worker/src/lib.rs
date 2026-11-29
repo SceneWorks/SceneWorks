@@ -60,6 +60,9 @@ fn portable_challenge_capability(settings: &Settings) -> Option<String> {
 
 fn portable_worker_proof_extra(settings: &Settings) -> BTreeMap<String, Value> {
     let mut extra = BTreeMap::new();
+    if let Some(proof) = &settings.api_local_proof {
+        extra.insert("apiLocalProof".to_owned(), Value::String(proof.clone()));
+    }
     if let Some(key) = portable_challenge_capability(settings) {
         extra.insert("portableProofKey".to_owned(), Value::String(key));
     }
@@ -2132,6 +2135,13 @@ async fn register_worker(
     settings: &Settings,
     gpu: &DiscoveredGpu,
 ) -> WorkerResult<WorkerSnapshot> {
+    let mut capabilities = worker_capabilities(gpu);
+    if settings.api_local_proof.is_some()
+        && gpu.id == "cpu"
+        && capabilities.contains(&WorkerCapability::FrameExtract)
+    {
+        capabilities.push(WorkerCapability::ImageAiAnalysis);
+    }
     api.post_json(
         "/api/v1/workers/register",
         &WorkerRegisterRequest {
@@ -2140,7 +2150,7 @@ async fn register_worker(
             platform: Some(std::env::consts::OS.to_owned()),
             portable_source_claims: Some(Vec::new()),
             gpu_name: Some(gpu.name.clone()),
-            capabilities: worker_capabilities(gpu),
+            capabilities,
             loaded_models: Vec::new(),
             utilization: gpu.utilization.clone(),
             extra: portable_worker_proof_extra(settings),

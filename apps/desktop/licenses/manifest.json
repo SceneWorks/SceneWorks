@@ -603,6 +603,28 @@
       ]
     },
     {
+      "id": "image-ai-analysis",
+      "models": [
+        "image_ai_detector_pair"
+      ],
+      "name": "Community Forensics Frontier Detector and Detectra v1",
+      "publisher": "Thermostatic and TensorFold",
+      "license": "MIT",
+      "homepage": "https://huggingface.co/Thermostatic/community-forensics-frontier-detector-2026-08/blob/16db135220b318d811b207db576d90368980b595/README.md",
+      "platforms": [
+        "macos",
+        "windows",
+        "linux"
+      ],
+      "usage": "Optional CPU image classifiers downloaded together from their respective publishers. The notice links to both immutable upstream MIT model cards.",
+      "documents": [
+        {
+          "label": "Model sources and license",
+          "key": "image-ai-analysis-notice"
+        }
+      ]
+    },
+    {
       "id": "clap-htsat-unfused",
       "models": [
         "clap_htsat_unfused"

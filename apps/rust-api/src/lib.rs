@@ -734,9 +734,11 @@ async fn spawn_inprocess_utility_worker(
     port: u16,
     data_dir: PathBuf,
 ) -> Result<InProcessUtilityWorker, sceneworks_worker::WorkerError> {
-    let mut worker_settings = sceneworks_worker::Settings::try_from_env()?;
-    worker_settings.api_url = format!("http://127.0.0.1:{port}");
-    worker_settings.data_dir = data_dir;
+    let mut worker_settings = sceneworks_worker::Settings::for_api_utility(
+        port,
+        data_dir,
+        workers::api_local_proof().to_owned(),
+    )?;
     worker_settings.gpu_id =
         inprocess_worker_gpu_id(std::env::var("SCENEWORKS_RUST_WORKER_GPU_ID").ok());
     // This API process is the top-level owner of the in-process utility loops, which deliberately

@@ -297,6 +297,19 @@ async fn run_utility_job_inner(
         }
         // Validate the claimed route before any source work. The guard below selects a local
         // bundle first, then a genuinely cold revision may be fetched and re-guarded.
+        if job.job_type == JobType::ImageAiAnalysis
+            && (settings.api_local_proof.is_none()
+                || !portable_model_binding
+                    .as_ref()
+                    .is_some_and(sceneworks_core::image_ai_analysis::is_detector_route))
+        {
+            return Err((
+                "Model source unavailable.",
+                WorkerError::InvalidPayload(
+                    sceneworks_core::image_ai_analysis::INSTALL_MESSAGE.to_owned(),
+                ),
+            ));
+        }
         if let Some(binding) = portable_model_binding.as_ref() {
             binding.validate().map_err(|_| {
                 (
@@ -352,6 +365,14 @@ async fn run_utility_job_inner(
         .map_err(|error| ("Model source unavailable.", error))?;
         let source_guard = match first_guard {
             SourceGuardBeforeFetch::Ready(guard) => *guard,
+            SourceGuardBeforeFetch::Missing(_) if job.job_type == JobType::ImageAiAnalysis => {
+                return Err((
+                    "Model source unavailable.",
+                    WorkerError::InvalidPayload(
+                        sceneworks_core::image_ai_analysis::INSTALL_MESSAGE.to_owned(),
+                    ),
+                ));
+            }
             SourceGuardBeforeFetch::Missing(missing) => {
                 for ((repo, revision), files) in missing {
                     crate::model_jobs::ensure_hf_files_cached(
@@ -623,6 +644,11 @@ async fn dispatch_utility_job(
         JobType::ModelConvert => run_model_convert_job(api, settings, job, portable_aux)
             .await
             .map_err(|error| ("Model conversion failed.", error)),
+        JobType::ImageAiAnalysis => {
+            crate::image_ai_analysis::run_job(api, settings, job, portable_aux)
+                .await
+                .map_err(|error| ("Image analysis failed.", error))
+        }
         JobType::FrameExtract => run_frame_extract_job(api, settings, job)
             .await
             .map_err(|error| ("Frame extraction failed.", error)),

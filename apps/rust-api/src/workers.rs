@@ -10,6 +10,23 @@ pub(crate) struct AuthenticatedWorkerClaims {
     pub(crate) heartbeats: u64,
 }
 
+// Process-only authority for reading a staged original. Standalone worker credentials and
+// client-controlled worker IDs cannot establish that the worker shares this API's data directory.
+pub(crate) fn api_local_proof() -> &'static str {
+    static PROOF: std::sync::OnceLock<String> = std::sync::OnceLock::new();
+    PROOF.get_or_init(|| uuid::Uuid::new_v4().to_string())
+}
+
+pub(crate) fn is_api_local(extra: &sceneworks_core::contracts::ExtraFields) -> bool {
+    use subtle::ConstantTimeEq;
+    extra
+        .get("apiLocalProof")
+        .and_then(Value::as_str)
+        .is_some_and(|presented| {
+            bool::from(api_local_proof().as_bytes().ct_eq(presented.as_bytes()))
+        })
+}
+
 pub(crate) fn presented_worker_proof(
     state: &AppState,
     worker_id: &str,
@@ -195,6 +212,17 @@ pub(crate) async fn register_worker(
     State(state): State<AppState>,
     ApiJson(payload): ApiJson<WorkerRegisterRequest>,
 ) -> Result<Json<WorkerSnapshot>, ApiError> {
+    if payload
+        .capabilities
+        .contains(&WorkerCapability::ImageAiAnalysis)
+        && (!is_api_local(&payload.extra)
+            || payload.gpu_id != "cpu"
+            || payload.platform.as_deref() != Some(std::env::consts::OS))
+    {
+        return Err(ApiError::bad_request(
+            "Image analysis requires the API's local CPU worker",
+        ));
+    }
     let worker_id = payload.worker_id.clone();
     let keyed = presented_worker_proof(&state, &worker_id, &payload.extra)?;
     let mut authenticated = state.authenticated_worker_claims.lock().await;
@@ -438,4 +466,34 @@ pub(crate) async fn worker_terminated(
         request_queue_publish(&state);
     }
     Ok(Json(failed.into_iter().next().map(public_job_snapshot)))
+}
+
+#[cfg(test)]
+mod image_analysis_registration_tests {
+    use super::*;
+
+    #[tokio::test]
+    async fn image_detector_rejects_remote_registration_even_with_matching_cpu_identity() {
+        let dir = tempfile::tempdir().unwrap();
+        let (_, state) =
+            crate::create_app_with_state(crate::tests::support::test_settings(&dir)).unwrap();
+        let request: WorkerRegisterRequest = serde_json::from_value(json!({
+            "workerId":"same-platform","gpuId":"cpu","platform":std::env::consts::OS,
+            "capabilities":["image_ai_analysis"],"loadedModels":[],"apiLocalProof":"forged"
+        }))
+        .unwrap();
+        assert!(
+            register_worker(State(state.clone()), ApiJson(request.clone()))
+                .await
+                .is_err()
+        );
+        let mut local = request;
+        local
+            .extra
+            .insert("apiLocalProof".into(), json!(api_local_proof()));
+        let worker = register_worker(State(state), ApiJson(local)).await.unwrap();
+        assert!(worker
+            .capabilities
+            .contains(&WorkerCapability::ImageAiAnalysis));
+    }
 }

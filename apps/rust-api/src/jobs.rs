@@ -296,6 +296,7 @@ pub(crate) async fn claim_job(
     State(state): State<AppState>,
     ApiJson(payload): ApiJson<ClaimRequest>,
 ) -> Result<Json<ClaimResponse>, ApiError> {
+    let api_local = crate::workers::is_api_local(&payload.extra);
     let keyed = crate::workers::presented_worker_proof(&state, &payload.worker_id, &payload.extra)?;
     if state
         .authenticated_worker_claims
@@ -347,7 +348,10 @@ pub(crate) async fn claim_job(
                     payload.portable_model_binding_version.unwrap_or(0),
                     payload.portable_backend.as_deref(),
                     payload.portable_platform.as_deref(),
-                    keyed,
+                    sceneworks_core::jobs_store::WorkerClaimProofs {
+                        dynamic_source: keyed,
+                        api_local,
+                    },
                 )?;
             let execution_claim_capability = job
                 .as_ref()

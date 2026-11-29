@@ -6,6 +6,76 @@ use std::fs;
 use std::io;
 use std::path::{Path, PathBuf};
 
+pub const MODEL_ID: &str = "image_ai_detector_pair";
+pub const DETECTOR_VERSION: &str = "frontier-detectra-2026-08-v1";
+pub const INSTALL_MESSAGE: &str =
+    "Install or repair AI Image Analysis in Model Manager → Utility Models, then try again.";
+
+/// The shipped manifest owns both the install pins and the offline upstream digest ledger.
+pub fn detector_weights() -> Option<&'static [crate::managed_file::ManagedFileIdentity; 2]> {
+    use crate::managed_file::ManagedFileIdentity;
+    static WEIGHTS: std::sync::OnceLock<Option<[ManagedFileIdentity; 2]>> =
+        std::sync::OnceLock::new();
+    WEIGHTS
+        .get_or_init(|| {
+            let rows = crate::builtin_manifests::builtin_model_entry(MODEL_ID)?
+                .get("downloads")?
+                .as_array()?;
+            let [first, second] = rows.as_slice() else {
+                return None;
+            };
+            if first.get("coRequisite").is_some()
+                || second["componentId"] != "detectra"
+                || second["coRequisite"] != true
+            {
+                return None;
+            }
+            Some([
+                ManagedFileIdentity::from_download(first).ok()??,
+                ManagedFileIdentity::from_download(second).ok()??,
+            ])
+        })
+        .as_ref()
+}
+
+/// An analysis attempt may only read this exact CPU route and both publisher-verified files.
+pub fn is_detector_route(
+    route: &crate::model_artifacts::portable_binding::PortableRouteBinding,
+) -> bool {
+    use crate::model_artifacts::{portable_binding::PortableSourceIdentity, ArtifactMemberRole};
+    let [model] = route.models.as_slice() else {
+        return false;
+    };
+    let Some(weights) = detector_weights() else {
+        return false;
+    };
+    if route.backend != "cpu"
+        || route.platform != std::env::consts::OS
+        || model.model_id != MODEL_ID
+        || model.members.len() != weights.len()
+    {
+        return false;
+    }
+    let roles = [ArtifactMemberRole::Primary, ArtifactMemberRole::CoRequisite];
+    weights.iter().zip(roles).all(|(weight, role)| {
+        model.members.iter().any(|member| {
+            let [file] = member.files.as_slice() else {
+                return false;
+            };
+            let PortableSourceIdentity::Revision { identity } = &member.source else {
+                return false;
+            };
+            member.role == role
+                && identity.repository == weight.repo
+                && identity.revision == weight.revision
+                && identity.variant == "default"
+                && file.relative_path == Path::new(&weight.file)
+                && file.size_bytes == weight.bytes
+                && file.sha256.strip_prefix("sha256:") == Some(weight.sha256.as_str())
+        })
+    })
+}
+
 pub const CACHE_DIR: &str = "image-ai-analysis";
 pub const INPUT_KEY: &str = "analysisInputId";
 pub const ORIGINAL: &str = "original";

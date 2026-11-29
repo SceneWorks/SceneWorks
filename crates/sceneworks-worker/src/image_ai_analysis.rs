@@ -114,14 +114,67 @@ fn analyze(
     Ok(result)
 }
 
-// The dispatcher binds this operation to the qualified detector at integration.
-#[allow(dead_code)]
+fn interpret(score: f64) -> Interpretation {
+    if score >= 97.61618901182115 {
+        Interpretation::Strong
+    } else if score < 78.7249161635937 {
+        Interpretation::Low
+    } else {
+        Interpretation::Inconclusive
+    }
+}
+
+fn installed_score(
+    paths: [&Path; 2],
+    rgb: &RgbImage,
+    cancel: &CancelFlag,
+) -> WorkerResult<DetectorOutput> {
+    let score = 100.0
+        * crate::image_analysis_model::score_pair(paths, 0.375, rgb, || check_canceled(cancel))?;
+    Ok(DetectorOutput {
+        score,
+        interpretation: interpret(score),
+        detector_version: analysis::DETECTOR_VERSION.to_owned(),
+        region: None,
+    })
+}
+
+/// The guard leases each exact immutable source through completion. Resolve only the two
+/// covered files in those leases, including the co-requisite from its own repository.
+fn model_paths() -> WorkerResult<[std::path::PathBuf; 2]> {
+    use sceneworks_core::model_artifacts::local_preference::{
+        portable_scope_covers, unique_portable_snapshot,
+    };
+    let unavailable = || WorkerError::InvalidPayload(analysis::INSTALL_MESSAGE.to_owned());
+    let [first, second] = analysis::detector_weights().ok_or_else(unavailable)?;
+    let resolve = |weight: &sceneworks_core::managed_file::ManagedFileIdentity| {
+        let (revision, root) = unique_portable_snapshot(&weight.repo)
+            .map_err(|_| unavailable())?
+            .ok_or_else(unavailable)?;
+        let path = root.join(&weight.file);
+        if revision != weight.revision
+            || portable_scope_covers(&path) != Some(true)
+            || !path.is_file()
+        {
+            return Err(unavailable());
+        }
+        Ok(path)
+    };
+    Ok([resolve(first)?, resolve(second)?])
+}
+
 pub(crate) async fn run_job(
     api: &ApiClient,
     settings: &Settings,
     job: &JobSnapshot,
-    score: impl FnOnce(&RgbImage, &CancelFlag) -> WorkerResult<DetectorOutput> + Send + 'static,
+    portable_aux: &sceneworks_core::portable_aux_bindings::PortableAuxBindings,
 ) -> WorkerResult<()> {
+    if settings.api_local_proof.is_none() || !portable_aux.frozen_sources() {
+        return Err(WorkerError::InvalidPayload(
+            "Image analysis requires a local CPU worker with verified weights".into(),
+        ));
+    }
+    let [first, second] = model_paths()?;
     heartbeat(api, settings, WorkerStatus::Busy, Some(&job.id)).await?;
     check_cancel(api, &job.id, CANCEL).await?;
     update_job(
@@ -151,7 +204,9 @@ pub(crate) async fn run_job(
         "image analysis",
         crate::no_cancel_ack(),
         crate::load_progress::spawn_blocking(move || {
-            analyze(&data_dir, &source_job, &worker_cancel, score)
+            analyze(&data_dir, &source_job, &worker_cancel, |rgb, cancel| {
+                installed_score([&first, &second], rgb, cancel)
+            })
         }),
     )
     .await?;
@@ -171,4 +226,128 @@ pub(crate) async fn run_job(
     )
     .await?;
     Ok(())
+}
+
+#[cfg(test)]
+mod detector_tests {
+    use super::*;
+    use sceneworks_core::model_artifacts::local_preference::{
+        prefer_portable_snapshots, LocalArtifactOverlayEntry,
+    };
+
+    #[test]
+    fn frozen_interpretation_uses_the_confirmation_boundaries() {
+        let low: f64 = 78.7249161635937;
+        let strong: f64 = 97.61618901182115;
+        assert_eq!(interpret(low.next_down()), Interpretation::Low);
+        assert_eq!(interpret(low), Interpretation::Inconclusive);
+        assert_eq!(interpret(strong.next_down()), Interpretation::Inconclusive);
+        assert_eq!(interpret(strong), Interpretation::Strong);
+    }
+
+    #[test]
+    fn both_pinned_leases_are_required_and_return_distinct_files() {
+        let root = tempfile::tempdir().unwrap();
+        let weights = analysis::detector_weights().unwrap();
+        let overlays = weights
+            .iter()
+            .map(|w| {
+                let dir = root.path().join(&w.revision);
+                std::fs::create_dir(&dir).unwrap();
+                std::fs::write(dir.join(&w.file), b"metadata-only test").unwrap();
+                LocalArtifactOverlayEntry {
+                    repository: w.repo.clone(),
+                    revision: w.revision.clone(),
+                    snapshot_root: dir,
+                    files: vec![w.file.clone().into()],
+                }
+            })
+            .collect::<Vec<_>>();
+        let first = prefer_portable_snapshots(vec![overlays[0].clone()]).unwrap();
+        assert!(model_paths().is_err());
+        let second = prefer_portable_snapshots(vec![overlays[1].clone()]).unwrap();
+        let paths = model_paths().unwrap();
+        for (path, w) in paths.iter().zip(weights) {
+            assert_eq!(*path, root.path().join(&w.revision).join(&w.file));
+        }
+        drop((first, second));
+        assert!(model_paths().is_err());
+    }
+
+    /// Invoked explicitly by the dedicated CPU parity workflow with pre-staged, lossless RGB
+    /// reference cases. The tolerance was fixed before native comparison at 0.001 score points
+    /// (1e-5 probability) for floating-point variation on CPU. Every band must agree exactly.
+    #[test]
+    #[ignore = "dedicated offline image-analysis parity workflow only"]
+    fn frozen_pair_offline_parity() {
+        use sceneworks_core::hashing::{sha256_bytes, sha256_file};
+        use serde::Deserialize;
+        use serde_json::json;
+        #[derive(Deserialize)]
+        struct Case {
+            id: String,
+            png: std::path::PathBuf,
+            rgb_sha256: String,
+            score: f64,
+            interpretation: Interpretation,
+        }
+        #[derive(Deserialize)]
+        struct Reference {
+            detector_version: String,
+            cases: Vec<Case>,
+        }
+        let reference = std::path::PathBuf::from(
+            std::env::var_os("SCENEWORKS_IMAGE_AI_PARITY_REFERENCE")
+                .expect("frozen reference manifest"),
+        );
+        let output = std::env::var_os("SCENEWORKS_IMAGE_AI_PARITY_REPORT").expect("report path");
+        let data: Reference = serde_json::from_slice(&std::fs::read(&reference).unwrap()).unwrap();
+        assert_eq!(data.detector_version, analysis::DETECTOR_VERSION);
+        assert!(!data.cases.is_empty());
+        let weights = analysis::detector_weights().unwrap();
+        let paths = [
+            "SCENEWORKS_IMAGE_AI_FRONTIER_ONNX",
+            "SCENEWORKS_IMAGE_AI_DETECTRA_ONNX",
+        ]
+        .map(|key| {
+            std::path::PathBuf::from(std::env::var_os(key).expect("local checkpoint required"))
+        });
+        for (path, weight) in paths.iter().zip(weights) {
+            assert_eq!(std::fs::metadata(path).unwrap().len(), weight.bytes);
+            assert_eq!(sha256_file(path).unwrap(), weight.sha256);
+        }
+        let mut rows = Vec::new();
+        let mut max_error = 0.0f64;
+        let mut passed = true;
+        for case in data.cases {
+            assert!((0.0..=100.0).contains(&case.score));
+            let path = reference.parent().unwrap().join(&case.png);
+            let image = image::load_from_memory_with_format(
+                &std::fs::read(&path).unwrap(),
+                ImageFormat::Png,
+            )
+            .unwrap();
+            let rgb = image.as_rgb8().expect("reference must be an 8-bit RGB PNG");
+            assert_eq!(sha256_bytes(rgb.as_raw()), case.rgb_sha256);
+            let value = installed_score([&paths[0], &paths[1]], rgb, &CancelFlag::new()).unwrap();
+            let error = (value.score - case.score).abs();
+            max_error = max_error.max(error);
+            let matches = error <= 0.001 && value.interpretation == case.interpretation;
+            passed &= matches;
+            rows.push(json!({"id": case.id, "pngSha256": sha256_file(&path).unwrap(),
+                "rgbSha256": case.rgb_sha256,"width": rgb.width(),"height":rgb.height(),
+                "expected":case.score,"actual":value.score,"absoluteError":error, "expectedBand": case.interpretation,
+                "actualBand": value.interpretation,"passed":matches}));
+        }
+        let report = json!({"detectorVersion":analysis::DETECTOR_VERSION,"referenceSha256":sha256_file(&reference).unwrap(),
+            "provider":"CPUExecutionProvider","os":std::env::consts::OS,"architecture":std::env::consts::ARCH,
+            "onnxruntimeBuild":ort::info(),"workerVersion":env!("CARGO_PKG_VERSION"),"weights":weights.iter()
+                .map(|w| json!({"repo":w.repo,"revision":w.revision,"file":w.file,"sha256":w.sha256})).collect::<Vec<_>>(),
+            "maximumAbsoluteError":max_error,"toleranceScorePoints":0.001,"passed":passed,"cases":rows});
+        std::fs::write(output, serde_json::to_vec_pretty(&report).unwrap()).unwrap();
+        assert!(
+            passed,
+            "Native score or band differs from the frozen reference"
+        );
+    }
 }
