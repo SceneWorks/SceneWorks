@@ -372,17 +372,17 @@ mod tests {
         let missing = Path::new("no-model");
         assert!(matches!(
             score_pair([missing; 2], 0.375, &RgbImage::new(0, 0), || Err(
-                WorkerError::Canceled
+                WorkerError::Canceled("stopped".into())
             )),
-            Err(WorkerError::Canceled)
+            Err(WorkerError::Canceled(_))
         ));
         assert!(matches!(
             blend(0.375, |index| if index == 0 {
                 Ok(20.0)
             } else {
-                Err(WorkerError::Canceled)
+                Err(WorkerError::Canceled("stopped".into()))
             }),
-            Err(WorkerError::Canceled)
+            Err(WorkerError::Canceled(_))
         ));
     }
 
