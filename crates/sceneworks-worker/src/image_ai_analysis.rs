@@ -274,6 +274,56 @@ mod detector_tests {
         assert!(model_paths().is_err());
     }
 
+    fn reference_rgb(
+        png: &[u8],
+        png_sha: &str,
+        size: (u32, u32),
+        rgb_sha: &str,
+    ) -> Result<RgbImage, &'static str> {
+        use sceneworks_core::hashing::sha256_bytes;
+        if sha256_bytes(png) != png_sha {
+            return Err("incorrect encoded PNG");
+        }
+        let image::DynamicImage::ImageRgb8(rgb) =
+            image::load_from_memory_with_format(png, ImageFormat::Png)
+                .map_err(|_| "invalid PNG")?
+        else {
+            return Err("expected 8-bit RGB PNG");
+        };
+        if rgb.dimensions() != size {
+            return Err("incorrect reference shape");
+        }
+        if sha256_bytes(rgb.as_raw()) != rgb_sha {
+            return Err("incorrect reference pixels");
+        }
+        Ok(rgb)
+    }
+
+    #[test]
+    fn parity_refuses_reshaped_png_with_same_interleaved_pixels() {
+        use sceneworks_core::hashing::sha256_bytes;
+        let pixels = vec![0, 1, 2, 3, 4, 5];
+        let rgb_sha = sha256_bytes(&pixels);
+        let encode = |width, height| {
+            let image = RgbImage::from_raw(width, height, pixels.clone()).unwrap();
+            let mut file = std::io::Cursor::new(Vec::new());
+            image.write_to(&mut file, ImageFormat::Png).unwrap();
+            file.into_inner()
+        };
+        let original = encode(2, 1);
+        let reshaped = encode(1, 2);
+        let png_sha = sha256_bytes(&original);
+        assert!(reference_rgb(&original, &png_sha, (2, 1), &rgb_sha).is_ok());
+        assert_eq!(
+            reference_rgb(&reshaped, &png_sha, (2, 1), &rgb_sha).unwrap_err(),
+            "incorrect encoded PNG"
+        );
+        assert_eq!(
+            reference_rgb(&reshaped, &sha256_bytes(&reshaped), (2, 1), &rgb_sha).unwrap_err(),
+            "incorrect reference shape"
+        );
+    }
+
     /// Invoked explicitly by the dedicated CPU parity workflow with pre-staged, lossless RGB
     /// reference cases. The tolerance was fixed before native comparison at 0.001 score points
     /// (1e-5 probability) for floating-point variation on CPU. Every band must agree exactly.
@@ -287,6 +337,9 @@ mod detector_tests {
         struct Case {
             id: String,
             png: std::path::PathBuf,
+            png_sha256: String,
+            width: u32,
+            height: u32,
             rgb_sha256: String,
             score: f64,
             interpretation: Interpretation,
@@ -362,19 +415,20 @@ mod detector_tests {
         for case in data.cases {
             assert!((0.0..=100.0).contains(&case.score));
             let path = reference.parent().unwrap().join(&case.png);
-            let image = image::load_from_memory_with_format(
-                &std::fs::read(&path).unwrap(),
-                ImageFormat::Png,
+            let png = std::fs::read(path).unwrap();
+            let rgb = reference_rgb(
+                &png,
+                &case.png_sha256,
+                (case.width, case.height),
+                &case.rgb_sha256,
             )
             .unwrap();
-            let rgb = image.as_rgb8().expect("reference must be an 8-bit RGB PNG");
-            assert_eq!(sha256_bytes(rgb.as_raw()), case.rgb_sha256);
-            let value = installed_score([&paths[0], &paths[1]], rgb, &CancelFlag::new()).unwrap();
+            let value = installed_score([&paths[0], &paths[1]], &rgb, &CancelFlag::new()).unwrap();
             let error = (value.score - case.score).abs();
             max_error = max_error.max(error);
             let matches = error <= 0.001 && value.interpretation == case.interpretation;
             passed &= matches;
-            rows.push(json!({"id": case.id, "pngSha256": sha256_file(&path).unwrap(),
+            rows.push(json!({"id": case.id, "pngSha256": case.png_sha256,
                 "rgbSha256": case.rgb_sha256,"width": rgb.width(),"height":rgb.height(),
                 "expected":case.score,"actual":value.score,"absoluteError":error, "expectedBand": case.interpretation,
                 "actualBand": value.interpretation,"passed":matches}));
