@@ -12,10 +12,11 @@ from collections import Counter
 from importlib import metadata
 from io import BytesIO
 from pathlib import Path
+from urllib.parse import urlsplit
 
 from metrics import (VIEWS, calibrate, choose_candidate, evaluate,
                      read_json, validate_corpus, write_json)
-from models import (ASSETS, CANDIDATES, EXCLUSIONS, IMAGENET, commfor_reference,
+from models import (ASSETS, CANDIDATES, CANDIDATE_SETS, EXCLUSIONS, IMAGENET, commfor_reference,
                     input_array, load_detector, onnx_session, sha256, stage)
 
 
@@ -131,16 +132,46 @@ def assert_dispatch():
         raise ValueError("Learned computation requires the SceneWorks CPU validation dispatch")
 
 
+def source_counts(work, rows):
+    sources = read_json(work / "corpus-provenance.json")["sources"]
+    counts = Counter()
+    for row in rows:
+        source = sources[row["id"]]["source"]
+        url = urlsplit(source.get("uri", ""))
+        parts = url.path.strip("/").split("/")
+        if url.hostname == "huggingface.co" and parts[0] == "datasets":
+            collection = "/".join(parts[:3])
+        elif url.hostname in ("github.com", "raw.githubusercontent.com"):
+            collection = "github.com/" + "/".join(parts[:2])
+        else:
+            collection = url.hostname or source.get("dataset") or source["transport"]
+        # corpus.py determines suffix from PNG/JPEG magic after optional edits.
+        encoding = Path(row["path"]).suffix.lower().lstrip(".")
+        counts[(row["split"], row["category"], collection, encoding)] += 1
+    return [dict(split=k[0], category=k[1], source=k[2], encoding=k[3], count=n)
+            for k, n in sorted(counts.items())]
+
+
 def suite(args, rows):
     """Freeze candidate and bands in a receipt before the held-out phase starts."""
     calibrations, failures = {}, {}
-    for candidate in CANDIDATES:
+    candidates = CANDIDATE_SETS[args.candidates]
+    references = {}
+    for candidate in candidates:
         try:
             stage(candidate, args.work / "models")
             if candidate == "commfor":
                 child(args, "export")
             child(args, "score", "--candidate", candidate, "--split", "calibration")
-            predictions = read_json(args.output / f"{candidate}-calibration.json")["predictions"]
+            calibration_run = read_json(args.output / f"{candidate}-calibration.json")
+            predictions = calibration_run["predictions"]
+            # Frozen, category-complete source references for the product CPU scorer.
+            examples = {}
+            for row in predictions:
+                examples.setdefault(row["category"], {k: row[k] for k in ("id", "sha256", "score", "inference_ms")})
+            references[candidate] = {"revision": CANDIDATES[candidate]["revision"], "examples": examples,
+                                     "median_original_ms": calibration_run["median_original_ms"],
+                                     "p95_original_ms": calibration_run["p95_original_ms"]}
             bands = calibrate(predictions)
             if bands is None:
                 raise ValueError("Calibration categories incomplete")
@@ -153,8 +184,9 @@ def suite(args, rows):
     manifest_hash = sha256(args.work / "corpus.json")
     freeze = {"schema_version": 1, "profile": args.profile, "selected": selected,
               "rule": "Highest original-image calibration recall subject to <=5% strong in each negative category; break ties in published candidate order.",
-              "order": list(CANDIDATES), "corpus_sha256": manifest_hash, "calibrations": calibrations}
+              "candidate_set": args.candidates, "order": list(candidates), "corpus_sha256": manifest_hash, "calibrations": calibrations}
     write_json(args.output / "frozen-bands.json", freeze)
+    write_json(args.output / "cpu-reference.json", references)
     results = {}
     for name in calibrations:
         try:
@@ -167,13 +199,17 @@ def suite(args, rows):
     status = ("incomplete" if failures or not rates.get("complete_categories")
               else "pilot" if args.profile == "pilot"
               else "met" if rates.get("meets_point_targets") else "missed")
-    packages = {p: metadata.version(p) for p in (
-        "torch", "torchvision", "timm", "Pillow", "onnxruntime", "numpy", "safetensors", "onnx")}
+    dependencies = ["Pillow", "onnxruntime", "numpy"]
+    if args.candidates == "original":
+        dependencies.extend(["torch", "torchvision", "timm", "safetensors", "onnx"])
+    packages = {p: metadata.version(p) for p in dependencies}
     write_json(args.output / "global-report.json", {
         "schema_version": 1, **freeze, "source_sha": os.environ["GITHUB_SHA"],
         "launch_target_status": status, "results": results, "failures": failures,
-        "excluded_candidates": EXCLUSIONS, "candidates": CANDIDATES,
-        "model_assets": ASSETS, "python": sys.version, "packages": packages,
+        "excluded_candidates": EXCLUSIONS if args.candidates == "original" else {},
+        "candidates": {c: CANDIDATES[c] for c in candidates},
+        "source_encoding_counts": source_counts(args.work, rows),
+        "model_assets": {c: ASSETS[c] for c in candidates}, "python": sys.version, "packages": packages,
         "platform": platform.platform(), "cpu_threads": 2,
         "cpu": subprocess.check_output(["lscpu"], text=True, encoding="utf-8"),
         "score_units": "100 × raw model synthetic-class probability; interpretation uses calibrated bands.",
@@ -212,6 +248,7 @@ def main():
     parser.add_argument("mode", choices=("preflight", "suite", "score", "export", "regional-scores", "gate"))
     parser.add_argument("work", type=Path)
     parser.add_argument("output", type=Path)
+    parser.add_argument("--candidates", choices=CANDIDATE_SETS, default="original")
     parser.add_argument("--candidate", choices=CANDIDATES)
     parser.add_argument("--split", choices=("calibration", "test"))
     parser.add_argument("--profile", choices=("pilot", "qualification"), default="pilot")

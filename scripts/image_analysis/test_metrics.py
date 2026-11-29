@@ -4,10 +4,22 @@ import tempfile
 import unittest
 from pathlib import Path
 
+from models import ASSETS, CANDIDATES, CANDIDATE_SETS, COMMFOR_MODELS
 from metrics import AI, HUMAN, VIEWS, calibrate, choose_candidate, evaluate, interpretation, validate_corpus
 
 
 class Qualification(unittest.TestCase):
+    def test_frontier_comparison_has_distinct_pinned_inputs(self):
+        original, frontier = CANDIDATE_SETS["original"], CANDIDATE_SETS["frontier"]
+        self.assertTrue(set(original).isdisjoint(frontier))
+        self.assertEqual(set(CANDIDATES), set(original + frontier))
+        self.assertEqual(frontier, ("detectra-v3", "frontier-2026-08"))
+        for name in frontier:
+            url, checksum = ASSETS[name]["model.onnx"]
+            self.assertIn(CANDIDATES[name]["revision"], url)
+            self.assertRegex(checksum, r"^[a-f0-9]{64}$")
+            self.assertIn(name, COMMFOR_MODELS)
+
     def scores(self):
         rows = []
         for category, base in [*((c, 10.) for c in HUMAN), ("generated", 80.), ("sceneworks", 75.)]:
