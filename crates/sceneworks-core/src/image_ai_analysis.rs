@@ -3,7 +3,7 @@ use crate::contracts::{JobSnapshot, JobStatus, JobType};
 use crate::safe_path::{confine_under, Confinement};
 use serde::{Deserialize, Serialize};
 use std::fs;
-use std::io::{self, Read};
+use std::io;
 use std::path::{Path, PathBuf};
 
 pub const CACHE_DIR: &str = "image-ai-analysis";
@@ -95,7 +95,7 @@ fn attachment(root: &Path, directory: &str, leaf: &str) -> io::Result<PathBuf> {
 
 /// Library selection and editor upload both snapshot their exact encoded bytes before enqueue.
 /// A retry reads the same snapshot even when the asset has since changed or been deleted.
-pub fn read_original(data_dir: &Path, job: &JobSnapshot, max_bytes: usize) -> io::Result<Vec<u8>> {
+pub fn open_original(data_dir: &Path, job: &JobSnapshot, max_bytes: usize) -> io::Result<fs::File> {
     if job.job_type != JobType::ImageAiAnalysis || job.project_id.is_none() {
         return Err(invalid("Expected a project image analysis job"));
     }
@@ -109,22 +109,17 @@ pub fn read_original(data_dir: &Path, job: &JobSnapshot, max_bytes: usize) -> io
         &input_directory_name(token)?,
         ORIGINAL,
     )?;
+    if !path.is_file() {
+        return Err(invalid("Image analysis original is not a regular file"));
+    }
     let file = fs::File::open(path)?;
-    let length = file.metadata()?.len();
-    if length == 0 || length > max_bytes as u64 {
+    let metadata = file.metadata()?;
+    if !metadata.is_file() || metadata.len() == 0 || metadata.len() > max_bytes as u64 {
         return Err(invalid(
             "Image analysis original exceeds the supported size or is empty",
         ));
     }
-    let mut bytes = Vec::with_capacity(length as usize);
-    file.take((max_bytes as u64).saturating_add(1))
-        .read_to_end(&mut bytes)?;
-    if bytes.len() > max_bytes || bytes.is_empty() {
-        return Err(invalid(
-            "Image analysis original exceeds the supported size or is empty",
-        ));
-    }
-    Ok(bytes)
+    Ok(file)
 }
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq, Serialize, Deserialize)]
@@ -334,11 +329,11 @@ mod tests {
             )
             .unwrap();
         for j in [&job, &retry, &duplicate] {
-            assert_eq!(
-                read_original(temp.path(), j, original.len()).unwrap(),
-                original
-            );
-            assert!(read_original(temp.path(), j, original.len() - 1).is_err());
+            let mut observed = Vec::new();
+            let mut file = open_original(temp.path(), j, original.len()).unwrap();
+            std::io::Read::read_to_end(&mut file, &mut observed).unwrap();
+            assert_eq!(observed, original);
+            assert!(open_original(temp.path(), j, original.len() - 1).is_err());
         }
         assert_eq!(store.image_analysis_attachments().unwrap().len(), 3);
         let result = AnalysisResult {
@@ -369,7 +364,7 @@ mod tests {
             let outside = temp.path().join("private-other");
             fs::write(&outside, original).unwrap();
             std::os::unix::fs::symlink(&outside, dst).unwrap();
-            assert!(read_original(temp.path(), &retry, original.len()).is_err());
+            assert!(open_original(temp.path(), &retry, original.len()).is_err());
         }
     }
 }

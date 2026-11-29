@@ -43,10 +43,9 @@ fn analyze(
     score: impl FnOnce(&RgbImage, &CancelFlag) -> WorkerResult<DetectorOutput>,
 ) -> WorkerResult<AnalysisResult> {
     check_canceled(cancel)?;
-    let original = analysis::read_original(data_dir, job, MAX_SOURCE_BYTES)?;
-    let source = ForensicSource::decode(&original)
+    let original = analysis::open_original(data_dir, job, MAX_SOURCE_BYTES)?;
+    let source = ForensicSource::decode_file(original)
         .map_err(|e| WorkerError::InvalidPayload(format!("Cannot decode original image: {e}")))?;
-    drop(original);
     check_canceled(cancel)?;
     let scored = score(source.pixels(), cancel)?;
     check_canceled(cancel)?;
