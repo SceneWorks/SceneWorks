@@ -135,6 +135,12 @@ export function scailPackageDigests(index, source) {
 
 const partialCaptures = [
   {
+    artifact:15286332977, receipt:"8ad25202a879d59fd8144589b808c150652fb0d4c3c54905d9b12a4c1c05db57",
+    revision:"d7f6cbabb41cccb1718d898dc7620248d168dffc", acceptedCounts:[2,3,4,5], intervalCounts:[2],
+    cudaUuid:"GPU-e4b79931-7be6-f216-460a-f5405cfafffe", luid:"luid_0x00000000_0x0001e268",
+    assetSha256:scailArtifactSha256For("cuda"), certificates:{},
+  },
+  {
     artifact:14725116132, receipt:"d423f72d816ac6145c7553623a26e99f67fd59db8e83ab228a89ede8698ce8af",
     revision:"f5c9ff80acd00334fd668e4ecc8d56be3347affd", acceptedCounts:[2,4], intervalCounts:[3,5],
     certificates:{3:"c18632894d2d40c7d2b0eea519657714d873a611ca9e6f0845b0809dab4a024d", 5:"bd8567c64d120f24e9821747d94b63faec3e5919930ce65dccb5a79f7df86fe7"},
@@ -153,8 +159,9 @@ function acceptedCapture(row, mlx) {
     const bounds = row.bounds, adapter = bounds.capture_adapter;
     if (mlx || partial.artifact !== row.artifact_id || partial.receipt !== row.receipt_sha256 || row.accepted !== false
       || row.inference_revision !== partial.revision
-      || adapter?.cuda_uuid !== "GPU-b1a31911-c7b4-2901-3d8b-9a62e228bfc0"
-      || adapter.luid !== "luid_0x00000000_0x0001f603" || adapter.node_mask !== 1
+      || (partial.assetSha256 && a.artifact_sha256 !== partial.assetSha256)
+      || adapter?.cuda_uuid !== (partial.cudaUuid ?? "GPU-b1a31911-c7b4-2901-3d8b-9a62e228bfc0")
+      || adapter.luid !== (partial.luid ?? "luid_0x00000000_0x0001f603") || adapter.node_mask !== 1
       || bounds.device.basis !== "measured_aggregate"
       || bounds.device_interval !== (partial.intervalCounts.includes(a.references) ? "load_through_completed_rgb" : undefined)) return false;
     if (partial.acceptedCounts.includes(a.references)) return row.count_accepted === true && row.recovery_certificate_sha256 === undefined;

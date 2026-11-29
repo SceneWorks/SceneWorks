@@ -226,22 +226,26 @@ fn candle_krea_negative_mutation_breaches_the_certifying_mean_envelope() {
 
 #[test]
 fn candle_krea_complete_sweep_certifies_only_the_v1_production_tuple() {
-    let request = json!({
-        "planned": {
-            "calibrationFingerprint": "krea-turbo-cuda-phase-curves-v1"
-        }
-    });
     let parameters = Map::from_iter([
         ("decodeTileEdge".to_owned(), json!(512)),
         ("decodeOverlap".to_owned(), json!(128)),
         ("attentionChunkSize".to_owned(), json!(134_217_728)),
         ("transformerWindowSize".to_owned(), json!(1)),
+        ("stageResidency".to_owned(), json!(true)),
     ]);
-    let sweep = complete_sweep(&request, &parameters).unwrap();
-    assert_eq!(sweep["rangeVerified"], json!(true));
-    assert_eq!(sweep["cases"].as_array().unwrap().len(), 1);
-    assert_eq!(sweep["cases"][0]["result"], json!("passed"));
-    assert_eq!(sweep["cases"][0]["parameters"], json!(parameters));
+    for fingerprint in [
+        "krea-turbo-cuda-phase-curves-v1",
+        "krea-2-turbo-q8-cuda-phase-curves-v1",
+        "krea-2-turbo-bf16-cuda-phase-curves-v1",
+    ] {
+        let request = json!({ "planned": { "calibrationFingerprint": fingerprint } });
+        let sweep = complete_sweep(&request, &parameters).unwrap();
+        assert_eq!(sweep["rangeVerified"], json!(true));
+        assert_eq!(sweep["axes"].as_array().unwrap().len(), 4);
+        assert_eq!(sweep["cases"].as_array().unwrap().len(), 1);
+        assert_eq!(sweep["cases"][0]["result"], json!("passed"));
+        assert_eq!(sweep["cases"][0]["parameters"], json!(parameters));
+    }
 }
 
 fn qwen_request() -> Value {

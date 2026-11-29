@@ -1018,6 +1018,37 @@ def test_builtin_models_manifest_satisfies_authoring_schema():
     )
 
 
+
+def test_krea_evidence_provenance_preserves_shortcut_and_requires_codegraph_captures():
+    schema = _load_schema(SCHEMA_PATH)
+    validator = jsonschema.Draft202012Validator({
+        "$ref": "#/$defs/kreaTurboEvidenceRecord", "$defs": schema["$defs"],
+    })
+    model = next(m for m in _load_builtin_models_manifest()["models"] if m["id"] == "krea_2_turbo")
+    legacy = copy.deepcopy(model["candle"]["turboFit"]["evidenceRecords"][0])
+    legacy.pop("sourceCaptureIds", None)
+    legacy.update(sourceStory="sc-1", sourceActivity=1)
+    assert not list(validator.iter_errors(legacy))
+    current = copy.deepcopy(legacy)
+    current["sourceStory"] = "SW-7285"
+    current.pop("sourceActivity")
+    current["sourceCaptureIds"] = [f"imc-{number:020x}" for number in range(4)]
+    assert not list(validator.iter_errors(current))
+    missing_legacy_activity = copy.deepcopy(legacy)
+    missing_legacy_activity.pop("sourceActivity")
+    for invalid in [
+        missing_legacy_activity,
+        dict(legacy, sourceCaptureIds=current["sourceCaptureIds"]),
+        {key: value for key, value in current.items() if key != "sourceCaptureIds"},
+        dict(current, sourceActivity=123),
+        dict(current, sourceCaptureIds=current["sourceCaptureIds"][:3]),
+        dict(current, sourceCaptureIds=[current["sourceCaptureIds"][0]] * 4),
+        dict(current, sourceCaptureIds=["imc-invalid"] * 4),
+        dict(current, sourceStory="SW-0"),
+    ]:
+        assert list(validator.iter_errors(invalid)), "invalid or mixed provenance must be rejected"
+
+
 def test_starvector_terminal_candidate_schema_is_closed_and_mutation_resistant():
     """SC-22261: the permanent-pin terminal candidate is exact and mutation resistant."""
     manifest = _load_builtin_models_manifest()

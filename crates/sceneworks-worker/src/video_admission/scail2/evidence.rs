@@ -248,6 +248,27 @@ impl Capture {
         const FIVE_COUNT_ARTIFACT: u64 = 14_735_122_440;
         const FIVE_COUNT_RECEIPT: &str =
             "d711f34b0c83b54b41b147921b9601fe999b74ccaec8823b6dceadcd6d9fc545";
+        const CANDLE_FOUR_COUNT_ARTIFACT: u64 = 15_286_332_977;
+        const CANDLE_FOUR_COUNT_RECEIPT: &str =
+            "8ad25202a879d59fd8144589b808c150652fb0d4c3c54905d9b12a4c1c05db57";
+        if self.artifact_id == CANDLE_FOUR_COUNT_ARTIFACT
+            || self.receipt_sha256 == CANDLE_FOUR_COUNT_RECEIPT
+        {
+            return self.artifact_id == CANDLE_FOUR_COUNT_ARTIFACT
+                && self.receipt_sha256 == CANDLE_FOUR_COUNT_RECEIPT
+                && self.inference_revision == "d7f6cbabb41cccb1718d898dc7620248d168dffc"
+                && self.axes.artifact_sha256
+                    == "07b97210d192459c6e29a60810a9611b29c4794532b8f160853ba871631fac19"
+                && (2..=5).contains(&self.axes.references)
+                && !self.accepted
+                && self.count_accepted == Some(true)
+                && self.recovery_certificate_sha256.is_none()
+                && self.platform == "windows"
+                && matches!(&self.bounds, PhysicalBounds::WindowsJobAndWddm { capture_adapter, device: Envelope::MeasuredAggregate {..}, device_interval,.. }
+                    if capture_adapter.cuda_uuid == "GPU-e4b79931-7be6-f216-460a-f5405cfafffe"
+                        && capture_adapter.luid == "luid_0x00000000_0x0001e268" && capture_adapter.node_mask == 1
+                        && device_interval.is_some() == (self.axes.references == 2));
+        }
         for (artifact, receipt, revision) in [
             (
                 FOUR_COUNT_ARTIFACT,
@@ -593,6 +614,59 @@ fn packaged_cuda_evidence_matches_the_hardware_class_not_the_capture_card() {
         };
         let bytes = serde_json::to_vec(&rows).unwrap();
         assert!(qualify_index(&bytes, &sceneworks_core::hashing::sha256_bytes(&bytes)).is_err());
+    }
+}
+
+#[test]
+fn original_candle_archive_qualifies_only_its_four_accepted_counts() {
+    use serde_json::{json, Value};
+
+    let mut row = serde_json::from_slice::<Vec<Value>>(INDEX)
+        .unwrap()
+        .into_iter()
+        .find(|row| row["platform"] == "windows")
+        .unwrap();
+    row["artifact_id"] = json!(15_286_332_977_u64);
+    row["receipt_sha256"] =
+        json!("8ad25202a879d59fd8144589b808c150652fb0d4c3c54905d9b12a4c1c05db57");
+    row["inference_revision"] = json!("d7f6cbabb41cccb1718d898dc7620248d168dffc");
+    row["accepted"] = json!(false);
+    row["count_accepted"] = json!(true);
+    row.as_object_mut()
+        .unwrap()
+        .remove("recovery_certificate_sha256");
+    row["axes"]["artifact_sha256"] =
+        json!("07b97210d192459c6e29a60810a9611b29c4794532b8f160853ba871631fac19");
+    row["bounds"]["capture_adapter"] = json!({
+        "cuda_uuid": "GPU-e4b79931-7be6-f216-460a-f5405cfafffe",
+        "luid": "luid_0x00000000_0x0001e268",
+        "node_mask": 1,
+    });
+
+    for count in 2..=6 {
+        let mut capture = row.clone();
+        capture["axes"]["references"] = json!(count);
+        capture["bounds"]["device_interval"] = if count == 2 {
+            json!("load_through_completed_rgb")
+        } else {
+            Value::Null
+        };
+        let capture: Capture = serde_json::from_value(capture).unwrap();
+        assert_eq!(capture.source_accepted(), count <= 5);
+    }
+
+    row["axes"]["references"] = json!(2);
+    row["bounds"]["device_interval"] = json!("load_through_completed_rgb");
+    for (field, value) in [
+        ("accepted", json!(true)),
+        ("count_accepted", json!(false)),
+        ("artifact_id", json!(15_286_332_976_u64)),
+        ("receipt_sha256", json!("0".repeat(64))),
+    ] {
+        let mut altered = row.clone();
+        altered[field] = value;
+        let rejected: Capture = serde_json::from_value(altered).unwrap();
+        assert!(!rejected.source_accepted(), "{field}");
     }
 }
 

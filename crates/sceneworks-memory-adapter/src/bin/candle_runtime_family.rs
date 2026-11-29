@@ -92,7 +92,9 @@ pub(super) fn sweep(
 ) -> Result<Value, String> {
     let fingerprint = protocol::planned_calibration_fingerprint(request)?;
     let candidates: &[(u64, u64, u64, u64)] = match fingerprint {
-        "krea-turbo-cuda-phase-curves-v1" => &[(512, 128, 134_217_728, 1)],
+        "krea-turbo-cuda-phase-curves-v1"
+        | "krea-2-turbo-q8-cuda-phase-curves-v1"
+        | "krea-2-turbo-bf16-cuda-phase-curves-v1" => &[(512, 128, 134_217_728, 1)],
         "krea-turbo-cuda-phase-curves-v2" => {
             &[(384, 64, 67_108_864, 1), (640, 128, 134_217_728, 2)]
         }
@@ -106,13 +108,18 @@ pub(super) fn sweep(
                 && current("decodeOverlap") == Some(*overlap)
                 && current("attentionChunkSize") == Some(*attention)
                 && current("transformerWindowSize") == Some(*window);
-            json!({
-                "parameters": {
+            let case_parameters = if selected {
+                json!(parameters)
+            } else {
+                json!({
                     "decodeTileEdge": edge,
                     "decodeOverlap": overlap,
                     "attentionChunkSize": attention,
                     "transformerWindowSize": window,
-                },
+                })
+            };
+            json!({
+                "parameters": case_parameters,
                 "result": if selected { result } else { "not_run" },
             })
         })
