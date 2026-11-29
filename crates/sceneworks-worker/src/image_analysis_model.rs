@@ -220,6 +220,11 @@ fn load(path: &Path, profile: ImageAnalysisProfile) -> WorkerResult<Session> {
         .map_err(engine_error)?
         .with_inter_threads(1)
         .map_err(engine_error)?;
+    // Keep the qualified CPU numerics on Apple Silicon with SME acceleration.
+    #[cfg(all(target_os = "macos", target_arch = "aarch64"))]
+    let builder = builder
+        .with_config_entry("mlas.disable_kleidiai", "1")
+        .map_err(engine_error)?;
     let session = model_io::ort_session(builder, path, model_io::OnnxStorage::SingleFile)?;
     let ([input], [output]) = (session.inputs(), session.outputs()) else {
         return Err(engine_error(
