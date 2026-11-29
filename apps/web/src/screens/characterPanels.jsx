@@ -1,6 +1,8 @@
 import { portableFeedbackBlocks, portableFeedbackStatus } from "../portableFeedbackState.js";
 import React from "react";
 import { AssetBatchModal, AssetSelectionBar, useAssetBatch } from "../assetBatch.jsx";
+import { assetMatchesSearch } from "../assetSearch.js";
+import { assetMatchesCharacter, characterAssetIds } from "../characterMembership.js";
 import { AssetPickerField, CharacterImportDialog } from "../components/AssetPicker.jsx";
 import { AssetCard, emptyTrash } from "../components/assetPanels.jsx";
 import { AssetMedia } from "../components/assetMedia.jsx";
@@ -1028,9 +1030,11 @@ export function CharacterAssets({
   const [viewMode, setViewMode] = React.useState("active");
   const [importOpen, setImportOpen] = React.useState(false);
   const [importStatus, setImportStatus] = React.useState("");
-  // Same multi-select + batch toolbar as the Assets page (Batch… / Discard / Move).
-  const batch = useAssetBatch();
+  const [searchQuery, setSearchQuery] = React.useState("");
   const characterId = selectedCharacter?.id;
+  // Same multi-select toolbar as the Assets page, including tagging and bulk actions.
+  const batch = useAssetBatch({ selectionScope: `${projectId}:${characterId}:${viewMode}` });
+  React.useEffect(() => { setSearchQuery(""); }, [projectId, characterId]);
   // sc-6042: attach project-selected or freshly-uploaded assets to this character.
   // addCharacterReference is the canonical asset↔character link (it writes both the
   // character's references[] and the asset's metadata.characterReferences), so the
@@ -1056,11 +1060,7 @@ export function CharacterAssets({
   if (!selectedCharacter) {
     return null;
   }
-  const referenceAssetIds = new Set(
-    (selectedCharacter.references ?? [])
-      .map((reference) => reference?.assetId ?? reference?.id)
-      .filter(Boolean),
-  );
+  const referenceAssetIds = characterAssetIds(selectedCharacter);
   const scopedAssets = (assets ?? [])
     .filter(
       (asset) =>
@@ -1068,9 +1068,7 @@ export function CharacterAssets({
         // character's asset library (sc-2296) — the Assets tab is the home for
         // every piece of media made for or referencing this character.
         (asset.type === "image" || asset.type === "frame" || asset.type === "video") &&
-        (referenceAssetIds.has(asset.id) ||
-          asset.recipe?.normalizedSettings?.characterId === characterId ||
-          (asset.metadata?.characterReferences ?? []).some((ref) => ref.characterId === characterId)),
+        assetMatchesCharacter(asset, characterId, selectedCharacter, referenceAssetIds),
     )
     .sort((left, right) => new Date(right.createdAt ?? 0) - new Date(left.createdAt ?? 0));
   // Discarded (status.trashed) images drop out of the main grid so they no
@@ -1079,7 +1077,9 @@ export function CharacterAssets({
   const activeAssets = scopedAssets.filter((asset) => !asset.status?.trashed);
   const trashedAssets = scopedAssets.filter((asset) => asset.status?.trashed);
   const showingTrash = viewMode === "trashed";
-  const visibleAssets = showingTrash ? trashedAssets : activeAssets;
+  const searchNeedle = searchQuery.trim().toLowerCase();
+  const visibleAssets = (showingTrash ? trashedAssets : activeAssets)
+    .filter((asset) => assetMatchesSearch(asset, searchNeedle));
   return (
     <section className="character-section">
       <div className="section-heading">
@@ -1118,6 +1118,22 @@ export function CharacterAssets({
             Empty Trash ({trashedAssets.length})
           </button>
         ) : null}
+      </div>
+      <div className="toolbar character-asset-search">
+        <input
+          aria-label="Search character assets"
+          onChange={(event) => setSearchQuery(event.target.value)}
+          placeholder="Search name, prompt, or tags…"
+          type="search"
+          value={searchQuery}
+        />
+        <button
+          disabled={!visibleAssets.length}
+          onClick={() => batch.selectAll(visibleAssets.map((asset) => asset.id))}
+          type="button"
+        >
+          Select all ({visibleAssets.length})
+        </button>
       </div>
       {importStatus ? <p role="status">{importStatus}</p> : null}
       {importOpen ? (
@@ -1161,6 +1177,11 @@ export function CharacterAssets({
                   <LikenessBadge asset={asset} />
                 </button>
                 <strong>{asset.displayName ?? asset.id}</strong>
+                {asset.tags?.length ? (
+                  <div className="asset-tile-tags">
+                    {asset.tags.map((tag) => <span className="asset-tag compact" key={tag}>{tag}</span>)}
+                  </div>
+                ) : null}
                 <div className="character-asset-card-actions">
                   {showingTrash ? (
                     <>
@@ -1193,7 +1214,9 @@ export function CharacterAssets({
         </div>
       ) : (
         <p className="muted">
-          {showingTrash
+          {searchNeedle
+            ? "No character assets match your search."
+            : showingTrash
             ? "Trashcan is empty — discarded media for this character will appear here."
             : "No media yet. Angle sets, pose generations, character tests, and any character image or video render collect here automatically."}
         </p>

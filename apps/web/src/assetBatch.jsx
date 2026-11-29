@@ -1,6 +1,7 @@
 import { submitJobRequest } from "./api/jobs.js";
 import { loadImage } from "./imageDimensions.js";
-import React, { useEffect, useRef, useState } from "react";
+import React, { useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
+import { normalizeTagInput, parseAssetTags } from "./assetTags.js";
 
 import {
   batchEligibleAssets,
@@ -41,11 +42,11 @@ function moveFailureMessage(reason) {
 }
 
 // Shared multi-asset batch selection (sc-6112) — selection state, the upscale/detail/edit
-// fan-out, and the bulk Discard / Move-to-character actions. Lifted out of LibraryScreen so
+// fan-out, and bulk tagging / Discard / Move actions. Lifted out of LibraryScreen so
 // the Assets page and the Character Assets page drive the identical toolbar from one source.
 // The hook owns the selection; callers wire `selectedAssetIds`/`toggleSelect` into their grid
 // and render <AssetSelectionBar batch={…}/> + <AssetBatchModal batch={…}/>.
-export function useAssetBatch() {
+export function useAssetBatch({ selectionScope } = {}) {
   // Read the app context optionally: the toolbar should stay inert (not crash) when a host
   // component is rendered in isolation without any provider (e.g. unit tests). The app
   // renders the split AppStaticContext/AppLiveContext providers (not the legacy combined
@@ -64,6 +65,7 @@ export function useAssetBatch() {
     deleteAsset,
     moveAssetToCharacter,
     moveAssetToLibrary,
+    updateAssetTags,
     token = "",
     requestedGpu = "auto",
     macCapabilities = DEFAULT_MAC_CAPABILITIES,
@@ -91,6 +93,24 @@ export function useAssetBatch() {
   const [discardPrompt, setDiscardPrompt] = useState(null);
   const [moveOpen, setMoveOpen] = useState(false);
   const [moveCharacterId, setMoveCharacterId] = useState("");
+  const [tagOpen, setTagOpen] = useState(false);
+  const [tagDraft, setTagDraft] = useState("");
+  const [tagOutcome, setTagOutcome] = useState(null);
+  const tagOutcomeEpochRef = useRef(0);
+
+  // Character/collection and project switches must never carry hidden selections
+  // into the next gallery. Invalidate results from requests already in flight too.
+  useLayoutEffect(() => {
+    setSelectedAssetIds(new Set());
+    setMoveOpen(false);
+    setMoveOutcome(null);
+    moveOutcomeEpochRef.current += 1;
+    setDiscardPrompt(null);
+    setTagOpen(false);
+    setTagDraft("");
+    setTagOutcome(null);
+    tagOutcomeEpochRef.current += 1;
+  }, [activeProject?.id, selectionScope]);
 
   // The current multi-selection, narrowed to the raster images a batch op can run on,
   // and the upscale engines this platform actually supports.
@@ -107,6 +127,7 @@ export function useAssetBatch() {
   // curated reference set — so only move-capable media counts.
   const availableCharacters = characters.filter((character) => !character?.archived);
   const movableSelected = selectedAssetList.filter(assetSupportsCharacterLink);
+  const availableTags = useMemo(() => [...new Set(assets.flatMap((asset) => Array.isArray(asset.tags) ? asset.tags : []))].sort(), [assets]);
 
   // Per-item + aggregate progress for an in-flight/just-finished batch, read off the jobs feed.
   const batchItems = batch
@@ -161,7 +182,49 @@ export function useAssetBatch() {
     setMoveOpen(false);
     moveOutcomeEpochRef.current += 1;
     setMoveOutcome(null);
+    setTagOpen(false);
+    setTagDraft("");
+    tagOutcomeEpochRef.current += 1;
+    setTagOutcome(null);
   };
+
+  async function addTagsToSelected() {
+    const additions = parseAssetTags(tagDraft);
+    if (!additions.length || !selectedAssetList.length || !updateAssetTags || bulkAction) return;
+    const targets = selectedAssetList;
+    const epoch = tagOutcomeEpochRef.current;
+    setBulkAction("tag");
+    setTagOutcome(null);
+    let succeeded = 0;
+    const failures = [];
+    try {
+      // Save sequentially to bound requests on large selections. Each asset keeps
+      // its own existing tags; retrying also skips tags already saved successfully.
+      for (const asset of targets) {
+        const existing = Array.isArray(asset.tags) ? asset.tags : [];
+        const known = new Set(existing.map(normalizeTagInput));
+        const missing = additions.filter((tag) => !known.has(tag));
+        try {
+          if (missing.length) {
+            const updated = await updateAssetTags(asset, [...existing, ...missing], { throwOnError: true });
+            if (!updated) throw new Error("Could not save tags.");
+          }
+          succeeded += 1;
+        } catch (error) {
+          failures.push({ asset, message: error?.message || "Could not save tags." });
+        }
+      }
+      if (tagOutcomeEpochRef.current === epoch) {
+        setTagOutcome({ succeeded, failures });
+        if (!failures.length) {
+          setTagDraft("");
+          setTagOpen(false);
+        }
+      }
+    } finally {
+      setBulkAction(null);
+    }
+  }
 
   // Decode an asset's native pixel size (needed for an edit job — the worker fits the
   // source to width×height). Resolves null on a load failure so that item fails alone.
@@ -356,6 +419,14 @@ export function useAssetBatch() {
     runBatch,
     closeBatch,
     bulkAction,
+    tagOpen,
+    setTagOpen,
+    tagDraft,
+    setTagDraft,
+    tagOutcome,
+    addTagsToSelected,
+    canTag: Boolean(updateAssetTags) && selectedAssetList.length > 0,
+    availableTags,
     moveOutcome,
     dismissMoveOutcome: () => {
       moveOutcomeEpochRef.current += 1;
@@ -406,7 +477,16 @@ export function AssetSelectionBar({ batch, showDiscard = true, allowLibraryTarge
     setMoveCharacterId,
     moveSelectedToCharacter,
     clearSelection,
+    tagOpen,
+    setTagOpen,
+    tagDraft,
+    setTagDraft,
+    tagOutcome,
+    addTagsToSelected,
+    canTag,
+    availableTags = [],
   } = batch;
+  const tagSuggestionsId = React.useId();
 
   // Rendered independently of the toolbar's own visibility gate: the confirmation snapshots
   // its targets, so it must survive even if the selection state momentarily empties.
@@ -432,10 +512,18 @@ export function AssetSelectionBar({ batch, showDiscard = true, allowLibraryTarge
     </div>
   ) : null;
 
+  const tagOutcomeNotice = tagOutcome ? (
+    <div className="batch-tag-outcome" role={tagOutcome.failures.length ? "alert" : "status"}>
+      Tags added to {tagOutcome.succeeded} asset{tagOutcome.succeeded === 1 ? "" : "s"}.
+      {tagOutcome.failures.length ? ` ${tagOutcome.failures.length} failed. ${tagOutcome.failures[0].message} Retry to finish adding these tags.` : ""}
+    </div>
+  ) : null;
+
   if (selectedAssetIds.size === 0) {
     return (
       <>
         {moveOutcomeAlert}
+        {tagOutcomeNotice}
         {discardDialog}
       </>
     );
@@ -456,8 +544,11 @@ export function AssetSelectionBar({ batch, showDiscard = true, allowLibraryTarge
           ? ` · ${eligibleSelected.length} image${eligibleSelected.length === 1 ? "" : "s"}`
           : ""}
       </span>
-      <button className="primary" disabled={!eligibleSelected.length} onClick={() => setBatchOpen(true)} type="button">
+      <button className="primary" disabled={!eligibleSelected.length || Boolean(bulkAction)} onClick={() => setBatchOpen(true)} type="button">
         Batch…
+      </button>
+      <button aria-expanded={Boolean(tagOpen)} disabled={!canTag || Boolean(bulkAction)} onClick={() => setTagOpen((open) => !open)} type="button">
+        Add tags
       </button>
       {showDiscard ? (
         <button className="danger-action" disabled={Boolean(bulkAction)} onClick={discardSelected} type="button">
@@ -486,6 +577,29 @@ export function AssetSelectionBar({ batch, showDiscard = true, allowLibraryTarge
         Clear
       </button>
       {moveOutcomeAlert}
+      {tagOutcomeNotice}
+      {tagOpen ? (
+        <form className="batch-tag-picker" onSubmit={(event) => { event.preventDefault(); addTagsToSelected(); }}>
+          <label htmlFor={`${tagSuggestionsId}-input`}>Tags to add</label>
+          <input
+            autoFocus
+            disabled={Boolean(bulkAction)}
+            id={`${tagSuggestionsId}-input`}
+            list={tagSuggestionsId}
+            onChange={(event) => setTagDraft(event.target.value)}
+            placeholder="portrait, outdoors…"
+            value={tagDraft}
+          />
+          <datalist id={tagSuggestionsId}>
+            {availableTags.map((tag) => <option key={tag} value={tag} />)}
+          </datalist>
+          <button className="primary" disabled={!canTag || Boolean(bulkAction) || !parseAssetTags(tagDraft).length} type="submit">
+            {bulkAction === "tag" ? "Adding tags…" : "Apply tags"}
+          </button>
+          <button disabled={Boolean(bulkAction)} onClick={() => setTagOpen(false)} type="button">Cancel</button>
+          <small>Separate tags with commas. Existing tags are kept.</small>
+        </form>
+      ) : null}
       {moveOpen && moveTargets.length ? (
         <div className="batch-move-picker">
           <select

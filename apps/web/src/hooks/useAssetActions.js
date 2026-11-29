@@ -24,7 +24,7 @@ export function useAssetActions({
   );
 
   const updateAssetTags = useCallback(
-    async (asset, tags) => {
+    async (asset, tags, { throwOnError = false } = {}) => {
       try {
         const updated = await assetsApi.tags(asset.projectId, asset.id, token, {
           method: "PATCH",
@@ -32,8 +32,11 @@ export function useAssetActions({
         });
         setAssets((items) => items.map((item) => (item.id === updated.id ? updated : item)));
         setError("");
+        return updated;
       } catch (err) {
         setError(err.message);
+        if (throwOnError) throw err;
+        return null;
       }
     },
     [setAssets, setError, token],

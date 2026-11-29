@@ -6,6 +6,7 @@ import React from "react";
 import { getMediaTicket, isAbortError, subscribeMediaTicket } from "../api.js";
 import { appConfirm } from "../appConfirm.jsx";
 import { assetMatchesCharacter } from "../characterMembership.js";
+import { normalizeTagInput } from "../assetTags.js";
 import { assetCanCarryWorkflow, saveAssetAs, revealAsset } from "../assetActions.js";
 import { SAVE_WITHOUT_WORKFLOW_LABEL } from "../workflowEmbedPreferences.js";
 import { isDesktop, isPageFullscreen, setViewerFullscreen } from "../runtime.js";
@@ -232,10 +233,6 @@ function RatingControl({ asset, updateAssetStatus }) {
       </div>
     </div>
   );
-}
-
-function normalizeTagInput(value) {
-  return String(value ?? "").trim().toLowerCase();
 }
 
 function AssetTags({ asset, availableTags = [], updateAssetTags = () => {} }) {

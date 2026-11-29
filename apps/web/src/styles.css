@@ -6268,6 +6268,26 @@ input.dataset-name-input.boxed:focus {
   min-width: 0;
 }
 
+.batch-tag-picker {
+  flex-basis: 100%;
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--gap-2);
+  padding-top: 8px;
+  border-top: 1px solid var(--border);
+}
+
+.batch-tag-picker input {
+  flex: 1;
+  min-width: 120px;
+}
+
+.batch-tag-picker small,
+.batch-tag-outcome {
+  flex-basis: 100%;
+}
+
 .asset-detail {
   position: sticky;
   top: 86px;
