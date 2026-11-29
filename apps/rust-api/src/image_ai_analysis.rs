@@ -537,6 +537,36 @@ mod tests {
             "/api/v1/projects/{}/ai-analysis/submissions/{nonce}/cancel",
             project.id
         );
+        let submitted = format!(
+            "/api/v1/projects/{}/ai-analysis/jobs?requestId={nonce}",
+            project.id
+        );
+        let upload_app = app.clone();
+        let upload_url = submitted.clone();
+        let (reading, active) = tokio::sync::oneshot::channel();
+        let (finish, wait) = tokio::sync::oneshot::channel();
+        let upload = tokio::spawn(async move {
+            use futures_util::{stream, StreamExt};
+            let head = b"--boundary\r\nContent-Disposition: form-data; name=\"file\"\r\n\r\nbytes";
+            let stream = stream::once(async move { Ok::<_, std::io::Error>(head.as_slice()) })
+                .chain(stream::once(async move {
+                    reading.send(()).unwrap();
+                    wait.await.unwrap();
+                    Ok(b"\r\n--boundary--\r\n".as_slice())
+                }));
+            request_raw(
+                upload_app,
+                "POST",
+                &upload_url,
+                Body::from_stream(stream),
+                &[("content-type", "multipart/form-data; boundary=boundary")],
+            )
+            .await
+        });
+        tokio::time::timeout(std::time::Duration::from_secs(10), active)
+            .await
+            .expect("server must begin reading the multipart body")
+            .unwrap();
         let (status, _, received) =
             request_raw(app.clone(), "POST", &cancel_url, Body::empty(), &[]).await;
         assert_eq!(status, StatusCode::OK);
@@ -544,23 +574,23 @@ mod tests {
             serde_json::from_slice::<Value>(&received).unwrap()["id"],
             job_id
         );
-        let submitted = format!(
-            "/api/v1/projects/{}/ai-analysis/jobs?requestId={nonce}",
-            project.id
-        );
-        for _ in 0..2 {
-            let (status, body) = crate::tests::support::request_multipart_upload(
-                app.clone(),
-                &submitted,
-                "source.png",
-                "image/png",
-                b"bytes",
-            )
-            .await;
-            assert_eq!(status, StatusCode::CREATED, "{body}");
-            assert_eq!(body["id"], job_id);
-            assert_eq!(body["status"], "canceled");
-        }
+        finish.send(()).unwrap();
+        let (status, _, received) = upload.await.unwrap();
+        let body: Value = serde_json::from_slice(&received).unwrap();
+        assert_eq!(status, StatusCode::CREATED, "{body}");
+        assert_eq!(body["id"], job_id);
+        assert_eq!(body["status"], "canceled");
+        let (status, body) = crate::tests::support::request_multipart_upload(
+            app.clone(),
+            &submitted,
+            "source.png",
+            "image/png",
+            b"bytes",
+        )
+        .await;
+        assert_eq!(status, StatusCode::CREATED, "{body}");
+        assert_eq!(body["id"], job_id);
+        assert_eq!(body["status"], "canceled");
         assert!(state
             .jobs_store
             .image_analysis_attachments()
