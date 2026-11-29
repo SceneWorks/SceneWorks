@@ -6021,17 +6021,41 @@ fn ltx_training_resolves_only_native_visible_packed_rows() {
                             && download_visible_on_os(candidate, os)
                     })
                     .expect("same OS-visible Gemma co-requisite installer row");
-                let gemma = snapshot(gemma_row).join("gemma");
-                std::fs::create_dir_all(&gemma).unwrap();
-                std::fs::write(gemma.join("config.json"), r#"{"model_type":"gemma3_text"}"#)
+                let gemma_snapshot = snapshot(gemma_row);
+                let current = gemma_snapshot.join("gemma");
+                let older = gemma_snapshot
+                    .with_file_name("254989c3ca7ee691187647f350b112c0c448789d")
+                    .join("gemma");
+                std::fs::create_dir_all(&older).unwrap();
+                std::fs::write(older.join("config.json"), r#"{"model_type":"gemma3_text"}"#)
                     .unwrap();
-                std::fs::write(gemma.join("tokenizer.json"), r#"{"model":{"type":"BPE"}}"#)
+                std::fs::write(older.join("tokenizer.json"), r#"{"model":{"type":"BPE"}}"#)
                     .unwrap();
                 write_test_safetensors_with_keys(
-                    &gemma.join("model.safetensors"),
+                    &older.join("model.safetensors"),
                     &["model.embed_tokens.weight".to_owned()],
                 );
-                assert_eq!(sceneworks_worker::ltx_catalog_gemma_dir(&data), Some(gemma));
+                assert_eq!(
+                    sceneworks_worker::ltx_catalog_gemma_dir(&data),
+                    Some(older.clone())
+                );
+                assert_eq!(resolve(), Some((tier.clone(), TrainingBaseStatus::Ready)));
+
+                std::fs::create_dir_all(&current).unwrap();
+                std::fs::copy(older.join("config.json"), current.join("config.json")).unwrap();
+                assert_eq!(
+                    sceneworks_worker::ltx_catalog_gemma_dir(&data),
+                    Some(older.clone())
+                );
+                assert_eq!(resolve(), Some((tier.clone(), TrainingBaseStatus::Ready)));
+
+                for file in ["tokenizer.json", "model.safetensors"] {
+                    std::fs::copy(older.join(file), current.join(file)).unwrap();
+                }
+                assert_eq!(
+                    sceneworks_worker::ltx_catalog_gemma_dir(&data),
+                    Some(current)
+                );
             }
             assert_eq!(resolve(), Some((tier.clone(), TrainingBaseStatus::Ready)));
             assert!(crate::training::platform_ltx_training_tier(&target, &data, "macos").is_none());

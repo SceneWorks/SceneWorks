@@ -595,7 +595,6 @@ pub(super) fn portable_ltx_gemma_dir() -> WorkerResult<PathBuf> {
 /// that valid managed layout still resolves one `LoadSpec::text_encoder` (sc-14377). A local/legacy
 /// conversion is not under a `snapshots/` directory and therefore keeps the old sibling-only
 /// behavior.
-#[cfg(native_lane)]
 pub(super) fn bundled_ltx_gemma_dir(model_dir: &Path) -> Option<PathBuf> {
     let selected_snapshot = model_dir.parent()?;
     let gemma = selected_snapshot.join("gemma");
@@ -656,15 +655,16 @@ pub(crate) fn resolve_bundled_ltx_gemma_dir(model_dir: &Path) -> Option<PathBuf>
     ltx_gemma_env_override().or_else(|| bundled_ltx_gemma_dir(model_dir))
 }
 
-/// The pinned Gemma co-requisite installed alongside the platform-specific LTX-2.3 DiT.
+/// The catalog Gemma co-requisite installed alongside the platform-specific LTX-2.3 DiT.
+/// Prefer the current complete pin and retain the compatible split-revision cache layout.
 pub fn ltx_catalog_gemma_dir(data_dir: &Path) -> Option<PathBuf> {
     let snapshot = crate::model_jobs::huggingface_pinned_snapshot_dir(
         data_dir,
         LTX_BUNDLE_REPO,
         LTX_BUNDLE_REVISION,
-    )?;
-    let gemma = snapshot.join("gemma");
-    ltx_gemma_dir_is_complete(&gemma).then_some(gemma)
+    )
+    .or_else(|| huggingface_snapshot_dir(data_dir, LTX_BUNDLE_REPO))?;
+    bundled_ltx_gemma_dir(&snapshot.join("gemma"))
 }
 
 /// The local and portable training paths share the same encoder lookup. Existing plans can still

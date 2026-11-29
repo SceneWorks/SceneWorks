@@ -4911,6 +4911,12 @@ mod tests {
             .tempdir()
             .expect("temp dir");
         let root = root_guard.path();
+        let hub = root.join("hub");
+        let unset_override = root.join("no-operator-override");
+        let _env = crate::test_env::EnvVars::set(&[
+            ("HF_HUB_CACHE", hub.to_str().unwrap()),
+            ("LTX_GEMMA_DIR", unset_override.to_str().unwrap()),
+        ]);
         let (tier, gemma) = (root.join("q4"), root.join("gemma"));
         std::fs::create_dir_all(&tier).unwrap();
         std::fs::create_dir_all(&gemma).unwrap();
@@ -4930,21 +4936,31 @@ mod tests {
         assert!(training_text_encoder("kolors", &tier, None).is_none());
         assert!(training_text_encoder("sdxl", &tier, None).is_none());
 
-        // LTX with a complete bundled `gemma/` sibling → threads it unless a complete operator
-        // `$LTX_GEMMA_DIR` override wins.
+        // An incomplete operator override still lets the complete bundled sibling win.
         let te = training_text_encoder("ltx_2_3", &tier, None);
-        if std::env::var_os("LTX_GEMMA_DIR").is_none() {
-            assert!(
-                matches!(&te, Some(WeightsSource::Dir(p)) if *p == gemma),
-                "expected the bundled gemma sibling to be threaded onto the trainer LoadSpec"
-            );
-        }
+        assert!(
+            matches!(&te, Some(WeightsSource::Dir(path)) if *path == gemma),
+            "expected the bundled gemma sibling to be threaded onto the trainer LoadSpec"
+        );
 
         // LTX with no `gemma/` sibling → `None` (the required-slot error remains actionable).
         let bare = root.join("no_sibling").join("q4");
         std::fs::create_dir_all(&bare).unwrap();
         assert!(training_text_encoder("ltx_2_3", &bare, None).is_none());
         assert!(training_text_encoder("ltx_2_5", &tier, None).is_none());
+
+        // An installed Candle tier has no sibling encoder. Resolve it from the older Gemma-only
+        // catalog snapshot through the same training LoadSpec input used by real jobs.
+        let older = hub
+            .join("models--SceneWorks--ltx-2.3-mlx")
+            .join("snapshots")
+            .join("254989c3ca7ee691187647f350b112c0c448789d");
+        std::fs::create_dir_all(&older).unwrap();
+        let encoder = older.join("gemma");
+        std::fs::rename(&gemma, &encoder).unwrap();
+        assert!(
+            matches!(training_text_encoder("ltx_2_3", &bare, Some(root)), Some(WeightsSource::Dir(path)) if path == encoder),
+        );
     }
 
     /// sc-22738: a released snapshot ownership lock must be free IMMEDIATELY, even while a
