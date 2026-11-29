@@ -31,6 +31,19 @@ const button = (name, panel, options) => query(name, "Button", { panel, ...optio
 const navigation = (name, options) => button(name, "Primary", options);
 const terminalStatus = ({ status }) => terminal.has(status);
 
+export function decodeNativeValue(action, value) {
+  const isControl = (control) => typeof control?.name === "string" &&
+    typeof control.role === "string" && control.role.startsWith("ControlType.");
+  if (action === "snapshot") {
+    assert.ok(Array.isArray(value) && value.every(isControl), "invalid native control snapshot");
+  } else if (action === "panel" || action === "find") {
+    assert.ok(value === null || isControl(value), `invalid native ${action} result`);
+  } else {
+    assert.ok(value === null || typeof value === "boolean", `invalid native ${action} result`);
+  }
+  return value;
+}
+
 function uiAutomation(desktopPid) {
   const executable = nativePowerShell();
   const worker = spawn(executable, ["-NoLogo", "-NoProfile", "-NonInteractive", "-MTA", "-Command",
@@ -63,7 +76,7 @@ function uiAutomation(desktopPid) {
       assert.ok(!result.done, "Windows UI Automation worker exited");
       const response = JSON.parse(result.value);
       if (response.error) throw new Error(`Windows UI Automation ${action}: ${response.error}`);
-      return response.value;
+      return decodeNativeValue(action, response.value);
     } catch (error) {
       worker.kill();
       throw error;
@@ -86,10 +99,7 @@ function uiAutomation(desktopPid) {
     },
     find: (params) => request("find", params),
     panel: (panel) => request("panel", { panel }),
-    snapshot: async (panel, options = {}) => {
-      const result = await request("snapshot", { panel, ...options });
-      return result ? Array.isArray(result) ? result : [result] : [];
-    },
+    snapshot: (panel, options = {}) => request("snapshot", { panel, ...options }),
     act: (action, params) => waitFor(`native ${action} ${params.name}`, () => request(action, params)),
     focus: (params) => request("focus", params, 2_500),
     close: () => worker.kill(),

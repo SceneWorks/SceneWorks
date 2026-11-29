@@ -163,13 +163,19 @@ function Run-Command($request) {
     return $true
 }
 
+function New-AutomationResponse([string]$action, [object[]]$values) {
+    if ($action -eq 'snapshot') { return @{ value = @($values) } }
+    if ($values.Count -eq 0) { return @{ value = $null } }
+    if ($values.Count -ne 1) { throw "UI Automation $action returned more than one value" }
+    return @{ value = $values[0] }
+}
+
 while ($null -ne ($line = [Console]::ReadLine())) {
     try {
         $request = $line | ConvertFrom-Json
-        $value = Run-Command $request
-        $response = @{ value = $value }
+        $response = New-AutomationResponse $request.action @(Run-Command $request)
     } catch [System.Windows.Automation.ElementNotAvailableException] {
-        $response = @{ value = $null }
+        $response = New-AutomationResponse $request.action @()
     } catch {
         $response = @{ error = $_.Exception.Message }
     }

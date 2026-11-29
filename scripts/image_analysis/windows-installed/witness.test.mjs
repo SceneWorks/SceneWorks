@@ -1,7 +1,21 @@
 import assert from "node:assert/strict";
 import test from "node:test";
 import { legacyPowerShellEnvironment } from "../../../apps/desktop/scripts/check-installed-image-analysis.mjs";
-import { assertNativeNumerator, assertNativeResult, countMissingDetectorAdmissions, ensureInterfaceMode } from "./witness.mjs";
+import { assertNativeNumerator, assertNativeResult, countMissingDetectorAdmissions, decodeNativeValue, ensureInterfaceMode } from "./witness.mjs";
+
+test("distinguishes a closed native panel and empty snapshot from a malformed control", () => {
+  const control = { name: "Analyze for AI", role: "ControlType.Window" };
+  assert.equal(decodeNativeValue("panel", null), null);
+  assert.equal(decodeNativeValue("panel", control), control);
+  assert.equal(decodeNativeValue("find", control), control);
+  assert.deepEqual(decodeNativeValue("snapshot", []), []);
+  assert.deepEqual(decodeNativeValue("snapshot", [control]), [control]);
+  assert.equal(decodeNativeValue("invoke", true), true);
+  assert.equal(decodeNativeValue("focus", false), false);
+  assert.throws(() => decodeNativeValue("panel", {}), /invalid native panel/);
+  assert.throws(() => decodeNativeValue("find", undefined), /invalid native find/);
+  assert.throws(() => decodeNativeValue("snapshot", [{}]), /invalid native control snapshot/);
+});
 
 test("reads the actual displayed score numerator, not another number in the native dialog", () => {
   const names = (...items) => items.map(name => ({ name }));
