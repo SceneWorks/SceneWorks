@@ -49,7 +49,8 @@ import { ValidationSummary, invalidProps } from "../validation/Validation.jsx";
 //
 // The table is rebuilt from the dataset's earlier describe jobs whenever the dialog opens, so closing
 // it, saving, or a restart that interrupts a run never loses finished descriptions: each image gets
-// its newest successful result, and a job that is still running is monitored again.
+// its newest successful result since the last full describe, and a job that is still running
+// within that history is monitored again.
 
 const loopDescriber = {
   id: LOOP_UTILITY_ID, repo: LOOP_UTILITY_REPO, label: LOOP_UTILITY_NAME,
@@ -278,9 +279,10 @@ export function resultMatchesImage(item, source, image) {
 }
 
 // Rebuild the table from a dataset's earlier describe jobs, newest first, each `{ model, variant,
-// items, sources }` (`sources`: the job's payload entries by item id). Each current dataset image gets
+// items, sources, resetPreviousResults }` (`sources`: the job's payload entries by item id). Each current dataset image gets
 // its newest successful result for its current pixels, or its newest flagged one when no run
-// described it. Results for removed or changed images are left out.
+// described it. Results for removed or changed images are left out. A full describe discards all
+// earlier results, including successes for images the new run has not reached yet.
 export function restoreDescribeRows(runs, datasetItems) {
   const images = new Map((datasetItems ?? []).map((image) => [image.id, image]));
   const restored = new Map();
@@ -290,6 +292,7 @@ export function restoreDescribeRows(runs, datasetItems) {
       const current = restored.get(item.itemId);
       if (!current || (current.failed && !item.failed)) restored.set(item.itemId, rowFromResultItem(item, run.model, run.variant));
     }
+    if (run?.resetPreviousResults) break;
   }
   return mergeDescribeRows([...restored.values()], [], (datasetItems ?? []).map((image) => image.id));
 }
@@ -843,7 +846,7 @@ export function DatasetPromptBatchDialog({ dataset, dirty = false, renderThumbna
       try {
         // Read runs newest first, a page of the history at a time, so a newer result always
         // wins. Stop once every image has a current successful result, but never before the
-        // active job is read (its count seeds polling).
+        // active job is read (its count seeds polling), or a full describe resets the history.
         const images = new Map(datasetItems.map((image) => [image.id, image]));
         const missing = new Set(images.keys());
         const runs = [];
@@ -906,7 +909,11 @@ export function DatasetPromptBatchDialog({ dataset, dirty = false, renderThumbna
             variant: entry.result?.variant ?? entry.payload?.variant ?? null,
             items,
             sources,
+            resetPreviousResults: entry.payload?.resetPreviousResults === true,
           });
+          // Never restore or resume jobs before the last full describe, even when that run
+          // stopped with zero results. Newer subset/condense jobs still merge with this run.
+          if (entry.payload?.resetPreviousResults === true) break;
           if (activeRead && !missing.size) break;
         }
         if (signal.aborted) return;

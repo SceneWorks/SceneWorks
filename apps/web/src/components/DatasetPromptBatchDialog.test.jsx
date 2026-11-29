@@ -1363,6 +1363,69 @@ describe("DatasetPromptBatchDialog", () => {
     ]);
   });
 
+  it.each(["interrupted", "canceled", "failed", "queued", "running"].flatMap((status) =>
+    [true, false].map((empty) => ({ status, empty })),
+  ))(
+    "discards earlier models' results after a full describe is $status (empty: $empty)",
+    async ({ status, empty }) => {
+      const items = empty ? [] : [
+        described("item_a", 300, 400, { description: "New model a." }),
+        described("item_b", 400, 300, { failed: true, error: "Bad reply." }),
+      ];
+      serveHistory([
+        {
+          id: "job_reset", status, payload: { resetPreviousResults: true },
+          result: { processedCount: items.length, itemCount: 3, model: JOY_REPO },
+        },
+        { id: "job_old", status: "completed", result: { model: VISION_CAPTION_MODEL_REPO } },
+      ]);
+      serveStoredRuns({
+        job_reset: items,
+        job_old: [described("item_a", 300, 400), described("item_b", 400, 300), described("item_c", 300, 400)],
+      });
+      await render();
+      expect(rowText("item_a")).toBe(items.length ? "New model a." : undefined);
+      expect(rowText("item_c")).toBeUndefined();
+      if (items.length) expect(document.body.textContent).toContain("Bad reply.");
+      if (items.length) expect(button("Describe remaining (2)")).toBeTruthy();
+      else expect(document.body.querySelectorAll(".dataset-prompt-batch-row")).toHaveLength(0);
+      expect(jobsApi.resultItems.mock.calls.map(([id]) => id)).not.toContain("job_old");
+      if (status === "queued" || status === "running") expect(button("Cancel")).toBeTruthy();
+      else if (items.length) {
+        await click(button("Describe remaining (2)"));
+        expect(JSON.parse(trainingApi.batchDescribeJobs.mock.calls.at(-1)[3].body).itemIds).toEqual(["item_b", "item_c"]);
+      }
+    },
+  );
+
+  it("merges retries and condensed rows with the last full describe across history pages", async () => {
+    const newer = Array.from({ length: RESTORE_JOBS_PAGE }, (_, index) => ({
+      id: `retry_${index}`, status: "completed", payload: index ? {} : { condenseOnly: true }, result: { model: JOY_REPO },
+    }));
+    serveHistory([
+      ...newer,
+      { id: "job_reset", status: "interrupted", payload: { resetPreviousResults: true }, result: { model: JOY_REPO } },
+      // An unfinished job before the reset must not be resumed or contribute results.
+      { id: "job_old", status: "running", result: { model: VISION_CAPTION_MODEL_REPO } },
+    ]);
+    serveStoredRuns({
+      retry_0: [described("item_b", 400, 300, { description: "Retried b." })],
+      job_reset: [described("item_a", 300, 400, { description: "New model a." })],
+      job_old: [described("item_c", 300, 400)],
+    });
+    await render();
+    expect(rowText("item_a")).toBe("New model a.");
+    expect(rowText("item_b")).toBe("Retried b.");
+    expect(rowText("item_c")).toBeUndefined();
+    expect(button("Describe remaining (1)")).toBeTruthy();
+    expect(button("Cancel")).toBeUndefined();
+    expect(jobsApi.item).not.toHaveBeenCalled();
+    expect(jobsApi.resultItems.mock.calls.map(([id]) => id)).not.toContain("job_old");
+    expect(trainingApi.listBatchDescribeJobs.mock.calls.filter((call) => !call[3].unfinished).map((call) => call[3].offset)).toEqual([
+      0, RESTORE_JOBS_PAGE,
+    ]);
+  });
+
   it("keeps partial batch failures visible after reopening", async () => {
     serveHistory([{
       id: "job_partial", status: "completed",
