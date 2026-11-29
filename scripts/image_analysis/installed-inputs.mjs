@@ -41,6 +41,9 @@ const macosWitnessFiles = new Set([
   "scripts/image_analysis/macos-installed/witness.py",
 ]);
 const newEvidenceFiles = new Set([
+  "scripts/image_analysis/arm-kernel-probe/Cargo.toml",
+  "scripts/image_analysis/arm-kernel-probe/Cargo.lock",
+  "scripts/image_analysis/arm-kernel-probe/probe.rs",
   "scripts/image_analysis/cpu_precision.py",
   "scripts/image_analysis/test_cpu_precision.py",
   ...macosWitnessFiles,
@@ -137,11 +140,19 @@ async function metadata(command) {
   };
   const readApi = path => readRepository(`actions/${path}`);
   const resolveArtifact = (id, sha) => resolveSource(id, sha, readApi, GITHUB_REPOSITORY);
-  if (command === "precision-metadata") {
+  if (command === "precision-metadata" || command === "arm-kernel-metadata") {
     const fixture = await resolvePrecisionFixture(request, resolveArtifact);
-    const out = join(process.env.RUNNER_TEMP, "precision-evidence");
+    const sources = { sourceSha: SOURCE_SHA, inferenceSha: INFERENCE_SHA, fixture };
+    if (command === "arm-kernel-metadata") {
+      const pkg = await resolveInstalledPackage({ macos: "15330981439" }, "macos",
+        "821a2c08994981840d880e78d30972fe17bb5cb8", resolveArtifact);
+      assert.equal(pkg.digest, "sha256:bdd752d1db6ee13b656a70d226bc36a483add08969b51f2157857489f047ad1a");
+      sources.package = pkg;
+      appendFileSync(process.env.GITHUB_OUTPUT, `package_id=${pkg.id}\npackage_run=${pkg.runId}\n`);
+    }
+    const out = join(process.env.PRECISION_ROOT, "precision-evidence");
     mkdirSync(out, { recursive: true });
-    writeFileSync(join(out, "sources.json"), JSON.stringify({ sourceSha: SOURCE_SHA, inferenceSha: INFERENCE_SHA, fixture }, null, 2));
+    writeFileSync(join(out, "sources.json"), JSON.stringify(sources, null, 2));
     appendFileSync(process.env.GITHUB_OUTPUT, `fixture_id=${fixture.id}\nfixture_run=${fixture.runId}\n`);
     return;
   }
@@ -273,7 +284,7 @@ async function preflight() {
 }
 
 if (process.argv[1] && import.meta.url === pathToFileURL(resolve(process.argv[1])).href) {
-  if (["metadata", "precision-metadata"].includes(process.argv[2])) await metadata(process.argv[2]);
+  if (["metadata", "precision-metadata", "arm-kernel-metadata"].includes(process.argv[2])) await metadata(process.argv[2]);
   else if (process.argv[2] === "preflight") await preflight();
   else throw new Error("Expected metadata, precision-metadata or preflight");
 }

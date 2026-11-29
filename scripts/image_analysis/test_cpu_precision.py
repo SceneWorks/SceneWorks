@@ -4,7 +4,7 @@ import tempfile
 import unittest
 from pathlib import Path
 
-from cpu_precision import kernels, widen
+from cpu_precision import arm_libraries, component, kernels, widen
 from metrics import write_json
 
 
@@ -34,6 +34,21 @@ class CpuPrecisionTests(unittest.TestCase):
         self.assertEqual(model.graph.node[0].attribute[0].t.data_type, T.FLOAT)
         self.assertEqual(model.graph.node[1].attribute[0].i, T.FLOAT)
         self.assertEqual(model.graph.node[4].attribute[0].i, T.FLOAT)
+
+    def test_kernel_control_rejects_unpinned_archive_before_extracting(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            archive = Path(tmp) / "other.zip"
+            archive.write_bytes(b"untrusted")
+            with self.assertRaisesRegex(ValueError, "authenticated installed package"):
+                arm_libraries(archive, Path(tmp) / "unused", Path(tmp))
+
+    def test_native_and_pybind_use_identical_score_units(self):
+        margin = 2.1103575229644775
+        case = component(margin, 89.19058067992034)
+        self.assertAlmostEqual(case["score"], case["referenceScore"], places=12)
+        self.assertAlmostEqual(case["referenceMargin"], margin, places=12)
+        with self.assertRaisesRegex(ValueError, "Nonfinite"):
+            component(float("nan"), 50)
 
     def test_profile_requires_the_actual_cpu_kernels(self):
         def event(provider):

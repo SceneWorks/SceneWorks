@@ -6,6 +6,7 @@ import math
 import platform
 import subprocess
 import tempfile
+import zipfile
 from importlib.metadata import version
 from pathlib import Path
 
@@ -107,6 +108,16 @@ def kernels(profile_path):
     return [{"op": op, "inputs": i, "outputs": o, "calls": n} for (op, i, o), n in sorted(counts.items())]
 
 
+def component(margin, reference_score):
+    if not math.isfinite(margin):
+        raise ValueError("Nonfinite component margin")
+    exp = math.exp(-abs(margin))
+    score = 100 * ((1 if margin >= 0 else exp) / (1 + exp))
+    p = reference_score / 100
+    return {"margin": margin, "referenceMargin": math.log(p / (1 - p)),
+            "score": score, "referenceScore": reference_score}
+
+
 def run_model(blob, inputs, case_refs, model_name, recipe):
     import onnxruntime as ort
 
@@ -118,6 +129,8 @@ def run_model(blob, inputs, case_refs, model_name, recipe):
     # optional graph optimization disabled.
     if recipe == "no_graph_optimization":
         options.graph_optimization_level = ort.GraphOptimizationLevel.ORT_DISABLE_ALL
+    if recipe == "disable_kleidiai":
+        options.add_session_config_entry("mlas.disable_kleidiai", "1")
     options.enable_profiling = True
     with tempfile.TemporaryDirectory() as tmp:
         options.profile_file_prefix = str(Path(tmp) / "ort")
@@ -128,15 +141,83 @@ def run_model(blob, inputs, case_refs, model_name, recipe):
         cases = {}
         for case, pixels in inputs.items():
             margin = float(session.run(None, {input_name: pixels})[0].item())
-            reference = case_refs[case]["components"][model_name] / 100
-            # Stable sigmoid is the same operation used by models.load_detector.
-            exp = math.exp(-abs(margin))
-            score = 100 * ((1 if margin >= 0 else exp) / (1 + exp))
-            if not math.isfinite(margin):
-                raise ValueError("Nonfinite component margin")
-            cases[case] = {"margin": margin, "referenceMargin": math.log(reference / (1 - reference)),
-                           "score": score, "referenceScore": 100 * reference}
+            cases[case] = component(margin, case_refs[case]["components"][model_name])
         return {"cases": cases, "kernels": kernels(Path(session.end_profiling()))}
+
+
+def arm_libraries(archive, capi, scratch):
+    if sha256(archive) != "74d495a3cbcba979648328e78b7fa6ae4e68b7aff7ba18760ebc380a2b486b99":
+        raise ValueError("Expected the authenticated installed package ZIP")
+    packaged = scratch / "libonnxruntime.dylib"
+    with zipfile.ZipFile(archive) as z:
+        packaged.write_bytes(z.read("SceneWorks.app/Contents/Resources/onnxruntime/libonnxruntime.dylib"))
+    wheel = capi.parent / "libonnxruntime.1.26.0.dylib"
+    for lib, expected in (
+        (packaged, "f90623d1eb50d4f6e61a837c0b27dec4dcd59d723aa986b0e9ee9eb5281aff58"),
+        (wheel, "bc14a573205a159eda77aae6156fda02f800b24a9d97b401ff3ec98f5a61adf7"),
+        (capi, "5273a72d1c235f366fb06966a1623136a9c07c8dddfc3b18f7841628b6265005"),
+    ):
+        if sha256(lib) != expected:
+            raise ValueError(f"Unexpected binary {lib.name}")
+    return {"archive": packaged, "wheel": wheel}
+
+
+def run_native(probe, library, file, policy, tensor_files, spec, name):
+    # ORT loads one process-global DLL. A fresh Rust process tests each
+    # library and kernel policy with the same builder used by the worker.
+    p = subprocess.run([probe, library, file, policy, *tensor_files.values()],
+                       check=True, stdout=subprocess.PIPE, text=True, timeout=120)
+    lines = p.stdout.splitlines()
+    if len(lines) != 3 or not lines[0].startswith("ORT Build Info:"):
+        raise ValueError(f"Unexpected native probe output {p.stdout!r}")
+    return {"ortBuildInfo": lines[0], "cases": {
+        case: component(float(line), spec[case]["components"][name])
+        for case, line in zip(tensor_files, lines[1:], strict=True)}}
+
+
+def combined(models, spec, cases):
+    result = {}
+    for case in cases:
+        score = blend({name: data["cases"][case]["score"] for name, data in models.items()}, WEIGHT)
+        error = abs(score - spec[case]["expectedScore"])
+        band = interpretation(score, BANDS)
+        result[case] = {"score": score, "referenceScore": spec[case]["expectedScore"],
+                        "absoluteError": error, "interpretation": band,
+                        "referenceInterpretation": spec[case]["interpretation"],
+                        "withinFrozenTolerance": error <= TOLERANCE and band == spec[case]["interpretation"]}
+    return result
+
+
+def arm_experiment(args, report, inputs, spec, capi, scratch):
+    libraries = arm_libraries(args.package, capi, scratch)
+    flags = ("hw.optional.arm.FEAT_SME", "hw.optional.arm.FEAT_SME2")
+    report["cpuFeatures"] = {}
+    for key in flags:
+        value = subprocess.run(["/usr/sbin/sysctl", "-in", key], text=True, capture_output=True, check=True)
+        report["cpuFeatures"][key] = value.stdout.strip() or "unreported"
+    report["cAbiLibraries"] = {k: {"path": str(v), "sha256": sha256(v)} for k, v in libraries.items()}
+    tensor_files = {case: scratch / (case + ".f32le") for case in inputs}
+    for case, target in tensor_files.items():
+        inputs[case].astype("<f4", copy=False).tofile(target)
+        if sha256(target) != INPUT_SHA[case]:
+            raise ValueError("Serialized native input mismatch")
+    for policy in ("default", "disable_kleidiai"):
+        for runtime in ("pybind", *libraries):
+            result = {"models": {}, "graphOptimization": "ORT_ENABLE_ALL", "mlas.disable_kleidiai":
+                      "1" if policy == "disable_kleidiai" else "unset", "runtime": runtime}
+            report["recipes"][runtime + "_" + policy] = result
+            for name, file in (("frontier-2026-08", args.frontier), ("detectra-v3", args.detectra)):
+                source = sha256(file)
+                if source != ASSETS[name]["model.onnx"][1]:
+                    raise ValueError("Unverified original model")
+                if runtime == "pybind":
+                    model = run_model(file.read_bytes(), inputs, spec, name, policy)
+                else:
+                    model = run_native(args.native_probe, libraries[runtime], file, policy, tensor_files, spec, name)
+                result["models"][name] = {**model, "sourceSha256": source, "executedSha256": source}
+                write_json(args.output, report)
+            result["cases"] = combined(result["models"], spec, inputs)
+            write_json(args.output, report)
 
 
 def measure(args):
@@ -160,6 +241,11 @@ def measure(args):
               "platform": platform.platform(), "intraOpThreads": 2, "interOpThreads": 1,
               "provider": "CPUExecutionProvider", "scoreTolerance": TOLERANCE, "recipes": {}}
     try:
+        if args.package:
+            with tempfile.TemporaryDirectory() as scratch:
+                arm_experiment(args, report, inputs, spec, capi, Path(scratch))
+            report["complete"] = True
+            return
         for recipe in ("unchanged", "no_graph_optimization", "fp32"):
             result = {"models": {}, "graphOptimization": ("ORT_DISABLE_ALL" if recipe == "no_graph_optimization"
                                                            else "ORT_ENABLE_ALL")}
@@ -187,15 +273,7 @@ def measure(args):
                     raise ValueError("Widened execution retained FP16 kernel inputs or outputs")
                 del blob
                 write_json(args.output, report)
-            result["cases"] = {}
-            for case in inputs:
-                score = blend({n: d["cases"][case]["score"] for n, d in result["models"].items()}, WEIGHT)
-                error = abs(score - spec[case]["expectedScore"])
-                band = interpretation(score, BANDS)
-                result["cases"][case] = {"score": score, "referenceScore": spec[case]["expectedScore"],
-                                         "absoluteError": error, "interpretation": band,
-                                         "referenceInterpretation": spec[case]["interpretation"],
-                                         "withinFrozenTolerance": error <= TOLERANCE and band == spec[case]["interpretation"]}
+            result["cases"] = combined(result["models"], spec, inputs)
         report["complete"] = True
     except Exception as exc:
         report.update(complete=False, error=str(exc))
@@ -208,6 +286,10 @@ if __name__ == "__main__":
     parser = argparse.ArgumentParser(description=__doc__)
     for arg in ("fixtures", "frontier", "detectra", "output"):
         parser.add_argument(arg, type=Path)
+    parser.add_argument("--package", type=Path)
+    parser.add_argument("--native-probe", type=Path)
     args = parser.parse_args()
+    if bool(args.package) != bool(args.native_probe):
+        parser.error("the arm64 experiment requires both the exact package and the native probe")
     assert_dispatch()
     measure(args)
