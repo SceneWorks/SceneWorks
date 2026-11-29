@@ -17,7 +17,9 @@ Supply `installed_inputs` as one JSON object. Use real values for every quoted p
 }
 ```
 
-By default both package producers must match `source_sha`. To reuse packages from an earlier commit, include their common full commit as `packageSha` in `installed_inputs`. The job compares it with the dispatch commit in the same repository. It accepts only changes to the CV validation workflow, `installed-inputs.mjs`, `installed-inputs.test.mjs`, and this document. The source receipt records both commits and the changed paths.
+To start as soon as one package is ready, set `platform` in `installed_inputs` to `"windows"` or `"linux"` and supply that platform's artifact ID. The other package ID is optional for this run. Omitting `platform` schedules both hosts and requires both package IDs. Separate runs require the same qualification and fixture evidence for combined acceptance.
+
+By default the requested package producers must match `source_sha`. To reuse packages from an earlier commit, include their common full commit as `packageSha` in `installed_inputs`. The job compares it with the dispatch commit in the same repository. It accepts only changes to the CV validation workflow, `installed-inputs.mjs`, `installed-inputs.test.mjs`, and this document. The source receipt records both commits and the changed paths.
 
 Each artifact must come from a manual SceneWorks run. Use the independent qualification run's exact artifact, including its frozen model decision, corpus and category counts. The dispatch checks those counts against the launch targets and uses the corpus manifest committed at the tested revision.
 

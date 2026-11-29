@@ -454,7 +454,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        os: [ubuntu-22.04, windows-2022]
+        os: ${{ fromJSON('{"both":["ubuntu-22.04","windows-2022"],"linux":["ubuntu-22.04"],"windows":["windows-2022"]}')[fromJSON(inputs.installed_inputs || '{}').platform || 'both'] }}
     runs-on: ${{ matrix.os }}
     timeout-minutes: 60
     steps:

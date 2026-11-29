@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import test from "node:test";
-import { packageChanges, resolveSource, verifyGate } from "./installed-inputs.mjs";
+import { packageChanges, resolveInstalledPackage, resolveSource, verifyGate } from "./installed-inputs.mjs";
 
 const revision = "a".repeat(40);
 const hash = "b".repeat(64);
@@ -22,6 +22,37 @@ test("source must belong to the exact same-repo manual run and commit", async ()
   artifact.expired = false;
   artifact.workflow_run.head_sha = "c".repeat(40);
   await assert.rejects(resolve);
+});
+
+test("installed platform selects only its exact package and default verifies both", async () => {
+  const packages = {
+    "1": { name: "sceneworks-desktop-linux", workflow: ".github/workflows/desktop-linux.yml" },
+    "2": { name: "sceneworks-desktop-windows-nsis", workflow: ".github/workflows/desktop-windows.yml" },
+  };
+  for (const [platform, id] of [["linux", "1"], ["windows", "2"]]) {
+    const calls = [];
+    const resolve = async (artifactId, sha) => {
+      calls.push(artifactId);
+      assert.equal(sha, revision);
+      assert.ok(packages[artifactId], "missing package artifact");
+      return packages[artifactId];
+    };
+    assert.deepEqual(await resolveInstalledPackage({ platform, [platform]: id }, platform, revision, resolve), packages[id]);
+    assert.deepEqual(calls, [id]);
+    calls.length = 0;
+    assert.deepEqual(await resolveInstalledPackage({ linux: "1", windows: "2" }, platform, revision, resolve), packages[id]);
+    assert.deepEqual(calls, ["1", "2"]);
+    await assert.rejects(resolveInstalledPackage({ [platform]: id }, platform, revision, resolve), /missing package/);
+    await assert.rejects(resolveInstalledPackage({ platform }, platform, revision, resolve), /missing package/);
+    await assert.rejects(resolveInstalledPackage({ platform, [platform]: id === "1" ? "2" : "1" }, platform, revision, resolve));
+  }
+});
+
+test("installed dispatch rejects invalid selections and platform mismatches before package lookup", async () => {
+  for (const platform of ["macos", "both", "Windows", "", null, {}, ["linux"]]) {
+    await assert.rejects(resolveInstalledPackage({ platform }, "linux", revision, assert.fail), /expected platform/);
+  }
+  await assert.rejects(resolveInstalledPackage({ platform: "windows" }, "linux", revision, assert.fail), /differs from the runner/);
 });
 
 const dispatchSha = "c".repeat(40);

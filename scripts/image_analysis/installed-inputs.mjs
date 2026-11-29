@@ -75,6 +75,25 @@ export async function packageChanges(packageSha, sourceSha, readRepository) {
   return paths;
 }
 
+export async function resolveInstalledPackage(request, platform, packageSha, resolveArtifact) {
+  if (platform === "macos") {
+    const app = await resolveArtifact(request.macos, packageSha);
+    assert.equal(app.workflow, ".github/workflows/cv-provider-validation.yml");
+    assert.equal(app.name, `macos-acceptance-app-${app.runId}-${app.attempt}`);
+    return app;
+  }
+  const platforms = request.platform === undefined ? ["linux", "windows"] : [request.platform];
+  assert.ok(platforms.every(name => name === "linux" || name === "windows"), "expected platform windows or linux");
+  assert.ok(platforms.includes(platform), "installed dispatch platform differs from the runner");
+  const packages = await Promise.all(platforms.map(async name => {
+    const app = await resolveArtifact(request[name], packageSha);
+    assert.equal(app.workflow, `.github/workflows/desktop-${name}.yml`);
+    assert.equal(app.name, name === "linux" ? "sceneworks-desktop-linux" : "sceneworks-desktop-windows-nsis");
+    return app;
+  }));
+  return packages[platforms.indexOf(platform)];
+}
+
 async function metadata() {
   const { INSTALLED_INPUTS, SOURCE_SHA, INFERENCE_SHA, GITHUB_REPOSITORY, GITHUB_SHA, RUNNER_OS } = process.env;
   const request = JSON.parse(INSTALLED_INPUTS);
@@ -94,24 +113,8 @@ async function metadata() {
   const platform = { Windows: "windows", Linux: "linux", macOS: "macos" }[RUNNER_OS];
   assert.ok(platform);
   const resolveArtifact = (id, sha) => resolveSource(id, sha, readApi, GITHUB_REPOSITORY);
-  async function resolvePackage() {
-    if (platform === "macos") {
-      const app = await resolveArtifact(request.macos, packageSha);
-      assert.equal(app.workflow, ".github/workflows/cv-provider-validation.yml");
-      assert.equal(app.name, `macos-acceptance-app-${app.runId}-${app.attempt}`);
-      return app;
-    }
-    const [linux, windows] = await Promise.all([
-      resolveArtifact(request.linux, packageSha), resolveArtifact(request.windows, packageSha),
-    ]);
-    assert.equal(linux.workflow, ".github/workflows/desktop-linux.yml");
-    assert.equal(linux.name, "sceneworks-desktop-linux");
-    assert.equal(windows.workflow, ".github/workflows/desktop-windows.yml");
-    assert.equal(windows.name, "sceneworks-desktop-windows-nsis");
-    return platform === "windows" ? windows : linux;
-  }
   const [app, e4, fixture] = await Promise.all([
-    resolvePackage(),
+    resolveInstalledPackage(request, platform, packageSha, resolveArtifact),
     resolveArtifact(request.e4, request.e4Sha),
     resolveArtifact(request.fixture, request.fixtureSha),
   ]);
