@@ -1596,6 +1596,12 @@ pub(crate) async fn create_training_dataset_batch_describe_job(
     if let Some(tier) = tier {
         job_payload.insert("variant".to_owned(), json!(tier));
     }
+    // A full describe starts a new table, even if it stops before its first result. Persist
+    // that boundary with the job so reopening cannot fill gaps from an earlier model/run.
+    // Subset retries, condensing and measuring keep the current table's other rows.
+    if payload.item_ids.is_none() && condense_rows.is_none() {
+        job_payload.insert("resetPreviousResults".to_owned(), json!(true));
+    }
     if let Some(prompt) = prompt.filter(|_| condense_rows.is_none()) {
         job_payload.insert("prompt".to_owned(), json!(prompt));
     }

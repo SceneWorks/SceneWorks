@@ -121,6 +121,7 @@ async fn batch_describe_job_enqueues_every_image_with_the_vision_captioner_by_de
     assert_eq!(payload["kind"], "dataset_batch_describe");
     assert_eq!(payload["model"], VISION_CAPTIONER_REPO);
     assert_eq!(payload["reviewMode"], "fast");
+    assert_eq!(payload["resetPreviousResults"], true);
     assert_eq!(payload["datasetId"], dataset_id.as_str());
     assert_eq!(payload["datasetName"], "Describe set");
     assert!(
@@ -189,6 +190,7 @@ async fn batch_describe_subset_keeps_dataset_order_and_carries_the_custom_prompt
     .await;
     assert_eq!(status, StatusCode::CREATED, "{job}");
     assert_eq!(job["payload"]["prompt"], "Describe only the clothing.");
+    assert!(job["payload"].get("resetPreviousResults").is_none());
     let ids: Vec<_> = job["payload"]["items"]
         .as_array()
         .unwrap()
@@ -527,6 +529,8 @@ async fn batch_describe_jobs_list_the_datasets_runs_newest_first() {
         .map(|job| job["id"].clone())
         .collect();
     assert_eq!(ids, vec![second["id"].clone(), first["id"].clone()]);
+    assert_eq!(jobs[0]["payload"]["resetPreviousResults"], true);
+    assert!(jobs[1]["payload"].get("resetPreviousResults").is_none());
 
     // Only the unfinished job: the canceled one is left out.
     let (status, unfinished) = request(
@@ -1421,6 +1425,7 @@ async fn batch_describe_fit_to_carries_the_targets_catalog_entry() {
     assert_eq!(status, StatusCode::CREATED, "{job}");
     let payload = &job["payload"];
     assert_eq!(payload["condenseOnly"], true);
+    assert!(payload.get("resetPreviousResults").is_none());
     assert_eq!(payload["fitTo"], "krea_2_raw");
     assert!(payload.get("prompt").is_none());
     let items = payload["items"].as_array().unwrap();
@@ -1462,6 +1467,7 @@ async fn batch_describe_fit_to_carries_the_targets_catalog_entry() {
     .await;
     assert_eq!(status, StatusCode::CREATED, "{job}");
     assert_eq!(job["payload"]["measureOnly"], true);
+    assert!(job["payload"].get("resetPreviousResults").is_none());
     assert!(job["payload"].get("condenseOnly").is_none());
     assert_eq!(job["payload"]["items"][0]["condensedText"], "woman_1 sits.");
 }

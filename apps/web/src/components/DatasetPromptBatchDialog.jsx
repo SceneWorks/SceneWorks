@@ -13,6 +13,7 @@ import { QWEN38_MODEL_ID, QWEN38_MODEL_REPO, QWEN38_TIERS } from "../qwen38Utili
 import { useAppContext } from "../context/AppContext.js";
 import { trainingApi } from "../api/trainingResources.js";
 import { jobsApi } from "../api/jobsResources.js";
+import { promptBatchesRequest } from "../api/scopedCatalogs.js";
 import { abortableDelay } from "../pollJob.js";
 import { isAbortError } from "../api.js";
 import { errorMessage } from "../errorMessage.js";
@@ -32,6 +33,7 @@ import { serializePromptBatchExport } from "../promptBatchIO.js";
 import { saveExportFile } from "../saveExportFile.js";
 import { promptBudget } from "../styleComposer.js";
 import { appConfirm } from "../appConfirm.jsx";
+import { presetNameTaken } from "../presetUtils.js";
 import { issue, summarize } from "../validation/issues.js";
 import { ValidationSummary, invalidProps } from "../validation/Validation.jsx";
 
@@ -49,7 +51,8 @@ import { ValidationSummary, invalidProps } from "../validation/Validation.jsx";
 //
 // The table is rebuilt from the dataset's earlier describe jobs whenever the dialog opens, so closing
 // it, saving, or a restart that interrupts a run never loses finished descriptions: each image gets
-// its newest successful result, and a job that is still running is monitored again.
+// its newest successful result since the last full describe, and a job that is still running
+// within that history is monitored again.
 
 const loopDescriber = {
   id: LOOP_UTILITY_ID, repo: LOOP_UTILITY_REPO, label: LOOP_UTILITY_NAME,
@@ -278,9 +281,10 @@ export function resultMatchesImage(item, source, image) {
 }
 
 // Rebuild the table from a dataset's earlier describe jobs, newest first, each `{ model, variant,
-// items, sources }` (`sources`: the job's payload entries by item id). Each current dataset image gets
+// items, sources, resetPreviousResults }` (`sources`: the job's payload entries by item id). Each current dataset image gets
 // its newest successful result for its current pixels, or its newest flagged one when no run
-// described it. Results for removed or changed images are left out.
+// described it. Results for removed or changed images are left out. A full describe discards all
+// earlier results, including successes for images the new run has not reached yet.
 export function restoreDescribeRows(runs, datasetItems) {
   const images = new Map((datasetItems ?? []).map((image) => [image.id, image]));
   const restored = new Map();
@@ -290,18 +294,19 @@ export function restoreDescribeRows(runs, datasetItems) {
       const current = restored.get(item.itemId);
       if (!current || (current.failed && !item.failed)) restored.set(item.itemId, rowFromResultItem(item, run.model, run.variant));
     }
+    if (run?.resetPreviousResults) break;
   }
   return mergeDescribeRows([...restored.values()], [], (datasetItems ?? []).map((image) => image.id));
 }
 
-// The saved global prompt batch a new save would collide with: same name, ignoring case and
-// surrounding spaces. Saving again under that name replaces it instead of failing.
+// Prompt batches share preset storage's name/id rules. A different display name can still
+// collide with the id derived from it (e.g. spaces vs dashes).
 export function promptBatchNamed(batches, name) {
   const wanted = name.trim().toLowerCase();
   if (!wanted) return null;
   return (
     (batches ?? []).find(
-      (batch) => (batch?.scope ?? "global") === "global" && String(batch?.name ?? "").trim().toLowerCase() === wanted,
+      (batch) => (batch?.scope ?? "global") === "global" && presetNameTaken(name, [batch]),
     ) ?? null
   );
 }
@@ -482,7 +487,6 @@ export function DatasetPromptBatchDialog({ dataset, dirty = false, renderThumbna
     createModelDownloadJob,
     jobAction,
     setActiveView,
-    promptBatches = [],
     createPromptBatch,
     updatePromptBatch,
     sendPromptBatchToImage,
@@ -843,7 +847,7 @@ export function DatasetPromptBatchDialog({ dataset, dirty = false, renderThumbna
       try {
         // Read runs newest first, a page of the history at a time, so a newer result always
         // wins. Stop once every image has a current successful result, but never before the
-        // active job is read (its count seeds polling).
+        // active job is read (its count seeds polling), or a full describe resets the history.
         const images = new Map(datasetItems.map((image) => [image.id, image]));
         const missing = new Set(images.keys());
         const runs = [];
@@ -906,7 +910,11 @@ export function DatasetPromptBatchDialog({ dataset, dirty = false, renderThumbna
             variant: entry.result?.variant ?? entry.payload?.variant ?? null,
             items,
             sources,
+            resetPreviousResults: entry.payload?.resetPreviousResults === true,
           });
+          // Never restore or resume jobs before the last full describe, even when that run
+          // stopped with zero results. Newer subset/condense jobs still merge with this run.
+          if (entry.payload?.resetPreviousResults === true) break;
           if (activeRead && !missing.size) break;
         }
         if (signal.aborted) return;
@@ -1165,13 +1173,16 @@ export function DatasetPromptBatchDialog({ dataset, dirty = false, renderThumbna
     setSaveError("");
     try {
       const body = payload();
-      const existing = typeof updatePromptBatch === "function" ? promptBatchNamed(promptBatches, body.name) : null;
+      // Training Studio does not hydrate the Image Studio prompt-batch catalog. Read the
+      // current global catalog explicitly, without project entries that can shadow its ids.
+      const batches = await promptBatchesRequest(null, token, {}, { scope: "global" });
+      const existing = typeof updatePromptBatch === "function" ? promptBatchNamed(batches, body.name) : null;
       if (existing) {
         const replace = await appConfirm({
           title: `Replace “${existing.name}”?`,
           message: `A prompt batch named “${existing.name}” already exists. Replace its prompts with these ${body.prompts.length}, or keep it and change the name.`,
           confirmLabel: "Replace",
-          cancelLabel: "Keep it",
+          cancelLabel: "Use a new name",
           tone: "danger",
         });
         if (!replace) return;
@@ -1574,7 +1585,15 @@ export function DatasetPromptBatchDialog({ dataset, dirty = false, renderThumbna
           <div className="dataset-prompt-batch-save">
             <label>
               Prompt batch name
-              <input onChange={(event) => setBatchName(event.target.value)} value={batchName} />
+              <input
+                disabled={saving}
+                onChange={(event) => {
+                  setBatchName(event.target.value);
+                  setSavedBatch(null);
+                  setSaveError("");
+                }}
+                value={batchName}
+              />
             </label>
             {saveError ? <p className="inline-warning" role="alert">{saveError}</p> : null}
             {unfitted.length ? (
