@@ -56,6 +56,8 @@ sceneworks-gen-core-train = { git = "https://github.com/SceneWorks/inference", r
 sceneworks-gen-core-moss-image = { git = "https://github.com/SceneWorks/inference", rev = "77f6970b837c4fbf5f96fe2ac529f02163b87a20" }
 # Default-off native execution receipts for the API's CPU-only integration witness.
 sceneworks-gen-core-testkit = { git = "https://github.com/SceneWorks/inference", rev = "77f6970b837c4fbf5f96fe2ac529f02163b87a20", optional = true }
+# Original raster decoding and pure pixel diagnostics for AI image analysis.
+sceneworks-image-quality = { path = "../sceneworks-image-quality" }
 serde = { workspace = true }
 serde_json = { workspace = true }
 sha2 = { workspace = true }
@@ -77,11 +79,6 @@ tower = { workspace = true }
 # Dev-only stdout subscriber so the residency/fit-gate tests can surface their `tracing::info!`
 # events under --nocapture (e.g. `mlx_sequential_residency_selected`). sc-10863.
 tracing-subscriber = { workspace = true }
-# sc-6541 closed-loop study: the LoRA eval harness (test-only, tests/studies/lora_eval_harness.rs) reuses
-# the canonical Dataset Doctor blur measurement (`scalars_from_image(..).blur_variance`) for the
-# output-sharpness Y axis. GPU-free path crate (image/imageproc/core), builds anywhere; dev-only
-# so it never enters the worker binary.
-sceneworks-image-quality = { path = "../sceneworks-image-quality" }
 
 [features]
 # Opt-in test seams, enabled by no runtime bundle or ordinary worker build: synthetic CPU import

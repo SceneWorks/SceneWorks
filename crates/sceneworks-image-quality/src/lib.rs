@@ -24,6 +24,9 @@ use sceneworks_core::dataset_quality::{
     QualityFlag, ReadinessDistributions, Severity, Tier0Scalars, Tier0Thresholds, Tier1Evaluation,
 };
 
+/// Original-raster decode and detector-independent forensic diagnostics.
+pub mod forensics;
+
 /// One-tap pixel-rewriting fixes (sc-6539 smart-crop + EXIF-strip).
 pub mod transform;
 
