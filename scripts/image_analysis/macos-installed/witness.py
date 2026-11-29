@@ -15,6 +15,7 @@ import time
 from urllib.request import ProxyHandler, Request, build_opener
 from uuid import uuid4
 
+from ax_broker import Channel
 from launch import sha256
 
 FLOWS = (
@@ -165,9 +166,13 @@ def runtime(seed=False):
         for model in spec["models"]:
             verified_file(hf, Path(model["path"]).relative_to("cache/huggingface"), model["sha256"])
     ax = [env["SCENEWORKS_TEST_AX"], env["SCENEWORKS_TEST_PID"], env["SCENEWORKS_TEST_APP"]]
+    broker_run = env.get("SCENEWORKS_TEST_AX_BROKER")
+    broker = Channel(Path(broker_run)) if broker_run else None
 
-    def ui(*args):
-        return subprocess.check_output([*ax, *args], text=True, timeout=20)
+    def ui_dump():
+        if broker:
+            return broker.request("dump", pid=int(ax[1]))
+        return subprocess.check_output([*ax, "dump"], text=True, timeout=20)
 
     def request(route, data=None, headers=None, png=False):
         assert route.startswith("/api/v1/")
@@ -192,10 +197,9 @@ def runtime(seed=False):
     if seed:
         projects = request("/api/v1/projects")
         if not projects:
-            ui("wait", "AXButton", "Create workspace")
-            ui("set", "AXTextField", "Workspace name", "Installed image analysis")
-            ui("press", "AXButton", "Create workspace")
-            projects = wait_for(lambda: request("/api/v1/projects"), 12, "workspace creation")
+            project = request("/api/v1/projects", json.dumps({"name": "Installed image analysis"}).encode(),
+                              {"Content-Type": "application/json"})
+            projects = [project]
         assert len(projects) == 1
         project = projects[0]["id"]
         route = f"/api/v1/projects/{project}/assets"
@@ -257,7 +261,7 @@ def runtime(seed=False):
                     return request_file.is_file()
 
                 wait_for(capture_requested, 150, f"operator checkpoint {name}")
-                tree = ui("dump")
+                tree = ui_dump()
                 assert len(jobs()) == index - 1, f"{label} was submitted while capturing its native checkpoint"
                 dump_file = evidence / f"checkpoint-{name}.txt"
                 dump_file.write_text(tree)
@@ -313,7 +317,7 @@ def runtime(seed=False):
                 diagnostics[kind] = {"dimensions": dimensions, "sha256": hashlib.sha256(png).hexdigest()}
 
             def view():
-                tree = ui("dump")
+                tree = ui_dump()
                 if (INTERPRETATION[result["interpretation"]] not in tree or
                     spec["detectorVersion"] not in tree or "AI evidence score" not in tree or
                     f"{score:.1f}".rstrip("0").rstrip(".") not in tree):

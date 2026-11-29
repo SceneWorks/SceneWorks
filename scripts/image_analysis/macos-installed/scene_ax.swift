@@ -52,7 +52,7 @@ if args == ["--preflight"] {
     exit(0)
 }
 guard args.count >= 3, let pid = Int32(args[0]) else {
-    fail("Usage: scene_ax PID /absolute/Task.app dump|wait|press|set|front [arguments]")
+    fail("Usage: scene_ax PID /absolute/Task.app dump|dump-web|wait|press|set|front [arguments]")
 }
 guard AXIsProcessTrusted() else { fail("Accessibility permission is unavailable to this process") }
 let expected = URL(fileURLWithPath: args[1]).resolvingSymlinksInPath().standardizedFileURL.path
@@ -67,23 +67,28 @@ if args[2] == "front" {
 let root = AXUIElementCreateApplication(pid)
 _ = AXUIElementSetMessagingTimeout(root, 0.5)
 
-func entries() -> [Entry] {
+func entries(webOnly: Bool = false) -> [Entry] {
     let windows = attribute(root, kAXWindowsAttribute) as? [AXUIElement] ?? []
-    var stack = windows.reversed().map { ($0, 0) }
+    var stack = windows.reversed().map { ($0, 0, false) }
     var output: [Entry] = []
-    while let (element, depth) = stack.popLast(), output.count < 1600 {
-        output.append(Entry(element, depth: depth))
-        if depth < 26 {
+    while let (element, depth, parentIsWeb) = stack.popLast(), output.count < 1600 {
+        let role = attribute(element, kAXRoleAttribute) as? String ?? ""
+        let isWeb = parentIsWeb || role == "AXWebArea"
+        if !webOnly || isWeb {
+            output.append(Entry(element, depth: depth))
+        }
+        // The trusted broker exports only WebKit content. Do not walk the native file panel.
+        if depth < 26 && (!webOnly || isWeb || ["AXWindow", "AXGroup", "AXScrollArea", "AXSplitGroup"].contains(role)) {
             let children = attribute(element, kAXChildrenAttribute) as? [AXUIElement] ?? []
-            stack.append(contentsOf: children.reversed().map { ($0, depth + 1) })
+            stack.append(contentsOf: children.reversed().map { ($0, depth + 1, isWeb) })
         }
     }
     return output
 }
 
 switch args[2] {
-case "dump":
-    for entry in entries() {
+case "dump", "dump-web":
+    for entry in entries(webOnly: args[2] == "dump-web") {
         // WebKit exposes ARIA pressed buttons as check boxes in the native tree.
         let toggleRoles = [kAXCheckBoxRole, kAXRadioButtonRole, "AXToggleButton"]
         let value = toggleRoles.contains(entry.role)

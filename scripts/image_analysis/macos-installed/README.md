@@ -6,6 +6,14 @@ The `installed_inputs` JSON requires `macos` with the package **artifact ID**, a
 
 For approved scoring, set `build_only=false` and use the primary macOS console runner. The existing `signing` label places the job there. The job uses read-only permissions and no release credentials. It needs a logged-in graphical session and an already authorized Accessibility context. It fails if those are unavailable.
 
+If the Actions service lacks direct Accessibility trust, set `installed_inputs.macosAxBroker` to `true` before dispatch. From the trusted console and reviewed checkout, start this command against the exact run and attempt shown by Actions:
+
+```sh
+python3.12 -B scripts/image_analysis/macos-installed/ax_broker.py "$RUN_ROOT"
+```
+
+`RUN_ROOT` is the absolute runner-owned `cv-macos-installed-<run>-<attempt>` directory. The runner waits for the local broker for up to four minutes. The broker requires the existing console trust, independently compiles its read-only helper, authenticates the Unix peer and observes only the WebView subtree of the exact claimed PID and verified copy from that run. Finish normal CUA navigation in the task bundle. The broker exits and removes its socket when the launcher finishes, or at its bounded deadline.
+
 The first isolated launch creates the test workspace and imports the two exact fixtures. The launcher stops that process group and starts the same app and task profile again so the WebView reads the populated catalog on startup. The run prints the path to `installed-evidence/native/operator.json` for this second launch. Select its copied app path in the native UI driver and match the loopback origin against its WebView URL. At each checkpoint, leave the named surface visible and create the `capture-<checkpoint>` file beside `operator.json`. Wait for the runner to write `ready-<checkpoint>.json` before taking the next action.
 
 1. Open the paired image in the Advanced Library fullscreen preview and choose Original. Request `1-source`, then click **Analyze for AI**.

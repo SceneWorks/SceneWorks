@@ -10,11 +10,14 @@ import pwd
 import re
 import shutil
 import signal
+import stat
 import subprocess
 import sys
 import tempfile
 import time
 from urllib.request import ProxyHandler, build_opener
+
+from ax_broker import Channel, owned
 
 
 def sha256(path):
@@ -98,6 +101,7 @@ def main():
     parser.add_argument("--models", type=Path, help="Source of the installed detector records in the task data_dir/models tree")
     parser.add_argument("--steps", type=Path, help="Optional test executable. Without it, only health/worker/AX preflight runs.")
     parser.add_argument("--seed", action="store_true", help="Run the steps executable's seed subcommand in a preceding isolated launch")
+    parser.add_argument("--ax-broker", type=Path, help="Exact owner-only workflow run directory for a trusted read-only AX console broker")
     args = parser.parse_args()
     if args.seed and not args.steps:
         parser.error("--seed requires --steps")
@@ -108,8 +112,17 @@ def main():
     evidence.mkdir(parents=True, exist_ok=False)
     swift_source = Path(__file__).with_name("scene_ax.swift")
     real_home = pwd.getpwuid(os.getuid()).pw_dir
-    root = Path(tempfile.mkdtemp(prefix="sw385-", dir="/private/tmp"))  # dev-host: allow-path APFS GUI sandbox outside the personal home
+    broker = Channel(args.ax_broker) if args.ax_broker else None
+    if broker:
+        owned(broker.run, stat.S_ISDIR, 0o700)
+        if app_source != broker.staged_app or evidence != broker.run / "installed-evidence/native":
+            parser.error("AX broker requires the app and evidence from the exact workflow run")
+        root = broker.profile
+        root.mkdir(mode=0o700)
+    else:
+        root = Path(tempfile.mkdtemp(prefix="sw385-", dir="/private/tmp"))  # dev-host: allow-path APFS GUI sandbox outside the personal home
     desktop_stopped = True
+    broker_open = False
     try:
         app = root / app_source.name
         subprocess.run(["/usr/bin/ditto", str(app_source), str(app)], check=True)
@@ -149,10 +162,16 @@ def main():
                     "HF_HUB_OFFLINE": "1", "TRANSFORMERS_OFFLINE": "1", "SCENEWORKS_RUST_WORKER_GPU_ID": "cpu",
                     "SCENEWORKS_UTILITY_WORKERS": "1", "SCENEWORKS_DISABLE_MODEL_SIZE_ESTIMATE": "true"})
         ax = root / "scene_ax"
-        local_source = root / "scene_ax.swift"
-        local_source.write_bytes(swift_source.read_bytes())
-        subprocess.run(["/usr/bin/xcrun", "swiftc", str(local_source), "-o", str(ax)], check=True)
-        subprocess.run([str(ax), "--preflight"], check=True)
+        if broker:
+            broker.directory.mkdir(mode=0o700)
+            broker_open = True
+            print(f"Waiting up to 240 seconds for trusted AX broker at {broker.directory}", flush=True)
+            print(broker.request("preflight", wait=240).strip(), flush=True)
+        else:
+            local_source = root / "scene_ax.swift"
+            local_source.write_bytes(swift_source.read_bytes())
+            subprocess.run(["/usr/bin/xcrun", "swiftc", str(local_source), "-o", str(ax)], check=True)
+            subprocess.run([str(ax), "--preflight"], check=True)
 
         def session(phase, step_args):
             nonlocal desktop_stopped
@@ -163,6 +182,8 @@ def main():
                 desktop_stopped = False
                 logs = home / "Library/Logs/SceneWorks"
                 try:
+                    if broker:
+                        broker.claim(process.pid)
                     endpoint, health, workers = ready(process, logs / "api.log")
                     (phase / "ready.json").write_text(json.dumps({"pid": process.pid, "endpoint": endpoint, "health": health, "workers": workers}, indent=2))
                     scoped_curl = ["/usr/bin/sandbox-exec", "-f", str(profile), "/usr/bin/curl", "--noproxy", "*", "-fsS", "--connect-timeout", "2", "--max-time", "3"]
@@ -172,20 +193,37 @@ def main():
                     if check_external.returncode == 0 or "Operation not permitted" not in check_external.stderr:
                         raise RuntimeError("The profile did not prove local rejection of an external connection")
                     target = [str(ax), str(process.pid), str(app)]
-                    with (phase / "ax-preflight.txt").open("wb") as dump:
-                        web_area = subprocess.run([*target, "wait", "AXWebArea", "*"], stdout=dump, stderr=dump, timeout=20)
-                        subprocess.run([*target, "dump"], stdout=dump, stderr=dump, check=True, timeout=15)
-                        web_area.check_returncode()
+                    if broker:
+                        deadline = time.monotonic() + 20
+                        while time.monotonic() < deadline:
+                            tree = broker.request("dump", pid=process.pid)
+                            if any(line.lstrip().startswith("AXWebArea") for line in tree.splitlines()):
+                                break
+                            time.sleep(0.25)
+                        else:
+                            raise RuntimeError("The trusted console did not observe the task's WKWebView")
+                        (phase / "ax-preflight.txt").write_text(tree)
+                    else:
+                        with (phase / "ax-preflight.txt").open("wb") as dump:
+                            web_area = subprocess.run([*target, "wait", "AXWebArea", "*"], stdout=dump, stderr=dump, timeout=20)
+                            subprocess.run([*target, "dump"], stdout=dump, stderr=dump, check=True, timeout=15)
+                            web_area.check_returncode()
                     if args.steps:
                         test_env = {**os.environ, "SCENEWORKS_TEST_ENDPOINT": endpoint, "SCENEWORKS_TEST_PID": str(process.pid),
                                     "SCENEWORKS_TEST_APP": str(app), "SCENEWORKS_TEST_AX": str(ax),
                                     "SCENEWORKS_TEST_DATA": str(data), "SCENEWORKS_TEST_HF": str(cache),
                                     "SCENEWORKS_TEST_EVIDENCE": str(evidence)}
+                        if broker:
+                            test_env["SCENEWORKS_TEST_AX_BROKER"] = str(broker.run)
+                        else:
+                            test_env.pop("SCENEWORKS_TEST_AX_BROKER", None)
                         subprocess.run([str(args.steps.resolve(strict=True)), *step_args], env=test_env,
                                            check=True, timeout=1500)
                 finally:
                     shutdown = stop_process_group(process)
                     desktop_stopped = True
+                    if broker:
+                        broker.clear()
                     (phase / "shutdown.json").write_text(json.dumps(shutdown, indent=2) + "\n")
                     if logs.is_dir():
                         shutil.copytree(logs, phase / "native-logs")
@@ -198,6 +236,8 @@ def main():
                 logs.rename(root / "seed-logs")
         session(evidence, [])
     finally:
+        if broker_open:
+            broker.finish()
         if desktop_stopped:
             shutil.rmtree(root)
         else:

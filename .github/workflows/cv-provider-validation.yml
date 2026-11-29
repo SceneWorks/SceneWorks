@@ -874,7 +874,7 @@ jobs:
           set -euo pipefail
           test "$MAC_GO" = false
           root="$RUNNER_TEMP/cv-macos-installed-$GITHUB_RUN_ID-$GITHUB_RUN_ATTEMPT"
-          mkdir "$root"
+          mkdir -m 700 "$root"
           printf 'INSTALLED_ROOT=%s\n' "$root" >> "$GITHUB_ENV"
           PATH="/opt/homebrew/bin:/usr/local/bin:$PATH" bash scripts/select-cv-python.sh
       - name: Require authenticated package, E4 and fixture artifacts
@@ -917,6 +917,7 @@ jobs:
       - name: Check the native console and observe approved in-app analysis
         env:
           BUILD_ONLY: ${{ inputs.build_only }}
+          INSTALLED_INPUTS: ${{ inputs.installed_inputs }}
         shell: bash
         run: |
           set -euo pipefail
@@ -927,6 +928,9 @@ jobs:
           export SCENEWORKS_MACOS_INPUTS="$INSTALLED_ROOT"
           evidence="$INSTALLED_ROOT/installed-evidence/native"
           args=(--app "$INSTALLED_ROOT/macos-app/SceneWorks.app" --evidence "$evidence" --hf-home "$INSTALLED_ROOT/macos-models")
+          if [ "$(node -p 'JSON.parse(process.env.INSTALLED_INPUTS).macosAxBroker === true')" = true ]; then
+            args+=(--ax-broker "$INSTALLED_ROOT")
+          fi
           if [ "$BUILD_ONLY" = false ]; then
             args+=(--seed --steps scripts/image_analysis/macos-installed/witness.py)
           fi

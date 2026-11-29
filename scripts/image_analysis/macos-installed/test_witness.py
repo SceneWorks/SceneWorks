@@ -1,11 +1,16 @@
 """Test the macOS acceptance witness without launching a model or product app."""
+import json
 from pathlib import Path
 import select
 import signal
+import socket
 import subprocess
 import sys
+import tempfile
+import time
 import unittest
 
+from ax_broker import Channel, EXECUTABLE, receive
 from launch import group_members, stop_process_group
 from witness import checkpoint_matches
 
@@ -94,6 +99,73 @@ class TaskCleanup(unittest.TestCase):
             finally:
                 if group_members(process.pid):
                     stop_process_group(process, term_timeout=0)
+
+
+@unittest.skipUnless(sys.platform == "darwin", "native Darwin peer and process validation")
+class AxBroker(unittest.TestCase):
+    def setUp(self):
+        tmp = tempfile.TemporaryDirectory(prefix="sw385-test-console-broker-long-job-parent-")
+        self.addCleanup(tmp.cleanup)
+        root = Path(tmp.name)
+        run = root / "cv-macos-installed-991-1"
+        run.mkdir(mode=0o700)
+        self.channel = Channel(run, profiles=root)
+        self.channel.directory.mkdir(mode=0o700)
+
+    def test_denies_wrong_pid_wrong_claimed_app_and_wrong_executable(self):
+        channel = self.channel
+        with subprocess.Popen(["/bin/sleep", "30"], start_new_session=True) as process:
+            try:
+                channel.claim(process.pid)
+                with self.assertRaisesRegex(ValueError, "outside the active workflow claim"):
+                    channel.authorize(process.pid + 1)
+                claim_file = channel.directory / "claim.json"
+                claim = json.loads(claim_file.read_text())
+                claim_file.write_text(json.dumps({**claim, "app": str(channel.app.with_name("Other.app"))}))
+                with self.assertRaisesRegex(ValueError, "outside the active workflow claim"):
+                    channel.authorize(process.pid)
+                channel.claim(process.pid)
+                channel.profile.mkdir(mode=0o700)
+                (channel.app / EXECUTABLE).parent.mkdir(parents=True)
+                (channel.app / EXECUTABLE).touch()
+                channel.staged_app.mkdir(parents=True)
+                with self.assertRaisesRegex(ValueError, "outside the exact packaged app"):
+                    channel.authorize(process.pid)
+            finally:
+                process.terminate()
+
+    def test_broker_timeout_and_partial_message_deadline(self):
+        start = time.monotonic()
+        with self.assertRaisesRegex(TimeoutError, "broker unavailable"):
+            self.channel.request("preflight", wait=0.1)
+        self.assertLess(time.monotonic() - start, 2)
+        incoming, outgoing = socket.socketpair()
+        with incoming, outgoing:
+            incoming.settimeout(0.05)
+            outgoing.sendall(b'{"operation":')
+            with self.assertRaises(TimeoutError):
+                receive(incoming, 512)
+
+    def test_socket_works_with_long_path_and_is_removed_on_close(self):
+        channel = self.channel
+        self.assertGreater(len(str(channel.directory / "ax.sock")), 104)
+        commands = (
+            "from pathlib import Path; import sys; from ax_broker import Channel, serve;"
+            " serve(Channel(Path(sys.argv[1]), profiles=Path(sys.argv[2])), '/usr/bin/true', lifetime=8)"
+        )
+        cwd = Path(__file__).resolve().parent
+        with subprocess.Popen([sys.executable, "-B", "-c", commands, str(channel.run), str(channel.profile.parent)],
+                              cwd=cwd, stdout=subprocess.PIPE, text=True) as process:
+            try:
+                self.assertEqual(channel.request("preflight", wait=3), "")
+                with self.assertRaisesRegex(RuntimeError, "read-only"):
+                    channel.request("press", pid=1)
+                channel.finish()
+                self.assertEqual(process.wait(timeout=3), 0)
+                self.assertFalse((channel.directory / "ax.sock").exists())
+            finally:
+                if process.poll() is None:
+                    process.terminate()
 
 
 if __name__ == "__main__":
