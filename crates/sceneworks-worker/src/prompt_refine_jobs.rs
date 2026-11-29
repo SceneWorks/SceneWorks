@@ -1026,6 +1026,11 @@ pub(crate) async fn run_prompt_refine_job(
         // prices it beside the target and loads the target alone when it does not fit.
         block_draft.as_ref(),
     );
+    let refine_spec = if model == sceneworks_core::loop_utility::MODEL_REPO {
+        crate::loop_utility::with_mtp_head(refine_spec, &settings.data_dir, &job.payload)
+    } else {
+        refine_spec
+    };
     // SW-7202: an expansion records the source it actually loads, so its result names the tier
     // folder that ran rather than echoing the requested tier.
     let h3_expand_reply = h3_expand_reply.map(|mut reply| {
@@ -1235,6 +1240,12 @@ pub(crate) async fn run_prompt_refine_job(
                     ));
                     request
                 };
+                if engine_label == sceneworks_core::loop_utility::MODEL_REPO {
+                    (request.speculative, request.speculative_verify) =
+                        crate::qwen38_block_draft::request_speculation(Some(
+                            gen_core::core_llm::Speculative::Auto,
+                        ));
+                }
                 emit_event(
                     "prompt_refine_load_complete",
                     json!({ "jobId": job_id, "engine": engine_label }),

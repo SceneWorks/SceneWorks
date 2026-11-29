@@ -1029,6 +1029,7 @@ fn batch_review_mode_defaults_to_fast_is_recorded_and_refuses_unknown_values() {
 fn only_the_qwen38_describer_requests_auto_speculation() {
     use gen_core::core_llm::Speculative;
     assert_eq!(DescribeModel::Qwen38.speculative(), Some(Speculative::Auto));
+    assert_eq!(DescribeModel::Loop.speculative(), Some(Speculative::Auto));
     assert_eq!(DescribeModel::VisionCaptioner.speculative(), None);
     assert_eq!(DescribeModel::JoyCaption.speculative(), None);
 }

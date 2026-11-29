@@ -148,11 +148,12 @@ impl DescribeModel {
     /// SW-7200 measured it faster than MTP) and its native MTP head otherwise, and its monitor
     /// demotes either to plain decoding when it measures slower (on CUDA the q8 tier keeps MTP —
     /// t=0.4 + JSON 50.4 vs 39.4 tok/s plain — and the q4 tier drops it under the JSON
-    /// constraint). `None` keeps the backend's default for the other describers.
+    /// constraint). Loop also asks for `auto` with its admitted companion MTP head.
+    /// `None` keeps the backend's default for the other describers.
     pub(crate) fn speculative(self) -> Option<gen_core::core_llm::Speculative> {
         match self {
-            Self::Qwen38 => Some(gen_core::core_llm::Speculative::Auto),
-            Self::VisionCaptioner | Self::JoyCaption | Self::Loop => None,
+            Self::Qwen38 | Self::Loop => Some(gen_core::core_llm::Speculative::Auto),
+            Self::VisionCaptioner | Self::JoyCaption => None,
         }
     }
 
@@ -1069,6 +1070,8 @@ pub(crate) struct VisionCaptionerDescriber {
     /// The installed block draft the Qwen3.8 27B load names (SW-7204); `None` for the Vision
     /// Captioner and when no draft is installed.
     pub(crate) block_draft: Option<crate::qwen38_block_draft::BlockDraftChoice>,
+    /// The companion declared by this Loop job's frozen manifest; engine admission is optional.
+    mtp_head_source: Option<String>,
     /// What this job's generations decoded with, for the job record's `decode` block.
     pub(crate) decode: crate::qwen38_block_draft::SharedDecodeTally,
 }
@@ -1082,6 +1085,7 @@ impl VisionCaptionerDescriber {
             weights_dir,
             job_id,
             block_draft: None,
+            mtp_head_source: None,
             decode: Default::default(),
         }
     }
@@ -1191,8 +1195,9 @@ impl VisionCaptionerDescriber {
         gen_core::core_llm::LoadSpec,
         gen_core::core_llm::ModelRequirements,
     ) {
-        let (spec, requirements) =
+        let (mut spec, requirements) =
             vision_describer_load(&self.weights_dir, self.block_draft.as_ref());
+        spec.mtp_head_source = self.mtp_head_source.clone();
         let requirements = if self.model == DescribeModel::Loop {
             crate::loop_utility::requirements()
         } else {
@@ -1203,8 +1208,9 @@ impl VisionCaptionerDescriber {
 }
 
 /// One image describe request: the system and user prompts with the image, the JSON constraint,
-/// reasoning only in thorough mode, and the describer's speculative option (`product`; `auto` on Qwen3.8 27B, so
-/// the engine runs a resident block draft where it measured faster), checked linearly (SW-7204).
+/// reasoning only in thorough mode, and the describer's speculative option (`product`; `auto` on
+/// Qwen3.8 27B and Loop), checked linearly (SW-7204). The engine selects an admitted proposer and
+/// can demote it to plain decoding.
 #[cfg(native_lane)]
 #[allow(clippy::too_many_arguments)]
 pub(crate) fn describe_request(
@@ -2117,11 +2123,17 @@ pub(crate) async fn run_dataset_batch_describe_job(
                     .with_block_draft(block_draft),
             )
         }
-        DescribeModel::Loop => Box::new(VisionCaptionerDescriber::new(
-            DescribeModel::Loop,
-            crate::loop_utility::weights_dir(settings, &job.payload).await?,
-            job.id.clone(),
-        )),
+        DescribeModel::Loop => {
+            let mut describer = VisionCaptionerDescriber::new(
+                DescribeModel::Loop,
+                crate::loop_utility::weights_dir(settings, &job.payload).await?,
+                job.id.clone(),
+            );
+            describer.mtp_head_source =
+                crate::loop_utility::installed_mtp_head(&settings.data_dir, &job.payload)
+                    .map(|dir| dir.to_string_lossy().into_owned());
+            Box::new(describer)
+        }
         DescribeModel::JoyCaption => Box::new(JoyCaptionDescriber::spawn(
             resolve_app_managed_model_dir(settings, JOYCAPTION_REPO, "JoyCaption model path")?,
             job.id.clone(),
