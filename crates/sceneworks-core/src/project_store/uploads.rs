@@ -101,12 +101,8 @@ pub(super) fn normalize_image_upload(
         });
     }
     if kind.png_transcode_is_lossy() {
-        // Scene-linear HDR (sc-18790). Storing the PNG and discarding the source is right for every
-        // other transcoded format — their pixels survive the conversion — but here it would throw
-        // away the float latitude the file exists for, leaving a tone-mapped proxy and no way back.
-        // So the original bytes are stored; the browser-renderable PNG is produced on demand by the
-        // `?thumbnail=` derivative route, which already falls back to `transcode_to_png` when the
-        // `image` crate cannot decode a source. Download therefore serves the original.
+        // Scene-linear HDR (sc-18790) retains float latitude in the primary media file.
+        // The browser gets a PNG from the thumbnail route and Download serves the original.
         let (extension, mime) = kind.canonical();
         return Ok(NormalizedUpload {
             source_path: source_path.to_path_buf(),

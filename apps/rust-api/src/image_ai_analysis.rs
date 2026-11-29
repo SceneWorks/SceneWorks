@@ -191,33 +191,40 @@ pub(super) async fn create_job(
         None
     };
 
-    // Enqueue runs a blocking DB transaction. Persist first so disconnecting between commit
-    // and response cannot invalidate an accepted original. Startup reclaims abandoned inputs.
-    let retained = staged.keep();
-    let created = crate::generation::create_generation_job_with_binding_once(
-        state.clone(),
-        JobType::ImageAiAnalysis,
-        Some(project_id.clone()),
-        None,
-        payload,
-        "cpu".to_owned(),
-        (None, None, id.clone()),
-    )
-    .await;
-    match created {
-        Ok(job) => Ok((StatusCode::CREATED, Json(public_job_snapshot(job)))),
-        Err(error) => {
-            // A racing cancellation or identical replay can win the explicit-ID transaction.
-            // The ordinary store refuses the loser's different staging token. Keep the winner.
-            let _ = tokio::fs::remove_dir_all(retained).await;
-            if let Some((id, digest)) = id.zip(digest) {
-                if let Some(job) = existing_submission(&state, &id, &project_id, &digest).await? {
-                    return Ok((StatusCode::CREATED, Json(public_job_snapshot(job))));
+    // A disconnected HTTP request cannot cancel an already-started blocking SQLite commit.
+    // Let the admission task finish and either keep the input for the job or release it on
+    // rejection. Startup cleanup covers process termination during that transaction.
+    tokio::spawn(async move {
+        let retained = staged.keep();
+        let created = crate::generation::create_generation_job_with_binding_once(
+            state.clone(),
+            JobType::ImageAiAnalysis,
+            Some(project_id.clone()),
+            None,
+            payload,
+            "cpu".to_owned(),
+            (None, None, id.clone()),
+        )
+        .await;
+        match created {
+            Ok(job) => Ok((StatusCode::CREATED, Json(public_job_snapshot(job)))),
+            Err(error) => {
+                // A racing cancellation or identical replay can win the explicit-ID transaction.
+                // The ordinary store refuses the loser's different staging token. Keep the winner.
+                let _ = tokio::fs::remove_dir_all(retained).await;
+                if let Some((id, digest)) = id.zip(digest) {
+                    if let Some(job) =
+                        existing_submission(&state, &id, &project_id, &digest).await?
+                    {
+                        return Ok((StatusCode::CREATED, Json(public_job_snapshot(job))));
+                    }
                 }
+                Err(error)
             }
-            Err(error)
         }
-    }
+    })
+    .await
+    .map_err(|error| ApiError::internal(error.to_string()))?
 }
 
 pub(super) async fn get_diagnostic(
