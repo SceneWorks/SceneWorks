@@ -27,13 +27,14 @@ function fixture(gallery) {
 
 // Use the real tag-saving action and the real split providers, so swallowed API
 // errors, persisted per-asset tags, and gallery wiring are exercised together.
-function Host({ gallery, initialAssets, selectedCharacter = character, onPreview = noop }) {
+function Host({ gallery, initialAssets, selectedCharacter = character, onPreview = noop, detailAssetId }) {
   const [assets, setAssets] = useState(initialAssets);
   const [, setError] = useState("");
   const purgeAssetRef = useRef(null);
   const actions = useAssetActions({ token: "token", setAssets, setError, purgeAssetRef });
   const context = {
     activeProject: project, assets, characters: [character, otherCharacter],
+    selectedAsset: assets.find((asset) => asset.id === detailAssetId),
     imageModels: [], ...actions, setPreviewAsset: onPreview,
     setSelectedAssetId: noop, setActiveView: noop,
   };
@@ -137,6 +138,36 @@ describe("bulk asset tags and Character asset search", () => {
     await click(button("Apply tags"));
     expect(saveTags.mock.calls.map((call) => call[1])).toEqual(["a1", "a2", "a2"]);
     expect(container.querySelector(".batch-tag-outcome").getAttribute("role")).toBe("status");
+  });
+
+  it("blocks sidebar tag additions and removals while a bulk save is pending", async () => {
+    const assets = fixture("Assets");
+    const pending = deferred();
+    saveFrom(assets);
+    saveTags.mockImplementationOnce(() => pending.promise);
+    await act(async () => root.render(<Host gallery="Assets" initialAssets={assets} detailAssetId="a2" />));
+    await input(search(), "night");
+    await selectResults();
+    await click(button("Add tags"));
+    await input(tagInput(), "cinematic");
+    await click(button("Apply tags"));
+
+    const sidebarInput = container.querySelector('input[aria-label="Add asset tag"]');
+    const removeTag = container.querySelector('button[aria-label="Remove outdoors tag"]');
+    expect(sidebarInput.disabled).toBe(true);
+    expect(removeTag.disabled).toBe(true);
+    expect(container.querySelector('.asset-tag-form button[type="submit"]').disabled).toBe(true);
+    await click(removeTag);
+    // Even a programmatic submit cannot bypass the guard while saving.
+    await act(async () => container.querySelector(".asset-tag-form").dispatchEvent(new Event("submit", { bubbles: true, cancelable: true })));
+    expect(saveTags.mock.calls.map((call) => call[1])).toEqual(["a1"]);
+
+    await act(async () => pending.resolve({ ...assets[0], tags: ["portrait", "cinematic"] }));
+    expect(saveTags.mock.calls.map((call) => call[1])).toEqual(["a1", "a2"]);
+    expect(sidebarInput.disabled).toBe(false);
+    expect(removeTag.disabled).toBe(false);
+    expect(container.querySelector('.asset-tag-form button[type="submit"]').disabled).toBe(false);
+    expect(saveTags.mock.calls[1][3].body).toBe(JSON.stringify({ tags: ["night", "outdoors", "cinematic"] }));
   });
 
   it("searches character asset names, prompts and tags, and keeps preview navigation inside the results", async () => {

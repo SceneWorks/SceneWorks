@@ -235,7 +235,7 @@ function RatingControl({ asset, updateAssetStatus }) {
   );
 }
 
-function AssetTags({ asset, availableTags = [], updateAssetTags = () => {} }) {
+function AssetTags({ asset, availableTags = [], updateAssetTags = () => {}, disabled = false }) {
   const [draft, setDraft] = React.useState("");
   const suggestionsId = React.useId();
   const tags = Array.isArray(asset.tags) ? asset.tags : [];
@@ -243,6 +243,7 @@ function AssetTags({ asset, availableTags = [], updateAssetTags = () => {} }) {
 
   function submit(event) {
     event.preventDefault();
+    if (disabled) return;
     const tag = normalizeTagInput(draft);
     if (!tag || tags.includes(tag)) {
       setDraft("");
@@ -259,7 +260,7 @@ function AssetTags({ asset, availableTags = [], updateAssetTags = () => {} }) {
           tags.map((tag) => (
             <span className="asset-tag" key={tag}>
               {tag}
-              <button aria-label={`Remove ${tag} tag`} onClick={() => updateAssetTags(asset, tags.filter((item) => item !== tag))} type="button">
+              <button aria-label={`Remove ${tag} tag`} disabled={disabled} onClick={() => updateAssetTags(asset, tags.filter((item) => item !== tag))} type="button">
                 Remove
               </button>
             </span>
@@ -271,6 +272,7 @@ function AssetTags({ asset, availableTags = [], updateAssetTags = () => {} }) {
       <form className="asset-tag-form" onSubmit={submit}>
         <input
           aria-label="Add asset tag"
+          disabled={disabled}
           list={suggestionsId}
           onChange={(event) => setDraft(event.target.value)}
           placeholder="Add tag"
@@ -281,7 +283,7 @@ function AssetTags({ asset, availableTags = [], updateAssetTags = () => {} }) {
             <option key={tag} value={tag} />
           ))}
         </datalist>
-        <button type="submit">Add</button>
+        <button disabled={disabled} type="submit">Add</button>
       </form>
     </div>
   );
@@ -662,6 +664,7 @@ export function AssetDetail({
   onMoveToCharacter,
   updateAssetStatus,
   updateAssetTags,
+  tagEditingDisabled = false,
   availableTags,
   vqaEnabled = false,
   vqaEntries = [],
@@ -696,7 +699,7 @@ export function AssetDetail({
       )}
       <h3>{asset.displayName}</h3>
       <p>{asset.recipe?.prompt ?? "No prompt"}</p>
-      <AssetTags asset={asset} availableTags={availableTags} updateAssetTags={updateAssetTags} />
+      <AssetTags asset={asset} availableTags={availableTags} updateAssetTags={updateAssetTags} disabled={tagEditingDisabled} />
       <RatingControl asset={asset} updateAssetStatus={updateAssetStatus} />
       <CharacterAssetLinker asset={asset} characters={characters} onMoveToCharacter={onMoveToCharacter} />
       <div className="detail-actions">
