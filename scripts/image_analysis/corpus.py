@@ -25,6 +25,7 @@ import zlib
 REPOSITORY = Path(__file__).resolve().parents[2]
 PILOT = Path(__file__).with_name("corpus-pilot.json")
 QUALIFICATION = Path(__file__).with_name("corpus-qualification.json")
+CONFIRMATION = Path(__file__).with_name("corpus-confirmation.json")
 HUMAN_CATEGORIES = {"camera", "illustration", "screenshot", "cgi", "edited"}
 CATEGORIES = HUMAN_CATEGORIES | {"sceneworks", "generated"}
 SPLITS = {"calibration", "test"}
@@ -41,10 +42,10 @@ def digest(data):
 
 
 def validate(manifest, qualification):
-    confirmation = qualification and manifest.get("scope") == "confirmation"
+    confirmation = qualification and manifest.get("scope") in {"confirmation", "robust-confirmation"}
     expected_scope = "qualification" if qualification else "pilot"
     if confirmation:
-        expected_scope = "confirmation"
+        expected_scope = manifest["scope"]
     if manifest.get("schema") != 1 or manifest.get("scope") != expected_scope:
         raise ValueError(f"expected a schema 1 {expected_scope} source manifest")
     splits = {"test"} if confirmation else SPLITS
@@ -117,6 +118,28 @@ def validate_confirmation_separation(confirmation, prior_manifests):
         for field in fields:
             if entry.get(field) in used[field]:
                 raise ValueError(f"confirmation image {entry['id']} overlaps prior data by {field}")
+
+
+def validate_prompt_separation(confirmation, prior_manifests):
+    prior_groups = {entry["group"] for manifest in prior_manifests for entry in manifest["images"]
+                    if entry["category"] == "generated"}
+    registry = confirmation["prior_prompt_sha256"]
+    if registry.keys() != prior_groups or any(value is not None and not SHA256.fullmatch(value)
+                                               for value in registry.values()):
+        raise ValueError("prior prompt registry must cover all prior generated groups")
+    used = {digest for digest in registry.values() if digest is not None}
+    for entry in confirmation["images"]:
+        if entry["category"] != "generated":
+            continue
+        source = entry["source"]
+        prompt_hash = source.get("prompt_sha256")
+        if prompt_hash is None:
+            if source.get("prompt_identity") != "unavailable" or source.get("prompt_id") is not None:
+                raise ValueError(f"unavailable prompt identity must be explicit for {entry['id']}")
+            continue
+        if not source.get("prompt_id") or not SHA256.fullmatch(prompt_hash) or prompt_hash in used:
+            raise ValueError(f"invalid or overlapping known prompt for {entry['id']}")
+        used.add(prompt_hash)
 
 
 def get_bytes(url, byte_range=None):
@@ -327,9 +350,13 @@ def main():
     validate(manifest, args.manifest is not None)
     if args.manifest is not None:
         pilot = json.loads(PILOT.read_text(encoding="utf-8"))
-        if manifest["scope"] == "confirmation":
+        if manifest["scope"] in {"confirmation", "robust-confirmation"}:
             development = json.loads(QUALIFICATION.read_text(encoding="utf-8"))
-            validate_confirmation_separation(manifest, (pilot, development))
+            prior = (pilot, development)
+            if manifest["scope"] == "robust-confirmation":
+                prior += (json.loads(CONFIRMATION.read_text(encoding="utf-8")),)
+                validate_prompt_separation(manifest, prior)
+            validate_confirmation_separation(manifest, prior)
         else:
             validate_pilot_separation(manifest, pilot)
     workdir = args.workdir.resolve()

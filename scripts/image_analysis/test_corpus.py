@@ -62,6 +62,25 @@ class CorpusTests(unittest.TestCase):
         with self.assertRaisesRegex(ValueError, "invalid category, split or SHA-256"):
             corpus.validate(confirmation, True)
 
+    def test_robust_confirmation_uses_all_prior_manifests_and_rejects_known_prompt_overlap(self):
+        path = Path(__file__).with_name("corpus-robust-confirmation.json")
+        confirmation = json.loads(path.read_text(encoding="utf-8"))
+        previous = json.loads(corpus.CONFIRMATION.read_text(encoding="utf-8"))
+        prior = (self.pilot, self.qualification, previous)
+        corpus.validate(confirmation, True)
+        corpus.validate_confirmation_separation(confirmation, prior)
+        corpus.validate_prompt_separation(confirmation, prior)
+
+        missing_record = copy.deepcopy(confirmation)
+        _, existing_hash = missing_record["prior_prompt_sha256"].popitem()
+        with self.assertRaisesRegex(ValueError, "prior prompt registry must cover all"):
+            corpus.validate_prompt_separation(missing_record, prior)
+
+        published = next(row for row in confirmation["images"] if row["source"].get("prompt_sha256"))
+        published["source"]["prompt_sha256"] = existing_hash
+        with self.assertRaisesRegex(ValueError, "overlapping known prompt"):
+            corpus.validate_prompt_separation(confirmation, prior)
+
     def test_source_hash_is_checked_before_writing_output(self):
         entry = copy.deepcopy(next(row for row in self.pilot["images"] if row["category"] == "sceneworks"))
         with tempfile.TemporaryDirectory() as directory:
