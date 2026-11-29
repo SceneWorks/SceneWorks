@@ -118,8 +118,9 @@ export async function cacheInventory(hub, selectedCase, manifest = null, platfor
   const os = platform === 'darwin' ? 'macos' : 'windows';
   const sources = senseNova ? entry.downloads.filter(row => row.variant === tier && (!row.platforms || row.platforms.includes(os))) : entry.downloads;
   if (senseNova) {
-    assert.equal(sources.length, 1, 'one published row required for the selected SenseNova tier and platform');
-    const [source] = sources;
+    const primaries = sources.filter(row => row.coRequisite !== true);
+    assert.equal(primaries.length, 1, 'one published row required for the selected SenseNova tier and platform');
+    const [source] = primaries;
     assert(source.pendingArtifact !== true && source.revision !== '0'.repeat(40), 'selected SenseNova tier is not published');
     assert(source.files?.length && source.files.some(name => /\.(safetensors|gguf)$/.test(name)), 'declared weights required');
     if (tier === 'bf16') {
@@ -129,6 +130,15 @@ export async function cacheInventory(hub, selectedCase, manifest = null, platfor
       assert.deepEqual([...source.files].sort(), Object.keys(publisher.files).sort(), 'official shard or native metadata differs from the publisher inventory');
     } else {
       assert(source.platforms?.includes(os) && !(os === 'macos' ? source.platforms.includes('windows') : source.platforms.includes('macos')) && source.repo !== senseNovaRepo, 'backend-specific quantized snapshot required');
+    }
+    const companions = sources.filter(row => row.coRequisite === true);
+    assert(companions.length <= 1, 'one SenseNova companion per selected tier');
+    for (const companion of companions) {
+      assert.equal(companion.componentId, 'mtp_head');
+      assert.equal(companion.repo, senseNovaRepo);
+      assert.equal(companion.revision, senseNovaRevision);
+      const publisher = JSON.parse(await readFile(path.join(root,'scripts/fixtures/sensenova-loop-9b-mtp-publisher.json'),'utf8'));
+      assert.deepEqual([...companion.files].sort(), Object.keys(publisher.files).sort(), 'official companion differs from publisher inventory');
     }
   }
   for(const source of sources) {
@@ -146,14 +156,17 @@ export async function cacheInventory(hub, selectedCase, manifest = null, platfor
   return {model,tier,hub,requiredFiles:files.length,presentFiles:files.filter(f=>f.present).length,totalPresentBytes:files.reduce((sum,f)=>sum+(f.bytes??0),0),missing:files.filter(f=>!f.present),files};
 }
 export function needsPublicProvision(caseName, cache, {buildOnly, checkOnly}) {
-  return !buildOnly && !checkOnly && ['sensenova_q4','sensenova_q8'].includes(caseName) && cache.missing.length > 0;
+  return !buildOnly && !checkOnly && ['sensenova_q4','sensenova_q8'].includes(caseName) && cache.missing.some(row => row.repo !== senseNovaRepo);
 }
 
 async function provisionQuant(cache, evidence, env) {
   const plan = path.join(evidence, 'provision-plan.json');
-  const {repo, revision} = cache.files[0];
-  assert(cache.files.every(row => row.repo === repo && row.revision === revision));
-  await writeFile(plan, JSON.stringify({repo, revision, files:cache.files.map(row => row.file)}));
+  // The official companion is gated and must already be installed. This public-only preparer
+  // continues to provision just the selected quantized target through its existing downloader.
+  const files = cache.files.filter(row => row.repo !== senseNovaRepo);
+  const {repo, revision} = files[0];
+  assert(files.every(row => row.repo === repo && row.revision === revision));
+  await writeFile(plan, JSON.stringify({repo, revision, files:files.map(row => row.file)}));
   assert(env.RUNNER_TEMP && path.isAbsolute(env.RUNNER_TEMP), 'job-local runner temp required for provisioning');
   const venv = await mkdtemp(path.join(env.RUNNER_TEMP, 'sensenova-provision-'));
   const windows = process.platform === 'win32';

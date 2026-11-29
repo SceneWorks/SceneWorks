@@ -21,6 +21,8 @@ const SUBJECT_PORTRAIT: &[u8] =
 
 const PUBLISHER: &str =
     include_str!("../../../../scripts/fixtures/sensenova-loop-9b-publisher.json");
+const MTP_PUBLISHER: &str =
+    include_str!("../../../../scripts/fixtures/sensenova-loop-9b-mtp-publisher.json");
 use sceneworks_core::model_artifacts::portable_binding::{
     resolve_pinned_hf_files, PortableArtifactFile,
 };
@@ -30,8 +32,10 @@ fn official_files(
     repo: &str,
     rev: &str,
     selectors: &[String],
+    companion: bool,
 ) -> Result<Vec<PortableArtifactFile>> {
-    let publisher: Value = serde_json::from_str(PUBLISHER).map_err(|e| e.to_string())?;
+    let publisher: Value = serde_json::from_str(if companion { MTP_PUBLISHER } else { PUBLISHER })
+        .map_err(|e| e.to_string())?;
     require(
         publisher["repository"] == repo && publisher["revision"] == rev,
         "incorrect BF16 publisher",
@@ -70,7 +74,7 @@ pub(super) async fn publisher_metadata(
     root: &Path,
 ) -> Result<BTreeMap<(String, String), Vec<PortableArtifactFile>>> {
     let entry = model_entry(MODEL_ID)?;
-    let mut ledger = BTreeMap::new();
+    let mut ledger: BTreeMap<(String, String), Vec<PortableArtifactFile>> = BTreeMap::new();
     let client = reqwest::Client::new();
     for row in entry["downloads"]
         .as_array()
@@ -89,8 +93,8 @@ pub(super) async fn publisher_metadata(
         let rev = field(row, "revision")?;
         let selectors: Vec<String> =
             serde_json::from_value(row["files"].clone()).map_err(|e| e.to_string())?;
-        let files = if tier == "bf16" {
-            official_files(repo, rev, &selectors)?
+        let files = if repo == MODEL {
+            official_files(repo, rev, &selectors, row["coRequisite"] == true)?
         } else {
             resolve_pinned_hf_files(
                 &client,
@@ -107,7 +111,20 @@ pub(super) async fn publisher_metadata(
             !files.is_empty() && files.len() == selectors.len(),
             "publisher did not authenticate every selected file",
         )?;
-        ledger.insert((repo.to_owned(), rev.to_owned()), files);
+        let entries = ledger.entry((repo.to_owned(), rev.to_owned())).or_default();
+        for file in files {
+            if let Some(existing) = entries
+                .iter()
+                .find(|entry| entry.relative_path == file.relative_path)
+            {
+                require(
+                    existing == &file,
+                    "conflicting publisher metadata for a shared file",
+                )?;
+            } else {
+                entries.push(file);
+            }
+        }
     }
     require(!ledger.is_empty(), "no published tier")?;
     let evidence: Vec<_> = ledger
@@ -215,47 +232,64 @@ fn check_binding(
         route.models.len() == 1 && route.models[0].model_id == MODEL_ID,
         "worker route selected a different model",
     )?;
-    let [member] = route.models[0].members.as_slice() else {
-        return Err("expected one bound tier artifact".into());
-    };
-    let PortableSourceIdentity::Revision { identity } = &member.source else {
-        return Err("worker route omitted pinned revision".into());
-    };
+    use sceneworks_core::model_artifacts::ArtifactMemberRole;
     let entry = model_entry(MODEL_ID)?;
-    let rows = entry["downloads"]
+    let selected =
+        sceneworks_core::model_artifacts::artifact_selection::selected_model_artifact_closure(
+            &entry,
+            &route.platform,
+            Some(tier),
+        );
+    let rows = selected["downloads"]
         .as_array()
-        .ok_or("missing download rows")?;
-    let row = rows
-        .iter()
-        .find(|row| {
-            row["variant"] == tier
-                && row["platforms"].as_array().is_none_or(|platforms| {
-                    platforms.iter().any(|platform| platform == &route.platform)
-                })
-        })
-        .ok_or("missing selected tier on this platform")?;
+        .ok_or("missing selected rows")?;
     require(
-        row["repo"] == identity.repository
-            && row["revision"] == identity.revision
-            && identity.variant == tier,
-        "claimed model revision or tier differs from shipped selection",
+        route.models[0].members.len() == rows.len() && rows.len() == 2,
+        "expected the selected target and companion artifacts",
     )?;
-    let expected: BTreeSet<_> = row["files"]
-        .as_array()
-        .ok_or("missing manifest files")?
-        .iter()
-        .filter_map(Value::as_str)
-        .collect();
-    let observed: BTreeSet<_> = member
-        .files
-        .iter()
-        .map(|file| file.relative_path.to_string_lossy().replace('\\', "/"))
-        .collect();
-    require(
-        !expected.is_empty()
-            && observed.iter().map(String::as_str).collect::<BTreeSet<_>>() == expected,
-        "claimed closure differs from enumerated tier files",
-    )?;
+    for row in rows {
+        let companion = row["coRequisite"] == true;
+        let member = route.models[0]
+            .members
+            .iter()
+            .find(|member| {
+                if companion {
+                    member.role == ArtifactMemberRole::RequiredComponent
+                        && member
+                            .component_id
+                            .as_deref()
+                            .is_some_and(|id| id == "mtp_head" || id.ends_with("/mtp_head"))
+                } else {
+                    member.role == ArtifactMemberRole::Primary
+                }
+            })
+            .ok_or("missing selected target or companion member")?;
+        let PortableSourceIdentity::Revision { identity } = &member.source else {
+            return Err("worker route omitted pinned revision".into());
+        };
+        require(
+            row["repo"] == identity.repository
+                && row["revision"] == identity.revision
+                && identity.variant == tier,
+            "claimed model revision or tier differs from shipped selection",
+        )?;
+        let expected: BTreeSet<_> = row["files"]
+            .as_array()
+            .ok_or("missing manifest files")?
+            .iter()
+            .filter_map(Value::as_str)
+            .collect();
+        let observed: BTreeSet<_> = member
+            .files
+            .iter()
+            .map(|file| file.relative_path.to_string_lossy().replace('\\', "/"))
+            .collect();
+        require(
+            !expected.is_empty()
+                && observed.iter().map(String::as_str).collect::<BTreeSet<_>>() == expected,
+            "claimed closure differs from enumerated target or companion files",
+        )?;
+    }
     Ok(())
 }
 
@@ -963,7 +997,7 @@ fn official_bf16_metadata_rejects_wrong_revision_or_file_set_without_cache_bytes
         .keys()
         .cloned()
         .collect();
-    let rows = official_files(MODEL, revision, &files).unwrap();
+    let rows = official_files(MODEL, revision, &files, false).unwrap();
     assert_eq!(rows.len(), 20);
     let shard = rows
         .iter()
@@ -974,12 +1008,52 @@ fn official_bf16_metadata_rejects_wrong_revision_or_file_set_without_cache_bytes
         shard.sha256,
         "sha256:8e7d17dd41efe79746bcff1e51a892ec6bf8092887cba88827cefc77b19b3fd3"
     );
-    assert!(official_files(MODEL, "main", &files).is_err());
-    assert!(official_files("example/foreign", revision, &files).is_err());
+    assert!(official_files(MODEL, "main", &files, false).is_err());
+    assert!(official_files("example/foreign", revision, &files, false).is_err());
     files[0] = files[1].clone();
-    assert!(official_files(MODEL, revision, &files).is_err());
+    assert!(official_files(MODEL, revision, &files, false).is_err());
     files[0] = "foreign.txt".into();
-    assert!(official_files(MODEL, revision, &files).is_err());
+    assert!(official_files(MODEL, revision, &files, false).is_err());
+}
+
+#[test]
+fn official_companion_metadata_preserves_the_target_ledger_and_requires_the_head() {
+    let files = vec!["config.json".to_owned(), "mtp.safetensors".to_owned()];
+    let revision = "3e1ba6e8ac98090f9f7c03a55f26269eb3850fb6";
+    let rows = official_files(MODEL, revision, &files, true).unwrap();
+    assert_eq!(rows.len(), 2);
+    assert_eq!(rows[1].size_bytes, 486582880);
+    assert_eq!(
+        rows[1].sha256,
+        "sha256:3b84d5143ad5c97cbeffb4ffe9d2db9f620e3cbbfa334f987a04a3cb902d08a6"
+    );
+    assert!(official_files(MODEL, revision, &files[..1], true).is_err());
+    assert!(official_files(MODEL, revision, &files, false).is_err());
+    assert!(official_files(MODEL, "main", &files, true).is_err());
+}
+
+#[tokio::test]
+async fn bf16_publisher_metadata_unions_target_and_companion_at_the_same_revision() {
+    let temp = tempfile::tempdir().unwrap();
+    let ledger = publisher_metadata("bf16", temp.path()).await.unwrap();
+    let files = &ledger[&(
+        MODEL.to_owned(),
+        "3e1ba6e8ac98090f9f7c03a55f26269eb3850fb6".to_owned(),
+    )];
+    assert_eq!(files.len(), 21);
+    assert_eq!(
+        files
+            .iter()
+            .filter(|file| file.relative_path == Path::new("config.json"))
+            .count(),
+        1
+    );
+    assert!(files
+        .iter()
+        .any(|file| file.relative_path == Path::new("model-00001.safetensors")));
+    assert!(files
+        .iter()
+        .any(|file| file.relative_path == Path::new("mtp.safetensors")));
 }
 
 /// Exercises the same JS review/save/export client and actual Rust routes without any worker.
