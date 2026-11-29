@@ -1,7 +1,7 @@
 {
   "_comment": "Per-provider inference compile-closure digests (sc-17774). Calibration currency compares a record's captured closureDigest against the entry here for the SAME provider, so a change to one model's code path can no longer demote another's. Regenerate on every inference pin bump: node scripts/inference-closure-digest.mjs --repo <inference> --write. Derivation, and what this unit deliberately does NOT see, are documented in scripts/inference-closure-digest.mjs.",
   "digestVersion": "inference-closure-digest v4",
-  "inferenceRevision": "5f7261c6b5e25c47550578cb2c32b7a1a57d2cae",
+  "inferenceRevision": "daac5ff0b469d7e8dd4438afddaf5a0bb3c923ce",
   "providers": {
     "candle:bernini": {
       "crate": "crates/media/candle-gen/candle-gen-bernini",
@@ -869,7 +869,7 @@
     },
     "candle:ltx_2_3_distilled": {
       "crate": "crates/media/candle-gen/candle-gen-ltx",
-      "digest": "8acd4f44ab8df1c4e9b3338b0c75393d213e117e4051f849e15637267b4a4454",
+      "digest": "3c28021d702139ebf2e3f9b6259dbb1f84a545d315a9ce082f2dcbfe37ddd356",
       "sharedContractDigest": "0452473f86a91ed99e7a5ee3cdaffba23152504b9d8c8e6bf40c060097f00af5",
       "closureCrates": [
         "crates/contracts/core-llm",
@@ -914,7 +914,7 @@
     },
     "candle:ltx_2_5_distilled": {
       "crate": "crates/media/candle-gen/candle-gen-ltx",
-      "digest": "43a3f63ef19b1a392663b92cc94b07ecf5ba0a93bb681afffa01a5e7cd77902b",
+      "digest": "1e5fde5d74f1cad5e4cb44fbf01ade6aa1affb36c9d1688e557e99fd50f41730",
       "sharedContractDigest": "0452473f86a91ed99e7a5ee3cdaffba23152504b9d8c8e6bf40c060097f00af5",
       "closureCrates": [
         "crates/contracts/core-llm",
