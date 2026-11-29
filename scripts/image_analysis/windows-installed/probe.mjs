@@ -9,6 +9,13 @@ import { assertNoGpuHost, cpuWorkers, fixture, listeningPort } from "../../../ap
 
 const execute = promisify(execFile);
 
+function powershellCommand(executable, command, options) {
+  const pending = execute(executable, ["-NoLogo", "-NoProfile", "-NonInteractive", "-MTA", "-Command", command],
+    { windowsHide: true, ...options });
+  pending.child.stdin.end();
+  return pending;
+}
+
 // This command runs under the normal Windows PowerShell policy. Use an
 // independent entry marker so a timeout can be assigned to the startup,
 // trust and policy check, or actual UI Automation script.
@@ -89,9 +96,8 @@ try {
     assert.equal(child.exitCode, null, "the installed Tauri app exited");
     return child.pid;
   });
-  const native = execute(powerShell, ["-NoLogo", "-NoProfile", "-NonInteractive", "-MTA", "-Command", nativeProbeCommand], {
+  const native = powershellCommand(powerShell, nativeProbeCommand, {
     timeout: 90_000,
-    windowsHide: true,
     env: {
       ...process.env,
       SW_UIA_POWERSHELL: powerShell,
@@ -101,7 +107,6 @@ try {
       SW_UIA_EVIDENCE: evidence,
     },
   });
-  native.child.stdin.end();
   // Observe both independent boundaries. Retain the native receipt even if the
   // API fails before readiness, and the API phase if accessibility is unavailable.
   const result = await Promise.allSettled([native, (async () => {
@@ -118,9 +123,10 @@ try {
     const { api, candle_worker: candle, mlx_worker: mlx } = JSON.parse(readFileSync(pidfile, "utf8"));
     assert.ok(Number.isSafeInteger(api) && api > 0 && !candle && !mlx, "expected a portable API without GPU workers");
     phases.apiPid = api;
-    const { stdout } = await execute(powerShell, ["-NoProfile", "-NonInteractive", "-Command",
+    phases.loopbackApiReady = true;
+    const { stdout } = await powershellCommand(powerShell,
       `Get-CimInstance Win32_Process -Filter "ProcessId = ${api}" | Select-Object ParentProcessId,ExecutablePath | ConvertTo-Json -Compress`,
-    ], { timeout: 15_000, windowsHide: true });
+      { timeout: 15_000 });
     const process = JSON.parse(stdout);
     assert.equal(process.ParentProcessId, child.pid);
     assert.equal(process.ExecutablePath.toLowerCase(), join(dirname(app), "sceneworks-api.exe").toLowerCase());
@@ -128,6 +134,7 @@ try {
     phases.apiReady = true;
     return origin;
   })()]);
+  if (result[1].status === "rejected") phases.controlFailure = result[1].reason.message;
   for (const outcome of result) {
     if (outcome.status === "rejected") throw outcome.reason;
   }
