@@ -95,6 +95,35 @@ test("package reuse rejects missing files, overflow, rename, truncated patch and
   }
 });
 
+test("only x86-64 packages can reuse the exact Apple Silicon-only session configuration change", async () => {
+  const filename = "crates/sceneworks-worker/src/image_analysis_model.rs";
+  const patch = [
+    "@@ -220,6 +220,11 @@ fn load(path: &Path, profile: ImageAnalysisProfile) -> WorkerResult<Session> {",
+    "         .map_err(engine_error)?",
+    "         .with_inter_threads(1)",
+    "         .map_err(engine_error)?;",
+    "+    // Keep the qualified CPU numerics on Apple Silicon with SME acceleration.",
+    '+    #[cfg(all(target_os = "macos", target_arch = "aarch64"))]',
+    "+    let builder = builder",
+    '+        .with_config_entry("mlas.disable_kleidiai", "1")',
+    "+        .map_err(engine_error)?;",
+    "     let session = model_io::ort_session(builder, path, model_io::OnnxStorage::SingleFile)?;",
+    "     let ([input], [output]) = (session.inputs(), session.outputs()) else {",
+    "         return Err(engine_error(",
+  ].join("\n");
+  const file = { filename, status: "modified", additions: 5, deletions: 0, patch };
+  const compare = (change = file, commit = "0ddd62a82ba65c4a9d80b5067bbbd8a517501a81") => async () => ({
+    ...comparison(), ahead_by: 2, total_commits: 2, commits: [{ sha: commit }, { sha: dispatchSha }], files: [change],
+  });
+  for (const platform of ["windows", "linux"]) {
+    assert.deepEqual(await packageChanges(revision, dispatchSha, compare(), platform), [filename]);
+  }
+  await assert.rejects(packageChanges(revision, dispatchSha, compare(), "macos"), /package reuse excludes/);
+  await assert.rejects(packageChanges(revision, dispatchSha, compare(file, revision), "windows"), /package reuse excludes/);
+  await assert.rejects(packageChanges(revision, dispatchSha,
+    compare({ ...file, patch: patch.replace("macos", "windows") }), "windows"), /package reuse excludes/);
+});
+
 test("package reuse accepts only the named new macOS witness files", async () => {
   const filename = "scripts/image_analysis/macos-installed/witness.py";
   const added = { filename, status: "added", additions: 1, deletions: 0, patch: "@@ -0,0 +1 @@\n+test" };

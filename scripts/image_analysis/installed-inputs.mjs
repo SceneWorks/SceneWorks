@@ -64,7 +64,7 @@ const witnessFiles = new Set([
   "scripts/image_analysis/installed.md",
 ]);
 
-export async function packageChanges(packageSha, sourceSha, readRepository) {
+export async function packageChanges(packageSha, sourceSha, readRepository, platform) {
   assert.match(packageSha, sha, "expected a full package commit");
   assert.match(sourceSha, sha, "expected a full dispatch commit");
   if (packageSha === sourceSha) return [];
@@ -77,14 +77,22 @@ export async function packageChanges(packageSha, sourceSha, readRepository) {
   assert.ok(comparison.ahead_by > 0 && comparison.ahead_by === comparison.total_commits);
   assert.equal(comparison.commits.length, comparison.total_commits, "incomplete commit comparison");
   assert.equal(comparison.commits.at(-1).sha, sourceSha);
+  // The only additional reusable change compiles exclusively on Apple Silicon.
+  // Pin the complete cumulative diff so later edits to this file require a new package.
+  const appleSiliconCommit = "0ddd62a82ba65c4a9d80b5067bbbd8a517501a81";
+  const excludesAppleSilicon = (platform === "linux" || platform === "windows") &&
+    comparison.commits.some(({ sha: commit }) => commit === appleSiliconCommit);
   // GitHub caps the changed-file list at 300. A truncated comparison cannot fit this allowlist.
   const files = comparison.files;
-  assert.ok(Array.isArray(files) && files.length > 0 && files.length <= witnessFiles.size, "unexpected changed-file count");
+  assert.ok(Array.isArray(files) && files.length > 0 && files.length <= witnessFiles.size + Number(excludesAppleSilicon),
+    "unexpected changed-file count");
   const paths = files.map(file => {
-    assert.ok(witnessFiles.has(file.filename), `package reuse excludes ${file.filename}`);
     assert.ok((file.status === "modified" || (file.status === "added" && newEvidenceFiles.has(file.filename))) &&
       !("previous_filename" in file), "expected an unrenamed witness file");
     assert.ok(typeof file.patch === "string" && file.patch.startsWith("@@ "), "missing text diff");
+    const appleSiliconOnly = excludesAppleSilicon && file.filename === "crates/sceneworks-worker/src/image_analysis_model.rs" &&
+      bytesHash(file.patch) === "67079bcf11e594c4f2372a57c522595e06f5ea9232e175379808c4702c24c7df";
+    assert.ok(witnessFiles.has(file.filename) || appleSiliconOnly, `package reuse excludes ${file.filename}`);
     const lines = file.patch.split("\n");
     assert.equal(lines.filter(line => line.startsWith("+")).length, file.additions, "incomplete text diff");
     assert.equal(lines.filter(line => line.startsWith("-")).length, file.deletions, "incomplete text diff");
@@ -157,9 +165,9 @@ async function metadata(command) {
     return;
   }
   const packageSha = request.packageSha === undefined ? SOURCE_SHA : request.packageSha;
-  const changedPaths = await packageChanges(packageSha, SOURCE_SHA, readRepository);
   const platform = { Windows: "windows", Linux: "linux", macOS: "macos" }[RUNNER_OS];
   assert.ok(platform);
+  const changedPaths = await packageChanges(packageSha, SOURCE_SHA, readRepository, platform);
   const [app, e4, fixture] = await Promise.all([
     resolveInstalledPackage(request, platform, packageSha, resolveArtifact),
     resolveArtifact(request.e4, request.e4Sha),
