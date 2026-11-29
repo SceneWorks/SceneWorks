@@ -1914,11 +1914,22 @@ async fn loop_utility_routes_bind_only_the_selected_installed_snapshot() {
         let model = &binding.select_route("mlx", "macos").unwrap().models[0];
         assert_eq!(model.model_id, MODEL_ID);
         assert_eq!(model.members.len(), 2);
+        let head = entry["downloads"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .find(|row| {
+                row["coRequisite"] == true
+                    && row["componentId"] == "mtp_head"
+                    && row["variant"] == "bf16"
+            })
+            .unwrap();
+        let selected_head = json!({"downloads": [head]});
         assert!(model.members.iter().any(|member| {
-            member
-                .component_id
-                .as_deref()
-                .is_some_and(|id| id.ends_with("/mtp_head") || id == "mtp_head")
+            member.role == sceneworks_core::model_artifacts::ArtifactMemberRole::CoRequisite
+                && sceneworks_core::model_artifacts::artifact_selection::selected_manifest_row_covers_member(
+                    member, &selected_head, false,
+                )
                 && member
                     .files
                     .iter()

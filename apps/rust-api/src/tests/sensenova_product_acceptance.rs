@@ -249,19 +249,20 @@ fn check_binding(
     )?;
     for row in rows {
         let companion = row["coRequisite"] == true;
+        let selected_row = json!({"downloads": [row]});
+        let expected_role = if companion {
+            ArtifactMemberRole::CoRequisite
+        } else {
+            ArtifactMemberRole::Primary
+        };
         let member = route.models[0]
             .members
             .iter()
             .find(|member| {
-                if companion {
-                    member.role == ArtifactMemberRole::RequiredComponent
-                        && member
-                            .component_id
-                            .as_deref()
-                            .is_some_and(|id| id == "mtp_head" || id.ends_with("/mtp_head"))
-                } else {
-                    member.role == ArtifactMemberRole::Primary
-                }
+                member.role == expected_role
+                    && sceneworks_core::model_artifacts::artifact_selection::selected_manifest_row_covers_member(
+                        member, &selected_row, false,
+                    )
             })
             .ok_or("missing selected target or companion member")?;
         let PortableSourceIdentity::Revision { identity } = &member.source else {
