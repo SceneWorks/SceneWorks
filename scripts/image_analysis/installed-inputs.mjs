@@ -30,24 +30,63 @@ export async function resolveSource(id, expectedSha, readApi, repository) {
     runId: String(run.id), attempt: String(run.run_attempt), sourceSha: expectedSha };
 }
 
+const witnessFiles = new Set([
+  ".github/workflows/cv-provider-validation.yml",
+  "scripts/image_analysis/installed-inputs.mjs",
+  "scripts/image_analysis/installed-inputs.test.mjs",
+  "scripts/image_analysis/installed.md",
+]);
+
+export async function packageChanges(packageSha, sourceSha, readRepository) {
+  assert.match(packageSha, sha, "expected a full package commit");
+  assert.match(sourceSha, sha, "expected a full dispatch commit");
+  if (packageSha === sourceSha) return [];
+
+  const comparison = await readRepository(`compare/${packageSha}...${sourceSha}`);
+  assert.equal(comparison.status, "ahead", "dispatch must descend from the package commit");
+  assert.equal(comparison.base_commit.sha, packageSha);
+  assert.equal(comparison.merge_base_commit.sha, packageSha);
+  assert.equal(comparison.behind_by, 0);
+  assert.ok(comparison.ahead_by > 0 && comparison.ahead_by === comparison.total_commits);
+  assert.equal(comparison.commits.length, comparison.total_commits, "incomplete commit comparison");
+  assert.equal(comparison.commits.at(-1).sha, sourceSha);
+  // GitHub caps the changed-file list at 300. A truncated comparison cannot fit this allowlist.
+  const files = comparison.files;
+  assert.ok(Array.isArray(files) && files.length > 0 && files.length <= witnessFiles.size, "unexpected changed-file count");
+  const paths = files.map(file => {
+    assert.ok(witnessFiles.has(file.filename), `package reuse excludes ${file.filename}`);
+    assert.ok(file.status === "modified" && !("previous_filename" in file), "expected an existing, unrenamed witness file");
+    assert.ok(typeof file.patch === "string" && file.patch.startsWith("@@ "), "missing text diff");
+    const lines = file.patch.split("\n");
+    assert.equal(lines.filter(line => line.startsWith("+")).length, file.additions, "incomplete text diff");
+    assert.equal(lines.filter(line => line.startsWith("-")).length, file.deletions, "incomplete text diff");
+    return file.filename;
+  });
+  assert.equal(new Set(paths).size, paths.length, "duplicate changed file");
+  return paths;
+}
+
 async function metadata() {
   const { INSTALLED_INPUTS, SOURCE_SHA, INFERENCE_SHA, GITHUB_REPOSITORY, GITHUB_SHA, RUNNER_OS } = process.env;
   const request = JSON.parse(INSTALLED_INPUTS);
   assert.equal(SOURCE_SHA, GITHUB_SHA);
   assert.match(SOURCE_SHA, sha);
   assert.equal(INFERENCE_SHA, lockedInferenceRevision(readFileSync("Cargo.lock", "utf8")));
-  const readApi = async path => {
-    const response = await fetch(`${process.env.GITHUB_API_URL}/repos/${GITHUB_REPOSITORY}/actions/${path}`, {
+  const readRepository = async path => {
+    const response = await fetch(`${process.env.GITHUB_API_URL}/repos/${GITHUB_REPOSITORY}/${path}`, {
       headers: { Authorization: `Bearer ${process.env.GH_TOKEN}`, Accept: "application/vnd.github+json" },
     });
-    assert.ok(response.ok, `Actions ${path}: ${response.status}`);
+    assert.ok(response.ok, `GitHub ${path}: ${response.status}`);
     return response.json();
   };
+  const readApi = path => readRepository(`actions/${path}`);
+  const packageSha = request.packageSha === undefined ? SOURCE_SHA : request.packageSha;
+  const changedPaths = await packageChanges(packageSha, SOURCE_SHA, readRepository);
   const platform = { Windows: "windows", Linux: "linux" }[RUNNER_OS];
   assert.ok(platform);
   const [linux, windows, e4, fixture] = await Promise.all([
-    resolveSource(request.linux, SOURCE_SHA, readApi, GITHUB_REPOSITORY),
-    resolveSource(request.windows, SOURCE_SHA, readApi, GITHUB_REPOSITORY),
+    resolveSource(request.linux, packageSha, readApi, GITHUB_REPOSITORY),
+    resolveSource(request.windows, packageSha, readApi, GITHUB_REPOSITORY),
     resolveSource(request.e4, request.e4Sha, readApi, GITHUB_REPOSITORY),
     resolveSource(request.fixture, request.fixtureSha, readApi, GITHUB_REPOSITORY),
   ]);
@@ -64,7 +103,7 @@ async function metadata() {
   const output = join(process.env.RUNNER_TEMP, "installed-evidence");
   mkdirSync(output);
   writeFileSync(join(output, "sources.json"), JSON.stringify({ repository: GITHUB_REPOSITORY,
-    sourceSha: SOURCE_SHA, inferenceSha: INFERENCE_SHA, platform, ...sources }, null, 2));
+    sourceSha: SOURCE_SHA, packageSha, changedPaths, inferenceSha: INFERENCE_SHA, platform, ...sources }, null, 2));
   for (const [key, source] of Object.entries(sources)) {
     appendFileSync(process.env.GITHUB_OUTPUT, `${key}_id=${source.id}\n${key}_run=${source.runId}\n`);
   }

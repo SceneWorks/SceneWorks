@@ -1,6 +1,6 @@
 # Windows and Linux installed acceptance
 
-Manually dispatch Native CV provider validation with `backend=installed` at the exact commit used to produce both desktop packages. Supply that commit as `source_sha` and its Cargo.lock inference revision as `inference_sha`. Keep `build_only=true` to verify inputs without installation or analysis. Set it to false for installed acceptance after independent E4 qualification.
+Manually dispatch Native CV provider validation with `backend=installed` at the acceptance workflow commit. Supply that commit as `source_sha` and its Cargo.lock inference revision as `inference_sha`. Keep `build_only=true` to verify inputs without installation or analysis. Set it to false for installed acceptance after independent E4 qualification.
 
 Supply `installed_inputs` as one JSON object. Use real values for every quoted placeholder.
 
@@ -16,6 +16,8 @@ Supply `installed_inputs` as one JSON object. Use real values for every quoted p
   "fixtureDigest": "sha256:<fixture archive digest>"
 }
 ```
+
+By default both package producers must match `source_sha`. To reuse packages from an earlier commit, include their common full commit as `packageSha` in `installed_inputs`. The job compares it with the dispatch commit in the same repository. It accepts only changes to the CV validation workflow, `installed-inputs.mjs`, `installed-inputs.test.mjs`, and this document. The source receipt records both commits and the changed paths.
 
 Each artifact must come from a manual SceneWorks run. Use the independent qualification run's exact artifact, including its frozen model decision, corpus and category counts. The dispatch checks those counts against the launch targets and uses the corpus manifest committed at the tested revision.
 

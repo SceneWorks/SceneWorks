@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import test from "node:test";
-import { resolveSource, verifyGate } from "./installed-inputs.mjs";
+import { packageChanges, resolveSource, verifyGate } from "./installed-inputs.mjs";
 
 const revision = "a".repeat(40);
 const hash = "b".repeat(64);
@@ -22,6 +22,46 @@ test("source must belong to the exact same-repo manual run and commit", async ()
   artifact.expired = false;
   artifact.workflow_run.head_sha = "c".repeat(40);
   await assert.rejects(resolve);
+});
+
+const dispatchSha = "c".repeat(40);
+const workflowPath = ".github/workflows/cv-provider-validation.yml";
+const modifiedFile = { filename: workflowPath, status: "modified", additions: 1, deletions: 1,
+  patch: "@@ -1 +1 @@\n-old\n+new" };
+
+function comparison() {
+  return { status: "ahead", base_commit: { sha: revision }, merge_base_commit: { sha: revision },
+    ahead_by: 1, behind_by: 0, total_commits: 1, commits: [{ sha: dispatchSha }], files: [{ ...modifiedFile }] };
+}
+
+test("matching package sources bypass compare, changed sources require the exact forward comparison", async () => {
+  assert.deepEqual(await packageChanges(revision, revision, assert.fail), []);
+  const paths = await packageChanges(revision, dispatchSha, async path => {
+    assert.equal(path, `compare/${revision}...${dispatchSha}`);
+    return comparison();
+  });
+  assert.deepEqual(paths, [workflowPath]);
+});
+
+test("package reuse rejects unrelated ancestry and incomplete or unbound comparison results", async () => {
+  for (const fields of [
+    { status: "diverged" }, { base_commit: { sha: dispatchSha } }, { merge_base_commit: { sha: dispatchSha } },
+    { behind_by: 1 }, { total_commits: 2 }, { commits: [] }, { commits: [{ sha: revision }] },
+  ]) {
+    await assert.rejects(packageChanges(revision, dispatchSha, async () => ({ ...comparison(), ...fields })));
+  }
+  await assert.rejects(packageChanges("HEAD", dispatchSha, assert.fail), /full package commit/);
+});
+
+test("package reuse rejects missing files, overflow, rename, truncated patch and product changes", async () => {
+  for (const files of [
+    undefined, [], Array(5).fill(modifiedFile), Array(2).fill(modifiedFile),
+    [{ ...modifiedFile, filename: "apps/desktop/src/main.rs" }], [{ ...modifiedFile, status: "renamed" }],
+    [{ ...modifiedFile, previous_filename: "Cargo.lock" }], [{ ...modifiedFile, patch: undefined }],
+    [{ ...modifiedFile, patch: "@@ -1 +1 @@\n-old" }],
+  ]) {
+    await assert.rejects(packageChanges(revision, dispatchSha, async () => ({ ...comparison(), files })));
+  }
 });
 
 function gate() {
