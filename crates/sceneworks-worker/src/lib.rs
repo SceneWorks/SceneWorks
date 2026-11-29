@@ -656,6 +656,7 @@ mod face_likeness;
 // against a SOURCE identity reference asset through the shared `face_likeness` scorer. Lives in
 // Character Studio Assets; routed as the `face_likeness_compare` job type.
 mod face_likeness_compare_jobs;
+mod image_ai_analysis;
 use face_likeness_compare_jobs::*;
 #[cfg(any(test, native_lane))]
 mod prompt_content_guard;

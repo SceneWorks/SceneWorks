@@ -322,6 +322,7 @@ use prompts::create_prompt_refine_job;
 // On-demand "compare image to another" likeness tool (epic 4406, sc-4415): enqueues a
 // `face_likeness_compare` job scoring a candidate asset against a source identity reference asset.
 mod face_likeness;
+mod image_ai_analysis;
 use face_likeness::create_face_likeness_compare_job;
 // Iris-3B monocular depth (sc-25682): the typed `image_depth` route behind the Image Editor and
 // Library depth actions.
@@ -1470,6 +1471,15 @@ fn create_app_with_state_mode(
         (jobs_store, interrupted_jobs_on_startup)
     };
     if !defer_upload_sweeps {
+        warn_on_sweep_err(
+            "image analysis",
+            image_ai_analysis::sweep(
+                &settings.data_dir,
+                &jobs_store,
+                SystemTime::now() - Duration::from_secs(STALE_UPLOAD_SECONDS),
+                || true,
+            ),
+        );
         warn_on_sweep_err(
             "model",
             sweep_stale_model_uploads(

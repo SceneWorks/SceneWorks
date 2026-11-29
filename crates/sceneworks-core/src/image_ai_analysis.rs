@@ -1,0 +1,327 @@
+//! Private source and PNG attachments for on-demand, project-owned image analysis.
+use crate::contracts::{JobSnapshot, JobStatus, JobType};
+use crate::safe_path::{confine_under, Confinement};
+use serde::{Deserialize, Serialize};
+use std::fs;
+use std::io::{self, Read};
+use std::path::{Path, PathBuf};
+
+pub const CACHE_DIR: &str = "image-ai-analysis";
+pub const INPUT_KEY: &str = "analysisInputId";
+pub const ORIGINAL: &str = "original";
+
+fn invalid(message: &'static str) -> io::Error {
+    io::Error::new(io::ErrorKind::InvalidInput, message)
+}
+
+pub fn cache_root(data_dir: &Path) -> io::Result<PathBuf> {
+    let root = data_dir.canonicalize()?;
+    let cache = confine_under(
+        &root,
+        &format!("cache/{CACHE_DIR}"),
+        Confinement::SymlinkSafe,
+    )?;
+    if cache != root.join("cache").join(CACHE_DIR) {
+        return Err(io::Error::new(
+            io::ErrorKind::PermissionDenied,
+            "Invalid image analysis cache",
+        ));
+    }
+    Ok(cache)
+}
+
+/// Create a new private directory with an already-random server-issued name; collisions fail.
+pub fn private_directory(root: &Path, directory: &str) -> io::Result<tempfile::TempDir> {
+    if !crate::ids::is_safe_id(directory) {
+        return Err(invalid("Invalid image analysis directory"));
+    }
+    let mut builder = tempfile::Builder::new();
+    builder.prefix(directory).rand_bytes(0);
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::PermissionsExt;
+        builder.permissions(fs::Permissions::from_mode(0o700));
+    }
+    builder.tempdir_in(root)
+}
+
+fn safe_token(token: &str) -> bool {
+    token.len() == 32 && token.bytes().all(|b| b.is_ascii_hexdigit())
+}
+
+pub fn input_directory_name(token: &str) -> io::Result<String> {
+    if !safe_token(token) {
+        return Err(invalid("Invalid image analysis input"));
+    }
+    Ok(format!("upload-input-{token}"))
+}
+
+pub fn output_directory_name(job_id: &str) -> io::Result<String> {
+    let token = job_id
+        .strip_prefix("job_")
+        .filter(|s| safe_token(s))
+        .ok_or_else(|| invalid("Invalid image analysis job"))?;
+    Ok(format!("upload-result-{token}"))
+}
+
+/// Reject links between two jobs' attachments even if both link targets stay under the cache.
+fn attachment(root: &Path, directory: &str, leaf: &str) -> io::Result<PathBuf> {
+    let canonical_root = root.canonicalize()?;
+    let relative = format!("{directory}/{leaf}");
+    let path = confine_under(&canonical_root, &relative, Confinement::SymlinkSafe)?;
+    if path != canonical_root.join(directory).join(leaf) {
+        return Err(io::Error::new(
+            io::ErrorKind::PermissionDenied,
+            "Invalid image analysis attachment",
+        ));
+    }
+    Ok(path)
+}
+
+/// Library selection and editor upload both snapshot their exact encoded bytes before enqueue.
+/// A retry reads the same snapshot even when the asset has since changed or been deleted.
+pub fn read_original(data_dir: &Path, job: &JobSnapshot, max_bytes: usize) -> io::Result<Vec<u8>> {
+    if job.job_type != JobType::ImageAiAnalysis || job.project_id.is_none() {
+        return Err(invalid("Expected a project image analysis job"));
+    }
+    let token = job
+        .payload
+        .get(INPUT_KEY)
+        .and_then(|v| v.as_str())
+        .ok_or_else(|| invalid("Image analysis has no original"))?;
+    let path = attachment(
+        &cache_root(data_dir)?,
+        &input_directory_name(token)?,
+        ORIGINAL,
+    )?;
+    let file = fs::File::open(path)?;
+    let length = file.metadata()?.len();
+    if length == 0 || length > max_bytes as u64 {
+        return Err(invalid(
+            "Image analysis original exceeds the supported size or is empty",
+        ));
+    }
+    let mut bytes = Vec::with_capacity(length as usize);
+    file.take(max_bytes as u64 + 1).read_to_end(&mut bytes)?;
+    if bytes.len() > max_bytes || bytes.is_empty() {
+        return Err(invalid(
+            "Image analysis original exceeds the supported size or is empty",
+        ));
+    }
+    Ok(bytes)
+}
+
+#[derive(Clone, Copy, Debug, Eq, PartialEq, Serialize, Deserialize)]
+#[serde(rename_all = "lowercase")]
+pub enum Diagnostic {
+    Base,
+    Residual,
+    Spectrum,
+    Ela,
+    Region,
+}
+
+impl Diagnostic {
+    fn name(self) -> &'static str {
+        match self {
+            Self::Base => "base",
+            Self::Residual => "residual",
+            Self::Spectrum => "spectrum",
+            Self::Ela => "ela",
+            Self::Region => "region",
+        }
+    }
+
+    pub fn path(self, data_dir: &Path, job_id: &str) -> io::Result<PathBuf> {
+        attachment(
+            &cache_root(data_dir)?,
+            &output_directory_name(job_id)?,
+            &format!("{}.png", self.name()),
+        )
+    }
+
+    fn url(self, project_id: &str, job_id: &str) -> io::Result<String> {
+        // Project identifiers and job identifiers occupy exactly one URL path segment each.
+        if !crate::ids::is_safe_id(project_id) {
+            return Err(invalid("Invalid image analysis project"));
+        }
+        output_directory_name(job_id)?;
+        Ok(format!(
+            "/api/v1/projects/{project_id}/ai-analysis/jobs/{job_id}/diagnostics/{}",
+            self.name()
+        ))
+    }
+}
+
+#[derive(Clone, Copy, Debug, Eq, PartialEq, Serialize, Deserialize)]
+#[serde(rename_all = "lowercase")]
+pub enum Interpretation {
+    Strong,
+    Low,
+    Inconclusive,
+}
+
+#[derive(Clone, Debug, Eq, PartialEq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct Diagnostics {
+    pub base: String,
+    pub residual: String,
+    pub spectrum: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub ela: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub region: Option<String>,
+}
+
+impl Diagnostics {
+    pub fn for_job(
+        project_id: &str,
+        job_id: &str,
+        jpeg: bool,
+        has_region: bool,
+    ) -> io::Result<Self> {
+        let url = |kind: Diagnostic| kind.url(project_id, job_id);
+        Ok(Self {
+            base: url(Diagnostic::Base)?,
+            residual: url(Diagnostic::Residual)?,
+            spectrum: url(Diagnostic::Spectrum)?,
+            ela: jpeg.then(|| url(Diagnostic::Ela)).transpose()?,
+            region: has_region.then(|| url(Diagnostic::Region)).transpose()?,
+        })
+    }
+}
+
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub struct AnalysisResult {
+    pub score: f64,
+    pub interpretation: Interpretation,
+    pub detector_version: String,
+    pub diagnostics: Diagnostics,
+}
+
+impl AnalysisResult {
+    pub fn validate(&self, project_id: &str, job_id: &str) -> io::Result<()> {
+        if !(0.0..=100.0).contains(&self.score) || self.detector_version.trim().is_empty() {
+            return Err(invalid("Invalid image analysis score or detector version"));
+        }
+        let expected = Diagnostics::for_job(
+            project_id,
+            job_id,
+            self.diagnostics.ela.is_some(),
+            self.diagnostics.region.is_some(),
+        )?;
+        if self.diagnostics != expected {
+            return Err(invalid("Image analysis references another attachment"));
+        }
+        Ok(())
+    }
+}
+
+pub fn published_diagnostic(job: &JobSnapshot, project_id: &str, kind: Diagnostic) -> bool {
+    if job.job_type != JobType::ImageAiAnalysis
+        || job.status != JobStatus::Completed
+        || job.project_id.as_deref() != Some(project_id)
+    {
+        return false;
+    }
+    let Ok(result) =
+        serde_json::from_value::<AnalysisResult>(serde_json::Value::Object(job.result.clone()))
+    else {
+        return false;
+    };
+    result.validate(project_id, &job.id).is_ok()
+        && match kind {
+            Diagnostic::Ela => result.diagnostics.ela.is_some(),
+            Diagnostic::Region => result.diagnostics.region.is_some(),
+            _ => true,
+        }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::jobs_store::{CreateJob, DuplicateJob, JobsStore, RetryJob};
+    use serde_json::json;
+
+    #[test]
+    fn originals_survive_replay_and_attachments_belong_to_one_completed_job() {
+        let temp = tempfile::tempdir().unwrap();
+        let store = JobsStore::new(temp.path().join("jobs.sqlite"));
+        store.initialize().unwrap();
+        let root = cache_root(temp.path()).unwrap();
+        fs::create_dir_all(&root).unwrap();
+        let input = "12345678123456781234567812345678";
+        let dir = private_directory(&root, &input_directory_name(input).unwrap()).unwrap();
+        let original = b"original byte stream, including ancillary chunks";
+        fs::write(dir.path().join(ORIGINAL), original).unwrap();
+        let mut job = store
+            .create_job(CreateJob {
+                job_type: JobType::ImageAiAnalysis,
+                project_id: Some("project_a".into()),
+                project_name: None,
+                payload: json!({INPUT_KEY:input}).as_object().unwrap().clone(),
+                requested_gpu: "cpu".into(),
+                source_job_id: None,
+                duplicate_of_job_id: None,
+                attempts: 1,
+                initial_status: None,
+            })
+            .unwrap();
+        let retry = store
+            .retry_job(
+                &job.id,
+                RetryJob {
+                    payload_changes: Default::default(),
+                },
+            )
+            .unwrap();
+        let duplicate = store
+            .duplicate_job(
+                &job.id,
+                DuplicateJob {
+                    payload_changes: Default::default(),
+                    requested_gpu: None,
+                },
+            )
+            .unwrap();
+        for j in [&job, &retry, &duplicate] {
+            assert_eq!(
+                read_original(temp.path(), j, original.len()).unwrap(),
+                original
+            );
+            assert!(read_original(temp.path(), j, original.len() - 1).is_err());
+        }
+        assert_eq!(store.image_analysis_attachments().unwrap().len(), 3);
+        let result = AnalysisResult {
+            score: 3.0,
+            interpretation: Interpretation::Low,
+            detector_version: "fixture".into(),
+            diagnostics: Diagnostics::for_job("project_a", &job.id, false, true).unwrap(),
+        };
+        job.result = serde_json::to_value(&result)
+            .unwrap()
+            .as_object()
+            .unwrap()
+            .clone();
+        assert!(!published_diagnostic(&job, "project_a", Diagnostic::Base));
+        job.status = JobStatus::Completed;
+        assert!(published_diagnostic(&job, "project_a", Diagnostic::Region));
+        assert!(!published_diagnostic(&job, "project_a", Diagnostic::Ela));
+        assert!(!published_diagnostic(&job, "project_b", Diagnostic::Base));
+        job.result["diagnostics"]["base"] = json!("https://unrelated.invalid/image");
+        assert!(!published_diagnostic(&job, "project_a", Diagnostic::Base));
+        assert!(input_directory_name("../x").is_err());
+        assert!(Diagnostic::Residual.path(temp.path(), "job_../x").is_err());
+        assert!(Diagnostics::for_job("../project", &job.id, true, false).is_err());
+        #[cfg(unix)]
+        {
+            let dst = dir.path().join(ORIGINAL);
+            fs::remove_file(&dst).unwrap();
+            let outside = temp.path().join("private-other");
+            fs::write(&outside, original).unwrap();
+            std::os::unix::fs::symlink(&outside, dst).unwrap();
+            assert!(read_original(temp.path(), &retry, original.len()).is_err());
+        }
+    }
+}

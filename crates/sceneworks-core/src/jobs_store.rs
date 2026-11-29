@@ -174,6 +174,7 @@ pub const NON_GPU_JOB_TYPES: &[&str] = &[
     "lora_import",
     "lora_download",
     "dataset_parquet_import",
+    "image_ai_analysis",
 ];
 pub const MAX_JOB_ATTEMPTS: u32 = 5;
 
@@ -2228,6 +2229,16 @@ impl JobsStore {
             .query_map([], |row| row.get(0))?
             .collect::<Result<Vec<String>, _>>()?;
         Ok(sources)
+    }
+
+    /// Originals remain available through retry and duplicate until the last referencing row is purged.
+    /// Failed and canceled attempts can discard partial diagnostic output. Never apply the UI page limit.
+    pub fn image_analysis_attachments(&self) -> JobsStoreResult<Vec<(String, String, bool)>> {
+        let db = self.open_connection()?;
+        let mut stmt = db.prepare("select id, json_extract(payload_json, '$.analysisInputId'),
+            status not in ('failed','canceled','interrupted') from jobs where type='image_ai_analysis'")?;
+        let rows = stmt.query_map([], |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?)))?;
+        Ok(rows.collect::<Result<_, _>>()?)
     }
 
     /// Every non-completed Create-from-Prompt parent that an API restart must resume or clean.
@@ -4931,12 +4942,33 @@ impl JobsStore {
                 });
             }
         }
+        if current.job_type == JobType::ImageAiAnalysis
+            && update.status == JobStatus::Completed
+            && update.result.is_none()
+        {
+            return Err(JobsStoreError::InvalidResultItem(
+                "Image analysis requires a scored result".into(),
+            ));
+        }
         let mut result = update.result.clone();
         if let Some(result) = result.as_mut() {
             merge_training_sample_history(Some(&current.result), result);
             merge_progress_result_accumulations(Some(&current.result), result);
             result.remove(crate::model_artifacts::provenance::MODEL_PROVENANCE_KEY);
-            if let Some(provenance) = current
+            if current.job_type == JobType::ImageAiAnalysis {
+                if update.status == JobStatus::Completed {
+                    let result: crate::image_ai_analysis::AnalysisResult =
+                        serde_json::from_value(Value::Object(result.clone())).map_err(|error| {
+                            JobsStoreError::InvalidResultItem(error.to_string())
+                        })?;
+                    result
+                        .validate(
+                            current.project_id.as_deref().unwrap_or_default(),
+                            &current.id,
+                        )
+                        .map_err(|error| JobsStoreError::InvalidResultItem(error.to_string()))?;
+                }
+            } else if let Some(provenance) = current
                 .extra
                 .get(crate::model_artifacts::provenance::MODEL_PROVENANCE_KEY)
             {
@@ -6086,6 +6118,7 @@ fn derive_job_title(job_type: &JobType, payload: &Map<String, Value>) -> Option<
                 .to_owned();
             Some(format!("Dataset Captioning — {subject}"))
         }
+        JobType::ImageAiAnalysis => Some("Analyze for AI".to_owned()),
         JobType::DatasetParquetImport => {
             let subject = first_str(payload, &["datasetName", "datasetId"])
                 .unwrap_or("(unnamed dataset)")
