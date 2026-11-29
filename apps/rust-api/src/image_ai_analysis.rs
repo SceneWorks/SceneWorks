@@ -286,8 +286,97 @@ mod tests {
                 .count(),
             0
         );
-        let (status,_,_) = request_raw(app, "POST","/api/v1/jobs", json!({"type":"image_ai_analysis", "projectId":project.id,"payload":{"analysisInputId":"spoof"}}).to_string(),
+        let (status,_,_) = request_raw(app, "POST","/api/v1/jobs", json!({"type":"image_ai_analysis", "projectId":project.id,"requestedGpu":"cpu","payload":{"analysisInputId":"spoof"}}).to_string(),
             &[("content-type","application/json")]).await;
         assert_eq!(status, StatusCode::BAD_REQUEST);
+    }
+
+    #[tokio::test]
+    async fn serving_diagnostics_requires_auth_owner_completed_result_and_declared_kind() {
+        let temp = tempfile::tempdir().unwrap();
+        let mut settings = test_settings(&temp);
+        settings.access_token = "analysis-test".into();
+        let (app, state) = create_app_with_state(settings).unwrap();
+        let project = state.project_store.create_project("Owner").unwrap();
+        let other = state.project_store.create_project("Other").unwrap();
+        let job = state
+            .jobs_store
+            .create_job(CreateJob {
+                job_type: JobType::ImageAiAnalysis,
+                project_id: Some(project.id.clone()),
+                project_name: None,
+                payload: JsonObject::new(),
+                requested_gpu: "cpu".into(),
+                source_job_id: None,
+                duplicate_of_job_id: None,
+                attempts: 1,
+                initial_status: None,
+            })
+            .unwrap();
+        let root = analysis::cache_root(&state.settings.data_dir).unwrap();
+        std::fs::create_dir_all(&root).unwrap();
+        let _dir =
+            analysis::private_directory(&root, &analysis::output_directory_name(&job.id).unwrap())
+                .unwrap();
+        let path = analysis::Diagnostic::Base
+            .path(&state.settings.data_dir, &job.id)
+            .unwrap();
+        let png = b"PNG bytes from the specific terminal job";
+        std::fs::write(path, png).unwrap();
+        let result = analysis::AnalysisResult {
+            score: 50.0,
+            interpretation: analysis::Interpretation::Inconclusive,
+            detector_version: "test fixture".into(),
+            diagnostics: analysis::Diagnostics::for_job(&project.id, &job.id, false, false)
+                .unwrap(),
+        };
+        let url = &result.diagnostics.base;
+        let headers = [("x-sceneworks-token", "analysis-test")];
+        assert_eq!(
+            request_raw(app.clone(), "GET", url, Body::empty(), &[])
+                .await
+                .0,
+            StatusCode::UNAUTHORIZED
+        );
+        assert_eq!(
+            request_raw(app.clone(), "GET", url, Body::empty(), &headers)
+                .await
+                .0,
+            StatusCode::NOT_FOUND
+        );
+        // A retained historical row exercises the serving boundary without running a detector.
+        let connection = rusqlite::Connection::open(&state.settings.jobs_db_path).unwrap();
+        connection
+            .execute(
+                "update jobs set status='completed', result_json=?1 where id=?2",
+                rusqlite::params![serde_json::to_string(&result).unwrap(), job.id],
+            )
+            .unwrap();
+        let (status, response_headers, bytes) =
+            request_raw(app.clone(), "GET", url, Body::empty(), &headers).await;
+        assert_eq!(status, StatusCode::OK);
+        assert_eq!(response_headers[header::CONTENT_TYPE], "image/png");
+        assert_eq!(bytes, png);
+        for absent in [
+            url.replace(&project.id, &other.id),
+            url.replace("/base", "/ela"),
+            url.replace("/base", "/region"),
+        ] {
+            assert_eq!(
+                request_raw(app.clone(), "GET", &absent, Body::empty(), &headers)
+                    .await
+                    .0,
+                StatusCode::NOT_FOUND
+            );
+        }
+        connection
+            .execute("update jobs set type='placeholder' where id=?1", [&job.id])
+            .unwrap();
+        assert_eq!(
+            request_raw(app, "GET", url, Body::empty(), &headers)
+                .await
+                .0,
+            StatusCode::NOT_FOUND
+        );
     }
 }
