@@ -1725,7 +1725,8 @@ async fn loop_utility_routes_bind_only_the_selected_installed_snapshot() {
             .clone(),
     );
     let row = sceneworks_core::loop_utility::download(&entry, "macos", "bf16").unwrap();
-    let files = row["files"].as_array().unwrap();
+    let mut files = row["files"].as_array().unwrap().clone();
+    files.push(json!("mtp.safetensors"));
     let hub = huggingface_repo_cache_path(&state.settings.data_dir, MODEL_REPO).unwrap();
     let stale_revision = "dddddddddddddddddddddddddddddddddddddddd";
     let stale = hub.join("snapshots").join(stale_revision);
@@ -1737,7 +1738,7 @@ async fn loop_utility_routes_bind_only_the_selected_installed_snapshot() {
         );
     for root in [&stale, &managed] {
         std::fs::create_dir_all(root).unwrap();
-        for file in files {
+        for file in &files {
             std::fs::write(root.join(file.as_str().unwrap()), "fixture").unwrap();
         }
     }
@@ -1811,7 +1812,7 @@ async fn loop_utility_routes_bind_only_the_selected_installed_snapshot() {
 
     let snapshot = hub.join("snapshots").join(REV);
     std::fs::create_dir_all(&snapshot).unwrap();
-    for file in files {
+    for file in &files {
         std::fs::write(snapshot.join(file.as_str().unwrap()), "fixture").unwrap();
     }
     let required = snapshot.join("config.json");
@@ -1912,6 +1913,28 @@ async fn loop_utility_routes_bind_only_the_selected_installed_snapshot() {
         .unwrap();
         let model = &binding.select_route("mlx", "macos").unwrap().models[0];
         assert_eq!(model.model_id, MODEL_ID);
+        assert_eq!(model.members.len(), 2);
+        let head = entry["downloads"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .find(|row| {
+                row["coRequisite"] == true
+                    && row["componentId"] == "mtp_head"
+                    && row["variant"] == "bf16"
+            })
+            .unwrap();
+        let selected_head = json!({"downloads": [head]});
+        assert!(model.members.iter().any(|member| {
+            member.role == sceneworks_core::model_artifacts::ArtifactMemberRole::CoRequisite
+                && sceneworks_core::model_artifacts::artifact_selection::selected_manifest_row_covers_member(
+                    member, &selected_head, false,
+                )
+                && member
+                    .files
+                    .iter()
+                    .any(|file| file.relative_path == std::path::Path::new("mtp.safetensors"))
+        }));
         assert_eq!(
             binding.select_route("candle", "windows").is_ok(),
             sceneworks_core::loop_utility::download(&entry, "windows", "bf16").is_some(),

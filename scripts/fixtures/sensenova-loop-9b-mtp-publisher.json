@@ -1,0 +1,16 @@
+{
+  "repository": "sensenova/SenseNova-Loop-9B",
+  "revision": "3e1ba6e8ac98090f9f7c03a55f26269eb3850fb6",
+  "license": "apache-2.0",
+  "gated": "auto",
+  "files": {
+    "config.json": {
+      "bytes": 3679,
+      "sha256": "614dbd44b3a7fba8cd3adf5118b91ee40d51765b874de9dfadf67ea4e16ba68e"
+    },
+    "mtp.safetensors": {
+      "bytes": 486582880,
+      "sha256": "3b84d5143ad5c97cbeffb4ffe9d2db9f620e3cbbfa334f987a04a3cb902d08a6"
+    }
+  }
+}

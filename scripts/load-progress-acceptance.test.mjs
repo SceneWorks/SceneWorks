@@ -368,8 +368,27 @@ test('only missing public tiers in an execution can enter Hub provisioning', () 
     assert.equal(needsPublicProvision(name, {missing:[]}, {}), false);
     assert.equal(needsPublicProvision(name, {missing:['weights']}, {buildOnly:true}), false);
     assert.equal(needsPublicProvision(name, {missing:['weights']}, {checkOnly:true}), false);
+    assert.equal(needsPublicProvision(name, {missing:[{repo:'sensenova/SenseNova-Loop-9B',file:'mtp.safetensors'}]}, {}), false);
   }
   for (const name of ['sensenova_bf16', 'sensenova_bf16_product', 'image_cuda']) {
     assert.equal(needsPublicProvision(name, {missing:['weights']}, {}), false);
   }
+});
+
+test('shipped SenseNova inventory includes the exact companion for every tier without duplicating BF16 config', async () => {
+  const hub = await mkdtemp(path.join(os.tmpdir(),'sensenova-companion-'));
+  try {
+    for (const platform of ['darwin','win32']) {
+      for (const tier of ['q4','q8','bf16']) {
+        const inventory = await cacheInventory(hub,`sensenova_${tier}`,null,platform);
+        const heads = inventory.files.filter(row => row.file === 'mtp.safetensors');
+        assert.equal(heads.length,1);
+        assert.equal(heads[0].component,'mtp_head');
+        assert.equal(heads[0].repo,'sensenova/SenseNova-Loop-9B');
+        assert.equal(heads[0].revision,'3e1ba6e8ac98090f9f7c03a55f26269eb3850fb6');
+        assert.equal(inventory.files.filter(row => row.repo === heads[0].repo && row.file === 'config.json').length,1);
+        if (tier === 'bf16') assert.equal(inventory.requiredFiles,21);
+      }
+    }
+  } finally { await rm(hub,{recursive:true,force:true}); }
 });
