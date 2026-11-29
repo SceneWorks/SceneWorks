@@ -547,7 +547,11 @@ async function run(app, evidence, manifest, mode) {
       failure.analysisModal = await ui.snapshot(analysis, { includeOffscreen: true, limit: 120 }).catch(() => []);
       if (runs.length >= 3) {
         failure.editorFilePicker = await ui.snapshot(editorFilePicker, { includeOffscreen: true, limit: 60 }).catch(() => []);
-        failure.nativeFileDialog = await ui.snapshot("native-file", { includeOffscreen: true, limit: 60 }).catch(() => []);
+        failure.nativeFileDialog = {
+          dialog: await ui.panel("native-file").catch(() => null),
+          fileName: await ui.find(query("File name", "Edit", { panel: "native-file", prefix: true })).catch(() => null),
+          open: await ui.find(button("Open", "native-file")).catch(() => null),
+        };
       }
       failure.tree = await ui.snapshot(null, { includeOffscreen: true, limit: runs.length >= 3 ? 240 : 120 }).catch(() => []);
       save(path, failure);
