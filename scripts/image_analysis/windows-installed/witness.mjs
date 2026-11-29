@@ -28,6 +28,7 @@ const views = {
 const save = (path, data) => writeFileSync(path, JSON.stringify(data, null, 2) + "\n");
 const query = (name, type, options = {}) => ({ name, ...(type ? { type } : {}), ...options });
 const button = (name, panel, options) => query(name, "Button", { panel, ...options });
+const navigation = (name, options) => button(name, "Primary", options);
 const terminalStatus = ({ status }) => terminal.has(status);
 
 function uiAutomation(desktopPid) {
@@ -126,10 +127,10 @@ async function withInstalledApp(app, evidence, reuseSettings, callback) {
   }
   env.WEBVIEW2_USER_DATA_FOLDER = webViewData;
   const child = spawn(app, [], { env, stdio: "ignore" });
-  let error, ui, processes;
+  let error, ui, processes, api;
   child.once("error", (failure) => { error = failure; });
   try {
-    const api = await waitFor("the packaged Windows loopback API", async () => {
+    api = await waitFor("the packaged Windows loopback API", async () => {
       if (error) throw error;
       assert.equal(child.exitCode, null, "SceneWorks exited during startup");
       if (!existsSync(apiLog)) return;
@@ -149,8 +150,17 @@ async function withInstalledApp(app, evidence, reuseSettings, callback) {
       ownedWindowsRuntime(app, child.pid, apiPid, webViewData));
     ui = uiAutomation(child.pid);
     Object.assign(processes, await ui.processIdentity());
-    await waitFor("mounted React Assets navigation", () => ui.find(button("Assets", null, { includeOffscreen: true })));
+    await waitFor("mounted React Assets navigation", () => ui.find(navigation("Assets", { includeOffscreen: true })));
     return await callback({ ...api, ui, pidfile, processes, apiLog });
+  } catch (failure) {
+    const path = join(evidence, "native-failure.json");
+    if (!existsSync(path)) {
+      save(path, {
+        error: failure.message, runs: [], ...api, processes,
+        tree: await ui?.snapshot(null, { includeOffscreen: true, limit: 120 }).catch(() => []),
+      });
+    }
+    throw failure;
   } finally {
     ui?.close();
     if (child.pid && child.exitCode === null && child.signalCode === null) {
@@ -183,11 +193,10 @@ const modeNavigation = { Advanced: "Models", Simple: "Model Manager" };
 
 export async function ensureInterfaceMode(ui, expected) {
   async function active() {
-    const markers = [];
-    for (const [mode, name] of Object.entries(modeNavigation)) {
-      const navigation = await ui.find(button(name, null, { includeOffscreen: true }));
-      if (navigation) markers.push({ mode, navigation });
-    }
+    const tree = await ui.snapshot(null, { includeOffscreen: true, limit: 120 });
+    const markers = tree.flatMap((item) => Object.entries(modeNavigation)
+      .filter(([, name]) => item.name === name && item.role === "ControlType.Button")
+      .map(([mode]) => ({ mode, navigation: item })));
     return markers.length === 1 ? markers[0] : null;
   }
   const current = await waitFor("the mounted workspace interface", active);
@@ -330,7 +339,7 @@ async function run(app, evidence, manifest, mode) {
     const runs = [];
     async function openAdvancedPreview() {
       const interfaceMode = await ensureInterfaceMode(ui, "Advanced");
-      await ui.act("invoke", button("Assets", null, { reveal: true }));
+      await ui.act("invoke", navigation("Assets", { reveal: true }));
       await ui.act("double-click", button(upscaledAsset.displayName, null, { prefix: true, prefer: "smallest" }));
       await waitFor("Advanced image preview", () => ui.panel(advancedPreview));
       assert.ok(await ui.find(button("Enter full screen", advancedPreview)));
@@ -393,7 +402,7 @@ async function run(app, evidence, manifest, mode) {
         await ui.act("invoke", button("Close", analysis));
         await ui.act("invoke", button("Close", advancedPreview));
         await ensureInterfaceMode(ui, "Advanced");
-        await ui.act("invoke", button("Models", null, { reveal: true }));
+        await ui.act("invoke", navigation("Models", { reveal: true }));
         await ui.act("invoke", query("Utility Models", "TabItem", { prefix: true, reveal: true }));
         await ui.act("set", query("Search models", "Edit", { value: "AI Image Analysis" }));
         const modelAction = await waitFor("visible enabled AI Image Analysis download", async () => {
@@ -407,7 +416,7 @@ async function run(app, evidence, manifest, mode) {
         const first = await analyze("Advanced preview original JPEG", advancedPreview, original, initial);
         await ui.act("invoke", button("Close", advancedPreview));
         const simple = await ensureInterfaceMode(ui, "Simple");
-        await ui.act("invoke", button("Assets", null, { reveal: true }));
+        await ui.act("invoke", navigation("Assets", { reveal: true }));
         await ui.act("invoke", button(upscaledAsset.displayName, null, { prefix: true }));
         const upscaledSelection = await proveVariant(ui, simplePreview, "Upscaled");
         await analyze("Simple preview upscaled PNG", simplePreview, upscaled, { interfaceMode: simple, variant: upscaledSelection });
@@ -443,7 +452,8 @@ async function run(app, evidence, manifest, mode) {
       };
     } catch (error) {
       save(join(evidence, "native-failure.json"), {
-        error: error.message, runs, tree: await ui.snapshot(null, { includeOffscreen: true, limit: 120 }).catch(() => []),
+        error: error.message, endpoint, health, processes, runs,
+        tree: await ui.snapshot(null, { includeOffscreen: true, limit: 120 }).catch(() => []),
       });
       throw error;
     } finally {

@@ -15,22 +15,23 @@ public static class BrowserWindow {
 '@
 
 function Find-Elements($root, $query) {
-    $condition = [System.Windows.Automation.Condition]::TrueCondition
-    if ($query.type) {
-        $type = $query.type
-        $condition = [System.Windows.Automation.PropertyCondition]::new(
-            [System.Windows.Automation.AutomationElement]::ControlTypeProperty,
-            [System.Windows.Automation.ControlType]::$type)
-    }
-    foreach ($element in $root.FindAll([System.Windows.Automation.TreeScope]::Descendants, $condition)) {
-        $state = $element.Current
-        $name = $state.Name
-        if (($query.includeOffscreen -or $query.reveal -or -not $state.IsOffscreen) -and ($query.scope -ne 'dialog' -or
-                $state.ControlType.ProgrammaticName -in @('ControlType.Window','ControlType.Pane','ControlType.Group','ControlType.Custom')) -and
-            (-not $query.id -or $state.AutomationId -eq $query.id) -and
-            (-not $query.name -or $name -eq $query.name -or
-                ($query.prefix -and $name.StartsWith($query.name, [StringComparison]::Ordinal)))) {
-            $element
+    # Use the same raw WebView descendants for snapshots and targeted lookups.
+    foreach ($element in $root.FindAll([System.Windows.Automation.TreeScope]::Descendants,
+            [System.Windows.Automation.Condition]::TrueCondition)) {
+        try {
+            $state = $element.Current
+            $name = $state.Name
+            $role = $state.ControlType.ProgrammaticName
+            if ((-not $query.type -or $role -eq "ControlType.$($query.type)") -and
+                ($query.includeOffscreen -or $query.reveal -or -not $state.IsOffscreen) -and
+                ($query.scope -ne 'dialog' -or $role -in @('ControlType.Window','ControlType.Pane','ControlType.Group','ControlType.Custom')) -and
+                (-not $query.id -or $state.AutomationId -eq $query.id) -and
+                (-not $query.name -or $name -eq $query.name -or
+                    ($query.prefix -and $name -and $name.StartsWith($query.name, [StringComparison]::Ordinal)))) {
+                $element
+            }
+        } catch [System.Windows.Automation.ElementNotAvailableException] {
+            # A stale React descendant does not invalidate its live siblings.
         }
     }
 }

@@ -40,11 +40,17 @@ test("selects explicit native Simple and Advanced interfaces using mounted shell
   let current = "Simple";
   const actions = [];
   const ui = {
+    async snapshot(panel, options) {
+      assert.equal(panel, null);
+      assert.equal(options.includeOffscreen, true);
+      return [
+        { name: "Assets", role: "ControlType.Button", offscreen: false },
+        { name: current === "Simple" ? "Models" : "Model Manager", role: "ControlType.Text" },
+        { name: current === "Simple" ? "Model Manager" : "Models", role: "ControlType.Button", offscreen: true },
+        { name: "Assets", role: "ControlType.Button", offscreen: false },
+      ];
+    },
     async find(target) {
-      if (target.name === (current === "Simple" ? "Model Manager" : "Models")) {
-        assert.equal(target.includeOffscreen, true);
-        return { name: target.name, offscreen: true, enabled: true };
-      }
       if (target.name === "Switch to Advanced UI" || target.name === "Simple" && current === "Advanced") {
         return { name: target.name, enabled: true };
       }
