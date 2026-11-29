@@ -19,6 +19,7 @@ const execute = promisify(execFile);
 const analysis = "Analyze for AI";
 const advancedPreview = "Asset preview";
 const simplePreview = "Image preview";
+const editorFilePicker = "Open image";
 const views = {
   base: ["Analyzed image", "Image as analyzed by the detector"],
   residual: ["High-pass residual", "High-pass residual over the analyzed image"],
@@ -244,6 +245,14 @@ async function withInstalledApp(app, evidence, reuseSettings, callback) {
 const text = (tree, name) => tree.some(({ name: value }) => value === name);
 const selected = (control) => control?.toggle === "On" || control?.selected === true;
 const control = (tree, name) => tree.find((item) => item.name === name && item.role === "ControlType.Button");
+
+export function editorUploadControl(tree) {
+  const fileTab = tree.find(({ name, role, offscreen }) => name === "File" && role === "ControlType.TabItem" && !offscreen);
+  if (!fileTab || fileTab.selected === false) return null;
+  const controls = tree.filter(({ name, role, enabled, offscreen }) => enabled && !offscreen &&
+    role === "ControlType.Button" && /^(?:Browse files|Choose file)(?:: No file chosen)?$/i.test(name));
+  return controls.length === 1 ? controls[0] : null;
+}
 
 const modeNavigation = { Advanced: "Models", Simple: "Model Manager" };
 
@@ -505,7 +514,10 @@ async function run(app, evidence, manifest, mode) {
         });
         const edited = await analyze("Image Editor catalog original JPEG", null, original, { catalogSelection, catalog });
         await ui.act("invoke", button("Open"));
-        await ui.act("invoke", button("Browse files", "Open image"));
+        const uploadControl = await waitFor("native file upload control in Open image", async () =>
+          editorUploadControl(await ui.snapshot(editorFilePicker)));
+        await ui.act("invoke", button(uploadControl.name, editorFilePicker));
+        const chooser = await waitFor("the desktop-owned native Open file dialog", () => ui.panel("native-file"));
         await ui.act("set", query("File name", "Edit", { panel: "native-file", prefix: true, value: original.file }));
         await ui.act("invoke", button("Open", "native-file"));
         const direct = await waitFor("Image Editor's direct JPEG and proxy note", async () => {
@@ -513,7 +525,9 @@ async function run(app, evidence, manifest, mode) {
           return control(tree, analysis) && !control(tree, "Source") && text(tree, basename(original.file)) &&
             tree.some(({ name }) => name.startsWith("Large source scaled from ")) && tree;
         });
-        const uploaded = await analyze("Image Editor native direct JPEG", null, original, direct);
+        const uploaded = await analyze("Image Editor native direct JPEG", null, original, {
+          uploadControl, chooser, selectedFile: basename(original.file), editor: direct,
+        });
         for (const repeated of [edited, uploaded]) {
           assert.equal(repeated.score, first.score);
           assert.deepEqual(repeated.diagnostics, first.diagnostics);
@@ -531,7 +545,11 @@ async function run(app, evidence, manifest, mode) {
       const failure = { error: error.message, endpoint, health, processes, runs, invalidWire: ui.invalidWire };
       save(path, failure);
       failure.analysisModal = await ui.snapshot(analysis, { includeOffscreen: true, limit: 120 }).catch(() => []);
-      failure.tree = await ui.snapshot(null, { includeOffscreen: true, limit: 120 }).catch(() => []);
+      if (runs.length >= 3) {
+        failure.editorFilePicker = await ui.snapshot(editorFilePicker, { includeOffscreen: true, limit: 60 }).catch(() => []);
+        failure.nativeFileDialog = await ui.snapshot("native-file", { includeOffscreen: true, limit: 60 }).catch(() => []);
+      }
+      failure.tree = await ui.snapshot(null, { includeOffscreen: true, limit: runs.length >= 3 ? 240 : 120 }).catch(() => []);
       save(path, failure);
       throw error;
     } finally {

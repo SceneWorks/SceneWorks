@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import test from "node:test";
 import { legacyPowerShellEnvironment } from "../../../apps/desktop/scripts/check-installed-image-analysis.mjs";
-import { assertNativeNumerator, assertNativeResult, countMissingDetectorAdmissions, decodeNativeValue, ensureInterfaceMode, readNativeSnapshot } from "./witness.mjs";
+import { assertNativeNumerator, assertNativeResult, countMissingDetectorAdmissions, decodeNativeValue, editorUploadControl, ensureInterfaceMode, readNativeSnapshot } from "./witness.mjs";
 
 test("distinguishes a closed native panel and empty snapshot from a malformed control", () => {
   const control = { name: "Analyze for AI", role: "ControlType.Window" };
@@ -17,6 +17,21 @@ test("distinguishes a closed native panel and empty snapshot from a malformed co
   assert.throws(() => decodeNativeValue("find", "pending"), /invalid native find/);
   assert.throws(() => decodeNativeValue("find", undefined), /invalid native find/);
   assert.throws(() => decodeNativeValue("snapshot", [{}]), /invalid native control snapshot/);
+});
+
+test("selects the native input exposed inside Image Editor's File tab", () => {
+  const tab = { name: "File", role: "ControlType.TabItem", selected: true, offscreen: false };
+  const row = (name, role = "ControlType.Button") => ({ name, role, enabled: true, offscreen: false });
+  const label = row("Browse files", "ControlType.Text");
+  const upload = row("Browse files: No file chosen");
+  const native = row("Choose File");
+  assert.equal(editorUploadControl([tab, label, upload, row("Open")]), upload);
+  assert.equal(editorUploadControl([tab, native]), native);
+  assert.equal(editorUploadControl([tab, label]), null);
+  assert.equal(editorUploadControl([tab, upload, native]), null);
+  assert.equal(editorUploadControl([{ ...tab, selected: false }, upload]), null);
+  assert.equal(editorUploadControl([tab, { ...upload, offscreen: true }]), null);
+  assert.equal(editorUploadControl([row("File"), upload]), null);
 });
 
 test("discards a transient malformed snapshot and records its bounded wire shape", async () => {

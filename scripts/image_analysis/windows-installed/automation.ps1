@@ -113,9 +113,9 @@ function Run-Command($request) {
     $window = $root
     if ($request.panel -eq 'native-file') {
         $window = Native-FileDialog $root
-    } elseif ($request.panel -eq 'Analyze for AI') {
+    } elseif ($request.panel -in @('Analyze for AI', 'Open image')) {
         $matches = @(Find-Elements $root @{ name = $request.panel; type = 'Window'; retryOnStale = $completeRead })
-        if ($matches.Count -gt 1) { throw 'More than one visible Analyze for AI Window in the owned application' }
+        if ($matches.Count -gt 1) { throw "More than one visible $($request.panel) Window in the owned application" }
         $window = $matches[0]
     } elseif ($request.panel) {
         $window = Select-Control $root @{ name = $request.panel; scope = 'dialog'; retryOnStale = $completeRead }
