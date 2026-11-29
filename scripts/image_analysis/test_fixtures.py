@@ -43,6 +43,8 @@ class FixtureTest(unittest.TestCase):
             self.assertEqual([r["interpretation"] for r in cases], ["low", "inconclusive", "strong"])
             for case in cases:
                 expected = (root / lookup[case["id"]]["path"])
+                self.assertEqual(case["png_sha256"], fixtures.sha256(output / case["png"]))
+                self.assertEqual((case["width"], case["height"]), (3, 5))
                 self.assertEqual(case["rgb_sha256"], hashlib.sha256(fixtures.rgb(expected).tobytes()).hexdigest())
                 self.assertEqual(fixtures.rgb(output / case["png"]).tobytes(), fixtures.rgb(expected).tobytes())
 

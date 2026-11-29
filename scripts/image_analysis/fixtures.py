@@ -143,7 +143,8 @@ def parity_cases(output, work, lookup, predictions, qualification):
         rgb_hash = hash_bytes(pixels.tobytes()).hexdigest()
         if hash_bytes(rgb(path).tobytes()).hexdigest() != rgb_hash:
             raise ValueError("Lossless RGB8 parity encoding changed pixels")
-        cases.append({"id": ref["id"], "png": path.name, "rgb_sha256": rgb_hash,
+        cases.append({"id": ref["id"], "png": path.name, "png_sha256": sha256(path),
+                      "width": pixels.width, "height": pixels.height, "rgb_sha256": rgb_hash,
                       "score": ref["score"], "interpretation": label})
         license_url = ("https://creativecommons.org/licenses/by/4.0/" if "CC BY" in entry["source"]["rights"]
                        else "https://creativecommons.org/publicdomain/zero/1.0/")
