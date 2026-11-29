@@ -216,6 +216,7 @@ jobs:
           path: |
             ${{ runner.temp }}/desktop-cpu-source.json
             ${{ runner.temp }}/desktop-cpu-*/startup.json
+            ${{ runner.temp }}/desktop-cpu-*/process-evidence.json
             ${{ runner.temp }}/desktop-cpu-*/profile/**/logs/*.log
           if-no-files-found: ignore
           retention-days: 7
