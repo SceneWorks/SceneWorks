@@ -6,6 +6,7 @@ import { assertNativeNumerator, assertNativeResult, countMissingDetectorAdmissio
 test("distinguishes a closed native panel and empty snapshot from a malformed control", () => {
   const control = { name: "Analyze for AI", role: "ControlType.Window" };
   assert.equal(decodeNativeValue("panel", null), null);
+  assert.equal(decodeNativeValue("panel", "pending"), undefined);
   assert.equal(decodeNativeValue("panel", control), control);
   assert.equal(decodeNativeValue("find", control), control);
   assert.deepEqual(decodeNativeValue("snapshot", []), []);
@@ -13,6 +14,7 @@ test("distinguishes a closed native panel and empty snapshot from a malformed co
   assert.equal(decodeNativeValue("invoke", true), true);
   assert.equal(decodeNativeValue("focus", false), false);
   assert.throws(() => decodeNativeValue("panel", {}), /invalid native panel/);
+  assert.throws(() => decodeNativeValue("find", "pending"), /invalid native find/);
   assert.throws(() => decodeNativeValue("find", undefined), /invalid native find/);
   assert.throws(() => decodeNativeValue("snapshot", [{}]), /invalid native control snapshot/);
 });

@@ -31,6 +31,7 @@ function Find-Elements($root, $query) {
                 $element
             }
         } catch [System.Windows.Automation.ElementNotAvailableException] {
+            if ($query.retryOnStale) { throw }
             # A stale React descendant does not invalidate its live siblings.
         }
     }
@@ -102,15 +103,21 @@ function Select-Control($root, $query) {
     }
 }
 function Run-Command($request) {
+    $checkingPanel = $request.action -eq 'panel'
     $root = App-Root
-    if (-not $root) { return }
+    if (-not $root) {
+        if ($checkingPanel) { return 'pending' }
+        return
+    }
     $window = $root
     if ($request.panel -eq 'native-file') {
         $window = Native-FileDialog $root
     } elseif ($request.panel -eq 'Analyze for AI') {
-        $window = Select-Control $root @{ name = $request.panel; type = 'Window' }
+        $matches = @(Find-Elements $root @{ name = $request.panel; type = 'Window'; retryOnStale = $checkingPanel })
+        if ($matches.Count -gt 1) { throw 'More than one visible Analyze for AI Window in the owned application' }
+        $window = $matches[0]
     } elseif ($request.panel) {
-        $window = Select-Control $root @{ name = $request.panel; scope = 'dialog' }
+        $window = Select-Control $root @{ name = $request.panel; scope = 'dialog'; retryOnStale = $checkingPanel }
     }
     if (-not $window) { return }
     if ($request.action -eq 'snapshot') {
@@ -175,7 +182,8 @@ while ($null -ne ($line = [Console]::ReadLine())) {
         $request = $line | ConvertFrom-Json
         $response = New-AutomationResponse $request.action @(Run-Command $request)
     } catch [System.Windows.Automation.ElementNotAvailableException] {
-        $response = New-AutomationResponse $request.action @()
+        $response = if ($request.action -eq 'panel') { @{ value = 'pending' } }
+            else { New-AutomationResponse $request.action @() }
     } catch {
         $response = @{ error = $_.Exception.Message }
     }

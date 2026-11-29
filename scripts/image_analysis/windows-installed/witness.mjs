@@ -34,6 +34,7 @@ const terminalStatus = ({ status }) => terminal.has(status);
 export function decodeNativeValue(action, value) {
   const isControl = (control) => typeof control?.name === "string" &&
     typeof control.role === "string" && control.role.startsWith("ControlType.");
+  if (action === "panel" && value === "pending") return undefined;
   if (action === "snapshot") {
     assert.ok(Array.isArray(value) && value.every(isControl), "invalid native control snapshot");
   } else if (action === "panel" || action === "find") {
@@ -405,7 +406,7 @@ async function run(app, evidence, manifest, mode) {
       receipt.nativeResultObserved = true;
       Object.assign(receipt, await nativeDiagnostics(endpoint, projectId, job, result, source, ui, receipt.nativeSummary));
       await ui.act("invoke", button("Close", analysis));
-      await waitFor("closed analysis dialog", async () => !await ui.panel(analysis));
+      await waitFor("closed analysis dialog", async () => await ui.panel(analysis) === null);
       return receipt;
     }
     try {
