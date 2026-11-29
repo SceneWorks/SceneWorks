@@ -10,7 +10,7 @@ import { promisify } from "node:util";
 import { assertNoGpuHost, fixture, listeningPort } from "../../../apps/desktop/scripts/check-installed-cpu-startup.mjs";
 import {
   assertCompletedCpuAnalysis, assertExactScore, assertReferenceScore, fetchLocal, imageAnalysisJobs, interpretations,
-  json, loadInstalledImageAnalysisInputs, nativePowerShell, readPublishedDiagnostic, seedProject, stageDetector, terminal,
+  json, legacyPowerShellEnvironment, loadInstalledImageAnalysisInputs, nativePowerShell, readPublishedDiagnostic, seedProject, stageDetector, terminal,
   verifyNetworkBoundary, waitFor,
 } from "../../../apps/desktop/scripts/check-installed-image-analysis.mjs";
 
@@ -31,9 +31,19 @@ const button = (name, panel, options) => query(name, "Button", { panel, ...optio
 const terminalStatus = ({ status }) => terminal.has(status);
 
 function uiAutomation(desktopPid) {
-  const worker = spawn(nativePowerShell(), ["-NoLogo", "-NoProfile", "-NonInteractive", "-MTA", "-File",
-    fileURLToPath(new URL("./automation.ps1", import.meta.url)), "-DesktopPid", String(desktopPid)],
-  { stdio: ["pipe", "pipe", "inherit"], windowsHide: true });
+  const executable = nativePowerShell();
+  const worker = spawn(executable, ["-NoLogo", "-NoProfile", "-NonInteractive", "-MTA", "-Command",
+    "$ErrorActionPreference = 'Stop'; " +
+    "$env:PSModulePath = Join-Path $PSHOME 'Modules'; " +
+    "& $env:SW_UIA_AUTOMATION_SCRIPT -DesktopPid $env:SW_UIA_APP_PID"], {
+    stdio: ["pipe", "pipe", "inherit"],
+    windowsHide: true,
+    env: legacyPowerShellEnvironment(executable, {
+      ...process.env,
+      SW_UIA_AUTOMATION_SCRIPT: fileURLToPath(new URL("./automation.ps1", import.meta.url)),
+      SW_UIA_APP_PID: String(desktopPid),
+    }),
+  });
   let launchError;
   worker.once("error", (error) => { launchError = error; });
   worker.stdin.on("error", () => {});
@@ -67,7 +77,7 @@ function uiAutomation(desktopPid) {
       assert.ok(Number.isSafeInteger(worker.pid) && worker.pid > 0, "the native automation process did not start");
       const { stdout } = await execute(nativePowerShell(), ["-NoProfile", "-NonInteractive", "-Command",
         `(Get-CimInstance Win32_Process -Filter "ProcessId = ${worker.pid}").ExecutablePath`,
-      ], { timeout: 15_000, windowsHide: true });
+      ], { timeout: 15_000, windowsHide: true, env: legacyPowerShellEnvironment(nativePowerShell()) });
       const automationExecutable = stdout.trim();
       assert.equal(automationExecutable.toLowerCase(), expected.toLowerCase(),
         "the running native automation process is outside the audited executable path");
@@ -88,7 +98,7 @@ function uiAutomation(desktopPid) {
 async function ownedWindowsRuntime(app, desktopPid, apiPid, webViewData) {
   const { stdout } = await execute(nativePowerShell(), ["-NoProfile", "-NonInteractive", "-Command",
     "Get-CimInstance Win32_Process | Select-Object ProcessId,ParentProcessId,ExecutablePath,CommandLine | ConvertTo-Json -Compress",
-  ], { timeout: 15_000, windowsHide: true });
+  ], { timeout: 15_000, windowsHide: true, env: legacyPowerShellEnvironment(nativePowerShell()) });
   const rows = JSON.parse(stdout);
   const api = rows.find(({ ProcessId }) => ProcessId === apiPid);
   assert.equal(api?.ParentProcessId, desktopPid, "the installed desktop did not spawn the API");

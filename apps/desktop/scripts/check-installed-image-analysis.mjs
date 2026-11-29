@@ -3,7 +3,7 @@ import assert from "node:assert/strict";
 import { spawn, execFileSync } from "node:child_process";
 import { createHash, randomUUID } from "node:crypto";
 import { existsSync, readFileSync, readlinkSync, writeFileSync } from "node:fs";
-import { basename, dirname, isAbsolute, join, relative, resolve, sep } from "node:path";
+import { basename, dirname, isAbsolute, join, relative, resolve, sep, win32 } from "node:path";
 import { pathToFileURL } from "node:url";
 import { DatabaseSync } from "node:sqlite";
 import { setTimeout as delay } from "node:timers/promises";
@@ -31,7 +31,15 @@ export function assertActiveFirewallAudit({ runId, verifiedBefore, verifiedAfter
 }
 
 export function nativePowerShell() {
-  return process.env.SW_IMAGE_ANALYSIS_NATIVE_POWERSHELL || "powershell.exe";
+  const { SW_IMAGE_ANALYSIS_NATIVE_POWERSHELL, SystemRoot } = process.env;
+  return SW_IMAGE_ANALYSIS_NATIVE_POWERSHELL ||
+    win32.join(SystemRoot ?? "C:\\Windows", "System32", "WindowsPowerShell", "v1.0", "powershell.exe");
+}
+
+export function legacyPowerShellEnvironment(executable, inherited = process.env) {
+  const env = Object.fromEntries(Object.entries(inherited).filter(([key]) => key.toLowerCase() !== "psmodulepath"));
+  env.PSModulePath = win32.join(win32.dirname(executable), "Modules");
+  return env;
 }
 
 export function verifyNetworkBoundary(pidfile) {
@@ -51,7 +59,7 @@ export function verifyNetworkBoundary(pidfile) {
     if (pidfile) {
       const processes = JSON.parse(execFileSync(nativePowerShell(), ["-NoProfile", "-NonInteractive", "-Command",
         "Get-CimInstance Win32_Process | Select-Object ProcessId,ParentProcessId,ExecutablePath | ConvertTo-Json -Compress",
-      ], { encoding: "utf8", timeout: 15_000 }));
+      ], { encoding: "utf8", timeout: 15_000, env: legacyPowerShellEnvironment(nativePowerShell()) }));
       const apiProcess = processes.find(({ ProcessId }) => ProcessId === pids.api);
       assert.ok(apiProcess?.ExecutablePath, "the desktop-owned API process is missing");
       const parent = processes.find(({ ProcessId }) => ProcessId === apiProcess.ParentProcessId);
@@ -86,11 +94,11 @@ export function verifyNetworkBoundary(pidfile) {
     if (pids) {
       const exe = execFileSync(nativePowerShell(), ["-NoProfile", "-NonInteractive", "-Command",
         `(Get-CimInstance Win32_Process -Filter "ProcessId = ${pids.api}").ExecutablePath`,
-      ], { encoding: "utf8", timeout: 15_000 }).trim();
+      ], { encoding: "utf8", timeout: 15_000, env: legacyPowerShellEnvironment(nativePowerShell()) }).trim();
       assert.equal(basename(exe).toLowerCase(), "sceneworks-api.exe");
     }
     names = execFileSync(nativePowerShell(), ["-NoProfile", "-NonInteractive", "-Command", script], {
-      encoding: "utf8", timeout: 10_000,
+      encoding: "utf8", timeout: 10_000, env: legacyPowerShellEnvironment(nativePowerShell()),
     }).trim().split(",").filter(Boolean);
   }
   assert.deepEqual(names, [], "run the installed acceptance test on a loopback-only host or network namespace");

@@ -7,11 +7,13 @@ import { promisify } from "node:util";
 import { setTimeout as delay } from "node:timers/promises";
 import { assertNoGpuHost, cpuWorkers, fixture, listeningPort } from "../../../apps/desktop/scripts/check-installed-cpu-startup.mjs";
 
+import { legacyPowerShellEnvironment } from "../../../apps/desktop/scripts/check-installed-image-analysis.mjs";
+
 const execute = promisify(execFile);
 
-function powershellCommand(executable, command, options) {
+function powershellCommand(executable, command, { env, ...options }) {
   const pending = execute(executable, ["-NoLogo", "-NoProfile", "-NonInteractive", "-MTA", "-Command", command],
-    { windowsHide: true, ...options });
+    { windowsHide: true, ...options, env: legacyPowerShellEnvironment(executable, env) });
   pending.child.stdin.end();
   return pending;
 }
@@ -21,27 +23,52 @@ function powershellCommand(executable, command, options) {
 // trust and policy check, or actual UI Automation script.
 const nativeProbeCommand = `
 $ErrorActionPreference = 'Stop'
+$modulePathOnEntry = $env:PSModulePath
+$env:PSModulePath = Join-Path $PSHOME 'Modules'
 @{ phase = 'command-entered'; pid = $PID } | ConvertTo-Json |
     Set-Content -LiteralPath (Join-Path $env:SW_UIA_EVIDENCE 'native-command-started.json')
 $self = Get-Process -Id $PID
 $policy = @{
-    phase = 'before-signature'
+    phase = 'before-security-import'
     executable = $self.Path
     sessionId = $self.SessionId
     userInteractive = [Environment]::UserInteractive
     languageMode = [string]$ExecutionContext.SessionState.LanguageMode
     edition = $PSVersionTable.PSEdition
     version = [string]$PSVersionTable.PSVersion
-    effectiveExecutionPolicy = [string](Get-ExecutionPolicy)
-    executionPolicies = @(Get-ExecutionPolicy -List | Select-Object Scope, ExecutionPolicy)
+    psHome = $PSHOME
+    modulePathOnEntry = $modulePathOnEntry
+    legacyModulePath = $env:PSModulePath
+    inheritedModulePath = $env:SW_UIA_PARENT_MODULE_PATH
 }
 $policyPath = Join-Path $env:SW_UIA_EVIDENCE 'native-command-policy.json'
-$policy | ConvertTo-Json -Depth 4 | Set-Content -LiteralPath $policyPath
+function Save-Policy { $policy | ConvertTo-Json -Depth 4 | Set-Content -LiteralPath $policyPath }
+$manifest = Join-Path $env:PSModulePath 'Microsoft.PowerShell.Security/Microsoft.PowerShell.Security.psd1'
+$policy.securityModuleManifest = $manifest
+Save-Policy
+try {
+    Import-Module -Name $manifest -ErrorAction Stop
+    $policy.securityModule = (Get-Module -Name Microsoft.PowerShell.Security).Path
+} catch {
+    $policy.securityImportError = $_.Exception.Message
+    Save-Policy
+    throw
+}
+$policy.phase = 'before-policy-read'
+Save-Policy
+try {
+    $policy.effectiveExecutionPolicy = [string](Get-ExecutionPolicy)
+    $policy.executionPolicies = @(Get-ExecutionPolicy -List | Select-Object Scope, ExecutionPolicy)
+} catch {
+    $policy.policyReadError = $_.Exception.Message
+}
+$policy.phase = 'before-signature'
+Save-Policy
 $signature = Get-AuthenticodeSignature -LiteralPath $self.Path
 $policy.hasStandardMicrosoftSignature = $signature.Status -eq 'Valid' -and
     $signature.SignerCertificate.Subject -match 'Microsoft Corporation'
 $policy.phase = 'before-script'
-$policy | ConvertTo-Json -Depth 4 | Set-Content -LiteralPath $policyPath
+Save-Policy
 if ($self.Path -ne $env:SW_UIA_POWERSHELL -or -not $policy.hasStandardMicrosoftSignature) {
     throw 'The probe must run under the stock Microsoft-signed System32 Windows PowerShell'
 }
@@ -100,6 +127,7 @@ try {
     timeout: 90_000,
     env: {
       ...process.env,
+      SW_UIA_PARENT_MODULE_PATH: Object.entries(process.env).find(([key]) => key.toLowerCase() === "psmodulepath")?.[1] ?? "",
       SW_UIA_POWERSHELL: powerShell,
       SW_UIA_PROBE_SCRIPT: fileURLToPath(new URL("./probe-ui.ps1", import.meta.url)),
       SW_UIA_APP_PID: String(child.pid),
