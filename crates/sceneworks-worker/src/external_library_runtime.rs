@@ -26,7 +26,7 @@ use sceneworks_core::contracts::JobType;
 use sceneworks_core::file_lock::FileLock;
 use sceneworks_core::model_artifacts::artifact_selection::{
     is_co_requisite_download, resident_base_component_downloads,
-    selected_portable_model_artifact_closure_resolved,
+    selected_manifest_row_covers_member, selected_portable_model_artifact_closure_resolved,
     selected_portable_requirements_for_model_resolved, selected_resident_base_closure_for_row,
 };
 #[cfg(test)]
@@ -479,6 +479,7 @@ impl RuntimeSourceGuard {
                 payload,
                 &artifact_options,
                 &settings.data_dir,
+                model_binding,
             )
             .map_err(invalid_binding)?;
             if verified_converted_slots.contains(slot) {
@@ -3627,6 +3628,7 @@ fn verify_portable_binding(
         payload,
         &artifact_options,
         &settings.data_dir,
+        Some(binding),
     )
     .map_err(invalid_binding)?;
     let manifest_variant = selected_manifest
@@ -3742,60 +3744,6 @@ fn verify_portable_binding(
         verified_derivative_primary,
         &resident_downloads,
     )
-}
-
-fn selected_manifest_row_covers_member(
-    member: &PortableArtifactMember,
-    selected: &serde_json::Value,
-    raw_conversion_primary: bool,
-) -> bool {
-    let PortableSourceIdentity::Revision { identity } = &member.source else {
-        return false;
-    };
-    selected
-        .get("downloads")
-        .and_then(serde_json::Value::as_array)
-        .into_iter()
-        .flatten()
-        .filter(|row| row.get("required").and_then(serde_json::Value::as_str) != Some("soft"))
-        .any(|row| {
-            let raw_primary = raw_conversion_primary
-                && member.role == ArtifactMemberRole::Primary
-                && row.get("revision").is_none()
-                && row.get("files").is_none();
-            if row.get("repo").and_then(serde_json::Value::as_str)
-                != Some(identity.repository.as_str())
-                || !raw_primary
-                    && row.get("revision").and_then(serde_json::Value::as_str)
-                        != Some(identity.revision.as_str())
-                || !raw_primary
-                    && row
-                        .get("variant")
-                        .and_then(serde_json::Value::as_str)
-                        .unwrap_or("default")
-                        != identity.variant
-                || (member.role == ArtifactMemberRole::Primary) != !is_co_requisite_download(row)
-            {
-                return false;
-            }
-            if raw_primary {
-                return true;
-            }
-            let Some(selectors) = row.get("files").and_then(serde_json::Value::as_array) else {
-                return false;
-            };
-            selectors.is_empty()
-                || member.files.iter().all(|file| {
-                    selectors
-                        .iter()
-                        .filter_map(serde_json::Value::as_str)
-                        .any(|selector| {
-                            glob::Pattern::new(selector).is_ok_and(|pattern| {
-                                pattern.matches(&file.relative_path.to_string_lossy())
-                            })
-                        })
-                })
-        })
 }
 
 /// Match the same relative file tree that admission's `glob::Pattern::matches` sees. A filesystem
@@ -8677,6 +8625,77 @@ mod tests {
             .unwrap()],
         )
         .unwrap()
+    }
+
+    #[test]
+    fn admitted_quantized_describer_ignores_an_older_primary_install_receipt() {
+        for tier in ["q4", "q8", "bf16"] {
+            let temp = TempDir::new().unwrap();
+            let data = temp.path().join("data");
+            let library = temp.path().join("external-hf");
+            let repo = "guardfx/updated-describer";
+            let file = format!("{tier}-full/a.safetensors");
+            seed_snapshot(&library, repo, REV_B, &file);
+            seed_snapshot(&library, repo, REV_A, &format!("{tier}/a.safetensors"));
+            write_receipts(
+                &data,
+                repo,
+                json!([{
+                    "repo": repo, "modelId": "m", "variant": tier,
+                    "resolvedFiles": [format!("{tier}/a.safetensors")],
+                    "snapshotRevision": REV_A,
+                }]),
+            );
+            let receipt_path = data
+                .join("models")
+                .join(sceneworks_core::model_artifacts::artifact_selection::safe_download_dir(repo))
+                .join(".sceneworks-download-complete.json");
+            let receipt_before = std::fs::read(&receipt_path).unwrap();
+            let payload = json!({
+                "model": "m", "variant": tier,
+                "modelManifestEntries": [{"id": "m", "downloads": [{
+                    "provider": "huggingface", "repo": repo, "revision": REV_B,
+                    "variant": tier, "files": [format!("{tier}-full/*")],
+                }]}],
+            })
+            .as_object()
+            .unwrap()
+            .clone();
+            let mut model = tiered_route(repo, tier).models.remove(0);
+            model.slot = "modelManifestEntries/0".to_owned();
+            model.members[0].source = PortableSourceIdentity::Revision {
+                identity: ArtifactIdentity::pinned(repo, REV_B, tier).unwrap(),
+            };
+            model.members[0].files[0].relative_path = file.clone().into();
+            model = PortableModelBinding::new(
+                &model.slot,
+                &model.model_id,
+                "cpu",
+                tier,
+                Some(tier.to_owned()),
+                canonical_authored_options_sha256(&json!({})).unwrap(),
+                model.members,
+            )
+            .unwrap();
+            let binding =
+                PortableRouteBinding::new("cpu", std::env::consts::OS, vec![model]).unwrap();
+            let settings = settings(data);
+            with_library(&library, || {
+                let guard = RuntimeSourceGuard::begin_with_binding(
+                    &JobType::DatasetBatchDescribe,
+                    &payload,
+                    &settings,
+                    Some(&binding),
+                )
+                .unwrap_or_else(|error| panic!("{tier}: {error}"));
+                let resolution = &guard.resolutions()[0];
+                assert_eq!(resolution.availability, ModelAvailability::ExternalReady);
+                let handoff = &guard.verified_revision_sources()[0];
+                assert_eq!(handoff.revision, REV_B);
+                assert_eq!(std::fs::read(handoff.path.join(&file)).unwrap(), b"weights");
+                assert_eq!(std::fs::read(&receipt_path).unwrap(), receipt_before);
+            });
+        }
     }
 
     /// Codex review of PR #3379: the API freezes an untiered standard-tier image request's

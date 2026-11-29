@@ -967,6 +967,7 @@ pub fn selected_portable_requirements_for_model(
     Ok(selected_requirements_for_closure(&selected, data_dir))
 }
 
+#[allow(clippy::too_many_arguments)]
 pub fn selected_portable_requirements_for_model_resolved(
     model: &Value,
     backend: &str,
@@ -975,6 +976,7 @@ pub fn selected_portable_requirements_for_model_resolved(
     payload: &Map<String, Value>,
     options: &PortableArtifactOptions,
     data_dir: &Path,
+    binding: Option<&super::portable_binding::PortableModelBinding>,
 ) -> Result<SelectedRequirements, String> {
     let selected = selected_portable_model_artifact_closure_resolved(
         model,
@@ -984,7 +986,8 @@ pub fn selected_portable_requirements_for_model_resolved(
         payload,
         options,
     )?;
-    Ok(selected_requirements_for_closure(&selected, data_dir))
+    Ok(selected_requirements_for_closure(&selected, data_dir)
+        .with_admitted_primary(binding, &selected))
 }
 
 /// Installed base components opened alongside an imported checkpoint. The imported checkpoint
@@ -1406,6 +1409,128 @@ pub struct SelectedRequirements {
     pub receipt_backed: bool,
 }
 
+impl SelectedRequirements {
+    /// A portable job has already frozen its primary revision and concrete file ledger. An
+    /// older install receipt for the same repository and tier remains install evidence, but
+    /// cannot select a different snapshot or file layout for that job. The worker still verifies
+    /// this admitted member against the selected manifest and the local bytes before loading it.
+    /// Unbound jobs and local (digest-backed) primaries keep the ordinary receipt policy.
+    fn with_admitted_primary(
+        mut self,
+        binding: Option<&super::portable_binding::PortableModelBinding>,
+        selected_manifest: &Value,
+    ) -> Self {
+        use super::portable_binding::PortableSourceIdentity;
+        use super::ArtifactMemberRole;
+
+        let Some((member, identity)) = binding.and_then(|binding| {
+            binding.members.iter().find_map(|member| {
+                if member.role != ArtifactMemberRole::Primary {
+                    return None;
+                }
+                let row = selected_manifest_download_for_member(member, selected_manifest, false)?;
+                // The receipt may be old, but it must never be replaced with an incomplete
+                // binding. Every selected selector still needs a concrete admitted file.
+                if !row.get("files")?.as_array()?.iter().all(|selector| {
+                    selector.as_str().is_some_and(|selector| {
+                        glob::Pattern::new(selector).is_ok_and(|pattern| {
+                            member
+                                .files
+                                .iter()
+                                .any(|file| pattern.matches(&file.relative_path.to_string_lossy()))
+                        })
+                    })
+                }) {
+                    return None;
+                }
+                match &member.source {
+                    PortableSourceIdentity::Revision { identity } => Some((member, identity)),
+                    _ => None,
+                }
+            })
+        }) else {
+            return self;
+        };
+        for requirement in self.requirements.iter_mut().filter(|requirement| {
+            requirement.is_primary
+                && requirement.repository == identity.repository
+                && requirement.variant == identity.variant
+        }) {
+            requirement.revision = Some(identity.revision.clone());
+            requirement.files = member
+                .files
+                .iter()
+                .map(|file| file.relative_path.clone())
+                .collect();
+        }
+        self
+    }
+}
+
+/// Whether a frozen revision member belongs to a selected manifest download row. Shared by
+/// receipt reconciliation and worker verification so a binding cannot authorize itself merely
+/// by replacing an older receipt. Raw conversions may privately pin an unversioned source row.
+pub fn selected_manifest_row_covers_member(
+    member: &super::portable_binding::PortableArtifactMember,
+    selected: &Value,
+    raw_conversion_primary: bool,
+) -> bool {
+    selected_manifest_download_for_member(member, selected, raw_conversion_primary).is_some()
+}
+
+fn selected_manifest_download_for_member<'a>(
+    member: &super::portable_binding::PortableArtifactMember,
+    selected: &'a Value,
+    raw_conversion_primary: bool,
+) -> Option<&'a Value> {
+    use super::portable_binding::PortableSourceIdentity;
+    use super::ArtifactMemberRole;
+
+    let PortableSourceIdentity::Revision { identity } = &member.source else {
+        return None;
+    };
+    selected
+        .get("downloads")
+        .and_then(Value::as_array)
+        .into_iter()
+        .flatten()
+        .filter(|row| row.get("required").and_then(Value::as_str) != Some("soft"))
+        .find(|row| {
+            let raw_primary = raw_conversion_primary
+                && member.role == ArtifactMemberRole::Primary
+                && row.get("revision").is_none()
+                && row.get("files").is_none();
+            if row.get("repo").and_then(Value::as_str) != Some(identity.repository.as_str())
+                || !raw_primary
+                    && row.get("revision").and_then(Value::as_str)
+                        != Some(identity.revision.as_str())
+                || !raw_primary
+                    && row
+                        .get("variant")
+                        .and_then(Value::as_str)
+                        .unwrap_or("default")
+                        != identity.variant
+                || (member.role == ArtifactMemberRole::Primary) != !is_co_requisite_download(row)
+            {
+                return false;
+            }
+            if raw_primary {
+                return true;
+            }
+            let Some(selectors) = row.get("files").and_then(Value::as_array) else {
+                return false;
+            };
+            selectors.is_empty()
+                || member.files.iter().all(|file| {
+                    selectors.iter().filter_map(Value::as_str).any(|selector| {
+                        glob::Pattern::new(selector).is_ok_and(|pattern| {
+                            pattern.matches(&file.relative_path.to_string_lossy())
+                        })
+                    })
+                })
+        })
+}
+
 /// The exact selected requirement closure for one (already tier/platform-selected) manifest
 /// closure: receipt-backed requirements first, declared-exact fallbacks for rows without a
 /// receipt, canonically ordered with the primary first. Returns an empty closure when the model
@@ -1626,6 +1751,110 @@ pub fn selected_requirements_for_model_with_choices(
 mod tests {
     use super::*;
     use serde_json::json;
+
+    #[test]
+    fn admitted_primary_replaces_only_compatible_complete_receipt_requirements() {
+        use crate::model_artifacts::portable_binding::{
+            canonical_authored_options_sha256, PortableArtifactFile, PortableArtifactMember,
+            PortableModelBinding, PortableSourceIdentity,
+        };
+        use crate::model_artifacts::{ArtifactIdentity, ArtifactMemberRole};
+
+        let old_revision = "a".repeat(40);
+        let new_revision = "b".repeat(40);
+        let selected = json!({"downloads": [{
+            "provider": "huggingface", "repo": "guardfx/updated", "variant": "q4",
+            "revision": new_revision, "files": ["q4-full/config.json", "q4-full/model-*.safetensors"],
+        }]});
+        let old = SelectedRequirements {
+            requirements: vec![
+                ExternalArtifactRequirement {
+                    repository: "guardfx/updated".to_owned(),
+                    revision: Some(old_revision.clone()),
+                    variant: "q4".to_owned(),
+                    files: vec!["q4/model.safetensors".into()],
+                    is_primary: true,
+                },
+                ExternalArtifactRequirement {
+                    repository: "guardfx/decoder".to_owned(),
+                    revision: Some(old_revision.clone()),
+                    variant: "default".to_owned(),
+                    files: vec!["decoder.safetensors".into()],
+                    is_primary: false,
+                },
+            ],
+            receipt_backed: true,
+        };
+        let binding = PortableModelBinding::new(
+            "modelManifestEntries/0",
+            "m",
+            "cpu",
+            "q4",
+            Some("q4".to_owned()),
+            canonical_authored_options_sha256(&json!({})).unwrap(),
+            vec![PortableArtifactMember {
+                role: ArtifactMemberRole::Primary,
+                component_id: None,
+                source: PortableSourceIdentity::Revision {
+                    identity: ArtifactIdentity::pinned("guardfx/updated", &new_revision, "q4")
+                        .unwrap(),
+                },
+                tier: Some("q4".to_owned()),
+                files: ["q4-full/config.json", "q4-full/model-00001.safetensors"]
+                    .into_iter()
+                    .map(|path| PortableArtifactFile {
+                        relative_path: path.into(),
+                        size_bytes: 7,
+                        sha256: format!("sha256:{}", "c".repeat(64)),
+                    })
+                    .collect(),
+            }],
+        )
+        .unwrap();
+        let updated = old.clone().with_admitted_primary(Some(&binding), &selected);
+        assert_eq!(
+            updated.requirements[0].revision.as_deref(),
+            Some(new_revision.as_str())
+        );
+        assert_eq!(
+            updated.requirements[0].files,
+            binding.members[0]
+                .files
+                .iter()
+                .map(|file| file.relative_path.clone())
+                .collect::<Vec<_>>()
+        );
+        assert_eq!(
+            updated.requirements[1], old.requirements[1],
+            "co-requisites are not replaced"
+        );
+        assert!(updated.receipt_backed);
+        assert_eq!(old.clone().with_admitted_primary(None, &selected), old);
+
+        let mut incomplete = binding.clone();
+        incomplete.members[0].files.pop();
+        assert_eq!(
+            old.clone()
+                .with_admitted_primary(Some(&incomplete), &selected),
+            old
+        );
+        for (field, value) in [
+            ("revision", json!(old_revision)),
+            ("repo", json!("guardfx/another")),
+            ("variant", json!("q8")),
+            ("files", json!(["q4-full/config.json"])),
+            ("coRequisite", json!(true)),
+        ] {
+            let mut different = selected.clone();
+            different["downloads"][0][field] = value;
+            assert_eq!(
+                old.clone()
+                    .with_admitted_primary(Some(&binding), &different),
+                old,
+                "{field}"
+            );
+        }
+    }
 
     /// SW-7202 AC3 ("a user who picks either tier downloads only that tier"): installing q4 or q8
     /// of the MiniMax-H3-Image prompt expander or of the Qwen3.8 27B describer plans, on every OS,
