@@ -180,7 +180,12 @@ describe("DatasetPromptBatchDialog", () => {
         preset.builtin ? { ...preset, prompt: DEFAULTS[model || VISION_CAPTION_MODEL_REPO].prompt } : preset,
       );
     });
-    trainingApi.describePromptPreset.mockReset().mockImplementation(async (id) => {
+    trainingApi.describePromptPreset.mockReset().mockImplementation(async (id, _token, options = {}) => {
+      if (options.method === "PATCH") {
+        const patch = JSON.parse(options.body);
+        presetStore = presetStore.map((preset) => preset.id === id ? { ...preset, ...patch } : preset);
+        return presetStore.find((preset) => preset.id === id);
+      }
       presetStore = presetStore.filter((preset) => preset.id !== id);
       return {};
     });
@@ -616,7 +621,7 @@ describe("DatasetPromptBatchDialog", () => {
     const edited = "  Describe only the clothing.\n\nNever the faces.  ";
     await act(async () => setText(textarea("Describing prompt"), edited));
     await act(async () => setText(textarea("Save as"), "Clothing only"));
-    await click(button("Save prompt"));
+    await click(button("Save as new prompt"));
     await settle();
     expect(trainingApi.describePromptPresets).toHaveBeenCalledWith("t", expect.objectContaining({
       method: "POST",
@@ -643,6 +648,7 @@ describe("DatasetPromptBatchDialog", () => {
     expect(button("Delete").disabled).toBe(false);
     await choosePreset("default");
     expect(button("Delete").disabled).toBe(true);
+    expect(button("Save changes").disabled).toBe(true);
     expect(textarea("Describing prompt").value).toBe(DEFAULT_PROMPT);
     await runWith([described("item_a", 300, 400)]);
     expect(JSON.parse(trainingApi.batchDescribeJobs.mock.calls[0][3].body)).not.toHaveProperty("prompt");
@@ -652,9 +658,84 @@ describe("DatasetPromptBatchDialog", () => {
       throw new Error("The built-in default describing prompt cannot be changed or deleted.");
     });
     await act(async () => setText(textarea("Save as"), "Default"));
-    await click(button("Save prompt"));
+    expect(button("Save changes").disabled).toBe(true);
+    await click(button("Save as new prompt"));
     await settle();
     expect(document.body.textContent).toContain("cannot be changed or deleted");
+  });
+
+  it("saves edits to the selected prompt without creating a copy and restores them when reopened", async () => {
+    presetStore.push({ id: "mine", name: "Mine", prompt: "Describe the shoes.", scope: "global" });
+    await render();
+    await choosePreset("mine");
+    expect(button("Save changes").disabled).toBe(true);
+    const edited = "  Describe the clothing.\n\nInclude the shoes.  \n";
+    await act(async () => setText(textarea("Describing prompt"), edited));
+    expect(button("Save changes").disabled).toBe(false);
+    // A name for a new copy is independent of saving the current selection.
+    await act(async () => setText(textarea("Save as"), "Another prompt"));
+    await click(button("Save changes"));
+    await settle();
+    expect(trainingApi.describePromptPreset).toHaveBeenCalledWith("mine", "t", {
+      method: "PATCH",
+      body: JSON.stringify({ prompt: edited }),
+    });
+    expect(trainingApi.describePromptPresets.mock.calls.some(([, options]) => options?.method === "POST")).toBe(false);
+    expect(presetStore).toHaveLength(2);
+    expect(presetPicker().value).toBe("mine");
+    expect(button("Save changes").disabled).toBe(true);
+    expect(document.body.querySelector('.describe-prompt-presets [role="status"]').textContent).toBe("Saved changes to “Mine”.");
+    expect(textarea("Save as").value).toBe("Another prompt");
+
+    await unmountRoot(root, container);
+    ({ container, root } = mountRoot());
+    await render();
+    await choosePreset("mine");
+    expect(textarea("Describing prompt").value).toBe(edited);
+    expect(button("Save changes").disabled).toBe(true);
+  });
+
+  it("keeps failed edits available for retry and refuses to save a blank prompt", async () => {
+    presetStore.push({ id: "mine", name: "Mine", prompt: "Describe the shoes.", scope: "global" });
+    await render();
+    await choosePreset("mine");
+    await act(async () => setText(textarea("Describing prompt"), " \n "));
+    expect(button("Save changes").disabled).toBe(true);
+    await act(async () => setText(textarea("Describing prompt"), "Describe the clothing."));
+    trainingApi.describePromptPreset.mockRejectedValueOnce(new Error("Could not write the saved prompt."));
+    await click(button("Save changes"));
+    await settle();
+    expect(document.body.querySelector('.describe-prompt-presets [role="alert"]').textContent).toContain("Could not write");
+    expect(textarea("Describing prompt").value).toBe("Describe the clothing.");
+    expect(presetPicker().value).toBe("mine");
+    expect(presetStore[1].prompt).toBe("Describe the shoes.");
+    expect(button("Save changes").disabled).toBe(false);
+    await click(button("Save changes"));
+    await settle();
+    expect(presetStore[1].prompt).toBe("Describe the clothing.");
+    expect(button("Save changes").disabled).toBe(true);
+    expect(document.body.querySelector('.describe-prompt-presets [role="alert"]')).toBeNull();
+  });
+
+  it("keeps edits typed while a save is pending and saves them on the next click", async () => {
+    presetStore.push({ id: "mine", name: "Mine", prompt: "Describe the shoes.", scope: "global" });
+    await render();
+    await choosePreset("mine");
+    await act(async () => setText(textarea("Describing prompt"), "First edit."));
+    let finishSave;
+    trainingApi.describePromptPreset.mockImplementationOnce(() => new Promise((resolve) => { finishSave = resolve; }));
+    await click(button("Save changes"));
+    expect(button("Save changes").disabled).toBe(true);
+    expect(presetPicker().disabled).toBe(true);
+    await act(async () => setText(textarea("Describing prompt"), "Second edit."));
+    await act(async () => finishSave({ id: "mine", name: "Mine", prompt: "First edit.", scope: "global" }));
+    expect(textarea("Describing prompt").value).toBe("Second edit.");
+    expect(button("Save changes").disabled).toBe(false);
+    expect(document.body.querySelector('.describe-prompt-presets [role="status"]')).toBeNull();
+    await click(button("Save changes"));
+    await settle();
+    expect(presetStore[1].prompt).toBe("Second edit.");
+    expect(button("Save changes").disabled).toBe(true);
   });
 
   it("describes only the remaining images after a cancel and keeps edited rows", async () => {
