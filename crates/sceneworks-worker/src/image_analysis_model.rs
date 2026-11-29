@@ -26,6 +26,19 @@ impl ImageAnalysisProfile {
         }
     }
 
+    fn accepts_input_shape(self, shape: &[i64]) -> bool {
+        let side = self.side() as i64;
+        let expected = [1, 3, side, side];
+        // ORT represents ONNX dimension parameters as -1. CIFAKE declares all
+        // four axes symbolically. The actual input is always the fixed NCHW
+        // tensor constructed by score for this profile.
+        shape.len() == expected.len()
+            && shape
+                .iter()
+                .zip(expected)
+                .all(|(&actual, expected)| actual == -1 || actual == expected)
+    }
+
     fn probability(self, shape: &[i64], logits: &[f32]) -> WorkerResult<f64> {
         if !logits.iter().all(|logit| logit.is_finite()) {
             return Err(engine_error("model returned a non-finite logit"));
@@ -60,8 +73,8 @@ pub fn score(
     profile: ImageAnalysisProfile,
     rgb: &RgbImage,
 ) -> WorkerResult<f64> {
-    // Keep the snapshot directory in the key and in the load path. HF can link
-    // the same graph blob into revisions with different external initializers.
+    // Keep the installed revision in the key even when HF links identical
+    // single-file graphs into more than one snapshot.
     let absolute = std::path::absolute(model_path)?;
     let (Some(directory), Some(name)) = (absolute.parent(), absolute.file_name()) else {
         return Err(engine_error("expected an installed ONNX model file"));
@@ -126,16 +139,15 @@ fn load(path: &Path, profile: ImageAnalysisProfile) -> WorkerResult<Session> {
         .map_err(engine_error)?
         .with_inter_threads(1)
         .map_err(engine_error)?;
-    let session = model_io::ort_session(builder, path)?;
+    let session = model_io::ort_session(builder, path, model_io::OnnxStorage::SingleFile)?;
     let ([input], [output]) = (session.inputs(), session.outputs()) else {
         return Err(engine_error(
             "expected one image input and one logits output",
         ));
     };
-    let side = profile.side() as i64;
     let shape = input.dtype().tensor_shape().map(|shape| &shape[..]);
     if input.dtype().tensor_type() != Some(TensorElementType::Float32)
-        || !matches!(shape, Some([1 | -1, 3, h, w]) if *h == side && *w == side)
+        || !shape.is_some_and(|dims| profile.accepts_input_shape(dims))
         || output.dtype().tensor_type() != Some(TensorElementType::Float32)
     {
         return Err(engine_error(format!(
@@ -287,6 +299,24 @@ mod tests {
                 expected,
                 "{profile:?} {w}x{h}"
             );
+        }
+    }
+
+    #[test]
+    fn accepts_symbolic_cifake_axes_and_checks_every_concrete_axis() {
+        let profile = ImageAnalysisProfile::ViT224;
+        assert!(profile.accepts_input_shape(&[-1, -1, -1, -1]));
+        assert!(profile.accepts_input_shape(&[1, 3, -1, 224]));
+        assert!(profile.accepts_input_shape(&[1, 3, 224, 224]));
+        for wrong in [
+            &[1, 3, 224][..],
+            &[2, 3, 224, 224],
+            &[1, 4, 224, 224],
+            &[1, 3, 384, 224],
+            &[1, 3, 224, 384],
+            &[1, 3, -2, -1],
+        ] {
+            assert!(!profile.accepts_input_shape(wrong), "{wrong:?}");
         }
     }
 
