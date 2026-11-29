@@ -1,5 +1,6 @@
 """Test the macOS acceptance witness without launching a model or product app."""
 from contextlib import closing
+from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 import json
 from pathlib import Path
 import select
@@ -10,12 +11,15 @@ import struct
 import subprocess
 import sys
 import tempfile
+import threading
 import time
 import unittest
+from urllib.error import HTTPError
+import zlib
 
 from ax_broker import Channel, EXECUTABLE, receive
-from launch import group_members, stop_process_group
-from witness import checkpoint_matches, score_probe
+from launch import group_members, open_local, stop_process_group
+from witness import PNG_SIGNATURE, checkpoint_matches, png_dimensions, score_probe
 
 ADVANCED = """AXWindow | SceneWorks
   AXGroup | Asset preview
@@ -171,6 +175,78 @@ class AxBroker(unittest.TestCase):
                     process.terminate()
 
 
+def png_chunk(kind, content):
+    return struct.pack(">I", len(content)) + kind + content + struct.pack(">I", zlib.crc32(kind + content))
+
+
+def encoded_png(width, height, color=2, marker=0, encoded=None):
+    channels = {0: 1, 2: 3, 4: 2, 6: 4}[color]
+    header = struct.pack(">IIBBBBB", width, height, 8, color, 0, 0, 0)
+    if encoded is None:
+        raster = (b"\x00" + bytes([marker]) * width * channels) * height
+        encoded = zlib.compress(raster)
+    mid = len(encoded) // 2
+    return (PNG_SIGNATURE + png_chunk(b"IHDR", header) + png_chunk(b"IDAT", encoded[:mid]) +
+            png_chunk(b"IDAT", encoded[mid:]) + png_chunk(b"IEND", b""))
+
+
+class DiagnosticTransport(unittest.TestCase):
+    def test_valid_pngs_include_grayscale_and_alpha_masks(self):
+        for color in (0, 2, 4, 6):
+            with self.subTest(color=color):
+                self.assertEqual(png_dimensions(encoded_png(3, 4, color)), [3, 4])
+
+    def test_rejects_bad_crc_truncation_and_wrong_scanline_length(self):
+        png = encoded_png(3, 4)
+        damaged = png[:-1] + bytes([png[-1] ^ 1])
+        with self.assertRaisesRegex(ValueError, "CRC"):
+            png_dimensions(damaged)
+        with self.assertRaisesRegex(ValueError, "truncated|Truncated"):
+            png_dimensions(png[:-3])
+        complete = zlib.compress(b"\x00" * 40)
+        for invalid in (complete[:-1], complete + complete, zlib.compress(b"\x00" * 39),
+                        zlib.compress(b"\x00" * 41)):
+            with self.subTest(invalid=invalid):
+                with self.assertRaisesRegex(ValueError, "scanlines"):
+                    png_dimensions(encoded_png(3, 4, encoded=invalid))
+
+    def test_local_http_rejects_redirects_including_same_origin(self):
+        observed = []
+
+        class Handler(BaseHTTPRequestHandler):
+            def do_GET(self):
+                observed.append(self.path)
+                self.send_response(302 if self.path == "/api/v1/redirect" else 200)
+                if self.path == "/api/v1/redirect":
+                    self.send_header("Location", "/api/v1/next")
+                self.end_headers()
+                self.wfile.write(b"{}")
+
+            def log_message(self, *_):
+                pass
+
+        with ThreadingHTTPServer(("127.0.0.1", 0), Handler) as server:
+            origin = f"http://127.0.0.1:{server.server_port}"
+            thread = threading.Thread(target=server.serve_forever, daemon=True)
+            thread.start()
+            try:
+                with open_local(origin, "/api/v1/health") as response:
+                    self.assertEqual(response.read(), b"{}")
+                with self.assertRaises(HTTPError) as caught:
+                    open_local(origin, "/api/v1/redirect")
+                self.assertEqual(caught.exception.code, 302)
+                caught.exception.close()
+                self.assertEqual(observed, ["/api/v1/health", "/api/v1/redirect"])
+                for bad in (origin + "@other.test", origin + "/extra", origin.replace("127.0.0.1", "localhost")):
+                    with self.assertRaisesRegex(ValueError, "exact IPv4 loopback origin"):
+                        open_local(bad, "/api/v1/health")
+                with self.assertRaisesRegex(ValueError, "local SceneWorks API route"):
+                    open_local(origin, "/api/v1/../extra")
+            finally:
+                server.shutdown()
+                thread.join(timeout=2)
+
+
 class ScoreProbe(unittest.TestCase):
     def test_diagnostic_records_both_scores_even_on_parity_failure(self):
         self.rehearse(bad_digest=False)
@@ -203,7 +279,8 @@ class ScoreProbe(unittest.TestCase):
                 if png:
                     _, key, _, kind = route.rsplit("/", 3)
                     assert kind in kinds[key]
-                    return b"\x89PNG\r\n\x1a\n\x00\x00\x00\rIHDR" + struct.pack(">II", *dimensions[key]) + kind.encode()
+                    color = 2 if kind == "base" else 6 if kind == "residual" else 0
+                    return encoded_png(*dimensions[key], color, marker=names.index(key))
                 self.assertTrue(route.startswith(project + "?requestId="))
                 self.assertEqual(expected_status, 201)
                 self.assertEqual(body.count(b"Content-Disposition"), 1)

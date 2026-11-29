@@ -12,11 +12,12 @@ import struct
 import subprocess
 import sys
 import time
-from urllib.request import ProxyHandler, Request, build_opener
+import zlib
+from urllib.request import ProxyHandler, build_opener
 from uuid import uuid4
 
 from ax_broker import Channel
-from launch import sha256
+from launch import open_local, sha256
 
 FLOWS = (
     ("Advanced fullscreen preview, Original", "original"),
@@ -32,7 +33,10 @@ VIEWS = {
     "region": ("Regional evidence", "Regional detector evidence over the analyzed image"),
 }
 INTERPRETATION = {"strong": "Strong evidence", "low": "Low evidence", "inconclusive": "Inconclusive"}
-OPENER = build_opener(ProxyHandler({}))
+ONLINE_OPENER = build_opener(ProxyHandler({}))
+PNG_SIGNATURE = b"\x89PNG\r\n\x1a\n"
+MAX_PNG_BYTES = 8 * 1024 * 1024
+MAX_DIAGNOSTIC_SIDE = 1024
 
 
 def ax_rows(tree):
@@ -142,7 +146,7 @@ def prepare(root):
         destination.parent.mkdir(parents=True)
         url = by_hash[model["sha256"]]
         assert url.startswith("https://huggingface.co/")
-        with OPENER.open(url, timeout=60) as response, destination.open("xb") as output:
+        with ONLINE_OPENER.open(url, timeout=60) as response, destination.open("xb") as output:
             shutil.copyfileobj(response, output)
         verified_file(hf, path, model["sha256"])
     # The packaged app's native upload needs a local file while the app is offline.
@@ -170,6 +174,62 @@ def analysis_result(job, source, detector_version, worker, label):
     return result, parity
 
 
+def png_dimensions(png):
+    """Verify the bounded, noninterlaced, eight-bit PNGs written by the worker."""
+    if len(png) > MAX_PNG_BYTES or not png.startswith(PNG_SIGNATURE):
+        raise ValueError("Invalid PNG signature or byte limit")
+    offset = len(PNG_SIGNATURE)
+    width = height = channels = 0
+    idat = bytearray()
+    seen_idat = after_idat = False
+    while offset + 12 <= len(png):
+        size, kind = struct.unpack_from(">I4s", png, offset)
+        start = offset + 8
+        end = start + size
+        if end + 4 > len(png) or not kind.isalpha() or kind[2] & 0x20:
+            raise ValueError("Invalid or truncated PNG chunk")
+        data = memoryview(png)[start:end]
+        crc = struct.unpack_from(">I", png, end)[0]
+        if zlib.crc32(data, zlib.crc32(kind)) != crc:
+            raise ValueError("Invalid PNG chunk CRC")
+        if offset == len(PNG_SIGNATURE):
+            if kind != b"IHDR" or size != 13:
+                raise ValueError("Invalid PNG header")
+            width, height, depth, color, compression, filtering, interlace = struct.unpack(">IIBBBBB", data)
+            channels = {0: 1, 2: 3, 4: 2, 6: 4}.get(color)
+            if (not (1 <= width <= MAX_DIAGNOSTIC_SIDE and 1 <= height <= MAX_DIAGNOSTIC_SIDE) or
+                    depth != 8 or not channels or compression or filtering or interlace):
+                raise ValueError("Unsupported diagnostic PNG raster")
+        elif kind == b"IDAT":
+            if after_idat:
+                raise ValueError("Non-consecutive PNG image data")
+            seen_idat = True
+            idat.extend(data)
+        elif kind == b"IEND":
+            if size or end + 4 != len(png) or not idat:
+                raise ValueError("Invalid PNG end")
+            break
+        else:
+            if kind[0] & 0x20 == 0:
+                raise ValueError("Unsupported critical PNG chunk")
+            after_idat = after_idat or seen_idat
+        offset = end + 4
+    else:
+        raise ValueError("Truncated PNG without an end chunk")
+
+    stride = width * channels + 1
+    expected = stride * height
+    inflater = zlib.decompressobj()
+    try:
+        raster = inflater.decompress(idat, expected + 1)
+    except zlib.error as error:
+        raise ValueError("Invalid PNG compressed data") from error
+    if (len(raster) != expected or not inflater.eof or inflater.unused_data or inflater.unconsumed_tail or
+            any(raster[offset] > 4 for offset in range(0, expected, stride))):
+        raise ValueError("Invalid or incomplete PNG scanlines")
+    return [width, height]
+
+
 def diagnostic_evidence(request, project, job_id, key, source, result, output=None):
     keys = {"base", "residual", "spectrum"}
     if key == "original":
@@ -186,8 +246,7 @@ def diagnostic_evidence(request, project, job_id, key, source, result, output=No
         path = f"/api/v1/projects/{project}/ai-analysis/jobs/{job_id}/diagnostics/{kind}"
         assert result["diagnostics"][kind] == path
         png = request(path, png=True)
-        assert png[:16] == b"\x89PNG\r\n\x1a\n\x00\x00\x00\rIHDR"
-        dimensions = list(struct.unpack(">II", png[16:24]))
+        dimensions = png_dimensions(png)
         if kind != "spectrum":
             assert dimensions == source["diagnosticSize"]
         item = {"dimensions": dimensions, "sha256": hashlib.sha256(png).hexdigest()}
@@ -263,7 +322,6 @@ def runtime(seed=False, probe=False):
     root = Path(env["SCENEWORKS_MACOS_INPUTS"])
     evidence = Path(env["SCENEWORKS_TEST_EVIDENCE"])
     endpoint = env["SCENEWORKS_TEST_ENDPOINT"]
-    assert endpoint.startswith("http://127.0.0.1:")
     manifest = root / "installed-fixture/fixture.json"
     spec = read(manifest)
     upload = root / "native-original.jpg"
@@ -282,13 +340,12 @@ def runtime(seed=False, probe=False):
         return subprocess.check_output([*ax, "dump"], text=True, timeout=20)
 
     def request(route, data=None, headers=None, png=False, expected_status=None):
-        assert route.startswith("/api/v1/")
-        with OPENER.open(Request(endpoint + route, data, headers or {}), timeout=8) as response:
+        with open_local(endpoint, route, data, headers) as response:
             if expected_status is not None:
                 assert response.status == expected_status
             if png:
                 assert response.headers.get_content_type() == "image/png"
-                return response.read()
+                return response.read(MAX_PNG_BYTES + 1)
             return json.load(response)
 
     def wait_for(check, seconds, description):

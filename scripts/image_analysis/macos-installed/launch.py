@@ -15,7 +15,7 @@ import subprocess
 import sys
 import tempfile
 import time
-from urllib.request import ProxyHandler, build_opener
+from urllib.request import HTTPRedirectHandler, ProxyHandler, Request, build_opener
 
 from ax_broker import Channel, owned
 from seal import REQUIREMENT, TEAM, inventory, tree_sha
@@ -29,8 +29,25 @@ def sha256(path):
     return digest.hexdigest()
 
 
+class RejectRedirects(HTTPRedirectHandler):
+    def redirect_request(self, req, fp, code, msg, headers, newurl):
+        return None
+
+
+LOCAL_OPENER = build_opener(ProxyHandler({}), RejectRedirects())
+
+
+def open_local(base, route, data=None, headers=None, timeout=8):
+    origin = re.fullmatch(r"http://127[.]0[.]0[.]1:([1-9][0-9]{0,4})", base)
+    if not origin or int(origin[1]) > 65535:
+        raise ValueError("Expected the packaged app's exact IPv4 loopback origin")
+    if not re.fullmatch(r"/api/v1/[a-zA-Z0-9_-]+(?:/[a-zA-Z0-9_-]+)*(?:\?requestId=[a-f0-9-]+)?", route):
+        raise ValueError("Expected a local SceneWorks API route")
+    return LOCAL_OPENER.open(Request(base + route, data, headers or {}), timeout=timeout)
+
+
 def get_json(base, route):
-    with build_opener(ProxyHandler({})).open(base + route, timeout=2) as response:
+    with open_local(base, route, timeout=2) as response:
         return json.load(response)
 
 
