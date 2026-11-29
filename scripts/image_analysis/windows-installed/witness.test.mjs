@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import test from "node:test";
 import { legacyPowerShellEnvironment } from "../../../apps/desktop/scripts/check-installed-image-analysis.mjs";
-import { assertNativeNumerator, assertNativeResult, countMissingDetectorAdmissions, decodeNativeValue, ensureInterfaceMode } from "./witness.mjs";
+import { assertNativeNumerator, assertNativeResult, countMissingDetectorAdmissions, decodeNativeValue, ensureInterfaceMode, readNativeSnapshot } from "./witness.mjs";
 
 test("distinguishes a closed native panel and empty snapshot from a malformed control", () => {
   const control = { name: "Analyze for AI", role: "ControlType.Window" };
@@ -17,6 +17,30 @@ test("distinguishes a closed native panel and empty snapshot from a malformed co
   assert.throws(() => decodeNativeValue("find", "pending"), /invalid native find/);
   assert.throws(() => decodeNativeValue("find", undefined), /invalid native find/);
   assert.throws(() => decodeNativeValue("snapshot", [{}]), /invalid native control snapshot/);
+});
+
+test("discards a transient malformed snapshot and records its bounded wire shape", async () => {
+  const stale = { name: "Model Manager", role: "ControlType.Button" };
+  const fresh = { name: "Models", role: "ControlType.Button" };
+  const values = [[stale, {}, null], [fresh]];
+  const recorded = [];
+  const result = await readNativeSnapshot(() => values.shift(), (shape) => recorded.push(shape), async () => {});
+  assert.deepEqual(result, [fresh]);
+  assert.deepEqual(recorded, [{ type: "array", count: 3, invalidItems: [
+    { index: 1, shape: { type: "object", fields: [] } }, { index: 2, shape: { type: "null" } },
+  ] }]);
+});
+
+test("fails on persistent placeholders and never retries a malformed named control", async () => {
+  const recorded = [];
+  const record = (shape) => recorded.push(shape);
+  await assert.rejects(readNativeSnapshot(() => [{}], record, async () => {}), /invalid native control snapshot/);
+  assert.equal(recorded.length, 4);
+  recorded.length = 0;
+  await assert.rejects(readNativeSnapshot(() => [{ name: "Models", role: null }], record, async () => {}), /invalid native control snapshot/);
+  assert.deepEqual(recorded, [{ type: "array", count: 1, invalidItems: [{ index: 0, shape: {
+    type: "object", fields: [{ key: "name", type: "string" }, { key: "role", type: "null" }],
+  } }] }]);
 });
 
 test("reads the actual displayed score numerator, not another number in the native dialog", () => {

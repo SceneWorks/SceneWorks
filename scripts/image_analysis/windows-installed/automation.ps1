@@ -121,10 +121,22 @@ function Run-Command($request) {
     }
     if (-not $window) { return }
     if ($request.action -eq 'snapshot') {
-        $controls = Find-Elements $window @{ includeOffscreen = $request.includeOffscreen } |
-            Where-Object { $_.Current.Name }
-        if ($request.limit) { $controls = $controls | Select-Object -First $request.limit }
-        return @($controls | ForEach-Object { Element-Snapshot $_ })
+        $count = 0
+        foreach ($control in (Find-Elements $window @{ includeOffscreen = $request.includeOffscreen })) {
+            try {
+                if (-not $control.Current.Name) { continue }
+                $row = Element-Snapshot $control
+                if ($row -isnot [hashtable] -or $row.name -isnot [string] -or -not $row.name -or
+                    $row.role -isnot [string] -or $row.role -notlike 'ControlType.*' -or
+                    (-not $request.includeOffscreen -and $row.offscreen)) { continue }
+                $row
+                $count++
+                if ($request.limit -and $count -ge $request.limit) { break }
+            } catch [System.Windows.Automation.ElementNotAvailableException] {
+                # WebView may replace a control between the initial lookup and this read.
+            }
+        }
+        return
     }
     if ($request.action -eq 'panel') { return Element-Snapshot $window }
     $target = Select-Control $window $request

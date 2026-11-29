@@ -5,6 +5,7 @@ import { existsSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
 import { basename, dirname, join, resolve } from "node:path";
 import { createInterface } from "node:readline";
 import { DatabaseSync } from "node:sqlite";
+import { setTimeout as delay } from "node:timers/promises";
 import { fileURLToPath } from "node:url";
 import { promisify } from "node:util";
 import { assertNoGpuHost, fixture, listeningPort } from "../../../apps/desktop/scripts/check-installed-cpu-startup.mjs";
@@ -30,19 +31,52 @@ const query = (name, type, options = {}) => ({ name, ...(type ? { type } : {}), 
 const button = (name, panel, options) => query(name, "Button", { panel, ...options });
 const navigation = (name, options) => button(name, "Primary", options);
 const terminalStatus = ({ status }) => terminal.has(status);
+const isNativeControl = (control) => typeof control?.name === "string" &&
+  typeof control.role === "string" && control.role.startsWith("ControlType.");
+const isEmptyNativeValue = (value) => value === null ||
+  (value && typeof value === "object" && !Array.isArray(value) && Object.keys(value).length === 0);
 
 export function decodeNativeValue(action, value) {
-  const isControl = (control) => typeof control?.name === "string" &&
-    typeof control.role === "string" && control.role.startsWith("ControlType.");
   if (action === "panel" && value === "pending") return undefined;
   if (action === "snapshot") {
-    assert.ok(Array.isArray(value) && value.every(isControl), "invalid native control snapshot");
+    assert.ok(Array.isArray(value) && value.every(isNativeControl), "invalid native control snapshot");
   } else if (action === "panel" || action === "find") {
-    assert.ok(value === null || isControl(value), `invalid native ${action} result`);
+    assert.ok(value === null || isNativeControl(value), `invalid native ${action} result`);
   } else {
     assert.ok(value === null || typeof value === "boolean", `invalid native ${action} result`);
   }
   return value;
+}
+
+function nativeWireShape(value) {
+  const type = (item) => item === null ? "null" : Array.isArray(item) ? "array" : typeof item;
+  const describe = (item) => ({
+    type: type(item),
+    ...(Array.isArray(item) ? { count: item.length } : {}),
+    ...(item && type(item) === "object" ? {
+      fields: Object.entries(item).slice(0, 12).map(([key, field]) => ({ key: key.slice(0, 48), type: type(field) })),
+    } : {}),
+  });
+  if (!Array.isArray(value)) return describe(value);
+  return {
+    ...describe(value), invalidItems: value.flatMap((item, index) => isNativeControl(item) ? [] : [{ index, item }])
+      .slice(0, 8).map(({ index, item }) => ({ index, shape: describe(item) })),
+  };
+}
+
+export async function readNativeSnapshot(read, record, pause = delay) {
+  for (let attempt = 1; ; attempt += 1) {
+    const value = await read();
+    try {
+      return decodeNativeValue("snapshot", value);
+    } catch (error) {
+      record(nativeWireShape(value));
+      const emptyPlaceholder = isEmptyNativeValue(value) ||
+        (Array.isArray(value) && value.every((item) => isNativeControl(item) || isEmptyNativeValue(item)));
+      if (!emptyPlaceholder || attempt === 4) throw error;
+    }
+    await pause(250);
+  }
 }
 
 function uiAutomation(desktopPid) {
@@ -60,6 +94,7 @@ function uiAutomation(desktopPid) {
     }),
   });
   let launchError;
+  const invalidWire = [];
   worker.once("error", (error) => { launchError = error; });
   worker.stdin.on("error", () => {});
   const responses = createInterface({ input: worker.stdout })[Symbol.asyncIterator]();
@@ -77,13 +112,16 @@ function uiAutomation(desktopPid) {
       assert.ok(!result.done, "Windows UI Automation worker exited");
       const response = JSON.parse(result.value);
       if (response.error) throw new Error(`Windows UI Automation ${action}: ${response.error}`);
-      return decodeNativeValue(action, response.value);
+      return response.value;
     } catch (error) {
       worker.kill();
       throw error;
     } finally {
       clearTimeout(timer);
     }
+  }
+  async function read(action, params, timeout) {
+    return decodeNativeValue(action, await request(action, params, timeout));
   }
   return {
     async processIdentity() {
@@ -98,11 +136,18 @@ function uiAutomation(desktopPid) {
         "the running native automation process is outside the audited executable path");
       return { automationPid: worker.pid, automationExecutable };
     },
-    find: (params) => request("find", params),
-    panel: (panel) => request("panel", { panel }),
-    snapshot: (panel, options = {}) => request("snapshot", { panel, ...options }),
-    act: (action, params) => waitFor(`native ${action} ${params.name}`, () => request(action, params)),
-    focus: (params) => request("focus", params, 2_500),
+    find: (params) => read("find", params),
+    panel: (panel) => read("panel", { panel }),
+    snapshot: (panel, options = {}) => readNativeSnapshot(
+      () => request("snapshot", { panel, ...options }),
+      (shape) => {
+        invalidWire.push({ action: "snapshot", panel, shape });
+        if (invalidWire.length > 8) invalidWire.shift();
+      },
+    ),
+    invalidWire,
+    act: (action, params) => waitFor(`native ${action} ${params.name}`, () => read(action, params)),
+    focus: (params) => read("focus", params, 2_500),
     close: () => worker.kill(),
   };
 }
@@ -167,7 +212,7 @@ async function withInstalledApp(app, evidence, reuseSettings, callback) {
     const path = join(evidence, "native-failure.json");
     if (!existsSync(path)) {
       save(path, {
-        error: failure.message, runs: [], ...api, processes,
+        error: failure.message, runs: [], ...api, processes, invalidWire: ui?.invalidWire,
         tree: await ui?.snapshot(null, { includeOffscreen: true, limit: 120 }).catch(() => []),
       });
     }
@@ -483,7 +528,7 @@ async function run(app, evidence, manifest, mode) {
       };
     } catch (error) {
       const path = join(evidence, "native-failure.json");
-      const failure = { error: error.message, endpoint, health, processes, runs };
+      const failure = { error: error.message, endpoint, health, processes, runs, invalidWire: ui.invalidWire };
       save(path, failure);
       failure.analysisModal = await ui.snapshot(analysis, { includeOffscreen: true, limit: 120 }).catch(() => []);
       failure.tree = await ui.snapshot(null, { includeOffscreen: true, limit: 120 }).catch(() => []);
