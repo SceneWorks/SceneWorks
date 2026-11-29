@@ -551,6 +551,8 @@ pub(crate) struct DatasetFaceAnalysisJobRequest {
 #[serde(rename_all = "camelCase")]
 pub(crate) struct DatasetBatchDescribeJobRequest {
     #[serde(default)]
+    pub(crate) review_mode: sceneworks_core::dataset_batch_describe::DescribeReviewMode,
+    #[serde(default)]
     pub(crate) prompt_exclusions: Vec<sceneworks_core::options::prompt_content::PromptExclusion>,
     #[serde(default)]
     pub(crate) model: Option<String>,

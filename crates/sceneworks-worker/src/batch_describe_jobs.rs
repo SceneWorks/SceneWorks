@@ -63,7 +63,8 @@ use futures_util::future::BoxFuture;
 use gen_core::core_llm::CancelFlag;
 #[cfg(native_lane)]
 pub(crate) use sceneworks_core::dataset_batch_describe::{
-    DESCRIBE_FIELDS, JOYCAPTION_REPO, QWEN38_27B_DESCRIBER_REPO, VISION_CAPTIONER_REPO,
+    DescribeReviewMode, DESCRIBE_FIELDS, JOYCAPTION_REPO, QWEN38_27B_DESCRIBER_REPO,
+    VISION_CAPTIONER_REPO,
 };
 
 /// The batch describer prompt asset: `[SYSTEM]` is the default editable instruction, `[OUTPUT]` the
@@ -109,7 +110,7 @@ pub(crate) enum DescribeModel {
     VisionCaptioner,
     JoyCaption,
     /// The Qwen3.8 27B describer (SW-F365): the Vision Captioner's describing path (same prompt,
-    /// JSON-constrained decode, no thinking) over a larger model that comes in tiers.
+    /// output contract and review policy) over a larger model that comes in tiers.
     Qwen38,
     Loop,
 }
@@ -402,10 +403,15 @@ pub(crate) struct DescribePrompt {
     exclusions: Vec<sceneworks_core::options::prompt_content::PromptExclusion>,
     /// Default observation rules must not rewrite an explicit custom instruction's detail level.
     use_default_observation: bool,
+    review_mode: DescribeReviewMode,
 }
 
 #[cfg(native_lane)]
 impl DescribePrompt {
+    fn reviews_pose(&self) -> bool {
+        self.review_mode == DescribeReviewMode::Thorough && self.use_default_observation
+    }
+
     pub(crate) fn with_exclusions(
         mut self,
         exclusions: &[sceneworks_core::options::prompt_content::PromptExclusion],
@@ -437,6 +443,7 @@ impl DescribePrompt {
             compact_exclusion_instruction: String::new(),
             exclusions: Vec::new(),
             use_default_observation: is_default,
+            review_mode: DescribeReviewMode::default(),
         };
         (prompt, is_default)
     }
@@ -1196,7 +1203,7 @@ impl VisionCaptionerDescriber {
 }
 
 /// One image describe request: the system and user prompts with the image, the JSON constraint,
-/// thinking when supported, and the describer's speculative option (`product`; `auto` on Qwen3.8 27B, so
+/// reasoning only in thorough mode, and the describer's speculative option (`product`; `auto` on Qwen3.8 27B, so
 /// the engine runs a resident block draft where it measured faster), checked linearly (SW-7204).
 #[cfg(native_lane)]
 #[allow(clippy::too_many_arguments)]
@@ -1206,13 +1213,15 @@ pub(crate) fn describe_request(
     user: String,
     image: gen_core::core_llm::ImageRef,
     supports_thinking: bool,
+    review_mode: DescribeReviewMode,
     cancel: CancelFlag,
     kv_compression: gen_core::core_llm::KvCompressionPolicy,
 ) -> gen_core::core_llm::TextLlmRequest {
     use gen_core::core_llm::{Content, Message, Role, Sampling, TextLlmRequest, ThinkingMode};
-    // Let a reasoning-capable model establish visual facts before writing the object. The shared
-    // constraint policy waits for reasoning to close; non-reasoning models keep immediate JSON.
-    let thinking = if supports_thinking {
+    // Bulk work stays answer-only and JSON-constrained unless the user chooses thorough review.
+    // The optional reasoning and final answer share a larger budget only in that mode.
+    let reasoning = supports_thinking && review_mode == DescribeReviewMode::Thorough;
+    let thinking = if reasoning {
         ThinkingMode::Enabled
     } else {
         ThinkingMode::Disabled
@@ -1236,7 +1245,7 @@ pub(crate) fn describe_request(
             top_p: 0.9,
             ..Sampling::default()
         },
-        max_new_tokens: if supports_thinking {
+        max_new_tokens: if reasoning {
             crate::prompt_refine_jobs::REASONING_DESCRIBE_MAX_NEW_TOKENS
         } else {
             DESCRIBE_MAX_NEW_TOKENS
@@ -1295,7 +1304,8 @@ impl BatchDescriber for VisionCaptionerDescriber {
         let system = prompt.system();
         let user = prompt.user();
         let exclusions = prompt.exclusions.clone();
-        let review_pose = prompt.use_default_observation;
+        let review_pose = prompt.reviews_pose();
+        let review_mode = prompt.review_mode;
         let job_id = self.job_id.clone();
         let kv_compression = crate::llm_kv_cache::worker_default_policy();
         let name = self.model.display_name();
@@ -1319,6 +1329,7 @@ impl BatchDescriber for VisionCaptionerDescriber {
                     user,
                     image,
                     model.descriptor().capabilities.supports_thinking,
+                    review_mode,
                     cancel,
                     kv_compression,
                 );
@@ -1907,7 +1918,18 @@ fn parse_batch_describe_request(
         .map_err(|error| {
             WorkerError::InvalidPayload(format!("Invalid prompt exclusions: {error}"))
         })?;
-    let prompt = prompt.with_exclusions(&exclusions);
+    let mut prompt = prompt.with_exclusions(&exclusions);
+    prompt.review_mode = payload
+        .get("reviewMode")
+        .cloned()
+        .map(serde_json::from_value)
+        .transpose()
+        .map_err(|error| WorkerError::InvalidPayload(format!("Invalid review mode: {error}")))?
+        .unwrap_or_default();
+    prompt.review_mode = prompt
+        .review_mode
+        .validate_for_model(model.repo())
+        .map_err(WorkerError::InvalidPayload)?;
     let fit = condense::parse_fit_target(payload)?;
     let flag = |key: &str| payload.get(key).and_then(Value::as_bool) == Some(true);
     let mode = match (flag("condenseOnly"), flag("measureOnly")) {
@@ -1989,6 +2011,7 @@ fn batch_describe_result(
         .count();
     let mut result = JsonObject::new();
     result.insert("model".to_owned(), json!(request.model.repo()));
+    result.insert("reviewMode".to_owned(), json!(request.prompt.review_mode));
     if let Some(tier) = request.tier {
         result.insert("variant".to_owned(), json!(tier));
     }

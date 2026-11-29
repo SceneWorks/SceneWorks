@@ -496,6 +496,7 @@ export function DatasetPromptBatchDialog({ dataset, dirty = false, renderThumbna
 
   const [modelId, setModelId] = useState(VISION_CAPTION_MODEL_ID);
   const [describeGpu, setDescribeGpu] = useState(requestedGpu);
+  const [reviewMode, setReviewMode] = useState("fast");
   // The tier chosen for a describer with tiers (null: its default).
   const [tierChoice, setTierChoice] = useState(null);
   // SW-7163: the "Fit to" target's catalog id, "" for off. Restored from the newest run.
@@ -915,6 +916,7 @@ export function DatasetPromptBatchDialog({ dataset, dirty = false, renderThumbna
         const lastFitTo = storedFitTo(dataset.id) ?? jobsNewestFirst[0]?.payload?.fitTo;
         if (typeof lastFitTo === "string") setFitTo(lastFitTo);
         if (active) {
+          setReviewMode(active.payload?.reviewMode ?? active.result?.reviewMode ?? "thorough");
           itemsRead.current = { jobId: active.id, count: activeCount, provisional: activeProvisional };
           supersededItems.current = { jobId: active.id, ids: newerDescribed };
           setJob(active);
@@ -970,7 +972,11 @@ export function DatasetPromptBatchDialog({ dataset, dirty = false, renderThumbna
           ...(condense.measure ? { measureOnly: true } : {}),
         };
       } else {
-        body = { model: describer.entry.repo, requestedGpu: describeGpu };
+        body = {
+          model: describer.entry.repo,
+          requestedGpu: describeGpu,
+          reviewMode: describer.entry.id === JOY_CAPTION_MODEL_ID ? "fast" : reviewMode,
+        };
         if (describer.tier) body.variant = describer.tier;
         // The built-in default is sent as "no prompt" so the worker uses its own default instruction.
         if (prompt.trim() && prompt.trim() !== (defaultPrompt ?? "").trim()) body.prompt = prompt;
@@ -1287,6 +1293,18 @@ export function DatasetPromptBatchDialog({ dataset, dirty = false, renderThumbna
 
       <div className="dataset-caption-body">
         <GpuSelect options={gpuOptions} value={describeGpu} onChange={setDescribeGpu} disabled={busy} />
+        {model.id !== JOY_CAPTION_MODEL_ID ? (
+          <label>
+            Review mode
+            <select value={reviewMode} onChange={(event) => setReviewMode(event.target.value)} disabled={busy || restoring}>
+              <option value="fast">Fast</option>
+              <option value="thorough">Thorough review</option>
+            </select>
+            <span className="dataset-caption-field-hint">
+              Fast skips reasoning and the extra visual review. Thorough review takes longer. Selected exclusions are checked in both modes.
+            </span>
+          </label>
+        ) : null}
         <fieldset className="dataset-prompt-batch-models">
           <legend>Describing model</legend>
           {describeModels.map((entry) => {

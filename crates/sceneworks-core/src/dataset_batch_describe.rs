@@ -6,6 +6,26 @@
 
 use serde_json::{Map, Value};
 
+/// Bulk descriptions are answer-only by default. Thorough mode opts into the model's
+/// reasoning and the default prompt's additional visual review; exclusions apply in both modes.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, serde::Deserialize, serde::Serialize)]
+#[serde(rename_all = "camelCase")]
+pub enum DescribeReviewMode {
+    #[default]
+    Fast,
+    Thorough,
+}
+
+impl DescribeReviewMode {
+    /// A captioner without a visual-review path cannot honor the thorough option.
+    pub fn validate_for_model(self, model: &str) -> Result<Self, String> {
+        if self == Self::Thorough && model == JOYCAPTION_REPO {
+            return Err("JoyCaption supports Fast mode only; choose a vision-language describer for Thorough review.".to_owned());
+        }
+        Ok(self)
+    }
+}
+
 /// The Vision Captioner's repository (catalog id `vision_caption_qwen3vl_8b`). The default `model`.
 pub const VISION_CAPTIONER_REPO: &str = "huihui-ai/Huihui-Qwen3-VL-8B-Instruct-abliterated";
 
