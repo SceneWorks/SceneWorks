@@ -136,12 +136,37 @@ function fixture(evidenceDir) {
   };
 }
 
-async function loopback(port, pathname) {
-  const response = await fetch(`http://127.0.0.1:${port}${pathname}`, {
+function loopbackResponse(port, pathname) {
+  return fetch(`http://127.0.0.1:${port}${pathname}`, {
     redirect: "error",
     signal: AbortSignal.timeout(1_500),
   });
+}
+
+async function loopback(port, pathname) {
+  const response = await loopbackResponse(port, pathname);
   return response.ok ? response.json() : undefined;
+}
+
+export async function verifyEmbeddedBootstrap(get) {
+  const index = await get("/");
+  assert.equal(index.status, 200, "the embedded frontend index did not load");
+  assert.match(index.headers.get("content-type") ?? "", /^text\/html(?:;|$)/i);
+  const html = await index.text();
+  assert.match(html, /<div\b[^>]*\s+id=["']root["']/i, "the frontend index has no React root");
+  const entry = [...html.matchAll(/<script\b([^>]*)>/gi)]
+    .map(([, attributes]) => attributes)
+    .find((attributes) => /\s+type=["']module["']/i.test(attributes));
+  const entryPath = entry?.match(/\s+src=["']([^"']+)["']/i)?.[1] ?? "";
+  assert.match(entryPath, /^\/assets\/[a-z\d/_-]+\.m?js$/i, "the index has no built frontend module");
+  const module = await get(entryPath);
+  assert.equal(module.status, 200, "the embedded frontend module did not load");
+  // The SPA intentionally returns its HTML index on unknown paths. A 200 alone
+  // therefore gives a false pass if the entry JavaScript is missing.
+  assert.match(module.headers.get("content-type") ?? "", /^(?:application|text)\/(?:java|ecma)script(?:;|$)/i,
+    "the entry URL did not serve JavaScript");
+  assert.ok((await module.text()).trim(), "the embedded frontend module is empty");
+  return { indexPath: "/", entryPath };
 }
 
 async function runSmoke(executable, evidenceDir) {
@@ -172,6 +197,7 @@ async function runSmoke(executable, evidenceDir) {
           const workers = await loopback(port, "/api/v1/workers").catch(() => undefined);
           const cpu = workers && cpuWorkers(workers);
           if (cpu?.length) {
+            const bootstrapAssets = await verifyEmbeddedBootstrap((path) => loopbackResponse(port, path));
             const pids = JSON.parse(readFileSync(pidfile, "utf8"));
             const actual = processEvidence(pids.api, child.pid);
             assert.equal(basename(actual.executable).toLowerCase(), windows ? "sceneworks-api.exe" : "sceneworks-api");
@@ -191,6 +217,9 @@ async function runSmoke(executable, evidenceDir) {
             assert.ok(diagnosis, "desktop did not report GPU fallback");
             writeFileSync(join(evidenceDir, "startup.json"), JSON.stringify({
               platform: process.platform,
+              scope: "Installed Tauri launch, local API, CPU utility registration, embedded frontend bootstrap assets",
+              webViewMountObserved: false,
+              bootstrapAssets,
               healthUrl: `http://127.0.0.1:${port}/api/v1/health`,
               desktopPid: child.pid,
               apiPid: pids.api,
@@ -202,7 +231,7 @@ async function runSmoke(executable, evidenceDir) {
               gpuWorkerStarted: false,
               diagnosis,
             }, null, 2) + "\n");
-            console.log(`Packaged desktop ready with ${cpu.length} CPU utility worker(s).`);
+            console.log(`Installed Tauri launched the ready API with ${cpu.length} CPU utility worker(s) and valid bootstrap assets. WebView mount was not observed.`);
             return;
           }
         }
