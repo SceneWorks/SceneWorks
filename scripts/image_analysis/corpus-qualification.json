@@ -14192,6 +14192,766 @@
         "revision": "0dee3feeaf9314577a6786f8fc9772a0cd64aec2"
       },
       "sha256": "926038aaa404b70e47c54991d77c831db5b88826bf52784d3bb40a0c2eeb7088"
+    },
+    {
+      "id": "synthid-gpt-image-2-359",
+      "category": "generated",
+      "split": "test",
+      "group": "synthid-prompt-359",
+      "family": "gpt-image",
+      "source": {
+        "transport": "https",
+        "uri": "https://huggingface.co/datasets/bigdatamark/synthid-research/resolve/af707a1b8823b277f260a1ebfbae3c9877d3d897/gpt-image-2/359.png",
+        "rights": "Compilation CC BY 4.0 (bigdatamark); publisher asserts no copyright in generated images. See pinned terms.",
+        "record": "https://huggingface.co/datasets/bigdatamark/synthid-research/blob/af707a1b8823b277f260a1ebfbae3c9877d3d897/README.md",
+        "license_reference": "https://huggingface.co/datasets/bigdatamark/synthid-research/blob/af707a1b8823b277f260a1ebfbae3c9877d3d897/LICENSE.md",
+        "revision": "af707a1b8823b277f260a1ebfbae3c9877d3d897",
+        "model": "gpt-image-2",
+        "prompt_number": 359,
+        "variant": "Original published PNG"
+      },
+      "sha256": "ffee3eae5f74b4e20a405a7b9c9bd34c10a181ed8a0417b421c53060f86d2197"
+    },
+    {
+      "id": "synthid-gpt-image-2-265",
+      "category": "generated",
+      "split": "test",
+      "group": "synthid-prompt-265",
+      "family": "gpt-image",
+      "source": {
+        "transport": "https",
+        "uri": "https://huggingface.co/datasets/bigdatamark/synthid-research/resolve/af707a1b8823b277f260a1ebfbae3c9877d3d897/gpt-image-2/265.png",
+        "rights": "Compilation CC BY 4.0 (bigdatamark); publisher asserts no copyright in generated images. See pinned terms.",
+        "record": "https://huggingface.co/datasets/bigdatamark/synthid-research/blob/af707a1b8823b277f260a1ebfbae3c9877d3d897/README.md",
+        "license_reference": "https://huggingface.co/datasets/bigdatamark/synthid-research/blob/af707a1b8823b277f260a1ebfbae3c9877d3d897/LICENSE.md",
+        "revision": "af707a1b8823b277f260a1ebfbae3c9877d3d897",
+        "model": "gpt-image-2",
+        "prompt_number": 265,
+        "variant": "Original published PNG"
+      },
+      "sha256": "5af27e4dbac3caeb62e1aa17b729f5a7486cc638306c03e82046248c3d5fc753"
+    },
+    {
+      "id": "synthid-gpt-image-2-159",
+      "category": "generated",
+      "split": "test",
+      "group": "synthid-prompt-159",
+      "family": "gpt-image",
+      "source": {
+        "transport": "https",
+        "uri": "https://huggingface.co/datasets/bigdatamark/synthid-research/resolve/af707a1b8823b277f260a1ebfbae3c9877d3d897/gpt-image-2/159.png",
+        "rights": "Compilation CC BY 4.0 (bigdatamark); publisher asserts no copyright in generated images. See pinned terms.",
+        "record": "https://huggingface.co/datasets/bigdatamark/synthid-research/blob/af707a1b8823b277f260a1ebfbae3c9877d3d897/README.md",
+        "license_reference": "https://huggingface.co/datasets/bigdatamark/synthid-research/blob/af707a1b8823b277f260a1ebfbae3c9877d3d897/LICENSE.md",
+        "revision": "af707a1b8823b277f260a1ebfbae3c9877d3d897",
+        "model": "gpt-image-2",
+        "prompt_number": 159,
+        "variant": "Original published PNG"
+      },
+      "sha256": "e866282852cf4a40bca8a434196cef8bc3b87deb8c414c8159ade7e7d41dc7b0"
+    },
+    {
+      "id": "synthid-gpt-image-2-121",
+      "category": "generated",
+      "split": "test",
+      "group": "synthid-prompt-121",
+      "family": "gpt-image",
+      "source": {
+        "transport": "https",
+        "uri": "https://huggingface.co/datasets/bigdatamark/synthid-research/resolve/af707a1b8823b277f260a1ebfbae3c9877d3d897/gpt-image-2/121.png",
+        "rights": "Compilation CC BY 4.0 (bigdatamark); publisher asserts no copyright in generated images. See pinned terms.",
+        "record": "https://huggingface.co/datasets/bigdatamark/synthid-research/blob/af707a1b8823b277f260a1ebfbae3c9877d3d897/README.md",
+        "license_reference": "https://huggingface.co/datasets/bigdatamark/synthid-research/blob/af707a1b8823b277f260a1ebfbae3c9877d3d897/LICENSE.md",
+        "revision": "af707a1b8823b277f260a1ebfbae3c9877d3d897",
+        "model": "gpt-image-2",
+        "prompt_number": 121,
+        "variant": "Original published PNG"
+      },
+      "sha256": "11d0f89f9bf94c4492ee1251e5b73d0ca541c40b21f98829c9e3cc8c7245f8f2"
+    },
+    {
+      "id": "synthid-gpt-image-2-348",
+      "category": "generated",
+      "split": "test",
+      "group": "synthid-prompt-348",
+      "family": "gpt-image",
+      "source": {
+        "transport": "https",
+        "uri": "https://huggingface.co/datasets/bigdatamark/synthid-research/resolve/af707a1b8823b277f260a1ebfbae3c9877d3d897/gpt-image-2/348.png",
+        "rights": "Compilation CC BY 4.0 (bigdatamark); publisher asserts no copyright in generated images. See pinned terms.",
+        "record": "https://huggingface.co/datasets/bigdatamark/synthid-research/blob/af707a1b8823b277f260a1ebfbae3c9877d3d897/README.md",
+        "license_reference": "https://huggingface.co/datasets/bigdatamark/synthid-research/blob/af707a1b8823b277f260a1ebfbae3c9877d3d897/LICENSE.md",
+        "revision": "af707a1b8823b277f260a1ebfbae3c9877d3d897",
+        "model": "gpt-image-2",
+        "prompt_number": 348,
+        "variant": "Original published PNG"
+      },
+      "sha256": "0231a8a0d637ab78307cd1c6e35c814b0d9fdd244aa89b1139339f4fa1afe955"
+    },
+    {
+      "id": "synthid-gpt-image-2-79",
+      "category": "generated",
+      "split": "test",
+      "group": "synthid-prompt-79",
+      "family": "gpt-image",
+      "source": {
+        "transport": "https",
+        "uri": "https://huggingface.co/datasets/bigdatamark/synthid-research/resolve/af707a1b8823b277f260a1ebfbae3c9877d3d897/gpt-image-2/079.png",
+        "rights": "Compilation CC BY 4.0 (bigdatamark); publisher asserts no copyright in generated images. See pinned terms.",
+        "record": "https://huggingface.co/datasets/bigdatamark/synthid-research/blob/af707a1b8823b277f260a1ebfbae3c9877d3d897/README.md",
+        "license_reference": "https://huggingface.co/datasets/bigdatamark/synthid-research/blob/af707a1b8823b277f260a1ebfbae3c9877d3d897/LICENSE.md",
+        "revision": "af707a1b8823b277f260a1ebfbae3c9877d3d897",
+        "model": "gpt-image-2",
+        "prompt_number": 79,
+        "variant": "Original published PNG"
+      },
+      "sha256": "6f59c6d9875152e6c49deb79049d017d199e99be9fcf30c8d06cec4cedb1fc31"
+    },
+    {
+      "id": "synthid-gpt-image-2-177",
+      "category": "generated",
+      "split": "test",
+      "group": "synthid-prompt-177",
+      "family": "gpt-image",
+      "source": {
+        "transport": "https",
+        "uri": "https://huggingface.co/datasets/bigdatamark/synthid-research/resolve/af707a1b8823b277f260a1ebfbae3c9877d3d897/gpt-image-2/177.png",
+        "rights": "Compilation CC BY 4.0 (bigdatamark); publisher asserts no copyright in generated images. See pinned terms.",
+        "record": "https://huggingface.co/datasets/bigdatamark/synthid-research/blob/af707a1b8823b277f260a1ebfbae3c9877d3d897/README.md",
+        "license_reference": "https://huggingface.co/datasets/bigdatamark/synthid-research/blob/af707a1b8823b277f260a1ebfbae3c9877d3d897/LICENSE.md",
+        "revision": "af707a1b8823b277f260a1ebfbae3c9877d3d897",
+        "model": "gpt-image-2",
+        "prompt_number": 177,
+        "variant": "Original published PNG"
+      },
+      "sha256": "4f5439131cfe5c2700c3b67ae43546ea508fcae614d808b9ac8ac7e159a71e4a"
+    },
+    {
+      "id": "synthid-gpt-image-2-148",
+      "category": "generated",
+      "split": "test",
+      "group": "synthid-prompt-148",
+      "family": "gpt-image",
+      "source": {
+        "transport": "https",
+        "uri": "https://huggingface.co/datasets/bigdatamark/synthid-research/resolve/af707a1b8823b277f260a1ebfbae3c9877d3d897/gpt-image-2/148.png",
+        "rights": "Compilation CC BY 4.0 (bigdatamark); publisher asserts no copyright in generated images. See pinned terms.",
+        "record": "https://huggingface.co/datasets/bigdatamark/synthid-research/blob/af707a1b8823b277f260a1ebfbae3c9877d3d897/README.md",
+        "license_reference": "https://huggingface.co/datasets/bigdatamark/synthid-research/blob/af707a1b8823b277f260a1ebfbae3c9877d3d897/LICENSE.md",
+        "revision": "af707a1b8823b277f260a1ebfbae3c9877d3d897",
+        "model": "gpt-image-2",
+        "prompt_number": 148,
+        "variant": "Original published PNG"
+      },
+      "sha256": "4083558b4d02d8686b7b8e6715ec6fc988c89ac838efdf59ce6837c94573cc87"
+    },
+    {
+      "id": "synthid-gpt-image-2-224",
+      "category": "generated",
+      "split": "test",
+      "group": "synthid-prompt-224",
+      "family": "gpt-image",
+      "source": {
+        "transport": "https",
+        "uri": "https://huggingface.co/datasets/bigdatamark/synthid-research/resolve/af707a1b8823b277f260a1ebfbae3c9877d3d897/gpt-image-2/224.png",
+        "rights": "Compilation CC BY 4.0 (bigdatamark); publisher asserts no copyright in generated images. See pinned terms.",
+        "record": "https://huggingface.co/datasets/bigdatamark/synthid-research/blob/af707a1b8823b277f260a1ebfbae3c9877d3d897/README.md",
+        "license_reference": "https://huggingface.co/datasets/bigdatamark/synthid-research/blob/af707a1b8823b277f260a1ebfbae3c9877d3d897/LICENSE.md",
+        "revision": "af707a1b8823b277f260a1ebfbae3c9877d3d897",
+        "model": "gpt-image-2",
+        "prompt_number": 224,
+        "variant": "Original published PNG"
+      },
+      "sha256": "b08ab1e0ee1b9652e71f8190609a6e6aa0b2276274019b79af459d5283e2b155"
+    },
+    {
+      "id": "synthid-gpt-image-2-108",
+      "category": "generated",
+      "split": "test",
+      "group": "synthid-prompt-108",
+      "family": "gpt-image",
+      "source": {
+        "transport": "https",
+        "uri": "https://huggingface.co/datasets/bigdatamark/synthid-research/resolve/af707a1b8823b277f260a1ebfbae3c9877d3d897/gpt-image-2/108.png",
+        "rights": "Compilation CC BY 4.0 (bigdatamark); publisher asserts no copyright in generated images. See pinned terms.",
+        "record": "https://huggingface.co/datasets/bigdatamark/synthid-research/blob/af707a1b8823b277f260a1ebfbae3c9877d3d897/README.md",
+        "license_reference": "https://huggingface.co/datasets/bigdatamark/synthid-research/blob/af707a1b8823b277f260a1ebfbae3c9877d3d897/LICENSE.md",
+        "revision": "af707a1b8823b277f260a1ebfbae3c9877d3d897",
+        "model": "gpt-image-2",
+        "prompt_number": 108,
+        "variant": "Original published PNG"
+      },
+      "sha256": "1d9b20f5561bf1c64a7c1a328969d7e6074903e5fbc90e13fd6dcf38b64e741c"
+    },
+    {
+      "id": "synthid-gpt-image-2-140",
+      "category": "generated",
+      "split": "test",
+      "group": "synthid-prompt-140",
+      "family": "gpt-image",
+      "source": {
+        "transport": "https",
+        "uri": "https://huggingface.co/datasets/bigdatamark/synthid-research/resolve/af707a1b8823b277f260a1ebfbae3c9877d3d897/gpt-image-2/140.png",
+        "rights": "Compilation CC BY 4.0 (bigdatamark); publisher asserts no copyright in generated images. See pinned terms.",
+        "record": "https://huggingface.co/datasets/bigdatamark/synthid-research/blob/af707a1b8823b277f260a1ebfbae3c9877d3d897/README.md",
+        "license_reference": "https://huggingface.co/datasets/bigdatamark/synthid-research/blob/af707a1b8823b277f260a1ebfbae3c9877d3d897/LICENSE.md",
+        "revision": "af707a1b8823b277f260a1ebfbae3c9877d3d897",
+        "model": "gpt-image-2",
+        "prompt_number": 140,
+        "variant": "Original published PNG"
+      },
+      "sha256": "0991c023e960b4c03409b997c56106fa95553133566827853cf9424d9ed427e3"
+    },
+    {
+      "id": "synthid-gpt-image-2-211",
+      "category": "generated",
+      "split": "test",
+      "group": "synthid-prompt-211",
+      "family": "gpt-image",
+      "source": {
+        "transport": "https",
+        "uri": "https://huggingface.co/datasets/bigdatamark/synthid-research/resolve/af707a1b8823b277f260a1ebfbae3c9877d3d897/gpt-image-2/211.png",
+        "rights": "Compilation CC BY 4.0 (bigdatamark); publisher asserts no copyright in generated images. See pinned terms.",
+        "record": "https://huggingface.co/datasets/bigdatamark/synthid-research/blob/af707a1b8823b277f260a1ebfbae3c9877d3d897/README.md",
+        "license_reference": "https://huggingface.co/datasets/bigdatamark/synthid-research/blob/af707a1b8823b277f260a1ebfbae3c9877d3d897/LICENSE.md",
+        "revision": "af707a1b8823b277f260a1ebfbae3c9877d3d897",
+        "model": "gpt-image-2",
+        "prompt_number": 211,
+        "variant": "Original published PNG"
+      },
+      "sha256": "ebe597f68c239d0b4d7fcaabf396a5bbd4cdc5ba4a2d35aa8881d7fc94f70db4"
+    },
+    {
+      "id": "synthid-gpt-image-2-253",
+      "category": "generated",
+      "split": "test",
+      "group": "synthid-prompt-253",
+      "family": "gpt-image",
+      "source": {
+        "transport": "https",
+        "uri": "https://huggingface.co/datasets/bigdatamark/synthid-research/resolve/af707a1b8823b277f260a1ebfbae3c9877d3d897/gpt-image-2/253.png",
+        "rights": "Compilation CC BY 4.0 (bigdatamark); publisher asserts no copyright in generated images. See pinned terms.",
+        "record": "https://huggingface.co/datasets/bigdatamark/synthid-research/blob/af707a1b8823b277f260a1ebfbae3c9877d3d897/README.md",
+        "license_reference": "https://huggingface.co/datasets/bigdatamark/synthid-research/blob/af707a1b8823b277f260a1ebfbae3c9877d3d897/LICENSE.md",
+        "revision": "af707a1b8823b277f260a1ebfbae3c9877d3d897",
+        "model": "gpt-image-2",
+        "prompt_number": 253,
+        "variant": "Original published PNG"
+      },
+      "sha256": "85fdcc8b070cc09ee2039091a6db758fd70480e83b107bf07ffc91ce038648e7"
+    },
+    {
+      "id": "synthid-gpt-image-2-65",
+      "category": "generated",
+      "split": "test",
+      "group": "synthid-prompt-65",
+      "family": "gpt-image",
+      "source": {
+        "transport": "https",
+        "uri": "https://huggingface.co/datasets/bigdatamark/synthid-research/resolve/af707a1b8823b277f260a1ebfbae3c9877d3d897/gpt-image-2/065.png",
+        "rights": "Compilation CC BY 4.0 (bigdatamark); publisher asserts no copyright in generated images. See pinned terms.",
+        "record": "https://huggingface.co/datasets/bigdatamark/synthid-research/blob/af707a1b8823b277f260a1ebfbae3c9877d3d897/README.md",
+        "license_reference": "https://huggingface.co/datasets/bigdatamark/synthid-research/blob/af707a1b8823b277f260a1ebfbae3c9877d3d897/LICENSE.md",
+        "revision": "af707a1b8823b277f260a1ebfbae3c9877d3d897",
+        "model": "gpt-image-2",
+        "prompt_number": 65,
+        "variant": "Original published PNG"
+      },
+      "sha256": "e8099ef3311f51ab0c0dd9096ae70ed4bf80a1d2a1a08b28b9dc7bc0fb2dbd29"
+    },
+    {
+      "id": "synthid-gpt-image-2-197",
+      "category": "generated",
+      "split": "test",
+      "group": "synthid-prompt-197",
+      "family": "gpt-image",
+      "source": {
+        "transport": "https",
+        "uri": "https://huggingface.co/datasets/bigdatamark/synthid-research/resolve/af707a1b8823b277f260a1ebfbae3c9877d3d897/gpt-image-2/197.png",
+        "rights": "Compilation CC BY 4.0 (bigdatamark); publisher asserts no copyright in generated images. See pinned terms.",
+        "record": "https://huggingface.co/datasets/bigdatamark/synthid-research/blob/af707a1b8823b277f260a1ebfbae3c9877d3d897/README.md",
+        "license_reference": "https://huggingface.co/datasets/bigdatamark/synthid-research/blob/af707a1b8823b277f260a1ebfbae3c9877d3d897/LICENSE.md",
+        "revision": "af707a1b8823b277f260a1ebfbae3c9877d3d897",
+        "model": "gpt-image-2",
+        "prompt_number": 197,
+        "variant": "Original published PNG"
+      },
+      "sha256": "c7e8fd1f4ecfd35d52dd9b54b7d668241fdbdf1489b2bd88b10e5cfdb7eacc1e"
+    },
+    {
+      "id": "synthid-gpt-image-2-6",
+      "category": "generated",
+      "split": "test",
+      "group": "synthid-prompt-6",
+      "family": "gpt-image",
+      "source": {
+        "transport": "https",
+        "uri": "https://huggingface.co/datasets/bigdatamark/synthid-research/resolve/af707a1b8823b277f260a1ebfbae3c9877d3d897/gpt-image-2/006.png",
+        "rights": "Compilation CC BY 4.0 (bigdatamark); publisher asserts no copyright in generated images. See pinned terms.",
+        "record": "https://huggingface.co/datasets/bigdatamark/synthid-research/blob/af707a1b8823b277f260a1ebfbae3c9877d3d897/README.md",
+        "license_reference": "https://huggingface.co/datasets/bigdatamark/synthid-research/blob/af707a1b8823b277f260a1ebfbae3c9877d3d897/LICENSE.md",
+        "revision": "af707a1b8823b277f260a1ebfbae3c9877d3d897",
+        "model": "gpt-image-2",
+        "prompt_number": 6,
+        "variant": "Original published PNG"
+      },
+      "sha256": "1b5daf8ac619827489b9f9892f6e8002e735f9d2256c87fe3dd1392b4e212e69"
+    },
+    {
+      "id": "synthid-gpt-image-2-127",
+      "category": "generated",
+      "split": "test",
+      "group": "synthid-prompt-127",
+      "family": "gpt-image",
+      "source": {
+        "transport": "https",
+        "uri": "https://huggingface.co/datasets/bigdatamark/synthid-research/resolve/af707a1b8823b277f260a1ebfbae3c9877d3d897/gpt-image-2/127.png",
+        "rights": "Compilation CC BY 4.0 (bigdatamark); publisher asserts no copyright in generated images. See pinned terms.",
+        "record": "https://huggingface.co/datasets/bigdatamark/synthid-research/blob/af707a1b8823b277f260a1ebfbae3c9877d3d897/README.md",
+        "license_reference": "https://huggingface.co/datasets/bigdatamark/synthid-research/blob/af707a1b8823b277f260a1ebfbae3c9877d3d897/LICENSE.md",
+        "revision": "af707a1b8823b277f260a1ebfbae3c9877d3d897",
+        "model": "gpt-image-2",
+        "prompt_number": 127,
+        "variant": "Original published PNG"
+      },
+      "sha256": "bcb172e7893f69b8ec54eb50951ab0eb2919115447acb223d1a96e7d9c2a7368"
+    },
+    {
+      "id": "synthid-gpt-image-2-76",
+      "category": "generated",
+      "split": "test",
+      "group": "synthid-prompt-76",
+      "family": "gpt-image",
+      "source": {
+        "transport": "https",
+        "uri": "https://huggingface.co/datasets/bigdatamark/synthid-research/resolve/af707a1b8823b277f260a1ebfbae3c9877d3d897/gpt-image-2/076.png",
+        "rights": "Compilation CC BY 4.0 (bigdatamark); publisher asserts no copyright in generated images. See pinned terms.",
+        "record": "https://huggingface.co/datasets/bigdatamark/synthid-research/blob/af707a1b8823b277f260a1ebfbae3c9877d3d897/README.md",
+        "license_reference": "https://huggingface.co/datasets/bigdatamark/synthid-research/blob/af707a1b8823b277f260a1ebfbae3c9877d3d897/LICENSE.md",
+        "revision": "af707a1b8823b277f260a1ebfbae3c9877d3d897",
+        "model": "gpt-image-2",
+        "prompt_number": 76,
+        "variant": "Original published PNG"
+      },
+      "sha256": "9f73ae6a9ebe2ae06ca957580123e3f1e72f5f5f1a3fa940eb3c20d78f75e4ab"
+    },
+    {
+      "id": "synthid-gpt-image-2-292",
+      "category": "generated",
+      "split": "test",
+      "group": "synthid-prompt-292",
+      "family": "gpt-image",
+      "source": {
+        "transport": "https",
+        "uri": "https://huggingface.co/datasets/bigdatamark/synthid-research/resolve/af707a1b8823b277f260a1ebfbae3c9877d3d897/gpt-image-2/292.png",
+        "rights": "Compilation CC BY 4.0 (bigdatamark); publisher asserts no copyright in generated images. See pinned terms.",
+        "record": "https://huggingface.co/datasets/bigdatamark/synthid-research/blob/af707a1b8823b277f260a1ebfbae3c9877d3d897/README.md",
+        "license_reference": "https://huggingface.co/datasets/bigdatamark/synthid-research/blob/af707a1b8823b277f260a1ebfbae3c9877d3d897/LICENSE.md",
+        "revision": "af707a1b8823b277f260a1ebfbae3c9877d3d897",
+        "model": "gpt-image-2",
+        "prompt_number": 292,
+        "variant": "Original published PNG"
+      },
+      "sha256": "b6c04cb4300cd06654c33e513e2d8c4095ba33b0d01ac41eba7b1023b7304de0"
+    },
+    {
+      "id": "synthid-gpt-image-2-371",
+      "category": "generated",
+      "split": "test",
+      "group": "synthid-prompt-371",
+      "family": "gpt-image",
+      "source": {
+        "transport": "https",
+        "uri": "https://huggingface.co/datasets/bigdatamark/synthid-research/resolve/af707a1b8823b277f260a1ebfbae3c9877d3d897/gpt-image-2/371.png",
+        "rights": "Compilation CC BY 4.0 (bigdatamark); publisher asserts no copyright in generated images. See pinned terms.",
+        "record": "https://huggingface.co/datasets/bigdatamark/synthid-research/blob/af707a1b8823b277f260a1ebfbae3c9877d3d897/README.md",
+        "license_reference": "https://huggingface.co/datasets/bigdatamark/synthid-research/blob/af707a1b8823b277f260a1ebfbae3c9877d3d897/LICENSE.md",
+        "revision": "af707a1b8823b277f260a1ebfbae3c9877d3d897",
+        "model": "gpt-image-2",
+        "prompt_number": 371,
+        "variant": "Original published PNG"
+      },
+      "sha256": "88576783afc2db0b5438e9724a882735a18ef45773289f2eef74828820c8bbcc"
+    },
+    {
+      "id": "synthid-qwen-image-2.1-511",
+      "category": "generated",
+      "split": "test",
+      "group": "synthid-prompt-511",
+      "family": "qwen-image",
+      "source": {
+        "transport": "https",
+        "uri": "https://huggingface.co/datasets/bigdatamark/synthid-research/resolve/af707a1b8823b277f260a1ebfbae3c9877d3d897/qwen-image-2.1/511.png",
+        "rights": "Compilation CC BY 4.0 (bigdatamark); publisher asserts no copyright in generated images. See pinned terms.",
+        "record": "https://huggingface.co/datasets/bigdatamark/synthid-research/blob/af707a1b8823b277f260a1ebfbae3c9877d3d897/README.md",
+        "license_reference": "https://huggingface.co/datasets/bigdatamark/synthid-research/blob/af707a1b8823b277f260a1ebfbae3c9877d3d897/LICENSE.md",
+        "revision": "af707a1b8823b277f260a1ebfbae3c9877d3d897",
+        "model": "qwen-image-2.1",
+        "prompt_number": 511,
+        "variant": "Original published PNG"
+      },
+      "sha256": "adc63c9d441f248a26575254d7af9dd696b994b331395b49ddbcefa96f91e7d4"
+    },
+    {
+      "id": "synthid-qwen-image-2.1-583",
+      "category": "generated",
+      "split": "test",
+      "group": "synthid-prompt-583",
+      "family": "qwen-image",
+      "source": {
+        "transport": "https",
+        "uri": "https://huggingface.co/datasets/bigdatamark/synthid-research/resolve/af707a1b8823b277f260a1ebfbae3c9877d3d897/qwen-image-2.1/583.png",
+        "rights": "Compilation CC BY 4.0 (bigdatamark); publisher asserts no copyright in generated images. See pinned terms.",
+        "record": "https://huggingface.co/datasets/bigdatamark/synthid-research/blob/af707a1b8823b277f260a1ebfbae3c9877d3d897/README.md",
+        "license_reference": "https://huggingface.co/datasets/bigdatamark/synthid-research/blob/af707a1b8823b277f260a1ebfbae3c9877d3d897/LICENSE.md",
+        "revision": "af707a1b8823b277f260a1ebfbae3c9877d3d897",
+        "model": "qwen-image-2.1",
+        "prompt_number": 583,
+        "variant": "Original published PNG"
+      },
+      "sha256": "2c8c4e050f2113698f3b696260ac1a079854c32d8a61fd4b9f09314f8ca394a8"
+    },
+    {
+      "id": "synthid-qwen-image-2.1-133",
+      "category": "generated",
+      "split": "test",
+      "group": "synthid-prompt-133",
+      "family": "qwen-image",
+      "source": {
+        "transport": "https",
+        "uri": "https://huggingface.co/datasets/bigdatamark/synthid-research/resolve/af707a1b8823b277f260a1ebfbae3c9877d3d897/qwen-image-2.1/133.png",
+        "rights": "Compilation CC BY 4.0 (bigdatamark); publisher asserts no copyright in generated images. See pinned terms.",
+        "record": "https://huggingface.co/datasets/bigdatamark/synthid-research/blob/af707a1b8823b277f260a1ebfbae3c9877d3d897/README.md",
+        "license_reference": "https://huggingface.co/datasets/bigdatamark/synthid-research/blob/af707a1b8823b277f260a1ebfbae3c9877d3d897/LICENSE.md",
+        "revision": "af707a1b8823b277f260a1ebfbae3c9877d3d897",
+        "model": "qwen-image-2.1",
+        "prompt_number": 133,
+        "variant": "Original published PNG"
+      },
+      "sha256": "efb54cfd6ea5eb6b1cbd0822e8d25e039e008228c3043589f7429352b0dd3972"
+    },
+    {
+      "id": "synthid-qwen-image-2.1-526",
+      "category": "generated",
+      "split": "test",
+      "group": "synthid-prompt-526",
+      "family": "qwen-image",
+      "source": {
+        "transport": "https",
+        "uri": "https://huggingface.co/datasets/bigdatamark/synthid-research/resolve/af707a1b8823b277f260a1ebfbae3c9877d3d897/qwen-image-2.1/526.png",
+        "rights": "Compilation CC BY 4.0 (bigdatamark); publisher asserts no copyright in generated images. See pinned terms.",
+        "record": "https://huggingface.co/datasets/bigdatamark/synthid-research/blob/af707a1b8823b277f260a1ebfbae3c9877d3d897/README.md",
+        "license_reference": "https://huggingface.co/datasets/bigdatamark/synthid-research/blob/af707a1b8823b277f260a1ebfbae3c9877d3d897/LICENSE.md",
+        "revision": "af707a1b8823b277f260a1ebfbae3c9877d3d897",
+        "model": "qwen-image-2.1",
+        "prompt_number": 526,
+        "variant": "Original published PNG"
+      },
+      "sha256": "741d28abbdb840ada7ea05b2206f89ba024e382e15306d06eb7c86b191a2f0ed"
+    },
+    {
+      "id": "synthid-qwen-image-2.1-700",
+      "category": "generated",
+      "split": "test",
+      "group": "synthid-prompt-700",
+      "family": "qwen-image",
+      "source": {
+        "transport": "https",
+        "uri": "https://huggingface.co/datasets/bigdatamark/synthid-research/resolve/af707a1b8823b277f260a1ebfbae3c9877d3d897/qwen-image-2.1/700.png",
+        "rights": "Compilation CC BY 4.0 (bigdatamark); publisher asserts no copyright in generated images. See pinned terms.",
+        "record": "https://huggingface.co/datasets/bigdatamark/synthid-research/blob/af707a1b8823b277f260a1ebfbae3c9877d3d897/README.md",
+        "license_reference": "https://huggingface.co/datasets/bigdatamark/synthid-research/blob/af707a1b8823b277f260a1ebfbae3c9877d3d897/LICENSE.md",
+        "revision": "af707a1b8823b277f260a1ebfbae3c9877d3d897",
+        "model": "qwen-image-2.1",
+        "prompt_number": 700,
+        "variant": "Original published PNG"
+      },
+      "sha256": "1a64ce09ad7da73a62ac8f0efb2a358b032b8ac8bc8aa95b0788a47b976506ed"
+    },
+    {
+      "id": "synthid-qwen-image-2.1-239",
+      "category": "generated",
+      "split": "test",
+      "group": "synthid-prompt-239",
+      "family": "qwen-image",
+      "source": {
+        "transport": "https",
+        "uri": "https://huggingface.co/datasets/bigdatamark/synthid-research/resolve/af707a1b8823b277f260a1ebfbae3c9877d3d897/qwen-image-2.1/239.png",
+        "rights": "Compilation CC BY 4.0 (bigdatamark); publisher asserts no copyright in generated images. See pinned terms.",
+        "record": "https://huggingface.co/datasets/bigdatamark/synthid-research/blob/af707a1b8823b277f260a1ebfbae3c9877d3d897/README.md",
+        "license_reference": "https://huggingface.co/datasets/bigdatamark/synthid-research/blob/af707a1b8823b277f260a1ebfbae3c9877d3d897/LICENSE.md",
+        "revision": "af707a1b8823b277f260a1ebfbae3c9877d3d897",
+        "model": "qwen-image-2.1",
+        "prompt_number": 239,
+        "variant": "Original published PNG"
+      },
+      "sha256": "7cdff63875570504cd07d1ee01771ad6dbec96a82d7db181894d5d330b0d83af"
+    },
+    {
+      "id": "synthid-qwen-image-2.1-407",
+      "category": "generated",
+      "split": "test",
+      "group": "synthid-prompt-407",
+      "family": "qwen-image",
+      "source": {
+        "transport": "https",
+        "uri": "https://huggingface.co/datasets/bigdatamark/synthid-research/resolve/af707a1b8823b277f260a1ebfbae3c9877d3d897/qwen-image-2.1/407.png",
+        "rights": "Compilation CC BY 4.0 (bigdatamark); publisher asserts no copyright in generated images. See pinned terms.",
+        "record": "https://huggingface.co/datasets/bigdatamark/synthid-research/blob/af707a1b8823b277f260a1ebfbae3c9877d3d897/README.md",
+        "license_reference": "https://huggingface.co/datasets/bigdatamark/synthid-research/blob/af707a1b8823b277f260a1ebfbae3c9877d3d897/LICENSE.md",
+        "revision": "af707a1b8823b277f260a1ebfbae3c9877d3d897",
+        "model": "qwen-image-2.1",
+        "prompt_number": 407,
+        "variant": "Original published PNG"
+      },
+      "sha256": "3714dc6005b85cd3656b8b16e9a049654b082c612fb63693ed9baa0390e97de3"
+    },
+    {
+      "id": "synthid-qwen-image-2.1-277",
+      "category": "generated",
+      "split": "test",
+      "group": "synthid-prompt-277",
+      "family": "qwen-image",
+      "source": {
+        "transport": "https",
+        "uri": "https://huggingface.co/datasets/bigdatamark/synthid-research/resolve/af707a1b8823b277f260a1ebfbae3c9877d3d897/qwen-image-2.1/277.png",
+        "rights": "Compilation CC BY 4.0 (bigdatamark); publisher asserts no copyright in generated images. See pinned terms.",
+        "record": "https://huggingface.co/datasets/bigdatamark/synthid-research/blob/af707a1b8823b277f260a1ebfbae3c9877d3d897/README.md",
+        "license_reference": "https://huggingface.co/datasets/bigdatamark/synthid-research/blob/af707a1b8823b277f260a1ebfbae3c9877d3d897/LICENSE.md",
+        "revision": "af707a1b8823b277f260a1ebfbae3c9877d3d897",
+        "model": "qwen-image-2.1",
+        "prompt_number": 277,
+        "variant": "Original published PNG"
+      },
+      "sha256": "0c6e08134989f15e6de84234760e4d7ea57382c9ee1135abb64c180ed32b5a5e"
+    },
+    {
+      "id": "synthid-qwen-image-2.1-62",
+      "category": "generated",
+      "split": "test",
+      "group": "synthid-prompt-62",
+      "family": "qwen-image",
+      "source": {
+        "transport": "https",
+        "uri": "https://huggingface.co/datasets/bigdatamark/synthid-research/resolve/af707a1b8823b277f260a1ebfbae3c9877d3d897/qwen-image-2.1/62.png",
+        "rights": "Compilation CC BY 4.0 (bigdatamark); publisher asserts no copyright in generated images. See pinned terms.",
+        "record": "https://huggingface.co/datasets/bigdatamark/synthid-research/blob/af707a1b8823b277f260a1ebfbae3c9877d3d897/README.md",
+        "license_reference": "https://huggingface.co/datasets/bigdatamark/synthid-research/blob/af707a1b8823b277f260a1ebfbae3c9877d3d897/LICENSE.md",
+        "revision": "af707a1b8823b277f260a1ebfbae3c9877d3d897",
+        "model": "qwen-image-2.1",
+        "prompt_number": 62,
+        "variant": "Original published PNG"
+      },
+      "sha256": "2c95541f6ab8a61856eb1829824764d1c31b2810ddd83f578d4729222056a42d"
+    },
+    {
+      "id": "synthid-qwen-image-2.1-415",
+      "category": "generated",
+      "split": "test",
+      "group": "synthid-prompt-415",
+      "family": "qwen-image",
+      "source": {
+        "transport": "https",
+        "uri": "https://huggingface.co/datasets/bigdatamark/synthid-research/resolve/af707a1b8823b277f260a1ebfbae3c9877d3d897/qwen-image-2.1/415.png",
+        "rights": "Compilation CC BY 4.0 (bigdatamark); publisher asserts no copyright in generated images. See pinned terms.",
+        "record": "https://huggingface.co/datasets/bigdatamark/synthid-research/blob/af707a1b8823b277f260a1ebfbae3c9877d3d897/README.md",
+        "license_reference": "https://huggingface.co/datasets/bigdatamark/synthid-research/blob/af707a1b8823b277f260a1ebfbae3c9877d3d897/LICENSE.md",
+        "revision": "af707a1b8823b277f260a1ebfbae3c9877d3d897",
+        "model": "qwen-image-2.1",
+        "prompt_number": 415,
+        "variant": "Original published PNG"
+      },
+      "sha256": "c4821930b18fe7beb07105b5aaf880a17035f9ef8fbcdd4959fd65f64704fb9d"
+    },
+    {
+      "id": "synthid-qwen-image-2.1-287",
+      "category": "generated",
+      "split": "test",
+      "group": "synthid-prompt-287",
+      "family": "qwen-image",
+      "source": {
+        "transport": "https",
+        "uri": "https://huggingface.co/datasets/bigdatamark/synthid-research/resolve/af707a1b8823b277f260a1ebfbae3c9877d3d897/qwen-image-2.1/287.png",
+        "rights": "Compilation CC BY 4.0 (bigdatamark); publisher asserts no copyright in generated images. See pinned terms.",
+        "record": "https://huggingface.co/datasets/bigdatamark/synthid-research/blob/af707a1b8823b277f260a1ebfbae3c9877d3d897/README.md",
+        "license_reference": "https://huggingface.co/datasets/bigdatamark/synthid-research/blob/af707a1b8823b277f260a1ebfbae3c9877d3d897/LICENSE.md",
+        "revision": "af707a1b8823b277f260a1ebfbae3c9877d3d897",
+        "model": "qwen-image-2.1",
+        "prompt_number": 287,
+        "variant": "Original published PNG"
+      },
+      "sha256": "8f818e704f4a436c53163bb7f7b5cd63000d14456ba335b4a71f4ee8b9260d9d"
+    },
+    {
+      "id": "synthid-qwen-image-2.1-631",
+      "category": "generated",
+      "split": "test",
+      "group": "synthid-prompt-631",
+      "family": "qwen-image",
+      "source": {
+        "transport": "https",
+        "uri": "https://huggingface.co/datasets/bigdatamark/synthid-research/resolve/af707a1b8823b277f260a1ebfbae3c9877d3d897/qwen-image-2.1/631.png",
+        "rights": "Compilation CC BY 4.0 (bigdatamark); publisher asserts no copyright in generated images. See pinned terms.",
+        "record": "https://huggingface.co/datasets/bigdatamark/synthid-research/blob/af707a1b8823b277f260a1ebfbae3c9877d3d897/README.md",
+        "license_reference": "https://huggingface.co/datasets/bigdatamark/synthid-research/blob/af707a1b8823b277f260a1ebfbae3c9877d3d897/LICENSE.md",
+        "revision": "af707a1b8823b277f260a1ebfbae3c9877d3d897",
+        "model": "qwen-image-2.1",
+        "prompt_number": 631,
+        "variant": "Original published PNG"
+      },
+      "sha256": "7eecc7599b2eab2ebcf4f7e88727dca49174e7c92a958e8a23c309c13fc61706"
+    },
+    {
+      "id": "synthid-qwen-image-2.1-535",
+      "category": "generated",
+      "split": "test",
+      "group": "synthid-prompt-535",
+      "family": "qwen-image",
+      "source": {
+        "transport": "https",
+        "uri": "https://huggingface.co/datasets/bigdatamark/synthid-research/resolve/af707a1b8823b277f260a1ebfbae3c9877d3d897/qwen-image-2.1/535.png",
+        "rights": "Compilation CC BY 4.0 (bigdatamark); publisher asserts no copyright in generated images. See pinned terms.",
+        "record": "https://huggingface.co/datasets/bigdatamark/synthid-research/blob/af707a1b8823b277f260a1ebfbae3c9877d3d897/README.md",
+        "license_reference": "https://huggingface.co/datasets/bigdatamark/synthid-research/blob/af707a1b8823b277f260a1ebfbae3c9877d3d897/LICENSE.md",
+        "revision": "af707a1b8823b277f260a1ebfbae3c9877d3d897",
+        "model": "qwen-image-2.1",
+        "prompt_number": 535,
+        "variant": "Original published PNG"
+      },
+      "sha256": "952aee63b5f3e12c05e93a6fb4e89543fd1c7aa6eafabc342e04b568cb5a422d"
+    },
+    {
+      "id": "synthid-qwen-image-2.1-656",
+      "category": "generated",
+      "split": "test",
+      "group": "synthid-prompt-656",
+      "family": "qwen-image",
+      "source": {
+        "transport": "https",
+        "uri": "https://huggingface.co/datasets/bigdatamark/synthid-research/resolve/af707a1b8823b277f260a1ebfbae3c9877d3d897/qwen-image-2.1/656.png",
+        "rights": "Compilation CC BY 4.0 (bigdatamark); publisher asserts no copyright in generated images. See pinned terms.",
+        "record": "https://huggingface.co/datasets/bigdatamark/synthid-research/blob/af707a1b8823b277f260a1ebfbae3c9877d3d897/README.md",
+        "license_reference": "https://huggingface.co/datasets/bigdatamark/synthid-research/blob/af707a1b8823b277f260a1ebfbae3c9877d3d897/LICENSE.md",
+        "revision": "af707a1b8823b277f260a1ebfbae3c9877d3d897",
+        "model": "qwen-image-2.1",
+        "prompt_number": 656,
+        "variant": "Original published PNG"
+      },
+      "sha256": "829f1131ee1e49d244057a72a7a89774cf1d63ee5a5daaf13a4486d44a79e708"
+    },
+    {
+      "id": "synthid-qwen-image-2.1-244",
+      "category": "generated",
+      "split": "test",
+      "group": "synthid-prompt-244",
+      "family": "qwen-image",
+      "source": {
+        "transport": "https",
+        "uri": "https://huggingface.co/datasets/bigdatamark/synthid-research/resolve/af707a1b8823b277f260a1ebfbae3c9877d3d897/qwen-image-2.1/244.png",
+        "rights": "Compilation CC BY 4.0 (bigdatamark); publisher asserts no copyright in generated images. See pinned terms.",
+        "record": "https://huggingface.co/datasets/bigdatamark/synthid-research/blob/af707a1b8823b277f260a1ebfbae3c9877d3d897/README.md",
+        "license_reference": "https://huggingface.co/datasets/bigdatamark/synthid-research/blob/af707a1b8823b277f260a1ebfbae3c9877d3d897/LICENSE.md",
+        "revision": "af707a1b8823b277f260a1ebfbae3c9877d3d897",
+        "model": "qwen-image-2.1",
+        "prompt_number": 244,
+        "variant": "Original published PNG"
+      },
+      "sha256": "6376580cb437aa02414f1a4c801bd08b77e2a970f0b1aa58d1a853cf8dcfb5dd"
+    },
+    {
+      "id": "synthid-qwen-image-2.1-678",
+      "category": "generated",
+      "split": "test",
+      "group": "synthid-prompt-678",
+      "family": "qwen-image",
+      "source": {
+        "transport": "https",
+        "uri": "https://huggingface.co/datasets/bigdatamark/synthid-research/resolve/af707a1b8823b277f260a1ebfbae3c9877d3d897/qwen-image-2.1/678.png",
+        "rights": "Compilation CC BY 4.0 (bigdatamark); publisher asserts no copyright in generated images. See pinned terms.",
+        "record": "https://huggingface.co/datasets/bigdatamark/synthid-research/blob/af707a1b8823b277f260a1ebfbae3c9877d3d897/README.md",
+        "license_reference": "https://huggingface.co/datasets/bigdatamark/synthid-research/blob/af707a1b8823b277f260a1ebfbae3c9877d3d897/LICENSE.md",
+        "revision": "af707a1b8823b277f260a1ebfbae3c9877d3d897",
+        "model": "qwen-image-2.1",
+        "prompt_number": 678,
+        "variant": "Original published PNG"
+      },
+      "sha256": "1fbb339b7f7d9c886a51ae8d38b7b243d01598516468775ecf2c4e6aff6917bb"
+    },
+    {
+      "id": "synthid-qwen-image-2.1-331",
+      "category": "generated",
+      "split": "test",
+      "group": "synthid-prompt-331",
+      "family": "qwen-image",
+      "source": {
+        "transport": "https",
+        "uri": "https://huggingface.co/datasets/bigdatamark/synthid-research/resolve/af707a1b8823b277f260a1ebfbae3c9877d3d897/qwen-image-2.1/331.png",
+        "rights": "Compilation CC BY 4.0 (bigdatamark); publisher asserts no copyright in generated images. See pinned terms.",
+        "record": "https://huggingface.co/datasets/bigdatamark/synthid-research/blob/af707a1b8823b277f260a1ebfbae3c9877d3d897/README.md",
+        "license_reference": "https://huggingface.co/datasets/bigdatamark/synthid-research/blob/af707a1b8823b277f260a1ebfbae3c9877d3d897/LICENSE.md",
+        "revision": "af707a1b8823b277f260a1ebfbae3c9877d3d897",
+        "model": "qwen-image-2.1",
+        "prompt_number": 331,
+        "variant": "Original published PNG"
+      },
+      "sha256": "86f367950c9a59709137a090755be8670c86c5f55ad6dc88792cf9b98e87258f"
+    },
+    {
+      "id": "synthid-qwen-image-2.1-411",
+      "category": "generated",
+      "split": "test",
+      "group": "synthid-prompt-411",
+      "family": "qwen-image",
+      "source": {
+        "transport": "https",
+        "uri": "https://huggingface.co/datasets/bigdatamark/synthid-research/resolve/af707a1b8823b277f260a1ebfbae3c9877d3d897/qwen-image-2.1/411.png",
+        "rights": "Compilation CC BY 4.0 (bigdatamark); publisher asserts no copyright in generated images. See pinned terms.",
+        "record": "https://huggingface.co/datasets/bigdatamark/synthid-research/blob/af707a1b8823b277f260a1ebfbae3c9877d3d897/README.md",
+        "license_reference": "https://huggingface.co/datasets/bigdatamark/synthid-research/blob/af707a1b8823b277f260a1ebfbae3c9877d3d897/LICENSE.md",
+        "revision": "af707a1b8823b277f260a1ebfbae3c9877d3d897",
+        "model": "qwen-image-2.1",
+        "prompt_number": 411,
+        "variant": "Original published PNG"
+      },
+      "sha256": "9ad60a57b61402fc09638f5bb08d521e14f8a68dec5bcaf850eaf1c19e27b222"
+    },
+    {
+      "id": "synthid-qwen-image-2.1-310",
+      "category": "generated",
+      "split": "test",
+      "group": "synthid-prompt-310",
+      "family": "qwen-image",
+      "source": {
+        "transport": "https",
+        "uri": "https://huggingface.co/datasets/bigdatamark/synthid-research/resolve/af707a1b8823b277f260a1ebfbae3c9877d3d897/qwen-image-2.1/310.png",
+        "rights": "Compilation CC BY 4.0 (bigdatamark); publisher asserts no copyright in generated images. See pinned terms.",
+        "record": "https://huggingface.co/datasets/bigdatamark/synthid-research/blob/af707a1b8823b277f260a1ebfbae3c9877d3d897/README.md",
+        "license_reference": "https://huggingface.co/datasets/bigdatamark/synthid-research/blob/af707a1b8823b277f260a1ebfbae3c9877d3d897/LICENSE.md",
+        "revision": "af707a1b8823b277f260a1ebfbae3c9877d3d897",
+        "model": "qwen-image-2.1",
+        "prompt_number": 310,
+        "variant": "Original published PNG"
+      },
+      "sha256": "cdc2e0be9664248e7e1c08f9c248bc967870fa1fd590209ff58aac855c22396d"
+    },
+    {
+      "id": "synthid-qwen-image-2.1-285",
+      "category": "generated",
+      "split": "test",
+      "group": "synthid-prompt-285",
+      "family": "qwen-image",
+      "source": {
+        "transport": "https",
+        "uri": "https://huggingface.co/datasets/bigdatamark/synthid-research/resolve/af707a1b8823b277f260a1ebfbae3c9877d3d897/qwen-image-2.1/285.png",
+        "rights": "Compilation CC BY 4.0 (bigdatamark); publisher asserts no copyright in generated images. See pinned terms.",
+        "record": "https://huggingface.co/datasets/bigdatamark/synthid-research/blob/af707a1b8823b277f260a1ebfbae3c9877d3d897/README.md",
+        "license_reference": "https://huggingface.co/datasets/bigdatamark/synthid-research/blob/af707a1b8823b277f260a1ebfbae3c9877d3d897/LICENSE.md",
+        "revision": "af707a1b8823b277f260a1ebfbae3c9877d3d897",
+        "model": "qwen-image-2.1",
+        "prompt_number": 285,
+        "variant": "Original published PNG"
+      },
+      "sha256": "4f318f33d7099723280fddbfd27db8630b67b55f52cf8c41ba77819e7573aac0"
     }
   ],
   "limitations": [
@@ -14199,6 +14959,7 @@
     "Camera photos primarily depict nature and wildlife. The conventional cohort is a distinct CC0 set processed with recorded non-generative color recipes. The artwork cohort consists of pre-1921 human print or drawing records. ScreenSpot-v2 screenshots use distinct files and source strata across splits. Multiple scenes within one product can share UI content, and the Apache-2.0 dataset label does not license underlying third-party interface art.",
     "Khronos showcases and independent Kubric scene renders provide CGI tests. Kubric validation and test have distinct asset and HDRI pools. A single frame per scene prevents frame leakage.",
     "EvalGEN evidence uses the authors' released Q96 JPEGs across families and disjoint benchmark prompts. The suite measures the frozen draws and does not measure every release, topic, or mixing weight.",
-    "Near-identical screenshots identified through decoded RGB comparison share the same group. Source strata remain split-disjoint. Related interface layouts within one platform can still correlate."
+    "Near-identical screenshots identified through decoded RGB comparison share the same group. Source strata remain split-disjoint. Related interface layouts within one platform can still correlate.",
+    "An independent publisher's original GPT Image 2 and Qwen-Image-2.1 PNGs add held-out formats and families. Each selected prompt is unique across those PNGs and differs from normalized prompts in EvalGEN and TerraVis GenAI-Bench. GPT Image 2 attribution comes from signed C2PA plus the publication record; the Qwen model comes from the published generation workflow."
   ]
 }
