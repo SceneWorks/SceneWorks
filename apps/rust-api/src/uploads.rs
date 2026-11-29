@@ -3,6 +3,7 @@ use crate::{stream_multipart_field_to_file, ApiError, AppState, Multipart, MAX_U
 use axum::extract::multipart::Field;
 use serde_json::{json, Value};
 use std::path::{Path, PathBuf};
+use std::time::{SystemTime, UNIX_EPOCH};
 use uuid::Uuid;
 
 /// `filename` selects a private per-upload directory. Without it, the caller's cache directory
@@ -74,6 +75,97 @@ pub(crate) async fn stage_image_sources(
         return Err(ApiError::bad_request("At least one image file is required"));
     }
     Ok(sources)
+}
+
+pub(crate) fn sweep_stale_upload_entries(
+    data_dir: &Path,
+    subdir: &str,
+    cutoff: SystemTime,
+    should_continue: impl Fn() -> bool,
+    retained: impl Fn(&std::fs::DirEntry) -> bool,
+) -> std::io::Result<usize> {
+    let upload_root = data_dir.join("cache").join(subdir);
+    let entries = match std::fs::read_dir(upload_root) {
+        Ok(entries) => entries,
+        Err(error) if error.kind() == std::io::ErrorKind::NotFound => return Ok(0),
+        Err(error) => return Err(error),
+    };
+    let mut removed = 0usize;
+    for entry in entries {
+        if !should_continue() {
+            break;
+        }
+        let entry = match entry {
+            Ok(entry) => entry,
+            Err(error) => {
+                tracing::warn!(
+                    event = "stale_upload_entry_read_failed",
+                    sweep = subdir,
+                    error = %error,
+                    "could not read a stale-upload dir entry; skipping it"
+                );
+                continue;
+            }
+        };
+        if !entry.file_name().to_string_lossy().starts_with("upload-") {
+            continue;
+        }
+        if retained(&entry) {
+            continue;
+        }
+        if !should_continue() {
+            break;
+        }
+        let is_dir = match entry.file_type() {
+            Ok(file_type) => file_type.is_dir(),
+            Err(error) => {
+                tracing::warn!(
+                    event = "stale_upload_stat_failed",
+                    sweep = subdir,
+                    error = %error,
+                    "could not stat a stale-upload entry; skipping it"
+                );
+                continue;
+            }
+        };
+        if !should_continue() {
+            break;
+        }
+        let modified = match entry.metadata() {
+            Ok(metadata) => metadata.modified().unwrap_or(UNIX_EPOCH),
+            Err(error) => {
+                tracing::warn!(
+                    event = "stale_upload_stat_failed",
+                    sweep = subdir,
+                    error = %error,
+                    "could not read a stale-upload entry's mtime; skipping it"
+                );
+                continue;
+            }
+        };
+        if modified <= cutoff && should_continue() {
+            let path = entry.path();
+            let removal = if is_dir {
+                std::fs::remove_dir_all(&path)
+            } else {
+                std::fs::remove_file(&path)
+            };
+            match removal {
+                Ok(()) => removed += 1,
+                Err(error) => {
+                    // Best-effort: one locked/permission-denied temp must not block
+                    // reclaiming the rest of the stale entries in this sweep.
+                    tracing::warn!(
+                        event = "stale_upload_remove_failed",
+                        sweep = subdir,
+                        error = %error,
+                        "could not remove a stale upload entry; leaving it and continuing"
+                    );
+                }
+            }
+        }
+    }
+    Ok(removed)
 }
 
 #[cfg(test)]

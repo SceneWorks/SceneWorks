@@ -1058,104 +1058,13 @@ fn sweep_stale_uploads_retaining(
     should_continue: impl Fn() -> bool,
     retained: &[PathBuf],
 ) -> std::io::Result<usize> {
-    sweep_stale_upload_entries(data_dir, subdir, cutoff, should_continue, |entry| {
+    uploads::sweep_stale_upload_entries(data_dir, subdir, cutoff, should_continue, |entry| {
         !retained.is_empty()
             && entry
                 .path()
                 .canonicalize()
                 .is_ok_and(|path| retained.iter().any(|source| source.starts_with(&path)))
     })
-}
-
-fn sweep_stale_upload_entries(
-    data_dir: &FsPath,
-    subdir: &str,
-    cutoff: SystemTime,
-    should_continue: impl Fn() -> bool,
-    retained: impl Fn(&std::fs::DirEntry) -> bool,
-) -> std::io::Result<usize> {
-    let upload_root = data_dir.join("cache").join(subdir);
-    let entries = match std::fs::read_dir(upload_root) {
-        Ok(entries) => entries,
-        Err(error) if error.kind() == std::io::ErrorKind::NotFound => return Ok(0),
-        Err(error) => return Err(error),
-    };
-    let mut removed = 0usize;
-    for entry in entries {
-        if !should_continue() {
-            break;
-        }
-        let entry = match entry {
-            Ok(entry) => entry,
-            Err(error) => {
-                tracing::warn!(
-                    event = "stale_upload_entry_read_failed",
-                    sweep = subdir,
-                    error = %error,
-                    "could not read a stale-upload dir entry; skipping it"
-                );
-                continue;
-            }
-        };
-        if !entry.file_name().to_string_lossy().starts_with("upload-") {
-            continue;
-        }
-        if retained(&entry) {
-            continue;
-        }
-        if !should_continue() {
-            break;
-        }
-        let is_dir = match entry.file_type() {
-            Ok(file_type) => file_type.is_dir(),
-            Err(error) => {
-                tracing::warn!(
-                    event = "stale_upload_stat_failed",
-                    sweep = subdir,
-                    error = %error,
-                    "could not stat a stale-upload entry; skipping it"
-                );
-                continue;
-            }
-        };
-        if !should_continue() {
-            break;
-        }
-        let modified = match entry.metadata() {
-            Ok(metadata) => metadata.modified().unwrap_or(UNIX_EPOCH),
-            Err(error) => {
-                tracing::warn!(
-                    event = "stale_upload_stat_failed",
-                    sweep = subdir,
-                    error = %error,
-                    "could not read a stale-upload entry's mtime; skipping it"
-                );
-                continue;
-            }
-        };
-        if modified <= cutoff && should_continue() {
-            let path = entry.path();
-            let removal = if is_dir {
-                std::fs::remove_dir_all(&path)
-            } else {
-                std::fs::remove_file(&path)
-            };
-            match removal {
-                Ok(()) => removed += 1,
-                Err(error) => {
-                    // Best-effort: one locked/permission-denied temp must not block
-                    // reclaiming the rest of the stale entries in this sweep.
-                    tracing::warn!(
-                        event = "stale_upload_remove_failed",
-                        sweep = subdir,
-                        error = %error,
-                        "could not remove a stale upload entry; leaving it and continuing"
-                    );
-                }
-            }
-        }
-    }
-    Ok(removed)
 }
 
 /// Log (but never fail on) a startup directory-creation error. sc-8882 (F-080): the

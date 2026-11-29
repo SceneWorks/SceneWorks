@@ -280,7 +280,7 @@ pub(super) fn sweep(
             retained.insert(analysis::output_directory_name(&job)?.into());
         }
     }
-    sweep_stale_upload_entries(
+    crate::uploads::sweep_stale_upload_entries(
         data_dir,
         analysis::CACHE_DIR,
         cutoff,
