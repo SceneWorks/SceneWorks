@@ -24,6 +24,7 @@ import zlib
 
 REPOSITORY = Path(__file__).resolve().parents[2]
 PILOT = Path(__file__).with_name("corpus-pilot.json")
+QUALIFICATION = Path(__file__).with_name("corpus-qualification.json")
 HUMAN_CATEGORIES = {"camera", "illustration", "screenshot", "cgi", "edited"}
 CATEGORIES = HUMAN_CATEGORIES | {"sceneworks", "generated"}
 SPLITS = {"calibration", "test"}
@@ -40,9 +41,14 @@ def digest(data):
 
 
 def validate(manifest, qualification):
+    confirmation = qualification and manifest.get("scope") == "confirmation"
     expected_scope = "qualification" if qualification else "pilot"
+    if confirmation:
+        expected_scope = "confirmation"
     if manifest.get("schema") != 1 or manifest.get("scope") != expected_scope:
         raise ValueError(f"expected a schema 1 {expected_scope} source manifest")
+    splits = {"test"} if confirmation else SPLITS
+    categories = CATEGORIES - {"sceneworks"} if confirmation else CATEGORIES
     groups_by_slot = defaultdict(set)
     group_splits = {}
     family_splits = defaultdict(set)
@@ -55,7 +61,7 @@ def validate(manifest, qualification):
         if not FILE_ID.fullmatch(image_id) or image_id in ids or not group:
             raise ValueError(f"invalid or repeated image ID or empty group: {image_id}")
         ids.add(image_id)
-        if category not in CATEGORIES or split not in SPLITS or not SHA256.fullmatch(entry["sha256"]):
+        if category not in categories or split not in splits or not SHA256.fullmatch(entry["sha256"]):
             raise ValueError(f"invalid category, split or SHA-256 for {image_id}")
         for key in ("uri", "rights", "record"):
             if not source.get(key):
@@ -75,8 +81,8 @@ def validate(manifest, qualification):
 
     if any(len(splits) != 1 for splits in family_splits.values()):
         raise ValueError("a generator family crosses calibration and test")
-    for split in sorted(SPLITS):
-        for category in sorted(CATEGORIES):
+    for split in sorted(splits):
+        for category in sorted(categories):
             groups = groups_by_slot[split, category]
             # With zero false positives, 59 independent images are needed for the
             # one-sided exact 95% upper confidence limit to reach 5%.
@@ -97,6 +103,20 @@ def validate_pilot_separation(qualification, pilot):
             continue
         if image["group"] in pilot_groups or image["sha256"] in pilot_hashes:
             raise ValueError(f"qualification test image {image['id']} overlaps the pilot")
+
+
+def validate_confirmation_separation(confirmation, prior_manifests):
+    fields = ("id", "group", "sha256", "family")
+    used = defaultdict(set)
+    for manifest in prior_manifests:
+        for entry in manifest["images"]:
+            for field in fields:
+                if field in entry:
+                    used[field].add(entry[field])
+    for entry in confirmation["images"]:
+        for field in fields:
+            if entry.get(field) in used[field]:
+                raise ValueError(f"confirmation image {entry['id']} overlaps prior data by {field}")
 
 
 def get_bytes(url, byte_range=None):
@@ -240,7 +260,7 @@ def artic_entries(manifest):
                 or source["transport"] != "https" or not ARTIC_843.fullmatch(source["uri"])):
             raise ValueError(f"{entry['id']}: expected a pinned ArtIC CC0 843 JPEG")
     if not entries:
-        raise ValueError("qualification manifest has no pinned ArtIC images")
+        raise ValueError("source manifest has no pinned ArtIC images")
     return entries
 
 
@@ -296,17 +316,22 @@ def download_source(source, image_id):
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("workdir", type=Path)
-    parser.add_argument("--manifest", type=Path, help="Use a separately acquired qualification source manifest.")
+    parser.add_argument("--manifest", type=Path, help="Use a qualification or confirmation source manifest.")
     parser.add_argument("--artic-cache", type=Path, help="Read the pinned ArtIC JPEGs from this directory.")
     parser.add_argument("--stage-artic", action="store_true", help="Stage only the pinned ArtIC JPEGs.")
     args = parser.parse_args()
     if (args.stage_artic or args.artic_cache) and args.manifest is None:
-        parser.error("ArtIC staging and offline reads require a qualification manifest")
+        parser.error("ArtIC staging and offline reads require a qualification or confirmation manifest")
     manifest_path = (args.manifest or PILOT).resolve()
     manifest = json.loads(manifest_path.read_text(encoding="utf-8"))
     validate(manifest, args.manifest is not None)
     if args.manifest is not None:
-        validate_pilot_separation(manifest, json.loads(PILOT.read_text(encoding="utf-8")))
+        pilot = json.loads(PILOT.read_text(encoding="utf-8"))
+        if manifest["scope"] == "confirmation":
+            development = json.loads(QUALIFICATION.read_text(encoding="utf-8"))
+            validate_confirmation_separation(manifest, (pilot, development))
+        else:
+            validate_pilot_separation(manifest, pilot)
     workdir = args.workdir.resolve()
     artic_cache = args.artic_cache.resolve() if args.artic_cache else None
     if args.stage_artic:
