@@ -225,28 +225,46 @@ async function proveVariant(ui, panel, mode) {
   });
 }
 
-export function assertNativeNumerator(tree, score) {
-  const expected = score.toLocaleString(undefined, { maximumFractionDigits: 1 });
-  const names = tree.map(({ name }) => name.trim());
-  const marker = names.indexOf("AI evidence score");
-  assert.ok(marker >= 0, "the visible score label is missing");
-  const values = names.slice(marker + 1, marker + 5);
-  const paired = values.find((name) => name.endsWith(" / 100") && name.slice(0, -6).trim() === expected);
-  if (paired) {
-    assertExactScore({ numerator: paired.slice(0, -6), denominator: "/ 100", expected });
-  } else {
-    assert.ok(values.some((name, index) => name === expected && values[index + 1] === "/ 100"),
-      "the visible native score numerator differs");
-  }
+function visibleNativeText(tree) {
+  return tree.filter(({ offscreen }) => !offscreen)
+    .map(({ name }) => name.replace(/\s+/gu, " ").trim()).filter(Boolean).join(" ");
 }
 
-async function nativeDiagnostics(endpoint, projectId, job, result, source, ui) {
-  const summary = await waitFor("native score, interpretation, and detector revision", async () => {
-    const tree = await ui.snapshot(analysis);
-    return text(tree, "AI evidence score") && text(tree, interpretations[result.interpretation]) &&
-      text(tree, `Detector ${result.detectorVersion}`) && tree;
+export function assertNativeNumerator(tree, score) {
+  const expected = score.toLocaleString(undefined, { maximumFractionDigits: 1 });
+  const content = visibleNativeText(tree);
+  assert.ok(content.includes("AI evidence score"), "the visible score label is missing");
+  const displayed = Array.from(content.matchAll(/(?:^| )AI evidence score\s*([^\s/]+)\s*\/\s*100(?= |$)/gu));
+  assert.ok(displayed.length && displayed.every(([, numerator]) => numerator === expected),
+    "the visible native score numerator differs");
+  assertExactScore({ numerator: displayed[0][1], denominator: "/ 100", expected });
+}
+
+export function assertNativeResult(tree, result) {
+  assertNativeNumerator(tree, result.score);
+  const content = ` ${visibleNativeText(tree)} `;
+  assert.ok(content.includes(` ${interpretations[result.interpretation]} `), "the visible interpretation differs");
+  assert.ok(content.includes(` Detector ${result.detectorVersion} `), "the visible detector version differs");
+}
+
+async function waitForNativeResult(ui, result) {
+  let lastMismatch;
+  return waitFor("native score, interpretation, and detector revision", async () => {
+    const tree = await ui.snapshot(analysis, { limit: 120 });
+    try {
+      assertNativeResult(tree, result);
+      return tree;
+    } catch (error) {
+      if (error.code !== "ERR_ASSERTION") throw error;
+      lastMismatch = error;
+    }
+  }).catch((error) => {
+    if (lastMismatch) error.message += `: ${lastMismatch.message}`;
+    throw error;
   });
-  assertNativeNumerator(summary, result.score);
+}
+
+async function nativeDiagnostics(endpoint, projectId, job, result, source, ui, summary) {
   const kinds = ["base", "residual", "spectrum", ...(source.jpeg ? ["ela"] : []), ...(source.regionalExpected ? ["region"] : [])];
   assert.deepEqual(Object.keys(result.diagnostics).sort(), [...kinds].sort());
   const diagnostics = {};
@@ -276,7 +294,7 @@ async function nativeDiagnostics(endpoint, projectId, job, result, source, ui) {
     diagnostics[kind] = endpointProof;
     uiViews[kind] = image;
   }
-  return { diagnostics, nativeSummary: summary, nativeDiagnosticViews: uiViews };
+  return { diagnostics, nativeDiagnosticViews: uiViews };
 }
 
 export function countMissingDetectorAdmissions(log) {
@@ -366,14 +384,16 @@ async function run(app, evidence, manifest, mode) {
       assertReferenceScore(result.score, source.expectedScore, source.scoreTolerance);
       assert.equal(result.interpretation, source.interpretation);
       assert.equal(result.detectorVersion, spec.detectorVersion);
-      const evidence = await nativeDiagnostics(endpoint, projectId, job, result, source, ui);
       const receipt = {
         label, jobId: job.id, originalSha256: job.digest, workerId: worker.id, assignedGpu: job.assigned_gpu,
         score: result.score, interpretation: result.interpretation, detectorVersion: result.detectorVersion,
         expectedScore: source.expectedScore, scoreTolerance: source.scoreTolerance, sourceCheckpoint,
-        responsiveness: responsiveness ?? { status: "no-active-window-overlap-observed" }, ...evidence,
+        responsiveness: responsiveness ?? { status: "no-active-window-overlap-observed" }, nativeResultObserved: false,
       };
       runs.push(receipt);
+      receipt.nativeSummary = await waitForNativeResult(ui, result);
+      receipt.nativeResultObserved = true;
+      Object.assign(receipt, await nativeDiagnostics(endpoint, projectId, job, result, source, ui, receipt.nativeSummary));
       await ui.act("invoke", button("Close", analysis));
       await waitFor("closed analysis dialog", async () => !await ui.panel(analysis));
       return receipt;
@@ -451,10 +471,12 @@ async function run(app, evidence, manifest, mode) {
         diagnosticEvidence: "native selection and image geometry plus read-only loopback PNG digest",
       };
     } catch (error) {
-      save(join(evidence, "native-failure.json"), {
-        error: error.message, endpoint, health, processes, runs,
-        tree: await ui.snapshot(null, { includeOffscreen: true, limit: 120 }).catch(() => []),
-      });
+      const path = join(evidence, "native-failure.json");
+      const failure = { error: error.message, endpoint, health, processes, runs };
+      save(path, failure);
+      failure.analysisModal = await ui.snapshot(analysis, { includeOffscreen: true, limit: 120 }).catch(() => []);
+      failure.tree = await ui.snapshot(null, { includeOffscreen: true, limit: 120 }).catch(() => []);
+      save(path, failure);
       throw error;
     } finally {
       db.close();

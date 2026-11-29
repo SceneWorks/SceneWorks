@@ -107,6 +107,8 @@ function Run-Command($request) {
     $window = $root
     if ($request.panel -eq 'native-file') {
         $window = Native-FileDialog $root
+    } elseif ($request.panel -eq 'Analyze for AI') {
+        $window = Select-Control $root @{ name = $request.panel; type = 'Window' }
     } elseif ($request.panel) {
         $window = Select-Control $root @{ name = $request.panel; scope = 'dialog' }
     }

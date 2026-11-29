@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import test from "node:test";
 import { legacyPowerShellEnvironment } from "../../../apps/desktop/scripts/check-installed-image-analysis.mjs";
-import { assertNativeNumerator, countMissingDetectorAdmissions, ensureInterfaceMode } from "./witness.mjs";
+import { assertNativeNumerator, assertNativeResult, countMissingDetectorAdmissions, ensureInterfaceMode } from "./witness.mjs";
 
 test("reads the actual displayed score numerator, not another number in the native dialog", () => {
   const names = (...items) => items.map(name => ({ name }));
@@ -9,6 +9,20 @@ test("reads the actual displayed score numerator, not another number in the nati
   assert.doesNotThrow(() => assertNativeNumerator(names("AI evidence score", "42.5", "/ 100"), 42.5));
   assert.throws(() => assertNativeNumerator(names("100", "AI evidence score", "0", "/ 100"), 100), /numerator/);
   assert.throws(() => assertNativeNumerator(names("AI evidence score", "0 / 100"), 100), /numerator/);
+});
+
+test("verifies the exact visible analysis result across grouped and split Chromium names", () => {
+  const names = (...items) => items.map(name => ({ name, role: "ControlType.Text", offscreen: false }));
+  const result = { score: 42.5, interpretation: "inconclusive", detectorVersion: "frontier-detectra-2026-08-v2" };
+  const detector = `Detector ${result.detectorVersion}`;
+  assert.doesNotThrow(() => assertNativeResult(names(`AI evidence score42.5 / 100\nInconclusive\n${detector}`), result));
+  assert.doesNotThrow(() => assertNativeResult(names("AI evidence", "score", "42.5", "/", "100", "Inconclusive", "Detector", result.detectorVersion), result));
+  assert.throws(() => assertNativeResult(names("AI evidence score 0 / 100 Inconclusive", detector), result), /numerator/);
+  assert.throws(() => assertNativeResult(names("AI evidence score 42.5 / 100 Low evidence", detector), result), /interpretation/);
+  assert.throws(() => assertNativeResult(names("AI evidence score 42.5 / 100 Inconclusive", `${detector}.1`), result), /version/);
+  assert.throws(() => assertNativeResult([
+    ...names("AI evidence score 42.5 / 100 Inconclusive"), { name: detector, offscreen: true },
+  ], result), /version/);
 });
 
 test("counts both real native HTTP refusal events without counting polling or fixture work", () => {
