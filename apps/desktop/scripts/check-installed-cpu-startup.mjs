@@ -39,7 +39,7 @@ function powershell(command) {
   }).trim();
 }
 
-function assertNoGpuHost() {
+export function assertNoGpuHost() {
   if (windows) {
     const devices = powershell(
       "@(Get-CimInstance Win32_VideoController | Where-Object { $_.PNPDeviceID -match 'VEN_10DE' }).Count",
@@ -184,7 +184,7 @@ async function stopLinuxLaunch(launcherPid) {
   }
 }
 
-function fixture(evidenceDir) {
+export function fixture(evidenceDir, { reuseSettings = false } = {}) {
   const env = Object.fromEntries(Object.entries(process.env).filter(([key]) =>
     !/^(?:SCENEWORKS_|CUDA_|ORT_|HF_|HUGGINGFACE_)/i.test(key) &&
     !["APPDIR", "APPIMAGE", "APPIMAGE_EXTRACT_AND_RUN"].includes(key),
@@ -207,10 +207,15 @@ function fixture(evidenceDir) {
   const stateDir = join(windows ? appData : state, "SceneWorks");
   const logsDir = join(windows ? join(localData, "SceneWorks") : stateDir, "logs");
   mkdirSync(settingsDir, { recursive: true });
-  writeFileSync(join(settingsDir, "settings.json"), JSON.stringify({
-    storageConfigured: true,
-    hfHome: join(cache, "huggingface"),
-  }), { flag: "wx" });
+  const settingsPath = join(settingsDir, "settings.json");
+  const settings = { storageConfigured: true, hfHome: join(cache, "huggingface") };
+  if (reuseSettings && existsSync(settingsPath)) {
+    const staged = JSON.parse(readFileSync(settingsPath, "utf8"));
+    assert.equal(staged.hfHome, settings.hfHome, "staged profile has the wrong isolated cache");
+    assert.equal(staged.storageConfigured, true, "staged profile is missing its storage selection");
+  } else {
+    writeFileSync(settingsPath, JSON.stringify(settings), { flag: "wx" });
+  }
   return {
     env, logsDir, pidfile: join(stateDir, "desktop-sidecars.json"),
     gpuRuntime: join(windows ? appData : data, "SceneWorks", "gpu-runtime"),
