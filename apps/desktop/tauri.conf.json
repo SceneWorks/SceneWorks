@@ -28,7 +28,7 @@
   "bundle": {
     "active": true,
     "targets": "all",
-    "externalBin": ["binaries/sceneworks-api"],
+    "externalBin": ["binaries/sceneworks-api", "binaries/sceneworks-api-candle"],
     "resources": [
       "onnxruntime/**/*",
       "ffmpeg/**/*",

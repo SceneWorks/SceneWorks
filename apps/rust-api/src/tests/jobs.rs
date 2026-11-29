@@ -5428,7 +5428,8 @@ fn flux3_prompt_enhancement_token_bounds_share_worker_sdk_policy() {
                     "advanced": advanced
                 });
                 assert_eq!(
-                    validate_prompt_enhancement_payload(payload.as_object().unwrap()).is_ok(),
+                    validate_prompt_enhancement_payload(payload.as_object().unwrap(), false)
+                        .is_ok(),
                     tokens > 0 && tokens <= limit,
                     "canonical enqueue {model}: {tokens}"
                 );
@@ -5461,12 +5462,12 @@ fn flux3_prompt_enhancement_validates_worker_shape_without_requiring_a_local_gpu
         };
         let bypass = payload("text_to_image", false);
         let original = bypass.clone();
-        validate_prompt_enhancement_payload(&bypass).unwrap();
+        validate_prompt_enhancement_payload(&bypass, false).unwrap();
         assert_eq!(bypass, original);
         let enabled = payload("text_to_image", true);
         // Docker API has no Candle dependency; the actual worker independently enforces native
         // availability and optional-component installation. This is valid even on a backendless API.
-        validate_prompt_enhancement_payload(&enabled).unwrap();
+        validate_prompt_enhancement_payload(&enabled, false).unwrap();
         for mode in [
             "edit_image",
             "character_image",
@@ -5474,7 +5475,7 @@ fn flux3_prompt_enhancement_validates_worker_shape_without_requiring_a_local_gpu
             "reference",
         ] {
             assert!(
-                validate_prompt_enhancement_payload(&payload(mode, true)).is_err(),
+                validate_prompt_enhancement_payload(&payload(mode, true), false).is_err(),
                 "{model}/{mode}"
             );
         }
@@ -5486,7 +5487,7 @@ fn flux3_prompt_enhancement_validates_worker_shape_without_requiring_a_local_gpu
             for mode in ["text_to_image", "edit_image", "character_image"] {
                 let mut reference = payload(mode, true);
                 reference.extend(carrier.as_object().unwrap().clone());
-                validate_prompt_enhancement_payload(&reference).unwrap();
+                validate_prompt_enhancement_payload(&reference, false).unwrap();
             }
         }
         let mut ten = payload("edit_image", true);
@@ -5494,27 +5495,47 @@ fn flux3_prompt_enhancement_validates_worker_shape_without_requiring_a_local_gpu
             "referenceAssetIds".to_owned(),
             json!(vec!["duplicate-slot"; 10]),
         );
-        validate_prompt_enhancement_payload(&ten).unwrap();
+        validate_prompt_enhancement_payload(&ten, false).unwrap();
         ten.insert(
             "referenceAssetIds".to_owned(),
             json!(vec!["duplicate-slot"; 11]),
         );
-        assert!(validate_prompt_enhancement_payload(&ten).is_err());
+        assert!(validate_prompt_enhancement_payload(&ten, false).is_err());
         let mut strength = payload("edit_image", true);
         strength.insert("referenceAssetId".to_owned(), json!("ref-1"));
         strength.get_mut("advanced").unwrap()["referenceStrength"] = json!(1.0);
-        assert!(validate_prompt_enhancement_payload(&strength)
+        assert!(validate_prompt_enhancement_payload(&strength, false)
             .unwrap_err()
             .detail
             .contains("unsupported"));
         let mut untrusted = enabled;
         untrusted.get_mut("advanced").unwrap()["promptEnhancement"] =
             json!({"effectivePrompt":"injected"});
-        assert!(validate_prompt_enhancement_payload(&untrusted)
+        assert!(validate_prompt_enhancement_payload(&untrusted, false)
             .unwrap_err()
             .detail
             .contains("worker-owned"));
     }
+}
+
+#[cfg(not(any(target_os = "macos", feature = "backend-candle")))]
+#[test]
+fn portable_api_admits_prompt_enhancement_for_separately_built_candle_worker() {
+    let mut payload = json!({
+        "model": "flux2_dev",
+        "mode": "text_to_image",
+        "advanced": { "enhancePrompt": true }
+    });
+    let body = payload.as_object_mut().unwrap();
+    assert!(validate_prompt_enhancement_payload(body, false).is_err());
+    validate_prompt_enhancement_payload(body, true).unwrap();
+
+    body.insert("mode".to_owned(), json!("character_image"));
+    body.insert("referenceAssetId".to_owned(), json!("reference"));
+    assert!(validate_prompt_enhancement_payload(body, true)
+        .unwrap_err()
+        .detail
+        .contains("Candle supports only text_to_image and edit_image"));
 }
 
 #[tokio::test]

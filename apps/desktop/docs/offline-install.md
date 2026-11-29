@@ -1,8 +1,9 @@
 # Offline / air-gapped GPU runtime install
 
-SceneWorks downloads its platform-specific NVIDIA user-space runtime once on
-Windows and Linux. The NVIDIA display driver must already be installed, but a
-system CUDA toolkit is not required.
+The local workspace is available without the NVIDIA runtime. For GPU
+generation on Windows and Linux, SceneWorks downloads its platform-specific
+NVIDIA user-space runtime once. Install the NVIDIA display driver before using
+GPU generation.
 
 ## Linux
 
@@ -52,10 +53,9 @@ exceeds the NSIS installer format's datablock limit), so a normal first run
 **downloads** them once into `%APPDATA%\SceneWorks\gpu-runtime` — see
 [First run](../README.md#first-run).
 
-On a machine with no internet access that download fails and startup stops. This
-guide covers how to **pre-stage** the runtime so first run completes fully offline.
+Pre-stage the runtime to enable GPU generation on a disconnected machine.
 
-> This only makes *startup* work offline. Generation also needs model weights, which
+> Offline GPU generation also needs model weights, which
 > download from Hugging Face on first use — see [Model weights](#model-weights-are-separate)
 > at the end.
 
@@ -299,8 +299,8 @@ in one directory.
 
 ## Model weights are separate
 
-Pre-staging the GPU runtime gets the app to **start** offline. The first time you
-generate with a given model, its weights download from Hugging Face into the model
+Pre-staging the GPU runtime prepares the GPU worker for offline generation.
+The first time you generate with a given model, its weights download from Hugging Face into the model
 cache (`%USERPROFILE%\.cache\huggingface`, overridable with `HF_HOME`). For a fully
 offline workstation you must also pre-seed that cache:
 

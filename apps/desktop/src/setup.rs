@@ -86,8 +86,7 @@ pub struct Managed {
     /// `SCENEWORKS_GPU_ID=mlx`). Only populated on macOS.
     pub mlx_worker: Mutex<Option<CommandChild>>,
     /// The Windows/Linux candle (CUDA) GPU worker supervisor (sc-5561/sc-10375):
-    /// the same
-    /// `sceneworks-api` binary re-launched in worker mode (`SCENEWORKS_WORKER_ONLY=1`,
+    /// the dedicated `sceneworks-api-candle` sidecar started in worker mode (`SCENEWORKS_WORKER_ONLY=1`,
     /// `SCENEWORKS_GPU_ID=auto`, `SCENEWORKS_BACKEND_CANDLE_ENABLED=true`). `auto`
     /// makes it the multi-GPU supervisor — it spawns one candle child per NVIDIA GPU
     /// (those children are owned by the supervisor, not tracked here). Only populated
@@ -103,6 +102,7 @@ pub struct Managed {
     /// any survivors before spawning fresh ones.
     pids: Mutex<SidecarPids>,
     running: AtomicBool,
+    gpu_setup: Mutex<GpuSetup>,
     pub shutting_down: AtomicBool,
     /// Latched by `restart_gpu_worker` so the supervisor knows the child's death was
     /// DELIBERATE (sc-18182). A restart kills the worker with SIGKILL, which is
@@ -293,6 +293,37 @@ struct SetupStatus {
     phase: String,
     message: String,
     error: bool,
+}
+
+#[derive(Debug, Default, PartialEq, Eq)]
+enum GpuSetup {
+    #[default]
+    Pending,
+    Running,
+    Finished(Result<WorkerSupervisor, String>),
+}
+
+impl GpuSetup {
+    fn begin(&mut self) -> bool {
+        if *self != Self::Pending {
+            return false;
+        }
+        *self = Self::Running;
+        true
+    }
+
+    fn error(&self) -> Option<&str> {
+        match self {
+            Self::Finished(Err(error)) => Some(error),
+            _ => None,
+        }
+    }
+}
+
+pub(crate) fn gpu_setup_error(app: &AppHandle) -> Option<String> {
+    let state = app.state::<Managed>();
+    let setup = state.gpu_setup.lock().expect("GPU setup lock");
+    setup.error().map(str::to_owned)
 }
 
 pub(crate) fn emit(app: &AppHandle, phase: &str, message: impl Into<String>, error: bool) {
@@ -914,7 +945,7 @@ fn macos_native_bundle_paths() -> Result<Option<MacosBundlePaths>, String> {
     macos_bundle_paths(&bundle)
 }
 
-/// Build the command used for every `sceneworks-api` launch.
+/// Build the command used for the local API.
 ///
 /// On packaged macOS builds, NSBundle is the authority for the live app
 /// bundle. This avoids reconstructing the executable's sibling from Tauri's
@@ -935,6 +966,18 @@ fn api_sidecar_command(app: &AppHandle) -> Result<Command, String> {
 fn api_sidecar_command(app: &AppHandle) -> Result<Command, String> {
     app.shell()
         .sidecar("sceneworks-api")
+        .map_err(|error| error.to_string())
+}
+
+#[cfg(target_os = "macos")]
+fn gpu_sidecar_command(app: &AppHandle) -> Result<Command, String> {
+    api_sidecar_command(app)
+}
+
+#[cfg(any(target_os = "windows", target_os = "linux"))]
+fn gpu_sidecar_command(app: &AppHandle) -> Result<Command, String> {
+    app.shell()
+        .sidecar("sceneworks-api-candle")
         .map_err(|error| error.to_string())
 }
 
@@ -1180,8 +1223,7 @@ fn linux_candle_runtime() -> Option<LinuxCandleRuntime> {
     resolve_linux_candle_runtime(&gpu_runtime_dir())
 }
 
-/// Apply the Linux analogue of the Windows candle PATH/ORT block. Both the API
-/// sidecar and GPU-worker supervisor use this seam.
+/// Apply the Linux CUDA loader environment to a GPU probe or worker.
 #[cfg(target_os = "linux")]
 fn inject_linux_candle_runtime_env(mut command: Command, runtime: &LinuxCandleRuntime) -> Command {
     let inherited = std::env::var_os("LD_LIBRARY_PATH").unwrap_or_default();
@@ -1459,16 +1501,6 @@ fn spawn_api(app: &AppHandle) -> Result<(), String> {
     if let Some(metallib) = resolve_bundled_metallib(app)? {
         command = command.env("PMETAL_METALLIB_PATH", metallib);
     }
-    // The candle (Windows/CUDA) worker's cudarc dynamic-linking `LoadLibrary`s the
-    // CUDA runtime DLLs by name; prepend the bundled redist dir to the sidecar's
-    // PATH so they resolve without a CUDA Toolkit on the machine (sc-5560). No-op on
-    // a plain build — the resolver returns None when only the placeholder is staged.
-    // Shared with `cuda_device_preflight` so the probe's loader path can't drift from
-    // this one (sc-16247).
-    #[cfg(any(target_os = "windows", target_os = "linux"))]
-    {
-        command = apply_candle_loader_env(app, command);
-    }
     // LAN mode (epic 4484): hand the API the user's password as the access token so it
     // requires auth on the now-network-reachable bind. The server ALSO refuses any
     // non-loopback bind without a token (API-001 gate), so this is what unlocks the
@@ -1610,9 +1642,8 @@ fn handle_api_exit(app: &AppHandle) {
 
 /// Health-gate the window on a background thread: wait for the API's OS-assigned
 /// port, confirm the responder is genuinely SceneWorks, wait for its
-/// readiness-critical startup to finish, then navigate and start the platform
-/// inference worker(s) — the MLX GPU worker on macOS (MLX-only, sc-3492), the
-/// candle worker off-Mac; show an error after the timeout.
+/// readiness-critical startup to finish, then navigate and start GPU setup.
+/// If the API never becomes ready, show an error after the timeout.
 ///
 /// The readiness wait is the sc-15591 fix for GH #1937. sc-14788 moved the TCP
 /// bind ahead of readiness-critical startup, and this gate navigated on the first
@@ -1664,57 +1695,7 @@ fn gate_window(app: AppHandle) {
                             let _ = window.navigate(url);
                         }
                     }
-                    #[cfg(target_os = "macos")]
-                    {
-                        debug_assert_eq!(
-                            select_worker_supervisor(current_desktop_platform(), false),
-                            WorkerSupervisor::Mlx
-                        );
-                        // Epic 3482 final cutover (sc-3492): macOS is MLX-only — the
-                        // Python torch/MPS worker is no longer spawned. Only the
-                        // Apple-Silicon MLX GPU worker (sc-3289) runs, executing
-                        // MLX-eligible image/video jobs on the in-process Rust mlx-gen
-                        // engine. Any MLX-ineligible job fails `mlx_unsupported` /
-                        // `mlx_unavailable` (never MPS) per `Settings.mlx_required`.
-                        //
-                        // Start the on-demand credential socket first (sc-5891) so the
-                        // worker can pull a recorded keychain secret lazily at download
-                        // time instead of us reading it eagerly here at launch.
-                        ensure_cred_ipc(&app);
-                        // sc-13605: self-guarded — spawns a supervisor only if
-                        // one isn't already live, so an API-crash → Retry (which
-                        // re-runs gate_window) never stacks a second supervisor
-                        // on the single worker slot. The live supervisor re-reads
-                        // the current port, so it repoints at the fresh API.
-                        supervise_mlx_worker(app);
-                    }
-                    #[cfg(any(target_os = "windows", target_os = "linux"))]
-                    {
-                        // Epic 5483 Phase 7 (sc-5563): off-Mac is candle-only — the Python
-                        // torch worker is no longer spawned (its venv + bundle were dropped),
-                        // exactly as macOS went MLX-only in sc-3492. The Windows/Linux candle
-                        // (CUDA)
-                        // GPU worker runs the candle-eligible surface; anything candle can't
-                        // serve fails loudly (candle_unsupported / candle_unavailable) per
-                        // Settings.candle_required (set in spawn_api), never a silent torch
-                        // fallback. Spawned only when the native runtime is present; before
-                        // provisioning completes there is no GPU supervisor to crash-loop.
-                        let runtime_present = candle_runtime_present(&app);
-                        if matches!(
-                            select_worker_supervisor(current_desktop_platform(), runtime_present),
-                            WorkerSupervisor::Candle
-                        ) {
-                            // sc-13605: self-guarded, same as the macOS branch —
-                            // one supervisor per worker slot, re-reads the port.
-                            supervise_candle_worker(app);
-                        } else {
-                            append_log(
-                                &logs_dir().join("candle-worker.log"),
-                                "[desktop] candle worker dormant: native CUDA/cuDNN/onnxruntime \
-                                 runtime is not provisioned\n",
-                            );
-                        }
-                    }
+                    start_gpu_setup(app);
                     return;
                 }
             }
@@ -2091,7 +2072,7 @@ fn supervise_worker(
                 }
                 SupervisorAction::Spawn(url) => url,
             };
-            let sidecar = match api_sidecar_command(&app) {
+            let sidecar = match gpu_sidecar_command(&app) {
                 Ok(command) => command,
                 Err(error) => {
                     append_log(
@@ -2439,7 +2420,7 @@ fn supervise_mlx_worker(app: AppHandle) {
 
 /// Spawn and supervise the Windows/Linux candle (CUDA) GPU worker(s)
 /// (sc-5561/sc-10375): the same
-/// `sceneworks-api` sidecar re-launched in worker mode (`SCENEWORKS_WORKER_ONLY=1`)
+/// `sceneworks-api-candle` sidecar launched in worker mode (`SCENEWORKS_WORKER_ONLY=1`)
 /// with `SCENEWORKS_GPU_ID=auto` and the candle backend enabled
 /// (`SCENEWORKS_BACKEND_CANDLE_ENABLED=true`), so candle-eligible image/video/caption
 /// jobs run on the in-process candle gen-core engines. `auto` makes this process the
@@ -3088,32 +3069,20 @@ fn begin_teardown(app: &AppHandle, then: Teardown) -> bool {
     true
 }
 
-/// True while any `sceneworks-api` sidecar image is still running. The auto-update
-/// install gate polls this so the NSIS installer only overwrites `sceneworks-api.exe`
-/// once every sidecar has released its lock on the binary — the API, the candle `auto`
-/// worker supervisor, and its per-GPU + CPU children are all this same image.
+/// NSIS can replace either sidecar only after every instance releases its image.
 #[cfg(windows)]
 fn api_sidecar_running() -> bool {
     use std::os::windows::process::CommandExt;
-    // CREATE_NO_WINDOW: this is polled in a tight loop during the update, so keep a
-    // console window from flashing on every probe.
     const CREATE_NO_WINDOW: u32 = 0x0800_0000;
-    let Ok(output) = std::process::Command::new("tasklist")
-        .args([
-            "/FI",
-            "IMAGENAME eq sceneworks-api.exe",
-            "/FO",
-            "CSV",
-            "/NH",
-        ])
-        .creation_flags(CREATE_NO_WINDOW)
-        .output()
-    else {
-        // If the probe itself fails, don't spin — treat the binary as clear and let the
-        // installer's own retry/abort dialog handle any lingering lock.
-        return false;
-    };
-    String::from_utf8_lossy(&output.stdout).contains("sceneworks-api")
+    ["sceneworks-api.exe", "sceneworks-api-candle.exe"]
+        .into_iter()
+        .any(|image| {
+            std::process::Command::new("tasklist")
+                .args(["/FI", &format!("IMAGENAME eq {image}"), "/FO", "CSV", "/NH"])
+                .creation_flags(CREATE_NO_WINDOW)
+                .output()
+                .is_ok_and(|output| String::from_utf8_lossy(&output.stdout).contains(image))
+        })
 }
 
 /// Non-Windows replaces a running executable in place (the swap unlinks the old inode,
@@ -3518,7 +3487,7 @@ const CUDA_PREFLIGHT_TIMED_OUT: &str = "The NVIDIA driver on this machine did no
     returns promptly — if that hangs too, the driver stack needs attention before SceneWorks \
     can use the GPU.";
 
-/// Apply the candle loader environment (the provisioned CUDA runtime) to a sidecar command.
+/// Apply the provisioned CUDA loader environment to a GPU probe command.
 ///
 /// The ONE seam for this. `spawn_api`, `supervise_candle_worker`, and `cuda_device_preflight`
 /// all need cudarc to resolve `cudart`/`cublas`/`cublasLt`/`curand`/`nvrtc` by name out of the
@@ -3565,7 +3534,7 @@ fn apply_candle_loader_env(app: &AppHandle, command: Command) -> Command {
 /// and the loaded kernel module are different versions. NVML and CUDA version-check
 /// separately, so a host passes the first and still fails the second, and the failure lands
 /// mid-generation as a raw `DriverError(...)` on the user's Queue screen (GH #1966). This
-/// spawns the bundled `sceneworks-api` sidecar in its one-shot `SCENEWORKS_GPU_CHECK=1` mode,
+/// spawns the CUDA sidecar in its one-shot `SCENEWORKS_GPU_CHECK=1` mode,
 /// which acquires a real device and runs a real kernel — the same spawn context, and the same
 /// `runtime_cuda::media::default_device()` seam, the worker will use.
 ///
@@ -3593,8 +3562,8 @@ async fn cuda_device_preflight(app: &AppHandle) -> Result<(), String> {
     if !candle_runtime_present(app) {
         return Ok(());
     }
-    let command = api_sidecar_command(app)
-        .map_err(|error| format!("locate api for GPU check: {error}"))?
+    let command = gpu_sidecar_command(app)
+        .map_err(|error| format!("Locate CUDA worker for GPU check: {error}"))?
         .env("SCENEWORKS_GPU_CHECK", "1");
     let command = apply_candle_loader_env(app, command);
     let output = match tokio::time::timeout(CUDA_PREFLIGHT_TIMEOUT, command.output()).await {
@@ -3642,6 +3611,98 @@ fn log_candle_preflight_skip(detail: &str) {
     );
 }
 
+// GPU preparation can wait on downloads or drivers. The API and CPU workers
+// have their own readiness checks and can serve the workspace while this runs.
+fn start_gpu_setup(app: AppHandle) {
+    let begin = app
+        .state::<Managed>()
+        .gpu_setup
+        .lock()
+        .expect("GPU setup lock")
+        .begin();
+    if !begin {
+        return;
+    }
+
+    tauri::async_runtime::spawn(async move {
+        let result = prepare_gpu(&app).await;
+        {
+            let state = app.state::<Managed>();
+            if state.shutting_down.load(Ordering::SeqCst) {
+                return;
+            }
+            *state.gpu_setup.lock().expect("GPU setup lock") = GpuSetup::Finished(result.clone());
+        }
+        match result {
+            #[cfg(target_os = "macos")]
+            Ok(WorkerSupervisor::Mlx) => supervise_mlx_worker(app),
+            #[cfg(any(target_os = "windows", target_os = "linux"))]
+            Ok(WorkerSupervisor::Candle) => supervise_candle_worker(app),
+            Ok(_) => {}
+            Err(error) => {
+                append_log(
+                    &logs_dir().join("desktop.log"),
+                    &format!("[desktop] GPU setup failed: {error}\n"),
+                );
+                emit(&app, "gpu-unavailable", error, false);
+            }
+        }
+    });
+}
+
+async fn prepare_gpu(app: &AppHandle) -> Result<WorkerSupervisor, String> {
+    #[cfg(target_os = "macos")]
+    metal_preflight(app).await?;
+
+    #[cfg(any(target_os = "windows", target_os = "linux"))]
+    {
+        // Keep the hardware check first so an unsupported host never fetches
+        // the CUDA runtime. Keep the real-device probe after provisioning.
+        #[cfg(target_os = "windows")]
+        let preflight = cuda_preflight;
+        #[cfg(target_os = "linux")]
+        let preflight = linux_cuda_preflight;
+        tauri::async_runtime::spawn_blocking(preflight)
+            .await
+            .map_err(|error| error.to_string())??;
+
+        #[cfg(target_os = "windows")]
+        let provision = crate::cuda_provision::provision;
+        #[cfg(target_os = "linux")]
+        let provision = crate::linux_cuda_provision::provision;
+        provision(app).await.map_err(|error| {
+            format!(
+                "GPU runtime setup failed: {error}. To install offline, pre-stage the runtime and set SCENEWORKS_GPU_RUNTIME_DIR. See apps/desktop/docs/offline-install.md."
+            )
+        })?;
+        cuda_device_preflight(app).await?;
+    }
+
+    // A locked Linux keyring prevents the eager GPU credential handoff.
+    // The local API retains its own credential and LAN authentication checks.
+    tauri::async_runtime::spawn_blocking(crate::settings::validate_worker_credentials)
+        .await
+        .map_err(|error| error.to_string())??;
+
+    #[cfg(any(target_os = "windows", target_os = "linux"))]
+    let runtime_present = {
+        if !candle_runtime_present(app) {
+            return Err(
+                "The installed CUDA runtime is unavailable. Restart SceneWorks to retry GPU setup."
+                    .to_owned(),
+            );
+        }
+        true
+    };
+    #[cfg(not(any(target_os = "windows", target_os = "linux")))]
+    let runtime_present = false;
+
+    Ok(select_worker_supervisor(
+        current_desktop_platform(),
+        runtime_present,
+    ))
+}
+
 async fn run_startup(app: AppHandle) {
     // Provide the builtin model catalog the rust-api/worker expect before they
     // start, so Model Manager is populated and native video resources resolve.
@@ -3650,94 +3711,6 @@ async fn run_startup(app: AppHandle) {
         emit(&app, "error", format!("Setup failed: {error}"), true);
         return;
     }
-    // CUDA-only on Windows (sc-5561): fail fast with a clear requirement message on a
-    // machine with no NVIDIA GPU / too-old driver, BEFORE the multi-GB redist download,
-    // rather than silently failing or dead-polling a job later. The setup page renders
-    // this `error` event (apps/desktop/ui/index.html). The off-Mac desktop is candle/
-    // CUDA-only now, so this always runs on Windows (the old "is the redist bundled?"
-    // gate can't be used — the redist isn't downloaded yet at this point, and there's no
-    // candle feature on the desktop crate to gate on; failing fast before a 2.7 GB
-    // download is the whole point).
-    #[cfg(target_os = "windows")]
-    if let Err(error) = cuda_preflight() {
-        emit(&app, "error", error, true);
-        return;
-    }
-    #[cfg(target_os = "linux")]
-    if let Err(error) = linux_cuda_preflight() {
-        emit(&app, "error", error, true);
-        return;
-    }
-    // First-run GPU runtime provisioning (Windows candle build): the CUDA runtime +
-    // cuDNN + onnxruntime-gpu DLLs are no longer bundled (they exceeded NSIS's ~2 GB
-    // datablock limit), so download them once into %APPDATA%\SceneWorks\gpu-runtime and
-    // resolve them from there (cuda_provision.rs). Idempotent + cached on later runs via
-    // a version marker; emits per-component progress to the setup screen. On failure,
-    // surface it and abort (same slot the removed Python-venv provisioning used).
-    #[cfg(target_os = "windows")]
-    if let Err(error) = crate::cuda_provision::provision(&app).await {
-        emit(
-            &app,
-            "error",
-            format!(
-                "GPU runtime setup failed: {error}. To install on a disconnected machine, \
-                 pre-stage the runtime and set SCENEWORKS_GPU_RUNTIME_DIR — see \
-                 docs/offline-install.md."
-            ),
-            true,
-        );
-        return;
-    }
-    #[cfg(target_os = "linux")]
-    if let Err(error) = crate::linux_cuda_provision::provision(&app).await {
-        emit(
-            &app,
-            "error",
-            format!(
-                "Linux GPU runtime setup failed: {error}. The GPU worker will remain disabled. \
-                 For an offline install, pre-stage a provisioned Linux gpu-runtime directory \
-                 and set SCENEWORKS_GPU_RUNTIME_DIR; see apps/desktop/docs/offline-install.md."
-            ),
-            true,
-        );
-        return;
-    }
-    // Apple-Silicon Metal preflight (sc-8411): fail fast with a clear, actionable
-    // message on the setup screen if this Mac can't acquire a Metal GPU (a headless/SSH
-    // session, a wedged GPU), BEFORE spawning the worker and loading a multi-GB model —
-    // the macOS counterpart of the Windows `cuda_preflight` above. Without it the first
-    // GPU op fails deep inside a model load with a raw MLX C++ assertion (and a leaked
-    // CI build path). The setup page renders this `error` event.
-    #[cfg(target_os = "macos")]
-    if let Err(error) = metal_preflight(&app).await {
-        emit(&app, "error", error, true);
-        return;
-    }
-    // CUDA device-acquisition preflight (sc-16247, GH #1966): the off-Mac sibling of the Metal
-    // probe above, and the second, deeper gate behind the `nvidia-smi` check near the top of this
-    // function. That check is NVML and stays exactly where it is — it catches no-GPU / too-old-
-    // driver / unsupported-architecture hosts before the multi-GB runtime download, which is its
-    // whole point. It cannot catch a `cuInit` failure, because NVML and the CUDA driver API
-    // version-check separately; GH #1966 was a host that passed the first and failed the second,
-    // and learned about it as a raw `DriverError(CUDA_ERROR_SYSTEM_DRIVER_MISMATCH, ...)` on the
-    // Queue screen mid-generation. Placed HERE, after provisioning, because the probe needs the
-    // downloaded CUDA runtime on its loader path to reach `cuInit` at all.
-    #[cfg(any(target_os = "windows", target_os = "linux"))]
-    if let Err(error) = cuda_device_preflight(&app).await {
-        emit(&app, "error", error, true);
-        return;
-    }
-    // Linux credentials are eagerly handed to the native worker. If Secret Service
-    // is unavailable/locked, stop on the visible setup screen with the actionable
-    // keyring error instead of spawning a worker without HF/service tokens and
-    // producing an opaque downstream 401.
-    if let Err(error) = crate::settings::validate_worker_credentials() {
-        emit(&app, "error", error, true);
-        return;
-    }
-    // No Python venv on ANY platform: macOS went MLX-only (epic 3482, sc-3492/sc-3493)
-    // and off-Mac went candle-only (epic 5483 Phase 7, sc-5563), so first run starts
-    // straight on the native engine with no Python provisioning step.
     // Spawn the API only once across retries.
     if app
         .state::<Managed>()
@@ -4222,6 +4195,18 @@ mod linux_candle_tests {
             prepend_loader_paths(&[ort.clone(), cuda.clone()], [system.clone(), cuda.clone()]),
             vec![ort, cuda, system]
         );
+    }
+
+    #[test]
+    fn gpu_setup_runs_once_and_retains_its_failure_for_the_workspace() {
+        let mut setup = super::GpuSetup::default();
+        assert!(setup.begin());
+        assert!(!setup.begin());
+        assert_eq!(setup.error(), None);
+
+        setup = super::GpuSetup::Finished(Err("No NVIDIA device found".to_owned()));
+        assert!(!setup.begin());
+        assert_eq!(setup.error(), Some("No NVIDIA device found"));
     }
 
     #[test]

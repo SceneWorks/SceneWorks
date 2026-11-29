@@ -22,7 +22,7 @@ const exe = triple.includes("windows") ? ".exe" : "";
 const binariesDir = join(desktopDir, "binaries");
 mkdirSync(binariesDir, { recursive: true });
 
-for (const name of ["sceneworks-api"]) {
+for (const name of ["sceneworks-api", "sceneworks-api-candle"]) {
   const path = join(binariesDir, `${name}-${triple}${exe}`);
   writeFileSync(
     path,

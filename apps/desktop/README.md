@@ -9,8 +9,9 @@ the SceneWorks API and runs generation on a native, platform-specific engine:
 - **Windows** runs on the native **candle / CUDA** engine (NVIDIA only).
 - **Linux** runs on the native **candle / CUDA** engine (NVIDIA x86_64 only).
 
-There is **no Python virtual environment** on any platform — the generation engine
-is linked into the app, so first run starts straight on the native engine.
+There is **no Python virtual environment**. The local workspace opens while the
+native generation engine is prepared. Windows and Linux package separate API and
+CUDA worker executables so the workspace can open without NVIDIA libraries.
 
 > **Looking to run SceneWorks as a server instead?** See
 > [Desktop vs. server](#desktop-vs-server) below and the root
@@ -44,7 +45,7 @@ tracked separately in Shortcut epic 10386.
 | --- | --- |
 | OS | Windows 10 or 11 (64-bit) |
 | GPU | NVIDIA, CUDA-capable |
-| Driver | **576.02 or newer** (checked at first run; older drivers are blocked with a clear message) |
+| Driver for generation | **576.02 or newer** |
 | VRAM | Per model class — see [VRAM by model](#vram-by-model). 12 GB runs most images; video and the larger image models want 24 GB+ |
 | Disk | ~3 GB for the bundled GPU runtime downloaded on first run, plus model weights (tens of GB depending on what you pull) |
 
@@ -216,52 +217,33 @@ dpkg-deb -f target/release/bundle/deb/*.deb Depends
 
 ## First run
 
-On first launch a setup screen reports progress. What happens differs by platform.
+On first launch, choose your workspace paths to start the local API. The app opens
+while SceneWorks checks the GPU and prepares the generation worker. If GPU setup
+fails, SceneWorks shows the reason in the workspace. Local tools remain available.
 
-### Windows (first run only)
+### Windows
 
-1. **GPU preflight.** SceneWorks probes `nvidia-smi` for an NVIDIA GPU and driver
-   version. With no GPU, or a driver below 576.02, setup stops here with a clear
-   message — nothing is downloaded.
-2. **GPU runtime download (~2.7 GB, once).** SceneWorks downloads the CUDA 12.9
-   runtime, cuDNN, and the ONNX Runtime GPU provider into
-   `%APPDATA%\SceneWorks\gpu-runtime`. Progress is shown per component. This is
-   cached and version-marked, so later launches skip it. Time depends on your
-   connection (typically a few minutes on a fast link).
-3. **Engine starts.** The API starts and the candle/CUDA worker registers.
+For generation, SceneWorks checks for a supported NVIDIA GPU and driver 576.02 or
+newer. On the first successful check, it downloads the CUDA 12.9 runtime, cuDNN,
+and ONNX Runtime GPU provider (~2.7 GB) to `%APPDATA%\SceneWorks\gpu-runtime`.
+Later launches reuse a complete, version-matched installation.
 
-> **No internet on the target machine?** The GPU runtime can be pre-staged so first
-> run completes fully offline — copy an already-provisioned machine's
-> `%APPDATA%\SceneWorks\gpu-runtime` folder across, or stage the redist and point
-> `SCENEWORKS_GPU_RUNTIME_DIR` at it. See
-> [Offline / air-gapped install](docs/offline-install.md). (Model weights are a
-> separate download — that guide covers seeding them too.)
+### Linux
 
-### Linux (first run only)
+For generation, SceneWorks checks for a supported NVIDIA GPU and driver 575.51.03
+or newer. The first successful check downloads the pinned Linux CUDA 12.9, cuDNN
+9, cuFFT, nvJitLink, NVRTC and ONNX Runtime GPU files (~1.9 GB) to
+`$XDG_DATA_HOME/SceneWorks/gpu-runtime` (default
+`~/.local/share/SceneWorks/gpu-runtime`). Later launches reuse a complete installation.
 
-1. **GPU preflight.** SceneWorks checks `nvidia-smi` for an NVIDIA GPU and a
-   575.51.03-or-newer driver. A missing command, non-NVIDIA device, unverifiable
-   driver, or older driver stops startup with an actionable message explaining
-   that Linux v1 has no AMD/ROCm or CPU-only fallback. It does not download the
-   runtime, launch a CPU generation path, or start a retrying worker.
-2. **GPU runtime download (~1.9 GB, once).** Pinned, SHA-256-verified Linux
-   x86_64 wheels provide CUDA 12.9, cuDNN 9, cuFFT, nvJitLink, NVRTC, and
-   ONNX Runtime GPU under `$XDG_DATA_HOME/SceneWorks/gpu-runtime` (default
-   `~/.local/share/SceneWorks/gpu-runtime`).
-3. **Engine starts.** The runtime marker and full shared-library sentinel set
-   are rechecked on relaunch; complete installs skip the network and start the
-   candle worker.
+To enable GPU generation on a disconnected Windows or Linux machine, pre-stage
+the runtime for that platform. See [Offline / air-gapped install](docs/offline-install.md).
 
-For an offline Linux machine, copy a provisioned Linux `gpu-runtime` directory
-or point `SCENEWORKS_GPU_RUNTIME_DIR` at one before launching. See
-[Offline / air-gapped install](docs/offline-install.md).
+### macOS
 
-### macOS (first run)
+SceneWorks checks Metal before starting the included MLX worker.
 
-There is no runtime download. The MLX engine is linked into the app, so it starts
-the API and the MLX worker straight away — typically seconds.
-
-### Both platforms
+### All platforms
 
 - The first-run splash lets you pick where your **data**, **config**, and
   **model cache** live (or accept the defaults below).
@@ -517,7 +499,7 @@ NVIDIA driver from the GeForce/Studio app or nvidia.com, then relaunch.
 
 **Windows: "GPU runtime setup failed."**
 The first-run CUDA runtime download did not complete (network/disk). Check your
-connection and free space, then retry from the setup screen. The download resumes
+connection and free space, then restart SceneWorks. The download resumes
 into `%APPDATA%\SceneWorks\gpu-runtime`. On a machine with no internet access, pre-stage
 the runtime instead — see [Offline / air-gapped install](docs/offline-install.md).
 

@@ -193,25 +193,10 @@ function codesignForNotarization(file) {
   console.log(`build-sidecar: codesigned ${file} for notarization`);
 }
 
-// Build the web bundle + API binary with the embedded UI (single source of
-// truth for the embedded build). Empty VITE_API_BASE_URL makes the embedded UI
-// talk to its own origin (the API serves it), so it works on the dynamic port
-// with no CORS.
-//
-// Candle (Windows/Linux CUDA) backend — the DEFAULT for the Windows desktop
-// (sc-5559 / sc-5563) and required for Linux (sc-10374): compile the sidecar with
-// `--features embed-web,backend-candle` so the desktop's Rust worker runs candle.
-// Off-Mac is CUDA-only (product decision: no CPU/AMD, and the Python torch worker
-// was retired in Phase 7), so a plain Windows/Linux build is a GPU-less shell with
-// no inference backend at all — never what we ship.
-// Building it therefore REQUIRES a compatible CUDA toolkit. Windows additionally
-// requires CUDA Toolkit 12.9 + VS2022 BuildTools MSVC 14.44 on PATH (run from its
-// vcvars64 — CUDA 12.9 rejects VS2026's 14.51). Opt OUT on Windows with
-// SCENEWORKS_DESKTOP_CANDLE=0 only for a deliberately GPU-less compile/packaging
-// check on a box without the CUDA toolkit (e.g. a fast windows-latest CI lane).
-// Linux always builds candle through the toolchain proven by
-// .github/workflows/server-candle-linux.yml. macOS is unaffected — it bakes MLX
-// into the api binary and never builds candle.
+// The API embeds the UI and runs without CUDA. On Windows and Linux the same
+// source also builds a CUDA worker, staged separately so its loader dependencies
+// apply only when the desktop starts the GPU probe or worker supervisor. macOS
+// reuses the MLX-capable API executable for its GPU processes.
 const buildPlan = sidecarBuildPlan(process.platform, process.env);
 const prebuiltRoot = process.env.SCENEWORKS_RELEASE_SIDECAR_ROOT;
 let prebuiltBinary;
@@ -276,19 +261,31 @@ if (prebuiltRoot) {
     });
   }
   verifyCandleQuantFatbin(buildPlan.computeCap);
-} else {
-  run(npmCmd, ["run", buildPlan.npmScript], buildPlan.env);
 }
 
-const src = prebuiltBinary ?? join(repoRoot, "target", "release", `sceneworks-rust-api${exe}`);
+const builtBinary = join(repoRoot, "target", "release", `sceneworks-rust-api${exe}`);
 const outDir = join(desktopDir, "binaries");
 mkdirSync(outDir, { recursive: true });
-const dest = join(outDir, `sceneworks-api-${triple}${exe}`);
-copyFileSync(src, dest);
-if (!exe) {
-  chmodSync(dest, 0o755);
+
+function stageSidecar(source, name) {
+  const destination = join(outDir, `${name}-${triple}${exe}`);
+  copyFileSync(source, destination);
+  if (!exe) chmodSync(destination, 0o755);
+  console.log(`build-sidecar: staged ${destination}`);
 }
-console.log(`build-sidecar: staged ${dest}`);
+
+// Cargo writes both feature variants to the same output path. Preserve the
+// CUDA variant before building the portable API from this exact checkout.
+if (buildPlan.candle) {
+  stageSidecar(prebuiltBinary ?? builtBinary, "sceneworks-api-candle");
+}
+run(npmCmd, ["run", "api:build:embedded"], { VITE_API_BASE_URL: "" });
+stageSidecar(builtBinary, "sceneworks-api");
+if (process.platform === "win32" && !buildPlan.candle) {
+  // GPU-less development packaging still needs both Tauri sidecar entries.
+  // This build explicitly refuses the CUDA probe.
+  stageSidecar(builtBinary, "sceneworks-api-candle");
+}
 
 // The Rust DWPose detector (sc-3487) dlopens onnxruntime at runtime via
 // ORT_DYLIB_PATH (set in setup.rs), bundled as a Tauri resource

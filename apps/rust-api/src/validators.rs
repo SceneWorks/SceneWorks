@@ -156,7 +156,6 @@ pub(super) fn validate_prompt_enhancement_fields(
         .map_err(ApiError::from)
 }
 
-#[cfg(any(target_os = "macos", feature = "backend-candle"))]
 pub(super) fn prompt_enhancement_payload_string(payload: &JsonObject, key: &str) -> bool {
     payload
         .get(key)
@@ -164,7 +163,6 @@ pub(super) fn prompt_enhancement_payload_string(payload: &JsonObject, key: &str)
         .is_some_and(|value| !value.trim().is_empty())
 }
 
-#[cfg(any(target_os = "macos", feature = "backend-candle"))]
 pub(super) fn prompt_enhancement_payload_references(payload: &JsonObject) -> bool {
     prompt_enhancement_payload_string(payload, "referenceAssetId")
         || payload
@@ -177,78 +175,64 @@ pub(super) fn prompt_enhancement_payload_references(payload: &JsonObject) -> boo
             })
 }
 
-pub(super) fn validate_prompt_enhancement_route(payload: &JsonObject) -> Result<(), ApiError> {
-    #[cfg(any(target_os = "macos", feature = "backend-candle"))]
-    let mode = payload
-        .get("mode")
-        .and_then(Value::as_str)
-        .unwrap_or("text_to_image");
-    // The API may be a CPU-only Docker service serving a native worker. Its own compiled
-    // inference backends are not evidence of that worker's capabilities. FLUX 3 validates shape
-    // here; the selected worker independently requires an enabled native backend and installed PUP.
+fn validate_prompt_enhancement_route(
+    payload: &JsonObject,
+    candle_required: bool,
+) -> Result<(), ApiError> {
+    // A CUDA-free desktop or Docker API can serve a separately built native worker.
+    // FLUX 3 validates shape independently of the backend.
     if matches!(
         payload.get("model").and_then(Value::as_str),
         Some("flux3_klein" | "flux3_klein_base")
     ) {
-        // Generation references are AE-only conditioning; the existing separate PUP consumes the
-        // ORIGINAL ordered images. The same pure shape policy validates both modes before enqueue.
         sceneworks_core::image_request::flux3::parse(payload).map_err(ApiError::bad_request)?;
         return Ok(());
     }
 
-    #[cfg(target_os = "macos")]
-    if !matches!(
-        mode,
-        "text_to_image" | "edit_image" | "character_image" | "style_variations"
-    ) {
-        return Err(ApiError::bad_request(format!(
-            "advanced.enhancePrompt on MLX does not support image mode {mode}"
-        )));
-    }
-
-    #[cfg(all(not(target_os = "macos"), feature = "backend-candle"))]
-    if !matches!(mode, "text_to_image" | "edit_image") {
-        return Err(ApiError::bad_request(format!(
-            "advanced.enhancePrompt on Candle supports only text_to_image and edit_image; mode {mode} is unsupported"
-        )));
-    }
-
-    #[cfg(not(any(
-        target_os = "macos",
-        all(not(target_os = "macos"), feature = "backend-candle")
-    )))]
-    {
-        let _ = payload;
-        Err(ApiError::bad_request(
-            "advanced.enhancePrompt requires a native MLX or Candle image backend",
-        ))
-    }
-
-    #[cfg(any(
-        target_os = "macos",
-        all(not(target_os = "macos"), feature = "backend-candle")
-    ))]
-    {
-        let has_references = prompt_enhancement_payload_references(payload);
-        let has_edit_input =
-            has_references || prompt_enhancement_payload_string(payload, "sourceAssetId");
-        if mode == "text_to_image" && has_edit_input {
-            return Err(ApiError::bad_request(
-                "advanced.enhancePrompt text_to_image cannot include source or reference image assets",
-            ));
-        }
-        if mode == "edit_image" && !has_edit_input {
-            return Err(ApiError::bad_request(
-                "advanced.enhancePrompt edit_image requires a source or reference image asset",
-            ));
-        }
-        if matches!(mode, "character_image" | "style_variations") && !has_references {
+    let mode = payload
+        .get("mode")
+        .and_then(Value::as_str)
+        .unwrap_or("text_to_image");
+    if cfg!(target_os = "macos") {
+        if !matches!(
+            mode,
+            "text_to_image" | "edit_image" | "character_image" | "style_variations"
+        ) {
             return Err(ApiError::bad_request(format!(
-                "advanced.enhancePrompt {mode} requires a reference image asset"
+                "advanced.enhancePrompt on MLX does not support image mode {mode}"
             )));
         }
-        Ok(())
+    } else if candle_required || cfg!(feature = "backend-candle") {
+        if !matches!(mode, "text_to_image" | "edit_image") {
+            return Err(ApiError::bad_request(format!(
+                "advanced.enhancePrompt on Candle supports only text_to_image and edit_image; mode {mode} is unsupported"
+            )));
+        }
+    } else {
+        return Err(ApiError::bad_request(
+            "advanced.enhancePrompt requires a native MLX or Candle image backend",
+        ));
     }
+
+    let has_references = prompt_enhancement_payload_references(payload);
+    let has_edit_input =
+        has_references || prompt_enhancement_payload_string(payload, "sourceAssetId");
+    if mode == "text_to_image" && has_edit_input {
+        return Err(ApiError::bad_request(
+            "advanced.enhancePrompt text_to_image cannot include source or reference image assets",
+        ));
+    }
+    if mode == "edit_image" && !has_edit_input {
+        return Err(ApiError::bad_request(
+            "advanced.enhancePrompt edit_image requires a source or reference image asset",
+        ));
+    }
+    if matches!(mode, "character_image" | "style_variations") && !has_references {
+        return Err(ApiError::bad_request(format!(
+            "advanced.enhancePrompt {mode} requires a reference image asset"
+        )));
+    }
+    Ok(())
 }
 
 /// Validate the canonical, post-preset image payload. Enhancement is deliberately scoped to the
@@ -258,7 +242,10 @@ pub(super) fn validate_prompt_enhancement_route(payload: &JsonObject) -> Result<
 /// grants enhancement to strict control or backendless builds,
 /// or a reference-bearing mode that would fall through to a plain base render. Keeping this check
 /// on the final payload also covers presets and retry/duplicate's shallow-merged canonical payload.
-pub(super) fn validate_prompt_enhancement_payload(payload: &JsonObject) -> Result<(), ApiError> {
+pub(super) fn validate_prompt_enhancement_payload(
+    payload: &JsonObject,
+    candle_required: bool,
+) -> Result<(), ApiError> {
     let empty = JsonObject::new();
     let advanced = payload
         .get("advanced")
@@ -273,7 +260,7 @@ pub(super) fn validate_prompt_enhancement_payload(payload: &JsonObject) -> Resul
     {
         return Ok(());
     }
-    validate_prompt_enhancement_route(payload)
+    validate_prompt_enhancement_route(payload, candle_required)
 }
 
 /// Reject a `model` id that is not a safe single path component (F-003 / sc-11159).

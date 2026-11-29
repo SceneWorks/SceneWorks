@@ -72,6 +72,14 @@ test("the default Linux build produces only AppImage and deb bundles", () => {
   );
 });
 
+test("Linux and Windows package a portable API and a separate CUDA worker, and macOS reuses the API", () => {
+  const portableApi = "binaries/sceneworks-api";
+  const cudaWorker = "binaries/sceneworks-api-candle";
+  assert.deepEqual(baseConfig.bundle.externalBin, [portableApi, cudaWorker]);
+  assert.deepEqual(mergeConfig(baseConfig, linuxOverlay).bundle.externalBin, [portableApi, cudaWorker]);
+  assert.deepEqual(mergeConfig(baseConfig, macosOverlay).bundle.externalBin, [portableApi]);
+});
+
 test("the deb declares its Linux webview, playback, and video-finalization dependencies", () => {
   assert.deepEqual(linuxOverlay.bundle.linux.deb.depends, [
     "libwebkit2gtk-4.1-0",

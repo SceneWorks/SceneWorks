@@ -1965,7 +1965,7 @@ async fn validate_and_canonicalize_merged_generation_payload(
             &merged,
         )
         .await?;
-        validate_prompt_enhancement_payload(&merged)?;
+        validate_prompt_enhancement_payload(&merged, state.settings.candle_required)?;
 
         // Retry and duplicate are image-job creation boundaries too. The canonicalizer above
         // already discarded any persisted or caller-supplied path-bearing resolution and rebuilt

@@ -674,21 +674,25 @@ pub fn api_runtime() -> std::io::Result<tokio::runtime::Runtime> {
         .build()
 }
 
-/// Run this binary as a standalone worker process instead of the HTTP API.
 /// One-shot GPU preflight (sc-8411 Metal, sc-16247 CUDA). Dispatched from `main` when
 /// `SCENEWORKS_GPU_CHECK=1`: a probe that the desktop spawns at startup. Reuses this
 /// binary because it already links the GPU backends (the desktop crate does not), and
 /// runs the probe in the SAME process/spawn context the real worker uses, so it
 /// faithfully predicts whether the worker can acquire a GPU. `Ok(())` when usable;
-/// `Err(message)` is the user-facing reason the desktop relays onto the setup screen.
+/// A failure carries the reason shown in the desktop workspace.
 ///
 /// Exactly one of the two probes is ever live in a given build: `metal_preflight` is a
-/// no-op off-Mac, and `cuda_preflight` is a no-op on macOS and on any off-Mac build
-/// without `backend-candle`. Calling both keeps this dispatch platform-agnostic — the
-/// desktop decides *whether* to spawn the probe, not which one runs.
+/// no-op off-Mac, and `cuda_preflight` is a no-op on macOS. A portable build
+/// reports that it has no GPU worker.
 pub fn gpu_check() -> Result<(), GpuCheckFailure> {
+    if !cfg!(any(target_os = "macos", feature = "backend-candle")) {
+        return Err(GpuCheckFailure {
+            message: "This SceneWorks build does not include a GPU worker.".to_owned(),
+            blocking: true,
+        });
+    }
     if let Err(message) = sceneworks_worker::metal_preflight() {
-        // Metal's contract is unchanged from sc-8411: any failure blocks startup.
+        // Any failure stops the Metal worker from starting.
         return Err(GpuCheckFailure {
             message,
             blocking: true,
@@ -700,12 +704,12 @@ pub fn gpu_check() -> Result<(), GpuCheckFailure> {
     })
 }
 
-/// A failed [`gpu_check`], plus whether it should stop the app from starting.
+/// A failed [`gpu_check`], plus whether the GPU worker should stay disabled.
 ///
 /// `blocking` is the whole reason this isn't a bare `String`. The desktop can't make the call
 /// itself — it doesn't link the worker crate and so has no access to the CUDA error table — and
-/// getting it wrong is asymmetric: over-blocking locks the user out of the entire application
-/// over what may be a transient GPU state, while under-blocking costs one failed job that now
+/// getting it wrong is asymmetric: over-blocking disables GPU work after what may be a
+/// transient failure, while under-blocking costs one failed job that now
 /// carries an actionable message anyway. See `sceneworks_worker::cuda_failure_is_blocking`.
 /// Crosses the process boundary as an exit code (see `main.rs`), the message on stdout.
 pub struct GpuCheckFailure {
