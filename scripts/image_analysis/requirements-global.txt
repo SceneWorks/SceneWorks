@@ -1,0 +1,15 @@
+# CPU torch==2.7.1 and torchvision==0.22.1 installed from PyTorch's CPU index.
+# Community Forensics requirements.txt pins those versions and timm.
+timm==1.0.15
+safetensors==0.5.3
+numpy==1.26.4
+Pillow==11.3.0
+onnx==1.19.1
+onnxruntime==1.26.0
+kornia==0.8.1
+pytorch-wavelets==1.3.0
+PyWavelets==1.8.0
+scipy==1.15.3
+opencv-python-headless==4.11.0.86
+# pytorch-wavelets still imports pkg_resources at module load.
+setuptools==75.8.2

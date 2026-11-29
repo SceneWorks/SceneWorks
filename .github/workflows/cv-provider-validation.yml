@@ -37,7 +37,7 @@ on:
         description: MLX plus CoreML on Mac, or ORT/CUDA on physical GPU1
         required: true
         type: choice
-        options: [mlx, cuda]
+        options: [mlx, cuda, image-analysis-cpu]
       build_only:
         description: Compile and discover proofs without model execution
         required: true
@@ -48,6 +48,12 @@ on:
         required: true
         type: boolean
         default: false
+      analysis_profile:
+        description: Image analysis corpus (applies only to image-analysis-cpu)
+        required: false
+        type: choice
+        options: [pilot, qualification]
+        default: pilot
 permissions:
   contents: read
 jobs:
@@ -60,7 +66,7 @@ jobs:
       mac_go: ${{ inputs.mac_go }}
   validate:
     needs: oracle
-    if: ${{ !cancelled() && (needs.oracle.result == 'success' || needs.oracle.result == 'skipped') }}
+    if: ${{ inputs.backend != 'image-analysis-cpu' && !cancelled() && (needs.oracle.result == 'success' || needs.oracle.result == 'skipped') }}
     runs-on: ${{ inputs.backend == 'mlx' && fromJSON('["self-hosted","macOS","ARM64","rw-starvector","real-weights"]') || fromJSON('["self-hosted","Windows","X64","cuda","real-weights"]') }}
     timeout-minutes: 180
     concurrency:
@@ -178,5 +184,91 @@ jobs:
             ${{ runner.temp }}/cv-provision-${{ github.run_id }}-${{ github.run_attempt }}/*.json
             ${{ runner.temp }}/sceneworks-cuda-execution-${{ github.run_id }}-${{ github.run_attempt }}-cv-provider-validation/
             ${{ runner.temp }}/cv-python-selection-${{ github.run_id }}-${{ github.run_attempt }}.json
+          if-no-files-found: error
+          retention-days: 30
+
+  image-analysis:
+    if: ${{ github.event_name == 'workflow_dispatch' && inputs.backend == 'image-analysis-cpu' }}
+    runs-on: ubuntu-24.04
+    timeout-minutes: 340
+    env:
+      IMAGE_ANALYSIS_CPU_QUALIFICATION: "1"
+      OMP_NUM_THREADS: "2"
+      MKL_NUM_THREADS: "2"
+      OPENBLAS_NUM_THREADS: "2"
+      HF_HUB_OFFLINE: "1"
+      HF_HUB_DISABLE_TELEMETRY: "1"
+      TRANSFORMERS_OFFLINE: "1"
+      PIP_NO_CACHE_DIR: "1"
+      PYTHONUNBUFFERED: "1"
+      ANALYSIS_PROFILE: ${{ inputs.analysis_profile }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          ref: ${{ github.sha }}
+          persist-credentials: false
+      - name: Verify dispatch revision and prepare empty workspace
+        env:
+          REQUESTED_SHA: ${{ inputs.source_sha }}
+        run: |
+          test "$REQUESTED_SHA" = "$GITHUB_SHA"
+          test "$(git rev-parse HEAD)" = "$GITHUB_SHA"
+          echo "ANALYSIS_WORK=$RUNNER_TEMP/image-analysis" >> "$GITHUB_ENV"
+          echo "ANALYSIS_OUTPUT=$RUNNER_TEMP/image-analysis-report" >> "$GITHUB_ENV"
+          mkdir -p "$RUNNER_TEMP/image-analysis-report"
+      - name: Use hosted CPython 3.12
+        run: |
+          /usr/bin/python3.12 -m venv "$RUNNER_TEMP/global"
+          echo "$RUNNER_TEMP/global/bin" >> "$GITHUB_PATH"
+      - name: Materialize and verify disjoint corpus
+        run: |
+          python -m pip install Pillow==11.3.0
+          args=()
+          case "$ANALYSIS_PROFILE" in
+            pilot) ;;
+            qualification) args+=(--manifest scripts/image_analysis/corpus-qualification.json) ;;
+            *) exit 2 ;;
+          esac
+          python scripts/image_analysis/corpus.py "$ANALYSIS_WORK" "${args[@]}"
+          python scripts/image_analysis/qualify.py preflight "$ANALYSIS_WORK" "$ANALYSIS_OUTPUT" --profile "$ANALYSIS_PROFILE"
+          cp "$ANALYSIS_WORK"/corpus*.json "$ANALYSIS_OUTPUT/"
+      - name: Install global CPU evaluation dependencies
+        if: ${{ !inputs.build_only }}
+        run: |
+          python -m pip install --index-url https://download.pytorch.org/whl/cpu torch==2.7.1 torchvision==0.22.1
+          python -m pip install -r scripts/image_analysis/requirements-global.txt
+      - name: Calibrate and compare eligible whole-image detectors
+        id: global
+        if: ${{ !inputs.build_only }}
+        run: python scripts/image_analysis/qualify.py suite "$ANALYSIS_WORK" "$ANALYSIS_OUTPUT" --profile "$ANALYSIS_PROFILE"
+      - name: Prepare regional CPU environment and known masks
+        id: masks
+        if: ${{ !cancelled() && !inputs.build_only && steps.global.outcome != 'skipped' }}
+        run: |
+          python -m venv "$RUNNER_TEMP/regional"
+          regional="$RUNNER_TEMP/regional/bin/python"
+          "$regional" -m pip install --index-url https://download.pytorch.org/whl/cpu torch==2.11.0 torchvision==0.26.0
+          "$regional" -m pip install segmentation-models-pytorch==0.5.0 timm==1.0.26 Pillow==12.2.0 numpy==2.4.3 pyarrow==23.0.1
+          "$regional" scripts/image_analysis/regional_prepare.py "$ANALYSIS_WORK"
+          cp "$ANALYSIS_WORK/regional/cases.json" "$ANALYSIS_OUTPUT/regional-cases.json"
+      - name: Apply frozen global score to regional test cases
+        if: ${{ !cancelled() && steps.masks.outcome == 'success' }}
+        run: |
+          python scripts/image_analysis/qualify.py regional-scores "$ANALYSIS_WORK" "$ANALYSIS_OUTPUT"
+          cp "$ANALYSIS_WORK"/regional_global*.json "$ANALYSIS_OUTPUT/"
+      - name: Compare patch scores and trained localization against known masks
+        if: ${{ !cancelled() && steps.masks.outcome == 'success' }}
+        run: '"$RUNNER_TEMP/regional/bin/python" scripts/image_analysis/regional.py "$ANALYSIS_WORK" "$ANALYSIS_OUTPUT/regional-report.json"'
+      - name: Check launch targets for the selected detector
+        if: ${{ !cancelled() && steps.global.outcome == 'success' }}
+        run: python scripts/image_analysis/qualify.py gate "$ANALYSIS_WORK" "$ANALYSIS_OUTPUT"
+      - name: Retain scores, thresholds, CPU measurements and exported detector
+        if: ${{ always() }}
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: image-analysis-${{ inputs.analysis_profile }}-${{ github.run_id }}-${{ github.run_attempt }}
+          path: |
+            ${{ runner.temp }}/image-analysis-report/
+            ${{ runner.temp }}/image-analysis/models/commfor/model.onnx
           if-no-files-found: error
           retention-days: 30
