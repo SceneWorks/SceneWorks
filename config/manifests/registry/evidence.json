@@ -19051,8 +19051,8 @@
           "q8": "krea-2-turbo-q8-cuda-phase-curves-v1"
         },
         "sceneWorksRevision": "sc-15449-contract-v1",
-        "inferenceRevision": "3775a5f80a07a38071c7859f6ac565bcab5d1c7b",
-        "inferenceClosureDigest": "c61e73a5912e2e5114b1a262042ca92ea212955bc3bf63b0deb87ddffd81d175",
+        "inferenceRevision": "97bc1f3406f162b1ee13307d0e2c8358bf66bb86",
+        "inferenceClosureDigest": "0f4c929dee0079174d778825b591f2cd52e159711ceaafb0c7de019eb7238e21",
         "provider": "krea_2_turbo",
         "measured": true,
         "verification": {
@@ -19062,11 +19062,12 @@
             "sc-15205",
             "sc-15206",
             "sc-17097",
-            "sc-21714"
+            "sc-21714",
+            "SW-7285"
           ],
-          "method": "exclusive rendered-device phase peaks at 768x768 and 1024x1024; sc-21714 certifying exact q4/1024 request on guarded GPU 1",
+          "method": "SW-7285 measured q4 and q8 Candle-native GGML phase peaks at 768x768 and 1024x1024 on guarded GPU 1 using the two-step SceneWorks producer c680b58320dcf002af3afd7e158c43c6119f5e17. The streamed-blocks envelope also covers each accepted eight-step parity capture from SceneWorks fffb2961181c54e5ab3c06ba160c4487ca900f4c where present. BF16 retains sc-17097 measurements.",
           "numericPolicy": "selector boundary exact; phase-curve golden tolerance 0.01 GiB; every fitted curve pinned at or above BOTH measured geometries after rounding, so no measured point can be under-predicted",
-          "outputParity": "ordinary CUDA text-to-image retains tier and output bytes; sc-17097 compares resident against the deepest bounded rung per tier, and sc-21714 repeats resident A-B-A, bounded parity, six post-fault warm recoveries, and a deliberately failing negative mutation"
+          "outputParity": "SW-7285 eight-step parity on SceneWorks fffb2961181c54e5ab3c06ba160c4487ca900f4c compares bounded blocks against resident A-B-A on identical q4 or q8 artifacts and inputs at the exact-request geometries. It checks warm recoveries and a deliberately failing mutation. BF16 retains sc-17097 parity."
         },
         "evidenceRecords": [
           {
@@ -19074,77 +19075,83 @@
             "tier": "q4",
             "width": 768,
             "height": 768,
-            "capturedAt": "2026-08-04T15:43:06Z",
+            "capturedAt": "2026-11-29T02:52:22Z",
             "harnessVersion": "sceneworks-memory-v5",
-            "sourceStory": "sc-17097",
-            "sourceActivity": 17466,
-            "sceneWorksCommit": "7711d5779a7a9d8a463e5c710dbec708cab08738",
-            "inferenceCommit": "277f423822bf1899340ed3d867c3d6a773473d7b",
+            "sourceStory": "SW-7285",
+            "sourceCaptureIds": [
+              "imc-e2dbf4da2ad6d439b44a",
+              "imc-0c37424ae847211a202a",
+              "imc-515a495cd6b6173a51fd",
+              "imc-4d556216af41bc817d9f",
+              "imc-3a790c27aad71457d9b1"
+            ],
+            "sceneWorksCommit": "c680b58320dcf002af3afd7e158c43c6119f5e17",
+            "inferenceCommit": "97bc1f3406f162b1ee13307d0e2c8358bf66bb86",
             "compatibleSceneWorksRevision": "sc-15449-contract-v1",
             "loadability": {
               "provider": "huggingface",
-              "repository": "SceneWorks/krea-2-turbo-mlx",
-              "resolvedRevision": "d009674080cc1bccf2b629d834c34bf5eccdb723",
+              "repository": "SceneWorks/krea-2-turbo-candle",
+              "resolvedRevision": "fcbf32a0956b5c7d3e4785e537177c7519be20b1",
               "tierRoot": "q4",
               "route": "krea_2_turbo",
               "backend": "candle",
               "computeCapability": 12
             },
             "predictedPeaksGb": {
-              "threeStage": 16.28908,
-              "tiledVae": 10.40948,
-              "chunkedAttention": 9.7586,
-              "streamedBlocks": 4.32
+              "threeStage": 15.36901,
+              "tiledVae": 9.73444,
+              "chunkedAttention": 9.72624,
+              "streamedBlocks": 4.31
             },
             "predictedPhasesGb": {
               "threeStage": {
-                "text": 3.57,
-                "denoise": 10.60069,
-                "decode": 16.28908
+                "text": 3.47797,
+                "denoise": 9.93264,
+                "decode": 15.36901
               },
               "tiledVae": {
                 "text": 3.57,
-                "denoise": 10.40948,
-                "decode": 8.6
+                "denoise": 9.73444,
+                "decode": 8.64
               },
               "chunkedAttention": {
-                "text": 3.44515,
-                "denoise": 9.7586,
-                "decode": 8.6
+                "text": 3.57,
+                "denoise": 9.72624,
+                "decode": 8.64
               },
               "streamedBlocks": {
-                "text": 3.57,
-                "denoise": 3.4444,
-                "decode": 4.32
+                "text": 3.5959,
+                "denoise": 3.46851,
+                "decode": 4.31
               }
             },
             "observedPhasesGb": {
               "threeStage": {
-                "text": 3.565,
-                "denoise": 10.597,
-                "decode": 16.286
+                "text": 3.4765625,
+                "denoise": 9.927734375,
+                "decode": 15.365234375
               },
               "tiledVae": {
-                "text": 3.565,
-                "denoise": 10.409,
-                "decode": 8.599
+                "text": 3.565429688,
+                "denoise": 9.731445312,
+                "decode": 8.637695312
               },
               "chunkedAttention": {
-                "text": 3.44,
-                "denoise": 9.753,
-                "decode": 8.599
+                "text": 3.56640625,
+                "denoise": 9.724609375,
+                "decode": 8.630859375
               },
               "streamedBlocks": {
-                "text": 3.565,
-                "denoise": 3.44,
-                "decode": 4.317
+                "text": 3.5859375,
+                "denoise": 3.467773438,
+                "decode": 4.306640625
               }
             },
             "observedPeaksGb": {
-              "threeStage": 16.286,
-              "tiledVae": 10.409,
-              "chunkedAttention": 9.753,
-              "streamedBlocks": 4.317
+              "threeStage": 15.365234375,
+              "tiledVae": 9.731445312,
+              "chunkedAttention": 9.724609375,
+              "streamedBlocks": 4.306640625
             },
             "measuredCompositions": {
               "threeStage": [
@@ -19174,7 +19181,7 @@
               "contract": "golden",
               "result": "passed",
               "metric": "mean_absolute_rgb_delta_255",
-              "maximumError": 0.011188,
+              "maximumError": 4.382607897037105e-05,
               "fixture": "krea-q4-768-seed42"
             }
           },
@@ -19183,77 +19190,83 @@
             "tier": "q4",
             "width": 1024,
             "height": 1024,
-            "capturedAt": "2026-08-04T15:41:33Z",
+            "capturedAt": "2026-11-29T03:00:41Z",
             "harnessVersion": "sceneworks-memory-v5",
-            "sourceStory": "sc-17097",
-            "sourceActivity": 17466,
-            "sceneWorksCommit": "7711d5779a7a9d8a463e5c710dbec708cab08738",
-            "inferenceCommit": "277f423822bf1899340ed3d867c3d6a773473d7b",
+            "sourceStory": "SW-7285",
+            "sourceCaptureIds": [
+              "imc-0aa706ee31fbd630d530",
+              "imc-6d0673390a24c3cd0717",
+              "imc-17febb0fbca516d74ed4",
+              "imc-565f59ae4479a430cfc1",
+              "imc-0ada5c5765aacc4b0379"
+            ],
+            "sceneWorksCommit": "c680b58320dcf002af3afd7e158c43c6119f5e17",
+            "inferenceCommit": "97bc1f3406f162b1ee13307d0e2c8358bf66bb86",
             "compatibleSceneWorksRevision": "sc-15449-contract-v1",
             "loadability": {
               "provider": "huggingface",
-              "repository": "SceneWorks/krea-2-turbo-mlx",
-              "resolvedRevision": "d009674080cc1bccf2b629d834c34bf5eccdb723",
+              "repository": "SceneWorks/krea-2-turbo-candle",
+              "resolvedRevision": "fcbf32a0956b5c7d3e4785e537177c7519be20b1",
               "tierRoot": "q4",
               "route": "krea_2_turbo",
               "backend": "candle",
               "computeCapability": 12
             },
             "predictedPeaksGb": {
-              "threeStage": 21.28948,
-              "tiledVae": 13.31797,
-              "chunkedAttention": 10.54306,
-              "streamedBlocks": 4.32
+              "threeStage": 18.47935,
+              "tiledVae": 10.16567,
+              "chunkedAttention": 10.16664,
+              "streamedBlocks": 4.31
             },
             "predictedPhasesGb": {
               "threeStage": {
-                "text": 3.57,
-                "denoise": 14.53678,
-                "decode": 21.28948
+                "text": 3.56972,
+                "denoise": 10.35469,
+                "decode": 18.47935
               },
               "tiledVae": {
                 "text": 3.57,
-                "denoise": 13.31797,
-                "decode": 8.6
+                "denoise": 10.16567,
+                "decode": 8.64
               },
               "chunkedAttention": {
-                "text": 3.5736,
-                "denoise": 10.54306,
-                "decode": 8.6
+                "text": 3.57,
+                "denoise": 10.16664,
+                "decode": 8.64
               },
               "streamedBlocks": {
-                "text": 3.57,
-                "denoise": 3.69672,
-                "decode": 4.32
+                "text": 3.60049,
+                "denoise": 3.71624,
+                "decode": 4.31
               }
             },
             "observedPhasesGb": {
               "threeStage": {
-                "text": 3.44,
-                "denoise": 14.533,
-                "decode": 21.285
+                "text": 3.565429688,
+                "denoise": 10.348632812,
+                "decode": 18.473632812
               },
               "tiledVae": {
-                "text": 3.098,
-                "denoise": 13.316,
-                "decode": 8.1
+                "text": 3.440429688,
+                "denoise": 10.161132812,
+                "decode": 8.598632812
               },
               "chunkedAttention": {
-                "text": 3.565,
-                "denoise": 10.534,
-                "decode": 8.599
+                "text": 3.440429688,
+                "denoise": 10.161132812,
+                "decode": 8.598632812
               },
               "streamedBlocks": {
-                "text": 3.565,
-                "denoise": 3.69,
-                "decode": 3.567
+                "text": 3.586914062,
+                "denoise": 3.713867188,
+                "decode": 3.607421875
               }
             },
             "observedPeaksGb": {
-              "threeStage": 21.285,
-              "tiledVae": 13.316,
-              "chunkedAttention": 10.534,
-              "streamedBlocks": 3.69
+              "threeStage": 18.473632812,
+              "tiledVae": 10.161132812,
+              "chunkedAttention": 10.161132812,
+              "streamedBlocks": 3.713867188
             },
             "measuredCompositions": {
               "threeStage": [
@@ -19283,7 +19296,7 @@
               "contract": "golden",
               "result": "passed",
               "metric": "mean_absolute_rgb_delta_255",
-              "maximumError": 0.01681,
+              "maximumError": 6.593691757298679e-05,
               "fixture": "krea-q4-1024-seed42"
             }
           },
@@ -19292,77 +19305,82 @@
             "tier": "q8",
             "width": 768,
             "height": 768,
-            "capturedAt": "2026-08-04T15:50:32Z",
+            "capturedAt": "2026-11-29T00:03:44Z",
             "harnessVersion": "sceneworks-memory-v5",
-            "sourceStory": "sc-17097",
-            "sourceActivity": 17466,
-            "sceneWorksCommit": "7711d5779a7a9d8a463e5c710dbec708cab08738",
-            "inferenceCommit": "277f423822bf1899340ed3d867c3d6a773473d7b",
+            "sourceStory": "SW-7285",
+            "sourceCaptureIds": [
+              "imc-8f72157f88db4f8e23cf",
+              "imc-a382f5200068423728cb",
+              "imc-0fcd1c6468b56f753b9f",
+              "imc-fa349717f15bf325eb09"
+            ],
+            "sceneWorksCommit": "c680b58320dcf002af3afd7e158c43c6119f5e17",
+            "inferenceCommit": "97bc1f3406f162b1ee13307d0e2c8358bf66bb86",
             "compatibleSceneWorksRevision": "sc-15449-contract-v1",
             "loadability": {
               "provider": "huggingface",
-              "repository": "SceneWorks/krea-2-turbo-mlx",
-              "resolvedRevision": "d009674080cc1bccf2b629d834c34bf5eccdb723",
+              "repository": "SceneWorks/krea-2-turbo-candle",
+              "resolvedRevision": "fcbf32a0956b5c7d3e4785e537177c7519be20b1",
               "tierRoot": "q8",
               "route": "krea_2_turbo",
               "backend": "candle",
               "computeCapability": 12
             },
             "predictedPeaksGb": {
-              "threeStage": 21.41617,
-              "tiledVae": 15.51164,
-              "chunkedAttention": 14.88366,
+              "threeStage": 20.38928,
+              "tiledVae": 15.27,
+              "chunkedAttention": 14.35833,
               "streamedBlocks": 5.01
             },
             "predictedPhasesGb": {
               "threeStage": {
-                "text": 5.01,
-                "denoise": 15.69497,
-                "decode": 21.41617
+                "text": 4.8859,
+                "denoise": 15.00905,
+                "decode": 20.38928
               },
               "tiledVae": {
-                "text": 5.01,
-                "denoise": 15.51164,
-                "decode": 13.70129
+                "text": 4.88539,
+                "denoise": 15.27,
+                "decode": 14.12
               },
               "chunkedAttention": {
-                "text": 5.01,
-                "denoise": 14.88366,
-                "decode": 13.66258
+                "text": 4.54163,
+                "denoise": 14.35833,
+                "decode": 13.20752
               },
               "streamedBlocks": {
                 "text": 5.01,
                 "denoise": 4.88,
-                "decode": 4.42
+                "decode": 4.35
               }
             },
             "observedPhasesGb": {
               "threeStage": {
-                "text": 5.003,
-                "denoise": 15.69,
-                "decode": 21.411
+                "text": 4.877929688,
+                "denoise": 15.004882812,
+                "decode": 20.379882812
               },
               "tiledVae": {
-                "text": 5.003,
-                "denoise": 15.503,
-                "decode": 13.692
+                "text": 4.877929688,
+                "denoise": 15.26953125,
+                "decode": 14.11328125
               },
               "chunkedAttention": {
-                "text": 5.003,
-                "denoise": 14.878,
-                "decode": 13.661
+                "text": 4.53515625,
+                "denoise": 14.357421875,
+                "decode": 13.201171875
               },
               "streamedBlocks": {
-                "text": 5.003,
-                "denoise": 4.878,
-                "decode": 4.411
+                "text": 5.00390625,
+                "denoise": 4.87890625,
+                "decode": 4.349609375
               }
             },
             "observedPeaksGb": {
-              "threeStage": 21.411,
-              "tiledVae": 15.503,
-              "chunkedAttention": 14.878,
-              "streamedBlocks": 5.003
+              "threeStage": 20.379882812,
+              "tiledVae": 15.26953125,
+              "chunkedAttention": 14.357421875,
+              "streamedBlocks": 5.00390625
             },
             "measuredCompositions": {
               "threeStage": [
@@ -19394,77 +19412,83 @@
             "tier": "q8",
             "width": 1024,
             "height": 1024,
-            "capturedAt": "2026-08-04T15:49:46Z",
+            "capturedAt": "2026-11-29T03:13:16Z",
             "harnessVersion": "sceneworks-memory-v5",
-            "sourceStory": "sc-17097",
-            "sourceActivity": 17466,
-            "sceneWorksCommit": "7711d5779a7a9d8a463e5c710dbec708cab08738",
-            "inferenceCommit": "277f423822bf1899340ed3d867c3d6a773473d7b",
+            "sourceStory": "SW-7285",
+            "sourceCaptureIds": [
+              "imc-e561df39ea281f80bd29",
+              "imc-a10d442f008bd73ac681",
+              "imc-07b25a163193336cc89b",
+              "imc-3ada0cc480a0cfd7b3fe",
+              "imc-61ad4954cd6a32ffe578"
+            ],
+            "sceneWorksCommit": "c680b58320dcf002af3afd7e158c43c6119f5e17",
+            "inferenceCommit": "97bc1f3406f162b1ee13307d0e2c8358bf66bb86",
             "compatibleSceneWorksRevision": "sc-15449-contract-v1",
             "loadability": {
               "provider": "huggingface",
-              "repository": "SceneWorks/krea-2-turbo-mlx",
-              "resolvedRevision": "d009674080cc1bccf2b629d834c34bf5eccdb723",
+              "repository": "SceneWorks/krea-2-turbo-candle",
+              "resolvedRevision": "fcbf32a0956b5c7d3e4785e537177c7519be20b1",
               "tierRoot": "q8",
               "route": "krea_2_turbo",
               "backend": "candle",
               "computeCapability": 12
             },
             "predictedPeaksGb": {
-              "threeStage": 25.91653,
-              "tiledVae": 19.04404,
-              "chunkedAttention": 15.25983,
+              "threeStage": 23.57761,
+              "tiledVae": 15.27,
+              "chunkedAttention": 15.06481,
               "streamedBlocks": 5.01
             },
             "predictedPhasesGb": {
               "threeStage": {
-                "text": 5.01,
-                "denoise": 19.16772,
-                "decode": 25.91653
+                "text": 4.89049,
+                "denoise": 15.41275,
+                "decode": 23.57761
               },
               "tiledVae": {
-                "text": 5.01,
-                "denoise": 19.04404,
-                "decode": 13.7334
+                "text": 4.91292,
+                "denoise": 15.27,
+                "decode": 14.12
               },
               "chunkedAttention": {
-                "text": 5.01,
-                "denoise": 15.25983,
-                "decode": 13.7268
+                "text": 5.00955,
+                "denoise": 15.06481,
+                "decode": 13.68004
               },
               "streamedBlocks": {
                 "text": 5.01,
                 "denoise": 4.88,
-                "decode": 4.42
+                "decode": 4.35
               }
             },
             "observedPhasesGb": {
               "threeStage": {
-                "text": 5.003,
-                "denoise": 19.159,
-                "decode": 25.911
+                "text": 4.87890625,
+                "denoise": 15.408203125,
+                "decode": 23.564453125
               },
               "tiledVae": {
-                "text": 5.003,
-                "denoise": 19.034,
-                "decode": 13.724
+                "text": 4.905273438,
+                "denoise": 15.063476562,
+                "decode": 13.688476562
               },
               "chunkedAttention": {
-                "text": 5.003,
-                "denoise": 15.253,
-                "decode": 13.724
+                "text": 5.001953125,
+                "denoise": 15.061523438,
+                "decode": 13.670898438
               },
               "streamedBlocks": {
-                "text": 5.003,
-                "denoise": 4.878,
-                "decode": 3.661
+                "text": 5.002929688,
+                "denoise": 4.877929688,
+                "decode": 3.680664062
               }
             },
             "observedPeaksGb": {
-              "threeStage": 25.911,
-              "tiledVae": 19.034,
-              "chunkedAttention": 15.253,
-              "streamedBlocks": 5.003
+              "threeStage": 23.564453125,
+              "tiledVae": 15.063476562,
+              "chunkedAttention": 15.061523438,
+              "streamedBlocks": 5.002929688
             },
             "measuredCompositions": {
               "threeStage": [
@@ -19494,7 +19518,7 @@
               "contract": "golden",
               "result": "passed",
               "metric": "mean_absolute_rgb_delta_255",
-              "maximumError": 0.016112,
+              "maximumError": 6.314071954462433e-05,
               "fixture": "krea-q8-1024-seed42"
             }
           },
@@ -19761,116 +19785,116 @@
           "q4": {
             "threeStage": {
               "text": {
-                "fixedGb": 3.57,
-                "perMpxGb": 0
+                "fixedGb": 3.36,
+                "perMpxGb": 0.2
               },
               "denoise": {
-                "fixedGb": 5.54,
-                "perMpxGb": 8.58
+                "fixedGb": 9.39,
+                "perMpxGb": 0.92
               },
               "decode": {
-                "fixedGb": 9.86,
-                "perMpxGb": 10.9
+                "fixedGb": 11.37,
+                "perMpxGb": 6.78
               }
             },
             "tiledVae": {
               "text": {
                 "fixedGb": 3.57,
-                "perMpxGb": 0
+                "perMpxGb": 0.0
               },
               "denoise": {
-                "fixedGb": 6.67,
-                "perMpxGb": 6.34
+                "fixedGb": 9.18,
+                "perMpxGb": 0.94
               },
               "decode": {
-                "fixedGb": 8.6,
-                "perMpxGb": 0
+                "fixedGb": 8.64,
+                "perMpxGb": 0.0
               }
             },
             "chunkedAttention": {
               "text": {
-                "fixedGb": 3.28,
-                "perMpxGb": 0.28
+                "fixedGb": 3.57,
+                "perMpxGb": 0.0
               },
               "denoise": {
-                "fixedGb": 8.75,
-                "perMpxGb": 1.71
+                "fixedGb": 9.16,
+                "perMpxGb": 0.96
               },
               "decode": {
-                "fixedGb": 8.6,
-                "perMpxGb": 0
+                "fixedGb": 8.64,
+                "perMpxGb": 0.0
               }
             },
             "streamedBlocks": {
               "text": {
-                "fixedGb": 3.57,
-                "perMpxGb": 0
+                "fixedGb": 3.59,
+                "perMpxGb": 0.01
               },
               "denoise": {
-                "fixedGb": 3.12,
-                "perMpxGb": 0.55
+                "fixedGb": 3.15,
+                "perMpxGb": 0.54
               },
               "decode": {
-                "fixedGb": 4.32,
-                "perMpxGb": 0
+                "fixedGb": 4.31,
+                "perMpxGb": 0.0
               }
             }
           },
           "q8": {
             "threeStage": {
               "text": {
-                "fixedGb": 5.01,
-                "perMpxGb": 0
+                "fixedGb": 4.88,
+                "perMpxGb": 0.01
               },
               "denoise": {
-                "fixedGb": 11.23,
-                "perMpxGb": 7.57
+                "fixedGb": 14.49,
+                "perMpxGb": 0.88
               },
               "decode": {
-                "fixedGb": 15.63,
-                "perMpxGb": 9.81
+                "fixedGb": 16.29,
+                "perMpxGb": 6.95
               }
             },
             "tiledVae": {
               "text": {
-                "fixedGb": 5.01,
-                "perMpxGb": 0
+                "fixedGb": 4.85,
+                "perMpxGb": 0.06
               },
               "denoise": {
-                "fixedGb": 10.97,
-                "perMpxGb": 7.7
+                "fixedGb": 15.27,
+                "perMpxGb": 0.0
               },
               "decode": {
-                "fixedGb": 13.66,
-                "perMpxGb": 0.07
+                "fixedGb": 14.12,
+                "perMpxGb": 0.0
               }
             },
             "chunkedAttention": {
               "text": {
-                "fixedGb": 5.01,
-                "perMpxGb": 0
+                "fixedGb": 3.94,
+                "perMpxGb": 1.02
               },
               "denoise": {
-                "fixedGb": 14.4,
-                "perMpxGb": 0.82
+                "fixedGb": 13.45,
+                "perMpxGb": 1.54
               },
               "decode": {
-                "fixedGb": 13.58,
-                "perMpxGb": 0.14
+                "fixedGb": 12.6,
+                "perMpxGb": 1.03
               }
             },
             "streamedBlocks": {
               "text": {
                 "fixedGb": 5.01,
-                "perMpxGb": 0
+                "perMpxGb": 0.0
               },
               "denoise": {
                 "fixedGb": 4.88,
-                "perMpxGb": 0
+                "perMpxGb": 0.0
               },
               "decode": {
-                "fixedGb": 4.42,
-                "perMpxGb": 0
+                "fixedGb": 4.35,
+                "perMpxGb": 0.0
               }
             }
           },

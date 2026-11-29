@@ -2195,9 +2195,8 @@ fn historical_builtin_krea_q4_curves_select_24_16_and_12_gb_rungs() {
             ..
         })
     ));
-    // sc-17097: bounded-decode re-measured 15.41 -> 13.32 GiB at 1024^2, so a 16 GiB card now
-    // stops one rung EARLIER than it did under the ABI-1 curves - it no longer has to chunk
-    // attention to fit. The ladder order is unchanged; the rung that fits moved.
+    // The Candle-native bounded-decode fit is 10.17 GiB at 1024², before reserve.
+    // It fits both budgets. The captured attention curve provides no saving here.
     assert!(matches!(
         fit(16.0),
         Some(KreaTurboFit::Fits {
@@ -2208,14 +2207,11 @@ fn historical_builtin_krea_q4_curves_select_24_16_and_12_gb_rungs() {
             ..
         })
     ));
-    // Moving the 16 GiB probe down to bounded-decode left bounded-attention unprobed: after the
-    // sc-17097 re-measurement it is selected only for free_gb in [12.54, 15.32). Probe inside
-    // that window so every rung the ladder can still reach keeps a golden.
     assert!(matches!(
         fit(14.0),
         Some(KreaTurboFit::Fits {
             selection: gen_core::MemorySelection {
-                strategy: MemoryStrategy::BoundedAttention,
+                strategy: MemoryStrategy::BoundedDecode,
                 ..
             },
             ..
@@ -2287,8 +2283,8 @@ fn historical_builtin_krea_q8_curves_keep_q8_and_select_only_measured_useful_run
             ..
         })
     ));
-    // sc-17097: the Q8 tiled-VAE rung is no longer a measured no-op (see below), so 24 GiB now
-    // fits bounded-decode and 20 GiB fits bounded-attention - each card stops one rung earlier.
+    // The native Q8 bounded-decode peak is 15.27 GiB. The measured attention rung
+    // lowers it to about 15.06 GiB, so it first fits just below the tiled-VAE threshold.
     assert!(matches!(
         fit(24.0),
         Some(KreaTurboFit::Fits {
@@ -2300,7 +2296,7 @@ fn historical_builtin_krea_q8_curves_keep_q8_and_select_only_measured_useful_run
         })
     ));
     assert!(matches!(
-        fit(20.0),
+        fit(17.15),
         Some(KreaTurboFit::Fits {
             selection: gen_core::MemorySelection {
                 strategy: MemoryStrategy::BoundedAttention,
@@ -2338,12 +2334,7 @@ fn historical_builtin_krea_q8_curves_keep_q8_and_select_only_measured_useful_run
         1,
     )
     .expect("Q8 tiled-VAE evidence");
-    // sc-17097 INVERTS this assertion, and the inversion is the finding. Under the ABI-1
-    // capture the Q8 decode peak was identical with and without tiling (16.514 -> 16.514), so
-    // tiled VAE was a measured no-op that had to be prevented from displacing the cheaper
-    // three-stage rung. Re-measured under ABI 3 it is a real saving: three-stage peaks at 25.92
-    // GiB (decode-bound) against tiled VAE's 19.04. Keeping the old direction would now assert
-    // that a rung which demonstrably helps must not be offered.
+    // The native Q8 tile path lowers the measured peak from 23.58 to 15.27 GiB.
     assert!(
         tiled.peak_gb() < three_stage.peak_gb(),
         "the re-measured Q8 tiled-VAE rung is a real decode saving ({:.3} GiB against \
@@ -2352,12 +2343,20 @@ fn historical_builtin_krea_q8_curves_keep_q8_and_select_only_measured_useful_run
         three_stage.peak_gb()
     );
 
-    // sc-17097: the Q8 streamed-block floor re-measured 6.85 -> 5.01 GiB, so the admit/reject
-    // boundary moved from ~8.95 to ~7.01 GiB (peak plus the 2 GiB reserve). Probed 0.01 GiB clear
-    // of the boundary on each side rather than exactly on it: the byte-exact tie is decided by
-    // f64 rounding of `free_gb - headroom`, which is not the behaviour under test.
+    // Check both sides of the measured native Q8 streamed boundary, including reserve.
+    let streamed_required = krea_rung_phase_peaks(
+        &manifest,
+        "q8",
+        MemoryStrategy::BoundedTransformerResidency,
+        1024,
+        1024,
+        1,
+    )
+    .expect("Q8 streamed evidence")
+    .peak_gb()
+        + HEADROOM_GB;
     assert!(matches!(
-        fit(7.02),
+        fit(streamed_required + 0.01),
         Some(KreaTurboFit::Fits {
             selection: gen_core::MemorySelection {
                 strategy: MemoryStrategy::BoundedTransformerResidency,
@@ -2366,10 +2365,14 @@ fn historical_builtin_krea_q8_curves_keep_q8_and_select_only_measured_useful_run
             ..
         })
     ));
-    assert!(matches!(fit(7.00), Some(KreaTurboFit::Reject { .. })));
+    let below_streamed = streamed_required - 0.01;
+    assert!(matches!(
+        fit(below_streamed),
+        Some(KreaTurboFit::Reject { .. })
+    ));
     let budget = Some(VramBudget {
-        free_gb: 7.00,
-        total_gb: 7.00,
+        free_gb: below_streamed,
+        total_gb: below_streamed,
     });
     assert_eq!(
         krea_turbo_smaller_fit(&manifest, "q8", 1024, 1024, budget, true),
@@ -2388,55 +2391,52 @@ fn historical_builtin_krea_q8_curves_keep_q8_and_select_only_measured_useful_run
 }
 
 #[test]
-fn builtin_krea_q8_curves_conservatively_cover_every_measured_phase_sample() {
+fn builtin_krea_native_curves_conservatively_cover_every_measured_phase_sample() {
     let manifest = builtin_krea_turbo_manifest_at_live_closure();
-    let samples = [
-        (
-            MemoryStrategy::StagedResidency,
-            768,
-            [5.003, 15.690, 21.411],
-        ),
-        (
-            MemoryStrategy::StagedResidency,
-            1024,
-            [5.003, 19.159, 25.911],
-        ),
-        (MemoryStrategy::BoundedDecode, 768, [5.003, 15.503, 13.692]),
-        (MemoryStrategy::BoundedDecode, 1024, [5.003, 19.034, 13.724]),
-        (
-            MemoryStrategy::BoundedAttention,
-            768,
-            [5.003, 14.878, 13.661],
-        ),
-        (
-            MemoryStrategy::BoundedAttention,
-            1024,
-            [5.003, 15.253, 13.724],
-        ),
-        (
-            MemoryStrategy::BoundedTransformerResidency,
-            768,
-            [5.003, 4.878, 4.411],
-        ),
-        (
-            MemoryStrategy::BoundedTransformerResidency,
-            1024,
-            [5.003, 4.878, 3.661],
-        ),
-    ];
-    for (rung, edge, measured) in samples {
-        let predicted = krea_rung_phase_peaks(&manifest, "q8", rung, edge, edge, 1)
-            .expect("every published Q8 matrix cell has a curve");
-        for (phase, predicted_gb, measured_gb) in [
-            ("text", predicted.text_gb, measured[0]),
-            ("denoise", predicted.denoise_gb, measured[1]),
-            ("decode", predicted.decode_gb, measured[2]),
-        ] {
-            assert!(
-                predicted_gb >= measured_gb && predicted_gb < measured_gb + 1.0,
-                "{rung:?} {edge}² {phase}: curve {predicted_gb:.3} must conservatively cover \
-                     measured {measured_gb:.3} without an unrelated tier-derived margin"
+    let rows = manifest["candle"]["turboFit"]["evidenceRecords"]
+        .as_array()
+        .expect("measured Krea evidence");
+    for tier in ["q4", "q8"] {
+        for edge in [768, 1024] {
+            let row = rows
+                .iter()
+                .find(|row| row["tier"] == tier && row["width"] == edge && row["height"] == edge)
+                .expect("both geometries were measured on the native tier");
+            let runtime = KreaRuntimeEvidenceContext::verified_for_manifest_test(&manifest, tier);
+            assert_eq!(
+                row["loadability"]["repository"],
+                runtime.artifact_repository
             );
+            assert_eq!(
+                row["loadability"]["resolvedRevision"],
+                runtime.resolved_revision
+            );
+            for (name, rung) in [
+                ("threeStage", MemoryStrategy::StagedResidency),
+                ("tiledVae", MemoryStrategy::BoundedDecode),
+                ("chunkedAttention", MemoryStrategy::BoundedAttention),
+                (
+                    "streamedBlocks",
+                    MemoryStrategy::BoundedTransformerResidency,
+                ),
+            ] {
+                let predicted = krea_rung_phase_peaks(&manifest, tier, rung, edge, edge, 1)
+                    .expect("every measured native cell has a curve");
+                for (phase, predicted_gb) in [
+                    ("text", predicted.text_gb),
+                    ("denoise", predicted.denoise_gb),
+                    ("decode", predicted.decode_gb),
+                ] {
+                    let measured = row["observedPhasesGb"][name][phase]
+                        .as_f64()
+                        .expect("measured phase peak");
+                    assert!(
+                        predicted_gb + 1e-9 >= measured && predicted_gb < measured + 1.0,
+                        "{tier} {rung:?} {edge}² {phase}: curve {predicted_gb:.3} must cover \
+                         measured {measured:.3} without an unrelated tier-derived margin"
+                    );
+                }
+            }
         }
     }
 }

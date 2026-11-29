@@ -2442,13 +2442,13 @@ def test_krea_2_turbo_candle_vram_tiers_match_measured_peaks():
         )
     } == {
         # sc-17097 re-measured every curve under gen_core::MEMORY_CALIBRATION_ABI 3 on the CUDA box;
-        # sc-21714 then re-certified the shipped q4/1024 binding at the current inference pin.
-        # The stamp is only allowed to move as the RESULT of that measurement, never on its own.
+        # SW-7285 measured the native q4/q8 artifacts at the recorded producer pin.
+        # The stamp follows those captures; historical bf16 records retain their own provenance.
         "calibrationAbi": 3,
         "loadShape": "deferred_materialization",
         "calibrationFingerprint": "krea-turbo-cuda-phase-curves-v1",
         "sceneWorksRevision": "sc-15449-contract-v1",
-        "inferenceRevision": "3775a5f80a07a38071c7859f6ac565bcab5d1c7b",
+        "inferenceRevision": "97bc1f3406f162b1ee13307d0e2c8358bf66bb86",
         "measured": True,
     }
     assert turbo_fit["strategyParameters"] == {
@@ -2480,6 +2480,7 @@ def test_krea_2_turbo_candle_vram_tiers_match_measured_peaks():
         "sc-15206",
         "sc-17097",
         "sc-21714",
+        "SW-7285",
     ]
     assert {
         (record["tier"], record["width"], record["height"])
@@ -2508,6 +2509,13 @@ def test_krea_2_turbo_candle_vram_tiers_match_measured_peaks():
             assert set(record["observedPhasesGb"]) == set(record["predictedPeaksGb"])
         assert len(record["sceneWorksCommit"]) == 40
         assert len(record["inferenceCommit"]) == 40
+        if record["tier"] in ("q4", "q8"):
+            assert record["sourceStory"] == "SW-7285"
+            assert "sourceActivity" not in record
+            assert len(record["sourceCaptureIds"]) == (4 if record["evidenceScope"] == "phase_fit_only" else 5)
+            assert record["sceneWorksCommit"] == "c680b58320dcf002af3afd7e158c43c6119f5e17"
+            assert record["inferenceCommit"] == "97bc1f3406f162b1ee13307d0e2c8358bf66bb86"
+    assert "fffb2961181c54e5ab3c06ba160c4487ca900f4c" in turbo_fit["verification"]["outputParity"]
     assert turbo_fit["maxMeasuredPixels"] == 1024 * 1024
     assert set(turbo_fit["phaseCurvesByTier"]) == {"q4", "q8", "bf16"}
     for tier in ("q4", "q8", "bf16"):
@@ -2682,7 +2690,7 @@ def _evidence_records_missing_frames(turbo_fit: dict) -> list:
     declaring = _tiers_declaring_a_temporal_curve(turbo_fit)
     return [
         f"{record['tier']} {record['width']}x{record['height']} "
-        f"({record['sourceStory']} activity {record['sourceActivity']})"
+        f"({record['sourceStory']})"
         for record in turbo_fit.get("evidenceRecords", [])
         if record["tier"] in declaring and "frames" not in record
     ]
