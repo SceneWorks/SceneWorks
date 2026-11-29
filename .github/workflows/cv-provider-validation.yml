@@ -52,7 +52,7 @@ on:
         description: Image analysis corpus (applies only to image-analysis-cpu)
         required: false
         type: choice
-        options: [pilot, qualification, confirmation]
+        options: [pilot, qualification, confirmation, regional]
         default: pilot
       analysis_candidates:
         description: Original five detectors or the two pinned Community Forensics fine-tunes
@@ -317,7 +317,7 @@ jobs:
             source_sha: process.env.GITHUB_SHA,
             inference_sha: inferenceSha,
             profile: process.env.ANALYSIS_PROFILE,
-            candidates: process.env.ANALYSIS_CANDIDATES,
+            candidates: process.env.ANALYSIS_PROFILE === 'regional' ? 'susy-authentilens' : process.env.ANALYSIS_CANDIDATES,
             platform: process.env.RUNNER_OS,
             architecture: process.env.RUNNER_ARCH,
             execution: 'cpu',
@@ -346,6 +346,7 @@ jobs:
           name: ${{ needs.image-analysis-artic.outputs.artifact_name }}
           path: ${{ env.ARTIC_STAGE }}
       - name: Materialize and verify disjoint corpus
+        if: ${{ inputs.analysis_profile != 'regional' }}
         run: |
           python -m pip install Pillow==11.3.0
           args=()
@@ -358,7 +359,7 @@ jobs:
           python scripts/image_analysis/qualify.py preflight "$ANALYSIS_WORK" "$ANALYSIS_OUTPUT" --profile "$ANALYSIS_PROFILE"
           cp "$ANALYSIS_WORK"/corpus*.json "$ANALYSIS_OUTPUT/"
       - name: Install global CPU evaluation dependencies
-        if: ${{ !inputs.build_only }}
+        if: ${{ !inputs.build_only && inputs.analysis_profile != 'regional' }}
         run: |
           case "$ANALYSIS_CANDIDATES" in
             original)
@@ -369,7 +370,7 @@ jobs:
           esac
       - name: Calibrate and compare eligible whole-image detectors
         id: global
-        if: ${{ !inputs.build_only }}
+        if: ${{ !inputs.build_only && inputs.analysis_profile != 'regional' }}
         run: |
           if [[ "$ANALYSIS_PROFILE" == confirmation ]]; then
             python scripts/image_analysis/confirm.py score "$RUNNER_TEMP/development.zip" "$ANALYSIS_WORK" "$ANALYSIS_OUTPUT"
@@ -378,36 +379,35 @@ jobs:
           fi
       - name: Prepare regional CPU environment and known masks
         id: masks
-        if: ${{ !cancelled() && !inputs.build_only && inputs.analysis_candidates == 'original' && inputs.analysis_profile == 'qualification' && steps.global.outcome == 'success' }}
+        if: ${{ success() && (inputs.analysis_profile == 'regional' || (!inputs.build_only && inputs.analysis_candidates == 'original' && inputs.analysis_profile == 'qualification' && steps.global.outcome == 'success')) }}
         run: |
-          python -m venv "$RUNNER_TEMP/regional"
+          /usr/bin/python3.12 -m venv --copies "$RUNNER_TEMP/regional"
           regional="$RUNNER_TEMP/regional/bin/python"
           "$regional" -m pip install --index-url https://download.pytorch.org/whl/cpu torch==2.11.0 torchvision==0.26.0
           "$regional" -m pip install segmentation-models-pytorch==0.5.0 timm==1.0.26 Pillow==12.2.0 numpy==2.4.3 pyarrow==23.0.1
           "$regional" scripts/image_analysis/regional_prepare.py "$ANALYSIS_WORK"
           cp "$ANALYSIS_WORK/regional/cases.json" "$ANALYSIS_OUTPUT/regional-cases.json"
+      - name: Restore measured global scores for the identical regional cohort
+        id: replay
+        if: ${{ inputs.analysis_profile == 'regional' && steps.masks.outcome == 'success' }}
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          archive="$RUNNER_TEMP/regional-upstream.zip"
+          gh api repos/SceneWorks/SceneWorks/actions/artifacts/15327568721/zip > "$archive"
+          python scripts/image_analysis/regional_replay.py "$archive" "$ANALYSIS_WORK" "$ANALYSIS_OUTPUT"
+          cp "$ANALYSIS_WORK"/regional_global*.json "$ANALYSIS_OUTPUT/"
       - name: Apply frozen global score to regional test cases
-        if: ${{ !cancelled() && steps.masks.outcome == 'success' }}
+        id: join
+        if: ${{ inputs.analysis_profile != 'regional' && steps.masks.outcome == 'success' }}
         run: |
           python scripts/image_analysis/qualify.py regional-scores "$ANALYSIS_WORK" "$ANALYSIS_OUTPUT"
           cp "$ANALYSIS_WORK"/regional_global*.json "$ANALYSIS_OUTPUT/"
       - name: Compare patch scores and trained localization against known masks
-        if: ${{ !cancelled() && steps.masks.outcome == 'success' }}
-        run: |
-          # Run the pinned TorchScript in a fresh network namespace as an unprivileged user.
-          regional_uid=$(id -u nobody)
-          regional_gid=$(id -g nobody)
-          regional_output="$ANALYSIS_OUTPUT/region-isolated"
-          chmod -R a+rX "$ANALYSIS_WORK/regional"
-          install -d -m 0755 "$regional_output"
-          sudo chown "$regional_uid:$regional_gid" "$regional_output"
-          sudo unshare --net -- setpriv --reuid "$regional_uid" --regid "$regional_gid" \
-            --clear-groups --no-new-privs env -i PATH=/usr/bin:/bin HOME="$regional_output" \
-            GITHUB_ACTIONS=true GITHUB_EVENT_NAME=workflow_dispatch SCENEWORKS_IMAGE_ANALYSIS_OFFLINE=1 \
-            OMP_NUM_THREADS=2 MKL_NUM_THREADS=2 OPENBLAS_NUM_THREADS=2 PYTHONDONTWRITEBYTECODE=1 \
-            "$RUNNER_TEMP/regional/bin/python" scripts/image_analysis/regional.py "$ANALYSIS_WORK" \
-            "$regional_output/regional-report.json"
-          mv "$regional_output/regional-report.json" "$ANALYSIS_OUTPUT/regional-report.json"
+        if: ${{ steps.join.outcome == 'success' || steps.replay.outcome == 'success' }}
+        env:
+          BUILD_ONLY: ${{ inputs.build_only }}
+        run: bash scripts/image_analysis/score_regional.sh "$RUNNER_TEMP/regional" "$ANALYSIS_WORK" "$ANALYSIS_OUTPUT" "$BUILD_ONLY"
       - name: Check launch targets for the selected detector
         if: ${{ !cancelled() && steps.global.outcome == 'success' }}
         run: python scripts/image_analysis/qualify.py gate "$ANALYSIS_WORK" "$ANALYSIS_OUTPUT"
