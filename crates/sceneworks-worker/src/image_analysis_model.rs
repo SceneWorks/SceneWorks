@@ -1,4 +1,5 @@
 //! Run a verified, locally installed image classifier with the ONNX Runtime CPU provider.
+use std::collections::VecDeque;
 use std::path::{Path, PathBuf};
 use std::sync::Mutex;
 
@@ -48,8 +49,7 @@ impl ImageAnalysisProfile {
             (Self::ViT224, [1, 2], [real, fake]) => f64::from(*fake) - f64::from(*real),
             _ => return Err(engine_error(format!("unexpected output shape {shape:?}"))),
         };
-        let exp = (-margin.abs()).exp();
-        Ok(if margin >= 0.0 { 1.0 } else { exp } / (1.0 + exp))
+        Ok(sigmoid(margin))
     }
 }
 
@@ -57,59 +57,140 @@ fn engine_error(detail: impl std::fmt::Display) -> WorkerError {
     WorkerError::Engine(format!("image analysis CPU inference: {detail}"))
 }
 
-struct CachedModel {
+fn sigmoid(margin: f64) -> f64 {
+    let exp = (-margin.abs()).exp();
+    if margin >= 0.0 {
+        1.0 / (1.0 + exp)
+    } else {
+        exp / (1.0 + exp)
+    }
+}
+
+struct CachedModel<T> {
     path: PathBuf,
     fingerprint: Fingerprint,
     profile: ImageAnalysisProfile,
-    session: Session,
+    session: T,
 }
 
-static MODEL: Mutex<Option<CachedModel>> = Mutex::new(None);
+// Shared by single and paired requests. Most recently used at the back.
+static MODELS: Mutex<VecDeque<CachedModel<Session>>> = Mutex::new(VecDeque::new());
 
-/// Synchronous worker entry point. The caller resolves the approved immutable model revision
-/// from the installed model manifest and decodes the source image once.
-pub fn score(
+fn resident<'a, T>(
+    cache: &'a mut VecDeque<CachedModel<T>>,
     model_path: &Path,
     profile: ImageAnalysisProfile,
-    rgb: &RgbImage,
-) -> WorkerResult<f64> {
-    // Keep the installed revision in the key even when HF links identical
-    // single-file graphs into more than one snapshot.
+    load: impl FnOnce(&Path, ImageAnalysisProfile) -> WorkerResult<T>,
+) -> WorkerResult<&'a mut T> {
     let absolute = std::path::absolute(model_path)?;
     let (Some(directory), Some(name)) = (absolute.parent(), absolute.file_name()) else {
         return Err(engine_error("expected an installed ONNX model file"));
     };
     let path = directory.canonicalize()?.join(name);
     let fingerprint = Fingerprint::of(&path);
-    let mut guard = lock_resetting(&MODEL, |entry| *entry = None);
-    let cached = get_or_load(
-        &mut guard,
-        |cached| {
-            cached.path == path
-                && cached.profile == profile
-                && cached.fingerprint == fingerprint
-                && fingerprint != Fingerprint::Unavailable
-        },
-        || {
-            Ok(CachedModel {
-                session: load(&path, profile)?,
-                path: path.clone(),
-                fingerprint: fingerprint.clone(),
-                profile,
-            })
-        },
-    )?;
+    if let Some(index) = cache
+        .iter()
+        .position(|entry| entry.path == path && entry.profile == profile)
+    {
+        let entry = cache.remove(index).expect("found resident model");
+        if fingerprint != Fingerprint::Unavailable && entry.fingerprint == fingerprint {
+            cache.push_back(entry);
+            return Ok(&mut cache.back_mut().expect("restored resident model").session);
+        }
+    }
+    if cache.len() == 2 {
+        cache.pop_front();
+    }
+    let session = load(&path, profile)?;
+    cache.push_back(CachedModel {
+        path,
+        fingerprint,
+        profile,
+        session,
+    });
+    Ok(&mut cache.back_mut().expect("inserted resident model").session)
+}
+
+fn image_tensor(rgb: &RgbImage, profile: ImageAnalysisProfile) -> WorkerResult<Tensor<f32>> {
     let side = profile.side();
-    let pixels = prepare(rgb, profile)?;
-    let tensor = Tensor::from_array(([1, 3, side, side], pixels)).map_err(engine_error)?;
-    let output = cached
-        .session
-        .run(ort::inputs![tensor])
-        .map_err(engine_error)?;
+    Tensor::from_array(([1, 3, side, side], prepare(rgb, profile)?)).map_err(engine_error)
+}
+
+fn predict(
+    session: &mut Session,
+    profile: ImageAnalysisProfile,
+    tensor: &Tensor<f32>,
+) -> WorkerResult<f64> {
+    let output = session.run(ort::inputs![tensor]).map_err(engine_error)?;
     let (shape, logits) = output[0]
         .try_extract_tensor::<f32>()
         .map_err(engine_error)?;
     profile.probability(shape, logits)
+}
+
+/// Return the AI probability for one locally installed model.
+pub fn score(
+    model_path: &Path,
+    profile: ImageAnalysisProfile,
+    rgb: &RgbImage,
+) -> WorkerResult<f64> {
+    let mut cache = lock_resetting(&MODELS, VecDeque::clear);
+    let session = resident(&mut cache, model_path, profile, load)?;
+    predict(session, profile, &image_tensor(rgb, profile)?)
+}
+
+/// Return a weighted-logit probability for two verified ImageNet384 models.
+/// The second model receives the complement of first_weight. Check cancellation
+/// at phase boundaries, including after each synchronous ORT call.
+pub fn score_pair(
+    model_paths: [&Path; 2],
+    first_weight: f64,
+    rgb: &RgbImage,
+    mut check_cancelled: impl FnMut() -> WorkerResult<()>,
+) -> WorkerResult<f64> {
+    check_cancelled()?;
+    let mut cache = lock_resetting(&MODELS, VecDeque::clear);
+    let profile = ImageAnalysisProfile::ImageNet384;
+    let mut tensor = None;
+    blend(first_weight, |index| {
+        check_cancelled()?;
+        let session = resident(&mut cache, model_paths[index], profile, load)?;
+        check_cancelled()?;
+        // Only create the ORT tensor after the first session has verified the
+        // dynamic library. The second forward borrows that same tensor.
+        let input = get_or_load(&mut tensor, |_| true, || image_tensor(rgb, profile))?;
+        check_cancelled()?;
+        let probability = predict(session, profile, input)?;
+        check_cancelled()?;
+        Ok(100.0 * probability)
+    })
+}
+
+fn blend(
+    first_weight: f64,
+    mut component_score: impl FnMut(usize) -> WorkerResult<f64>,
+) -> WorkerResult<f64> {
+    if !(0.0..=1.0).contains(&first_weight) {
+        return Err(engine_error("invalid image classifier weight"));
+    }
+    let mut total = 0.0;
+    for (index, weight) in [first_weight, 1.0 - first_weight].into_iter().enumerate() {
+        if weight > 0.0 {
+            total += weight * confirmation_logit(component_score(index)?)?;
+        }
+    }
+    Ok(sigmoid(total))
+}
+
+fn confirmation_logit(score: f64) -> WorkerResult<f64> {
+    if !(0.0..=100.0).contains(&score) {
+        return Err(engine_error("invalid image classifier score"));
+    }
+    // Reproduce the confirmation study's component score scale and clipping,
+    // including saturated predictions. Raw ONNX logits are not clipped.
+    const EPS: f64 = 1e-12;
+    let p = (score / 100.0).clamp(EPS, 1.0 - EPS);
+    Ok((p / (1.0 - p)).ln())
 }
 
 fn load(path: &Path, profile: ImageAnalysisProfile) -> WorkerResult<Session> {
@@ -252,6 +333,92 @@ mod tests {
     use super::*;
     use image::Rgb;
     use sha2::{Digest, Sha256};
+
+    #[test]
+    fn weighted_scores_match_confirmation_including_saturated_predictions() {
+        // Golden probabilities are confirm.py blend results on its 0-100 input scale.
+        for (scores, expected) in [
+            ([100.0, 0.0], 0.000999009278205707),
+            ([0.0, 100.0], 0.9990010127995206),
+            ([0.0, 0.0], 1.0000000000000028e-12),
+            ([100.0, 100.0], 0.999999999999),
+            ([37.5, 82.25], 0.682828601631481),
+            ([50.0, 50.0], 0.5),
+        ] {
+            let probability = blend(0.375, |index| Ok(scores[index])).unwrap();
+            assert!(
+                (probability - expected).abs() <= 3e-15 * expected,
+                "{scores:?}: {probability}"
+            );
+        }
+        for invalid in [f64::NAN, f64::INFINITY, -1.0, 101.0] {
+            assert!(blend(0.5, |_| Ok(invalid)).is_err());
+        }
+        for invalid in [f64::NAN, f64::INFINITY, -0.01, 1.01] {
+            assert!(blend(invalid, |_| panic!("no forward for invalid weight")).is_err());
+        }
+        for (weight, only) in [(0.0, 1), (1.0, 0)] {
+            let result = blend(weight, |index| {
+                assert_eq!(index, only);
+                Ok(50.0)
+            })
+            .unwrap();
+            assert_eq!(result, 0.5);
+        }
+    }
+
+    #[test]
+    fn stopped_pair_does_not_load_a_model_or_return_a_partial_score() {
+        let missing = Path::new("no-model");
+        assert!(matches!(
+            score_pair([missing; 2], 0.375, &RgbImage::new(0, 0), || Err(
+                WorkerError::Canceled
+            )),
+            Err(WorkerError::Canceled)
+        ));
+        assert!(matches!(
+            blend(0.375, |index| if index == 0 {
+                Ok(20.0)
+            } else {
+                Err(WorkerError::Canceled)
+            }),
+            Err(WorkerError::Canceled)
+        ));
+    }
+
+    #[test]
+    fn two_resident_sessions_survive_repeated_pair_and_single_calls() {
+        let directory = tempfile::tempdir().unwrap();
+        let paths = ["a", "b", "c"].map(|name| directory.path().join(name));
+        for path in &paths {
+            std::fs::write(path, b"original").unwrap();
+        }
+        let mut cache = VecDeque::new();
+        let mut loads = 0;
+        let mut request = |index: usize| {
+            let result = *resident(
+                &mut cache,
+                &paths[index],
+                ImageAnalysisProfile::ImageNet384,
+                |_, _| {
+                    loads += 1;
+                    Ok(loads)
+                },
+            )
+            .unwrap();
+            assert!(cache.len() <= 2);
+            result
+        };
+        assert_eq!(
+            [request(0), request(1), request(0), request(1), request(1)],
+            [1, 2, 1, 2, 2]
+        );
+        std::fs::write(&paths[1], b"reinstalled").unwrap();
+        assert_eq!(
+            [request(1), request(0), request(2), request(0), request(1)],
+            [3, 1, 4, 1, 5]
+        );
+    }
 
     #[test]
     fn reference_rgb_transforms_match_pillow() {
