@@ -1149,8 +1149,8 @@ pub use settings::*;
 
 mod imports;
 pub use imports::*;
+pub mod image_analysis_model;
 mod load_progress;
-#[cfg(any(test, native_lane))]
 mod model_io;
 mod stream_supervision;
 #[cfg(any(test, native_lane))]

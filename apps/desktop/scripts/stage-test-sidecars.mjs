@@ -34,6 +34,13 @@ for (const name of ["sceneworks-api", "sceneworks-api-candle"]) {
   console.log(`stage-test-sidecars: staged ${path}`);
 }
 
+if (triple.includes("windows")) {
+  const redistDir = join(binariesDir, "msvc-runtime");
+  mkdirSync(redistDir, { recursive: true });
+  // Packaging replaces this exact file with the official Visual C++ runtime.
+  writeFileSync(join(redistDir, "msvcp140.dll"), "SceneWorks build-script test placeholder.\n");
+}
+
 // Only the bundled resource dirs (tauri.conf.json `bundle.resources`) need a
 // placeholder for the build-script resource validation. The CUDA/onnxruntime GPU
 // runtime is no longer bundled — it's downloaded on first run (cuda_provision.rs) —

@@ -58,7 +58,6 @@ fn read_weights(path: &Path) -> WorkerResult<Vec<u8>> {
     read_ranges(path, std::slice::from_ref(&(0..length)))
 }
 
-#[cfg(native_lane)]
 pub(crate) fn ort_session(
     mut builder: ort::session::builder::SessionBuilder,
     path: &Path,

@@ -2,7 +2,6 @@ import assert from "node:assert/strict";
 import {
   mkdtempSync,
   readFileSync,
-  readdirSync,
   rmSync,
 } from "node:fs";
 import os from "node:os";
@@ -12,7 +11,7 @@ import { fileURLToPath } from "node:url";
 
 import {
   sidecarBuildPlan,
-  stageNonMacResourcePlaceholders,
+  stageFfmpegPlaceholder,
 } from "./build-sidecar-platform.mjs";
 
 const scriptsDir = dirname(fileURLToPath(import.meta.url));
@@ -60,37 +59,24 @@ test("macOS preserves its non-candle MLX build", () => {
   });
 });
 
-test("Linux stages real files for every configured resource glob", (t) => {
-  const tempDir = mkdtempSync(join(os.tmpdir(), "sceneworks-sidecar-test-"));
-  t.after(() => rmSync(tempDir, { recursive: true }));
-  const onnxruntimeDir = join(tempDir, "onnxruntime");
-  const ffmpegDir = join(tempDir, "ffmpeg");
-  const staged = stageNonMacResourcePlaceholders("linux", {
-    onnxruntimeDir,
-    ffmpegDir,
-  });
-  const config = JSON.parse(
-    readFileSync(join(scriptsDir, "..", "tauri.conf.json"), "utf8"),
-  );
+test("all platforms package ONNX Runtime and ffmpeg resources", () => {
+  const config = JSON.parse(readFileSync(join(scriptsDir, "..", "tauri.conf.json"), "utf8"));
+  const windows = JSON.parse(readFileSync(join(scriptsDir, "..", "tauri.windows.conf.json"), "utf8"));
+  assert.equal(windows.bundle.resources["binaries/msvc-runtime/*.dll"], "./");
+  for (const glob of config.bundle.resources) {
+    const directory = glob.split("/")[0];
+    assert.equal(windows.bundle.resources[directory], directory, `Windows must package ${glob}`);
+  }
   for (const glob of ["onnxruntime/**/*", "ffmpeg/**/*"]) {
     assert.ok(config.bundle.resources.includes(glob));
-    const resourceDir = join(tempDir, glob.split("/")[0]);
-    assert.ok(readdirSync(resourceDir).length > 0, `${glob} must match a file`);
   }
-  assert.match(readFileSync(staged.onnxruntimeReadme, "utf8"), /sc-10376/);
-  assert.match(readFileSync(staged.ffmpegReadme, "utf8"), /PATH.*sc-10376/);
 });
 
-test("Windows stages its existing platform-specific placeholder guidance", (t) => {
+test("off-Mac packagers stage platform-specific ffmpeg guidance", (t) => {
   const tempDir = mkdtempSync(join(os.tmpdir(), "sceneworks-sidecar-test-"));
   t.after(() => rmSync(tempDir, { recursive: true }));
-  const staged = stageNonMacResourcePlaceholders("win32", {
-    onnxruntimeDir: join(tempDir, "onnxruntime"),
-    ffmpegDir: join(tempDir, "ffmpeg"),
-  });
-  assert.match(readFileSync(staged.onnxruntimeReadme, "utf8"), /%APPDATA%/);
-  assert.match(
-    readFileSync(staged.ffmpegReadme, "utf8"),
-    /Windows uses PATH ffmpeg/,
-  );
+  for (const [platform, expected] of [["linux", /PATH.*sc-10376/], ["win32", /Windows uses PATH ffmpeg/]]) {
+    const file = stageFfmpegPlaceholder(platform, join(tempDir, platform, "ffmpeg"));
+    assert.match(readFileSync(file, "utf8"), expected);
+  }
 });

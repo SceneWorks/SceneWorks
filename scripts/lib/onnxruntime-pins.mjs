@@ -88,7 +88,7 @@ export const ONNXRUNTIME_VERSION_SITES = [
   },
   {
     file: "apps/desktop/scripts/stage-onnxruntime.py",
-    what: "macOS app-bundle staging (shipped inside the .app, not downloaded)",
+    what: "desktop app-bundle staging",
     patterns: [
       {
         label: "ONNXRUNTIME_VERSION",
@@ -96,10 +96,18 @@ export const ONNXRUNTIME_VERSION_SITES = [
         min: 1,
       },
       {
-        // One per CPython ABI tag. They are pinned URL+sha256, so a half-applied bump shows up
-        // here as disagreeing versions rather than as a sha mismatch at build time.
         label: "pinned macOS wheel URL",
         re: new RegExp(String.raw`onnxruntime-(${SEMVER})-cp\d+-cp\d+-macosx`, "g"),
+        min: 1,
+      },
+      {
+        label: "pinned Windows CPU wheel URL",
+        re: new RegExp(String.raw`onnxruntime-(${SEMVER})-cp\d+-cp\d+-win_amd64`, "g"),
+        min: 1,
+      },
+      {
+        label: "pinned Linux CPU wheel URL",
+        re: new RegExp(String.raw`onnxruntime-(${SEMVER})-cp\d+-cp\d+-manylinux`, "g"),
         min: 1,
       },
     ],
