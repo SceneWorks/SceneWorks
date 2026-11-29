@@ -146,7 +146,7 @@ export const ModelCard = React.memo(function ModelCard({
     // A linked checkpoint whose library is detached, or whose file drifted, is NOT missing: the
     // plans are intact and there is exactly one button to press (AC2, epic 20398). Rendering it as
     // "missing" invites the user to re-download bytes they already own.
-    const linkedFix = linkedCorrection(linkedStatus);
+    const linkedFix = cleanupOnly ? null : linkedCorrection(linkedStatus);
     const provenance = modelProvenance(model);
     const statusClass = linkedFix
       ? "status-badge warning"
@@ -183,7 +183,7 @@ export const ModelCard = React.memo(function ModelCard({
     // because there are no copies. Gating on `cacheKnown` is what stops "No local copy yet." from
     // being rendered as a confident claim over a read that never succeeded.
     const showLocalCopySection =
-      localCopiesEnabled && cacheKnown && (localCopies.length > 0 || canHoldLocalCopy(model));
+      !cleanupOnly && localCopiesEnabled && cacheKnown && (localCopies.length > 0 || canHoldLocalCopy(model));
     return (
       <article className={model.recommended ? "model-card recommended" : "model-card"} key={model.id}>
         <div className="model-card-head">
@@ -330,7 +330,9 @@ export const ModelCard = React.memo(function ModelCard({
         ) : null}
         {cleanupOnly ? (
           <p className="inline-warning">
-            This model is no longer available on this platform. Delete it to reclaim its existing local files.
+            {model.retiredCleanupOnly
+              ? "This model is retired. Delete it to reclaim its existing local files."
+              : "This model is no longer available on this platform. Delete it to reclaim its existing local files."}
           </p>
         ) : null}
         {!cleanupOnly && localDownloadJob ? (

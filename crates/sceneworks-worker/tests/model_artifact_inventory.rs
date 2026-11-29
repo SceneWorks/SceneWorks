@@ -86,7 +86,6 @@ pub const PRODUCTION_MODEL_CONSUMERS: &[ModelConsumerInventoryEntry] = &[
             "crates/sceneworks-worker/src/image_jobs/krea_control.rs",
             "crates/sceneworks-worker/src/image_jobs/krea_control_candle.rs",
             "crates/sceneworks-worker/src/image_jobs/krea_imported.rs",
-            "crates/sceneworks-worker/src/image_jobs/mage_finetuned.rs",
             "crates/sceneworks-worker/src/image_jobs/minimax_h3_image.rs",
             "crates/sceneworks-worker/src/image_jobs/moss.rs",
             "crates/sceneworks-worker/src/image_jobs/pid.rs",
@@ -619,7 +618,6 @@ mod tests {
         "crates/sceneworks-worker/src/iris_training_gpu_smoke.rs",
         "crates/sceneworks-worker/src/krea_imported_bare_keys_mlx_smoke.rs",
         "crates/sceneworks-worker/src/ladder_e2e_sc18101.rs",
-        "crates/sceneworks-worker/src/mage_flow_q8_mlx_smoke.rs",
         "crates/sceneworks-worker/src/pid_tier_mlx_smoke.rs",
         // SW-7120: the Qwen3.8 27B describer CUDA validation, an #[ignore]d test module compiled only
         // under cfg(all(test, not(macos), backend-candle)) and run only by its dispatched workflow.

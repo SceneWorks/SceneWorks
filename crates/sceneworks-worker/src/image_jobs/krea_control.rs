@@ -129,7 +129,6 @@ pub(super) fn krea_control_memory_inputs(
     width: u32,
     height: u32,
     source_mode: &str,
-    adapter_count: usize,
 ) -> crate::mlx_fit_gate::MlxRequestInputs {
     // Character Studio labels this job `character_image`, while the ordinary image route labels it
     // `image_generation`. Neither label changes what this provider executes: Krea pose control
@@ -149,7 +148,6 @@ pub(super) fn krea_control_memory_inputs(
         count: 1,
         mode: "text_to_image".to_owned(),
         overlay: Some("control:1".to_owned()),
-        adapter_count,
         has_reference: KREA_CONTROL_REFERENCE_COUNT > 0,
         reference_count: KREA_CONTROL_REFERENCE_COUNT,
         use_pid: false,
@@ -623,7 +621,6 @@ pub(super) async fn generate_krea_control_stream(
     // The base runs at the `mlxQuantize`-selected tier (sc-11730); the pose overlay rides it bf16. User
     // LoRA/LoKr adapters (resolved above) install additively on the base DiT (mlx-gen sc-11720).
     let (quant, _quant_bits) = resolve_quant(request, Some(&weights_dir));
-    let adapter_count = adapters.len();
     let spec = attach_selected_decoder(
         krea_control_spec(weights_dir, control_weights, quant, adapters),
         KREA_CONTROL_ENGINE_ID,
@@ -651,7 +648,7 @@ pub(super) async fn generate_krea_control_stream(
         Some(&request.model_manifest_entry),
         calibration_provenance,
     );
-    let memory_inputs = krea_control_memory_inputs(width, height, &request.mode, adapter_count);
+    let memory_inputs = krea_control_memory_inputs(width, height, &request.mode);
     let spec = attached_spec.into_load_spec();
     let (cancel, rx, blocking) = start_cached_gen_stream(
         job.id.clone(),

@@ -955,7 +955,6 @@ pub(super) async fn generate_krea_multiphase_stream(
         count: request.count,
         mode: request.mode.clone(),
         overlay: (adapter_count > 0).then(|| format!("adapters:{adapter_count}")),
-        adapter_count,
         has_reference: false,
         reference_count: 0,
         use_pid: false,
