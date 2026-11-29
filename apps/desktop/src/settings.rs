@@ -1184,7 +1184,8 @@ fn get_storage_setup_blocking(app: &AppHandle) -> Result<StorageSetup, String> {
         hf_home_from_environment,
         storage_configured: settings.storage_configured,
         setup_completed: settings.setup_completed,
-        gpu_setup_error: crate::setup::gpu_setup_error(app),
+        gpu_setup_error: crate::setup::gpu_setup_error(app)
+            .map(|error| format!("GPU features unavailable. {error}")),
     })
 }
 

@@ -102,7 +102,7 @@ pub struct Managed {
     /// any survivors before spawning fresh ones.
     pids: Mutex<SidecarPids>,
     running: AtomicBool,
-    gpu_setup: Mutex<GpuSetup>,
+    gpu_setup: Mutex<Option<Result<WorkerSupervisor, String>>>,
     pub shutting_down: AtomicBool,
     /// Latched by `restart_gpu_worker` so the supervisor knows the child's death was
     /// DELIBERATE (sc-18182). A restart kills the worker with SIGKILL, which is
@@ -295,35 +295,12 @@ struct SetupStatus {
     error: bool,
 }
 
-#[derive(Debug, Default, PartialEq, Eq)]
-enum GpuSetup {
-    #[default]
-    Pending,
-    Running,
-    Finished(Result<WorkerSupervisor, String>),
-}
-
-impl GpuSetup {
-    fn begin(&mut self) -> bool {
-        if *self != Self::Pending {
-            return false;
-        }
-        *self = Self::Running;
-        true
-    }
-
-    fn error(&self) -> Option<&str> {
-        match self {
-            Self::Finished(Err(error)) => Some(error),
-            _ => None,
-        }
-    }
-}
-
 pub(crate) fn gpu_setup_error(app: &AppHandle) -> Option<String> {
     let state = app.state::<Managed>();
     let setup = state.gpu_setup.lock().expect("GPU setup lock");
-    setup.error().map(str::to_owned)
+    setup
+        .as_ref()
+        .and_then(|result| result.as_ref().err().cloned())
 }
 
 pub(crate) fn emit(app: &AppHandle, phase: &str, message: impl Into<String>, error: bool) {
@@ -1397,7 +1374,7 @@ fn lan_access_token() -> Option<String> {
 }
 
 /// Spawn the API sidecar, pipe its output to api.log, and return the chosen port.
-fn spawn_api(app: &AppHandle) -> Result<(), String> {
+fn spawn_api(app: &AppHandle, worker: WorkerSupervisor) -> Result<(), String> {
     // epic 4484 stories 2/3: pick loopback/dynamic (default) vs 0.0.0.0/fixed-port +
     // password-as-access-token (LAN) from the persisted settings, fail-closed.
     let settings = crate::settings::load_settings();
@@ -1413,7 +1390,14 @@ fn spawn_api(app: &AppHandle) -> Result<(), String> {
         );
     }
     let hf_home = huggingface_home().to_string_lossy().into_owned();
-    let mut command = api_sidecar_command(app)
+    // The Candle API contains local validation, model catalog and voice functions
+    // that the standalone worker cannot serve on its behalf.
+    let sidecar = match worker {
+        #[cfg(any(target_os = "windows", target_os = "linux"))]
+        WorkerSupervisor::Candle => gpu_sidecar_command(app),
+        _ => api_sidecar_command(app),
+    };
+    let mut command = sidecar
         .map_err(|error| format!("locate api: {error}"))?
         // Loopback/dynamic by default; 0.0.0.0/fixed-port in LAN mode (epic 4484).
         .env("SCENEWORKS_API_HOST", bind.host)
@@ -1500,6 +1484,10 @@ fn spawn_api(app: &AppHandle) -> Result<(), String> {
     #[cfg(target_os = "macos")]
     if let Some(metallib) = resolve_bundled_metallib(app)? {
         command = command.env("PMETAL_METALLIB_PATH", metallib);
+    }
+    #[cfg(any(target_os = "windows", target_os = "linux"))]
+    if worker == WorkerSupervisor::Candle {
+        command = apply_candle_loader_env(app, command);
     }
     // LAN mode (epic 4484): hand the API the user's password as the access token so it
     // requires auth on the now-network-reachable bind. The server ALSO refuses any
@@ -1642,7 +1630,7 @@ fn handle_api_exit(app: &AppHandle) {
 
 /// Health-gate the window on a background thread: wait for the API's OS-assigned
 /// port, confirm the responder is genuinely SceneWorks, wait for its
-/// readiness-critical startup to finish, then navigate and start GPU setup.
+/// readiness-critical startup to finish, then navigate and start the selected GPU worker.
 /// If the API never becomes ready, show an error after the timeout.
 ///
 /// The readiness wait is the sc-15591 fix for GH #1937. sc-14788 moved the TCP
@@ -1652,7 +1640,7 @@ fn handle_api_exit(app: &AppHandle) {
 /// rendered `{"code":"api_initializing"}` as text and stayed there, because
 /// nothing re-navigates a webview. Deterministic for anyone whose readiness pass
 /// outlasts one poll — i.e. anyone with a real library.
-fn gate_window(app: AppHandle) {
+fn gate_window(app: AppHandle, worker: WorkerSupervisor) {
     std::thread::spawn(move || {
         let started = Instant::now();
         let liveness_deadline = started + HEALTH_TIMEOUT;
@@ -1695,7 +1683,13 @@ fn gate_window(app: AppHandle) {
                             let _ = window.navigate(url);
                         }
                     }
-                    start_gpu_setup(app);
+                    match worker {
+                        #[cfg(target_os = "macos")]
+                        WorkerSupervisor::Mlx => supervise_mlx_worker(app),
+                        #[cfg(any(target_os = "windows", target_os = "linux"))]
+                        WorkerSupervisor::Candle => supervise_candle_worker(app),
+                        _ => {}
+                    }
                     return;
                 }
             }
@@ -3218,9 +3212,8 @@ fn nvml_driver_mismatch(stdout: &str, stderr: &str) -> Option<&'static str> {
 const MIN_NVIDIA_DRIVER: f64 = 576.02;
 
 #[cfg(target_os = "windows")]
-const CUDA_REQUIREMENT: &str = "SceneWorks on Windows requires an NVIDIA (CUDA) GPU. \
-    No NVIDIA GPU was detected — SceneWorks needs an NVIDIA GPU with driver 576.02 or \
-    newer (there is no CPU or AMD fallback).";
+const CUDA_REQUIREMENT: &str = "GPU features on Windows require an NVIDIA (CUDA) GPU. \
+    No supported NVIDIA GPU was detected. Install driver 576.02 or newer to enable GPU generation.";
 
 /// Decide the preflight verdict from `nvidia-smi --query-gpu=name,driver_version`
 /// output (`None` = nvidia-smi missing/failed). Pure so it's unit-testable; the IO
@@ -3300,7 +3293,7 @@ const MAX_LINUX_COMPUTE_CAP: (u32, u32) = (12, 0);
 
 #[cfg(any(target_os = "linux", all(test, target_os = "windows")))]
 const LINUX_CUDA_REQUIREMENT: &str =
-    "SceneWorks on Linux requires an NVIDIA (CUDA) GPU with driver 575.51.03 or newer. \
+    "GPU features on Linux require an NVIDIA (CUDA) GPU with driver 575.51.03 or newer. \
      NVIDIA Ampere (compute capability 8.0) through Blackwell (compute capability 12.0) is \
      supported in v1; Turing and older NVIDIA GPUs, AMD/ROCm, and CPU-only generation are not \
      supported. Install or update the NVIDIA driver, verify `nvidia-smi` lists a supported GPU, \
@@ -3542,25 +3535,15 @@ fn apply_candle_loader_env(app: &AppHandle, command: Command) -> Command {
 /// runtime DLLs on its loader path to get as far as `cuInit`, so probing before provisioning
 /// would fail for a reason that has nothing to do with the driver.
 ///
-/// ## Only a DEFINITE host problem blocks startup
-///
-/// `Err` here stops the app on the setup screen, so it is reserved for exit code 2 — the
-/// sidecar's "this is a driver-class condition and generation cannot work" verdict (see
-/// `gpu_check` / `cuda_failure_is_blocking`). Every other non-zero exit, and a timeout, is
-/// logged and stepped over, because the alternative is locking a user out of Library,
-/// Settings, and everything else over a state that may be transient: a CUDA OOM because
-/// another process (or an orphaned worker from a crashed session) currently holds the GPU
-/// would otherwise make the whole app unopenable. Those users still get the classified,
-/// actionable message from `classify_engine_error` if they start a generation.
+/// An explicit exit 1 reports a transient probe failure and lets the CUDA worker
+/// run its own checks. A definite driver failure, timeout, or inability to run
+/// the probe selects the portable API and leaves the GPU worker dormant.
 #[cfg(any(target_os = "windows", target_os = "linux"))]
 async fn cuda_device_preflight(app: &AppHandle) -> Result<(), String> {
-    // Probe only the lane we are about to start. `candle_runtime_present` is the exact gate
-    // that decides whether `supervise_candle_worker` runs at all; when it is false the desktop
-    // keeps the candle lane dormant, there is no CUDA worker to protect, and a non-candle
-    // sidecar's `cuda_preflight` is a no-op anyway — so skip the spawn rather than pay for a
-    // process that cannot fail meaningfully.
     if !candle_runtime_present(app) {
-        return Ok(());
+        return Err(
+            "The CUDA runtime is unavailable. Restart SceneWorks to retry GPU setup.".to_owned(),
+        );
     }
     let command = gpu_sidecar_command(app)
         .map_err(|error| format!("Locate CUDA worker for GPU check: {error}"))?
@@ -3568,11 +3551,7 @@ async fn cuda_device_preflight(app: &AppHandle) -> Result<(), String> {
     let command = apply_candle_loader_env(app, command);
     let output = match tokio::time::timeout(CUDA_PREFLIGHT_TIMEOUT, command.output()).await {
         Ok(Ok(output)) => output,
-        Ok(Err(error)) => {
-            // Couldn't even run the probe. Not evidence about the GPU — don't block on it.
-            log_candle_preflight_skip(&format!("GPU check could not be run: {error}"));
-            return Ok(());
-        }
+        Ok(Err(error)) => return Err(format!("Could not run the CUDA worker probe: {error}")),
         Err(_elapsed) => {
             // Dropping the future kills the child (tauri's Command owns it), so the wedged
             // probe does not outlive this call. A hang IS strong evidence of a broken driver
@@ -3584,21 +3563,17 @@ async fn cuda_device_preflight(app: &AppHandle) -> Result<(), String> {
         return Ok(());
     }
     let message = String::from_utf8_lossy(&output.stdout).trim().to_owned();
-    if output.status.code() == Some(2) && !message.is_empty() {
-        return Err(message);
+    let code = output.status.code();
+    match (code, message.is_empty()) {
+        (Some(1), false) => {
+            log_candle_preflight_skip(&message);
+            Ok(())
+        }
+        (_, false) => Err(message),
+        _ => Err(format!(
+            "The CUDA worker probe exited with {code:?} and printed no reason."
+        )),
     }
-    // Exit 1 (probe failed, but possibly transient), or any other code / a crash with no
-    // reason printed. Record it and let the app start.
-    let detail = if message.is_empty() {
-        format!(
-            "GPU check exited with {:?} and printed no reason",
-            output.status.code()
-        )
-    } else {
-        message
-    };
-    log_candle_preflight_skip(&detail);
-    Ok(())
 }
 
 /// Record a non-blocking GPU-preflight outcome next to the candle worker's own log, which is
@@ -3611,43 +3586,19 @@ fn log_candle_preflight_skip(detail: &str) {
     );
 }
 
-// GPU preparation can wait on downloads or drivers. The API and CPU workers
-// have their own readiness checks and can serve the workspace while this runs.
-fn start_gpu_setup(app: AppHandle) {
-    let begin = app
-        .state::<Managed>()
-        .gpu_setup
-        .lock()
-        .expect("GPU setup lock")
-        .begin();
-    if !begin {
-        return;
+/// Keep the original startup barrier on GPU-capable hosts and remember the selected
+/// mode across API retries. The setup command serializes callers.
+async fn select_startup_gpu(
+    setup: &Mutex<Option<Result<WorkerSupervisor, String>>>,
+    prepare: impl std::future::Future<Output = Result<WorkerSupervisor, String>>,
+) -> Result<WorkerSupervisor, String> {
+    let saved = setup.lock().expect("GPU setup lock").clone();
+    if let Some(saved) = saved {
+        return saved;
     }
-
-    tauri::async_runtime::spawn(async move {
-        let result = prepare_gpu(&app).await;
-        {
-            let state = app.state::<Managed>();
-            if state.shutting_down.load(Ordering::SeqCst) {
-                return;
-            }
-            *state.gpu_setup.lock().expect("GPU setup lock") = GpuSetup::Finished(result.clone());
-        }
-        match result {
-            #[cfg(target_os = "macos")]
-            Ok(WorkerSupervisor::Mlx) => supervise_mlx_worker(app),
-            #[cfg(any(target_os = "windows", target_os = "linux"))]
-            Ok(WorkerSupervisor::Candle) => supervise_candle_worker(app),
-            Ok(_) => {}
-            Err(error) => {
-                append_log(
-                    &logs_dir().join("desktop.log"),
-                    &format!("[desktop] GPU setup failed: {error}\n"),
-                );
-                emit(&app, "gpu-unavailable", error, false);
-            }
-        }
-    });
+    let result = prepare.await;
+    *setup.lock().expect("GPU setup lock") = Some(result.clone());
+    result
 }
 
 async fn prepare_gpu(app: &AppHandle) -> Result<WorkerSupervisor, String> {
@@ -3678,28 +3629,9 @@ async fn prepare_gpu(app: &AppHandle) -> Result<WorkerSupervisor, String> {
         cuda_device_preflight(app).await?;
     }
 
-    // A locked Linux keyring prevents the eager GPU credential handoff.
-    // The local API retains its own credential and LAN authentication checks.
-    tauri::async_runtime::spawn_blocking(crate::settings::validate_worker_credentials)
-        .await
-        .map_err(|error| error.to_string())??;
-
-    #[cfg(any(target_os = "windows", target_os = "linux"))]
-    let runtime_present = {
-        if !candle_runtime_present(app) {
-            return Err(
-                "The installed CUDA runtime is unavailable. Restart SceneWorks to retry GPU setup."
-                    .to_owned(),
-            );
-        }
-        true
-    };
-    #[cfg(not(any(target_os = "windows", target_os = "linux")))]
-    let runtime_present = false;
-
     Ok(select_worker_supervisor(
         current_desktop_platform(),
-        runtime_present,
+        cfg!(any(target_os = "windows", target_os = "linux")),
     ))
 }
 
@@ -3721,16 +3653,43 @@ async fn run_startup(app: AppHandle) {
     {
         return;
     }
+    let worker =
+        match select_startup_gpu(&app.state::<Managed>().gpu_setup, prepare_gpu(&app)).await {
+            Ok(worker) => worker,
+            Err(error) => {
+                append_log(
+                    &logs_dir().join("desktop.log"),
+                    &format!("[desktop] GPU features unavailable: {error}\n"),
+                );
+                WorkerSupervisor::Dormant
+            }
+        };
+    if worker != WorkerSupervisor::Dormant {
+        // Keep the original fail-closed Linux keyring check when preparing a
+        // GPU worker. The CPU workspace does not hand off these credentials.
+        let credentials =
+            tauri::async_runtime::spawn_blocking(crate::settings::validate_worker_credentials)
+                .await
+                .map_err(|error| error.to_string())
+                .and_then(|result| result);
+        if let Err(error) = credentials {
+            emit(&app, "error", error, true);
+            return;
+        }
+    }
+    if app.state::<Managed>().shutting_down.load(Ordering::SeqCst) {
+        return;
+    }
     emit(&app, "starting", "Starting the local engine…", false);
     // Start the OS-credential bridge before constructing the API command so the
     // sidecar receives its endpoint on the first launch. This does not open a
     // secret item until a planning request asks for one.
     ensure_cred_ipc(&app);
-    if let Err(error) = spawn_api(&app) {
+    if let Err(error) = spawn_api(&app, worker) {
         emit(&app, "error", error, true);
         return;
     }
-    gate_window(app);
+    gate_window(app, worker);
 }
 
 /// Frontend entry point (called on setup-screen load and on retry). Kicks off
@@ -4197,16 +4156,30 @@ mod linux_candle_tests {
         );
     }
 
-    #[test]
-    fn gpu_setup_runs_once_and_retains_its_failure_for_the_workspace() {
-        let mut setup = super::GpuSetup::default();
-        assert!(setup.begin());
-        assert!(!setup.begin());
-        assert_eq!(setup.error(), None);
+    #[tokio::test]
+    async fn gpu_startup_waits_for_preparation_and_reuses_the_result_after_api_retry() {
+        use std::future::Future;
+        use std::task::{Context, Poll, Waker};
 
-        setup = super::GpuSetup::Finished(Err("No NVIDIA device found".to_owned()));
-        assert!(!setup.begin());
-        assert_eq!(setup.error(), Some("No NVIDIA device found"));
+        for result in [
+            Ok(WorkerSupervisor::Candle),
+            Err("GPU runtime download failed".to_owned()),
+        ] {
+            let setup = std::sync::Mutex::new(None);
+            let (finish, pending) = tokio::sync::oneshot::channel();
+            let mut startup = std::pin::pin!(super::select_startup_gpu(&setup, async {
+                pending.await.unwrap()
+            }));
+            let mut context = Context::from_waker(Waker::noop());
+            assert_eq!(startup.as_mut().poll(&mut context), Poll::Pending);
+            assert!(setup.lock().unwrap().is_none());
+            finish.send(result.clone()).unwrap();
+            assert_eq!(startup.await, result);
+            let retry = super::select_startup_gpu(&setup, async {
+                panic!("an API retry must reuse the original GPU setup result")
+            });
+            assert_eq!(retry.await, result);
+        }
     }
 
     #[test]

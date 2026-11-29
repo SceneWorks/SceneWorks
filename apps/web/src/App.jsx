@@ -1353,30 +1353,13 @@ export function App() {
     if (!isDesktopShell) {
       return;
     }
-    let active = true;
-    const showGpuSetupError = (message) => {
-      if (active && message) pushNotice("gpu-setup", `GPU features unavailable. ${message}`);
-    };
-    // Subscribe before reading the snapshot so a failure during navigation is visible.
-    const listener = Promise.resolve(window.__TAURI__?.event?.listen?.(
-      "setup-status",
-      ({ payload }) => {
-        if (payload.phase === "gpu-unavailable") showGpuSetupError(payload.message);
-      },
-    )).catch(() => null);
-    listener
-      .then(() => active ? tauriInvoke("get_storage_setup") : null)
+    tauriInvoke("get_storage_setup")
       .then((setup) => {
-        if (!active) return;
         setSetupCompleted(Boolean(setup?.setupCompleted));
-        showGpuSetupError(setup?.gpuSetupError);
+        if (setup?.gpuSetupError) pushNotice("gpu-setup", setup.gpuSetupError);
       })
       // Never block the app on a storage-state read failure; fall through to the studio.
-      .catch(() => { if (active) setSetupCompleted(true); });
-    return () => {
-      active = false;
-      listener.then((unlisten) => unlisten?.());
-    };
+      .catch(() => setSetupCompleted(true));
   }, [pushNotice]);
 
   useWebView2RepaintPump();

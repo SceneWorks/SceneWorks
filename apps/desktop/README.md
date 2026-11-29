@@ -9,9 +9,8 @@ the SceneWorks API and runs generation on a native, platform-specific engine:
 - **Windows** runs on the native **candle / CUDA** engine (NVIDIA only).
 - **Linux** runs on the native **candle / CUDA** engine (NVIDIA x86_64 only).
 
-There is **no Python virtual environment**. The local workspace opens while the
-native generation engine is prepared. Windows and Linux package separate API and
-CUDA worker executables so the workspace can open without NVIDIA libraries.
+There is **no Python virtual environment**. Windows and Linux include a portable
+API so the workspace can open without NVIDIA libraries when GPU setup fails.
 
 > **Looking to run SceneWorks as a server instead?** See
 > [Desktop vs. server](#desktop-vs-server) below and the root
@@ -44,7 +43,7 @@ tracked separately in Shortcut epic 10386.
 | Requirement | Detail |
 | --- | --- |
 | OS | Windows 10 or 11 (64-bit) |
-| GPU | NVIDIA, CUDA-capable |
+| GPU for generation | NVIDIA, CUDA-capable |
 | Driver for generation | **576.02 or newer** |
 | VRAM | Per model class — see [VRAM by model](#vram-by-model). 12 GB runs most images; video and the larger image models want 24 GB+ |
 | Disk | ~3 GB for the bundled GPU runtime downloaded on first run, plus model weights (tens of GB depending on what you pull) |
@@ -60,7 +59,7 @@ older PTX, so recent NVIDIA architectures work with a current driver.
 | Supported distro baseline | **Ubuntu 22.04 LTS or Ubuntu 24.04 LTS** |
 | Best-effort distros | Fedora and Arch Linux (not release-gated; package names and WebKitGTK integration may differ) |
 | Webview | **WebKitGTK 4.1** (`libwebkit2gtk-4.1-0` on Ubuntu) with GTK 3 |
-| GPU | **NVIDIA/CUDA only** for v1; Ampere (sm_80) through Blackwell (sm_120) |
+| GPU for generation | **NVIDIA/CUDA only** for v1, Ampere (sm_80) through Blackwell (sm_120) |
 | CUDA build baseline | `CUDA_COMPUTE_CAP=80`; packaged kernels provide the forward-compatible coverage used through Blackwell. Turing (sm_75) is not built or validated |
 | Driver | **575.51.03 or newer** (checked before the first-run download) |
 | Host packages | WebKitGTK 4.1, GTK 3, GStreamer libav, and **FFmpeg** (required for generated-video finalization) |
@@ -217,9 +216,10 @@ dpkg-deb -f target/release/bundle/deb/*.deb Depends
 
 ## First run
 
-On first launch, choose your workspace paths to start the local API. The app opens
-while SceneWorks checks the GPU and prepares the generation worker. If GPU setup
-fails, SceneWorks shows the reason in the workspace. Local tools remain available.
+On first launch, choose your workspace paths. SceneWorks checks the GPU and
+prepares the generation worker before opening the workspace. If GPU setup fails,
+SceneWorks opens the workspace with local CPU tools and shows the reason GPU
+features are unavailable.
 
 ### Windows
 
@@ -489,9 +489,9 @@ in-app on the **Logs** screen.
 
 ### Common issues
 
-**Windows: "SceneWorks on Windows requires an NVIDIA (CUDA) GPU."**
-No NVIDIA GPU was detected. SceneWorks generation is CUDA-only on Windows — there
-is no CPU or AMD fallback. A supported NVIDIA GPU is required.
+**Windows: "GPU features on Windows require an NVIDIA (CUDA) GPU."**
+No supported NVIDIA GPU was detected. The local workspace remains available.
+Generation on Windows requires a supported NVIDIA GPU.
 
 **Windows: "requires NVIDIA driver 576.02 or newer."**
 Your driver is below the floor for the bundled CUDA 12.9 runtime. Update your
@@ -518,7 +518,7 @@ package, so install or update the driver and reboot instead. Offline machines ca
 copy a provisioned Linux runtime as described in
 [Offline / air-gapped install](docs/offline-install.md).
 
-**Linux: "requires an NVIDIA (CUDA) GPU."**
+**Linux: "GPU features on Linux require an NVIDIA (CUDA) GPU."**
 Linux v1 supports NVIDIA GPUs from Ampere through Blackwell with driver
 575.51.03 or newer. If `nvidia-smi` is missing or does not list the GPU, install
 or update the NVIDIA driver and restart SceneWorks. AMD/ROCm (epic 10386),

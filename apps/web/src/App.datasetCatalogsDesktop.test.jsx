@@ -61,7 +61,7 @@ describe("Dataset Catalogs desktop setup bypass", () => {
   it("opens the workspace and shows the GPU setup failure recorded before navigation", async () => {
     invoke.mockImplementation((command) => Promise.resolve(
       command === "get_storage_setup"
-        ? { setupCompleted: false, gpuSetupError: "No supported NVIDIA GPU was found." }
+        ? { setupCompleted: false, gpuSetupError: "GPU features unavailable. No supported NVIDIA GPU was found." }
         : null,
     ));
     root = createRoot(container);
@@ -74,28 +74,4 @@ describe("Dataset Catalogs desktop setup bypass", () => {
     );
   });
 
-  it("shows a GPU setup failure reported after startup without leaving the workspace", async () => {
-    let setupStatus;
-    const unlisten = vi.fn();
-    vi.stubGlobal("__TAURI__", {
-      event: {
-        listen: vi.fn(async (event, callback) => {
-          if (event === "setup-status") setupStatus = callback;
-          return unlisten;
-        }),
-      },
-    });
-    root = createRoot(container);
-    await act(async () => root.render(<App />));
-    await settle();
-
-    expect(container.textContent).toContain("No catalogs attached");
-    await act(async () => {
-      setupStatus({ payload: { phase: "gpu-unavailable", message: "GPU runtime download failed." } });
-    });
-    expect(container.textContent).toContain("No catalogs attached");
-    expect(container.querySelector('[role="alert"]')?.textContent).toContain(
-      "GPU features unavailable. GPU runtime download failed.",
-    );
-  });
 });
