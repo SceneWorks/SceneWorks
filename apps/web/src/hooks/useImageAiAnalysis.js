@@ -1,5 +1,6 @@
 import { useCallback, useEffect, useRef, useState } from "react";
 import { useAppStaticOptional } from "../context/AppContext.js";
+import { runImageAiAnalysis } from "../imageAiAnalysis.js";
 
 export function useImageAiAnalysis({ assetId, projectId, file, sourceName, enabled = true }) {
   const { activeProject, token } = useAppStaticOptional() ?? {};
@@ -30,8 +31,6 @@ export function useImageAiAnalysis({ assetId, projectId, file, sourceName, enabl
     const identity = { scope, source, sourceName };
     setRun({ ...identity, status: "running" });
     try {
-      const { runImageAiAnalysis } = await import("../imageAiAnalysis.js");
-      if (signal.aborted) return;
       const result = await runImageAiAnalysis({ projectId: scope, assetId, file, signal, token });
       if (!signal.aborted) setRun({ ...identity, status: "completed", result });
     } catch (error) {

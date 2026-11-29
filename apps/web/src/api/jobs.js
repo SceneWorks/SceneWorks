@@ -11,6 +11,8 @@ export const JOB_PATHS = Object.freeze({
   vectorPrompt: "/api/v1/image/vectorize/prompt/jobs", depth: "/api/v1/image/depth/jobs",
   refine: "/api/v1/prompts/refine", compareFaces: "/api/v1/face-likeness/compare",
   imageAiAnalysis: (projectId) => `/api/v1/projects/${encodeURIComponent(projectId)}/ai-analysis/jobs`,
+  cancelImageAiAnalysisSubmission: (projectId, requestId) =>
+    `/api/v1/projects/${encodeURIComponent(projectId)}/ai-analysis/submissions/${encodeURIComponent(requestId)}/cancel`,
 });
 export function submitJobRequest(path, token, options) {
   return apiFetch(path, token, options);

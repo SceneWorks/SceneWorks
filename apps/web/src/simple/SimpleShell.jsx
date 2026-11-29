@@ -2,7 +2,7 @@ import React, { useCallback, useEffect, useMemo, useRef, useState } from "react"
 import { Icon } from "../components/Icons.jsx";
 import { Logo } from "../components/Logo.jsx";
 import { ConfirmHost } from "../appConfirm.jsx";
-import { foldUpscaledAssetVariants, upscaledFromAssetId } from "../assetVariants.js";
+import { findFoldedAssetById, foldUpscaledAssetVariants } from "../assetVariants.js";
 import { useAppContext } from "../context/AppContext.js";
 import { assetCanRenderAsAudio } from "../components/assetMedia.jsx";
 import { lazyScreen } from "../components/LazyScreen.jsx";
@@ -329,9 +329,10 @@ export function SimpleShell({
     () => {
       if (!preview) return null;
       const asset = assets.find((item) => item.id === preview.id) ?? preview;
-      const originalId = upscaledFromAssetId(asset);
-      const original = originalId && assets.find((item) => item.id === originalId && !item.status?.trashed);
-      return original ? foldUpscaledAssetVariants([original, asset])[0] : asset;
+      const folded = foldUpscaledAssetVariants(assets.filter((item) => !item.status?.trashed));
+      const variants = findFoldedAssetById(folded, asset.id)?.variants;
+      // Preserve the launching member's identity for navigation and asset actions.
+      return variants ? { ...asset, variants } : asset;
     },
     [preview, assets],
   );

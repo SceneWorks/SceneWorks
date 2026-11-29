@@ -8,6 +8,15 @@ export const AI_ANALYSIS_INTERPRETATIONS = Object.freeze({
   inconclusive: "Inconclusive",
 });
 
+function analysisRequestId() {
+  // getRandomValues is also available when users open the web UI over LAN HTTP.
+  const bytes = crypto.getRandomValues(new Uint8Array(16));
+  bytes[6] = (bytes[6] & 0x0f) | 0x40;
+  bytes[8] = (bytes[8] & 0x3f) | 0x80;
+  const hex = Array.from(bytes, (byte) => byte.toString(16).padStart(2, "0")).join("");
+  return [hex.slice(0, 8), hex.slice(8, 12), hex.slice(12, 16), hex.slice(16, 20), hex.slice(20)].join("-");
+}
+
 function analysisResult({ id, result }, projectId) {
   const { score, interpretation, detectorVersion, diagnostics } = result ?? {};
   const diagnosticRoot = `${JOB_PATHS.imageAiAnalysis(projectId)}/${encodeURIComponent(id)}/diagnostics/`;
@@ -36,17 +45,23 @@ function analysisResult({ id, result }, projectId) {
 }
 
 export function runImageAiAnalysis({ projectId, assetId, file, signal, token }) {
+  const requestId = analysisRequestId();
   const body = new FormData();
   if (assetId) body.append("assetId", assetId);
   else body.append("file", file);
   return pollJobToCompletion({
-    createPath: JOB_PATHS.imageAiAnalysis(projectId),
+    createPath: `${JOB_PATHS.imageAiAnalysis(projectId)}?requestId=${requestId}`,
     body,
     deadlineMs: 300000,
     resolveResult: (job) => analysisResult(job, projectId),
     signal,
     token,
     cancelOnExit: true,
+    cancelBeforeReceipt: (cancelSignal) => apiFetch(
+      JOB_PATHS.cancelImageAiAnalysisSubmission(projectId, requestId),
+      token,
+      { method: "POST", signal: cancelSignal },
+    ),
     startError: "Could not start image analysis.",
     failureError: "Image analysis failed.",
     timeoutError: "Image analysis timed out.",

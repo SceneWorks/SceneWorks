@@ -8,7 +8,7 @@ import { useAppStatic } from "../context/AppContext.js";
 import { usePreviewArrowNavigation } from "../hooks/usePreviewArrowNavigation.js";
 import { usePreviewImageVariant } from "../hooks/usePreviewImageVariant.js";
 import { useImageAiAnalysis } from "../hooks/useImageAiAnalysis.js";
-import { ImageAiAnalysisSurface } from "../components/ImageAiAnalysisSurface.jsx";
+import { ImageAiAnalysisDialog } from "../components/ImageAiAnalysisDialog.jsx";
 import { SimpleAudioViewer } from "./simpleAudioParts.jsx";
 import { DownloadButton } from "./studioParts.jsx";
 
@@ -47,7 +47,7 @@ export function SimplePreview({
   position = null,
 }) {
   const { audioModels = [] } = useAppStatic();
-  const { displayedAsset, hasUpscaleVariants, variantMode, setVariantMode } = usePreviewImageVariant(asset);
+  const { displayedAsset, hasUpscaleVariants, variantMode, setVariantMode } = usePreviewImageVariant(asset, asset.id);
   const analysis = useImageAiAnalysis({
     assetId: assetCanRenderAsImage(displayedAsset) ? displayedAsset.id : null,
     projectId: displayedAsset.projectId,
@@ -222,7 +222,7 @@ export function SimplePreview({
         ) : null}
       </div>
     </div>
-    <ImageAiAnalysisSurface dialog={analysis.dialog} />
+    {analysis.dialog ? <ImageAiAnalysisDialog {...analysis.dialog} /> : null}
     </>
   );
 }

@@ -4,7 +4,7 @@ import { FullscreenPreview } from "./assetPanels.jsx";
 import { ImageEditor } from "../screens/ImageEditor.jsx";
 import { SimpleShell } from "../simple/SimpleShell.jsx";
 import { AppContext } from "../context/AppContext.js";
-import { click, mountRoot, unmountRoot } from "../testUtils/dom.js";
+import { click, mountRoot, setInput, unmountRoot } from "../testUtils/dom.js";
 
 vi.mock("react-konva", () => ({
   Stage: () => null,
@@ -19,6 +19,7 @@ vi.mock("react-konva", () => ({
 const projectId = "project-1";
 const detectorVersion = "detector-v1";
 const createPath = `/api/v1/projects/${projectId}/ai-analysis/jobs`;
+const submissionCancelPath = (requestId) => `/api/v1/projects/${projectId}/ai-analysis/submissions/${requestId}/cancel`;
 const artifact = (name) => `${createPath}/analysis-1/diagnostics/${name}`;
 const baseDiagnostics = {
   base: artifact("base"),
@@ -51,7 +52,6 @@ async function analyze(inside) {
   const trigger = button("Analyze for AI", inside);
   trigger.focus();
   await click(trigger);
-  await act(async () => vi.dynamicImportSettled());
   return trigger;
 }
 
@@ -81,8 +81,8 @@ describe("Analyze for AI", () => {
       return json({});
     });
     vi.stubGlobal("fetch", vi.fn((url, options) => {
-      const path = new URL(url).pathname;
-      calls.push({ path, ...options });
+      const { pathname: path, searchParams } = new URL(url);
+      calls.push({ path, searchParams, ...options });
       return endpoint(path, options);
     }));
     let serial = 0;
@@ -114,6 +114,20 @@ describe("Analyze for AI", () => {
 
   const submissions = () => calls.filter(({ path }) => path === createPath);
   const finishPoll = () => act(async () => vi.advanceTimersByTimeAsync(1000));
+
+  it("returns focus to the preview when analysis was opened from its context menu", async () => {
+    await render(<FullscreenPreview asset={pair} onClose={vi.fn()} />);
+    const preview = document.querySelector(".preview-modal");
+    const stage = preview.querySelector(".preview-modal-stage");
+    await act(async () => stage.dispatchEvent(new MouseEvent("contextmenu", { bubbles: true })));
+    const menuButton = button("Analyze for AI", preview.querySelector('[role="menu"]'));
+    menuButton.focus();
+    await click(menuButton);
+    expect(document.activeElement).toBe(dialog());
+    await click(button("Cancel analysis", dialog()));
+    expect(dialog()).toBeNull();
+    expect(document.activeElement).toBe(preview);
+  });
 
   it("analyzes the exact fullscreen variant and passes that variant to Image Editor", async () => {
     const onEditImage = vi.fn();
@@ -177,6 +191,32 @@ describe("Analyze for AI", () => {
     await click(button("FFT spectrum", dialog()));
     expect(dialog().querySelectorAll(".image-ai-diagnostic-image img")).toHaveLength(1);
     expect(revokeUrl).toHaveBeenCalled();
+  });
+
+  it("opens a search result on the original while keeping its live upscaled counterpart and navigation", async () => {
+    const other = { ...original, id: "other", displayName: "Original plate proof", createdAt: "2026-10-03" };
+    await render(<SimpleShell requestedScreen="assets" />, {
+      assets: [{ ...original, createdAt: "2026-10-01" }, upscaled, other], assetsReady: true,
+    });
+    await act(async () => setInput(container.querySelector('[aria-label="Search assets"]'), "Original plate"));
+    expect(container.querySelector('.su-asset[title="Upscaled plate"]')).toBeNull();
+    await click(container.querySelector('.su-asset[title="Original plate"]'));
+
+    const preview = container.querySelector(".su-preview");
+    expect(preview.querySelector(".su-preview-position").textContent.trim()).toMatch(/\/ 2$/);
+    expect(button("Original", preview).getAttribute("aria-pressed")).toBe("true");
+    expect(preview.querySelector(".su-preview-stage img").src).toContain("plate.jpg");
+    await analyze(preview);
+    expect(submissions()[0].body.get("assetId")).toBe(original.id);
+    await click(button("Cancel analysis", dialog()));
+    await click(button("Upscaled", preview));
+    await analyze(preview);
+    expect(submissions()[1].body.get("assetId")).toBe(upscaled.id);
+    await click(button("Cancel analysis", dialog()));
+
+    const navigation = [...preview.querySelectorAll(".su-preview-nav")].find((control) => !control.disabled);
+    await click(navigation);
+    expect(preview.querySelector(".su-preview-head strong").textContent).toBe(other.displayName);
   });
 
   it("submits the original uploaded JPEG even when the Image Editor builds a smaller PNG proxy", async () => {
@@ -262,10 +302,43 @@ describe("Analyze for AI", () => {
     expect(dialog()).not.toBeNull();
     await render(<FullscreenPreview asset={original} onClose={vi.fn()} />);
     expect(dialog()).toBeNull();
+    const submission = submissions()[0];
+    const requestId = submission.searchParams.get("requestId");
+    expect(requestId).toMatch(/^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/);
+    expect(submission.signal.aborted).toBe(true);
+    expect(calls.find(({ path }) => path === submissionCancelPath(requestId)).signal.aborted).toBe(false);
     await act(async () => finishEnqueue(json({ id: "analysis-1" }, 201)));
     expect(calls.find(({ path }) => path === "/api/v1/jobs/analysis-1/cancel").method).toBe("POST");
     expect(calls.some(({ path }) => path === "/api/v1/jobs/analysis-1")).toBe(false);
     expect(dialog()).toBeNull();
+  });
+
+  it.each(["submission", "poll"])("bounds a stalled %s and sends the matching cancellation", async (stalled) => {
+    endpoint.mockImplementation(async (path) => {
+      if (path.endsWith("/cancel")) return json({ status: "canceled" });
+      if (path === createPath && stalled === "poll") {
+        // Spending most of the budget on the POST must leave only the remainder for polling.
+        return new Promise((resolve) => window.setTimeout(() => resolve(json({ id: "analysis-1" }, 201)), 250000));
+      }
+      return new Promise(() => {});
+    });
+    await render(<FullscreenPreview asset={pair} onClose={vi.fn()} />);
+    await analyze(document.querySelector(".preview-modal"));
+    expect(dialog().textContent).toContain("Analyzing image");
+    await act(async () => vi.advanceTimersByTimeAsync(300000));
+
+    const submission = submissions()[0];
+    const poll = calls.find(({ path }) => path === "/api/v1/jobs/analysis-1");
+    expect(submission.signal.aborted).toBe(true);
+    const cancelPath = stalled === "poll"
+      ? "/api/v1/jobs/analysis-1/cancel"
+      : submissionCancelPath(submission.searchParams.get("requestId"));
+    expect(poll?.signal.aborted).toBe(stalled === "poll" ? true : undefined);
+    const cancellation = calls.find(({ path }) => path === cancelPath);
+    expect(cancellation.method).toBe("POST");
+    expect(cancellation.signal.aborted).toBe(false);
+    expect(dialog().querySelector('[role="alert"]').textContent).toContain("Image analysis timed out.");
+    expect(button("Try again", dialog())).toBeDefined();
   });
 
   it("keeps the current result when a previous selection answers late", async () => {

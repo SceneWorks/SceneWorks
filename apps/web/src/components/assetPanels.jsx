@@ -14,7 +14,7 @@ import { isDesktop, isPageFullscreen, setViewerFullscreen } from "../runtime.js"
 import { usePreviewArrowNavigation } from "../hooks/usePreviewArrowNavigation.js";
 import { usePreviewImageVariant } from "../hooks/usePreviewImageVariant.js";
 import { useImageAiAnalysis } from "../hooks/useImageAiAnalysis.js";
-import { ImageAiAnalysisSurface } from "./ImageAiAnalysisSurface.jsx";
+import { ImageAiAnalysisDialog } from "./ImageAiAnalysisDialog.jsx";
 import {
   AssetMedia,
   AssetThumbnail,
@@ -1262,7 +1262,11 @@ function FullscreenPreviewComponent({
         { key: "save-as", label: "Save As…", onSelect: () => saveAssetAs(displayedAsset) },
       ];
       if (canAnalyze) {
-        items.push({ key: "analyze-ai", label: "Analyze for AI", onSelect: analyze });
+        items.push({ key: "analyze-ai", label: "Analyze for AI", onSelect: () => {
+          // The menu row unmounts when selected. The preview remains available for focus restore.
+          stageRef.current?.closest('[role="dialog"]')?.focus({ preventScroll: true });
+          analyze();
+        } });
       }
       // sc-15953: a copy with the embedded recipe removed, for sharing an image without the
       // prompt that made it. Offered only for PNGs, the one format the envelope rides in. The
@@ -1568,7 +1572,7 @@ function FullscreenPreviewComponent({
           </div>
         </footer>
     </Modal>
-    <ImageAiAnalysisSurface dialog={analysisDialog} />
+    {analysisDialog ? <ImageAiAnalysisDialog {...analysisDialog} /> : null}
     </>
   );
 }

@@ -80,6 +80,37 @@ describe("lazyScreen", () => {
 });
 
 describe("lazyInteraction", () => {
+  it("keeps a loading preview in a closable portal focused away from the page", async () => {
+    let completeImport;
+    const importComponent = vi.fn(() => new Promise((resolve) => { completeImport = resolve; }));
+    const onClose = vi.fn();
+    const Preview = lazyInteraction(importComponent, "ExamplePreview", "Asset preview", { modal: true });
+    const container = await render(<Preview onClose={onClose} />);
+    const dialog = document.body.querySelector('[role="dialog"]');
+
+    expect(container.contains(dialog)).toBe(false);
+    expect(dialog.querySelector('[role="status"]').textContent).toContain("Loading Asset preview");
+    expect(document.activeElement).toBe(dialog);
+    await act(async () => dialog.dispatchEvent(new KeyboardEvent("keydown", { key: "Escape", bubbles: true })));
+    expect(onClose).toHaveBeenCalledTimes(1);
+    await act(async () => completeImport({ ExamplePreview: () => null }));
+  });
+
+  it("offers retry and close in the modal after a preview import fails", async () => {
+    const importComponent = vi.fn()
+      .mockRejectedValueOnce(new Error("chunk unavailable"))
+      .mockResolvedValueOnce({ ExamplePreview: () => <p>loaded after retry</p> });
+    const Preview = lazyInteraction(importComponent, "ExamplePreview", "Asset preview", { modal: true });
+    const container = await render(<Preview onClose={vi.fn()} />);
+    const dialog = document.body.querySelector('[role="dialog"]');
+
+    expect(dialog.querySelector('[role="alert"]').textContent).toContain("Asset preview could not be loaded");
+    const retry = [...dialog.querySelectorAll("button")].find((control) => control.textContent === "Try again");
+    await act(async () => retry.click());
+    expect(importComponent).toHaveBeenCalledTimes(2);
+    expect(container.textContent).toContain("loaded after retry");
+  });
+
   it("announces a failed import and retries with a fresh lazy payload", async () => {
     const importComponent = vi
       .fn()

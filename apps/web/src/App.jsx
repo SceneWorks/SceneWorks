@@ -121,6 +121,7 @@ const FullscreenPreview = lazyInteraction(
   () => import("./components/assetPanels.jsx"),
   "FullscreenPreview",
   "Asset preview",
+  { modal: true },
 );
 const ImageStudio = lazyScreen(
   () => import("./screens/ImageStudio.jsx"),

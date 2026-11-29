@@ -1,7 +1,7 @@
 import { usePageLeaveGuard } from "../hooks/usePageLeaveGuard.js";
 import { useMediaTicket } from "../hooks/useMediaTicket.js";
 import { useImageAiAnalysis } from "../hooks/useImageAiAnalysis.js";
-import { ImageAiAnalysisSurface } from "../components/ImageAiAnalysisSurface.jsx";
+import { ImageAiAnalysisDialog } from "../components/ImageAiAnalysisDialog.jsx";
 import {
   useMoveToolPanel,
   useTransformToolPanel,
@@ -3000,7 +3000,7 @@ export function ImageEditor() {
             document.body,
           )
         : null}
-      <ImageAiAnalysisSurface dialog={analysis.dialog} />
+      {analysis.dialog ? <ImageAiAnalysisDialog {...analysis.dialog} /> : null}
     </section>
   );
 }
