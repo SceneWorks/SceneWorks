@@ -1,11 +1,14 @@
 import { useDialogFocus } from "../components/Modal.jsx";
 import React, { useEffect, useMemo, useRef } from "react";
 import { Icon } from "../components/Icons.jsx";
-import { AssetMedia, assetCanRenderAsAudio, assetCanRenderAsVideo } from "../components/assetMedia.jsx";
+import { AssetMedia, assetCanRenderAsAudio, assetCanRenderAsImage, assetCanRenderAsVideo } from "../components/assetMedia.jsx";
 import { useAudioTakePlayer } from "../components/audioTakeParts.jsx";
 import { audioAssetMetaLine, audioAssetRunGroups } from "../audioTakes.js";
 import { useAppStatic } from "../context/AppContext.js";
 import { usePreviewArrowNavigation } from "../hooks/usePreviewArrowNavigation.js";
+import { usePreviewImageVariant } from "../hooks/usePreviewImageVariant.js";
+import { useImageAiAnalysis } from "../hooks/useImageAiAnalysis.js";
+import { ImageAiAnalysisSurface } from "../components/ImageAiAnalysisSurface.jsx";
 import { SimpleAudioViewer } from "./simpleAudioParts.jsx";
 import { DownloadButton } from "./studioParts.jsx";
 
@@ -44,6 +47,12 @@ export function SimplePreview({
   position = null,
 }) {
   const { audioModels = [] } = useAppStatic();
+  const { displayedAsset, hasUpscaleVariants, variantMode, setVariantMode } = usePreviewImageVariant(asset);
+  const analysis = useImageAiAnalysis({
+    assetId: assetCanRenderAsImage(displayedAsset) ? displayedAsset.id : null,
+    projectId: displayedAsset.projectId,
+    sourceName: displayedAsset.displayName,
+  });
   const audio = assetCanRenderAsAudio(asset);
   const title = assetCanRenderAsVideo(asset) ? "Clip" : audio ? "Audio" : "Image";
   const favorite = Boolean(asset.status?.favorite);
@@ -85,7 +94,7 @@ export function SimplePreview({
   const goPrevious = previousAsset && onNavigate ? () => onNavigate(previousAsset) : null;
   const goNext = nextAsset && onNavigate ? () => onNavigate(nextAsset) : null;
   const rootRef = useRef(null);
-  usePreviewArrowNavigation({ rootRef, onPrevious: goPrevious, onNext: goNext });
+  usePreviewArrowNavigation({ rootRef, enabled: !analysis.dialog, onPrevious: goPrevious, onNext: goNext });
 
   const onKeyDown = useDialogFocus(rootRef, onClose);
 
@@ -117,6 +126,7 @@ export function SimplePreview({
   const navigable = Boolean(previousAsset || nextAsset);
 
   return (
+    <>
     <div aria-label={`${title} preview`} aria-modal="true" className="su-preview" onKeyDown={onKeyDown} ref={rootRef} role="dialog" tabIndex={-1}>
       <div className="su-preview-head">
         <button aria-label="Close preview" className="su-preview-close" onClick={onClose} type="button">
@@ -145,7 +155,7 @@ export function SimplePreview({
             run={run}
           />
         ) : (
-          <AssetMedia asset={asset} />
+          <AssetMedia asset={displayedAsset} />
         )}
         {navigable ? (
           <>
@@ -171,6 +181,16 @@ export function SimplePreview({
         ) : null}
       </div>
       <div className="su-preview-actions">
+        {hasUpscaleVariants ? (
+          <div className="segmented-control compact-segment" role="group" aria-label="Image variant">
+            <button aria-pressed={variantMode === "original"} className={variantMode === "original" ? "active" : ""} onClick={() => setVariantMode("original")} type="button">
+              Original
+            </button>
+            <button aria-pressed={variantMode === "upscaled"} className={variantMode === "upscaled" ? "active" : ""} onClick={() => setVariantMode("upscaled")} type="button">
+              Upscaled
+            </button>
+          </div>
+        ) : null}
         {audio ? (
           phone && onSendToVideo ? (
             <button className="su-preview-primary" onClick={() => onSendToVideo(asset)} type="button">
@@ -179,7 +199,7 @@ export function SimplePreview({
             </button>
           ) : null
         ) : (
-          <button className="su-preview-primary" onClick={() => onUseAsReference(asset)} type="button">
+          <button className="su-preview-primary" onClick={() => onUseAsReference(displayedAsset)} type="button">
             <Icon.Image size={16} />
             Use as reference
           </button>
@@ -189,13 +209,20 @@ export function SimplePreview({
             <Icon.Star filled={favorite} size={15} />
             {favorite ? "Favorited" : "Favorite"}
           </button>
-          <DownloadButton asset={asset} className="" label="Download" />
+          <DownloadButton asset={displayedAsset} className="" label="Download" />
           <button className="danger" onClick={() => onDelete(asset)} type="button">
             <Icon.Trash size={15} />
             Delete
           </button>
         </div>
+        {analysis.available ? (
+          <div className="su-preview-row">
+            <button onClick={analysis.start} type="button">Analyze for AI</button>
+          </div>
+        ) : null}
       </div>
     </div>
+    <ImageAiAnalysisSurface dialog={analysis.dialog} />
+    </>
   );
 }

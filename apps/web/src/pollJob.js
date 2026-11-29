@@ -53,28 +53,41 @@ export async function pollJobToCompletion({
   startError,
   failureError,
   timeoutError,
+  cancelOnExit = false,
 }) {
+  signal?.throwIfAborted();
   const created = await submitJobRequest(createPath, token, {
     method: "POST",
-    signal,
-    body: JSON.stringify(body),
+    // Keep the enqueue receipt when the caller owns cancellation: if the user
+    // closes mid-POST, we still need the ID to cancel the server-side job.
+    signal: cancelOnExit ? undefined : signal,
+    body: body instanceof FormData ? body : JSON.stringify(body),
   });
   const jobId = created?.id;
   if (!jobId) {
     throw new Error(startError);
   }
-  const deadline = Date.now() + deadlineMs;
-  while (Date.now() < deadline) {
-    await abortableDelay(1000, signal);
-    const job = await jobsApi.item(jobId, token, { signal });
-    if (job.status === "completed") {
-      return resolveResult(job);
+  let terminal = false;
+  try {
+    const deadline = Date.now() + deadlineMs;
+    while (Date.now() < deadline) {
+      await abortableDelay(1000, signal);
+      const job = await jobsApi.item(jobId, token, { signal });
+      if (job.status === "completed") {
+        terminal = true;
+        return resolveResult(job);
+      }
+      if (errorStatuses.has(job.status)) {
+        terminal = true;
+        // `error` carries the cause. The job's status line can be a generic "… failed."
+        throw new Error(job.error || job.message || failureError);
+      }
     }
-    if (errorStatuses.has(job.status)) {
-      // `error` is the failure's reason; `message` is the job's status line, which for a failed
-      // utility job is only a generic "… failed." (the reason would otherwise never reach the UI).
-      throw new Error(job.error || job.message || failureError);
+    throw new Error(timeoutError);
+  } finally {
+    if (cancelOnExit && !terminal) {
+      // Best effort: the job can settle between the last poll and cancellation.
+      jobsApi.cancel(jobId, token, { method: "POST" }).catch(() => {});
     }
   }
-  throw new Error(timeoutError);
 }

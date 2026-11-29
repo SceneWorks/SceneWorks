@@ -98,6 +98,7 @@ const JOB_TYPE_CHIP = {
   image_edit: "Generate Image",
   image_vqa: "Generate Image",
   image_interleave: "Generate Image",
+  image_ai_analysis: "Analyze for AI",
   video_generate: "Generate Video",
   video_extend: "Generate Video",
   video_bridge: "Generate Video",

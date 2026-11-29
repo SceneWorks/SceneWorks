@@ -32,7 +32,6 @@ import { lazyInteraction, lazyScreen } from "./components/LazyScreen.jsx";
 import { AccessGate } from "./components/AccessGate.jsx";
 import { Logo } from "./components/Logo.jsx";
 import { StatusDot } from "./components/StatusDot.jsx";
-import { FullscreenPreview } from "./components/assetPanels.jsx";
 import { isLibraryAsset, terminalStatuses } from "./constants.js";
 import { isEditorJob } from "./jobTypes.js";
 
@@ -117,6 +116,11 @@ const LibraryScreen = lazyScreen(
   () => import("./screens/LibraryScreen.jsx"),
   "LibraryScreen",
   "Assets",
+);
+const FullscreenPreview = lazyInteraction(
+  () => import("./components/assetPanels.jsx"),
+  "FullscreenPreview",
+  "Asset preview",
 );
 const ImageStudio = lazyScreen(
   () => import("./screens/ImageStudio.jsx"),

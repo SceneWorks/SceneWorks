@@ -1,5 +1,7 @@
 import { usePageLeaveGuard } from "../hooks/usePageLeaveGuard.js";
 import { useMediaTicket } from "../hooks/useMediaTicket.js";
+import { useImageAiAnalysis } from "../hooks/useImageAiAnalysis.js";
+import { ImageAiAnalysisSurface } from "../components/ImageAiAnalysisSurface.jsx";
 import {
   useMoveToolPanel,
   useTransformToolPanel,
@@ -256,6 +258,13 @@ export function ImageEditor() {
   // Each live layer owns its decoded `image` + `objectUrl` (revoked on eviction).
   const [working, setWorking] = useState(null);
   const [status, setStatus] = useState({ loading: false, error: "" });
+  const analysis = useImageAiAnalysis({
+    assetId: working?.source?.assetId,
+    projectId: working?.source?.projectId ?? activeProject?.id,
+    file: working?.source?.originalUpload,
+    sourceName: working?.source?.name,
+    enabled: screenActive && !status.loading,
+  });
   const [pickerOpen, setPickerOpen] = useState(false);
   const [view, setView] = useState({ scale: 1, x: 0, y: 0 });
   const launchAttemptRef = useRef(null);
@@ -902,7 +911,7 @@ export function ImageEditor() {
     // shortcut on the active flag — a backgrounded editor must never undo/redo, delete a
     // box, switch tools, or toggle the reference in response to keys meant for the visible
     // screen (sc-13589). The handler is refreshed after each commit, so `screenActive` is current.
-    if (!screenActive) return;
+    if (!screenActive || analysis.dialog) return;
     const tag = event.target?.tagName;
     if (tag === "INPUT" || tag === "TEXTAREA" || tag === "SELECT" || event.target?.isContentEditable) return;
 
@@ -994,6 +1003,8 @@ export function ImageEditor() {
 
   const openFromBlob = useCallback(
     async (blob, source, generation = invalidateOpen()) => {
+      // Keep the incoming file by reference before decoding or preparing a canvas proxy.
+      const originalUpload = source?.kind === "upload" ? blob : undefined;
       const isCurrent = () => mountedRef.current && generation === openGeneration.current;
       const controller = openController.current ?? new AbortController();
       openController.current = controller;
@@ -1024,6 +1035,7 @@ export function ImageEditor() {
         setEditTransparentChoice(null);
         const preparedSource = {
           ...source,
+          ...(originalUpload ? { originalUpload } : null),
           ...(prepared.downscaled ? { editorDownscaled: prepared.downscaled } : null),
           ...(opened ? { originalExport: { ...opened, installedBlob: prepared.blob } } : null),
         };
@@ -1072,6 +1084,7 @@ export function ImageEditor() {
         await openFromBlob(blob, {
           kind: "asset",
           assetId: asset.id,
+          projectId: asset.projectId,
           name: asset.displayName ?? asset.id,
         }, generation);
       } catch (err) {
@@ -2318,6 +2331,11 @@ export function ImageEditor() {
             Source
           </button>
         ) : null}
+        {analysis.available ? (
+          <button className="ie-btn sm ghost" onClick={analysis.start} type="button">
+            Analyze for AI
+          </button>
+        ) : null}
         <button
           aria-pressed={shortcutsOpen}
           className="ie-btn icon sm ghost"
@@ -2982,6 +3000,7 @@ export function ImageEditor() {
             document.body,
           )
         : null}
+      <ImageAiAnalysisSurface dialog={analysis.dialog} />
     </section>
   );
 }
