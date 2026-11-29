@@ -1364,6 +1364,9 @@ def test_ordinary_full_owned_job_captures_bind_the_hosted_plan_and_real_job(tmp_
         else:
             claim["release_utilization_percent"] = [1] * 5
         activity["sample_count"] = len(activity["samples"])
+        if gpu1:
+            for sample in claim["admission_background_activity"]["samples"]:
+                sample["selected_card"]["utilization_percent"] = 1
     result = project()
     assert result["accepted"] is True and "recovery_certificate_sha256" not in result
     assert result["bounds"].get("device_interval") == (
@@ -1407,8 +1410,9 @@ def test_ordinary_full_owned_job_captures_bind_the_hosted_plan_and_real_job(tmp_
             released = claim["release_background_activity"]["samples"]
             gpu1_cases += [
                 (released[0]["selected_card"], "used_mib", 901),
-                # The idle level must come from stable, idle admission samples.
-                (admitted[0]["selected_card"], "utilization_percent", 3),
+                # Shared admission records diagnostic utilization in its valid range.
+                # Quiet release requires admission at zero utilization.
+                (admitted[0]["selected_card"], "utilization_percent", 101 if shared_release else 3),
                 (admitted[0]["selected_card"], "used_mib", 900 + 65),
             ]
     for target, field, invalid in gpu1_cases + [
@@ -1534,6 +1538,40 @@ def test_original_candle_count_two_only_allows_bounded_display_bookkeeping():
     claim["owned_execution_completion"]["job_member_pids"] = [guard["pid"]]
     with pytest.raises(ValueError, match="owned Job completion"):
         release(2048, original=True)
+
+
+def test_shared_headroom_release_replays_diagnostic_admission_utilization():
+    guard, claim, _, _ = completed_job_fixture(tied=True, uuid=GPU1)
+    admitted = [
+        {"selected_card": {"index": 1, "used_mib": 990, "utilization_percent": utilization}}
+        for utilization in [1, 1, 1, 1, 0]
+    ]
+    claim["admission_background_activity"] = {"samples": admitted}
+    for sample in claim["release_background_activity"]["samples"]:
+        sample["selected_card"].update(used_mib=990, free_mib=97887 - 990)
+
+    def release(*, quiet=False):
+        tool["validate_job_release"](guard, claim, "owned-job-completion", require_quiet=quiet)
+
+    release()
+    with pytest.raises(ValueError, match="activity policy"):
+        release(quiet=True)
+    for field, value in [
+        ("utilization_percent", True),
+        ("utilization_percent", -1),
+        ("utilization_percent", 101),
+        ("index", 0),
+        ("used_mib", 990 + tool["IDLE_SPREAD_MIB"] + 1),
+    ]:
+        card = admitted[0]["selected_card"]
+        previous, card[field] = card[field], value
+        with pytest.raises(ValueError):
+            release()
+        card[field] = previous
+    claim["activity_profile"] = "other-profile"
+    claim["release_background_activity"]["activity_profile"] = claim["activity_profile"]
+    with pytest.raises(ValueError, match="activity policy"):
+        release()
 
 
 @pytest.mark.parametrize("phase", ["admission", "release"])

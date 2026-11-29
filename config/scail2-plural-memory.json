@@ -208,10 +208,10 @@
     "runtime": "26A434"
   },
   {
-    "accepted": true,
-    "artifact_id": 15045158396,
+    "accepted": false,
+    "artifact_id": 15286332977,
     "axes": {
-      "artifact_sha256": "12797ce47292a81e57034ea2c29d07fd6dd7a3eace3385baa616c3c30078c0c1",
+      "artifact_sha256": "07b97210d192459c6e29a60810a9611b29c4794532b8f160853ba871631fac19",
       "artifact_tier": "q4",
       "backend": "cuda",
       "classifier_free_guidance": true,
@@ -260,47 +260,49 @@
     },
     "bounds": {
       "capture_adapter": {
-        "cuda_uuid": "GPU-b1a31911-c7b4-2901-3d8b-9a62e228bfc0",
-        "luid": "luid_0x00000000_0x0001f607",
+        "cuda_uuid": "GPU-e4b79931-7be6-f216-460a-f5405cfafffe",
+        "luid": "luid_0x00000000_0x0001e268",
         "node_mask": 1
       },
       "device": {
         "basis": "measured_aggregate",
-        "classified_peak_bytes": 56141807616,
+        "classified_peak_bytes": 55682531328,
         "co_live_extra_bytes": 0,
         "observed_peak_bytes": 54995714048,
-        "review_sha256": "bffba60015e07758d77e5bc67c3535d2c0597467d59e4b8160b13699179ec9de",
-        "uncertainty_allowance_bytes": 15168815104
+        "review_sha256": "6a8dc9124dc7b939e27740ec2231a19b5e3d74b3aef262f7a5d6698c5e01783b",
+        "uncertainty_allowance_bytes": 15435157504
       },
+      "device_interval": "load_through_completed_rgb",
       "device_total_mib": 97887,
       "host": {
         "basis": "measured_aggregate",
-        "classified_peak_bytes": 57395253248,
+        "classified_peak_bytes": 57418547200,
         "co_live_extra_bytes": 0,
-        "observed_peak_bytes": 57302978560,
-        "review_sha256": "bffba60015e07758d77e5bc67c3535d2c0597467d59e4b8160b13699179ec9de",
+        "observed_peak_bytes": 57326272512,
+        "review_sha256": "6a8dc9124dc7b939e27740ec2231a19b5e3d74b3aef262f7a5d6698c5e01783b",
         "uncertainty_allowance_bytes": 77594624
       },
       "measurement": "windows_job_and_wddm"
     },
+    "count_accepted": true,
     "device": "NVIDIA RTX PRO 6000 Blackwell Max-Q Workstation Edition",
     "guard_exit_code": 0,
-    "guard_policy_sha256": "b926e29b33d3feced10c5a2a6484aca81f82e0d8a82bb2312baf1243afd1c3ba",
-    "inference_revision": "8754126942f51043f5d5b803cf69e8e32bff857f",
+    "guard_policy_sha256": "6a95297d90d0cb30de1d539203d01fa25644ed7413cbc3b7e06b08c710f342d9",
+    "inference_revision": "d7f6cbabb41cccb1718d898dc7620248d168dffc",
     "platform": "windows",
     "post_execution_verified": true,
     "prompt_tokens": [
       512,
       512
     ],
-    "receipt_sha256": "c9ff1438de4c37fcff6300a277c72c3449af5f42d5e22be208f65ac5a4b4ed47",
+    "receipt_sha256": "8ad25202a879d59fd8144589b808c150652fb0d4c3c54905d9b12a4c1c05db57",
     "runtime": "596.36"
   },
   {
-    "accepted": true,
-    "artifact_id": 15045158396,
+    "accepted": false,
+    "artifact_id": 15286332977,
     "axes": {
-      "artifact_sha256": "12797ce47292a81e57034ea2c29d07fd6dd7a3eace3385baa616c3c30078c0c1",
+      "artifact_sha256": "07b97210d192459c6e29a60810a9611b29c4794532b8f160853ba871631fac19",
       "artifact_tier": "q4",
       "backend": "cuda",
       "classifier_free_guidance": true,
@@ -349,48 +351,48 @@
     },
     "bounds": {
       "capture_adapter": {
-        "cuda_uuid": "GPU-b1a31911-c7b4-2901-3d8b-9a62e228bfc0",
-        "luid": "luid_0x00000000_0x0001f607",
+        "cuda_uuid": "GPU-e4b79931-7be6-f216-460a-f5405cfafffe",
+        "luid": "luid_0x00000000_0x0001e268",
         "node_mask": 1
       },
       "device": {
         "basis": "measured_aggregate",
-        "classified_peak_bytes": 56008708096,
+        "classified_peak_bytes": 56006541312,
         "co_live_extra_bytes": 0,
-        "observed_peak_bytes": 55364812800,
-        "review_sha256": "662d6cf73a9a3de5c5febb87bd34236a7e8adb42bc53c5207cb3af0408d2484b",
-        "uncertainty_allowance_bytes": 15537917952
+        "observed_peak_bytes": 55331258368,
+        "review_sha256": "ca59e3cd01346d3abe2be0a3915de9b1b2e25fddac991d690adc467a38fc6657",
+        "uncertainty_allowance_bytes": 15778971648
       },
-      "device_interval": "load_through_completed_rgb",
       "device_total_mib": 97887,
       "host": {
         "basis": "measured_aggregate",
-        "classified_peak_bytes": 57764171776,
+        "classified_peak_bytes": 57731719168,
         "co_live_extra_bytes": 0,
-        "observed_peak_bytes": 57671897088,
-        "review_sha256": "662d6cf73a9a3de5c5febb87bd34236a7e8adb42bc53c5207cb3af0408d2484b",
+        "observed_peak_bytes": 57639444480,
+        "review_sha256": "ca59e3cd01346d3abe2be0a3915de9b1b2e25fddac991d690adc467a38fc6657",
         "uncertainty_allowance_bytes": 77594624
       },
       "measurement": "windows_job_and_wddm"
     },
+    "count_accepted": true,
     "device": "NVIDIA RTX PRO 6000 Blackwell Max-Q Workstation Edition",
     "guard_exit_code": 0,
-    "guard_policy_sha256": "b926e29b33d3feced10c5a2a6484aca81f82e0d8a82bb2312baf1243afd1c3ba",
-    "inference_revision": "8754126942f51043f5d5b803cf69e8e32bff857f",
+    "guard_policy_sha256": "6a95297d90d0cb30de1d539203d01fa25644ed7413cbc3b7e06b08c710f342d9",
+    "inference_revision": "d7f6cbabb41cccb1718d898dc7620248d168dffc",
     "platform": "windows",
     "post_execution_verified": true,
     "prompt_tokens": [
       512,
       512
     ],
-    "receipt_sha256": "c9ff1438de4c37fcff6300a277c72c3449af5f42d5e22be208f65ac5a4b4ed47",
+    "receipt_sha256": "8ad25202a879d59fd8144589b808c150652fb0d4c3c54905d9b12a4c1c05db57",
     "runtime": "596.36"
   },
   {
-    "accepted": true,
-    "artifact_id": 15045158396,
+    "accepted": false,
+    "artifact_id": 15286332977,
     "axes": {
-      "artifact_sha256": "12797ce47292a81e57034ea2c29d07fd6dd7a3eace3385baa616c3c30078c0c1",
+      "artifact_sha256": "07b97210d192459c6e29a60810a9611b29c4794532b8f160853ba871631fac19",
       "artifact_tier": "q4",
       "backend": "cuda",
       "classifier_free_guidance": true,
@@ -439,47 +441,48 @@
     },
     "bounds": {
       "capture_adapter": {
-        "cuda_uuid": "GPU-b1a31911-c7b4-2901-3d8b-9a62e228bfc0",
-        "luid": "luid_0x00000000_0x0001f607",
+        "cuda_uuid": "GPU-e4b79931-7be6-f216-460a-f5405cfafffe",
+        "luid": "luid_0x00000000_0x0001e268",
         "node_mask": 1
       },
       "device": {
         "basis": "measured_aggregate",
-        "classified_peak_bytes": 63908610048,
+        "classified_peak_bytes": 56391368704,
         "co_live_extra_bytes": 0,
         "observed_peak_bytes": 55700357120,
-        "review_sha256": "908783d03e37869f0dbdca72a94a95730b25951a1427e5fb62c3d10609b9931a",
-        "uncertainty_allowance_bytes": 15873462272
+        "review_sha256": "bf45b9b6eeb1b0d47765df7f783dea84814693163ea138d7a4e34b54aa3a93e4",
+        "uncertainty_allowance_bytes": 16139804672
       },
       "device_total_mib": 97887,
       "host": {
         "basis": "measured_aggregate",
-        "classified_peak_bytes": 58104614912,
+        "classified_peak_bytes": 58128379904,
         "co_live_extra_bytes": 0,
-        "observed_peak_bytes": 58012340224,
-        "review_sha256": "908783d03e37869f0dbdca72a94a95730b25951a1427e5fb62c3d10609b9931a",
+        "observed_peak_bytes": 58036105216,
+        "review_sha256": "bf45b9b6eeb1b0d47765df7f783dea84814693163ea138d7a4e34b54aa3a93e4",
         "uncertainty_allowance_bytes": 77594624
       },
       "measurement": "windows_job_and_wddm"
     },
+    "count_accepted": true,
     "device": "NVIDIA RTX PRO 6000 Blackwell Max-Q Workstation Edition",
     "guard_exit_code": 0,
-    "guard_policy_sha256": "b926e29b33d3feced10c5a2a6484aca81f82e0d8a82bb2312baf1243afd1c3ba",
-    "inference_revision": "8754126942f51043f5d5b803cf69e8e32bff857f",
+    "guard_policy_sha256": "6a95297d90d0cb30de1d539203d01fa25644ed7413cbc3b7e06b08c710f342d9",
+    "inference_revision": "d7f6cbabb41cccb1718d898dc7620248d168dffc",
     "platform": "windows",
     "post_execution_verified": true,
     "prompt_tokens": [
       512,
       512
     ],
-    "receipt_sha256": "c9ff1438de4c37fcff6300a277c72c3449af5f42d5e22be208f65ac5a4b4ed47",
+    "receipt_sha256": "8ad25202a879d59fd8144589b808c150652fb0d4c3c54905d9b12a4c1c05db57",
     "runtime": "596.36"
   },
   {
-    "accepted": true,
-    "artifact_id": 15045158396,
+    "accepted": false,
+    "artifact_id": 15286332977,
     "axes": {
-      "artifact_sha256": "12797ce47292a81e57034ea2c29d07fd6dd7a3eace3385baa616c3c30078c0c1",
+      "artifact_sha256": "07b97210d192459c6e29a60810a9611b29c4794532b8f160853ba871631fac19",
       "artifact_tier": "q4",
       "backend": "cuda",
       "classifier_free_guidance": true,
@@ -528,48 +531,48 @@
     },
     "bounds": {
       "capture_adapter": {
-        "cuda_uuid": "GPU-b1a31911-c7b4-2901-3d8b-9a62e228bfc0",
-        "luid": "luid_0x00000000_0x0001f607",
+        "cuda_uuid": "GPU-e4b79931-7be6-f216-460a-f5405cfafffe",
+        "luid": "luid_0x00000000_0x0001e268",
         "node_mask": 1
       },
       "device": {
         "basis": "measured_aggregate",
-        "classified_peak_bytes": 56679800832,
+        "classified_peak_bytes": 57208209408,
         "co_live_extra_bytes": 0,
         "observed_peak_bytes": 56035901440,
-        "review_sha256": "637973a6a397ce602f42356f72bfa540717ddb1aeb46d37a7f0b18e92b38b5a0",
-        "uncertainty_allowance_bytes": 16209010688
+        "review_sha256": "07bc6fc5066eefee431f8bf47e101f23781f283779d7c349d9831cdcd208f288",
+        "uncertainty_allowance_bytes": 16475353088
       },
-      "device_interval": "load_through_completed_rgb",
       "device_total_mib": 97887,
       "host": {
         "basis": "measured_aggregate",
-        "classified_peak_bytes": 58441285632,
+        "classified_peak_bytes": 58469904384,
         "co_live_extra_bytes": 0,
-        "observed_peak_bytes": 58349010944,
-        "review_sha256": "637973a6a397ce602f42356f72bfa540717ddb1aeb46d37a7f0b18e92b38b5a0",
+        "observed_peak_bytes": 58377629696,
+        "review_sha256": "07bc6fc5066eefee431f8bf47e101f23781f283779d7c349d9831cdcd208f288",
         "uncertainty_allowance_bytes": 77594624
       },
       "measurement": "windows_job_and_wddm"
     },
+    "count_accepted": true,
     "device": "NVIDIA RTX PRO 6000 Blackwell Max-Q Workstation Edition",
     "guard_exit_code": 0,
-    "guard_policy_sha256": "b926e29b33d3feced10c5a2a6484aca81f82e0d8a82bb2312baf1243afd1c3ba",
-    "inference_revision": "8754126942f51043f5d5b803cf69e8e32bff857f",
+    "guard_policy_sha256": "6a95297d90d0cb30de1d539203d01fa25644ed7413cbc3b7e06b08c710f342d9",
+    "inference_revision": "d7f6cbabb41cccb1718d898dc7620248d168dffc",
     "platform": "windows",
     "post_execution_verified": true,
     "prompt_tokens": [
       512,
       512
     ],
-    "receipt_sha256": "c9ff1438de4c37fcff6300a277c72c3449af5f42d5e22be208f65ac5a4b4ed47",
+    "receipt_sha256": "8ad25202a879d59fd8144589b808c150652fb0d4c3c54905d9b12a4c1c05db57",
     "runtime": "596.36"
   },
   {
     "accepted": true,
-    "artifact_id": 15045158396,
+    "artifact_id": 15293809215,
     "axes": {
-      "artifact_sha256": "12797ce47292a81e57034ea2c29d07fd6dd7a3eace3385baa616c3c30078c0c1",
+      "artifact_sha256": "07b97210d192459c6e29a60810a9611b29c4794532b8f160853ba871631fac19",
       "artifact_tier": "q4",
       "backend": "cuda",
       "classifier_free_guidance": true,
@@ -618,40 +621,40 @@
     },
     "bounds": {
       "capture_adapter": {
-        "cuda_uuid": "GPU-b1a31911-c7b4-2901-3d8b-9a62e228bfc0",
-        "luid": "luid_0x00000000_0x0001f607",
+        "cuda_uuid": "GPU-e4b79931-7be6-f216-460a-f5405cfafffe",
+        "luid": "luid_0x00000000_0x0001e268",
         "node_mask": 1
       },
       "device": {
         "basis": "measured_aggregate",
-        "classified_peak_bytes": 57048903680,
+        "classified_peak_bytes": 57088671744,
         "co_live_extra_bytes": 0,
         "observed_peak_bytes": 56405000192,
-        "review_sha256": "84bc66d6db8345946f0bc0bda9aecb482ad9ca8f7191f99c0edcb2af60d36b4c",
-        "uncertainty_allowance_bytes": 15904923648
+        "review_sha256": "39b403645802f1fea4c1a718bd1f86719a03ecb877ccbda2c660fbb7f60319d5",
+        "uncertainty_allowance_bytes": 16844455936
       },
       "device_total_mib": 97887,
       "host": {
         "basis": "measured_aggregate",
-        "classified_peak_bytes": 58839416832,
+        "classified_peak_bytes": 58833788928,
         "co_live_extra_bytes": 0,
-        "observed_peak_bytes": 58747142144,
-        "review_sha256": "84bc66d6db8345946f0bc0bda9aecb482ad9ca8f7191f99c0edcb2af60d36b4c",
+        "observed_peak_bytes": 58741514240,
+        "review_sha256": "39b403645802f1fea4c1a718bd1f86719a03ecb877ccbda2c660fbb7f60319d5",
         "uncertainty_allowance_bytes": 77594624
       },
       "measurement": "windows_job_and_wddm"
     },
     "device": "NVIDIA RTX PRO 6000 Blackwell Max-Q Workstation Edition",
     "guard_exit_code": 0,
-    "guard_policy_sha256": "b926e29b33d3feced10c5a2a6484aca81f82e0d8a82bb2312baf1243afd1c3ba",
-    "inference_revision": "8754126942f51043f5d5b803cf69e8e32bff857f",
+    "guard_policy_sha256": "6a95297d90d0cb30de1d539203d01fa25644ed7413cbc3b7e06b08c710f342d9",
+    "inference_revision": "c31ab57b59e2548af6bc4ddac7349f6c6c9e24da",
     "platform": "windows",
     "post_execution_verified": true,
     "prompt_tokens": [
       512,
       512
     ],
-    "receipt_sha256": "c9ff1438de4c37fcff6300a277c72c3449af5f42d5e22be208f65ac5a4b4ed47",
+    "receipt_sha256": "50842807e4e69addfaeb16e35c14d6c0736052e7af8ff0a9c76abad7cf076232",
     "runtime": "596.36"
   }
 ]

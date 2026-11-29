@@ -6,7 +6,7 @@ use std::sync::OnceLock;
 
 const INDEX: &[u8] = include_bytes!("../../../../../config/scail2-plural-memory.json");
 const APPROVED_INDEX_SHA256: &str =
-    "692d8095d2470c983fc10f558796855aa65a78d478d9e87da63608e28082451b";
+    "2321faa988cf91dadd6e7273b8d6511db1c9f86c310896831943ba938b28ac2a";
 
 #[derive(Deserialize)]
 #[serde(deny_unknown_fields)]

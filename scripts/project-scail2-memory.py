@@ -669,20 +669,22 @@ def validate_job_release(guard, claim, basis, *, require_quiet=True, original_ca
             and verification.get("diagnostic") == activity,
             "missing original shared GPU0 timing diagnostics",
         )
-    # A quiet card holds no more than its own pre-admission idle memory and has zero
-    # utilization. That level comes only from stable, idle admission samples of this card and
-    # is capped at the driver-context bound (plus the display on GPU1). Without admission
-    # samples a quiet card holds none.
+    # An ordinary complete measurement can use the producer's shared-headroom
+    # profile, where utilization is diagnostic. Exceptional intervals still
+    # require quiet admission and release on this exact card.
     admitted = claim.get("admission_background_activity", {}).get("samples", [])
     idle = [byte_count(s["selected_card"]["used_mib"]) for s in admitted]
+    shared_headroom = (
+        not require_quiet and claim["activity_profile"] == "non-isolated-correctness-headroom"
+    )
     require(
         all(
             byte_count(s["selected_card"]["index"]) == physical
-            and byte_count(s["selected_card"]["utilization_percent"]) == 0
+            and byte_count(s["selected_card"]["utilization_percent"]) <= (100 if shared_headroom else 0)
             for s in admitted
         )
         and (not idle or max(idle) - min(idle) <= IDLE_SPREAD_MIB),
-        "admission samples are not a stable idle reading of this card",
+        "admission samples violate the card identity, stability or activity policy",
     )
     # Inference's completed_job.quiet_release permits 64 MiB of release
     # bookkeeping. The exact original Candle count two retained a verified
