@@ -38219,7 +38219,7 @@
               "parity": {
                 "contract": "golden",
                 "fixture": "krea-q4-768-seed42",
-                "maximumError": 4.382607897037105e-05,
+                "maximumError": 0.00004382607897037105,
                 "metric": "mean_absolute_rgb_delta_255",
                 "result": "passed"
               },
@@ -38334,7 +38334,7 @@
               "parity": {
                 "contract": "golden",
                 "fixture": "krea-q4-1024-seed42",
-                "maximumError": 6.593691757298679e-05,
+                "maximumError": 0.00006593691757298679,
                 "metric": "mean_absolute_rgb_delta_255",
                 "result": "passed"
               },
@@ -38556,7 +38556,7 @@
               "parity": {
                 "contract": "golden",
                 "fixture": "krea-q8-1024-seed42",
-                "maximumError": 6.314071954462433e-05,
+                "maximumError": 0.00006314071954462433,
                 "metric": "mean_absolute_rgb_delta_255",
                 "result": "passed"
               },

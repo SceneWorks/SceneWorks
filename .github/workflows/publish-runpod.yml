@@ -120,6 +120,10 @@ jobs:
           # 2aa525df) from Git; one more immutable commit, same posture as the fixture above.
           git fetch --no-tags --depth=1 origin 2aa525dfb2fb1ab889bd6a15f80c0a0cc1df1e2d
           git cat-file -e 2aa525dfb2fb1ab889bd6a15f80c0a0cc1df1e2d:config/manifests/builtin.models.jsonc
+          # The candidate-only SCAIL tests read the pre-plural catalog and its file inventory.
+          git fetch --no-tags --depth=1 origin 01344e8bad35885d2a4c3ac6a3e5c313810c9267
+          git cat-file -e 01344e8bad35885d2a4c3ac6a3e5c313810c9267:config/manifests/builtin.models.jsonc
+          git cat-file -e 01344e8bad35885d2a4c3ac6a3e5c313810c9267:config/download-pattern-evidence.json
 
       # Do the cheap repository invariants before spending runner time on nvcc.
       # The Dockerfile itself performs the web + embed-web/backend-candle release

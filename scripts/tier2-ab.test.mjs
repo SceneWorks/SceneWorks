@@ -10,6 +10,7 @@ import { spawn, spawnSync } from "node:child_process";
 import { once } from "node:events";
 import { fileURLToPath } from "node:url";
 import { sha256 } from "./lib/file-sha256.mjs";
+import { stripJsoncComments } from "./lib/jsonc.mjs";
 import {
   DEFAULT_ROUTE_IDS, ROUTES, contentDigest, decodePng, decodedContent, descendants, diffObjects, dispatchOptions,
   cudaLeaseMinFreeMiB, scailCudaMemoryViolation, scailCudaSampler, childEnvironments, childStdio, exitCodeFor, expandSelector, readPatternEvidence, selectorProblems, assertTrustedShas, scrubSecrets, TRUSTED_REF_PATTERNS, trustedRefFor, ffprobePath, gpuInventory, hubFingerprint, memoryCell, streamShape, HUB_MUTATION_LISTING_LIMIT, hubMutationAttribution, processState, identitySubset, jobClaimed, jobDiagnostics, jobProgressDecision, lastLines, numericDifference, progressLine, removeScratch, parseTopMem, parseWav, planRoutes, readCatalog, redactPaths, referenceWav,
@@ -1095,33 +1096,44 @@ test("tier2-ab jobs bind the selected physical index through lease and worker ma
   assert.doesNotMatch(reusable, /secrets[.:]|HF_TOKEN:/, "no step, build or run, receives a secret");
 });
 
-function scailCatalog(catalog, enabled) {
-  return catalog.map((model) => {
-    if (model.id !== "scail2_14b") return model;
-    const ui = { ...model.ui };
-    if (enabled === undefined) delete ui.scail2MultiReference;
-    else ui.scail2MultiReference = enabled;
-    return { ...model, ui };
+// The real pre-plural SCAIL catalog is fetched at depth 1 by both scaffold CI jobs.
+const SCAIL_BASE_APP = "01344e8bad35885d2a4c3ac6a3e5c313810c9267";
+function scailBaselineFile(relative) {
+  const shown = spawnSync("git", ["show", `${SCAIL_BASE_APP}:${relative}`], {
+    cwd: root, encoding: "utf8", maxBuffer: 64 * 1024 * 1024,
   });
+  assert.equal(shown.status, 0,
+    `the frozen SCAIL baseline must be present (git fetch --depth=1 origin ${SCAIL_BASE_APP}): ${shown.stderr}`);
+  return shown.stdout;
+}
+function scailBaselineCatalog() {
+  return JSON.parse(stripJsoncComments(scailBaselineFile("config/manifests/builtin.models.jsonc"))).models;
+}
+function withScailDescriptor(catalog, enabled) {
+  return catalog.map((model) => model.id === "scail2_14b"
+    ? { ...model, ui: { ...model.ui, scail2MultiReference: enabled } } : model);
 }
 
 test("SCAIL requires an enabled candidate catalog and both pinned product components", async () => {
-  const catalog = await readCatalog(root);
+  const head = await readCatalog(root), base = scailBaselineCatalog();
   const evidence = await readPatternEvidence(root);
-  const head = scailCatalog(catalog, true), closed = scailCatalog(catalog, false);
+  const baseScail = base.find((model) => model.id === "scail2_14b");
+  assert.equal(baseScail.ui?.scail2MultiReference, undefined);
+  assert.equal(routeDownloadRows(baseScail, { platform: "win32", tier: "q4" }).required[0].repo, "SceneWorks/scail2-mlx");
   const fs = { stat: async () => ({ isFile: () => true, size: 99 }) };
   for (const backend of ["mlx", "cuda"]) {
     const routes = Object.values(ROUTES).filter((r) => r.scailCandidate && r.backend === backend);
     assert.deepEqual(routes.map((r) => r.references), [2, 3, 4, 5, 6, 6]); assert.ok(routes.at(-1).refuse);
-    const options = { routes, platform: backend === "mlx" ? "darwin" : "win32", hubs: [backend === "mlx" ? "/hub" : "E:\\hub"], baseCatalog: closed, headCatalog: head, evidence, fs };
-    await assert.rejects(planRoutes({ ...options, headCatalog: closed }), /plural character descriptor/);
-    await assert.rejects(planRoutes({ ...options, baseCatalog: head }), /requires a base without/);
-    const absentFlag = await planRoutes({ ...options, baseCatalog: scailCatalog(catalog, undefined) });
+    const platform = backend === "mlx" ? "darwin" : "win32";
+    const hubs = [backend === "mlx" ? "/hub" : "E:\\hub"];
+    const options = { routes, platform, hubs, baseCatalog: base, headCatalog: head, evidence, fs };
+    await assert.rejects(planRoutes({ ...options, headCatalog: withScailDescriptor(head, false) }), /plural character descriptor/);
+    await assert.rejects(planRoutes({ ...options, baseCatalog: withScailDescriptor(base, true) }), /requires a base without/);
     const plans = await planRoutes(options);
-    assert.deepEqual(absentFlag, plans);
+    assert.deepEqual(await planRoutes({ ...options, baseCatalog: withScailDescriptor(base, false) }), plans);
     for (const [i, plan] of plans.entries()) {
       assert.deepEqual(plan.pluralCharacterSupport, { base: false, head: true });
-      assert.equal(plan.status, "ready");
+      assert.equal(plan.status, "ready", plan.skipReason);
       assert.equal(plan.request.body.referenceAssetIds.length, routes[i].references);
       // SW-7285: CUDA installs the q4 tier from the Candle-native GGML twin.
       assert.deepEqual(plan.rows.required.map((r) => r.repo),
@@ -1136,6 +1148,20 @@ test("SCAIL requires an enabled candidate catalog and both pinned product compon
     assert.throws(() => selectRoutes(backend, [routes[5].id, routes[4].id].join(",")), /preceding accepted/);
     assert.equal(selectRoutes(backend, [routes[4].id, routes[5].id].join(",")).length, 2);
     assert.ok(!DEFAULT_ROUTE_IDS[backend].some((id) => ROUTES[id].scailCandidate));
+  }
+  const route = ROUTES["cuda-scail2-q4-animate-2"];
+  for (const [repo, changes, skipReason] of [
+    ["SceneWorks/scail2-candle", { revision: "b".repeat(40) }, "SCAIL q4 source changed"],
+    ["SceneWorks/scail2-candle", { provider: "local" }, "scail2_14b has no q4 download on windows"],
+    ["SceneWorks/sam3-mlx", { revision: "b".repeat(40) }, "SAM3 source changed"],
+  ]) {
+    const candidate = structuredClone(head);
+    const component = candidate.find((model) => model.downloads?.some((row) => row.repo === repo));
+    for (const row of component.downloads.filter((row) => row.repo === repo)) Object.assign(row, changes);
+    const [plan] = await planRoutes({ routes: [route], platform: "win32", hubs: ["E:\\hub"],
+      baseCatalog: base, headCatalog: candidate, evidence, fs });
+    assert.equal(plan.status, "skipped");
+    assert.equal(plan.skipReason, skipReason);
   }
 });
 
@@ -1640,13 +1666,20 @@ test("SCAIL product reads the actual projector output, including shared receipt 
   }
 });
 
-test("SCAIL staging downloads only exact absent q4 and SAM3 filenames on both hosts", async () => {
+test("SCAIL staging downloads only exact absent q4 and SAM3 filenames on both hosts", async (t) => {
   const { SAM3, scailSource } = await import("./lib/tier2-scail.mjs");
-  const catalog = await readCatalog(root), evidence = await readPatternEvidence(root);
-  const baseCatalog = scailCatalog(catalog, false), headCatalog = scailCatalog(catalog, true);
+  const headCatalog = await readCatalog(root), evidence = await readPatternEvidence(root);
+  const baseCatalog = scailBaselineCatalog();
+  const baseDir = await mkdtemp(path.join(os.tmpdir(), "tier2-scail-base-"));
+  t.after(() => rm(baseDir, { recursive: true, force: true }));
+  await mkdir(path.join(baseDir, "config"));
+  await writeFile(path.join(baseDir, "config", "download-pattern-evidence.json"),
+    scailBaselineFile("config/download-pattern-evidence.json"));
+  const oldEvidence = await readPatternEvidence(baseDir), cudaSource = scailSource("cuda");
+  assert.ok(!oldEvidence.has(`${cudaSource.repo}@${cudaSource.revision}`));
   for (const backend of ["mlx", "cuda"]) {
     const routes = [ROUTES[`${backend}-scail2-q4-animate-6`]], hubs = [backend === "mlx" ? "/local models/hub" : "E:\\local models\\hub"];
-    const cfg = { routes, hubs, backend, baseDir: root, headDir: root };
+    const cfg = { routes, hubs, backend, baseDir, headDir: root };
     const absent = new Set(["q4/dit.safetensors", "model.safetensors"]);
     const fs = { stat: async (file) => {
       const member = file.replaceAll("\\", "/").split(/\/snapshots\/[a-f0-9]{40}\//)[1];
@@ -1656,6 +1689,10 @@ test("SCAIL staging downloads only exact absent q4 and SAM3 filenames on both ho
     fs.lstat = fs.stat;
     const plan = () => planRoutes({ routes, hubs, baseCatalog, headCatalog, platform: backend === "mlx" ? "darwin" : "win32", fs, evidence });
     const before = await plan(); assert.equal(before[0].status, "skipped");
+    if (backend === "cuda") {
+      await assert.rejects(stageWanSnapshots({}, { ...cfg, headDir: baseDir }, { routes: before }, null,
+        () => assert.fail("missing candidate inventory"), fs), /missing or divergent pinned q4 file listings/);
+    }
     const calls = [];
     await stageWanSnapshots({}, cfg, { routes: before }, null, (args) => {
       calls.push(args); absent.delete(args[2]);

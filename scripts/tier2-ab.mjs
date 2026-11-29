@@ -345,9 +345,9 @@ export function snapshotDir(hub, repo, revision, paths = path) {
 // the product serves.
 //
 // A wildcard selector is expanded against config/download-pattern-evidence.json, the checked-in,
-// CI-guarded file listing of every pinned catalog revision (identical at base and head), using the
-// product's glob semantics (artifact_selection.rs pattern_matches: `*` also crosses `/`). Every
-// listed file must resolve: a weight file must be non-empty, any other file must exist. Only a
+// CI-guarded file listing of pinned catalog revisions, using the product's glob semantics
+// (artifact_selection.rs pattern_matches: `*` also crosses `/`). Every listed file must resolve:
+// a weight file must be non-empty, any other file must exist. Only a
 // revision absent from that listing falls back to a heuristic: the directory exists, holds at least
 // one non-empty weight file, and every entry resolves (no dangling link) to a non-empty file.
 // HF `blobs/*.incomplete` leftovers are not inspected: a snapshot entry links only to a finished
@@ -451,24 +451,26 @@ export async function planRoutes({ routes, hubs, baseCatalog, headCatalog, platf
     let refusal = null;
     for (const tier of candidates) {
       try {
-        const rows = routeDownloadRows(headModel, { platform, tier }), baseRows = routeDownloadRows(baseModel, { platform, tier });
+        const rows = routeDownloadRows(headModel, { platform, tier });
+        if (route.scailCandidate) {
+          // The historical catalog proves the descriptor was absent. The candidate alone runs
+          // and must install the exact platform-specific SCAIL q4 and SAM3 pins.
+          const source = scailSource(route.backend);
+          fact(rows.required.length === 1 && rows.required[0].repo === source.repo && rows.required[0].revision === source.revision
+            && rows.required[0].variant === "q4" && JSON.stringify(rows.required[0].files) === '["q4/*"]', "SCAIL q4 source changed");
+          const segmenter = routeDownloadRows(headCatalog.find((model) => model.id === "sam3_person_segment"), { platform }).required;
+          fact(segmenter.length === 1 && segmenter[0].repo === SAM3.repo && segmenter[0].revision === SAM3.revision
+            && JSON.stringify(segmenter[0].files) === JSON.stringify(Object.keys(SAM3.files)), "SAM3 source changed");
+          rows.required.push(...segmenter);
+          rowsByTier.push(rows);
+          continue;
+        }
+        const baseRows = routeDownloadRows(baseModel, { platform, tier });
         if (route.wanA14b) {
           for (const rowsForSide of [baseRows, rows]) {
             const primary = rowsForSide.required.filter((row) => !row.coRequisite);
             fact(primary.length === 1 && primary[0].variant === "q4" && primary[0].files.includes("q4/*"),
               `${route.id}: missing platform q4 snapshot`);
-          }
-        }
-        if (route.scailCandidate) {
-          for (const [set, catalog] of [[baseRows, baseCatalog], [rows, headCatalog]]) {
-            // SW-7285: the MLX re-host on a Mac, its Candle-native GGML twin on CUDA.
-            const source = scailSource(route.backend);
-            fact(set.required.length === 1 && set.required[0].repo === source.repo && set.required[0].revision === source.revision
-              && set.required[0].variant === "q4" && JSON.stringify(set.required[0].files) === '["q4/*"]', "SCAIL q4 source changed");
-            const segmenter = routeDownloadRows(catalog.find((m) => m.id === "sam3_person_segment"), { platform }).required;
-            fact(segmenter.length === 1 && segmenter[0].repo === SAM3.repo && segmenter[0].revision === SAM3.revision
-              && JSON.stringify(segmenter[0].files) === JSON.stringify(Object.keys(SAM3.files)), "SAM3 source changed");
-            set.required.push(...segmenter);
           }
         }
         // A Krea proof route binds each arm to the snapshot its own catalog installs (the frozen
@@ -1219,7 +1221,7 @@ async function preflight(env, cfg, report, signal) {
   report.disk = { workFreeBytes: await freeBytes(cfg.work), note: "statfs available bytes; macOS purgeable space is not included" };
   fact(report.disk.workFreeBytes === null || report.disk.workFreeBytes >= 20 * GIB, `only ${gib(report.disk.workFreeBytes)} free for the shared build target and evidence; at least 20 GiB required`);
   const [baseCatalog, headCatalog] = await Promise.all([readCatalog(cfg.baseDir), readCatalog(cfg.headDir)]);
-  // The same checked-in listing exists at base and head; head's copy is used, base's if head lacks it.
+  // Prefer head's checked-in inventory for presence checks. Staging verifies each route's pins separately.
   const headEvidence = await readPatternEvidence(cfg.headDir);
   const evidence = headEvidence.size ? headEvidence : await readPatternEvidence(cfg.baseDir);
   report.presenceBasis = evidence.size ? `config/download-pattern-evidence.json (${evidence.size} pinned revisions) for wildcard selectors; heuristic otherwise` : "heuristic only (no download-pattern evidence in either checkout)";
@@ -1272,16 +1274,18 @@ async function preflight(env, cfg, report, signal) {
   }
 }
 
-// Both CUDA q4 revisions contain q4/.gitattributes. Product admission binds it along with
-// the weights. The catalog walk deliberately excludes dotfiles, so use the CLI's literal
-// filenames for this exact checked-in closure, retaining its normal cache/resume semantics.
-async function literalDownloadArgs(row, hub, evidence, fs) {
+// Product admission includes q4/.gitattributes where the pinned revision has it. The catalog
+// walk excludes dotfiles, so pass exact filenames to the CLI and keep its cache/resume semantics.
+// Compared CUDA Wan routes require matching inventories from both checkouts.
+async function literalDownloadArgs(row, hub, { head: headEvidence, base: baseEvidence }, fs) {
   const segmenter = row.repo === SAM3.repo;
   fact(segmenter ? row.revision === SAM3.revision && JSON.stringify(row.files) === JSON.stringify(Object.keys(SAM3.files))
     : row.variant === "q4" && row.files.length === 1 && row.files[0] === "q4/*", "staging requires the exact selected manifest row");
   const key = `${row.repo}@${row.revision}`;
-  const [base, head] = evidence.map((listing) => row.files.flatMap((selector) => expandSelector(selector, listing.get(key) ?? [])).sort());
-  fact(head.length && JSON.stringify(base) === JSON.stringify(head), `missing or divergent pinned q4 file listings for ${key}`);
+  const members = (listing) => row.files.flatMap((selector) => expandSelector(selector, listing.get(key) ?? [])).sort();
+  const head = members(headEvidence);
+  fact(head.length && (baseEvidence === null || JSON.stringify(members(baseEvidence)) === JSON.stringify(head)),
+    `missing or divergent pinned q4 file listings for ${key}`);
   if (segmenter || row.repo === scailSource("mlx").repo || row.repo === scailSource("cuda").repo) {
     const expected = segmenter ? Object.keys(SAM3.files).sort() : scailMembers;
     fact(JSON.stringify(head) === JSON.stringify(expected), `incomplete or unrecognized product file listing for ${key}`);
@@ -1308,15 +1312,19 @@ export async function stageWanSnapshots(env, cfg, report, signal, runDownload = 
   const { firstAvailableHfCli, hfDownloadArgvs } = await import("./measure-memory-catalog.mjs");
   const downloadEnv = { ...scrubSecrets(env), HF_ENDPOINT: "https://huggingface.co", HF_HUB_OFFLINE: "0", HF_HUB_DISABLE_IMPLICIT_TOKEN: "1" };
   const needed = new Map();
-  const evidence = cfg.backend === "cuda" || cfg.routes.some((r) => r.scailCandidate)
-    ? await Promise.all([readPatternEvidence(cfg.baseDir), readPatternEvidence(cfg.headDir)]) : null;
+  const [baseEvidence, headEvidence] = await Promise.all([
+    cfg.backend === "cuda" && cfg.routes.some((route) => route.wanA14b) ? readPatternEvidence(cfg.baseDir) : null,
+    cfg.backend === "cuda" || cfg.routes.some((route) => route.scailCandidate) ? readPatternEvidence(cfg.headDir) : null,
+  ]);
   for (const route of report.routes) {
-    if (route.status === "ready" && cfg.backend === "mlx" && !ROUTES[route.id].scailCandidate) continue;
+    const candidateOnly = ROUTES[route.id].scailCandidate;
+    if (route.status === "ready" && cfg.backend === "mlx" && !candidateOnly) continue;
     fact(route.presence?.length && route.rows?.required, `cannot stage ${route.id}: ${route.skipReason}`);
     for (const row of route.rows.required) {
       fact(SHA.test(row.revision) && row.files.length > 0, "staging requires pinned files");
       const hub = route.hub ?? cfg.hubs[0];
-      const commands = cfg.backend === "cuda" || ROUTES[route.id].scailCandidate ? await literalDownloadArgs(row, hub, evidence, fs)
+      const commands = cfg.backend === "cuda" || candidateOnly
+        ? await literalDownloadArgs(row, hub, { head: headEvidence, base: candidateOnly ? null : baseEvidence }, fs)
         : hfDownloadArgvs({ repo: row.repo, revision: row.revision, include: row.files }, hub);
       for (const args of commands) {
         needed.set(JSON.stringify(args), args);
