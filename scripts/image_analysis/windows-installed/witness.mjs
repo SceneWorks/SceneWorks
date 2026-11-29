@@ -70,10 +70,10 @@ export async function readNativeSnapshot(read, record, pause = delay) {
     try {
       return decodeNativeValue("snapshot", value);
     } catch (error) {
-      record(nativeWireShape(value));
-      const emptyPlaceholder = isEmptyNativeValue(value) ||
+      record(value === "pending" ? { type: "pending" } : nativeWireShape(value));
+      const unavailable = value === "pending" || isEmptyNativeValue(value) ||
         (Array.isArray(value) && value.every((item) => isNativeControl(item) || isEmptyNativeValue(item)));
-      if (!emptyPlaceholder || attempt === 4) throw error;
+      if (!unavailable || attempt === 4) throw error;
     }
     await pause(250);
   }
@@ -306,7 +306,7 @@ export function assertNativeResult(tree, result) {
 async function waitForNativeResult(ui, result) {
   let lastMismatch;
   return waitFor("native score, interpretation, and detector revision", async () => {
-    const tree = await ui.snapshot(analysis, { limit: 120 });
+    const tree = await ui.snapshot(analysis);
     try {
       assertNativeResult(tree, result);
       return tree;

@@ -22,13 +22,13 @@ test("distinguishes a closed native panel and empty snapshot from a malformed co
 test("discards a transient malformed snapshot and records its bounded wire shape", async () => {
   const stale = { name: "Model Manager", role: "ControlType.Button" };
   const fresh = { name: "Models", role: "ControlType.Button" };
-  const values = [[stale, {}, null], [fresh]];
+  const values = [[stale, {}, null], "pending", [fresh]];
   const recorded = [];
   const result = await readNativeSnapshot(() => values.shift(), (shape) => recorded.push(shape), async () => {});
   assert.deepEqual(result, [fresh]);
   assert.deepEqual(recorded, [{ type: "array", count: 3, invalidItems: [
     { index: 1, shape: { type: "object", fields: [] } }, { index: 2, shape: { type: "null" } },
-  ] }]);
+  ] }, { type: "pending" }]);
 });
 
 test("fails on persistent placeholders and never retries a malformed named control", async () => {
@@ -36,6 +36,9 @@ test("fails on persistent placeholders and never retries a malformed named contr
   const record = (shape) => recorded.push(shape);
   await assert.rejects(readNativeSnapshot(() => [{}], record, async () => {}), /invalid native control snapshot/);
   assert.equal(recorded.length, 4);
+  recorded.length = 0;
+  await assert.rejects(readNativeSnapshot(() => "pending", record, async () => {}), /invalid native control snapshot/);
+  assert.deepEqual(recorded, Array.from({ length: 4 }, () => ({ type: "pending" })));
   recorded.length = 0;
   await assert.rejects(readNativeSnapshot(() => [{ name: "Models", role: null }], record, async () => {}), /invalid native control snapshot/);
   assert.deepEqual(recorded, [{ type: "array", count: 1, invalidItems: [{ index: 0, shape: {

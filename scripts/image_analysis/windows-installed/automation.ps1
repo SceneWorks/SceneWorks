@@ -23,6 +23,7 @@ function Find-Elements($root, $query) {
             $name = $state.Name
             $role = $state.ControlType.ProgrammaticName
             if ((-not $query.type -or $role -eq "ControlType.$($query.type)") -and
+                (-not $query.named -or $name) -and
                 ($query.includeOffscreen -or $query.reveal -or -not $state.IsOffscreen) -and
                 ($query.scope -ne 'dialog' -or $role -in @('ControlType.Window','ControlType.Pane','ControlType.Group','ControlType.Custom')) -and
                 (-not $query.id -or $state.AutomationId -eq $query.id) -and
@@ -103,38 +104,35 @@ function Select-Control($root, $query) {
     }
 }
 function Run-Command($request) {
-    $checkingPanel = $request.action -eq 'panel'
+    $completeRead = $request.action -in @('panel', 'snapshot')
     $root = App-Root
     if (-not $root) {
-        if ($checkingPanel) { return 'pending' }
+        if ($completeRead) { throw [System.Windows.Automation.ElementNotAvailableException]::new() }
         return
     }
     $window = $root
     if ($request.panel -eq 'native-file') {
         $window = Native-FileDialog $root
     } elseif ($request.panel -eq 'Analyze for AI') {
-        $matches = @(Find-Elements $root @{ name = $request.panel; type = 'Window'; retryOnStale = $checkingPanel })
+        $matches = @(Find-Elements $root @{ name = $request.panel; type = 'Window'; retryOnStale = $completeRead })
         if ($matches.Count -gt 1) { throw 'More than one visible Analyze for AI Window in the owned application' }
         $window = $matches[0]
     } elseif ($request.panel) {
-        $window = Select-Control $root @{ name = $request.panel; scope = 'dialog'; retryOnStale = $checkingPanel }
+        $window = Select-Control $root @{ name = $request.panel; scope = 'dialog'; retryOnStale = $completeRead }
     }
     if (-not $window) { return }
     if ($request.action -eq 'snapshot') {
         $count = 0
-        foreach ($control in (Find-Elements $window @{ includeOffscreen = $request.includeOffscreen })) {
-            try {
-                if (-not $control.Current.Name) { continue }
-                $row = Element-Snapshot $control
-                if ($row -isnot [hashtable] -or $row.name -isnot [string] -or -not $row.name -or
-                    $row.role -isnot [string] -or $row.role -notlike 'ControlType.*' -or
-                    (-not $request.includeOffscreen -and $row.offscreen)) { continue }
-                $row
-                $count++
-                if ($request.limit -and $count -ge $request.limit) { break }
-            } catch [System.Windows.Automation.ElementNotAvailableException] {
-                # WebView may replace a control between the initial lookup and this read.
+        foreach ($control in (Find-Elements $window @{ named = $true; includeOffscreen = $request.includeOffscreen; retryOnStale = $true })) {
+            $row = Element-Snapshot $control
+            if ($row -isnot [hashtable] -or $row.name -isnot [string] -or -not $row.name -or
+                $row.role -isnot [string] -or $row.role -notlike 'ControlType.*' -or
+                (-not $request.includeOffscreen -and $row.offscreen)) {
+                throw [System.Windows.Automation.ElementNotAvailableException]::new()
             }
+            $row
+            $count++
+            if ($request.limit -and $count -ge $request.limit) { break }
         }
         return
     }
@@ -194,7 +192,8 @@ while ($null -ne ($line = [Console]::ReadLine())) {
         $request = $line | ConvertFrom-Json
         $response = New-AutomationResponse $request.action @(Run-Command $request)
     } catch [System.Windows.Automation.ElementNotAvailableException] {
-        $response = if ($request.action -eq 'panel') { @{ value = 'pending' } }
+        # Discard any rows captured before the provider changed.
+        $response = if ($request.action -in @('panel', 'snapshot')) { @{ value = 'pending' } }
             else { New-AutomationResponse $request.action @() }
     } catch {
         $response = @{ error = $_.Exception.Message }
