@@ -23,10 +23,10 @@ export function CharacterLookFields({ characters, characterId, lookId, onCharact
   </>;
 }
 
-export function GpuSelect({ options, value, onChange }) {
+export function GpuSelect({ options, value, onChange, disabled = false }) {
   return <label>
     GPU
-    <select onChange={(event) => onChange(event.target.value)} value={value}>
+    <select disabled={disabled} onChange={(event) => onChange(event.target.value)} value={value}>
       {options.map((gpu) => <option key={gpu} value={gpu}>{gpu === "auto" ? "Auto" : gpu}</option>)}
     </select>
   </label>;

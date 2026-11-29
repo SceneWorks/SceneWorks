@@ -1575,6 +1575,7 @@ pub(crate) async fn create_training_dataset_batch_describe_job(
     let mut job_payload = match json!({
         "provider": "training",
         "kind": "dataset_batch_describe",
+        "reviewMode": payload.review_mode,
         "model": model,
         "projectId": project_id.clone(),
         "datasetId": dataset.id,
@@ -1709,6 +1710,10 @@ pub(crate) fn validate_batch_describe_request(
         max_describe_prompt_chars, resolve_describe_tier,
     };
     let model = resolve_describe_model(payload.model.as_deref())?;
+    payload
+        .review_mode
+        .validate_for_model(model)
+        .map_err(|message| training_field_error("reviewMode", message))?;
     let tier = resolve_describe_tier(Some(model), payload.variant.as_deref())
         .map_err(|message| training_field_error("variant", message))?;
     let prompt = payload

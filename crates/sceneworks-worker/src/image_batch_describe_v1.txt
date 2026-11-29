@@ -1,7 +1,7 @@
 [META]
 frozen: false
 description: Batch image describer — meticulous scene + people description with NO physical traits. People are referred to only by labels (man_1, woman_1, boy_1, girl_1, person_1); animals are described in plain words with no label; the batch formatter wraps each label as a {{label}} batch variable. Style captures visible medium and aesthetic, with an era only when supported by evidence. Emits one JSON object per image with seven fields (description, pose, style, camera, composition, lighting, environment); the Vision Captioner writes pose as named slots per person, JoyCaption as plain text, and the worker stores it as one line per person. The formatter turns the object into a `[W:H]` + `Field: value` batch block with one `Pose:` line per person.
-thinking_mode: enabled when supported by the describing model
+thinking_mode: disabled by default; enabled on supported models only in Thorough review mode
 editable: [SYSTEM] is the default describing prompt the user may edit. [JOYCAPTION_SYSTEM] is the same rules condensed to JoyCaption's limits (its providers refuse a prompt over 4,000 characters, and the instruction, contract and user line go to it as one prompt); it is JoyCaption's default. [OUTPUT] (the Vision Captioner's, pose as named slots) and [JOYCAPTION_OUTPUT] (JoyCaption's, pose as plain text) are the fixed JSON output contracts the tool always appends after the instruction; they are never part of the editable text, so an edit cannot break parsing or remove a field. [CONDENSE] is the fixed, non-editable instruction of the text-only step that, when the user picks a "Fit to" image model, rewrites the seven fields into one prompt within that model's prompt token limit; the worker fills in {max_words}.
 
 [SYSTEM]

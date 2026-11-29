@@ -119,6 +119,7 @@ async fn batch_describe_job_enqueues_every_image_with_the_vision_captioner_by_de
     let payload = &job["payload"];
     assert_eq!(payload["kind"], "dataset_batch_describe");
     assert_eq!(payload["model"], VISION_CAPTIONER_REPO);
+    assert_eq!(payload["reviewMode"], "fast");
     assert_eq!(payload["datasetId"], dataset_id.as_str());
     assert_eq!(payload["datasetName"], "Describe set");
     assert!(
@@ -134,6 +135,35 @@ async fn batch_describe_job_enqueues_every_image_with_the_vision_captioner_by_de
             .as_str()
             .unwrap()
             .ends_with(path.as_str()));
+    }
+}
+
+#[tokio::test]
+async fn batch_describe_freezes_explicit_thorough_review_and_refuses_invalid_modes() {
+    let temp_dir = tempfile::tempdir().expect("temp dir creates");
+    let (app, project_id, dataset_id, _, _, _) = dataset_fixture(&temp_dir).await;
+    let route =
+        format!("/api/v1/projects/{project_id}/training/datasets/{dataset_id}/batch-describe-jobs");
+    let (status, job) = request(
+        app.clone(),
+        "POST",
+        &route,
+        json!({"reviewMode":"thorough"}),
+    )
+    .await;
+    assert_eq!(status, StatusCode::CREATED, "{job}");
+    assert_eq!(job["payload"]["reviewMode"], "thorough");
+    let (status, _) = request(
+        app.clone(),
+        "POST",
+        &route,
+        json!({"model":JOYCAPTION_REPO,"reviewMode":"thorough"}),
+    )
+    .await;
+    assert_eq!(status, StatusCode::BAD_REQUEST);
+    for invalid in [json!("unknown"), json!(false), Value::Null] {
+        let (status, _) = request(app.clone(), "POST", &route, json!({"reviewMode":invalid})).await;
+        assert_eq!(status, StatusCode::UNPROCESSABLE_ENTITY);
     }
 }
 

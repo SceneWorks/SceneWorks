@@ -203,6 +203,8 @@ describe("DatasetPromptBatchDialog", () => {
         { id: "joycaption_beta_one", name: "JoyCaption (beta one)", installState: "missing" },
       ],
       jobs: [],
+      gpuOptions: ["auto", "0", "1"],
+      requestedGpu: "auto",
       createModelDownloadJob: vi.fn(async () => ({ id: "dl_1" })),
       jobAction: vi.fn(async () => ({})),
       setActiveView: vi.fn(),
@@ -241,6 +243,39 @@ describe("DatasetPromptBatchDialog", () => {
     expect(button("Describe images").disabled).toBe(false);
   });
 
+  it("defaults to fast review and sends an explicit thorough choice on descriptions and re-runs", async () => {
+    await render();
+    const review = [...document.body.querySelectorAll("label")]
+      .find((label) => label.firstChild?.textContent?.trim() === "Review mode").querySelector("select");
+    expect(review.value).toBe("fast");
+    await runWith([described("item_a", 300, 400)]);
+    expect(JSON.parse(trainingApi.batchDescribeJobs.mock.calls.at(-1)[3].body).reviewMode).toBe("fast");
+    await act(async () => {
+      review.value = "thorough";
+      review.dispatchEvent(new window.Event("change", { bubbles: true }));
+    });
+    await click(button("Re-run"));
+    expect(JSON.parse(trainingApi.batchDescribeJobs.mock.calls.at(-1)[3].body).reviewMode).toBe("thorough");
+    expect(review.disabled).toBe(true);
+  });
+
+  it("routes descriptions and re-runs to the chosen GPU", async () => {
+    context.requestedGpu = "0";
+    await render();
+    const gpu = [...document.body.querySelectorAll("label")]
+      .find((label) => label.firstChild?.textContent?.trim() === "GPU").querySelector("select");
+    expect(gpu.value).toBe("0");
+    await act(async () => {
+      gpu.value = "1";
+      gpu.dispatchEvent(new window.Event("change", { bubbles: true }));
+    });
+    await runWith([described("item_a", 300, 400)]);
+    expect(JSON.parse(trainingApi.batchDescribeJobs.mock.calls.at(-1)[3].body).requestedGpu).toBe("1");
+    await click(button("Re-run"));
+    expect(JSON.parse(trainingApi.batchDescribeJobs.mock.calls.at(-1)[3].body).requestedGpu).toBe("1");
+    expect(gpu.disabled).toBe(true);
+  });
+
   it("sends optional exclusions independently of the built-in or edited prompt", async () => {
     await render();
     const options = [...document.body.querySelectorAll('fieldset.dataset-caption-options input')];
@@ -273,6 +308,7 @@ describe("DatasetPromptBatchDialog", () => {
     expect(JSON.parse(trainingApi.batchDescribeJobs.mock.calls[0][3].body)).toEqual({
       model: VISION_CAPTION_MODEL_REPO,
       requestedGpu: "auto",
+      reviewMode: "fast",
     });
     await act(async () => setText(textarea("Describing prompt"), "Describe only the clothing."));
     await click(button("Describe all again"));
@@ -310,7 +346,9 @@ describe("DatasetPromptBatchDialog", () => {
     expect(rows[0].querySelector("img").getAttribute("alt")).toBe("thumb item_a");
     expect(rows[1].classList.contains("failed")).toBe(true);
     expect(rows[1].textContent).toContain("Flagged: Unreadable image.");
-    expect(document.body.textContent).toContain("1 flagged");
+    expect(document.body.textContent).toContain("1 failed (flagged below)");
+    expect(document.body.textContent).toContain("Processed: 2 of 3 images (1 described; 1 failed)");
+    expect([...document.body.querySelectorAll('[role="alert"]')].some((node) => node.textContent.includes("1 failed"))).toBe(true);
   });
 
   it("re-runs a single image and merges its result into that row", async () => {
@@ -680,12 +718,18 @@ describe("DatasetPromptBatchDialog", () => {
   it("prefills JoyCaption's own default and sends no prompt for it", async () => {
     joyInstalled();
     await render();
+    const review = [...document.body.querySelectorAll("label")]
+      .find((label) => label.firstChild?.textContent?.trim() === "Review mode").querySelector("select");
+    await act(async () => {
+      review.value = "thorough";
+      review.dispatchEvent(new window.Event("change", { bubbles: true }));
+    });
     await chooseModel("joycaption_beta_one");
     await settle();
     expect(trainingApi.defaultDescribePrompt).toHaveBeenLastCalledWith("t", expect.anything(), JOY_REPO);
     expect(textarea("Describing prompt").value).toBe(JOY_DEFAULT_PROMPT);
     await runWith([described("item_a", 300, 400)]);
-    expect(JSON.parse(trainingApi.batchDescribeJobs.mock.calls[0][3].body)).toEqual({ model: JOY_REPO, requestedGpu: "auto" });
+    expect(JSON.parse(trainingApi.batchDescribeJobs.mock.calls[0][3].body)).toEqual({ model: JOY_REPO, requestedGpu: "auto", reviewMode: "fast" });
 
     // Back to the Vision Captioner: the untouched default swaps back.
     await chooseModel("vision_caption_qwen3vl_8b");
@@ -839,7 +883,7 @@ describe("DatasetPromptBatchDialog", () => {
     await click(button("Describe images"));
     await settle();
     expect(JSON.parse(trainingApi.batchDescribeJobs.mock.calls[0][3].body)).toEqual({
-      model, variant: "q8", requestedGpu: "auto",
+      model, variant: "q8", requestedGpu: "auto", reviewMode: "fast",
     });
     await act(async () => nextPoll(snapshot("completed", [
       described("item_a", 300, 400),
@@ -889,6 +933,7 @@ describe("DatasetPromptBatchDialog", () => {
       model: VISION_DESCRIBE_MODEL_REPO,
       variant: "q4",
       requestedGpu: "auto",
+      reviewMode: "fast",
     });
 
     await chooseModel("vision_caption_qwen3vl_8b");
@@ -900,6 +945,7 @@ describe("DatasetPromptBatchDialog", () => {
     expect(JSON.parse(trainingApi.batchDescribeJobs.mock.calls[1][3].body)).toEqual({
       model: VISION_CAPTION_MODEL_REPO,
       requestedGpu: "auto",
+      reviewMode: "fast",
     });
   });
 
@@ -1076,6 +1122,7 @@ describe("DatasetPromptBatchDialog", () => {
       model: VISION_DESCRIBE_MODEL_REPO,
       variant: "q8",
       requestedGpu: "auto",
+      reviewMode: "fast",
       itemIds: ["item_b"],
     });
     await act(async () => nextPoll(snapshot("completed", [described("item_b", 400, 300)], { itemCount: 1, model: JOY_REPO })));
@@ -1089,6 +1136,7 @@ describe("DatasetPromptBatchDialog", () => {
     expect(JSON.parse(trainingApi.batchDescribeJobs.mock.calls[2][3].body)).toEqual({
       model: JOY_REPO,
       requestedGpu: "auto",
+      reviewMode: "fast",
       itemIds: ["item_b"],
     });
   });
@@ -1234,6 +1282,23 @@ describe("DatasetPromptBatchDialog", () => {
     ]);
   });
 
+  it("keeps partial batch failures visible after reopening", async () => {
+    serveHistory([{
+      id: "job_partial", status: "completed",
+      result: { processedCount: 3, itemCount: 3, describedCount: 1, failedCount: 2, model: VISION_CAPTION_MODEL_REPO },
+    }]);
+    serveStoredRuns({ job_partial: [
+      described("item_a", 300, 400),
+      described("item_b", 400, 300, { failed: true, error: "Insufficient GPU memory." }),
+      described("item_c", 400, 300, { failed: true, error: "Insufficient GPU memory." }),
+    ] });
+    await render();
+    expect(document.body.textContent).toContain("Restored 1 described image from earlier runs.");
+    expect(document.body.textContent).toContain("2 failed (flagged below)");
+    expect(document.body.querySelector('[role="alert"]').textContent).toContain("2 failed");
+    expect(button("Describe remaining (2)")).toBeTruthy();
+  });
+
   it("resumes monitoring a run that is still going when the dialog reopens", async () => {
     serveHistory([
       { id: "job_1", status: "running", progress: 0.3, result: { processedCount: 1, itemCount: 3, model: VISION_CAPTION_MODEL_REPO } },
@@ -1242,6 +1307,10 @@ describe("DatasetPromptBatchDialog", () => {
     await render();
     expect(rowText("item_a")).toContain("(item_a)");
     expect(button("Cancel")).toBeTruthy();
+    const review = [...document.body.querySelectorAll("label")]
+      .find((label) => label.firstChild?.textContent?.trim() === "Review mode").querySelector("select");
+    expect(review.value).toBe("thorough"); // Older running jobs used the thorough path.
+    expect(review.disabled).toBe(true);
     await act(async () => nextPoll(snapshot("completed", [described("item_a", 300, 400), described("item_b", 400, 300)], { progress: 1 })));
     await settle();
     expect([...document.body.querySelectorAll(".dataset-prompt-batch-row")].map((row) => row.dataset.itemId)).toEqual([
@@ -1250,6 +1319,17 @@ describe("DatasetPromptBatchDialog", () => {
     ]);
     // The resumed poll read only the item it had not seen.
     expect(jobsApi.resultItems.mock.calls.at(-1)[2]).toEqual({ offset: 1 });
+  });
+
+  it.each(["fast", "thorough"])("restores a running job's recorded %s review mode", async (reviewMode) => {
+    serveHistory([
+      { id: "job_1", status: "running", payload: { reviewMode }, result: { processedCount: 0, itemCount: 3, model: VISION_CAPTION_MODEL_REPO } },
+    ]);
+    await render();
+    const review = [...document.body.querySelectorAll("label")]
+      .find((label) => label.firstChild?.textContent?.trim() === "Review mode").querySelector("select");
+    expect(review.value).toBe(reviewMode);
+    expect(review.disabled).toBe(true);
   });
 
   it("replaces a saved batch with the same name after a confirm instead of failing", async () => {
@@ -1458,6 +1538,7 @@ describe("DatasetPromptBatchDialog", () => {
       model: VISION_CAPTION_MODEL_REPO,
       requestedGpu: "auto",
       fitTo: "krea_2_turbo",
+      reviewMode: "fast",
     });
     expect(condensedBox("item_a").value).toBe("A woman, woman_1, stands by a window.");
     expect(rowNote("item_a", "condensed-size").textContent).toBe("612 of 1,024 tokens.");
@@ -1607,6 +1688,7 @@ describe("DatasetPromptBatchDialog", () => {
   });
 
   it("shows an edited prompt's live characters, never its old size, and measures it without generating", async () => {
+    context.requestedGpu = "1";
     context.models = [...context.models, KREA];
     await render();
     await chooseFitTo("krea_2_turbo");
@@ -1623,7 +1705,7 @@ describe("DatasetPromptBatchDialog", () => {
     await click(button("Measure"));
     await settle();
     const body = JSON.parse(trainingApi.batchDescribeJobs.mock.calls[1][3].body);
-    expect(body).toMatchObject({ measureOnly: true, fitTo: "krea_2_turbo" });
+    expect(body).toMatchObject({ measureOnly: true, fitTo: "krea_2_turbo", requestedGpu: "1" });
     expect(body.condenseRows[0]).toMatchObject({ itemId: "item_a", condensedText: "woman_1 by the window, edited." });
   });
 

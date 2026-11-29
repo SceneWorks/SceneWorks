@@ -856,36 +856,21 @@ fn the_describe_and_condense_requests_send_auto_checked_linearly() {
             "user".to_owned(),
             image.clone(),
             model == DescribeModel::Qwen38,
+            DescribeReviewMode::Fast,
             CancelFlag::new(),
             KvCompressionPolicy::default(),
         );
         assert_eq!(describe.speculative, expected, "{model:?} describe");
         assert_eq!(describe.speculative_verify, SpeculativeVerify::Linear);
-        let reasoning = model == DescribeModel::Qwen38;
         assert_eq!(
             describe.thinking,
-            if reasoning {
-                gen_core::core_llm::ThinkingMode::Enabled
-            } else {
-                gen_core::core_llm::ThinkingMode::Disabled
-            }
+            gen_core::core_llm::ThinkingMode::Disabled
         );
         assert_eq!(
             describe.constraint,
-            if reasoning {
-                None
-            } else {
-                Some(gen_core::core_llm::Constraint::Json)
-            }
+            Some(gen_core::core_llm::Constraint::Json)
         );
-        assert_eq!(
-            describe.max_new_tokens,
-            if reasoning {
-                crate::prompt_refine_jobs::REASONING_DESCRIBE_MAX_NEW_TOKENS
-            } else {
-                DESCRIBE_MAX_NEW_TOKENS
-            }
-        );
+        assert_eq!(describe.max_new_tokens, DESCRIBE_MAX_NEW_TOKENS);
         let condense = condense_request(
             model.speculative(),
             "system".to_owned(),
@@ -895,6 +880,144 @@ fn the_describe_and_condense_requests_send_auto_checked_linearly() {
         );
         assert_eq!(condense.speculative, expected, "{model:?} condense");
         assert_eq!(condense.speculative_verify, SpeculativeVerify::Linear);
+    }
+}
+
+#[test]
+fn fast_batches_skip_reasoning_and_visual_review_but_keep_content_checks() {
+    use gen_core::core_llm::{
+        Constraint, ImageRef, KvCompressionPolicy, TextLlmOutput, ThinkingMode,
+    };
+    use sceneworks_core::options::prompt_content::PromptExclusion;
+
+    for (mode, expected_calls) in [
+        (DescribeReviewMode::Fast, 1),
+        (DescribeReviewMode::Thorough, 3),
+    ] {
+        let (mut prompt, _) = DescribePrompt::for_instruction(DescribeModel::Qwen38, None);
+        prompt.review_mode = mode;
+        // Each image begins with its own two-message chat, even after a reviewed image.
+        for _ in 0..2 {
+            let mut request = describe_request(
+                DescribeModel::Qwen38.speculative(),
+                prompt.system(),
+                prompt.user(),
+                ImageRef::new(1, 1, vec![0; 3]).unwrap(),
+                true,
+                mode,
+                CancelFlag::new(),
+                KvCompressionPolicy::default(),
+            );
+            assert_eq!(request.messages.len(), 2);
+            assert_eq!(
+                request.thinking,
+                if mode == DescribeReviewMode::Fast {
+                    ThinkingMode::Disabled
+                } else {
+                    ThinkingMode::Enabled
+                }
+            );
+            assert_eq!(
+                request.constraint,
+                (mode == DescribeReviewMode::Fast).then_some(Constraint::Json)
+            );
+            assert_eq!(
+                request.max_new_tokens,
+                if mode == DescribeReviewMode::Fast {
+                    DESCRIBE_MAX_NEW_TOKENS
+                } else {
+                    crate::prompt_refine_jobs::REASONING_DESCRIBE_MAX_NEW_TOKENS
+                }
+            );
+            let mut calls = 0;
+            crate::prompt_content_guard::generate_checked(
+                &mut request,
+                &[],
+                "fixture",
+                prompt.reviews_pose(),
+                |_| {
+                    calls += 1;
+                    Ok(TextLlmOutput {
+                        text: r#"{"description":"A room."}"#.to_owned(),
+                        ..Default::default()
+                    })
+                },
+            )
+            .unwrap();
+            assert_eq!(calls, expected_calls);
+            assert_eq!(request.messages.len(), 2);
+        }
+    }
+
+    let mut request = describe_request(
+        None,
+        "system".to_owned(),
+        "user".to_owned(),
+        ImageRef::new(1, 1, vec![0; 3]).unwrap(),
+        true,
+        DescribeReviewMode::Fast,
+        CancelFlag::new(),
+        KvCompressionPolicy::default(),
+    );
+    let mut calls = 0;
+    let output = crate::prompt_content_guard::generate_checked(
+        &mut request,
+        &[PromptExclusion::Style],
+        "fixture",
+        false,
+        |request| {
+            assert_eq!(request.thinking, ThinkingMode::Disabled);
+            calls += 1;
+            Ok(TextLlmOutput {
+                text: if calls == 1 {
+                    r#"{"description":"A room.","style":"oil painting"}"#
+                } else {
+                    r#"{"description":"A room.","style":""}"#
+                }
+                .to_owned(),
+                ..Default::default()
+            })
+        },
+    )
+    .unwrap();
+    assert_eq!(
+        calls, 2,
+        "selected exclusions still receive the content edit"
+    );
+    assert!(!output.text.contains("oil painting"));
+}
+
+#[test]
+fn batch_review_mode_defaults_to_fast_is_recorded_and_refuses_unknown_values() {
+    let stage = bare_stage();
+    for (value, expected) in [
+        (None, DescribeReviewMode::Fast),
+        (Some(json!("fast")), DescribeReviewMode::Fast),
+        (Some(json!("thorough")), DescribeReviewMode::Thorough),
+    ] {
+        let mut payload = payload(&stage, None);
+        if let Some(value) = value {
+            payload["reviewMode"] = value;
+        }
+        let request =
+            parse_batch_describe_request(&stage.settings, payload.as_object().unwrap()).unwrap();
+        assert_eq!(request.prompt.review_mode, expected);
+        assert_eq!(
+            request.prompt.reviews_pose(),
+            expected == DescribeReviewMode::Thorough
+        );
+        assert_eq!(
+            batch_describe_result(&request, &[], false)["reviewMode"],
+            json!(expected)
+        );
+    }
+    for invalid in [json!("unknown"), json!(true), Value::Null] {
+        let mut payload = payload(&stage, None);
+        payload["reviewMode"] = invalid;
+        let error = parse_batch_describe_request(&stage.settings, payload.as_object().unwrap())
+            .err()
+            .expect("invalid mode refused");
+        assert!(error.to_string().contains("Invalid review mode"));
     }
 }
 
@@ -1540,6 +1663,11 @@ fn the_request_refuses_other_models_unsafe_paths_and_oversized_prompts() {
     let mut other_model = base.clone();
     other_model["model"] = json!("someone/other-vlm");
     refuse(other_model, "does not support model");
+
+    let mut unsupported_review = base.clone();
+    unsupported_review["model"] = json!(JOYCAPTION_REPO);
+    unsupported_review["reviewMode"] = json!("thorough");
+    refuse(unsupported_review, "supports Fast mode only");
 
     // SW-7119: only the Qwen3.8 27B describer has tiers, and an unknown tier is refused.
     let mut unknown_tier = base.clone();

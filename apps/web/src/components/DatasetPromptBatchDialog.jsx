@@ -5,6 +5,7 @@ import {
 import { LoopAccessHelp } from "./LoopUtilityTier.jsx";
 import React, { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { Modal } from "./Modal.jsx";
+import { GpuSelect } from "./StudioFields.jsx";
 import { RequiredModelsNotice } from "./RequiredModelsNotice.jsx";
 import { DescribePromptPresets } from "./DescribePromptPresets.jsx";
 import { PromptContentOptions } from "./PromptContentOptions.jsx";
@@ -476,6 +477,8 @@ export function DatasetPromptBatchDialog({ dataset, dirty = false, renderThumbna
     activeProject,
     models = [],
     jobs = [],
+    gpuOptions = ["auto"],
+    requestedGpu = "auto",
     createModelDownloadJob,
     jobAction,
     setActiveView,
@@ -492,6 +495,8 @@ export function DatasetPromptBatchDialog({ dataset, dirty = false, renderThumbna
   datasetItemsRef.current = dataset?.items ?? [];
 
   const [modelId, setModelId] = useState(VISION_CAPTION_MODEL_ID);
+  const [describeGpu, setDescribeGpu] = useState(requestedGpu);
+  const [reviewMode, setReviewMode] = useState("fast");
   // The tier chosen for a describer with tiers (null: its default).
   const [tierChoice, setTierChoice] = useState(null);
   // SW-7163: the "Fit to" target's catalog id, "" for off. Restored from the newest run.
@@ -796,7 +801,7 @@ export function DatasetPromptBatchDialog({ dataset, dirty = false, renderThumbna
     } else if (finished.status !== "completed") {
       setRunError(finished.error || finished.message || "The describe job failed.");
     } else if (finished.result?.failedCount) {
-      setRunMessage(`Described ${finished.result.describedCount} images; ${finished.result.failedCount} flagged.`);
+      setRunError(`Described ${finished.result.describedCount} images; ${finished.result.failedCount} failed (flagged below). Their errors are saved with each image.`);
     }
   }
 
@@ -911,17 +916,20 @@ export function DatasetPromptBatchDialog({ dataset, dirty = false, renderThumbna
         const lastFitTo = storedFitTo(dataset.id) ?? jobsNewestFirst[0]?.payload?.fitTo;
         if (typeof lastFitTo === "string") setFitTo(lastFitTo);
         if (active) {
+          setReviewMode(active.payload?.reviewMode ?? active.result?.reviewMode ?? "thorough");
           itemsRead.current = { jobId: active.id, count: activeCount, provisional: activeProvisional };
           supersededItems.current = { jobId: active.id, ids: newerDescribed };
           setJob(active);
           monitor(active.id);
         } else if (restored.length) {
           const last = jobsNewestFirst[0];
+          if (last?.result?.failedCount) reportFinished(last);
           const stopped =
             last && last.status !== "completed"
               ? ` The last run stopped (${last.status}) after ${last.result?.processedCount ?? 0} of ${last.result?.itemCount ?? "?"} images.`
               : "";
-          setRunMessage(`Restored ${restored.length} described ${restored.length === 1 ? "image" : "images"} from earlier runs.${stopped}`);
+          const kept = restored.filter((row) => !row.failed).length;
+          setRunMessage(`Restored ${kept} described ${kept === 1 ? "image" : "images"} from earlier runs.${stopped}`);
         }
       } catch (error) {
         if (!isAbortError(error) && !signal.aborted) {
@@ -958,13 +966,17 @@ export function DatasetPromptBatchDialog({ dataset, dirty = false, renderThumbna
         body = {
           model: condense.model ?? VISION_CAPTION_MODEL_REPO,
           ...(condense.variant ? { variant: condense.variant } : {}),
-          requestedGpu: "auto",
+          requestedGpu: describeGpu,
           fitTo: condense.fitTo,
           condenseRows: condense.rows,
           ...(condense.measure ? { measureOnly: true } : {}),
         };
       } else {
-        body = { model: describer.entry.repo, requestedGpu: "auto" };
+        body = {
+          model: describer.entry.repo,
+          requestedGpu: describeGpu,
+          reviewMode: describer.entry.id === JOY_CAPTION_MODEL_ID ? "fast" : reviewMode,
+        };
         if (describer.tier) body.variant = describer.tier;
         // The built-in default is sent as "no prompt" so the worker uses its own default instruction.
         if (prompt.trim() && prompt.trim() !== (defaultPrompt ?? "").trim()) body.prompt = prompt;
@@ -1280,6 +1292,19 @@ export function DatasetPromptBatchDialog({ dataset, dirty = false, renderThumbna
       </header>
 
       <div className="dataset-caption-body">
+        <GpuSelect options={gpuOptions} value={describeGpu} onChange={setDescribeGpu} disabled={busy} />
+        {model.id !== JOY_CAPTION_MODEL_ID ? (
+          <label>
+            Review mode
+            <select value={reviewMode} onChange={(event) => setReviewMode(event.target.value)} disabled={busy || restoring}>
+              <option value="fast">Fast</option>
+              <option value="thorough">Thorough review</option>
+            </select>
+            <span className="dataset-caption-field-hint">
+              Fast skips reasoning and the extra visual review. Thorough review takes longer. Selected exclusions are checked in both modes.
+            </span>
+          </label>
+        ) : null}
         <fieldset className="dataset-prompt-batch-models">
           <legend>Describing model</legend>
           {describeModels.map((entry) => {
@@ -1434,9 +1459,11 @@ export function DatasetPromptBatchDialog({ dataset, dirty = false, renderThumbna
                     : jobKind === "condense"
                       ? ["Condensing", "Condensed"]
                       : ["Describing", "Described"];
-                return running ? doing : job.status === "completed" ? done : `Job ${job.status}`;
+                return job.result?.failedCount ? "Processed" : running ? doing : job.status === "completed" ? done : `Job ${job.status}`;
               })()}
               : {processedCount} of {itemCount} {itemCount === 1 ? "image" : "images"}
+              {job.result?.failedCount ? ` (${job.result.describedCount} described; ${job.result.failedCount} failed)` : ""}
+              {job.assignedGpu != null ? ` · GPU ${job.assignedGpu}` : ""}
               {condenseProgress ? ` (part ${condenseProgress.index + 1} of ${condenseProgress.total})` : ""}
             </span>
           </div>
