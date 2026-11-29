@@ -67,32 +67,32 @@ try {
     $report.window = @{ name = $window.Current.Name; pid = $window.Current.ProcessId }
     if ($report.window.pid -ne $DesktopPid) { throw 'The HWND does not belong to the installed launch' }
 
-    $rows = @(Get-CimInstance Win32_Process)
-    $knownPids = [Collections.Generic.HashSet[int]]::new()
-    [void]$knownPids.Add($DesktopPid)
-    do {
-        $count = $knownPids.Count
-        foreach ($row in $rows) {
-            if ($knownPids.Contains([int]$row.ParentProcessId)) {
-                [void]$knownPids.Add([int]$row.ProcessId)
+    [void](Wait-For 'a descendant WebView2 browser using the task-owned profile' {
+        $rows = @(Get-CimInstance Win32_Process)
+        $knownPids = [Collections.Generic.HashSet[int]]::new()
+        [void]$knownPids.Add($DesktopPid)
+        do {
+            $count = $knownPids.Count
+            foreach ($row in $rows) {
+                if ($knownPids.Contains([int]$row.ParentProcessId)) {
+                    [void]$knownPids.Add([int]$row.ProcessId)
+                }
             }
-        }
-    } while ($knownPids.Count -ne $count)
-    $report.webView = @(foreach ($row in $rows) {
-        if ($knownPids.Contains([int]$row.ProcessId) -and $row.Name -eq 'msedgewebview2.exe' -and $row.ExecutablePath) {
-            @{
-                pid = $row.ProcessId
-                parentPid = $row.ParentProcessId
-                path = $row.ExecutablePath
-                version = (Get-Item -LiteralPath $row.ExecutablePath).VersionInfo.ProductVersion
-                ownProfile = ([string]$row.CommandLine).IndexOf($WebViewData, [StringComparison]::OrdinalIgnoreCase) -ge 0
+        } while ($knownPids.Count -ne $count)
+        $report.webView = @(foreach ($row in $rows) {
+            if ($knownPids.Contains([int]$row.ProcessId) -and $row.Name -eq 'msedgewebview2.exe' -and $row.ExecutablePath) {
+                @{
+                    pid = $row.ProcessId
+                    parentPid = $row.ParentProcessId
+                    path = $row.ExecutablePath
+                    version = (Get-Item -LiteralPath $row.ExecutablePath).VersionInfo.ProductVersion
+                    ownProfile = ([string]$row.CommandLine).IndexOf($WebViewData, [StringComparison]::OrdinalIgnoreCase) -ge 0
+                }
             }
-        }
+        })
+        Save-Probe
+        [bool]($report.webView | Where-Object ownProfile)
     })
-    Save-Probe
-    if (-not ($report.webView | Where-Object ownProfile)) {
-        throw 'No descendant WebView2 browser was observed using the task-owned profile'
-    }
 
     $input = Wait-For 'the WebView workspace name edit' { Find-Control 'Workspace name' 'Edit' }
     $report.workspaceInput = @{ name = $input.Current.Name; provider = $input.Current.FrameworkId }
