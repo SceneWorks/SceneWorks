@@ -8,6 +8,11 @@ name: Desktop (Linux packages)
 
 on:
   workflow_dispatch:
+    inputs:
+      source_run_id:
+        description: 'Existing Desktop (Linux packages) run ID to reuse (blank builds packages)'
+        required: false
+        type: string
 
 concurrency:
   group: desktop-linux-${{ github.ref }}
@@ -15,6 +20,7 @@ concurrency:
 
 jobs:
   package-linux:
+    if: ${{ inputs.source_run_id == '' }}
     runs-on: ubuntu-22.04
     env:
       # compute_80 PTX the driver JITs forward to sm_120. Keep this and the CUDA
@@ -121,17 +127,53 @@ jobs:
 
   smoke-linux-cpu:
     name: Launch Linux packages without NVIDIA
+    if: ${{ !cancelled() && (needs.package-linux.result == 'success' || (inputs.source_run_id != '' && needs.package-linux.result == 'skipped')) }}
     needs: package-linux
     runs-on: ubuntu-22.04
     timeout-minutes: 12
+    permissions:
+      actions: read
+      contents: read
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
       - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
         with:
           node-version: "20"
+      - name: Resolve and record the exact Linux package artifact
+        id: packages
+        shell: bash
+        env:
+          GH_TOKEN: ${{ github.token }}
+          SOURCE_RUN_ID: ${{ inputs.source_run_id }}
+        run: |
+          run_id="${SOURCE_RUN_ID:-$GITHUB_RUN_ID}"
+          [[ "$run_id" =~ ^[1-9][0-9]*$ ]] || { echo 'Expected a numeric Desktop (Linux packages) run ID'; exit 1; }
+          run="$(gh api "repos/$GITHUB_REPOSITORY/actions/runs/$run_id")"
+          source_sha="$(jq -er --arg repository "$GITHUB_REPOSITORY" '
+            select(.event == "workflow_dispatch" and .path == ".github/workflows/desktop-linux.yml"
+              and .head_repository.full_name == $repository) | .head_sha | select(test("^[a-f0-9]{40}$"))
+          ' <<< "$run")" || { echo "Run $run_id is not a manual Desktop (Linux packages) build from this repository"; exit 1; }
+          name='sceneworks-desktop-linux'
+          artifacts="$(gh api "repos/$GITHUB_REPOSITORY/actions/runs/$run_id/artifacts?name=$name")"
+          artifact="$(jq -ec --arg name "$name" '
+            [.artifacts[] | select(.name == $name and .expired == false and (.digest | test("^sha256:[a-f0-9]{64}$")))]
+            | select(length == 1) | .[0]
+          ' <<< "$artifacts")" || { echo "Expected one unexpired Linux package artifact with SHA-256 from run $run_id"; exit 1; }
+          jq --arg run "$run_id" --arg source "$source_sha" --arg smoke "$GITHUB_SHA" --arg repository "$GITHUB_REPOSITORY" \
+            '{repository:$repository,sourceRunId:$run,sourceSha:$source,artifactId:.id,artifactName:.name,artifactDigest:.digest,
+              artifactExpiresAt:.expires_at,smokeWorkflowSha:$smoke}' <<< "$artifact" > "$RUNNER_TEMP/desktop-cpu-source.json"
+          {
+            echo "run_id=$run_id"
+            echo "artifact_id=$(jq -r .id <<< "$artifact")"
+          } >> "$GITHUB_OUTPUT"
+
       - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
         with:
-          name: sceneworks-desktop-linux
+          artifact-ids: ${{ steps.packages.outputs.artifact_id }}
+          github-token: ${{ github.token }}
+          run-id: ${{ steps.packages.outputs.run_id }}
+          merge-multiple: true
+          digest-mismatch: error
           path: ${{ runner.temp }}/desktop-linux-packages
 
       - name: Validate the CPU startup witness
@@ -140,7 +182,9 @@ jobs:
       - name: Prepare the headless desktop host
         run: |
           sudo apt-get update
-          sudo apt-get install -y xvfb xauth
+          # The headless runner lacks the desktop's system EGL loader and Mesa
+          # software renderer. Leave graphics libraries under the host OS.
+          sudo apt-get install -y xvfb xauth libegl1 libegl-mesa0 libgl1-mesa-dri
 
       - name: Launch the AppImage
         run: |
@@ -170,7 +214,9 @@ jobs:
         with:
           name: sceneworks-linux-cpu-startup
           path: |
+            ${{ runner.temp }}/desktop-cpu-source.json
             ${{ runner.temp }}/desktop-cpu-*/startup.json
+            ${{ runner.temp }}/desktop-cpu-*/process-evidence.json
             ${{ runner.temp }}/desktop-cpu-*/profile/**/logs/*.log
           if-no-files-found: ignore
           retention-days: 7

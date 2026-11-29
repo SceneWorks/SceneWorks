@@ -15,8 +15,7 @@ class CorpusTests(unittest.TestCase):
     @classmethod
     def setUpClass(cls):
         cls.pilot = json.loads(corpus.PILOT.read_text(encoding="utf-8"))
-        path = Path(__file__).with_name("corpus-qualification.json")
-        cls.qualification = json.loads(path.read_text(encoding="utf-8"))
+        cls.qualification = json.loads(corpus.QUALIFICATION.read_text(encoding="utf-8"))
 
     def test_checked_in_manifests_validate(self):
         corpus.validate(self.pilot, False)
@@ -45,6 +44,42 @@ class CorpusTests(unittest.TestCase):
                 example[overlap] = pilot_source[overlap]
                 with self.assertRaisesRegex(ValueError, "overlaps the pilot"):
                     corpus.validate_pilot_separation(manifest, self.pilot)
+
+    def test_confirmation_manifest_has_only_new_held_out_sources(self):
+        path = Path(__file__).with_name("corpus-confirmation.json")
+        confirmation = json.loads(path.read_text(encoding="utf-8"))
+        corpus.validate(confirmation, True)
+        prior = (self.pilot, self.qualification)
+        corpus.validate_confirmation_separation(confirmation, prior)
+        existing = next(row for row in self.qualification["images"] if row["category"] == "generated")
+        candidate = next(row for row in confirmation["images"] if row["category"] == "generated")
+        for field in ("id", "group", "sha256", "family"):
+            with self.subTest(field=field):
+                changed = {**confirmation, "images": [{**candidate, field: existing[field]}]}
+                with self.assertRaisesRegex(ValueError, f"overlaps prior data by {field}"):
+                    corpus.validate_confirmation_separation(changed, prior)
+        candidate["split"] = "calibration"
+        with self.assertRaisesRegex(ValueError, "invalid category, split or SHA-256"):
+            corpus.validate(confirmation, True)
+
+    def test_robust_confirmation_uses_all_prior_manifests_and_rejects_known_prompt_overlap(self):
+        path = Path(__file__).with_name("corpus-robust-confirmation.json")
+        confirmation = json.loads(path.read_text(encoding="utf-8"))
+        previous = json.loads(corpus.CONFIRMATION.read_text(encoding="utf-8"))
+        prior = (self.pilot, self.qualification, previous)
+        corpus.validate(confirmation, True)
+        corpus.validate_confirmation_separation(confirmation, prior)
+        corpus.validate_prompt_separation(confirmation, prior)
+
+        missing_record = copy.deepcopy(confirmation)
+        _, existing_hash = missing_record["prior_prompt_sha256"].popitem()
+        with self.assertRaisesRegex(ValueError, "prior prompt registry must cover all"):
+            corpus.validate_prompt_separation(missing_record, prior)
+
+        published = next(row for row in confirmation["images"] if row["source"].get("prompt_sha256"))
+        published["source"]["prompt_sha256"] = existing_hash
+        with self.assertRaisesRegex(ValueError, "overlapping known prompt"):
+            corpus.validate_prompt_separation(confirmation, prior)
 
     def test_source_hash_is_checked_before_writing_output(self):
         entry = copy.deepcopy(next(row for row in self.pilot["images"] if row["category"] == "sceneworks"))

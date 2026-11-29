@@ -24,6 +24,7 @@ name: Desktop (Windows)
 #
 #   smoke-windows-cpu (workflow_dispatch, GitHub-hosted windows-2022) — install
 #     the unsigned NSIS package and witness the CPU startup path without NVIDIA.
+#     Set source_run_id to reuse an unexpired installer from a previous dispatch.
 #
 # The SIGNED, SHIPPED installers are still built by release.yml's `windows` job on
 # `v*` tags (GitHub-hosted; keep its build steps in sync with package-windows). The
@@ -74,6 +75,11 @@ on:
       - "scripts/select-starvector-windows-python.ps1"
       - "scripts/select-starvector-windows-python.test.ps1"
   workflow_dispatch:
+    inputs:
+      source_run_id:
+        description: 'Existing Desktop (Windows) run ID for the NSIS installer (blank builds it)'
+        required: false
+        type: string
 
 # Cancel superseded PR runs, but never cancel a main-push run — same reasoning as
 # windows-candle.yml (sc-12399). `package-windows` below is non-PR-only, so main is
@@ -206,7 +212,7 @@ jobs:
     # merge_group trigger it no longer does, and this is the heavy candle/CUDA package on the
     # self-hosted `cuda` pool. Deliberately NOT a required check either: it never runs on a PR, so
     # requiring it would strand every PR on a check that cannot report.
-    if: ${{ github.event_name != 'pull_request' && github.event_name != 'merge_group' }}
+    if: ${{ github.event_name == 'push' || (github.event_name == 'workflow_dispatch' && inputs.source_run_id == '') }}
     runs-on: [self-hosted, Windows, X64, cuda]
     env:
       # compute_80 PTX the driver JITs forward to sm_120 — one binary covers
@@ -272,37 +278,82 @@ jobs:
 
   smoke-windows-cpu:
     name: Launch the Windows NSIS install without NVIDIA
-    if: ${{ github.event_name == 'workflow_dispatch' }}
+    if: ${{ !cancelled() && github.event_name == 'workflow_dispatch' && (needs.package-windows.result == 'success' || (inputs.source_run_id != '' && needs.package-windows.result == 'skipped')) }}
     needs: package-windows
     runs-on: windows-2022
     timeout-minutes: 10
+    permissions:
+      actions: read
+      contents: read
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
       - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
         with:
           node-version: "20"
+      - name: Resolve and record the exact installer artifact
+        id: installer
+        shell: pwsh
+        env:
+          GH_TOKEN: ${{ github.token }}
+          SOURCE_RUN_ID: ${{ inputs.source_run_id }}
+        run: |
+          $runId = if ($env:SOURCE_RUN_ID) { $env:SOURCE_RUN_ID } else { $env:GITHUB_RUN_ID }
+          if ($runId -notmatch '^[1-9][0-9]*$') { throw "Expected a numeric Desktop (Windows) run ID" }
+          $run = gh api "repos/$env:GITHUB_REPOSITORY/actions/runs/$runId" | ConvertFrom-Json
+          if ($LASTEXITCODE -ne 0) { throw "Could not read installer run $runId" }
+          if ($run.path -ne '.github/workflows/desktop-windows.yml' -or $run.event -ne 'workflow_dispatch' -or
+              $run.head_repository.full_name -ne $env:GITHUB_REPOSITORY -or $run.head_sha -notmatch '^[a-f0-9]{40}$') {
+            throw "Run $runId is not a manual Desktop (Windows) build from this repository"
+          }
+          $name = 'sceneworks-desktop-windows-nsis'
+          $response = gh api "repos/$env:GITHUB_REPOSITORY/actions/runs/$runId/artifacts?name=$name" | ConvertFrom-Json
+          if ($LASTEXITCODE -ne 0) { throw "Could not list artifacts for installer run $runId" }
+          $artifacts = @($response.artifacts | Where-Object { $_.name -eq $name -and -not $_.expired })
+          if ($artifacts.Count -ne 1 -or $artifacts[0].digest -notmatch '^sha256:[a-f0-9]{64}$') {
+            throw "Expected one unexpired installer artifact with SHA-256 from run $runId"
+          }
+          $artifact = $artifacts[0]
+          $evidence = Join-Path $env:RUNNER_TEMP 'desktop-cpu-nsis'
+          New-Item -ItemType Directory -Path $evidence | Out-Null
+          @{
+            repository = $env:GITHUB_REPOSITORY
+            sourceRunId = $runId
+            sourceSha = $run.head_sha
+            artifactId = $artifact.id
+            artifactName = $artifact.name
+            artifactDigest = $artifact.digest
+            artifactExpiresAt = $artifact.expires_at
+            smokeWorkflowSha = $env:GITHUB_SHA
+          } | ConvertTo-Json | Set-Content (Join-Path $evidence 'source.json')
+          "run_id=$runId" >> $env:GITHUB_OUTPUT
+          "artifact_id=$($artifact.id)" >> $env:GITHUB_OUTPUT
+
       - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
         with:
-          name: sceneworks-desktop-windows-nsis
+          artifact-ids: ${{ steps.installer.outputs.artifact_id }}
+          github-token: ${{ github.token }}
+          run-id: ${{ steps.installer.outputs.run_id }}
+          merge-multiple: true
+          digest-mismatch: error
           path: ${{ runner.temp }}/desktop-windows-installer
 
       - name: Validate the CPU startup witness
-        run: node --test apps/desktop/scripts/check-installed-cpu-startup.test.mjs
+        shell: pwsh
+        run: |
+          ./apps/desktop/scripts/install-nsis-for-cpu-smoke.test.ps1
+          node --test apps/desktop/scripts/check-installed-cpu-startup.test.mjs
 
       - name: Silently install and launch SceneWorks
         shell: pwsh
         run: |
-          $installers = @(Get-ChildItem (Join-Path $env:RUNNER_TEMP 'desktop-windows-installer') -Filter '*.exe' -File)
-          if ($installers.Count -ne 1) { throw "Expected one NSIS installer, found $($installers.Count)" }
-          $installDir = Join-Path $env:RUNNER_TEMP 'desktop-windows-installed'
-          # NSIS requires the unquoted /D path at the end of the command line.
-          $install = Start-Process -FilePath $installers[0].FullName -ArgumentList "/S /D=$installDir" -Wait -PassThru
-          if ($install.ExitCode -ne 0) { throw "NSIS exited with $($install.ExitCode)" }
-          $apps = @(Get-ChildItem $installDir -Filter '*.exe' -File | Where-Object {
-            $_.Name -notmatch '^(sceneworks-api(-candle)?|uninstall)\.exe$'
-          })
-          if ($apps.Count -ne 1) { throw "Expected one installed desktop shell, found $($apps.Count)" }
-          node apps/desktop/scripts/check-installed-cpu-startup.mjs $apps[0].FullName (Join-Path $env:RUNNER_TEMP 'desktop-cpu-nsis')
+          $evidence = Join-Path $env:RUNNER_TEMP 'desktop-cpu-nsis'
+          $install = @{
+            InstallerDirectory = Join-Path $env:RUNNER_TEMP 'desktop-windows-installer'
+            RequestedInstallDirectory = Join-Path $env:RUNNER_TEMP 'desktop-windows-installed'
+            EvidenceDirectory = $evidence
+          }
+          $app = & ./apps/desktop/scripts/install-nsis-for-cpu-smoke.ps1 @install
+          node apps/desktop/scripts/check-installed-cpu-startup.mjs $app $evidence
 
       - name: Upload Windows CPU startup evidence
         if: ${{ always() }}
@@ -310,7 +361,7 @@ jobs:
         with:
           name: sceneworks-windows-cpu-startup
           path: |
-            ${{ runner.temp }}/desktop-cpu-nsis/startup.json
+            ${{ runner.temp }}/desktop-cpu-nsis/*.json
             ${{ runner.temp }}/desktop-cpu-nsis/profile/**/logs/*.log
           if-no-files-found: ignore
           retention-days: 7

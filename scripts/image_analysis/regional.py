@@ -7,6 +7,7 @@ import json
 import math
 import os
 import sys
+import tempfile
 import time
 from collections import defaultdict
 from pathlib import Path
@@ -419,6 +420,7 @@ def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("workdir", type=Path)
     parser.add_argument("output", type=Path)
+    parser.add_argument("--preflight-only", action="store_true")
     args = parser.parse_args()
 
     manifest_path = args.workdir / "regional" / "cases.json"
@@ -426,6 +428,29 @@ def main():
     if manifest["schema_version"] != 1:
         raise ValueError("Unsupported regional case manifest version")
     verify_cases(manifest["cases"])
+
+    if args.preflight_only:
+        require_isolated_workflow()
+        # Import the production libraries without loading or executing a model.
+        import torch
+        import segmentation_models_pytorch as smp
+
+        for name in CANDIDATES:
+            verified_weight(args.workdir, name)
+        for case in manifest["cases"]:
+            checked_path(args.workdir, case["image"])
+            if case["mask"]:
+                checked_path(args.workdir, case["mask"])
+        cases = [{"id": c["id"], "input_sha256": c["image"]["sha256"]} for c in manifest["cases"]]
+        if not join_global(cases, args.workdir / "regional_global_scores.json") or any(
+                "whole_image_score" not in c for c in cases):
+            raise ValueError("Isolated regional preflight requires global scores for each exact image")
+        with tempfile.TemporaryFile(dir=args.output.parent):
+            pass
+        write_json(args.output, {"mode": "isolated-metadata-preflight", "uid": os.geteuid(),
+                                 "cases": len(manifest["cases"]), "torch": str(torch.__version__),
+                                 "segmentation_models_pytorch": str(smp.__version__)})
+        return
 
     started = time.perf_counter()
     susy, localizer, load_seconds = load_models(args.workdir)

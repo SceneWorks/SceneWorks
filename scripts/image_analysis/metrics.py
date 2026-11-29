@@ -24,17 +24,19 @@ def write_json(path, value):
     tmp.replace(path)
 
 
-def validate_corpus(root, rows):
+def validate_corpus(root, rows, *, confirmation=False):
     if not isinstance(rows, list) or not rows:
         raise ValueError("Expected a nonempty list of corpus images")
     ids, digests, groups, families = set(), set(), {}, {}
+    categories = HUMAN + (("generated",) if confirmation else AI)
+    splits = ("test",) if confirmation else ("calibration", "test")
     coverage = set()
     for row in rows:
         if any(not isinstance(row.get(key), str) or not row[key].strip() for key in
                ("id", "path", "sha256", "group", "category", "split")):
             raise ValueError("Missing corpus identity, split, group or category")
         split, category = row["split"], row["category"]
-        if split not in ("calibration", "test") or category not in HUMAN + AI:
+        if split not in splits or category not in categories:
             raise ValueError(f"Unknown split or category for {row['id']}")
         coverage.add((split, category))
         if row["id"] in ids or row["sha256"] in digests or not re.fullmatch("[a-f0-9]{64}", row["sha256"]):
@@ -53,8 +55,8 @@ def validate_corpus(root, rows):
         with path.open("rb") as handle:
             if hashlib.file_digest(handle, "sha256").hexdigest() != row["sha256"]:
                 raise ValueError(f"Corpus bytes differ for {row['id']}")
-    missing = [(split, category) for split in ("calibration", "test")
-               for category in HUMAN + AI if (split, category) not in coverage]
+    missing = [(split, category) for split in splits
+               for category in categories if (split, category) not in coverage]
     if missing:
         raise ValueError(f"Missing corpus split/categories: {missing}")
 
@@ -126,7 +128,7 @@ def breakdown(rows, bands):
     return results
 
 
-def evaluate(rows, bands):
+def evaluate(rows, bands, *, require_app_smoke=True):
     report = {}
     for view in VIEWS:
         test = [r for r in rows if r["split"] == "test" and r["view"] == view]
@@ -137,7 +139,8 @@ def evaluate(rows, bands):
             labels = [interpretation(r["score"], bands) for r in grouped]
             family_stats[fam] = {label: rate(grouped, [v == label for v in labels])
                                  for label in ("strong", "inconclusive")}
-        available = all(stats[c]["strong"]["total"] for c in HUMAN + AI)
+        required = HUMAN + (AI if require_app_smoke else ("generated",))
+        available = all(stats[c]["strong"]["total"] for c in required)
         meets = available and all(stats[c]["strong"]["rate"] <= MAX_FALSE_POSITIVE for c in HUMAN)
         meets = meets and stats["generated"]["strong"]["rate"] >= MIN_RECALL
         report[view] = {"categories": stats, "generator_families": family_stats,
