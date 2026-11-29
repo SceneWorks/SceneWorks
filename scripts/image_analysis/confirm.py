@@ -6,6 +6,7 @@ import math
 import os
 import platform
 import resource
+import re
 import statistics
 import subprocess
 import sys
@@ -15,7 +16,7 @@ from collections import Counter
 from importlib import metadata
 from pathlib import Path
 
-from metrics import HUMAN, VIEWS, evaluate, read_json, validate_corpus, write_json
+from metrics import HUMAN, VIEWS, evaluate, interpretation, rate, read_json, validate_corpus, write_json
 from models import ASSETS, CANDIDATES, CANDIDATE_SETS, load_detector, sha256, stage
 from qualify import assert_dispatch, rgb, score_image, source_counts, views
 
@@ -26,6 +27,13 @@ DEVELOPMENT = {
     "artifact_sha256": "5800c808c0ca96b01200c2dc2cc33c3bdf4916c7f9b1b8571785a97a1c878505",
     "corpus_sha256": "64c1584f61ef7ff438f47cc927f9c9bc9c1a0c40a340649477abce9444006f73",
     "source_manifest_sha256": "52188d99d191f91156c7aa5b68f6b34f4e1b7b856e243f805c32c5f7c9ed3061",
+}
+OPENED_CONFIRMATION = {
+    "source_sha": "a940b68511578bf3a11d8f295ad2b336a1393b4f",
+    "run_id": "46306367102", "run_attempt": "1", "artifact_id": "15328372360",
+    "artifact_sha256": "ece3ad7a29d7443681de7f264c5005d34ba0875853b8629772c6fe374e7060fb",
+    "corpus_sha256": "512412ac609a55edc76782600ccbc09330581e9baa9886ab25d5712d5c852250",
+    "source_manifest_sha256": "bf61362c726e7d1dd639b3595135372e5c8d35c4c5c2aea2d2af57f0eea35a75",
 }
 NAMES = CANDIDATE_SETS["frontier"]
 GRID = tuple(i/8 for i in range(9))
@@ -76,6 +84,71 @@ def fit(rows):
     return best, trials
 
 
+def fit_robust(first, second):
+    """Select the maximum worst-cohort recall under each category's 3% cap."""
+    trials = []
+    sets = {"prior_qualification": first, "opened_confirmation": second}
+    for weight in GRID:
+        distributions = {}
+        for cohort, rows in sets.items():
+            values = {c: [] for c in CATEGORIES}
+            for row in rows:
+                values[row["category"]].append(blend(row["components"], weight))
+            distributions[cohort] = {c: sorted(v) for c, v in values.items()}
+        # Integers preserve the exact false-positive allowance at all sample sizes.
+        strong = max(math.nextafter(vals[-(3*len(vals)//100)-1], math.inf)
+                     for groups in distributions.values() for category, vals in groups.items() if category in HUMAN)
+        low = min(strong, *(groups["generated"][len(groups["generated"])//20] for groups in distributions.values()))
+        counts = {key: {c: sum(x >= strong for x in vals) for c, vals in groups.items()}
+                  for key, groups in distributions.items()}
+        recalls = {key: counts[key]["generated"]/len(groups["generated"]) for key, groups in distributions.items()}
+        trials.append({"frontier_weight": weight, "bands": {"strong_at_or_above": strong, "low_below": low},
+                       "exploratory_strong_counts": counts, "exploratory_recalls": recalls,
+                       "worst_cohort_recall": min(recalls.values())})
+    best = max(trials, key=lambda t: (t["worst_cohort_recall"], t["frontier_weight"] in (0, 1)))
+    return best, trials
+
+
+def load_opened_confirmation(archive):
+    if sha256(archive) != OPENED_CONFIRMATION["artifact_sha256"]:
+        raise ValueError("Wrong opened confirmation archive")
+    with zipfile.ZipFile(archive) as z:
+        def data(name):
+            return z.read("image-analysis-report/" + name)
+        dispatch, report = (json.loads(data(name)) for name in ("dispatch.json", "global-report.json"))
+        frozen, raw_corpus = data("frozen-mixture.json"), data("corpus.json")
+        records = json.loads(raw_corpus)
+        if hashlib.sha256(frozen).hexdigest() != report["frozen_sha256"]:
+            raise ValueError("Opened global report does not match its original frozen decision")
+        frozen = json.loads(frozen)
+        if (any(dispatch[k] != OPENED_CONFIRMATION[k] for k in ("source_sha", "run_id", "run_attempt"))
+                or dispatch["candidates"] != "mixture" or dispatch["profile"] != "confirmation"
+                or report["source_sha"] != OPENED_CONFIRMATION["source_sha"]
+                or report["launch_target_status"] != "missed" or frozen.get("development") != DEVELOPMENT
+                or frozen.get("confirmation_manifest_sha256") != OPENED_CONFIRMATION["source_manifest_sha256"]
+                or report["corpus_sha256"] != OPENED_CONFIRMATION["corpus_sha256"]
+                or hashlib.sha256(raw_corpus).hexdigest() != OPENED_CONFIRMATION["corpus_sha256"]):
+            raise ValueError("Opened confirmation provenance mismatch")
+        for name in NAMES:
+            model = frozen["models"][name]
+            if (model["revision"] != CANDIDATES[name]["revision"]
+                    or [model["asset"], model["sha256"]] != list(ASSETS[name]["model.onnx"])):
+                raise ValueError(f"Opened confirmation model mismatch: {name}")
+        source = {r["id"]: r for r in records}
+        joined = {}
+        for r in json.loads(data("mixture-test.json"))["predictions"]:
+            if r["view"] != "original":
+                continue
+            target = source[r["id"]]
+            if (r["id"] in joined or set(r["components"]) != set(NAMES) or r["split"] != "test"
+                    or any(r.get(k) != target.get(k) for k in ("category", "group", "family", "split", "sha256"))):
+                raise ValueError(f"Invalid opened confirmation join: {r['id']}")
+            joined[r["id"]] = {**target, "components": r["components"]}
+        if set(joined) != set(source):
+            raise ValueError("Opened confirmation original scores incomplete")
+    return list(joined.values()), records
+
+
 def load_development(archive):
     if sha256(archive) != DEVELOPMENT["artifact_sha256"]:
         raise ValueError("Wrong development score archive")
@@ -122,29 +195,90 @@ def check_disjoint(rows, previous):
             raise ValueError(f"Confirmation {field} overlaps development or pilot: {sorted(overlap)[:3]}")
 
 
-def freeze(archive, manifest):
+def verify_prompt_registry(manifest, previous):
+    registry = manifest["prior_prompt_sha256"]
+    prior_groups = {r["group"] for r in previous if r.get("category") == "generated"}
+    if set(registry) != prior_groups:
+        raise ValueError("Known and unavailable prompt identities must cover every prior generated group")
+    known = {digest for digest in registry.values() if digest is not None}
+    if any(not isinstance(d, str) or not re.fullmatch(r"[0-9a-f]{64}", d) for d in known):
+        raise ValueError("Invalid prior normalized prompt SHA-256")
+    fresh, unavailable = set(), 0
+    for r in manifest["images"]:
+        if r["category"] != "generated":
+            continue
+        source = r["source"]
+        digest = source.get("prompt_sha256")
+        if digest is None and source.get("prompt_identity") == "unavailable":
+            unavailable += 1
+        elif (not isinstance(digest, str) or not re.fullmatch(r"[0-9a-f]{64}", digest)
+              or digest in known or digest in fresh):
+            raise ValueError(f"Missing or repeated normalized prompt digest for {r['id']}")
+        else:
+            fresh.add(digest)
+    return {"normalization": "lowercase ASCII alphanumeric tokens joined with a space",
+            "prior_known_groups": sum(d is not None for d in registry.values()),
+            "prior_unknown_groups": sum(d is None for d in registry.values()),
+            "fresh_known_prompts": len(fresh), "fresh_unknown_prompts": unavailable,
+            "limitation": "Unpublished prompt text cannot be compared across sources."}
+
+
+def freeze(archive, manifest, opened_archive=None):
     development, materialized = load_development(archive)
     prior_manifest = ROOT / "corpus-qualification.json"
     if sha256(prior_manifest) != DEVELOPMENT["source_manifest_sha256"]:
         raise ValueError("Stored development source manifest changed")
     previous = materialized + read_json(prior_manifest)["images"] + read_json(ROOT / "corpus-pilot.json")["images"]
     previous.extend({"sha256": digest} for digest in PILOT_EDITED_HASHES)
-    incoming = read_json(manifest)
-    if (incoming["scope"] != "confirmation" or any(r["split"] != "test" for r in incoming["images"])
-            or {r["category"] for r in incoming["images"]} != set(CATEGORIES)):
-        raise ValueError("Confirmation requires fresh test rows in all five human categories and generated")
-    check_disjoint(incoming["images"], previous)
-    best, trials = fit(development)
+    if opened_archive is None:
+        profile = "confirmation"
+        best, trials = fit(development)
+        rule = "Combine component logits; clip only for logit conversion. Strong is just above every category's third-highest development score. Low is below the smaller of this threshold and the development positive fifth percentile. Maximize development recall; prefer one model on ties, then ascending Frontier weight."
+    else:
+        profile = "robust-confirmation"
+        opened_manifest = ROOT / "corpus-confirmation.json"
+        if sha256(opened_manifest) != OPENED_CONFIRMATION["source_manifest_sha256"]:
+            raise ValueError("Stored opened confirmation source manifest changed")
+        opened, images = load_opened_confirmation(opened_archive)
+        previous.extend(images + read_json(opened_manifest)["images"])
+        best, trials = fit_robust(development, opened)
+        rule = "Both previous cohorts are exploratory development. Among nine logit mixtures, maximize minimum generated recall across the two cohorts, with at most 3% strong false positives separately in every human category in each cohort. Prefer a single file on ties, then ascending Frontier weight. Low is strictly below the smaller cohort positive fifth percentile capped at strong. Fresh E4 targets remain 5%/70%."
     receipt = {
-        "schema_version": 1, "profile": "confirmation", "development": DEVELOPMENT,
+        "schema_version": 1, "profile": profile, "development": DEVELOPMENT,
         "development_counts": dict(Counter(r["category"] for r in development)),
-        "confirmation_manifest_sha256": sha256(manifest),
         "models": {name: {"revision": CANDIDATES[name]["revision"], "asset": ASSETS[name]["model.onnx"][0],
                           "sha256": ASSETS[name]["model.onnx"][1]} for name in NAMES},
-        "rule": "Combine component logits; clip only for logit conversion. Strong is just above every category's third-highest development score. Low is below the smaller of this threshold and the development positive fifth percentile. Maximize development recall; prefer one model on ties, then ascending Frontier weight.",
-        "epsilon": EPS, "development_trials": trials, "selected": best,
+        "rule": rule, "epsilon": EPS, "development_trials": trials, "selected": best,
     }
+    if opened_archive is not None:
+        receipt.update(opened_confirmation=OPENED_CONFIRMATION,
+                       opened_confirmation_counts=dict(Counter(r["category"] for r in opened)))
+    if manifest is not None:
+        incoming = read_json(manifest)
+        if (incoming["scope"] != profile or any(r["split"] != "test" for r in incoming["images"])
+                or {r["category"] for r in incoming["images"]} != set(CATEGORIES)):
+            raise ValueError("Confirmation requires fresh test rows in all five human categories and generated")
+        check_disjoint(incoming["images"], previous)
+        receipt["confirmation_manifest_sha256"] = sha256(manifest)
+        if opened_archive is not None:
+            receipt["prompt_audit"] = verify_prompt_registry(incoming, previous)
     return receipt, previous
+
+
+def prompt_strata(predictions, bands, provenance):
+    result = {}
+    for view in VIEWS:
+        result[view] = {}
+        groups = {"known": [], "unavailable": []}
+        for row in predictions:
+            if row["view"] == view and row["category"] == "generated":
+                source = provenance["sources"][row["id"]]["source"]
+                groups["known" if source.get("prompt_sha256") else "unavailable"].append(row)
+        for key, rows in groups.items():
+            labels = [interpretation(r["score"], bands) for r in rows]
+            result[view][key] = {label: rate(rows, [v == label for v in labels])
+                                 for label in ("strong", "inconclusive")}
+    return result
 
 
 def confirmation_scores(work, output, rows, frozen):
@@ -177,8 +311,14 @@ def confirmation_scores(work, output, rows, frozen):
                "p95_original_ms": measured[math.ceil(.95*len(measured))-1],
                "process_peak_rss_bytes": rss if sys.platform == "darwin" else rss * 1024})
     result = evaluate(predictions, frozen["selected"]["bands"], require_app_smoke=False)
+    extra = {}
+    if frozen["profile"] == "robust-confirmation":
+        extra["prompt_audit"] = frozen["prompt_audit"]
+        extra["generated_by_prompt_availability"] = prompt_strata(
+            predictions, frozen["selected"]["bands"], read_json(work / "corpus-provenance.json"))
     write_json(output / "global-report.json", {
-        "schema_version": 1, "profile": "confirmation", "source_sha": os.environ["GITHUB_SHA"],
+        **extra,
+        "schema_version": 1, "profile": frozen["profile"], "source_sha": os.environ["GITHUB_SHA"],
         "frozen_sha256": sha256(output / "frozen-mixture.json"), "selected": frozen["selected"],
         "corpus_sha256": sha256(work / "corpus.json"), "source_encoding_counts": source_counts(work, rows),
         "launch_target_status": "met" if result["original"]["meets_point_targets"] else "missed",
@@ -191,13 +331,19 @@ def confirmation_scores(work, output, rows, frozen):
 
 def main():
     p = argparse.ArgumentParser(description=__doc__)
-    p.add_argument("phase", choices=("freeze", "score"))
+    p.add_argument("phase", choices=("develop", "freeze", "score"))
     p.add_argument("archive", type=Path)
     p.add_argument("work", type=Path)
     p.add_argument("output", type=Path)
+    p.add_argument("--opened-confirmation", type=Path, help="Include the pinned failed confirmation as development")
     args = p.parse_args()
-    manifest = ROOT / "corpus-confirmation.json"
-    receipt, previous = freeze(args.archive, manifest)
+    profile = "robust-confirmation" if args.opened_confirmation else "confirmation"
+    manifest = ROOT / f"corpus-{profile}.json"
+    receipt, previous = freeze(args.archive, None if args.phase == "develop" else manifest, args.opened_confirmation)
+    if args.phase == "develop":
+        write_json(args.output / "development-fit.json", receipt)
+        print(json.dumps(receipt["selected"]))
+        return
     frozen = args.output / "frozen-mixture.json"
     if args.phase == "freeze":
         if frozen.exists():
@@ -209,7 +355,7 @@ def main():
     if read_json(frozen) != receipt:
         raise ValueError("Frozen development decision changed before confirmation")
     provenance = read_json(args.work / "corpus-provenance.json")
-    if (provenance["scope"] != "confirmation" or provenance["manifest_sha256"] != receipt["confirmation_manifest_sha256"]
+    if (provenance["scope"] != profile or provenance["manifest_sha256"] != receipt["confirmation_manifest_sha256"]
             or provenance["corpus_sha256"] != sha256(args.work / "corpus.json")):
         raise ValueError("Confirmation corpus identity mismatch")
     rows = read_json(args.work / "corpus.json")

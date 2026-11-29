@@ -251,7 +251,7 @@ def main():
     parser.add_argument("--candidates", choices=CANDIDATE_SETS, default="original")
     parser.add_argument("--candidate", choices=CANDIDATES)
     parser.add_argument("--split", choices=("calibration", "test"))
-    parser.add_argument("--profile", choices=("pilot", "qualification", "confirmation"), default="pilot")
+    parser.add_argument("--profile", choices=("pilot", "qualification", "confirmation", "robust-confirmation"), default="pilot")
     args = parser.parse_args()
     if args.mode == "gate":
         report = read_json(args.output / "global-report.json")
@@ -263,10 +263,10 @@ def main():
         scope = read_json(args.work / "corpus-provenance.json")["scope"]
         if scope != args.profile:
             raise ValueError(f"Cannot treat {scope} corpus as {args.profile}")
-    if args.profile == "confirmation" and args.mode != "preflight":
+    if args.profile in ("confirmation", "robust-confirmation") and args.mode != "preflight":
         parser.error("Use confirm.py for the prospective confirmation cohort")
     if args.mode == "preflight":
-        validate_corpus(args.work, rows, confirmation=args.profile == "confirmation")
+        validate_corpus(args.work, rows, confirmation=args.profile in ("confirmation", "robust-confirmation"))
         print(dict(Counter((r["split"], r["category"]) for r in rows)))
         return
     assert_dispatch()

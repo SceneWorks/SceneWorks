@@ -52,7 +52,7 @@ on:
         description: Image analysis corpus (applies only to image-analysis-cpu)
         required: false
         type: choice
-        options: [pilot, qualification, confirmation, regional]
+        options: [pilot, qualification, confirmation, robust-confirmation, regional]
         default: pilot
       analysis_candidates:
         description: Original five detectors or the two pinned Community Forensics fine-tunes
@@ -198,7 +198,7 @@ jobs:
           retention-days: 30
 
   image-analysis-artic:
-    if: ${{ github.event_name == 'workflow_dispatch' && inputs.backend == 'image-analysis-cpu' && (inputs.analysis_profile == 'qualification' || inputs.analysis_profile == 'confirmation') }}
+    if: ${{ github.event_name == 'workflow_dispatch' && inputs.backend == 'image-analysis-cpu' && (inputs.analysis_profile == 'qualification' || inputs.analysis_profile == 'confirmation' || inputs.analysis_profile == 'robust-confirmation') }}
     runs-on: ${{ inputs.analysis_artic_cache_task != '' && fromJSON('["self-hosted","macOS","ARM64","nax","signing"]') || fromJSON('["self-hosted","macOS","ARM64","nax"]') }}
     timeout-minutes: 12
     concurrency:
@@ -287,7 +287,7 @@ jobs:
       PIP_NO_CACHE_DIR: "1"
       PYTHONUNBUFFERED: "1"
       ANALYSIS_PROFILE: ${{ inputs.analysis_profile }}
-      ANALYSIS_CANDIDATES: ${{ inputs.analysis_profile == 'confirmation' && 'mixture' || inputs.analysis_candidates }}
+      ANALYSIS_CANDIDATES: ${{ (inputs.analysis_profile == 'confirmation' || inputs.analysis_profile == 'robust-confirmation') && 'mixture' || inputs.analysis_candidates }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -332,15 +332,26 @@ jobs:
           /usr/bin/python3.12 -m venv "$RUNNER_TEMP/global"
           echo "$RUNNER_TEMP/global/bin" >> "$GITHUB_PATH"
       - name: Freeze the confirmation scorer from the recorded development run
-        if: ${{ inputs.analysis_profile == 'confirmation' }}
+        if: ${{ inputs.analysis_profile == 'confirmation' || inputs.analysis_profile == 'robust-confirmation' }}
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
           archive="$RUNNER_TEMP/development.zip"
           gh api repos/SceneWorks/SceneWorks/actions/artifacts/15327656706/zip > "$archive"
-          python scripts/image_analysis/confirm.py freeze "$archive" "$ANALYSIS_WORK" "$ANALYSIS_OUTPUT"
+          args=()
+          if [[ "$ANALYSIS_PROFILE" == robust-confirmation ]]; then
+            opened="$RUNNER_TEMP/opened-confirmation.zip"
+            gh api repos/SceneWorks/SceneWorks/actions/artifacts/15328372360/zip > "$opened"
+            args+=(--opened-confirmation "$opened")
+          fi
+          python scripts/image_analysis/confirm.py freeze "$archive" "$ANALYSIS_WORK" "$ANALYSIS_OUTPUT" "${args[@]}"
+          if [[ "$ANALYSIS_PROFILE" == robust-confirmation ]]; then
+            mkdir -p "$ANALYSIS_OUTPUT/development-inputs"
+            cp "$archive" "$ANALYSIS_OUTPUT/development-inputs/qualification-46303821501-1.zip"
+            cp "$opened" "$ANALYSIS_OUTPUT/development-inputs/confirmation-46306367102-1.zip"
+          fi
       - name: Receive the pinned Art Institute JPEGs
-        if: ${{ inputs.analysis_profile == 'qualification' || inputs.analysis_profile == 'confirmation' }}
+        if: ${{ inputs.analysis_profile == 'qualification' || inputs.analysis_profile == 'confirmation' || inputs.analysis_profile == 'robust-confirmation' }}
         uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
         with:
           name: ${{ needs.image-analysis-artic.outputs.artifact_name }}
@@ -352,7 +363,7 @@ jobs:
           args=()
           case "$ANALYSIS_PROFILE" in
             pilot) ;;
-            qualification|confirmation) args+=(--manifest "scripts/image_analysis/corpus-$ANALYSIS_PROFILE.json" --artic-cache "$ARTIC_STAGE") ;;
+            qualification|confirmation|robust-confirmation) args+=(--manifest "scripts/image_analysis/corpus-$ANALYSIS_PROFILE.json" --artic-cache "$ARTIC_STAGE") ;;
             *) exit 2 ;;
           esac
           python scripts/image_analysis/corpus.py "$ANALYSIS_WORK" "${args[@]}"
@@ -372,8 +383,12 @@ jobs:
         id: global
         if: ${{ !inputs.build_only && inputs.analysis_profile != 'regional' }}
         run: |
-          if [[ "$ANALYSIS_PROFILE" == confirmation ]]; then
-            python scripts/image_analysis/confirm.py score "$RUNNER_TEMP/development.zip" "$ANALYSIS_WORK" "$ANALYSIS_OUTPUT"
+          if [[ "$ANALYSIS_PROFILE" == *confirmation ]]; then
+            args=()
+            if [[ "$ANALYSIS_PROFILE" == robust-confirmation ]]; then
+              args+=(--opened-confirmation "$RUNNER_TEMP/opened-confirmation.zip")
+            fi
+            python scripts/image_analysis/confirm.py score "$RUNNER_TEMP/development.zip" "$ANALYSIS_WORK" "$ANALYSIS_OUTPUT" "${args[@]}"
           else
             python scripts/image_analysis/qualify.py suite "$ANALYSIS_WORK" "$ANALYSIS_OUTPUT" --profile "$ANALYSIS_PROFILE" --candidates "$ANALYSIS_CANDIDATES"
           fi
