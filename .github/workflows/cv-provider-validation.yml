@@ -870,6 +870,16 @@ jobs:
             *) exit 1 ;;
           esac
           test -d "$CARGO_TARGET_DIR"
+          free_kib="$(df -Pk "$CARGO_TARGET_DIR" | awk 'END { print $4 }')"
+          if [ "$free_kib" -lt 6291456 ]; then
+            # Keep the shared managed slot intact on a full volume.
+            fallback="$RUNNER_TEMP/cv-macos-cargo-$GITHUB_RUN_ID-$GITHUB_RUN_ATTEMPT"
+            mkdir -m 700 "$fallback"
+            mkdir -m 700 "$fallback/tmp"
+            export CARGO_TARGET_DIR="$fallback"
+            printf 'CARGO_TARGET_DIR=%s\nMAC_PACKAGE_FALLBACK_TARGET=%s\n' "$fallback" "$fallback" >> "$GITHUB_ENV"
+            printf 'TMPDIR=%s\n' "$fallback/tmp" >> "$GITHUB_ENV"
+          fi
           if [ ! -e target ] && [ ! -L target ]; then
             ln -s "$CARGO_TARGET_DIR" target
           fi
@@ -878,26 +888,6 @@ jobs:
       - name: Prepare the pinned Release MLX libraries
         run: |
           set -euo pipefail
-          if ! command -v zstd >/dev/null 2>&1; then
-            # Node 22 can stream the same archive on listeners without Homebrew.
-            node -e 'if (!require("node:zlib").createZstdDecompress) process.exit(1)'
-            tools="$RUNNER_TEMP/cv-package-tools-$GITHUB_RUN_ID-$GITHUB_RUN_ATTEMPT"
-            mkdir -m 700 "$tools"
-            cat > "$tools/zstd" <<'SH'
-          #!/bin/sh
-          set -eu
-          test "$#" = 2
-          test "$1" = -dc
-          exec node --input-type=module - "$2" <<'JS'
-          import { createReadStream } from 'node:fs';
-          import { pipeline } from 'node:stream/promises';
-          import { createZstdDecompress } from 'node:zlib';
-          await pipeline(createReadStream(process.argv[2]), createZstdDecompress(), process.stdout);
-          JS
-          SH
-            chmod 700 "$tools/zstd"
-            export PATH="$tools:$PATH"
-          fi
           # A run-owned destination makes the fetch helper verify the published archive checksum.
           prebuilt="$RUNNER_TEMP/cv-macos-mlx-$GITHUB_RUN_ID-$GITHUB_RUN_ATTEMPT"
           test ! -e "$prebuilt"
@@ -983,6 +973,17 @@ jobs:
           if-no-files-found: error
           compression-level: 0
           retention-days: 7
+      - name: Remove the job-owned fallback Cargo target
+        if: ${{ always() && env.MAC_PACKAGE_FALLBACK_TARGET != '' }}
+        run: |
+          set -euo pipefail
+          fallback="$MAC_PACKAGE_FALLBACK_TARGET"
+          test "$fallback" = "$RUNNER_TEMP/cv-macos-cargo-$GITHUB_RUN_ID-$GITHUB_RUN_ATTEMPT"
+          if [ -L target ] && [ "$(readlink target)" = "$fallback" ]; then
+            unlink target
+          fi
+          "$CV_NATIVE_PYTHON" -I -B -c 'import shutil, sys; shutil.rmtree(sys.argv[1])' "$fallback"
+          printf 'TMPDIR=%s\n' "$RUNNER_TEMP" >> "$GITHUB_ENV"
 
   macos-installed:
     if: ${{ github.event_name == 'workflow_dispatch' && github.repository == 'SceneWorks/SceneWorks' && inputs.backend == 'macos-installed' }}

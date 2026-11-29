@@ -39,9 +39,11 @@ test('Windows Python selection fails closed on unsupported, broken and malicious
 });
 test('Windows Python provisioning never invokes the privileged installer and retains an early receipt',async()=>{
   const workflow=await readFile(new URL('../.github/workflows/cv-provider-validation.yml',import.meta.url),'utf8');
-  assert.match(workflow,/scripts\/select-cv-python\.mjs/);
-  assert.doesNotMatch(workflow,/actions\/setup-python|steps\.python\.outputs/);
-  assert.match(workflow,/cv-python-selection-\$\{\{ github\.run_id \}\}/);
+  const nativeGpu=workflow.match(/^  validate:\n([\s\S]*?)(?=^  [a-z0-9-]+:\s*$)/m)?.[1];
+  assert.ok(nativeGpu);
+  assert.match(nativeGpu,/scripts\/select-cv-python\.mjs/);
+  assert.doesNotMatch(nativeGpu,/actions\/setup-python|steps\.python\.outputs/);
+  assert.match(nativeGpu,/cv-python-selection-\$\{\{ github\.run_id \}\}/);
 });
 test('selected provider proofs cover both factors and preserve physical admission',()=>{
   assert.equal(admission(mac,'darwin').length,6);
