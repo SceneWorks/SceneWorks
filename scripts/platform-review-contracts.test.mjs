@@ -4379,14 +4379,11 @@ test("dropping the PR path filter did not expose the self-hosted pools", async (
   );
 
   const desktop = await source(".github/workflows/desktop-windows.yml");
-  // package-windows is main + dispatch only. Before merge_group existed, `!= 'pull_request'`
-  // expressed that; it no longer does, and this job is the heavy candle/CUDA package on the
-  // `cuda` pool. It must exclude merge_group explicitly.
+  // Build on main pushes and fresh manual dispatches. Archive reuse only runs the startup witness.
   assert.match(
     desktop,
-    /if: \$\{\{ github\.event_name != 'pull_request' && github\.event_name != 'merge_group' \}\}/,
-    "package-windows must exclude merge_group explicitly, or every queued entry wakes the " +
-      "candle/CUDA packaging job on the self-hosted cuda pool.",
+    /^  package-windows:\n(?:    #[^\n]*\n)*    if: \$\{\{ github\.event_name == 'push' \|\| \(github\.event_name == 'workflow_dispatch' && inputs\.source_run_id == ''\) \}\}/m,
+    "package-windows must only wake the self-hosted CUDA pool for pushes and fresh manual packaging requests.",
   );
   // …and its cheap sibling must NOT skip on merge groups, or the required check passes vacuously.
   assert.match(

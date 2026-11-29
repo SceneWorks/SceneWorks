@@ -62,6 +62,7 @@ const witnessFiles = new Set([
   "scripts/image_analysis/installed-inputs.mjs",
   "scripts/image_analysis/installed-inputs.test.mjs",
   "scripts/image_analysis/installed.md",
+  "scripts/platform-review-contracts.test.mjs",
 ]);
 
 export async function packageChanges(packageSha, sourceSha, readRepository) {
