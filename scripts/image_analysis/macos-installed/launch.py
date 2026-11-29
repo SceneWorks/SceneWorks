@@ -104,9 +104,12 @@ def main():
     parser.add_argument("--seed", action="store_true", help="Run the steps executable's seed subcommand in a preceding isolated launch")
     parser.add_argument("--developer-id-seal", type=Path, help="Require the exact verified Developer ID copy")
     parser.add_argument("--ax-broker", type=Path, help="Exact owner-only workflow run directory for a trusted read-only AX console broker")
+    parser.add_argument("--score-probe", action="store_true", help="Run the signed installed API diagnostic without AX")
     args = parser.parse_args()
     if args.seed and not args.steps:
         parser.error("--seed requires --steps")
+    if args.score_probe and (not (args.seed and args.developer_id_seal) or args.ax_broker):
+        parser.error("--score-probe requires a seeded Developer ID app with no AX broker")
     app_source = args.app.resolve(strict=True)
     if app_source.suffix != ".app":
         raise SystemExit("Supply the exact packaged .app input")
@@ -175,7 +178,7 @@ def main():
             broker_open = True
             print(f"Waiting up to 240 seconds for trusted AX broker at {broker.directory}", flush=True)
             print(broker.request("preflight", wait=240).strip(), flush=True)
-        else:
+        elif not args.score_probe:
             local_source = root / "scene_ax.swift"
             local_source.write_bytes(swift_source.read_bytes())
             subprocess.run(["/usr/bin/xcrun", "swiftc", str(local_source), "-o", str(ax)], check=True)
@@ -211,7 +214,7 @@ def main():
                         else:
                             raise RuntimeError("The trusted console did not observe the task's WKWebView")
                         (phase / "ax-preflight.txt").write_text(tree)
-                    else:
+                    elif not args.score_probe:
                         with (phase / "ax-preflight.txt").open("wb") as dump:
                             web_area = subprocess.run([*target, "wait", "AXWebArea", "*"], stdout=dump, stderr=dump, timeout=20)
                             subprocess.run([*target, "dump"], stdout=dump, stderr=dump, check=True, timeout=15)
@@ -242,7 +245,7 @@ def main():
             if logs.is_dir():
                 # Preserve the seeded project but give readiness fresh API startup logs.
                 logs.rename(root / "seed-logs")
-        session(evidence, [])
+        session(evidence, ["score-probe"] if args.score_probe else [])
     finally:
         if broker_open:
             broker.finish()

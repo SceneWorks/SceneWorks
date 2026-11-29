@@ -34,3 +34,10 @@ Submit within 45 seconds of each source checkpoint. The witness saves the actual
 The app and inherited API/utility workers have external INET denied by Seatbelt. The harness checks successful loopback and rejection of a non-loopback address before launch work. The result includes the CPU worker ID even if the packaged app registers its usual idle MLX worker. Delegated WebKit and native file-panel XPC processes fall outside that inheritance guarantee. The evidence therefore covers application and native scorer egress and the loopback WebView origin. Full renderer network isolation requires an isolated, disconnected GUI host.
 
 The retained artifact includes the producer and package receipts, accessibility evidence, native app logs, before-run network probe, checkpoint digests, process-group shutdown receipt, and the final result. An uploaded artifact without `image-analysis.json` is incomplete.
+
+
+## Local API score diagnostic
+
+Set `installed_inputs.macosScoreProbe` to `true` with `build_only=false` to measure the qualified fixtures through the exact Developer ID–sealed app's loopback API. The same package, qualification, fixture, model and offline checks apply. Complete the console seal as usual. Skip the Accessibility broker and UI actions for this mode.
+
+The diagnostic submits the two seeded catalog assets with the normal image-analysis route and verifies each recorded source SHA-256 and CPU worker assignment. Use `macos-score-probe.json` for actual scores, expected values, signed and absolute deltas, bands and diagnostic comparisons. The per-source `score-probe-*.json` receipts and PNGs are retained as well. `allFixtureParity` reports whether both results meet the frozen fixture references. The job's success means the measurements completed. Full installed UI acceptance still requires the four-flow witness and its `image-analysis.json`.

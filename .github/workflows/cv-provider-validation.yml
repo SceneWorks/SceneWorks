@@ -1026,7 +1026,11 @@ jobs:
           export SCENEWORKS_MACOS_INPUTS="$INSTALLED_ROOT"
           evidence="$INSTALLED_ROOT/installed-evidence/native"
           args=(--app "$INSTALLED_ROOT/macos-app/SceneWorks.app" --evidence "$evidence" --hf-home "$INSTALLED_ROOT/macos-models")
-          if [ "$(node -p 'JSON.parse(process.env.INSTALLED_INPUTS).macosAxBroker === true')" = true ]; then
+          score_probe="$(node -p 'JSON.parse(process.env.INSTALLED_INPUTS).macosScoreProbe === true')"
+          if [ "$score_probe" = true ]; then
+            test "$BUILD_ONLY" = false
+            args+=(--score-probe)
+          elif [ "$(node -p 'JSON.parse(process.env.INSTALLED_INPUTS).macosAxBroker === true')" = true ]; then
             args+=(--ax-broker "$INSTALLED_ROOT")
           fi
           if [ "$BUILD_ONLY" = false ]; then
@@ -1034,7 +1038,10 @@ jobs:
               --developer-id-seal "$INSTALLED_ROOT/installed-evidence/developer-id-seal.json")
           fi
           "$CV_NATIVE_PYTHON" -B scripts/image_analysis/macos-installed/launch.py "${args[@]}"
-          if [ "$BUILD_ONLY" = false ]; then
+          if [ "$score_probe" = true ]; then
+            test -s "$evidence/macos-score-probe.json"
+            test ! -e "$evidence/image-analysis.json"
+          elif [ "$BUILD_ONLY" = false ]; then
             test -s "$evidence/image-analysis.json"
           fi
       - name: Retain macOS installed acceptance evidence

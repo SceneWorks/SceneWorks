@@ -1,9 +1,12 @@
 """Test the macOS acceptance witness without launching a model or product app."""
+from contextlib import closing
 import json
 from pathlib import Path
 import select
 import signal
 import socket
+import sqlite3
+import struct
 import subprocess
 import sys
 import tempfile
@@ -12,7 +15,7 @@ import unittest
 
 from ax_broker import Channel, EXECUTABLE, receive
 from launch import group_members, stop_process_group
-from witness import checkpoint_matches
+from witness import checkpoint_matches, score_probe
 
 ADVANCED = """AXWindow | SceneWorks
   AXGroup | Asset preview
@@ -166,6 +169,78 @@ class AxBroker(unittest.TestCase):
             finally:
                 if process.poll() is None:
                     process.terminate()
+
+
+class ScoreProbe(unittest.TestCase):
+    def test_diagnostic_records_both_scores_even_on_parity_failure(self):
+        self.rehearse(bad_digest=False)
+
+    def test_diagnostic_rejects_an_unexpected_source_and_retains_the_raw_result(self):
+        self.rehearse(bad_digest=True)
+
+    def rehearse(self, bad_digest):
+        project_name, worker, detector = "fixture-project", "cpu-workers", "frozen-detector"
+        project = f"/api/v1/projects/{project_name}/ai-analysis/jobs"
+        names = ("original", "upscaled")
+        kinds = {"original": ("base", "residual", "spectrum", "ela"),
+                 "upscaled": ("base", "residual", "spectrum")}
+        dimensions = {"original": [1024, 512], "upscaled": [512, 512]}
+        score = {"original": 99.1534, "upscaled": 90.273}
+        expected = {"original": 99.1532, "upscaled": 90.268}
+        band = {"original": "strong", "upscaled": "inconclusive"}
+        digest = {"original": "a" * 64, "upscaled": "b" * 64}
+        spec = {"detectorVersion": detector, "models": []}
+        for key in names:
+            spec[key] = {"sha256": digest[key], "expectedScore": expected[key], "scoreTolerance": 0.001,
+                         "interpretation": band[key], "regionalExpected": False, "diagnosticSize": dimensions[key]}
+        order = []
+        with tempfile.TemporaryDirectory() as scratch, closing(sqlite3.connect(":memory:")) as db:
+            db.row_factory = sqlite3.Row
+            db.execute("CREATE TABLE jobs(id,status,requested_gpu,assigned_gpu,worker_id,result_json,payload_json,type,project_id)")
+            evidence = Path(scratch)
+
+            def request(route, body=None, headers=None, png=False, expected_status=None):
+                if png:
+                    _, key, _, kind = route.rsplit("/", 3)
+                    assert kind in kinds[key]
+                    return b"\x89PNG\r\n\x1a\n\x00\x00\x00\rIHDR" + struct.pack(">II", *dimensions[key]) + kind.encode()
+                self.assertTrue(route.startswith(project + "?requestId="))
+                self.assertEqual(expected_status, 201)
+                self.assertEqual(body.count(b"Content-Disposition"), 1)
+                self.assertIn(b'name="assetId"', body)
+                self.assertTrue(headers["Content-Type"].startswith("multipart/form-data; boundary="))
+                key = names[len(order)]
+                self.assertIn(f"\r\n\r\nasset-{key}\r\n".encode(), body)
+                order.append(key)
+                result = {"score": score[key], "interpretation": band[key], "detectorVersion": detector,
+                          "diagnostics": {kind: f"{project}/{key}/diagnostics/{kind}" for kind in kinds[key]}}
+                raw_sha = "bad" if bad_digest else digest[key]
+                db.execute("INSERT INTO jobs VALUES(?,?,?,?,?,?,?,?,?)",
+                           (key, "completed", "cpu", "cpu", worker, json.dumps(result),
+                            json.dumps({"analysisOriginalSha256": raw_sha}), "image_ai_analysis", project_name))
+                return {"id": key, "type": "image_ai_analysis"}
+
+            args = (request, lambda check, *_: check(), db, evidence, project_name,
+                    {key: {"id": f"asset-{key}"} for key in names}, spec, worker)
+            if bad_digest:
+                with self.assertRaises(AssertionError):
+                    score_probe(*args)
+                raw = json.loads((evidence / "score-probe-original.json").read_text())
+                self.assertEqual(raw["sourceSha256"], "bad")
+                self.assertEqual(raw["rawResult"]["score"], score["original"])
+                self.assertFalse((evidence / "macos-score-probe.json").exists())
+                return
+            score_probe(*args)
+            report = json.loads((evidence / "macos-score-probe.json").read_text())
+            self.assertEqual(order, list(names))
+            self.assertFalse(report["uiAcceptance"])
+            self.assertFalse(report["allFixtureParity"])
+            self.assertTrue(report["runs"]["original"]["scoreParity"]["passed"])
+            self.assertAlmostEqual(report["runs"]["upscaled"]["scoreParity"]["signedDelta"], 0.005)
+            self.assertTrue(report["diagnosticDifferences"]["base"]["sha256Differs"])
+            self.assertTrue((evidence / "score-probe-diagnostics/original/ela.png").is_file())
+            self.assertFalse((evidence / "score-probe-diagnostics/upscaled/ela.png").exists())
+            self.assertFalse((evidence / "image-analysis.json").exists())
 
 
 if __name__ == "__main__":

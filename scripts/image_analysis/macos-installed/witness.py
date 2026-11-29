@@ -151,7 +151,114 @@ def prepare(root):
     assert sha256(upload) == spec["original"]["sha256"]
 
 
-def runtime(seed=False):
+def analysis_result(job, source, detector_version, worker, label):
+    assert job["status"] == "completed" and job["digest"] == source["sha256"], label
+    assert job["requested_gpu"] == job["assigned_gpu"] == "cpu" and job["worker_id"] == worker, label
+    result = json.loads(job["result_json"])
+    score = result["score"]
+    interpretation = result["interpretation"]
+    assert math.isfinite(score) and 0 <= score <= 100
+    assert result["detectorVersion"] == detector_version and interpretation in INTERPRETATION
+    tolerance = source["scoreTolerance"]
+    expected = source["expectedScore"]
+    assert 0 <= tolerance <= 0.001
+    delta = score - expected
+    parity = {"jobId": job["id"], "actual": score, "expected": expected,
+              "absoluteDelta": abs(delta), "tolerance": tolerance,
+              "interpretation": interpretation, "expectedInterpretation": source["interpretation"],
+              "passed": abs(delta) <= tolerance and interpretation == source["interpretation"]}
+    return result, parity
+
+
+def diagnostic_evidence(request, project, job_id, key, source, result, output=None):
+    keys = {"base", "residual", "spectrum"}
+    if key == "original":
+        keys.add("ela")
+    if source["regionalExpected"]:
+        keys.add("region")
+    assert set(result["diagnostics"]) == keys
+    diagnostics = {}
+    if output is not None:
+        output.mkdir(parents=True)
+    for kind in VIEWS:
+        if kind not in keys:
+            continue
+        path = f"/api/v1/projects/{project}/ai-analysis/jobs/{job_id}/diagnostics/{kind}"
+        assert result["diagnostics"][kind] == path
+        png = request(path, png=True)
+        assert png[:16] == b"\x89PNG\r\n\x1a\n\x00\x00\x00\rIHDR"
+        dimensions = list(struct.unpack(">II", png[16:24]))
+        if kind != "spectrum":
+            assert dimensions == source["diagnosticSize"]
+        item = {"dimensions": dimensions, "sha256": hashlib.sha256(png).hexdigest()}
+        if output is not None:
+            file = output / f"{kind}.png"
+            file.write_bytes(png)
+            item["file"] = "/".join(file.parts[-3:])
+        diagnostics[kind] = item
+    return diagnostics
+
+
+def project_jobs(db, project):
+    return db.execute("SELECT id,status,requested_gpu,assigned_gpu,worker_id,result_json,"
+                      "json_extract(payload_json,'$.analysisOriginalSha256') AS digest "
+                      "FROM jobs WHERE type='image_ai_analysis' AND project_id=? ORDER BY rowid",
+                      (project,)).fetchall()
+
+
+def score_probe(request, wait_for, db, evidence, project, assets, spec, worker):
+    runs = {}
+    assert project_jobs(db, project) == [], "Score probe requires a fresh analysis queue"
+    for index, key in enumerate(("original", "upscaled"), 1):
+        asset_id = assets[key]["id"]
+        nonce = str(uuid4())
+        boundary = str(uuid4())
+        body = f'--{boundary}\r\nContent-Disposition: form-data; name="assetId"\r\n\r\n{asset_id}\r\n--{boundary}--\r\n'.encode()
+        admission = request(f"/api/v1/projects/{project}/ai-analysis/jobs?requestId={nonce}", body,
+                            {"Content-Type": f"multipart/form-data; boundary={boundary}"}, expected_status=201)
+        assert admission["type"] == "image_ai_analysis"
+        job_id = admission["id"]
+
+        def completed():
+            rows = project_jobs(db, project)
+            assert len(rows) <= index, "Unexpected extra job during the score probe"
+            if len(rows) == index:
+                assert rows[-1]["id"] == job_id, "Unexpected job during the score probe"
+                if rows[-1]["status"] in {"completed", "failed", "canceled", "interrupted"}:
+                    return rows[-1]
+            return None
+
+        job = wait_for(completed, 300, f"{key} score probe")
+        source = spec[key]
+        raw = {"assetId": asset_id, "jobId": job_id, "httpStatus": 201, "status": job["status"],
+               "sourceSha256": job["digest"], "expectedSourceSha256": source["sha256"],
+               "requestedGpu": job["requested_gpu"], "assignedGpu": job["assigned_gpu"],
+               "workerId": job["worker_id"], "rawResult": json.loads(job["result_json"])}
+        receipt = evidence / f"score-probe-{key}.json"
+        save(receipt, raw)
+        result, parity = analysis_result(job, source, spec["detectorVersion"], worker, key)
+        raw["scoreParity"] = {**parity, "signedDelta": parity["actual"] - parity["expected"]}
+        save(receipt, raw)
+        raw["diagnostics"] = diagnostic_evidence(request, project, job_id, key, source, result,
+                                                 evidence / "score-probe-diagnostics" / key)
+        save(receipt, raw)
+        runs[key] = raw
+        print(f"Recorded macOS local API score for {key}: {parity['actual']:.12f} "
+              f"(reference {parity['expected']:.12f}, {parity['interpretation']})", flush=True)
+
+    original, upscaled = [runs[key]["diagnostics"] for key in ("original", "upscaled")]
+    comparisons = {kind: {"sha256Differs": original[kind]["sha256"] != upscaled[kind]["sha256"],
+                          "dimensionsDiffer": original[kind]["dimensions"] != upscaled[kind]["dimensions"]}
+                   for kind in original if kind in upscaled}
+    save(evidence / "macos-score-probe.json", {
+        "platform": "macos", "scope": "installed local API CPU score diagnostic", "uiAcceptance": False,
+        "detectorVersion": spec["detectorVersion"], "models": spec["models"],
+        "workerId": worker, "allFixtureParity": all(run["scoreParity"]["passed"] for run in runs.values()),
+        "runs": runs, "diagnosticDifferences": comparisons,
+    })
+
+
+def runtime(seed=False, probe=False):
     env = os.environ
     root = Path(env["SCENEWORKS_MACOS_INPUTS"])
     evidence = Path(env["SCENEWORKS_TEST_EVIDENCE"])
@@ -174,9 +281,11 @@ def runtime(seed=False):
             return broker.request("dump", pid=int(ax[1]))
         return subprocess.check_output([*ax, "dump"], text=True, timeout=20)
 
-    def request(route, data=None, headers=None, png=False):
+    def request(route, data=None, headers=None, png=False, expected_status=None):
         assert route.startswith("/api/v1/")
         with OPENER.open(Request(endpoint + route, data, headers or {}), timeout=8) as response:
+            if expected_status is not None:
+                assert response.status == expected_status
             if png:
                 assert response.headers.get_content_type() == "image/png"
                 return response.read()
@@ -229,6 +338,11 @@ def runtime(seed=False):
     assert len(projects) == 1 and projects[0]["id"] == project
     catalog = request(f"/api/v1/projects/{project}/assets")
     assert {asset["id"] for asset in catalog} == {asset["id"] for asset in assets.values()}
+    if probe:
+        with contextlib.closing(sqlite3.connect(jobs_db.as_uri() + "?mode=ro", uri=True)) as db:
+            db.row_factory = sqlite3.Row
+            score_probe(request, wait_for, db, evidence, project, assets, spec, utility[0])
+        return
     checkpoints = (
         (("1-source", "advanced"),),
         (("2-source", "simple"),),
@@ -245,10 +359,7 @@ def runtime(seed=False):
         db.row_factory = sqlite3.Row
         runs = []
         def jobs():
-            return db.execute("SELECT id,status,requested_gpu,assigned_gpu,worker_id,result_json,"
-                              "json_extract(payload_json,'$.analysisOriginalSha256') AS digest "
-                              "FROM jobs WHERE type='image_ai_analysis' AND project_id=? ORDER BY rowid",
-                              (project,)).fetchall()
+            return project_jobs(db, project)
 
         for index, ((label, key), points) in enumerate(zip(FLOWS, checkpoints, strict=True), 1):
             source_evidence = []
@@ -290,39 +401,10 @@ def runtime(seed=False):
 
             job = wait_for(completed, 300, label)
             source = spec[key]
-            assert job["status"] == "completed" and job["digest"] == source["sha256"], label
-            assert job["requested_gpu"] == job["assigned_gpu"] == "cpu" and job["worker_id"] == utility[0], label
-            result = json.loads(job["result_json"])
+            result, parity = analysis_result(job, source, spec["detectorVersion"], utility[0], label)
             score = result["score"]
-            interpretation = result["interpretation"]
-            assert math.isfinite(score) and 0 <= score <= 100
-            assert result["detectorVersion"] == spec["detectorVersion"] and interpretation in INTERPRETATION
-            tolerance = source["scoreTolerance"]
-            expected = source["expectedScore"]
-            assert 0 <= tolerance <= 0.001
-            parity = {"jobId": job["id"], "actual": score, "expected": expected,
-                      "absoluteDelta": abs(score - expected), "tolerance": tolerance,
-                      "interpretation": interpretation, "expectedInterpretation": source["interpretation"],
-                      "passed": abs(score - expected) <= tolerance and interpretation == source["interpretation"]}
             save(evidence / f"flow-{index}-parity.json", parity)
-            keys = {"base", "residual", "spectrum"}
-            if key == "original":
-                keys.add("ela")
-            if source["regionalExpected"]:
-                keys.add("region")
-            assert set(result["diagnostics"]) == keys
-            diagnostics = {}
-            for kind in VIEWS:
-                if kind not in keys:
-                    continue
-                path = f"/api/v1/projects/{project}/ai-analysis/jobs/{job['id']}/diagnostics/{kind}"
-                assert result["diagnostics"][kind] == path
-                png = request(path, png=True)
-                assert png[:16] == b"\x89PNG\r\n\x1a\n\x00\x00\x00\rIHDR"
-                dimensions = list(struct.unpack(">II", png[16:24]))
-                if kind != "spectrum":
-                    assert dimensions == source["diagnosticSize"]
-                diagnostics[kind] = {"dimensions": dimensions, "sha256": hashlib.sha256(png).hexdigest()}
+            diagnostics = diagnostic_evidence(request, project, job["id"], key, source, result)
 
             def view():
                 tree = ui_dump()
@@ -331,11 +413,11 @@ def runtime(seed=False):
                     f"{score:.1f}".rstrip("0").rstrip(".") not in tree):
                     return False
                 for kind, (control, alt) in VIEWS.items():
-                    if kind not in keys:
+                    if kind not in diagnostics:
                         assert not ax_has(ax_rows(tree), control)
                     elif alt in tree:
                         (evidence / f"flow-{index}-{kind}.txt").write_text(tree)
-                return all((evidence / f"flow-{index}-{kind}.txt").is_file() for kind in keys)
+                return all((evidence / f"flow-{index}-{kind}.txt").is_file() for kind in diagnostics)
 
             wait_for(view, 180, f"{label} score and all diagnostic tabs")
             runs.append({"flow": label, "sourceEvidence": source_evidence,
@@ -363,7 +445,9 @@ if __name__ == "__main__":
         prepare(Path(sys.argv[2]).resolve())
     elif sys.argv[1:] == ["seed"]:
         runtime(seed=True)
+    elif sys.argv[1:] == ["score-probe"]:
+        runtime(probe=True)
     elif len(sys.argv) == 1:
         runtime()
     else:
-        raise SystemExit("Usage: witness.py prepare <run directory> | witness.py seed | witness.py")
+        raise SystemExit("Usage: witness.py prepare <run directory> | witness.py seed | witness.py score-probe | witness.py")
