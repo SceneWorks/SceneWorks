@@ -13928,7 +13928,7 @@ input.dataset-name-input.boxed:focus {
   align-items: center;
 }
 
-/* Saved describing prompts (SW-7086): picker + delete, then name + save, on one wrapping row. */
+/* Saved describing prompts: picker + actions, then name + save as new, on one wrapping row. */
 .describe-prompt-presets {
   display: grid;
   grid-template-columns: minmax(160px, 1fr) auto minmax(140px, 1fr) auto;
@@ -13936,7 +13936,14 @@ input.dataset-name-input.boxed:focus {
   align-items: end;
 }
 
-.describe-prompt-presets .inline-warning {
+.describe-prompt-preset-actions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+}
+
+.describe-prompt-presets .inline-warning,
+.describe-prompt-save-status {
   grid-column: 1 / -1;
 }
 
