@@ -1,0 +1,154 @@
+param([Parameter(Mandatory)][int]$DesktopPid)
+
+$ErrorActionPreference = 'Stop'
+[Console]::InputEncoding = [Console]::OutputEncoding = [Text.UTF8Encoding]::new($false)
+Add-Type -AssemblyName UIAutomationClient, UIAutomationTypes
+Add-Type -TypeDefinition @'
+using System;
+using System.Runtime.InteropServices;
+public static class BrowserWindow {
+    [DllImport("user32.dll")] public static extern IntPtr GetAncestor(IntPtr hwnd, uint flags);
+    [DllImport("user32.dll")] public static extern IntPtr GetForegroundWindow();
+    [DllImport("user32.dll")] public static extern bool SetCursorPos(int x, int y);
+    [DllImport("user32.dll")] public static extern void mouse_event(uint flags, uint dx, uint dy, uint data, UIntPtr extra);
+}
+'@
+
+function Find-Elements($root, $query) {
+    $condition = [System.Windows.Automation.Condition]::TrueCondition
+    if ($query.type) {
+        $type = $query.type
+        $condition = [System.Windows.Automation.PropertyCondition]::new(
+            [System.Windows.Automation.AutomationElement]::ControlTypeProperty,
+            [System.Windows.Automation.ControlType]::$type)
+    }
+    foreach ($element in $root.FindAll([System.Windows.Automation.TreeScope]::Descendants, $condition)) {
+        $state = $element.Current
+        $name = $state.Name
+        if (-not $state.IsOffscreen -and ($query.scope -ne 'dialog' -or
+                $state.ControlType.ProgrammaticName -in @('ControlType.Window','ControlType.Pane','ControlType.Group','ControlType.Custom')) -and
+            (-not $query.id -or $state.AutomationId -eq $query.id) -and
+            (-not $query.name -or $name -eq $query.name -or
+                ($query.prefix -and $name.StartsWith($query.name, [StringComparison]::Ordinal)))) {
+            $element
+        }
+    }
+}
+function Element-Snapshot($element) {
+    $state = $element.Current
+    $rect = $state.BoundingRectangle
+    $toggle = $null
+    $selection = $null
+    $pattern = $null
+    if ($element.TryGetCurrentPattern([System.Windows.Automation.TogglePattern]::Pattern, [ref]$pattern)) {
+        $toggle = [string]$pattern.Current.ToggleState
+    }
+    if ($element.TryGetCurrentPattern([System.Windows.Automation.SelectionItemPattern]::Pattern, [ref]$pattern)) {
+        $selection = $pattern.Current.IsSelected
+    }
+    @{
+        name = $state.Name; role = $state.ControlType.ProgrammaticName; enabled = $state.IsEnabled
+        selected = $selection; toggle = $toggle; focus = $state.HasKeyboardFocus
+        rect = if (-not $rect.IsEmpty) { @($rect.X, $rect.Y, $rect.Width, $rect.Height) } else { @() }
+    }
+}
+function Invoke-Element($element) {
+    $pattern = $null
+    if ($element.TryGetCurrentPattern([System.Windows.Automation.InvokePattern]::Pattern, [ref]$pattern)) {
+        $pattern.Invoke()
+    } elseif ($element.TryGetCurrentPattern([System.Windows.Automation.SelectionItemPattern]::Pattern, [ref]$pattern)) {
+        $pattern.Select()
+    } elseif ($element.TryGetCurrentPattern([System.Windows.Automation.TogglePattern]::Pattern, [ref]$pattern)) {
+        $pattern.Toggle()
+    } else {
+        throw 'The visible control does not expose an invokable automation pattern'
+    }
+}
+function App-Root {
+    $app = Get-Process -Id $DesktopPid
+    if ((Get-Process -Id $PID).SessionId -ne $app.SessionId -or $app.SessionId -eq 0) {
+        throw 'UI Automation and the installed desktop must share an interactive Windows session'
+    }
+    if ($app.MainWindowHandle -eq [IntPtr]::Zero) { return }
+    $root = [System.Windows.Automation.AutomationElement]::FromHandle($app.MainWindowHandle)
+    if ($root.Current.ProcessId -ne $DesktopPid) { throw 'The automation window is not the installed desktop' }
+    $root
+}
+function Native-FileDialog($root) {
+    $desktop = [System.Windows.Automation.AutomationElement]::RootElement
+    $owner = [IntPtr]$root.Current.NativeWindowHandle
+    $matches = @(Find-Elements $desktop @{ name = 'Open'; type = 'Window' } | Where-Object {
+        $_.Current.NativeWindowHandle -ne 0 -and
+        [BrowserWindow]::GetAncestor([IntPtr]$_.Current.NativeWindowHandle, 3) -eq $owner
+    })
+    if ($matches.Count -eq 1) { $matches[0] }
+}
+function Select-Control($root, $query) {
+    $matches = @(Find-Elements $root $query)
+    if ($matches.Count -eq 1) { return $matches[0] }
+    if ($query.prefer -eq 'smallest' -and $matches.Count -gt 1) {
+        return $matches | Sort-Object { $_.Current.BoundingRectangle.Width * $_.Current.BoundingRectangle.Height } |
+            Select-Object -First 1
+    }
+}
+function Run-Command($request) {
+    $root = App-Root
+    if (-not $root) { return }
+    $window = $root
+    if ($request.panel -eq 'native-file') {
+        $window = Native-FileDialog $root
+    } elseif ($request.panel) {
+        $window = Select-Control $root @{ name = $request.panel; scope = 'dialog' }
+    }
+    if (-not $window) { return }
+    if ($request.action -eq 'snapshot') {
+        return @(Find-Elements $window @{ } | Where-Object { $_.Current.Name } |
+            ForEach-Object { Element-Snapshot $_ })
+    }
+    if ($request.action -eq 'panel') { return Element-Snapshot $window }
+    $target = Select-Control $window $request
+    if (-not $target -and $request.panel -eq 'native-file' -and
+        $request.action -eq 'set' -and $request.name -eq 'File name') {
+        $target = Select-Control $window @{ type = 'Edit'; id = '1148' }
+    }
+    if (-not $target) { return }
+    if ($request.action -eq 'find') { return Element-Snapshot $target }
+    if (-not $target.Current.IsEnabled) { return }
+    switch ($request.action) {
+        'invoke' { Invoke-Element $target }
+        'set' { $target.GetCurrentPattern([System.Windows.Automation.ValuePattern]::Pattern).SetValue([string]$request.value) }
+        'focus' {
+            $target.SetFocus()
+            if (-not $target.Current.HasKeyboardFocus) { return }
+        }
+        'double-click' {
+            $target.SetFocus()
+            $rootOwner = [IntPtr]$root.Current.NativeWindowHandle
+            if ([BrowserWindow]::GetAncestor([BrowserWindow]::GetForegroundWindow(), 3) -ne $rootOwner) {
+                throw 'Refusing mouse input outside the owned foreground window'
+            }
+            $point = $target.GetClickablePoint()
+            if (-not [BrowserWindow]::SetCursorPos([int]$point.X, [int]$point.Y)) { throw 'Could not place the cursor' }
+            1..2 | ForEach-Object {
+                [BrowserWindow]::mouse_event(2, 0, 0, 0, [UIntPtr]::Zero)
+                [BrowserWindow]::mouse_event(4, 0, 0, 0, [UIntPtr]::Zero)
+                Start-Sleep -Milliseconds 35
+            }
+        }
+        default { throw "Unknown native automation action: $($request.action)" }
+    }
+    return $true
+}
+
+while ($null -ne ($line = [Console]::ReadLine())) {
+    try {
+        $request = $line | ConvertFrom-Json
+        $value = Run-Command $request
+        $response = @{ value = $value }
+    } catch [System.Windows.Automation.ElementNotAvailableException] {
+        $response = @{ value = $null }
+    } catch {
+        $response = @{ error = $_.Exception.Message }
+    }
+    [Console]::WriteLine((ConvertTo-Json -InputObject $response -Depth 5 -Compress))
+}

@@ -5,20 +5,15 @@ param(
 )
 
 $ErrorActionPreference = 'Stop'
-$runtimeKey = 'Microsoft\EdgeUpdate\Clients\{F3017226-FE2A-4295-8BDF-00C3A9A7E4C5}'
-$report = @{
-    userInteractive = [Environment]::UserInteractive
-    probeSessionId = (Get-Process -Id $PID).SessionId
-    appPid = $DesktopPid
-    registeredRuntime = @(foreach ($key in "HKLM:\SOFTWARE\WOW6432Node\$runtimeKey", "HKCU:\Software\$runtimeKey") {
-        if (Test-Path -LiteralPath $key) {
-            @{ key = $key; version = (Get-ItemProperty -LiteralPath $key -Name pv -ErrorAction SilentlyContinue).pv }
-        }
-    })
-}
+$report = @{ phase = 'entered'; appPid = $DesktopPid; powershellVersion = $PSVersionTable.PSVersion.ToString() }
 function Save-Probe {
     $report | ConvertTo-Json -Depth 6 | Set-Content -LiteralPath $Evidence
 }
+function Set-Phase([string]$phase) {
+    $report.phase = $phase
+    Save-Probe
+}
+Save-Probe
 function Wait-For([string]$description, [scriptblock]$action) {
     $clock = [Diagnostics.Stopwatch]::StartNew()
     do {
@@ -49,24 +44,39 @@ function Invoke-Control($element) {
 }
 
 try {
-    Add-Type -AssemblyName UIAutomationClient, UIAutomationTypes
+    Set-Phase 'checking-session'
+    $report.userInteractive = [Environment]::UserInteractive
+    $report.probeSessionId = (Get-Process -Id $PID).SessionId
+    $report.apartment = [string][Threading.Thread]::CurrentThread.GetApartmentState()
     $app = Get-Process -Id $DesktopPid
     $report.appSessionId = $app.SessionId
     if (-not $report.userInteractive -or $report.probeSessionId -eq 0 -or
         $report.probeSessionId -ne $report.appSessionId) {
         throw 'No interactive Windows desktop session shared by UI Automation and SceneWorks'
     }
-    Save-Probe
-
+    Set-Phase 'reading-runtime-registration'
+    $runtimeKey = 'Microsoft\EdgeUpdate\Clients\{F3017226-FE2A-4295-8BDF-00C3A9A7E4C5}'
+    $report.registeredRuntime = @(foreach ($key in "HKLM:\SOFTWARE\WOW6432Node\$runtimeKey", "HKCU:\Software\$runtimeKey") {
+        if (Test-Path -LiteralPath $key) {
+            @{ key = $key; version = (Get-ItemProperty -LiteralPath $key -Name pv -ErrorAction SilentlyContinue).pv }
+        }
+    })
+    Set-Phase 'loading-uia-assemblies'
+    Add-Type -AssemblyName UIAutomationClient
+    Add-Type -AssemblyName UIAutomationTypes
+    Set-Phase 'waiting-for-window'
     $handle = Wait-For 'a top-level SceneWorks window' {
         $app.Refresh()
         if ($app.HasExited) { throw 'SceneWorks exited before exposing its window' }
         if ($app.MainWindowHandle -ne [IntPtr]::Zero) { $app.MainWindowHandle }
     }
+    $report.windowHandle = $handle.ToInt64()
+    Set-Phase 'binding-uia-window'
     $window = [System.Windows.Automation.AutomationElement]::FromHandle($handle)
     $report.window = @{ name = $window.Current.Name; pid = $window.Current.ProcessId }
     if ($report.window.pid -ne $DesktopPid) { throw 'The HWND does not belong to the installed launch' }
 
+    Set-Phase 'observing-webview-process'
     [void](Wait-For 'a descendant WebView2 browser using the task-owned profile' {
         $rows = @(Get-CimInstance Win32_Process)
         $knownPids = [Collections.Generic.HashSet[int]]::new()
@@ -94,23 +104,28 @@ try {
         [bool]($report.webView | Where-Object ownProfile)
     })
 
+    Set-Phase 'finding-workspace-input'
     $input = Wait-For 'the WebView workspace name edit' { Find-Control 'Workspace name' 'Edit' }
     $report.workspaceInput = @{ name = $input.Current.Name; provider = $input.Current.FrameworkId }
+    Set-Phase 'setting-workspace-input'
     $input.GetCurrentPattern([System.Windows.Automation.ValuePattern]::Pattern).SetValue('Installed Windows UI probe')
     $create = Wait-For 'enabled Create workspace' {
         $button = Find-Control 'Create workspace' 'Button'
         if ($button -and $button.Current.IsEnabled) { $button }
     }
+    Set-Phase 'creating-workspace'
     Invoke-Control $create
     $report.workspaceInvoked = $true
     Save-Probe
     [void](Wait-For 'the workspace gate to close' { -not (Find-Control 'Workspace name' 'Edit') })
 
+    Set-Phase 'opening-models'
     $models = Wait-For 'the Models button' { Find-Control 'Models' 'Button' }
     Invoke-Control $models
     $utility = Wait-For 'the rendered Utility Models tab' { Find-Control 'Utility Models' 'TabItem' -Prefix }
     $report.utilityModelsTab = @{ name = $utility.Current.Name; provider = $utility.Current.FrameworkId }
     $report.webViewAccessibilityObserved = $true
+    Set-Phase 'complete'
 } catch {
     $report.error = $_.Exception.Message
     throw

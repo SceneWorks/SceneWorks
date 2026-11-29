@@ -1,0 +1,409 @@
+import assert from "node:assert/strict";
+import { execFile, spawn } from "node:child_process";
+import { randomUUID } from "node:crypto";
+import { existsSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
+import { basename, dirname, join, resolve } from "node:path";
+import { createInterface } from "node:readline";
+import { DatabaseSync } from "node:sqlite";
+import { fileURLToPath } from "node:url";
+import { promisify } from "node:util";
+import { assertNoGpuHost, fixture, listeningPort } from "../../../apps/desktop/scripts/check-installed-cpu-startup.mjs";
+import {
+  assertCompletedCpuAnalysis, assertExactScore, assertReferenceScore, fetchLocal, imageAnalysisJobs, interpretations,
+  json, loadInstalledImageAnalysisInputs, readPublishedDiagnostic, seedProject, stageDetector, terminal,
+  verifyNetworkBoundary, waitFor,
+} from "../../../apps/desktop/scripts/check-installed-image-analysis.mjs";
+
+const execute = promisify(execFile);
+const analysis = "Analyze for AI";
+const advancedPreview = "Asset preview";
+const simplePreview = "Image preview";
+const views = {
+  base: ["Analyzed image", "Image as analyzed by the detector"],
+  residual: ["High-pass residual", "High-pass residual over the analyzed image"],
+  spectrum: ["FFT spectrum", "Two-dimensional frequency spectrum"],
+  ela: ["Error Level Analysis", "Differences after JPEG recompression"],
+  region: ["Regional evidence", "Regional detector evidence over the analyzed image"],
+};
+const save = (path, data) => writeFileSync(path, JSON.stringify(data, null, 2) + "\n");
+const query = (name, type, options = {}) => ({ name, ...(type ? { type } : {}), ...options });
+const button = (name, panel, options) => query(name, "Button", { panel, ...options });
+const terminalStatus = ({ status }) => terminal.has(status);
+
+function uiAutomation(desktopPid) {
+  const worker = spawn("powershell.exe", ["-NoLogo", "-NoProfile", "-NonInteractive", "-MTA", "-File",
+    fileURLToPath(new URL("./automation.ps1", import.meta.url)), "-DesktopPid", String(desktopPid)],
+  { stdio: ["pipe", "pipe", "inherit"], windowsHide: true });
+  let launchError;
+  worker.once("error", (error) => { launchError = error; });
+  worker.stdin.on("error", () => {});
+  const responses = createInterface({ input: worker.stdout })[Symbol.asyncIterator]();
+  async function request(action, params, timeout = 8_000) {
+    if (launchError) throw launchError;
+    let timer;
+    try {
+      worker.stdin.write(JSON.stringify({ action, ...params }) + "\n");
+      const result = await Promise.race([
+        responses.next(),
+        new Promise((_, reject) => {
+          timer = setTimeout(() => reject(new Error(`Windows UI Automation timed out during ${action}`)), timeout);
+        }),
+      ]);
+      assert.ok(!result.done, "Windows UI Automation worker exited");
+      const response = JSON.parse(result.value);
+      if (response.error) throw new Error(`Windows UI Automation ${action}: ${response.error}`);
+      return response.value;
+    } catch (error) {
+      worker.kill();
+      throw error;
+    } finally {
+      clearTimeout(timer);
+    }
+  }
+  return {
+    find: (params) => request("find", params),
+    panel: (panel) => request("panel", { panel }),
+    snapshot: async (panel) => {
+      const result = await request("snapshot", { panel });
+      return result ? Array.isArray(result) ? result : [result] : [];
+    },
+    act: (action, params) => waitFor(`native ${action} ${params.name}`, () => request(action, params)),
+    focus: (params) => request("focus", params, 2_500),
+    close: () => worker.kill(),
+  };
+}
+
+async function ownedWindowsRuntime(app, desktopPid, apiPid, webViewData) {
+  const { stdout } = await execute("powershell.exe", ["-NoProfile", "-NonInteractive", "-Command",
+    "Get-CimInstance Win32_Process | Select-Object ProcessId,ParentProcessId,ExecutablePath,CommandLine | ConvertTo-Json -Compress",
+  ], { timeout: 15_000, windowsHide: true });
+  const rows = JSON.parse(stdout);
+  const api = rows.find(({ ProcessId }) => ProcessId === apiPid);
+  assert.equal(api?.ParentProcessId, desktopPid, "the installed desktop did not spawn the API");
+  assert.equal(api.ExecutablePath.toLowerCase(), join(dirname(app), "sceneworks-api.exe").toLowerCase());
+  const owned = new Set([desktopPid]);
+  for (const pid of owned) {
+    for (const row of rows) if (row.ParentProcessId === pid) owned.add(row.ProcessId);
+  }
+  const browsers = rows.filter((row) => owned.has(row.ProcessId) && row.ExecutablePath &&
+    basename(row.ExecutablePath).toLowerCase() === "msedgewebview2.exe");
+  const browser = browsers.find(({ CommandLine }) => CommandLine?.toLowerCase().includes(webViewData.toLowerCase()));
+  if (!browser) return;
+  assert.ok(browsers.every(({ ExecutablePath }) => ExecutablePath.toLowerCase() === browser.ExecutablePath.toLowerCase()));
+  return { desktopPid, apiPid, apiExecutable: api.ExecutablePath, webView: browser.ExecutablePath, webViewPid: browser.ProcessId };
+}
+
+async function withInstalledApp(app, evidence, reuseSettings, callback) {
+  const { env, logsDir, pidfile } = fixture(evidence, { reuseSettings, workspaceConfigured: true });
+  const apiLog = join(logsDir, "api.log");
+  const previous = existsSync(apiLog) ? readFileSync(apiLog, "utf8") : "";
+  const webViewData = join(evidence, "webview-profile");
+  mkdirSync(webViewData, { recursive: true });
+  for (const key of Object.keys(env)) {
+    if (key.toUpperCase().startsWith("WEBVIEW2_")) delete env[key];
+  }
+  env.WEBVIEW2_USER_DATA_FOLDER = webViewData;
+  const child = spawn(app, [], { env, stdio: "ignore" });
+  let error, ui, processes;
+  child.once("error", (failure) => { error = failure; });
+  try {
+    const api = await waitFor("the packaged Windows loopback API", async () => {
+      if (error) throw error;
+      assert.equal(child.exitCode, null, "SceneWorks exited during startup");
+      if (!existsSync(apiLog)) return;
+      const log = readFileSync(apiLog, "utf8");
+      const port = listeningPort(log.startsWith(previous) ? log.slice(previous.length) : log);
+      if (!port) return;
+      const endpoint = `http://127.0.0.1:${port}`;
+      const health = await json(endpoint, "/api/v1/health").catch(() => null);
+      if (health?.readiness?.status !== "ready") return;
+      assert.equal(health.service, "sceneworks-api");
+      assert.equal(health.runtime, "rust");
+      return { endpoint, health };
+    }, 120_000);
+    const { api: apiPid, candle_worker: candle, mlx_worker: mlx } = JSON.parse(readFileSync(pidfile, "utf8"));
+    assert.ok(Number.isSafeInteger(apiPid) && apiPid > 0 && !candle && !mlx);
+    processes = await waitFor("the installed App's owned WebView2 runtime", () =>
+      ownedWindowsRuntime(app, child.pid, apiPid, webViewData));
+    ui = uiAutomation(child.pid);
+    await waitFor("accessible React Assets navigation", () => ui.find(button("Assets")));
+    return await callback({ ...api, ui, pidfile, processes, apiLog });
+  } finally {
+    ui?.close();
+    if (child.pid && child.exitCode === null && child.signalCode === null) {
+      await new Promise((resolve) => {
+        const timer = setTimeout(resolve, 5_000);
+        child.once("exit", () => { clearTimeout(timer); resolve(); });
+        child.kill();
+      });
+      assert.notEqual(child.exitCode ?? child.signalCode, null, "the task-owned Tauri process did not exit");
+    }
+    if (processes) await waitFor("the installed API and WebView processes to exit", () => {
+      return [processes.apiPid, processes.webViewPid].every((pid) => {
+        try {
+          process.kill(pid, 0);
+          return false;
+        } catch (error) {
+          if (error.code !== "ESRCH") throw error;
+          return true;
+        }
+      });
+    }, 10_000);
+  }
+}
+
+const text = (tree, name) => tree.some(({ name: value }) => value === name);
+const selected = (control) => control?.toggle === "On" || control?.selected === true;
+const control = (tree, name) => tree.find((item) => item.name === name && item.role === "ControlType.Button");
+
+async function proveVariant(ui, panel, mode) {
+  const other = mode === "Original" ? "Upscaled" : "Original";
+  await ui.act("invoke", query(mode, null, { panel }));
+  return waitFor(`${mode} active in ${panel}`, async () => {
+    const active = await ui.find(query(mode, null, { panel }));
+    const inactive = await ui.find(query(other, null, { panel }));
+    return selected(active) && inactive && !selected(inactive) && { active, inactive };
+  });
+}
+
+export function assertNativeNumerator(tree, score) {
+  const expected = score.toLocaleString(undefined, { maximumFractionDigits: 1 });
+  const names = tree.map(({ name }) => name.trim());
+  const marker = names.indexOf("AI evidence score");
+  assert.ok(marker >= 0, "the visible score label is missing");
+  const values = names.slice(marker + 1, marker + 5);
+  const paired = values.find((name) => name.endsWith(" / 100") && name.slice(0, -6).trim() === expected);
+  if (paired) {
+    assertExactScore({ numerator: paired.slice(0, -6), denominator: "/ 100", expected });
+  } else {
+    assert.ok(values.some((name, index) => name === expected && values[index + 1] === "/ 100"),
+      "the visible native score numerator differs");
+  }
+}
+
+async function nativeDiagnostics(endpoint, projectId, job, result, source, ui) {
+  const summary = await waitFor("native score, interpretation, and detector revision", async () => {
+    const tree = await ui.snapshot(analysis);
+    return text(tree, "AI evidence score") && text(tree, interpretations[result.interpretation]) &&
+      text(tree, `Detector ${result.detectorVersion}`) && tree;
+  });
+  assertNativeNumerator(summary, result.score);
+  const kinds = ["base", "residual", "spectrum", ...(source.jpeg ? ["ela"] : []), ...(source.regionalExpected ? ["region"] : [])];
+  assert.deepEqual(Object.keys(result.diagnostics).sort(), [...kinds].sort());
+  const diagnostics = {};
+  const uiViews = {};
+  for (const [kind, [label, alt]] of Object.entries(views)) {
+    if (!kinds.includes(kind)) {
+      assert.ok(!text(summary, label), `unexpected native diagnostic control ${label}`);
+      continue;
+    }
+    await ui.act("invoke", query(label, null, { panel: analysis }));
+    const image = await waitFor(`native rendered diagnostic ${label}`, async () => {
+      const active = await ui.find(query(label, null, { panel: analysis }));
+      const image = await ui.find(query(alt, "Image", { panel: analysis }));
+      return selected(active) && image?.rect?.[2] > 0 && image?.rect?.[3] > 0 && image;
+    });
+    const endpointProof = await readPublishedDiagnostic(endpoint, projectId, job, result, kind);
+    if (kind !== "spectrum") {
+      assert.deepEqual([endpointProof.width, endpointProof.height], source.diagnosticSize);
+      const [, , renderedWidth, renderedHeight] = image.rect;
+      assert.ok(Math.abs(renderedWidth - renderedHeight * endpointProof.width / endpointProof.height) <= 2,
+        "the visible native diagnostic aspect ratio differs");
+    }
+    if (kind === "residual" || kind === "region") {
+      assert.ok(uiViews.base.rect.every((value, index) => Math.abs(value - image.rect[index]) <= 2),
+        "the native overlay no longer aligns with the analyzed image");
+    }
+    diagnostics[kind] = endpointProof;
+    uiViews[kind] = image;
+  }
+  return { diagnostics, nativeSummary: summary, nativeDiagnosticViews: uiViews };
+}
+
+export function countMissingDetectorAdmissions(log) {
+  return log.split("\n").filter((line) => {
+    try {
+      const entry = JSON.parse(line);
+      return entry.event === "api_request_duration" && entry.method === "POST" &&
+        entry.status === 409 && /^\/api\/v1\/projects\/[^/]+\/ai-analysis\/jobs$/.test(entry.route);
+    } catch {
+      return false;
+    }
+  }).length;
+}
+
+async function waitForFailure(ui) {
+  return waitFor("visible missing-detector recovery", async () => {
+    const tree = await ui.snapshot(analysis);
+    const detail = tree.find(({ name }) => /^Install or repair AI Image Analysis in Model Manager.*Utility Models/i.test(name));
+    return text(tree, "Analysis failed") && !text(tree, "AI evidence score") &&
+      control(tree, "Try again")?.enabled && detail?.name;
+  });
+}
+
+async function run(app, evidence, manifest, mode) {
+  assert.ok(process.platform === "win32", "use the Windows native acceptance witness");
+  assertNoGpuHost();
+  const staging = mode === "--stage-detector";
+  const failure = mode === "--missing-detector";
+  const { spec, original, upscaled, profile, modelDigests } = loadInstalledImageAnalysisInputs(manifest, evidence, mode);
+  const network = staging ? null : verifyNetworkBoundary();
+  const seedPath = join(evidence, "seed.json");
+  if (staging || failure) {
+    await withInstalledApp(app, evidence, false, async ({ endpoint, health, pidfile, processes }) => {
+      if (!staging) assert.deepEqual(verifyNetworkBoundary(pidfile), network);
+      if (staging) {
+        const models = await stageDetector(endpoint, profile, health.directories.data, spec.models);
+        save(join(evidence, "model-stage.json"), { models, processes });
+      }
+      const { projectId, originalAsset, upscaledAsset } = await seedProject(endpoint, original, upscaled);
+      save(seedPath, { projectId, originalAsset, upscaledAsset });
+    });
+    if (staging) return;
+  }
+
+  const { projectId, originalAsset, upscaledAsset } = JSON.parse(readFileSync(seedPath, "utf8"));
+  const receipt = await withInstalledApp(app, evidence, true, async ({ ui, endpoint, health, pidfile, processes, apiLog }) => {
+    assert.deepEqual(verifyNetworkBoundary(pidfile), network);
+    const workers = await waitFor("registered CPU image analysis", async () => {
+      const all = await json(endpoint, "/api/v1/workers");
+      assert.ok(all.every(({ gpuId }) => gpuId === "cpu"), "a GPU worker registered");
+      return all.some(({ capabilities }) => capabilities.includes("image_ai_analysis")) ? all : null;
+    });
+    const projects = await json(endpoint, "/api/v1/projects");
+    assert.deepEqual(projects.map(({ id }) => id), [projectId]);
+    const assets = await json(endpoint, `/api/v1/projects/${projectId}/assets`);
+    assert.deepEqual(new Set(assets.map(({ id }) => id)), new Set([originalAsset.id, upscaledAsset.id]));
+    const db = new DatabaseSync(health.directories.jobsDb, { readOnly: true });
+    const jobs = imageAnalysisJobs(db);
+    const currentJobs = () => jobs.all(projectId);
+    const runs = [];
+    async function openAdvancedPreview() {
+      await ui.act("double-click", button(upscaledAsset.displayName, null, { prefix: true, prefer: "smallest" }));
+      await waitFor("Advanced image preview", () => ui.panel(advancedPreview));
+      assert.ok(await ui.find(button("Enter full screen", advancedPreview)));
+      return proveVariant(ui, advancedPreview, "Original");
+    }
+    async function analyze(label, panel, source, sourceCheckpoint) {
+      const before = new Set(currentJobs().map(({ id }) => id));
+      await ui.act("invoke", button(analysis, panel));
+      let responsiveness;
+      const job = await waitFor(`${label} CPU job`, async () => {
+        const next = currentJobs().filter(({ id }) => !before.has(id));
+        assert.ok(next.length <= 1, "one native action must create exactly one job");
+        if (next[0]?.status === "running" && !responsiveness) {
+          const start = performance.now();
+          if (await ui.focus(button("Cancel analysis", analysis))) {
+            responsiveness = { status: "observed-active-dialog-and-focus", elapsedMs: Math.round(performance.now() - start) };
+          }
+        }
+        return next[0] && terminalStatus(next[0]) ? next[0] : null;
+      }, 300_000);
+      const worker = assertCompletedCpuAnalysis(job, source, workers);
+      const result = JSON.parse(job.result_json);
+      assert.ok(Number.isFinite(result.score) && result.score >= 0 && result.score <= 100);
+      assertReferenceScore(result.score, source.expectedScore, source.scoreTolerance);
+      assert.equal(result.interpretation, source.interpretation);
+      assert.equal(result.detectorVersion, spec.detectorVersion);
+      const evidence = await nativeDiagnostics(endpoint, projectId, job, result, source, ui);
+      const receipt = {
+        label, jobId: job.id, originalSha256: job.digest, workerId: worker.id, assignedGpu: job.assigned_gpu,
+        score: result.score, interpretation: result.interpretation, detectorVersion: result.detectorVersion,
+        expectedScore: source.expectedScore, scoreTolerance: source.scoreTolerance, sourceCheckpoint,
+        responsiveness: responsiveness ?? { status: "no-active-window-overlap-observed" }, ...evidence,
+      };
+      runs.push(receipt);
+      await ui.act("invoke", button("Close", analysis));
+      await waitFor("closed analysis dialog", async () => !await ui.panel(analysis));
+      return receipt;
+    }
+    try {
+      assert.equal(currentJobs().length, 0);
+      const initial = await openAdvancedPreview();
+      if (failure) {
+        const refusalCount = () => countMissingDetectorAdmissions(readFileSync(apiLog, "utf8"));
+        const before = refusalCount();
+        await ui.act("invoke", button(analysis, advancedPreview));
+        await waitFor("initial native analysis refusal", () => refusalCount() === before + 1);
+        const detail = await waitForFailure(ui);
+        await ui.act("invoke", button("Try again", analysis));
+        await waitFor("native retry reaches analysis admission", () => refusalCount() === before + 2);
+        assert.equal(await waitForFailure(ui), detail);
+        assert.equal(currentJobs().length, 0, "missing-detector clicks must not enqueue an analysis job");
+        const body = new FormData();
+        body.append("assetId", originalAsset.id);
+        const response = await fetchLocal(`${endpoint}/api/v1/projects/${projectId}/ai-analysis/jobs?requestId=${randomUUID()}`, { method: "POST", body });
+        assert.equal(response.status, 409);
+        const typed = await response.json();
+        assert.equal(typed.code, "model_artifact_incomplete");
+        assert.equal(typed.detail, detail);
+        assert.equal(currentJobs().length, 0);
+        await ui.act("invoke", button("Close", analysis));
+        await ui.act("invoke", button("Close", advancedPreview));
+        await ui.act("invoke", button("Models"));
+        await ui.act("invoke", query("Utility Models", "TabItem", { prefix: true }));
+        await ui.act("set", query("Search models", "Edit", { value: "AI Image Analysis" }));
+        const modelAction = await waitFor("visible enabled AI Image Analysis download", async () => {
+          const tree = await ui.snapshot();
+          const action = await ui.find(button("Download", null, { prefix: true }));
+          return text(tree, "AI Image Analysis") && action?.enabled && action.name;
+        });
+        runs.push({ label: "native missing detector and retry", sourceCheckpoint: initial,
+          httpStatus: 409, code: typed.code, detail, modelAction, nativeRefusalsBeforeApiCheck: 2, retryObserved: true });
+      } else {
+        const first = await analyze("Advanced preview original JPEG", advancedPreview, original, initial);
+        await ui.act("invoke", button("Close", advancedPreview));
+        await ui.act("invoke", query("Simple", "RadioButton"));
+        await ui.act("invoke", button("Assets"));
+        await ui.act("invoke", button(upscaledAsset.displayName, null, { prefix: true }));
+        const upscaledSelection = await proveVariant(ui, simplePreview, "Upscaled");
+        await analyze("Simple preview upscaled PNG", simplePreview, upscaled, upscaledSelection);
+        await ui.act("invoke", button("Close preview", simplePreview));
+        await ui.act("invoke", query("Advanced", "RadioButton"));
+        const catalogSelection = await openAdvancedPreview();
+        await ui.act("invoke", button("Edit", advancedPreview));
+        const catalog = await waitFor("Image Editor catalog source and Analyze action", async () => {
+          const tree = await ui.snapshot();
+          return control(tree, "Source") && control(tree, analysis) && text(tree, originalAsset.displayName) && tree;
+        });
+        const edited = await analyze("Image Editor catalog original JPEG", null, original, { catalogSelection, catalog });
+        await ui.act("invoke", button("Open"));
+        await ui.act("invoke", button("Browse files", "Open image"));
+        await ui.act("set", query("File name", "Edit", { panel: "native-file", prefix: true, value: original.file }));
+        await ui.act("invoke", button("Open", "native-file"));
+        const direct = await waitFor("Image Editor's direct JPEG and proxy note", async () => {
+          const tree = await ui.snapshot();
+          return control(tree, analysis) && !control(tree, "Source") && text(tree, basename(original.file)) &&
+            tree.some(({ name }) => name.startsWith("Large source scaled from ")) && tree;
+        });
+        const uploaded = await analyze("Image Editor native direct JPEG", null, original, direct);
+        for (const repeated of [edited, uploaded]) {
+          assert.equal(repeated.score, first.score);
+          assert.deepEqual(repeated.diagnostics, first.diagnostics);
+        }
+      }
+      assert.deepEqual(verifyNetworkBoundary(pidfile), network);
+      return {
+        platform: "win32", installedExecutable: app, ...network, transport: "Windows UI Automation",
+        webViewMountObserved: true, processes, runs, modelDigests,
+        scope: failure ? "missing local detector" : "qualified installed CPU analysis",
+        diagnosticEvidence: "native selection and image geometry plus read-only loopback PNG digest",
+      };
+    } catch (error) {
+      save(join(evidence, "native-failure.json"), {
+        error: error.message, runs, tree: await ui.snapshot().catch(() => []),
+      });
+      throw error;
+    } finally {
+      db.close();
+    }
+  });
+  save(join(evidence, network.firewallRunId ? "image-analysis.pending.json" : "image-analysis.json"), receipt);
+}
+
+if (process.argv[1] && fileURLToPath(import.meta.url) === resolve(process.argv[1])) {
+  const [app, evidence, fixtureJson, mode] = process.argv.slice(2);
+  assert.ok(app && evidence && fixtureJson && ["--stage-detector", "--qualified", "--missing-detector"].includes(mode),
+    "Usage: witness.mjs APP EVIDENCE FIXTURE --stage-detector|--qualified|--missing-detector");
+  await run(resolve(app), resolve(evidence), resolve(fixtureJson), mode);
+}

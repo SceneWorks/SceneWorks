@@ -105,7 +105,7 @@ test("package reuse accepts only the named new macOS witness files", async () =>
 });
 
 test("package reuse accepts only the named Windows native witness files", async () => {
-  const scripts = ["probe.mjs", "probe-ui.ps1"].map(name => `scripts/image_analysis/windows-installed/${name}`);
+  const scripts = ["probe.mjs", "probe-ui.ps1", "automation.ps1", "witness.mjs", "witness.test.mjs"].map(name => `scripts/image_analysis/windows-installed/${name}`);
   const files = scripts.map(filename => ({
     filename, status: "added", additions: 1, deletions: 0, patch: "@@ -0,0 +1 @@\n+test",
   }));

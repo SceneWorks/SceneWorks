@@ -51,7 +51,7 @@ try {
     return child.pid;
   });
   const native = execute(
-    "powershell.exe", ["-NoProfile", "-NonInteractive", "-File",
+    "powershell.exe", ["-NoLogo", "-NoProfile", "-NonInteractive", "-MTA", "-File",
       fileURLToPath(new URL("./probe-ui.ps1", import.meta.url)),
       "-DesktopPid", String(child.pid), "-WebViewData", webViewData, "-Evidence", join(evidence, "webview-session.json")],
     { timeout: 90_000, windowsHide: true },
@@ -91,6 +91,7 @@ try {
   phases.workspaceCreatedViaUia = true;
 } catch (error) {
   phases.error = error.message;
+  phases.nativeProcess = { code: error.code, signal: error.signal, killed: error.killed, stderr: error.stderr?.slice(-4_000) };
   throw error;
 } finally {
   if (child.pid && child.exitCode === null) child.kill();

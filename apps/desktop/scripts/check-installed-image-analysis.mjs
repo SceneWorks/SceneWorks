@@ -12,10 +12,10 @@ import { assertNoGpuHost, fixture } from "./check-installed-cpu-startup.mjs";
 const elementKey = "element-6066-11e4-a52e-4f735466cecf";
 const analysisDialog = ".image-ai-analysis-modal";
 const advancedPreview = ".preview-modal";
-const interpretations = { strong: "Strong evidence", low: "Low evidence", inconclusive: "Inconclusive" };
-const terminal = new Set(["completed", "failed", "canceled", "interrupted"]);
+export const interpretations = { strong: "Strong evidence", low: "Low evidence", inconclusive: "Inconclusive" };
+export const terminal = new Set(["completed", "failed", "canceled", "interrupted"]);
 
-async function waitFor(description, check, timeout = 30_000) {
+export async function waitFor(description, check, timeout = 30_000) {
   const end = performance.now() + timeout;
   while (performance.now() < end) {
     const result = await check();
@@ -30,7 +30,7 @@ export function assertActiveFirewallAudit({ runId, verifiedBefore, verifiedAfter
     "expected an active, same-run firewall audit");
 }
 
-function verifyNetworkBoundary(pidfile) {
+export function verifyNetworkBoundary(pidfile) {
   const pids = pidfile && JSON.parse(readFileSync(pidfile, "utf8"));
   if (pids) {
     assert.ok(Number.isSafeInteger(pids.api) && pids.api > 0 && !pids.candle_worker && !pids.mlx_worker,
@@ -91,7 +91,7 @@ function verifyNetworkBoundary(pidfile) {
   return { networkBoundary: "strict loopback-only interface" };
 }
 
-async function fetchLocal(url, options) {
+export async function fetchLocal(url, options) {
   const parsed = new URL(url);
   assert.equal(parsed.hostname, "127.0.0.1");
   assert.equal(parsed.protocol, "http:");
@@ -151,13 +151,13 @@ function inputFile(root, spec) {
   return { ...spec, file, bytes };
 }
 
-async function json(api, route, options) {
+export async function json(api, route, options) {
   const response = await fetchLocal(api + route, options);
   assert.ok(response.ok, `${route} returned HTTP ${response.status}`);
   return response.json();
 }
 
-async function seedProject(api, original, upscaled) {
+export async function seedProject(api, original, upscaled) {
   const projects = await json(api, "/api/v1/projects");
   assert.ok(projects.length <= 1, "acceptance profile must have a fresh project catalog");
   const project = projects[0] ?? await json(api, "/api/v1/projects", {
@@ -315,10 +315,7 @@ async function diagnosticEvidence(api, project, job, win, source) {
       "})().then(done, () => done(null));",
       analysisDialog, label, alt, kind === "residual" || kind === "region",
     ));
-    const response = await fetchLocal(api + path);
-    assert.equal(response.status, 200);
-    assert.match(response.headers.get("content-type"), /^image\/png\b/);
-    diagnostics[kind] = pngEvidence(Buffer.from(await response.arrayBuffer()));
+    diagnostics[kind] = await readPublishedDiagnostic(api, project, job, result, kind);
     assertDisplayedDiagnostic(displayed, diagnostics[kind]);
   }
   assert.deepEqual([diagnostics.base.width, diagnostics.base.height], source.diagnosticSize,
@@ -329,7 +326,7 @@ async function diagnosticEvidence(api, project, job, win, source) {
   };
 }
 
-async function stageDetector(api, profile, data, models) {
+export async function stageDetector(api, profile, data, models) {
   await json(api, "/api/v1/models/image_ai_detector_pair/download", {
     method: "POST",
     headers: { "content-type": "application/json" },
@@ -351,12 +348,9 @@ async function stageDetector(api, profile, data, models) {
   });
 }
 
-async function run(executable, evidence, manifestFile, mode) {
+export function loadInstalledImageAnalysisInputs(manifestFile, evidence, mode) {
   const failure = mode === "--missing-detector";
   const staging = mode === "--stage-detector";
-  assert.ok(["linux", "win32"].includes(process.platform), "use Tauri native WebDriver on Linux or Windows");
-  const networkBoundary = staging ? null : verifyNetworkBoundary();
-  assertNoGpuHost();
   const spec = JSON.parse(readFileSync(manifestFile));
   assert.equal(spec.models.length, 2, "expected both detector repositories");
   assert.equal(new Set(spec.models.map(({ repo }) => repo)).size, 2, "detector repositories must be distinct");
@@ -388,6 +382,43 @@ async function run(executable, evidence, manifestFile, mode) {
     assert.ok([original, upscaled].some((source) => source.interpretation === "inconclusive"),
       "one fixture must come with a qualified inconclusive reference");
   }
+  return { spec, original, upscaled, profile, modelDigests };
+}
+
+export function imageAnalysisJobs(db) {
+  return db.prepare("select id, status, requested_gpu, assigned_gpu, worker_id, result_json, " +
+    "json_extract(payload_json, '$.analysisOriginalSha256') as digest from jobs " +
+    "where type = 'image_ai_analysis' and project_id = ?");
+}
+
+export function assertCompletedCpuAnalysis(job, source, workers) {
+  assert.equal(job.digest, source.sha256, "the job did not stage the exact fixture bytes");
+  assert.equal(job.requested_gpu, "cpu");
+  assert.equal(job.assigned_gpu, "cpu");
+  const identity = workers.find(({ id }) => id === job.worker_id);
+  assert.ok(identity?.capabilities.includes("cpu") && identity.capabilities.includes("image_ai_analysis"),
+    "the analysis was not assigned to a registered image analysis utility worker");
+  assert.equal(job.status, "completed");
+  return identity;
+}
+
+export async function readPublishedDiagnostic(api, project, job, result, kind) {
+  const path = `/api/v1/projects/${project}/ai-analysis/jobs/${job.id}/diagnostics/${kind}`;
+  assert.equal(result.diagnostics[kind], path);
+  const response = await fetchLocal(api + path);
+  assert.equal(response.status, 200);
+  assert.match(response.headers.get("content-type"), /^image\/png\b/);
+  return pngEvidence(Buffer.from(await response.arrayBuffer()));
+}
+
+async function run(executable, evidence, manifestFile, mode) {
+  const failure = mode === "--missing-detector";
+  const staging = mode === "--stage-detector";
+  assert.ok(["linux", "win32"].includes(process.platform), "use Tauri native WebDriver on Linux or Windows");
+  const networkBoundary = staging ? null : verifyNetworkBoundary();
+  assertNoGpuHost();
+  const { spec, original, upscaled, profile, modelDigests } =
+    loadInstalledImageAnalysisInputs(manifestFile, evidence, mode);
   const { env, pidfile } = fixture(evidence, { reuseSettings: !failure && !staging, workspaceConfigured: true });
   const driver = "http://127.0.0.1:4444";
   const child = spawn(process.env.TAURI_DRIVER || "tauri-driver", process.env.TAURI_NATIVE_DRIVER
@@ -428,9 +459,7 @@ async function run(executable, evidence, manifestFile, mode) {
     });
     const { projectId, originalAsset, upscaledAsset } = await seedProject(api, original, upscaled);
     db = new DatabaseSync(health.directories.jobsDb, { readOnly: true });
-    const jobs = db.prepare("select id, status, requested_gpu, assigned_gpu, worker_id, result_json, " +
-      "json_extract(payload_json, '$.analysisOriginalSha256') as digest from jobs " +
-      "where type = 'image_ai_analysis' and project_id = ?");
+    const jobs = imageAnalysisJobs(db);
     async function analyze(label, container, source) {
       const before = new Set(jobs.all(projectId).map(({ id }) => id));
       await win.clickButton(container, "Analyze for AI");
@@ -455,13 +484,7 @@ async function run(executable, evidence, manifestFile, mode) {
         }
         return terminal.has(next[0]?.status) ? next[0] : null;
       }, 300_000);
-      assert.equal(job.digest, source.sha256, `${label} did not stage the exact fixture bytes`);
-      assert.equal(job.requested_gpu, "cpu");
-      const identity = workers.find(({ id }) => id === job.worker_id);
-      assert.equal(job.assigned_gpu, "cpu");
-      assert.ok(identity?.capabilities.includes("cpu") && identity.capabilities.includes("image_ai_analysis"),
-        "the analysis was not assigned to a registered image analysis utility worker");
-      assert.equal(job.status, "completed");
+      const identity = assertCompletedCpuAnalysis(job, source, workers);
       const result = await diagnosticEvidence(api, projectId, job, win, source);
       assert.equal(result.detectorVersion, spec.detectorVersion);
       runs.push({

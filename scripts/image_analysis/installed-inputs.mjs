@@ -44,10 +44,15 @@ const nativeWitnessFiles = new Set([
   ...macosWitnessFiles,
   "scripts/image_analysis/windows-installed/probe.mjs",
   "scripts/image_analysis/windows-installed/probe-ui.ps1",
+  "scripts/image_analysis/windows-installed/automation.ps1",
+  "scripts/image_analysis/windows-installed/witness.mjs",
+  "scripts/image_analysis/windows-installed/witness.test.mjs",
 ]);
 const witnessFiles = new Set([
   ...nativeWitnessFiles,
   ".github/workflows/cv-provider-validation.yml",
+  "apps/desktop/scripts/check-installed-image-analysis.mjs",
+  "apps/desktop/scripts/check-installed-image-analysis-windows.ps1",
   "scripts/image_analysis/installed-inputs.mjs",
   "scripts/image_analysis/installed-inputs.test.mjs",
   "scripts/image_analysis/installed.md",
