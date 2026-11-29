@@ -52,17 +52,13 @@ if args == ["--preflight"] {
     exit(0)
 }
 guard args.count >= 3, let pid = Int32(args[0]) else {
-    fail("Usage: scene_ax PID /absolute/Task.app dump|dump-web|wait|press|set|front [arguments]")
+    fail("Usage: scene_ax PID /absolute/Task.app dump|dump-web|wait [role and name]")
 }
 guard AXIsProcessTrusted() else { fail("Accessibility permission is unavailable to this process") }
 let expected = URL(fileURLWithPath: args[1]).resolvingSymlinksInPath().standardizedFileURL.path
 guard let app = NSRunningApplication(processIdentifier: pid),
       app.bundleURL?.resolvingSymlinksInPath().standardizedFileURL.path == expected else {
     fail("Target process is not the designated packaged copy")
-}
-if args[2] == "front" {
-    guard app.activate() else { fail("The task-owned app could not be activated") }
-    exit(0)
 }
 let root = AXUIElementCreateApplication(pid)
 _ = AXUIElementSetMessagingTimeout(root, 0.5)
@@ -99,23 +95,13 @@ case "dump", "dump-web":
         print(String(repeating: "  ", count: entry.depth) + entry.role
               + (names.isEmpty ? "" : " | " + names.joined(separator: " | ")))
     }
-case "wait", "press", "set":
-    guard (args[2] == "set" && args.count == 6) || (args[2] != "set" && args.count == 5) else {
-        fail("wait/press/set need an AX role and exact name. set also needs a value.")
-    }
+case "wait":
+    guard args.count == 5 else { fail("wait needs an AX role and exact name") }
     let deadline = Date().addingTimeInterval(12)
     repeat {
-        let matches = entries().filter {
-            $0.role == args[3] && ($0.names.contains(args[4]) || (args[2] == "wait" && args[4] == "*"))
-        }
-        if args[2] != "wait" && matches.count > 1 { fail("More than one matching accessibility element") }
-        if let entry = matches.first {
-            if args[2] == "press", AXUIElementPerformAction(entry.element, kAXPressAction as CFString) != .success {
-                fail("The selected element did not accept AXPress")
-            }
-            if args[2] == "set", AXUIElementSetAttributeValue(entry.element, kAXValueAttribute as CFString, args[5] as CFString) != .success {
-                fail("The named target did not accept an AX value")
-            }
+        if let entry = entries().first(where: {
+            $0.role == args[3] && (args[4] == "*" || $0.names.contains(args[4]))
+        }) {
             print("\(entry.role) \(entry.names.joined(separator: " | "))")
             exit(0)
         }
