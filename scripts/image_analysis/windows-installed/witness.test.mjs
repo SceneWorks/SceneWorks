@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import test from "node:test";
 import { legacyPowerShellEnvironment } from "../../../apps/desktop/scripts/check-installed-image-analysis.mjs";
-import { assertNativeNumerator, assertNativeResult, countMissingDetectorAdmissions, decodeNativeValue, editorUploadControl, ensureInterfaceMode, readNativeSnapshot } from "./witness.mjs";
+import { assertNativeNumerator, assertNativeResult, countMissingDetectorAdmissions, decodeNativeValue, directEditorSource, editorUploadControl, ensureInterfaceMode, readNativeSnapshot } from "./witness.mjs";
 
 test("distinguishes a closed native panel and empty snapshot from a malformed control", () => {
   const control = { name: "Analyze for AI", role: "ControlType.Window" };
@@ -32,6 +32,20 @@ test("selects the native input exposed inside Image Editor's File tab", () => {
   assert.equal(editorUploadControl([{ ...tab, selected: false }, upload]), null);
   assert.equal(editorUploadControl([tab, { ...upload, offscreen: true }]), null);
   assert.equal(editorUploadControl([row("File"), upload]), null);
+});
+
+test("recognizes the native direct JPEG with a grouped or split proxy note", () => {
+  const visibleText = (name) => ({ name, role: "ControlType.Text" });
+  const analyze = { name: "Analyze for AI", role: "ControlType.Button" };
+  const catalog = { name: "Source", role: "ControlType.Button" };
+  const editor = [visibleText("original.jpg"), analyze];
+  const split = ["Large source scaled from", "2304", " x", "4608"].map(visibleText);
+  const grouped = visibleText("Large source scaled from 2304 x 4608 to 2048 x 4096");
+  assert.equal(directEditorSource([...editor, ...split], "original.jpg"), true);
+  assert.equal(directEditorSource([...editor, grouped], "original.jpg"), true);
+  assert.equal(directEditorSource([...editor, grouped, catalog], "original.jpg"), false);
+  assert.equal(directEditorSource([...editor, grouped], "other.jpg"), false);
+  assert.equal(directEditorSource(editor, "original.jpg"), false);
 });
 
 test("discards a transient malformed snapshot and records its bounded wire shape", async () => {

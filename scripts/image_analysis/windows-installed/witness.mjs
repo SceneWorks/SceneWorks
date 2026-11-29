@@ -254,6 +254,12 @@ export function editorUploadControl(tree) {
   return controls.length === 1 ? controls[0] : null;
 }
 
+export function directEditorSource(tree, filename) {
+  const proxyNote = "Large source scaled from";
+  return Boolean(control(tree, analysis)) && !control(tree, "Source") && text(tree, filename) &&
+    tree.some(({ name, role }) => role === "ControlType.Text" && (name === proxyNote || name.startsWith(`${proxyNote} `)));
+}
+
 const modeNavigation = { Advanced: "Models", Simple: "Model Manager" };
 
 export async function ensureInterfaceMode(ui, expected) {
@@ -525,8 +531,7 @@ async function run(app, evidence, manifest, mode) {
         await ui.act("invoke", button("Open", "native-file"));
         const direct = await waitFor("Image Editor's direct JPEG and proxy note", async () => {
           const tree = await ui.snapshot();
-          return control(tree, analysis) && !control(tree, "Source") && text(tree, basename(original.file)) &&
-            tree.some(({ name }) => name.startsWith("Large source scaled from ")) && tree;
+          return directEditorSource(tree, basename(original.file)) && tree;
         });
         const uploaded = await analyze("Image Editor native direct JPEG", null, original, {
           uploadControl, chooser, selectedFile: basename(original.file), editor: direct,
