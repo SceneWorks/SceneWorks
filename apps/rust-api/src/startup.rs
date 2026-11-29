@@ -354,6 +354,10 @@ fn run_upload_sweeps(
         ("pose", POSE_UPLOADS_CACHE_DIR),
         ("keypoint", KEYPOINT_UPLOADS_CACHE_DIR),
         ("asset", "uploads"),
+        (
+            "image analysis",
+            sceneworks_core::image_ai_analysis::CACHE_DIR,
+        ),
     ] {
         if cancelled.load(Ordering::Acquire) {
             result.cancelled = true;
@@ -361,6 +365,10 @@ fn run_upload_sweeps(
         }
         let sweep = if subdir == "model-uploads" {
             crate::sweep_stale_model_uploads(data_dir, jobs, cutoff, || {
+                !cancelled.load(Ordering::Acquire)
+            })
+        } else if subdir == sceneworks_core::image_ai_analysis::CACHE_DIR {
+            crate::image_ai_analysis::sweep(data_dir, jobs, cutoff, || {
                 !cancelled.load(Ordering::Acquire)
             })
         } else {

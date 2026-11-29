@@ -29,7 +29,12 @@ impl session::SessionLoader for ModelIoLoader {
         } else {
             builder
         };
-        crate::model_io::ort_session(builder, path).map_err(|error| Error::Load(Box::new(error)))
+        crate::model_io::ort_session(
+            builder,
+            path,
+            crate::model_io::OnnxStorage::ExternalDataAllowed,
+        )
+        .map_err(|error| Error::Load(Box::new(error)))
     }
 }
 

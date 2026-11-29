@@ -463,6 +463,7 @@ pub fn mac_rust_supported(job: &JobSnapshot) -> Result<(), UnsupportedReason> {
         | JobType::FrameExtract
         | JobType::TimelineExport
         | JobType::PromptRefine
+        | JobType::ImageAiAnalysis
         | JobType::DatasetParquetImport
         // sc-6535: dataset_analysis is a native Rust/MLX job (the CLIP image embedder), not a
         // native-flow gap — so it's `Ok` here. Its real capability is gated by the worker's
@@ -737,6 +738,7 @@ pub fn candle_supported(job: &JobSnapshot) -> Result<(), UnsupportedReason> {
         | JobType::FrameExtract
         | JobType::TimelineExport
         | JobType::PromptRefine
+        | JobType::ImageAiAnalysis
         | JobType::DatasetParquetImport
         | JobType::ImageDetail
         | JobType::PersonDetect

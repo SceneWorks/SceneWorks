@@ -34,9 +34,11 @@
       "license": "MIT",
       "homepage": "https://onnxruntime.ai/",
       "platforms": [
-        "macos"
+        "macos",
+        "windows",
+        "linux"
       ],
-      "usage": "Bundled CoreML dynamic library (macOS arm64), loaded at runtime for the in-app DWPose pose detector.",
+      "usage": "Bundled native runtime for CPU image analysis on macOS, Windows, and Linux. The macOS library also provides CoreML for the DWPose pose detector.",
       "documents": [
         {
           "label": "Notice",

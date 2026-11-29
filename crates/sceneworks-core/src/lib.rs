@@ -47,6 +47,7 @@ pub mod hf_repo_renames;
 pub mod hf_revision_supersessions;
 pub mod ideogram_caption;
 pub mod ids;
+pub mod image_ai_analysis;
 pub mod image_decode;
 pub mod image_limits;
 pub mod image_request;

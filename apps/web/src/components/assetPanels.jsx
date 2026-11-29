@@ -8,13 +8,18 @@ import { appConfirm } from "../appConfirm.jsx";
 import { assetMatchesCharacter } from "../characterMembership.js";
 import { normalizeTagInput } from "../assetTags.js";
 import { assetCanCarryWorkflow, saveAssetAs, revealAsset } from "../assetActions.js";
+import { assetSeed } from "../assetSeed.js";
 import { SAVE_WITHOUT_WORKFLOW_LABEL } from "../workflowEmbedPreferences.js";
 import { isDesktop, isPageFullscreen, setViewerFullscreen } from "../runtime.js";
 import { usePreviewArrowNavigation } from "../hooks/usePreviewArrowNavigation.js";
+import { usePreviewImageVariant } from "../hooks/usePreviewImageVariant.js";
+import { useImageAiAnalysis } from "../hooks/useImageAiAnalysis.js";
+import { ImageAiAnalysisDialog } from "./ImageAiAnalysisDialog.jsx";
 import {
   AssetMedia,
   AssetThumbnail,
   assetCanRenderAsAudio,
+  assetCanRenderAsImage,
   assetCanRenderAsVideo,
   assetUrl,
   isVectorAsset,
@@ -42,6 +47,8 @@ import { Modal } from "./Modal.jsx";
 import { assetImportedWorkflow } from "../workflowShare.js";
 import { depthAssetDetails, isDepthAsset } from "../depthJobs.js";
 
+export { assetSeed } from "../assetSeed.js";
+
 // SW-6132: only an asset whose job opted in to lossy attention carries a receipt, so the note is a
 // lazy chunk fetched for those assets alone (never part of the initial bundle).
 const LazyAttentionExecutionNote = React.lazy(() => import("./AttentionExecutionNote.jsx"));
@@ -66,14 +73,6 @@ export const PREVIEW_ZOOM_STEP = 1.2;
 export const PREVIEW_FIT_VIEW = { scale: 1, x: 0, y: 0 };
 
 const clampScale = (value) => Math.min(PREVIEW_MAX_SCALE, Math.max(PREVIEW_MIN_SCALE, value));
-
-// The seed used to generate a specific image. Each image records its own seed on its
-// per-asset recipe; the generation-set recipe only carries the batch's shared base
-// seed, so the per-asset value must win — otherwise every sibling in a set reports the
-// same seed. Used both for the "Keep seed" gate and to replay the exact seed on reuse.
-export function assetSeed(asset) {
-  return asset?.recipe?.seed ?? asset?.generationSet?.recipe?.seed ?? null;
-}
 
 // Cursor-anchored zoom: keep the image point under `pointer` (stage-relative px)
 // stationary while multiplying the scale by `factor`. Pure so the anchoring math
@@ -999,14 +998,13 @@ function FullscreenPreviewComponent({
   updateAssetStatus,
 }) {
   React.useSyncExternalStore(subscribeMediaTicket, getMediaTicket, getMediaTicket);
-  const hasUpscaleVariants = Boolean(asset.variants?.original && asset.variants?.upscaled);
-  const [variantMode, setVariantMode] = React.useState("upscaled");
-  React.useEffect(() => {
-    setVariantMode(asset.variants?.upscaled ? "upscaled" : "original");
-    // Variant identity controls reset; catalog object refreshes must preserve the user's mode.
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [asset.id, asset.variants?.upscaled?.id]);
-  const displayedAsset = hasUpscaleVariants ? asset.variants[variantMode] : asset;
+  const { displayedAsset, hasUpscaleVariants, variantMode, setVariantMode } = usePreviewImageVariant(asset);
+  const { available: canAnalyze, start: analyze, dialog: analysisDialog } = useImageAiAnalysis({
+    assetId: assetCanRenderAsImage(displayedAsset) ? displayedAsset.id : null,
+    projectId: displayedAsset.projectId,
+    sourceName: displayedAsset.displayName,
+  });
+  const analysisOpen = Boolean(analysisDialog);
   const regeneratingRef = React.useRef(false);
   const [regeneration, setRegeneration] = React.useState(null);
   const regenerate = async () => {
@@ -1172,6 +1170,7 @@ function FullscreenPreviewComponent({
   // stage for BOTH the <img> and <video> paths and render our own at the cursor.
   const [contextMenu, setContextMenu] = React.useState(null);
   const closeContextMenu = React.useCallback(() => setContextMenu(null), []);
+  React.useEffect(closeContextMenu, [displayedAsset.id, displayedAsset.projectId, closeContextMenu]);
 
   // True-fullscreen mode for the viewer. In fullscreen every chrome affordance is
   // hidden EXCEPT prev/next nav and the zoom controls; the right-click menu still
@@ -1225,7 +1224,7 @@ function FullscreenPreviewComponent({
       return undefined;
     }
     const onKeyDown = (event) => {
-      if (event.key !== "Escape" || contextMenu) {
+      if (event.key !== "Escape" || contextMenu || analysisOpen) {
         return;
       }
       event.preventDefault();
@@ -1234,11 +1233,11 @@ function FullscreenPreviewComponent({
     };
     document.addEventListener("keydown", onKeyDown, true);
     return () => document.removeEventListener("keydown", onKeyDown, true);
-  }, [isFullscreen, contextMenu, exitFullscreen]);
+  }, [isFullscreen, contextMenu, analysisOpen, exitFullscreen]);
 
   // Left/Right arrows mirror the prev/next buttons; the open context menu keeps its own keys.
   const stageRef = React.useRef(null);
-  usePreviewArrowNavigation({ rootRef: stageRef, enabled: !contextMenu, onPrevious: goPrevious, onNext: goNext });
+  usePreviewArrowNavigation({ rootRef: stageRef, enabled: !contextMenu && !analysisOpen, onPrevious: goPrevious, onNext: goNext });
 
   // Never leave the OS window/page stuck in fullscreen if the preview unmounts while
   // active (collection exhausted mid-fullscreen, external close).
@@ -1262,6 +1261,13 @@ function FullscreenPreviewComponent({
       const items = [
         { key: "save-as", label: "Save As…", onSelect: () => saveAssetAs(displayedAsset) },
       ];
+      if (canAnalyze) {
+        items.push({ key: "analyze-ai", label: "Analyze for AI", onSelect: () => {
+          // The menu row unmounts when selected. The preview remains available for focus restore.
+          stageRef.current?.closest('[role="dialog"]')?.focus({ preventScroll: true });
+          analyze();
+        } });
+      }
       // sc-15953: a copy with the embedded recipe removed, for sharing an image without the
       // prompt that made it. Offered only for PNGs, the one format the envelope rides in. The
       // asset itself is untouched — this writes one copy differently, it does not clean the
@@ -1299,7 +1305,7 @@ function FullscreenPreviewComponent({
       }
       const submenuItems = [];
       if (onEditImage && !isVectorAsset(asset) && !isTensor) {
-        submenuItems.push({ key: "image-editor", label: "Image Editor", onSelect: () => onEditImage(asset) });
+        submenuItems.push({ key: "image-editor", label: "Image Editor", onSelect: () => onEditImage(displayedAsset) });
       }
       if (onEditInStudio && !isVectorAsset(asset) && !isTensor) {
         submenuItems.push({ key: "image-studio", label: "Image Studio", onSelect: () => onEditInStudio(asset) });
@@ -1310,6 +1316,8 @@ function FullscreenPreviewComponent({
     [
       asset,
       displayedAsset,
+      canAnalyze,
+      analyze,
       isVideo,
       isTensor,
       isFullscreen,
@@ -1327,6 +1335,7 @@ function FullscreenPreviewComponent({
   );
 
   return (
+    <>
     <Modal
       className={`preview-modal${isFullscreen ? " is-fullscreen" : ""}`}
       label="Asset preview"
@@ -1447,8 +1456,9 @@ function FullscreenPreviewComponent({
           <AssetVedaOutcome asset={asset} />
           <AttentionExecutionNote asset={asset} />
           {hasUpscaleVariants ? (
-            <div className="segmented-control compact-segment preview-variant-toggle" aria-label="Image variant">
+            <div className="segmented-control compact-segment preview-variant-toggle" role="group" aria-label="Image variant">
               <button
+                aria-pressed={variantMode === "original"}
                 className={variantMode === "original" ? "active" : ""}
                 onClick={() => setVariantMode("original")}
                 type="button"
@@ -1456,6 +1466,7 @@ function FullscreenPreviewComponent({
                 Original
               </button>
               <button
+                aria-pressed={variantMode === "upscaled"}
                 className={variantMode === "upscaled" ? "active" : ""}
                 onClick={() => setVariantMode("upscaled")}
                 type="button"
@@ -1477,6 +1488,7 @@ function FullscreenPreviewComponent({
             </button>
           ) : null}
           <div className="preview-actions">
+            {canAnalyze ? <button onClick={analyze} type="button">Analyze for AI</button> : null}
             {/* Simple, discoverable Save As path — present in desktop AND browser (sc-8729).
                 Saves the DISPLAYED variant (upscaled when shown), not the base asset (sc-8749). */}
             <button onClick={() => saveAssetAs(displayedAsset)} type="button">
@@ -1546,7 +1558,7 @@ function FullscreenPreviewComponent({
               </button>
             ) : null}
             {onEditImage && asset.type === "image" ? (
-              <button onClick={() => onEditImage(asset)} type="button">
+              <button onClick={() => onEditImage(displayedAsset)} type="button">
                 Edit
               </button>
             ) : null}
@@ -1560,6 +1572,8 @@ function FullscreenPreviewComponent({
           </div>
         </footer>
     </Modal>
+    {analysisDialog ? <ImageAiAnalysisDialog {...analysisDialog} /> : null}
+    </>
   );
 }
 

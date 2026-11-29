@@ -174,6 +174,7 @@ pub const NON_GPU_JOB_TYPES: &[&str] = &[
     "lora_import",
     "lora_download",
     "dataset_parquet_import",
+    "image_ai_analysis",
 ];
 pub const MAX_JOB_ATTEMPTS: u32 = 5;
 
@@ -2230,6 +2231,16 @@ impl JobsStore {
         Ok(sources)
     }
 
+    /// Originals remain available through retry and duplicate until the last referencing row is purged.
+    /// Failed and canceled attempts can discard partial diagnostic output. Never apply the UI page limit.
+    pub fn image_analysis_attachments(&self) -> JobsStoreResult<Vec<(String, String, bool)>> {
+        let db = self.open_connection()?;
+        let mut stmt = db.prepare("select id, json_extract(payload_json, '$.analysisInputId'),
+            status not in ('failed','canceled','interrupted') from jobs where type='image_ai_analysis' and json_type(payload_json, '$.analysisInputId') = 'text'")?;
+        let rows = stmt.query_map([], |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?)))?;
+        Ok(rows.collect::<Result<_, _>>()?)
+    }
+
     /// Every non-completed Create-from-Prompt parent that an API restart must resume or clean.
     /// Deliberately unbounded: a durable coordinator cannot strand an older workflow merely because
     /// 500 newer queue rows exist. The JSON predicate is paid once at startup, outside claim paths.
@@ -2579,6 +2590,49 @@ impl JobsStore {
             out.push(row?);
         }
         Ok(out)
+    }
+
+    /// Serialize cancellation with the same explicit-ID enqueue transaction used for uploads.
+    /// When an upload has not finished yet, leave a terminal row at its future ID so a late
+    /// multipart handler cannot enqueue it. No job can claim the row before cancellation.
+    pub fn cancel_analysis_submission(
+        &self,
+        project_id: &str,
+        request_id: &str,
+    ) -> JobsStoreResult<JobSnapshot> {
+        let id = crate::image_ai_analysis::submission_job_id(project_id, request_id)
+            .map_err(|e| JobsStoreError::InvalidResultItem(e.to_string()))?;
+        let mut guard = self.lock.lock();
+        let connection = self.write_connection(&mut guard)?;
+        let tx = connection.transaction_with_behavior(TransactionBehavior::Immediate)?;
+        match self.get_job_on_connection(&tx, &id) {
+            Ok(job)
+                if job.job_type == JobType::ImageAiAnalysis
+                    && job.project_id.as_deref() == Some(project_id) => {}
+            Ok(_) => return Err(JobsStoreError::NotFound("Image analysis submission".into())),
+            Err(JobsStoreError::NotFound(_)) => {
+                self.create_job_on_connection(
+                    &tx,
+                    CreateJob {
+                        job_type: JobType::ImageAiAnalysis,
+                        project_id: Some(project_id.into()),
+                        project_name: None,
+                        payload: Map::new(),
+                        requested_gpu: "cpu".into(),
+                        source_job_id: None,
+                        duplicate_of_job_id: None,
+                        attempts: 1,
+                        initial_status: None,
+                    },
+                    Some(id.clone()),
+                    None,
+                )?;
+            }
+            Err(e) => return Err(e),
+        }
+        let job = self.cancel_job_on_transaction(&tx, &id)?;
+        tx.commit()?;
+        Ok(job)
     }
 
     pub fn cancel_job(&self, job_id: &str) -> JobsStoreResult<JobSnapshot> {
@@ -4931,12 +4985,33 @@ impl JobsStore {
                 });
             }
         }
+        if current.job_type == JobType::ImageAiAnalysis
+            && update.status == JobStatus::Completed
+            && update.result.is_none()
+        {
+            return Err(JobsStoreError::InvalidResultItem(
+                "Image analysis requires a scored result".into(),
+            ));
+        }
         let mut result = update.result.clone();
         if let Some(result) = result.as_mut() {
             merge_training_sample_history(Some(&current.result), result);
             merge_progress_result_accumulations(Some(&current.result), result);
             result.remove(crate::model_artifacts::provenance::MODEL_PROVENANCE_KEY);
-            if let Some(provenance) = current
+            if current.job_type == JobType::ImageAiAnalysis {
+                if update.status == JobStatus::Completed {
+                    let result: crate::image_ai_analysis::AnalysisResult =
+                        serde_json::from_value(Value::Object(result.clone())).map_err(|error| {
+                            JobsStoreError::InvalidResultItem(error.to_string())
+                        })?;
+                    result
+                        .validate(
+                            current.project_id.as_deref().unwrap_or_default(),
+                            &current.id,
+                        )
+                        .map_err(|error| JobsStoreError::InvalidResultItem(error.to_string()))?;
+                }
+            } else if let Some(provenance) = current
                 .extra
                 .get(crate::model_artifacts::provenance::MODEL_PROVENANCE_KEY)
             {
@@ -6086,6 +6161,7 @@ fn derive_job_title(job_type: &JobType, payload: &Map<String, Value>) -> Option<
                 .to_owned();
             Some(format!("Dataset Captioning — {subject}"))
         }
+        JobType::ImageAiAnalysis => Some("Analyze for AI".to_owned()),
         JobType::DatasetParquetImport => {
             let subject = first_str(payload, &["datasetName", "datasetId"])
                 .unwrap_or("(unnamed dataset)")

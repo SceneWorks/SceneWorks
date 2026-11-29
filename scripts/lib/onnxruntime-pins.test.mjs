@@ -21,7 +21,8 @@ function sources({ win = "1.26.0", linux = "1.26.0", mac = "1.26.0", docker = "1
     "apps/desktop/scripts/stage-onnxruntime.py": [
       `ONNXRUNTIME_VERSION = "${mac}"`,
       `"onnxruntime-${mac}-cp312-cp312-macosx_14_0_arm64.whl"`,
-      `"onnxruntime-${mac}-cp313-cp313-macosx_14_0_arm64.whl"`,
+      `"onnxruntime-${win}-cp311-cp311-win_amd64.whl"`,
+      `"onnxruntime-${linux}-cp311-cp311-manylinux_2_27_x86_64.whl"`,
     ].join("\n"),
     "docker/rust.Dockerfile": `ARG ONNXRUNTIME_GPU_VERSION=${docker}`,
     "crates/sceneworks-worker/src/pose_jobs.rs": `const PROVISIONED_ONNXRUNTIME_MINOR: u32 = ${minor};`,

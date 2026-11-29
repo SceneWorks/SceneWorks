@@ -322,6 +322,7 @@ use prompts::create_prompt_refine_job;
 // On-demand "compare image to another" likeness tool (epic 4406, sc-4415): enqueues a
 // `face_likeness_compare` job scoring a candidate asset against a source identity reference asset.
 mod face_likeness;
+mod image_ai_analysis;
 use face_likeness::create_face_likeness_compare_job;
 // Iris-3B monocular depth (sc-25682): the typed `image_depth` route behind the Image Editor and
 // Library depth actions.
@@ -1057,6 +1058,22 @@ fn sweep_stale_uploads_retaining(
     should_continue: impl Fn() -> bool,
     retained: &[PathBuf],
 ) -> std::io::Result<usize> {
+    sweep_stale_upload_entries(data_dir, subdir, cutoff, should_continue, |entry| {
+        !retained.is_empty()
+            && entry
+                .path()
+                .canonicalize()
+                .is_ok_and(|path| retained.iter().any(|source| source.starts_with(&path)))
+    })
+}
+
+fn sweep_stale_upload_entries(
+    data_dir: &FsPath,
+    subdir: &str,
+    cutoff: SystemTime,
+    should_continue: impl Fn() -> bool,
+    retained: impl Fn(&std::fs::DirEntry) -> bool,
+) -> std::io::Result<usize> {
     let upload_root = data_dir.join("cache").join(subdir);
     let entries = match std::fs::read_dir(upload_root) {
         Ok(entries) => entries,
@@ -1083,11 +1100,7 @@ fn sweep_stale_uploads_retaining(
         if !entry.file_name().to_string_lossy().starts_with("upload-") {
             continue;
         }
-        if entry
-            .path()
-            .canonicalize()
-            .is_ok_and(|path| retained.iter().any(|source| source.starts_with(&path)))
-        {
+        if retained(&entry) {
             continue;
         }
         if !should_continue() {
@@ -1470,6 +1483,15 @@ fn create_app_with_state_mode(
         (jobs_store, interrupted_jobs_on_startup)
     };
     if !defer_upload_sweeps {
+        warn_on_sweep_err(
+            "image analysis",
+            image_ai_analysis::sweep(
+                &settings.data_dir,
+                &jobs_store,
+                SystemTime::now() - Duration::from_secs(STALE_UPLOAD_SECONDS),
+                || true,
+            ),
+        );
         warn_on_sweep_err(
             "model",
             sweep_stale_model_uploads(

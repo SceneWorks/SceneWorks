@@ -992,22 +992,17 @@ fn resolve_bundled_ffmpeg(app: &AppHandle) -> Result<Option<String>, String> {
     Ok(None)
 }
 
-/// Resolve the onnxruntime dynamic library the Rust worker's DWPose pose detector
-/// (`ort`, sc-3487) dlopens at runtime via `ORT_DYLIB_PATH` (the `load-dynamic`
-/// feature). Prefers the dylib bundled next to the app (staged by build-sidecar.mjs
-/// into the `onnxruntime` resource dir, so a packaged Python-free Mac still detects
-/// poses), the same CoreML-enabled build. Returns None when it isn't bundled
-/// (pre-bundle / dev). macOS-only — pose detection on the Rust worker is macOS-only,
-/// so this returns None elsewhere.
-#[cfg(target_os = "macos")]
+/// Bundled CPU-capable runtime for the portable API and the macOS workers.
 fn resolve_bundled_onnxruntime(app: &AppHandle) -> Result<Option<String>, String> {
-    if let Some(resources) = bundled_resources_dir(app)? {
-        let bundled = resources.join("onnxruntime").join("libonnxruntime.dylib");
-        if bundled.exists() {
-            return Ok(Some(bundled.to_string_lossy().to_string()));
-        }
-    }
-    Ok(None)
+    let name = format!(
+        "{}onnxruntime{}",
+        std::env::consts::DLL_PREFIX,
+        std::env::consts::DLL_SUFFIX
+    );
+    Ok(bundled_resources_dir(app)?
+        .map(|dir| dir.join("onnxruntime").join(name))
+        .filter(|library| library.is_file())
+        .map(|path| path.to_string_lossy().into_owned()))
 }
 
 /// Resolve MLX's compiled Metal shader library (`mlx.metallib`), which the
@@ -1031,21 +1026,6 @@ fn resolve_bundled_metallib(app: &AppHandle) -> Result<Option<String>, String> {
         }
     }
     Ok(None)
-}
-
-/// Resolve the CUDA-enabled onnxruntime DLL the candle worker's `ort` paths (DWPose
-/// pose_detect sc-5496, + YOLO/Real-ESRGAN, epic 5482) dlopen at runtime via
-/// `ORT_DYLIB_PATH` (the `load-dynamic` feature). The Windows/CUDA analogue of the
-/// macOS CoreML resolver above. The onnxruntime-gpu DLLs are no longer bundled (the
-/// ~2.7 GB GPU runtime blew past NSIS's datablock limit); they're downloaded on first
-/// run into `%APPDATA%\SceneWorks\gpu-runtime\onnxruntime` (cuda_provision.rs) and
-/// resolved from there. Returns None until that first-run provisioning completes — the
-/// non-candle / dev path never reaches the candle worker that consumes it. Windows-only
-/// (the candle GPU worker is Windows-gated here).
-#[cfg(target_os = "windows")]
-fn resolve_bundled_onnxruntime(_app: &AppHandle) -> Result<Option<String>, String> {
-    Ok(crate::cuda_provision::onnxruntime_dll_if_present()
-        .map(|dll| dll.to_string_lossy().to_string()))
 }
 
 /// Resolve the CUDA runtime redistributable DLL directory (sc-5560). The candle
@@ -1469,11 +1449,12 @@ fn spawn_api(app: &AppHandle, worker: WorkerSupervisor) -> Result<(), String> {
     if let Some(ffmpeg) = resolve_bundled_ffmpeg(app)? {
         command = command.env("SCENEWORKS_FFMPEG", ffmpeg);
     }
-    // DWPose pose detection (sc-3487) loads onnxruntime dynamically; point `ort` at
-    // the bundled CoreML-enabled dylib so a packaged Python-free Mac can detect poses.
-    #[cfg(target_os = "macos")]
-    if let Some(ort_dylib) = resolve_bundled_onnxruntime(app)? {
-        command = command.env("ORT_DYLIB_PATH", ort_dylib);
+    // ORT selects its library once per process. The healthy Candle API uses
+    // its provisioned GPU runtime, which also implements CPUExecutionProvider.
+    if worker != WorkerSupervisor::Candle {
+        if let Some(ort_dylib) = resolve_bundled_onnxruntime(app)? {
+            command = command.env("ORT_DYLIB_PATH", ort_dylib);
+        }
     }
     // MLX loads its Metal shader library (mlx.metallib) at runtime; point the pmetal
     // resolver at the bundled copy so a packaged Mac (no build tree, no
@@ -2484,40 +2465,7 @@ fn supervise_candle_worker(app: AppHandle) {
                 command,
                 &crate::settings::load_settings().resolved_cache,
             )?;
-            // cudarc dynamic-linking `LoadLibrary`s the CUDA runtime DLLs by name;
-            // prepend the bundled redist dir to this worker's PATH so they resolve
-            // without a CUDA Toolkit on the machine (sc-5560).
-            #[cfg(target_os = "windows")]
-            if let Some(cuda_dir) = resolve_bundled_cuda_dir(ctx.app) {
-                let existing = std::env::var_os("PATH").unwrap_or_default();
-                let mut paths = vec![cuda_dir.clone()];
-                paths.extend(std::env::split_paths(&existing));
-                if let Ok(joined) = std::env::join_paths(paths) {
-                    command = command.env("PATH", joined);
-                }
-                // The candle worker's `ort` (onnxruntime) paths — DWPose pose_detect
-                // (sc-5496), then YOLO / Real-ESRGAN (sc-5498/5499, epic 5482) — point
-                // `ort` at the bundled CUDA-enabled onnxruntime and tell the worker where
-                // the CUDA-12 runtime + cuDNN-9 DLLs live, so its CUDA execution provider
-                // engages instead of falling back to CPU. The off-Mac analogue of the
-                // macOS CoreML `ORT_DYLIB_PATH` wiring. The `cuda` resource dir holds the
-                // version-matched CUDA-12 runtime + cuDNN-9 (staged by build-sidecar.mjs);
-                // `ort_cuda::preload_cuda_dylibs` preloads them + puts the dir on the
-                // loader search path so cuDNN's lazily-loaded sub-engine DLLs resolve.
-                if let Some(ort_dylib) = resolve_bundled_onnxruntime(ctx.app)? {
-                    let cuda = cuda_dir.to_string_lossy().to_string();
-                    command = command
-                        .env("ORT_DYLIB_PATH", ort_dylib)
-                        .env("SCENEWORKS_ORT_CUDA_DIR", &cuda)
-                        .env("SCENEWORKS_ORT_CUDNN_DIR", &cuda);
-                }
-            }
-            // Linux uses the same candle/ORT contract, with the dynamic linker's
-            // LD_LIBRARY_PATH in place of the Windows DLL-search PATH.
-            #[cfg(target_os = "linux")]
-            if let Some(runtime) = linux_candle_runtime() {
-                command = inject_linux_candle_runtime_env(command, &runtime);
-            }
+            command = apply_candle_loader_env(ctx.app, command);
             // The worker muxes generated video with ffmpeg; point it at the bundled
             // binary when staged (else it falls back to PATH ffmpeg), as spawn_api does.
             if let Some(ffmpeg) = resolve_bundled_ffmpeg(ctx.app)? {
@@ -3497,8 +3445,15 @@ const CUDA_PREFLIGHT_TIMED_OUT: &str = "The NVIDIA driver on this machine did no
 fn apply_candle_loader_env(app: &AppHandle, command: Command) -> Command {
     #[cfg(target_os = "windows")]
     {
+        let mut command = command;
         if let Some(cuda_dir) = resolve_bundled_cuda_dir(app) {
             let existing = std::env::var_os("PATH").unwrap_or_default();
+            if let Some(ort) = crate::cuda_provision::onnxruntime_dll_if_present() {
+                command = command
+                    .env("ORT_DYLIB_PATH", ort)
+                    .env("SCENEWORKS_ORT_CUDA_DIR", &cuda_dir)
+                    .env("SCENEWORKS_ORT_CUDNN_DIR", &cuda_dir);
+            }
             let mut paths = vec![cuda_dir];
             paths.extend(std::env::split_paths(&existing));
             if let Ok(joined) = std::env::join_paths(paths) {

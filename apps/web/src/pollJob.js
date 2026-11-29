@@ -25,24 +25,30 @@ export function abortableDelay(ms, signal) {
   });
 }
 
-// Shared POST-a-job-then-poll-until-terminal runner (sc-8856). Five App.jsx callbacks
-// (refinePrompt / magicPrompt / imageCaption / imageDescribe / compareFaceLikeness) all
-// enqueue a worker job via a POST, then `while (Date.now() < deadline)` of
-// `abortableDelay(1000)` + `GET /jobs/:id` until the job reaches a terminal status. This
-// centralises that mechanism while keeping every per-caller variation explicit:
-//   - createPath   : the enqueue endpoint (e.g. "/api/v1/prompts/refine").
-//   - body         : the JSON body object to POST (stringified here).
-//   - deadlineMs    : the caller's own poll deadline (180s for every current caller).
-//   - resolveResult : (job) => value — invoked once the job is "completed"; each caller
-//                     extracts + validates its own result field here and throws its own
-//                     "empty result" error, so the completion semantics stay per-caller.
-//   - startError / failureError / timeoutError : the caller's own messages for a missing
-//                     job id, a failed/canceled/interrupted terminal state, and a deadline
-//                     timeout respectively.
-// Terminal-status handling ("completed" vs failed/canceled/interrupted) and the 1s poll
-// interval are identical across all five callers, so they live here; everything that
-// varied stays a parameter. Throws on any non-success path; the `signal` cancels both the
-// POST/GET fetches and the inter-poll delay.
+async function runWithJobDeadline(run, signal, deadlineMs, timeoutError) {
+  const controller = new AbortController();
+  const requestSignal = controller.signal;
+  const abortFromCaller = () => controller.abort(signal.reason);
+  let rejectOnAbort;
+  const aborted = new Promise((_, reject) => {
+    rejectOnAbort = () => reject(requestSignal.reason);
+    requestSignal.addEventListener("abort", rejectOnAbort, { once: true });
+  });
+  signal?.addEventListener("abort", abortFromCaller, { once: true });
+  const timer = window.setTimeout(() => controller.abort(new Error(timeoutError)), deadlineMs);
+  try {
+    return await Promise.race([aborted, run(requestSignal)]);
+  } finally {
+    window.clearTimeout(timer);
+    requestSignal.removeEventListener("abort", rejectOnAbort);
+    signal?.removeEventListener("abort", abortFromCaller);
+  }
+}
+
+const cancelRequestSignal = () => AbortSignal.timeout(10_000);
+
+// Shared POST-a-job-then-poll runner (sc-8856). The legacy callers time the polling
+// phase. A caller that owns cancellation gets one deadline for creation and every poll.
 export async function pollJobToCompletion({
   createPath,
   body,
@@ -53,28 +59,56 @@ export async function pollJobToCompletion({
   startError,
   failureError,
   timeoutError,
+  cancelOnExit = false,
+  cancelBeforeReceipt,
 }) {
-  const created = await submitJobRequest(createPath, token, {
-    method: "POST",
-    signal,
-    body: JSON.stringify(body),
-  });
-  const jobId = created?.id;
-  if (!jobId) {
-    throw new Error(startError);
+  signal?.throwIfAborted();
+  let jobId;
+  let terminal = false;
+  let cancelSent = false;
+  function cancelKnownJob() {
+    if (!jobId || terminal || cancelSent) return;
+    cancelSent = true;
+    jobsApi.cancel(jobId, token, { method: "POST", signal: cancelRequestSignal() }).catch(() => {});
   }
-  const deadline = Date.now() + deadlineMs;
-  while (Date.now() < deadline) {
-    await abortableDelay(1000, signal);
-    const job = await jobsApi.item(jobId, token, { signal });
-    if (job.status === "completed") {
-      return resolveResult(job);
+
+  async function run(requestSignal) {
+    const created = await submitJobRequest(createPath, token, {
+      method: "POST",
+      signal: requestSignal,
+      body: body instanceof FormData ? body : JSON.stringify(body),
+    });
+    jobId = created?.id;
+    // A transport can still deliver a receipt after the UI has given up.
+    if (cancelOnExit && requestSignal.aborted) cancelKnownJob();
+    requestSignal?.throwIfAborted();
+    if (!jobId) throw new Error(startError);
+
+    const pollDeadline = cancelOnExit ? Infinity : Date.now() + deadlineMs;
+    while (Date.now() < pollDeadline) {
+      await abortableDelay(1000, requestSignal);
+      const job = await jobsApi.item(jobId, token, { signal: requestSignal });
+      requestSignal?.throwIfAborted();
+      if (job.status === "completed") {
+        terminal = true;
+        return resolveResult(job);
+      }
+      if (errorStatuses.has(job.status)) {
+        terminal = true;
+        // `error` carries the cause. The job's status line can be a generic "… failed."
+        throw new Error(job.error || job.message || failureError);
+      }
     }
-    if (errorStatuses.has(job.status)) {
-      // `error` is the failure's reason; `message` is the job's status line, which for a failed
-      // utility job is only a generic "… failed." (the reason would otherwise never reach the UI).
-      throw new Error(job.error || job.message || failureError);
-    }
+    throw new Error(timeoutError);
   }
-  throw new Error(timeoutError);
+
+  if (!cancelOnExit) return run(signal);
+  try {
+    return await runWithJobDeadline(run, signal, deadlineMs, timeoutError);
+  } catch (error) {
+    if (jobId) cancelKnownJob();
+    // No HTTP response leaves open whether the server committed the submission.
+    else if (typeof error?.status !== "number") cancelBeforeReceipt?.(cancelRequestSignal()).catch(() => {});
+    throw error;
+  }
 }

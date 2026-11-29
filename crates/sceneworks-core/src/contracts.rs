@@ -313,6 +313,7 @@ string_enum! {
         // `control_training` so retries resume independently and Dataset Doctor can inspect the
         // materialized targets before an expensive control-branch run.
         DatasetParquetImport => "dataset_parquet_import",
+        ImageAiAnalysis => "image_ai_analysis",
         // CLIP image-embedding pass over a training dataset for Dataset Doctor analysis
         // (epic 6529 P2, sc-6535): set-level near-duplicate / diversity / aesthetic findings.
         // GPU-routed (MLX `clip_vit_l14`; in job_requires_gpu, not in NON_GPU_JOB_TYPES),
@@ -549,6 +550,7 @@ string_enum! {
         // LAION-style URL/caption Parquet materialization. This is a CPU utility job:
         // it scans local metadata and downloads public images without an inference backend.
         DatasetParquetImport => "dataset_parquet_import",
+        ImageAiAnalysis => "image_ai_analysis",
         LoraTrain => "lora_train",
         TrainingCaption => "training_caption",
         // Dataset Doctor CLIP-embedding analysis (sc-6535). Advertised only when the MLX/candle

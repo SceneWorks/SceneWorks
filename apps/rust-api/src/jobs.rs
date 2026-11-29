@@ -179,6 +179,11 @@ pub(crate) async fn create_job(
     State(state): State<AppState>,
     ApiJson(mut payload): ApiJson<JobCreateRequest>,
 ) -> Result<(StatusCode, Json<JobSnapshot>), ApiError> {
+    if payload.job_type == JobType::ImageAiAnalysis {
+        return Err(ApiError::bad_request(
+            "Submit an original through the project's image analysis route",
+        ));
+    }
     if matches!(payload.job_type, JobType::CatalogAnalysis) {
         return Err(ApiError::bad_request(
             "catalog_analysis jobs must be created through POST /api/v1/catalogs/:catalog_id/analyze",
@@ -1612,6 +1617,22 @@ async fn validate_and_canonicalize_merged_generation_payload(
             ))
         })
         .await?;
+    if job.job_type == JobType::ImageAiAnalysis
+        && !job
+            .payload
+            .contains_key(sceneworks_core::image_ai_analysis::INPUT_KEY)
+    {
+        return Err(ApiError::conflict(
+            "This analysis was canceled before receiving an original. Submit the image again.",
+        ));
+    }
+    if job.job_type == JobType::ImageAiAnalysis
+        && (!payload_changes.is_empty() || requested_gpu_override.is_some_and(|gpu| gpu != "cpu"))
+    {
+        return Err(ApiError::bad_request(
+            "Retry or duplicate image analysis with its original and CPU worker",
+        ));
+    }
     let job_type = job.job_type.clone();
     let requested_gpu = requested_gpu_override
         .unwrap_or(&job.requested_gpu)
