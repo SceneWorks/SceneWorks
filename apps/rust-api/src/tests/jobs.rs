@@ -152,31 +152,40 @@ async fn handwritten_job_source_without_immutable_revision_still_fails_admission
     // no revision, or a mutable `main`, must fail closed with `model_artifact_incomplete`.
     let shipped = sceneworks_core::builtin_manifests::builtin_model_entry("krea_2_turbo")
         .expect("krea_2_turbo is registered");
-    let default_index = shipped["downloads"]
+    // One default package per OS: the MLX q8 on macOS and, since SW-7285, its Candle-native GGML
+    // twin on Windows/Linux. Every one is hand-edited so no route can bind a pinned default.
+    let default_indices: Vec<usize> = shipped["downloads"]
         .as_array()
         .expect("shipped downloads")
         .iter()
-        .position(|row| row["default"] == true)
-        .expect("shipped default package");
-    assert!(
-        shipped["downloads"][default_index]["revision"]
-            .as_str()
-            .is_some_and(|revision| revision.len() == 40),
-        "the registered row itself is pinned"
-    );
+        .enumerate()
+        .filter(|(_, row)| row["default"] == true)
+        .map(|(index, _)| index)
+        .collect();
+    assert!(!default_indices.is_empty(), "shipped default package");
+    for &default_index in &default_indices {
+        assert!(
+            shipped["downloads"][default_index]["revision"]
+                .as_str()
+                .is_some_and(|revision| revision.len() == 40),
+            "the registered row itself is pinned"
+        );
+    }
     for revision in [None, Some("main")] {
         let temp = tempfile::tempdir().expect("temp dir");
         let (_, state) = create_app_with_state(test_settings(&temp)).expect("admission state");
         let mut entry = Value::Object(shipped.clone());
-        let download = entry["downloads"][default_index]
-            .as_object_mut()
-            .expect("download row");
-        match revision {
-            Some(revision) => {
-                download.insert("revision".into(), json!(revision));
-            }
-            None => {
-                download.remove("revision");
+        for &default_index in &default_indices {
+            let download = entry["downloads"][default_index]
+                .as_object_mut()
+                .expect("download row");
+            match revision {
+                Some(revision) => {
+                    download.insert("revision".into(), json!(revision));
+                }
+                None => {
+                    download.remove("revision");
+                }
             }
         }
         let payload = json!({"projectId":"project-1","model":"krea_2_turbo",
@@ -690,7 +699,13 @@ fn write_vector_workflow_test_manifest(
     );
     let spec = sceneworks_core::registry::builtin_model_spec("flux_schnell")
         .expect("registered raster model");
-    let raster = spec.project(None);
+    let mut raster = spec.project(None);
+    // The row THIS host installs: the MLX re-host on macOS, the Candle-native GGML twin off-Mac
+    // (SW-7285).
+    sceneworks_core::model_artifacts::artifact_selection::retain_downloads_for_os(
+        &mut raster,
+        API_HOST_OS,
+    );
     let download = raster["downloads"]
         .as_array()
         .unwrap()
@@ -865,6 +880,57 @@ fn prompt_vector_revision_identity_rejects_mutable_missing_and_conflicting_prima
         .expect_err("ambiguous identity refuses");
         assert_eq!(error.code, Some("vector_workflow_artifact_ambiguous"));
     }
+
+    // SW-7285: a platform-split family's identity is the default tier set THIS host installs.
+    let mlx = "3333333333333333333333333333333333333333";
+    let twin = "4444444444444444444444444444444444444444";
+    let split = json!({ "downloads": [
+        { "repo": "SceneWorks/fam-mlx", "revision": mlx, "variant": "q4", "default": true, "platforms": ["macos"] },
+        { "repo": "SceneWorks/fam-candle", "revision": twin, "variant": "q4", "default": true, "platforms": ["windows", "linux"] },
+        { "repo": "SceneWorks/fam-mlx", "revision": mlx, "variant": "q8", "platforms": ["macos"] },
+        { "repo": "SceneWorks/fam-candle", "revision": twin, "variant": "q8", "platforms": ["windows", "linux"] },
+        { "repo": "SceneWorks/fam-mlx", "revision": mlx, "variant": "bf16" }
+    ]});
+    for (os, expected) in [("macos", mlx), ("windows", twin), ("linux", twin)] {
+        assert_eq!(
+            crate::generation::authoritative_workflow_revision_on(&split, os)
+                .expect("the host's default tier set"),
+            expected,
+            "{os}"
+        );
+    }
+    // The shipped raster default binds the twin's pin off-Mac and the MLX pin on macOS.
+    let schnell = Value::Object(
+        sceneworks_core::builtin_manifests::builtin_model_entry("flux_schnell")
+            .expect("flux_schnell is registered")
+            .clone(),
+    );
+    assert_eq!(
+        crate::generation::authoritative_workflow_revision_on(&schnell, "windows").unwrap(),
+        "dfe21c043c813ae79662c2ca7e5434f599015dfd"
+    );
+    assert_eq!(
+        crate::generation::authoritative_workflow_revision_on(&schnell, "macos").unwrap(),
+        "bba3ae01dfd94089f173c05edd4e1a4c551f2599"
+    );
+    // Two revisions inside the default repository still refuse, as does a second visible default.
+    for downloads in [
+        json!([
+            { "repo": "a/b", "revision": mlx, "variant": "q4", "default": true },
+            { "repo": "a/b", "revision": twin, "variant": "q8" }
+        ]),
+        json!([
+            { "repo": "a/b", "revision": mlx, "variant": "q4", "default": true },
+            { "repo": "a/c", "revision": twin, "variant": "q4", "default": true }
+        ]),
+    ] {
+        let error = crate::generation::authoritative_workflow_revision_on(
+            &json!({ "downloads": downloads }),
+            "windows",
+        )
+        .expect_err("ambiguous identity refuses");
+        assert_eq!(error.code, Some("vector_workflow_artifact_ambiguous"));
+    }
 }
 
 #[test]
@@ -968,9 +1034,7 @@ async fn prompt_vector_workflow_persists_a_nonclaimable_parent_and_cancel_cascad
     );
     assert_eq!(
         workflow["rasterStage"]["revision"],
-        sceneworks_core::registry::builtin_model_spec("flux_schnell")
-            .unwrap()
-            .project(None)["downloads"]
+        registered_entry_for_api_host("flux_schnell")["downloads"]
             .as_array()
             .unwrap()
             .iter()
@@ -7956,9 +8020,22 @@ async fn native_imported_control_requires_pose_but_preserves_krea_pose_user_map(
     assert_eq!(count, 1, "only the supported imported Pose request queues");
 }
 
-#[cfg(target_os = "macos")]
+const FORMER_SHIPPED_IMAGE_IDS: [&str; 11] = [
+    "boogu_image",
+    "boogu_image_turbo",
+    "boogu_image_edit",
+    "lens",
+    "lens_turbo",
+    "mage_flow_base",
+    "mage_flow",
+    "mage_flow_turbo",
+    "mage_flow_edit_base",
+    "mage_flow_edit",
+    "mage_flow_edit_turbo",
+];
+
 #[tokio::test]
-async fn native_imported_mage_queues_only_the_exact_registered_generate_shape() {
+async fn retired_image_models_stay_unavailable_at_image_enqueue() {
     let temp_dir = tempfile::tempdir().expect("temp dir creates");
     let model_path = temp_dir.path().join("data/imported/finetune-mage");
     std::fs::create_dir_all(&model_path).expect("model directory creates");
@@ -7984,65 +8061,304 @@ async fn native_imported_mage_queues_only_the_exact_registered_generate_shape() 
     .expect("user manifest writes");
     let settings = test_settings(&temp_dir);
     let jobs_db_path = settings.jobs_db_path.clone();
-    let (app, state) = pinned_jobs_fixture_app_with_state(settings).expect("app creates");
-    register_imported_fixture_worker(&state, "finetune_mage", &model_path, "mlx", "macos");
-
-    for (label, extra) in [
-        (
-            "edit",
-            json!({ "mode": "edit_image", "sourceAssetId": "source-1" }),
-        ),
-        ("reference", json!({ "referenceAssetId": "reference-1" })),
-        (
-            "multi-phase",
-            json!({ "advanced": { "phases": [{ "steps": 4 }] } }),
-        ),
-        (
-            "unsupported quant tier",
-            json!({ "advanced": { "quantTier": "nvfp4" } }),
-        ),
-    ] {
-        let mut payload = json!({
-            "projectId": "project-1",
-            "model": "finetune_mage",
-            "mode": "text_to_image",
-            "prompt": "mist over hills",
-            "count": 1,
-        });
-        payload
-            .as_object_mut()
-            .expect("request object")
-            .extend(extra.as_object().expect("extra object").clone());
-        let (status, error) = request(app.clone(), "POST", "/api/v1/image/jobs", payload).await;
-        assert_eq!(status, StatusCode::BAD_REQUEST, "{label}: {error}");
+    let app = create_app(settings).expect("app creates");
+    for model in FORMER_SHIPPED_IMAGE_IDS
+        .into_iter()
+        .chain(["finetune_mage"])
+    {
+        let (status, error) = request(
+            app.clone(),
+            "POST",
+            "/api/v1/image/jobs",
+            json!({"projectId":"project-1","model":model,"mode":"text_to_image","prompt":"mist over hills","count":1}),
+        ).await;
+        assert_eq!(status, StatusCode::BAD_REQUEST, "{model}: {error}");
+        assert_eq!(error["code"], "retired_model", "{model}: {error}");
         assert!(
             error["detail"]
                 .as_str()
-                .is_some_and(|detail| detail.contains("imported_unsupported")),
-            "{label} must fail at exact imported-provider admission: {error}"
+                .unwrap()
+                .contains("Choose a supported model"),
+            "{error}"
         );
     }
-
-    let (status, created) = request(
-        app,
-        "POST",
-        "/api/v1/image/jobs",
-        json!({
-            "projectId": "project-1",
-            "model": "finetune_mage",
-            "mode": "text_to_image",
-            "prompt": "mist over hills",
-            "count": 1,
-        }),
-    )
-    .await;
-    assert_eq!(status, StatusCode::CREATED, "{created}");
-
     let connection = rusqlite::Connection::open(jobs_db_path).expect("jobs db opens");
     let count: i64 = connection
         .query_row("select count(*) from jobs", [], |row| row.get(0))
         .expect("job count reads");
-    assert_eq!(count, 1, "only the exact registered generate shape queues");
+    assert_eq!(count, 0);
+    assert!(model_path.join("model.safetensors").is_file());
+}
+
+#[tokio::test]
+async fn retired_user_checkpoint_can_only_be_managed_and_deleted() {
+    for (model_id, alias_name) in [
+        ("customer_mage_checkpoint", None),
+        ("mage_flow_lora", Some("Mage Flow LoRA")),
+        ("candle_mage_finetuned", Some("Candle Mage Finetuned")),
+    ] {
+        assert_retired_user_checkpoint_cleanup(model_id, alias_name).await;
+    }
+}
+
+async fn assert_retired_user_checkpoint_cleanup(model_id: &str, alias_name: Option<&str>) {
+    let directory = tempfile::tempdir().unwrap();
+    let settings = test_settings(&directory);
+    let owned_path = settings.data_dir.join("models/imports").join(model_id);
+    let retained_path = settings.data_dir.join("models/retained-model");
+    for path in [&owned_path, &retained_path] {
+        std::fs::create_dir_all(path).unwrap();
+        std::fs::write(path.join("model.safetensors"), b"fixture").unwrap();
+        std::fs::write(path.join(".sceneworks-download-complete.json"), b"{}").unwrap();
+    }
+    let retired = json!({
+        "id": model_id, "name": "Customer Mage Checkpoint",
+        "type": "image", "family": "mage-flow", "adapter": "candle_mage_finetuned",
+        "baseModel": "mage_flow_base", "capabilities": ["text_to_image"],
+        "importSourceShape": "transformer_directory", "paths": {"model": owned_path}
+    });
+    let manifest_dir = settings.config_dir.join("manifests");
+    std::fs::create_dir_all(&manifest_dir).unwrap();
+    write_empty_sibling_manifests(&manifest_dir);
+    std::fs::write(
+        manifest_dir.join("builtin.models.jsonc"),
+        r#"{ "schemaVersion": 1, "models": [] }"#,
+    )
+    .unwrap();
+    let mut user_models = vec![
+        retired.clone(),
+        json!({"id": "retained_checkpoint", "name": "Retained", "type": "image",
+               "family": "flux", "paths": {"model": retained_path}}),
+    ];
+    // Stale user overrides of real built-in IDs must never return to the management catalog.
+    user_models.extend(FORMER_SHIPPED_IMAGE_IDS.map(|id| json!({"id": id, "type": "image"})));
+    std::fs::write(
+        manifest_dir.join("user.models.jsonc"),
+        json!({"schemaVersion": 1, "models": user_models}).to_string(),
+    )
+    .unwrap();
+    let jobs_db_path = settings.jobs_db_path.clone();
+    let (app, state) = create_app_with_state(settings).unwrap();
+    let payload = json!({
+        "model": model_id, "mode": "text_to_image", "prompt": "historical image",
+        "modelManifestEntry": retired,
+    });
+    let original = state
+        .jobs_store
+        .create_job(crate::CreateJob {
+            job_type: crate::JobType::ImageGenerate,
+            project_id: None,
+            project_name: None,
+            payload: payload.as_object().unwrap().clone(),
+            requested_gpu: "auto".into(),
+            source_job_id: None,
+            duplicate_of_job_id: None,
+            attempts: 0,
+            initial_status: None,
+        })
+        .unwrap();
+    // Re-create the saved completed record without running a retired provider.
+    let connection = rusqlite::Connection::open(jobs_db_path).unwrap();
+    assert_eq!(
+        connection
+            .execute(
+                "update jobs set status = 'completed' where id = ?1",
+                [&original.id]
+            )
+            .unwrap(),
+        1
+    );
+    drop(connection);
+
+    let (status, catalog) = request(app.clone(), "GET", "/api/v1/models", Value::Null).await;
+    assert_eq!(status, StatusCode::OK, "{catalog}");
+    let rows = catalog.as_array().unwrap();
+    let cleanup = rows
+        .iter()
+        .find(|row| row["id"] == model_id)
+        .unwrap_or_else(|| panic!("{model_id}: no cleanup row"));
+    assert_eq!(cleanup["retiredCleanupOnly"], true);
+    assert_eq!(cleanup["platformCleanupOnly"], true);
+    assert_eq!(cleanup["catalogScope"], "user");
+    assert_eq!(cleanup["installState"], "installed");
+    assert_eq!(
+        std::path::Path::new(cleanup["installedPath"].as_str().unwrap()),
+        owned_path
+    );
+    assert_eq!(cleanup["removable"], true);
+    assert_eq!(cleanup["usable"], false);
+    assert_eq!(cleanup["downloadable"], false);
+    assert_eq!(cleanup["capabilities"], json!([]));
+    for field in [
+        "downloads",
+        "variants",
+        "adapter",
+        "baseModel",
+        "memoryGuidance",
+    ] {
+        assert!(cleanup.get(field).is_none(), "{field}: {cleanup}");
+    }
+    for former_builtin in FORMER_SHIPPED_IMAGE_IDS {
+        assert!(
+            !rows.iter().any(|row| row["id"] == former_builtin),
+            "{former_builtin}"
+        );
+    }
+    assert!(rows.iter().any(|row| row["id"] == "retained_checkpoint"));
+    assert!(crate::models::model_catalog_snapshot(&state)
+        .await
+        .unwrap()
+        .iter()
+        .all(|row| row["id"] != model_id));
+
+    let (status, registry) =
+        request(app.clone(), "GET", "/api/v1/training/targets", Value::Null).await;
+    assert_eq!(status, StatusCode::OK);
+    assert!(registry["targets"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .all(|target| { target["id"] != model_id && target["baseModel"] != "mage_flow_base" }));
+    let (status, error) = request(
+        app.clone(),
+        "POST",
+        &format!("/api/v1/models/{model_id}/download"),
+        json!({}),
+    )
+    .await;
+    if alias_name.is_some() {
+        assert_eq!(status, StatusCode::BAD_REQUEST, "{model_id}: {error}");
+        assert_eq!(error["code"], "retired_model", "{model_id}: {error}");
+    } else {
+        assert_eq!(status, StatusCode::NOT_FOUND, "{model_id}: {error}");
+    }
+    let (status, error) = request(
+        app.clone(),
+        "POST",
+        "/api/v1/image/jobs",
+        json!({"projectId":"project-1","model":model_id,"mode":"text_to_image","prompt":"new image","count":1}),
+    )
+    .await;
+    assert_eq!(status, StatusCode::BAD_REQUEST, "{error}");
+    assert_eq!(error["code"], "retired_model");
+
+    let job_url = format!("/api/v1/jobs/{}", original.id);
+    let (status, saved) = request(app.clone(), "GET", &job_url, Value::Null).await;
+    assert_eq!(status, StatusCode::OK);
+    assert_eq!(saved["payload"]["model"], model_id);
+    assert_eq!(
+        saved["exactReplay"],
+        json!({"supported": false, "reason": "retired_model"})
+    );
+    for (operation, body) in [
+        ("retry", json!({"payloadChanges": {}})),
+        ("duplicate", json!({"payloadChanges": {}})),
+        ("exact-replay", json!({})),
+    ] {
+        let (status, error) =
+            request(app.clone(), "POST", &format!("{job_url}/{operation}"), body).await;
+        assert_eq!(status, StatusCode::BAD_REQUEST, "{operation}: {error}");
+        assert_eq!(error["code"], "retired_model", "{operation}: {error}");
+    }
+
+    let (status, removal) = request(
+        app.clone(),
+        "DELETE",
+        &format!("/api/v1/models/{model_id}?permanent=true"),
+        Value::Null,
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK, "{removal}");
+    assert_eq!(removal["removedManifestEntry"], true);
+    assert_eq!(removal["removedLocalArtifacts"], true);
+    assert!(!owned_path.exists());
+    assert_eq!(
+        std::fs::read(retained_path.join("model.safetensors")).unwrap(),
+        b"fixture"
+    );
+    let (status, catalog) = request(app.clone(), "GET", "/api/v1/models", Value::Null).await;
+    assert_eq!(status, StatusCode::OK);
+    assert!(catalog
+        .as_array()
+        .unwrap()
+        .iter()
+        .all(|row| row["id"] != model_id));
+    let (status, saved) = request(app.clone(), "GET", &job_url, Value::Null).await;
+    assert_eq!(status, StatusCode::OK);
+    assert_eq!(saved["payload"]["model"], model_id);
+
+    if let Some(name) = alias_name {
+        for body in [
+            json!({"repo": "owner/import-fixture", "family": "flux", "modelId": model_id}),
+            json!({"repo": "owner/import-fixture", "family": "flux", "name": name}),
+        ] {
+            let (status, error) = request(app.clone(), "POST", "/api/v1/models/import", body).await;
+            assert_eq!(status, StatusCode::BAD_REQUEST, "{model_id}: {error}");
+            assert_eq!(error["code"], "retired_model", "{model_id}: {error}");
+            assert_eq!(error["context"]["field"], "modelId");
+            assert_eq!(error["context"]["identity"], model_id);
+        }
+    }
+    let jobs = state.jobs_store.list_jobs(None, None, 10).unwrap();
+    assert_eq!(jobs.len(), 1, "{model_id}: rejected actions added jobs");
+    assert_eq!(jobs[0].id, original.id);
+    assert!(!owned_path.exists());
+}
+
+#[tokio::test]
+async fn retired_model_history_is_readable_but_cannot_be_replayed() {
+    let directory = tempfile::tempdir().unwrap();
+    let settings = test_settings(&directory);
+    let jobs_db_path = settings.jobs_db_path.clone();
+    let app = create_app(settings).unwrap();
+    let (status, created) = request(
+        app.clone(), "POST", "/api/v1/image/jobs",
+        json!({"projectId":"project-1","mode":"text_to_image","prompt":"historical image","count":1}),
+    ).await;
+    assert_eq!(status, StatusCode::CREATED, "{created}");
+    let id = created["id"].as_str().unwrap();
+    let mut historical = created["payload"].clone();
+    historical["model"] = json!("lens");
+    let connection = rusqlite::Connection::open(jobs_db_path).unwrap();
+    assert_eq!(
+        connection
+            .execute(
+                "update jobs set payload_json = ?1, status = 'completed' where id = ?2",
+                rusqlite::params![historical.to_string(), id],
+            )
+            .unwrap(),
+        1
+    );
+    drop(connection);
+
+    let (status, historical) = request(
+        app.clone(),
+        "GET",
+        &format!("/api/v1/jobs/{id}"),
+        Value::Null,
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK);
+    assert_eq!(historical["payload"]["model"], "lens");
+    assert_eq!(
+        historical["exactReplay"],
+        json!({"supported": false, "reason": "retired_model"})
+    );
+    for (kind, payload) in [
+        ("retry", json!({"payloadChanges":{}})),
+        ("duplicate", json!({"payloadChanges":{}})),
+        ("exact-replay", json!({})),
+    ] {
+        let (status, error) = request(
+            app.clone(),
+            "POST",
+            &format!("/api/v1/jobs/{id}/{kind}"),
+            payload,
+        )
+        .await;
+        assert_eq!(status, StatusCode::BAD_REQUEST, "{kind}: {error}");
+        assert_eq!(error["code"], "retired_model", "{kind}: {error}");
+    }
 }
 
 /// Legacy over-limit payloads stay inspectable, but replaying them would create new unbounded work.
@@ -20477,14 +20793,21 @@ async fn qwen_image_2_1_turbo_is_listed_with_its_defaults_tiers_and_licence_gate
     )
     .await;
     assert_eq!(status, StatusCode::CREATED, "{job}");
-    assert_eq!(
-        job["payload"]["repo"], "SceneWorks/qwen-image-2-1-turbo-mlx",
-        "{job}"
-    );
-    assert_eq!(
-        job["payload"]["revision"], "9095dfbbb7e3edc753fbeb6bde8b92e0cf803912",
-        "{job}"
-    );
+    // SW-7285: the packed default installs from the row THIS host carries — the MLX re-host on
+    // macOS, its Candle-native GGML twin on Windows/Linux.
+    let (default_repo, default_revision) = if cfg!(target_os = "macos") {
+        (
+            "SceneWorks/qwen-image-2-1-turbo-mlx",
+            "9095dfbbb7e3edc753fbeb6bde8b92e0cf803912",
+        )
+    } else {
+        (
+            "SceneWorks/qwen-image-2-1-turbo-candle",
+            "61ce0852674b911d00ea1d372f97c3cee3a29945",
+        )
+    };
+    assert_eq!(job["payload"]["repo"], default_repo, "{job}");
+    assert_eq!(job["payload"]["revision"], default_revision, "{job}");
     assert_eq!(job["payload"]["files"], json!(["q4/*"]), "{job}");
 }
 

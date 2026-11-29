@@ -75,26 +75,6 @@ pub fn anima_tier_complete(dir: &Path) -> bool {
         && dir.join("vae/qwen_image_vae.safetensors").is_file()
 }
 
-/// Whether a Boogu tier `dir` is COMPLETE and loadable. Boogu ships no `model_index.json`, so the shared
-/// guard is a no-op; the loader crashes FIRST on a missing `mllm/tokenizer.json`, then on an absent
-/// `mllm`/`transformer`/`vae` weight. A tier is complete when the transformer (packed single-file OR
-/// sharded index) plus its `config.json`, the Qwen3-VL `mllm/` (weights + `tokenizer.json`), and the VAE
-/// weights are all present.
-pub fn boogu_tier_complete(dir: &Path) -> bool {
-    let transformer = dir.join("transformer");
-    let transformer_weights = transformer
-        .join("diffusion_pytorch_model.safetensors")
-        .is_file()
-        || transformer
-            .join("diffusion_pytorch_model.safetensors.index.json")
-            .is_file();
-    transformer_weights
-        && transformer.join("config.json").is_file()
-        && dir.join("mllm/tokenizer.json").is_file()
-        && dir_has_visible_file_ending(&dir.join("mllm"), ".safetensors")
-        && dir_has_visible_file_ending(&dir.join("vae"), ".safetensors")
-}
-
 /// Whether a SANA tier `dir` is COMPLETE and loadable. The `SceneWorks/Sana_*_mlx` turnkeys ship no
 /// `model_index.json`, so the standard-tier guard is a no-op for SANA specifically (flux/qwen/etc. DO
 /// ship one and stay protected by the `model_index.json` check); the SANA loader dies with a raw OS
@@ -146,18 +126,38 @@ pub fn scail2_tier_complete(dir: &Path) -> bool {
     let marker = config.get("quantization");
     match tier {
         "bf16" => marker.is_none() || marker.is_some_and(serde_json::Value::is_null),
-        "q4" | "q8" => marker
-            .and_then(serde_json::Value::as_object)
-            .is_some_and(|quantization| {
-                quantization.get("bits").and_then(serde_json::Value::as_i64)
-                    == Some(if tier == "q4" { 4 } else { 8 })
-                    && quantization
-                        .get("group_size")
-                        .and_then(serde_json::Value::as_i64)
-                        == Some(64)
-            }),
+        "q4" => scail2_packed_marker_matches(marker, 4, std::env::consts::OS),
+        "q8" => scail2_packed_marker_matches(marker, 8, std::env::consts::OS),
         _ => false,
     }
+}
+
+/// Whether a SCAIL-2 q4/q8 `config.json` `quantization` marker declares `bits` in a packing the
+/// host's native provider loads: the MLX-affine group-64 marker (`{"bits", "group_size": 64}`) on
+/// every host, and — off macOS only (SW-7285) — the Candle-native GGML twin's
+/// `{"bits", "storage": "ggml"}` marker (`SceneWorks/scail2-candle`, which carries no group size
+/// because each packed projection is one GGML block tensor). macOS never installs the GGML tier, so
+/// it keeps refusing that marker exactly as before.
+pub fn scail2_packed_marker_matches(
+    marker: Option<&serde_json::Value>,
+    bits: i64,
+    os: &str,
+) -> bool {
+    marker
+        .and_then(serde_json::Value::as_object)
+        .is_some_and(|quantization| {
+            let affine = quantization
+                .get("group_size")
+                .and_then(serde_json::Value::as_i64)
+                == Some(64);
+            let ggml = os != "macos"
+                && quantization
+                    .get("storage")
+                    .and_then(serde_json::Value::as_str)
+                    == Some("ggml");
+            quantization.get("bits").and_then(serde_json::Value::as_i64) == Some(bits)
+                && (affine || ggml)
+        })
 }
 
 /// Whether a Wan2.2 MLX turnkey tier `dir` is COMPLETE and loadable by the native MLX Wan trainer
@@ -570,14 +570,6 @@ mod tests {
         touch(&dir.join("vae/qwen_image_vae.safetensors"));
     }
 
-    fn seed_boogu(dir: &Path) {
-        touch(&dir.join("transformer/diffusion_pytorch_model.safetensors"));
-        touch(&dir.join("transformer/config.json"));
-        touch(&dir.join("mllm/model.safetensors"));
-        touch(&dir.join("mllm/tokenizer.json"));
-        touch(&dir.join("vae/diffusion_pytorch_model.safetensors"));
-    }
-
     fn seed_sana(dir: &Path) {
         touch(&dir.join("transformer/diffusion_pytorch_model.safetensors"));
         touch(&dir.join("vae/diffusion_pytorch_model.safetensors"));
@@ -662,42 +654,6 @@ mod tests {
         fs::remove_file(dir.join("diffusion_models/anima-base-v1.0.safetensors")).unwrap();
         touch(&dir.join("diffusion_models/._anima-base-v1.0.safetensors"));
         assert!(!anima_tier_complete(&dir));
-    }
-
-    #[test]
-    fn boogu_complete_true_each_component_load_bearing() {
-        let tmp = tempfile::tempdir().unwrap();
-        let dir = tmp.path().join("base");
-        seed_boogu(&dir);
-        assert!(boogu_tier_complete(&dir));
-
-        for component in [
-            "transformer/diffusion_pytorch_model.safetensors",
-            "transformer/config.json",
-            "mllm/model.safetensors",
-            "mllm/tokenizer.json",
-            "vae/diffusion_pytorch_model.safetensors",
-        ] {
-            let torn = tmp.path().join("torn");
-            seed_boogu(&torn);
-            fs::remove_file(torn.join(component)).unwrap();
-            assert!(
-                !boogu_tier_complete(&torn),
-                "removing {component} must read incomplete"
-            );
-            fs::remove_dir_all(&torn).ok();
-        }
-    }
-
-    #[test]
-    fn boogu_accepts_sharded_transformer_index() {
-        // A sharded transformer (index.json, no single-file weight) is loadable too.
-        let tmp = tempfile::tempdir().unwrap();
-        let dir = tmp.path().join("base");
-        seed_boogu(&dir);
-        fs::remove_file(dir.join("transformer/diffusion_pytorch_model.safetensors")).unwrap();
-        touch(&dir.join("transformer/diffusion_pytorch_model.safetensors.index.json"));
-        assert!(boogu_tier_complete(&dir));
     }
 
     #[test]
@@ -1442,11 +1398,33 @@ mod tests {
         let tmp = tempfile::tempdir().unwrap();
         let absent = tmp.path().join("nope");
         assert!(!anima_tier_complete(&absent));
-        assert!(!boogu_tier_complete(&absent));
         assert!(!sana_tier_complete(&absent));
         assert!(!wan_tier_complete(&absent));
         assert!(!sensenova_tier_complete(&absent));
         assert!(!minimax_h3_tier_complete(&absent));
         assert!(!minimax_h3_ref_tier_complete(&absent));
+    }
+
+    /// SW-7285: the Candle-native GGML SCAIL-2 twin's `{"bits", "storage": "ggml"}` marker is a
+    /// complete packed tier off macOS only; the MLX group-64 marker stays accepted everywhere, and
+    /// the bit width is still exact.
+    #[test]
+    fn scail2_packed_marker_accepts_the_ggml_twin_off_mac_only() {
+        let ggml = |bits: i64| serde_json::json!({ "bits": bits, "storage": "ggml" });
+        let affine = |bits: i64| serde_json::json!({ "bits": bits, "group_size": 64 });
+        for os in ["windows", "linux"] {
+            assert!(scail2_packed_marker_matches(Some(&ggml(4)), 4, os));
+            assert!(scail2_packed_marker_matches(Some(&ggml(8)), 8, os));
+            assert!(!scail2_packed_marker_matches(Some(&ggml(4)), 8, os));
+            assert!(scail2_packed_marker_matches(Some(&affine(4)), 4, os));
+        }
+        assert!(!scail2_packed_marker_matches(Some(&ggml(4)), 4, "macos"));
+        assert!(scail2_packed_marker_matches(Some(&affine(8)), 8, "macos"));
+        assert!(!scail2_packed_marker_matches(
+            Some(&serde_json::json!({ "bits": 4 })),
+            4,
+            "windows"
+        ));
+        assert!(!scail2_packed_marker_matches(None, 4, "windows"));
     }
 }

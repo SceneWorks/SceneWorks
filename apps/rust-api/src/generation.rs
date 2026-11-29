@@ -1054,6 +1054,11 @@ async fn vector_replay_raster_source(
         if parent.source_job_id.is_none() && parent.duplicate_of_job_id.is_none() {
             return Ok(None);
         }
+        sceneworks_core::request_validation::reject_retired_image_job(
+            &parent.job_type,
+            &parent.payload,
+        )
+        .map_err(JobsStoreError::RetiredModel)?;
         let raster = parent
             .payload
             .get("modelManifestEntries")
@@ -1089,6 +1094,11 @@ async fn vector_replay_source(
     .to_owned();
     store_call(state.clone(), move |store, _timeout| {
         let parent = store.get_job(&original_id)?;
+        sceneworks_core::request_validation::reject_retired_image_job(
+            &parent.job_type,
+            &parent.payload,
+        )
+        .map_err(JobsStoreError::RetiredModel)?;
         let binding = store.portable_model_binding(&original_id)?.ok_or_else(|| {
             JobsStoreError::InvalidStatus("vector workflow has no frozen source binding".into())
         })?;
@@ -1099,6 +1109,11 @@ async fn vector_replay_source(
             .and_then(Value::as_str)
             .map(|child_id| {
                 let job = store.get_job(child_id)?;
+                sceneworks_core::request_validation::reject_retired_image_job(
+                    &job.job_type,
+                    &job.payload,
+                )
+                .map_err(JobsStoreError::RetiredModel)?;
                 let binding = store.portable_model_binding(child_id)?.ok_or_else(|| {
                     JobsStoreError::InvalidStatus(
                         "vector raster child has no frozen source binding".into(),
@@ -1200,13 +1215,47 @@ fn typed_vector_workflow_error(code: &'static str, detail: impl Into<String>) ->
 /// Exactly one immutable primary artifact identity is required. Imported/path-backed rows and
 /// multi-revision tier sets deliberately fail closed: a prompt workflow must be replayable without
 /// guessing which bytes the first stage meant.
+///
+/// SW-7285: the identity is read off the primary rows THIS host installs, from the repository of
+/// its default primary row. A family whose packed tiers are platform-split onto a Candle-native
+/// twin ships its q4/q8 from `<x>-candle` off-Mac while bf16 stays on `<x>-mlx`; the prompt
+/// workflow's raster stage always loads the default tier, so the twin's tier set is the identity
+/// and the other repository's dense tier is not a competing claim. A tier set that disagrees with
+/// itself (two revisions in one repository, a mutable ref, no primary) still refuses.
 pub(crate) fn authoritative_workflow_revision(model: &Value) -> Result<String, ApiError> {
-    let primary_downloads = model
+    authoritative_workflow_revision_on(model, std::env::consts::OS)
+}
+
+pub(crate) fn authoritative_workflow_revision_on(
+    model: &Value,
+    os: &str,
+) -> Result<String, ApiError> {
+    let visible = model
         .get("downloads")
         .and_then(Value::as_array)
         .into_iter()
         .flatten()
         .filter(|download| download.get("coRequisite").and_then(Value::as_bool) != Some(true))
+        .filter(|download| {
+            download
+                .get("platforms")
+                .and_then(Value::as_array)
+                .is_none_or(|platforms| platforms.iter().any(|platform| platform == os))
+        })
+        .collect::<Vec<_>>();
+    let mut defaults = visible
+        .iter()
+        .filter(|download| download.get("default").and_then(Value::as_bool) == Some(true));
+    let default_repo = match (defaults.next(), defaults.next()) {
+        (Some(default), None) => default.get("repo").and_then(Value::as_str),
+        _ => None,
+    };
+    let primary_downloads = visible
+        .into_iter()
+        .filter(|download| {
+            default_repo
+                .is_none_or(|repo| download.get("repo").and_then(Value::as_str) == Some(repo))
+        })
         .collect::<Vec<_>>();
     let revisions = primary_downloads
         .iter()

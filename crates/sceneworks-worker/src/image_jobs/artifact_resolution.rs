@@ -74,13 +74,6 @@ pub(super) fn requested_receipt_variant(request: &ImageRequest) -> Option<String
 #[cfg(native_lane)]
 const IDEOGRAM_BF16_REPO: &str = "SceneWorks/ideogram-4";
 
-/// Exact snapshots used by the on-demand non-default tier fetches.  The API replaces a submitted
-/// `modelManifestEntry` with its resolved builtin/user manifest entry before enqueueing, so a repo
-/// different from the engine default is an intentional configured override.  First-party turnkeys
-/// never follow a mutable ref; configured override repos retain `main` because SceneWorks cannot know
-/// their release commit in advance.
-#[cfg(native_lane)]
-pub(super) const BOOGU_MLX_TURNKEY_REVISION: &str = "a459e614d408bfdf57089c32cc3da706f5a017de";
 #[cfg(native_lane)]
 pub(super) const IDEOGRAM_MLX_TURNKEY_REVISION: &str = "a3095855b8819dc0d6b067cb1354aaa7da189ff8";
 #[cfg(native_lane)]
@@ -123,9 +116,6 @@ fn pinned_turnkey_snapshot_for_request(
     }
     let root = crate::model_jobs::huggingface_pinned_snapshot_dir(data_dir, repo, revision)?;
     let selected = match request.model.as_str() {
-        "boogu_image" | "boogu_image_turbo" | "boogu_image_edit" => {
-            boogu_model_subdir(&root, request)
-        }
         "ideogram_4" | "ideogram_4_turbo" => ideogram_model_subdir(&root, request),
         "z_image" => standard_tier_subdir(&root, request),
         _ => return None,
@@ -138,13 +128,6 @@ fn pinned_turnkey_snapshot_for_request(
                 || selected
                     .join("transformer/diffusion_pytorch_model.safetensors.index.json")
                     .is_file())
-    } else if request.model.starts_with("boogu_") {
-        selected
-            .join("transformer/diffusion_pytorch_model.safetensors")
-            .is_file()
-            || selected
-                .join("transformer/diffusion_pytorch_model.safetensors.index.json")
-                .is_file()
     } else {
         selected.join("transformer/model.safetensors").is_file()
     };
@@ -435,22 +418,28 @@ pub(crate) fn resolve_weights_dir(
     };
     let repo = model_repo(request, &model);
     let receipt_variant = requested_receipt_variant(request);
+    // SW-7285: a packed tier the catalog platform-splits onto a Candle twin is installed — and
+    // receipted — under the twin repo on this OS, so its receipt is looked up there.
+    let manifest_entry = Value::Object(request.model_manifest_entry.clone());
+    let os = crate::platform_tier_roots::worker_os();
+    let receipt_repo = receipt_variant
+        .as_deref()
+        .and_then(|variant| {
+            sceneworks_core::model_artifacts::platform_tiers::platform_tier_source(
+                &manifest_entry,
+                variant,
+                os,
+                &repo,
+            )
+        })
+        .map_or_else(|| repo.clone(), |source| source.repo);
     let receipt_snapshot = crate::model_jobs::huggingface_receipt_weights_dir(
         &settings.data_dir,
-        &repo,
+        &receipt_repo,
         Some(&request.model),
         receipt_variant.as_deref(),
     );
     let pinned_turnkey_snapshot = match request.model.as_str() {
-        "boogu_image" | "boogu_image_turbo" | "boogu_image_edit" => {
-            pinned_turnkey_snapshot_for_request(
-                &settings.data_dir,
-                request,
-                &repo,
-                model.default_repo(),
-                BOOGU_MLX_TURNKEY_REVISION,
-            )
-        }
         "ideogram_4" | "ideogram_4_turbo" => pinned_turnkey_snapshot_for_request(
             &settings.data_dir,
             request,
@@ -468,8 +457,10 @@ pub(crate) fn resolve_weights_dir(
         _ => None,
     };
     let has_pinned_turnkey_snapshot = pinned_turnkey_snapshot.is_some();
+    // A twin-repo receipt is a tier dir of the TWIN, never the family root the pickers below join.
+    let receipt_root = receipt_snapshot.clone().filter(|_| receipt_repo == repo);
     let snapshot = pinned_turnkey_snapshot
-        .or_else(|| receipt_snapshot.clone())
+        .or(receipt_root)
         .or_else(|| huggingface_snapshot_dir(&settings.data_dir, &repo));
     // A tier receipt already resolves to the exact self-contained tier directory.  Returning it
     // before the family pickers prevents a second `q4/q8/bf16` descent and, more importantly, keeps
@@ -482,6 +473,15 @@ pub(crate) fn resolve_weights_dir(
     {
         return Ok(receipt_snapshot);
     }
+    // SW-7285: the per-tier roots every turnkey picker below probes — a platform-split q4/q8 under
+    // the Candle twin this OS installs, everything else under `snapshot` exactly as before.
+    let tier_roots = crate::platform_tier_roots::TierRoots::for_entry(
+        &settings.data_dir,
+        &manifest_entry,
+        os,
+        &repo,
+        snapshot.clone(),
+    );
     // Ideogram 4 ships a turnkey with packed `q4/` (default) + `q8/` self-contained subdirs; point
     // the engine at the chosen quant's subdir rather than the repo root (epic 4725 / sc-5992),
     // mirroring the LTX bundle pattern. The packed weights auto-detect their quant on load. The
@@ -507,16 +507,7 @@ pub(crate) fn resolve_weights_dir(
                 }
             }
         }
-        return Ok(snapshot.map(|root| ideogram_model_subdir(&root, request)));
-    }
-    // Boogu (epic 6387) ships a turnkey with pre-packed Q8 `base/ turbo/ edit/` subfolders (default) +
-    // full-precision `*-bf16/`; point the engine at the variant's subfolder rather than the repo root
-    // (the packed weights auto-detect their quant on load).
-    if matches!(
-        request.model.as_str(),
-        "boogu_image" | "boogu_image_turbo" | "boogu_image_edit"
-    ) {
-        return Ok(snapshot.map(|root| boogu_model_subdir(&root, request)));
+        return Ok(ideogram_model_subdir_in_roots(&tier_roots, request));
     }
     // Krea 2 Turbo (epic 7565) + Krea 2 Raw (epic 9992) ship a turnkey with self-contained quant subdirs
     // (Turbo: packed `q8/` default + `q4/`; Raw: packed `q8/` default + `q4/` + dense `bf16/`); point the
@@ -528,7 +519,11 @@ pub(crate) fn resolve_weights_dir(
     // with "tokenizer: No such file or directory" (epic 9992 P5/P6 wiring gap — the `krea_2_raw` engine
     // row already documents this resolver, but the branch was never added).
     if request.model == "krea_2_turbo" || request.model == "krea_2_raw" {
-        return Ok(snapshot.map(|root| krea_model_subdir(&root, request)));
+        return Ok(krea_model_subdir_in_roots(
+            &tier_roots,
+            request,
+            nvfp4_host_eligible(),
+        ));
     }
     // Anima off-Mac (candle, sc-10676): dense bf16, NOT convert-at-install. There is no converted tier
     // artifact off-Mac (the `anima_quant` converter is macOS-only), so point at the raw
@@ -621,9 +616,37 @@ pub(crate) fn resolve_weights_dir(
     // install-time convert); point the engine at the chosen tier's subdir rather than the repo root.
     // The compiled product's `mlx.standardTierLayout` flag selects this resolver.
     if uses_standard_tier_layout(request) {
-        return Ok(snapshot.map(|root| standard_tier_subdir(&root, request)));
+        return Ok(super::tier_resolver::standard_tier_subdir_in_roots(
+            &tier_roots,
+            request,
+            nvfp4_host_eligible(),
+        ));
     }
     Ok(snapshot)
+}
+
+/// The standard-tier directory a conditioning lane (control / IP-Adapter / edit / PuLID) loads from
+/// `repo`, whose snapshot the lane already resolved as `root` (SW-7285): the same
+/// [`super::tier_resolver::standard_tier_subdir_in_roots`] descent the txt2img lane uses, over
+/// per-tier roots, so a packed q4/q8 the catalog platform-splits onto a Candle twin is read from the
+/// twin snapshot this OS installs. With no twin declared this is exactly
+/// `root.map(|root| standard_tier_subdir(&root, request))`.
+#[cfg(native_lane)]
+pub(super) fn standard_tier_dir_for_repo(
+    settings: &Settings,
+    request: &ImageRequest,
+    repo: &str,
+    root: Option<PathBuf>,
+) -> Option<PathBuf> {
+    let entry = Value::Object(request.model_manifest_entry.clone());
+    let roots = crate::platform_tier_roots::TierRoots::for_entry(
+        &settings.data_dir,
+        &entry,
+        crate::platform_tier_roots::worker_os(),
+        repo,
+        root,
+    );
+    super::tier_resolver::standard_tier_subdir_in_roots(&roots, request, nvfp4_host_eligible())
 }
 
 /// The installed tier directory for a `qwen_image_2_1` request AND the tier it is, or `None` to
@@ -806,9 +829,8 @@ pub(super) fn split_repo_root_tier_key(
     manifest_entry: &JsonObject,
     dir: &Path,
 ) -> Option<&'static str> {
-    use sceneworks_core::model_artifacts::artifact_selection::{
-        is_pending_artifact_download, model_download_for_variant,
-    };
+    use sceneworks_core::model_artifacts::artifact_selection::is_pending_artifact_download;
+    use sceneworks_core::model_artifacts::platform_tiers::tier_download_for_os;
     let model_id = manifest_entry.get("id").and_then(Value::as_str)?;
     if !has_split_repo_root_tiers(model_id) {
         return None;
@@ -821,7 +843,10 @@ pub(super) fn split_repo_root_tier_key(
     let repo_dir = snapshots.parent()?.file_name()?.to_str()?;
     let entry = Value::Object(manifest_entry.clone());
     ["bf16", "q8", "q4"].into_iter().find(|tier| {
-        let Some(download) = model_download_for_variant(&entry, tier) else {
+        // The row THIS OS installs (SW-7285): a platform-split tier's twin, never the other OS's.
+        let Some(download) =
+            tier_download_for_os(&entry, tier, crate::platform_tier_roots::worker_os())
+        else {
             return false;
         };
         let root_row = download
@@ -852,10 +877,13 @@ fn qwen_image_2_1_declared_tier_dir(
     tier: &str,
 ) -> Option<PathBuf> {
     let entry = Value::Object(request.model_manifest_entry.clone());
-    let download =
-        sceneworks_core::model_artifacts::artifact_selection::model_download_for_variant(
-            &entry, tier,
-        )?;
+    // The row THIS OS installs (SW-7285): with a Candle twin declared for 2.1's q8/q4, Windows/Linux
+    // read the twin re-host and macOS the MLX one — the same row `retain_downloads_for_os` keeps.
+    let download = sceneworks_core::model_artifacts::platform_tiers::tier_download_for_os(
+        &entry,
+        tier,
+        crate::platform_tier_roots::worker_os(),
+    )?;
     if sceneworks_core::model_artifacts::artifact_selection::is_pending_artifact_download(&download)
     {
         return None;
@@ -1247,7 +1275,7 @@ pub(super) fn anima_dense_split_files_dir(root: PathBuf) -> PathBuf {
 /// resolver [`ideogram_model_subdir`] no longer shares this: as of sc-10777 it routes its default through
 /// the floor-aware [`preferred_tier`] (so a floored default clamps up to `mlx.minQualityTier`, capped by
 /// installed), while this fetch helper stays keyed on the explicit pick only — no shipping Ideogram model
-/// declares a floor, so the two still agree for every current model. Mirrors [`boogu_tier_subdir`].
+/// declares a floor, so the two still agree for every current model.
 pub(super) fn ideogram_tier_subdir(bits: Option<i64>) -> Option<&'static str> {
     match bits {
         Some(b) if b > 4 => Some("q8"),
@@ -1267,9 +1295,22 @@ pub(super) fn ideogram_tier_subdir(bits: Option<i64>) -> Option<&'static str> {
 /// carries only `q4/`/`q8/` (bf16 is a separate catalog repo), so the clean-tiers fallback here is
 /// q8 ⇆ q4 and a bf16 floor has no in-turnkey tier to land on (it falls through to the best installed).
 pub(super) fn ideogram_model_subdir(root: &Path, request: &ImageRequest) -> PathBuf {
+    ideogram_model_subdir_in_roots(
+        &crate::platform_tier_roots::TierRoots::single(root.to_path_buf()),
+        request,
+    )
+    .unwrap_or_else(|| root.to_path_buf())
+}
+
+/// [`ideogram_model_subdir`] over per-tier snapshot roots (SW-7285; see
+/// [`crate::platform_tier_roots::TierRoots`]).
+pub(super) fn ideogram_model_subdir_in_roots(
+    roots: &crate::platform_tier_roots::TierRoots,
+    request: &ImageRequest,
+) -> Option<PathBuf> {
     let bits = request.resolved_quant_bits();
     let present = |name: &str| -> Option<PathBuf> {
-        let dir = root.join(name);
+        let dir = roots.dir(name, name)?;
         dir.join("transformer/model.safetensors")
             .is_file()
             .then_some(dir)
@@ -1292,84 +1333,7 @@ pub(super) fn ideogram_model_subdir(root: &Path, request: &ImageRequest) -> Path
     // sc-12279: the Ideogram turnkey ships a per-tier `model_index.json`, so the shared chain prefers
     // a tier whose declared component tree is fully on disk over a torn one.
     pick_loadable_tier(&[preferred, "q8", "q4"], &present, &tier_components_present)
-        .unwrap_or_else(|| root.to_path_buf())
-}
-
-/// Requested Boogu download subfolder. Even the default Q8 variant can be absent when only
-/// a sibling variant is installed. The load-side resolver separately chooses among complete tiers.
-pub(super) fn boogu_tier_subdir(variant: &str, bits: Option<i64>) -> String {
-    match crate::payload::tier_for_bits(bits, "q8") {
-        "bf16" => format!("{variant}-bf16"),
-        "q4" => format!("{variant}-q4"),
-        _ => variant.to_owned(),
-    }
-}
-
-/// Pick the engine-complete subfolder of a Boogu turnkey `root` for the requested variant. Each
-/// catalog id maps to a variant folder: `boogu_image`→`base`, `boogu_image_turbo`→`turbo`,
-/// `boogu_image_edit`→`edit`. **Q8 is the shipped default** (the pre-packed `<variant>/` folder),
-/// CLAMPED UP to the model's per-model quality floor (`mlx.minQualityTier`, sc-10731 via the shared
-/// [`preferred_tier`], sc-10777 — a bf16 floor raises the picker-less default to `<variant>-bf16/`); an
-/// explicit advanced `mlxQuantize` selects another tier (sc-8513, epic 8506): `<=0` → the dense
-/// `<variant>-bf16/`, `1..=4` → the packed `<variant>-q4/`. Falls back through Q8 → q4 → bf16 → `root`
-/// when the requested tier isn't downloaded, so a partial bundle surfaces as a load error rather than
-/// a silent half-load (a floor tier not on disk falls to the best installed). (The non-default tiers are
-/// on-demand downloads fetched by [`ensure_boogu_tier_present`] before this resolves, sc-6568/sc-8513.)
-pub(super) fn boogu_model_subdir(root: &Path, request: &ImageRequest) -> PathBuf {
-    let variant = match request.model.as_str() {
-        "boogu_image_turbo" => "turbo",
-        "boogu_image_edit" => "edit",
-        _ => "base",
-    };
-    let bits = request.resolved_quant_bits();
-    // q4/q8 ship a single packed transformer file; bf16 is the dense diffusers tree (SHARDED → only
-    // the `.index.json`). Accept either shape.
-    let present = |name: &str| -> Option<PathBuf> {
-        let dir = root.join(name);
-        let packed = dir
-            .join("transformer/diffusion_pytorch_model.safetensors")
-            .is_file();
-        let sharded = dir
-            .join("transformer/diffusion_pytorch_model.safetensors.index.json")
-            .is_file();
-        (packed || sharded).then_some(dir)
-    };
-    let q4 = format!("{variant}-q4");
-    let bf16 = format!("{variant}-bf16");
-    // Boogu names its tiers `<variant>` (the packed Q8 shipped default), `<variant>-q4` and
-    // `<variant>-bf16` — map a generic [`preferred_tier`] tier name onto that layout.
-    let variant_folder = |tier: &str| -> String {
-        match tier {
-            "q8" => variant.to_owned(),
-            other => format!("{variant}-{other}"),
-        }
-    };
-    // The tier the request prefers: an explicit `mlxQuantize` pick maps directly (`<=0` → bf16, `1..=4` →
-    // q4, else Q8 — the same mapping the old `boogu_tier_subdir` load-path branch used), else the app-wide
-    // Q8 default (epic 10721 / sc-10726) CLAMPED UP to the model's per-model quality floor
-    // (`mlx.minQualityTier`, sc-10731) — the SAME shared, floor-aware logic as [`standard_tier_subdir`] /
-    // [`anima_tier_subdir`] (sc-10777, routing this resolver through [`preferred_tier`] instead of its own
-    // non-floor-aware Q8 default). No shipping Boogu model declares a floor, so this is byte-identical to
-    // the prior Q8-first default for every current variant; the routing keeps the resolver from silently
-    // landing below a floor should one ever be declared — a bf16 floor would raise the picker-less default
-    // from the packed Q8 up to the dense `<variant>-bf16`, capped by what's installed. The clean-tiers
-    // fallback (Q8 → q4 → bf16) is unchanged, so a partial bundle still surfaces as a load error.
-    //
-    // `nvfp4: false` (sc-11042): Boogu's `<variant>-bf16` MLX layout hosts no NVFP4 tier. Byte-identical
-    // to its pre-sc-11042 behavior; wire it here if one is ever converted.
-    let preferred = preferred_tier(bits, min_quality_floor(request), false);
-    // sc-12279 generalized: Boogu ships no `model_index.json`, so route the folder chain through the
-    // concrete `boogu_tier_complete` predicate — a torn tier (transformer present, `mllm/tokenizer.json`
-    // or VAE absent) now falls through to a complete sibling instead of crashing the loader on the
-    // missing tokenizer. Chain is folder names (`<variant>`, `<variant>-q4`, `<variant>-bf16`).
-    let chain = [variant_folder(preferred), variant.to_owned(), q4, bf16];
-    let chain_refs: Vec<&str> = chain.iter().map(String::as_str).collect();
-    pick_loadable_tier(
-        &chain_refs,
-        &present,
-        &sceneworks_core::mlx_tier_completeness::boogu_tier_complete,
-    )
-    .unwrap_or_else(|| root.to_path_buf())
+        .or_else(|| roots.fallback_root())
 }
 
 /// Pick the engine-complete packed subdir of a Krea 2 Turbo turnkey `root`: `q4/` when the request opts
@@ -1383,22 +1347,43 @@ pub(super) fn boogu_model_subdir(root: &Path, request: &ImageRequest) -> PathBuf
 /// `transformer/diffusion_pytorch_model.safetensors`); the loader auto-detects the packed quant, so the
 /// resolved `spec.quantize` is a no-op on it. Mirrors [`ideogram_model_subdir`] (q4/q8 subdirs) with
 /// Boogu's packed-transformer filename and a Q8-default selection.
+// Off-Mac production resolves through `krea_model_subdir_in_roots`; the single-root form serves
+// the macOS Krea control lane and the resolver tests.
+#[cfg(any(test, target_os = "macos"))]
 pub(super) fn krea_model_subdir(root: &Path, request: &ImageRequest) -> PathBuf {
     krea_model_subdir_gated(root, request, nvfp4_host_eligible())
 }
 
 /// [`krea_model_subdir`] with the NVFP4 **host** gate passed in rather than probed (sc-11042). Split
 /// out for testability, exactly like [`standard_tier_subdir_gated`]; production has one caller.
+// Off-Mac production resolves through `krea_model_subdir_in_roots`; the single-root form serves
+// the macOS Krea control lane and the resolver tests.
+#[cfg(any(test, target_os = "macos"))]
 pub(super) fn krea_model_subdir_gated(
     root: &Path,
     request: &ImageRequest,
     nvfp4_host: bool,
 ) -> PathBuf {
+    krea_model_subdir_in_roots(
+        &crate::platform_tier_roots::TierRoots::single(root.to_path_buf()),
+        request,
+        nvfp4_host,
+    )
+    .unwrap_or_else(|| root.to_path_buf())
+}
+
+/// [`krea_model_subdir_gated`] over per-tier snapshot roots (SW-7285; see
+/// [`crate::platform_tier_roots::TierRoots`]).
+pub(super) fn krea_model_subdir_in_roots(
+    roots: &crate::platform_tier_roots::TierRoots,
+    request: &ImageRequest,
+    nvfp4_host: bool,
+) -> Option<PathBuf> {
     let bits = request.resolved_quant_bits();
     // q4/q8 ship a single packed transformer file; the bf16 tier (sc-8513) is the dense diffusers
     // tree (SHARDED → only the `.index.json`). Accept either shape.
     let present = |name: &str| -> Option<PathBuf> {
-        let dir = root.join(name);
+        let dir = roots.dir(name, name)?;
         let packed = dir
             .join("transformer/diffusion_pytorch_model.safetensors")
             .is_file();
@@ -1440,7 +1425,7 @@ pub(super) fn krea_model_subdir_gated(
         &present,
         &tier_components_present,
     )
-    .unwrap_or_else(|| root.to_path_buf())
+    .or_else(|| roots.fallback_root())
 }
 
 /// The private HF repo hosting the Krea 2 INT8-ConvRot DiT single-file checkpoint (sc-9300, epic
@@ -1658,80 +1643,27 @@ async fn fetch_krea_convrot_base(
     .map(|_| ())
 }
 
-/// Ensure the requested Boogu variant/tier is complete in the shared snapshot before loading.
-/// Base, Turbo and Edit share a repository but have separate component directories. Even Q8
-/// may need fetching when only a sibling variant has been installed. Reuse the native cache
-/// downloader for missing or partial tiers, then check tokenizer and component-weight presence.
+/// SW-7285: the Candle-twin source of a packed tier an on-demand fetch targets, with its pinned
+/// snapshot root when installed. `None` when the catalog does not platform-split `tier` away from
+/// `repo` on this OS, which keeps the turnkey fetch exactly as before.
 #[cfg(native_lane)]
-pub(super) async fn ensure_boogu_tier_present(
-    api: &ApiClient,
+fn on_demand_twin_tier(
     settings: &Settings,
-    job: &JobSnapshot,
     request: &ImageRequest,
-) -> WorkerResult<()> {
-    let variant = match request.model.as_str() {
-        "boogu_image" => "base",
-        "boogu_image_turbo" => "turbo",
-        "boogu_image_edit" => "edit",
-        _ => return Ok(()),
-    };
-    let bits = request.resolved_quant_bits();
-    let tier = boogu_tier_subdir(variant, bits);
-    let Some(model) = mlx_model(&request.model) else {
-        return Ok(());
-    };
-    let repo = model_repo(request, &model);
-    let root = if repo == model.default_repo() {
-        crate::model_jobs::huggingface_pinned_snapshot_dir(
-            &settings.data_dir,
-            &repo,
-            BOOGU_MLX_TURNKEY_REVISION,
-        )
-    } else {
-        huggingface_snapshot_dir(&settings.data_dir, &repo)
-    };
-    let repo_is_installed = root.is_some()
-        || (repo == model.default_repo()
-            && huggingface_snapshot_dir(&settings.data_dir, &repo).is_some());
-    if !repo_is_installed {
-        // Turnkey not downloaded at all → leave it to the load path's "weights not found" error.
-        return Ok(());
-    }
-    let tier_dir = root.as_ref().map(|root| root.join(&tier));
-    // Base, Turbo and Edit share a repository, but installation of a sibling is not proof
-    // that this variant exists. Repair missing default tiers and incomplete non-default tiers.
-    if tier_dir
-        .as_ref()
-        .is_some_and(|dir| sceneworks_core::mlx_tier_completeness::boogu_tier_complete(dir))
-    {
-        return Ok(());
-    }
-    // The tier subfolder nests transformer/mllm/vae (leaf-dir globs, like the catalog Q8 entry).
-    let files = vec![
-        format!("{tier}/transformer/*"),
-        format!("{tier}/mllm/*"),
-        format!("{tier}/vae/*"),
-    ];
-    let revision = turnkey_tier_revision(&repo, model.default_repo(), BOOGU_MLX_TURNKEY_REVISION);
-    crate::model_jobs::ensure_hf_files_cached(api, settings, job, &repo, revision, &files).await?;
-    let installed = if repo == model.default_repo() {
-        crate::model_jobs::huggingface_pinned_snapshot_dir(
-            &settings.data_dir,
-            &repo,
-            BOOGU_MLX_TURNKEY_REVISION,
-        )
-    } else {
-        huggingface_snapshot_dir(&settings.data_dir, &repo)
-    };
-    if !installed.as_ref().is_some_and(|root| {
-        sceneworks_core::mlx_tier_completeness::boogu_tier_complete(&root.join(&tier))
-    }) {
-        return Err(WorkerError::InvalidPayload(format!(
-            "{}: downloaded Boogu tier {tier} is incomplete; expected transformer, mllm tokenizer/weights, and VAE",
-            request.model,
-        )));
-    }
-    Ok(())
+    tier: &str,
+    repo: &str,
+) -> Option<(
+    sceneworks_core::model_artifacts::platform_tiers::PlatformTierSource,
+    Option<PathBuf>,
+)> {
+    let source = crate::platform_tier_roots::tier_source(
+        &request.model_manifest_entry,
+        &request.model,
+        tier,
+        repo,
+    )?;
+    let root = crate::platform_tier_roots::platform_tier_snapshot_root(&settings.data_dir, &source);
+    Some((source, root))
 }
 
 /// On-demand fetch of Ideogram 4's non-default `q8/` tier (sc-9607, epic 9083). The catalog download
@@ -1766,6 +1698,29 @@ pub(super) async fn ensure_ideogram_tier_present(
         return Ok(());
     };
     let repo = model_repo(request, &model);
+    // SW-7285: a platform-split packed tier is fetched into and probed in the Candle twin.
+    if let Some((twin, root)) = on_demand_twin_tier(settings, request, tier, &repo) {
+        let Some(root) = root else {
+            return Ok(());
+        };
+        if root
+            .join(tier)
+            .join("transformer/model.safetensors")
+            .is_file()
+        {
+            return Ok(());
+        }
+        return crate::model_jobs::ensure_hf_files_cached(
+            api,
+            settings,
+            job,
+            &twin.repo,
+            &twin.revision,
+            &[format!("{tier}/*")],
+        )
+        .await
+        .map(|_| ());
+    }
     let root = if repo == model.default_repo() {
         crate::model_jobs::huggingface_pinned_snapshot_dir(
             &settings.data_dir,
@@ -1884,10 +1839,9 @@ pub(crate) mod resolved_artifact_provenance_tests;
 
 #[cfg(native_lane)]
 #[cfg(test)]
-#[path = "tests/boogu_tier_tests.rs"]
-mod boogu_tier_tests;
-
-#[cfg(native_lane)]
-#[cfg(test)]
 #[path = "tests/standard_tier_tests.rs"]
 mod standard_tier_tests;
+
+#[cfg(all(test, not(target_os = "macos"), feature = "backend-candle"))]
+#[path = "tests/platform_tier_resolution_tests.rs"]
+mod platform_tier_resolution_tests;

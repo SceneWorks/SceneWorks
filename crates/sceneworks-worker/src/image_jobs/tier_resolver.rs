@@ -319,7 +319,7 @@ fn dir_has_visible_entry(dir: &Path) -> bool {
 }
 
 // The per-family tier-completeness predicates for the no-`model_index` MLX turnkeys
-// (`anima_tier_complete` / `boogu_tier_complete` / `sana_tier_complete`, plus their
+// (`anima_tier_complete` / `sana_tier_complete`, plus their
 // `dir_has_visible_file_ending` helper) live in `sceneworks_core::mlx_tier_completeness` and are
 // called fully-qualified below. They are shared with rust-api's catalog completeness so the worker's
 // tier resolvers and the /models `installed`-vs-`incomplete` report cannot drift apart (sc-13513).
@@ -339,12 +339,6 @@ fn dir_has_visible_entry(dir: &Path) -> bool {
 pub(super) fn resolved_tier_is_complete(request: &ImageRequest, dir: &Path) -> bool {
     if is_anima_model(&request.model) {
         return sceneworks_core::mlx_tier_completeness::anima_tier_complete(dir);
-    }
-    if matches!(
-        request.model.as_str(),
-        "boogu_image" | "boogu_image_turbo" | "boogu_image_edit"
-    ) {
-        return sceneworks_core::mlx_tier_completeness::boogu_tier_complete(dir);
     }
     if matches!(request.model.as_str(), "sana_1600m" | "sana_sprint_1600m") {
         return tier_components_present(dir)
@@ -376,8 +370,7 @@ use sceneworks_core::mlx_tier_completeness::sensenova_tier_predicate;
 ///
 /// `complete` is family-specific: the diffusers-turnkey families pass [`tier_components_present`]
 /// (reads the tier's own `model_index.json`); families with a bespoke on-disk layout and no
-/// `model_index.json` (Anima's `diffusion_models/ + text_encoders/ + vae/`, Boogu's packed subfolders,
-/// InstantID's `unet/`) pass their own predicate so the completeness half is not a silent no-op for
+/// `model_index.json` (Anima's `diffusion_models/ + text_encoders/ + vae/`, InstantID's `unet/`) pass their own predicate so the completeness half is not a silent no-op for
 /// them (the pre-generalization gap that let those families still short-circuit onto a torn tier).
 pub(super) fn pick_loadable_tier(
     chain: &[&str],
@@ -437,6 +430,23 @@ pub(super) fn standard_tier_subdir_gated(
     request: &ImageRequest,
     nvfp4_host: bool,
 ) -> PathBuf {
+    standard_tier_subdir_in_roots(
+        &crate::platform_tier_roots::TierRoots::single(root.to_path_buf()),
+        request,
+        nvfp4_host,
+    )
+    .unwrap_or_else(|| root.to_path_buf())
+}
+
+/// [`standard_tier_subdir_gated`] over per-tier snapshot roots (SW-7285): each tier is probed under
+/// the root the catalog installs it from on this OS (a platform-split packed tier under its
+/// Candle-twin snapshot, everything else under the family's own root). `None` only when no root
+/// exists at all; with a single root this is exactly [`standard_tier_subdir_gated`].
+pub(super) fn standard_tier_subdir_in_roots(
+    roots: &crate::platform_tier_roots::TierRoots,
+    request: &ImageRequest,
+    nvfp4_host: bool,
+) -> Option<PathBuf> {
     let bits = request.resolved_quant_bits();
     // A component dir "has weights" when it holds a packed/dense safetensors or a shard index.
     // Hidden entries don't count: a dir holding only a `._model.safetensors` AppleDouble sidecar has
@@ -456,7 +466,7 @@ pub(super) fn standard_tier_subdir_gated(
         })
     };
     let present = |name: &str| -> Option<PathBuf> {
-        let dir = root.join(name);
+        let dir = roots.dir(name, name)?;
         // DiT turnkeys pack the backbone under `transformer/`; SDXL-family turnkeys under `unet/`.
         // Unified-model turnkeys (SenseNova-U1 MoT, sc-8771) have NO component subdirs — the whole
         // backbone is a flat `model.safetensors` (or sharded `*.index.json`) directly in the tier
@@ -518,7 +528,7 @@ pub(super) fn standard_tier_subdir_gated(
             }
     };
     pick_loadable_tier(&[preferred, "q8", "bf16", "q4"], &present, &complete)
-        .unwrap_or_else(|| root.to_path_buf())
+        .or_else(|| roots.fallback_root())
 }
 
 #[cfg(test)]

@@ -20,6 +20,7 @@ import {
   STORE_PATH,
   anchorCandidate,
   isCurrentAtPin,
+  isIncumbent,
   observedOperatingEnvelope,
   assertEveryDerivableCorpusIsPackaged,
   assertPackagedSources,
@@ -750,6 +751,48 @@ test("a LOWER render current at the pin outranks a HIGHER stale one; with none c
   assert.equal(selectRepresentative([underivable, derivable]).recordId, "stale-staged");
 });
 
+test("with no render current at the pin, the render the store already anchors keeps its cell", () => {
+  // SW-7285: a pin bump that moves the lane's loader closure turns the render that won BY
+  // currency stale again. Size must not then hand the cell back to an older, larger render: that
+  // would be a runtime change made by staleness alone (sc-22738), and the older render — never
+  // anchored — carries no currency key to extract with.
+  const make = (id, envelope, current, incumbent) => ({
+    overallAllocatorEnvelopeBytes: envelope,
+    recordId: id,
+    sourcePath: `${id}.json`,
+    current,
+    incumbent,
+  });
+  const incumbent = make("recaptured", 48_070_000_000, false, true);
+  const older = make("older-larger", 53_280_000_000, false, false);
+  assert.equal(selectRepresentative([older, incumbent]).recordId, "recaptured");
+  assert.equal(selectRepresentative([incumbent, older]).recordId, "recaptured");
+  // A render current at the pin still replaces the incumbent, whatever its size.
+  const fresh = make("fresh", 40e9, true, false);
+  assert.equal(selectRepresentative([incumbent, fresh, older]).recordId, "fresh");
+  // With no incumbent the unchanged rule: the largest stale render represents the cell.
+  assert.equal(selectRepresentative([make("a", 40e9, false, false), make("b", 41e9, false, false)]).recordId, "b");
+  // Between two CURRENT renders the incumbent preference does not apply: the largest envelope
+  // wins, so a fresh capture measuring more corrects an underestimated anchor (PR #3542 review).
+  const currentIncumbent = make("current-incumbent", 40e9, true, true);
+  const largerCurrent = make("larger-current", 50e9, true, false);
+  assert.equal(selectRepresentative([currentIncumbent, largerCurrent]).recordId, "larger-current");
+  assert.equal(selectRepresentative([largerCurrent, currentIncumbent]).recordId, "larger-current");
+  // ...and a smaller current capture does not displace a larger current incumbent.
+  const smallerCurrent = make("smaller-current", 30e9, true, false);
+  assert.equal(selectRepresentative([smallerCurrent, currentIncumbent]).recordId, "current-incumbent");
+  // The incumbent is read from the store's anchor ids, regime anchors included.
+  const candidate = {
+    modelId: "krea_2_turbo", backend: "candle", tier: "bf16", transformerVariant: null, decoder: null,
+    regime: null, calibrationFingerprint: "fp", recordId: "imc-1",
+  };
+  const id = "krea_2_turbo:candle:bf16:base:base:fp:imc-1";
+  assert.equal(isIncumbent(candidate, { anchors: [{ id }] }), true);
+  assert.equal(isIncumbent(candidate, { anchors: [], regimeAnchors: [{ id }] }), true);
+  assert.equal(isIncumbent(candidate, { anchors: [{ id: `${id}0` }] }), false);
+  assert.equal(isIncumbent(candidate, null), false);
+});
+
 test("currency at the pin: captured AT the declared revision, or carrying the declared digest", () => {
   const closures = { inferenceRevision: "a".repeat(40), models: { "krea_2_turbo:candle": { digest: "d".repeat(64) } } };
   const candidate = (overrides) => ({
@@ -1009,12 +1052,8 @@ test("a candle lane whose engine has no staged composition is anchored by its re
   assert.equal(onExemptLane.length, 36, "three tiers on each of those twelve lanes");
 });
 
-// sc-22734 review. The `regime?.staged === !stagedExempt` inversion in `isDerivable` is NOT a
-// SenseNova rule: it governs every candle lane whose manifest declares a `staged_residency`
-// structural exemption, and the shipped manifest declares six such lanes that have nothing to do
-// with SenseNova (the Boogu trio and the Anima trio). The case above only ever drove SenseNova ids,
-// so a change that scoped the inversion to the SenseNova family — or an exemption silently
-// appearing on, or vanishing from, one of these six — stayed green. This one names them.
+// The staged-residency inversion in isDerivable applies to every structurally exempt Candle
+// lane. This test covers the retained Anima and Iris lanes alongside the SenseNova-only test.
 test("the staged-residency inversion governs every exempt candle lane, not only the SenseNova family", async () => {
   const realManifest = await effectiveManifest();
   const lanes = stagedResidencyExemptLanes(realManifest);
@@ -1032,12 +1071,8 @@ test("the staged-residency inversion governs every exempt candle lane, not only 
     expectedCandle,
   );
 
-  // The six lanes the review named: they carry the exemption today and are the ones the
-  // SenseNova-only coverage left unspoken.
+  // These shipped non-SenseNova lanes pin the exemption coverage to actual providers.
   const NON_SENSENOVA_EXEMPT = [
-    "boogu_image",
-    "boogu_image_turbo",
-    "boogu_image_edit",
     "anima_base",
     "anima_aesthetic",
     "anima_turbo",
@@ -1077,7 +1112,7 @@ test("the staged-residency inversion governs every exempt candle lane, not only 
     sourcePath: "docs/generated/example.json",
   });
 
-  // The inversion, on each of the six: the RESIDENT render is the admissible anchor, and a staged
+  // For each exempt lane, a resident render is the admissible anchor, and a staged
   // corpus on a lane that declares staging structurally impossible is refused rather than
   // preferred — which is the same claim the SenseNova case makes, on lanes it never drove.
   for (const modelId of NON_SENSENOVA_EXEMPT) {

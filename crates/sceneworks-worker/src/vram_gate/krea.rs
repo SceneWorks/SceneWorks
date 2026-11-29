@@ -284,6 +284,31 @@ impl KreaRuntimeEvidenceContext {
     }
 
     #[cfg(test)]
+    pub(crate) fn verified_for_manifest_test(manifest: &JsonObject, tier_root: &str) -> Self {
+        use sceneworks_core::model_artifacts::platform_tiers::tier_download_for_os;
+
+        let mut runtime = Self::verified_for_test(tier_root);
+        let Some(download) =
+            tier_download_for_os(&Value::Object(manifest.clone()), tier_root, "windows")
+        else {
+            return runtime;
+        };
+        runtime.artifact_provider = download["provider"]
+            .as_str()
+            .expect("download provider")
+            .into();
+        runtime.artifact_repository = download["repo"]
+            .as_str()
+            .expect("download repository")
+            .into();
+        runtime.resolved_revision = download["revision"]
+            .as_str()
+            .expect("download revision")
+            .into();
+        runtime
+    }
+
+    #[cfg(test)]
     pub(crate) fn verified_for_test(tier_root: &str) -> Self {
         Self {
             resolved_route: "krea_2_turbo".into(),
@@ -1731,7 +1756,7 @@ pub(super) fn krea_turbo_fit(
     budget: Option<VramBudget>,
     allow_streamed_blocks: bool,
 ) -> Option<KreaTurboFit> {
-    let runtime = KreaRuntimeEvidenceContext::verified_for_test(tier);
+    let runtime = KreaRuntimeEvidenceContext::verified_for_manifest_test(manifest_entry, tier);
     krea_turbo_fit_with_runtime(
         manifest_entry,
         tier,
@@ -1811,7 +1836,7 @@ pub(super) fn krea_turbo_smaller_fit(
     budget: Option<VramBudget>,
     allow_streamed_blocks: bool,
 ) -> Option<(u32, u32)> {
-    let runtime = KreaRuntimeEvidenceContext::verified_for_test(tier);
+    let runtime = KreaRuntimeEvidenceContext::verified_for_manifest_test(manifest_entry, tier);
     krea_turbo_smaller_fit_with_runtime(
         manifest_entry,
         tier,

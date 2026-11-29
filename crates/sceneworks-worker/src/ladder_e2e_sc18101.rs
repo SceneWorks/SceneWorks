@@ -230,15 +230,7 @@ fn production_spec(engine: &str, tier_dir: &std::path::Path, tier: &str) -> Load
     if let Some(quant) = quant {
         spec = spec.with_quant(quant);
     }
-    // `base.rs`'s `lens_native` arm additionally requires `lens` to be q4 and `lens_turbo` to be
-    // dense; its `qwen_native` arm accepts any tier. Neither arm fires unless the weights are a
-    // directory and the precision is bf16, which is true of every spec this harness builds.
-    let deferred = match engine {
-        "lens" => quant == Some(gen_core::Quant::Q4),
-        "lens_turbo" => quant.is_none(),
-        other => deferred_materialization_routes().contains(other),
-    };
-    if deferred {
+    if deferred_materialization_routes().contains(engine) {
         spec = spec.with_load_shape(gen_core::LoadShape::DeferredMaterialization);
     }
     spec
@@ -252,7 +244,6 @@ pub(crate) fn inputs(width: u32, height: u32) -> MlxRequestInputs {
         count: 1,
         mode: "text_to_image".to_owned(),
         overlay: None,
-        adapter_count: 0,
         has_reference: false,
         reference_count: 0,
         use_pid: false,

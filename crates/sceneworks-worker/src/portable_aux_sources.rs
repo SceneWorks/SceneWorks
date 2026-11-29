@@ -278,7 +278,10 @@ pub(crate) fn resolve_selected_aux_source_typed(
         #[cfg(native_lane)]
         "ltx_training_text_encoder" => {
             let model_dir = plan_base_model_path?;
-            let path = crate::video_jobs::ltx::resolve_bundled_ltx_gemma_dir(Path::new(model_dir))?;
+            let path = crate::video_jobs::ltx::resolve_ltx_training_gemma_dir(
+                Path::new(model_dir),
+                Some(data_dir),
+            )?;
             let overridden = std::env::var_os("LTX_GEMMA_DIR")
                 .is_some_and(|value| path.as_os_str() == value.as_os_str());
             Some((path, overridden))

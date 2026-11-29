@@ -1,4 +1,5 @@
 use super::adapters::resolve_adapters;
+use super::artifact_resolution::standard_tier_dir_for_repo;
 use super::candle_strict_control::completed_control_image;
 use super::conditioning::pose_entries;
 #[cfg(target_os = "macos")]
@@ -15,7 +16,6 @@ use super::sampling::normalize_sampling_knob;
 use super::sampling::read_resolved_image_sampling_knobs;
 use super::sampling::resolved_option_or_manifest_f32;
 use super::sampling::resolved_option_or_manifest_u32;
-use super::standard_tier_subdir;
 use super::strict_control::trusted_control_weight_revision;
 use super::CancelFlag;
 use super::CandleStrictControl;
@@ -105,12 +105,16 @@ fn resolve_kolors_control_base(
         return resolve_app_managed_model_dir(settings, &path, "Kolors control modelPath")
             .map(Some);
     }
-    Ok(crate::model_jobs::huggingface_pinned_snapshot_dir(
-        &settings.data_dir,
+    Ok(standard_tier_dir_for_repo(
+        settings,
+        request,
         KOLORS_BASE_REPO,
-        KOLORS_BASE_REVISION,
-    )
-    .map(|root| standard_tier_subdir(&root, request)))
+        crate::model_jobs::huggingface_pinned_snapshot_dir(
+            &settings.data_dir,
+            KOLORS_BASE_REPO,
+            KOLORS_BASE_REVISION,
+        ),
+    ))
 }
 
 /// True when this is a candle-eligible Kolors strict-pose job: `kolors` with a non-empty

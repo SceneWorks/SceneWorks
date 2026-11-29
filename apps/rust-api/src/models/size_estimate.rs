@@ -276,7 +276,12 @@ pub(super) async fn estimate_model_catalog_sizes(
 pub(super) async fn estimate_current_model_catalog_sizes(
     state: &AppState,
 ) -> Result<HashMap<ModelSizeCacheKey, Option<u64>>, ApiError> {
-    let (_, download_contexts, _, _) = load_model_catalog_inputs(state).await?;
+    let (models, mut download_contexts, _, _) = load_model_catalog_inputs(state).await?;
+    for (model, context) in models.iter().zip(&mut download_contexts) {
+        if retired_model_cleanup(model) {
+            *context = None;
+        }
+    }
     Ok(estimate_model_catalog_sizes(state, &download_contexts, true).await)
 }
 

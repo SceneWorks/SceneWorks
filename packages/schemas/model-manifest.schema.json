@@ -646,6 +646,10 @@
         "streamedBlocks": { "$ref": "#/$defs/memoryStrategyRungSet" }
       }
     },
+    "kreaTurboSourceStory": {
+      "type": "string",
+      "pattern": "^(sc-[0-9]+|SW-[1-9][0-9]*)$"
+    },
     "kreaTurboEvidenceRecord": {
       "type": "object",
       "required": [
@@ -656,7 +660,6 @@
         "capturedAt",
         "harnessVersion",
         "sourceStory",
-        "sourceActivity",
         "sceneWorksCommit",
         "inferenceCommit",
         "compatibleSceneWorksRevision",
@@ -682,8 +685,15 @@
         },
         "capturedAt": { "type": "string", "format": "date-time" },
         "harnessVersion": { "type": "string", "minLength": 1 },
-        "sourceStory": { "type": "string", "pattern": "^sc-[0-9]+$" },
+        "sourceStory": { "$ref": "#/$defs/kreaTurboSourceStory" },
         "sourceActivity": { "type": "integer", "minimum": 1 },
+        "sourceCaptureIds": {
+          "type": "array",
+          "minItems": 4,
+          "uniqueItems": true,
+          "items": { "type": "string", "pattern": "^imc-[0-9a-f]{20}$" },
+          "description": "Capture receipt IDs for the four measured strategy compositions and any separately captured parity."
+        },
         "sceneWorksCommit": { "type": "string", "pattern": "^[0-9a-f]{40}$" },
         "inferenceCommit": { "type": "string", "pattern": "^[0-9a-f]{40}$" },
         "compatibleSceneWorksRevision": { "const": "sc-15449-contract-v1" },
@@ -729,6 +739,18 @@
           }
         }
       },
+      "oneOf": [
+        {
+          "properties": { "sourceStory": { "pattern": "^sc-" } },
+          "required": ["sourceActivity"],
+          "not": { "required": ["sourceCaptureIds"] }
+        },
+        {
+          "properties": { "sourceStory": { "pattern": "^SW-" } },
+          "required": ["sourceCaptureIds"],
+          "not": { "required": ["sourceActivity"] }
+        }
+      ],
       "allOf": [
         {
           "if": {
@@ -824,7 +846,7 @@
               "type": "array",
               "minItems": 1,
               "uniqueItems": true,
-              "items": { "type": "string", "pattern": "^sc-[0-9]+$" }
+              "items": { "$ref": "#/$defs/kreaTurboSourceStory" }
             },
             "method": { "type": "string", "minLength": 1 },
             "numericPolicy": { "type": "string", "minLength": 1 },
@@ -2484,9 +2506,6 @@
                     "aura_sr_v2",
                     "bernini",
                     "bernini_image",
-                    "boogu_image",
-                    "boogu_image_edit",
-                    "boogu_image_turbo",
                     "chatterbox_tts",
                     "chatterbox_ve",
                     "chroma1_base",
@@ -2532,17 +2551,9 @@
                     "krea_2_raw",
                     "krea_2_turbo",
                     "krea_realtime_14b",
-                    "lens",
-                    "lens_turbo",
                     "ltx_2_3",
                     "ltx_2_3_eros",
                     "ltx_2_5",
-                    "mage_flow",
-                    "mage_flow_base",
-                    "mage_flow_edit",
-                    "mage_flow_edit_base",
-                    "mage_flow_edit_turbo",
-                    "mage_flow_turbo",
                     "minimax_h3",
                     "minimax_h3_image",
                     "minimax_h3_image_ostris_training_adapter_v1",
@@ -2597,7 +2608,6 @@
                     "supra2_img",
                     "svd",
                     "taef1",
-                    "taef2",
                     "taeltx2_3",
                     "taeqi2_1",
                     "taesd3",

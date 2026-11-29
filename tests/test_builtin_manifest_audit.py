@@ -200,6 +200,26 @@ def _load_builtin_models_manifest() -> dict:
     return manifest
 
 
+def test_builtin_catalog_excludes_retired_image_models():
+    retired_ids = {
+        "boogu_image",
+        "boogu_image_turbo",
+        "boogu_image_edit",
+        "lens",
+        "lens_turbo",
+        "mage_flow_base",
+        "mage_flow",
+        "mage_flow_turbo",
+        "mage_flow_edit_base",
+        "mage_flow_edit",
+        "mage_flow_edit_turbo",
+        "taef2",
+    }
+    model_ids = {model["id"] for model in _load_builtin_models_manifest()["models"]}
+    assert not (reintroduced := model_ids & retired_ids), sorted(reintroduced)
+    assert "krea_2_turbo" in model_ids
+
+
 def test_v2_product_manifest_keeps_memory_evidence_out_of_authored_rows() -> None:
     product = _cached_jsonc(MANIFEST_PATH)
     assert product["schemaVersion"] == 2
@@ -244,27 +264,32 @@ def test_ltx25_builtin_manifest_uses_published_tier_sizes_and_geometry():
     manifest = _load_builtin_models_manifest()
     model = next(model for model in manifest["models"] if model["id"] == "ltx_2_5")
     co_requisites = [row for row in model["downloads"] if row.get("coRequisite")]
-    tiers = {
-        row["variant"]: row
-        for row in model["downloads"]
-        if not row.get("coRequisite")
-    }
+    # Exact published-directory bytes per (repository, tier). SW-7285: off-Mac the packed q4/q8 come
+    # from the Candle-native GGML twin (its own published sizes); bf16 is the MLX re-host everywhere.
     expected_bytes = {
-        "q4": 82_001_054_462,
-        "q8": 83_672_150_720,
-        "bf16": 145_561_765_732,
+        ("SceneWorks/ltx-2.5-mlx", "q4"): 82_001_054_462,
+        ("SceneWorks/ltx-2.5-mlx", "q8"): 83_672_150_720,
+        ("SceneWorks/ltx-2.5-mlx", "bf16"): 145_561_765_732,
+        ("SceneWorks/ltx-2.5-candle", "q4"): 84_763_815_118,
+        ("SceneWorks/ltx-2.5-candle", "q8"): 83_671_205_120,
     }
-
-    assert set(tiers) == set(expected_bytes)
-    for tier, measured_bytes in expected_bytes.items():
-        row = tiers[tier]
-        assert row["files"] == [f"distilled/{tier}/*", f"dev/{tier}/*"]
-        # q8 is a first-class candle tier, so every tier row ships on every platform.
-        assert row["platforms"] == ["macos", "windows", "linux"]
-        assert row["estimatedSizeBytes"] == measured_bytes
-        assert row["footprint"]["diskSizeBytes"] == measured_bytes
-        assert row["footprint"]["residentMemoryBytes"] is None
-        assert row["footprint"]["peakMemoryBytes"] is None
+    for os_name in _OSES:
+        tiers = {
+            row["variant"]: row
+            for row in _downloads_for_os(model, os_name)
+            if not row.get("coRequisite")
+        }
+        assert set(tiers) == {"q4", "q8", "bf16"}, os_name
+        for tier, row in tiers.items():
+            expected_repo = _packed_tier_repo_for_os(model, "SceneWorks/ltx-2.5-mlx", os_name)                 if tier != "bf16" else "SceneWorks/ltx-2.5-mlx"
+            assert row["repo"] == expected_repo, (os_name, tier)
+            assert row["files"] == [f"distilled/{tier}/*", f"dev/{tier}/*"]
+            measured_bytes = expected_bytes[(row["repo"], tier)]
+            assert row["estimatedSizeBytes"] == measured_bytes
+            assert row["footprint"]["diskSizeBytes"] == measured_bytes
+            # Unmeasured: the MLX rows declare it as null evidence; the twin carries no evidence row.
+            assert row["footprint"].get("residentMemoryBytes") is None
+            assert row["footprint"].get("peakMemoryBytes") is None
 
     expected_co_requisites = {
         ("enhancer/*",): 23_951_748_129,
@@ -331,135 +356,6 @@ def test_ltx25_builtin_manifest_declares_the_exact_backend_memory_ladders():
     assert "supportsSequentialOffload" not in model["candle"]
 
 
-COMPONENTS_REPO = "SceneWorks/Mage-Flow-Components-mlx"
-COMPONENTS_REVISION = "c936de2a107ee8d0869137e73943f6414f23adaa"
-# Measured on the uploaded artifacts (sc-14980). Per-tier DiT, and the shared per-tier components.
-DIT_BYTES = {"q4": 2326294167, "q8": 4374163324, "bf16": 8231571754}
-TE_BYTES = {"q4": 4331077508, "q8": 4731076490, "bf16": 8887219239}
-VAE_BYTES = 345053168
-TIERS = ("q4", "q8", "bf16")
-
-
-def _assert_mage_tier_layout(model, model_id, repo, revision):
-    """sc-14980/sc-14979: the shared per-tier shape every Mage row must have.
-
-    Supersedes the sc-14047/sc-14050 "complete flat snapshot" pin: the tiers are physically
-    distinct `<tier>/` artifacts now, and the text encoder + VAE are hosted once as per-tier
-    co-requisites rather than duplicated into all six variant mirrors.
-    """
-    downloads = model["downloads"]
-    tiers = [d for d in downloads if not d.get("coRequisite")]
-    co_reqs = [d for d in downloads if d.get("coRequisite")]
-
-    assert [d["variant"] for d in tiers] == list(TIERS), model_id
-    assert sum(d.get("default") is True for d in tiers) == 1, model_id
-    for entry in tiers:
-        tier = entry["variant"]
-        assert entry["repo"] == repo, model_id
-        assert entry["revision"] == revision, model_id
-        # Each tier fetches ONLY its own subtree — this is what makes a per-tier delete reclaim
-        # real bytes. A shared full-snapshot predicate here would silently restore 0-byte deletes.
-        assert entry["files"] == [f"{tier}/*"], (model_id, tier)
-        assert entry["estimatedSizeBytes"] == DIT_BYTES[tier], (model_id, tier)
-
-    # The shared components: one mirror, one pinned revision, addressed per tier via `subdir`.
-    assert len(co_reqs) == 6, model_id
-    for component, sizes in (("text_encoder", TE_BYTES), ("vae", None)):
-        for tier in TIERS:
-            row = next(
-                d
-                for d in co_reqs
-                if d["componentId"] == component and d["variant"] == tier
-            )
-            assert row["repo"] == COMPONENTS_REPO, (model_id, component, tier)
-            assert row["revision"] == COMPONENTS_REVISION, (model_id, component, tier)
-            assert row["subdir"] == f"{tier}/{component}", (model_id, component, tier)
-            assert row["files"] == [f"{tier}/{component}/*"], (model_id, component, tier)
-            expected = sizes[tier] if sizes else VAE_BYTES
-            assert row["estimatedSizeBytes"] == expected, (model_id, component, tier)
-
-    assert model["mlx"]["standardTierLayout"] is True, model_id
-    assert model["mlx"]["quantize"] == 4, model_id
-    assert model["paths"]["model"] == f"${{HF_CACHE}}/{repo}"
-
-
-def _assert_mage_candle_ladder(model: dict, model_id: str) -> None:
-    """sc-15813: every Candle Mage route declares the same truthful shared ladder contract.
-
-    sc-20246: `memoryStrategyContract` is now ENGINE-PROJECTED per variant
-    (scripts/generate-manifest-memory-declarations.mjs), so it is necessarily NOT shared — each
-    variant names its own provider and its own catalog modes. The shared-ladder pin below therefore
-    covers the hand-authored, measured keys, and the projected contract is asserted separately in
-    shape terms: it must be wholly engine-sourced and must never claim a rung this same block
-    declares structurally exempt.
-    """
-    contract = model["candle"].get("memoryStrategyContract")
-    assert contract is not None, model_id
-    exempt = set(model["candle"].get("memoryStrategyStructuralExemptions", {}))
-    for implementation in contract["implementations"]:
-        assert implementation["source"].startswith("config/engine-capabilities/"), model_id
-        assert implementation["rung"] not in exempt, (model_id, implementation["rung"])
-    assert contract["provider"] == model_id, model_id
-
-    assert {
-        key: value
-        for key, value in model["candle"].items()
-        if key != "memoryStrategyContract"
-    } == {
-        "minMemoryGb": 17,
-        "vramGbByTier": {"q4": 14.67, "q8": 16.95, "bf16": 20.41},
-        "vramMeasuredPixels": 1024 * 1024,
-        "measured": False,
-        "supportsSequentialOffload": True,
-        "memoryStrategyCapabilities": {
-            "bounded_attention": {
-                "parameters": {"attentionChunkSize": 67_108_864},
-                "overlays": ["none"],
-            },
-            "bounded_transformer_residency": {
-                "parameters": {
-                    "transformerWindowSize": 1,
-                    "transformerWindowComponent": "Dit",
-                },
-                "overlays": ["none"],
-            },
-        },
-        "memoryStrategyStructuralExemptions": {
-            "bounded_decode": {
-                "overlays": ["none", "lora"],
-                "evidence": [
-                    {
-                        "source": "inference:crates/media/candle-gen/candle-gen-mage/src/memory_strategy.rs",
-                        "reason": "The provider contract classifies bounded decode as StructurallyNotApplicable because independent tiles cannot preserve Mage CoD normalization.",
-                    },
-                    {
-                        "source": "inference:crates/media/candle-gen/candle-gen-mage/src/vae.rs",
-                        "reason": "Mage VAE group normalization reduces over height and width, so a tile observes different statistics from the full latent field.",
-                    },
-                ],
-            },
-        },
-    }, model_id
-
-
-def test_mage_flow_generation_family_is_pinned_and_complete():
-    """sc-14047 + sc-14980: the generation variants ship physical per-tier artifacts."""
-    models = {model["id"]: model for model in _load_builtin_models_manifest()["models"]}
-    expected = {
-        "mage_flow_base": ("SceneWorks/Mage-Flow-Base", "d642341926fcdb450c17c8fbda03759e8f731c9b", 30, 5),
-        "mage_flow": ("SceneWorks/Mage-Flow", "5f6455818d8ca80ce780e9c01b9e0de1d8c5f9db", 20, 5),
-        "mage_flow_turbo": ("SceneWorks/Mage-Flow-Turbo", "79016f10f96b441bebb6e6f461838adb8fb3ff5c", 4, 1),
-    }
-    for model_id, (repo, revision, steps, guidance) in expected.items():
-        model = models[model_id]
-        assert model["family"] == "mage-flow"
-        assert model["macOnly"] is False
-        _assert_mage_candle_ladder(model, model_id)
-        assert model["defaults"]["steps"] == steps
-        assert model["defaults"]["guidanceScale"] == guidance
-        _assert_mage_tier_layout(model, model_id, repo, revision)
-
-
 def test_minimax_h3_sibling_dit_partition_ships_wherever_its_tier_does():
     """sc-22738: `transformer_ref/` is part of the MINIMUM LOADABLE SET, not a Ref2VA extra.
 
@@ -477,13 +373,23 @@ def test_minimax_h3_sibling_dit_partition_ships_wherever_its_tier_does():
     dense leg loads from the ``MiniMaxAI/MiniMax-H3`` snapshot root instead.
     """
     models = {model["id"]: model for model in _load_builtin_models_manifest()["models"]}
-    rehost = "SceneWorks/minimax-h3-mlx"
-    for model_id, primary_partition, sibling_partition in [
-        ("minimax_h3", "transformer", "transformer_ref"),
-        ("minimax_h3_ref", "transformer_ref", "transformer"),
+    mlx_rehost = "SceneWorks/minimax-h3-mlx"
+    for (model_id, primary_partition, sibling_partition), os_name in [
+        (pair, os_name)
+        for pair in [
+            ("minimax_h3", "transformer", "transformer_ref"),
+            ("minimax_h3_ref", "transformer_ref", "transformer"),
+        ]
+        for os_name in _OSES
     ]:
-        rows = [d for d in models[model_id]["downloads"] if d["repo"] == rehost]
-        for tier in TIERS:
+        # Per OS, the tier rows of whichever re-host that OS installs packed tiers from (SW-7285:
+        # the Candle-native twin off-Mac), plus the MLX re-host for the dense bf16 partitions.
+        packed = _packed_tier_repo_for_os(models[model_id], mlx_rehost, os_name)
+        rows = [
+            d for d in _downloads_for_os(models[model_id], os_name)
+            if d["repo"] == (mlx_rehost if d.get("variant") == "bf16" else packed)
+        ]
+        for tier in ("q4", "q8", "bf16"):
             primary = [
                 d for d in rows
                 if d.get("variant") == tier
@@ -494,8 +400,12 @@ def test_minimax_h3_sibling_dit_partition_ships_wherever_its_tier_does():
                 if d.get("variant") == tier
                 and d.get("files") == [f"{tier}/{sibling_partition}/*"]
             ]
-            assert len(primary) == 1, (model_id, tier, primary_partition)
-            assert len(sibling) == 1, (model_id, tier, sibling_partition)
+            if not primary and not sibling:
+                # This OS installs the tier's DiT pair from elsewhere (the off-Mac base-entry
+                # bf16 is the upstream snapshot root).
+                continue
+            assert len(primary) == 1, (model_id, os_name, tier, primary_partition)
+            assert len(sibling) == 1, (model_id, os_name, tier, sibling_partition)
             assert sibling[0]["platforms"] == primary[0]["platforms"], (
                 f"{model_id}:{tier}: {sibling_partition} ships to "
                 f"{sibling[0]['platforms']} but {primary_partition} ships to "
@@ -504,27 +414,6 @@ def test_minimax_h3_sibling_dit_partition_ships_wherever_its_tier_does():
                 "platform's install unloadable"
             )
 
-
-def test_mage_flow_edit_family_is_pinned_complete_and_source_gated():
-    """sc-14050 + sc-14980: every edit variant ships physical per-tier artifacts."""
-    models = {model["id"]: model for model in _load_builtin_models_manifest()["models"]}
-    expected = {
-        "mage_flow_edit_base": ("SceneWorks/Mage-Flow-Edit-Base", "6c119cdac7ce7cf8c1ab4990d9c8ca18641f2c5d", 30, 5),
-        "mage_flow_edit": ("SceneWorks/Mage-Flow-Edit", "dbd4a9c07faca94491ad88ab21225d62e054d9cc", 30, 5),
-        "mage_flow_edit_turbo": ("SceneWorks/Mage-Flow-Edit-Turbo", "75c11a2957aca2c78272984375502105b2b235ab", 4, 1),
-    }
-    for model_id, (repo, revision, steps, guidance) in expected.items():
-        model = models[model_id]
-        assert model["family"] == "mage-flow"
-        assert model["adapter"] == "mlx_mage"
-        assert model["capabilities"] == ["edit_image"]
-        assert model["macOnly"] is False
-        _assert_mage_candle_ladder(model, model_id)
-        assert model["defaults"]["steps"] == steps
-        assert model["defaults"]["guidanceScale"] == guidance
-        assert model["ui"]["sourceWithMultiReference"] is True
-        assert model["ui"]["recommendedFor"] == ["edit_image"]
-        _assert_mage_tier_layout(model, model_id, repo, revision)
 
 
 def _model_table_default_repos() -> dict[str, str]:
@@ -940,7 +829,6 @@ def test_manifest_model_path_is_only_an_optional_override():
         "image_jobs/krea_control.rs",
         "image_jobs/krea_control_candle.rs",
         "image_jobs/krea_imported.rs",
-        "image_jobs/mage_finetuned.rs",
         "image_jobs/qwen_control.rs",
         "image_jobs/qwen_edit_candle.rs",
         "image_jobs/sdxl_edit_candle.rs",
@@ -997,6 +885,37 @@ def test_builtin_models_manifest_satisfies_authoring_schema():
         f"- {'.'.join(map(str, error.absolute_path)) or '<root>'}: {error.message}"
         for error in errors
     )
+
+
+
+def test_krea_evidence_provenance_preserves_shortcut_and_requires_codegraph_captures():
+    schema = _load_schema(SCHEMA_PATH)
+    validator = jsonschema.Draft202012Validator({
+        "$ref": "#/$defs/kreaTurboEvidenceRecord", "$defs": schema["$defs"],
+    })
+    model = next(m for m in _load_builtin_models_manifest()["models"] if m["id"] == "krea_2_turbo")
+    legacy = copy.deepcopy(model["candle"]["turboFit"]["evidenceRecords"][0])
+    legacy.pop("sourceCaptureIds", None)
+    legacy.update(sourceStory="sc-1", sourceActivity=1)
+    assert not list(validator.iter_errors(legacy))
+    current = copy.deepcopy(legacy)
+    current["sourceStory"] = "SW-7285"
+    current.pop("sourceActivity")
+    current["sourceCaptureIds"] = [f"imc-{number:020x}" for number in range(4)]
+    assert not list(validator.iter_errors(current))
+    missing_legacy_activity = copy.deepcopy(legacy)
+    missing_legacy_activity.pop("sourceActivity")
+    for invalid in [
+        missing_legacy_activity,
+        dict(legacy, sourceCaptureIds=current["sourceCaptureIds"]),
+        {key: value for key, value in current.items() if key != "sourceCaptureIds"},
+        dict(current, sourceActivity=123),
+        dict(current, sourceCaptureIds=current["sourceCaptureIds"][:3]),
+        dict(current, sourceCaptureIds=[current["sourceCaptureIds"][0]] * 4),
+        dict(current, sourceCaptureIds=["imc-invalid"] * 4),
+        dict(current, sourceStory="SW-0"),
+    ]:
+        assert list(validator.iter_errors(invalid)), "invalid or mixed provenance must be rejected"
 
 
 def test_starvector_terminal_candidate_schema_is_closed_and_mutation_resistant():
@@ -1477,14 +1396,28 @@ def test_scail2_candle_admission_matches_the_validated_shared_package_evidence()
     )
     assert "64 GB for q4, 67 GB for q8, and 105 GB for bf16" in scail["ui"]["description"]
 
-    variants = {download["variant"]: download for download in scail["downloads"]}
-    assert set(variants) == {"q4", "q8", "bf16"}
-    for tier in ("q4", "q8"):
-        assert variants[tier]["files"] == [f"{tier}/*"]
-        assert variants[tier]["platforms"] == ["macos", "windows", "linux"]
-        assert variants[tier]["revision"] == "ce88cfdb1008f395e9c820e525e6db7b6695f7b3"
-    assert variants["bf16"]["platforms"] == ["macos", "windows", "linux"]
-    assert variants["q4"]["default"] is True
+    # Per OS (SW-7285): macOS installs the packed tiers from the MLX re-host, Windows/Linux from the
+    # Candle-native GGML twin built from that same MLX revision; bf16 is the MLX re-host everywhere.
+    twin_revision = {
+        "SceneWorks/scail2-mlx": "ce88cfdb1008f395e9c820e525e6db7b6695f7b3",
+        "SceneWorks/scail2-candle": "b091ec1e6b8e528b55707d4dc88c4f49a4c1ae6e",
+    }
+    for os_name in _OSES:
+        variants = {
+            download["variant"]: download for download in _downloads_for_os(scail, os_name)
+        }
+        assert set(variants) == {"q4", "q8", "bf16"}, os_name
+        packed = _packed_tier_repo_for_os(scail, "SceneWorks/scail2-mlx", os_name)
+        assert packed == (
+            "SceneWorks/scail2-mlx" if os_name == "macos" else "SceneWorks/scail2-candle"
+        )
+        for tier in ("q4", "q8"):
+            assert variants[tier]["files"] == [f"{tier}/*"]
+            assert variants[tier]["repo"] == packed, (os_name, tier)
+            assert variants[tier]["revision"] == twin_revision[packed], (os_name, tier)
+        assert variants["bf16"]["repo"] == "SceneWorks/scail2-mlx"
+        assert variants["bf16"]["platforms"] == ["macos", "windows", "linux"]
+        assert variants["q4"]["default"] is True
 
     raw = MANIFEST_PATH.read_text(encoding="utf-8")
     scail_section = raw.split('"id": "scail2_14b"', 1)[1].split(
@@ -2509,13 +2442,13 @@ def test_krea_2_turbo_candle_vram_tiers_match_measured_peaks():
         )
     } == {
         # sc-17097 re-measured every curve under gen_core::MEMORY_CALIBRATION_ABI 3 on the CUDA box;
-        # sc-21714 then re-certified the shipped q4/1024 binding at the current inference pin.
-        # The stamp is only allowed to move as the RESULT of that measurement, never on its own.
+        # SW-7285 measured the native q4/q8 artifacts at the recorded producer pin.
+        # The stamp follows those captures; historical bf16 records retain their own provenance.
         "calibrationAbi": 3,
         "loadShape": "deferred_materialization",
         "calibrationFingerprint": "krea-turbo-cuda-phase-curves-v1",
         "sceneWorksRevision": "sc-15449-contract-v1",
-        "inferenceRevision": "3775a5f80a07a38071c7859f6ac565bcab5d1c7b",
+        "inferenceRevision": "97bc1f3406f162b1ee13307d0e2c8358bf66bb86",
         "measured": True,
     }
     assert turbo_fit["strategyParameters"] == {
@@ -2547,6 +2480,7 @@ def test_krea_2_turbo_candle_vram_tiers_match_measured_peaks():
         "sc-15206",
         "sc-17097",
         "sc-21714",
+        "SW-7285",
     ]
     assert {
         (record["tier"], record["width"], record["height"])
@@ -2575,6 +2509,13 @@ def test_krea_2_turbo_candle_vram_tiers_match_measured_peaks():
             assert set(record["observedPhasesGb"]) == set(record["predictedPeaksGb"])
         assert len(record["sceneWorksCommit"]) == 40
         assert len(record["inferenceCommit"]) == 40
+        if record["tier"] in ("q4", "q8"):
+            assert record["sourceStory"] == "SW-7285"
+            assert "sourceActivity" not in record
+            assert len(record["sourceCaptureIds"]) == (4 if record["evidenceScope"] == "phase_fit_only" else 5)
+            assert record["sceneWorksCommit"] == "c680b58320dcf002af3afd7e158c43c6119f5e17"
+            assert record["inferenceCommit"] == "97bc1f3406f162b1ee13307d0e2c8358bf66bb86"
+    assert "fffb2961181c54e5ab3c06ba160c4487ca900f4c" in turbo_fit["verification"]["outputParity"]
     assert turbo_fit["maxMeasuredPixels"] == 1024 * 1024
     assert set(turbo_fit["phaseCurvesByTier"]) == {"q4", "q8", "bf16"}
     for tier in ("q4", "q8", "bf16"):
@@ -2749,7 +2690,7 @@ def _evidence_records_missing_frames(turbo_fit: dict) -> list:
     declaring = _tiers_declaring_a_temporal_curve(turbo_fit)
     return [
         f"{record['tier']} {record['width']}x{record['height']} "
-        f"({record['sourceStory']} activity {record['sourceActivity']})"
+        f"({record['sourceStory']})"
         for record in turbo_fit.get("evidenceRecords", [])
         if record["tier"] in declaring and "frames" not in record
     ]
@@ -2929,34 +2870,6 @@ def test_krea_turbo_fit_schema_rejects_stale_or_incomplete_contract_evidence():
         ),
     )
 
-
-def test_boogu_candle_vram_tiers_cover_and_pin_the_default_q8_tier():
-    """sc-13533: both Boogu entries must carry a MEASURED q8 row — the tier they default to.
-
-    `mlx.quantize: 8` makes the image-lane resolvers derive q8 for a no-pick request, and the shipped
-    `base/`/`turbo/` Q8 turnkey is the ONLY variant `downloads` pulls. The candle blocks originally
-    shipped only {q4, bf16} (sc-13108 measured only those two), so
-    `vram_gate::predicted_peak_gb(entry, "q8")` found no row and fell through to the flat `minMemoryGb`
-    floor, sizing the default tier ~2 GB UNDER its real peak and without the fit gate's 2 GB headroom —
-    the permissive direction. The q8 rows below are the direct CUDA measurements (RTX PRO 6000
-    Blackwell, exclusive GPU, 1024², seed 42, native path) that close it. Never regress them, and never
-    drop the q8 key. Pairs with the Rust coverage lint
-    `every_image_model_budgets_its_default_tier_against_a_measured_row`.
-    """
-    manifest = _load_builtin_models_manifest()
-    expected = {
-        "boogu_image": {"q4": 31.7, "q8": 42.0, "bf16": 54.4},
-        "boogu_image_turbo": {"q4": 31.6, "q8": 42.1, "bf16": 54.5},
-    }
-    for model_id, tiers in expected.items():
-        entry = next(model for model in manifest["models"] if model["id"] == model_id)
-        assert {
-            tier: entry["candle"]["vramGbByTier"][tier] for tier in ("q4", "q8", "bf16")
-        } == tiers, model_id
-        # The coarse `minMemoryGb` floor must not sit BELOW the DEFAULT (q8) tier's measured peak —
-        # that under-floor (turbo shipped 40 < 42.1) was the second face of this bug, exposed whenever
-        # `predicted_peak_gb` falls back to `minMemoryGb`.
-        assert entry["candle"]["minMemoryGb"] >= tiers["q8"], model_id
 
 
 def test_wan_2_2_candle_vram_tiers_match_measured_peaks():
@@ -3647,14 +3560,9 @@ IMAGE_MODELS_WITHOUT_NEGATIVE_ONLY = frozenset(
 IMAGE_MODELS_WITH_EXPERIMENTAL_CFG = frozenset({
     "z_image_turbo",
     "z_image_edit",
-    "boogu_image_turbo",
     "krea_2_turbo",
     "sd3_5_large_turbo",
     "anima_turbo",
-    "mage_flow_turbo",
-    "mage_flow_edit_turbo",
-    "boogu_image",
-    "boogu_image_edit",
 })
 
 
@@ -4633,6 +4541,183 @@ def test_a_pending_artifact_is_never_the_default_download():
     )
 
 
+#: The host OSes a download row's `platforms` key names.
+_OSES = ("macos", "windows", "linux")
+
+
+def _downloads_for_os(model: dict, os_name: str) -> list[dict]:
+    """The rows the API installs on `os_name` (`retain_downloads_for_os`): unscoped rows apply
+    everywhere."""
+    return [
+        row
+        for row in model.get("downloads", [])
+        if row.get("platforms") is None or os_name in row["platforms"]
+    ]
+
+
+def _unnarrowed(model_id: str) -> dict:
+    """The shipped entry with every OS's rows, which a twin lookup needs to see the twin."""
+    return next(m for m in _load_builtin_models_manifest()["models"] if m["id"] == model_id)
+
+
+def _narrowed_for_os(model: dict, os_name: str) -> dict:
+    return {**model, "downloads": _downloads_for_os(model, os_name)}
+
+
+def _packed_tier_repo_for_os(model: dict, mlx_repo: str, os_name: str) -> str:
+    """Where a family's packed q4/q8 tier comes from on `os_name` (SW-7285): the MLX re-host on
+    macOS; off-Mac its `<stem>-candle` twin when the entry declares one (the platform-split shape the
+    Rust guard `every_candle_twin_family_platform_splits_its_packed_tiers` enforces), else the MLX
+    re-host. Lets a family-specific audit keep stating its re-host once while a twin is added purely
+    in the catalog."""
+    if os_name == "macos" or not mlx_repo.endswith("-mlx"):
+        return mlx_repo
+    stem = mlx_repo[: -len("-mlx")]
+    for suffix in _CANDLE_TWIN_SUFFIXES:
+        twin = stem + suffix
+        if any(
+            row.get("repo") == twin and row.get("variant") in ("q4", "q8")
+            for row in model.get("downloads", [])
+        ):
+            return twin
+    return mlx_repo
+
+
+#: `platform_tiers::CANDLE_TWIN_SUFFIXES`: a twin of `<stem>-mlx` is `<stem>-candle`, or the GGML
+#: successor `<stem>-candle-ggml` where an MLX-affine `<stem>-candle` already existed (Wan 2.2).
+_CANDLE_TWIN_SUFFIXES = ("-candle-ggml", "-candle")
+
+
+def _twin_stem(repo: object) -> str | None:
+    if not isinstance(repo, str):
+        return None
+    for suffix in _CANDLE_TWIN_SUFFIXES:
+        if repo.endswith(suffix):
+            return repo[: -len(suffix)]
+    return None
+
+
+def _candle_twin_violations(model: dict) -> list[str]:
+    """Python mirror of `platform_tiers::candle_twin_violations` (SW-7285): for every
+    `<stem>-mlx` / `<stem>-candle` packed-tier pair, macOS sees only MLX rows, Windows/Linux only
+    Candle rows, one row per tier/component pattern per OS, and every MLX row has a twin sharing
+    variant/subdir/componentId/coRequisite/default and its files (exactly, for a mirrored glob
+    tree; by tier directory for a re-sharded LLM file list)."""
+    rows = [row for row in model.get("downloads", []) if row.get("variant") in ("q4", "q8")]
+    repos = {row.get("repo") for row in rows}
+    pairs = sorted(
+        (_twin_stem(repo) + "-mlx", repo)
+        for repo in repos
+        if _twin_stem(repo) is not None and _twin_stem(repo) + "-mlx" in repos
+    )
+
+    def pattern(row: dict) -> str:
+        files = row.get("files") or []
+        if len(files) == 1:
+            return files[0]
+        directories = [file.split("/")[:-1] for file in files]
+        common: list[str] = []
+        for parts in zip(*directories):
+            if len(set(parts)) != 1:
+                break
+            common.append(parts[0])
+        return "/".join(common)
+
+    def shape(row: dict) -> tuple:
+        files = row.get("files") or []
+        mirrored = bool(files) and all(file.endswith("/*") for file in files)
+        return (
+            row.get("variant"),
+            pattern(row),
+            row.get("subdir"),
+            row.get("componentId"),
+            row.get("coRequisite") is True,
+            row.get("default") is True,
+            tuple(files) if mirrored else None,
+        )
+
+    violations = []
+    for mlx, candle in pairs:
+        pair_rows = [row for row in rows if row.get("repo") in (mlx, candle)]
+        for os_name in _OSES:
+            expected = mlx if os_name == "macos" else candle
+            for tier in ("q4", "q8"):
+                visible = [
+                    row
+                    for row in pair_rows
+                    if row.get("variant") == tier
+                    and (row.get("platforms") is None or os_name in row["platforms"])
+                ]
+                violations += [
+                    f"{model['id']} {tier} on {os_name} must come from {expected}: {row}"
+                    for row in visible
+                    if row.get("repo") != expected
+                ]
+                keys = [pattern(row) for row in visible]
+                violations += [
+                    f"{model['id']} {tier} on {os_name}: more than one `{key}` row"
+                    for key in sorted(set(keys))
+                    if keys.count(key) > 1
+                ]
+        mlx_shapes = [shape(row) for row in pair_rows if row.get("repo") == mlx]
+        candle_shapes = [shape(row) for row in pair_rows if row.get("repo") == candle]
+        violations += [
+            f"{model['id']}: {mlx} row {item} has no {candle} twin" for item in mlx_shapes
+            if item not in candle_shapes
+        ]
+        violations += [
+            f"{model['id']}: {candle} row {item} has no {mlx} twin" for item in candle_shapes
+            if item not in mlx_shapes
+        ]
+    return violations
+
+
+def test_every_candle_twin_family_platform_splits_its_packed_tiers():
+    """SW-7285: the catalog-driven twin contract holds for every entry that declares one, and the
+    shipped twins (MiniMax-H3, Wan 2.2) are among those checked so the audit cannot pass vacuously."""
+    models = _load_builtin_models_manifest()["models"]
+    twinned = {model["id"] for model in models if _candle_twin_violations(model) == []
+               and any(_twin_stem(row.get("repo")) for row in model.get("downloads", []))}
+    for model_id in (
+        "minimax_h3", "minimax_h3_ref", "minimax_h3_image", "wan_2_2",
+        # SW-7285: the twelve Candle-native GGML image/video re-hosts.
+        "flux2_dev", "qwen_image", "qwen_image_edit_2511", "qwen_image_edit_2511_lightning",
+        "flux_dev", "pulid_flux_dev", "flux_schnell", "flux2_klein_9b_kv", "krea_2_turbo",
+        "krea_2_raw", "scail2_14b", "sd3_5_large", "sd3_5_large_turbo",
+        "sd3_5_medium",
+        # SW-7285 wave 2, including Wan 2.2's GGML successors of its MLX-affine `-candle` re-hosts.
+        "qwen_image_2_1", "qwen_image_2_1_turbo", "ltx_2_5", "ltx_2_3", "ideogram_4",
+        "ideogram_4_turbo", "wan_2_2_t2v_14b", "wan_2_2_i2v_14b",
+        # SW-7285 wave 3.
+        "flux2_klein_9b", "chroma1_hd", "chroma1_base", "chroma1_flash", "sensenova_u1_8b",
+        "sensenova_u1_8b_fast", "sensenova_u1_8b_infographic_v2",
+        "sensenova_u1_8b_infographic_v2_fast", "sensenova_u1_8b_infographic_v3",
+        "sensenova_u1_8b_infographic_v3_fast",
+    ):
+        assert model_id in twinned, model_id
+    violations = [violation for model in models for violation in _candle_twin_violations(model)]
+    assert violations == []
+
+
+def test_the_candle_twin_audit_catches_an_mlx_tier_left_visible_off_mac():
+    models = {model["id"]: model for model in _load_builtin_models_manifest()["models"]}
+    broken = copy.deepcopy(models["wan_2_2"])
+    mlx_q4 = next(
+        row for row in broken["downloads"]
+        if row.get("repo") == "SceneWorks/wan2.2-ti2v-5b-mlx" and row.get("variant") == "q4"
+    )
+    del mlx_q4["platforms"]
+    violations = _candle_twin_violations(broken)
+    assert any("q4 on windows must come from SceneWorks/wan2.2-ti2v-5b-candle-ggml" in v for v in violations)
+    assert any("more than one `q4/*` row" in v for v in violations)
+    drifted = copy.deepcopy(models["wan_2_2"])
+    next(
+        row for row in drifted["downloads"]
+        if row.get("repo") == "SceneWorks/wan2.2-ti2v-5b-candle-ggml" and row.get("variant") == "q8"
+    )["files"] = ["q8/transformer/*"]
+    assert _candle_twin_violations(drifted) != []
+
+
 def test_qwen_image_2_1_defaults_to_its_lightest_installable_tier():
     """`qwen_image_2_1` installs its LIGHTEST INSTALLABLE tier by default, so a first install is
     the smallest download that works.
@@ -4689,33 +4774,36 @@ def test_the_pending_pairing_guard_catches_each_half():
 def test_qwen_image_2_1_ships_three_tiers_on_both_backends_from_pinned_bundles():
     """sc-24112 — the tier surface, stated where a reviewer looks for it.
 
-    Three tiers, each from a reproducible bundle, none platform-scoped: the same three are
-    installable on macOS/MLX and on Windows/Linux/Candle, which is what "both backends" means for
-    a catalog whose `platforms` key would otherwise strip a row per host.
+    Three tiers, each from a reproducible bundle, installable on EVERY host: the same three are
+    offered on macOS/MLX and on Windows/Linux/Candle, which is what "both backends" means for a
+    catalog whose `platforms` key strips a row per host. Checked per OS on the rows the API keeps
+    there, so a Candle-native q8/q4 twin (SW-7285: MLX rows narrowed to macOS, `-candle` rows for
+    windows/linux) satisfies it without an edit here.
     """
     qwen = _qwen_image_2_1_entry()
-    downloads = qwen["downloads"]
-    assert [d.get("variant") for d in downloads] == ["bf16", "q8", "q4"], (
-        "three tiers, densest first"
-    )
-    assert all(d.get("platforms") is None for d in downloads), (
-        "a platform-scoped tier would leave a picker entry a host cannot obtain"
-    )
-    assert all(d.get("provider") == "huggingface" for d in downloads)
-
-    # bf16 is the released upstream snapshot; the packed pair is the SceneWorks re-host, one
-    # complete standalone snapshot per subdir. The converter refuses to emit a bf16 tier, which is
-    # why the dense tier alone stays upstream.
-    by_variant = {d["variant"]: d for d in downloads}
-    assert by_variant["bf16"]["repo"] == "Qwen/Qwen-Image-2.1"
-    assert by_variant["bf16"]["revision"] == "790c92633540aa0cb11d9abf19eb46d861714758"
-    assert by_variant["bf16"]["files"] == [], "the whole-repo snapshot convention"
-    for tier in ("q8", "q4"):
-        assert by_variant[tier]["repo"] == "SceneWorks/qwen-image-2-1-mlx"
-        assert by_variant[tier]["files"] == [f"{tier}/*"], (
-            "the per-tier file scope is what makes the per-tier DELETE able to reclaim this tier "
-            "on its own"
+    for os_name in _OSES:
+        downloads = _qwen_image_2_1_entry(os_name)["downloads"]
+        assert [d.get("variant") for d in downloads] == ["bf16", "q8", "q4"], (
+            f"{os_name}: three tiers, densest first — a tier missing on a host would leave a "
+            "picker entry it cannot obtain"
         )
+        assert all(d.get("provider") == "huggingface" for d in downloads)
+
+        # bf16 is the released upstream snapshot; the packed pair is the SceneWorks re-host (its
+        # Candle twin off-Mac, once declared), one complete standalone snapshot per subdir. The
+        # converter refuses to emit a bf16 tier, which is why the dense tier alone stays upstream.
+        by_variant = {d["variant"]: d for d in downloads}
+        assert by_variant["bf16"]["repo"] == "Qwen/Qwen-Image-2.1"
+        assert by_variant["bf16"]["revision"] == "790c92633540aa0cb11d9abf19eb46d861714758"
+        assert by_variant["bf16"]["files"] == [], "the whole-repo snapshot convention"
+        for tier in ("q8", "q4"):
+            assert by_variant[tier]["repo"] == _packed_tier_repo_for_os(
+                _unnarrowed("qwen_image_2_1"), "SceneWorks/qwen-image-2-1-mlx", os_name
+            ), (os_name, tier)
+            assert by_variant[tier]["files"] == [f"{tier}/*"], (
+                "the per-tier file scope is what makes the per-tier DELETE able to reclaim this "
+                "tier on its own"
+            )
 
     # The licence travels with EVERY tier: one model-level acknowledgment gate, one notice, one
     # URL, and the non-commercial flag that keeps the packaging guard fatal.
@@ -5031,11 +5119,17 @@ def test_qwen_image_2_1_declares_the_admission_geometry_its_gate_consumes():
     ]
 
 
-def _qwen_image_2_1_entry() -> dict:
-    return next(
-        model
-        for model in _load_builtin_models_manifest()["models"]
-        if model["id"] == "qwen_image_2_1"
+def _qwen_image_2_1_entry(os_name: str = "macos") -> dict:
+    """The entry as the API installs it on `os_name`. The default (macOS) is the MLX re-host view,
+    which is what the published-blob facts below describe; a Candle twin added for Windows/Linux
+    (SW-7285) therefore needs no edit to them."""
+    return _narrowed_for_os(
+        next(
+            model
+            for model in _load_builtin_models_manifest()["models"]
+            if model["id"] == "qwen_image_2_1"
+        ),
+        os_name,
     )
 
 
@@ -5062,11 +5156,15 @@ def test_flux3_prompt_upsampler_is_a_pinned_optional_whole_repository_component(
 # ── Qwen-Image 2.1 Turbo (sc-25907, epic 25899) ────────────────────────────────────────────────
 
 
-def _qwen_image_2_1_turbo_entry() -> dict:
-    return next(
-        model
-        for model in _load_builtin_models_manifest()["models"]
-        if model["id"] == "qwen_image_2_1_turbo"
+def _qwen_image_2_1_turbo_entry(os_name: str = "macos") -> dict:
+    """See [`_qwen_image_2_1_entry`]: narrowed to `os_name`, the MLX re-host view by default."""
+    return _narrowed_for_os(
+        next(
+            model
+            for model in _load_builtin_models_manifest()["models"]
+            if model["id"] == "qwen_image_2_1_turbo"
+        ),
+        os_name,
     )
 
 
@@ -5148,9 +5246,17 @@ def test_qwen_image_2_1_turbo_ships_three_tiers_bf16_upstream_and_the_published_
     *Mutation that reds this:* pointing bf16 at base's repo/revision, rounding its size, restoring
     the 40-zero placeholder or the flag, or leaving the default on bf16.
     """
-    downloads = _qwen_image_2_1_turbo_entry()["downloads"]
-    assert [d.get("variant") for d in downloads] == ["bf16", "q8", "q4"]
-    assert all(d.get("platforms") is None for d in downloads)
+    turbo = _qwen_image_2_1_turbo_entry()
+    for os_name in _OSES:
+        rows = _qwen_image_2_1_turbo_entry(os_name)["downloads"]
+        assert [d.get("variant") for d in rows] == ["bf16", "q8", "q4"], os_name
+        for row in rows:
+            if row["variant"] in ("q8", "q4"):
+                assert row["repo"] == _packed_tier_repo_for_os(
+                    _unnarrowed("qwen_image_2_1_turbo"), "SceneWorks/qwen-image-2-1-turbo-mlx", os_name
+                ), (os_name, row["variant"])
+    # The published re-host facts below are the MLX re-host's (the macOS view).
+    downloads = turbo["downloads"]
     by_variant = {d["variant"]: d for d in downloads}
     bf16 = by_variant["bf16"]
     assert bf16["repo"] == "Qwen/Qwen-Image-2.1-Turbo"

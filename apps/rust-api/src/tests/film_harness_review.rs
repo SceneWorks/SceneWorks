@@ -73,14 +73,18 @@ fn seed_review_models(harness: &Harness) {
         std::fs::create_dir_all(path.parent().unwrap()).expect("fixture model directory");
         std::fs::write(path, bytes).expect("fixture model file");
     };
-    let review_root = huggingface_repo_cache_path(
-        &harness.temp_dir.path().join("data"),
+    // SenseNova's q4 tier is the MLX re-host on macOS and its Candle twin on Windows/Linux
+    // (SW-7285); seed both, as for MiniMax below.
+    for repo in [
         "SceneWorks/sensenova-u1-8b-mlx",
-    )
-    .expect("fixture repo path")
-    .join("snapshots/fixture/q4");
-    for file in ["model.safetensors", "config.json", "tokenizer.json"] {
-        write(&review_root.join(file), b"fixture");
+        "SceneWorks/sensenova-u1-8b-candle",
+    ] {
+        let review_root = huggingface_repo_cache_path(&harness.temp_dir.path().join("data"), repo)
+            .expect("fixture repo path")
+            .join("snapshots/fixture/q4");
+        for file in ["model.safetensors", "config.json", "tokenizer.json"] {
+            write(&review_root.join(file), b"fixture");
+        }
     }
     // The q4 tier lives in the MLX-affine rehost on macOS and in the Candle-native GGML rehost on
     // Windows/Linux; seed both so the fixture is complete whichever platform runs the review.

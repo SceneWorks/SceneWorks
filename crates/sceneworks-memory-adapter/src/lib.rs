@@ -189,13 +189,6 @@ pub const MINIMAX_UPSTREAM_REPOSITORY: &str = "MiniMaxAI/MiniMax-H3";
 /// live in their own upstream repos, but those are the two BESPOKE routes, and no anchor measures
 /// them.
 pub const KOLORS_REPOSITORY: &str = "SceneWorks/kolors-mlx";
-/// The base Lens tiered rehost (sc-22732). The gpt-oss-20b MoE text encoder and the FLUX.2
-/// autoencoder are packed per tier, so a Lens capture opens exactly one root.
-pub const LENS_REPOSITORY: &str = "SceneWorks/lens-mlx";
-/// The distilled Lens-Turbo tiered rehost (sc-22732) — a DIFFERENT repository at a DIFFERENT
-/// revision from [`LENS_REPOSITORY`], bound through its own `SCENEWORKS_LENS_TURBO_*` family the way
-/// `flux1_schnell` is split from `flux1_dev`, so a turbo plan can never be satisfied by base weights.
-pub const LENS_TURBO_REPOSITORY: &str = "SceneWorks/lens-turbo-mlx";
 /// The PACKED Ideogram 4 turnkey (sc-22732). It carries the `q4/` and `q8/` tiers ONLY, and it
 /// serves both catalog models — `ideogram_4` and `ideogram_4_turbo` share this repo AND this
 /// revision, differing by the `turbo_lora.safetensors` the turbo tier ships beside the glob.
@@ -217,7 +210,6 @@ pub const QWEN_IMAGE_2_1_BF16_REPOSITORY: &str = "Qwen/Qwen-Image-2.1";
 /// The distilled Qwen-Image 2.1 Turbo packed re-host (sc-25907, epic 25899): `q8/` and `q4/`
 /// subdirs laid out exactly as [`QWEN_IMAGE_2_1_REPOSITORY`]'s, but a DIFFERENT repository at a
 /// different revision, bound through its own `SCENEWORKS_QWEN_IMAGE_2_1_TURBO_*` family the way
-/// [`LENS_TURBO_REPOSITORY`] is split from [`LENS_REPOSITORY`] — so a Turbo plan can never be
 /// satisfied by base weights. Published by the epic's terminal story (sc-25909) at
 /// `9095dfbbb7e3edc753fbeb6bde8b92e0cf803912`.
 pub const QWEN_IMAGE_2_1_TURBO_REPOSITORY: &str = "SceneWorks/qwen-image-2-1-turbo-mlx";
@@ -1966,32 +1958,6 @@ mod minimax_h3_image_tests {
     }
 }
 
-/// The six Mage-Flow variant rehosts (sc-22733). Unlike every other image family in this file, a
-/// Mage variant repository ships the DiT ALONE: `<snapshot>/<tier>/transformer/`. The text encoder
-/// and the VAE are bit-identical across all six variants and are hosted ONCE in
-/// [`MAGE_COMPONENTS_REPOSITORY`], which the manifest declares as a per-tier co-requisite of every
-/// Mage entry (`config/manifests/builtin.models.jsonc`). Both engines resolve that split through
-/// `LoadSpec::components` (`mlx-gen-mage` `model::resolve_component_dirs`, `candle-gen-mage`
-/// `resolved_component_dirs`), so a Mage capture binds TWO artifact triples: the variant's own tier
-/// root and the shared components snapshot.
-///
-/// One constant per variant rather than a derived string: the anchor key, the engine provider id and
-/// the artifact are three separate namespaces, and a capture that resolved the repository by
-/// transforming the provider id would silently follow any future rename.
-pub const MAGE_FLOW_REPOSITORY: &str = "SceneWorks/Mage-Flow";
-pub const MAGE_FLOW_BASE_REPOSITORY: &str = "SceneWorks/Mage-Flow-Base";
-pub const MAGE_FLOW_TURBO_REPOSITORY: &str = "SceneWorks/Mage-Flow-Turbo";
-pub const MAGE_FLOW_EDIT_REPOSITORY: &str = "SceneWorks/Mage-Flow-Edit";
-pub const MAGE_FLOW_EDIT_BASE_REPOSITORY: &str = "SceneWorks/Mage-Flow-Edit-Base";
-pub const MAGE_FLOW_EDIT_TURBO_REPOSITORY: &str = "SceneWorks/Mage-Flow-Edit-Turbo";
-/// The shared Mage text-encoder + VAE rehost. Named `-mlx` upstream but consumed by BOTH lanes: the
-/// manifest ships exactly these co-requisite downloads for every Mage entry regardless of backend,
-/// and `candle-gen-mage` reads the same `text_encoder`/`vae` component ids.
-pub const MAGE_COMPONENTS_REPOSITORY: &str = "SceneWorks/Mage-Flow-Components-mlx";
-/// The two component ids both Mage engines advertise, in descriptor order (`mlx-gen-mage`
-/// `model::REQUIRED_COMPONENTS`, `candle-gen-mage` `REQUIRED_COMPONENTS`).
-pub const MAGE_COMPONENT_TEXT_ENCODER: &str = "text_encoder";
-pub const MAGE_COMPONENT_VAE: &str = "vae";
 /// The Wan 2.2 artifacts (sc-22736). The first family whose artifact is per (lane, TIER) rather
 /// than per lane, so each route names THREE repositories: the MLX rehost the macOS lane opens for
 /// every tier, the Candle rehost the Windows/Linux lane opens for `q4` and `q8`, and the upstream
@@ -2003,14 +1969,18 @@ pub const MAGE_COMPONENT_VAE: &str = "vae";
 /// peaks. `measure-memory-catalog.test.mjs` derives the same set from `PROVIDER_FAMILIES` and
 /// asserts each appears here, so editing either side alone is a red test rather than a runner that
 /// stages a root the adapter refuses by name mid-campaign.
+///
+/// SW-7285: the Candle lane's packed tiers are the GGML successors (`<stem>-candle-ggml`) the
+/// catalog installs off-Mac; the superseded MLX-affine `<stem>-candle` re-hosts are no longer a
+/// measurement target.
 pub const WAN22_TI2V_5B_MLX_REPOSITORY: &str = "SceneWorks/wan2.2-ti2v-5b-mlx";
-pub const WAN22_TI2V_5B_CANDLE_REPOSITORY: &str = "SceneWorks/wan2.2-ti2v-5b-candle";
+pub const WAN22_TI2V_5B_CANDLE_REPOSITORY: &str = "SceneWorks/wan2.2-ti2v-5b-candle-ggml";
 pub const WAN22_TI2V_5B_DENSE_REPOSITORY: &str = "Wan-AI/Wan2.2-TI2V-5B-Diffusers";
 pub const WAN22_T2V_A14B_MLX_REPOSITORY: &str = "SceneWorks/wan2.2-t2v-a14b-mlx";
-pub const WAN22_T2V_A14B_CANDLE_REPOSITORY: &str = "SceneWorks/wan2.2-t2v-a14b-candle";
+pub const WAN22_T2V_A14B_CANDLE_REPOSITORY: &str = "SceneWorks/wan2.2-t2v-a14b-candle-ggml";
 pub const WAN22_T2V_A14B_DENSE_REPOSITORY: &str = "Wan-AI/Wan2.2-T2V-A14B-Diffusers";
 pub const WAN22_I2V_A14B_MLX_REPOSITORY: &str = "SceneWorks/wan2.2-i2v-a14b-mlx";
-pub const WAN22_I2V_A14B_CANDLE_REPOSITORY: &str = "SceneWorks/wan2.2-i2v-a14b-candle";
+pub const WAN22_I2V_A14B_CANDLE_REPOSITORY: &str = "SceneWorks/wan2.2-i2v-a14b-candle-ggml";
 pub const WAN22_I2V_A14B_DENSE_REPOSITORY: &str = "Wan-AI/Wan2.2-I2V-A14B-Diffusers";
 /// SCAIL-2 (sc-22736) is the opposite shape: ONE repository, all three tiers, and BOTH engine
 /// lanes open it — which is exactly why the two lanes' calibration identities carry a backend
@@ -2219,12 +2189,110 @@ pub fn ltx25_candle_target(request: &Value) -> Result<Ltx25CandleTarget, String>
     })
 }
 
-pub fn validate_ltx25_artifact_identity(repository: &str, revision: &str) -> Result<(), String> {
-    validate_artifact_identity(repository, revision, LTX_2_5_REPOSITORY)?;
-    if revision != LTX_2_5_REVISION {
+/// The LTX-2.5 capture identity for `tier` (SW-7285): the MLX bundle at exactly
+/// [`LTX_2_5_REVISION`] at any tier, or — for a packed `q4`/`q8` tier on a Windows/Linux host — the
+/// catalog's Candle twin (`SceneWorks/ltx-2.5-candle`) at exactly ITS catalog revision. Each
+/// approved repository is bound to its own immutable pin ([`validate_pinned_tier_identity`]).
+pub fn validate_ltx25_artifact_identity(
+    repository: &str,
+    revision: &str,
+    tier: &str,
+) -> Result<(), String> {
+    validate_pinned_tier_identity(
+        "LTX-2.5",
+        "ltx_2_5",
+        repository,
+        revision,
+        tier,
+        LTX_2_5_REPOSITORY,
+        LTX_2_5_REVISION,
+    )
+}
+
+/// Bind a capture artifact to the immutable pin OF THE REPOSITORY IT NAMES (SW-7285): the MLX
+/// re-host `mlx_repository` at exactly `mlx_revision` at any tier, or — only where this host installs
+/// it, a packed `q4`/`q8` tier off-Mac ([`host_tier_repository`]) — the catalog's Candle twin at the
+/// exact revision of the builtin `model_id` row that installs that tier
+/// ([`sceneworks_core::model_artifacts::platform_tiers::builtin_tier_repo_revision`]). A twin at
+/// the MLX revision, the MLX bundle at the twin's, and a twin handed for bf16 all refuse.
+pub fn validate_pinned_tier_identity(
+    label: &str,
+    model_id: &str,
+    repository: &str,
+    revision: &str,
+    tier: &str,
+    mlx_repository: &str,
+    mlx_revision: &str,
+) -> Result<(), String> {
+    validate_pinned_tier_identity_on(
+        label,
+        model_id,
+        repository,
+        revision,
+        tier,
+        mlx_repository,
+        mlx_revision,
+        std::env::consts::OS,
+    )
+}
+
+/// [`validate_pinned_tier_identity`] for an explicit host OS (testable on every host).
+#[allow(clippy::too_many_arguments)]
+pub fn validate_pinned_tier_identity_on(
+    label: &str,
+    model_id: &str,
+    repository: &str,
+    revision: &str,
+    tier: &str,
+    mlx_repository: &str,
+    mlx_revision: &str,
+    os: &str,
+) -> Result<(), String> {
+    validate_exact_revision(revision)?;
+    let (bound, pinned) = if repository == mlx_repository {
+        (mlx_repository.to_owned(), mlx_revision.to_owned())
+    } else {
+        let host = host_tier_repository_on(mlx_repository, tier, os);
+        if repository != host || host == mlx_repository {
+            return Err(format!(
+                "{label} artifact repository for the {tier} tier on {os} must be                  {mlx_repository}{}, not {repository}",
+                if host == mlx_repository {
+                    String::new()
+                } else {
+                    format!(" or its Candle twin {host}")
+                }
+            ));
+        }
+        let (catalog_repository, catalog_revision) =
+            sceneworks_core::model_artifacts::platform_tiers::builtin_tier_repo_revision(
+                model_id,
+                tier,
+                os,
+                mlx_repository,
+                mlx_revision,
+            );
+        if catalog_repository != host {
+            return Err(format!(
+                "{label}: the builtin {model_id} catalog has no {tier} row for {host} on {os}"
+            ));
+        }
+        (host, catalog_revision)
+    };
+    if revision != pinned {
         return Err(format!(
-            "LTX-2.5 calibration requires exact public revision {LTX_2_5_REVISION}, got {revision}"
+            "{label} calibration requires {bound} at exact public revision {pinned}, got {revision}"
         ));
+    }
+    Ok(())
+}
+
+fn validate_exact_revision(revision: &str) -> Result<(), String> {
+    if revision.len() != 40
+        || !revision
+            .bytes()
+            .all(|byte| byte.is_ascii_digit() || (b'a'..=b'f').contains(&byte))
+    {
+        return Err("artifact revision must be an exact lowercase 40-hex commit".to_owned());
     }
     Ok(())
 }
@@ -3185,12 +3253,90 @@ pub fn pulid_identity_bundle() -> Result<PulidIdentityBundle, String> {
     pulid_identity_bundle_at(root)
 }
 
+/// The `(MLX re-host, Candle twin)` repository pairs the shipped catalog platform-splits (SW-7285),
+/// read once from the builtin entries ([`sceneworks_core::model_artifacts::platform_tiers`]).
+fn catalog_candle_twins() -> &'static std::collections::BTreeSet<(String, String)> {
+    static TWINS: std::sync::OnceLock<std::collections::BTreeSet<(String, String)>> =
+        std::sync::OnceLock::new();
+    TWINS.get_or_init(|| {
+        sceneworks_core::registry::builtin_model_specs()
+            .filter_map(|spec| {
+                let downloads = spec.product.fields.get("downloads")?;
+                Some(
+                    sceneworks_core::model_artifacts::platform_tiers::candle_twin_repo_pairs(
+                        &json!({ "downloads": downloads }),
+                    ),
+                )
+            })
+            .flatten()
+            .collect()
+    })
+}
+
+/// Whether `repository` is the catalog-declared Candle-native twin of the MLX re-host
+/// `mlx_repository` (SW-7285). Host-independent: callers decide whether this host binds it.
+pub fn is_catalog_candle_twin(repository: &str, mlx_repository: &str) -> bool {
+    catalog_candle_twins().contains(&(mlx_repository.to_owned(), repository.to_owned()))
+}
+
+/// The repository a capture of `tier` binds on THIS host where the family's MLX re-host is
+/// `mlx_repository` (SW-7285): the catalog's Candle twin for a packed `q4`/`q8` tier on a
+/// Windows/Linux host — the row the API installs there — else `mlx_repository` unchanged (macOS,
+/// bf16, and every family without a twin). The ONE switch every Candle arm's snapshot validation
+/// goes through, so a family gaining a twin needs no per-arm constant.
+pub fn host_tier_repository(mlx_repository: &str, tier: &str) -> String {
+    host_tier_repository_on(mlx_repository, tier, std::env::consts::OS)
+}
+
+/// [`host_tier_repository`] for an explicit host OS (testable on every host).
+pub fn host_tier_repository_on(mlx_repository: &str, tier: &str, os: &str) -> String {
+    let packed = sceneworks_core::model_artifacts::platform_tiers::PLATFORM_SPLIT_TIERS
+        .contains(&tier.trim().to_ascii_lowercase().as_str());
+    if !packed || os == "macos" {
+        return mlx_repository.to_owned();
+    }
+    catalog_candle_twins()
+        .iter()
+        .find(|(mlx, _)| mlx == mlx_repository)
+        .map_or_else(|| mlx_repository.to_owned(), |(_, candle)| candle.clone())
+}
+
+/// The repository whose snapshot a `tier` root must sit in, given that [`validate_artifact_identity`]
+/// already accepted `repository` for `expected_repository` (SW-7285): `expected_repository` itself,
+/// or — only for a packed tier on a non-macOS host — its catalog Candle twin, which is what the
+/// measurement runner hands a Candle arm once the family ships one. A twin handed for a tier it does
+/// not serve (bf16) is refused. An arm that must bind the twin EXCLUSIVELY (MiniMax-H3) passes
+/// [`host_tier_repository`] as its expected repository instead.
+fn twin_bound_repository(
+    repository: &str,
+    expected_repository: &str,
+    tier: &str,
+) -> Result<String, String> {
+    if repository == expected_repository {
+        return Ok(expected_repository.to_owned());
+    }
+    let host = host_tier_repository(expected_repository, tier);
+    if repository != host {
+        return Err(format!(
+            "artifact repository for the {tier} tier on this host must be {expected_repository} or \
+             its Candle twin {host}, not {repository}"
+        ));
+    }
+    Ok(host)
+}
+
+/// Validate a calibration artifact's repository and revision. `repository` must be
+/// `expected_repository` or — on a non-macOS host — the catalog-declared Candle twin of it
+/// ([`is_catalog_candle_twin`]); which of the two a TIER binds is enforced by the snapshot-root
+/// validators through [`host_tier_repository`].
 pub fn validate_artifact_identity(
     repository: &str,
     revision: &str,
     expected_repository: &str,
 ) -> Result<(), String> {
-    if repository != expected_repository {
+    let host_twin =
+        std::env::consts::OS != "macos" && is_catalog_candle_twin(repository, expected_repository);
+    if repository != expected_repository && !host_twin {
         // The OFFENDING repository is named as well as the expected one: a sibling-member root
         // handed to the wrong arm is the failure this check exists for, and an operator (or a
         // test) cannot tell that refusal apart from any other without seeing what was passed.
@@ -3199,14 +3345,7 @@ pub fn validate_artifact_identity(
              not {repository}"
         ));
     }
-    if revision.len() != 40
-        || !revision
-            .bytes()
-            .all(|byte| byte.is_ascii_digit() || (b'a'..=b'f').contains(&byte))
-    {
-        return Err("artifact revision must be an exact lowercase 40-hex commit".to_owned());
-    }
-    Ok(())
+    validate_exact_revision(revision)
 }
 
 pub fn validate_huggingface_snapshot_root(
@@ -3264,6 +3403,12 @@ pub fn validate_huggingface_snapshot_subpath(
     {
         return Err("artifact snapshot subpath must contain plain non-empty components".to_owned());
     }
+    // SW-7285: the tier is the subpath's last selector (`<transformer-variant>/<tier>`).
+    let expected_repository = twin_bound_repository(
+        repository,
+        expected_repository,
+        subpath.last().copied().unwrap_or_default(),
+    )?;
     let repository_component = format!("models--{}", expected_repository.replace('/', "--"));
     let mut expected = vec![repository_component.as_str(), "snapshots", revision];
     expected.extend(subpath.iter().copied());
@@ -3288,6 +3433,10 @@ fn validate_snapshot_suffix(
     expected_repository: &str,
 ) -> Result<(), String> {
     validate_artifact_identity(repository, revision, expected_repository)?;
+    let expected_repository = match variant {
+        Some(tier) => twin_bound_repository(repository, expected_repository, tier)?,
+        None => expected_repository.to_owned(),
+    };
     let repository_component = format!("models--{}", expected_repository.replace('/', "--"));
     let mut expected = vec![repository_component.as_str(), "snapshots", revision];
     expected.extend(variant);
@@ -3775,11 +3924,54 @@ mod tests {
         .is_err());
     }
 
+    /// PR #3542 review: each approved LTX-2.5 repository binds ITS OWN immutable pin — the MLX
+    /// bundle at `081658ce…` at any tier, the Candle twin at its catalog revision at q4/q8 only and
+    /// only where this host installs it.
+    #[test]
+    fn ltx25_identity_binds_each_repository_to_its_own_pin() {
+        const TWIN: &str = "SceneWorks/ltx-2.5-candle";
+        const TWIN_REVISION: &str = "7ff1e7230bb555f37c55cd55a343e51289e3897e";
+        let check = |repository: &str, revision: &str, tier: &str, os: &str| {
+            validate_pinned_tier_identity_on(
+                "LTX-2.5",
+                "ltx_2_5",
+                repository,
+                revision,
+                tier,
+                LTX_2_5_REPOSITORY,
+                LTX_2_5_REVISION,
+                os,
+            )
+        };
+        for os in ["windows", "linux"] {
+            for tier in ["q4", "q8"] {
+                check(TWIN, TWIN_REVISION, tier, os).unwrap();
+                let error = check(TWIN, LTX_2_5_REVISION, tier, os).unwrap_err();
+                assert!(error.contains(TWIN_REVISION), "{error}");
+                let error = check(LTX_2_5_REPOSITORY, TWIN_REVISION, tier, os).unwrap_err();
+                assert!(error.contains(LTX_2_5_REVISION), "{error}");
+            }
+            // The twin serves no bf16 tier.
+            assert!(check(TWIN, TWIN_REVISION, "bf16", os).is_err());
+        }
+        for os in ["macos", "windows", "linux"] {
+            for tier in ["q4", "q8", "bf16"] {
+                check(LTX_2_5_REPOSITORY, LTX_2_5_REVISION, tier, os).unwrap();
+            }
+        }
+        // macOS installs the MLX rows: the twin is refused there at every tier.
+        for tier in ["q4", "q8", "bf16"] {
+            assert!(check(TWIN, TWIN_REVISION, tier, "macos").is_err());
+        }
+        assert!(check("SceneWorks/ltx-2.3-candle", TWIN_REVISION, "q4", "linux").is_err());
+        assert!(check(TWIN, "main", "q4", "linux").is_err());
+    }
+
     #[test]
     fn ltx25_identity_requires_the_exact_public_revision_and_inventory_digest() {
-        validate_ltx25_artifact_identity(LTX_2_5_REPOSITORY, LTX_2_5_REVISION).unwrap();
-        let error =
-            validate_ltx25_artifact_identity(LTX_2_5_REPOSITORY, &"a".repeat(40)).unwrap_err();
+        validate_ltx25_artifact_identity(LTX_2_5_REPOSITORY, LTX_2_5_REVISION, "q4").unwrap();
+        let error = validate_ltx25_artifact_identity(LTX_2_5_REPOSITORY, &"a".repeat(40), "q4")
+            .unwrap_err();
         assert!(error.contains(LTX_2_5_REVISION));
         validate_lowercase_sha256(&"b".repeat(64), "inventory").unwrap();
         for invalid in ["b".repeat(63), "B".repeat(64), "g".repeat(64)] {
@@ -4783,5 +4975,157 @@ mod tests {
             .unwrap_err()
             .contains("runs 2 warm passes"));
         assert!(image.not_run_warm_repeat_scenario().is_err());
+    }
+}
+
+#[cfg(test)]
+mod platform_split_tier_tests {
+    use super::*;
+
+    /// SW-7285: a Candle arm binds the catalog's Candle twin for a packed tier off-Mac, the MLX
+    /// re-host everywhere else, and an untwinned family's constant unchanged.
+    #[test]
+    fn host_tier_repository_follows_the_catalog_twin_rows() {
+        // Every family the catalog platform-splits (MiniMax-H3, then the SW-7285 image/video
+        // families) binds its `-candle` twin for q4/q8 off-Mac.
+        let twinned = [
+            (MINIMAX_REPOSITORY, MINIMAX_CANDLE_REPOSITORY),
+            (QWEN_REPOSITORY, "SceneWorks/qwen-image-candle"),
+            (
+                QWEN_EDIT_REPOSITORY,
+                "SceneWorks/qwen-image-edit-2511-candle",
+            ),
+            (FLUX2_REPOSITORY, "SceneWorks/flux2-dev-candle"),
+            (
+                FLUX2_KLEIN_KV_REPOSITORY,
+                "SceneWorks/flux2-klein-9b-kv-candle",
+            ),
+            (KREA_REPOSITORY, "SceneWorks/krea-2-turbo-candle"),
+            (KREA_RAW_REPOSITORY, "SceneWorks/krea-2-raw-candle"),
+            (FLUX1_DEV_REPOSITORY, "SceneWorks/flux1-dev-candle"),
+            (FLUX1_SCHNELL_REPOSITORY, "SceneWorks/flux1-schnell-candle"),
+            (SD3_5_LARGE_REPOSITORY, "SceneWorks/sd3.5-large-candle"),
+            (
+                SD3_5_LARGE_TURBO_REPOSITORY,
+                "SceneWorks/sd3.5-large-turbo-candle",
+            ),
+            (SD3_5_MEDIUM_REPOSITORY, "SceneWorks/sd3.5-medium-candle"),
+            (SCAIL2_REPOSITORY, "SceneWorks/scail2-candle"),
+            // Wave 2.
+            (
+                QWEN_IMAGE_2_1_REPOSITORY,
+                "SceneWorks/qwen-image-2-1-candle",
+            ),
+            (
+                QWEN_IMAGE_2_1_TURBO_REPOSITORY,
+                "SceneWorks/qwen-image-2-1-turbo-candle",
+            ),
+            (LTX_REPOSITORY, "SceneWorks/ltx-2.3-candle"),
+            (LTX25_REPOSITORY, "SceneWorks/ltx-2.5-candle"),
+            (IDEOGRAM_REPOSITORY, "SceneWorks/ideogram-4-candle"),
+            // Wan 2.2's GGML successors of its MLX-affine `-candle` re-hosts.
+            (
+                WAN22_TI2V_5B_MLX_REPOSITORY,
+                WAN22_TI2V_5B_CANDLE_REPOSITORY,
+            ),
+            (
+                WAN22_T2V_A14B_MLX_REPOSITORY,
+                WAN22_T2V_A14B_CANDLE_REPOSITORY,
+            ),
+            (
+                WAN22_I2V_A14B_MLX_REPOSITORY,
+                WAN22_I2V_A14B_CANDLE_REPOSITORY,
+            ),
+            // Wave 3.
+            (FLUX2_KLEIN_REPOSITORY, "SceneWorks/flux2-klein-9b-candle"),
+            (CHROMA1_HD_REPOSITORY, "SceneWorks/chroma1-hd-candle"),
+            (CHROMA1_BASE_REPOSITORY, "SceneWorks/chroma1-base-candle"),
+            (CHROMA1_FLASH_REPOSITORY, "SceneWorks/chroma1-flash-candle"),
+            (
+                SENSENOVA_U1_8B_REPOSITORY,
+                "SceneWorks/sensenova-u1-8b-candle",
+            ),
+            (
+                SENSENOVA_U1_8B_FAST_REPOSITORY,
+                "SceneWorks/sensenova-u1-8b-fast-candle",
+            ),
+            (
+                SENSENOVA_U1_8B_INFOGRAPHIC_V2_REPOSITORY,
+                "SceneWorks/sensenova-u1-8b-infographic-v2-candle",
+            ),
+            (
+                SENSENOVA_U1_8B_INFOGRAPHIC_V2_FAST_REPOSITORY,
+                "SceneWorks/sensenova-u1-8b-infographic-v2-fast-candle",
+            ),
+            (
+                SENSENOVA_U1_8B_INFOGRAPHIC_V3_REPOSITORY,
+                "SceneWorks/sensenova-u1-8b-infographic-v3-candle",
+            ),
+            (
+                SENSENOVA_U1_8B_INFOGRAPHIC_V3_FAST_REPOSITORY,
+                "SceneWorks/sensenova-u1-8b-infographic-v3-fast-candle",
+            ),
+        ];
+        assert!(WAN22_TI2V_5B_CANDLE_REPOSITORY.ends_with("-candle-ggml"));
+        for (mlx, candle) in twinned {
+            assert!(is_catalog_candle_twin(candle, mlx), "{mlx}");
+            for os in ["windows", "linux"] {
+                for tier in ["q4", "q8"] {
+                    assert_eq!(
+                        host_tier_repository_on(mlx, tier, os),
+                        candle,
+                        "{mlx} {tier}"
+                    );
+                }
+                assert_eq!(host_tier_repository_on(mlx, "bf16", os), mlx, "{mlx} bf16");
+            }
+            for tier in ["q4", "q8", "bf16"] {
+                assert_eq!(host_tier_repository_on(mlx, tier, "macos"), mlx, "{mlx}");
+            }
+        }
+        // An untwinned family keeps its constant on every host and tier.
+        for os in ["macos", "windows", "linux"] {
+            for tier in ["q4", "q8", "bf16"] {
+                assert_eq!(
+                    host_tier_repository_on(Z_IMAGE_REPOSITORY, tier, os),
+                    Z_IMAGE_REPOSITORY
+                );
+            }
+        }
+        assert!(!is_catalog_candle_twin(QWEN_REPOSITORY, MINIMAX_REPOSITORY));
+        assert!(!is_catalog_candle_twin(
+            "SceneWorks/qwen-image-candle",
+            QWEN_EDIT_REPOSITORY
+        ));
+    }
+
+    /// A tier root may sit in the expected MLX re-host or — for a packed tier off-Mac — in its
+    /// catalog Candle twin, never in the twin for a tier it does not serve.
+    #[test]
+    fn a_packed_tier_root_may_bind_the_catalog_twin_off_mac_only() {
+        let revision = "0ea7911bc8d456a264f20dd1b5821ade49ec8d24";
+        let root = |repo: &str, tier: &str| {
+            PathBuf::from(format!(
+                "/cache/models--{}/snapshots/{revision}/{tier}",
+                repo.replace('/', "--")
+            ))
+        };
+        let validate = |repo: &str, tier: &str| {
+            validate_huggingface_snapshot_root(
+                &root(repo, tier),
+                repo,
+                revision,
+                tier,
+                MINIMAX_REPOSITORY,
+            )
+        };
+        assert!(validate(MINIMAX_REPOSITORY, "q4").is_ok());
+        assert!(validate(MINIMAX_REPOSITORY, "bf16").is_ok());
+        assert!(validate(MINIMAX_CANDLE_REPOSITORY, "bf16").is_err());
+        assert_eq!(
+            validate(MINIMAX_CANDLE_REPOSITORY, "q4").is_ok(),
+            std::env::consts::OS != "macos"
+        );
+        assert!(validate(QWEN_REPOSITORY, "q4").is_err());
     }
 }

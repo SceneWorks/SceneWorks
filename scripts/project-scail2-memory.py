@@ -22,6 +22,9 @@ hosted_plan_sha256 from the original hosted plan. No certificate is needed. Such
 may name GPU0 or GPU1 or name no card; a card-free receipt records its most-free card
 under cuda_card_selection. Either card qualifies on the same terms, bound to the card
 UUID and physical index the receipt recorded.
+The Candle six-reference retry binds the original artifact. Project its four
+accepted counts using --recovery-archive and the retry's six from its accepted
+new receipt. Each row retains the verdict and digest of its original source.
 """
 
 import argparse
@@ -488,9 +491,29 @@ def validate_rejected_growth(
         if exit_at_zero:
             dedicated = guard["cuda_attribution"]["wddm_dedicated"]["samples"]
             shared = guard["fit_observation"]["wddm_shared"]["samples"]
-            # Each live poll has an ordered pair of PDH observations, except the final recorded gap.
+            # Each live poll has its ordered pair, including failed reads
+            # before the output marker, except the terminal recorded gap.
+            failed_reads = end.get("failed_reads", [])
+            previous_index = -1
+            for offset, failed in enumerate(failed_reads):
+                index, at = byte_count(failed["next_card_index"]), byte_count(failed["at_ns"])
+                require(
+                    previous_index < index < mark["card_index"]
+                    and (card[index - 1][0] if index else 0) < at < card[index][0]
+                    and len(failed["dedicated"]) == len(failed["shared"]) == 1
+                    and failed["dedicated"] == dedicated[index + offset:index + offset + 1]
+                    and failed["shared"] == shared[index + offset:index + offset + 1],
+                    "unpaired or unlocated WDDM observation on a failed CUDA read",
+                )
+                previous_index = index
+            if "failed_reads" in end:
+                require(
+                    final["at_ns"] - final["read_ns"] <= guard["admission"]["pollMillis"] * 1_000_000
+                    and final["global_used_upper_bytes"] <= max(value for _, value in dedicated),
+                    "terminal missing poll is not bounded by its card read",
+                )
             require(
-                len(dedicated) == len(shared) == zero["card_index"] + len(events) - 1
+                len(dedicated) == len(shared) == zero["card_index"] + len(events) + len(failed_reads) - 1
                 and all(d[0] <= s[0] for d, s in zip(dedicated, shared))
                 and all(s[0] < d[0] for s, d in zip(shared, dedicated[1:])),
                 "incomplete paired WDDM observations before the last live read",
@@ -587,14 +610,14 @@ def validate_post_output_gaps(guard, end, last_used, *, tied_read=False, fresh_g
     if tied_read:
         dedicated, shared = gaps
         require(
-            dedicated["start_ns"] == final["read_ns"]
+            ("failed_reads" in end or dedicated["start_ns"] == final["read_ns"])
             and dedicated["end_ns"] <= shared["start_ns"] <= shared["end_ns"] == final["at_ns"]
             and dedicated["local_filetime_after"] <= shared["local_filetime_before"],
             "synchronous terminal gauge order differs from the original CUDA read",
         )
 
 
-def validate_job_release(guard, claim, basis, *, require_quiet=True):
+def validate_job_release(guard, claim, basis, *, require_quiet=True, original_candle_count_two=False):
     pid = guard["pid"]
     if basis == "owned-job-completion":
         expected = {
@@ -646,23 +669,29 @@ def validate_job_release(guard, claim, basis, *, require_quiet=True):
             and verification.get("diagnostic") == activity,
             "missing original shared GPU0 timing diagnostics",
         )
-    # A quiet card holds no more than its own pre-admission idle memory and has zero
-    # utilization. That level comes only from stable, idle admission samples of this card and
-    # is capped at the driver-context bound (plus the display on GPU1). Without admission
-    # samples a quiet card holds none.
+    # An ordinary complete measurement can use the producer's shared-headroom
+    # profile, where utilization is diagnostic. Exceptional intervals still
+    # require quiet admission and release on this exact card.
     admitted = claim.get("admission_background_activity", {}).get("samples", [])
     idle = [byte_count(s["selected_card"]["used_mib"]) for s in admitted]
+    shared_headroom = (
+        not require_quiet and claim["activity_profile"] == "non-isolated-correctness-headroom"
+    )
     require(
         all(
             byte_count(s["selected_card"]["index"]) == physical
-            and byte_count(s["selected_card"]["utilization_percent"]) == 0
+            and byte_count(s["selected_card"]["utilization_percent"]) <= (100 if shared_headroom else 0)
             for s in admitted
         )
         and (not idle or max(idle) - min(idle) <= IDLE_SPREAD_MIB),
-        "admission samples are not a stable idle reading of this card",
+        "admission samples violate the card identity, stability or activity policy",
     )
+    # Inference's completed_job.quiet_release permits 64 MiB of release
+    # bookkeeping. The exact original Candle count two retained a verified
+    # empty Job and five idle releases after its display usage rose 22 MiB.
+    idle_jitter_mib = 64 if original_candle_count_two and idle else 0
     idle_mib = min(
-        min(idle, default=0),
+        min(idle, default=0) + idle_jitter_mib,
         DRIVER_CONTEXT_IDLE_MIB + DISPLAY_IDLE_ALLOWANCE_MIB.get(claim["device_uuid"], 0),
     )
     for index, sample in enumerate(release, 1):
@@ -704,7 +733,7 @@ def validate_cuda_guard_samples(guard, end, card):
     )
 
 
-def validate_completed_job(guard, claim, summary, basis, pool, card, native_pool):
+def validate_completed_job(guard, claim, summary, basis, pool, card, native_pool, *, original_candle_count_two=False):
     """Verify observed load through output. The final Job release supplies no PID memory sample."""
     end = guard["fit_observation"]["cuda_render_end"]
     mark, events = end["pool"], end["rejected_growth"]
@@ -725,7 +754,7 @@ def validate_completed_job(guard, claim, summary, basis, pool, card, native_pool
         and claim["release_metadata_verification"] == {"status": "verified"},
         "CUDA completion does not identify the released output and selected device",
     )
-    validate_job_release(guard, claim, basis)
+    validate_job_release(guard, claim, basis, original_candle_count_two=original_candle_count_two)
     final = [v for v in events if v["next_card_index"] == len(card)]
     require(
         len(final) == 4
@@ -807,6 +836,7 @@ def windows_device_peak(
     tied_read=False,
     fresh_gpu0=False,
     exit_at_zero=False,
+    original_candle_count_two=False,
 ):
     admission = guard["admission"]
     baseline = byte_count(admission.get("gpuGlobalUsedBaselineBytes"))
@@ -882,7 +912,8 @@ def windows_device_peak(
                 scope is None and rejected and fallback == pool,
                 "conflicting CUDA end-of-render evidence",
             )
-            validate_completed_job(guard, claim, summary, basis, pool, card, native_pool)
+            validate_completed_job(guard, claim, summary, basis, pool, card, native_pool,
+                                   original_candle_count_two=original_candle_count_two)
         elif any(misses) or rejected:
             require(fallback == pool, "output marker differs from native pool fallback")
             if tied_read:
@@ -941,6 +972,23 @@ RECOVERED_SIX = {
     "archive_sha256": "83985597d8d0cf2399b2311c1f1d737058cc1c1530b1a53fce6c79faee123969",
     "receipt_sha256": "750313a3cdb89dd4a0e4e49b31935949301b309fe9410f2bf0ce47cb4628575f",
 }
+
+
+CANDLE_SIX_RETRY_OF = {
+    "run_id": "46197060356", "run_attempt": "1", "artifact_id": "15286332977",
+    "inference_revision": "d7f6cbabb41cccb1718d898dc7620248d168dffc",
+    "plan_sha256": "62a1f9c693af7e4b2fe8e9d33f67ab16984fb2f1d13e4d6a4919e596dd00558c",
+    "archive_sha256": "00cd66b88d1b79532ad28949c4d8ad61eb8392489cc863215fc22337e8a758f2",
+    "receipt_sha256": "8ad25202a879d59fd8144589b808c150652fb0d4c3c54905d9b12a4c1c05db57",
+}
+CANDLE_RETRY_CARD = "GPU-e4b79931-7be6-f216-460a-f5405cfafffe"
+CANDLE_RETRY_SNAPSHOT = {
+    "repository": "SceneWorks/scail2-candle",
+    "revision": "b091ec1e6b8e528b55707d4dc88c4f49a4c1ae6e",
+    "subfolder": "q4",
+}
+CANDLE_RETRY_PROBE = "b8a2f8ee8ebd48f9e24b6641ab2a0320ba66862020c15ba075aa67ec10758d95"
+CANDLE_Q4_ARTIFACT = "07b97210d192459c6e29a60810a9611b29c4794532b8f160853ba871631fac19"
 
 
 FOUR_COUNT_CAPTURE = {
@@ -1048,7 +1096,7 @@ def recovered_row(receipt, review, certificate_path, archive_path):
     return certificate["candidate_row_pending_physical_review"]
 
 
-def validate_fresh_gpu0_plan(receipt, review, guard, record, *, five_count=False):
+def validate_fresh_gpu0_plan(receipt, review, guard, record, *, five_count=False, candle_original=False):
     """Match the hosted five-count owned-Job plan and the original verdict for every count.
 
     The plan may name GPU0, name another registered card, or name none (card-free selection)."""
@@ -1062,12 +1110,31 @@ def validate_fresh_gpu0_plan(receipt, review, guard, record, *, five_count=False
     # 70d4d02ac74e5c0a9994b5728c4950df050c652bc47263fe3164ea6cbb601722.
     request_digest = "d28931338bf5350e2e408106562af9bc01a072f09f22ee0e857a1849ace0c90c"
     named = request["policy"].get("cudaDeviceUuid")
+    focused = "retry_of" in contract
+    base_request = request
+    if focused or candle_original:
+        require(
+            receipt["hardware"]["uuid"] == CANDLE_RETRY_CARD
+            and contract["hub_snapshots"] == {"SCAIL_PLURAL_Q4": CANDLE_RETRY_SNAPSHOT}
+            and contract["fixture_module_sha256"] == CANDLE_RETRY_PROBE
+            and record["native"]["axes"]["artifact_sha256"] == CANDLE_Q4_ARTIFACT,
+            "Candle retry or original differs from the pinned q4 execution",
+        )
+    if focused:
+        require(
+            contract["retry_of"] == CANDLE_SIX_RETRY_OF
+            and request["retry"] == "candle-twin-six"
+            and review["references"] == 6
+            and named == CANDLE_RETRY_CARD,
+            "retry does not bind the original Candle campaign",
+        )
+        base_request = {k: v for k, v in request.items() if k != "retry"}
     card_free = dict(
-        request, policy={k: v for k, v in request["policy"].items() if k != "cudaDeviceUuid"}
+        base_request, policy={k: v for k, v in request["policy"].items() if k != "cudaDeviceUuid"}
     )
 
     def original_verdict(count, item):
-        if five_count and count == "3":
+        if (five_count and count == "3") or (candle_original and count == "6"):
             return (
                 item["accepted"] is False
                 and item.get("telemetry_failure") == "incomplete_wddm_samples"
@@ -1082,14 +1149,14 @@ def validate_fresh_gpu0_plan(receipt, review, guard, record, *, five_count=False
     require(
         contract.get("cuda_completion") == "supervisor-owned-windows-job"
         and contract["backend"] == "candle-cuda"
-        and contract["counts"] == [6, 2, 3, 4, 5]
+        and contract["counts"] == ([6] if focused else [6, 2, 3, 4, 5])
         and "recovered_six" not in contract
         and request == contract["request"]
         and sha256(encode(card_free) + b"\n") == request_digest
         and (named is None) == ("cuda_card_selection" in contract)
         and (named is None or named in REGISTERED_CUDA_CARDS)
         and review.get("hosted_plan_sha256") == sha256(encode(contract))
-        and receipt["accepted"] is (not five_count)
+        and receipt["accepted"] is (not (five_count or candle_original))
         and set(receipt["counts"]) == {str(count) for count in contract["counts"]}
         and all(original_verdict(count, item) for count, item in receipt["counts"].items()),
         "fresh capture differs from the complete accepted hosted owned-Job plan",
@@ -1146,9 +1213,13 @@ def project(receipt_path, review_path, *, certificate_path=None, archive_path=No
         str(review["artifact_id"]) == FOUR_COUNT_CAPTURE["artifact_id"]
         or review["receipt_sha256"] == FOUR_COUNT_CAPTURE["receipt_sha256"]
     )
-    recovery = not partial and (certificate_path is not None or archive_path is not None)
+    candle_original = (
+        str(review["artifact_id"]) == CANDLE_SIX_RETRY_OF["artifact_id"]
+        or review["receipt_sha256"] == CANDLE_SIX_RETRY_OF["receipt_sha256"]
+    )
+    recovery = not (partial or candle_original) and (certificate_path is not None or archive_path is not None)
     require(
-        (receipt["accepted"] is True or recovery or partial)
+        (receipt["accepted"] is True or recovery or partial or candle_original)
         and receipt["contract"]["protocol"] == "scail2-plural-fit-v1",
         "incomplete or unrelated campaign",
     )
@@ -1193,6 +1264,21 @@ def project(receipt_path, review_path, *, certificate_path=None, archive_path=No
     )
     if partial:
         row = partial_count_row(receipt, review, archive_path, certificate_path, five_count=five_count)
+    elif candle_original:
+        pin = CANDLE_SIX_RETRY_OF
+        require(
+            archive_path is not None and sha256(archive_path.read_bytes()) == pin["archive_sha256"]
+            and certificate_path is None and "recovery_certificate_sha256" not in review
+            and all(str(review[k]) == pin[k] for k in ("artifact_id", "receipt_sha256", "run_id", "run_attempt"))
+            and receipt["contract"]["head"] == pin["inference_revision"]
+            and review["hosted_plan_sha256"] == pin["plan_sha256"]
+            and review["references"] in range(2, 6)
+            and receipt["failure"] == "incomplete owned WDDM poll series"
+            and not receipt.get("log_errors")
+            and record["accepted"] is True,
+            "original Candle evidence does not match an accepted count in the pinned archive",
+        )
+        row = record["candidate_row_pending_physical_review"]
     elif recovery:
         row = recovered_row(receipt, review, certificate_path, archive_path)
     else:
@@ -1227,7 +1313,7 @@ def project(receipt_path, review_path, *, certificate_path=None, archive_path=No
             and str(hw["index"]) == str(registered_card_index(hw["uuid"])),
             "expected an ordinary Windows capture on a registered card",
         )
-        validate_fresh_gpu0_plan(receipt, review, guard, record, five_count=five_count)
+        validate_fresh_gpu0_plan(receipt, review, guard, record, five_count=five_count, candle_original=candle_original)
     if row["platform"] == "macos":
         require(
             (row["device"], row["runtime"]) == (hw["chip"], hw["os_build"])
@@ -1421,7 +1507,11 @@ def project(receipt_path, review_path, *, certificate_path=None, archive_path=No
                     completion=completion,
                     tied_read=tied_read,
                     fresh_gpu0=fresh_gpu0,
-                    exit_at_zero=five_count and count == 3,
+                    original_candle_count_two=candle_original and count == 2,
+                    exit_at_zero=(five_count and count == 3) or (
+                        fresh_gpu0 and tied_read and "failed_reads" in end
+                        and end["zero"]["before"] == "live" and end["zero"]["after"] == "exited_empty"
+                    ),
                 ),
                 admission["childGpuCapBytes"],
             ),
@@ -1481,7 +1571,7 @@ def project(receipt_path, review_path, *, certificate_path=None, archive_path=No
         "receipt_sha256": review["receipt_sha256"],
         "guard_policy_sha256": admission["policySha256"],
         "accepted": receipt["accepted"],
-        **({"count_accepted": record["accepted"]} if partial else {}),
+        **({"count_accepted": record["accepted"]} if partial or candle_original else {}),
         **(
             {"recovery_certificate_sha256": review["recovery_certificate_sha256"]}
             if recovery or (partial and not record["accepted"])

@@ -2495,6 +2495,28 @@ describe("ModelManagerScreen model & LoRA delete confirms (sc-12068)", () => {
     }
   });
 
+  it("shows a retired user checkpoint with only its cleanup action", async () => {
+    await render({
+      models: [{
+        id: "customer_mage_checkpoint",
+        name: "Customer Mage Checkpoint",
+        type: "image",
+        family: "mage-flow",
+        installState: "installed",
+        cacheState: "complete",
+        platformCleanupOnly: true,
+        retiredCleanupOnly: true,
+        usable: false,
+        downloadable: false,
+        removable: true,
+      }],
+    });
+    await selectTab(container, "Image Models");
+    const card = container.querySelector(".model-card");
+    expect(card?.textContent).toContain("This model is retired.");
+    expect([...card.querySelectorAll("button")].map((button) => button.textContent)).toEqual(["Delete"]);
+  });
+
   it("confirms a model delete via appConfirm (danger) and removes it when accepted", async () => {
     appConfirmMock.mockReset();
     appConfirmMock.mockResolvedValue(true);
@@ -2827,7 +2849,7 @@ describe("ModelManagerScreen LoRA declared adapter metadata (sc-14057)", () => {
       .find((row) => row.querySelector("strong")?.textContent === name)
       ?.querySelector("small")?.textContent ?? "";
 
-  it("shows the declared network type, rank and alpha for a Mage-Flow adapter", async () => {
+  it("shows the declared network type, rank and alpha for a saved adapter from the retired Mage-Flow family", async () => {
     await render([
       {
         id: "mage_flow_my_style",

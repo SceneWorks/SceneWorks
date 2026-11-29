@@ -398,6 +398,11 @@ impl UnsupportedReason {
     }
 }
 
+fn retired_image_reason(model: &str) -> Option<UnsupportedReason> {
+    crate::model_family::retired_image_detail(model)
+        .map(|detail| UnsupportedReason::new(Some(model), "retired model", &detail, None))
+}
+
 /// SW-6132: an image or video job that opted in to a lossy attention kernel
 /// (`advanced.lossyAttention`) is a native MLX gap for every model: the INT8 QK and Sol-Attn kernels
 /// exist only in the candle (CUDA) runtime, and the MLX worker never claims such a job.
@@ -432,13 +437,19 @@ pub(crate) fn lossy_attention_mlx_gap(job: &JobSnapshot) -> Option<UnsupportedRe
 /// `mlx_unsupported`, and the set of `Err`s IS the port-or-drop roadmap. Consistent with
 /// routing by construction — anything `job_is_any_mlx_eligible` accepts is `Ok`.
 pub fn mac_rust_supported(job: &JobSnapshot) -> Result<(), UnsupportedReason> {
+    let model = job.payload.get("model").and_then(Value::as_str);
+    if let Some(reason) = model
+        .filter(|_| matches!(job.job_type, JobType::ImageGenerate | JobType::ImageEdit))
+        .and_then(retired_image_reason)
+    {
+        return Err(reason);
+    }
     if let Some(gap) = lossy_attention_mlx_gap(job) {
         return Err(gap);
     }
     if job_is_any_mlx_eligible(job) {
         return Ok(());
     }
-    let model = job.payload.get("model").and_then(Value::as_str);
     match job.job_type {
         // In-process macOS job types with native implementations: MLX-agnostic metadata/utility
         // work + ffmpeg, plus prompt refine — now served by the native MLX `prompt_refine` TextLlm
@@ -793,6 +804,9 @@ pub(crate) fn classify_candle_image_gap(payload: &Map<String, Value>) -> Unsuppo
     let Some(model) = payload.get("model").and_then(Value::as_str) else {
         return UnsupportedReason::new(None, "image generation", "no model specified.", None);
     };
+    if let Some(reason) = retired_image_reason(model) {
+        return reason;
+    }
     let refusals = candle_image_refusals(model, payload);
     let Some(&cause) = refusals.first() else {
         // No check in the candle image gate refuses this payload, so nothing here can name a gap.
@@ -1193,6 +1207,9 @@ pub(crate) fn classify_image_gap(payload: &Map<String, Value>) -> UnsupportedRea
     let Some(model) = payload.get("model").and_then(Value::as_str) else {
         return UnsupportedReason::new(None, "image generation", "no model specified.", None);
     };
+    if let Some(reason) = retired_image_reason(model) {
+        return reason;
+    }
     if !MLX_ROUTED_MODELS.contains(&model) {
         // No whole-model legacy-only image family remains: every one was ported to MLX and moved
         // into `MLX_ROUTED_MODELS`, so anything reaching here is an unported model with no port

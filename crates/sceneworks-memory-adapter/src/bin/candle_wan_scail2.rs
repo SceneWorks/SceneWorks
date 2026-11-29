@@ -1016,17 +1016,25 @@ mod tests {
         let root = if tier == "bf16" {
             fixture_snapshot_root(&temporary.root, WanI2vBackend::Candle, arm.route.unwrap())
         } else {
-            let revision = if arm.provider == WAN_T2V_A14B_ID {
-                "da1909b66b360e1ea8cdeb3e39e40dca172cfa32"
+            // The engine's own packed-tier repository policy row (the MLX-affine `-candle` re-host
+            // at its pin). SW-7285 points the catalog and this arm's measurement target at the GGML
+            // successor (`arm.packed.repository`), which the engine admits ALONGSIDE this row from
+            // SceneWorks/inference#1536; this receipt test exercises the row every pin admits.
+            let (repository, revision) = if arm.provider == WAN_T2V_A14B_ID {
+                (
+                    "SceneWorks/wan2.2-t2v-a14b-candle",
+                    "da1909b66b360e1ea8cdeb3e39e40dca172cfa32",
+                )
             } else {
-                "d01bf1ea995c01a5bc545cefb977a320c9cb9fd0"
+                (
+                    "SceneWorks/wan2.2-i2v-a14b-candle",
+                    "d01bf1ea995c01a5bc545cefb977a320c9cb9fd0",
+                )
             };
+            assert!(arm.packed.repository.starts_with(repository));
             temporary
                 .root
-                .join(format!(
-                    "models--{}",
-                    arm.packed.repository.replace('/', "--")
-                ))
+                .join(format!("models--{}", repository.replace('/', "--")))
                 .join("snapshots")
                 .join(revision)
                 .join(tier)

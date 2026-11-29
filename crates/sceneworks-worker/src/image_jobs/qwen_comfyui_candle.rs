@@ -266,10 +266,18 @@ fn resolve_qwen_comfyui_snapshot_dir(settings: &Settings) -> WorkerResult<PathBu
 
 /// The first fully-present `SceneWorks/qwen-image-mlx` tier, or `None`.
 fn qwen_comfyui_snapshot_dir(settings: &Settings) -> Option<PathBuf> {
-    let root = huggingface_snapshot_dir(&settings.data_dir, QWEN_COMFYUI_SNAPSHOT_REPO)?;
+    // SW-7285: a packed tier the catalog platform-splits onto a Candle twin is probed in the twin
+    // snapshot this OS installs; bf16 (and every tier of an untwinned family) in `QWEN_COMFYUI_SNAPSHOT_REPO`.
+    let roots = crate::platform_tier_roots::TierRoots::for_builtin(
+        &settings.data_dir,
+        "qwen_image",
+        crate::platform_tier_roots::worker_os(),
+        QWEN_COMFYUI_SNAPSHOT_REPO,
+        huggingface_snapshot_dir(&settings.data_dir, QWEN_COMFYUI_SNAPSHOT_REPO),
+    );
     QWEN_COMFYUI_SNAPSHOT_TIERS
         .iter()
-        .map(|tier| root.join(tier))
+        .filter_map(|tier| roots.dir(tier, tier))
         .find(|dir| {
             dir.join("text_encoder").is_dir()
                 && dir.join("vae").is_dir()

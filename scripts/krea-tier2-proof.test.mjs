@@ -6,6 +6,7 @@ import { tmpdir } from "node:os";
 import path from "node:path";
 import test from "node:test";
 import { sha256 } from "./lib/file-sha256.mjs";
+import { stripJsoncComments } from "./lib/jsonc.mjs";
 import { dispatchOptions, exitCodeFor, planRoutes, readCatalog, readPatternEvidence, resolveConfig } from "./tier2-ab.mjs";
 import {
   KREA_APPLE_RAW_PROJECTOR, KREA_LINKED_SOURCE_REPAIR_REVISION, appleRawBaselineCargoEnv, appleRawProjectorReceipt, bindKreaAppleRawProjector,
@@ -14,7 +15,7 @@ import {
 import {
   KREA_SUITE, KREA_BASE_APP, KREA_BASE_ENGINE, KREA_RAW_ADAPTER, KREA_RAW_LORA, CHECKPOINT, LINKED_MODEL, assertKreaEvents,
   assertKreaImportStamp, assertKreaEnhancementRefused, assertKreaOutput, assertKreaRawAdapterFactors, importKreaRawAdapter, kreaRoutes,
-  kreaAssetInventory, kreaExpectedStepEvents, kreaPerformance, kreaRawOutputDiagnostics, kreaSnapshotFile, openKreaEvents, priceKreaAssets, stageKreaAssets,
+  kreaAssetInventory, kreaExpectedStepEvents, kreaPerformance, kreaRawOutputDiagnostics, kreaRawSource, kreaRawSources, kreaSnapshotFile, openKreaEvents, priceKreaAssets, stageKreaAssets,
 } from "./krea-tier2-proof.mjs";
 
 const HEAD = "1".repeat(40);
@@ -61,7 +62,7 @@ test("Krea candidate fingerprints must belong to one exact reviewed source set",
 test("the current Krea linked-source checkout matches the reviewed candidate", async () => {
   const source = await Promise.all(LINKED_SOURCE_FILES.map((file) => readFile(new URL(`../${file}`, import.meta.url), "utf8")));
   const fingerprints = source.map((bytes) => sha256(bytes.replaceAll("\r\n", "\n")));
-  assert.equal(reviewedKreaLinkedSourceCandidate(fingerprints), "ae6b15093e4bdb7f41c69b2ce44d534f0165f580");
+  assert.equal(reviewedKreaLinkedSourceCandidate(fingerprints), "730a53b79502012d37738af5663a74944f5d07e2");
   for (let i = 0; i < fingerprints.length; i++) {
     assert.throws(() => reviewedKreaLinkedSourceCandidate(fingerprints.with(i, "0".repeat(64))), /one reviewed source set/);
   }
@@ -275,6 +276,82 @@ test("pinned inventory preserves the Raw q4 tier, exact adapter and linked BF16 
   changed.find((model) => model.id === "krea_2_raw").downloads.find((row) => row.variant === "q4").revision = "1".repeat(40);
   const drifted = await planRoutes({ routes: [RAW], hubs: ["/missing"], baseCatalog: changed, headCatalog: changed, platform: "darwin", evidence });
   assert.match(drifted[0].skipReason, /exact krea_2_raw snapshot/);
+});
+
+// The REAL frozen baseline catalog (KREA_BASE_APP), read from Git: check.yml's parity-scaffold and
+// publish-runpod.yml fetch that one commit at depth 1 for exactly this suite.
+function frozenBaselineCatalog() {
+  const shown = spawnSync("git", ["show", `${KREA_BASE_APP}:config/manifests/builtin.models.jsonc`], {
+    cwd: new URL("..", import.meta.url), encoding: "utf8", maxBuffer: 64 * 1024 * 1024,
+  });
+  assert.equal(shown.status, 0, `the frozen Krea baseline ${KREA_BASE_APP} must be present (git fetch --depth=1 origin ${KREA_BASE_APP}): ${shown.stderr}`);
+  return JSON.parse(stripJsoncComments(shown.stdout)).models;
+}
+// Every selector present, so the planner reaches its ready decision without weights on disk.
+const presentFs = { stat: async () => ({ isFile: () => true, isDirectory: () => false, size: 1 }), readdir: async () => [] };
+
+// SW-7285 (PR #3542 review): the candidate's CUDA arm installs the Raw q4 tier from the
+// Candle-native GGML twin, the frozen baseline's from the MLX re-host its catalog still names.
+// Each arm stages and binds its own snapshot; macOS installs the MLX re-host on both.
+test("the CUDA Raw route stages each arm's own q4 snapshot against the real frozen baseline", async () => {
+  const evidence = await readPatternEvidence(".");
+  const head = await readCatalog(".");
+  const base = frozenBaselineCatalog();
+  const mlx = { repo: "SceneWorks/krea-2-raw-mlx", revision: "b88090c79762ba34b1de23a892da239eb76962e4" };
+  const twin = { repo: "SceneWorks/krea-2-raw-candle", revision: "9c623a2cb4bca8f9e21e1f0f2406d15320e918a6" };
+  const key = ({ repo, revision }) => `${repo}@${revision}`;
+  assert.deepEqual(kreaRawSource("cuda"), twin);
+  assert.deepEqual(kreaRawSource("mlx"), mlx);
+  assert.deepEqual(kreaRawSources("cuda"), { base: mlx, head: twin });
+  assert.deepEqual(kreaRawSources("mlx"), { base: mlx, head: mlx });
+
+  // The reviewer's reproduction: the frozen baseline's Windows Raw row is the MLX re-host.
+  const baseRaw = base.find((model) => model.id === "krea_2_raw").downloads.filter((row) => row.variant === "q4");
+  assert.ok(baseRaw.length && baseRaw.every((row) => key(row) === key(mlx)), "frozen baseline names only the MLX q4");
+
+  const [cudaRaw, cudaHires] = kreaRoutes("cuda");
+  const inventory = kreaAssetInventory(evidence, [cudaRaw, cudaHires]);
+  const tierFiles = (source) => inventory.filter((item) => key(item) === key(source)).map((item) => item.file).sort();
+  assert.ok(tierFiles(mlx).some((file) => /^q4\/transformer\/.*\.safetensors$/.test(file)), "CUDA stages the baseline arm's MLX q4");
+  assert.deepEqual(tierFiles(twin), tierFiles(mlx), "the twin mirrors the MLX tier tree file for file");
+  const macInventory = kreaAssetInventory(evidence, [RAW, HIRES]);
+  assert.equal(macInventory.length, 23);
+  assert.equal(inventory.length, macInventory.length + tierFiles(twin).length, "CUDA adds exactly the twin tier");
+  assert.ok(macInventory.every((item) => item.repo !== twin.repo), "macOS never stages the twin");
+
+  const plan = async (route, baseCatalog, headCatalog, platform, fs = presentFs) =>
+    (await planRoutes({ routes: [route], hubs: [platform === "win32" ? "Z:\\sw7285-hub" : "/sw7285-hub"], baseCatalog, headCatalog, platform, fs, evidence }))[0];
+
+  const raw = await plan(cudaRaw, base, head, "win32");
+  assert.equal(raw.status, "ready", JSON.stringify(raw.skipReason));
+  assert.deepEqual(raw.rows.weights, { base: key(mlx), head: key(twin) });
+  for (const source of [mlx, twin]) {
+    assert.ok(raw.rows.required.some((row) => key(row) === key(source) && /^q4\/transformer\//.test(row.file)), `${source.repo} is required in the hub`);
+  }
+  const missing = (await planRoutes({ routes: [cudaRaw], hubs: ["Z:\\sw7285-missing-hub"], baseCatalog: base, headCatalog: head, platform: "win32", evidence }))[0];
+  assert.equal(missing.status, "skipped");
+  assert.match(missing.skipReason, /weights absent/, "an empty hub is a presence skip, never a catalog refusal");
+
+  // The Hires companion is one snapshot on both arms of the real baseline.
+  const hires = await plan(cudaHires, base, head, "win32");
+  assert.equal(hires.status, "ready", JSON.stringify(hires.skipReason));
+  assert.equal(hires.rows.weights.base, hires.rows.weights.head);
+
+  // macOS: both arms bind the MLX re-host, so the hub needs it once.
+  const macRaw = await plan(RAW, base, head, "darwin");
+  assert.equal(macRaw.status, "ready", JSON.stringify(macRaw.skipReason));
+  assert.deepEqual(macRaw.rows.weights, { base: key(mlx), head: key(mlx) });
+  assert.ok(macRaw.rows.required.every((row) => row.repo !== twin.repo));
+
+  // Each arm is still bound EXACTLY: a moved baseline row, a head naming the MLX q4 on CUDA, or a
+  // head row whose tier tree changed beyond its identity all refuse.
+  const movedBase = structuredClone(base);
+  for (const row of movedBase.find((model) => model.id === "krea_2_raw").downloads) if (row.variant === "q4") row.revision = "1".repeat(40);
+  assert.match((await plan(cudaRaw, movedBase, head, "win32")).skipReason, /base public catalog no longer binds the exact krea_2_raw snapshot/);
+  assert.match((await plan(cudaRaw, base, base, "win32")).skipReason, /head public catalog no longer binds the exact krea_2_raw snapshot/);
+  const reshaped = structuredClone(head);
+  for (const row of reshaped.find((model) => model.id === "krea_2_raw").downloads) if (row.repo === twin.repo) row.files = [...row.files, "extra/*"];
+  assert.match((await plan(cudaRaw, base, reshaped, "win32")).skipReason, /differ between base and head beyond the artifact identity/);
 });
 
 test("Darkbrush factors must be complete PEFT pairs and cannot include a merge-only bias", () => {

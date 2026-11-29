@@ -84,7 +84,6 @@ fn inputs(width: u32, height: u32, count: u32) -> MlxRequestInputs {
         count,
         mode: "image_generation".to_owned(),
         overlay: None,
-        adapter_count: 0,
         has_reference: false,
         reference_count: 0,
         use_pid: false,
