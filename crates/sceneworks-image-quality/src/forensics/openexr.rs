@@ -1,18 +1,21 @@
-use std::io::Cursor;
+use std::io::{Read, Seek};
 
 use exr::{
-    image::read::{image::ReadLayers, layers::ReadChannels, read},
+    image::read::{
+        image::ReadLayers, layers::ReadChannels, read, specific_channels::ReadSpecificChannel,
+    },
     math::Vec2,
+    meta::attribute::Text,
 };
 use image::{
     error::{DecodingError, ImageFormatHint, LimitError, LimitErrorKind},
     ImageError, ImageFormat, ImageResult, Rgb, RgbImage,
 };
 
-use super::{composite_on_gray, SOURCE_LIMITS};
+use super::{composite_on_gray, MAX_SOURCE_BYTES, SOURCE_LIMITS};
 
-pub(super) fn decode(bytes: &[u8]) -> ImageResult<RgbImage> {
-    let reader = exr::block::read(Cursor::new(bytes), false).map_err(decode_error)?;
+pub(super) fn decode(source: impl Read + Seek) -> ImageResult<RgbImage> {
+    let reader = exr::block::read(source, false).map_err(decode_error)?;
     let first = reader
         .headers()
         .first()
@@ -30,42 +33,75 @@ pub(super) fn decode(bytes: &[u8]) -> ImageResult<RgbImage> {
                     .saturating_mul(header.channels.bytes_per_pixel as u64),
             )
             .saturating_add((header.chunk_count as u64).saturating_mul(8));
-        if total_bytes > SOURCE_LIMITS.max_alloc {
+        // EXR processes these expanded samples block by block, rather than allocating them
+        // together. Allow four float channels at the full 64 Mi-pixel envelope plus offsets.
+        if total_bytes > MAX_SOURCE_BYTES as u64 {
             return Err(ImageError::Limits(LimitError::from_kind(
                 LimitErrorKind::InsufficientMemory,
             )));
         }
     }
 
-    let decoded = read()
-        .no_deep_data()
-        .largest_resolution_level()
-        .rgba_channels(
-            |size, _| RgbImage::new(size.width() as u32, size.height() as u32),
-            |pixels, position, (r, g, b, a): (f32, f32, f32, f32)| {
-                // OpenEXR RGB is scene-linear and conventionally premultiplied. Convert to an
-                // 8-bit display raster with the fixed per-channel Reinhard/sRGB curve used for
-                // EXR previews, ignoring optional color and exposure metadata.
-                let alpha = a.clamp(0.0, 1.0);
-                let pixel = if alpha > 0.0 {
-                    let rgb = [r, g, b].map(|sample| display_sample(sample / alpha));
-                    composite_on_gray(rgb, (255.0 * alpha + 0.5) as u8)
-                } else {
-                    Rgb([128; 3])
-                };
-                pixels.put_pixel(position.x() as u32, position.y() as u32, pixel);
-            },
-        )
-        .first_valid_layer()
-        .all_attributes()
-        .non_parallel()
-        .from_chunks(reader)
-        .map_err(decode_error)?;
-
-    let layer = decoded.layer_data;
-    let data = layer.channel_data.pixels;
-    let offset_x = i64::from(layer.attributes.layer_position.x()) - i64::from(display.position.x());
-    let offset_y = i64::from(layer.attributes.layer_position.y()) - i64::from(display.position.y());
+    let rgb = ["R", "G", "B"].map(Text::from);
+    let has_color = reader.headers().iter().any(|header| {
+        !header.deep
+            && rgb
+                .iter()
+                .all(|name| header.channels.find_index_of_channel(name).is_some())
+    });
+    let largest = read().no_deep_data().largest_resolution_level();
+    let (data, position) = if has_color {
+        let layer = largest
+            .rgba_channels(
+                |size, _| RgbImage::new(size.width() as u32, size.height() as u32),
+                |pixels, position, (r, g, b, a): (f32, f32, f32, f32)| {
+                    write_pixel(pixels, position, [r, g, b], a);
+                },
+            )
+            .first_valid_layer()
+            .all_attributes()
+            .non_parallel()
+            .from_chunks(reader)
+            .map_err(decode_error)?
+            .layer_data;
+        (layer.channel_data.pixels, layer.attributes.layer_position)
+    } else {
+        let y = Text::from("Y");
+        let alternate_chroma = ["RY", "BY"].map(Text::from);
+        if reader
+            .headers()
+            .iter()
+            .find(|header| !header.deep && header.channels.find_index_of_channel(&y).is_some())
+            .is_some_and(|header| {
+                alternate_chroma
+                    .iter()
+                    .any(|name| header.channels.find_index_of_channel(name).is_some())
+            })
+        {
+            return Err(decode_error(
+                "OpenEXR luminance/chroma channels are unsupported",
+            ));
+        }
+        let layer = largest
+            .specific_channels()
+            .required("Y")
+            .optional("A", 1.0_f32)
+            .collect_pixels(
+                |size, _| RgbImage::new(size.width() as u32, size.height() as u32),
+                |pixels, position, (y, a): (f32, f32)| {
+                    write_pixel(pixels, position, [y; 3], a);
+                },
+            )
+            .first_valid_layer()
+            .all_attributes()
+            .non_parallel()
+            .from_chunks(reader)
+            .map_err(decode_error)?
+            .layer_data;
+        (layer.channel_data.pixels, layer.attributes.layer_position)
+    };
+    let offset_x = i64::from(position.x()) - i64::from(display.position.x());
+    let offset_y = i64::from(position.y()) - i64::from(display.position.y());
     if (offset_x, offset_y) == (0, 0) && data.dimensions() == (width, height) {
         return Ok(data);
     }
@@ -95,6 +131,19 @@ fn check_window(size: Vec2<usize>) -> ImageResult<(u32, u32)> {
         )));
     }
     Ok((width as u32, height as u32))
+}
+
+fn write_pixel(pixels: &mut RgbImage, position: Vec2<usize>, samples: [f32; 3], alpha: f32) {
+    // OpenEXR is scene-linear and conventionally premultiplied. Apply the same fixed per-channel
+    // Reinhard/sRGB curve used for EXR previews, ignoring optional color and exposure metadata.
+    let alpha = alpha.clamp(0.0, 1.0);
+    let pixel = if alpha > 0.0 {
+        let rgb = samples.map(|sample| display_sample(sample / alpha));
+        composite_on_gray(rgb, (255.0 * alpha + 0.5) as u8)
+    } else {
+        Rgb([128; 3])
+    };
+    pixels.put_pixel(position.x() as u32, position.y() as u32, pixel);
 }
 
 fn display_sample(linear: f32) -> u8 {

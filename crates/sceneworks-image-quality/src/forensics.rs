@@ -1,31 +1,43 @@
 //! Pixel diagnostics for AI image analysis. The classifier can consume the original-resolution
 //! raster through [`ForensicSource::pixels`], independently of the diagnostics and source format.
 
-use std::borrow::Cow;
+use std::{
+    borrow::Cow,
+    fs::File,
+    io::{self, BufRead, BufReader, BufWriter, Cursor, Seek, Write},
+};
 
 use image::{
     codecs::jpeg::JpegEncoder,
+    error::{LimitError, LimitErrorKind},
     imageops::{self, FilterType},
-    DynamicImage, GrayImage, ImageFormat, ImageResult, Luma, Rgb, RgbImage, Rgba, RgbaImage,
+    DynamicImage, GenericImageView, GrayImage, ImageDecoder, ImageError, ImageFormat, ImageReader,
+    ImageResult, Limits, Luma, Rgb, RgbImage, Rgba, RgbaImage,
 };
 use rustfft::{num_complex::Complex, FftPlannerScalar};
 use sceneworks_core::{
-    image_decode::{decode_image_bounded, ImageDecodeLimits},
+    image_decode::ImageDecodeLimits,
     media_convert::{sniff_image_kind, ImageKind},
 };
 
 mod heif;
+mod heif_grid;
 mod openexr;
+mod source_file;
 
-/// Maximum original encoded size accepted for analysis. Callers can use this to bound reads.
-pub const MAX_SOURCE_BYTES: usize = 64 * 1024 * 1024;
+// The same pixel envelope used by the upscaler and OpenEXR preview.
+const MAX_SOURCE_PIXELS: u64 = 64 * 1024 * 1024;
+
+/// Encoded source ceiling, allowing an uncompressed 8K RGBA32F EXR and its container framing.
+pub const MAX_SOURCE_BYTES: usize = 17 * MAX_SOURCE_PIXELS as usize;
 
 const SOURCE_LIMITS: ImageDecodeLimits = ImageDecodeLimits {
     max_bytes: MAX_SOURCE_BYTES,
     max_width: 16_384,
     max_height: 16_384,
-    max_pixels: 24_000_000,
-    max_alloc: 256 * 1024 * 1024,
+    max_pixels: MAX_SOURCE_PIXELS,
+    // A 16-bit RGBA raster may occupy 512 MiB. Leave the codec 128 MiB of headroom.
+    max_alloc: 10 * MAX_SOURCE_PIXELS,
     catalog_formats_only: false,
 };
 const MAX_DIAGNOSTIC_EDGE: u32 = 1024;
@@ -40,41 +52,69 @@ pub struct ForensicSource {
 
 impl ForensicSource {
     /// Decode source bytes by signature into the stored raster's coordinate system. Accepts PNG,
-    /// JPEG, WebP, BMP, TIFF, GIF (the first raster for multi-frame files), flat RGB OpenEXR,
-    /// and AVIF/HEIC/HEIF when the host FFmpeg supports those codecs. EXIF, including
+    /// JPEG, WebP, BMP, TIFF, GIF (the first raster for multi-frame files), flat RGB or
+    /// luminance OpenEXR, and AVIF/HEIC/HEIF when the host FFmpeg supports those codecs. EXIF, including
     /// orientation, is ignored.
     ///
-    /// Refuses sources over 64 MiB encoded, 16,384 pixels on either axis, or 24 million pixels.
+    /// Refuses sources over [`MAX_SOURCE_BYTES`] encoded, 16,384 pixels on either axis, or 64 Mi
+    /// pixels.
     /// Alpha is composited onto a fixed neutral gray in the decoded sample space. This preserves
     /// positions, makes transparency independent of the viewer background, and avoids exposing
     /// hidden color behind fully transparent pixels.
     pub fn decode(bytes: &[u8]) -> ImageResult<Self> {
-        if !bytes.is_empty() && bytes.len() <= MAX_SOURCE_BYTES {
-            // Scan compatible brands as well as the major brand for AVIF/HEIF. These formats
-            // use the original-raster policy rather than the general import transcoders.
-            let header = &bytes[..bytes.len().min(4096)];
-            match sniff_image_kind(header) {
-                Some(ImageKind::OpenExr) => {
-                    return Ok(Self {
-                        pixels: openexr::decode(bytes)?,
-                        is_jpeg: false,
-                    });
-                }
-                Some(kind @ (ImageKind::Avif | ImageKind::Heif)) => {
-                    return Ok(Self {
-                        pixels: rgb8(heif::decode(bytes, kind)?),
-                        is_jpeg: false,
-                    });
-                }
-                _ => {}
+        Self::decode_reader(Cursor::new(bytes), bytes.len(), Some(bytes))
+    }
+
+    /// Decode an already-open source. Native codecs and OpenEXR read from the file directly.
+    /// The stream ends at the file length observed here, regardless of concurrent file growth.
+    pub fn decode_file(file: File) -> ImageResult<Self> {
+        let file = source_file::SourceFile::new(file, MAX_SOURCE_BYTES)?;
+        let length = file.len();
+        Self::decode_reader(BufReader::new(file), length, None)
+    }
+
+    fn decode_reader(
+        mut reader: impl BufRead + Seek,
+        length: usize,
+        original: Option<&[u8]>,
+    ) -> ImageResult<Self> {
+        if length == 0 || length > MAX_SOURCE_BYTES {
+            return Err(invalid_image("image exceeds encoded byte limit"));
+        }
+
+        let mut prefix = [0u8; 4096];
+        let header = &mut prefix[..length.min(4096)];
+        reader.read_exact(header)?;
+        reader.rewind()?;
+        match sniff_image_kind(header) {
+            Some(ImageKind::OpenExr) => Ok(Self {
+                pixels: openexr::decode(reader)?,
+                is_jpeg: false,
+            }),
+            Some(kind @ (ImageKind::Avif | ImageKind::Heif)) => {
+                let original = if let Some(bytes) = original {
+                    Cow::Borrowed(bytes)
+                } else {
+                    let mut bytes = vec![0; length];
+                    reader.read_exact(&mut bytes)?;
+                    Cow::Owned(bytes)
+                };
+                let decoded = heif::decode(&original, kind)?;
+                drop(original);
+                Ok(Self {
+                    pixels: rgb8(decoded),
+                    is_jpeg: false,
+                })
+            }
+            _ => {
+                let format = image::guess_format(header)
+                    .map_err(|_| invalid_image("image format is unknown"))?;
+                Ok(Self {
+                    pixels: rgb8(decode_native(reader, format)?),
+                    is_jpeg: format == ImageFormat::Jpeg,
+                })
             }
         }
-        let (decoded, format) = decode_image_bounded(bytes, SOURCE_LIMITS)?;
-
-        Ok(Self {
-            pixels: rgb8(decoded),
-            is_jpeg: format == ImageFormat::Jpeg,
-        })
     }
 
     /// The full-resolution raster for detector preprocessing and alignment of spatial outputs.
@@ -124,15 +164,44 @@ pub struct PixelDiagnostics {
     /// Centered 2D FFT log magnitude of luma, using a fixed intensity scale.
     pub fft_spectrum: GrayImage,
     /// Maximum absolute RGB difference after a quality-90 JPEG round trip, amplified for display.
-    /// Available only for decoded JPEG sources. The round trip precedes any display downsampling.
+    /// Available only for decoded JPEG sources. The round trip precedes any display downsampling,
+    /// which averages the differences across each display pixel's source area.
     pub jpeg_ela: Option<GrayImage>,
+}
+
+fn invalid_image(message: &'static str) -> ImageError {
+    ImageError::IoError(io::Error::new(io::ErrorKind::InvalidData, message))
+}
+
+fn decode_native(reader: impl BufRead + Seek, format: ImageFormat) -> ImageResult<DynamicImage> {
+    let mut limits = Limits::default();
+    limits.max_alloc = Some(SOURCE_LIMITS.max_alloc);
+    let mut reader = ImageReader::with_format(reader, format);
+    reader.limits(limits.clone());
+    let mut decoder = reader.into_decoder()?;
+
+    // Use one decoder for both the dimensions and the image. In particular this keeps JPEG from
+    // copying the encoded stream once for inspection and again for decoding.
+    let (width, height) = decoder.dimensions();
+    if width == 0
+        || height == 0
+        || width > SOURCE_LIMITS.max_width
+        || height > SOURCE_LIMITS.max_height
+        || u64::from(width) * u64::from(height) > SOURCE_LIMITS.max_pixels
+    {
+        return Err(invalid_image("image dimensions exceed configured limits"));
+    }
+    limits.max_image_width = Some(SOURCE_LIMITS.max_width);
+    limits.max_image_height = Some(SOURCE_LIMITS.max_height);
+    limits.reserve(decoder.total_bytes())?;
+    decoder.set_limits(limits)?;
+    DynamicImage::from_decoder(decoder)
 }
 
 fn rgb8(decoded: DynamicImage) -> RgbImage {
     if decoded.color().has_alpha() {
-        let rgba = decoded.into_rgba8();
-        RgbImage::from_fn(rgba.width(), rgba.height(), |x, y| {
-            let [red, green, blue, alpha] = rgba.get_pixel(x, y).0;
+        RgbImage::from_fn(decoded.width(), decoded.height(), |x, y| {
+            let [red, green, blue, alpha] = decoded.get_pixel(x, y).0;
             composite_on_gray([red, green, blue], alpha)
         })
     } else {
@@ -224,32 +293,46 @@ fn fft_spectrum(image: &RgbImage) -> GrayImage {
 }
 
 fn jpeg_ela(image: &RgbImage, width: u32, height: u32) -> ImageResult<GrayImage> {
-    let mut encoded = Vec::new();
-    JpegEncoder::new_with_quality(&mut encoded, ELA_JPEG_QUALITY).encode_image(image)?;
-    let recompressed =
-        image::load_from_memory_with_format(&encoded, ImageFormat::Jpeg)?.into_rgb8();
-    drop(encoded);
-
-    let difference = GrayImage::from_fn(image.width(), image.height(), |x, y| {
-        let magnitude = image
-            .get_pixel(x, y)
-            .0
-            .into_iter()
-            .zip(recompressed.get_pixel(x, y).0)
-            .map(|(original, recompressed)| original.abs_diff(recompressed))
-            .fold(0, u8::max);
-        Luma([magnitude.saturating_mul(8)])
-    });
-    if difference.dimensions() == (width, height) {
-        Ok(difference)
-    } else {
-        Ok(imageops::resize(
-            &difference,
-            width,
-            height,
-            FilterType::Triangle,
-        ))
+    // The native JPEG decoder owns its input. A file-backed round trip avoids also holding the
+    // encoded JPEG in a separate application buffer while the decoder has its own copy.
+    let mut encoded = tempfile::tempfile()?;
+    {
+        let mut writer = BufWriter::new(&mut encoded);
+        JpegEncoder::new_with_quality(&mut writer, ELA_JPEG_QUALITY).encode_image(image)?;
+        writer.flush()?;
     }
+    let encoded = source_file::SourceFile::new(encoded, MAX_SOURCE_BYTES)?;
+    let recompressed = decode_native(BufReader::new(encoded), ImageFormat::Jpeg)?.into_rgb8();
+    if recompressed.dimensions() != image.dimensions() {
+        return Err(ImageError::Limits(LimitError::from_kind(
+            LimitErrorKind::DimensionError,
+        )));
+    }
+
+    // Compare every pixel on the original JPEG grid. Average display cells as we go so a large
+    // source needs neither a full-size difference raster nor a second resize buffer.
+    Ok(GrayImage::from_fn(width, height, |x, y| {
+        let x0 = x * image.width() / width;
+        let x1 = (x + 1) * image.width() / width;
+        let y0 = y * image.height() / height;
+        let y1 = (y + 1) * image.height() / height;
+        let samples = (x1 - x0) * (y1 - y0);
+        let mut sum = 0u64;
+        for y in y0..y1 {
+            for x in x0..x1 {
+                let magnitude = image
+                    .get_pixel(x, y)
+                    .0
+                    .into_iter()
+                    .zip(recompressed.get_pixel(x, y).0)
+                    .map(|(original, recompressed)| original.abs_diff(recompressed))
+                    .fold(0, u8::max);
+                sum += u64::from(magnitude.saturating_mul(8));
+            }
+        }
+        let samples = u64::from(samples);
+        Luma([((sum + samples / 2) / samples) as u8])
+    }))
 }
 
 #[cfg(test)]

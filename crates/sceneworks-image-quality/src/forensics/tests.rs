@@ -297,7 +297,7 @@ fn openexr_uses_the_display_window_and_ignores_optional_metadata() {
 
 #[test]
 #[ignore = "requires FFmpeg with AVIF and HEIF still-image decoding"]
-fn heif_originals_decode_with_raw_orientation_and_alpha() {
+fn avif_originals_decode_with_raw_orientation_and_alpha() {
     // The AVIF is a lossless 12×8 raster with a red sample at (2, 3), transparent blue around it,
     // and an irot property that would rotate the display 90° counterclockwise.
     let avif = ForensicSource::decode(include_bytes!("fixtures/rotated-alpha.avif")).unwrap();
@@ -307,10 +307,175 @@ fn heif_originals_decode_with_raw_orientation_and_alpha() {
     let diagnostics = avif.diagnostics().unwrap();
     assert_eq!(diagnostics.residual_overlay.dimensions(), (12, 8));
     assert!(diagnostics.jpeg_ela.is_none());
+}
 
+#[test]
+#[ignore = "requires FFmpeg with HEIF still-image decoding"]
+fn single_heic_decodes_its_primary_raster() {
     let heic = ForensicSource::decode(include_bytes!("fixtures/opaque.heic")).unwrap();
     assert_eq!(heic.pixels().dimensions(), (12, 8));
     let [r, g, b] = heic.pixels().get_pixel(2, 3).0;
     assert!(r > 240 && g < 10 && b < 10, "expected red, got {r}/{g}/{b}");
     assert!(heic.diagnostics().unwrap().jpeg_ela.is_none());
+}
+
+#[test]
+fn primary_heif_grid_descriptors_resolve_all_tiles() {
+    let heif_grid::Layout::Grid(heif) =
+        heif_grid::inspect(include_bytes!("fixtures/grid.heic")).unwrap()
+    else {
+        panic!("expected the tiled HEIC primary");
+    };
+    assert_eq!(heif.dimensions(), (1200, 900));
+    assert_eq!(heif.max_tile_pixels(), 512 * 512);
+    assert_eq!(
+        heif.item_limits().collect::<Vec<_>>(),
+        (1..=6).map(|item| (item, 512 * 512)).collect::<Vec<_>>()
+    );
+
+    let heif_grid::Layout::Grid(avif) =
+        heif_grid::inspect(include_bytes!("fixtures/grid-alpha.avif")).unwrap()
+    else {
+        panic!("expected the tiled AVIF primary");
+    };
+    assert_eq!(avif.dimensions(), (240, 180));
+    assert_eq!(avif.max_tile_pixels(), 80 * 90);
+    assert!(avif.filter().contains("[color][alpha]alphamerge[out]"));
+    assert!(matches!(
+        heif_grid::inspect(include_bytes!("fixtures/opaque.heic")).unwrap(),
+        heif_grid::Layout::Single { alpha: None, .. }
+    ));
+    let avif = include_bytes!("fixtures/rotated-alpha.avif");
+    assert!(matches!(
+        heif_grid::inspect(avif).unwrap(),
+        heif_grid::Layout::Single {
+            primary: 1,
+            alpha: Some(2)
+        }
+    ));
+    assert_eq!(heif_grid::avif_alpha_payload(avif, 2).unwrap().len(), 47);
+}
+
+#[test]
+#[ignore = "requires FFmpeg with AVIF and HEIF still-image decoding"]
+fn tiled_heif_originals_reconstruct_color_and_alpha() {
+    let heic = ForensicSource::decode(include_bytes!("fixtures/grid.heic")).unwrap();
+    assert_eq!(heic.pixels().dimensions(), (1200, 900));
+    // Cross both stored 512-pixel tile boundaries, then sample the rightmost partial tile.
+    for ((x, y), expected) in [
+        ((100, 100), [255, 0, 0]),
+        ((900, 100), [0, 255, 0]),
+        ((100, 800), [0, 0, 255]),
+        ((1150, 800), [240, 220, 0]),
+    ] {
+        let pixel = heic.pixels().get_pixel(x, y).0;
+        assert!(
+            pixel
+                .into_iter()
+                .zip(expected)
+                .all(|(a, b)| a.abs_diff(b) <= 5),
+            "HEIC pixel at {x}, {y}: {pixel:?}",
+        );
+    }
+    assert_eq!(
+        heic.diagnostics().unwrap().residual_overlay.dimensions(),
+        (1024, 768)
+    );
+
+    let avif = ForensicSource::decode(include_bytes!("fixtures/grid-alpha.avif")).unwrap();
+    assert_eq!(avif.pixels().dimensions(), (240, 180));
+    assert_eq!(avif.pixels().get_pixel(27, 35).0, [255, 0, 0]);
+    assert_eq!(avif.pixels().get_pixel(202, 35).0, [128; 3]);
+    assert_eq!(avif.pixels().get_pixel(27, 140).0, [64, 64, 192]);
+    assert_eq!(avif.pixels().get_pixel(202, 140).0, [240, 220, 0]);
+    assert!(avif.diagnostics().unwrap().jpeg_ela.is_none());
+}
+
+#[test]
+fn luminance_openexr_expands_to_rgb_with_optional_alpha() {
+    use exr::prelude::*;
+
+    let y_only = SpecificChannels::build()
+        .with_channel("Y")
+        .with_pixel_fn(|Vec2(x, _)| (if x == 4 { 1.0_f32 } else { 0.0_f32 },));
+    let mut bytes = Cursor::new(Vec::new());
+    Image::from_channels((16, 10), y_only)
+        .write()
+        .non_parallel()
+        .to_buffered(&mut bytes)
+        .unwrap();
+    let source = ForensicSource::decode(bytes.get_ref()).unwrap();
+    assert_eq!(source.pixels().dimensions(), (16, 10));
+    assert_eq!(source.pixels().get_pixel(4, 3).0, [188; 3]);
+    assert_eq!(source.pixels().get_pixel(7, 3).0, [0; 3]);
+
+    let luminance_and_alpha = SpecificChannels::build()
+        .with_channel("Y")
+        .with_channel("A")
+        .with_pixel_fn(|Vec2(x, _)| (0.5_f32, if x == 4 { 0.5_f32 } else { 0.0_f32 }));
+    let mut bytes = Cursor::new(Vec::new());
+    Image::from_channels((16, 10), luminance_and_alpha)
+        .write()
+        .non_parallel()
+        .to_buffered(&mut bytes)
+        .unwrap();
+    let source = ForensicSource::decode(bytes.get_ref()).unwrap();
+    assert_eq!(source.pixels().get_pixel(4, 3).0, [158; 3]);
+    assert_eq!(source.pixels().get_pixel(7, 3).0, [128; 3]);
+    assert!(source.diagnostics().unwrap().jpeg_ela.is_none());
+}
+
+#[test]
+fn file_decoder_rewinds_and_preserves_pixels() {
+    let pixels = fixture();
+    for format in [ImageFormat::Png, ImageFormat::Jpeg, ImageFormat::WebP] {
+        let bytes = encode(&DynamicImage::ImageRgb8(pixels.clone()), format);
+        let expected = ForensicSource::decode(&bytes).unwrap();
+        let mut file = tempfile::tempfile().unwrap();
+        file.write_all(&bytes).unwrap();
+        let decoded = ForensicSource::decode_file(file).unwrap();
+        assert_eq!(expected.pixels(), decoded.pixels());
+        assert_eq!(
+            expected.diagnostics().unwrap(),
+            decoded.diagnostics().unwrap()
+        );
+    }
+}
+
+#[test]
+fn file_decoder_uses_the_checked_end_even_if_the_file_grows() {
+    use std::io::{Read, SeekFrom};
+
+    let mut file = tempfile::NamedTempFile::new().unwrap();
+    file.write_all(b"image").unwrap();
+    let mut bounded = source_file::SourceFile::new(file.reopen().unwrap(), 5).unwrap();
+    file.write_all(b"extra").unwrap();
+    assert_eq!(bounded.seek(SeekFrom::End(0)).unwrap(), 5);
+    bounded.rewind().unwrap();
+    let mut original = Vec::new();
+    bounded.read_to_end(&mut original).unwrap();
+    assert_eq!(original, b"image");
+    assert!(source_file::SourceFile::new(file.reopen().unwrap(), 5).is_err());
+}
+
+#[test]
+#[ignore = "exercises full 8K source allocation"]
+fn file_decoder_accepts_the_8k_still_envelope() {
+    let source = RgbaImage::from_pixel(8192, 8192, Rgba([24, 48, 96, 255]));
+    let mut file = tempfile::tempfile().unwrap();
+    PngEncoder::new_with_quality(
+        &mut file,
+        image::codecs::png::CompressionType::Fast,
+        image::codecs::png::FilterType::NoFilter,
+    )
+    .write_image(source.as_raw(), 8192, 8192, image::ExtendedColorType::Rgba8)
+    .unwrap();
+    drop(source);
+
+    let source = ForensicSource::decode_file(file).unwrap();
+    assert_eq!(source.pixels().dimensions(), (8192, 8192));
+    assert_eq!(source.pixels().get_pixel(8191, 8191).0, [24, 48, 96]);
+    let diagnostics = source.diagnostics().unwrap();
+    assert_eq!(diagnostics.residual_overlay.dimensions(), (1024, 1024));
+    assert_eq!(diagnostics.fft_spectrum.dimensions(), (1024, 1024));
 }
