@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import { execFile, spawn } from "node:child_process";
-import { existsSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, readFileSync, realpathSync, writeFileSync } from "node:fs";
 import { dirname, join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 import { promisify } from "node:util";
@@ -8,6 +8,43 @@ import { setTimeout as delay } from "node:timers/promises";
 import { assertNoGpuHost, cpuWorkers, fixture, listeningPort } from "../../../apps/desktop/scripts/check-installed-cpu-startup.mjs";
 
 const execute = promisify(execFile);
+
+// This command runs under the normal Windows PowerShell policy. Use an
+// independent entry marker so a timeout can be assigned to the startup,
+// trust and policy check, or actual UI Automation script.
+const nativeProbeCommand = `
+$ErrorActionPreference = 'Stop'
+@{ phase = 'command-entered'; pid = $PID } | ConvertTo-Json |
+    Set-Content -LiteralPath (Join-Path $env:SW_UIA_EVIDENCE 'native-command-started.json')
+$self = Get-Process -Id $PID
+$policy = @{
+    phase = 'before-signature'
+    executable = $self.Path
+    sessionId = $self.SessionId
+    userInteractive = [Environment]::UserInteractive
+    languageMode = [string]$ExecutionContext.SessionState.LanguageMode
+    edition = $PSVersionTable.PSEdition
+    version = [string]$PSVersionTable.PSVersion
+    effectiveExecutionPolicy = [string](Get-ExecutionPolicy)
+    executionPolicies = @(Get-ExecutionPolicy -List | Select-Object Scope, ExecutionPolicy)
+}
+$policyPath = Join-Path $env:SW_UIA_EVIDENCE 'native-command-policy.json'
+$policy | ConvertTo-Json -Depth 4 | Set-Content -LiteralPath $policyPath
+$signature = Get-AuthenticodeSignature -LiteralPath $self.Path
+$policy.hasStandardMicrosoftSignature = $signature.Status -eq 'Valid' -and
+    $signature.SignerCertificate.Subject -match 'Microsoft Corporation'
+$policy.phase = 'before-script'
+$policy | ConvertTo-Json -Depth 4 | Set-Content -LiteralPath $policyPath
+if ($self.Path -ne $env:SW_UIA_POWERSHELL -or -not $policy.hasStandardMicrosoftSignature) {
+    throw 'The probe must run under the stock Microsoft-signed System32 Windows PowerShell'
+}
+$arguments = @{
+    DesktopPid = $env:SW_UIA_APP_PID
+    WebViewData = $env:SW_UIA_WEBVIEW_DATA
+    Evidence = Join-Path $env:SW_UIA_EVIDENCE 'webview-session.json'
+}
+& $env:SW_UIA_PROBE_SCRIPT @arguments
+`;
 
 async function waitFor(description, predicate) {
   const deadline = performance.now() + 45_000;
@@ -29,7 +66,9 @@ const [appArg, evidenceArg] = process.argv.slice(2);
 assert.ok(process.platform === "win32" && process.env.RUNNER_ENVIRONMENT === "github-hosted",
   "run this probe on a fresh GitHub-hosted Windows desktop");
 assert.ok(appArg && evidenceArg, "Usage: probe.mjs INSTALLED_APP EVIDENCE_DIR");
-assertNoGpuHost();
+assert.ok(process.env.SystemRoot, "the Windows system directory is unavailable");
+const powerShell = realpathSync(join(process.env.SystemRoot, "System32", "WindowsPowerShell", "v1.0", "powershell.exe"));
+assertNoGpuHost(powerShell);
 const app = resolve(appArg);
 const evidence = resolve(evidenceArg);
 const { env, logsDir, pidfile } = fixture(evidence, { workspaceConfigured: true });
@@ -50,12 +89,19 @@ try {
     assert.equal(child.exitCode, null, "the installed Tauri app exited");
     return child.pid;
   });
-  const native = execute(
-    "powershell.exe", ["-NoLogo", "-NoProfile", "-NonInteractive", "-MTA", "-File",
-      fileURLToPath(new URL("./probe-ui.ps1", import.meta.url)),
-      "-DesktopPid", String(child.pid), "-WebViewData", webViewData, "-Evidence", join(evidence, "webview-session.json")],
-    { timeout: 90_000, windowsHide: true },
-  );
+  const native = execute(powerShell, ["-NoLogo", "-NoProfile", "-NonInteractive", "-MTA", "-Command", nativeProbeCommand], {
+    timeout: 90_000,
+    windowsHide: true,
+    env: {
+      ...process.env,
+      SW_UIA_POWERSHELL: powerShell,
+      SW_UIA_PROBE_SCRIPT: fileURLToPath(new URL("./probe-ui.ps1", import.meta.url)),
+      SW_UIA_APP_PID: String(child.pid),
+      SW_UIA_WEBVIEW_DATA: webViewData,
+      SW_UIA_EVIDENCE: evidence,
+    },
+  });
+  native.child.stdin.end();
   // Observe both independent boundaries. Retain the native receipt even if the
   // API fails before readiness, and the API phase if accessibility is unavailable.
   const result = await Promise.allSettled([native, (async () => {
@@ -72,7 +118,7 @@ try {
     const { api, candle_worker: candle, mlx_worker: mlx } = JSON.parse(readFileSync(pidfile, "utf8"));
     assert.ok(Number.isSafeInteger(api) && api > 0 && !candle && !mlx, "expected a portable API without GPU workers");
     phases.apiPid = api;
-    const { stdout } = await execute("powershell.exe", ["-NoProfile", "-NonInteractive", "-Command",
+    const { stdout } = await execute(powerShell, ["-NoProfile", "-NonInteractive", "-Command",
       `Get-CimInstance Win32_Process -Filter "ProcessId = ${api}" | Select-Object ParentProcessId,ExecutablePath | ConvertTo-Json -Compress`,
     ], { timeout: 15_000, windowsHide: true });
     const process = JSON.parse(stdout);
