@@ -1597,6 +1597,35 @@ test("SCAIL product reads the actual projector output, including shared receipt 
         mutate(wrong.find(r => r.axes.references === count));
         assert.throws(() => read(wrong));
       }
+      const candleRetry = structuredClone(split);
+      for (const capture of candleRetry) {
+        capture.bounds.capture_adapter = {
+          cuda_uuid: "GPU-e4b79931-7be6-f216-460a-f5405cfafffe", luid: "luid_0x00000000_0x0001e268", node_mask: 1,
+        };
+        if (capture.axes.references === 6) continue;
+        Object.assign(capture, {
+          accepted: false, count_accepted: true, artifact_id: 15286332977,
+          receipt_sha256: "8ad25202a879d59fd8144589b808c150652fb0d4c3c54905d9b12a4c1c05db57",
+          inference_revision: "d7f6cbabb41cccb1718d898dc7620248d168dffc",
+        });
+        capture.bounds.device = {...capture.bounds.host};
+        if (capture.axes.references === 2) capture.bounds.device_interval = "load_through_completed_rgb";
+      }
+      assert.deepEqual(read(candleRetry).map(r => [r.references, r.artifactId]),
+        counts.map(n => [n, n === 6 ? six.artifact_id : 15286332977]));
+      assert.throws(() => read(candleRetry.slice(0, -1)), /no packaged native/);
+      for (const [count, mutate] of [
+        [2, row => {delete row.bounds.device_interval;}],
+        [3, row => {row.count_accepted = false;}],
+        [4, row => {row.artifact_id++;}],
+        [5, row => {row.receipt_sha256 = sha256("crossed receipt");}],
+        [5, row => {row.bounds.capture_adapter.luid = "luid_0x00000000_0x0001f603";}],
+        [6, row => Object.assign(row, {accepted: false, count_accepted: true, artifact_id: 15286332977})],
+      ]) {
+        const crossed = structuredClone(candleRetry);
+        mutate(crossed.find(row => row.axes.references === count));
+        assert.throws(() => read(crossed), /invalid projected physical capture/);
+      }
       const joined = read(split);
       assert.deepEqual(joined.map((r) => [r.references, r.artifactId, r.sha256, r.inferenceRevision]),
         split.map((r) => [r.axes.references, r.artifact_id, r.receipt_sha256, r.inference_revision]));

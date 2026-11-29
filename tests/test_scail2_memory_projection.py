@@ -1498,6 +1498,44 @@ def test_quiet_release_idle_level_is_capped_at_driver_contexts_plus_the_gpu1_dis
         release(cap + 1)
 
 
+def test_original_candle_count_two_only_allows_bounded_display_bookkeeping():
+    guard, claim, _, _ = completed_job_fixture(tied=True, uuid=GPU1)
+    claim["admission_background_activity"] = {
+        "samples": [
+            {"selected_card": {"index": 1, "used_mib": 1514, "utilization_percent": 0}}
+            for _ in range(5)
+        ]
+    }
+    released = claim["release_background_activity"]["samples"]
+
+    def release(level, *, original=False):
+        for sample in released:
+            sample["selected_card"].update(used_mib=level, free_mib=97887 - level)
+        tool["validate_job_release"](
+            guard, claim, "owned-job-completion", original_candle_count_two=original
+        )
+
+    with pytest.raises(ValueError, match="quiet"):
+        release(1536)
+    release(1536, original=True)
+    release(1514 + 64, original=True)
+    with pytest.raises(ValueError, match="quiet"):
+        release(1514 + 65, original=True)
+    for sample in claim["admission_background_activity"]["samples"]:
+        sample["selected_card"]["used_mib"] = 2040
+    with pytest.raises(ValueError, match="quiet"):
+        release(2049, original=True)
+    released[0]["selected_card"]["utilization_percent"] = 1
+    claim["release_utilization_percent"][0] = 1
+    with pytest.raises(ValueError, match="quiet"):
+        release(2048, original=True)
+    released[0]["selected_card"]["utilization_percent"] = 0
+    claim["release_utilization_percent"][0] = 0
+    claim["owned_execution_completion"]["job_member_pids"] = [guard["pid"]]
+    with pytest.raises(ValueError, match="owned Job completion"):
+        release(2048, original=True)
+
+
 @pytest.mark.parametrize("phase", ["admission", "release"])
 def test_gpu1_desktop_idle_is_quiet_at_its_recorded_zero_percent_utilization(phase):
     # config/sdxl-cuda-memory-endpoint-evidence/sdxl-cuda-endpoints.json records GPU1 idle while
