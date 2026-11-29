@@ -161,6 +161,46 @@ mod tests {
     }
 
     #[test]
+    fn head_requires_complete_files_at_the_jobs_frozen_revision() {
+        let temp = tempfile::tempdir().unwrap();
+        let hub = temp.path().join("hub");
+        let _cache = sceneworks_core::hf_home::test_support::CacheRootGuard::new(
+            temp.path().to_path_buf(),
+            hub.clone(),
+        );
+        let revision = "1111111111111111111111111111111111111111";
+        let snapshots = hub.join("models--fixture--loop-head/snapshots");
+        let snapshot = snapshots.join(revision);
+        let other = snapshots.join("2222222222222222222222222222222222222222");
+        std::fs::create_dir_all(&snapshot).unwrap();
+        std::fs::create_dir_all(&other).unwrap();
+        for directory in [&snapshot, &other] {
+            std::fs::write(directory.join("config.json"), b"{}").unwrap();
+        }
+        std::fs::write(other.join("mtp.safetensors"), b"other revision").unwrap();
+        let mut payload = json!({"modelManifestEntries":[{
+            "id":loop_utility::MODEL_ID,
+            "downloads":[{
+                "componentId":"mtp_head", "coRequisite":true,
+                "repo":"fixture/loop-head", "revision":revision,
+                "files":["config.json", "mtp.safetensors"]
+            }]
+        }]})
+        .as_object()
+        .unwrap()
+        .clone();
+        assert!(installed_mtp_head(temp.path(), &payload).is_none());
+        std::fs::write(snapshot.join("mtp.safetensors"), b"").unwrap();
+        assert!(installed_mtp_head(temp.path(), &payload).is_none());
+        std::fs::write(snapshot.join("mtp.safetensors"), b"selected head").unwrap();
+        assert_eq!(installed_mtp_head(temp.path(), &payload), Some(snapshot));
+
+        // A later catalog install cannot supply a head omitted by this saved job.
+        payload["modelManifestEntries"][0]["downloads"] = json!([]);
+        assert!(installed_mtp_head(temp.path(), &payload).is_none());
+    }
+
+    #[test]
     fn tier_folder_requires_every_file_in_its_own_snapshot() {
         let temp = tempfile::tempdir().unwrap();
         let row = json!({"files": ["q4/config.json", "q4/model.safetensors"]});
