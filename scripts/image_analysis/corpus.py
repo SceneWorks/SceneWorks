@@ -14,6 +14,7 @@ import json
 from pathlib import Path
 import re
 import time
+from urllib.error import HTTPError, URLError
 from urllib.parse import urlencode, urlsplit
 from urllib.request import Request, urlopen
 import zlib
@@ -83,7 +84,32 @@ def validate(manifest, qualification):
         raise ValueError("test needs at least two fully generated families held out from calibration")
 
 
+def validate_pilot_separation(qualification, pilot):
+    pilot_groups = {image["group"] for image in pilot["images"]}
+    pilot_hashes = {image["sha256"] for image in pilot["images"]}
+    for image in qualification["images"]:
+        if image["split"] != "test" or image["category"] == "sceneworks":
+            continue
+        if image["group"] in pilot_groups or image["sha256"] in pilot_hashes:
+            raise ValueError(f"qualification test image {image['id']} overlaps the pilot")
+
+
 def get_bytes(url, byte_range=None):
+    for attempt in range(3):
+        try:
+            return fetch_bytes(url, byte_range)
+        except HTTPError as error:
+            if attempt == 2 or error.code not in {429, 500, 502, 503, 504}:
+                raise
+            delay = error.headers.get("Retry-After", "")
+            time.sleep(min(30, int(delay)) if delay.isdecimal() else 2 ** attempt)
+        except (URLError, TimeoutError):
+            if attempt == 2:
+                raise
+            time.sleep(2 ** attempt)
+
+
+def fetch_bytes(url, byte_range):
     if urlsplit(url).scheme != "https":
         raise ValueError(f"expected an HTTPS source: {url}")
     headers = {"User-Agent": "SceneWorks/ImageAnalysisCorpus"}
@@ -185,22 +211,25 @@ def main():
     manifest_path = (args.manifest or PILOT).resolve()
     manifest = json.loads(manifest_path.read_text(encoding="utf-8"))
     validate(manifest, args.manifest is not None)
+    if args.manifest is not None:
+        validate_pilot_separation(manifest, json.loads(PILOT.read_text(encoding="utf-8")))
     workdir = args.workdir.resolve()
     workdir.mkdir(parents=True, exist_ok=True)
     checked_path(workdir, "images").mkdir(exist_ok=True)
     # Publish the scorer's input only after every checked source is materialized.
     index = workdir / "corpus.json"
-    if index.exists():
-        parser.error(f"corpus already exists at {index}; choose a new output directory")
     lock = workdir / ".materializing-corpus"
     lock.mkdir()
     try:
+        if index.exists():
+            parser.error(f"corpus already exists at {index}; choose a new output directory")
         with ThreadPoolExecutor(max_workers=6) as pool:
             rows = list(pool.map(lambda entry: materialize_image(entry, workdir, manifest_path.parent),
                                  manifest["images"]))
         index_data = (json.dumps(rows, indent=2) + "\n").encode("utf-8")
         provenance = {"scope": manifest["scope"], "manifest_sha256": digest(manifest_path.read_bytes()),
                       "corpus_sha256": digest(index_data),
+                      "limitations": manifest.get("limitations", []),
                       "sources": {entry["id"]: {key: value for key, value in entry.items()
                                                 if key in {"source", "sha256", "edit"}}
                                   for entry in manifest["images"]}}
