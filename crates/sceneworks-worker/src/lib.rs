@@ -2130,6 +2130,12 @@ impl IdleHeartbeat {
     }
 }
 
+/// The API can admit a private image job during worker startup as long as its configured
+/// in-process loop will register this capability. Remote and download-only pools cannot.
+pub fn api_utility_supports_image_analysis(gpu_id: &str, utility_scope: Option<&str>) -> bool {
+    gpu::is_cpu_worker(gpu_id) && gpu::utility_job_scope(utility_scope) == gpu::UtilityJobScope::All
+}
+
 async fn register_worker(
     api: &ApiClient,
     settings: &Settings,

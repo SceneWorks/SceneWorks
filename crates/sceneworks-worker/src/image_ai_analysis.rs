@@ -115,9 +115,9 @@ fn analyze(
 }
 
 fn interpret(score: f64) -> Interpretation {
-    if score >= 97.61618901182115 {
+    if score >= 99.09057834676472 {
         Interpretation::Strong
-    } else if score < 78.7249161635937 {
+    } else if score < 75.56533274362562 {
         Interpretation::Low
     } else {
         Interpretation::Inconclusive
@@ -130,7 +130,7 @@ fn installed_score(
     cancel: &CancelFlag,
 ) -> WorkerResult<DetectorOutput> {
     let score = 100.0
-        * crate::image_analysis_model::score_pair(paths, 0.375, rgb, || check_canceled(cancel))?;
+        * crate::image_analysis_model::score_pair(paths, 0.625, rgb, || check_canceled(cancel))?;
     Ok(DetectorOutput {
         score,
         interpretation: interpret(score),
@@ -237,8 +237,8 @@ mod detector_tests {
 
     #[test]
     fn frozen_interpretation_uses_the_confirmation_boundaries() {
-        let low: f64 = 78.7249161635937;
-        let strong: f64 = 97.61618901182115;
+        let low: f64 = 75.56533274362562;
+        let strong: f64 = 99.09057834676472;
         assert_eq!(interpret(low.next_down()), Interpretation::Low);
         assert_eq!(interpret(low), Interpretation::Inconclusive);
         assert_eq!(interpret(strong.next_down()), Interpretation::Inconclusive);
@@ -294,6 +294,7 @@ mod detector_tests {
         #[derive(Deserialize)]
         struct Reference {
             detector_version: String,
+            calibration_sha256: String,
             cases: Vec<Case>,
         }
         let reference = std::path::PathBuf::from(
@@ -301,9 +302,48 @@ mod detector_tests {
                 .expect("frozen reference manifest"),
         );
         let output = std::env::var_os("SCENEWORKS_IMAGE_AI_PARITY_REPORT").expect("report path");
-        let data: Reference = serde_json::from_slice(&std::fs::read(&reference).unwrap()).unwrap();
+        let reference_bytes = std::fs::read(&reference).unwrap();
+        let reference_digest = sha256_bytes(&reference_bytes);
+        assert_eq!(
+            reference_digest,
+            std::env::var("SCENEWORKS_IMAGE_AI_PARITY_REFERENCE_SHA256")
+                .expect("trusted frozen reference digest")
+        );
+        let data: Reference = serde_json::from_slice(&reference_bytes).unwrap();
         assert_eq!(data.detector_version, analysis::DETECTOR_VERSION);
-        assert!(!data.cases.is_empty());
+        let calibration_digest = std::env::var("SCENEWORKS_IMAGE_AI_PARITY_CALIBRATION_SHA256")
+            .expect("trusted frozen calibration digest");
+        assert_eq!(calibration_digest.len(), 64);
+        assert!(calibration_digest
+            .bytes()
+            .all(|v| v.is_ascii_digit() || (b'a'..=b'f').contains(&v)));
+        assert_eq!(calibration_digest, data.calibration_sha256);
+        assert!(data.cases.len() >= 3);
+        let mut ids = std::collections::HashSet::new();
+        let mut pixels = std::collections::HashSet::new();
+        for case in &data.cases {
+            assert!(
+                pixels.insert(&case.rgb_sha256),
+                "duplicate reference pixels"
+            );
+            assert!(
+                !case.id.trim().is_empty() && ids.insert(&case.id),
+                "missing or duplicate reference id"
+            );
+            assert_eq!(interpret(case.score), case.interpretation);
+        }
+        for required in [
+            Interpretation::Low,
+            Interpretation::Inconclusive,
+            Interpretation::Strong,
+        ] {
+            assert!(
+                data.cases
+                    .iter()
+                    .any(|case| case.interpretation == required),
+                "missing parity band"
+            );
+        }
         let weights = analysis::detector_weights().unwrap();
         let paths = [
             "SCENEWORKS_IMAGE_AI_FRONTIER_ONNX",
@@ -339,7 +379,7 @@ mod detector_tests {
                 "expected":case.score,"actual":value.score,"absoluteError":error, "expectedBand": case.interpretation,
                 "actualBand": value.interpretation,"passed":matches}));
         }
-        let report = json!({"detectorVersion":analysis::DETECTOR_VERSION,"referenceSha256":sha256_file(&reference).unwrap(),
+        let report = json!({"detectorVersion":analysis::DETECTOR_VERSION,"referenceSha256":reference_digest,"calibrationSha256":calibration_digest,
             "provider":"CPUExecutionProvider","os":std::env::consts::OS,"architecture":std::env::consts::ARCH,
             "onnxruntimeBuild":ort::info(),"workerVersion":env!("CARGO_PKG_VERSION"),"weights":weights.iter()
                 .map(|w| json!({"repo":w.repo,"revision":w.revision,"file":w.file,"sha256":w.sha256})).collect::<Vec<_>>(),

@@ -7,7 +7,7 @@ use std::io;
 use std::path::{Path, PathBuf};
 
 pub const MODEL_ID: &str = "image_ai_detector_pair";
-pub const DETECTOR_VERSION: &str = "frontier-detectra-2026-08-v1";
+pub const DETECTOR_VERSION: &str = "frontier-detectra-2026-08-v2";
 pub const INSTALL_MESSAGE: &str =
     "Install or repair AI Image Analysis in Model Manager → Utility Models, then try again.";
 

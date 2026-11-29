@@ -1811,6 +1811,19 @@ async fn capture_portable_model_binding_inner(
     frozen: Option<&PortableJobBinding>,
     proof_requests: Option<&SourceProofRequests>,
 ) -> Result<Option<PortableJobBinding>, ApiError> {
+    if *job_type == JobType::ImageAiAnalysis {
+        let gpu =
+            crate::inprocess_worker_gpu_id(std::env::var("SCENEWORKS_RUST_WORKER_GPU_ID").ok());
+        let scope = std::env::var("SCENEWORKS_UTILITY_JOBS").ok();
+        if !state.settings.run_utility_inprocess
+            || !sceneworks_worker::api_utility_supports_image_analysis(&gpu, scope.as_deref())
+        {
+            return Err(ApiError::model_artifact_conflict(
+                "Open this image in the installed SceneWorks desktop app. Image analysis requires its in-process CPU worker with all utility jobs enabled.",
+                "image_analysis_local_worker_unavailable",
+            ));
+        }
+    }
     if *job_type == JobType::ModelConvert {
         for key in ["sourceFile", "upscalerFile"] {
             if let Some(file) = payload.get(key).and_then(Value::as_str) {
@@ -3689,6 +3702,25 @@ async fn capture_uncataloged_convert_source(
     capture_download_member(state, &pinned, ArtifactMemberRole::Primary, None).await
 }
 
+pub(crate) fn installed_detector_file(
+    data_dir: &Path,
+    weight: &sceneworks_core::managed_file::ManagedFileIdentity,
+) -> Result<Vec<PortableArtifactFile>, ApiError> {
+    weight.verify_installed(data_dir).map_err(|error| {
+        incomplete(format!(
+            "{} {}/{}: {error}",
+            sceneworks_core::image_ai_analysis::INSTALL_MESSAGE,
+            weight.repo,
+            weight.file
+        ))
+    })?;
+    Ok(vec![PortableArtifactFile {
+        relative_path: PathBuf::from(&weight.file),
+        size_bytes: weight.bytes,
+        sha256: format!("sha256:{}", weight.sha256),
+    }])
+}
+
 async fn capture_download_member(
     state: &AppState,
     download: &Value,
@@ -3728,50 +3760,32 @@ async fn capture_download_member(
                 && selectors.as_slice() == [weight.file.as_str()]
         })
     });
-    let files = if let Some(weight) = &detector {
-        vec![PortableArtifactFile {
-            relative_path: PathBuf::from(&weight.file),
-            size_bytes: weight.bytes,
-            sha256: format!("sha256:{}", weight.sha256),
-        }]
+    let files = if let Some(weight) = detector {
+        let data_dir = state.settings.data_dir.clone();
+        blocking_source_capture(move || installed_detector_file(&data_dir, weight)).await?
     } else {
-        resolve_trusted_pinned_files(state, repo, revision, &selectors).await?
-    };
-    let local = {
-        let state = state.clone();
-        let repo = repo.to_owned();
-        let revision = revision.to_owned();
-        let variant = variant.to_owned();
-        let selectors = selectors.clone();
-        let pinned = files.clone();
-        blocking_source_capture(move || {
-            capture_receipted_local_files(&state, &repo, &revision, &variant, &selectors, &pinned)
-        })
-        .await
-        .map_err(|error| {
-            if detector.is_some() {
-                incomplete(format!(
-                    "{} {}",
-                    sceneworks_core::image_ai_analysis::INSTALL_MESSAGE,
-                    error.detail
-                ))
-            } else {
-                error
-            }
-        })?
-    };
-    if detector.is_some() && local.as_ref() != Some(&files) {
-        return Err(incomplete(
-            sceneworks_core::image_ai_analysis::INSTALL_MESSAGE,
-        ));
-    }
-    if let Some(local) = local {
-        if local != files {
+        let files = resolve_trusted_pinned_files(state, repo, revision, &selectors).await?;
+        let local = {
+            let state = state.clone();
+            let repo = repo.to_owned();
+            let revision = revision.to_owned();
+            let variant = variant.to_owned();
+            let selectors = selectors.clone();
+            let pinned = files.clone();
+            blocking_source_capture(move || {
+                capture_receipted_local_files(
+                    &state, &repo, &revision, &variant, &selectors, &pinned,
+                )
+            })
+            .await?
+        };
+        if local.is_some_and(|local| local != files) {
             return Err(incomplete(format!(
                 "installed {repo}@{revision} files differ from the pinned source"
             )));
         }
-    }
+        files
+    };
     let member = PortableArtifactMember {
         role,
         component_id,
@@ -4735,11 +4749,12 @@ async fn capture_selected_request_overlays_offloaded(
 #[cfg(test)]
 mod tests {
     #[tokio::test]
-    async fn image_detector_requires_local_install_receipts_for_both_exact_files_offline() {
+    async fn image_detector_requires_both_exact_local_files_offline() {
         use sceneworks_core::image_ai_analysis as analysis;
         let dir = tempfile::tempdir().unwrap();
-        let (_, state) =
-            crate::create_app_with_state(crate::tests::support::test_settings(&dir)).unwrap();
+        let mut settings = crate::tests::support::test_settings(&dir);
+        settings.run_utility_inprocess = true;
+        let (_, state) = crate::create_app_with_state(settings).unwrap();
         *state.test_hooks.pinned_metadata_remote.lock() = Some(std::sync::Arc::new(|_, _, _| {
             panic!("detector must not request remote metadata")
         }));
@@ -4787,6 +4802,34 @@ mod tests {
             "{}",
             err.detail
         );
+    }
+
+    #[tokio::test]
+    async fn image_detector_submission_refuses_disabled_api_local_worker_before_binding() {
+        let dir = tempfile::tempdir().unwrap();
+        let (_, state) =
+            crate::create_app_with_state(crate::tests::support::test_settings(&dir)).unwrap();
+        let err = capture_portable_model_binding_inner(
+            &state,
+            &JobType::ImageAiAnalysis,
+            &JsonObject::new(),
+            "cpu",
+            None,
+            None,
+        )
+        .await
+        .unwrap_err();
+        assert_eq!(err.code, Some("image_analysis_local_worker_unavailable"));
+        assert!(!sceneworks_worker::api_utility_supports_image_analysis(
+            "mlx", None
+        ));
+        assert!(!sceneworks_worker::api_utility_supports_image_analysis(
+            "cpu",
+            Some("model_download")
+        ));
+        assert!(sceneworks_worker::api_utility_supports_image_analysis(
+            "cpu", None
+        ));
     }
 
     use super::*;
