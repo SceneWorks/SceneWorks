@@ -30,6 +30,10 @@ export function assertActiveFirewallAudit({ runId, verifiedBefore, verifiedAfter
     "expected an active, same-run firewall audit");
 }
 
+export function nativePowerShell() {
+  return process.env.SW_IMAGE_ANALYSIS_NATIVE_POWERSHELL || "powershell.exe";
+}
+
 export function verifyNetworkBoundary(pidfile) {
   const pids = pidfile && JSON.parse(readFileSync(pidfile, "utf8"));
   if (pids) {
@@ -41,9 +45,11 @@ export function verifyNetworkBoundary(pidfile) {
     assert.equal(process.platform, "win32");
     const audit = JSON.parse(readFileSync(auditPath, "utf8"));
     assertActiveFirewallAudit(audit);
-    const { programs, app, webView, runId } = audit;
+    const { programs, app, webView, powerShell, runId } = audit;
+    assert.equal(nativePowerShell(), powerShell, "the witness PowerShell differs from the audited executable");
+    assert.ok(programs.includes(powerShell), "the witness PowerShell is missing from the firewall programs");
     if (pidfile) {
-      const processes = JSON.parse(execFileSync("powershell.exe", ["-NoProfile", "-NonInteractive", "-Command",
+      const processes = JSON.parse(execFileSync(nativePowerShell(), ["-NoProfile", "-NonInteractive", "-Command",
         "Get-CimInstance Win32_Process | Select-Object ProcessId,ParentProcessId,ExecutablePath | ConvertTo-Json -Compress",
       ], { encoding: "utf8", timeout: 15_000 }));
       const apiProcess = processes.find(({ ProcessId }) => ProcessId === pids.api);
@@ -78,12 +84,12 @@ export function verifyNetworkBoundary(pidfile) {
       "Where-Object { $_.OperationalStatus -eq 'Up' -and $_.NetworkInterfaceType -ne 'Loopback' } | " +
       "ForEach-Object Name) -join ','";
     if (pids) {
-      const exe = execFileSync("powershell.exe", ["-NoProfile", "-NonInteractive", "-Command",
+      const exe = execFileSync(nativePowerShell(), ["-NoProfile", "-NonInteractive", "-Command",
         `(Get-CimInstance Win32_Process -Filter "ProcessId = ${pids.api}").ExecutablePath`,
       ], { encoding: "utf8", timeout: 15_000 }).trim();
       assert.equal(basename(exe).toLowerCase(), "sceneworks-api.exe");
     }
-    names = execFileSync("powershell.exe", ["-NoProfile", "-NonInteractive", "-Command", script], {
+    names = execFileSync(nativePowerShell(), ["-NoProfile", "-NonInteractive", "-Command", script], {
       encoding: "utf8", timeout: 10_000,
     }).trim().split(",").filter(Boolean);
   }

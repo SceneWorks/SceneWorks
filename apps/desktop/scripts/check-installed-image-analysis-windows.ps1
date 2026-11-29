@@ -19,9 +19,11 @@ if ($webViewFile.Name -ne 'msedgewebview2.exe' -or $signature.Status -ne 'Valid'
     throw 'Specify the exact Microsoft-signed WebView2 runtime from the online installed app'
 }
 
+$powerShell = (Get-Item -LiteralPath (Join-Path $env:SystemRoot 'System32/WindowsPowerShell/v1.0/powershell.exe')).FullName
 $programs = @(
     (Get-ChildItem -LiteralPath $appFile.DirectoryName -Recurse -Filter '*.exe' -File).FullName
     $webViewFile.FullName
+    $powerShell
     (Get-Command node -CommandType Application).Source
 ) | Sort-Object -Unique
 # All usable IPv4 and IPv6 destination addresses except IPv4 and IPv6 loopback.
@@ -35,6 +37,7 @@ $proof = @{
     webView = $webViewFile.FullName
     webViewVersion = $webViewFile.VersionInfo.ProductVersion
     programs = $programs
+    powerShell = $powerShell
     deniedAddresses = $remote
 }
 New-Item -ItemType Directory -Path $Evidence -Force | Out-Null
@@ -62,6 +65,7 @@ function Test-ActiveEgressRules {
 
 $checkedAfter = $false
 $oldAudit = [Environment]::GetEnvironmentVariable('SW_IMAGE_ANALYSIS_FIREWALL_EVIDENCE')
+$oldPowerShell = [Environment]::GetEnvironmentVariable('SW_IMAGE_ANALYSIS_NATIVE_POWERSHELL')
 try {
     foreach ($program in $programs) {
         New-NetFirewallRule -DisplayName "$group $([IO.Path]::GetFileName($program))" -Group $group `
@@ -71,6 +75,7 @@ try {
     $proof.verifiedBefore = [DateTime]::UtcNow.ToString('o')
     $proof | ConvertTo-Json -Depth 5 | Set-Content -LiteralPath $proofFile
     $env:SW_IMAGE_ANALYSIS_FIREWALL_EVIDENCE = $proofFile
+    $env:SW_IMAGE_ANALYSIS_NATIVE_POWERSHELL = $powerShell
     & node "$PSScriptRoot/../../../scripts/image_analysis/windows-installed/witness.mjs" $appFile.FullName $Evidence $Fixture $Mode
     if ($LASTEXITCODE -ne 0) { throw "The installed hierarchy or Image Analysis WebView witness failed with exit code $LASTEXITCODE" }
     Test-ActiveEgressRules
@@ -80,6 +85,7 @@ try {
     $checkedAfter = $true
 } finally {
     [Environment]::SetEnvironmentVariable('SW_IMAGE_ANALYSIS_FIREWALL_EVIDENCE', $oldAudit)
+    [Environment]::SetEnvironmentVariable('SW_IMAGE_ANALYSIS_NATIVE_POWERSHELL', $oldPowerShell)
     Remove-NetFirewallRule -Group $group -ErrorAction SilentlyContinue
     if (Get-NetFirewallRule -Group $group -ErrorAction SilentlyContinue) {
         throw "Could not remove task-owned firewall rules: $group"

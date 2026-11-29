@@ -31,18 +31,19 @@ export function cpuWorkers(workers) {
   );
 }
 
-function powershell(command) {
-  return execFileSync("powershell.exe", ["-NoProfile", "-NonInteractive", "-Command", command], {
+function powershell(command, executable = "powershell.exe") {
+  return execFileSync(executable, ["-NoProfile", "-NonInteractive", "-Command", command], {
     encoding: "utf8",
     timeout: 15_000,
     windowsHide: true,
   }).trim();
 }
 
-export function assertNoGpuHost() {
+export function assertNoGpuHost(powerShell) {
   if (windows) {
     const devices = powershell(
       "@(Get-CimInstance Win32_VideoController | Where-Object { $_.PNPDeviceID -match 'VEN_10DE' }).Count",
+      powerShell,
     );
     assert.equal(devices, "0", "the witness requires a Windows host without an NVIDIA display device");
     assert.ok(!existsSync(join(process.env.SystemRoot, "System32", "nvcuda.dll")), "the host has an NVIDIA driver DLL");

@@ -10,7 +10,7 @@ import { promisify } from "node:util";
 import { assertNoGpuHost, fixture, listeningPort } from "../../../apps/desktop/scripts/check-installed-cpu-startup.mjs";
 import {
   assertCompletedCpuAnalysis, assertExactScore, assertReferenceScore, fetchLocal, imageAnalysisJobs, interpretations,
-  json, loadInstalledImageAnalysisInputs, readPublishedDiagnostic, seedProject, stageDetector, terminal,
+  json, loadInstalledImageAnalysisInputs, nativePowerShell, readPublishedDiagnostic, seedProject, stageDetector, terminal,
   verifyNetworkBoundary, waitFor,
 } from "../../../apps/desktop/scripts/check-installed-image-analysis.mjs";
 
@@ -31,7 +31,7 @@ const button = (name, panel, options) => query(name, "Button", { panel, ...optio
 const terminalStatus = ({ status }) => terminal.has(status);
 
 function uiAutomation(desktopPid) {
-  const worker = spawn("powershell.exe", ["-NoLogo", "-NoProfile", "-NonInteractive", "-MTA", "-File",
+  const worker = spawn(nativePowerShell(), ["-NoLogo", "-NoProfile", "-NonInteractive", "-MTA", "-File",
     fileURLToPath(new URL("./automation.ps1", import.meta.url)), "-DesktopPid", String(desktopPid)],
   { stdio: ["pipe", "pipe", "inherit"], windowsHide: true });
   let launchError;
@@ -61,6 +61,18 @@ function uiAutomation(desktopPid) {
     }
   }
   return {
+    async processIdentity() {
+      const expected = process.env.SW_IMAGE_ANALYSIS_NATIVE_POWERSHELL;
+      if (!expected) return {};
+      assert.ok(Number.isSafeInteger(worker.pid) && worker.pid > 0, "the native automation process did not start");
+      const { stdout } = await execute(nativePowerShell(), ["-NoProfile", "-NonInteractive", "-Command",
+        `(Get-CimInstance Win32_Process -Filter "ProcessId = ${worker.pid}").ExecutablePath`,
+      ], { timeout: 15_000, windowsHide: true });
+      const automationExecutable = stdout.trim();
+      assert.equal(automationExecutable.toLowerCase(), expected.toLowerCase(),
+        "the running native automation process is outside the audited executable path");
+      return { automationPid: worker.pid, automationExecutable };
+    },
     find: (params) => request("find", params),
     panel: (panel) => request("panel", { panel }),
     snapshot: async (panel) => {
@@ -74,7 +86,7 @@ function uiAutomation(desktopPid) {
 }
 
 async function ownedWindowsRuntime(app, desktopPid, apiPid, webViewData) {
-  const { stdout } = await execute("powershell.exe", ["-NoProfile", "-NonInteractive", "-Command",
+  const { stdout } = await execute(nativePowerShell(), ["-NoProfile", "-NonInteractive", "-Command",
     "Get-CimInstance Win32_Process | Select-Object ProcessId,ParentProcessId,ExecutablePath,CommandLine | ConvertTo-Json -Compress",
   ], { timeout: 15_000, windowsHide: true });
   const rows = JSON.parse(stdout);
@@ -126,6 +138,7 @@ async function withInstalledApp(app, evidence, reuseSettings, callback) {
     processes = await waitFor("the installed App's owned WebView2 runtime", () =>
       ownedWindowsRuntime(app, child.pid, apiPid, webViewData));
     ui = uiAutomation(child.pid);
+    Object.assign(processes, await ui.processIdentity());
     await waitFor("accessible React Assets navigation", () => ui.find(button("Assets")));
     return await callback({ ...api, ui, pidfile, processes, apiLog });
   } finally {
@@ -243,7 +256,7 @@ async function waitForFailure(ui) {
 
 async function run(app, evidence, manifest, mode) {
   assert.ok(process.platform === "win32", "use the Windows native acceptance witness");
-  assertNoGpuHost();
+  assertNoGpuHost(nativePowerShell());
   const staging = mode === "--stage-detector";
   const failure = mode === "--missing-detector";
   const { spec, original, upscaled, profile, modelDigests } = loadInstalledImageAnalysisInputs(manifest, evidence, mode);

@@ -51,6 +51,7 @@ const nativeWitnessFiles = new Set([
 const witnessFiles = new Set([
   ...nativeWitnessFiles,
   ".github/workflows/cv-provider-validation.yml",
+  "apps/desktop/scripts/check-installed-cpu-startup.mjs",
   "apps/desktop/scripts/check-installed-image-analysis.mjs",
   "apps/desktop/scripts/check-installed-image-analysis-windows.ps1",
   "scripts/image_analysis/installed-inputs.mjs",

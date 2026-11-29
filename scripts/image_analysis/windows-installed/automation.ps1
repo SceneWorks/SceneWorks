@@ -77,9 +77,17 @@ function App-Root {
 function Native-FileDialog($root) {
     $desktop = [System.Windows.Automation.AutomationElement]::RootElement
     $owner = [IntPtr]$root.Current.NativeWindowHandle
-    $matches = @(Find-Elements $desktop @{ name = 'Open'; type = 'Window' } | Where-Object {
-        $_.Current.NativeWindowHandle -ne 0 -and
-        [BrowserWindow]::GetAncestor([IntPtr]$_.Current.NativeWindowHandle, 3) -eq $owner
+    $condition = [System.Windows.Automation.PropertyCondition]::new(
+        [System.Windows.Automation.AutomationElement]::ControlTypeProperty,
+        [System.Windows.Automation.ControlType]::Window)
+    # Check native ownership before reading a top-level window's title.
+    $matches = @(foreach ($candidate in $desktop.FindAll([System.Windows.Automation.TreeScope]::Children, $condition)) {
+        $handle = [IntPtr]$candidate.Current.NativeWindowHandle
+        if ($handle -eq [IntPtr]::Zero -or $handle -eq $owner -or
+            [BrowserWindow]::GetAncestor($handle, 3) -ne $owner) {
+            continue
+        }
+        if ($candidate.Current.Name -eq 'Open' -and -not $candidate.Current.IsOffscreen) { $candidate }
     })
     if ($matches.Count -eq 1) { $matches[0] }
 }
