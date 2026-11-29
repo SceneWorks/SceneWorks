@@ -48,6 +48,7 @@ fn parsed_or_recovered_fields_cannot_bypass_selected_exclusions() {
         (Style, "style", "high contrast"),
         (ClothingAndAccessories, "pose", "boots extend backward"),
         (ColorMode, "lighting", "black-and-white print"),
+        (TextAndWatermarks, "environment", "A watermark reads SAMPLE"),
         (
             IdentifyingCharacteristics,
             "description",
@@ -1047,6 +1048,7 @@ fn all_content_exclusions_preserve_the_contract_and_fit_joycaptions_limit() {
         ClothingAndAccessories,
         ColorMode,
         Style,
+        TextAndWatermarks,
     ];
     for model in [DescribeModel::VisionCaptioner, DescribeModel::JoyCaption] {
         for instruction in [None, Some("custom clothing and style instructions")] {

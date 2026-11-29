@@ -84,13 +84,13 @@ describe("RefinePromptControl", () => {
     const refinePrompt = vi.fn(async () => "A revised scene");
     render(<RefinePromptControl prompt="a portrait in a room" workflow="image" refinePrompt={refinePrompt} onApply={vi.fn()} />);
     const options = [...container.querySelectorAll('input[type="checkbox"]')];
-    expect(options).toHaveLength(4);
+    expect(options).toHaveLength(5);
     expect(options.every((option) => !option.checked)).toBe(true);
     for (const option of options) await act(async () => option.click());
     await act(async () => options[2].click());
     await act(async () => refineButton(container).click());
     expect(refinePrompt).toHaveBeenCalledWith(expect.objectContaining({
-      promptExclusions: ["identifyingCharacteristics", "clothingAndAccessories", "style"],
+      promptExclusions: ["identifyingCharacteristics", "clothingAndAccessories", "style", "textAndWatermarks"],
     }));
   });
 

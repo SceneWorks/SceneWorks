@@ -438,6 +438,37 @@ mod tests {
     }
 
     #[test]
+    fn text_exclusion_removes_builtin_transcription_requests() {
+        use crate::options::prompt_content::{select_content_sections, PromptExclusion};
+        for (asset, section) in [
+            (
+                include_str!("../../sceneworks-worker/src/image_describe_v1.txt"),
+                "SYSTEM",
+            ),
+            (
+                include_str!("../../sceneworks-worker/src/image_describe_tags_v1.txt"),
+                "SYSTEM",
+            ),
+            (
+                include_str!("../../sceneworks-worker/src/image_batch_describe_v1.txt"),
+                "SYSTEM",
+            ),
+            (
+                include_str!("../../sceneworks-worker/src/image_batch_describe_v1.txt"),
+                "JOYCAPTION_SYSTEM",
+            ),
+        ] {
+            let prompt = render_scene_observation(&prompt_asset_section(asset, section), true);
+            assert!(prompt.contains("## TEXT"));
+            let selected = select_content_sections(&prompt, &[PromptExclusion::TextAndWatermarks]);
+            assert!(!selected.contains("## TEXT"));
+            assert!(!selected.contains("legible text"));
+            assert!(!selected.contains("legible rendered text"));
+            assert!(selected.to_lowercase().contains("pose"), "{section}");
+        }
+    }
+
+    #[test]
     fn shared_scene_rules_render_and_selected_categories_can_be_removed() {
         use crate::options::prompt_content::{select_content_sections, PromptExclusion::*};
         let single = render_scene_observation("intro\n{{scene_observation}}\n## OTHER\nend", true);
@@ -449,8 +480,9 @@ mod tests {
             ClothingAndAccessories,
             Style,
             ColorMode,
+            TextAndWatermarks,
         ];
-        for mask in 0..16 {
+        for mask in 0..(1 << keys.len()) {
             let selected: Vec<_> = keys
                 .iter()
                 .enumerate()
@@ -458,9 +490,15 @@ mod tests {
                 .collect();
             let rendered = select_content_sections(&single, &selected);
             assert!(!rendered.contains("{{scene_observation}}"));
-            for (i, heading) in ["## APPEARANCE", "## CLOTHING", "## STYLE", "## COLOR"]
-                .iter()
-                .enumerate()
+            for (i, heading) in [
+                "## APPEARANCE",
+                "## CLOTHING",
+                "## STYLE",
+                "## COLOR",
+                "## TEXT",
+            ]
+            .iter()
+            .enumerate()
             {
                 assert_eq!(rendered.contains(heading), mask & (1 << i) == 0);
             }

@@ -5,6 +5,7 @@ export const PROMPT_CONTENT_OPTIONS = [
   ["clothingAndAccessories", "Do not mention clothing or accessories"],
   ["colorMode", "Do not mention if the image is color or black & white"],
   ["style", "Do not mention the style (illustration, painting, photograph)"],
+  ["textAndWatermarks", "Ignore text and watermarks"],
 ];
 
 export function PromptContentOptions({ value, onChange, disabled = false }) {
