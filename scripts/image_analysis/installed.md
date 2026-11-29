@@ -1,0 +1,31 @@
+# Windows and Linux installed acceptance
+
+Manually dispatch Native CV provider validation with `backend=installed` at the exact commit used to produce both desktop packages. Supply that commit as `source_sha` and its Cargo.lock inference revision as `inference_sha`. Keep `build_only=true` to verify inputs without installation or analysis. Set it to false for installed acceptance after independent E4 qualification.
+
+Supply `installed_inputs` as one JSON object. Use real values for every quoted placeholder.
+
+```json
+{
+  "linux": "<Ubuntu desktop package artifact ID>",
+  "windows": "<Windows NSIS artifact ID>",
+  "e4": "<robust-confirmation artifact ID>",
+  "e4Sha": "<full qualification producer commit>",
+  "e4Digest": "sha256:<qualification archive digest>",
+  "fixture": "<installed-image-analysis-fixtures artifact ID>",
+  "fixtureSha": "<full fixture producer commit>",
+  "fixtureDigest": "sha256:<fixture archive digest>"
+}
+```
+
+Each artifact must come from a manual SceneWorks run. Use the independent qualification run's exact artifact, including its frozen model decision, corpus and category counts. The dispatch checks those counts against the launch targets and uses the corpus manifest committed at the tested revision.
+
+Prepare the fixture artifact in a same-repository manual workflow after qualification. Its root must contain `fixture.json` and the files named in it. Follow the [installed WebView fixture contract](../../apps/desktop/docs/installed-image-analysis-acceptance.md) for score references, tolerances, encoded files and model metadata. Add this object to the fixture JSON so a fixture prepared for a different scorer fails before installation.
+
+```json
+"qualification": {
+  "artifactId": "<the same E4 artifact ID>",
+  "frozenSha256": "<SHA-256 of the archived frozen-mixture.json bytes>"
+}
+```
+
+Linux installs the Ubuntu 22.04 deb and exercises the app in a network namespace with only loopback. Windows installs the x64 NSIS and uses the hosted program firewall witness. Both use Model Manager for online staging and a separate empty profile for missing-detector behavior. The evidence artifact keeps source identities, qualification and package hashes, and individual test receipts. A product pass requires successful jobs on both platforms and the staged, qualified and missing-detector receipts in each platform's evidence.

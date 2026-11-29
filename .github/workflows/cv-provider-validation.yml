@@ -37,7 +37,7 @@ on:
         description: MLX plus CoreML on Mac, ORT/CUDA on physical GPU1, or CPU image analysis
         required: true
         type: choice
-        options: [mlx, cuda, image-analysis-cpu]
+        options: [mlx, cuda, image-analysis-cpu, installed]
       build_only:
         description: Compile and discover proofs without model execution
         required: true
@@ -64,6 +64,10 @@ on:
         description: Optional verified SW-7307 scratch task name for the Art Institute qualification JPEGs
         required: false
         type: string
+      installed_inputs:
+        description: Installed acceptance artifact IDs, producer SHAs and digests (scripts/image_analysis/installed.md)
+        required: false
+        type: string
 permissions:
   contents: read
 jobs:
@@ -76,7 +80,7 @@ jobs:
       mac_go: ${{ inputs.mac_go }}
   validate:
     needs: oracle
-    if: ${{ inputs.backend != 'image-analysis-cpu' && !cancelled() && (needs.oracle.result == 'success' || needs.oracle.result == 'skipped') }}
+    if: ${{ inputs.backend != 'image-analysis-cpu' && inputs.backend != 'installed' && !cancelled() && (needs.oracle.result == 'success' || needs.oracle.result == 'skipped') }}
     runs-on: ${{ inputs.backend == 'mlx' && fromJSON('["self-hosted","macOS","ARM64","rw-starvector","real-weights"]') || fromJSON('["self-hosted","Windows","X64","cuda","real-weights"]') }}
     timeout-minutes: 180
     concurrency:
@@ -435,5 +439,149 @@ jobs:
             ${{ runner.temp }}/image-analysis-report/
             ${{ runner.temp }}/image-analysis/models/commfor/model.onnx
             ${{ runner.temp }}/image-analysis/models/commfor/LICENSE
+          if-no-files-found: error
+          retention-days: 30
+
+  installed:
+    if: ${{ github.event_name == 'workflow_dispatch' && inputs.backend == 'installed' }}
+    permissions:
+      actions: read
+      contents: read
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-22.04, windows-2022]
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 60
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
+        with:
+          node-version: 22
+      - name: Require exact same-repository producer artifacts
+        id: sources
+        env:
+          GH_TOKEN: ${{ github.token }}
+          SOURCE_SHA: ${{ inputs.source_sha }}
+          INFERENCE_SHA: ${{ inputs.inference_sha }}
+          INSTALLED_INPUTS: ${{ inputs.installed_inputs }}
+        run: node scripts/image_analysis/installed-inputs.mjs metadata
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          artifact-ids: ${{ steps.sources.outputs.e4_id }}
+          run-id: ${{ steps.sources.outputs.e4_run }}
+          github-token: ${{ github.token }}
+          digest-mismatch: error
+          merge-multiple: true
+          path: ${{ runner.temp }}/installed-e4
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          artifact-ids: ${{ steps.sources.outputs.fixture_id }}
+          run-id: ${{ steps.sources.outputs.fixture_run }}
+          github-token: ${{ github.token }}
+          digest-mismatch: error
+          merge-multiple: true
+          path: ${{ runner.temp }}/installed-fixture
+      - name: Check independent E4 gate, model identities and fixture bytes
+        run: node scripts/image_analysis/installed-inputs.mjs preflight
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          artifact-ids: ${{ steps.sources.outputs.package_id }}
+          run-id: ${{ steps.sources.outputs.package_run }}
+          github-token: ${{ github.token }}
+          digest-mismatch: error
+          merge-multiple: true
+          path: ${{ runner.temp }}/installed-package
+      - name: Check Ubuntu package and install the host WebKit driver
+        if: runner.os == 'Linux'
+        env:
+          BUILD_ONLY: ${{ inputs.build_only }}
+        run: |
+          shopt -s nullglob
+          packages=("$RUNNER_TEMP"/installed-package/deb/*.deb)
+          [[ ${#packages[@]} == 1 ]]
+          deb="${packages[0]}"
+          [[ "$(dpkg-deb -f "$deb" Architecture)" == amd64 ]]
+          sha256sum "$deb" > "$RUNNER_TEMP/installed-evidence/package.sha256"
+          if [[ "$BUILD_ONLY" == true ]]; then exit 0; fi
+          sudo apt-get update
+          sudo apt-get install -y "$deb" webkit2gtk-driver xvfb xauth libegl1 libegl-mesa0 libgl1-mesa-dri
+          mapfile -t apps < <(dpkg-query -L "$(dpkg-deb -f "$deb" Package)" | awk '/^\/usr\/bin\/[^/]+$/ && !/\/sceneworks-api(-candle)?$/')
+          [[ ${#apps[@]} == 1 && -x "${apps[0]}" ]]
+          echo "INSTALLED_APP=${apps[0]}" >> "$GITHUB_ENV"
+          echo "TAURI_NATIVE_DRIVER=$(command -v WebKitWebDriver)" >> "$GITHUB_ENV"
+      - name: Check Windows NSIS package and prepare its matching Microsoft driver
+        if: runner.os == 'Windows'
+        env:
+          BUILD_ONLY: ${{ inputs.build_only }}
+        shell: pwsh
+        run: |
+          $pkg = Join-Path $env:RUNNER_TEMP installed-package
+          $evidence = Join-Path $env:RUNNER_TEMP installed-evidence
+          $files = @(Get-ChildItem -LiteralPath $pkg -File -Filter '*.exe')
+          if ($files.Count -ne 1 -or $files[0].Name -notmatch '^SceneWorks_[\w.+-]+_x64-setup\.exe$') { throw 'Expected one SceneWorks x64 installer' }
+          (Get-FileHash -LiteralPath $files[0].FullName).Hash | Set-Content (Join-Path $evidence package.sha256)
+          if ($env:BUILD_ONLY -eq 'true') { exit 0 }
+          $app = & ./apps/desktop/scripts/install-nsis-for-cpu-smoke.ps1 -InstallerDirectory $pkg -EvidenceDirectory $evidence -RequestedInstallDirectory (Join-Path $env:RUNNER_TEMP installed-app)
+          $root = Join-Path ${env:ProgramFiles(x86)} 'Microsoft/EdgeWebView/Application'
+          $webview = Get-ChildItem "$root/*/msedgewebview2.exe" -File | Sort-Object { [version]$_.VersionInfo.ProductVersion } -Descending | Select-Object -First 1
+          $v = $webview.VersionInfo.ProductVersion
+          if ($v -notmatch '^\d+\.\d+\.\d+\.\d+$') { throw 'Cannot identify WebView2 runtime version' }
+          $archive = Join-Path $env:RUNNER_TEMP edge-driver.zip
+          Invoke-WebRequest "https://msedgedriver.microsoft.com/$v/edgedriver_win64.zip" -OutFile $archive
+          $dir = Join-Path $env:RUNNER_TEMP edge-driver
+          Expand-Archive -LiteralPath $archive -DestinationPath $dir
+          $driver = Join-Path $dir msedgedriver.exe
+          $sig = Get-AuthenticodeSignature -LiteralPath $driver
+          if ($sig.Status -ne 'Valid' -or $sig.SignerCertificate.Subject -notmatch 'Microsoft Corporation') { throw 'Microsoft driver signature mismatch' }
+          if ((& $driver --version) -notmatch "(?<!\d)$([regex]::Escape($v))(?!\d)" -or $LASTEXITCODE -ne 0) { throw 'Microsoft driver version mismatch' }
+          "INSTALLED_APP=$app","TAURI_NATIVE_DRIVER=$driver","WEBVIEW2=$($webview.FullName)","WEBVIEW2_BROWSER_EXECUTABLE_FOLDER=$($webview.DirectoryName)" >> $env:GITHUB_ENV
+      - name: Install locked official Tauri WebDriver
+        if: ${{ !inputs.build_only }}
+        shell: pwsh
+        run: |
+          $dir = Join-Path $env:RUNNER_TEMP tauri-tools
+          cargo install tauri-driver --version '=2.1.0' --locked --root $dir
+          if ($LASTEXITCODE -ne 0) { throw 'tauri-driver install failed' }
+          $exe = if ($IsWindows) { 'tauri-driver.exe' } else { 'tauri-driver' }
+          "TAURI_DRIVER=$(Join-Path $dir bin $exe)" >> $env:GITHUB_ENV
+      - name: Stage via Model Manager and exercise the installed Ubuntu app on loopback
+        if: ${{ !inputs.build_only && runner.os == 'Linux' }}
+        run: |
+          script=apps/desktop/scripts/check-installed-image-analysis.mjs
+          fixture="$RUNNER_TEMP/installed-fixture/fixture.json"
+          output="$RUNNER_TEMP/installed-evidence"
+          xvfb-run -a node "$script" "$INSTALLED_APP" "$output/qualified" "$fixture" --stage-detector
+          for mode in qualified missing-detector; do
+            sudo unshare --net bash -ec '
+              ip link set lo up
+              exec runuser -u "$1" -- xvfb-run -a env TAURI_DRIVER="$2" TAURI_NATIVE_DRIVER="$3" "$4" "$5" "$6" "$7" "$8" "$9"
+            ' _ "$(id -un)" "$TAURI_DRIVER" "$TAURI_NATIVE_DRIVER" "$(command -v node)" "$script" "$INSTALLED_APP" "$output/$mode" "$fixture" "--$mode"
+          done
+      - name: Stage via Model Manager and exercise the installed Windows app under egress rules
+        if: ${{ !inputs.build_only && runner.os == 'Windows' }}
+        shell: pwsh
+        run: |
+          $fixture = Join-Path $env:RUNNER_TEMP installed-fixture/fixture.json
+          $output = Join-Path $env:RUNNER_TEMP installed-evidence
+          node apps/desktop/scripts/check-installed-image-analysis.mjs $env:INSTALLED_APP (Join-Path $output qualified) $fixture --stage-detector
+          if ($LASTEXITCODE -ne 0) { throw 'Model Manager staging failed' }
+          foreach ($mode in 'qualified','missing-detector') {
+            & ./apps/desktop/scripts/check-installed-image-analysis-windows.ps1 -App $env:INSTALLED_APP -Evidence (Join-Path $output $mode) -Fixture $fixture -TauriDriver $env:TAURI_DRIVER -EdgeDriver $env:TAURI_NATIVE_DRIVER -WebView2 $env:WEBVIEW2 -Mode "--$mode"
+          }
+      - name: Retain artifact identities, staging and installed evidence
+        if: ${{ always() && steps.sources.outcome == 'success' }}
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: installed-image-analysis-${{ matrix.os }}-${{ inputs.build_only && 'preflight' || 'product' }}-${{ github.run_id }}-${{ github.run_attempt }}
+          path: |
+            ${{ runner.temp }}/installed-evidence/*.json
+            ${{ runner.temp }}/installed-evidence/package.sha256
+            ${{ runner.temp }}/installed-evidence/*/model-stage.json
+            ${{ runner.temp }}/installed-evidence/*/image-analysis.json
+            ${{ runner.temp }}/installed-evidence/*/firewall.json
+            ${{ runner.temp }}/installed-evidence/*/webview-failure.png
           if-no-files-found: error
           retention-days: 30
