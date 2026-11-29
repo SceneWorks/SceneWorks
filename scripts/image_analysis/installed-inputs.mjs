@@ -40,7 +40,9 @@ const macosWitnessFiles = new Set([
   "scripts/image_analysis/macos-installed/test_witness.py",
   "scripts/image_analysis/macos-installed/witness.py",
 ]);
-const nativeWitnessFiles = new Set([
+const newEvidenceFiles = new Set([
+  "scripts/image_analysis/cpu_precision.py",
+  "scripts/image_analysis/test_cpu_precision.py",
   ...macosWitnessFiles,
   "scripts/image_analysis/windows-installed/probe.mjs",
   "scripts/image_analysis/windows-installed/probe-ui.ps1",
@@ -49,7 +51,7 @@ const nativeWitnessFiles = new Set([
   "scripts/image_analysis/windows-installed/witness.test.mjs",
 ]);
 const witnessFiles = new Set([
-  ...nativeWitnessFiles,
+  ...newEvidenceFiles,
   ".github/workflows/cv-provider-validation.yml",
   "apps/desktop/scripts/check-installed-cpu-startup.mjs",
   "apps/desktop/scripts/check-installed-image-analysis.mjs",
@@ -77,7 +79,7 @@ export async function packageChanges(packageSha, sourceSha, readRepository) {
   assert.ok(Array.isArray(files) && files.length > 0 && files.length <= witnessFiles.size, "unexpected changed-file count");
   const paths = files.map(file => {
     assert.ok(witnessFiles.has(file.filename), `package reuse excludes ${file.filename}`);
-    assert.ok((file.status === "modified" || (file.status === "added" && nativeWitnessFiles.has(file.filename))) &&
+    assert.ok((file.status === "modified" || (file.status === "added" && newEvidenceFiles.has(file.filename))) &&
       !("previous_filename" in file), "expected an unrenamed witness file");
     assert.ok(typeof file.patch === "string" && file.patch.startsWith("@@ "), "missing text diff");
     const lines = file.patch.split("\n");
@@ -108,7 +110,19 @@ export async function resolveInstalledPackage(request, platform, packageSha, res
   return packages[platforms.indexOf(platform)];
 }
 
-async function metadata() {
+export async function resolvePrecisionFixture(request, resolveArtifact) {
+  // The CPU precision experiment controls the inputs of installed run 46316148975.
+  assert.equal(request.fixture, "15329509355");
+  assert.equal(request.fixtureSha, "9151952e3611d2dd2bfc56b79f0a0b181ed95ceb");
+  assert.equal(request.fixtureDigest, "sha256:f6a187224dfff028081e4ecad358544845ad191e849178fad17e630b71db6fc3");
+  const fixture = await resolveArtifact(request.fixture, request.fixtureSha);
+  assert.equal(fixture.digest, request.fixtureDigest);
+  assert.equal(fixture.name, "installed-image-analysis-fixtures");
+  assert.equal(fixture.workflow, ".github/workflows/cv-provider-validation.yml");
+  return fixture;
+}
+
+async function metadata(command) {
   const { INSTALLED_INPUTS, SOURCE_SHA, INFERENCE_SHA, GITHUB_REPOSITORY, GITHUB_SHA, RUNNER_OS } = process.env;
   const request = JSON.parse(INSTALLED_INPUTS);
   assert.equal(SOURCE_SHA, GITHUB_SHA);
@@ -122,11 +136,19 @@ async function metadata() {
     return response.json();
   };
   const readApi = path => readRepository(`actions/${path}`);
+  const resolveArtifact = (id, sha) => resolveSource(id, sha, readApi, GITHUB_REPOSITORY);
+  if (command === "precision-metadata") {
+    const fixture = await resolvePrecisionFixture(request, resolveArtifact);
+    const out = join(process.env.RUNNER_TEMP, "precision-evidence");
+    mkdirSync(out, { recursive: true });
+    writeFileSync(join(out, "sources.json"), JSON.stringify({ sourceSha: SOURCE_SHA, inferenceSha: INFERENCE_SHA, fixture }, null, 2));
+    appendFileSync(process.env.GITHUB_OUTPUT, `fixture_id=${fixture.id}\nfixture_run=${fixture.runId}\n`);
+    return;
+  }
   const packageSha = request.packageSha === undefined ? SOURCE_SHA : request.packageSha;
   const changedPaths = await packageChanges(packageSha, SOURCE_SHA, readRepository);
   const platform = { Windows: "windows", Linux: "linux", macOS: "macos" }[RUNNER_OS];
   assert.ok(platform);
-  const resolveArtifact = (id, sha) => resolveSource(id, sha, readApi, GITHUB_REPOSITORY);
   const [app, e4, fixture] = await Promise.all([
     resolveInstalledPackage(request, platform, packageSha, resolveArtifact),
     resolveArtifact(request.e4, request.e4Sha),
@@ -251,7 +273,7 @@ async function preflight() {
 }
 
 if (process.argv[1] && import.meta.url === pathToFileURL(resolve(process.argv[1])).href) {
-  if (process.argv[2] === "metadata") await metadata();
+  if (["metadata", "precision-metadata"].includes(process.argv[2])) await metadata(process.argv[2]);
   else if (process.argv[2] === "preflight") await preflight();
-  else throw new Error("Expected metadata or preflight");
+  else throw new Error("Expected metadata, precision-metadata or preflight");
 }

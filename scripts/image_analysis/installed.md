@@ -39,3 +39,13 @@ Linux installs the Ubuntu 22.04 deb and exercises the app in a network namespace
 Use `platform="windows"` and `build_only=true` to test the current archived installer without a model run. The probe starts the ordinary installed Windows app, uses the registered Evergreen WebView2 runtime and an isolated browser data directory, and verifies the desktop and UI Automation client share an interactive session. It uses the visible WebView to create an isolated workspace and open the Models screen, then verifies the workspace via loopback. Retain `webview-session.json` and `native-probe.json`. They capture the observed browser executable/version, exact Windows session, UI Automation actions, and CPU API readiness when present.
 
 The archived app resets `WEBVIEW2_ADDITIONAL_BROWSER_ARGUMENTS` before WebView2 initialization. This removes the EdgeDriver debugging argument required for a WebDriver session, even with matching driver and runtime versions. The native probe needs neither EdgeDriver nor a debugging port. It also runs before any Windows model staging in a scoring job. The installed workflow resolves the native UI test only after this probe passes. Its evidence covers the UI transport, independently of installed scoring.
+
+### CPU precision diagnostic
+
+Dispatch `cv-provider-validation.yml` with `backend=image-analysis-precision`, the exact dispatch commit as `source_sha`, its locked `inference_sha`, and `mac_go=false`. Supply these frozen fixture fields in `installed_inputs`.
+
+```json
+{"fixture":"15329509355","fixtureSha":"9151952e3611d2dd2bfc56b79f0a0b181ed95ceb","fixtureDigest":"sha256:f6a187224dfff028081e4ecad358544845ad191e849178fad17e630b71db6fc3"}
+```
+
+With `build_only=true`, both hosted jobs verify their CPU architecture, fixture tensors and pinned model files. Set `build_only=false` for the dedicated diagnostic. Each architecture measures the original graph at default optimization, the original graph with optional optimizations disabled, and a copy with weights and floating-point computation promoted to FP32. The two receipts record the ORT build, CPU kernel input/output types, per-model logits and error against the frozen x64 scores. Installed acceptance still requires the signed product workflow.

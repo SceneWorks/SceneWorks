@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import test from "node:test";
-import { packageChanges, resolveInstalledPackage, resolveSource, verifyGate } from "./installed-inputs.mjs";
+import { packageChanges, resolveInstalledPackage, resolvePrecisionFixture, resolveSource, verifyGate } from "./installed-inputs.mjs";
 
 const revision = "a".repeat(40);
 const hash = "b".repeat(64);
@@ -102,6 +102,26 @@ test("package reuse accepts only the named new macOS witness files", async () =>
   assert.deepEqual(await packageChanges(revision, dispatchSha, compare(added)), [filename]);
   await assert.rejects(packageChanges(revision, dispatchSha, compare({ ...added, filename: workflowPath })));
   await assert.rejects(packageChanges(revision, dispatchSha, compare({ ...added, filename: "apps/desktop/new.rs" })));
+});
+
+test("precision package reuse accepts only the exact added diagnostic and its test", async () => {
+  const file = filename => ({ filename, status: "added", additions: 1, deletions: 0, patch: "@@ -0,0 +1 @@\n+test" });
+  const files = ["cpu_precision.py", "test_cpu_precision.py"].map(name => file("scripts/image_analysis/" + name));
+  const compare = files => async () => ({ ...comparison(), files });
+  assert.deepEqual(await packageChanges(revision, dispatchSha, compare(files)), files.map(f => f.filename));
+  await assert.rejects(packageChanges(revision, dispatchSha, compare([file("scripts/image_analysis/models.py")])));
+});
+
+test("precision artifact must be the frozen same-repo fixture at its expected digest", async () => {
+  const req = { fixture: "15329509355", fixtureSha: "9151952e3611d2dd2bfc56b79f0a0b181ed95ceb",
+    fixtureDigest: "sha256:f6a187224dfff028081e4ecad358544845ad191e849178fad17e630b71db6fc3" };
+  const source = { name: "installed-image-analysis-fixtures", workflow: workflowPath, digest: req.fixtureDigest };
+  const resolve = async (id, sha) => { assert.equal(id, req.fixture); assert.equal(sha, req.fixtureSha); return source; };
+  assert.deepEqual(await resolvePrecisionFixture(req, resolve), source);
+  for (const wrong of [{ fixture: "1" }, { fixtureSha: revision }, { fixtureDigest: "sha256:" + hash }]) {
+    await assert.rejects(resolvePrecisionFixture({ ...req, ...wrong }, assert.fail));
+  }
+  await assert.rejects(resolvePrecisionFixture(req, async () => ({ ...source, digest: "sha256:" + hash })));
 });
 
 test("package reuse accepts only the named Windows native witness files", async () => {

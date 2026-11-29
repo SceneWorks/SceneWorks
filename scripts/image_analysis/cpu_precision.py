@@ -4,6 +4,7 @@ from collections import Counter
 import hashlib
 import math
 import platform
+import subprocess
 import tempfile
 from importlib.metadata import version
 from pathlib import Path
@@ -81,9 +82,11 @@ def verified_inputs(fixtures):
         pixels = rgb(file)
         if list(pixels.size) != ref["stored_size"] or hashlib.sha256(pixels.tobytes()).hexdigest() != ref["rgb_sha256"]:
             raise ValueError("Decoded fixture mismatch")
-        arr = input_array(pixels, "frontier-2026-08")
-        if arr.shape != (1, 3, 384, 384) or hashlib.sha256(arr.astype("<f4", copy=False).tobytes()).hexdigest() != wanted:
-            raise ValueError("Transformed input differs from the pinned native tensor")
+        for candidate in ("frontier-2026-08", "detectra-v3"):
+            arr = input_array(pixels, candidate)
+            if (arr.shape != (1, 3, 384, 384)
+                    or hashlib.sha256(arr.astype("<f4", copy=False).tobytes()).hexdigest() != wanted):
+                raise ValueError(f"{candidate} transform differs from the pinned native tensor")
         inputs[case] = arr
     return spec, inputs
 
@@ -104,12 +107,17 @@ def kernels(profile_path):
     return [{"op": op, "inputs": i, "outputs": o, "calls": n} for (op, i, o), n in sorted(counts.items())]
 
 
-def run_model(blob, inputs, case_refs, model_name):
+def run_model(blob, inputs, case_refs, model_name, recipe):
     import onnxruntime as ort
 
     options = ort.SessionOptions()
     options.intra_op_num_threads = 2
     options.inter_op_num_threads = 1
+    # Keep the original graph and initializer bytes in both controls. ORT's
+    # mandatory kernel assignment and FP16 cast insertion still run with
+    # optional graph optimization disabled.
+    if recipe == "no_graph_optimization":
+        options.graph_optimization_level = ort.GraphOptimizationLevel.ORT_DISABLE_ALL
     options.enable_profiling = True
     with tempfile.TemporaryDirectory() as tmp:
         options.profile_file_prefix = str(Path(tmp) / "ort")
@@ -134,25 +142,34 @@ def run_model(blob, inputs, case_refs, model_name):
 def measure(args):
     import onnx
     import onnxruntime as ort
+    from onnxruntime.capi import onnxruntime_pybind11_state
 
     versions = {d: version(d) for d in ("onnx", "onnxruntime", "numpy", "Pillow")}
     if versions != {"onnx": "1.19.1", "onnxruntime": "1.26.0", "numpy": "1.26.4", "Pillow": "11.3.0"}:
         raise ValueError(f"Unexpected dependency versions: {versions}")
     spec, inputs = verified_inputs(args.fixtures)
-    report = {"fixtureSha256": FIXTURE_SHA, "tensorSha256": INPUT_SHA, "detectorVersion": spec["detectorVersion"],
+    capi = Path(onnxruntime_pybind11_state.__file__).resolve()
+    if platform.system() == "Darwin":
+        cpu = subprocess.check_output(["/usr/sbin/sysctl", "-n", "machdep.cpu.brand_string"], text=True).strip()
+    else:
+        cpu = next(line.split(":", 1)[1].strip() for line in Path("/proc/cpuinfo").read_text().splitlines()
+                   if line.startswith("model name"))
+    report = {"cpu": cpu, "pythonOrtNativeModule": {"path": str(capi), "sha256": sha256(capi)},
+              "fixtureSha256": FIXTURE_SHA, "tensorSha256": INPUT_SHA, "detectorVersion": spec["detectorVersion"],
               "versions": versions, "ortBuildInfo": ort.get_build_info(), "architecture": platform.machine(),
               "platform": platform.platform(), "intraOpThreads": 2, "interOpThreads": 1,
               "provider": "CPUExecutionProvider", "scoreTolerance": TOLERANCE, "recipes": {}}
     try:
-        for recipe in ("unchanged", "fp32"):
-            result = {"models": {}}
+        for recipe in ("unchanged", "no_graph_optimization", "fp32"):
+            result = {"models": {}, "graphOptimization": ("ORT_DISABLE_ALL" if recipe == "no_graph_optimization"
+                                                           else "ORT_ENABLE_ALL")}
             report["recipes"][recipe] = result
             for name, file in (("frontier-2026-08", args.frontier), ("detectra-v3", args.detectra)):
                 original = file.read_bytes()
                 source = hashlib.sha256(original).hexdigest()
                 if source != ASSETS[name]["model.onnx"][1]:
                     raise ValueError(f"Unverified source model {name}")
-                model_report = {"sourceSha256": source}
+                model_report = {"sourceSha256": source, "sourceUrl": ASSETS[name]["model.onnx"][0]}
                 result["models"][name] = model_report
                 if recipe == "fp32":
                     graph = onnx.load_model_from_string(original)
@@ -164,7 +181,7 @@ def measure(args):
                     blob = original
                     del original
                 model_report["executedSha256"] = hashlib.sha256(blob).hexdigest()
-                model_report.update(run_model(blob, inputs, spec, name))
+                model_report.update(run_model(blob, inputs, spec, name, recipe))
                 if recipe == "fp32" and any("float16" in row[key] for row in model_report["kernels"]
                                              for key in ("inputs", "outputs")):
                     raise ValueError("Widened execution retained FP16 kernel inputs or outputs")
