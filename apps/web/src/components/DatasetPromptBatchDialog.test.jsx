@@ -15,12 +15,14 @@ vi.mock("../api/trainingResources.js", () => ({
   },
 }));
 vi.mock("../api/jobsResources.js", () => ({ jobsApi: { item: vi.fn(), cancel: vi.fn(), resultItems: vi.fn() } }));
+vi.mock("../api/scopedCatalogs.js", () => ({ promptBatchesRequest: vi.fn() }));
 vi.mock("../pollJob.js", () => ({ abortableDelay: vi.fn(() => Promise.resolve()) }));
 vi.mock("../saveExportFile.js", () => ({ saveExportFile: vi.fn(async () => null) }));
 vi.mock("../appConfirm.jsx", () => ({ appConfirm: vi.fn(async () => true) }));
 
 const { trainingApi } = await import("../api/trainingResources.js");
 const { jobsApi } = await import("../api/jobsResources.js");
+const { promptBatchesRequest } = await import("../api/scopedCatalogs.js");
 const { abortableDelay } = await import("../pollJob.js");
 const { saveExportFile } = await import("../saveExportFile.js");
 const { appConfirm } = await import("../appConfirm.jsx");
@@ -166,6 +168,7 @@ describe("DatasetPromptBatchDialog", () => {
     // No earlier runs unless a test lists some.
     trainingApi.listBatchDescribeJobs.mockReset();
     serveHistory([]);
+    promptBatchesRequest.mockReset().mockResolvedValue([]);
     // A tiny in-memory preset store standing in for the server catalog.
     presetStore = [{ id: "default", name: "Default", prompt: DEFAULT_PROMPT, scope: "builtin", builtin: true }];
     trainingApi.describePromptPresets.mockReset().mockImplementation(async (_token, options = {}, model = "") => {
@@ -1476,29 +1479,108 @@ describe("DatasetPromptBatchDialog", () => {
     expect(review.disabled).toBe(true);
   });
 
-  it("replaces a saved batch with the same name after a confirm instead of failing", async () => {
-    context.promptBatches = [
-      {
-        id: "film_prints_prompts",
-        name: "Film Prints Prompts ",
-        scope: "global",
-        prompts: ["old"],
-        variables: [{ key: "woman_1", values: ["Ada"] }, { key: "man_1", values: ["Bo"] }],
-      },
-    ];
+  it.each(["Film Prints Prompts ", "Film-prints-prompts"])(
+    "offers to replace %s from the global catalog without a hydrated list",
+    async (name) => {
+      promptBatchesRequest.mockResolvedValue([
+        {
+          id: "film_prints_prompts",
+          name,
+          scope: "global",
+          prompts: ["old"],
+          variables: [{ key: "woman_1", values: ["Ada"] }, { key: "man_1", values: ["Bo"] }],
+        },
+      ]);
+      await render();
+      await runWith([described("item_a", 300, 400)]);
+      appConfirm.mockResolvedValueOnce(false);
+      await click(button("Save prompt batch"));
+      await settle();
+      expect(promptBatchesRequest).toHaveBeenCalledWith(null, "t", {}, { scope: "global" });
+      expect(appConfirm).toHaveBeenCalledWith(expect.objectContaining({ confirmLabel: "Replace", cancelLabel: "Use a new name" }));
+      expect(context.updatePromptBatch).not.toHaveBeenCalled();
+      expect(context.createPromptBatch).not.toHaveBeenCalled();
+      await click(button("Save prompt batch"));
+      await settle();
+      expect(context.createPromptBatch).not.toHaveBeenCalled();
+      expect(context.updatePromptBatch).toHaveBeenCalledWith("film_prints_prompts", expect.objectContaining({ name: "Film prints prompts" }), "global");
+      // The filled-in value for a key the new prompts still use is kept.
+      expect(context.updatePromptBatch.mock.calls[0][1].variables).toEqual([{ key: "woman_1", values: ["Ada"] }]);
+      expect(button("Open in Image Studio")).toBeTruthy();
+    },
+  );
+
+  it("keeps the existing batch when a new name is chosen and saves a separate batch", async () => {
+    promptBatchesRequest.mockResolvedValue([{ id: "film_prints_prompts", name: "Film prints prompts", scope: "global" }]);
     await render();
     await runWith([described("item_a", 300, 400)]);
     appConfirm.mockResolvedValueOnce(false);
     await click(button("Save prompt batch"));
-    await settle();
+    expect(context.createPromptBatch).not.toHaveBeenCalled();
     expect(context.updatePromptBatch).not.toHaveBeenCalled();
-    expect(context.createPromptBatch).not.toHaveBeenCalled();
+    expect(textarea("Prompt batch name").disabled).toBe(false);
+    await act(async () => setText(textarea("Prompt batch name"), "New model descriptions"));
     await click(button("Save prompt batch"));
+    expect(context.createPromptBatch).toHaveBeenCalledWith(expect.objectContaining({
+      name: "New model descriptions", scope: "global", prompts: [expect.stringContaining("(item_a)")],
+    }));
+    expect(context.updatePromptBatch).not.toHaveBeenCalled();
+    expect(appConfirm).toHaveBeenCalledTimes(1);
+    expect(button("Open in Image Studio")).toBeTruthy();
+  });
+
+  it("rechecks the server after saving and describing all again while the cached list stays empty", async () => {
+    promptBatchesRequest.mockResolvedValueOnce([]).mockResolvedValueOnce([{
+      id: "film_prints_prompts", name: "Film prints prompts", scope: "global",
+    }]);
+    await render();
+    await runWith([described("item_a", 300, 400)]);
+    await click(button("Save prompt batch"));
+    expect(button("Open in Image Studio")).toBeTruthy();
+    await click(button("Describe all again"));
+    await act(async () => nextPoll(snapshot("completed", [described("item_a", 300, 400, { description: "New model description." })])));
     await settle();
+    await click(button("Save prompt batch"));
+    expect(context.createPromptBatch).toHaveBeenCalledTimes(1);
+    expect(context.updatePromptBatch).toHaveBeenCalledWith("film_prints_prompts", expect.objectContaining({
+      prompts: [expect.stringContaining("New model description.")],
+    }), "global");
+    expect(promptBatchesRequest).toHaveBeenCalledTimes(2);
+  });
+
+  it("allows saving under a new name after a successful save without describing again", async () => {
+    await render();
+    await runWith([described("item_a", 300, 400)]);
+    await click(button("Save prompt batch"));
+    await act(async () => setText(textarea("Prompt batch name"), "Another copy"));
+    expect(button("Open in Image Studio")).toBeUndefined();
+    await click(button("Save prompt batch"));
+    expect(context.createPromptBatch).toHaveBeenCalledTimes(2);
+    expect(context.createPromptBatch.mock.calls[1][0].name).toBe("Another copy");
+    expect(trainingApi.batchDescribeJobs).toHaveBeenCalledTimes(1);
+  });
+
+  it("does not use a stale cached batch that is absent from the saved catalog", async () => {
+    context.promptBatches = [{ id: "film_prints_prompts", name: "Film prints prompts", scope: "global" }];
+    await render();
+    await runWith([described("item_a", 300, 400)]);
+    await click(button("Save prompt batch"));
+    expect(context.createPromptBatch).toHaveBeenCalledTimes(1);
+    expect(context.updatePromptBatch).not.toHaveBeenCalled();
+    expect(appConfirm).not.toHaveBeenCalled();
+  });
+
+  it("keeps descriptions and allows retry when the saved catalog cannot be checked", async () => {
+    promptBatchesRequest.mockRejectedValueOnce(new Error("Could not load saved prompt batches."));
+    await render();
+    await runWith([described("item_a", 300, 400)]);
+    await click(button("Save prompt batch"));
+    expect(document.body.textContent).toContain("Could not load saved prompt batches.");
     expect(context.createPromptBatch).not.toHaveBeenCalled();
-    expect(context.updatePromptBatch).toHaveBeenCalledWith("film_prints_prompts", expect.objectContaining({ name: "Film prints prompts" }), "global");
-    // The filled-in value for a key the new prompts still use is kept.
-    expect(context.updatePromptBatch.mock.calls[0][1].variables).toEqual([{ key: "woman_1", values: ["Ada"] }]);
+    expect(context.updatePromptBatch).not.toHaveBeenCalled();
+    expect(rowText("item_a")).toContain("(item_a)");
+    await click(button("Save prompt batch"));
+    expect(context.createPromptBatch).toHaveBeenCalledTimes(1);
     expect(button("Open in Image Studio")).toBeTruthy();
   });
 
