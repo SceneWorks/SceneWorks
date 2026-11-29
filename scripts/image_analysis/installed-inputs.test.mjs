@@ -104,6 +104,16 @@ test("package reuse accepts only the named new macOS witness files", async () =>
   await assert.rejects(packageChanges(revision, dispatchSha, compare({ ...added, filename: "apps/desktop/new.rs" })));
 });
 
+test("package reuse accepts only the named Windows native witness files", async () => {
+  const scripts = ["probe.mjs", "probe-ui.ps1"].map(name => `scripts/image_analysis/windows-installed/${name}`);
+  const files = scripts.map(filename => ({
+    filename, status: "added", additions: 1, deletions: 0, patch: "@@ -0,0 +1 @@\n+test",
+  }));
+  assert.deepEqual(await packageChanges(revision, dispatchSha, async () => ({ ...comparison(), files })), scripts);
+  const unlisted = { ...files[0], filename: "scripts/image_analysis/windows-installed/other.ps1" };
+  await assert.rejects(packageChanges(revision, dispatchSha, async () => ({ ...comparison(), files: [unlisted] })));
+});
+
 function gate() {
   const names = ["camera", "illustration", "screenshot", "cgi", "edited", "generated"];
   const corpus = names.flatMap(category => Array.from({ length: 20 }, () => ({ category, split: "test" })));

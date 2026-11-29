@@ -38,8 +38,13 @@ const macosWitnessFiles = new Set([
   "scripts/image_analysis/macos-installed/test_witness.py",
   "scripts/image_analysis/macos-installed/witness.py",
 ]);
-const witnessFiles = new Set([
+const nativeWitnessFiles = new Set([
   ...macosWitnessFiles,
+  "scripts/image_analysis/windows-installed/probe.mjs",
+  "scripts/image_analysis/windows-installed/probe-ui.ps1",
+]);
+const witnessFiles = new Set([
+  ...nativeWitnessFiles,
   ".github/workflows/cv-provider-validation.yml",
   "scripts/image_analysis/installed-inputs.mjs",
   "scripts/image_analysis/installed-inputs.test.mjs",
@@ -64,7 +69,7 @@ export async function packageChanges(packageSha, sourceSha, readRepository) {
   assert.ok(Array.isArray(files) && files.length > 0 && files.length <= witnessFiles.size, "unexpected changed-file count");
   const paths = files.map(file => {
     assert.ok(witnessFiles.has(file.filename), `package reuse excludes ${file.filename}`);
-    assert.ok((file.status === "modified" || (file.status === "added" && macosWitnessFiles.has(file.filename))) &&
+    assert.ok((file.status === "modified" || (file.status === "added" && nativeWitnessFiles.has(file.filename))) &&
       !("previous_filename" in file), "expected an unrenamed witness file");
     assert.ok(typeof file.patch === "string" && file.patch.startsWith("@@ "), "missing text diff");
     const lines = file.patch.split("\n");

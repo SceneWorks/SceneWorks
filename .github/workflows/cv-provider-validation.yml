@@ -516,10 +516,8 @@ jobs:
           [[ ${#apps[@]} == 1 && -x "${apps[0]}" ]]
           echo "INSTALLED_APP=${apps[0]}" >> "$GITHUB_ENV"
           echo "TAURI_NATIVE_DRIVER=$(command -v WebKitWebDriver)" >> "$GITHUB_ENV"
-      - name: Check Windows NSIS package and prepare its matching Microsoft driver
+      - name: Verify and install the Windows NSIS package
         if: runner.os == 'Windows'
-        env:
-          BUILD_ONLY: ${{ inputs.build_only }}
         shell: pwsh
         run: |
           $pkg = Join-Path $env:RUNNER_TEMP installed-package
@@ -527,12 +525,33 @@ jobs:
           $files = @(Get-ChildItem -LiteralPath $pkg -File -Filter '*.exe')
           if ($files.Count -ne 1 -or $files[0].Name -notmatch '^SceneWorks_[\w.+-]+_x64-setup\.exe$') { throw 'Expected one SceneWorks x64 installer' }
           (Get-FileHash -LiteralPath $files[0].FullName).Hash | Set-Content (Join-Path $evidence package.sha256)
-          if ($env:BUILD_ONLY -eq 'true') { exit 0 }
           $app = & ./apps/desktop/scripts/install-nsis-for-cpu-smoke.ps1 -InstallerDirectory $pkg -EvidenceDirectory $evidence -RequestedInstallDirectory (Join-Path $env:RUNNER_TEMP installed-app)
-          $root = Join-Path ${env:ProgramFiles(x86)} 'Microsoft/EdgeWebView/Application'
-          $webview = Get-ChildItem "$root/*/msedgewebview2.exe" -File | Sort-Object { [version]$_.VersionInfo.ProductVersion } -Descending | Select-Object -First 1
-          $v = $webview.VersionInfo.ProductVersion
-          if ($v -notmatch '^\d+\.\d+\.\d+\.\d+$') { throw 'Cannot identify WebView2 runtime version' }
+          "INSTALLED_APP=$app" >> $env:GITHUB_ENV
+      - name: Probe native Windows accessibility on the installed WebView
+        if: ${{ inputs.build_only && runner.os == 'Windows' }}
+        shell: pwsh
+        run: |
+          node scripts/image_analysis/windows-installed/probe.mjs $env:INSTALLED_APP (Join-Path $env:RUNNER_TEMP installed-evidence/windows-native)
+      - name: Prepare the Microsoft driver for the registered WebView2 runtime
+        if: ${{ !inputs.build_only && runner.os == 'Windows' }}
+        shell: pwsh
+        run: |
+          $runtimeKey = 'Microsoft\EdgeUpdate\Clients\{F3017226-FE2A-4295-8BDF-00C3A9A7E4C5}'
+          $registered = @(
+            @{ Key = "HKLM:\SOFTWARE\WOW6432Node\$runtimeKey"; Root = ${env:ProgramFiles(x86)} }
+            @{ Key = "HKCU:\Software\$runtimeKey"; Root = $env:LOCALAPPDATA }
+          )
+          $webview = $null
+          foreach ($runtime in $registered) {
+            if (-not (Test-Path -LiteralPath $runtime.Key)) { continue }
+            $v = (Get-ItemProperty -LiteralPath $runtime.Key -Name pv).pv
+            if ($v -notmatch '^\d+\.\d+\.\d+\.\d+$' -or $v -eq '0.0.0.0') { continue }
+            $path = Join-Path $runtime.Root "Microsoft/EdgeWebView/Application/$v/msedgewebview2.exe"
+            $webview = Get-Item -LiteralPath $path
+            if ($webview.VersionInfo.ProductVersion -ne $v) { throw 'Registered WebView2 version does not match its executable' }
+            break
+          }
+          if (-not $webview) { throw 'No registered WebView2 runtime was found' }
           $archive = Join-Path $env:RUNNER_TEMP edge-driver.zip
           Invoke-WebRequest "https://msedgedriver.microsoft.com/$v/edgedriver_win64.zip" -OutFile $archive
           $dir = Join-Path $env:RUNNER_TEMP edge-driver
@@ -541,7 +560,7 @@ jobs:
           $sig = Get-AuthenticodeSignature -LiteralPath $driver
           if ($sig.Status -ne 'Valid' -or $sig.SignerCertificate.Subject -notmatch 'Microsoft Corporation') { throw 'Microsoft driver signature mismatch' }
           if ((& $driver --version) -notmatch "(?<!\d)$([regex]::Escape($v))(?!\d)" -or $LASTEXITCODE -ne 0) { throw 'Microsoft driver version mismatch' }
-          "INSTALLED_APP=$app","TAURI_NATIVE_DRIVER=$driver","WEBVIEW2=$($webview.FullName)","WEBVIEW2_BROWSER_EXECUTABLE_FOLDER=$($webview.DirectoryName)" >> $env:GITHUB_ENV
+          "TAURI_NATIVE_DRIVER=$driver","WEBVIEW2=$($webview.FullName)" >> $env:GITHUB_ENV
       - name: Install locked official Tauri WebDriver
         if: ${{ !inputs.build_only }}
         shell: pwsh
@@ -587,6 +606,8 @@ jobs:
             ${{ runner.temp }}/installed-evidence/*/image-analysis.json
             ${{ runner.temp }}/installed-evidence/*/firewall.json
             ${{ runner.temp }}/installed-evidence/*/webview-failure.png
+            ${{ runner.temp }}/installed-evidence/windows-native/*.json
+            ${{ runner.temp }}/installed-evidence/windows-native/profile/local/SceneWorks/logs/*.log
           if-no-files-found: error
           retention-days: 30
 
