@@ -3459,6 +3459,9 @@ pub(crate) fn resolve_base_model_path(target: &TrainingTarget, data_dir: &FsPath
     if let Some(path) = macos_wan_base_path(data_dir, target) {
         return path;
     }
+    if let Some((tier, _)) = platform_ltx_training_tier(target, data_dir, std::env::consts::OS) {
+        return tier.display().to_string();
+    }
     if let Some(repo) = target
         .base_model_repo
         .as_deref()
@@ -3593,6 +3596,49 @@ fn ltx_q4_tier_files_present(snapshot: &FsPath) -> bool {
 /// LTX-2.5's nested `dev/q4/` identity, or the dense `bf16/` tier every other tiered turnkey trains on.
 fn is_ltx23_packed_training_target(target: &TrainingTarget) -> bool {
     target.kernel == "ltx_mlx_lora" && target.base_model != "ltx_2_5"
+}
+
+/// The installed platform-specific packed LTX training tier and its readiness. Both callers use
+/// the immutable row that Model Manager installs. A legacy install still uses its existing lookup
+/// when the platform tier is absent.
+pub(crate) fn platform_ltx_training_tier(
+    target: &TrainingTarget,
+    data_dir: &FsPath,
+    os: &str,
+) -> Option<(PathBuf, TrainingBaseStatus)> {
+    if target.kernel != "ltx_mlx_lora" {
+        return None;
+    }
+    let source = sceneworks_core::model_artifacts::platform_tiers::builtin_platform_tier_source(
+        &target.base_model,
+        "q4",
+        os,
+        target.base_model_repo.as_deref()?,
+    )?;
+    let snapshot = sceneworks_worker::huggingface_pinned_tier_snapshot_dir(
+        data_dir,
+        &source.repo,
+        &source.revision,
+        &source.files,
+    )?;
+    let (path, status) = if target.base_model == "ltx_2_5" {
+        let status = if ltx25_q4_training_tier_present(&snapshot) {
+            TrainingBaseStatus::Ready
+        } else {
+            TrainingBaseStatus::TrainingTierMissing
+        };
+        (snapshot.join("dev").join("q4"), status)
+    } else {
+        let status = if !ltx_q4_tier_files_present(&snapshot) {
+            TrainingBaseStatus::TrainingTierMissing
+        } else if sceneworks_worker::ltx_catalog_gemma_dir(data_dir).is_none() {
+            TrainingBaseStatus::TrainingCoRequisiteMissing(LTX_GEMMA_CO_REQUISITE)
+        } else {
+            TrainingBaseStatus::Ready
+        };
+        (snapshot.join("q4"), status)
+    };
+    Some((path, status))
 }
 
 /// The LTX-2.3 turnkey snapshot whose packed `q4/` tier is complete, searched across EVERY
@@ -4032,6 +4078,9 @@ pub(crate) fn training_base_model_status(
     // macOS Wan: certify the installed MLX turnkey the native trainer loads, NOT the Windows/Linux
     // diffusers `base_model_repo` below (never installed on macOS) — sc-13878. Inert off-Mac / non-Wan.
     if let Some(status) = macos_wan_base_status(data_dir, target) {
+        return status;
+    }
+    if let Some((_, status)) = platform_ltx_training_tier(target, data_dir, std::env::consts::OS) {
         return status;
     }
     if let Some(repo) = target

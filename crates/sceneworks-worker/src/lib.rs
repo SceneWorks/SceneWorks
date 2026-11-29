@@ -534,7 +534,10 @@ pub use model_jobs::{
 // requested against a still-downloading source is refused at the request boundary instead of failing
 // in the worker (see `convert_source_state`).
 use model_jobs::*;
-pub use model_jobs::{convert_source_state, ConvertSourceState};
+pub use model_jobs::{
+    convert_source_state, huggingface_pinned_tier_snapshot_dir, ConvertSourceState,
+};
+pub use video_jobs::ltx::ltx_catalog_gemma_dir;
 mod media_jobs;
 use media_jobs::*;
 // Image-decode backstop (sc-6143): transcodes a valid-but-unsupported image (AVIF/HEIC/HEIF/TIFF/

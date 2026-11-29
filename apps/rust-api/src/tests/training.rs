@@ -5938,6 +5938,136 @@ fn ltx25_training_resolves_and_requires_the_nested_dev_q4_tier() {
     assert!(message.contains("packed q4"), "{message}");
 }
 
+/// Only the rows visible to the native installer land in this cache. In particular, the
+/// LTX-2.3 MLX repo has just the shared Gemma encoder, and 2.5 must train on Dev.
+#[test]
+fn ltx_training_resolves_only_native_visible_packed_rows() {
+    use sceneworks_core::model_artifacts::platform_tiers::{
+        download_visible_on_os, tier_download_for_os,
+    };
+
+    let _env = isolate_hf_cache();
+    for os in ["windows", "linux"] {
+        for id in ["ltx_video_lora", "ltx_2_5_video_lora"] {
+            let temporary = tempfile::tempdir().expect("tempdir");
+            let data = temporary.path().join("data");
+            let target = crate::builtin_training_targets()
+                .targets
+                .into_iter()
+                .find(|target| target.id == id)
+                .expect("builtin training target");
+            let model = serde_json::Value::Object(
+                sceneworks_core::builtin_manifests::builtin_model_entry(&target.base_model)
+                    .expect("builtin model")
+                    .clone(),
+            );
+            let snapshot = |row: &serde_json::Value| {
+                huggingface_repo_cache_path(&data, row["repo"].as_str().unwrap())
+                    .unwrap()
+                    .join("snapshots")
+                    .join(row["revision"].as_str().unwrap())
+            };
+            let row = tier_download_for_os(&model, "q4", os).expect("OS-visible q4 download");
+            assert_ne!(row["repo"].as_str(), target.base_model_repo.as_deref());
+            let root = snapshot(&row);
+            let core = [
+                "transformer.safetensors",
+                "connector.safetensors",
+                "vae_decoder.safetensors",
+                "vae_encoder.safetensors",
+            ];
+            let (tier, extra): (_, &[&str]) = if id == "ltx_video_lora" {
+                assert_eq!(row["files"], json!(["q4/*"]));
+                (root.join("q4"), &["quantize_config.json"])
+            } else {
+                assert_eq!(row["files"], json!(["distilled/q4/*", "dev/q4/*"]));
+                std::fs::create_dir_all(root.join("distilled").join("q4")).unwrap();
+                (
+                    root.join("dev").join("q4"),
+                    &[
+                        "split_model.json",
+                        "text_encoder.safetensors",
+                        "diffusion_vae_encoder.safetensors",
+                        "vae_diffusion_decoder.safetensors",
+                        "audio_vae.safetensors",
+                        "vocoder.safetensors",
+                        "spatial_upsampler.safetensors",
+                        "temporal_upsampler.safetensors",
+                        "duration_head.safetensors",
+                    ],
+                )
+            };
+            std::fs::create_dir_all(&tier).unwrap();
+            for file in core.into_iter().chain(extra.iter().copied()) {
+                std::fs::write(tier.join(file), "metadata fixture").unwrap();
+            }
+
+            let resolve = || crate::training::platform_ltx_training_tier(&target, &data, os);
+            if id == "ltx_video_lora" {
+                assert_eq!(
+                    resolve(),
+                    Some((
+                        tier.clone(),
+                        TrainingBaseStatus::TrainingCoRequisiteMissing(LTX_GEMMA_CO_REQUISITE),
+                    ))
+                );
+                let gemma_row = model["downloads"]
+                    .as_array()
+                    .unwrap()
+                    .iter()
+                    .find(|candidate| {
+                        candidate["coRequisite"] == true
+                            && candidate["files"] == json!(["gemma/*"])
+                            && download_visible_on_os(candidate, os)
+                    })
+                    .expect("same OS-visible Gemma co-requisite installer row");
+                let gemma = snapshot(gemma_row).join("gemma");
+                std::fs::create_dir_all(&gemma).unwrap();
+                std::fs::write(gemma.join("config.json"), r#"{"model_type":"gemma3_text"}"#)
+                    .unwrap();
+                std::fs::write(gemma.join("tokenizer.json"), r#"{"model":{"type":"BPE"}}"#)
+                    .unwrap();
+                write_test_safetensors_with_keys(
+                    &gemma.join("model.safetensors"),
+                    &["model.embed_tokens.weight".to_owned()],
+                );
+                assert_eq!(sceneworks_worker::ltx_catalog_gemma_dir(&data), Some(gemma));
+            }
+            assert_eq!(resolve(), Some((tier.clone(), TrainingBaseStatus::Ready)));
+            assert!(crate::training::platform_ltx_training_tier(&target, &data, "macos").is_none());
+            if std::env::consts::OS == os {
+                // Exercise the actual user-facing readiness and plan-path entrypoints as well.
+                assert_eq!(
+                    training_base_model_status(&data, &target),
+                    TrainingBaseStatus::Ready
+                );
+                assert_eq!(
+                    resolve_base_model_path(&target, &data),
+                    tier.display().to_string()
+                );
+            }
+
+            // An older q4 tree under the same repo's cache cannot stand in for the complete pin.
+            let repo_dir = root.parent().unwrap().parent().unwrap();
+            std::fs::create_dir_all(repo_dir.join("refs")).unwrap();
+            std::fs::write(repo_dir.join("refs").join("main"), "unrelated").unwrap();
+            let stale_tier = repo_dir
+                .join("snapshots")
+                .join("unrelated")
+                .join(tier.strip_prefix(&root).unwrap());
+            std::fs::create_dir_all(&stale_tier).unwrap();
+            for file in core.into_iter().chain(extra.iter().copied()) {
+                std::fs::write(stale_tier.join(file), "older fixture").unwrap();
+            }
+            std::fs::remove_file(tier.join("connector.safetensors")).unwrap();
+            assert_eq!(
+                resolve(),
+                Some((tier, TrainingBaseStatus::TrainingTierMissing))
+            );
+        }
+    }
+}
+
 #[test]
 fn huggingface_snapshot_dirs_ranks_materialized_over_torn_refs_main() {
     // sc-13915: a torn/empty `refs/main` (or a partial download) must not front an empty snapshot over a

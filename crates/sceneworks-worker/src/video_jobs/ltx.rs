@@ -258,7 +258,6 @@ pub(super) fn ltx_available(request: &VideoRequest, settings: &Settings) -> bool
 /// `notapalindrome/ltx23-mlx-av-q4` + `mlx-community/gemma-3-12b-it-bf16` mirrors). One repo with
 /// the LTX `q4/` (default) + `q8/` (opt-in) checkpoint subdirs — each the full audio+I2V component
 /// set — plus the bundled `gemma/` text encoder the engine reads via `$LTX_GEMMA_DIR`.
-#[cfg(native_lane)]
 pub(super) const LTX_BUNDLE_REPO: &str = "SceneWorks/ltx-2.3-mlx";
 /// The LTX-2.5 rehost contains shared Gemma-4/enhancer components plus nested
 /// `distilled/{q4,q8,bf16}` and `dev/{q4,q8,bf16}` packed transformer roots.
@@ -281,7 +280,6 @@ pub(super) const LTX25_BUNDLE_REVISION: &str = "081658ce6886cacba20817ce0359bbef
 /// Bumped again in sc-18853 to the direct-child revision that adds the dense `bf16/` tier. The old
 /// pin predates that directory, so its `bf16/*` fetch resolved no files. The newer revision changes
 /// no q4/q8/gemma paths and must stay aligned with every `ltx_2_3` manifest download row.
-#[cfg(native_lane)]
 pub(super) const LTX_BUNDLE_REVISION: &str = "01df27d308466533aa09d251e3aebdcc627d07eb";
 
 /// The only older LTX bundle snapshot whose contents are allowed to complement the current pin.
@@ -343,7 +341,6 @@ pub(super) fn ltx25_dir_is_complete(dir: &Path) -> bool {
 /// this same core predicate, so it cannot admit a snapshot the worker rejects. Used so runtime option
 /// discovery and eros provisioning never accept filename-only placeholders, path escapes, or
 /// half-downloaded snapshots.
-#[cfg(native_lane)]
 pub(super) fn ltx_gemma_dir_is_complete(dir: &Path) -> bool {
     sceneworks_core::safetensors::gemma_text_encoder_dir_is_complete(dir)
 }
@@ -657,6 +654,27 @@ pub(crate) fn ltx_gemma_env_override() -> Option<PathBuf> {
 #[cfg(native_lane)]
 pub(crate) fn resolve_bundled_ltx_gemma_dir(model_dir: &Path) -> Option<PathBuf> {
     ltx_gemma_env_override().or_else(|| bundled_ltx_gemma_dir(model_dir))
+}
+
+/// The pinned Gemma co-requisite installed alongside the platform-specific LTX-2.3 DiT.
+pub fn ltx_catalog_gemma_dir(data_dir: &Path) -> Option<PathBuf> {
+    let snapshot = crate::model_jobs::huggingface_pinned_snapshot_dir(
+        data_dir,
+        LTX_BUNDLE_REPO,
+        LTX_BUNDLE_REVISION,
+    )?;
+    let gemma = snapshot.join("gemma");
+    ltx_gemma_dir_is_complete(&gemma).then_some(gemma)
+}
+
+/// The local and portable training paths share the same encoder lookup. Existing plans can still
+/// use their original bundled sibling, while a Candle twin has its encoder in a separate repo.
+#[cfg(native_lane)]
+pub(crate) fn resolve_ltx_training_gemma_dir(
+    model_dir: &Path,
+    data_dir: Option<&Path>,
+) -> Option<PathBuf> {
+    resolve_bundled_ltx_gemma_dir(model_dir).or_else(|| data_dir.and_then(ltx_catalog_gemma_dir))
 }
 
 /// Resolve the Gemma-3 text encoder for an **eros** generation. Unlike the base model — whose turnkey

@@ -2940,18 +2940,17 @@ pub(crate) enum TrainEvent {
     Done(TrainingOutput),
 }
 
-/// The trainer's `LoadSpec::text_encoder` override for `engine_id`, or `None` to keep the engine's
-/// own resolution. Only LTX-2.3 needs one: its Gemma-3 TE lives OUTSIDE the weights dir (the turnkey
-/// bundle ships it as a sibling `gemma/`, sc-5608), so — mirroring the inference path (sc-8827) —
-/// resolve the bundled sibling and thread it on, letting a self-contained install train without a
-/// separate `mlx-community/gemma-3-12b-it-bf16` download (sc-9989). `None` for every other family (TE
-/// lives inside the weights dir) and for a legacy LTX conversion with no sibling or an operator
-/// `$LTX_GEMMA_DIR`. LTX-2.5 self-contains Gemma-4 in the selected tier, so it deliberately keeps
-/// the engine's own resolution. The same resolver is used by MLX and candle.
+/// LTX-2.3 uses a separate Gemma-3 text encoder. Resolve the operator override or bundled
+/// sibling first, then use the pinned catalog co-requisite for the split Candle install.
+/// LTX-2.5 keeps its self-contained Gemma-4 encoder in the selected Dev tier.
 #[cfg(native_lane)]
-fn training_text_encoder(engine_id: &str, weights_dir: &std::path::Path) -> Option<WeightsSource> {
+fn training_text_encoder(
+    engine_id: &str,
+    weights_dir: &std::path::Path,
+    data_dir: Option<&std::path::Path>,
+) -> Option<WeightsSource> {
     if engine_id == "ltx_2_3" {
-        return crate::video_jobs::ltx::resolve_bundled_ltx_gemma_dir(weights_dir)
+        return crate::video_jobs::ltx::resolve_ltx_training_gemma_dir(weights_dir, data_dir)
             .map(WeightsSource::Dir);
     }
     None
@@ -3175,7 +3174,7 @@ impl TrainerLoadInputs {
                     })?;
                 Some(WeightsSource::Dir(PathBuf::from(path)))
             } else {
-                training_text_encoder(engine_id, &weights_dir)
+                training_text_encoder(engine_id, &weights_dir, Some(&settings.data_dir))
             };
         // Caller-staged model components (epic 13657, sc-13682): the base model's pinned
         // `coRequisite` downloads the trainer's engine consumes — SDXL's CLIP-L/bigG tokenizers +
@@ -3252,7 +3251,7 @@ impl TrainerLoadInputs {
         components: std::collections::BTreeMap<String, WeightsSource>,
     ) -> Self {
         Self {
-            text_encoder: training_text_encoder(engine_id, &weights_dir),
+            text_encoder: training_text_encoder(engine_id, &weights_dir, None),
             weights_dir,
             components,
             quantize: None,
@@ -4928,12 +4927,12 @@ mod tests {
         std::fs::write(gemma.join("model.safetensors"), weights).unwrap();
 
         // Non-LTX engines never resolve an external TE (theirs lives inside the weights dir).
-        assert!(training_text_encoder("kolors", &tier).is_none());
-        assert!(training_text_encoder("sdxl", &tier).is_none());
+        assert!(training_text_encoder("kolors", &tier, None).is_none());
+        assert!(training_text_encoder("sdxl", &tier, None).is_none());
 
         // LTX with a complete bundled `gemma/` sibling → threads it unless a complete operator
         // `$LTX_GEMMA_DIR` override wins.
-        let te = training_text_encoder("ltx_2_3", &tier);
+        let te = training_text_encoder("ltx_2_3", &tier, None);
         if std::env::var_os("LTX_GEMMA_DIR").is_none() {
             assert!(
                 matches!(&te, Some(WeightsSource::Dir(p)) if *p == gemma),
@@ -4944,8 +4943,8 @@ mod tests {
         // LTX with no `gemma/` sibling → `None` (the required-slot error remains actionable).
         let bare = root.join("no_sibling").join("q4");
         std::fs::create_dir_all(&bare).unwrap();
-        assert!(training_text_encoder("ltx_2_3", &bare).is_none());
-        assert!(training_text_encoder("ltx_2_5", &tier).is_none());
+        assert!(training_text_encoder("ltx_2_3", &bare, None).is_none());
+        assert!(training_text_encoder("ltx_2_5", &tier, None).is_none());
     }
 
     /// sc-22738: a released snapshot ownership lock must be free IMMEDIATELY, even while a
@@ -11607,8 +11606,8 @@ mod tests {
             "candle LTX's validated train dtype"
         );
 
-        let text_encoder =
-            training_text_encoder(engine_id, &q4).expect("worker resolves bundled sibling Gemma");
+        let text_encoder = training_text_encoder(engine_id, &q4, None)
+            .expect("worker resolves bundled sibling Gemma");
         let gemma = match &text_encoder {
             WeightsSource::Dir(path) => path,
             WeightsSource::File(_) => panic!("Gemma must resolve as a directory"),
