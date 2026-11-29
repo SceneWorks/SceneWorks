@@ -276,6 +276,7 @@ export function LibraryScreen() {
             onMoveToCharacter={moveAssetToCharacter ?? null}
             updateAssetStatus={updateAssetStatus}
             updateAssetTags={updateAssetTags}
+            tagEditingDisabled={batch.bulkAction === "tag"}
             availableTags={availableTags}
             vqaEnabled={vqaEnabled}
             vqaEntries={vqaEntries}
