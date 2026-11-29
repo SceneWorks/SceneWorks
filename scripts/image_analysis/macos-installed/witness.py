@@ -11,6 +11,7 @@ import sqlite3
 import struct
 import subprocess
 import sys
+import tempfile
 import time
 import zlib
 from urllib.request import ProxyHandler, build_opener
@@ -37,6 +38,8 @@ ONLINE_OPENER = build_opener(ProxyHandler({}))
 PNG_SIGNATURE = b"\x89PNG\r\n\x1a\n"
 MAX_PNG_BYTES = 8 * 1024 * 1024
 MAX_DIAGNOSTIC_SIDE = 1024
+ANALYSIS_ROUTE = "/api/v1/projects/:project_id/ai-analysis/jobs"
+INSTALL_GUIDANCE = "Install or repair AI Image Analysis in Model Manager → Utility Models, then try again."
 
 
 def ax_rows(tree):
@@ -153,6 +156,83 @@ def prepare(root):
     upload = root / "native-original.jpg"
     shutil.copyfile(verified_file(manifest.parent, spec["original"]["path"], spec["original"]["sha256"]), upload)
     assert sha256(upload) == spec["original"]["sha256"]
+
+
+@contextlib.contextmanager
+def missing_checkpoint(hf, model):
+    relative = Path(model["path"]).relative_to("cache/huggingface")
+    checkpoint = verified_file(hf, relative, model["sha256"])
+    if checkpoint != hf.resolve(strict=True) / relative:
+        raise ValueError("Expected the exact task-owned restored checkpoint path")
+    holding = Path(tempfile.mkdtemp(prefix=".withheld-detector-", dir=hf))
+    backup = holding / checkpoint.name
+    try:
+        checkpoint.rename(backup)
+        yield
+    finally:
+        if backup.exists():
+            backup.replace(checkpoint)
+            verified_file(hf, relative, model["sha256"])
+        holding.rmdir()
+
+
+def missing_detector_detail(tree, repo_and_file):
+    dialog = ax_scope(ax_rows(tree), "Analyze for AI")
+    if not ax_has(dialog, "Analysis failed", "AXStaticText"):
+        return None
+    assert not ax_has(dialog, "AI evidence score") and not ax_has(dialog, "Diagnostic view")
+    assert ax_has(dialog, "Close", "AXButton") and ax_has(dialog, "Try again", "AXButton")
+    details = {name for _, role, *names in dialog if role == "AXStaticText" for name in names
+               if INSTALL_GUIDANCE + " " + repo_and_file + ":" in name}
+    assert len(details) == 1, "The dialog did not identify the missing detector and its repair action"
+    return next(iter(details))
+
+
+def read_analysis_conflict(log, offset, detail):
+    log.seek(offset)
+    chunk = log.read(1024 * 1024 + 1)
+    if len(chunk) > 1024 * 1024:
+        raise RuntimeError("Missing-detector API log window exceeded its bound")
+    records = [json.loads(line) for line in chunk.rpartition(b"\n")[0].splitlines()]
+    attempts = [event for event in records if event.get("event") == "api_request_duration" and
+                event.get("method") == "POST" and event.get("route") == ANALYSIS_ROUTE]
+    if not attempts:
+        return None
+    assert len(attempts) == 1 and attempts[0]["status"] == 409, "Expected one rejected UI analysis submission"
+    matching_errors = [event for event in records if event.get("event") == "api_error" and
+                       event.get("status") == 409 and event.get("detail") == detail]
+    return {"request": attempts[0], "matchingError": matching_errors[-1] if matching_errors else None,
+            "expectedResponseCode": "model_artifact_incomplete",
+            "responseCodeEvidence": "installed source maps the observed repair detail to this code. API logs record the HTTP status."}
+
+
+def observe_missing_detector(hf, model, api_log, jobs, ui_dump, wait_for, evidence, point, ready):
+    initial = [(row["id"], row["status"]) for row in jobs()]
+    repo_and_file = f'{model["repo"]}/{Path(model["path"]).name}'
+    snapshot = evidence / "missing-detector-ui.txt"
+    with api_log.open("rb") as log:
+        offset = log.seek(0, os.SEEK_END)
+        with missing_checkpoint(hf, model):
+            ready(point)
+
+            def failed():
+                assert [(row["id"], row["status"]) for row in jobs()] == initial, "Missing detector enqueued an analysis"
+                tree = ui_dump()
+                if ax_has(ax_rows(tree), "Analyze for AI", "AXHeading"):
+                    snapshot.write_text(tree)
+                detail = missing_detector_detail(tree, repo_and_file)
+                if not detail or not (api := read_analysis_conflict(log, offset, detail)):
+                    return None
+                assert [(row["id"], row["status"]) for row in jobs()] == initial, "Missing detector enqueued an analysis"
+                return tree, detail, api
+
+            tree, detail, api = wait_for(failed, 45, "native analysis repair guidance and the matching HTTP 409")
+    snapshot.write_text(tree)
+    result = {"sourceEvidence": point, "withheldModel": model, "restoredSha256": model["sha256"],
+              "detail": detail, "api": api, "analysisJobsBefore": len(initial), "analysisJobsAfter": len(initial),
+              "ui": {"file": snapshot.name, "sha256": sha256(snapshot), "scoreVisible": False}}
+    save(evidence / "missing-detector.json", result)
+    return result
 
 
 def analysis_result(job, source, detector_version, worker, label):
@@ -409,7 +489,8 @@ def runtime(seed=False, probe=False):
     save(evidence / "operator.json", {"pid": int(ax[1]), "app": ax[2], "endpoint": endpoint,
          "workspace": project, "assets": assets, "nativeUpload": str(upload),
          "flows": [{"label": label, "checkpoints": [name for name, _ in points]}
-                   for (label, _), points in zip(FLOWS, checkpoints, strict=True)]})
+                   for (label, _), points in zip(FLOWS, checkpoints, strict=True)] +
+                  [{"label": "Advanced Original with a missing detector", "checkpoints": ["5-source"]}]})
     print(f"Task native UI ready. Use the exact bundle in {evidence / 'operator.json'}", flush=True)
 
     with contextlib.closing(sqlite3.connect(jobs_db.as_uri() + "?mode=ro", uri=True)) as db:
@@ -418,29 +499,35 @@ def runtime(seed=False, probe=False):
         def jobs():
             return project_jobs(db, project)
 
+        def capture_checkpoint(name, surface, key, expected_jobs):
+            request_file = evidence / f"capture-{name}"
+            print(f"Waiting for native checkpoint {name}. Request it at {request_file}", flush=True)
+
+            def capture_requested():
+                assert len(jobs()) == expected_jobs, f"Analysis was submitted before native checkpoint {name}"
+                return request_file.is_file()
+
+            wait_for(capture_requested, 150, f"operator checkpoint {name}")
+            tree = ui_dump()
+            assert len(jobs()) == expected_jobs, f"Analysis was submitted while capturing native checkpoint {name}"
+            dump_file = evidence / f"checkpoint-{name}.txt"
+            dump_file.write_text(tree)
+            assert checkpoint_matches(tree, surface, assets[key]["displayName"], upload), (
+                f"Unexpected native surface for {name}; see {dump_file}"
+            )
+            return {"checkpoint": name, "surface": surface, "file": dump_file.name, "sha256": sha256(dump_file)}
+
+        def ready(point):
+            name = point["checkpoint"]
+            save(evidence / f"ready-{name}.json", point)
+            print(f"Verified native checkpoint {name}", flush=True)
+
         for index, ((label, key), points) in enumerate(zip(FLOWS, checkpoints, strict=True), 1):
             source_evidence = []
             for name, surface in points:
-                request_file = evidence / f"capture-{name}"
-                print(f"Waiting for native checkpoint {name}. Request it at {request_file}", flush=True)
-
-                def capture_requested():
-                    assert len(jobs()) == index - 1, f"{label} was submitted before its native checkpoint"
-                    return request_file.is_file()
-
-                wait_for(capture_requested, 150, f"operator checkpoint {name}")
-                tree = ui_dump()
-                assert len(jobs()) == index - 1, f"{label} was submitted while capturing its native checkpoint"
-                dump_file = evidence / f"checkpoint-{name}.txt"
-                dump_file.write_text(tree)
-                assert checkpoint_matches(tree, surface, assets[key]["displayName"], upload), (
-                    f"Unexpected native surface for {name}; see {dump_file}"
-                )
-                point = {"checkpoint": name, "surface": surface, "file": dump_file.name,
-                         "sha256": sha256(dump_file)}
+                point = capture_checkpoint(name, surface, key, index - 1)
                 source_evidence.append(point)
-                save(evidence / f"ready-{name}.json", point)
-                print(f"Verified native checkpoint {name}", flush=True)
+                ready(point)
 
             def submitted():
                 rows = jobs()
@@ -486,13 +573,21 @@ def runtime(seed=False, probe=False):
             save(evidence / f"flow-{index}.json", runs[-1])
             print(f"Observed native flow {index}/{len(FLOWS)}: {label}; score parity "
                   f"{'passed' if parity['passed'] else 'failed'}", flush=True)
+        api_log = Path(env["SCENEWORKS_TEST_API_LOG"]).resolve(strict=True)
+        profile = Path(env["SCENEWORKS_TEST_DATA"]).resolve(strict=True).parent
+        if hf.resolve(strict=True) != profile / "hf" or not api_log.is_relative_to(profile):
+            raise ValueError("Missing-detector check requires the installed task's own cache and API log")
+        point = capture_checkpoint("5-source", "advanced", "original", len(FLOWS))
+        failure = observe_missing_detector(hf, spec["models"][0], api_log, jobs, ui_dump, wait_for,
+                                           evidence, point, ready)
+        print("Observed native missing-detector repair guidance and HTTP 409; restored checkpoint", flush=True)
         original = [run for run in runs if run["originalSha256"] == spec["original"]["sha256"]]
         assert all(run["diagnostics"] == original[0]["diagnostics"] and run["score"] == original[0]["score"] for run in original)
         passed = all(run["scoreParity"]["passed"] for run in runs)
         report_name = "image-analysis.json" if passed else "image-analysis.failed.json"
         save(evidence / report_name, {"platform": "macos", "scope": "packaged native WKWebView",
              "network": "external INET denied for desktop and inherited API/workers; WebKit XPC not covered",
-             "models": spec["models"], "workers": workers, "runs": runs})
+             "models": spec["models"], "workers": workers, "runs": runs, "missingDetector": failure})
         if not passed:
             raise RuntimeError("Installed macOS score differs from the qualified reference; see parity receipts")
 

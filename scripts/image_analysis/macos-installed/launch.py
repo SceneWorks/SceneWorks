@@ -240,6 +240,7 @@ def main():
                         test_env = {**os.environ, "SCENEWORKS_TEST_ENDPOINT": endpoint, "SCENEWORKS_TEST_PID": str(process.pid),
                                     "SCENEWORKS_TEST_APP": str(app), "SCENEWORKS_TEST_AX": str(ax),
                                     "SCENEWORKS_TEST_DATA": str(data), "SCENEWORKS_TEST_HF": str(cache),
+                                    "SCENEWORKS_TEST_API_LOG": str(logs / "api.log"),
                                     "SCENEWORKS_TEST_EVIDENCE": str(evidence)}
                         if broker:
                             test_env["SCENEWORKS_TEST_AX_BROKER"] = str(broker.run)

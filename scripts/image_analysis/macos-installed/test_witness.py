@@ -1,6 +1,8 @@
 """Test the macOS acceptance witness without launching a model or product app."""
 from contextlib import closing
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
+import hashlib
+import io
 import json
 from pathlib import Path
 import select
@@ -19,7 +21,11 @@ import zlib
 
 from ax_broker import Channel, EXECUTABLE, receive
 from launch import group_members, open_local, stop_process_group
-from witness import PNG_SIGNATURE, checkpoint_matches, png_dimensions, score_probe
+from witness import (
+    ANALYSIS_ROUTE, INSTALL_GUIDANCE, PNG_SIGNATURE, checkpoint_matches,
+    missing_checkpoint, missing_detector_detail, observe_missing_detector,
+    png_dimensions, read_analysis_conflict, score_probe,
+)
 
 ADVANCED = """AXWindow | SceneWorks
   AXGroup | Asset preview
@@ -318,6 +324,92 @@ class ScoreProbe(unittest.TestCase):
             self.assertTrue((evidence / "score-probe-diagnostics/original/ela.png").is_file())
             self.assertFalse((evidence / "score-probe-diagnostics/upscaled/ela.png").exists())
             self.assertFalse((evidence / "image-analysis.json").exists())
+
+
+class MissingDetector(unittest.TestCase):
+    def setUp(self):
+        scratch = tempfile.TemporaryDirectory()
+        self.addCleanup(scratch.cleanup)
+        self.root = Path(scratch.name)
+        self.hf = self.root / "hf"
+        self.relative = Path("hub/models--fixture--detector/snapshots/revision/model.onnx")
+        self.checkpoint = self.hf / self.relative
+        self.checkpoint.parent.mkdir(parents=True)
+        self.original = b"exact test checkpoint bytes"
+        self.checkpoint.write_bytes(self.original)
+        self.model = {"repo": "fixture/detector", "path": f"cache/huggingface/{self.relative}",
+                      "sha256": hashlib.sha256(self.original).hexdigest()}
+        self.detail = f"{INSTALL_GUIDANCE} fixture/detector/model.onnx: file missing"
+        self.tree = ("AXGroup | Analyze for AI\n  AXButton | Close\n  AXAlert\n"
+                     f"    AXStaticText | Analysis failed\n    AXStaticText | {self.detail}\n"
+                     "  AXButton | Try again\n")
+        self.post = {"event": "api_request_duration", "method": "POST", "route": ANALYSIS_ROUTE, "status": 409}
+
+    @staticmethod
+    def record(*records):
+        return b"".join(json.dumps(event).encode() + b"\n" for event in records)
+
+    def test_withheld_checkpoint_is_restored_on_timeout(self):
+        with self.assertRaises(TimeoutError):
+            with missing_checkpoint(self.hf, self.model):
+                self.assertFalse(self.checkpoint.exists())
+                raise TimeoutError("operator mock timeout")
+        self.assertEqual(self.checkpoint.read_bytes(), self.original)
+        self.assertEqual(list(self.hf.glob(".withheld-detector-*")), [])
+
+    def test_excludes_old_requests_and_refuses_ambiguous_status(self):
+        prior = self.record({**self.post, "status": 201})
+        log = io.BytesIO(prior + self.record(self.post, self.post))
+        with self.assertRaisesRegex(AssertionError, "one rejected"):
+            read_analysis_conflict(log, len(prior), self.detail)
+        log = io.BytesIO(prior + self.record({**self.post, "status": 401}))
+        with self.assertRaisesRegex(AssertionError, "one rejected"):
+            read_analysis_conflict(log, len(prior), self.detail)
+
+    def test_records_visible_failure_and_the_single_ui_409_without_an_extra_job(self):
+        log = self.root / "api.log"
+        log.write_bytes(self.record({**self.post, "status": 201}))
+        jobs = lambda: [{"id": "prior-ui-job", "status": "completed"}]
+        point = {"checkpoint": "5-source"}
+
+        def ready(observed):
+            self.assertFalse(self.checkpoint.exists())
+            self.assertEqual(observed, point)
+            error = {"event": "api_error", "status": 409, "detail": self.detail}
+            with log.open("ab") as stream:
+                stream.write(self.record(error, self.post))
+
+        result = observe_missing_detector(self.hf, self.model, log, jobs, lambda: self.tree,
+                                          lambda check, *_: check(), self.root, point, ready)
+        self.assertEqual(self.checkpoint.read_bytes(), self.original)
+        self.assertEqual(result["api"]["request"], self.post)
+        self.assertEqual(result["api"]["matchingError"]["detail"], self.detail)
+        self.assertEqual(result["api"]["expectedResponseCode"], "model_artifact_incomplete")
+        self.assertEqual(result["analysisJobsBefore"], result["analysisJobsAfter"])
+        self.assertFalse(result["ui"]["scoreVisible"])
+        self.assertEqual(json.loads((self.root / "missing-detector.json").read_text()), result)
+
+    def test_unexpected_enqueue_fails_and_still_restores_the_model(self):
+        log = self.root / "api.log"
+        log.touch()
+        rows = []
+
+        def ready(_):
+            self.assertFalse(self.checkpoint.exists())
+            rows.append({"id": "unexpected", "status": "queued"})
+
+        with self.assertRaisesRegex(AssertionError, "enqueued"):
+            observe_missing_detector(self.hf, self.model, log, lambda: rows, lambda: self.tree,
+                                     lambda check, *_: check(), self.root, {"checkpoint": "5-source"}, ready)
+        self.assertEqual(self.checkpoint.read_bytes(), self.original)
+        self.assertFalse((self.root / "missing-detector.json").exists())
+
+    def test_refuses_a_score_or_generic_failure_in_the_dialog(self):
+        repo_and_file = "fixture/detector/model.onnx"
+        with self.assertRaises(AssertionError):
+            missing_detector_detail(self.tree + "  AXStaticText | AI evidence score\n", repo_and_file)
+        with self.assertRaisesRegex(AssertionError, "missing detector"):
+            missing_detector_detail(self.tree.replace(self.detail, "Could not open image"), repo_and_file)
 
 
 if __name__ == "__main__":
