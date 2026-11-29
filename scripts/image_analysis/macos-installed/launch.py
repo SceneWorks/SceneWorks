@@ -11,6 +11,7 @@ import re
 import shutil
 import signal
 import subprocess
+import sys
 import tempfile
 import time
 from urllib.request import ProxyHandler, build_opener
@@ -55,6 +56,40 @@ def ready(process, log):
     raise RuntimeError("No ready loopback host with a registered CPU utility worker")
 
 
+def group_members(group):
+    rows = subprocess.check_output(["/bin/ps", "-axo", "pid=,pgid=,stat="], text=True, timeout=2)
+    pids = []
+    for row in rows.splitlines():
+        pid, pgid, status = row.split()
+        if int(pgid) == group and not status.startswith("Z"):
+            pids.append(int(pid))
+    return pids
+
+
+def stop_process_group(process, term_timeout=10, kill_timeout=3):
+    """Reap the desktop while waiting for every live member of its new process group."""
+    group = process.pid
+    initial = group_members(group)
+    for sig, timeout in ((signal.SIGTERM, term_timeout), (signal.SIGKILL, kill_timeout)):
+        if not group_members(group):
+            process.poll()
+            return {"initialPids": initial, "escalated": sig == signal.SIGKILL, "remainingPids": []}
+        try:
+            os.killpg(group, sig)
+        except ProcessLookupError:
+            pass
+        deadline = time.monotonic() + timeout
+        while True:
+            process.poll()
+            remaining = group_members(group)
+            if not remaining:
+                return {"initialPids": initial, "escalated": sig == signal.SIGKILL, "remainingPids": []}
+            if time.monotonic() >= deadline:
+                break
+            time.sleep(0.05)
+    raise RuntimeError(f"Live members remain in task process group {group}: {remaining}")
+
+
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--app", type=Path, required=True)
@@ -70,8 +105,9 @@ def main():
     evidence.mkdir(parents=True, exist_ok=False)
     swift_source = Path(__file__).with_name("scene_ax.swift")
     real_home = pwd.getpwuid(os.getuid()).pw_dir
-    with tempfile.TemporaryDirectory(prefix="sw385-", dir="/private/tmp") as directory:  # dev-host: allow-path APFS GUI sandbox outside the personal home
-        root = Path(directory)
+    root = Path(tempfile.mkdtemp(prefix="sw385-", dir="/private/tmp"))  # dev-host: allow-path APFS GUI sandbox outside the personal home
+    desktop_stopped = True
+    try:
         app = root / app_source.name
         subprocess.run(["/usr/bin/ditto", str(app_source), str(app)], check=True)
         with (app / "Contents/Info.plist").open("rb") as file:
@@ -117,6 +153,7 @@ def main():
         with (evidence / "desktop-stdio.log").open("wb") as stdio:
             process = subprocess.Popen(["/usr/bin/sandbox-exec", "-f", str(profile), str(binary)], env=env,
                                        cwd=root, stdout=stdio, stderr=subprocess.STDOUT, start_new_session=True)
+            desktop_stopped = False
             logs = home / "Library/Logs/SceneWorks"
             try:
                 endpoint, health, workers = ready(process, logs / "api.log")
@@ -139,17 +176,16 @@ def main():
                                 "SCENEWORKS_TEST_EVIDENCE": str(evidence)}
                     subprocess.run([str(args.steps.resolve(strict=True))], env=test_env, check=True, timeout=1500)
             finally:
-                try:
-                    os.killpg(process.pid, signal.SIGTERM)
-                except ProcessLookupError:
-                    pass
-                try:
-                    process.wait(timeout=10)
-                except subprocess.TimeoutExpired:
-                    os.killpg(process.pid, signal.SIGKILL)
-                    process.wait(timeout=3)
+                shutdown = stop_process_group(process)
+                desktop_stopped = True
+                (evidence / "shutdown.json").write_text(json.dumps(shutdown, indent=2) + "\n")
                 if logs.is_dir():
                     shutil.copytree(logs, evidence / "native-logs")
+    finally:
+        if desktop_stopped:
+            shutil.rmtree(root)
+        else:
+            print(f"Preserving task profile while process cleanup is unresolved: {root}", file=sys.stderr)
 
 
 if __name__ == "__main__":

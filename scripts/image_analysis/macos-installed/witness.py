@@ -34,6 +34,57 @@ INTERPRETATION = {"strong": "Strong evidence", "low": "Low evidence", "inconclus
 OPENER = build_opener(ProxyHandler({}))
 
 
+def ax_rows(tree):
+    return [(len(line) - len(line.lstrip()), *line.strip().split(" | "))
+            for line in tree.splitlines() if line.strip()]
+
+
+def ax_scope(rows, name):
+    for index, (depth, role, *names) in enumerate(rows):
+        if role not in {"AXDialog", "AXGroup"} or name not in names:
+            continue
+        end = next((stop for stop in range(index + 1, len(rows)) if rows[stop][0] <= depth), len(rows))
+        return rows[index + 1:end]
+    return []
+
+
+def ax_has(rows, name, role=None, state=None):
+    return any((role is None or kind == role) and name in names and
+               (state is None or f"state={state}" in names) for _, kind, *names in rows)
+
+
+def checkpoint_matches(tree, surface, asset_name, upload):
+    rows = ax_rows(tree)
+    if ax_has(rows, "Analyze for AI", "AXHeading"):
+        return False
+    if surface in {"advanced", "simple", "catalog-preview"}:
+        simple = surface == "simple"
+        dialog = ax_scope(rows, "Image preview" if simple else "Asset preview")
+        variants = ax_scope(dialog, "Image variant")
+        return (ax_has(dialog, "Analyze for AI", "AXButton") and
+                ax_has(dialog, "Close preview" if simple else "Enter full screen", "AXButton") and
+                ax_has(dialog, "Use as reference" if simple else "Edit", "AXButton") and
+                ax_has(variants, "Upscaled" if simple else "Original", state=1) and
+                ax_has(variants, "Original" if simple else "Upscaled", state=0))
+    if surface == "editor-file-picker":
+        picker = ax_scope(rows, "Open image")
+        return (ax_has(picker, "File", "AXRadioButton") and
+                ax_has(picker, "Browse files", "AXButton"))
+    if (ax_scope(rows, "Asset preview") or ax_scope(rows, "Image preview") or ax_scope(rows, "Open image") or
+        not ax_has(rows, "Image Editor", "AXHeading") or
+        not ax_has(rows, "Analyze for AI", "AXButton")):
+        return False
+    catalog_source = ax_has(rows, "Source", "AXButton")
+    if surface == "editor-catalog":
+        return catalog_source and ax_has(rows, asset_name, "AXStaticText")
+    if surface == "editor-upload":
+        large_source = any(role == "AXStaticText" and any(
+            name.startswith("Large source scaled from ") and "for reliable WebKit editing" in name for name in names
+        ) for _, role, *names in rows)
+        return not catalog_source and ax_has(rows, upload.name, "AXStaticText") and large_source
+    raise ValueError(f"Unknown AX checkpoint surface: {surface}")
+
+
 def read(path):
     return json.loads(path.read_text())
 
@@ -163,21 +214,62 @@ def runtime():
         assets[key] = request(route, body + f"--{boundary}--\r\n".encode(),
                               {"Content-Type": f"multipart/form-data; boundary={boundary}"})
     assert assets["upscaled"]["extra"]["upscaledFromAssetId"] == assets["original"]["id"]
+    checkpoints = (
+        (("1-source", "advanced"),),
+        (("2-source", "simple"),),
+        (("3-preview", "catalog-preview"), ("3-source", "editor-catalog")),
+        (("4-file", "editor-file-picker"), ("4-source", "editor-upload")),
+    )
     save(evidence / "operator.json", {"pid": int(ax[1]), "app": ax[2], "endpoint": endpoint,
-         "workspace": project, "assets": assets, "nativeUpload": str(upload), "flows": [label for label, _ in FLOWS]})
+         "workspace": project, "assets": assets, "nativeUpload": str(upload),
+         "flows": [{"label": label, "checkpoints": [name for name, _ in points]}
+                   for (label, _), points in zip(FLOWS, checkpoints, strict=True)]})
     print(f"Task native UI ready. Use the exact bundle in {evidence / 'operator.json'}", flush=True)
 
     with contextlib.closing(sqlite3.connect(jobs_db.as_uri() + "?mode=ro", uri=True)) as db:
         db.row_factory = sqlite3.Row
         runs = []
-        for index, (label, key) in enumerate(FLOWS, 1):
-            def completed():
-                rows = db.execute("SELECT id,status,requested_gpu,assigned_gpu,worker_id,result_json,"
-                                  "json_extract(payload_json,'$.analysisOriginalSha256') AS digest "
-                                  "FROM jobs WHERE type='image_ai_analysis' AND project_id=? ORDER BY rowid",
-                                  (project,)).fetchall()
+        def jobs():
+            return db.execute("SELECT id,status,requested_gpu,assigned_gpu,worker_id,result_json,"
+                              "json_extract(payload_json,'$.analysisOriginalSha256') AS digest "
+                              "FROM jobs WHERE type='image_ai_analysis' AND project_id=? ORDER BY rowid",
+                              (project,)).fetchall()
+
+        for index, ((label, key), points) in enumerate(zip(FLOWS, checkpoints, strict=True), 1):
+            source_evidence = []
+            for name, surface in points:
+                request_file = evidence / f"capture-{name}"
+                print(f"Waiting for native checkpoint {name}. Request it at {request_file}", flush=True)
+
+                def capture_requested():
+                    assert len(jobs()) == index - 1, f"{label} was submitted before its native checkpoint"
+                    return request_file.is_file()
+
+                wait_for(capture_requested, 150, f"operator checkpoint {name}")
+                tree = ui("dump")
+                assert len(jobs()) == index - 1, f"{label} was submitted while capturing its native checkpoint"
+                dump_file = evidence / f"checkpoint-{name}.txt"
+                dump_file.write_text(tree)
+                assert checkpoint_matches(tree, surface, assets[key]["displayName"], upload), (
+                    f"Unexpected native surface for {name}; see {dump_file}"
+                )
+                point = {"checkpoint": name, "surface": surface, "file": dump_file.name,
+                         "sha256": sha256(dump_file)}
+                source_evidence.append(point)
+                save(evidence / f"ready-{name}.json", point)
+                print(f"Verified native checkpoint {name}", flush=True)
+
+            def submitted():
+                rows = jobs()
                 assert len(rows) <= index, "Unexpected extra image analysis submission"
-                if len(rows) == index and rows[-1]["status"] in {"completed", "failed", "canceled", "interrupted"}:
+                return rows[-1]["id"] if len(rows) == index else None
+
+            submitted_id = wait_for(submitted, 45, f"{label} Analyze for AI action after its checkpoint")
+
+            def completed():
+                rows = jobs()
+                assert len(rows) == index and rows[-1]["id"] == submitted_id, "Unexpected job during scoring"
+                if rows[-1]["status"] in {"completed", "failed", "canceled", "interrupted"}:
                     return rows[-1]
                 return None
 
@@ -217,13 +309,14 @@ def runtime():
                     return False
                 for kind, (control, alt) in VIEWS.items():
                     if kind not in keys:
-                        assert not any("AXButton" in line and control in line for line in tree.splitlines())
+                        assert not ax_has(ax_rows(tree), control)
                     elif alt in tree:
                         (evidence / f"flow-{index}-{kind}.txt").write_text(tree)
                 return all((evidence / f"flow-{index}-{kind}.txt").is_file() for kind in keys)
 
             wait_for(view, 180, f"{label} score and all diagnostic tabs")
-            runs.append({"flow": label, "jobId": job["id"], "originalSha256": job["digest"],
+            runs.append({"flow": label, "sourceEvidence": source_evidence,
+                         "jobId": job["id"], "originalSha256": job["digest"],
                          "workerId": job["worker_id"], "gpuId": "cpu", "score": score,
                          "expectedScore": source["expectedScore"], "scoreTolerance": source["scoreTolerance"],
                          "interpretation": result["interpretation"], "detectorVersion": result["detectorVersion"],

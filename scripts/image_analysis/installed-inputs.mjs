@@ -34,6 +34,7 @@ const macosWitnessFiles = new Set([
   "scripts/image_analysis/macos-installed/README.md",
   "scripts/image_analysis/macos-installed/launch.py",
   "scripts/image_analysis/macos-installed/scene_ax.swift",
+  "scripts/image_analysis/macos-installed/test_witness.py",
   "scripts/image_analysis/macos-installed/witness.py",
 ]);
 const witnessFiles = new Set([

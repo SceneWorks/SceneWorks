@@ -84,7 +84,15 @@ func entries() -> [Entry] {
 switch args[2] {
 case "dump":
     for entry in entries() {
-        print(String(repeating: "  ", count: entry.depth) + entry.role + (entry.names.isEmpty ? "" : " | " + entry.names.joined(separator: " | ")))
+        // WebKit exposes ARIA pressed buttons as check boxes in the native tree.
+        let toggleRoles = [kAXCheckBoxRole, kAXRadioButtonRole, "AXToggleButton"]
+        let value = toggleRoles.contains(entry.role)
+            ? (attribute(entry.element, kAXValueAttribute) as? NSNumber
+               ?? attribute(entry.element, kAXSelectedAttribute) as? NSNumber)
+            : nil
+        let names = entry.names + (value.map { ["state=\($0.intValue)"] } ?? [])
+        print(String(repeating: "  ", count: entry.depth) + entry.role
+              + (names.isEmpty ? "" : " | " + names.joined(separator: " | ")))
     }
 case "wait", "press", "set":
     guard (args[2] == "set" && args.count == 6) || (args[2] != "set" && args.count == 5) else {
