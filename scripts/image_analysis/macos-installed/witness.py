@@ -294,9 +294,17 @@ def runtime(seed=False):
             assert job["requested_gpu"] == job["assigned_gpu"] == "cpu" and job["worker_id"] == utility[0], label
             result = json.loads(job["result_json"])
             score = result["score"]
+            interpretation = result["interpretation"]
             assert math.isfinite(score) and 0 <= score <= 100
-            assert 0 <= source["scoreTolerance"] <= 0.001 and abs(score - source["expectedScore"]) <= source["scoreTolerance"]
-            assert result["detectorVersion"] == spec["detectorVersion"] and result["interpretation"] == source["interpretation"]
+            assert result["detectorVersion"] == spec["detectorVersion"] and interpretation in INTERPRETATION
+            tolerance = source["scoreTolerance"]
+            expected = source["expectedScore"]
+            assert 0 <= tolerance <= 0.001
+            parity = {"jobId": job["id"], "actual": score, "expected": expected,
+                      "absoluteDelta": abs(score - expected), "tolerance": tolerance,
+                      "interpretation": interpretation, "expectedInterpretation": source["interpretation"],
+                      "passed": abs(score - expected) <= tolerance and interpretation == source["interpretation"]}
+            save(evidence / f"flow-{index}-parity.json", parity)
             keys = {"base", "residual", "spectrum"}
             if key == "original":
                 keys.add("ela")
@@ -333,16 +341,21 @@ def runtime(seed=False):
             runs.append({"flow": label, "sourceEvidence": source_evidence,
                          "jobId": job["id"], "originalSha256": job["digest"],
                          "workerId": job["worker_id"], "gpuId": "cpu", "score": score,
-                         "expectedScore": source["expectedScore"], "scoreTolerance": source["scoreTolerance"],
+                         "scoreParity": parity,
                          "interpretation": result["interpretation"], "detectorVersion": result["detectorVersion"],
                          "diagnostics": diagnostics})
             save(evidence / f"flow-{index}.json", runs[-1])
-            print(f"Verified native flow {index}/{len(FLOWS)}: {label}", flush=True)
+            print(f"Observed native flow {index}/{len(FLOWS)}: {label}; score parity "
+                  f"{'passed' if parity['passed'] else 'failed'}", flush=True)
         original = [run for run in runs if run["originalSha256"] == spec["original"]["sha256"]]
         assert all(run["diagnostics"] == original[0]["diagnostics"] and run["score"] == original[0]["score"] for run in original)
-        save(evidence / "image-analysis.json", {"platform": "macos", "scope": "packaged native WKWebView",
+        passed = all(run["scoreParity"]["passed"] for run in runs)
+        report_name = "image-analysis.json" if passed else "image-analysis.failed.json"
+        save(evidence / report_name, {"platform": "macos", "scope": "packaged native WKWebView",
              "network": "external INET denied for desktop and inherited API/workers; WebKit XPC not covered",
              "models": spec["models"], "workers": workers, "runs": runs})
+        if not passed:
+            raise RuntimeError("Installed macOS score differs from the qualified reference; see parity receipts")
 
 
 if __name__ == "__main__":
