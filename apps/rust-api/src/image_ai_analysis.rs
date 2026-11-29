@@ -553,7 +553,7 @@ mod tests {
         let (reading, active) = tokio::sync::oneshot::channel();
         let (finish, wait) = tokio::sync::oneshot::channel();
         let upload = tokio::spawn(async move {
-            use futures_util::{stream, StreamExt};
+            use futures_util::stream;
             let head = b"--boundary\r\nContent-Disposition: form-data; name=\"file\"\r\n\r\nbytes";
             let stream = stream::once(async move { Ok::<_, std::io::Error>(head.as_slice()) })
                 .chain(stream::once(async move {
