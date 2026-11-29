@@ -36,8 +36,10 @@ $programs = @(
 ) | Sort-Object -Unique
 # All usable IPv4 and IPv6 destination addresses except IPv4 and IPv6 loopback.
 $remote = @('0.0.0.1-126.255.255.255', '128.0.0.0-255.255.255.255', '::2-ffff:ffff:ffff:ffff:ffff:ffff:ffff:ffff')
-$group = "SceneWorks image analysis witness $([Guid]::NewGuid())"
+$runId = [Guid]::NewGuid().ToString()
+$group = "SceneWorks image analysis witness $runId"
 $proof = @{
+    runId = $runId
     scope = 'Installed executable and driver process egress only; system services remain online'
     app = $appFile.FullName
     webView = $webViewFile.FullName
@@ -47,6 +49,11 @@ $proof = @{
 }
 New-Item -ItemType Directory -Path $Evidence -Force | Out-Null
 $proofFile = Join-Path $Evidence 'firewall.json'
+$pendingFile = Join-Path $Evidence 'image-analysis.pending.json'
+$finalFile = Join-Path $Evidence 'image-analysis.json'
+foreach ($file in @($proofFile, $pendingFile, $finalFile)) {
+    if (Test-Path -LiteralPath $file) { throw "An acceptance receipt already exists: $file" }
+}
 
 function Test-ActiveEgressRules {
     $disabled = @(Get-NetFirewallProfile -PolicyStore ActiveStore | Where-Object Enabled -ne True)
@@ -63,6 +70,7 @@ function Test-ActiveEgressRules {
     }
 }
 
+$checkedAfter = $false
 $oldEnvironment = @{}
 foreach ($name in @('SW_IMAGE_ANALYSIS_FIREWALL_EVIDENCE', 'TAURI_DRIVER', 'TAURI_NATIVE_DRIVER')) {
     $oldEnvironment[$name] = [Environment]::GetEnvironmentVariable($name)
@@ -81,7 +89,10 @@ try {
     & node "$PSScriptRoot/check-installed-image-analysis.mjs" $appFile.FullName $Evidence $Fixture $Mode
     if ($LASTEXITCODE -ne 0) { throw "The installed hierarchy or Image Analysis WebView witness failed with exit code $LASTEXITCODE" }
     Test-ActiveEgressRules
+    $pending = Get-Content -Raw -LiteralPath $pendingFile | ConvertFrom-Json
+    if ($pending.firewallRunId -ne $runId) { throw 'The WebView witness was produced by a different firewall run' }
     $proof.verifiedAfter = [DateTime]::UtcNow.ToString('o')
+    $checkedAfter = $true
 } finally {
     foreach ($name in $oldEnvironment.Keys) {
         [Environment]::SetEnvironmentVariable($name, $oldEnvironment[$name])
@@ -92,4 +103,5 @@ try {
     }
     $proof.rulesRemoved = [DateTime]::UtcNow.ToString('o')
     $proof | ConvertTo-Json -Depth 5 | Set-Content -LiteralPath $proofFile
+    if ($checkedAfter) { Move-Item -LiteralPath $pendingFile -Destination $finalFile }
 }

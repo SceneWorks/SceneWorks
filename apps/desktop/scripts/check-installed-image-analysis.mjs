@@ -1,7 +1,7 @@
 #!/usr/bin/env node
 import assert from "node:assert/strict";
 import { spawn, execFileSync } from "node:child_process";
-import { createHash } from "node:crypto";
+import { createHash, randomUUID } from "node:crypto";
 import { existsSync, readFileSync, readlinkSync, writeFileSync } from "node:fs";
 import { basename, dirname, isAbsolute, join, relative, resolve, sep } from "node:path";
 import { pathToFileURL } from "node:url";
@@ -25,6 +25,11 @@ async function waitFor(description, check, timeout = 30_000) {
   throw new Error(`Timed out waiting for ${description}`);
 }
 
+export function assertActiveFirewallAudit({ runId, verifiedBefore, verifiedAfter, rulesRemoved }) {
+  assert.ok(runId && Number.isFinite(Date.parse(verifiedBefore)) && !verifiedAfter && !rulesRemoved,
+    "expected an active, same-run firewall audit");
+}
+
 function verifyNetworkBoundary(pidfile) {
   const pids = pidfile && JSON.parse(readFileSync(pidfile, "utf8"));
   if (pids) {
@@ -34,7 +39,9 @@ function verifyNetworkBoundary(pidfile) {
   const auditPath = process.env.SW_IMAGE_ANALYSIS_FIREWALL_EVIDENCE;
   if (auditPath) {
     assert.equal(process.platform, "win32");
-    const { programs, app, webView } = JSON.parse(readFileSync(auditPath, "utf8"));
+    const audit = JSON.parse(readFileSync(auditPath, "utf8"));
+    assertActiveFirewallAudit(audit);
+    const { programs, app, webView, runId } = audit;
     if (pidfile) {
       const processes = JSON.parse(execFileSync("powershell.exe", ["-NoProfile", "-NonInteractive", "-Command",
         "Get-CimInstance Win32_Process | Select-Object ProcessId,ParentProcessId,ExecutablePath | ConvertTo-Json -Compress",
@@ -57,7 +64,7 @@ function verifyNetworkBoundary(pidfile) {
       assert.ok(programs.some((path) => path.toLowerCase() === apiProcess.ExecutablePath.toLowerCase()),
         "the live installed API was not covered by the egress policy");
     }
-    return "Windows active per-program non-loopback egress deny";
+    return { networkBoundary: "Windows active per-program non-loopback egress deny", firewallRunId: runId };
   }
   let names;
   if (process.platform === "linux") {
@@ -81,7 +88,7 @@ function verifyNetworkBoundary(pidfile) {
     }).trim().split(",").filter(Boolean);
   }
   assert.deepEqual(names, [], "run the installed acceptance test on a loopback-only host or network namespace");
-  return "strict loopback-only interface";
+  return { networkBoundary: "strict loopback-only interface" };
 }
 
 async function fetchLocal(url, options) {
@@ -117,6 +124,7 @@ function windowSession(driver, sessionId) {
   }
   return {
     command, execute, button, click,
+    executeAsync: (script, ...args) => command("/execute/async", { script, args }),
     clickButton: async (where, name) => click(await waitFor(name, () => button(where, name))),
     find: (selector) => execute("return document.querySelector(arguments[0])", selector),
     upload: async (selector, file) => {
@@ -216,50 +224,109 @@ function diagnosticSize(width, height) {
   return [width, height].map((axis) => Math.max(1, Math.round(axis * scale)));
 }
 
+export function assertExactScore({ numerator, denominator, expected }) {
+  assert.equal(numerator.trim(), expected, "the visible score numerator differs from the worker result");
+  assert.equal(denominator.trim(), "/ 100");
+}
+
+export function assertReferenceScore(actual, expected, tolerance) {
+  assert.ok(Number.isFinite(expected) && expected >= 0 && expected <= 100, "fixture lacks a valid reference score");
+  assert.ok(Number.isFinite(tolerance) && tolerance >= 0 && tolerance < 100, "fixture lacks a valid score tolerance");
+  assert.ok(Math.abs(actual - expected) <= tolerance, "installed score differs from its qualified fixture reference");
+}
+
+export function assertDisplayedDiagnostic(displayed, published) {
+  assert.deepEqual(displayed, published, "the displayed diagnostic differs from the selected published PNG");
+}
+
+function observeDiagnosticBlobs(win) {
+  // Preserve native object URL behavior. Direct fetch(blob:) can be denied by
+  // the production connect-src policy even when the image itself renders.
+  return win.execute(
+    "if (window.acceptanceDiagnosticBlobs) return;" +
+    "const blobs = new Map(), create = URL.createObjectURL, revoke = URL.revokeObjectURL;" +
+    "URL.createObjectURL = function(blob) {" +
+    " const url = create.call(this, blob);" +
+    " if (blob instanceof Blob && blob.type.startsWith('image/png')) blobs.set(url, blob);" +
+    " return url;" +
+    "};" +
+    "URL.revokeObjectURL = function(url) { blobs.delete(url); return revoke.call(this, url); };" +
+    "window.acceptanceDiagnosticBlobs = blobs;",
+  );
+}
+
 async function diagnosticEvidence(api, project, job, win, source) {
   const result = JSON.parse(job.result_json);
   assert.ok(Number.isFinite(result.score) && result.score >= 0 && result.score <= 100);
   assert.ok(interpretations[result.interpretation], "unknown interpretation");
   assert.equal(result.interpretation, source.interpretation, "fixture reference interpretation changed");
+  assertReferenceScore(result.score, source.expectedScore, source.scoreTolerance);
   const summary = await waitFor("analysis summary", () => win.execute(
     "return document.querySelector('.image-ai-analysis-summary')?.innerText",
   ));
   assert.match(summary, /AI evidence score/);
   assert.ok(summary.includes(interpretations[result.interpretation]));
   assert.ok(summary.includes(`Detector ${result.detectorVersion}`));
-  assert.ok(await win.execute(
-    "const score = Number(arguments[0]).toLocaleString(undefined, { maximumFractionDigits: 1 });" +
-    "return document.querySelector('.image-ai-analysis-summary p strong')?.textContent.includes(score)",
+  const score = await win.execute(
+    "const score = document.querySelector('.image-ai-analysis-summary p strong');" +
+    "return { numerator: score.firstChild.textContent, denominator: score.querySelector('span').textContent," +
+    "expected: Number(arguments[0]).toLocaleString(undefined, { maximumFractionDigits: 1 }) };",
     result.score,
-  ), "the visible evidence score differs from the worker result");
+  );
+  assertExactScore(score);
   const diagnostics = {};
-  const labels = { base: "Analyzed image", residual: "High-pass residual", spectrum: "FFT spectrum", ela: "Error Level Analysis" };
-  for (const [kind, label] of Object.entries(labels)) {
+  const views = {
+    base: ["Analyzed image", "Image as analyzed by the detector"],
+    residual: ["High-pass residual", "High-pass residual over the analyzed image"],
+    spectrum: ["FFT spectrum", "Two-dimensional frequency spectrum"],
+    ela: ["Error Level Analysis", "Differences after JPEG recompression"],
+    region: ["Regional evidence", "Regional detector evidence over the analyzed image"],
+  };
+  for (const [kind, [label, alt]] of Object.entries(views)) {
     const path = `/api/v1/projects/${project}/ai-analysis/jobs/${job.id}/diagnostics/${kind}`;
     const control = await win.button(analysisDialog, label);
-    if (kind === "ela" && !source.jpeg) {
-      assert.equal(control, null, "non-JPEG unexpectedly exposes ELA");
-      assert.ok(!result.diagnostics.ela);
+    if ((kind === "ela" && !source.jpeg) || (kind === "region" && !source.regionalExpected)) {
+      assert.equal(control, null, `${kind} unexpectedly present for this fixture`);
+      assert.ok(!result.diagnostics[kind]);
       continue;
     }
     assert.equal(result.diagnostics[kind], path);
     await win.click(control);
-    await waitFor(`visible ${label}`, () => win.execute(
-      "const ctl = [...document.querySelectorAll(arguments[0] + ' button')].find(b => b.textContent.trim() === arguments[1]);" +
-      "const img = document.querySelector(arguments[0] + ' .image-ai-diagnostic-stage img:last-child');" +
-      "return ctl?.getAttribute('aria-pressed') === 'true' && img?.complete && img.naturalWidth > 0",
-      analysisDialog, label,
+    const displayed = await waitFor(`visible ${label}`, () => win.executeAsync(
+      "const [dialog, label, alt, overlay] = arguments; const done = arguments[arguments.length - 1];" +
+      "(async () => {" +
+      " const container = document.querySelector(dialog);" +
+      " const ctl = [...container.querySelectorAll('button')].find(b => b.textContent.trim() === label);" +
+      " const image = container.querySelector('.image-ai-diagnostic-stage img:last-child');" +
+      " if (ctl?.getAttribute('aria-pressed') !== 'true' || image?.alt !== alt || !image.complete || !image.naturalWidth) return null;" +
+      " const [width, height] = [image.naturalWidth, image.naturalHeight];" +
+      " if (overlay) {" +
+      "   const base = image.parentElement.querySelector('img:first-child');" +
+      "   if (!base || base === image || base.naturalWidth !== width || base.naturalHeight !== height) return null;" +
+      "   const a = image.getBoundingClientRect(), b = base.getBoundingClientRect();" +
+      "   if (!a.width || !a.height || ['x','y','width','height'].some(key => Math.abs(a[key] - b[key]) > 1)) return null;" +
+      " }" +
+      " const blob = window.acceptanceDiagnosticBlobs?.get(image.currentSrc);" +
+      " if (!blob) return null;" +
+      " const bytes = await blob.arrayBuffer();" +
+      " const digest = await crypto.subtle.digest('SHA-256', bytes);" +
+      " const sha256 = [...new Uint8Array(digest)].map(b => b.toString(16).padStart(2, '0')).join('');" +
+      " return { width, height, sha256 };" +
+      "})().then(done, () => done(null));",
+      analysisDialog, label, alt, kind === "residual" || kind === "region",
     ));
     const response = await fetchLocal(api + path);
     assert.equal(response.status, 200);
     assert.match(response.headers.get("content-type"), /^image\/png\b/);
     diagnostics[kind] = pngEvidence(Buffer.from(await response.arrayBuffer()));
+    assertDisplayedDiagnostic(displayed, diagnostics[kind]);
   }
-  assert.equal(result.diagnostics.region ?? null, null, "unqualified regional analysis appeared");
-  assert.equal(await win.button(analysisDialog, "Regional evidence"), null);
   assert.deepEqual([diagnostics.base.width, diagnostics.base.height], source.diagnosticSize,
     "base diagnostic dimensions differ from stored raster dimensions");
-  return { score: result.score, interpretation: result.interpretation, detectorVersion: result.detectorVersion, diagnostics };
+  return {
+    score: result.score, expectedScore: source.expectedScore, scoreTolerance: source.scoreTolerance,
+    interpretation: result.interpretation, detectorVersion: result.detectorVersion, diagnostics,
+  };
 }
 
 async function stageDetector(api, profile, data, models) {
@@ -291,6 +358,8 @@ async function run(executable, evidence, manifestFile, mode) {
   const networkBoundary = staging ? null : verifyNetworkBoundary();
   assertNoGpuHost();
   const spec = JSON.parse(readFileSync(manifestFile));
+  assert.equal(spec.models.length, 2, "expected both detector repositories");
+  assert.equal(new Set(spec.models.map(({ repo }) => repo)).size, 2, "detector repositories must be distinct");
   const original = { ...inputFile(dirname(manifestFile), spec.original), jpeg: true };
   const upscaled = inputFile(dirname(manifestFile), spec.upscaled);
   assert.notEqual(original.sha256, upscaled.sha256);
@@ -311,11 +380,15 @@ async function run(executable, evidence, manifestFile, mode) {
       "the missing-detector profile already contains model files");
   }
   if (!failure && !staging) {
-    assert.ok(modelDigests.length > 0 && spec.detectorVersion, "provide approved installed detector weights and revision");
+    assert.ok(spec.detectorVersion, "provide the approved detector revision");
+    for (const source of [original, upscaled]) {
+      assertReferenceScore(source.expectedScore, source.expectedScore, source.scoreTolerance);
+      assert.equal(typeof source.regionalExpected, "boolean", "record the fixture's expected regional availability");
+    }
     assert.ok([original, upscaled].some((source) => source.interpretation === "inconclusive"),
       "one fixture must come with a qualified inconclusive reference");
   }
-  const { env, pidfile } = fixture(evidence, { reuseSettings: !failure && !staging });
+  const { env, pidfile } = fixture(evidence, { reuseSettings: !failure && !staging, workspaceConfigured: true });
   const driver = "http://127.0.0.1:4444";
   const child = spawn(process.env.TAURI_DRIVER || "tauri-driver", process.env.TAURI_NATIVE_DRIVER
     ? ["--native-driver", process.env.TAURI_NATIVE_DRIVER] : [], { env, stdio: "inherit" });
@@ -353,7 +426,7 @@ async function run(executable, evidence, manifestFile, mode) {
       assert.ok(all.every((worker) => worker.gpuId === "cpu"), "a GPU worker registered");
       return all.some(({ capabilities }) => capabilities.includes("image_ai_analysis")) ? all : null;
     });
-    const { projectId, upscaledAsset } = await seedProject(api, original, upscaled);
+    const { projectId, originalAsset, upscaledAsset } = await seedProject(api, original, upscaled);
     db = new DatabaseSync(health.directories.jobsDb, { readOnly: true });
     const jobs = db.prepare("select id, status, requested_gpu, assigned_gpu, worker_id, result_json, " +
       "json_extract(payload_json, '$.analysisOriginalSha256') as digest from jobs " +
@@ -361,9 +434,25 @@ async function run(executable, evidence, manifestFile, mode) {
     async function analyze(label, container, source) {
       const before = new Set(jobs.all(projectId).map(({ id }) => id));
       await win.clickButton(container, "Analyze for AI");
-      const job = await waitFor(`${label} terminal analysis`, () => {
+      let responsiveness = null;
+      const job = await waitFor(`${label} terminal analysis`, async () => {
         const next = jobs.all(projectId).filter(({ id }) => !before.has(id));
         assert.ok(next.length <= 1, "one visible action must enqueue one new job");
+        if (!responsiveness && next[0]?.status === "running") {
+          const started = performance.now();
+          const focused = await win.execute(
+            "const view = document.querySelector(arguments[0]);" +
+            "const cancel = [...(view?.querySelectorAll('button') ?? [])].find(el => el.textContent.trim() === 'Cancel analysis');" +
+            "if (!cancel || !view.textContent.includes('Analyzing image')) return false;" +
+            "cancel.focus(); return document.activeElement === cancel;",
+            analysisDialog,
+          );
+          if (focused) {
+            const elapsedMs = Math.round(performance.now() - started);
+            assert.ok(elapsedMs <= 2500, "the actual WebView was unresponsive during CPU analysis");
+            responsiveness = { status: "observed-active-dialog-and-focus", elapsedMs };
+          }
+        }
         return terminal.has(next[0]?.status) ? next[0] : null;
       }, 300_000);
       assert.equal(job.digest, source.sha256, `${label} did not stage the exact fixture bytes`);
@@ -372,34 +461,63 @@ async function run(executable, evidence, manifestFile, mode) {
       assert.equal(job.assigned_gpu, "cpu");
       assert.ok(identity?.capabilities.includes("cpu") && identity.capabilities.includes("image_ai_analysis"),
         "the analysis was not assigned to a registered image analysis utility worker");
-      if (failure) {
-        assert.equal(job.status, "failed");
-        await waitFor("visible analysis error without score", () => win.execute(
-          "const d = document.querySelector(arguments[0]); return d?.querySelector('[role=alert]')?.innerText.includes('Analysis failed') && !d.querySelector('.image-ai-analysis-summary')",
-          analysisDialog,
-        ));
-        runs.push({ label, jobId: job.id, originalSha256: job.digest, workerId: identity.id, status: job.status });
-        return;
-      }
       assert.equal(job.status, "completed");
       const result = await diagnosticEvidence(api, projectId, job, win, source);
       assert.equal(result.detectorVersion, spec.detectorVersion);
-      runs.push({ label, jobId: job.id, originalSha256: job.digest, workerId: identity.id, status: job.status, ...result });
+      runs.push({
+        label, jobId: job.id, originalSha256: job.digest, workerId: identity.id, status: job.status,
+        responsiveness: responsiveness ?? { status: "no-active-window-overlap-observed" }, ...result,
+      });
       await win.clickButton(analysisDialog, "Close");
       await waitFor("closed analysis dialog", async () => !await win.find(analysisDialog));
       return result;
     }
 
     await win.command("/refresh", {});
+    if (!failure) await observeDiagnosticBlobs(win);
     const tile = `.library-layout button.asset-tile[data-asset-id="${upscaledAsset.id}"]`;
     async function openAdvancedPreview() {
+      await waitFor("configured Advanced Library workspace", () =>
+        win.find('.sidebar button[aria-label="Assets"][aria-current="page"]'));
       await win.click(await waitFor("installed Library image tile", () => win.find(tile)));
       await win.click(await waitFor("fullscreen Library preview button", () => win.find(".library-layout .preview-button")));
       await win.clickButton(advancedPreview, "Original");
     }
     await openAdvancedPreview();
-    const previewOriginal = await analyze("Library preview original JPEG", advancedPreview, original);
-    if (!failure) {
+    if (failure) {
+      const before = jobs.all(projectId).length;
+      await win.clickButton(advancedPreview, "Analyze for AI");
+      const detail = await waitFor("visible model install guidance without score", () => win.execute(
+        "const d = document.querySelector(arguments[0]); const error = d?.querySelector('[role=alert] p:nth-child(2)')?.innerText;" +
+        "return error && !d.querySelector('.image-ai-analysis-summary') && d.querySelector('[role=alert]').innerText.includes('Analysis failed') ? error : null;",
+        analysisDialog,
+      ));
+      assert.match(detail, /Install or repair AI Image Analysis in Model Manager.*Utility Models/i);
+      assert.equal(jobs.all(projectId).length, before, "missing detector must not submit an analysis job");
+      const body = new FormData();
+      body.append("assetId", originalAsset.id);
+      const response = await fetchLocal(`${api}/api/v1/projects/${projectId}/ai-analysis/jobs?requestId=${randomUUID()}`, {
+        method: "POST", body,
+      });
+      assert.equal(response.status, 409);
+      const typed = await response.json();
+      assert.equal(typed.code, "model_artifact_incomplete");
+      assert.equal(typed.detail, detail);
+      assert.equal(jobs.all(projectId).length, before);
+      await win.clickButton(analysisDialog, "Close");
+      await win.clickButton(advancedPreview, "Close");
+      await win.clickButton("body", "Models");
+      const utilityTab = await waitFor("Utility Models tab", () => win.execute(
+        "return [...document.querySelectorAll('.mode-tabs button[role=tab]')].find(el => el.firstChild.textContent.trim() === 'Utility Models') ?? null",
+      ));
+      await win.click(utilityTab);
+      const modelAction = await waitFor("AI Image Analysis download action", () => win.execute(
+        "const card = [...document.querySelectorAll('.model-card')].find(el => el.querySelector('.model-card-title strong')?.innerText === 'AI Image Analysis');" +
+        "return [...(card?.querySelectorAll('button') ?? [])].find(b => !b.disabled && b.innerText.trim().startsWith('Download'))?.innerText;",
+      ));
+      runs.push({ label: "Library preview with missing weights", httpStatus: response.status, code: typed.code, detail, modelAction });
+    } else {
+      const previewOriginal = await analyze("Library preview original JPEG", advancedPreview, original);
       await win.clickButton(advancedPreview, "Close");
       const switcher = '[aria-label="Interface mode"]';
       const simple = await win.button(switcher, "Simple") ?? await win.button("body", "Switch to Simple UI");
@@ -426,14 +544,14 @@ async function run(executable, evidence, manifestFile, mode) {
         "![...document.querySelectorAll('.ie-topbar button')].some(b => b.textContent.trim() === 'Source')",
       ));
       const editorFile = await analyze("Image Editor direct original JPEG", ".ie-topbar", original);
-      assert.deepEqual(editorAsset.diagnostics, previewOriginal.diagnostics);
-      assert.deepEqual(editorFile.diagnostics, previewOriginal.diagnostics);
-      assert.equal(editorFile.score, previewOriginal.score);
+      assert.deepEqual(editorAsset, previewOriginal);
+      assert.deepEqual(editorFile, previewOriginal);
     }
-    verifyNetworkBoundary(pidfile);
-    writeFileSync(join(evidence, "image-analysis.json"), JSON.stringify({
-      platform: process.platform, installedExecutable: executable, networkBoundary, webViewMountObserved: true,
-      modelDigests, runs, scope: failure ? "missing local detector" : "qualified offline CPU analysis",
+    assert.deepEqual(verifyNetworkBoundary(pidfile), networkBoundary);
+    const receiptName = networkBoundary.firewallRunId ? "image-analysis.pending.json" : "image-analysis.json";
+    writeFileSync(join(evidence, receiptName), JSON.stringify({
+      platform: process.platform, installedExecutable: executable, ...networkBoundary, webViewMountObserved: true,
+      modelDigests, runs, scope: failure ? "missing local detector" : "qualified installed CPU analysis",
     }, null, 2) + "\n");
   } catch (error) {
     const screenshot = await win?.command("/screenshot").catch(() => null);

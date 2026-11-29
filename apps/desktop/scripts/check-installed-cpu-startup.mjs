@@ -184,7 +184,7 @@ async function stopLinuxLaunch(launcherPid) {
   }
 }
 
-export function fixture(evidenceDir, { reuseSettings = false } = {}) {
+export function fixture(evidenceDir, { reuseSettings = false, workspaceConfigured = false } = {}) {
   const env = Object.fromEntries(Object.entries(process.env).filter(([key]) =>
     !/^(?:SCENEWORKS_|CUDA_|ORT_|HF_|HUGGINGFACE_)/i.test(key) &&
     !["APPDIR", "APPIMAGE", "APPIMAGE_EXTRACT_AND_RUN"].includes(key),
@@ -209,10 +209,12 @@ export function fixture(evidenceDir, { reuseSettings = false } = {}) {
   mkdirSync(settingsDir, { recursive: true });
   const settingsPath = join(settingsDir, "settings.json");
   const settings = { storageConfigured: true, hfHome: join(cache, "huggingface") };
+  if (workspaceConfigured) settings.setupCompleted = true;
   if (reuseSettings && existsSync(settingsPath)) {
     const staged = JSON.parse(readFileSync(settingsPath, "utf8"));
     assert.equal(staged.hfHome, settings.hfHome, "staged profile has the wrong isolated cache");
     assert.equal(staged.storageConfigured, true, "staged profile is missing its storage selection");
+    if (workspaceConfigured) assert.equal(staged.setupCompleted, true, "staged profile has an unfinished setup wizard");
   } else {
     writeFileSync(settingsPath, JSON.stringify(settings), { flag: "wx" });
   }

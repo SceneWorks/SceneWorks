@@ -1,8 +1,11 @@
 import assert from "node:assert/strict";
 import test from "node:test";
+import { mkdtempSync, readFileSync, rmSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
 
 import {
-  cpuWorkers, linuxProcessLineage, listeningPort, liveLinuxLaunchMembers, nvidiaModules,
+  cpuWorkers, fixture, linuxProcessLineage, listeningPort, liveLinuxLaunchMembers, nvidiaModules,
   parseLinuxProcessStat, verifyEmbeddedBootstrap, verifyLinuxPackageIdentity,
 } from "./check-installed-cpu-startup.mjs";
 
@@ -120,4 +123,21 @@ test("cleanup tracks only live processes in the detached launch session", () => 
   const helper = proc(143, 142, appDir, { group: 143 });
   const foreign = proc(200, 1, "/usr/bin/sceneworks-api", { group: 200, session: 200 });
   assert.deepEqual(liveLinuxLaunchMembers([wrapper, desktop, helper, foreign], launcherPid), [desktop, helper]);
+});
+
+test("sets the completed workspace marker only in installed analysis profiles and checks staged profiles", () => {
+  const temporary = mkdtempSync(join(tmpdir(), "sw-cpu-profile-"));
+  try {
+    const settings = ({ env }) => JSON.parse(readFileSync(
+      join(process.platform === "win32" ? env.APPDATA : env.XDG_CONFIG_HOME, "SceneWorks", "settings.json"), "utf8",
+    ));
+    const boot = join(temporary, "boot");
+    const analysis = join(temporary, "analysis");
+    assert.equal(settings(fixture(boot)).setupCompleted, undefined);
+    assert.throws(() => fixture(boot, { reuseSettings: true, workspaceConfigured: true }), /unfinished setup wizard/);
+    assert.equal(settings(fixture(analysis, { workspaceConfigured: true })).setupCompleted, true);
+    assert.equal(settings(fixture(analysis, { reuseSettings: true, workspaceConfigured: true })).setupCompleted, true);
+  } finally {
+    rmSync(temporary, { recursive: true });
+  }
 });
