@@ -577,10 +577,14 @@ fn packaged_cuda_evidence_matches_the_hardware_class_not_the_capture_card() {
     let packaged = packaged().unwrap();
     let gpu0 = priced(packaged, &host);
     assert!((2..=6).all(|count| gpu0.iter().any(|q| q.0 == count)));
-    // The same captures attributed to the second identical card (or a renumbered LUID after a
-    // reboot) qualify and price every count identically on the same class of host.
+    // An ordinary accepted capture on another identical card (or a renumbered LUID after a
+    // reboot) prices the same host class. Partially accepted original archives retain their
+    // immutable card attribution: source qualification must reject changes to that provenance.
     let mut moved = serde_json::from_slice::<Vec<Value>>(INDEX).unwrap();
-    for row in moved.iter_mut().filter(|r| r["platform"] == "windows") {
+    for row in moved
+        .iter_mut()
+        .filter(|r| r["platform"] == "windows" && r["accepted"] == true)
+    {
         row["bounds"]["capture_adapter"] = json!({"cuda_uuid":"GPU-e4b79931-7be6-f216-460a-f5405cfafffe",
             "luid":"luid_0x00000000_0x0002a1c4", "node_mask":2});
     }
@@ -667,6 +671,19 @@ fn original_candle_archive_qualifies_only_its_four_accepted_counts() {
         altered[field] = value;
         let rejected: Capture = serde_json::from_value(altered).unwrap();
         assert!(!rejected.source_accepted(), "{field}");
+    }
+    for (field, value) in [
+        (
+            "cuda_uuid",
+            json!("GPU-b1a31911-c7b4-2901-3d8b-9a62e228bfc0"),
+        ),
+        ("luid", json!("luid_0x00000000_0x0002a1c4")),
+        ("node_mask", json!(2)),
+    ] {
+        let mut altered = row.clone();
+        altered["bounds"]["capture_adapter"][field] = value;
+        let rejected: Capture = serde_json::from_value(altered).unwrap();
+        assert!(!rejected.source_accepted(), "capture_adapter.{field}");
     }
 }
 
