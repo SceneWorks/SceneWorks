@@ -2921,9 +2921,12 @@ fn image_detector_cache_restore_without_companion_receipt_proves_both_weights_fo
         hashing::sha256_bytes, image_ai_analysis as analysis, managed_file::ManagedFileIdentity,
     };
     let dir = tempfile::tempdir().unwrap();
-    let (_, state) =
-        crate::create_app_with_state(crate::tests::support::test_settings(&dir)).unwrap();
-    let data = &state.settings.data_dir;
+    let data = &dir.path().join("data");
+    std::fs::create_dir_all(data).unwrap();
+    let _hub = sceneworks_core::hf_home::test_support::CacheRootGuard::new(
+        data.clone(),
+        dir.path().join("hub"),
+    );
     let mut model = Value::Object(
         sceneworks_core::builtin_manifests::builtin_model_entry(analysis::MODEL_ID)
             .unwrap()

@@ -4754,6 +4754,10 @@ mod tests {
         let dir = tempfile::tempdir().unwrap();
         let mut settings = crate::tests::support::test_settings(&dir);
         settings.run_utility_inprocess = true;
+        let _hub = sceneworks_core::hf_home::test_support::CacheRootGuard::new(
+            settings.data_dir.clone(),
+            dir.path().join("hub"),
+        );
         let (_, state) = crate::create_app_with_state(settings).unwrap();
         *state.test_hooks.pinned_metadata_remote.lock() = Some(std::sync::Arc::new(|_, _, _| {
             panic!("detector must not request remote metadata")
