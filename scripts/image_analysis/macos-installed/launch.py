@@ -18,6 +18,7 @@ import time
 from urllib.request import ProxyHandler, build_opener
 
 from ax_broker import Channel, owned
+from seal import REQUIREMENT, TEAM, inventory, tree_sha
 
 
 def sha256(path):
@@ -101,6 +102,7 @@ def main():
     parser.add_argument("--models", type=Path, help="Source of the installed detector records in the task data_dir/models tree")
     parser.add_argument("--steps", type=Path, help="Optional test executable. Without it, only health/worker/AX preflight runs.")
     parser.add_argument("--seed", action="store_true", help="Run the steps executable's seed subcommand in a preceding isolated launch")
+    parser.add_argument("--developer-id-seal", type=Path, help="Require the exact verified Developer ID copy")
     parser.add_argument("--ax-broker", type=Path, help="Exact owner-only workflow run directory for a trusted read-only AX console broker")
     args = parser.parse_args()
     if args.seed and not args.steps:
@@ -130,8 +132,14 @@ def main():
             info = plistlib.load(file)
         binary = app / "Contents/MacOS" / info["CFBundleExecutable"]
         sidecar = app / "Contents/MacOS/sceneworks-api"
+        signature = ["/usr/bin/codesign", "--verify", "--deep", "--strict", "--verbose=2"]
+        if args.developer_id_seal:
+            seal = json.loads(args.developer_id_seal.read_text(encoding="utf-8"))
+            if seal["teamId"] != TEAM or tree_sha(inventory(app)) != seal["signedTreeSha256"]:
+                raise RuntimeError("The launch copy differs from the verified Developer ID package")
+            signature.append("-R" + REQUIREMENT)
         with (evidence / "codesign.txt").open("wb") as log:
-            subprocess.run(["/usr/bin/codesign", "--verify", "--deep", "--strict", "--verbose=2", str(app)], stdout=log, stderr=log, check=True)
+            subprocess.run([*signature, str(app)], stdout=log, stderr=log, check=True)
         with (evidence / "provenance.json").open("w") as manifest:
             json.dump({"appSource": str(app_source), "bundleId": info["CFBundleIdentifier"], "version": info["CFBundleShortVersionString"],
                        "binarySha256": [sha256(path) for path in [binary, sidecar]]}, manifest, indent=2)

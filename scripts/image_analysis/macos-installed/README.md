@@ -4,7 +4,15 @@ Use the existing `macos-package` manual run to build the ad-hoc app. The package
 
 The `installed_inputs` JSON requires `macos` with the package **artifact ID**, and the same `e4`, `e4Sha`, `e4Digest`, `fixture`, `fixtureSha`, and `fixtureDigest` fields as the Windows/Linux lane. Use the `sha256:` prefix on archive digests. The job checks producer identity, Actions digests, the E4 point targets, the frozen model files, the app signature, and the actual Metal and ONNX Runtime resources. With `build_only=true` it ends after cache staging and a native startup and network rehearsal.
 
-For approved scoring, set `build_only=false` and use the primary macOS console runner. The existing `signing` label places the job there. The job uses read-only permissions and no release credentials. It needs a logged-in graphical session and an already authorized Accessibility context. It fails if those are unavailable.
+For approved scoring, set `build_only=false` and use the primary macOS console runner. The existing `signing` label places the job there. GitHub grants the job read-only permissions and injects no release secrets. The job needs a logged-in graphical session and an already authorized Accessibility context. Hardened library validation requires the worker and its ONNX Runtime library to carry the same Developer ID team. The ad-hoc package supports the startup rehearsal.
+
+Use the absolute runner-owned `cv-macos-installed-<run>-<attempt>` directory as `RUN_ROOT`. Verify the Actions artifact archive against the digest from its authenticated API metadata, then read `APP_ZIP_SHA256` from its `SHA256SUMS`. After the job authenticates the package and writes `ready-to-seal`, run the following command from the trusted console and reviewed checkout using the existing SceneWorks Developer ID key:
+
+```sh
+python3.12 -I -B scripts/image_analysis/macos-installed/seal.py sign "$RUN_ROOT" --archive-sha256 "$APP_ZIP_SHA256"
+```
+
+The job verifies the resulting side-by-side copy against the authenticated ad-hoc app and retains the signing verification receipt. The signed copy carries the same executable code, resources and hardened entitlements. The launcher checks that copy's tree digest and Developer ID requirement before using it for the two isolated launches.
 
 If the Actions service lacks direct Accessibility trust, set `installed_inputs.macosAxBroker` to `true` before dispatch. From the trusted console and reviewed checkout, start this command against the exact run and attempt shown by Actions:
 
@@ -12,7 +20,7 @@ If the Actions service lacks direct Accessibility trust, set `installed_inputs.m
 python3.12 -B scripts/image_analysis/macos-installed/ax_broker.py "$RUN_ROOT"
 ```
 
-`RUN_ROOT` is the absolute runner-owned `cv-macos-installed-<run>-<attempt>` directory. The runner waits for the local broker for up to four minutes. The broker requires the existing console trust, independently compiles its read-only helper, authenticates the Unix peer and observes only the WebView subtree of the exact claimed PID and verified copy from that run. Finish normal CUA navigation in the task bundle. The broker exits and removes its socket when the launcher finishes, or at its bounded deadline.
+The runner waits for the local broker for up to four minutes. The broker requires the existing console trust, independently compiles its read-only helper, authenticates the Unix peer and observes only the WebView subtree of the exact claimed PID and verified copy from that run. Finish normal CUA navigation in the task bundle. The broker exits and removes its socket when the launcher finishes, or at its bounded deadline.
 
 The first isolated launch creates the test workspace and imports the two exact fixtures. The launcher stops that process group and starts the same app and task profile again so the WebView reads the populated catalog on startup. The run prints the path to `installed-evidence/native/operator.json` for this second launch. Select its copied app path in the native UI driver and match the loopback origin against its WebView URL. At each checkpoint, leave the named surface visible and create the `capture-<checkpoint>` file beside `operator.json`. Wait for the runner to write `ready-<checkpoint>.json` before taking the next action.
 

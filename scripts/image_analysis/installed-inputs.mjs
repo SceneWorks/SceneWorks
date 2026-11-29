@@ -35,6 +35,8 @@ const macosWitnessFiles = new Set([
   "scripts/image_analysis/macos-installed/ax_broker.py",
   "scripts/image_analysis/macos-installed/launch.py",
   "scripts/image_analysis/macos-installed/scene_ax.swift",
+  "scripts/image_analysis/macos-installed/seal.py",
+  "scripts/image_analysis/macos-installed/test_seal.py",
   "scripts/image_analysis/macos-installed/test_witness.py",
   "scripts/image_analysis/macos-installed/witness.py",
 ]);

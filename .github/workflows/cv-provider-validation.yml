@@ -872,7 +872,7 @@ jobs:
   macos-installed:
     if: ${{ github.event_name == 'workflow_dispatch' && github.repository == 'SceneWorks/SceneWorks' && inputs.backend == 'macos-installed' }}
     # Use the primary console runner for interactive WKWebView. The placement
-    # label does not grant this job signing credentials or release permissions.
+    # label selects the existing host. The job receives no release secrets.
     runs-on: ${{ fromJSON('["self-hosted","macOS","ARM64","nax","signing"]') }}
     permissions:
       actions: read
@@ -935,6 +935,26 @@ jobs:
           set -euo pipefail
           node scripts/image_analysis/installed-inputs.mjs preflight
           "$CV_NATIVE_PYTHON" -B scripts/image_analysis/macos-installed/witness.py prepare "$INSTALLED_ROOT"
+      - name: Verify the console-signed candidate
+        if: ${{ !inputs.build_only }}
+        run: |
+          set -euo pipefail
+          echo "Awaiting the console's Developer ID seal for $INSTALLED_ROOT"
+          touch "$INSTALLED_ROOT/ready-to-seal"
+          for ((i=0; i<240; i++)); do
+            if [ -f "$INSTALLED_ROOT/macos-team-app/seal.json" ]; then
+              break
+            fi
+            sleep 1
+          done
+          if [ ! -s "$INSTALLED_ROOT/macos-team-app/seal.json" ]; then
+            echo "::error::The console did not complete the Developer ID seal."
+            exit 1
+          fi
+          "$CV_NATIVE_PYTHON" -I -B scripts/image_analysis/macos-installed/seal.py verify "$INSTALLED_ROOT" \
+            > "$INSTALLED_ROOT/installed-evidence/developer-id-seal.json"
+          mv "$INSTALLED_ROOT/macos-app" "$INSTALLED_ROOT/macos-ad-hoc"
+          mv "$INSTALLED_ROOT/macos-team-app" "$INSTALLED_ROOT/macos-app"
       - name: Check the native console and observe approved in-app analysis
         env:
           BUILD_ONLY: ${{ inputs.build_only }}
@@ -953,7 +973,8 @@ jobs:
             args+=(--ax-broker "$INSTALLED_ROOT")
           fi
           if [ "$BUILD_ONLY" = false ]; then
-            args+=(--seed --steps scripts/image_analysis/macos-installed/witness.py)
+            args+=(--seed --steps scripts/image_analysis/macos-installed/witness.py
+              --developer-id-seal "$INSTALLED_ROOT/installed-evidence/developer-id-seal.json")
           fi
           "$CV_NATIVE_PYTHON" -B scripts/image_analysis/macos-installed/launch.py "${args[@]}"
           if [ "$BUILD_ONLY" = false ]; then
