@@ -307,5 +307,6 @@ jobs:
           path: |
             ${{ runner.temp }}/image-analysis-report/
             ${{ runner.temp }}/image-analysis/models/commfor/model.onnx
+            ${{ runner.temp }}/image-analysis/models/commfor/LICENSE
           if-no-files-found: error
           retention-days: 30

@@ -24,6 +24,7 @@ CLIP = "b8cca3fd41ae0c99ba7e8951adf17d267cdb84cd88be6f7c2e0eca1737a03836"
 ASSETS = {
     "commfor": {
         "model.safetensors": (f"{HF}/OwensLab/commfor-model-384/resolve/{COMMFOR}/model.safetensors", "b89f36275f3bf5e2b040eee36597a8f19db051bff9a473a9cf7b2466284fb387"),
+        "LICENSE": ("https://raw.githubusercontent.com/JeongsooP/Community-Forensics/ee5b71d43db0f3779e1edd64ee927b13f2dd6ad4/LICENSE", "7ca7b8f7aaf663c7941e3bb851a4c1bbfdef51d5503be93711614f528569a5c6"),
     },
     "cifake-int8": {
         "model.onnx": (f"{HF}/onnx-community/ai-image-detection-ONNX/resolve/{INT8}/onnx/model_int8.onnx", "08b349f1b535f2f0cc2a8610bbf57c27593a0364e78b6c91205c0ff2bf29d714"),
