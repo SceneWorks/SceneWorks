@@ -25,11 +25,14 @@ The regional display decision applies only to the measured scope.
   [Pinned model card](https://huggingface.co/iamgarvit/authentilens-weights/blob/f6cbed5c90a5b2a1f7919a1794ae50d1228ad0eb/README.md)
 - **MagicBrush**, CC BY 4.0. Kai Zhang, Lingbo Mo, Wenhu Chen, Huan Sun and
   Yu Su produced the dataset from COCO photographs edited with DALL-E 2. Use
-  first-turn test targets and threshold their paired, human-drawn edit masks at
-  128. Those masks identify the intended edit region. Re-encoding both input
-  types as RGB PNG and matching the source resolution to its target reduce
-  format and size cues. Resize pristine originals using bilinear resampling.
+  first-turn test targets and derive the human-drawn edit regions from the
+  alpha channel of each paired RGBA masked photograph. Following the author's
+  rule, any alpha value below 255 belongs to the edit region, including
+  antialiased pixels. Require the source mask to match the target dimensions.
+  Re-encode both input types as RGB PNG and resize pristine originals to
+  match the target raster using bilinear resampling.
   [Pinned dataset](https://huggingface.co/datasets/osunlp/MagicBrush/tree/6c254560879df7851233ea0fd2ae2a62764d0ef2)
+  · [Author's mask rule](https://github.com/OSU-NLP-Group/MagicBrush/issues/10#issuecomment-1924847468)
   · [Paper](https://arxiv.org/abs/2306.10012)
 - Exclude COCO source IDs from every published TGIF original split and SuSy
   COCO split using the pinned numeric source indexes. Group edited and pristine
@@ -51,7 +54,9 @@ The constant pickle was an empty tuple. A matching digest is necessary before
 loading because TorchScript uses an executable model format. Limit this load
 to the dedicated hosted, credential-free CPU evaluation job. Acquire files
 before scoring, keep credentials out of the job, and use network isolation for
-the scoring process. Treat this archive as an evaluation input.
+the scoring process. The loader checks for the dedicated Actions marker,
+an unprivileged Linux process and a network namespace containing only loopback.
+Treat this archive as an evaluation input.
 
 ## Evidence
 
@@ -61,22 +66,29 @@ python scripts/image_analysis/regional.py "$workdir" "$output"
 ```
 
 Acquisition downloads six individually verified test shards and removes each
-shard after reading it. Pin Python 3.12 on the hosted job with CPU torch 2.11.0,
+shard after reading it. Acquisition records the eligible and selected pair
+counts per split and mask-size stratum after alpha decoding. Pin Python 3.12 on the hosted job with CPU torch 2.11.0,
 torchvision 0.26.0, segmentation-models-pytorch 0.5.0, timm 1.0.26,
 Pillow 12.2.0, NumPy 2.4.3 and PyArrow 23.0.1. The scorer uses the prepared
 rasters, pinned weights and optional global score evidence from the work
 directory. Join global scores to the exact input SHA-256 and measure localizer
 outputs regardless of the global score. Scores and the global threshold use
-0–100 evidence points. The low range excludes the threshold itself.
+0–100 evidence points. The low range excludes the threshold itself. Only a
+whole-image scorer receipt with the qualification profile can satisfy the
+regional display gate. The results retain pilot metrics when supplied.
+CPU timings cover per-model loading and per-image preprocessing, inference
+and raster projection. Peak RSS covers the shared scorer process.
 
 The calibration search uses a 5% pristine alert budget. An alert requires at
 least eight pixels and at least 0.1% of the input raster above the pixel
 threshold. Report per-source pixel average precision, IoU, Dice and predicted
 area. Use matched sources for the average-precision difference, bootstrap
 source-level means and use Wilson intervals for alert and localization rates.
-The report requires enough low-score small edits and pristine sources, an
-upper bound of 10% on pristine false alerts, lower bounds of 0.10 on mean
-IoU and 25% on localization rate at IoU ≥ 0.10, and positive average-precision
-gain over SuSy for the small, low-score group. These are prospective
+The report requires global scores for every small test edit and pristine
+test source, at least 20 low-score small edits and 40 low-score pristine
+sources, and a 95% upper bound of 10% on false alerts both across all pristine
+sources and within the low-score pristine group. The small, low-score edit
+group also requires lower bounds of 0.10 on mean IoU and 25% on localization
+rate at IoU ≥ 0.10, plus a positive average-precision gain over SuSy. These are prospective
 qualification bounds for the regional comparison. The whole-image tests use
 their own accuracy requirements.

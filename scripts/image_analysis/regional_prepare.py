@@ -102,11 +102,24 @@ def split_for(coco_id):
     return "calibration" if int(group_digest(coco_id)[:8], 16) % 4 == 0 else "test"
 
 
-def read_image(field, mode):
+def embedded_image(field):
     if not isinstance(field["bytes"], bytes):
         raise ValueError("The pinned MagicBrush shards must embed their image bytes")
-    with Image.open(io.BytesIO(field["bytes"])) as image:
-        return image.convert(mode)
+    return Image.open(io.BytesIO(field["bytes"]))
+
+
+def read_image(field):
+    with embedded_image(field) as image:
+        return image.convert("RGB")
+
+
+def read_edit_mask(field):
+    with embedded_image(field) as image:
+        if image.mode != "RGBA":
+            raise ValueError(f"Expected an RGBA MagicBrush edit mask, got {image.mode}")
+        # The source contains a masked photograph. MagicBrush defines any
+        # non-opaque alpha, including antialiasing, as inside the edit mask.
+        return image.getchannel("A").point([255] * 255 + [0])
 
 
 def save_image(image, directory, stem):
@@ -147,8 +160,8 @@ def collect_cases(workdir, scratch, tgif_ids, susy_ids):
                         counts["unique_source_overlap_excluded"] += 1
                         continue
 
-                    target = read_image(row["target_img"], "RGB")
-                    mask = read_image(row["mask_img"], "L").point([0] * 128 + [255] * 128)
+                    target = read_image(row["target_img"])
+                    mask = read_edit_mask(row["mask_img"])
                     if mask.size != target.size:
                         raise ValueError(f"Mask geometry mismatch for COCO source {coco_id}")
                     fraction = mask.histogram()[255] / (target.width * target.height)
@@ -157,6 +170,7 @@ def collect_cases(workdir, scratch, tgif_ids, susy_ids):
                         continue
                     stratum = "small" if fraction <= SMALL_FRACTION else "larger"
                     split = split_for(coco_id)
+                    counts[f"{split}_{stratum}_eligible_pairs"] += 1
                     priority = group_digest(coco_id)
                     bucket = candidates[(split, stratum)]
                     limit = COHORT_LIMITS[(split, stratum)]
@@ -165,7 +179,7 @@ def collect_cases(workdir, scratch, tgif_ids, susy_ids):
 
                     # Match resolution and encoding on the original to avoid a
                     # trivial class cue. MagicBrush's target/mask stay aligned.
-                    pristine = read_image(row["source_img"], "RGB").resize(
+                    pristine = read_image(row["source_img"]).resize(
                         target.size, Image.Resampling.BILINEAR
                     )
                     group = f"magicbrush-{coco_id}"

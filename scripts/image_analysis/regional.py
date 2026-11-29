@@ -5,6 +5,9 @@ import argparse
 import hashlib
 import json
 import math
+import os
+import sys
+import time
 from collections import defaultdict
 from pathlib import Path
 
@@ -52,7 +55,22 @@ def verified_weight(workdir, name):
     return path
 
 
+def require_isolated_workflow():
+    if (os.environ.get("GITHUB_ACTIONS") != "true"
+            or os.environ.get("SCENEWORKS_IMAGE_ANALYSIS_OFFLINE") != "1"
+            or sys.platform != "linux" or os.geteuid() == 0):
+        raise RuntimeError("Regional inference requires the unprivileged offline Linux Actions step")
+    try:
+        interfaces = Path("/proc/self/net/dev").read_text(encoding="utf-8").splitlines()[2:]
+    except OSError as error:
+        raise RuntimeError("Could not verify the scoring network namespace") from error
+    if {line.partition(":")[0].strip() for line in interfaces} != {"lo"}:
+        raise RuntimeError("The regional scoring network namespace must contain only loopback")
+
+
 def load_models(workdir):
+    require_isolated_workflow()
+
     import segmentation_models_pytorch as smp
     import torch
 
@@ -61,8 +79,11 @@ def load_models(workdir):
     torch.set_num_threads(min(torch.get_num_threads(), 4))
     # This exact author TorchScript archive has a recorded static inspection
     # and is used only in the dedicated credential-free qualification job.
+    started = time.perf_counter()
     susy = torch.jit.load(str(susy_path), map_location="cpu").eval()
+    susy_seconds = time.perf_counter() - started
 
+    started = time.perf_counter()
     localizer = smp.DeepLabV3Plus(
         encoder_name="resnet50", encoder_weights=None, in_channels=3, classes=1, activation=None
     )
@@ -75,7 +96,8 @@ def load_models(workdir):
     if not isinstance(state, dict) or not all(isinstance(value, torch.Tensor) for value in state.values()):
         raise ValueError("AuthentiLens checkpoint must be a tensor state dict")
     localizer.load_state_dict(state, strict=True)
-    return susy, localizer.eval()
+    localizer.eval()
+    return susy, localizer, {"susy": susy_seconds, "authentilens": time.perf_counter() - started}
 
 
 def patch_starts(length):
@@ -225,7 +247,12 @@ def aggregate(edited, pristine, name):
         "mask_iou": mean_summary([metric["iou"] for metric in metrics]),
         "mask_dice": mean_summary([metric["dice"] for metric in metrics]),
         "localized_at_iou_0_10": {"count": localized, "of": len(edited), "wilson_95_ci": wilson(localized, len(edited))},
-        "pristine_alerts": {"count": alarms, "of": len(pristine), "wilson_95_ci": wilson(alarms, len(pristine))},
+        "pristine_alerts": {
+            "count": alarms,
+            "of": len(pristine),
+            "rate": alarms / len(pristine) if pristine else None,
+            "wilson_95_ci": wilson(alarms, len(pristine)),
+        },
     }
 
 
@@ -234,9 +261,11 @@ def join_global(rows, score_path):
         return None
     record = read_json(score_path)
     threshold = record["low_score_threshold"]
+    profile = record.get("global_profile")
     scorer = record["scorer"]
     scores = record["scores"]
-    if (record["schema_version"] != 1 or not isinstance(scorer, dict) or not scorer
+    if (record["schema_version"] != 1 or profile not in ("pilot", "qualification")
+            or not isinstance(scorer, dict) or not scorer
             or type(threshold) not in (float, int) or not math.isfinite(threshold)
             or not 0 <= threshold <= 100 or not isinstance(scores, dict)):
         raise ValueError("Invalid global score manifest")
@@ -252,7 +281,7 @@ def join_global(rows, score_path):
                 or not math.isfinite(score) or not 0 <= score <= 100):
             raise ValueError(f"Unverified global score for {row['id']}")
         row["whole_image_score"] = score
-    return {"scorer": scorer, "low_score_threshold": threshold}
+    return {"scorer": scorer, "low_score_threshold": threshold, "global_profile": profile}
 
 
 def verify_cases(cases):
@@ -288,8 +317,12 @@ def measure_case(workdir, case, susy, localizer):
             mask = np.asarray(source.convert("L")) >= 128
         if mask.shape != (image.height, image.width) or not mask.any() or mask.all():
             raise ValueError(f"Invalid mask for {case['id']}")
+    started = time.perf_counter()
     baseline, patch_scores = susy_map(susy, image)
+    susy_seconds = time.perf_counter() - started
+    started = time.perf_counter()
     specialized = authentilens_map(localizer, image)
+    localizer_seconds = time.perf_counter() - started
     return {
         "id": case["id"], "group": case["group"], "split": case["split"],
         "input_sha256": case["image"]["sha256"],
@@ -297,6 +330,7 @@ def measure_case(workdir, case, susy, localizer):
         "source_shard": case["source_shard"],
         "mask_fraction": float(mask.mean()),
         "susy_patches": patch_scores,
+        "cpu_wall_seconds": {"susy": susy_seconds, "authentilens": localizer_seconds},
         "hist": {"susy": histograms(baseline, mask), "authentilens": histograms(specialized, mask)},
     }
 
@@ -319,14 +353,19 @@ def summarize(rows, global_score):
     pristine = [row for row in test if not row["mask_fraction"]]
     small = [row for row in edited if row["mask_fraction"] <= SMALL_FRACTION]
     scored = [row for row in small if "whole_image_score" in row]
-    low = [row for row in scored if global_score and row["whole_image_score"] < global_score["low_score_threshold"]]
+    scored_pristine = [row for row in pristine if "whole_image_score" in row]
+    threshold = global_score["low_score_threshold"] if global_score else None
+    low = [row for row in scored if threshold is not None and row["whole_image_score"] < threshold]
+    low_pristine = [
+        row for row in scored_pristine if threshold is not None and row["whole_image_score"] < threshold
+    ]
     evidence = {
         name: {
             "calibrated_pixel_threshold": thresholds[name],
             "default_pixel_threshold": DEFAULT_THRESHOLDS[name],
             "all_test": aggregate(edited, pristine, name),
             "small_test": aggregate(small, pristine, name),
-            "small_low_global_test": aggregate(low, pristine, name),
+            "small_low_global_test": aggregate(low, low_pristine, name),
         }
         for name in CANDIDATES
     }
@@ -336,15 +375,19 @@ def summarize(rows, global_score):
         for row in low
     ])
     intervals = evidence["authentilens"]["small_low_global_test"]
+    all_alert_ci = evidence["authentilens"]["all_test"]["pristine_alerts"]["wilson_95_ci"]
+    low_alert_ci = intervals["pristine_alerts"]["wilson_95_ci"]
     regional_gate = {
         "test_scope": "held-out MagicBrush first-turn DALL-E 2 edit masks",
+        "qualification_global_profile": bool(global_score and global_score["global_profile"] == "qualification"),
         "complete_small_global_scores": bool(global_score and small and len(scored) == len(small)),
-        "at_least_20_small_low_global_edits": len(low) >= 20,
-        "at_least_40_pristine_test_sources": len(pristine) >= 40,
-        "pristine_false_alert_ci_upper_at_most_0_10": (
-            intervals["pristine_alerts"]["wilson_95_ci"] is not None
-            and intervals["pristine_alerts"]["wilson_95_ci"][1] <= 0.10
+        "complete_pristine_global_scores": (
+            bool(global_score and pristine and len(scored_pristine) == len(pristine))
         ),
+        "at_least_20_small_low_global_edits": len(low) >= 20,
+        "at_least_40_low_global_pristine_test_sources": len(low_pristine) >= 40,
+        "all_pristine_false_alert_ci_upper_at_most_0_10": all_alert_ci is not None and all_alert_ci[1] <= 0.10,
+        "low_global_pristine_false_alert_ci_upper_at_most_0_10": low_alert_ci is not None and low_alert_ci[1] <= 0.10,
         "small_low_mean_iou_ci_lower_at_least_0_10": (
             intervals["mask_iou"]["bootstrap_95_ci"] is not None
             and intervals["mask_iou"]["bootstrap_95_ci"][0] >= 0.10
@@ -364,6 +407,9 @@ def summarize(rows, global_score):
         "small_test_count": len(small),
         "small_test_global_scored_count": len(scored),
         "small_test_low_global_count": len(low),
+        "pristine_test_count": len(pristine),
+        "pristine_test_global_scored_count": len(scored_pristine),
+        "pristine_test_low_global_count": len(low_pristine),
         "small_low_test_pixel_ap_gain_authentilens_minus_susy": gain,
         "regional_gate": {**regional_gate, "passed_for_test_scope": passed},
     }
@@ -381,16 +427,35 @@ def main():
         raise ValueError("Unsupported regional case manifest version")
     verify_cases(manifest["cases"])
 
-    susy, localizer = load_models(args.workdir)
+    started = time.perf_counter()
+    susy, localizer, load_seconds = load_models(args.workdir)
+    total_setup_seconds = time.perf_counter() - started
     rows = [measure_case(args.workdir, case, susy, localizer) for case in manifest["cases"]]
     global_score = join_global(rows, args.workdir / "regional_global_scores.json")
     result = summarize(rows, global_score)
+
+    import resource
+
+    runtime = {
+        "total_setup_wall_seconds": total_setup_seconds,
+        "shared_process_peak_rss_kib": resource.getrusage(resource.RUSAGE_SELF).ru_maxrss,
+        "methods": {
+            name: {
+                "load_wall_seconds": load_seconds[name],
+                "median_inference_wall_seconds": float(np.median([row["cpu_wall_seconds"][name] for row in rows])),
+                "p95_inference_wall_seconds": float(np.percentile([row["cpu_wall_seconds"][name] for row in rows], 95)),
+            }
+            for name in CANDIDATES
+        },
+    }
     write_json(args.output, {
         "schema_version": 1,
         "sources": ASSETS,
         "cases_manifest_sha256": file_sha256(manifest_path),
         "selection": manifest["selection"],
         "whole_image_score_source": global_score,
+        "global_profile": global_score["global_profile"] if global_score else None,
+        "cpu_runtime": runtime,
         "whole_image_score_unit": "0 to 100 evidence points",
         **result,
         "cases": rows,
