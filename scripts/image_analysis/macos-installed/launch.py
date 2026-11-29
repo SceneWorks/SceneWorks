@@ -97,7 +97,10 @@ def main():
     parser.add_argument("--hf-home", type=Path, help="Read-only source of a task HF cache to copy into the isolated run")
     parser.add_argument("--models", type=Path, help="Source of the installed detector records in the task data_dir/models tree")
     parser.add_argument("--steps", type=Path, help="Optional test executable. Without it, only health/worker/AX preflight runs.")
+    parser.add_argument("--seed", action="store_true", help="Run the steps executable's seed subcommand in a preceding isolated launch")
     args = parser.parse_args()
+    if args.seed and not args.steps:
+        parser.error("--seed requires --steps")
     app_source = args.app.resolve(strict=True)
     if app_source.suffix != ".app":
         raise SystemExit("Supply the exact packaged .app input")
@@ -150,37 +153,50 @@ def main():
         local_source.write_bytes(swift_source.read_bytes())
         subprocess.run(["/usr/bin/xcrun", "swiftc", str(local_source), "-o", str(ax)], check=True)
         subprocess.run([str(ax), "--preflight"], check=True)
-        with (evidence / "desktop-stdio.log").open("wb") as stdio:
-            process = subprocess.Popen(["/usr/bin/sandbox-exec", "-f", str(profile), str(binary)], env=env,
-                                       cwd=root, stdout=stdio, stderr=subprocess.STDOUT, start_new_session=True)
-            desktop_stopped = False
+
+        def session(phase, step_args):
+            nonlocal desktop_stopped
+            phase.mkdir(exist_ok=True)
+            with (phase / "desktop-stdio.log").open("wb") as stdio:
+                process = subprocess.Popen(["/usr/bin/sandbox-exec", "-f", str(profile), str(binary)], env=env,
+                                           cwd=root, stdout=stdio, stderr=subprocess.STDOUT, start_new_session=True)
+                desktop_stopped = False
+                logs = home / "Library/Logs/SceneWorks"
+                try:
+                    endpoint, health, workers = ready(process, logs / "api.log")
+                    (phase / "ready.json").write_text(json.dumps({"pid": process.pid, "endpoint": endpoint, "health": health, "workers": workers}, indent=2))
+                    scoped_curl = ["/usr/bin/sandbox-exec", "-f", str(profile), "/usr/bin/curl", "--noproxy", "*", "-fsS", "--connect-timeout", "2", "--max-time", "3"]
+                    check_local = subprocess.run([*scoped_curl, endpoint + "/api/v1/health"], capture_output=True, text=True, check=True)
+                    check_external = subprocess.run([*scoped_curl, "-v", "http://192.0.2.1:8080"], capture_output=True, text=True)
+                    (phase / "network-probe.txt").write_text(f"Loopback status: {check_local.returncode}\n{check_local.stdout}\nExternal status: {check_external.returncode}\n{check_external.stderr}")
+                    if check_external.returncode == 0 or "Operation not permitted" not in check_external.stderr:
+                        raise RuntimeError("The profile did not prove local rejection of an external connection")
+                    target = [str(ax), str(process.pid), str(app)]
+                    with (phase / "ax-preflight.txt").open("wb") as dump:
+                        web_area = subprocess.run([*target, "wait", "AXWebArea", "*"], stdout=dump, stderr=dump, timeout=20)
+                        subprocess.run([*target, "dump"], stdout=dump, stderr=dump, check=True, timeout=15)
+                        web_area.check_returncode()
+                    if args.steps:
+                        test_env = {**os.environ, "SCENEWORKS_TEST_ENDPOINT": endpoint, "SCENEWORKS_TEST_PID": str(process.pid),
+                                    "SCENEWORKS_TEST_APP": str(app), "SCENEWORKS_TEST_AX": str(ax),
+                                    "SCENEWORKS_TEST_DATA": str(data), "SCENEWORKS_TEST_HF": str(cache),
+                                    "SCENEWORKS_TEST_EVIDENCE": str(evidence)}
+                        subprocess.run([str(args.steps.resolve(strict=True)), *step_args], env=test_env,
+                                           check=True, timeout=1500)
+                finally:
+                    shutdown = stop_process_group(process)
+                    desktop_stopped = True
+                    (phase / "shutdown.json").write_text(json.dumps(shutdown, indent=2) + "\n")
+                    if logs.is_dir():
+                        shutil.copytree(logs, phase / "native-logs")
+
+        if args.seed:
+            session(evidence / "seed", ["seed"])
             logs = home / "Library/Logs/SceneWorks"
-            try:
-                endpoint, health, workers = ready(process, logs / "api.log")
-                (evidence / "ready.json").write_text(json.dumps({"pid": process.pid, "endpoint": endpoint, "health": health, "workers": workers}, indent=2))
-                scoped_curl = ["/usr/bin/sandbox-exec", "-f", str(profile), "/usr/bin/curl", "--noproxy", "*", "-fsS", "--connect-timeout", "2", "--max-time", "3"]
-                check_local = subprocess.run([*scoped_curl, endpoint + "/api/v1/health"], capture_output=True, text=True, check=True)
-                check_external = subprocess.run([*scoped_curl, "-v", "http://192.0.2.1:8080"], capture_output=True, text=True)
-                (evidence / "network-probe.txt").write_text(f"Loopback status: {check_local.returncode}\n{check_local.stdout}\nExternal status: {check_external.returncode}\n{check_external.stderr}")
-                if check_external.returncode == 0 or "Operation not permitted" not in check_external.stderr:
-                    raise RuntimeError("The profile did not prove local rejection of an external connection")
-                target = [str(ax), str(process.pid), str(app)]
-                with (evidence / "ax-preflight.txt").open("wb") as dump:
-                    web_area = subprocess.run([*target, "wait", "AXWebArea", "*"], stdout=dump, stderr=dump, timeout=20)
-                    subprocess.run([*target, "dump"], stdout=dump, stderr=dump, check=True, timeout=15)
-                    web_area.check_returncode()
-                if args.steps:
-                    test_env = {**os.environ, "SCENEWORKS_TEST_ENDPOINT": endpoint, "SCENEWORKS_TEST_PID": str(process.pid),
-                                "SCENEWORKS_TEST_APP": str(app), "SCENEWORKS_TEST_AX": str(ax),
-                                "SCENEWORKS_TEST_DATA": str(data), "SCENEWORKS_TEST_HF": str(cache),
-                                "SCENEWORKS_TEST_EVIDENCE": str(evidence)}
-                    subprocess.run([str(args.steps.resolve(strict=True))], env=test_env, check=True, timeout=1500)
-            finally:
-                shutdown = stop_process_group(process)
-                desktop_stopped = True
-                (evidence / "shutdown.json").write_text(json.dumps(shutdown, indent=2) + "\n")
-                if logs.is_dir():
-                    shutil.copytree(logs, evidence / "native-logs")
+            if logs.is_dir():
+                # Preserve the seeded project but give readiness fresh API startup logs.
+                logs.rename(root / "seed-logs")
+        session(evidence, [])
     finally:
         if desktop_stopped:
             shutil.rmtree(root)

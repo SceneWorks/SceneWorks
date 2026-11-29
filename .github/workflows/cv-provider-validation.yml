@@ -928,7 +928,7 @@ jobs:
           evidence="$INSTALLED_ROOT/installed-evidence/native"
           args=(--app "$INSTALLED_ROOT/macos-app/SceneWorks.app" --evidence "$evidence" --hf-home "$INSTALLED_ROOT/macos-models")
           if [ "$BUILD_ONLY" = false ]; then
-            args+=(--steps scripts/image_analysis/macos-installed/witness.py)
+            args+=(--seed --steps scripts/image_analysis/macos-installed/witness.py)
           fi
           "$CV_NATIVE_PYTHON" -B scripts/image_analysis/macos-installed/launch.py "${args[@]}"
           if [ "$BUILD_ONLY" = false ]; then

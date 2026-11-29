@@ -150,7 +150,7 @@ def prepare(root):
     assert sha256(upload) == spec["original"]["sha256"]
 
 
-def runtime():
+def runtime(seed=False):
     env = os.environ
     root = Path(env["SCENEWORKS_MACOS_INPUTS"])
     evidence = Path(env["SCENEWORKS_TEST_EVIDENCE"])
@@ -161,8 +161,9 @@ def runtime():
     upload = root / "native-original.jpg"
     assert sha256(upload) == spec["original"]["sha256"]
     hf = Path(env["SCENEWORKS_TEST_HF"])
-    for model in spec["models"]:
-        verified_file(hf, Path(model["path"]).relative_to("cache/huggingface"), model["sha256"])
+    if not seed:
+        for model in spec["models"]:
+            verified_file(hf, Path(model["path"]).relative_to("cache/huggingface"), model["sha256"])
     ax = [env["SCENEWORKS_TEST_AX"], env["SCENEWORKS_TEST_PID"], env["SCENEWORKS_TEST_APP"]]
 
     def ui(*args):
@@ -188,32 +189,42 @@ def runtime():
     assert health["readiness"]["status"] == "ready"
     jobs_db = Path(health["directories"]["jobsDb"]).resolve(strict=True)
     assert jobs_db.is_relative_to(Path(env["SCENEWORKS_TEST_DATA"]).resolve())
+    if seed:
+        projects = request("/api/v1/projects")
+        if not projects:
+            ui("wait", "AXButton", "Create workspace")
+            ui("set", "AXTextField", "Workspace name", "Installed image analysis")
+            ui("press", "AXButton", "Create workspace")
+            projects = wait_for(lambda: request("/api/v1/projects"), 12, "workspace creation")
+        assert len(projects) == 1
+        project = projects[0]["id"]
+        route = f"/api/v1/projects/{project}/assets"
+        assert request(route) == []
+        assets = {}
+        for key, content_type in (("original", "image/jpeg"), ("upscaled", "image/png")):
+            fixture = verified_file(manifest.parent, spec[key]["path"], spec[key]["sha256"])
+            data = fixture.read_bytes()
+            boundary = str(uuid4())
+            body = f'--{boundary}\r\nContent-Disposition: form-data; name="file"; filename="{fixture.name}"\r\nContent-Type: {content_type}\r\n\r\n'.encode() + data + b"\r\n"
+            if key == "upscaled":
+                provenance = json.dumps({"isUpscaled": True, "upscaledFromAssetId": assets["original"]["id"]})
+                body += f'--{boundary}\r\nContent-Disposition: form-data; name="provenance"\r\n\r\n{provenance}\r\n'.encode()
+            assets[key] = request(route, body + f"--{boundary}--\r\n".encode(),
+                                  {"Content-Type": f"multipart/form-data; boundary={boundary}"})
+        assert assets["upscaled"]["extra"]["upscaledFromAssetId"] == assets["original"]["id"]
+        save(evidence / "seed.json", {"project": project, "assets": assets})
+        return
+
     workers = request("/api/v1/workers")
     utility = [item["id"] for item in workers if item["gpuId"] == "cpu" and
                {"cpu", "image_ai_analysis"}.issubset(item["capabilities"])]
     assert len(utility) == 1, "Expected the registered CPU image-analysis worker"
+    staged = read(evidence / "seed.json")
+    project, assets = staged["project"], staged["assets"]
     projects = request("/api/v1/projects")
-    if not projects:
-        ui("wait", "AXButton", "Create workspace")
-        ui("set", "AXTextField", "Workspace name", "Installed image analysis")
-        ui("press", "AXButton", "Create workspace")
-        projects = wait_for(lambda: request("/api/v1/projects"), 12, "workspace creation")
-    assert len(projects) == 1
-    project = projects[0]["id"]
-    route = f"/api/v1/projects/{project}/assets"
-    assert request(route) == []
-    assets = {}
-    for key, content_type in (("original", "image/jpeg"), ("upscaled", "image/png")):
-        fixture = verified_file(manifest.parent, spec[key]["path"], spec[key]["sha256"])
-        data = fixture.read_bytes()
-        boundary = str(uuid4())
-        body = f'--{boundary}\r\nContent-Disposition: form-data; name="file"; filename="{fixture.name}"\r\nContent-Type: {content_type}\r\n\r\n'.encode() + data + b"\r\n"
-        if key == "upscaled":
-            provenance = json.dumps({"isUpscaled": True, "upscaledFromAssetId": assets["original"]["id"]})
-            body += f'--{boundary}\r\nContent-Disposition: form-data; name="provenance"\r\n\r\n{provenance}\r\n'.encode()
-        assets[key] = request(route, body + f"--{boundary}--\r\n".encode(),
-                              {"Content-Type": f"multipart/form-data; boundary={boundary}"})
-    assert assets["upscaled"]["extra"]["upscaledFromAssetId"] == assets["original"]["id"]
+    assert len(projects) == 1 and projects[0]["id"] == project
+    catalog = request(f"/api/v1/projects/{project}/assets")
+    assert {asset["id"] for asset in catalog} == {asset["id"] for asset in assets.values()}
     checkpoints = (
         (("1-source", "advanced"),),
         (("2-source", "simple"),),
@@ -333,7 +344,9 @@ def runtime():
 if __name__ == "__main__":
     if len(sys.argv) == 3 and sys.argv[1] == "prepare":
         prepare(Path(sys.argv[2]).resolve())
+    elif sys.argv[1:] == ["seed"]:
+        runtime(seed=True)
     elif len(sys.argv) == 1:
         runtime()
     else:
-        raise SystemExit("Usage: witness.py prepare <run directory> | witness.py")
+        raise SystemExit("Usage: witness.py prepare <run directory> | witness.py seed | witness.py")

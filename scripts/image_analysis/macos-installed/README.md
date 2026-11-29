@@ -6,7 +6,7 @@ The `installed_inputs` JSON requires `macos` with the package **artifact ID**, a
 
 For approved scoring, set `build_only=false` and use the primary macOS console runner. The existing `signing` label places the job there. The job uses read-only permissions and no release credentials. It needs a logged-in graphical session and an already authorized Accessibility context. It fails if those are unavailable.
 
-The run prints the path to `installed-evidence/native/operator.json` once it creates the test workspace and imports both exact fixtures. Select the copied app path in the native UI driver and match the loopback origin against its WebView URL. At each checkpoint, leave the named surface visible and create the `capture-<checkpoint>` file beside `operator.json`. Wait for the runner to write `ready-<checkpoint>.json` before taking the next action.
+The first isolated launch creates the test workspace and imports the two exact fixtures. The launcher stops that process group and starts the same app and task profile again so the WebView reads the populated catalog on startup. The run prints the path to `installed-evidence/native/operator.json` for this second launch. Select its copied app path in the native UI driver and match the loopback origin against its WebView URL. At each checkpoint, leave the named surface visible and create the `capture-<checkpoint>` file beside `operator.json`. Wait for the runner to write `ready-<checkpoint>.json` before taking the next action.
 
 1. Open the paired image in the Advanced Library fullscreen preview and choose Original. Request `1-source`, then click **Analyze for AI**.
 2. Switch to Simple, open the paired Library image, and choose Upscaled. Request `2-source`, then click **Analyze for AI**.
