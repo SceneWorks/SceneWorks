@@ -8,6 +8,7 @@
 import argparse
 from collections import defaultdict
 from concurrent.futures import ThreadPoolExecutor
+from email.utils import parsedate_to_datetime
 import hashlib
 from io import BytesIO
 import json
@@ -99,19 +100,40 @@ def get_bytes(url, byte_range=None):
         try:
             return fetch_bytes(url, byte_range)
         except HTTPError as error:
-            if attempt == 2 or error.code not in {429, 500, 502, 503, 504}:
+            delay = retry_after_seconds(error.headers.get("Retry-After"))
+            if error.code == 403:
+                # A bare refusal is final. Retry once if the server explicitly invites it.
+                if attempt != 0 or delay is None:
+                    raise
+            elif attempt == 2 or error.code not in {429, 500, 502, 503, 504}:
                 raise
-            delay = error.headers.get("Retry-After", "")
-            time.sleep(min(30, int(delay)) if delay.isdecimal() else 2 ** attempt)
+            if delay is not None and delay > 30:
+                raise
+            error.close()
+            time.sleep(delay if delay is not None else 2 ** attempt)
         except (URLError, TimeoutError):
             if attempt == 2:
                 raise
             time.sleep(2 ** attempt)
 
 
+def retry_after_seconds(value):
+    if not value:
+        return None
+    try:
+        if value.isascii() and value.isdecimal():
+            return int(value)
+        when = parsedate_to_datetime(value)
+        if when.tzinfo is not None:
+            return max(0.0, when.timestamp() - time.time())
+    except (TypeError, ValueError, OverflowError):
+        return None
+    return None
+
+
 def fetch_bytes(url, byte_range):
     if urlsplit(url).scheme != "https":
-        raise ValueError(f"expected an HTTPS source: {url}")
+        raise ValueError("expected an HTTPS source")
     headers = {"User-Agent": "SceneWorks/ImageAnalysisCorpus"}
     if byte_range is not None:
         first, last = byte_range
@@ -173,19 +195,8 @@ def materialize_image(entry, workdir, manifest_root):
         data = checked_path(REPOSITORY, source["path"]).read_bytes()
     elif kind == "local":
         data = checked_path(manifest_root, source["path"]).read_bytes()
-    elif kind == "https":
-        data = get_bytes(source["uri"])
-    elif kind == "https_range":
-        data = get_bytes(source["uri"], source["byte_range"])
-        if source.get("encoding") == "deflate":
-            payload = zlib.decompressobj(-zlib.MAX_WBITS)
-            data = payload.decompress(data, MAX_DOWNLOAD_BYTES + 1)
-            if not payload.eof or len(data) > MAX_DOWNLOAD_BYTES:
-                raise ValueError(f"invalid or oversized ZIP member for {image_id}")
-    elif kind == "hf_viewer":
-        data = viewer_image(source)
     else:
-        raise ValueError(f"unknown source transport for {image_id}: {kind}")
+        data = download_source(source, image_id)
     if digest(data) != entry["sha256"]:
         raise ValueError(f"source SHA-256 mismatch for {image_id}")
 
@@ -201,6 +212,34 @@ def materialize_image(entry, workdir, manifest_root):
     # Preserve the exact reporting source without passing source attributes to the detector.
     return {**row, "path": output.as_posix(), "sha256": digest(data),
             **({"family": entry["family"]} if "family" in entry else {})}
+
+
+def download_source(source, image_id):
+    uri = source["uri"]
+    transport = source["transport"]
+    try:
+        if transport == "hf_viewer":
+            return viewer_image(source)
+        if transport == "https":
+            return get_bytes(uri)
+        if transport != "https_range":
+            raise ValueError(f"unknown source transport for {image_id}: {transport}")
+        data = get_bytes(uri, source["byte_range"])
+        if source.get("encoding") == "deflate":
+            payload = zlib.decompressobj(-zlib.MAX_WBITS)
+            data = payload.decompress(data, MAX_DOWNLOAD_BYTES + 1)
+            if not payload.eof or len(data) > MAX_DOWNLOAD_BYTES:
+                raise ValueError(f"invalid or oversized ZIP member for {image_id}")
+        return data
+    except HTTPError as error:
+        host = urlsplit(uri).hostname
+        response_host = urlsplit(error.geturl() or uri).hostname
+        if response_host and response_host != host:
+            host = f"{host} via {response_host}"
+        error.close()
+        raise RuntimeError(f"{image_id}: HTTPS source {host} returned HTTP {error.code}") from None
+    except (URLError, TimeoutError):
+        raise RuntimeError(f"{image_id}: network failure for HTTPS source {urlsplit(uri).hostname}") from None
 
 
 def main():

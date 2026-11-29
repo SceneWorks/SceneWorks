@@ -1,8 +1,12 @@
 import copy
+from email.message import Message
+from io import BytesIO
 import json
 from pathlib import Path
 import tempfile
 import unittest
+from unittest.mock import call, patch
+from urllib.error import HTTPError
 
 import corpus
 
@@ -55,6 +59,37 @@ class CorpusTests(unittest.TestCase):
             with self.assertRaisesRegex(ValueError, "source SHA-256 mismatch"):
                 corpus.materialize_image(entry, workdir, workdir)
             self.assertEqual(len(list((workdir / "images").iterdir())), 1)
+
+    def test_forbidden_can_retry_same_source_with_server_delay(self):
+        url = "https://publisher.example/archive.zip"
+        for header in ("7", "Thu, 01 Jan 1970 00:01:47 GMT"):
+            with self.subTest(header=header), patch.object(corpus.time, "time", return_value=100), \
+                 patch.object(corpus.time, "sleep") as sleep:
+                headers = Message()
+                headers["Retry-After"] = header
+                failure = HTTPError(url, 403, "Forbidden", headers, BytesIO())
+                with patch.object(corpus, "fetch_bytes", side_effect=[failure, b"bytes"]) as fetch:
+                    self.assertEqual(corpus.get_bytes(url, (10, 14)), b"bytes")
+                self.assertEqual(fetch.call_args_list, [call(url, (10, 14)), call(url, (10, 14))])
+                sleep.assert_called_once_with(7)
+
+    def test_forbidden_reports_image_and_hosts_without_retrying_or_exposing_urls(self):
+        url = "https://publisher.example/image.png?token=private-value"
+        redirected = "https://edge.example/blob?signature=private-signature"
+        for header in (None, "invalid", "60"):
+            with self.subTest(header=header), patch.object(corpus.time, "sleep") as sleep:
+                headers = Message()
+                if header:
+                    headers["Retry-After"] = header
+                failure = HTTPError(redirected, 403, "Forbidden", headers, BytesIO())
+                with patch.object(corpus, "fetch_bytes", side_effect=failure) as fetch:
+                    with self.assertRaises(RuntimeError) as caught:
+                        corpus.download_source({"uri": url, "transport": "https"}, "image-id")
+                self.assertEqual(str(caught.exception),
+                                 "image-id: HTTPS source publisher.example via edge.example returned HTTP 403")
+                self.assertTrue(caught.exception.__suppress_context__)
+                fetch.assert_called_once_with(url, None)
+                sleep.assert_not_called()
 
 
 if __name__ == "__main__":
