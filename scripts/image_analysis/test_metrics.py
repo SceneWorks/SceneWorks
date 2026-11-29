@@ -4,7 +4,7 @@ import tempfile
 import unittest
 from pathlib import Path
 
-from metrics import HUMAN, VIEWS, calibrate, choose_candidate, evaluate, interpretation, validate_corpus
+from metrics import AI, HUMAN, VIEWS, calibrate, choose_candidate, evaluate, interpretation, validate_corpus
 
 
 class Qualification(unittest.TestCase):
@@ -45,7 +45,9 @@ class Qualification(unittest.TestCase):
         bands = calibrate(rows)
         self.assertGreater(bands["strong_at_or_above"], 100)
         self.assertFalse(evaluate(rows, bands)["original"]["meets_point_targets"])
-        self.assertIsNone(calibrate([r for r in rows if r["category"] != "cgi"]))
+        for category in ("cgi", *AI):
+            with self.subTest(category=category):
+                self.assertIsNone(calibrate([r for r in rows if r["category"] != category]))
         self.assertFalse(evaluate([r for r in rows if r["category"] != "sceneworks"], bands)
                          ["original"]["complete_categories"])
 
@@ -59,15 +61,30 @@ class Qualification(unittest.TestCase):
         self.assertEqual(choose_candidate({"first": {"calibration_recall": 0.8},
                                            "second": {"calibration_recall": 0.8}}), "first")
 
+    def test_reused_product_smoke_does_not_influence_bands_or_held_out_recall(self):
+        rows = self.scores()
+        bands = calibrate(rows)
+        expected_recall = evaluate(rows, bands)["original"]["categories"]["generated"]["strong"]["rate"]
+        for row in rows:
+            if row["category"] == "sceneworks":
+                row["score"] = 0
+        self.assertEqual(calibrate(rows), bands)
+        original = evaluate(rows, bands)["original"]
+        self.assertTrue(original["meets_point_targets"])
+        self.assertEqual(original["categories"]["generated"]["strong"]["rate"], expected_recall)
+        self.assertEqual(original["categories"]["sceneworks"]["strong"]["rate"], 0)
+
     def test_source_and_family_leakage_rejected(self):
         with tempfile.TemporaryDirectory() as tmp:
             root = Path(tmp)
             records = []
-            for split in ("calibration", "test"):
-                data = split.encode()
-                (root / split).write_bytes(data)
-                records.append({"id": split, "path": split, "sha256": hashlib.sha256(data).hexdigest(),
-                                "group": split, "split": split, "category": "generated", "family": split})
+            for category in AI + HUMAN:
+                for split in ("calibration", "test"):
+                    name = f"{split}-{category}"
+                    data = name.encode()
+                    (root / name).write_bytes(data)
+                    records.append({"id": name, "path": name, "sha256": hashlib.sha256(data).hexdigest(),
+                                    "group": name, "split": split, "category": category, "family": split})
             validate_corpus(root, records)
             for field, error in [("family", "family leaks"), ("group", "group leaks"),
                                  ("sha256", "Duplicate"), ("path", "Corpus bytes differ")]:
@@ -76,6 +93,10 @@ class Qualification(unittest.TestCase):
                 with self.assertRaisesRegex(ValueError, error):
                     validate_corpus(root, records)
                 records[1][field] = value
+            for index, row in enumerate(records):
+                with self.subTest(split=row["split"], category=row["category"]):
+                    with self.assertRaisesRegex(ValueError, "Missing corpus split/categories"):
+                        validate_corpus(root, records[:index] + records[index+1:])
 
 
 if __name__ == "__main__":

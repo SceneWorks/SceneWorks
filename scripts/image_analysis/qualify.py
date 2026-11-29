@@ -13,7 +13,7 @@ from importlib import metadata
 from io import BytesIO
 from pathlib import Path
 
-from metrics import (AI, VIEWS, calibrate, choose_candidate, evaluate,
+from metrics import (VIEWS, calibrate, choose_candidate, evaluate,
                      read_json, validate_corpus, write_json)
 from models import (ASSETS, CANDIDATES, EXCLUSIONS, IMAGENET, commfor_reference,
                     input_array, load_detector, onnx_session, sha256, stage)
@@ -144,7 +144,7 @@ def suite(args, rows):
             bands = calibrate(predictions)
             if bands is None:
                 raise ValueError("Calibration categories incomplete")
-            ai = [r for r in predictions if r["category"] in AI]
+            ai = [r for r in predictions if r["category"] == "generated"]
             recall = sum(r["score"] >= bands["strong_at_or_above"] for r in ai) / len(ai)
             calibrations[candidate] = {"bands": bands, "calibration_recall": recall}
         except Exception as exc:
@@ -177,6 +177,7 @@ def suite(args, rows):
         "platform": platform.platform(), "cpu_threads": 2,
         "cpu": subprocess.check_output(["lscpu"], text=True, encoding="utf-8"),
         "score_units": "100 × raw model synthetic-class probability; interpretation uses calibrated bands.",
+        "sceneworks_cases": "Application smoke cases are reported separately and excluded from band fitting, candidate selection and held-out recall.",
         "uncertainty": "95% Wilson per-image intervals; for correlated groups also report percentile cluster bootstrap (1000 draws, seed 7307), undefined with only one cluster.",
         "transforms": list(VIEWS), "counts": dict(Counter(r["split"] + "/" + r["category"] for r in rows)),
     })
@@ -200,7 +201,8 @@ def region_scores(args):
         value, _ = score_image(detector, rgb(path))
         scores[row["id"]] = {"input_sha256": row["sha256"], "score": value}
     write_json(args.work / "regional_global_scores.json", {
-        "schema_version": 1, "scorer": {"candidate": name, **CANDIDATES[name],
+        "schema_version": 1, "global_profile": frozen["profile"],
+        "scorer": {"candidate": name, **CANDIDATES[name],
                                        "bands_file_sha256": sha256(args.output / "frozen-bands.json")},
         "low_score_threshold": frozen["calibrations"][name]["bands"]["low_below"], "scores": scores})
 

@@ -34,7 +34,7 @@ on:
         required: true
         type: string
       backend:
-        description: MLX plus CoreML on Mac, or ORT/CUDA on physical GPU1
+        description: MLX plus CoreML on Mac, ORT/CUDA on physical GPU1, or CPU image analysis
         required: true
         type: choice
         options: [mlx, cuda, image-analysis-cpu]
@@ -210,12 +210,35 @@ jobs:
       - name: Verify dispatch revision and prepare empty workspace
         env:
           REQUESTED_SHA: ${{ inputs.source_sha }}
+          REQUESTED_INFERENCE_SHA: ${{ inputs.inference_sha }}
         run: |
           test "$REQUESTED_SHA" = "$GITHUB_SHA"
           test "$(git rev-parse HEAD)" = "$GITHUB_SHA"
           echo "ANALYSIS_WORK=$RUNNER_TEMP/image-analysis" >> "$GITHUB_ENV"
           echo "ANALYSIS_OUTPUT=$RUNNER_TEMP/image-analysis-report" >> "$GITHUB_ENV"
           mkdir -p "$RUNNER_TEMP/image-analysis-report"
+          node --input-type=module <<'JS'
+          import { readFileSync, writeFileSync } from 'node:fs';
+          import { join } from 'node:path';
+          import { lockedInferenceRevision } from './scripts/select-windows-cargo-cache.mjs';
+
+          const inferenceSha = lockedInferenceRevision(readFileSync('Cargo.lock', 'utf8'));
+          if (!/^[0-9a-f]{40}$/.test(inferenceSha) || inferenceSha !== process.env.REQUESTED_INFERENCE_SHA) {
+            throw new Error('Dispatch inference_sha does not match the checked-out SceneWorks pin');
+          }
+          const receipt = {
+            source_sha: process.env.GITHUB_SHA,
+            inference_sha: inferenceSha,
+            profile: process.env.ANALYSIS_PROFILE,
+            platform: process.env.RUNNER_OS,
+            architecture: process.env.RUNNER_ARCH,
+            execution: 'cpu',
+            run_id: process.env.GITHUB_RUN_ID,
+            run_attempt: process.env.GITHUB_RUN_ATTEMPT,
+          };
+          writeFileSync(join(process.env.RUNNER_TEMP, 'image-analysis-report', 'dispatch.json'),
+            `${JSON.stringify(receipt, null, 2)}\n`, 'utf8');
+          JS
       - name: Use hosted CPython 3.12
         run: |
           /usr/bin/python3.12 -m venv "$RUNNER_TEMP/global"
@@ -243,7 +266,7 @@ jobs:
         run: python scripts/image_analysis/qualify.py suite "$ANALYSIS_WORK" "$ANALYSIS_OUTPUT" --profile "$ANALYSIS_PROFILE"
       - name: Prepare regional CPU environment and known masks
         id: masks
-        if: ${{ !cancelled() && !inputs.build_only && steps.global.outcome != 'skipped' }}
+        if: ${{ !cancelled() && !inputs.build_only && inputs.analysis_profile == 'qualification' && steps.global.outcome == 'success' }}
         run: |
           python -m venv "$RUNNER_TEMP/regional"
           regional="$RUNNER_TEMP/regional/bin/python"
@@ -258,7 +281,21 @@ jobs:
           cp "$ANALYSIS_WORK"/regional_global*.json "$ANALYSIS_OUTPUT/"
       - name: Compare patch scores and trained localization against known masks
         if: ${{ !cancelled() && steps.masks.outcome == 'success' }}
-        run: '"$RUNNER_TEMP/regional/bin/python" scripts/image_analysis/regional.py "$ANALYSIS_WORK" "$ANALYSIS_OUTPUT/regional-report.json"'
+        run: |
+          # Run the pinned TorchScript in a fresh network namespace as an unprivileged user.
+          regional_uid=$(id -u nobody)
+          regional_gid=$(id -g nobody)
+          regional_output="$ANALYSIS_OUTPUT/region-isolated"
+          chmod -R a+rX "$ANALYSIS_WORK/regional"
+          install -d -m 0755 "$regional_output"
+          sudo chown "$regional_uid:$regional_gid" "$regional_output"
+          sudo unshare --net -- setpriv --reuid "$regional_uid" --regid "$regional_gid" \
+            --clear-groups --no-new-privs env -i PATH=/usr/bin:/bin HOME="$regional_output" \
+            GITHUB_ACTIONS=true GITHUB_EVENT_NAME=workflow_dispatch SCENEWORKS_IMAGE_ANALYSIS_OFFLINE=1 \
+            OMP_NUM_THREADS=2 MKL_NUM_THREADS=2 OPENBLAS_NUM_THREADS=2 PYTHONDONTWRITEBYTECODE=1 \
+            "$RUNNER_TEMP/regional/bin/python" scripts/image_analysis/regional.py "$ANALYSIS_WORK" \
+            "$regional_output/regional-report.json"
+          mv "$regional_output/regional-report.json" "$ANALYSIS_OUTPUT/regional-report.json"
       - name: Check launch targets for the selected detector
         if: ${{ !cancelled() && steps.global.outcome == 'success' }}
         run: python scripts/image_analysis/qualify.py gate "$ANALYSIS_WORK" "$ANALYSIS_OUTPUT"

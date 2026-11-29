@@ -28,6 +28,7 @@ def validate_corpus(root, rows):
     if not isinstance(rows, list) or not rows:
         raise ValueError("Expected a nonempty list of corpus images")
     ids, digests, groups, families = set(), set(), {}, {}
+    coverage = set()
     for row in rows:
         if any(not isinstance(row.get(key), str) or not row[key].strip() for key in
                ("id", "path", "sha256", "group", "category", "split")):
@@ -35,6 +36,7 @@ def validate_corpus(root, rows):
         split, category = row["split"], row["category"]
         if split not in ("calibration", "test") or category not in HUMAN + AI:
             raise ValueError(f"Unknown split or category for {row['id']}")
+        coverage.add((split, category))
         if row["id"] in ids or row["sha256"] in digests or not re.fullmatch("[a-f0-9]{64}", row["sha256"]):
             raise ValueError(f"Duplicate identity/bytes or invalid digest for {row['id']}")
         ids.add(row["id"])
@@ -51,15 +53,19 @@ def validate_corpus(root, rows):
         with path.open("rb") as handle:
             if hashlib.file_digest(handle, "sha256").hexdigest() != row["sha256"]:
                 raise ValueError(f"Corpus bytes differ for {row['id']}")
+    missing = [(split, category) for split in ("calibration", "test")
+               for category in HUMAN + AI if (split, category) not in coverage]
+    if missing:
+        raise ValueError(f"Missing corpus split/categories: {missing}")
 
 
 def calibrate(rows):
     # Each source image contributes its original score exactly once.
     rows = [r for r in rows if r["split"] == "calibration" and r["view"] == "original"]
-    by_category = {c: sorted(r["score"] for r in rows if r["category"] == c) for c in HUMAN}
-    generated = sorted(r["score"] for r in rows if r["category"] in AI)
-    if not all(by_category.values()) or not generated:
+    if {r["category"] for r in rows} != set(HUMAN + AI):
         return None
+    by_category = {c: sorted(r["score"] for r in rows if r["category"] == c) for c in HUMAN}
+    generated = sorted(r["score"] for r in rows if r["category"] == "generated")
     # Above this order statistic, at most floor(0.05*n) observations in each
     # negative category can be labeled strong, even when several scores tie.
     negative_ceiling = max(math.nextafter(values[-(len(values) // 20) - 1], math.inf)
@@ -112,7 +118,6 @@ def rate(rows, matched):
 
 def breakdown(rows, bands):
     groups = {c: [r for r in rows if r["category"] == c] for c in HUMAN + AI}
-    groups["all_fully_generated"] = [r for r in rows if r["category"] in AI]
     results = {}
     for key, subset in groups.items():
         labels = [interpretation(r["score"], bands) for r in subset]
@@ -127,14 +132,14 @@ def evaluate(rows, bands):
         test = [r for r in rows if r["split"] == "test" and r["view"] == view]
         stats = breakdown(test, bands)
         family_stats = {}
-        for fam in sorted({r["family"] for r in test if r["category"] in AI}):
-            grouped = [r for r in test if r.get("family") == fam and r["category"] in AI]
+        for fam in sorted({r["family"] for r in test if r["category"] == "generated"}):
+            grouped = [r for r in test if r.get("family") == fam and r["category"] == "generated"]
             labels = [interpretation(r["score"], bands) for r in grouped]
             family_stats[fam] = {label: rate(grouped, [v == label for v in labels])
                                  for label in ("strong", "inconclusive")}
         available = all(stats[c]["strong"]["total"] for c in HUMAN + AI)
         meets = available and all(stats[c]["strong"]["rate"] <= MAX_FALSE_POSITIVE for c in HUMAN)
-        meets = meets and stats["all_fully_generated"]["strong"]["rate"] >= MIN_RECALL
+        meets = meets and stats["generated"]["strong"]["rate"] >= MIN_RECALL
         report[view] = {"categories": stats, "generator_families": family_stats,
                         "complete_categories": available, "meets_point_targets": bool(meets)}
     return report
