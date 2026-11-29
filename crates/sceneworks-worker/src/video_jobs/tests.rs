@@ -16158,20 +16158,79 @@ fn wan5_conditioning_rejects_stale_media_before_asset_io() {
 
 #[cfg(all(not(target_os = "macos"), feature = "backend-candle"))]
 #[test]
-fn candle_eros_resolves_the_manifest_managed_bundle_gemma() {
-    let bundle_guard = tempfile::Builder::new()
-        .prefix("sw_candle_eros_bundle_")
-        .tempdir()
-        .expect("temp dir");
-    let gemma = bundle_guard.path().join("gemma");
-    write_complete_gemma_dir(&gemma);
+fn candle_ltx_twin_load_plan_reaches_older_catalog_gemma() {
+    let data = tempfile::tempdir().unwrap();
+    let hub = data.path().join("hub");
+    let no_override = data.path().join("no-operator-override");
+    let _env = crate::test_env::EnvVars::set(&[
+        ("HF_HUB_CACHE", hub.to_str().unwrap()),
+        ("LTX_GEMMA_DIR", no_override.to_str().unwrap()),
+    ]);
+    let settings = Settings {
+        data_dir: data.path().to_path_buf(),
+        ..offline_settings()
+    };
+    let ml = hub.join("models--SceneWorks--ltx-2.3-mlx");
+    let snapshots = ml.join("snapshots");
+    let older = snapshots.join(LTX_BUNDLE_PRE_BF16_REVISION).join("gemma");
+    write_complete_gemma_dir(&older);
+    let current = snapshots.join(LTX_BUNDLE_REVISION);
+    std::fs::create_dir_all(current.join("gemma")).unwrap();
+    std::fs::write(current.join("gemma").join("config.json"), b"{}").unwrap();
+    std::fs::create_dir_all(ml.join("refs")).unwrap();
+    std::fs::write(ml.join("refs").join("main"), LTX_BUNDLE_REVISION).unwrap();
+
+    let engine = "ltx_2_3_distilled";
+    let payload = json!({
+        "projectId": "p",
+        "model": "ltx_2_3",
+        "mode": "text_to_video",
+        "prompt": "test metadata only",
+        "advanced": { "mlxQuantize": 4 },
+    });
+    let request = request(payload.clone());
+    let twin = candle_ltx_twin_source(&request, engine).expect("shipped Candle q4 row");
+    let tier = hub
+        .join(format!(
+            "models--{}",
+            sceneworks_core::hf_home::safe_repo_dir_name(&twin.repo).unwrap()
+        ))
+        .join("snapshots")
+        .join(&twin.revision)
+        .join("q4");
+    std::fs::create_dir_all(&tier).unwrap();
+    std::fs::write(tier.join("transformer.safetensors"), b"metadata fixture").unwrap();
+    std::fs::write(tier.join("quantize_config.json"), b"{}").unwrap();
+
     assert_eq!(
-        complete_ltx_bundle_gemma_dir(Some(bundle_guard.path().to_path_buf())).as_deref(),
-        Some(gemma.as_path()),
-        "fresh Eros installs must consume SceneWorks/ltx-2.3-mlx/gemma"
+        crate::model_jobs::huggingface_snapshot_dir(&settings.data_dir, LTX_BUNDLE_REPO),
+        Some(current),
+        "refs/main selects the newer MLX snapshot with the torn encoder"
     );
-    std::fs::remove_file(gemma.join("model-00002-of-00002.safetensors")).unwrap();
-    assert!(complete_ltx_bundle_gemma_dir(Some(bundle_guard.path().to_path_buf())).is_none());
+    let mut job = reference_audio_job_snapshot("job-ltx-older-catalog-gemma");
+    job.payload = payload.as_object().unwrap().clone();
+    let prepared = tokio::runtime::Builder::new_current_thread()
+        .enable_all()
+        .build()
+        .unwrap()
+        .block_on(prepare_candle_video_route(
+            &ApiClient::new(&settings),
+            &settings,
+            &job,
+            &request,
+        ))
+        .expect("the offline generation load plan resolves");
+    let spec = video_load_spec(&VideoGenInput {
+        engine_id: engine,
+        model_dir: prepared.model_dir,
+        text_encoder_dir: prepared.ltx_gemma_dir,
+        ..VideoGenInput::default()
+    });
+    assert!(matches!(spec.weights, WeightsSource::Dir(path) if path == tier));
+    assert!(matches!(spec.text_encoder, Some(WeightsSource::Dir(path)) if path == older));
+
+    std::fs::remove_file(older.join("model-00002-of-00002.safetensors")).unwrap();
+    assert!(resolve_ltx_gemma_dir(&settings).is_none());
 }
 
 #[cfg(target_os = "macos")]

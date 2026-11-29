@@ -542,23 +542,12 @@ pub(super) fn candle_wan_tier_subdir(
 /// the spec; the provider no longer reads process-global env itself. Best-effort: if neither source
 /// resolves, the provider emits its required-`LoadSpec::text_encoder` error.
 #[cfg(all(not(target_os = "macos"), feature = "backend-candle"))]
-pub(super) fn complete_ltx_bundle_gemma_dir(bundle: Option<PathBuf>) -> Option<PathBuf> {
-    let gemma = bundle?.join("gemma");
-    super::ltx::ltx_gemma_dir_is_complete(&gemma).then_some(gemma)
-}
-
-#[cfg(all(not(target_os = "macos"), feature = "backend-candle"))]
 pub(super) fn resolve_ltx_gemma_dir(settings: &Settings) -> Option<PathBuf> {
     super::ltx::ltx_gemma_override_path(std::env::var_os("LTX_GEMMA_DIR"))
         // Both native backends consume the same manifest-managed bundle. A fresh Eros install puts
         // Gemma at `<SceneWorks/ltx-2.3-mlx snapshot>/gemma`, not in the Eros checkpoint or the
         // separate Google repo, so resolve that co-requisite before the legacy standalone fallback.
-        .or_else(|| {
-            complete_ltx_bundle_gemma_dir(huggingface_snapshot_dir(
-                &settings.data_dir,
-                LTX_BUNDLE_REPO,
-            ))
-        })
+        .or_else(|| super::ltx::ltx_catalog_gemma_dir(&settings.data_dir))
         .or_else(|| huggingface_snapshot_dir(&settings.data_dir, CANDLE_LTX_GEMMA_REPO))
 }
 
@@ -1238,22 +1227,22 @@ pub(super) async fn generate_candle_video_using(
     }
 }
 #[cfg(all(not(target_os = "macos"), feature = "backend-candle"))]
-struct PreparedCandleVideoRoute {
+pub(super) struct PreparedCandleVideoRoute {
     engine_id: &'static str,
     adapter: &'static str,
     repo: String,
     is_mochi: bool,
     is_ltx: bool,
     svd_preflight: Option<SvdVramPreflight>,
-    model_dir: PathBuf,
+    pub(super) model_dir: PathBuf,
     wan_quant: Option<Quant>,
     ltx25_options: Option<super::ltx::Ltx25GenerationOptions>,
     frames: u32,
-    ltx_gemma_dir: Option<PathBuf>,
+    pub(super) ltx_gemma_dir: Option<PathBuf>,
 }
 
 #[cfg(all(not(target_os = "macos"), feature = "backend-candle"))]
-async fn prepare_candle_video_route(
+pub(super) async fn prepare_candle_video_route(
     api: &ApiClient,
     settings: &Settings,
     job: &JobSnapshot,
