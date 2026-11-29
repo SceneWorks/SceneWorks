@@ -13,6 +13,7 @@ import { QWEN38_MODEL_ID, QWEN38_MODEL_REPO, QWEN38_TIERS } from "../qwen38Utili
 import { useAppContext } from "../context/AppContext.js";
 import { trainingApi } from "../api/trainingResources.js";
 import { jobsApi } from "../api/jobsResources.js";
+import { promptBatchesRequest } from "../api/scopedCatalogs.js";
 import { abortableDelay } from "../pollJob.js";
 import { isAbortError } from "../api.js";
 import { errorMessage } from "../errorMessage.js";
@@ -32,6 +33,7 @@ import { serializePromptBatchExport } from "../promptBatchIO.js";
 import { saveExportFile } from "../saveExportFile.js";
 import { promptBudget } from "../styleComposer.js";
 import { appConfirm } from "../appConfirm.jsx";
+import { presetNameTaken } from "../presetUtils.js";
 import { issue, summarize } from "../validation/issues.js";
 import { ValidationSummary, invalidProps } from "../validation/Validation.jsx";
 
@@ -297,14 +299,14 @@ export function restoreDescribeRows(runs, datasetItems) {
   return mergeDescribeRows([...restored.values()], [], (datasetItems ?? []).map((image) => image.id));
 }
 
-// The saved global prompt batch a new save would collide with: same name, ignoring case and
-// surrounding spaces. Saving again under that name replaces it instead of failing.
+// Prompt batches share preset storage's name/id rules. A different display name can still
+// collide with the id derived from it (e.g. spaces vs dashes).
 export function promptBatchNamed(batches, name) {
   const wanted = name.trim().toLowerCase();
   if (!wanted) return null;
   return (
     (batches ?? []).find(
-      (batch) => (batch?.scope ?? "global") === "global" && String(batch?.name ?? "").trim().toLowerCase() === wanted,
+      (batch) => (batch?.scope ?? "global") === "global" && presetNameTaken(name, [batch]),
     ) ?? null
   );
 }
@@ -485,7 +487,6 @@ export function DatasetPromptBatchDialog({ dataset, dirty = false, renderThumbna
     createModelDownloadJob,
     jobAction,
     setActiveView,
-    promptBatches = [],
     createPromptBatch,
     updatePromptBatch,
     sendPromptBatchToImage,
@@ -1172,13 +1173,16 @@ export function DatasetPromptBatchDialog({ dataset, dirty = false, renderThumbna
     setSaveError("");
     try {
       const body = payload();
-      const existing = typeof updatePromptBatch === "function" ? promptBatchNamed(promptBatches, body.name) : null;
+      // Training Studio does not hydrate the Image Studio prompt-batch catalog. Read the
+      // current global catalog explicitly, without project entries that can shadow its ids.
+      const batches = await promptBatchesRequest(null, token, {}, { scope: "global" });
+      const existing = typeof updatePromptBatch === "function" ? promptBatchNamed(batches, body.name) : null;
       if (existing) {
         const replace = await appConfirm({
           title: `Replace “${existing.name}”?`,
           message: `A prompt batch named “${existing.name}” already exists. Replace its prompts with these ${body.prompts.length}, or keep it and change the name.`,
           confirmLabel: "Replace",
-          cancelLabel: "Keep it",
+          cancelLabel: "Use a new name",
           tone: "danger",
         });
         if (!replace) return;
@@ -1581,7 +1585,15 @@ export function DatasetPromptBatchDialog({ dataset, dirty = false, renderThumbna
           <div className="dataset-prompt-batch-save">
             <label>
               Prompt batch name
-              <input onChange={(event) => setBatchName(event.target.value)} value={batchName} />
+              <input
+                disabled={saving}
+                onChange={(event) => {
+                  setBatchName(event.target.value);
+                  setSavedBatch(null);
+                  setSaveError("");
+                }}
+                value={batchName}
+              />
             </label>
             {saveError ? <p className="inline-warning" role="alert">{saveError}</p> : null}
             {unfitted.length ? (
