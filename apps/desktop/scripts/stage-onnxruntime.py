@@ -2,6 +2,7 @@
 """Stage the pinned native ONNX Runtime from a checksum-verified upstream wheel.
 
 Usage: python stage-onnxruntime.py <rust-host-triple> <resource-directory>
+       python stage-onnxruntime.py --verify-bundle <macOS-app-path>
 Only the native libraries and notices enter the desktop bundle. Python is a
 build-time ZIP reader. CPU scoring works offline on every desktop target.
 """
@@ -10,6 +11,7 @@ from __future__ import annotations
 import ctypes
 import hashlib
 import io
+import json
 from pathlib import Path
 import os
 import shutil
@@ -130,7 +132,24 @@ def verify_library(path: Path) -> None:
         raise ValueError(f"{path} does not provide ONNX Runtime {ONNXRUNTIME_VERSION} API 26")
 
 
+def verify_bundle(app: Path) -> dict[str, str]:
+    """Verify the macOS resource and return its bundle-relative receipt."""
+    resource = Path("Contents/Resources/onnxruntime/libonnxruntime.dylib")
+    app = app.resolve(strict=True)
+    dylib = (app / resource).resolve(strict=True)
+    if not dylib.is_file() or not dylib.is_relative_to(app):
+        raise ValueError("Bundled ONNX Runtime must resolve to a file inside the app")
+    verify_library(dylib)
+    with dylib.open("rb") as handle:
+        digest = hashlib.file_digest(handle, "sha256").hexdigest()
+    return {"path": resource.as_posix(), "version": ONNXRUNTIME_VERSION, "sha256": digest}
+
+
 if __name__ == "__main__":
+    if len(sys.argv) == 3 and sys.argv[1] == "--verify-bundle":
+        print(json.dumps(verify_bundle(Path(sys.argv[2]))))
+        sys.exit(0)
+
     triple, resource_dir = sys.argv[1:]
     library = stage(triple, Path(resource_dir))
     if triple == "x86_64-pc-windows-msvc":

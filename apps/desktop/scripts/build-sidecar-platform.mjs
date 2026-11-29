@@ -1,5 +1,5 @@
-import { mkdirSync, writeFileSync } from "node:fs";
-import { join } from "node:path";
+import { existsSync, mkdirSync, readdirSync, statSync, writeFileSync } from "node:fs";
+import { isAbsolute, join } from "node:path";
 
 export function shouldBuildCandle(platform, desktopCandle) {
   if (platform === "linux") return true;
@@ -43,4 +43,29 @@ export function stageFfmpegPlaceholder(platform, ffmpegDir) {
   const readme = join(ffmpegDir, "README.txt");
   writeFileSync(readme, ffmpegPlaceholder(platform));
   return readme;
+}
+
+export function findMacMetallib({ exactPath, buildRoot, legacyPath }) {
+  if (exactPath) {
+    const file = isAbsolute(exactPath) ? statSync(exactPath, { throwIfNoEntry: false }) : null;
+    if (!file?.isFile() || !file.size) {
+      throw new Error(`PMETAL_METALLIB_PATH must name an absolute nonempty file: ${exactPath}`);
+    }
+    return exactPath;
+  }
+
+  // Preserve the source-build lookup for releases without an explicit prebuilt.
+  const candidates = [];
+  if (existsSync(buildRoot)) {
+    for (const entry of readdirSync(buildRoot)) {
+      if (!entry.startsWith("pmetal-mlx-sys-")) continue;
+      const lib = join(buildRoot, entry, "out", "build", "lib", "mlx.metallib");
+      if (existsSync(lib)) candidates.push([lib, statSync(lib).mtimeMs]);
+    }
+  }
+  if (candidates.length) {
+    candidates.sort((first, second) => second[1] - first[1]);
+    return candidates[0][0];
+  }
+  return existsSync(legacyPath) ? legacyPath : null;
 }

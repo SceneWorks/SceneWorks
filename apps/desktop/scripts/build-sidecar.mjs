@@ -18,6 +18,7 @@ import { fileURLToPath } from "node:url";
 import process from "node:process";
 import os from "node:os";
 import {
+  findMacMetallib,
   sidecarBuildPlan,
   stageFfmpegPlaceholder,
 } from "./build-sidecar-platform.mjs";
@@ -52,30 +53,6 @@ function run(cmd, args, extraEnv = {}) {
     return;
   }
   execFileSync(cmd, args, opts);
-}
-
-// Locate the mlx.metallib produced by the api build's pmetal-mlx-sys compile
-// (sc-10349). Prefer the build tree — the exact, freshly-built artifact matching
-// the api binary we just staged. There can be several pmetal-mlx-sys-<hash> build
-// dirs (feature/profile variants), so pick the newest that actually holds the file.
-// Fall back to ~/.cache/pmetal/lib/mlx.metallib, which mlx-sys build.rs refreshes
-// (newest-wins) after every build. Returns null if neither exists (caller errors).
-function findBuiltMetallib() {
-  const buildRoot = join(repoRoot, "target", "release", "build");
-  const candidates = [];
-  if (existsSync(buildRoot)) {
-    for (const entry of readdirSync(buildRoot)) {
-      if (!entry.startsWith("pmetal-mlx-sys-")) continue;
-      const lib = join(buildRoot, entry, "out", "build", "lib", "mlx.metallib");
-      if (existsSync(lib)) candidates.push([lib, statSync(lib).mtimeMs]);
-    }
-  }
-  if (candidates.length) {
-    candidates.sort((a, b) => b[1] - a[1]);
-    return candidates[0][0];
-  }
-  const cached = join(os.homedir(), ".cache", "pmetal", "lib", "mlx.metallib");
-  return existsSync(cached) ? cached : null;
 }
 
 // Packaging-time regression guard for the quant/moe kernel fatbin (sc-7544 / sc-13510).
@@ -349,7 +326,11 @@ if (triple.includes("apple-darwin")) {
 const mlxDir = join(desktopDir, "mlx");
 mkdirSync(mlxDir, { recursive: true });
 if (triple.includes("apple-darwin")) {
-  const metallibSrc = findBuiltMetallib();
+  const metallibSrc = findMacMetallib({
+    exactPath: process.env.PMETAL_METALLIB_PATH,
+    buildRoot: join(repoRoot, "target", "release", "build"), // dev-host: allow-path existing source-build fallback
+    legacyPath: join(os.homedir(), ".cache", "pmetal", "lib", "mlx.metallib"), // dev-host: allow-path existing source-build fallback
+  });
   if (!metallibSrc) {
     console.error(
       "build-sidecar: could not locate mlx.metallib under " +

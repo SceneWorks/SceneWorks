@@ -34,10 +34,10 @@ on:
         required: true
         type: string
       backend:
-        description: MLX plus CoreML on Mac, ORT/CUDA on physical GPU1, or CPU image analysis
+        description: Native CV, CPU image analysis, installed acceptance, or a macOS package
         required: true
         type: choice
-        options: [mlx, cuda, image-analysis-cpu, installed]
+        options: [mlx, cuda, image-analysis-cpu, installed, macos-package]
       build_only:
         description: Compile and discover proofs without model execution
         required: true
@@ -84,7 +84,7 @@ jobs:
       mac_go: ${{ inputs.mac_go }}
   validate:
     needs: oracle
-    if: ${{ inputs.backend != 'image-analysis-cpu' && inputs.backend != 'installed' && !cancelled() && (needs.oracle.result == 'success' || needs.oracle.result == 'skipped') }}
+    if: ${{ (inputs.backend == 'mlx' || inputs.backend == 'cuda') && !cancelled() && (needs.oracle.result == 'success' || needs.oracle.result == 'skipped') }}
     runs-on: ${{ inputs.backend == 'mlx' && fromJSON('["self-hosted","macOS","ARM64","rw-starvector","real-weights"]') || fromJSON('["self-hosted","Windows","X64","cuda","real-weights"]') }}
     timeout-minutes: 180
     concurrency:
@@ -643,3 +643,188 @@ jobs:
           path: ${{ runner.temp }}/fixtures/
           if-no-files-found: error
           retention-days: 30
+
+  macos-package:
+    if: ${{ github.event_name == 'workflow_dispatch' && github.repository == 'SceneWorks/SceneWorks' && inputs.backend == 'macos-package' }}
+    # Compiles and packages only. Do not require GPU or release-signing labels.
+    runs-on:
+      - self-hosted
+      - macOS
+      - ARM64
+      - "${{ vars.SCENEWORKS_MACOS_PACKAGE_RUNNER_LABEL || 'nax' }}"
+    timeout-minutes: 180
+    env:
+      CARGO_BUILD_JOBS: "2"
+      CARGO_INCREMENTAL: "0"
+      CMAKE_BUILD_PARALLEL_LEVEL: "2"
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          ref: ${{ github.sha }}
+          persist-credentials: false
+      - name: Check architecture, capacity and packaging request
+        env:
+          REQUESTED_SHA: ${{ inputs.source_sha }}
+          BUILD_ONLY: ${{ inputs.build_only }}
+          MAC_GO: ${{ inputs.mac_go }}
+        run: |
+          set -euo pipefail
+          test "$BUILD_ONLY" = true
+          test "$MAC_GO" = false
+          test "$REQUESTED_SHA" = "$GITHUB_SHA"
+          test "$(git rev-parse HEAD)" = "$GITHUB_SHA"
+          test "$(uname -sm)" = 'Darwin arm64'
+          sdkroot="$(xcrun --sdk macosx --show-sdk-path)"
+          test -d "$sdkroot"
+          deployment="$(sed -n 's/^MACOSX_DEPLOYMENT_TARGET *= *"\([0-9.]*\)".*/\1/p' .cargo/config.toml)"
+          test -n "$deployment"
+          xcrun --sdk macosx --show-sdk-version
+          xcrun --find metal
+          # Native dependency staging and the signed archive need local scratch even with a warm Cargo target.
+          free_kib="$(df -Pk "$RUNNER_TEMP" | awk 'END { print $4 }')"
+          if [ "$free_kib" -lt 6291456 ]; then
+            echo "::error::Packaging scratch has less than 6 GiB free."
+            exit 1
+          fi
+          printf '%s\n' "SDKROOT=$sdkroot" "MACOSX_DEPLOYMENT_TARGET=$deployment" \
+            "MAC_PACKAGE_OUTPUT=$RUNNER_TEMP/cv-macos-package-$GITHUB_RUN_ID-$GITHUB_RUN_ATTEMPT" >> "$GITHUB_ENV"
+      - name: Select the provisioned arm64 CPython 3.12
+        run: bash scripts/select-cv-python.sh
+      - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
+        with:
+          node-version: "22"
+      - name: Verify the locked inference revision and SDK floor
+        env:
+          REQUESTED_INFERENCE_SHA: ${{ inputs.inference_sha }}
+        run: |
+          node --input-type=module <<'JS'
+          import { execFileSync } from 'node:child_process';
+          import { readFileSync } from 'node:fs';
+          import { lockedInferenceRevision } from './scripts/select-windows-cargo-cache.mjs';
+
+          const inference = lockedInferenceRevision(readFileSync('Cargo.lock', 'utf8'));
+          if (!/^[0-9a-f]{40}$/.test(inference) || inference !== process.env.REQUESTED_INFERENCE_SHA) {
+            throw new Error('Dispatch inference_sha does not match the checked-out SceneWorks pin');
+          }
+          const sdk = execFileSync('xcrun', ['--sdk', 'macosx', '--show-sdk-version'], { encoding: 'utf8' }).trim();
+          const minimum = JSON.parse(readFileSync('apps/desktop/tauri.conf.json', 'utf8')).bundle.macOS.minimumSystemVersion;
+          function versionNumber(value) {
+            if (!/^\d+\.\d+(?:\.\d+)?$/.test(value)) throw new Error(`Unknown version: ${value}`);
+            const [major, minor, patch = 0] = value.split('.').map(Number);
+            return 10000 * major + 100 * minor + patch;
+          }
+          if (versionNumber(sdk) < versionNumber(minimum)) {
+            throw new Error(`The installed macOS SDK ${sdk} is below the bundle minimum ${minimum}`);
+          }
+          JS
+      - uses: dtolnay/rust-toolchain@4be7066ada62dd38de10e7b70166bc74ed198c30 # stable branch
+        with:
+          toolchain: "1.98.0"
+      - name: Reuse a warm managed Cargo build slot
+        run: |
+          set -euo pipefail
+          dev_host="${DEV_HOST_BIN:-$HOME/.local/bin/dev-host}" # dev-host: allow-path installed CLI
+          "$dev_host" env --format github --project sceneworks --worktree "$GITHUB_WORKSPACE" \
+            --session "actions-$GITHUB_RUN_ID-$GITHUB_RUN_ATTEMPT-mac-package" --warm >> "$GITHUB_ENV"
+      - name: Point Tauri sidecar staging at the same Cargo target
+        run: |
+          set -euo pipefail
+          case "${CARGO_TARGET_DIR:?Missing managed Cargo target}" in
+            /*) ;;
+            *) exit 1 ;;
+          esac
+          test -d "$CARGO_TARGET_DIR"
+          if [ ! -e target ] && [ ! -L target ]; then
+            ln -s "$CARGO_TARGET_DIR" target
+          fi
+          test "$(cd target && pwd -P)" = "$(cd "$CARGO_TARGET_DIR" && pwd -P)"
+          df -h "$RUNNER_TEMP" "$CARGO_TARGET_DIR"
+      - name: Prepare the pinned Release MLX libraries
+        run: |
+          set -euo pipefail
+          command -v zstd >/dev/null 2>&1 || brew install zstd
+          # A run-owned destination makes the fetch helper verify the published archive checksum.
+          prebuilt="$RUNNER_TEMP/cv-macos-mlx-$GITHUB_RUN_ID-$GITHUB_RUN_ATTEMPT"
+          test ! -e "$prebuilt"
+          PMETAL_MLX_PREBUILT_REPO=SceneWorks/mlx-rs TMPDIR="$RUNNER_TEMP" \
+            scripts/fetch-prebuilt-mlx.sh --build-type Release --dest "$prebuilt" --github-env
+          test -s "$prebuilt/mlx.metallib"
+          metallib_sha="$(shasum -a 256 "$prebuilt/mlx.metallib" | awk '{ print $1 }')"
+          echo "MAC_PACKAGE_METALLIB_SHA256=$metallib_sha" >> "$GITHUB_ENV"
+      - name: Build an ad-hoc signed app with the normal bundled sidecar
+        env:
+          CARGO_NET_OFFLINE: "false"
+        run: |
+          set -euo pipefail
+          : "${CV_NATIVE_PYTHON:?Missing selected CPython 3.12}" "${PMETAL_METALLIB_PATH:?Missing pinned Release metallib}"
+          cargo fetch --locked
+          npm ci --prefix apps/web --ignore-scripts
+          npm ci --prefix apps/desktop --ignore-scripts
+          env -u APPLE_ID -u APPLE_PASSWORD -u APPLE_TEAM_ID \
+            -u APPLE_CERTIFICATE -u APPLE_CERTIFICATE_PASSWORD \
+            -u APPLE_API_ISSUER -u APPLE_API_KEY -u APPLE_API_KEY_PATH \
+            -u TAURI_SIGNING_PRIVATE_KEY -u TAURI_SIGNING_PRIVATE_KEY_PASSWORD \
+            -u SCENEWORKS_RELEASE_SIDECAR_ROOT \
+            APPLE_SIGNING_IDENTITY=- PYTHON="$CV_NATIVE_PYTHON" \
+            npm --prefix apps/desktop run build -- --bundles app
+          git diff --exit-code -- Cargo.lock
+      - name: Record provenance and archive the task package
+        env:
+          WORKFLOW_SHA: ${{ github.workflow_sha }}
+          INFERENCE_SHA: ${{ inputs.inference_sha }}
+        run: |
+          set -euo pipefail
+          mkdir "$MAC_PACKAGE_OUTPUT"
+          app="$CARGO_TARGET_DIR/release/bundle/macos/SceneWorks.app"
+          test -x "$app/Contents/MacOS/sceneworks-desktop"
+          test -x "$app/Contents/MacOS/sceneworks-api"
+          codesign --verify --deep --strict "$app"
+          codesign -d --verbose=2 "$app" 2> "$MAC_PACKAGE_OUTPUT/codesign.txt"
+          grep -Fx 'Signature=adhoc' "$MAC_PACKAGE_OUTPUT/codesign.txt"
+          metallib_path="Contents/Resources/mlx/mlx.metallib"
+          metallib_sha="$(shasum -a 256 "$app/$metallib_path" | awk '{ print $1 }')"
+          if [ "$metallib_sha" != "${MAC_PACKAGE_METALLIB_SHA256:?Missing hash of the pinned Release metallib}" ]; then
+            echo "::error::The bundled Metal library does not match the verified Release prebuilt."
+            exit 1
+          fi
+          export BUNDLED_METALLIB_PATH="$metallib_path"
+          export BUNDLED_METALLIB_SHA256="$metallib_sha"
+          bundled_ort="$("$CV_NATIVE_PYTHON" -I -B apps/desktop/scripts/stage-onnxruntime.py --verify-bundle "$app")"
+          export BUNDLED_ONNXRUNTIME="$bundled_ort"
+          node scripts/check-no-nc-weights.mjs --dir "$app" --skip-uninspectable
+          /usr/bin/ditto -c -k --sequesterRsrc --keepParent "$app" "$MAC_PACKAGE_OUTPUT/SceneWorks-macos-arm64.zip"
+          (
+            cd "$MAC_PACKAGE_OUTPUT"
+            shasum -a 256 SceneWorks-macos-arm64.zip > SHA256SUMS
+          )
+          node --input-type=module <<'JS'
+          import { execFileSync } from 'node:child_process';
+          import { writeFileSync } from 'node:fs';
+          import { join } from 'node:path';
+
+          const read = (command, ...args) => execFileSync(command, args, { encoding: 'utf8' }).trim();
+          const receipt = {
+            source_sha: read('git', 'rev-parse', 'HEAD'),
+            workflow_sha: process.env.WORKFLOW_SHA,
+            inference_sha: process.env.INFERENCE_SHA,
+            runner: process.env.RUNNER_NAME,
+            run_id: process.env.GITHUB_RUN_ID,
+            run_attempt: process.env.GITHUB_RUN_ATTEMPT,
+            os: read('sw_vers', '-productVersion'),
+            architecture: read('uname', '-m'),
+            sdk: read('xcrun', '--sdk', 'macosx', '--show-sdk-version'),
+            rustc: read('rustc', '--version'),
+            signing: 'ad-hoc',
+            metallib: { path: process.env.BUNDLED_METALLIB_PATH, sha256: process.env.BUNDLED_METALLIB_SHA256 },
+            onnxruntime: JSON.parse(process.env.BUNDLED_ONNXRUNTIME),
+          };
+          writeFileSync(join(process.env.MAC_PACKAGE_OUTPUT, 'provenance.json'), `${JSON.stringify(receipt, null, 2)}\n`);
+          JS
+      - name: Retain the authenticated task package
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: macos-acceptance-app-${{ github.run_id }}-${{ github.run_attempt }}
+          path: ${{ runner.temp }}/cv-macos-package-${{ github.run_id }}-${{ github.run_attempt }}/
+          if-no-files-found: error
+          compression-level: 0
+          retention-days: 7

@@ -1,8 +1,11 @@
 import assert from "node:assert/strict";
 import {
+  mkdirSync,
   mkdtempSync,
   readFileSync,
   rmSync,
+  utimesSync,
+  writeFileSync,
 } from "node:fs";
 import os from "node:os";
 import { dirname, join } from "node:path";
@@ -10,6 +13,7 @@ import test from "node:test";
 import { fileURLToPath } from "node:url";
 
 import {
+  findMacMetallib,
   sidecarBuildPlan,
   stageFfmpegPlaceholder,
 } from "./build-sidecar-platform.mjs";
@@ -79,4 +83,26 @@ test("off-Mac packagers stage platform-specific ffmpeg guidance", (t) => {
     const file = stageFfmpegPlaceholder(platform, join(tempDir, platform, "ffmpeg"));
     assert.match(readFileSync(file, "utf8"), expected);
   }
+});
+
+test("macOS packages the explicit Metal library ahead of the warm Cargo target and legacy cache", (t) => {
+  const temp = mkdtempSync(join(os.tmpdir(), "sceneworks-metallib-test-"));
+  t.after(() => rmSync(temp, { recursive: true }));
+  const buildRoot = join(temp, "build");
+  const buildDir = join(buildRoot, "pmetal-mlx-sys-warm", "out", "build", "lib");
+  mkdirSync(buildDir, { recursive: true });
+  const warm = join(buildDir, "mlx.metallib");
+  const exact = join(temp, "exact.metallib");
+  const empty = join(temp, "empty.metallib");
+  const legacyPath = join(temp, "legacy.metallib");
+  for (const path of [warm, exact, legacyPath]) writeFileSync(path, "metal fixture");
+  writeFileSync(empty, "");
+  utimesSync(exact, new Date(0), new Date(0));
+
+  assert.equal(findMacMetallib({ exactPath: exact, buildRoot, legacyPath }), exact);
+  for (const exactPath of ["relative.metallib", join(temp, "missing.metallib"), empty, buildDir]) {
+    assert.throws(() => findMacMetallib({ exactPath, buildRoot, legacyPath }), /PMETAL_METALLIB_PATH/);
+  }
+  assert.equal(findMacMetallib({ exactPath: "", buildRoot, legacyPath }), warm);
+  assert.equal(findMacMetallib({ buildRoot: join(temp, "missing-build"), legacyPath }), legacyPath);
 });
