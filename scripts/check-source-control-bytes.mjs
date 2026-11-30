@@ -75,6 +75,7 @@ export const SOURCE_EXTENSIONS = new Set([
   ".spdx",
   ".sql",
   ".svelte",
+  ".swift",
   ".svg",
   ".stderr",
   ".toml",
