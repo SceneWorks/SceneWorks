@@ -1,12 +1,12 @@
 {
   "_comment": "Per-provider inference compile-closure digests (sc-17774). Calibration currency compares a record's captured closureDigest against the entry here for the SAME provider, so a change to one model's code path can no longer demote another's. Regenerate on every inference pin bump: node scripts/inference-closure-digest.mjs --repo <inference> --write. Derivation, and what this unit deliberately does NOT see, are documented in scripts/inference-closure-digest.mjs.",
   "digestVersion": "inference-closure-digest v4",
-  "inferenceRevision": "a775ea20824a02b7f24e822e52973b8ddfa2a7ff",
+  "inferenceRevision": "94b2d1d24a7664386fef7da7b5ebfea11e0ee994",
   "providers": {
     "candle:bernini": {
       "crate": "crates/media/candle-gen/candle-gen-bernini",
-      "digest": "0b4d78275fcd315211888ba64d1e2330cd9922d9d85b805e3cb836654b79d0cd",
-      "sharedContractDigest": "0972ca4ab318f852910738156e5802ead69685a4eb69ab24854a01d14a034f65",
+      "digest": "ef91b9782b679de3e17c4f7d1ea5add7ed0762a6a7fc29713a2bed9dcc1a91c2",
+      "sharedContractDigest": "d54d2684936422364604eaf43ec10e00e0e37da9f8c50ad51b8361e7083913d8",
       "closureCrates": [
         "crates/contracts/core-llm",
         "crates/contracts/gen-core",
@@ -15,6 +15,7 @@
         "crates/contracts/gen-core-memory-wan",
         "crates/contracts/gen-core-moss-image",
         "crates/contracts/gen-core-moss-image-policy",
+        "crates/contracts/gen-core-nag-policy",
         "crates/contracts/gen-core-pag-policy",
         "crates/contracts/gen-core-testkit",
         "crates/contracts/gen-core-tokenizer",
@@ -43,14 +44,14 @@
         "crates/contracts/core-llm",
         "crates/contracts/gen-core"
       ],
-      "sourceFileCount": 686,
+      "sourceFileCount": 688,
       "sharedContractFileCount": 250,
-      "lockedPackageCount": 257
+      "lockedPackageCount": 258
     },
     "candle:chroma1_base": {
       "crate": "crates/media/candle-gen/candle-gen-chroma",
-      "digest": "b5c3007a3f7388267bbbfea5df016da16eaf4231925ae7f185959a84ade8cd17",
-      "sharedContractDigest": "0972ca4ab318f852910738156e5802ead69685a4eb69ab24854a01d14a034f65",
+      "digest": "180fc183478d70ecea8d00aebacc31315a1bc32f5524d1e85ad8c2a6a23cef40",
+      "sharedContractDigest": "d54d2684936422364604eaf43ec10e00e0e37da9f8c50ad51b8361e7083913d8",
       "closureCrates": [
         "crates/contracts/core-llm",
         "crates/contracts/gen-core",
@@ -59,6 +60,7 @@
         "crates/contracts/gen-core-memory-wan",
         "crates/contracts/gen-core-moss-image",
         "crates/contracts/gen-core-moss-image-policy",
+        "crates/contracts/gen-core-nag-policy",
         "crates/contracts/gen-core-pag-policy",
         "crates/contracts/gen-core-testkit",
         "crates/contracts/gen-core-tokenizer",
@@ -89,14 +91,14 @@
         "crates/contracts/core-llm",
         "crates/contracts/gen-core"
       ],
-      "sourceFileCount": 720,
+      "sourceFileCount": 722,
       "sharedContractFileCount": 250,
-      "lockedPackageCount": 267
+      "lockedPackageCount": 268
     },
     "candle:chroma1_flash": {
       "crate": "crates/media/candle-gen/candle-gen-chroma",
-      "digest": "13168704006e7f997edc3efa8287becbb0aa7ce7cf4014764843d915a9a868da",
-      "sharedContractDigest": "0972ca4ab318f852910738156e5802ead69685a4eb69ab24854a01d14a034f65",
+      "digest": "5b97102f3939c7f6268b6a108b5f31475f575ac5f328ed8b052984ad57e958c0",
+      "sharedContractDigest": "d54d2684936422364604eaf43ec10e00e0e37da9f8c50ad51b8361e7083913d8",
       "closureCrates": [
         "crates/contracts/core-llm",
         "crates/contracts/gen-core",
@@ -105,6 +107,7 @@
         "crates/contracts/gen-core-memory-wan",
         "crates/contracts/gen-core-moss-image",
         "crates/contracts/gen-core-moss-image-policy",
+        "crates/contracts/gen-core-nag-policy",
         "crates/contracts/gen-core-pag-policy",
         "crates/contracts/gen-core-testkit",
         "crates/contracts/gen-core-tokenizer",
@@ -135,14 +138,14 @@
         "crates/contracts/core-llm",
         "crates/contracts/gen-core"
       ],
-      "sourceFileCount": 720,
+      "sourceFileCount": 722,
       "sharedContractFileCount": 250,
-      "lockedPackageCount": 267
+      "lockedPackageCount": 268
     },
     "candle:chroma1_hd": {
       "crate": "crates/media/candle-gen/candle-gen-chroma",
-      "digest": "8312e25803f5c57499ae8bf7888308659dc098618647ab845e429ce2fef2c6f2",
-      "sharedContractDigest": "0972ca4ab318f852910738156e5802ead69685a4eb69ab24854a01d14a034f65",
+      "digest": "152ca080012b0d855ccfc94a27327ae3372aeab520c8c9a90e65ed16773d15f4",
+      "sharedContractDigest": "d54d2684936422364604eaf43ec10e00e0e37da9f8c50ad51b8361e7083913d8",
       "closureCrates": [
         "crates/contracts/core-llm",
         "crates/contracts/gen-core",
@@ -151,6 +154,7 @@
         "crates/contracts/gen-core-memory-wan",
         "crates/contracts/gen-core-moss-image",
         "crates/contracts/gen-core-moss-image-policy",
+        "crates/contracts/gen-core-nag-policy",
         "crates/contracts/gen-core-pag-policy",
         "crates/contracts/gen-core-testkit",
         "crates/contracts/gen-core-tokenizer",
@@ -181,14 +185,14 @@
         "crates/contracts/core-llm",
         "crates/contracts/gen-core"
       ],
-      "sourceFileCount": 720,
+      "sourceFileCount": 722,
       "sharedContractFileCount": 250,
-      "lockedPackageCount": 267
+      "lockedPackageCount": 268
     },
     "candle:flux1_dev": {
       "crate": "crates/media/candle-gen/candle-gen-flux",
-      "digest": "f03cd9cce5d18a3a569818d3d5c72aa3977c685fd2c180786cd4abc34f433a29",
-      "sharedContractDigest": "0972ca4ab318f852910738156e5802ead69685a4eb69ab24854a01d14a034f65",
+      "digest": "3861a0c2e0a5768ec3858790407ba8d08cbb516215800c1cb70ca289ea30af1f",
+      "sharedContractDigest": "d54d2684936422364604eaf43ec10e00e0e37da9f8c50ad51b8361e7083913d8",
       "closureCrates": [
         "crates/contracts/core-llm",
         "crates/contracts/gen-core",
@@ -197,6 +201,7 @@
         "crates/contracts/gen-core-memory-wan",
         "crates/contracts/gen-core-moss-image",
         "crates/contracts/gen-core-moss-image-policy",
+        "crates/contracts/gen-core-nag-policy",
         "crates/contracts/gen-core-pag-policy",
         "crates/contracts/gen-core-testkit",
         "crates/contracts/gen-core-tokenizer",
@@ -226,14 +231,14 @@
         "crates/contracts/core-llm",
         "crates/contracts/gen-core"
       ],
-      "sourceFileCount": 707,
+      "sourceFileCount": 709,
       "sharedContractFileCount": 250,
-      "lockedPackageCount": 266
+      "lockedPackageCount": 267
     },
     "candle:flux1_schnell": {
       "crate": "crates/media/candle-gen/candle-gen-flux",
-      "digest": "80c24fd78d269499fa627360cd8a82a352e71404dc74b22f3ea48f3613a5b30e",
-      "sharedContractDigest": "0972ca4ab318f852910738156e5802ead69685a4eb69ab24854a01d14a034f65",
+      "digest": "0125897ba4d62a31e82925ebdd5e2b8c6231e563e1e3445354d880c7b6dfa129",
+      "sharedContractDigest": "d54d2684936422364604eaf43ec10e00e0e37da9f8c50ad51b8361e7083913d8",
       "closureCrates": [
         "crates/contracts/core-llm",
         "crates/contracts/gen-core",
@@ -242,6 +247,7 @@
         "crates/contracts/gen-core-memory-wan",
         "crates/contracts/gen-core-moss-image",
         "crates/contracts/gen-core-moss-image-policy",
+        "crates/contracts/gen-core-nag-policy",
         "crates/contracts/gen-core-pag-policy",
         "crates/contracts/gen-core-testkit",
         "crates/contracts/gen-core-tokenizer",
@@ -271,14 +277,14 @@
         "crates/contracts/core-llm",
         "crates/contracts/gen-core"
       ],
-      "sourceFileCount": 707,
+      "sourceFileCount": 709,
       "sharedContractFileCount": 250,
-      "lockedPackageCount": 266
+      "lockedPackageCount": 267
     },
     "candle:flux2_dev": {
       "crate": "crates/media/candle-gen/candle-gen-flux2",
-      "digest": "7e9aefdeeddf78c08be013a315ea59d5f7b843e5e54d577e480a4f649d2eb3f1",
-      "sharedContractDigest": "0972ca4ab318f852910738156e5802ead69685a4eb69ab24854a01d14a034f65",
+      "digest": "df4a67d5d67a929d3a82bdc933dcb9490bef970fc15ed9b6f65d67e5f64d3314",
+      "sharedContractDigest": "d54d2684936422364604eaf43ec10e00e0e37da9f8c50ad51b8361e7083913d8",
       "closureCrates": [
         "crates/contracts/core-llm",
         "crates/contracts/gen-core",
@@ -286,6 +292,7 @@
         "crates/contracts/gen-core-memory-wan",
         "crates/contracts/gen-core-moss-image",
         "crates/contracts/gen-core-moss-image-policy",
+        "crates/contracts/gen-core-nag-policy",
         "crates/contracts/gen-core-pag-policy",
         "crates/contracts/gen-core-testkit",
         "crates/contracts/gen-core-tokenizer",
@@ -311,14 +318,14 @@
         "crates/contracts/core-llm",
         "crates/contracts/gen-core"
       ],
-      "sourceFileCount": 714,
+      "sourceFileCount": 716,
       "sharedContractFileCount": 250,
-      "lockedPackageCount": 262
+      "lockedPackageCount": 263
     },
     "candle:flux2_klein_9b": {
       "crate": "crates/media/candle-gen/candle-gen-flux2",
-      "digest": "3ea2aca6fd394ac7737d94c340ed3ea7b2d64715346f11533ef1892cd04c0814",
-      "sharedContractDigest": "0972ca4ab318f852910738156e5802ead69685a4eb69ab24854a01d14a034f65",
+      "digest": "275adb9ccf836a01330db2464d73d5d613941fc490410684bb81bc245fc84be0",
+      "sharedContractDigest": "d54d2684936422364604eaf43ec10e00e0e37da9f8c50ad51b8361e7083913d8",
       "closureCrates": [
         "crates/contracts/core-llm",
         "crates/contracts/gen-core",
@@ -326,6 +333,7 @@
         "crates/contracts/gen-core-memory-wan",
         "crates/contracts/gen-core-moss-image",
         "crates/contracts/gen-core-moss-image-policy",
+        "crates/contracts/gen-core-nag-policy",
         "crates/contracts/gen-core-pag-policy",
         "crates/contracts/gen-core-testkit",
         "crates/contracts/gen-core-tokenizer",
@@ -351,14 +359,14 @@
         "crates/contracts/core-llm",
         "crates/contracts/gen-core"
       ],
-      "sourceFileCount": 714,
+      "sourceFileCount": 716,
       "sharedContractFileCount": 250,
-      "lockedPackageCount": 262
+      "lockedPackageCount": 263
     },
     "candle:flux3_klein": {
       "crate": "crates/media/candle-gen/candle-gen-flux3",
-      "digest": "cea42b571ebe7b1bfb713c054f550fe3f68e0c1e3e233ba984f31553e973bff2",
-      "sharedContractDigest": "0972ca4ab318f852910738156e5802ead69685a4eb69ab24854a01d14a034f65",
+      "digest": "87290ee08488fdb620e801fa660e24c55f423d9e3937c35b943105753f0fcfa1",
+      "sharedContractDigest": "d54d2684936422364604eaf43ec10e00e0e37da9f8c50ad51b8361e7083913d8",
       "closureCrates": [
         "crates/contracts/core-llm",
         "crates/contracts/gen-core",
@@ -367,6 +375,7 @@
         "crates/contracts/gen-core-memory-wan",
         "crates/contracts/gen-core-moss-image",
         "crates/contracts/gen-core-moss-image-policy",
+        "crates/contracts/gen-core-nag-policy",
         "crates/contracts/gen-core-pag-policy",
         "crates/contracts/gen-core-testkit",
         "crates/contracts/gen-core-tokenizer",
@@ -391,14 +400,14 @@
         "crates/contracts/core-llm",
         "crates/contracts/gen-core"
       ],
-      "sourceFileCount": 730,
+      "sourceFileCount": 732,
       "sharedContractFileCount": 250,
-      "lockedPackageCount": 254
+      "lockedPackageCount": 255
     },
     "candle:flux3_klein_base": {
       "crate": "crates/media/candle-gen/candle-gen-flux3",
-      "digest": "eefb9bacf654ed6a85ba2cd9b8258e0746d091008c5f7981c633187a25c6218e",
-      "sharedContractDigest": "0972ca4ab318f852910738156e5802ead69685a4eb69ab24854a01d14a034f65",
+      "digest": "8bcfca471cedaab38f56df7fdb9e3d46e056631bb33fc6f0e1b2e45e4ec3b523",
+      "sharedContractDigest": "d54d2684936422364604eaf43ec10e00e0e37da9f8c50ad51b8361e7083913d8",
       "closureCrates": [
         "crates/contracts/core-llm",
         "crates/contracts/gen-core",
@@ -407,6 +416,7 @@
         "crates/contracts/gen-core-memory-wan",
         "crates/contracts/gen-core-moss-image",
         "crates/contracts/gen-core-moss-image-policy",
+        "crates/contracts/gen-core-nag-policy",
         "crates/contracts/gen-core-pag-policy",
         "crates/contracts/gen-core-testkit",
         "crates/contracts/gen-core-tokenizer",
@@ -431,14 +441,14 @@
         "crates/contracts/core-llm",
         "crates/contracts/gen-core"
       ],
-      "sourceFileCount": 730,
+      "sourceFileCount": 732,
       "sharedContractFileCount": 250,
-      "lockedPackageCount": 254
+      "lockedPackageCount": 255
     },
     "candle:ideogram_4": {
       "crate": "crates/media/candle-gen/candle-gen-ideogram",
-      "digest": "d7b192950102bedd6c090fef98f05a24fad5891982031150c033c98edcc6af8e",
-      "sharedContractDigest": "0972ca4ab318f852910738156e5802ead69685a4eb69ab24854a01d14a034f65",
+      "digest": "7335d889e3c0c5bc1bb46093e17ed024ecd0dc3caf65f15c81d93dd3b8189769",
+      "sharedContractDigest": "d54d2684936422364604eaf43ec10e00e0e37da9f8c50ad51b8361e7083913d8",
       "closureCrates": [
         "crates/contracts/core-llm",
         "crates/contracts/gen-core",
@@ -447,6 +457,7 @@
         "crates/contracts/gen-core-memory-wan",
         "crates/contracts/gen-core-moss-image",
         "crates/contracts/gen-core-moss-image-policy",
+        "crates/contracts/gen-core-nag-policy",
         "crates/contracts/gen-core-pag-policy",
         "crates/contracts/gen-core-testkit",
         "crates/contracts/gen-core-tokenizer",
@@ -473,14 +484,14 @@
         "crates/contracts/core-llm",
         "crates/contracts/gen-core"
       ],
-      "sourceFileCount": 751,
+      "sourceFileCount": 753,
       "sharedContractFileCount": 250,
-      "lockedPackageCount": 264
+      "lockedPackageCount": 265
     },
     "candle:ideogram_4_turbo": {
       "crate": "crates/media/candle-gen/candle-gen-ideogram",
-      "digest": "db680794c15f866c1ddca69e619cc43cab315b6b25852d848351c5ebc61f2c0e",
-      "sharedContractDigest": "0972ca4ab318f852910738156e5802ead69685a4eb69ab24854a01d14a034f65",
+      "digest": "7f2ab9d51a91e350718dbc787bae74e6faf94fad3455e1f4227b637917b84fcb",
+      "sharedContractDigest": "d54d2684936422364604eaf43ec10e00e0e37da9f8c50ad51b8361e7083913d8",
       "closureCrates": [
         "crates/contracts/core-llm",
         "crates/contracts/gen-core",
@@ -489,6 +500,7 @@
         "crates/contracts/gen-core-memory-wan",
         "crates/contracts/gen-core-moss-image",
         "crates/contracts/gen-core-moss-image-policy",
+        "crates/contracts/gen-core-nag-policy",
         "crates/contracts/gen-core-pag-policy",
         "crates/contracts/gen-core-testkit",
         "crates/contracts/gen-core-tokenizer",
@@ -515,14 +527,14 @@
         "crates/contracts/core-llm",
         "crates/contracts/gen-core"
       ],
-      "sourceFileCount": 751,
+      "sourceFileCount": 753,
       "sharedContractFileCount": 250,
-      "lockedPackageCount": 264
+      "lockedPackageCount": 265
     },
     "candle:instantid": {
       "crate": "crates/media/candle-gen/candle-gen-instantid",
-      "digest": "e1438959f2eb3829d5001729191b9dd311be211c9fd98f891be7d6c07c3eb1cc",
-      "sharedContractDigest": "0972ca4ab318f852910738156e5802ead69685a4eb69ab24854a01d14a034f65",
+      "digest": "7d8203e2dc58cd782451bfed53017ebcd2dccbb2331a6a999d52b643231ee4ad",
+      "sharedContractDigest": "d54d2684936422364604eaf43ec10e00e0e37da9f8c50ad51b8361e7083913d8",
       "closureCrates": [
         "crates/contracts/core-llm",
         "crates/contracts/gen-core",
@@ -531,6 +543,7 @@
         "crates/contracts/gen-core-memory-wan",
         "crates/contracts/gen-core-moss-image",
         "crates/contracts/gen-core-moss-image-policy",
+        "crates/contracts/gen-core-nag-policy",
         "crates/contracts/gen-core-pag-policy",
         "crates/contracts/gen-core-testkit",
         "crates/contracts/gen-core-tokenizer",
@@ -560,14 +573,14 @@
         "crates/contracts/core-llm",
         "crates/contracts/gen-core"
       ],
-      "sourceFileCount": 697,
+      "sourceFileCount": 699,
       "sharedContractFileCount": 250,
-      "lockedPackageCount": 266
+      "lockedPackageCount": 267
     },
     "candle:iris_3b": {
       "crate": "crates/media/candle-gen/candle-gen-iris",
-      "digest": "c3750cb8d74091a06a745108ea70a142a4bbb347d7197b7768b30143424f5a4a",
-      "sharedContractDigest": "0972ca4ab318f852910738156e5802ead69685a4eb69ab24854a01d14a034f65",
+      "digest": "2ed9f7feb800cad25e2a0bd2965993d0efc095c92a5f02d3ec6369bd659add9e",
+      "sharedContractDigest": "d54d2684936422364604eaf43ec10e00e0e37da9f8c50ad51b8361e7083913d8",
       "closureCrates": [
         "crates/contracts/core-llm",
         "crates/contracts/gen-core",
@@ -577,6 +590,7 @@
         "crates/contracts/gen-core-memory-wan",
         "crates/contracts/gen-core-moss-image",
         "crates/contracts/gen-core-moss-image-policy",
+        "crates/contracts/gen-core-nag-policy",
         "crates/contracts/gen-core-pag-policy",
         "crates/contracts/gen-core-testkit",
         "crates/contracts/gen-core-tokenizer",
@@ -601,14 +615,14 @@
         "crates/contracts/core-llm",
         "crates/contracts/gen-core"
       ],
-      "sourceFileCount": 725,
+      "sourceFileCount": 727,
       "sharedContractFileCount": 250,
-      "lockedPackageCount": 255
+      "lockedPackageCount": 256
     },
     "candle:iris_3b_depth": {
       "crate": "crates/media/candle-gen/candle-gen-iris",
-      "digest": "f3e67c9e3e0a34ff760784865c868bfd177164c96d63e3250053ff315208b524",
-      "sharedContractDigest": "0972ca4ab318f852910738156e5802ead69685a4eb69ab24854a01d14a034f65",
+      "digest": "2bb7b8021328f405cc3046260cb35b169bbd529d506680453228dbf20368cf70",
+      "sharedContractDigest": "d54d2684936422364604eaf43ec10e00e0e37da9f8c50ad51b8361e7083913d8",
       "closureCrates": [
         "crates/contracts/core-llm",
         "crates/contracts/gen-core",
@@ -618,6 +632,7 @@
         "crates/contracts/gen-core-memory-wan",
         "crates/contracts/gen-core-moss-image",
         "crates/contracts/gen-core-moss-image-policy",
+        "crates/contracts/gen-core-nag-policy",
         "crates/contracts/gen-core-pag-policy",
         "crates/contracts/gen-core-testkit",
         "crates/contracts/gen-core-tokenizer",
@@ -642,14 +657,14 @@
         "crates/contracts/core-llm",
         "crates/contracts/gen-core"
       ],
-      "sourceFileCount": 725,
+      "sourceFileCount": 727,
       "sharedContractFileCount": 250,
-      "lockedPackageCount": 255
+      "lockedPackageCount": 256
     },
     "candle:iris_3b_restore": {
       "crate": "crates/media/candle-gen/candle-gen-iris",
-      "digest": "3076f7ac4999d6812623b8cbf90c92f8c96d1bb71fa4ccccf1fcad93685eb9fb",
-      "sharedContractDigest": "0972ca4ab318f852910738156e5802ead69685a4eb69ab24854a01d14a034f65",
+      "digest": "9c40ed72722acf4c1606bd2bef7924d6c6e585e4b8789e766a44bec945dd7c7f",
+      "sharedContractDigest": "d54d2684936422364604eaf43ec10e00e0e37da9f8c50ad51b8361e7083913d8",
       "closureCrates": [
         "crates/contracts/core-llm",
         "crates/contracts/gen-core",
@@ -659,6 +674,7 @@
         "crates/contracts/gen-core-memory-wan",
         "crates/contracts/gen-core-moss-image",
         "crates/contracts/gen-core-moss-image-policy",
+        "crates/contracts/gen-core-nag-policy",
         "crates/contracts/gen-core-pag-policy",
         "crates/contracts/gen-core-testkit",
         "crates/contracts/gen-core-tokenizer",
@@ -683,14 +699,14 @@
         "crates/contracts/core-llm",
         "crates/contracts/gen-core"
       ],
-      "sourceFileCount": 725,
+      "sourceFileCount": 727,
       "sharedContractFileCount": 250,
-      "lockedPackageCount": 255
+      "lockedPackageCount": 256
     },
     "candle:kolors": {
       "crate": "crates/media/candle-gen/candle-gen-kolors",
-      "digest": "6c13958ccb45414eb388f954364ceadef263be68fdd04c91e6cd7485730f5e30",
-      "sharedContractDigest": "0972ca4ab318f852910738156e5802ead69685a4eb69ab24854a01d14a034f65",
+      "digest": "1e83158694b2f8faf9357906da36dc91f7f397d263a98224b32e86fe812bede4",
+      "sharedContractDigest": "d54d2684936422364604eaf43ec10e00e0e37da9f8c50ad51b8361e7083913d8",
       "closureCrates": [
         "crates/contracts/core-llm",
         "crates/contracts/gen-core",
@@ -699,6 +715,7 @@
         "crates/contracts/gen-core-memory-wan",
         "crates/contracts/gen-core-moss-image",
         "crates/contracts/gen-core-moss-image-policy",
+        "crates/contracts/gen-core-nag-policy",
         "crates/contracts/gen-core-pag-policy",
         "crates/contracts/gen-core-testkit",
         "crates/contracts/gen-core-tokenizer",
@@ -728,14 +745,14 @@
         "crates/contracts/core-llm",
         "crates/contracts/gen-core"
       ],
-      "sourceFileCount": 705,
+      "sourceFileCount": 707,
       "sharedContractFileCount": 250,
-      "lockedPackageCount": 266
+      "lockedPackageCount": 267
     },
     "candle:krea_2_raw": {
       "crate": "crates/media/candle-gen/candle-gen-krea",
-      "digest": "84cddffab60fb28f398fdb6cb58c96f0dd9a03ed788837760c2b63ec23406d1a",
-      "sharedContractDigest": "0972ca4ab318f852910738156e5802ead69685a4eb69ab24854a01d14a034f65",
+      "digest": "79124245ad41886c45575f01b0b5081076461bef005c090754d6caa313cb1105",
+      "sharedContractDigest": "d54d2684936422364604eaf43ec10e00e0e37da9f8c50ad51b8361e7083913d8",
       "closureCrates": [
         "crates/contracts/core-llm",
         "crates/contracts/gen-core",
@@ -744,6 +761,7 @@
         "crates/contracts/gen-core-memory-wan",
         "crates/contracts/gen-core-moss-image",
         "crates/contracts/gen-core-moss-image-policy",
+        "crates/contracts/gen-core-nag-policy",
         "crates/contracts/gen-core-pag-policy",
         "crates/contracts/gen-core-testkit",
         "crates/contracts/gen-core-tokenizer",
@@ -773,14 +791,14 @@
         "crates/contracts/core-llm",
         "crates/contracts/gen-core"
       ],
-      "sourceFileCount": 707,
+      "sourceFileCount": 709,
       "sharedContractFileCount": 250,
-      "lockedPackageCount": 258
+      "lockedPackageCount": 259
     },
     "candle:krea_2_turbo": {
       "crate": "crates/media/candle-gen/candle-gen-krea",
-      "digest": "3089bbcde3d460fd0818ce52d502b9a1f0dc677e2a46e6766d502d49696c8078",
-      "sharedContractDigest": "0972ca4ab318f852910738156e5802ead69685a4eb69ab24854a01d14a034f65",
+      "digest": "5e66ad85aa52800db9aec5e38994f7c7a440f019d6ff6cfebff8dd9f48ddd757",
+      "sharedContractDigest": "d54d2684936422364604eaf43ec10e00e0e37da9f8c50ad51b8361e7083913d8",
       "closureCrates": [
         "crates/contracts/core-llm",
         "crates/contracts/gen-core",
@@ -789,6 +807,7 @@
         "crates/contracts/gen-core-memory-wan",
         "crates/contracts/gen-core-moss-image",
         "crates/contracts/gen-core-moss-image-policy",
+        "crates/contracts/gen-core-nag-policy",
         "crates/contracts/gen-core-pag-policy",
         "crates/contracts/gen-core-testkit",
         "crates/contracts/gen-core-tokenizer",
@@ -818,14 +837,14 @@
         "crates/contracts/core-llm",
         "crates/contracts/gen-core"
       ],
-      "sourceFileCount": 707,
+      "sourceFileCount": 709,
       "sharedContractFileCount": 250,
-      "lockedPackageCount": 258
+      "lockedPackageCount": 259
     },
     "candle:krea_2_turbo_control": {
       "crate": "crates/media/candle-gen/candle-gen-krea",
-      "digest": "1aabb33c81ad0bdb40cbdb5b4acda3ff74ae45ee50bf5c701725afa0cc30c652",
-      "sharedContractDigest": "0972ca4ab318f852910738156e5802ead69685a4eb69ab24854a01d14a034f65",
+      "digest": "5bafb1d8789494949cfd271e118ca77c8bbbf0e489685b01ebf472571c6cb6c2",
+      "sharedContractDigest": "d54d2684936422364604eaf43ec10e00e0e37da9f8c50ad51b8361e7083913d8",
       "closureCrates": [
         "crates/contracts/core-llm",
         "crates/contracts/gen-core",
@@ -834,6 +853,7 @@
         "crates/contracts/gen-core-memory-wan",
         "crates/contracts/gen-core-moss-image",
         "crates/contracts/gen-core-moss-image-policy",
+        "crates/contracts/gen-core-nag-policy",
         "crates/contracts/gen-core-pag-policy",
         "crates/contracts/gen-core-testkit",
         "crates/contracts/gen-core-tokenizer",
@@ -863,14 +883,14 @@
         "crates/contracts/core-llm",
         "crates/contracts/gen-core"
       ],
-      "sourceFileCount": 707,
+      "sourceFileCount": 709,
       "sharedContractFileCount": 250,
-      "lockedPackageCount": 258
+      "lockedPackageCount": 259
     },
     "candle:ltx_2_3_distilled": {
       "crate": "crates/media/candle-gen/candle-gen-ltx",
-      "digest": "7b180b0cd99a63f1e819b63c42d3418a2a8d1bdc33401147a5935f513e6ecc47",
-      "sharedContractDigest": "0972ca4ab318f852910738156e5802ead69685a4eb69ab24854a01d14a034f65",
+      "digest": "1b0e7f45c1ee3fdb6a70a19ab39f35ff6ba0108b8fda26520d67ba0007c59faa",
+      "sharedContractDigest": "d54d2684936422364604eaf43ec10e00e0e37da9f8c50ad51b8361e7083913d8",
       "closureCrates": [
         "crates/contracts/core-llm",
         "crates/contracts/gen-core",
@@ -880,6 +900,7 @@
         "crates/contracts/gen-core-memory-wan",
         "crates/contracts/gen-core-moss-image",
         "crates/contracts/gen-core-moss-image-policy",
+        "crates/contracts/gen-core-nag-policy",
         "crates/contracts/gen-core-pag-policy",
         "crates/contracts/gen-core-testkit",
         "crates/contracts/gen-core-tokenizer",
@@ -908,14 +929,14 @@
         "crates/contracts/core-llm",
         "crates/contracts/gen-core"
       ],
-      "sourceFileCount": 772,
+      "sourceFileCount": 774,
       "sharedContractFileCount": 250,
-      "lockedPackageCount": 259
+      "lockedPackageCount": 260
     },
     "candle:ltx_2_5_distilled": {
       "crate": "crates/media/candle-gen/candle-gen-ltx",
-      "digest": "4b86b7c1bf49e1e4b7c37129811ba122396d36728a14d3fbde4d207ce46f73ce",
-      "sharedContractDigest": "0972ca4ab318f852910738156e5802ead69685a4eb69ab24854a01d14a034f65",
+      "digest": "dbb1fc4d83f42711f1f970db56680985fa7ae29b7fc2b14549392cbdf74af87b",
+      "sharedContractDigest": "d54d2684936422364604eaf43ec10e00e0e37da9f8c50ad51b8361e7083913d8",
       "closureCrates": [
         "crates/contracts/core-llm",
         "crates/contracts/gen-core",
@@ -925,6 +946,7 @@
         "crates/contracts/gen-core-memory-wan",
         "crates/contracts/gen-core-moss-image",
         "crates/contracts/gen-core-moss-image-policy",
+        "crates/contracts/gen-core-nag-policy",
         "crates/contracts/gen-core-pag-policy",
         "crates/contracts/gen-core-testkit",
         "crates/contracts/gen-core-tokenizer",
@@ -953,14 +975,14 @@
         "crates/contracts/core-llm",
         "crates/contracts/gen-core"
       ],
-      "sourceFileCount": 772,
+      "sourceFileCount": 774,
       "sharedContractFileCount": 250,
-      "lockedPackageCount": 259
+      "lockedPackageCount": 260
     },
     "candle:minimax_h3": {
       "crate": "crates/media/candle-gen/candle-gen-minimax-h3",
-      "digest": "0f4a95d57768b662b49f6daf2fa52ef38d90f76a1ebdbefca59b5f0412c31270",
-      "sharedContractDigest": "0972ca4ab318f852910738156e5802ead69685a4eb69ab24854a01d14a034f65",
+      "digest": "d398df1da54169e916d596d887aeec2d565622969dead455125beb2e74a3c152",
+      "sharedContractDigest": "d54d2684936422364604eaf43ec10e00e0e37da9f8c50ad51b8361e7083913d8",
       "closureCrates": [
         "crates/contracts/core-llm",
         "crates/contracts/gen-core",
@@ -968,6 +990,7 @@
         "crates/contracts/gen-core-memory-wan",
         "crates/contracts/gen-core-moss-image",
         "crates/contracts/gen-core-moss-image-policy",
+        "crates/contracts/gen-core-nag-policy",
         "crates/contracts/gen-core-pag-policy",
         "crates/contracts/gen-core-telemetry",
         "crates/contracts/gen-core-testkit",
@@ -992,14 +1015,14 @@
         "crates/contracts/core-llm",
         "crates/contracts/gen-core"
       ],
-      "sourceFileCount": 663,
+      "sourceFileCount": 665,
       "sharedContractFileCount": 250,
-      "lockedPackageCount": 252
+      "lockedPackageCount": 253
     },
     "candle:minimax_h3_image": {
       "crate": "crates/media/candle-gen/candle-gen-minimax-h3",
-      "digest": "8c09509f72edf7a60bd83264d7063ab62a77c76fdcedc4cd7d0e498a806f09e9",
-      "sharedContractDigest": "0972ca4ab318f852910738156e5802ead69685a4eb69ab24854a01d14a034f65",
+      "digest": "d2cb27537dcffa9be763c891c10b6caaaf5084204d2e905b98565479755066eb",
+      "sharedContractDigest": "d54d2684936422364604eaf43ec10e00e0e37da9f8c50ad51b8361e7083913d8",
       "closureCrates": [
         "crates/contracts/core-llm",
         "crates/contracts/gen-core",
@@ -1007,6 +1030,7 @@
         "crates/contracts/gen-core-memory-wan",
         "crates/contracts/gen-core-moss-image",
         "crates/contracts/gen-core-moss-image-policy",
+        "crates/contracts/gen-core-nag-policy",
         "crates/contracts/gen-core-pag-policy",
         "crates/contracts/gen-core-telemetry",
         "crates/contracts/gen-core-testkit",
@@ -1031,14 +1055,14 @@
         "crates/contracts/core-llm",
         "crates/contracts/gen-core"
       ],
-      "sourceFileCount": 663,
+      "sourceFileCount": 665,
       "sharedContractFileCount": 250,
-      "lockedPackageCount": 252
+      "lockedPackageCount": 253
     },
     "candle:pulid_flux": {
       "crate": "crates/media/candle-gen/candle-gen-pulid",
-      "digest": "c9d0e589eafb1e19f362a2420b881e10aade5f71e244d9b77ef823ea6593fa78",
-      "sharedContractDigest": "0972ca4ab318f852910738156e5802ead69685a4eb69ab24854a01d14a034f65",
+      "digest": "2050931d685057f2956b6e335320e54f4c516cd05600c973cdddf7a6d12c4667",
+      "sharedContractDigest": "d54d2684936422364604eaf43ec10e00e0e37da9f8c50ad51b8361e7083913d8",
       "closureCrates": [
         "crates/contracts/core-llm",
         "crates/contracts/gen-core",
@@ -1047,6 +1071,7 @@
         "crates/contracts/gen-core-memory-wan",
         "crates/contracts/gen-core-moss-image",
         "crates/contracts/gen-core-moss-image-policy",
+        "crates/contracts/gen-core-nag-policy",
         "crates/contracts/gen-core-pag-policy",
         "crates/contracts/gen-core-testkit",
         "crates/contracts/gen-core-tokenizer",
@@ -1077,14 +1102,14 @@
         "crates/contracts/core-llm",
         "crates/contracts/gen-core"
       ],
-      "sourceFileCount": 724,
+      "sourceFileCount": 726,
       "sharedContractFileCount": 250,
-      "lockedPackageCount": 267
+      "lockedPackageCount": 268
     },
     "candle:qwen_image": {
       "crate": "crates/media/candle-gen/candle-gen-qwen-image",
-      "digest": "7e3452fb4e685dcad07615683236e4ee11f6bf1621568f9d44580f210e9d63e5",
-      "sharedContractDigest": "0972ca4ab318f852910738156e5802ead69685a4eb69ab24854a01d14a034f65",
+      "digest": "e136090580bb1d2c30a425971ed4da690b8b87bf0246edb1cf0b6bf531395b28",
+      "sharedContractDigest": "d54d2684936422364604eaf43ec10e00e0e37da9f8c50ad51b8361e7083913d8",
       "closureCrates": [
         "crates/contracts/core-llm",
         "crates/contracts/gen-core",
@@ -1092,6 +1117,7 @@
         "crates/contracts/gen-core-memory-wan",
         "crates/contracts/gen-core-moss-image",
         "crates/contracts/gen-core-moss-image-policy",
+        "crates/contracts/gen-core-nag-policy",
         "crates/contracts/gen-core-pag-policy",
         "crates/contracts/gen-core-testkit",
         "crates/contracts/gen-core-tokenizer",
@@ -1116,14 +1142,14 @@
         "crates/contracts/core-llm",
         "crates/contracts/gen-core"
       ],
-      "sourceFileCount": 627,
+      "sourceFileCount": 629,
       "sharedContractFileCount": 250,
-      "lockedPackageCount": 252
+      "lockedPackageCount": 253
     },
     "candle:qwen_image_2_1": {
       "crate": "crates/media/candle-gen/candle-gen-qwen-image-2-1",
-      "digest": "84c150c01a8e4000a04e73892fb2b7737c80b1019978efbe4fd09bf8df37fb2f",
-      "sharedContractDigest": "0972ca4ab318f852910738156e5802ead69685a4eb69ab24854a01d14a034f65",
+      "digest": "46d524184721b434758e5b0a15806916ad20cba7ff98f29faa7ae50f0440bcc1",
+      "sharedContractDigest": "d54d2684936422364604eaf43ec10e00e0e37da9f8c50ad51b8361e7083913d8",
       "closureCrates": [
         "crates/contracts/core-llm",
         "crates/contracts/gen-core",
@@ -1132,6 +1158,7 @@
         "crates/contracts/gen-core-memory-wan",
         "crates/contracts/gen-core-moss-image",
         "crates/contracts/gen-core-moss-image-policy",
+        "crates/contracts/gen-core-nag-policy",
         "crates/contracts/gen-core-pag-policy",
         "crates/contracts/gen-core-testkit",
         "crates/contracts/gen-core-tokenizer",
@@ -1160,14 +1187,14 @@
         "crates/contracts/core-llm",
         "crates/contracts/gen-core"
       ],
-      "sourceFileCount": 739,
+      "sourceFileCount": 741,
       "sharedContractFileCount": 250,
-      "lockedPackageCount": 258
+      "lockedPackageCount": 259
     },
     "candle:qwen_image_2_1_turbo": {
       "crate": "crates/media/candle-gen/candle-gen-qwen-image-2-1",
-      "digest": "3232c2597f2acebcbb253c129dfa9e85e407e4d8ccf079cf3544e2aa401ccc76",
-      "sharedContractDigest": "0972ca4ab318f852910738156e5802ead69685a4eb69ab24854a01d14a034f65",
+      "digest": "26fbb76153292562f9cfaef78d60117d975fd933b27bebd2ca40cdb911bfd355",
+      "sharedContractDigest": "d54d2684936422364604eaf43ec10e00e0e37da9f8c50ad51b8361e7083913d8",
       "closureCrates": [
         "crates/contracts/core-llm",
         "crates/contracts/gen-core",
@@ -1176,6 +1203,7 @@
         "crates/contracts/gen-core-memory-wan",
         "crates/contracts/gen-core-moss-image",
         "crates/contracts/gen-core-moss-image-policy",
+        "crates/contracts/gen-core-nag-policy",
         "crates/contracts/gen-core-pag-policy",
         "crates/contracts/gen-core-testkit",
         "crates/contracts/gen-core-tokenizer",
@@ -1204,14 +1232,14 @@
         "crates/contracts/core-llm",
         "crates/contracts/gen-core"
       ],
-      "sourceFileCount": 739,
+      "sourceFileCount": 741,
       "sharedContractFileCount": 250,
-      "lockedPackageCount": 258
+      "lockedPackageCount": 259
     },
     "candle:qwen_image_edit": {
       "crate": "crates/media/candle-gen/candle-gen-qwen-image",
-      "digest": "c0f4254719e38b29bf02b8032f993c40cc1564c6fb5c91a7e813dc2299f14489",
-      "sharedContractDigest": "0972ca4ab318f852910738156e5802ead69685a4eb69ab24854a01d14a034f65",
+      "digest": "c02ac3ee88e5ad8f06543c562d4968cec47f0c6ec8615e104f677b6ffde78339",
+      "sharedContractDigest": "d54d2684936422364604eaf43ec10e00e0e37da9f8c50ad51b8361e7083913d8",
       "closureCrates": [
         "crates/contracts/core-llm",
         "crates/contracts/gen-core",
@@ -1219,6 +1247,7 @@
         "crates/contracts/gen-core-memory-wan",
         "crates/contracts/gen-core-moss-image",
         "crates/contracts/gen-core-moss-image-policy",
+        "crates/contracts/gen-core-nag-policy",
         "crates/contracts/gen-core-pag-policy",
         "crates/contracts/gen-core-testkit",
         "crates/contracts/gen-core-tokenizer",
@@ -1243,14 +1272,14 @@
         "crates/contracts/core-llm",
         "crates/contracts/gen-core"
       ],
-      "sourceFileCount": 627,
+      "sourceFileCount": 629,
       "sharedContractFileCount": 250,
-      "lockedPackageCount": 252
+      "lockedPackageCount": 253
     },
     "candle:sana_1600m": {
       "crate": "crates/media/candle-gen/candle-gen-sana",
-      "digest": "25ca5caa69c36e6c57a9662361b2aa53aaf1fbfb1d00001670299508e98cb7f9",
-      "sharedContractDigest": "0972ca4ab318f852910738156e5802ead69685a4eb69ab24854a01d14a034f65",
+      "digest": "1ae22a5d3a3c770438a427e5c6cac65935cfbae6a3959a5ae6680aadd2dbda19",
+      "sharedContractDigest": "d54d2684936422364604eaf43ec10e00e0e37da9f8c50ad51b8361e7083913d8",
       "closureCrates": [
         "crates/contracts/core-llm",
         "crates/contracts/gen-core",
@@ -1258,6 +1287,7 @@
         "crates/contracts/gen-core-memory-wan",
         "crates/contracts/gen-core-moss-image",
         "crates/contracts/gen-core-moss-image-policy",
+        "crates/contracts/gen-core-nag-policy",
         "crates/contracts/gen-core-pag-policy",
         "crates/contracts/gen-core-testkit",
         "crates/contracts/gen-core-tokenizer",
@@ -1282,14 +1312,14 @@
         "crates/contracts/core-llm",
         "crates/contracts/gen-core"
       ],
-      "sourceFileCount": 613,
+      "sourceFileCount": 615,
       "sharedContractFileCount": 250,
-      "lockedPackageCount": 252
+      "lockedPackageCount": 253
     },
     "candle:sana_sprint_1600m": {
       "crate": "crates/media/candle-gen/candle-gen-sana",
-      "digest": "e5c7d640d425e154db016a6cbea0b238578d08b66e8c38dbc3ffcb3643717235",
-      "sharedContractDigest": "0972ca4ab318f852910738156e5802ead69685a4eb69ab24854a01d14a034f65",
+      "digest": "79d60a2739c24a9e5c47cd757dc2145bfbd8ba0758f33d84f854f22c1ae8872c",
+      "sharedContractDigest": "d54d2684936422364604eaf43ec10e00e0e37da9f8c50ad51b8361e7083913d8",
       "closureCrates": [
         "crates/contracts/core-llm",
         "crates/contracts/gen-core",
@@ -1297,6 +1327,7 @@
         "crates/contracts/gen-core-memory-wan",
         "crates/contracts/gen-core-moss-image",
         "crates/contracts/gen-core-moss-image-policy",
+        "crates/contracts/gen-core-nag-policy",
         "crates/contracts/gen-core-pag-policy",
         "crates/contracts/gen-core-testkit",
         "crates/contracts/gen-core-tokenizer",
@@ -1321,14 +1352,14 @@
         "crates/contracts/core-llm",
         "crates/contracts/gen-core"
       ],
-      "sourceFileCount": 613,
+      "sourceFileCount": 615,
       "sharedContractFileCount": 250,
-      "lockedPackageCount": 252
+      "lockedPackageCount": 253
     },
     "candle:scail2_14b": {
       "crate": "crates/media/candle-gen/candle-gen-scail2",
-      "digest": "12a6a37182f64d1d6b2f058471432b258b5da29074a7e330bc40ff8030ceef63",
-      "sharedContractDigest": "0972ca4ab318f852910738156e5802ead69685a4eb69ab24854a01d14a034f65",
+      "digest": "72b09007296628efecbf3a6f573015794cfad8e06d63189cb601719102486226",
+      "sharedContractDigest": "d54d2684936422364604eaf43ec10e00e0e37da9f8c50ad51b8361e7083913d8",
       "closureCrates": [
         "crates/contracts/core-llm",
         "crates/contracts/gen-core",
@@ -1337,6 +1368,7 @@
         "crates/contracts/gen-core-memory-wan",
         "crates/contracts/gen-core-moss-image",
         "crates/contracts/gen-core-moss-image-policy",
+        "crates/contracts/gen-core-nag-policy",
         "crates/contracts/gen-core-pag-policy",
         "crates/contracts/gen-core-testkit",
         "crates/contracts/gen-core-tokenizer",
@@ -1365,14 +1397,14 @@
         "crates/contracts/core-llm",
         "crates/contracts/gen-core"
       ],
-      "sourceFileCount": 675,
+      "sourceFileCount": 677,
       "sharedContractFileCount": 250,
-      "lockedPackageCount": 257
+      "lockedPackageCount": 258
     },
     "candle:sd3_5_large": {
       "crate": "crates/media/candle-gen/candle-gen-sd3",
-      "digest": "5a1b638f8f84cd878edc841cca1fd515e63c25722c121516b40498f3f33506e4",
-      "sharedContractDigest": "0972ca4ab318f852910738156e5802ead69685a4eb69ab24854a01d14a034f65",
+      "digest": "6c3393dcccea1d15a2afceba8d2afacf85dc7bb97d9aa34d20897083b63dc7c4",
+      "sharedContractDigest": "d54d2684936422364604eaf43ec10e00e0e37da9f8c50ad51b8361e7083913d8",
       "closureCrates": [
         "crates/contracts/core-llm",
         "crates/contracts/gen-core",
@@ -1381,6 +1413,7 @@
         "crates/contracts/gen-core-memory-wan",
         "crates/contracts/gen-core-moss-image",
         "crates/contracts/gen-core-moss-image-policy",
+        "crates/contracts/gen-core-nag-policy",
         "crates/contracts/gen-core-pag-policy",
         "crates/contracts/gen-core-testkit",
         "crates/contracts/gen-core-train",
@@ -1407,14 +1440,14 @@
         "crates/contracts/core-llm",
         "crates/contracts/gen-core"
       ],
-      "sourceFileCount": 647,
+      "sourceFileCount": 649,
       "sharedContractFileCount": 250,
-      "lockedPackageCount": 263
+      "lockedPackageCount": 264
     },
     "candle:sd3_5_large_turbo": {
       "crate": "crates/media/candle-gen/candle-gen-sd3",
-      "digest": "1067a9ebb5ed795e6f7d3292064c65e74f9eca8546870f739edaf9b5f7293068",
-      "sharedContractDigest": "0972ca4ab318f852910738156e5802ead69685a4eb69ab24854a01d14a034f65",
+      "digest": "ffd501401eecbe2c314d0db025aa55093d1caeff85276b358165857193c4f7da",
+      "sharedContractDigest": "d54d2684936422364604eaf43ec10e00e0e37da9f8c50ad51b8361e7083913d8",
       "closureCrates": [
         "crates/contracts/core-llm",
         "crates/contracts/gen-core",
@@ -1423,6 +1456,7 @@
         "crates/contracts/gen-core-memory-wan",
         "crates/contracts/gen-core-moss-image",
         "crates/contracts/gen-core-moss-image-policy",
+        "crates/contracts/gen-core-nag-policy",
         "crates/contracts/gen-core-pag-policy",
         "crates/contracts/gen-core-testkit",
         "crates/contracts/gen-core-train",
@@ -1449,14 +1483,14 @@
         "crates/contracts/core-llm",
         "crates/contracts/gen-core"
       ],
-      "sourceFileCount": 647,
+      "sourceFileCount": 649,
       "sharedContractFileCount": 250,
-      "lockedPackageCount": 263
+      "lockedPackageCount": 264
     },
     "candle:sd3_5_medium": {
       "crate": "crates/media/candle-gen/candle-gen-sd3",
-      "digest": "5b9d839347c5ad2ae724d7176e805bb883eb89b2cbb030be85dc77c047abcccc",
-      "sharedContractDigest": "0972ca4ab318f852910738156e5802ead69685a4eb69ab24854a01d14a034f65",
+      "digest": "9fe141057d711a9868490cdbc3e0e32685e1f070c2714047aeb65c4c306337a0",
+      "sharedContractDigest": "d54d2684936422364604eaf43ec10e00e0e37da9f8c50ad51b8361e7083913d8",
       "closureCrates": [
         "crates/contracts/core-llm",
         "crates/contracts/gen-core",
@@ -1465,6 +1499,7 @@
         "crates/contracts/gen-core-memory-wan",
         "crates/contracts/gen-core-moss-image",
         "crates/contracts/gen-core-moss-image-policy",
+        "crates/contracts/gen-core-nag-policy",
         "crates/contracts/gen-core-pag-policy",
         "crates/contracts/gen-core-testkit",
         "crates/contracts/gen-core-train",
@@ -1491,14 +1526,14 @@
         "crates/contracts/core-llm",
         "crates/contracts/gen-core"
       ],
-      "sourceFileCount": 647,
+      "sourceFileCount": 649,
       "sharedContractFileCount": 250,
-      "lockedPackageCount": 263
+      "lockedPackageCount": 264
     },
     "candle:sdxl": {
       "crate": "crates/media/candle-gen/candle-gen-sdxl",
-      "digest": "3f328e71a70fa24f3c99fb357508d4f152df9ffafca813a4668e9eb724a1e173",
-      "sharedContractDigest": "0972ca4ab318f852910738156e5802ead69685a4eb69ab24854a01d14a034f65",
+      "digest": "27a52e65d0c48041f2a91c07074ff01a34c6bfd5cd238364f90e907d28566c1e",
+      "sharedContractDigest": "d54d2684936422364604eaf43ec10e00e0e37da9f8c50ad51b8361e7083913d8",
       "closureCrates": [
         "crates/contracts/core-llm",
         "crates/contracts/gen-core",
@@ -1507,6 +1542,7 @@
         "crates/contracts/gen-core-memory-wan",
         "crates/contracts/gen-core-moss-image",
         "crates/contracts/gen-core-moss-image-policy",
+        "crates/contracts/gen-core-nag-policy",
         "crates/contracts/gen-core-pag-policy",
         "crates/contracts/gen-core-testkit",
         "crates/contracts/gen-core-tokenizer",
@@ -1535,14 +1571,14 @@
         "crates/contracts/core-llm",
         "crates/contracts/gen-core"
       ],
-      "sourceFileCount": 687,
+      "sourceFileCount": 689,
       "sharedContractFileCount": 250,
-      "lockedPackageCount": 265
+      "lockedPackageCount": 266
     },
     "candle:sensenova_u1_8b": {
       "crate": "crates/media/candle-gen/candle-gen-sensenova",
-      "digest": "2579d433a036e839f9b723cf6da58ccecf128e356fcfbd14ad414f02e3066105",
-      "sharedContractDigest": "0972ca4ab318f852910738156e5802ead69685a4eb69ab24854a01d14a034f65",
+      "digest": "151b7b21da82da46ffb2286dc9b90b758e7fa25861683653d1ff3393216a7d3d",
+      "sharedContractDigest": "d54d2684936422364604eaf43ec10e00e0e37da9f8c50ad51b8361e7083913d8",
       "closureCrates": [
         "crates/contracts/core-llm",
         "crates/contracts/gen-core",
@@ -1550,6 +1586,7 @@
         "crates/contracts/gen-core-memory-wan",
         "crates/contracts/gen-core-moss-image",
         "crates/contracts/gen-core-moss-image-policy",
+        "crates/contracts/gen-core-nag-policy",
         "crates/contracts/gen-core-pag-policy",
         "crates/contracts/gen-core-testkit",
         "crates/contracts/gen-core-train",
@@ -1573,14 +1610,14 @@
         "crates/contracts/core-llm",
         "crates/contracts/gen-core"
       ],
-      "sourceFileCount": 685,
+      "sourceFileCount": 687,
       "sharedContractFileCount": 250,
-      "lockedPackageCount": 252
+      "lockedPackageCount": 253
     },
     "candle:sensenova_u1_8b_fast": {
       "crate": "crates/media/candle-gen/candle-gen-sensenova",
-      "digest": "307e98c9035d01603846f347510af5612ec5862afeba335490c1dbd0c2e006b1",
-      "sharedContractDigest": "0972ca4ab318f852910738156e5802ead69685a4eb69ab24854a01d14a034f65",
+      "digest": "c8c61a4245b444db5d32456452b6f6855754f3e9555ef366818eca48c0da9184",
+      "sharedContractDigest": "d54d2684936422364604eaf43ec10e00e0e37da9f8c50ad51b8361e7083913d8",
       "closureCrates": [
         "crates/contracts/core-llm",
         "crates/contracts/gen-core",
@@ -1588,6 +1625,7 @@
         "crates/contracts/gen-core-memory-wan",
         "crates/contracts/gen-core-moss-image",
         "crates/contracts/gen-core-moss-image-policy",
+        "crates/contracts/gen-core-nag-policy",
         "crates/contracts/gen-core-pag-policy",
         "crates/contracts/gen-core-testkit",
         "crates/contracts/gen-core-train",
@@ -1611,14 +1649,14 @@
         "crates/contracts/core-llm",
         "crates/contracts/gen-core"
       ],
-      "sourceFileCount": 685,
+      "sourceFileCount": 687,
       "sharedContractFileCount": 250,
-      "lockedPackageCount": 252
+      "lockedPackageCount": 253
     },
     "candle:supra2_img": {
       "crate": "crates/media/candle-gen/candle-gen-supra2",
-      "digest": "c7c4cb97d0f7a2cffcee5c2d228409fdc6dd44a035e0ad7ad53f2bf0c20f6574",
-      "sharedContractDigest": "0972ca4ab318f852910738156e5802ead69685a4eb69ab24854a01d14a034f65",
+      "digest": "555aa3c9ea79b790f74a825296e6f1a738a255a63f12b4421ccc47fe0b4a001a",
+      "sharedContractDigest": "d54d2684936422364604eaf43ec10e00e0e37da9f8c50ad51b8361e7083913d8",
       "closureCrates": [
         "crates/contracts/core-llm",
         "crates/contracts/gen-core",
@@ -1628,6 +1666,7 @@
         "crates/contracts/gen-core-memory-wan",
         "crates/contracts/gen-core-moss-image",
         "crates/contracts/gen-core-moss-image-policy",
+        "crates/contracts/gen-core-nag-policy",
         "crates/contracts/gen-core-pag-policy",
         "crates/contracts/gen-core-supra2-policy",
         "crates/contracts/gen-core-testkit",
@@ -1658,14 +1697,14 @@
         "crates/contracts/core-llm",
         "crates/contracts/gen-core"
       ],
-      "sourceFileCount": 700,
+      "sourceFileCount": 702,
       "sharedContractFileCount": 250,
-      "lockedPackageCount": 268
+      "lockedPackageCount": 269
     },
     "candle:wan2_2_i2v_14b": {
       "crate": "crates/media/candle-gen/candle-gen-wan",
-      "digest": "883cae4c52df0f8269fc346f7bcf8902878a31d5eba0e711cfa7e222c0748686",
-      "sharedContractDigest": "0972ca4ab318f852910738156e5802ead69685a4eb69ab24854a01d14a034f65",
+      "digest": "29560300e6ae4f60ec9c07c4f94fb4a129fb2716b3a21f9523c7c8c414d7ae8a",
+      "sharedContractDigest": "d54d2684936422364604eaf43ec10e00e0e37da9f8c50ad51b8361e7083913d8",
       "closureCrates": [
         "crates/contracts/core-llm",
         "crates/contracts/gen-core",
@@ -1674,6 +1713,7 @@
         "crates/contracts/gen-core-memory-wan",
         "crates/contracts/gen-core-moss-image",
         "crates/contracts/gen-core-moss-image-policy",
+        "crates/contracts/gen-core-nag-policy",
         "crates/contracts/gen-core-pag-policy",
         "crates/contracts/gen-core-testkit",
         "crates/contracts/gen-core-tokenizer",
@@ -1701,14 +1741,14 @@
         "crates/contracts/core-llm",
         "crates/contracts/gen-core"
       ],
-      "sourceFileCount": 661,
+      "sourceFileCount": 663,
       "sharedContractFileCount": 250,
-      "lockedPackageCount": 256
+      "lockedPackageCount": 257
     },
     "candle:wan2_2_t2v_14b": {
       "crate": "crates/media/candle-gen/candle-gen-wan",
-      "digest": "b2bbbc1cd09bc766ee85365b3ff69e64526f7e13b9ed499c8f3aa790ea1b2e6c",
-      "sharedContractDigest": "0972ca4ab318f852910738156e5802ead69685a4eb69ab24854a01d14a034f65",
+      "digest": "3c35e7f6b172e115a51f202e93321e37b0af49e4398b8cc835c874c2eb61de09",
+      "sharedContractDigest": "d54d2684936422364604eaf43ec10e00e0e37da9f8c50ad51b8361e7083913d8",
       "closureCrates": [
         "crates/contracts/core-llm",
         "crates/contracts/gen-core",
@@ -1717,6 +1757,7 @@
         "crates/contracts/gen-core-memory-wan",
         "crates/contracts/gen-core-moss-image",
         "crates/contracts/gen-core-moss-image-policy",
+        "crates/contracts/gen-core-nag-policy",
         "crates/contracts/gen-core-pag-policy",
         "crates/contracts/gen-core-testkit",
         "crates/contracts/gen-core-tokenizer",
@@ -1744,14 +1785,14 @@
         "crates/contracts/core-llm",
         "crates/contracts/gen-core"
       ],
-      "sourceFileCount": 661,
+      "sourceFileCount": 663,
       "sharedContractFileCount": 250,
-      "lockedPackageCount": 256
+      "lockedPackageCount": 257
     },
     "candle:wan2_2_ti2v_5b": {
       "crate": "crates/media/candle-gen/candle-gen-wan",
-      "digest": "1c4ea8d203be97e06c269f4c02507203473b60347cafe24a428b57302e2bcc8a",
-      "sharedContractDigest": "0972ca4ab318f852910738156e5802ead69685a4eb69ab24854a01d14a034f65",
+      "digest": "7555ec927a94e786051cfb938f58f49f3ec732843a8f872e7c7b4b81b0aa2273",
+      "sharedContractDigest": "d54d2684936422364604eaf43ec10e00e0e37da9f8c50ad51b8361e7083913d8",
       "closureCrates": [
         "crates/contracts/core-llm",
         "crates/contracts/gen-core",
@@ -1760,6 +1801,7 @@
         "crates/contracts/gen-core-memory-wan",
         "crates/contracts/gen-core-moss-image",
         "crates/contracts/gen-core-moss-image-policy",
+        "crates/contracts/gen-core-nag-policy",
         "crates/contracts/gen-core-pag-policy",
         "crates/contracts/gen-core-testkit",
         "crates/contracts/gen-core-tokenizer",
@@ -1787,20 +1829,21 @@
         "crates/contracts/core-llm",
         "crates/contracts/gen-core"
       ],
-      "sourceFileCount": 661,
+      "sourceFileCount": 663,
       "sharedContractFileCount": 250,
-      "lockedPackageCount": 256
+      "lockedPackageCount": 257
     },
     "candle:yue2": {
       "crate": "crates/audio/candle-audio-yue2",
-      "digest": "f723b0b5483c07b4e2fd1417769f8e9980fceeb81fba21fe58fadfc5a717b6c1",
-      "sharedContractDigest": "0972ca4ab318f852910738156e5802ead69685a4eb69ab24854a01d14a034f65",
+      "digest": "31b3dd7914f0133a5e5d4c8436b674c9238685827fdfbbc0c3c5434d30b5243b",
+      "sharedContractDigest": "d54d2684936422364604eaf43ec10e00e0e37da9f8c50ad51b8361e7083913d8",
       "closureCrates": [
         "crates/audio/candle-audio",
         "crates/audio/candle-audio-yue2",
         "crates/contracts/core-llm",
         "crates/contracts/gen-core",
         "crates/contracts/gen-core-moss-image-policy",
+        "crates/contracts/gen-core-nag-policy",
         "crates/contracts/gen-core-pag-policy",
         "crates/contracts/load-progress",
         "crates/kernels/candle-quant-kernels",
@@ -1820,14 +1863,14 @@
         "crates/contracts/core-llm",
         "crates/contracts/gen-core"
       ],
-      "sourceFileCount": 572,
+      "sourceFileCount": 574,
       "sharedContractFileCount": 250,
-      "lockedPackageCount": 241
+      "lockedPackageCount": 242
     },
     "candle:z_image": {
       "crate": "crates/media/candle-gen/candle-gen-z-image",
-      "digest": "f2b368f9329c395d13962efc6163ddbb10b9613f962c4072080bee720dd75c97",
-      "sharedContractDigest": "0972ca4ab318f852910738156e5802ead69685a4eb69ab24854a01d14a034f65",
+      "digest": "25a5dfa990388c37801f5a27ca546035dc4980ee92e98f0019310218be2393db",
+      "sharedContractDigest": "d54d2684936422364604eaf43ec10e00e0e37da9f8c50ad51b8361e7083913d8",
       "closureCrates": [
         "crates/contracts/core-llm",
         "crates/contracts/gen-core",
@@ -1836,6 +1879,7 @@
         "crates/contracts/gen-core-memory-wan",
         "crates/contracts/gen-core-moss-image",
         "crates/contracts/gen-core-moss-image-policy",
+        "crates/contracts/gen-core-nag-policy",
         "crates/contracts/gen-core-pag-policy",
         "crates/contracts/gen-core-testkit",
         "crates/contracts/gen-core-tokenizer",
@@ -1864,14 +1908,14 @@
         "crates/contracts/core-llm",
         "crates/contracts/gen-core"
       ],
-      "sourceFileCount": 674,
+      "sourceFileCount": 676,
       "sharedContractFileCount": 250,
-      "lockedPackageCount": 265
+      "lockedPackageCount": 266
     },
     "candle:z_image_control": {
       "crate": "crates/media/candle-gen/candle-gen-z-image",
-      "digest": "1ddf2969b7b36087fb1f3f0ff2ec0cca6abe7269507a6b150f674601adc54b3c",
-      "sharedContractDigest": "0972ca4ab318f852910738156e5802ead69685a4eb69ab24854a01d14a034f65",
+      "digest": "24f0da6c3a8e5f8326356c0c4dfb2761d0da29f7e35a845ab13b0a2967c1a41b",
+      "sharedContractDigest": "d54d2684936422364604eaf43ec10e00e0e37da9f8c50ad51b8361e7083913d8",
       "closureCrates": [
         "crates/contracts/core-llm",
         "crates/contracts/gen-core",
@@ -1880,6 +1924,7 @@
         "crates/contracts/gen-core-memory-wan",
         "crates/contracts/gen-core-moss-image",
         "crates/contracts/gen-core-moss-image-policy",
+        "crates/contracts/gen-core-nag-policy",
         "crates/contracts/gen-core-pag-policy",
         "crates/contracts/gen-core-testkit",
         "crates/contracts/gen-core-tokenizer",
@@ -1908,14 +1953,14 @@
         "crates/contracts/core-llm",
         "crates/contracts/gen-core"
       ],
-      "sourceFileCount": 674,
+      "sourceFileCount": 676,
       "sharedContractFileCount": 250,
-      "lockedPackageCount": 265
+      "lockedPackageCount": 266
     },
     "candle:z_image_turbo": {
       "crate": "crates/media/candle-gen/candle-gen-z-image",
-      "digest": "17cf7fb79f2b9b816a74e2527c9a2b8d1d95a6488528ed6e7e34ee71949bcca7",
-      "sharedContractDigest": "0972ca4ab318f852910738156e5802ead69685a4eb69ab24854a01d14a034f65",
+      "digest": "8bb5ea454c5ec39837c0ca4b4d29035cc3fc6382a03ff3715341cc0c9003bcd1",
+      "sharedContractDigest": "d54d2684936422364604eaf43ec10e00e0e37da9f8c50ad51b8361e7083913d8",
       "closureCrates": [
         "crates/contracts/core-llm",
         "crates/contracts/gen-core",
@@ -1924,6 +1969,7 @@
         "crates/contracts/gen-core-memory-wan",
         "crates/contracts/gen-core-moss-image",
         "crates/contracts/gen-core-moss-image-policy",
+        "crates/contracts/gen-core-nag-policy",
         "crates/contracts/gen-core-pag-policy",
         "crates/contracts/gen-core-testkit",
         "crates/contracts/gen-core-tokenizer",
@@ -1952,14 +1998,14 @@
         "crates/contracts/core-llm",
         "crates/contracts/gen-core"
       ],
-      "sourceFileCount": 674,
+      "sourceFileCount": 676,
       "sharedContractFileCount": 250,
-      "lockedPackageCount": 265
+      "lockedPackageCount": 266
     },
     "mlx:bernini": {
       "crate": "crates/media/mlx-gen/mlx-gen-bernini",
-      "digest": "a1732f28526d03dfc31ac9dab55bd6809b75454de3e110ec2ddb9d6a96977759",
-      "sharedContractDigest": "0972ca4ab318f852910738156e5802ead69685a4eb69ab24854a01d14a034f65",
+      "digest": "0789db09e221f8da6f7b105dc1cc0d1473126a3b6326980eb99d08bb4281f4c0",
+      "sharedContractDigest": "d54d2684936422364604eaf43ec10e00e0e37da9f8c50ad51b8361e7083913d8",
       "closureCrates": [
         "crates/contracts/core-llm",
         "crates/contracts/gen-core",
@@ -1970,6 +2016,7 @@
         "crates/contracts/gen-core-memory-wan",
         "crates/contracts/gen-core-moss-image",
         "crates/contracts/gen-core-moss-image-policy",
+        "crates/contracts/gen-core-nag-policy",
         "crates/contracts/gen-core-pag-policy",
         "crates/contracts/gen-core-supra2-policy",
         "crates/contracts/gen-core-testkit",
@@ -1993,14 +2040,14 @@
         "crates/contracts/core-llm",
         "crates/contracts/gen-core"
       ],
-      "sourceFileCount": 633,
+      "sourceFileCount": 637,
       "sharedContractFileCount": 250,
-      "lockedPackageCount": 205
+      "lockedPackageCount": 206
     },
     "mlx:chroma1_base": {
       "crate": "crates/media/mlx-gen/mlx-gen-chroma",
-      "digest": "07d371bb24c77a46edaf6e1c2dabdd9d8fe46210105f7ec0d42a418394c07a86",
-      "sharedContractDigest": "0972ca4ab318f852910738156e5802ead69685a4eb69ab24854a01d14a034f65",
+      "digest": "2a55f0b86219680d4ad38c5fb89cca8f0ce34c8343e7cc70de13f1e7909f188b",
+      "sharedContractDigest": "d54d2684936422364604eaf43ec10e00e0e37da9f8c50ad51b8361e7083913d8",
       "closureCrates": [
         "crates/contracts/core-llm",
         "crates/contracts/gen-core",
@@ -2011,6 +2058,7 @@
         "crates/contracts/gen-core-memory-wan",
         "crates/contracts/gen-core-moss-image",
         "crates/contracts/gen-core-moss-image-policy",
+        "crates/contracts/gen-core-nag-policy",
         "crates/contracts/gen-core-pag-policy",
         "crates/contracts/gen-core-supra2-policy",
         "crates/contracts/gen-core-testkit",
@@ -2037,14 +2085,14 @@
         "crates/contracts/core-llm",
         "crates/contracts/gen-core"
       ],
-      "sourceFileCount": 721,
+      "sourceFileCount": 725,
       "sharedContractFileCount": 250,
-      "lockedPackageCount": 205
+      "lockedPackageCount": 206
     },
     "mlx:chroma1_flash": {
       "crate": "crates/media/mlx-gen/mlx-gen-chroma",
-      "digest": "1535cfd780bd0acc25a609fcbbe64d24102e5ef49e7dfe684ee944a560e916f7",
-      "sharedContractDigest": "0972ca4ab318f852910738156e5802ead69685a4eb69ab24854a01d14a034f65",
+      "digest": "548c6498a666d9e354b530081d04dcb0980ba1bdba3b40b2aa2ac1559a49ea3a",
+      "sharedContractDigest": "d54d2684936422364604eaf43ec10e00e0e37da9f8c50ad51b8361e7083913d8",
       "closureCrates": [
         "crates/contracts/core-llm",
         "crates/contracts/gen-core",
@@ -2055,6 +2103,7 @@
         "crates/contracts/gen-core-memory-wan",
         "crates/contracts/gen-core-moss-image",
         "crates/contracts/gen-core-moss-image-policy",
+        "crates/contracts/gen-core-nag-policy",
         "crates/contracts/gen-core-pag-policy",
         "crates/contracts/gen-core-supra2-policy",
         "crates/contracts/gen-core-testkit",
@@ -2081,14 +2130,14 @@
         "crates/contracts/core-llm",
         "crates/contracts/gen-core"
       ],
-      "sourceFileCount": 721,
+      "sourceFileCount": 725,
       "sharedContractFileCount": 250,
-      "lockedPackageCount": 205
+      "lockedPackageCount": 206
     },
     "mlx:chroma1_hd": {
       "crate": "crates/media/mlx-gen/mlx-gen-chroma",
-      "digest": "3917ab1d54d98957beab45e37511480d24e85cb7937132af3f698ecc32d4d6c6",
-      "sharedContractDigest": "0972ca4ab318f852910738156e5802ead69685a4eb69ab24854a01d14a034f65",
+      "digest": "bc943488ef66489314bec7840c291ea304dc6660e40ba40cc8096950f9e670f9",
+      "sharedContractDigest": "d54d2684936422364604eaf43ec10e00e0e37da9f8c50ad51b8361e7083913d8",
       "closureCrates": [
         "crates/contracts/core-llm",
         "crates/contracts/gen-core",
@@ -2099,6 +2148,7 @@
         "crates/contracts/gen-core-memory-wan",
         "crates/contracts/gen-core-moss-image",
         "crates/contracts/gen-core-moss-image-policy",
+        "crates/contracts/gen-core-nag-policy",
         "crates/contracts/gen-core-pag-policy",
         "crates/contracts/gen-core-supra2-policy",
         "crates/contracts/gen-core-testkit",
@@ -2125,14 +2175,14 @@
         "crates/contracts/core-llm",
         "crates/contracts/gen-core"
       ],
-      "sourceFileCount": 721,
+      "sourceFileCount": 725,
       "sharedContractFileCount": 250,
-      "lockedPackageCount": 205
+      "lockedPackageCount": 206
     },
     "mlx:flux1_dev": {
       "crate": "crates/media/mlx-gen/mlx-gen-flux",
-      "digest": "f371e4913e28f25139be9444c376eb1d9581e7eaa166eef69d94b9c08e25c836",
-      "sharedContractDigest": "0972ca4ab318f852910738156e5802ead69685a4eb69ab24854a01d14a034f65",
+      "digest": "9efbb9b441d3db55c8ac8dd3738a96e42d3840ff8a657f5a6b54111fb02430c8",
+      "sharedContractDigest": "d54d2684936422364604eaf43ec10e00e0e37da9f8c50ad51b8361e7083913d8",
       "closureCrates": [
         "crates/contracts/core-llm",
         "crates/contracts/gen-core",
@@ -2143,6 +2193,7 @@
         "crates/contracts/gen-core-memory-wan",
         "crates/contracts/gen-core-moss-image",
         "crates/contracts/gen-core-moss-image-policy",
+        "crates/contracts/gen-core-nag-policy",
         "crates/contracts/gen-core-pag-policy",
         "crates/contracts/gen-core-supra2-policy",
         "crates/contracts/gen-core-testkit",
@@ -2168,14 +2219,14 @@
         "crates/contracts/core-llm",
         "crates/contracts/gen-core"
       ],
-      "sourceFileCount": 707,
+      "sourceFileCount": 711,
       "sharedContractFileCount": 250,
-      "lockedPackageCount": 204
+      "lockedPackageCount": 205
     },
     "mlx:flux1_schnell": {
       "crate": "crates/media/mlx-gen/mlx-gen-flux",
-      "digest": "e402f10ca069c4aafefc563bb2b797ad5607506c17cc8657e48f1e03f7f03307",
-      "sharedContractDigest": "0972ca4ab318f852910738156e5802ead69685a4eb69ab24854a01d14a034f65",
+      "digest": "9d0edd96f954dbb760bdd79af6ddfbf986141e163901acc1ebf3ed5459200fa4",
+      "sharedContractDigest": "d54d2684936422364604eaf43ec10e00e0e37da9f8c50ad51b8361e7083913d8",
       "closureCrates": [
         "crates/contracts/core-llm",
         "crates/contracts/gen-core",
@@ -2186,6 +2237,7 @@
         "crates/contracts/gen-core-memory-wan",
         "crates/contracts/gen-core-moss-image",
         "crates/contracts/gen-core-moss-image-policy",
+        "crates/contracts/gen-core-nag-policy",
         "crates/contracts/gen-core-pag-policy",
         "crates/contracts/gen-core-supra2-policy",
         "crates/contracts/gen-core-testkit",
@@ -2211,14 +2263,14 @@
         "crates/contracts/core-llm",
         "crates/contracts/gen-core"
       ],
-      "sourceFileCount": 707,
+      "sourceFileCount": 711,
       "sharedContractFileCount": 250,
-      "lockedPackageCount": 204
+      "lockedPackageCount": 205
     },
     "mlx:flux2_dev": {
       "crate": "crates/media/mlx-gen/mlx-gen-flux2",
-      "digest": "f3c92c920cd0877fc05a9daad5144e6ba544aabed87f91c67f37558758b287b8",
-      "sharedContractDigest": "0972ca4ab318f852910738156e5802ead69685a4eb69ab24854a01d14a034f65",
+      "digest": "acbe48f4e96de9bc8982ae9edd3f21dd01da4bb8b7c0549c9e952f1755cf40dc",
+      "sharedContractDigest": "d54d2684936422364604eaf43ec10e00e0e37da9f8c50ad51b8361e7083913d8",
       "closureCrates": [
         "crates/contracts/core-llm",
         "crates/contracts/gen-core",
@@ -2228,6 +2280,7 @@
         "crates/contracts/gen-core-memory-wan",
         "crates/contracts/gen-core-moss-image",
         "crates/contracts/gen-core-moss-image-policy",
+        "crates/contracts/gen-core-nag-policy",
         "crates/contracts/gen-core-pag-policy",
         "crates/contracts/gen-core-supra2-policy",
         "crates/contracts/gen-core-testkit",
@@ -2247,14 +2300,14 @@
         "crates/contracts/core-llm",
         "crates/contracts/gen-core"
       ],
-      "sourceFileCount": 555,
+      "sourceFileCount": 559,
       "sharedContractFileCount": 250,
-      "lockedPackageCount": 197
+      "lockedPackageCount": 198
     },
     "mlx:flux2_klein_9b": {
       "crate": "crates/media/mlx-gen/mlx-gen-flux2",
-      "digest": "38077f94d34b07d2a6174f580a6dfafa8cae5ff86aea8a44dfeea8be34cb310c",
-      "sharedContractDigest": "0972ca4ab318f852910738156e5802ead69685a4eb69ab24854a01d14a034f65",
+      "digest": "a96e8ac8f7fff9b98170e303b4d0a4219a4d5802326fab1e48dfab4d8e6e619a",
+      "sharedContractDigest": "d54d2684936422364604eaf43ec10e00e0e37da9f8c50ad51b8361e7083913d8",
       "closureCrates": [
         "crates/contracts/core-llm",
         "crates/contracts/gen-core",
@@ -2264,6 +2317,7 @@
         "crates/contracts/gen-core-memory-wan",
         "crates/contracts/gen-core-moss-image",
         "crates/contracts/gen-core-moss-image-policy",
+        "crates/contracts/gen-core-nag-policy",
         "crates/contracts/gen-core-pag-policy",
         "crates/contracts/gen-core-supra2-policy",
         "crates/contracts/gen-core-testkit",
@@ -2283,14 +2337,14 @@
         "crates/contracts/core-llm",
         "crates/contracts/gen-core"
       ],
-      "sourceFileCount": 555,
+      "sourceFileCount": 559,
       "sharedContractFileCount": 250,
-      "lockedPackageCount": 197
+      "lockedPackageCount": 198
     },
     "mlx:flux3_klein": {
       "crate": "crates/media/mlx-gen/mlx-gen-flux3",
-      "digest": "c438b6bd4b8b21c0e5347068f87491d53491f35e41b600d310fabf1e1d4d6a3a",
-      "sharedContractDigest": "0972ca4ab318f852910738156e5802ead69685a4eb69ab24854a01d14a034f65",
+      "digest": "1e445e310f25ac6c69ddd70df3b9e9962c3fade6c95374d3453dd0f9ffe21a12",
+      "sharedContractDigest": "d54d2684936422364604eaf43ec10e00e0e37da9f8c50ad51b8361e7083913d8",
       "closureCrates": [
         "crates/contracts/core-llm",
         "crates/contracts/gen-core",
@@ -2301,6 +2355,7 @@
         "crates/contracts/gen-core-memory-wan",
         "crates/contracts/gen-core-moss-image",
         "crates/contracts/gen-core-moss-image-policy",
+        "crates/contracts/gen-core-nag-policy",
         "crates/contracts/gen-core-pag-policy",
         "crates/contracts/gen-core-supra2-policy",
         "crates/contracts/gen-core-testkit",
@@ -2319,14 +2374,14 @@
         "crates/contracts/core-llm",
         "crates/contracts/gen-core"
       ],
-      "sourceFileCount": 550,
+      "sourceFileCount": 554,
       "sharedContractFileCount": 250,
-      "lockedPackageCount": 197
+      "lockedPackageCount": 198
     },
     "mlx:flux3_klein_base": {
       "crate": "crates/media/mlx-gen/mlx-gen-flux3",
-      "digest": "df1e19a87a3bcc18d25df71f1e6501bcb0e1efb8d1bea8b7505540d380387013",
-      "sharedContractDigest": "0972ca4ab318f852910738156e5802ead69685a4eb69ab24854a01d14a034f65",
+      "digest": "d77e1f6bcc205c59e99225f506b863bb54fab5e301909d472e761ac6ec137baa",
+      "sharedContractDigest": "d54d2684936422364604eaf43ec10e00e0e37da9f8c50ad51b8361e7083913d8",
       "closureCrates": [
         "crates/contracts/core-llm",
         "crates/contracts/gen-core",
@@ -2337,6 +2392,7 @@
         "crates/contracts/gen-core-memory-wan",
         "crates/contracts/gen-core-moss-image",
         "crates/contracts/gen-core-moss-image-policy",
+        "crates/contracts/gen-core-nag-policy",
         "crates/contracts/gen-core-pag-policy",
         "crates/contracts/gen-core-supra2-policy",
         "crates/contracts/gen-core-testkit",
@@ -2355,14 +2411,14 @@
         "crates/contracts/core-llm",
         "crates/contracts/gen-core"
       ],
-      "sourceFileCount": 550,
+      "sourceFileCount": 554,
       "sharedContractFileCount": 250,
-      "lockedPackageCount": 197
+      "lockedPackageCount": 198
     },
     "mlx:ideogram_4": {
       "crate": "crates/media/mlx-gen/mlx-gen-ideogram",
-      "digest": "590c2315139e18fe4fc0d4bfab2cb8c3132a1f33015dbd2e60bbe778c48a132f",
-      "sharedContractDigest": "0972ca4ab318f852910738156e5802ead69685a4eb69ab24854a01d14a034f65",
+      "digest": "ff492a53f1bdaec98879a0f08eb5bfb438553206c9504bbfc0ef4d09708a2ee2",
+      "sharedContractDigest": "d54d2684936422364604eaf43ec10e00e0e37da9f8c50ad51b8361e7083913d8",
       "closureCrates": [
         "crates/contracts/core-llm",
         "crates/contracts/gen-core",
@@ -2373,6 +2429,7 @@
         "crates/contracts/gen-core-memory-wan",
         "crates/contracts/gen-core-moss-image",
         "crates/contracts/gen-core-moss-image-policy",
+        "crates/contracts/gen-core-nag-policy",
         "crates/contracts/gen-core-pag-policy",
         "crates/contracts/gen-core-supra2-policy",
         "crates/contracts/gen-core-testkit",
@@ -2393,14 +2450,14 @@
         "crates/contracts/core-llm",
         "crates/contracts/gen-core"
       ],
-      "sourceFileCount": 595,
+      "sourceFileCount": 599,
       "sharedContractFileCount": 250,
-      "lockedPackageCount": 199
+      "lockedPackageCount": 200
     },
     "mlx:ideogram_4_turbo": {
       "crate": "crates/media/mlx-gen/mlx-gen-ideogram",
-      "digest": "8a622a6bdb0037016796e9f50046ea0b456e63e56e5e0bae5fbc139f76958e43",
-      "sharedContractDigest": "0972ca4ab318f852910738156e5802ead69685a4eb69ab24854a01d14a034f65",
+      "digest": "87013a4400033c25397218ecd699ef86d9bab63df5e267d51a3d6e2f5df78c8e",
+      "sharedContractDigest": "d54d2684936422364604eaf43ec10e00e0e37da9f8c50ad51b8361e7083913d8",
       "closureCrates": [
         "crates/contracts/core-llm",
         "crates/contracts/gen-core",
@@ -2411,6 +2468,7 @@
         "crates/contracts/gen-core-memory-wan",
         "crates/contracts/gen-core-moss-image",
         "crates/contracts/gen-core-moss-image-policy",
+        "crates/contracts/gen-core-nag-policy",
         "crates/contracts/gen-core-pag-policy",
         "crates/contracts/gen-core-supra2-policy",
         "crates/contracts/gen-core-testkit",
@@ -2431,14 +2489,14 @@
         "crates/contracts/core-llm",
         "crates/contracts/gen-core"
       ],
-      "sourceFileCount": 595,
+      "sourceFileCount": 599,
       "sharedContractFileCount": 250,
-      "lockedPackageCount": 199
+      "lockedPackageCount": 200
     },
     "mlx:instantid": {
       "crate": "crates/media/mlx-gen/mlx-gen-instantid",
-      "digest": "63a8b85b5095a6bdf5266f5532a59a1cea09d0b73468648a97462c8137cee5ac",
-      "sharedContractDigest": "0972ca4ab318f852910738156e5802ead69685a4eb69ab24854a01d14a034f65",
+      "digest": "c7602ac5d4822f74eba81ab804a7de8ca714dfc4b1cfdc85b36dd375d79adce8",
+      "sharedContractDigest": "d54d2684936422364604eaf43ec10e00e0e37da9f8c50ad51b8361e7083913d8",
       "closureCrates": [
         "crates/contracts/core-llm",
         "crates/contracts/gen-core",
@@ -2449,6 +2507,7 @@
         "crates/contracts/gen-core-memory-wan",
         "crates/contracts/gen-core-moss-image",
         "crates/contracts/gen-core-moss-image-policy",
+        "crates/contracts/gen-core-nag-policy",
         "crates/contracts/gen-core-pag-policy",
         "crates/contracts/gen-core-supra2-policy",
         "crates/contracts/gen-core-testkit",
@@ -2473,14 +2532,14 @@
         "crates/contracts/core-llm",
         "crates/contracts/gen-core"
       ],
-      "sourceFileCount": 633,
+      "sourceFileCount": 637,
       "sharedContractFileCount": 250,
-      "lockedPackageCount": 203
+      "lockedPackageCount": 204
     },
     "mlx:iris_3b": {
       "crate": "crates/media/mlx-gen/mlx-gen-iris",
-      "digest": "e8acc1e118b49695b46f99941b4be52a2d29caf639146fe55810b15fa36aa794",
-      "sharedContractDigest": "0972ca4ab318f852910738156e5802ead69685a4eb69ab24854a01d14a034f65",
+      "digest": "0313c1a49a165305f3c07b9f49efc5614ebaba5474bf4ca0f17ee37940ae7a69",
+      "sharedContractDigest": "d54d2684936422364604eaf43ec10e00e0e37da9f8c50ad51b8361e7083913d8",
       "closureCrates": [
         "crates/contracts/core-llm",
         "crates/contracts/gen-core",
@@ -2491,6 +2550,7 @@
         "crates/contracts/gen-core-memory-wan",
         "crates/contracts/gen-core-moss-image",
         "crates/contracts/gen-core-moss-image-policy",
+        "crates/contracts/gen-core-nag-policy",
         "crates/contracts/gen-core-pag-policy",
         "crates/contracts/gen-core-supra2-policy",
         "crates/contracts/gen-core-testkit",
@@ -2509,14 +2569,14 @@
         "crates/contracts/core-llm",
         "crates/contracts/gen-core"
       ],
-      "sourceFileCount": 541,
+      "sourceFileCount": 545,
       "sharedContractFileCount": 250,
-      "lockedPackageCount": 197
+      "lockedPackageCount": 198
     },
     "mlx:iris_3b_depth": {
       "crate": "crates/media/mlx-gen/mlx-gen-iris",
-      "digest": "7b61af597b66799d2c7909258512ef5c10014a912b6469b01e7667bdd96f1c3a",
-      "sharedContractDigest": "0972ca4ab318f852910738156e5802ead69685a4eb69ab24854a01d14a034f65",
+      "digest": "b702f6b78508380b8d3630633d619ed97763bf6dd8a529ae38acbe9773df6900",
+      "sharedContractDigest": "d54d2684936422364604eaf43ec10e00e0e37da9f8c50ad51b8361e7083913d8",
       "closureCrates": [
         "crates/contracts/core-llm",
         "crates/contracts/gen-core",
@@ -2527,6 +2587,7 @@
         "crates/contracts/gen-core-memory-wan",
         "crates/contracts/gen-core-moss-image",
         "crates/contracts/gen-core-moss-image-policy",
+        "crates/contracts/gen-core-nag-policy",
         "crates/contracts/gen-core-pag-policy",
         "crates/contracts/gen-core-supra2-policy",
         "crates/contracts/gen-core-testkit",
@@ -2545,14 +2606,14 @@
         "crates/contracts/core-llm",
         "crates/contracts/gen-core"
       ],
-      "sourceFileCount": 541,
+      "sourceFileCount": 545,
       "sharedContractFileCount": 250,
-      "lockedPackageCount": 197
+      "lockedPackageCount": 198
     },
     "mlx:iris_3b_restore": {
       "crate": "crates/media/mlx-gen/mlx-gen-iris",
-      "digest": "27e56bbd9a1b0c08ecad7fa582d727dbfea2c68c41f191e532fcda2fc67478e5",
-      "sharedContractDigest": "0972ca4ab318f852910738156e5802ead69685a4eb69ab24854a01d14a034f65",
+      "digest": "71c54e16a6ff12cc96cdd16feb709bc4146f6ad33f7525b7f0e588c6ea5bbe0d",
+      "sharedContractDigest": "d54d2684936422364604eaf43ec10e00e0e37da9f8c50ad51b8361e7083913d8",
       "closureCrates": [
         "crates/contracts/core-llm",
         "crates/contracts/gen-core",
@@ -2563,6 +2624,7 @@
         "crates/contracts/gen-core-memory-wan",
         "crates/contracts/gen-core-moss-image",
         "crates/contracts/gen-core-moss-image-policy",
+        "crates/contracts/gen-core-nag-policy",
         "crates/contracts/gen-core-pag-policy",
         "crates/contracts/gen-core-supra2-policy",
         "crates/contracts/gen-core-testkit",
@@ -2581,14 +2643,14 @@
         "crates/contracts/core-llm",
         "crates/contracts/gen-core"
       ],
-      "sourceFileCount": 541,
+      "sourceFileCount": 545,
       "sharedContractFileCount": 250,
-      "lockedPackageCount": 197
+      "lockedPackageCount": 198
     },
     "mlx:kolors": {
       "crate": "crates/media/mlx-gen/mlx-gen-kolors",
-      "digest": "6250edcb6ebaea11996107752b65a17ac69062f67931a82cf9d6635138ffc6b7",
-      "sharedContractDigest": "0972ca4ab318f852910738156e5802ead69685a4eb69ab24854a01d14a034f65",
+      "digest": "aa483112720d098c2f938cf42abd92c6c8e3bacc5a85997095b7cf7abf9dcf5b",
+      "sharedContractDigest": "d54d2684936422364604eaf43ec10e00e0e37da9f8c50ad51b8361e7083913d8",
       "closureCrates": [
         "crates/contracts/core-llm",
         "crates/contracts/gen-core",
@@ -2599,6 +2661,7 @@
         "crates/contracts/gen-core-memory-wan",
         "crates/contracts/gen-core-moss-image",
         "crates/contracts/gen-core-moss-image-policy",
+        "crates/contracts/gen-core-nag-policy",
         "crates/contracts/gen-core-pag-policy",
         "crates/contracts/gen-core-supra2-policy",
         "crates/contracts/gen-core-testkit",
@@ -2623,14 +2686,14 @@
         "crates/contracts/core-llm",
         "crates/contracts/gen-core"
       ],
-      "sourceFileCount": 639,
+      "sourceFileCount": 643,
       "sharedContractFileCount": 250,
-      "lockedPackageCount": 203
+      "lockedPackageCount": 204
     },
     "mlx:krea_2_raw": {
       "crate": "crates/media/mlx-gen/mlx-gen-krea",
-      "digest": "3fa3f9d18ea7047d53b703aa51503403d23b4573d5056dcfd80fbee8884aace7",
-      "sharedContractDigest": "0972ca4ab318f852910738156e5802ead69685a4eb69ab24854a01d14a034f65",
+      "digest": "2d21c9df87f48a81e761ddd89649adf3d6c5c6878d2be9133be201c7f1882011",
+      "sharedContractDigest": "d54d2684936422364604eaf43ec10e00e0e37da9f8c50ad51b8361e7083913d8",
       "closureCrates": [
         "crates/contracts/core-llm",
         "crates/contracts/gen-core",
@@ -2641,6 +2704,7 @@
         "crates/contracts/gen-core-memory-wan",
         "crates/contracts/gen-core-moss-image",
         "crates/contracts/gen-core-moss-image-policy",
+        "crates/contracts/gen-core-nag-policy",
         "crates/contracts/gen-core-pag-policy",
         "crates/contracts/gen-core-supra2-policy",
         "crates/contracts/gen-core-testkit",
@@ -2666,14 +2730,14 @@
         "crates/contracts/core-llm",
         "crates/contracts/gen-core"
       ],
-      "sourceFileCount": 701,
+      "sourceFileCount": 705,
       "sharedContractFileCount": 250,
-      "lockedPackageCount": 207
+      "lockedPackageCount": 208
     },
     "mlx:krea_2_turbo": {
       "crate": "crates/media/mlx-gen/mlx-gen-krea",
-      "digest": "c34cc15c7c8db0ff2fb0d859f08c46a0256c4d44369a7206b2e4328d597a2279",
-      "sharedContractDigest": "0972ca4ab318f852910738156e5802ead69685a4eb69ab24854a01d14a034f65",
+      "digest": "ef74b767a344b400fd146c32a657e646d1d1bd9657d2424d26d5e8eb39332bb3",
+      "sharedContractDigest": "d54d2684936422364604eaf43ec10e00e0e37da9f8c50ad51b8361e7083913d8",
       "closureCrates": [
         "crates/contracts/core-llm",
         "crates/contracts/gen-core",
@@ -2684,6 +2748,7 @@
         "crates/contracts/gen-core-memory-wan",
         "crates/contracts/gen-core-moss-image",
         "crates/contracts/gen-core-moss-image-policy",
+        "crates/contracts/gen-core-nag-policy",
         "crates/contracts/gen-core-pag-policy",
         "crates/contracts/gen-core-supra2-policy",
         "crates/contracts/gen-core-testkit",
@@ -2709,14 +2774,14 @@
         "crates/contracts/core-llm",
         "crates/contracts/gen-core"
       ],
-      "sourceFileCount": 701,
+      "sourceFileCount": 705,
       "sharedContractFileCount": 250,
-      "lockedPackageCount": 207
+      "lockedPackageCount": 208
     },
     "mlx:krea_2_turbo_control": {
       "crate": "crates/media/mlx-gen/mlx-gen-krea",
-      "digest": "a45b7a849b7fa17541be9ed3aaad17ca396cbc4445df20f30e784da23c8ac285",
-      "sharedContractDigest": "0972ca4ab318f852910738156e5802ead69685a4eb69ab24854a01d14a034f65",
+      "digest": "d0b523bcf86eee02df00533497e3bb6a9c1ca0da040cfe8bd9bc930be7be50d2",
+      "sharedContractDigest": "d54d2684936422364604eaf43ec10e00e0e37da9f8c50ad51b8361e7083913d8",
       "closureCrates": [
         "crates/contracts/core-llm",
         "crates/contracts/gen-core",
@@ -2727,6 +2792,7 @@
         "crates/contracts/gen-core-memory-wan",
         "crates/contracts/gen-core-moss-image",
         "crates/contracts/gen-core-moss-image-policy",
+        "crates/contracts/gen-core-nag-policy",
         "crates/contracts/gen-core-pag-policy",
         "crates/contracts/gen-core-supra2-policy",
         "crates/contracts/gen-core-testkit",
@@ -2752,14 +2818,14 @@
         "crates/contracts/core-llm",
         "crates/contracts/gen-core"
       ],
-      "sourceFileCount": 701,
+      "sourceFileCount": 705,
       "sharedContractFileCount": 250,
-      "lockedPackageCount": 207
+      "lockedPackageCount": 208
     },
     "mlx:krea_realtime_14b": {
       "crate": "crates/media/mlx-gen/mlx-gen-krea-realtime",
-      "digest": "b99499c88541ba4905669b1bf90a951e1c2b63a15a84547509cdeddde7d8a38c",
-      "sharedContractDigest": "0972ca4ab318f852910738156e5802ead69685a4eb69ab24854a01d14a034f65",
+      "digest": "e6b4c3cb3df5fdee9e6e18ef04d146413062c5672362a09c24ea28acd6a98254",
+      "sharedContractDigest": "d54d2684936422364604eaf43ec10e00e0e37da9f8c50ad51b8361e7083913d8",
       "closureCrates": [
         "crates/contracts/core-llm",
         "crates/contracts/gen-core",
@@ -2770,6 +2836,7 @@
         "crates/contracts/gen-core-memory-wan",
         "crates/contracts/gen-core-moss-image",
         "crates/contracts/gen-core-moss-image-policy",
+        "crates/contracts/gen-core-nag-policy",
         "crates/contracts/gen-core-pag-policy",
         "crates/contracts/gen-core-supra2-policy",
         "crates/contracts/gen-core-testkit",
@@ -2793,14 +2860,14 @@
         "crates/contracts/core-llm",
         "crates/contracts/gen-core"
       ],
-      "sourceFileCount": 623,
+      "sourceFileCount": 627,
       "sharedContractFileCount": 250,
-      "lockedPackageCount": 205
+      "lockedPackageCount": 206
     },
     "mlx:ltx_2_3": {
       "crate": "crates/media/mlx-gen/mlx-gen-ltx",
-      "digest": "c2f113b1b5923d25b6193353e41b4ab55804193be03983922a1870cbd83c65ff",
-      "sharedContractDigest": "0972ca4ab318f852910738156e5802ead69685a4eb69ab24854a01d14a034f65",
+      "digest": "ee81eb2a6cc2502ef911abe91fce3e8e657af670f7f2832d527e41d222a27d69",
+      "sharedContractDigest": "d54d2684936422364604eaf43ec10e00e0e37da9f8c50ad51b8361e7083913d8",
       "closureCrates": [
         "crates/contracts/core-llm",
         "crates/contracts/gen-core",
@@ -2812,6 +2879,7 @@
         "crates/contracts/gen-core-memory-wan",
         "crates/contracts/gen-core-moss-image",
         "crates/contracts/gen-core-moss-image-policy",
+        "crates/contracts/gen-core-nag-policy",
         "crates/contracts/gen-core-pag-policy",
         "crates/contracts/gen-core-supra2-policy",
         "crates/contracts/gen-core-testkit",
@@ -2834,14 +2902,14 @@
         "crates/contracts/core-llm",
         "crates/contracts/gen-core"
       ],
-      "sourceFileCount": 638,
+      "sourceFileCount": 642,
       "sharedContractFileCount": 250,
-      "lockedPackageCount": 202
+      "lockedPackageCount": 203
     },
     "mlx:ltx_2_5": {
       "crate": "crates/media/mlx-gen/mlx-gen-ltx",
-      "digest": "528d3a024c17dddcda8c1f99e145d24bb1b7eeeef935c89c66b1fadcf175c065",
-      "sharedContractDigest": "0972ca4ab318f852910738156e5802ead69685a4eb69ab24854a01d14a034f65",
+      "digest": "5a6a5f1bd67476f83d9d77213434a14e02de958d01c382ad3055f1cf34e6f3e1",
+      "sharedContractDigest": "d54d2684936422364604eaf43ec10e00e0e37da9f8c50ad51b8361e7083913d8",
       "closureCrates": [
         "crates/contracts/core-llm",
         "crates/contracts/gen-core",
@@ -2853,6 +2921,7 @@
         "crates/contracts/gen-core-memory-wan",
         "crates/contracts/gen-core-moss-image",
         "crates/contracts/gen-core-moss-image-policy",
+        "crates/contracts/gen-core-nag-policy",
         "crates/contracts/gen-core-pag-policy",
         "crates/contracts/gen-core-supra2-policy",
         "crates/contracts/gen-core-testkit",
@@ -2875,14 +2944,14 @@
         "crates/contracts/core-llm",
         "crates/contracts/gen-core"
       ],
-      "sourceFileCount": 638,
+      "sourceFileCount": 642,
       "sharedContractFileCount": 250,
-      "lockedPackageCount": 202
+      "lockedPackageCount": 203
     },
     "mlx:minimax_h3": {
       "crate": "crates/media/mlx-gen/mlx-gen-minimax-h3",
-      "digest": "5823c348315c5da055870e3bec4d1a35816710e2559299d3abfa2078a4fd40b3",
-      "sharedContractDigest": "0972ca4ab318f852910738156e5802ead69685a4eb69ab24854a01d14a034f65",
+      "digest": "8ca6e5d4730149ad842011289d14c76d2d45abf8ddac0097eab6d93925fb219c",
+      "sharedContractDigest": "d54d2684936422364604eaf43ec10e00e0e37da9f8c50ad51b8361e7083913d8",
       "closureCrates": [
         "crates/contracts/core-llm",
         "crates/contracts/gen-core",
@@ -2892,6 +2961,7 @@
         "crates/contracts/gen-core-memory-wan",
         "crates/contracts/gen-core-moss-image",
         "crates/contracts/gen-core-moss-image-policy",
+        "crates/contracts/gen-core-nag-policy",
         "crates/contracts/gen-core-pag-policy",
         "crates/contracts/gen-core-supra2-policy",
         "crates/contracts/gen-core-telemetry",
@@ -2911,14 +2981,14 @@
         "crates/contracts/core-llm",
         "crates/contracts/gen-core"
       ],
-      "sourceFileCount": 586,
+      "sourceFileCount": 590,
       "sharedContractFileCount": 250,
-      "lockedPackageCount": 197
+      "lockedPackageCount": 198
     },
     "mlx:minimax_h3_image": {
       "crate": "crates/media/mlx-gen/mlx-gen-minimax-h3",
-      "digest": "6c6e443d9fa1049f7312cea690bafebea5a78209647a8429f6734335e2872f0f",
-      "sharedContractDigest": "0972ca4ab318f852910738156e5802ead69685a4eb69ab24854a01d14a034f65",
+      "digest": "99d87bcecfeca932a732c279c9ba7567ee1a4bf873bb244d03ddb8a5a1efc193",
+      "sharedContractDigest": "d54d2684936422364604eaf43ec10e00e0e37da9f8c50ad51b8361e7083913d8",
       "closureCrates": [
         "crates/contracts/core-llm",
         "crates/contracts/gen-core",
@@ -2928,6 +2998,7 @@
         "crates/contracts/gen-core-memory-wan",
         "crates/contracts/gen-core-moss-image",
         "crates/contracts/gen-core-moss-image-policy",
+        "crates/contracts/gen-core-nag-policy",
         "crates/contracts/gen-core-pag-policy",
         "crates/contracts/gen-core-supra2-policy",
         "crates/contracts/gen-core-telemetry",
@@ -2947,14 +3018,14 @@
         "crates/contracts/core-llm",
         "crates/contracts/gen-core"
       ],
-      "sourceFileCount": 586,
+      "sourceFileCount": 590,
       "sharedContractFileCount": 250,
-      "lockedPackageCount": 197
+      "lockedPackageCount": 198
     },
     "mlx:pulid_flux": {
       "crate": "crates/media/mlx-gen/mlx-gen-pulid",
-      "digest": "585d2323bddf6b41da7c065d039e9a820f8bb2cc3dcd5f561f5015fa0b2428ee",
-      "sharedContractDigest": "0972ca4ab318f852910738156e5802ead69685a4eb69ab24854a01d14a034f65",
+      "digest": "96465f6121a54c10f643dfcfb4cb502edb4eb9e1280c6dafa0ebe5163fb606fc",
+      "sharedContractDigest": "d54d2684936422364604eaf43ec10e00e0e37da9f8c50ad51b8361e7083913d8",
       "closureCrates": [
         "crates/contracts/core-llm",
         "crates/contracts/gen-core",
@@ -2965,6 +3036,7 @@
         "crates/contracts/gen-core-memory-wan",
         "crates/contracts/gen-core-moss-image",
         "crates/contracts/gen-core-moss-image-policy",
+        "crates/contracts/gen-core-nag-policy",
         "crates/contracts/gen-core-pag-policy",
         "crates/contracts/gen-core-supra2-policy",
         "crates/contracts/gen-core-testkit",
@@ -2991,14 +3063,14 @@
         "crates/contracts/core-llm",
         "crates/contracts/gen-core"
       ],
-      "sourceFileCount": 722,
+      "sourceFileCount": 726,
       "sharedContractFileCount": 250,
-      "lockedPackageCount": 205
+      "lockedPackageCount": 206
     },
     "mlx:qwen_image": {
       "crate": "crates/media/mlx-gen/mlx-gen-qwen-image",
-      "digest": "3a6e80cf5de470844596397199e5051bc2366b719c98e0ca3d06e2fab2ed17db",
-      "sharedContractDigest": "0972ca4ab318f852910738156e5802ead69685a4eb69ab24854a01d14a034f65",
+      "digest": "7b06deb2418e591529ead91065058e8f1254b76b55caa993138cb00309a25b8d",
+      "sharedContractDigest": "d54d2684936422364604eaf43ec10e00e0e37da9f8c50ad51b8361e7083913d8",
       "closureCrates": [
         "crates/contracts/core-llm",
         "crates/contracts/gen-core",
@@ -3009,6 +3081,7 @@
         "crates/contracts/gen-core-memory-wan",
         "crates/contracts/gen-core-moss-image",
         "crates/contracts/gen-core-moss-image-policy",
+        "crates/contracts/gen-core-nag-policy",
         "crates/contracts/gen-core-pag-policy",
         "crates/contracts/gen-core-supra2-policy",
         "crates/contracts/gen-core-testkit",
@@ -3033,14 +3106,14 @@
         "crates/contracts/core-llm",
         "crates/contracts/gen-core"
       ],
-      "sourceFileCount": 673,
+      "sourceFileCount": 677,
       "sharedContractFileCount": 250,
-      "lockedPackageCount": 206
+      "lockedPackageCount": 207
     },
     "mlx:qwen_image_2_1": {
       "crate": "crates/media/mlx-gen/mlx-gen-qwen-image-2-1",
-      "digest": "3ef45f7ace87b49573d92b9f77e51bcc1cb0fdb9596fa4be921a57a323a6a4d4",
-      "sharedContractDigest": "0972ca4ab318f852910738156e5802ead69685a4eb69ab24854a01d14a034f65",
+      "digest": "6135d78170eaa5d73fe278d72d47782d10e13792889f86d3d040e65680ae7bd2",
+      "sharedContractDigest": "d54d2684936422364604eaf43ec10e00e0e37da9f8c50ad51b8361e7083913d8",
       "closureCrates": [
         "crates/contracts/core-llm",
         "crates/contracts/gen-core",
@@ -3051,6 +3124,7 @@
         "crates/contracts/gen-core-memory-wan",
         "crates/contracts/gen-core-moss-image",
         "crates/contracts/gen-core-moss-image-policy",
+        "crates/contracts/gen-core-nag-policy",
         "crates/contracts/gen-core-pag-policy",
         "crates/contracts/gen-core-supra2-policy",
         "crates/contracts/gen-core-testkit",
@@ -3075,14 +3149,14 @@
         "crates/contracts/core-llm",
         "crates/contracts/gen-core"
       ],
-      "sourceFileCount": 662,
+      "sourceFileCount": 666,
       "sharedContractFileCount": 250,
-      "lockedPackageCount": 203
+      "lockedPackageCount": 204
     },
     "mlx:qwen_image_2_1_turbo": {
       "crate": "crates/media/mlx-gen/mlx-gen-qwen-image-2-1",
-      "digest": "08fbb0dfc974f77c9840e968c645d40f4c8f97f6f422f5d5fb64a95504310713",
-      "sharedContractDigest": "0972ca4ab318f852910738156e5802ead69685a4eb69ab24854a01d14a034f65",
+      "digest": "692d9054ef47a721effb5472d226b955c7ce598fb4fd616205e276614be30ffa",
+      "sharedContractDigest": "d54d2684936422364604eaf43ec10e00e0e37da9f8c50ad51b8361e7083913d8",
       "closureCrates": [
         "crates/contracts/core-llm",
         "crates/contracts/gen-core",
@@ -3093,6 +3167,7 @@
         "crates/contracts/gen-core-memory-wan",
         "crates/contracts/gen-core-moss-image",
         "crates/contracts/gen-core-moss-image-policy",
+        "crates/contracts/gen-core-nag-policy",
         "crates/contracts/gen-core-pag-policy",
         "crates/contracts/gen-core-supra2-policy",
         "crates/contracts/gen-core-testkit",
@@ -3117,14 +3192,14 @@
         "crates/contracts/core-llm",
         "crates/contracts/gen-core"
       ],
-      "sourceFileCount": 662,
+      "sourceFileCount": 666,
       "sharedContractFileCount": 250,
-      "lockedPackageCount": 203
+      "lockedPackageCount": 204
     },
     "mlx:qwen_image_edit": {
       "crate": "crates/media/mlx-gen/mlx-gen-qwen-image",
-      "digest": "b7f7af08ca240d1fe69398634fed8801e2d320095da87cc9e1467d857af34240",
-      "sharedContractDigest": "0972ca4ab318f852910738156e5802ead69685a4eb69ab24854a01d14a034f65",
+      "digest": "87d5536ec4e128782988d0284a51553d0d3cc2b4639f93375d62ce3183c2b6d5",
+      "sharedContractDigest": "d54d2684936422364604eaf43ec10e00e0e37da9f8c50ad51b8361e7083913d8",
       "closureCrates": [
         "crates/contracts/core-llm",
         "crates/contracts/gen-core",
@@ -3135,6 +3210,7 @@
         "crates/contracts/gen-core-memory-wan",
         "crates/contracts/gen-core-moss-image",
         "crates/contracts/gen-core-moss-image-policy",
+        "crates/contracts/gen-core-nag-policy",
         "crates/contracts/gen-core-pag-policy",
         "crates/contracts/gen-core-supra2-policy",
         "crates/contracts/gen-core-testkit",
@@ -3159,14 +3235,14 @@
         "crates/contracts/core-llm",
         "crates/contracts/gen-core"
       ],
-      "sourceFileCount": 673,
+      "sourceFileCount": 677,
       "sharedContractFileCount": 250,
-      "lockedPackageCount": 206
+      "lockedPackageCount": 207
     },
     "mlx:sana_1600m": {
       "crate": "crates/media/mlx-gen/mlx-gen-sana",
-      "digest": "6bec04185b908e5365cfc59e837d3b10496897d6e8ef7c086e3be6064c5172cb",
-      "sharedContractDigest": "0972ca4ab318f852910738156e5802ead69685a4eb69ab24854a01d14a034f65",
+      "digest": "510c041bda5c44aa537d0812e284089828f66fbe0106d2d01d6cb0a487a4e1f2",
+      "sharedContractDigest": "d54d2684936422364604eaf43ec10e00e0e37da9f8c50ad51b8361e7083913d8",
       "closureCrates": [
         "crates/contracts/core-llm",
         "crates/contracts/gen-core",
@@ -3176,6 +3252,7 @@
         "crates/contracts/gen-core-memory-wan",
         "crates/contracts/gen-core-moss-image",
         "crates/contracts/gen-core-moss-image-policy",
+        "crates/contracts/gen-core-nag-policy",
         "crates/contracts/gen-core-pag-policy",
         "crates/contracts/gen-core-supra2-policy",
         "crates/contracts/gen-core-testkit",
@@ -3195,14 +3272,14 @@
         "crates/contracts/core-llm",
         "crates/contracts/gen-core"
       ],
-      "sourceFileCount": 554,
+      "sourceFileCount": 558,
       "sharedContractFileCount": 250,
-      "lockedPackageCount": 197
+      "lockedPackageCount": 198
     },
     "mlx:sana_sprint_1600m": {
       "crate": "crates/media/mlx-gen/mlx-gen-sana",
-      "digest": "d4538ab36478ee3a28f87b0fa400a2203f4f479813af01ce8084088c801ec347",
-      "sharedContractDigest": "0972ca4ab318f852910738156e5802ead69685a4eb69ab24854a01d14a034f65",
+      "digest": "4b1f826216bc783e720e8ca00c0421dfa384d38080f3310a412f7094d2dfacd6",
+      "sharedContractDigest": "d54d2684936422364604eaf43ec10e00e0e37da9f8c50ad51b8361e7083913d8",
       "closureCrates": [
         "crates/contracts/core-llm",
         "crates/contracts/gen-core",
@@ -3212,6 +3289,7 @@
         "crates/contracts/gen-core-memory-wan",
         "crates/contracts/gen-core-moss-image",
         "crates/contracts/gen-core-moss-image-policy",
+        "crates/contracts/gen-core-nag-policy",
         "crates/contracts/gen-core-pag-policy",
         "crates/contracts/gen-core-supra2-policy",
         "crates/contracts/gen-core-testkit",
@@ -3231,14 +3309,14 @@
         "crates/contracts/core-llm",
         "crates/contracts/gen-core"
       ],
-      "sourceFileCount": 554,
+      "sourceFileCount": 558,
       "sharedContractFileCount": 250,
-      "lockedPackageCount": 197
+      "lockedPackageCount": 198
     },
     "mlx:scail2_14b": {
       "crate": "crates/media/mlx-gen/mlx-gen-scail2",
-      "digest": "faac96c7cf1243a81b0c95e9c1a25568cd8753faf8b9dc3630c0dbfb3972b22e",
-      "sharedContractDigest": "0972ca4ab318f852910738156e5802ead69685a4eb69ab24854a01d14a034f65",
+      "digest": "6c957ea884c2e50b293fa8bca8b948bda86814f3bbd3fc8dc92068923e71c668",
+      "sharedContractDigest": "d54d2684936422364604eaf43ec10e00e0e37da9f8c50ad51b8361e7083913d8",
       "closureCrates": [
         "crates/contracts/core-llm",
         "crates/contracts/gen-core",
@@ -3249,6 +3327,7 @@
         "crates/contracts/gen-core-memory-wan",
         "crates/contracts/gen-core-moss-image",
         "crates/contracts/gen-core-moss-image-policy",
+        "crates/contracts/gen-core-nag-policy",
         "crates/contracts/gen-core-pag-policy",
         "crates/contracts/gen-core-supra2-policy",
         "crates/contracts/gen-core-testkit",
@@ -3272,14 +3351,14 @@
         "crates/contracts/core-llm",
         "crates/contracts/gen-core"
       ],
-      "sourceFileCount": 623,
+      "sourceFileCount": 627,
       "sharedContractFileCount": 250,
-      "lockedPackageCount": 205
+      "lockedPackageCount": 206
     },
     "mlx:sd3_5_large": {
       "crate": "crates/media/mlx-gen/mlx-gen-sd3",
-      "digest": "fa5cd356320285420530781c8263cddd7ec1635ab23fb6b6ff042c21d3305f56",
-      "sharedContractDigest": "0972ca4ab318f852910738156e5802ead69685a4eb69ab24854a01d14a034f65",
+      "digest": "c3ff7340a4eac0bb0fba9e359c1b905b16aad149dcf61ce7c025eb31cf14896b",
+      "sharedContractDigest": "d54d2684936422364604eaf43ec10e00e0e37da9f8c50ad51b8361e7083913d8",
       "closureCrates": [
         "crates/contracts/core-llm",
         "crates/contracts/gen-core",
@@ -3290,6 +3369,7 @@
         "crates/contracts/gen-core-memory-wan",
         "crates/contracts/gen-core-moss-image",
         "crates/contracts/gen-core-moss-image-policy",
+        "crates/contracts/gen-core-nag-policy",
         "crates/contracts/gen-core-pag-policy",
         "crates/contracts/gen-core-supra2-policy",
         "crates/contracts/gen-core-testkit",
@@ -3316,14 +3396,14 @@
         "crates/contracts/core-llm",
         "crates/contracts/gen-core"
       ],
-      "sourceFileCount": 725,
+      "sourceFileCount": 729,
       "sharedContractFileCount": 250,
-      "lockedPackageCount": 205
+      "lockedPackageCount": 206
     },
     "mlx:sd3_5_large_turbo": {
       "crate": "crates/media/mlx-gen/mlx-gen-sd3",
-      "digest": "2f0bcff596717d3c7d71e9d4872aa91081709e433e4465f7e1c5786f56dde073",
-      "sharedContractDigest": "0972ca4ab318f852910738156e5802ead69685a4eb69ab24854a01d14a034f65",
+      "digest": "e8c3caa459a0e6985c16031e48edd99879d92269a226f7eb7bf851ab1c00fb59",
+      "sharedContractDigest": "d54d2684936422364604eaf43ec10e00e0e37da9f8c50ad51b8361e7083913d8",
       "closureCrates": [
         "crates/contracts/core-llm",
         "crates/contracts/gen-core",
@@ -3334,6 +3414,7 @@
         "crates/contracts/gen-core-memory-wan",
         "crates/contracts/gen-core-moss-image",
         "crates/contracts/gen-core-moss-image-policy",
+        "crates/contracts/gen-core-nag-policy",
         "crates/contracts/gen-core-pag-policy",
         "crates/contracts/gen-core-supra2-policy",
         "crates/contracts/gen-core-testkit",
@@ -3360,14 +3441,14 @@
         "crates/contracts/core-llm",
         "crates/contracts/gen-core"
       ],
-      "sourceFileCount": 725,
+      "sourceFileCount": 729,
       "sharedContractFileCount": 250,
-      "lockedPackageCount": 205
+      "lockedPackageCount": 206
     },
     "mlx:sd3_5_medium": {
       "crate": "crates/media/mlx-gen/mlx-gen-sd3",
-      "digest": "6b3c811494ff164c74be06463f72e045caa98d7a5a220f61387fff8729a52365",
-      "sharedContractDigest": "0972ca4ab318f852910738156e5802ead69685a4eb69ab24854a01d14a034f65",
+      "digest": "255b3f0902deea3914a931a484fbfc97d328928abaf15931bdfa051968d05f9a",
+      "sharedContractDigest": "d54d2684936422364604eaf43ec10e00e0e37da9f8c50ad51b8361e7083913d8",
       "closureCrates": [
         "crates/contracts/core-llm",
         "crates/contracts/gen-core",
@@ -3378,6 +3459,7 @@
         "crates/contracts/gen-core-memory-wan",
         "crates/contracts/gen-core-moss-image",
         "crates/contracts/gen-core-moss-image-policy",
+        "crates/contracts/gen-core-nag-policy",
         "crates/contracts/gen-core-pag-policy",
         "crates/contracts/gen-core-supra2-policy",
         "crates/contracts/gen-core-testkit",
@@ -3404,14 +3486,14 @@
         "crates/contracts/core-llm",
         "crates/contracts/gen-core"
       ],
-      "sourceFileCount": 725,
+      "sourceFileCount": 729,
       "sharedContractFileCount": 250,
-      "lockedPackageCount": 205
+      "lockedPackageCount": 206
     },
     "mlx:sdxl": {
       "crate": "crates/media/mlx-gen/mlx-gen-sdxl",
-      "digest": "7849f6f053196dc240886ca6e832cfa8610409d9e72afb25efe848affc8bbdd6",
-      "sharedContractDigest": "0972ca4ab318f852910738156e5802ead69685a4eb69ab24854a01d14a034f65",
+      "digest": "c1585721bd415ad31e7690883e3b0bd8cc2aaa4239ad8466b24c21867fd7beea",
+      "sharedContractDigest": "d54d2684936422364604eaf43ec10e00e0e37da9f8c50ad51b8361e7083913d8",
       "closureCrates": [
         "crates/contracts/core-llm",
         "crates/contracts/gen-core",
@@ -3422,6 +3504,7 @@
         "crates/contracts/gen-core-memory-wan",
         "crates/contracts/gen-core-moss-image",
         "crates/contracts/gen-core-moss-image-policy",
+        "crates/contracts/gen-core-nag-policy",
         "crates/contracts/gen-core-pag-policy",
         "crates/contracts/gen-core-supra2-policy",
         "crates/contracts/gen-core-testkit",
@@ -3445,14 +3528,14 @@
         "crates/contracts/core-llm",
         "crates/contracts/gen-core"
       ],
-      "sourceFileCount": 624,
+      "sourceFileCount": 628,
       "sharedContractFileCount": 250,
-      "lockedPackageCount": 202
+      "lockedPackageCount": 203
     },
     "mlx:sensenova_u1_8b": {
       "crate": "crates/media/mlx-gen/mlx-gen-sensenova",
-      "digest": "aac4fb6cbb6c695310ea4c10d94e56f74638fc89872994542447e60ced10fccc",
-      "sharedContractDigest": "0972ca4ab318f852910738156e5802ead69685a4eb69ab24854a01d14a034f65",
+      "digest": "89a9d11c1f317690a507cea16ef8ec114cefe269521c2555491624b3778e1094",
+      "sharedContractDigest": "d54d2684936422364604eaf43ec10e00e0e37da9f8c50ad51b8361e7083913d8",
       "closureCrates": [
         "crates/contracts/core-llm",
         "crates/contracts/gen-core",
@@ -3462,6 +3545,7 @@
         "crates/contracts/gen-core-memory-wan",
         "crates/contracts/gen-core-moss-image",
         "crates/contracts/gen-core-moss-image-policy",
+        "crates/contracts/gen-core-nag-policy",
         "crates/contracts/gen-core-pag-policy",
         "crates/contracts/gen-core-supra2-policy",
         "crates/contracts/gen-core-testkit",
@@ -3480,14 +3564,14 @@
         "crates/contracts/core-llm",
         "crates/contracts/gen-core"
       ],
-      "sourceFileCount": 515,
+      "sourceFileCount": 519,
       "sharedContractFileCount": 250,
-      "lockedPackageCount": 196
+      "lockedPackageCount": 197
     },
     "mlx:sensenova_u1_8b_fast": {
       "crate": "crates/media/mlx-gen/mlx-gen-sensenova",
-      "digest": "e293a1ace48eeba725b4498782364e3ff1ee5459aa94654d6163785071399927",
-      "sharedContractDigest": "0972ca4ab318f852910738156e5802ead69685a4eb69ab24854a01d14a034f65",
+      "digest": "c0c6b602e3e5746e8480c4279cf8727e68ee9e3bb991a89aa6ba33f270bf0909",
+      "sharedContractDigest": "d54d2684936422364604eaf43ec10e00e0e37da9f8c50ad51b8361e7083913d8",
       "closureCrates": [
         "crates/contracts/core-llm",
         "crates/contracts/gen-core",
@@ -3497,6 +3581,7 @@
         "crates/contracts/gen-core-memory-wan",
         "crates/contracts/gen-core-moss-image",
         "crates/contracts/gen-core-moss-image-policy",
+        "crates/contracts/gen-core-nag-policy",
         "crates/contracts/gen-core-pag-policy",
         "crates/contracts/gen-core-supra2-policy",
         "crates/contracts/gen-core-testkit",
@@ -3515,14 +3600,14 @@
         "crates/contracts/core-llm",
         "crates/contracts/gen-core"
       ],
-      "sourceFileCount": 515,
+      "sourceFileCount": 519,
       "sharedContractFileCount": 250,
-      "lockedPackageCount": 196
+      "lockedPackageCount": 197
     },
     "mlx:supra2_img": {
       "crate": "crates/media/mlx-gen/mlx-gen-supra2",
-      "digest": "6a0ecfd1dae3035ac3a90d2c7e6ecf91e8ba39c3fcd61834a36d0c06905bba7e",
-      "sharedContractDigest": "0972ca4ab318f852910738156e5802ead69685a4eb69ab24854a01d14a034f65",
+      "digest": "40a6a41c0ead8c051e92973cb3f2a9b5567ebea7c5aaab2ce53c4bbc1e0424e2",
+      "sharedContractDigest": "d54d2684936422364604eaf43ec10e00e0e37da9f8c50ad51b8361e7083913d8",
       "closureCrates": [
         "crates/contracts/core-llm",
         "crates/contracts/gen-core",
@@ -3533,6 +3618,7 @@
         "crates/contracts/gen-core-memory-wan",
         "crates/contracts/gen-core-moss-image",
         "crates/contracts/gen-core-moss-image-policy",
+        "crates/contracts/gen-core-nag-policy",
         "crates/contracts/gen-core-pag-policy",
         "crates/contracts/gen-core-supra2-policy",
         "crates/contracts/gen-core-testkit",
@@ -3559,14 +3645,14 @@
         "crates/contracts/core-llm",
         "crates/contracts/gen-core"
       ],
-      "sourceFileCount": 714,
+      "sourceFileCount": 718,
       "sharedContractFileCount": 250,
-      "lockedPackageCount": 205
+      "lockedPackageCount": 206
     },
     "mlx:wan2_2_i2v_14b": {
       "crate": "crates/media/mlx-gen/mlx-gen-wan",
-      "digest": "0c7fe7a65c70973f0f56ed27853a32b484d2d4c0f992ff06383639c1dbf56dca",
-      "sharedContractDigest": "0972ca4ab318f852910738156e5802ead69685a4eb69ab24854a01d14a034f65",
+      "digest": "100c298a720c9c80e54c3617c75550d72a1f83f51c8ba09d6204ad1bc001bcb6",
+      "sharedContractDigest": "d54d2684936422364604eaf43ec10e00e0e37da9f8c50ad51b8361e7083913d8",
       "closureCrates": [
         "crates/contracts/core-llm",
         "crates/contracts/gen-core",
@@ -3577,6 +3663,7 @@
         "crates/contracts/gen-core-memory-wan",
         "crates/contracts/gen-core-moss-image",
         "crates/contracts/gen-core-moss-image-policy",
+        "crates/contracts/gen-core-nag-policy",
         "crates/contracts/gen-core-pag-policy",
         "crates/contracts/gen-core-supra2-policy",
         "crates/contracts/gen-core-testkit",
@@ -3599,14 +3686,14 @@
         "crates/contracts/core-llm",
         "crates/contracts/gen-core"
       ],
-      "sourceFileCount": 608,
+      "sourceFileCount": 612,
       "sharedContractFileCount": 250,
-      "lockedPackageCount": 204
+      "lockedPackageCount": 205
     },
     "mlx:wan2_2_t2v_14b": {
       "crate": "crates/media/mlx-gen/mlx-gen-wan",
-      "digest": "c9ed568328bdd6dd9097b8fa9afc1db9a78b723715616cea4f42ef976bdfff1b",
-      "sharedContractDigest": "0972ca4ab318f852910738156e5802ead69685a4eb69ab24854a01d14a034f65",
+      "digest": "34f905fc3acb972445c4cb96b1314b83fb6d1b41998b8282e37a831ffc011cd0",
+      "sharedContractDigest": "d54d2684936422364604eaf43ec10e00e0e37da9f8c50ad51b8361e7083913d8",
       "closureCrates": [
         "crates/contracts/core-llm",
         "crates/contracts/gen-core",
@@ -3617,6 +3704,7 @@
         "crates/contracts/gen-core-memory-wan",
         "crates/contracts/gen-core-moss-image",
         "crates/contracts/gen-core-moss-image-policy",
+        "crates/contracts/gen-core-nag-policy",
         "crates/contracts/gen-core-pag-policy",
         "crates/contracts/gen-core-supra2-policy",
         "crates/contracts/gen-core-testkit",
@@ -3639,14 +3727,14 @@
         "crates/contracts/core-llm",
         "crates/contracts/gen-core"
       ],
-      "sourceFileCount": 608,
+      "sourceFileCount": 612,
       "sharedContractFileCount": 250,
-      "lockedPackageCount": 204
+      "lockedPackageCount": 205
     },
     "mlx:wan2_2_ti2v_5b": {
       "crate": "crates/media/mlx-gen/mlx-gen-wan",
-      "digest": "f733ed1b40714a77fa9d9b2c4b158323b4eea245daf75eaf50701f459ee4d9dc",
-      "sharedContractDigest": "0972ca4ab318f852910738156e5802ead69685a4eb69ab24854a01d14a034f65",
+      "digest": "0d0c9465008b31c73ac125b795b7b758e807b259c00cf90771ac42ba9f3bd2c7",
+      "sharedContractDigest": "d54d2684936422364604eaf43ec10e00e0e37da9f8c50ad51b8361e7083913d8",
       "closureCrates": [
         "crates/contracts/core-llm",
         "crates/contracts/gen-core",
@@ -3657,6 +3745,7 @@
         "crates/contracts/gen-core-memory-wan",
         "crates/contracts/gen-core-moss-image",
         "crates/contracts/gen-core-moss-image-policy",
+        "crates/contracts/gen-core-nag-policy",
         "crates/contracts/gen-core-pag-policy",
         "crates/contracts/gen-core-supra2-policy",
         "crates/contracts/gen-core-testkit",
@@ -3679,14 +3768,14 @@
         "crates/contracts/core-llm",
         "crates/contracts/gen-core"
       ],
-      "sourceFileCount": 608,
+      "sourceFileCount": 612,
       "sharedContractFileCount": 250,
-      "lockedPackageCount": 204
+      "lockedPackageCount": 205
     },
     "mlx:z_image": {
       "crate": "crates/media/mlx-gen/mlx-gen-z-image",
-      "digest": "42ae40e1e5a3a73b966b36990f09ae0ad82de56d9da5b2e937e274d0e920636d",
-      "sharedContractDigest": "0972ca4ab318f852910738156e5802ead69685a4eb69ab24854a01d14a034f65",
+      "digest": "6cf5387d9cb94031896d5bc1b990cd40bf79bb1e0b47cb3a160eadfe2013aea3",
+      "sharedContractDigest": "d54d2684936422364604eaf43ec10e00e0e37da9f8c50ad51b8361e7083913d8",
       "closureCrates": [
         "crates/contracts/core-llm",
         "crates/contracts/gen-core",
@@ -3697,6 +3786,7 @@
         "crates/contracts/gen-core-memory-wan",
         "crates/contracts/gen-core-moss-image",
         "crates/contracts/gen-core-moss-image-policy",
+        "crates/contracts/gen-core-nag-policy",
         "crates/contracts/gen-core-pag-policy",
         "crates/contracts/gen-core-supra2-policy",
         "crates/contracts/gen-core-testkit",
@@ -3720,14 +3810,14 @@
         "crates/contracts/core-llm",
         "crates/contracts/gen-core"
       ],
-      "sourceFileCount": 635,
+      "sourceFileCount": 639,
       "sharedContractFileCount": 250,
-      "lockedPackageCount": 202
+      "lockedPackageCount": 203
     },
     "mlx:z_image_turbo": {
       "crate": "crates/media/mlx-gen/mlx-gen-z-image",
-      "digest": "a44ef440b4a9f6096ee9bee02a5442823fbff756d923117d7a499604122157d4",
-      "sharedContractDigest": "0972ca4ab318f852910738156e5802ead69685a4eb69ab24854a01d14a034f65",
+      "digest": "c39b09727a097d0d9732f06a0b9d033ed828430de06256c1f59a01e364e64f5f",
+      "sharedContractDigest": "d54d2684936422364604eaf43ec10e00e0e37da9f8c50ad51b8361e7083913d8",
       "closureCrates": [
         "crates/contracts/core-llm",
         "crates/contracts/gen-core",
@@ -3738,6 +3828,7 @@
         "crates/contracts/gen-core-memory-wan",
         "crates/contracts/gen-core-moss-image",
         "crates/contracts/gen-core-moss-image-policy",
+        "crates/contracts/gen-core-nag-policy",
         "crates/contracts/gen-core-pag-policy",
         "crates/contracts/gen-core-supra2-policy",
         "crates/contracts/gen-core-testkit",
@@ -3761,14 +3852,14 @@
         "crates/contracts/core-llm",
         "crates/contracts/gen-core"
       ],
-      "sourceFileCount": 635,
+      "sourceFileCount": 639,
       "sharedContractFileCount": 250,
-      "lockedPackageCount": 202
+      "lockedPackageCount": 203
     },
     "mlx:z_image_turbo_control": {
       "crate": "crates/media/mlx-gen/mlx-gen-z-image",
-      "digest": "657310c7217aa3c236cf0ecd22010bd279f12155a9cf98e7554c2dc4e5c6a7be",
-      "sharedContractDigest": "0972ca4ab318f852910738156e5802ead69685a4eb69ab24854a01d14a034f65",
+      "digest": "b44d1e1bce35418d1cb19ac004a8fa7f510abed0ae8f709044bc3e6a0931b6b1",
+      "sharedContractDigest": "d54d2684936422364604eaf43ec10e00e0e37da9f8c50ad51b8361e7083913d8",
       "closureCrates": [
         "crates/contracts/core-llm",
         "crates/contracts/gen-core",
@@ -3779,6 +3870,7 @@
         "crates/contracts/gen-core-memory-wan",
         "crates/contracts/gen-core-moss-image",
         "crates/contracts/gen-core-moss-image-policy",
+        "crates/contracts/gen-core-nag-policy",
         "crates/contracts/gen-core-pag-policy",
         "crates/contracts/gen-core-supra2-policy",
         "crates/contracts/gen-core-testkit",
@@ -3802,9 +3894,9 @@
         "crates/contracts/core-llm",
         "crates/contracts/gen-core"
       ],
-      "sourceFileCount": 635,
+      "sourceFileCount": 639,
       "sharedContractFileCount": 250,
-      "lockedPackageCount": 202
+      "lockedPackageCount": 203
     }
   }
 }
