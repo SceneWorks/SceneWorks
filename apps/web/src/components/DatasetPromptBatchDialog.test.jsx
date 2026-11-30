@@ -158,6 +158,7 @@ describe("DatasetPromptBatchDialog", () => {
   let context;
 
   beforeEach(() => {
+    window.localStorage.clear();
     global.IS_REACT_ACT_ENVIRONMENT = true;
     ({ container, root } = mountRoot());
     polls = [];
@@ -619,6 +620,122 @@ describe("DatasetPromptBatchDialog", () => {
     });
   }
 
+  function control(label) {
+    return [...document.body.querySelectorAll("label")]
+      .find((node) => node.firstChild?.textContent?.trim() === label)?.querySelector("select");
+  }
+
+  async function selectControl(label, value) {
+    await act(async () => {
+      const select = control(label);
+      select.value = value;
+      select.dispatchEvent(new window.Event("change", { bubbles: true }));
+    });
+  }
+
+  it("remembers the last controls, saved prompt and draft edits across datasets and sends them on the next run", async () => {
+    context.models = [...context.models, KREA, describerWithTiers("q8")];
+    presetStore.push({ id: "mine", name: "Mine", prompt: "Describe the shoes.", scope: "global" });
+    await render();
+    await click(document.body.querySelector('input[value="vision_describe_qwen3_8_27b"]'));
+    await click(document.body.querySelector('input[name="dataset-prompt-batch-tier"][value="q8"]'));
+    await selectControl("GPU", "1");
+    await selectControl("Review mode", "thorough");
+    await chooseFitTo("krea_2_turbo");
+    await choosePreset("mine");
+    const edited = "  Describe the shoes.\nInclude the setting.  ";
+    await act(async () => setText(textarea("Describing prompt"), edited));
+    const options = document.body.querySelectorAll('fieldset.dataset-caption-options input');
+    await click(options[1]);
+    await click(options[4]);
+
+    await unmountRoot(root, container);
+    ({ container, root } = mountRoot());
+    // An old dataset preference must not override the last-used controls.
+    window.localStorage.setItem("sceneworks.datasetPromptBatch.fitTo.ds_2", "");
+    await render({ dataset: { ...dataset, id: "ds_2", name: "Other dataset" } });
+    expect(document.body.querySelector('input[value="vision_describe_qwen3_8_27b"]').checked).toBe(true);
+    expect(document.body.querySelector('input[name="dataset-prompt-batch-tier"][value="q8"]').checked).toBe(true);
+    expect(control("GPU").value).toBe("1");
+    expect(control("Review mode").value).toBe("thorough");
+    expect(control("Fit to").value).toBe("krea_2_turbo");
+    expect(presetPicker().value).toBe("mine");
+    expect(textarea("Describing prompt").value).toBe(edited);
+    expect([...document.body.querySelectorAll('fieldset.dataset-caption-options input')].map((input) => input.checked))
+      .toEqual([false, true, false, false, true]);
+    expect(document.body.querySelectorAll(".dataset-prompt-batch-row")).toHaveLength(0);
+    await click(button("Describe images"));
+    expect(JSON.parse(trainingApi.batchDescribeJobs.mock.calls.at(-1)[3].body)).toMatchObject({
+      model: VISION_DESCRIBE_MODEL_REPO, variant: "q8", requestedGpu: "1", reviewMode: "thorough",
+      fitTo: "krea_2_turbo", prompt: edited, promptExclusions: ["clothingAndAccessories", "textAndWatermarks"],
+    });
+  });
+
+  it("remembers reset-to-default and follows the current model default after reopening", async () => {
+    presetStore.push({ id: "mine", name: "Mine", prompt: "Describe the shoes.", scope: "global" });
+    await render();
+    await choosePreset("mine");
+    await click(button("Reset to default"));
+    await unmountRoot(root, container);
+    ({ container, root } = mountRoot());
+    trainingApi.defaultDescribePrompt.mockResolvedValue({ prompt: "Updated built-in instruction.", maxChars: 32000 });
+    await render();
+    expect(presetPicker().value).toBe("default");
+    expect(textarea("Describing prompt").value).toBe("Updated built-in instruction.");
+    await click(button("Describe images"));
+    expect(JSON.parse(trainingApi.batchDescribeJobs.mock.calls.at(-1)[3].body).prompt).toBeUndefined();
+  });
+
+  it("keeps edits made before a slow history restore finishes", async () => {
+    trainingApi.listBatchDescribeJobs.mockImplementation(() => new Promise(() => {}));
+    await render();
+    await click(document.body.querySelector('input[value="joycaption_beta_one"]'));
+    await act(async () => setText(textarea("Describing prompt"), "My draft."));
+    await unmountRoot(root, container);
+    ({ container, root } = mountRoot());
+    serveHistory([]);
+    await render();
+    expect(document.body.querySelector('input[value="joycaption_beta_one"]').checked).toBe(true);
+    expect(textarea("Describing prompt").value).toBe("My draft.");
+  });
+
+  it("ignores malformed preferences and unavailable choices without losing a valid draft", async () => {
+    window.localStorage.setItem("sceneworks.datasetPromptBatch.settings", "{broken json");
+    await render();
+    expect(textarea("Describing prompt").value).toBe(DEFAULT_PROMPT);
+    await unmountRoot(root, container);
+    ({ container, root } = mountRoot());
+    window.localStorage.setItem("sceneworks.datasetPromptBatch.settings", JSON.stringify({
+      modelId: "removed_model", tierChoice: "unknown", describeGpu: "99", reviewMode: "invalid",
+      presetId: "deleted_preset", prompt: "Unsaved draft.", followDefault: false,
+      promptExclusions: ["style", "invalid_option"],
+    }));
+    await render();
+    expect(document.body.querySelector('input[value="vision_caption_qwen3vl_8b"]').checked).toBe(true);
+    expect(control("GPU").value).toBe("auto");
+    expect(control("Review mode").value).toBe("fast");
+    expect(presetPicker().value).toBe("default");
+    expect(textarea("Describing prompt").value).toBe("Unsaved draft.");
+    await click(button("Describe images"));
+    expect(JSON.parse(trainingApi.batchDescribeJobs.mock.calls.at(-1)[3].body)).toMatchObject({
+      model: VISION_CAPTION_MODEL_REPO, prompt: "Unsaved draft.", promptExclusions: ["style"],
+    });
+  });
+
+  it("still supports editing and describing when browser storage is blocked", async () => {
+    const read = vi.spyOn(window.Storage.prototype, "getItem").mockImplementation(() => { throw new Error("Blocked"); });
+    const write = vi.spyOn(window.Storage.prototype, "setItem").mockImplementation(() => { throw new Error("Blocked"); });
+    try {
+      await render();
+      await act(async () => setText(textarea("Describing prompt"), "Describe the setting."));
+      await click(button("Describe images"));
+      expect(JSON.parse(trainingApi.batchDescribeJobs.mock.calls.at(-1)[3].body).prompt).toBe("Describe the setting.");
+    } finally {
+      read.mockRestore();
+      write.mockRestore();
+    }
+  });
+
   it("saves an edited prompt as a named preset and restores its exact text when reopened (SW-7086)", async () => {
     await render();
     const edited = "  Describe only the clothing.\n\nNever the faces.  ";
@@ -631,14 +748,13 @@ describe("DatasetPromptBatchDialog", () => {
       body: JSON.stringify({ name: "Clothing only", prompt: edited }),
     }));
 
-    // Reopen: a fresh dialog lists the saved preset; selecting it restores the exact text.
+    // Reopen: the saved preset and its exact text are already selected.
     await unmountRoot(root, container);
     ({ container, root } = mountRoot());
     await render();
     const options = [...presetPicker().options].map((option) => [option.value, option.textContent]);
     expect(options).toEqual([["default", "Default (built-in)"], ["clothing_only", "Clothing only"]]);
-    expect(textarea("Describing prompt").value).toBe(DEFAULT_PROMPT);
-    await choosePreset("clothing_only");
+    expect(presetPicker().value).toBe("clothing_only");
     expect(textarea("Describing prompt").value).toBe(edited);
     await runWith([described("item_a", 300, 400)]);
     expect(JSON.parse(trainingApi.batchDescribeJobs.mock.calls[0][3].body).prompt).toBe(edited);
@@ -693,7 +809,7 @@ describe("DatasetPromptBatchDialog", () => {
     await unmountRoot(root, container);
     ({ container, root } = mountRoot());
     await render();
-    await choosePreset("mine");
+    expect(presetPicker().value).toBe("mine");
     expect(textarea("Describing prompt").value).toBe(edited);
     expect(button("Save changes").disabled).toBe(true);
   });
@@ -1983,7 +2099,7 @@ describe("DatasetPromptBatchDialog", () => {
     });
   });
 
-  it("remembers a cleared Fit to for the dataset even though the newest run had a target", async () => {
+  it("remembers a cleared Fit to across datasets even though the newest run had a target", async () => {
     context.models = [...context.models, KREA];
     window.localStorage.removeItem("sceneworks.datasetPromptBatch.fitTo.ds_1");
     serveHistory([
@@ -1995,7 +2111,9 @@ describe("DatasetPromptBatchDialog", () => {
     await chooseFitTo("");
     await unmountRoot(root, container);
     ({ container, root } = mountRoot());
-    await render();
+    window.localStorage.setItem("sceneworks.datasetPromptBatch.fitTo.ds_2", "krea_2_turbo");
+    await render({ dataset: { ...dataset, id: "ds_2" } });
+    expect(control("Fit to").value).toBe("");
     expect(condensedBox("item_a")).toBeUndefined();
     window.localStorage.removeItem("sceneworks.datasetPromptBatch.fitTo.ds_1");
   });
@@ -2058,8 +2176,10 @@ describe("DatasetPromptBatchDialog", () => {
       window.localStorage.setItem("sceneworks.datasetPromptBatch.fitTo.ds_1", stored);
       await unmountRoot(root, container);
       ({ container, root } = mountRoot());
+      window.localStorage.setItem("sceneworks.datasetPromptBatch.settings", JSON.stringify({ fitTo: stored }));
       await render();
       expect(window.localStorage.getItem("sceneworks.datasetPromptBatch.fitTo.ds_1")).toBe("");
+      expect(JSON.parse(window.localStorage.getItem("sceneworks.datasetPromptBatch.settings")).fitTo).toBe("");
       await click(button("Describe images"));
       await settle();
       expect(JSON.parse(trainingApi.batchDescribeJobs.mock.calls[0][3].body).fitTo).toBeUndefined();

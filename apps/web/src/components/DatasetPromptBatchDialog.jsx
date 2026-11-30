@@ -8,7 +8,7 @@ import { Modal } from "./Modal.jsx";
 import { GpuSelect } from "./StudioFields.jsx";
 import { RequiredModelsNotice } from "./RequiredModelsNotice.jsx";
 import { DescribePromptPresets } from "./DescribePromptPresets.jsx";
-import { PromptContentOptions } from "./PromptContentOptions.jsx";
+import { PROMPT_CONTENT_OPTIONS, PromptContentOptions } from "./PromptContentOptions.jsx";
 import { QWEN38_MODEL_ID, QWEN38_MODEL_REPO, QWEN38_TIERS } from "../qwen38Utility.js";
 import { useAppContext } from "../context/AppContext.js";
 import { trainingApi } from "../api/trainingResources.js";
@@ -191,6 +191,40 @@ function storeFitTo(datasetId, value) {
     window.localStorage.setItem(fitToKey(datasetId), value);
   } catch {
     // A private window or blocked storage: the choice lasts for this dialog only.
+  }
+}
+
+// Last-used controls belong to the tool, so they also carry over to a different dataset.
+// Keep the older per-dataset Fit to value as a fallback for existing installations.
+const settingsKey = "sceneworks.datasetPromptBatch.settings";
+function storedSettings() {
+  try {
+    const value = JSON.parse(window.localStorage.getItem(settingsKey));
+    if (!value || typeof value !== "object" || Array.isArray(value)) return {};
+    const model = [...DESCRIBE_MODELS, loopDescriber].find((entry) => entry.id === value.modelId);
+    return {
+      modelId: model?.id,
+      tierChoice: model?.tiers?.some(([key]) => key === value.tierChoice) ? value.tierChoice : null,
+      describeGpu: typeof value.describeGpu === "string" ? value.describeGpu : undefined,
+      reviewMode: value.reviewMode === "thorough" ? "thorough" : "fast",
+      fitTo: typeof value.fitTo === "string" ? value.fitTo : undefined,
+      prompt: typeof value.prompt === "string" ? value.prompt : "",
+      followDefault: value.followDefault !== false || typeof value.prompt !== "string",
+      presetId: typeof value.presetId === "string" && value.presetId ? value.presetId : "default",
+      promptExclusions: PROMPT_CONTENT_OPTIONS.map(([key]) => key).filter((key) =>
+        Array.isArray(value.promptExclusions) && value.promptExclusions.includes(key),
+      ),
+    };
+  } catch {
+    return {};
+  }
+}
+
+function storeSettings(settings) {
+  try {
+    window.localStorage.setItem(settingsKey, JSON.stringify(settings));
+  } catch {
+    // Blocked or full storage must not prevent describing images.
   }
 }
 
@@ -498,24 +532,28 @@ export function DatasetPromptBatchDialog({ dataset, dirty = false, renderThumbna
   const datasetItemsRef = useRef(dataset?.items ?? []);
   datasetItemsRef.current = dataset?.items ?? [];
 
-  const [modelId, setModelId] = useState(VISION_CAPTION_MODEL_ID);
-  const [describeGpu, setDescribeGpu] = useState(requestedGpu);
-  const [reviewMode, setReviewMode] = useState("fast");
+  const [remembered] = useState(storedSettings);
+  const [modelId, setModelId] = useState(remembered.modelId ?? VISION_CAPTION_MODEL_ID);
+  const [describeGpu, setDescribeGpu] = useState(
+    gpuOptions.includes(remembered.describeGpu) ? remembered.describeGpu : requestedGpu,
+  );
+  const [reviewMode, setReviewMode] = useState(remembered.reviewMode ?? "fast");
   // The tier chosen for a describer with tiers (null: its default).
-  const [tierChoice, setTierChoice] = useState(null);
-  // SW-7163: the "Fit to" target's catalog id, "" for off. Restored from the newest run.
-  const [fitTo, setFitTo] = useState("");
+  const [tierChoice, setTierChoice] = useState(remembered.tierChoice ?? null);
+  // SW-7163: the "Fit to" target's catalog id, "" for off.
+  const [fitTo, setFitTo] = useState(remembered.fitTo ?? "");
   // Which part of a multi-part condense is running ({ index, total }), or null.
   const [condenseProgress, setCondenseProgress] = useState(null);
   // The terminal status of the last monitored job, so multi-part condensing stops on a failure.
   const lastFinished = useRef(null);
   // Each model's default instruction and limit, by repo: `{ prompt, maxChars }`.
   const [defaults, setDefaults] = useState({});
-  const [prompt, setPrompt] = useState("");
-  const [promptExclusions, setPromptExclusions] = useState([]);
+  const [prompt, setPrompt] = useState(remembered.prompt ?? "");
+  const [promptExclusions, setPromptExclusions] = useState(remembered.promptExclusions ?? []);
+  const [presetId, setPresetId] = useState(remembered.presetId ?? "default");
   // Whether the editor shows the selected model's untouched default, so a model switch swaps it
   // for the other model's default; an edited text stays as typed.
-  const [followDefault, setFollowDefault] = useState(true);
+  const [followDefault, setFollowDefault] = useState(remembered.followDefault ?? true);
   // A failed default load's message, by repo.
   const [promptErrors, setPromptErrors] = useState({});
   const [rows, setRows] = useState([]);
@@ -544,6 +582,14 @@ export function DatasetPromptBatchDialog({ dataset, dirty = false, renderThumbna
   const [monitorError, setMonitorError] = useState("");
   // True until the earlier runs' results are loaded into the table; runs stay blocked meanwhile.
   const [restoring, setRestoring] = useState(true);
+  useEffect(() => {
+    // Save edits immediately, but don't replace a legacy Fit to before history loads.
+    storeSettings({
+      modelId, tierChoice, describeGpu, reviewMode, presetId, promptExclusions,
+      ...(restoring && remembered.fitTo === undefined ? {} : { fitTo }),
+      followDefault, prompt: followDefault ? "" : prompt,
+    });
+  }, [modelId, tierChoice, describeGpu, reviewMode, fitTo, presetId, promptExclusions, followDefault, prompt, restoring, remembered]);
   const monitoringRef = useRef(false);
   // How many of a job's stored items the table already holds, so polling reads only new ones.
   const itemsRead = useRef({ jobId: null, count: 0, provisional: new Set() });
@@ -643,6 +689,7 @@ export function DatasetPromptBatchDialog({ dataset, dirty = false, renderThumbna
 
   function selectPreset(text, { builtin = false } = {}) {
     if (builtin) {
+      setPresetId("default");
       setFollowDefault(true);
       if (defaultPrompt !== null) setPrompt(defaultPrompt);
     } else {
@@ -920,8 +967,8 @@ export function DatasetPromptBatchDialog({ dataset, dirty = false, renderThumbna
         if (signal.aborted) return;
         const restored = restoreDescribeRows(runs, datasetItems);
         setRows(restored);
-        // The dialog keeps the Fit to choice of its newest run.
-        const lastFitTo = storedFitTo(dataset.id) ?? jobsNewestFirst[0]?.payload?.fitTo;
+        // Explicit last-used choices (including Off) win over legacy dataset/job settings.
+        const lastFitTo = remembered.fitTo ?? storedFitTo(dataset.id) ?? jobsNewestFirst[0]?.payload?.fitTo;
         if (typeof lastFitTo === "string") setFitTo(lastFitTo);
         if (active) {
           setReviewMode(active.payload?.reviewMode ?? active.result?.reviewMode ?? "thorough");
@@ -1425,6 +1472,8 @@ export function DatasetPromptBatchDialog({ dataset, dirty = false, renderThumbna
           disabled={busy || defaultPrompt === null}
           model={model.repo}
           onSelect={selectPreset}
+          selectedId={presetId}
+          onSelectedIdChange={setPresetId}
           prompt={prompt}
           token={token}
         />
