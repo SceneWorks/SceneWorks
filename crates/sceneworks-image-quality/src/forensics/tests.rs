@@ -198,6 +198,27 @@ fn fft_resolves_frequencies_in_both_axes() {
 }
 
 #[test]
+fn fft_display_shows_faint_patterns_separately_from_mean_brightness() {
+    let raster = RgbImage::from_fn(16, 16, |x, y| {
+        let base = if x % 2 == 0 { 192 } else { 191 };
+        if y % 2 == 0 {
+            Rgb([base; 3])
+        } else {
+            // This RGB change shifts luma by only 0.004.
+            Rgb([base + 1, base, base - 3])
+        }
+    });
+    let source =
+        ForensicSource::decode(&encode(&DynamicImage::ImageRgb8(raster), ImageFormat::Png))
+            .unwrap();
+    let spectrum = source.diagnostics().unwrap().fft_spectrum;
+    assert_eq!(spectrum.get_pixel(8, 8).0, [242], "mean brightness");
+    assert!(spectrum.get_pixel(8, 0).0[0] >= 32, "faint pattern");
+    assert_eq!(spectrum.get_pixel(0, 8).0, [255], "stronger pattern");
+    assert_eq!(spectrum.get_pixel(3, 4).0, [0], "absent pattern");
+}
+
+#[test]
 fn diagnostic_display_scales_to_source_and_keeps_original_pixels() {
     for (source_size, display_size) in [((2049, 19), (1024, 9)), ((1, 2301), (1, 1024))] {
         let (width, height) = source_size;
