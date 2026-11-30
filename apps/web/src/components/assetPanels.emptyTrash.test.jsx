@@ -64,4 +64,13 @@ describe("emptyTrash desktop-safe confirm (sc-12068)", () => {
     expect(appConfirmMock).not.toHaveBeenCalled();
     expect(purgeAsset).not.toHaveBeenCalled();
   });
+
+  it("reports progress and stops when a purge fails or its fallback is cancelled", async () => {
+    const purgeAsset = vi.fn().mockResolvedValueOnce(true).mockResolvedValueOnce(false);
+    const progress = vi.fn();
+    await emptyTrash([trashed("a"), trashed("b"), trashed("c")], purgeAsset, progress);
+
+    expect(purgeAsset.mock.calls.map(([asset]) => asset.id)).toEqual(["a", "b"]);
+    expect(progress.mock.calls).toEqual([[0, 3], [1, 3]]);
+  });
 });

@@ -4,7 +4,7 @@ import { isImageUpload } from "../uploadFiles.js";
 import React, { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { isAbortError } from "../api.js";
 import { posePreviewUrl } from "../api/media.js";
-import { AssetDetail, AssetGrid, FullscreenPreview, emptyTrash } from "../components/assetPanels.jsx";
+import { AssetDetail, AssetGrid, FullscreenPreview, EmptyTrashButton } from "../components/assetPanels.jsx";
 import { AssetThumbnail } from "../components/assetMedia.jsx";
 import { DatasetAddDialog } from "../components/DatasetAddDialog.jsx";
 import { ModelAvailabilityGate } from "../components/ModelAvailabilityGate.jsx";
@@ -638,14 +638,7 @@ export function PoseLibraryScreen() {
             </button>
           </div>
           {assetMode === "trashcan" ? (
-            <button
-              className="danger-action empty-trash-button"
-              disabled={!trashedInView.length}
-              onClick={() => emptyTrash(trashedInView, purgeAsset)}
-              type="button"
-            >
-              Empty Trash ({trashedInView.length})
-            </button>
+            <EmptyTrashButton assets={trashedInView} purgeAsset={purgeAsset} />
           ) : null}
         </div>
 

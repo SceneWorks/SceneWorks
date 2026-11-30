@@ -112,8 +112,9 @@ export function clampPan(view, stageWidth, stageHeight) {
 // desktop-safe appConfirm (sc-12068) — window.confirm silently no-ops in the Tauri
 // WebView. appConfirm still falls back to window.confirm (or proceeds) when no
 // ConfirmHost is mounted, preserving the "skip the prompt → proceed" behavior in
-// headless/test contexts. Purges sequentially.
-export async function emptyTrash(trashedAssets, purgeAsset) {
+// headless/test contexts. Purges sequentially, stopping when the action reports
+// failure/cancellation with false, and reports progress against the original scope.
+export async function emptyTrash(trashedAssets, purgeAsset, onProgress = () => {}) {
   const items = (trashedAssets ?? []).filter((asset) => asset?.status?.trashed);
   if (!items.length || typeof purgeAsset !== "function") {
     return;
@@ -128,10 +129,49 @@ export async function emptyTrash(trashedAssets, purgeAsset) {
   if (!proceed) {
     return;
   }
-  for (const asset of items) {
-    // Sequential awaits keep state updates predictable.
-    await purgeAsset(asset);
+  onProgress(0, items.length);
+  for (const [index, asset] of items.entries()) {
+    // Stop on failure/cancellation so a later success cannot clear its notice.
+    if (await purgeAsset(asset) === false) return;
+    onProgress(index + 1, items.length);
   }
+}
+
+export function EmptyTrashButton({ assets, purgeAsset }) {
+  const runningRef = React.useRef(false);
+  const [pending, setPending] = React.useState(false);
+  const [progress, setProgress] = React.useState(null);
+  const [error, setError] = React.useState("");
+  async function handleClick() {
+    // Claim synchronously, including while confirmation is open.
+    if (runningRef.current) return;
+    runningRef.current = true;
+    setPending(true);
+    setError("");
+    try {
+      await emptyTrash(assets, purgeAsset, (completed, total) => setProgress({ completed, total }));
+    } catch (err) {
+      setError(err.message);
+    } finally {
+      runningRef.current = false;
+      setPending(false);
+      setProgress(null);
+    }
+  }
+  return (
+    <>
+      <button
+        aria-busy={pending}
+        className="danger-action empty-trash-button"
+        disabled={pending || !assets?.length || typeof purgeAsset !== "function"}
+        onClick={handleClick}
+        type="button"
+      >
+        {progress ? `Emptying Trash (${progress.completed}/${progress.total})` : `Empty Trash (${assets?.length ?? 0})`}
+      </button>
+      {error ? <span role="alert">{error}</span> : null}
+    </>
+  );
 }
 
 // Reopens a saved interleaved document: the asset's file points to the segments

@@ -4,7 +4,7 @@ import { AssetBatchModal, AssetSelectionBar, useAssetBatch } from "../assetBatch
 import { assetMatchesSearch } from "../assetSearch.js";
 import { assetMatchesCharacter, characterAssetIds } from "../characterMembership.js";
 import { AssetPickerField, CharacterImportDialog } from "../components/AssetPicker.jsx";
-import { AssetCard, emptyTrash } from "../components/assetPanels.jsx";
+import { AssetCard, EmptyTrashButton } from "../components/assetPanels.jsx";
 import { AssetMedia } from "../components/assetMedia.jsx";
 import { LikenessBadge } from "../components/LikenessBadge.jsx";
 import { WorkerProgressCard } from "../components/WorkerProgressCard.jsx";
@@ -479,14 +479,7 @@ export function CharacterTest({
           </div>
         ) : null}
         {showOutputs && showingTrash ? (
-          <button
-            className="danger-action empty-trash-button"
-            disabled={!trashedAssets.length}
-            onClick={() => emptyTrash(trashedAssets, purgeAsset)}
-            type="button"
-          >
-            Empty Trash ({trashedAssets.length})
-          </button>
+          <EmptyTrashButton assets={trashedAssets} purgeAsset={purgeAsset} />
         ) : null}
       </div>
       {showOutputs ? (
@@ -1109,14 +1102,7 @@ export function CharacterAssets({
           Import
         </button>
         {showingTrash ? (
-          <button
-            className="danger-action empty-trash-button"
-            disabled={!trashedAssets.length}
-            onClick={() => emptyTrash(trashedAssets, purgeAsset)}
-            type="button"
-          >
-            Empty Trash ({trashedAssets.length})
-          </button>
+          <EmptyTrashButton assets={trashedAssets} purgeAsset={purgeAsset} />
         ) : null}
       </div>
       <div className="toolbar character-asset-search">

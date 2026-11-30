@@ -130,16 +130,22 @@ export function useAssetActions({
           });
           if (!proceed) {
             setError("");
-            return;
+            return false;
           }
           result = await assetsApi.purgePermanently(asset.projectId, asset.id, token, { method: "DELETE" });
         }
-        setAssets((items) => items.filter((item) => item.id !== asset.id));
-        setSelectedAssetId((current) => (current === asset.id ? null : current));
-        setError("");
       } catch (err) {
-        setError(err.message);
+        // A previous purge (or another client) may have already removed this asset.
+        // Drop the stale catalog entry, but keep project/route 404s as failures.
+        if (err.status !== 404 || err.detail !== "Asset not found") {
+          setError(err.message);
+          return false;
+        }
       }
+      setAssets((items) => items.filter((item) => item.id !== asset.id));
+      setSelectedAssetId((current) => (current === asset.id ? null : current));
+      setError("");
+      return true;
     },
     [setAssets, setError, setSelectedAssetId, token],
   );
