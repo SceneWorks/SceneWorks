@@ -9,9 +9,8 @@ import { errorMessage } from "../errorMessage.js";
 // one hands its exact text to the dialog's prompt editor (the built-in flagged, so the editor follows
 // the selected model's default). Save changes updates the selected user preset; Save as new prompt
 // stores the editor's current text under a new name.
-export function DescribePromptPresets({ token, model = "", prompt, disabled = false, onSelect }) {
+export function DescribePromptPresets({ token, model = "", prompt, disabled = false, onSelect, selectedId, onSelectedIdChange }) {
   const [presets, setPresets] = useState([]);
-  const [selectedId, setSelectedId] = useState("default");
   const [name, setName] = useState("");
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState("");
@@ -31,10 +30,15 @@ export function DescribePromptPresets({ token, model = "", prompt, disabled = fa
     return () => controller.abort();
   }, [load]);
 
+  useEffect(() => {
+    // A preset may have been deleted since the tool last opened. Keep any draft text.
+    if (presets.length && !presets.some((preset) => preset.id === selectedId)) onSelectedIdChange("default");
+  }, [presets, selectedId, onSelectedIdChange]);
+
   const selected = presets.find((preset) => preset.id === selectedId) ?? null;
 
   function select(id) {
-    setSelectedId(id);
+    onSelectedIdChange(id);
     setError("");
     setSaved(null);
     const preset = presets.find((entry) => entry.id === id);
@@ -71,7 +75,7 @@ export function DescribePromptPresets({ token, model = "", prompt, disabled = fa
         body: JSON.stringify({ name: name.trim(), prompt }),
       });
       await load();
-      if (created?.id) setSelectedId(created.id);
+      if (created?.id) onSelectedIdChange(created.id);
       setSaved(created);
       setName("");
     } catch (saveError) {
@@ -89,7 +93,7 @@ export function DescribePromptPresets({ token, model = "", prompt, disabled = fa
     try {
       await trainingApi.describePromptPreset(selected.id, token, { method: "DELETE" });
       await load();
-      setSelectedId("default");
+      onSelectedIdChange("default");
     } catch (deleteError) {
       setError(errorMessage(deleteError, "Could not delete the prompt."));
     } finally {
