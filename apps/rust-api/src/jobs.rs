@@ -3787,6 +3787,33 @@ pub(crate) async fn persist_reported_assets(
         model_provenance.as_ref(),
     );
     stamp_vector_workflow_asset_writes(&job.job_type, &job.payload, &job.id, &mut asset_writes);
+    // Read tags from the durable job, so completion/recovery never depends on an open UI.
+    if let Some(tags) = job
+        .payload
+        .get("tags")
+        .filter(|_| matches!(job.job_type, JobType::ImageGenerate | JobType::ImageEdit))
+    {
+        let tags: Vec<String> = serde_json::from_value(tags.clone())
+            .map_err(|_| ApiError::bad_request("Asset tags must be an array of strings"))?;
+        let tags = sceneworks_core::options::asset_tags::normalize_asset_tags(&tags)
+            .map_err(ApiError::bad_request)?;
+        for fact in &mut asset_writes {
+            let is_image = fact.get("type").and_then(Value::as_str).map_or_else(
+                || {
+                    fact.get("mimeType")
+                        .and_then(Value::as_str)
+                        .unwrap_or("image/png")
+                        .starts_with("image/")
+                },
+                |kind| kind == "image",
+            );
+            if is_image {
+                if let Some(object) = fact.as_object_mut() {
+                    object.insert("tags".to_owned(), json!(tags));
+                }
+            }
+        }
+    }
     crate::yue2_jobs::stamp_export_usage_policies(&job.job_type, &job.payload, &mut asset_writes);
     let Some(project_id) = job.project_id.clone() else {
         return Ok(());

@@ -12,6 +12,13 @@ const HIRES_FIX: Predicate = Predicate::All(&[
 pub(crate) const SPECS: &[OptionSpec] = &[
 
     // image
+    OptionSpec::new(
+        "image.tags", "image", "tags", Shape::Strings, DefaultRule::Literal("[]"),
+        IntentClass::Context, "Asset.tags",
+    )
+    .limits(&["crates/sceneworks-options/src/asset_tags.rs: at most 24 tags, 40 bytes per tag; trim, lowercase and deduplicate"])
+    .applies(Predicate::Modality("image"))
+    .ui("Tags for generated images", "list"),
     // apps/rust-api/src/dto.rs:824
     OptionSpec::new(
         "image.projectId",

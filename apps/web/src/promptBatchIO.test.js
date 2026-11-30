@@ -45,6 +45,15 @@ describe("toPromptBatchExport", () => {
 });
 
 describe("import round-trip", () => {
+  it("preserves normalized batch tags and accepts older untagged files", () => {
+    const imported = fromPromptBatchImport(serializePromptBatchExport({
+      ...sampleBatch, tags: [" Portrait ", "portrait", "Reference"],
+    }));
+    expect(imported.tags).toEqual(["portrait", "reference"]);
+    expect(fromPromptBatchImport(sampleBatch)).not.toHaveProperty("tags");
+    expect(() => fromPromptBatchImport({ ...sampleBatch, tags: "portrait" })).toThrow(/array of strings/);
+    expect(() => fromPromptBatchImport({ ...sampleBatch, tags: [42] })).toThrow(/array of strings/);
+  });
   it("export → serialize → import yields the authored core", () => {
     const json = serializePromptBatchExport(sampleBatch);
     const imported = fromPromptBatchImport(json);

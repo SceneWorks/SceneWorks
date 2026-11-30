@@ -8,12 +8,23 @@
 // definitions, and remembered defaults — never server-managed fields (id, scope,
 // manifestPath, timestamps, archived), so an import is always a fresh create.
 
+import { normalizeTagInput } from "./assetTags.js";
+
 export const PROMPT_BATCH_EXPORT_VERSION = 1;
 const EXPORT_MARKER = "sceneworksPromptBatch";
 
 function normalizePrompts(value) {
   if (!Array.isArray(value)) return [];
   return value.filter((entry) => typeof entry === "string");
+}
+
+function batchTags(batch) {
+  if (!("tags" in batch)) return undefined;
+  if (!Array.isArray(batch.tags) || batch.tags.some((tag) => typeof tag !== "string")) {
+    throw new Error("Asset tags must be an array of strings.");
+  }
+  // Normalize individual entries without treating commas inside an imported tag as separators.
+  return [...new Set(batch.tags.map(normalizeTagInput).filter(Boolean))];
 }
 
 function normalizeVariables(value) {
@@ -50,6 +61,8 @@ export function toPromptBatchExport(batch) {
     variables: normalizeVariables(batch?.variables),
   };
   const lastValues = normalizeLastValues(batch?.lastValues);
+  const tags = batchTags(batch ?? {});
+  if (tags?.length) exported.tags = tags;
   if (lastValues) {
     exported.lastValues = lastValues;
   }
@@ -91,6 +104,8 @@ export function fromPromptBatchImport(input) {
     variables: normalizeVariables(data.variables),
   };
   const lastValues = normalizeLastValues(data.lastValues);
+  const tags = batchTags(data);
+  if (tags) payload.tags = tags;
   if (lastValues) {
     payload.lastValues = lastValues;
   }

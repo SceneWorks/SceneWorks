@@ -389,6 +389,13 @@ fn normalize_prompt_batch_for_write(
     validate_prompt_batch_prompts(object.get("prompts"))?;
     validate_prompt_batch_variables(object.get("variables"))?;
     validate_prompt_batch_last_values(object.get("lastValues"))?;
+    if let Some(tags) = object.get("tags") {
+        let tags: Vec<String> = serde_json::from_value(tags.clone())
+            .map_err(|_| ApiError::bad_request("Asset tags must be an array of strings"))?;
+        let tags = sceneworks_core::options::asset_tags::normalize_asset_tags(&tags)
+            .map_err(ApiError::bad_request)?;
+        object.insert("tags".to_owned(), json!(tags));
+    }
     Ok(batch)
 }
 
