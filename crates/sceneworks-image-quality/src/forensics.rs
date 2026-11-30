@@ -161,7 +161,8 @@ pub struct PixelDiagnostics {
     /// High-pass magnitude as the opacity of a white overlay. If resized, the high-pass filter
     /// operates on the reduced raster and can lose fine detail.
     pub residual_overlay: RgbaImage,
-    /// Centered 2D FFT log magnitude of luma, using a fixed intensity scale.
+    /// Centered 2D FFT log magnitude of luma. The center uses a fixed brightness scale, while
+    /// the other frequencies are scaled to show details within this image.
     pub fft_spectrum: GrayImage,
     /// Maximum absolute RGB difference after a quality-90 JPEG round trip, amplified for display.
     /// Available only for decoded JPEG sources. The round trip precedes any display downsampling,
@@ -283,12 +284,30 @@ fn fft_spectrum(image: &RgbImage) -> GrayImage {
     }
 
     let pixels = (width * height) as f64;
-    let max_log = 255.0_f64.ln_1p();
+    let center_max_log = 255.0_f64.ln_1p();
+    // Give the strongest off-center frequency the full display range. Log compression keeps
+    // weaker peaks visible beside a strong one. The floor avoids amplifying FFT roundoff in
+    // a uniform image.
+    let strongest_detail = values[1..]
+        .iter()
+        .map(Complex::norm_sqr)
+        .fold(0.0, f64::max)
+        .sqrt();
+    let detail_range = 1023.0_f64;
+    let detail_gain = detail_range / strongest_detail.max(pixels * 1e-8);
+    let detail_max_log = detail_range.ln_1p();
+
     GrayImage::from_fn(image.width(), image.height(), |x, y| {
         let source_x = (x as usize + width.div_ceil(2)) % width;
         let source_y = (y as usize + height.div_ceil(2)) % height;
-        let magnitude = values[source_y * width + source_x].norm() / pixels;
-        Luma([(255.0 * magnitude.ln_1p() / max_log).round() as u8])
+        let index = source_y * width + source_x;
+        let magnitude = values[index].norm();
+        let brightness = if index == 0 {
+            255.0 * (magnitude / pixels).ln_1p() / center_max_log
+        } else {
+            255.0 * (magnitude * detail_gain).ln_1p() / detail_max_log
+        };
+        Luma([brightness.round() as u8])
     })
 }
 
