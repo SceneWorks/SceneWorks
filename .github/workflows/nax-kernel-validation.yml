@@ -205,8 +205,12 @@ jobs:
 
   cv:
     # Registered manual dispatcher bridge; no ordinary CI can select this suite.
+    # GitHub checks the called workflow's artifact-read permission even when this job is skipped.
     if: ${{ github.event_name == 'workflow_dispatch' && github.repository == 'SceneWorks/SceneWorks' && inputs.suite == 'cv' }}
     uses: ./.github/workflows/cv-provider-validation.yml
+    permissions:
+      contents: read
+      actions: read
     with:
       source_sha: ${{ inputs.source_sha }}
       inference_sha: ${{ inputs.inference_sha }}

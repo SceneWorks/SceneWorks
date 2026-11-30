@@ -3398,8 +3398,15 @@ test("macOS lanes lint every crate they ship, in the configuration they ship it"
   assert.match(manualNax, /python3\.12 -I scripts\/ci\/metal_execution_lock\.py --wait-seconds 2700 --/);
   assert.match(manualNax, /node scripts\/unit-hf-sandbox\.mjs -- cargo test -p sceneworks-worker --test nax_guard/);
   assert.doesNotMatch(manualNax, /--test nax_guard --no-run/);
-  assert.match(mlx, /inputs\.verification_profile == 'nax-kernel-guard'/);
-  assert.match(mlx, /uses: \.\/\.github\/workflows\/nax-kernel-validation\.yml/);
+  const naxCall = workflowJob(mlx, "nax-kernel-validation");
+  assert.match(naxCall, /github\.event_name == 'workflow_dispatch' &&.*inputs\.verification_profile == 'nax-kernel-guard'/);
+  assert.match(naxCall, /uses: \.\/\.github\/workflows\/nax-kernel-validation\.yml/);
+  const cvCall = workflowJob(manualNax, "cv");
+  assert.match(cvCall, /github\.event_name == 'workflow_dispatch' &&.*inputs\.suite == 'cv'/);
+  assert.match(cvCall, /uses: \.\/\.github\/workflows\/cv-provider-validation\.yml/);
+  for (const call of [naxCall, cvCall]) {
+    assert.match(call, /^    permissions:\n      contents: read\n      actions: read\n/m);
+  }
   // Running the command is only half of it — the lane must actually TRIGGER for the
   // crates it now lints. apps/rust-api carries the largest macOS-conditional surface
   // outside the worker and is not covered by the crate paths, so without this path entry the
