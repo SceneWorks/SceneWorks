@@ -6,7 +6,7 @@ and Windows x86-64 libraries support CPU inference. The desktop packager
 extracts the native libraries from the official onnxruntime PyPI wheels
 pinned in apps/desktop/scripts/stage-onnxruntime.py.
 
-See LICENSE for Microsoft's MIT license and ThirdPartyNotices.txt for upstream
+See LICENSE for Microsoft's MIT License and ThirdPartyNotices.txt for upstream
 third-party notices. Upstream: https://github.com/microsoft/onnxruntime
 
 The Windows distribution also includes Microsoft Visual C++ Runtime files
