@@ -1,7 +1,14 @@
 import assert from "node:assert/strict";
 import test from "node:test";
 import { NAG_ROUTES, dispatchPagAcceptanceOptions, pagExitCode, resolvePagConfig } from "./pag-acceptance.mjs";
-import { NAG_DEFAULTS, nagRunSpecs, evaluateNagRuns } from "./nag-acceptance-fixtures.mjs";
+import {
+  NAG_DEFAULTS,
+  assertNagCancellation,
+  evaluateNagRuns,
+  nagRefusalCases,
+  nagRunSpecs,
+  observedNagDenoiseStep,
+} from "./nag-acceptance-fixtures.mjs";
 
 const SHA = "a".repeat(40);
 test("NAG suite selects all required distinct production routes without changing PAG defaults", () => {
@@ -60,4 +67,48 @@ test("NAG evidence refuses changed bypass pixels, fabricated receipts, lost over
   runs = evidence(route);
   runs[3].nagReport = { ...runs[3].nagReport, activeSteps: 0 };
   assert.throws(() => evaluateNagRuns(route, runs), /activeSteps/);
+});
+
+test("NAG refusal probes preserve the valid fixture and independently address each admission rule", () => {
+  const route = NAG_ROUTES.find(({ id }) => id === "nag-krea-raw-t2i");
+  const baseline = { ...route.body, projectId: "owned-project", advanced: { ...route.body.advanced, nag: route.nagOn } };
+  const original = structuredClone(baseline);
+  const byLabel = Object.fromEntries(nagRefusalCases(baseline, "uploaded-image").map(({ label, body }) => [label, body]));
+  const advanced = Object.fromEntries(Object.entries(byLabel).map(([label, body]) => [label, body.advanced]));
+  for (const body of Object.values(byLabel)) {
+    assert.equal(body.projectId, baseline.projectId);
+    assert.equal(body.model, baseline.model);
+    assert.equal(body.mode, "text_to_image");
+  }
+  assert.equal(advanced.phi_out_of_range.nag.phi, 20.0000001);
+  assert.equal(advanced.tau_out_of_range.nag.tau, 0);
+  assert.equal(advanced.alpha_out_of_range.nag.alpha, 1.01);
+  assert.equal(advanced.blank_negative.nag.negativePrompt.trim(), "");
+  assert.equal(advanced.active_cfg.guidanceScale, 3.5);
+  assert.deepEqual(advanced.active_pag.pag, { scale: 1 });
+  assert.equal(advanced.strict_control.controlMode, "canny");
+  assert.equal(advanced.strict_control.controlImage, "uploaded-image");
+  assert.deepEqual(baseline, original);
+});
+
+test("NAG cancellation requires actual in-progress denoising and no published output or receipt", () => {
+  const running = { status: "running", stage: "generating", workerId: "owned-worker", progress: 0.18, message: "Image 1/1 — step 3/32." };
+  assert.deepEqual(observedNagDenoiseStep(running, "owned-worker"), { step: 3, totalSteps: 32, progress: 0.18 });
+  assert.equal(observedNagDenoiseStep(running, "other-worker"), null);
+  assert.equal(observedNagDenoiseStep({ ...running, stage: "loading_model" }, "owned-worker"), null);
+  assert.equal(observedNagDenoiseStep({ ...running, message: "Encoding prompt" }, "owned-worker"), null);
+  assert.equal(observedNagDenoiseStep({ ...running, message: "Image 1/1 — step 32/32." }, "owned-worker"), null);
+
+  const cancellation = {
+    terminal: { ...running, status: "canceled", stage: "canceled", result: { assetIds: [], assetWrites: [] } },
+    resultItems: { items: [], total: 0 },
+    newAssetIds: [],
+    workerId: "owned-worker",
+  };
+  assert.doesNotThrow(() => assertNagCancellation(cancellation));
+  assert.throws(() => assertNagCancellation({ ...cancellation, terminal: running }), /terminal canceled/);
+  assert.throws(() => assertNagCancellation({ ...cancellation, newAssetIds: ["unexpected-image"] }), /persisted an asset/);
+  assert.throws(() => assertNagCancellation({ ...cancellation, resultItems: { total: 1 } }), /returned result items/);
+  const reported = { ...cancellation.terminal, result: { recipe: { rawAdapterSettings: { nagExecutionReport: { activeSteps: 3 } } } } };
+  assert.throws(() => assertNagCancellation({ ...cancellation, terminal: reported }), /fabricated an execution receipt/);
 });

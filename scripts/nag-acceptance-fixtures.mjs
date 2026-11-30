@@ -62,6 +62,53 @@ export function nagRunSpecs(route) {
   return runs;
 }
 
+// Mutate a valid, fully bound fixture one option at a time, so an unrelated admission failure
+// cannot stand in for the NAG refusal under test.
+export function nagRefusalCases(body, controlImage) {
+  const { advanced } = body;
+  const withNag = (edit) => ({ advanced: { ...advanced, nag: { ...advanced.nag, ...edit } } });
+  const withAdvanced = (edit) => ({ advanced: { ...advanced, ...edit } });
+  return [
+    ["phi_out_of_range", withNag({ phi: 20.0000001 }), /nag\.phi/i],
+    ["tau_out_of_range", withNag({ tau: 0 }), /nag\.tau/i],
+    ["alpha_out_of_range", withNag({ alpha: 1.01 }), /nag\.alpha/i],
+    ["blank_negative", withNag({ negativePrompt: "   " }), /nonblank negative prompt/i],
+    ["active_cfg", withAdvanced({ guidanceScale: 3.5 }), /NAG requires CFG off/i],
+    ["active_pag", withAdvanced({ pag: { scale: 1 } }), /NAG cannot be combined with active PAG/i],
+    ["strict_control", withAdvanced({ controlMode: "canny", controlImage }), /NAG is unsupported on dedicated control\/pose routes/i],
+  ].map(([label, patch, detail]) => ({ label, body: { ...body, ...patch }, detail }));
+}
+
+// Native load and prompt preparation also publish progress. Require an actual incomplete
+// denoiser step so a cancellation during setup cannot satisfy this acceptance case.
+export function observedNagDenoiseStep(job, workerId) {
+  if (job.status !== "running" || job.stage !== "generating" || job.workerId !== workerId) return null;
+  const step = /\bstep (\d+)\/(\d+)\b/i.exec(job.message ?? "");
+  if (!step || !(Number(step[1]) > 0 && Number(step[1]) < Number(step[2]))) return null;
+  if (!(Number.isFinite(job.progress) && job.progress > 0 && job.progress < 1)) return null;
+  return { step: Number(step[1]), totalSteps: Number(step[2]), progress: job.progress };
+}
+
+function containsNagReceipt(result) {
+  return result != null && typeof result === "object" &&
+    Object.entries(result).some(([key, value]) =>
+      ((key === "nagExecutionReport" || key === "nag_execution_report") && value != null) ||
+      containsNagReceipt(value));
+}
+
+export function assertNagCancellation({ terminal, resultItems, newAssetIds, workerId }) {
+  assert.equal(terminal?.status, "canceled", "NAG cancellation did not reach terminal canceled");
+  assert.equal(terminal.stage, "canceled");
+  assert.equal(terminal.workerId, workerId, "NAG cancellation ran on a different worker");
+  const result = terminal.result ?? {};
+  for (const key of ["assets", "assetIds", "assetWrites"]) {
+    assert.ok(!(result[key]?.length > 0), `canceled NAG job returned ${key}`);
+  }
+  assert.equal(resultItems?.total, 0, "canceled NAG job returned result items");
+  assert.deepEqual(newAssetIds, [], "canceled NAG job persisted an asset");
+  assert.ok(!containsNagReceipt(result), "canceled NAG job fabricated an execution receipt");
+}
+
 export function assertNagRunEvidence(run, spec, route) {
   assert.equal(run.status, "completed", `${route.id}/${spec.label}: ${run.error ?? "job did not complete"}`);
   assert.ok(run.progress.monotonicProgress, `${route.id}/${spec.label}: progress regressed`);

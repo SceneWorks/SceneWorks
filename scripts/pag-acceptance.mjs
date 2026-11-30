@@ -7,7 +7,15 @@
 // moss_options_json `{"suite":"pag-acceptance", ...}`). Ordinary CI runs only pure-function
 // and static-contract tests in scripts/pag-acceptance.test.mjs.
 import assert from "node:assert/strict";
-import { createNagRoutes, nagRunSpecs, evaluateNagRuns } from "./nag-acceptance-fixtures.mjs";
+import {
+  NAG_CUSTOM,
+  assertNagCancellation,
+  createNagRoutes,
+  evaluateNagRuns,
+  nagRefusalCases,
+  nagRunSpecs,
+  observedNagDenoiseStep,
+} from "./nag-acceptance-fixtures.mjs";
 import { execFile as execFileCallback, spawn } from "node:child_process";
 import { createWriteStream } from "node:fs";
 import { copyFile, cp, mkdir, open, readFile, readdir, realpath, rename, rm, stat, statfs, writeFile } from "node:fs/promises";
@@ -1232,8 +1240,22 @@ async function longOwnedJsonExchange({ endpoint, url, api, controller }, method,
   return result;
 }
 
-async function submitAndVerifyOneJob({ endpoint, apiCtx, projectId, projectPath, workerId, def, plan, refs, runLabel, pagOverride, evidenceDir }) {
+async function cancelAndReadTerminalJob(apiCtx, jobId) {
+  const request = await longOwnedJsonExchange(apiCtx, "POST", `/api/v1/jobs/${jobId}/cancel`, {}, 30_000).catch(() => null);
+  for (let i = 0; i < 60; i++) {
+    const after = await apiCtx.endpoint.call("GET", `/api/v1/jobs/${jobId}`).catch(() => null);
+    if (!after || ["canceled", "failed", "completed", "interrupted"].includes(after.status)) {
+      return { request, terminal: after };
+    }
+    await delay(1000);
+  }
+  return { request, terminal: null };
+}
+
+async function submitAndVerifyOneJob({ endpoint, apiCtx, projectId, projectPath, workerId, def, plan, refs, runLabel, pagOverride, evidenceDir, cancelAfterStep = false }) {
   const body = buildRequestBody(def, plan, projectId, refs, pagOverride);
+  const assetsRoute = `/api/v1/projects/${projectId}/assets`;
+  const priorAssets = cancelAfterStep ? new Set((await endpoint.call("GET", assetsRoute)).map(({ id }) => id)) : null;
   const posted = Date.now();
   let response = await longOwnedJsonExchange(apiCtx, "POST", "/api/v1/image/jobs", body);
   // A newly imported LoRA or freshly started worker publishes its overlay digest claims on the
@@ -1265,16 +1287,24 @@ async function submitAndVerifyOneJob({ endpoint, apiCtx, projectId, projectPath,
       timeoutMinutes,
     });
     if (decision.state === "stop") {
-      await longOwnedJsonExchange(apiCtx, "POST", `/api/v1/jobs/${jobId}/cancel`, {}, 30_000).catch(() => {});
-      for (let i = 0; i < 60; i++) {
-        const after = await endpoint.call("GET", `/api/v1/jobs/${jobId}`).catch(() => null);
-        if (!after || ["canceled", "failed", "completed", "interrupted"].includes(after.status)) break;
-        await delay(1000);
-      }
+      await cancelAndReadTerminalJob(apiCtx, jobId);
       return { label: runLabel, jobId, status: "error", error: decision.reason, diagnostics: jobDiagnostics(current) };
     }
-    if (decision.state === "completed") break;
-    await delay(500);
+    if (decision.state === "completed") {
+      if (cancelAfterStep) return { label: runLabel, jobId, status: "error", error: "Job finished before cancellation observed a denoise step" };
+      break;
+    }
+    const denoise = cancelAfterStep && observedNagDenoiseStep(current, workerId);
+    if (denoise) {
+      const { request, terminal } = await cancelAndReadTerminalJob(apiCtx, jobId);
+      fact(request?.status === 200, `NAG cancellation request failed (${request?.status ?? "no response"})`);
+      const items = await endpoint.call("GET", `/api/v1/jobs/${jobId}/result-items?limit=1`);
+      const newAssetIds = (await endpoint.call("GET", assetsRoute)).map(({ id }) => id).filter((id) => !priorAssets.has(id));
+      assertNagCancellation({ terminal, resultItems: items, newAssetIds, workerId });
+      await waitForIdleWorker(endpoint, workerId);
+      return { label: runLabel, jobId, status: terminal.status, denoise, workerId, workerIdle: true, resultItems: items.total, newAssetIds, hasExecutionReceipt: false };
+    }
+    await delay(cancelAfterStep ? 100 : 500);
   }
   const seconds = Number(((Date.now() - posted) / 1000).toFixed(2));
   // Wait for API asset persistence + library hydration.
@@ -1304,7 +1334,7 @@ async function submitAndVerifyOneJob({ endpoint, apiCtx, projectId, projectPath,
   fact(share && typeof share === "object", `${def.id}/${runLabel}: saved PNG missing sceneworks:workflow iTXt chunk`);
 
   // Also read hydrated library asset to verify GenerationSet recipe round-trip.
-  const libraryAssets = await endpoint.call("GET", `/api/v1/projects/${projectId}/assets`);
+  const libraryAssets = await endpoint.call("GET", assetsRoute);
   const hydrated = Array.isArray(libraryAssets) ? libraryAssets.find((item) => item.id === asset.id) : null;
   const recipe = hydrated?.generationSet?.recipe ?? hydrated?.recipe ?? asset.recipe ?? null;
   const pagReport = recipe?.rawAdapterSettings?.pagExecutionReport ?? null;
@@ -1339,6 +1369,61 @@ async function submitAndVerifyOneJob({ endpoint, apiCtx, projectId, projectPath,
   };
 }
 
+async function waitForIdleWorker(endpoint, workerId) {
+  for (let i = 0; i < 60; i++) {
+    const worker = (await endpoint.call("GET", "/api/v1/workers")).find(({ id }) => id === workerId);
+    if (worker?.status === "idle" && worker.currentJobId == null) return;
+    await delay(1000);
+  }
+  throw new Error("NAG acceptance worker did not return to idle");
+}
+
+async function verifyNagApiRefusals({ endpoint, apiCtx, projectId, workerId, def, plan, refs }) {
+  const jobList = `/api/v1/jobs?projectId=${encodeURIComponent(projectId)}`;
+  const before = (await endpoint.call("GET", jobList)).map(({ id }) => id).sort();
+  const valid = buildRequestBody(def, plan, projectId, refs, def.nagOn);
+  const results = [];
+  for (const refusal of nagRefusalCases(valid, refs.primary)) {
+    const { status, body } = await endpoint.exchange("POST", "/api/v1/image/jobs", refusal.body);
+    if (status >= 200 && status < 300 && typeof body?.id === "string") {
+      await cancelAndReadTerminalJob(apiCtx, body.id);
+    }
+    assert.equal(status, 400, `${refusal.label}: expected NAG admission refusal: ${JSON.stringify(body).slice(0, 320)}`);
+    assert.equal(body?.code, "invalid_generation_option", refusal.label);
+    assert.match(body?.field ?? "", /^advanced\.nag(?:\.|$)/, refusal.label);
+    assert.match(body?.detail ?? "", refusal.detail, refusal.label);
+    assert.equal(body.id, undefined, `${refusal.label}: refusal exposed a job id`);
+    results.push({ label: refusal.label, status, code: body.code, field: body.field, detail: body.detail });
+  }
+  assert.deepEqual((await endpoint.call("GET", jobList)).map(({ id }) => id).sort(), before, "an invalid NAG request reached the queue");
+  await waitForIdleWorker(endpoint, workerId);
+  return results;
+}
+
+async function verifyNagPresetRoundTrip(endpoint, projectId, def) {
+  const route = "/api/v1/recipe-presets";
+  const id = "sw_f388_nag_acceptance";
+  const createDefaults = { guidanceScale: 0, nag: def.nagOn };
+  const updateDefaults = { guidanceScale: 0, nag: { ...def.nagOn, ...NAG_CUSTOM, negativePrompt: "round eyeglasses" } };
+  const created = await endpoint.exchange("POST", route, {
+    id, scope: "project", projectId, name: "SW-F388 NAG Acceptance", model: def.model,
+    workflow: def.body.mode, defaults: createDefaults,
+  });
+  assert.equal(created.status, 201, `NAG preset create: ${JSON.stringify(created.body).slice(0, 320)}`);
+  assert.equal(created.body.id, id);
+  assert.deepEqual(created.body.defaults.nag, createDefaults.nag);
+  const scoped = `${route}/${id}?projectId=${encodeURIComponent(projectId)}&scope=project`;
+  const updated = await endpoint.exchange("PATCH", scoped, { defaults: updateDefaults });
+  assert.equal(updated.status, 200, `NAG preset update: ${JSON.stringify(updated.body).slice(0, 320)}`);
+  assert.deepEqual(updated.body.defaults.nag, updateDefaults.nag);
+  const loaded = await endpoint.call("GET", scoped);
+  assert.equal(loaded.model, def.model);
+  assert.equal(loaded.scope, "project");
+  assert.equal(loaded.defaults.guidanceScale, 0);
+  assert.deepEqual(loaded.defaults.nag, updateDefaults.nag);
+  return { id, scope: loaded.scope, model: loaded.model, createdNag: created.body.defaults.nag, reloadedNag: loaded.defaults.nag };
+}
+
 async function runAcceptance(env, cfg, report, signal) {
   const scratch = path.join(cfg.work, "scratch"), evidence = path.join(cfg.work, "evidence");
   const recorded = JSON.parse(await readFile(path.join(scratch, "build.json"), "utf8"));
@@ -1352,6 +1437,14 @@ async function runAcceptance(env, cfg, report, signal) {
     if (!readyByHub.has(plan.hub)) readyByHub.set(plan.hub, []);
     readyByHub.get(plan.hub).push(plan);
   }
+
+  const lifecycleRoutes = cfg.suite === "nag-acceptance"
+    ? [...readyByHub.values()].flat().filter(({ id }) => {
+      const def = cfg.routeMap[id];
+      return def.mode === "text_to_image" && !def.references && !def.syntheticLora;
+    })
+    : [];
+  const lifecycleRouteId = (lifecycleRoutes.find(({ id }) => id === "nag-krea-raw-t2i") ?? lifecycleRoutes[0])?.id;
 
   for (const [hub, hubPlans] of readyByHub.entries()) {
     if (signal.aborted) break;
@@ -1472,6 +1565,19 @@ async function runAcceptance(env, cfg, report, signal) {
         const stripBuf = ({ buffer: _buf, ...rest }) => rest;
         try {
           if (def.kind.startsWith("nag_")) {
+            if (plan.id === lifecycleRouteId) {
+              const context = { endpoint, apiCtx, projectId: project.id, projectPath, workerId, def, plan, refs };
+              plan.lifecycle = {};
+              plan.lifecycle.refusals = await verifyNagApiRefusals(context);
+              plan.lifecycle.preset = await verifyNagPresetRoundTrip(endpoint, project.id, def);
+              // A single output and a longer step budget give the worker time to observe the
+              // cancel request before decoding. The normal route below proves the worker recovered.
+              const cancelDef = { ...def, body: { ...def.body, advanced: { ...def.body.advanced, steps: 32 } } };
+              plan.lifecycle.cancellation = await submitAndVerifyOneJob({
+                ...context, def: cancelDef, runLabel: "nag_cancel", pagOverride: def.nagOn, cancelAfterStep: true,
+              });
+              fact(plan.lifecycle.cancellation.status === "canceled", plan.lifecycle.cancellation.error);
+            }
             for (const spec of nagRunSpecs(def)) {
               const result = await submitAndVerifyOneJob({ endpoint, apiCtx, projectId: project.id, projectPath, workerId, def, plan, refs, runLabel: spec.label, pagOverride: spec.nag, evidenceDir: pngOutDir });
               plan.runs.push(stripBuf(result));
@@ -1479,6 +1585,9 @@ async function runAcceptance(env, cfg, report, signal) {
               assertCoherentStats(result.stats, `${plan.id}/${spec.label}`);
             }
             const verdict = evaluateNagRuns(def, plan.runs);
+            if (plan.lifecycle) {
+              plan.lifecycle.cancellation.recoveryJobId = plan.runs.find(({ label }) => label === "nag_default").jobId;
+            }
             plan.status = "ran";
             plan.verdict = verdict.verdict;
             plan.verdictReason = verdict.reason;
@@ -1603,6 +1712,12 @@ export function renderPagMarkdown(report) {
   ];
   for (const r of report.routes ?? []) {
     lines.push(`| ${r.id} | ${r.family} | ${r.model}${r.tier ? ` (${r.tier})` : ""} | ${(r.at ?? []).join(",")} | ${r.status} | ${r.verdict ?? "–"} | ${String(r.verdictReason ?? r.skipReason ?? "").replace(/\|/g, "/").slice(0, 320)} |`);
+  }
+  for (const route of report.routes ?? []) {
+    const lifecycle = route.lifecycle;
+    if (!lifecycle) continue;
+    const { cancellation } = lifecycle;
+    lines.push("", `- NAG lifecycle on \`${route.id}\`: ${lifecycle.refusals?.length ?? 0} API refusals, preset ${lifecycle.preset ? "reloaded" : "pending"}, cancel ${cancellation?.status ?? "pending"}${cancellation?.recoveryJobId ? " with a successful recovery render" : ""}.`);
   }
   if (report.fatal) lines.push("", `**Fatal:** ${report.fatal}`);
   return lines.join("\n") + "\n";
