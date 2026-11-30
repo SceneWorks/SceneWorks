@@ -155,13 +155,7 @@ pub(super) fn krea_edit_generate_one(
     preview: gen_core::PreviewSink,
     cancel: &CancelFlag,
     on_progress: &mut dyn FnMut(Progress),
-) -> WorkerResult<(
-    u32,
-    u32,
-    Vec<u8>,
-    Option<gen_core::PagExecutionReport>,
-    Option<gen_core::NagExecutionReport>,
-)> {
+) -> WorkerResult<super::render::GuidedPixels> {
     let mut request = GenerationRequest {
         prompt: prompt.to_owned(),
         negative_prompt,
@@ -190,14 +184,16 @@ pub(super) fn krea_edit_generate_one(
         on_progress,
     )
     .map_err(|error| crate::generation_error("Krea edit generation failed", error))?;
-    let pag = report.pag;
-    let nag = report.nag;
+    let reports = super::render::GuidanceReports {
+        pag: report.pag,
+        nag: report.nag,
+    };
     match report.output {
         Some(GenerationOutput::Images(mut images)) => {
             let image = images.pop().ok_or_else(|| {
                 WorkerError::Engine("Krea edit generator produced no image".to_owned())
             })?;
-            Ok((image.width, image.height, image.pixels, pag, nag))
+            Ok((image.width, image.height, image.pixels, reports))
         }
         _ => Err(WorkerError::Engine(
             "Krea edit generator returned non-image output".to_owned(),
@@ -420,7 +416,7 @@ pub(super) async fn generate_krea_edit_stream(
                         .process_limit_bytes
                         .and_then(crate::generator_cache::apply_request_gpu_memory_limit);
                     let conditioning = build_edit_conditioning(&sources);
-                    let (out_w, out_h, pixels, pag, nag) = krea_edit_generate_one(
+                    let (out_w, out_h, pixels, reports) = krea_edit_generate_one(
                         generator,
                         &sampling_controls,
                         &prompt,
@@ -439,8 +435,7 @@ pub(super) async fn generate_krea_edit_stream(
                         on_progress,
                     )?;
                     let mut facts = crate::JsonObject::new();
-                    super::lane_controls::record_pag_execution_report(&mut facts, pag.as_ref());
-                    super::lane_controls::record_nag_execution_report(&mut facts, nag.as_ref());
+                    reports.record(&mut facts);
                     if !facts.is_empty() {
                         let _ = facts_tx
                             .blocking_send(super::stream::GenEvent::ImageFacts { index, facts });

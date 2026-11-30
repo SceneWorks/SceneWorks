@@ -2518,6 +2518,11 @@ pub(super) async fn generate_checkpoint_plan_stream(
         .loader_base
         .is_some()
         .then(|| (settings.gpu_id.clone(), spec.precision, spec.quantize));
+    type CompletedImage = (
+        GeneratedImage,
+        super::render::GuidanceReports,
+        gen_core::generator::ExecutionIdentity,
+    );
     let generate_one = move |model: &dyn gen_core::Generator,
                              seed: i64,
                              prompt: String,
@@ -2529,14 +2534,7 @@ pub(super) async fn generate_checkpoint_plan_stream(
                              on_progress: &mut dyn FnMut(Progress),
                              negative_prompt: Option<String>,
                              checkpoint_id: &str|
-          -> WorkerResult<
-        Option<(
-            GeneratedImage,
-            Option<gen_core::PagExecutionReport>,
-            Option<gen_core::NagExecutionReport>,
-            gen_core::generator::ExecutionIdentity,
-        )>,
-    > {
+          -> WorkerResult<Option<CompletedImage>> {
         if cancel.is_cancelled() {
             return Ok(None);
         }
@@ -2603,7 +2601,10 @@ pub(super) async fn generate_checkpoint_plan_stream(
             }
         };
         let execution = report.execution;
-        let pag = report.generation.pag;
+        let reports = super::render::GuidanceReports {
+            pag: report.generation.pag,
+            nag: report.generation.nag,
+        };
         match report.generation.output {
             Some(GenerationOutput::Images(mut images)) => {
                 let image = images.pop().ok_or_else(|| {
@@ -2613,8 +2614,7 @@ pub(super) async fn generate_checkpoint_plan_stream(
                 })?;
                 Ok(Some((
                     (seed, image.width, image.height, image.pixels),
-                    pag,
-                    report.generation.nag,
+                    reports,
                     execution,
                 )))
             }
@@ -2662,7 +2662,7 @@ pub(super) async fn generate_checkpoint_plan_stream(
                     let _request_memory_limit = evaluation
                         .process_limit_bytes
                         .and_then(crate::generator_cache::apply_request_gpu_memory_limit);
-                    let Some((generated, pag, nag, execution)) = generate_one(
+                    let Some((generated, reports, execution)) = generate_one(
                         model,
                         seed,
                         prompt,
@@ -2683,8 +2683,7 @@ pub(super) async fn generate_checkpoint_plan_stream(
                         "workerExecutionReport".into(),
                         serde_json::to_value(execution).map_err(WorkerError::Json)?,
                     );
-                    super::lane_controls::record_pag_execution_report(&mut pag_facts, pag.as_ref());
-                    super::lane_controls::record_nag_execution_report(&mut pag_facts, nag.as_ref());
+                    reports.record(&mut pag_facts);
                     if !pag_facts.is_empty() {
                         let _ = facts_tx.blocking_send(GenEvent::ImageFacts {
                             index,
@@ -2721,7 +2720,7 @@ pub(super) async fn generate_checkpoint_plan_stream(
                 tx,
                 work,
                 move |index, (seed, prompt), preview, on_progress| {
-                    let Some((generated, pag, nag, execution)) = generate_one(
+                    let Some((generated, reports, execution)) = generate_one(
                         model,
                         seed,
                         prompt,
@@ -2743,8 +2742,7 @@ pub(super) async fn generate_checkpoint_plan_stream(
                         "workerExecutionReport".into(),
                         serde_json::to_value(execution).map_err(WorkerError::Json)?,
                     );
-                    super::lane_controls::record_pag_execution_report(&mut pag_facts, pag.as_ref());
-                    super::lane_controls::record_nag_execution_report(&mut pag_facts, nag.as_ref());
+                    reports.record(&mut pag_facts);
                     if !pag_facts.is_empty() {
                         let _ = facts_tx.blocking_send(GenEvent::ImageFacts {
                             index,

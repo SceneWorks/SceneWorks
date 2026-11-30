@@ -1323,6 +1323,19 @@ pub(super) fn render_hires_multi_pass_on_surface(
     Ok(final_image)
 }
 
+/// Attention-guidance facts returned by a completed provider image.
+pub(super) struct GuidanceReports {
+    pub(super) pag: Option<gen_core::PagExecutionReport>,
+    pub(super) nag: Option<gen_core::NagExecutionReport>,
+}
+impl GuidanceReports {
+    pub(super) fn record(&self, facts: &mut crate::JsonObject) {
+        lane_controls::record_pag_execution_report(facts, self.pag.as_ref());
+        lane_controls::record_nag_execution_report(facts, self.nag.as_ref());
+    }
+}
+pub(super) type GuidedPixels = (u32, u32, Vec<u8>, GuidanceReports);
+
 /// Both Hires.fix passes inherit the same NAG configuration. Count only completed guided steps.
 pub(super) fn combine_nag_pass_reports(
     base: Option<gen_core::NagExecutionReport>,

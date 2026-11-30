@@ -182,8 +182,7 @@ type BespokeGeneratedOne = (
     u32,
     Vec<u8>,
     gen_core::generator::ExecutionIdentity,
-    Option<gen_core::PagExecutionReport>,
-    Option<gen_core::NagExecutionReport>,
+    super::render::GuidanceReports,
 );
 
 /// Generate one turbo-on-Raw image (plain t2i, no reference/edit conditioning). By default
@@ -236,8 +235,10 @@ fn krea_turbo_on_raw_generate_one(
         on_progress,
     )
     .map_err(|error| crate::generation_error("Krea turbo-on-Raw generation failed", error))?;
-    let pag = completed.generation.pag;
-    let nag = completed.generation.nag;
+    let reports = super::render::GuidanceReports {
+        pag: completed.generation.pag,
+        nag: completed.generation.nag,
+    };
     match completed.generation.output {
         Some(GenerationOutput::Images(mut images)) => {
             let image = images.pop().ok_or_else(|| {
@@ -248,8 +249,7 @@ fn krea_turbo_on_raw_generate_one(
                 image.height,
                 image.pixels,
                 completed.execution,
-                pag,
-                nag,
+                reports,
             ))
         }
         _ => Err(WorkerError::Engine(
@@ -452,7 +452,7 @@ pub(super) async fn generate_krea_turbo_on_raw_stream(
                     );
                     #[cfg(not(target_os = "macos"))]
                     let (memory, context) = (None, None);
-                    let (out_w, out_h, pixels, execution, pag, nag) =
+                    let (out_w, out_h, pixels, execution, reports) =
                         krea_turbo_on_raw_generate_one(
                             generator,
                             &prompt,
@@ -473,8 +473,7 @@ pub(super) async fn generate_krea_turbo_on_raw_stream(
                         "workerExecutionReport".into(),
                         serde_json::to_value(execution).map_err(WorkerError::Json)?,
                     );
-                    super::lane_controls::record_pag_execution_report(&mut facts, pag.as_ref());
-                    super::lane_controls::record_nag_execution_report(&mut facts, nag.as_ref());
+                    reports.record(&mut facts);
                     let _ = tx.blocking_send(super::stream::GenEvent::ImageFacts { index, facts });
                     Ok(Some((seed, out_w, out_h, pixels)))
                 },

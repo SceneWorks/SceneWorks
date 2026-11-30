@@ -1891,21 +1891,13 @@ pub(super) fn krea_imported_pass_request(
     req
 }
 
-type KreaImportedOutput = (
-    u32,
-    u32,
-    Vec<u8>,
-    Option<gen_core::PagExecutionReport>,
-    Option<gen_core::NagExecutionReport>,
-);
-
 fn render_krea_imported_pass(
     generator: &dyn Generator,
     mut request: GenerationRequest,
     plan: Option<&gen_core::RenderPlan>,
     memory_context: Option<&gen_core::MemoryRunContext>,
     on_progress: &mut dyn FnMut(Progress),
-) -> WorkerResult<KreaImportedOutput> {
+) -> WorkerResult<super::render::GuidedPixels> {
     let report = match plan {
         Some(plan) => crate::memory_strategy::generate_with_scope_report_planned(
             generator,
@@ -1924,8 +1916,10 @@ fn render_krea_imported_pass(
     .map_err(|error| {
         crate::generation_error("Krea 2 imported checkpoint generation failed", error)
     })?;
-    let pag = report.pag;
-    let nag = report.nag;
+    let reports = super::render::GuidanceReports {
+        pag: report.pag,
+        nag: report.nag,
+    };
     match report.output {
         Some(GenerationOutput::Images(mut images)) => {
             if plan.is_some() && images.len() != 1 {
@@ -1937,7 +1931,7 @@ fn render_krea_imported_pass(
             let image = images.pop().ok_or_else(|| {
                 WorkerError::Engine("Krea 2 imported checkpoint produced no image".to_owned())
             })?;
-            Ok((image.width, image.height, image.pixels, pag, nag))
+            Ok((image.width, image.height, image.pixels, reports))
         }
         _ => Err(WorkerError::Engine(
             "Krea 2 imported checkpoint returned non-image output".to_owned(),
@@ -2113,7 +2107,7 @@ impl PreparedKreaHires {
         preview: gen_core::PreviewSink,
         cancel: &CancelFlag,
         on_progress: &mut dyn FnMut(Progress),
-    ) -> WorkerResult<KreaImportedOutput> {
+    ) -> WorkerResult<super::render::GuidedPixels> {
         let (base, _) = self.passes();
         let base_context = derive_base_pass_memory_context(
             &evaluation.context,
@@ -2141,7 +2135,7 @@ impl PreparedKreaHires {
         preview: gen_core::PreviewSink,
         cancel: &CancelFlag,
         on_progress: &mut dyn FnMut(Progress),
-    ) -> WorkerResult<KreaImportedOutput> {
+    ) -> WorkerResult<super::render::GuidedPixels> {
         let Self {
             requests,
             plan,
@@ -2166,7 +2160,7 @@ impl PreparedKreaHires {
         let [first_context, refine_context] = contexts;
         let steps = first.steps.unwrap_or(0);
         let refine_steps = refine.steps.unwrap_or(0);
-        let (base_nag, (width, height, pixels, pag, refine_nag)) = drive_hires_passes(
+        let (base_nag, (width, height, pixels, mut reports)) = drive_hires_passes(
             steps,
             refine_steps,
             refine_plan.output_size(),
@@ -2174,7 +2168,7 @@ impl PreparedKreaHires {
             cancel,
             on_progress,
             |progress| {
-                let (width, height, pixels, _, nag) = render_krea_imported_pass(
+                let (width, height, pixels, base_reports) = render_krea_imported_pass(
                     generator,
                     first,
                     Some(first_plan),
@@ -2187,7 +2181,7 @@ impl PreparedKreaHires {
                         height,
                         pixels,
                     },
-                    nag,
+                    base_reports.nag,
                 ))
             },
             |reference, progress| {
@@ -2207,13 +2201,8 @@ impl PreparedKreaHires {
                 )
             },
         )?;
-        Ok((
-            width,
-            height,
-            pixels,
-            pag,
-            super::render::combine_nag_pass_reports(base_nag, refine_nag),
-        ))
+        reports.nag = super::render::combine_nag_pass_reports(base_nag, reports.nag);
+        Ok((width, height, pixels, reports))
     }
 }
 
@@ -2473,7 +2462,7 @@ fn krea_imported_generate_one(
     preview: gen_core::PreviewSink,
     cancel: &CancelFlag,
     on_progress: &mut dyn FnMut(Progress),
-) -> WorkerResult<KreaImportedOutput> {
+) -> WorkerResult<super::render::GuidedPixels> {
     let mut request = krea_imported_pass_request(
         prompt,
         width,
@@ -2595,7 +2584,7 @@ where
                     on_progress,
                 ),
             };
-            let (out_width, out_height, pixels, pag, nag) = match generated {
+            let (out_width, out_height, pixels, reports) = match generated {
                 Ok(image) => image,
                 // A poisoned process keeps its fatal class even when cancellation raced it.
                 Err(error @ WorkerError::ProcessPoisoned(_)) => return Err(error),
@@ -2603,8 +2592,7 @@ where
                 Err(error) => return Err(error),
             };
             let mut facts = crate::JsonObject::new();
-            super::lane_controls::record_pag_execution_report(&mut facts, pag.as_ref());
-            super::lane_controls::record_nag_execution_report(&mut facts, nag.as_ref());
+            reports.record(&mut facts);
             if !facts.is_empty() {
                 let _ = facts_tx.blocking_send(GenEvent::ImageFacts { index, facts });
             }
@@ -3167,7 +3155,7 @@ pub(super) async fn generate_krea_imported_stream(
                             on_progress,
                         ),
                     };
-                    let (out_width, out_height, pixels, pag, nag) = match generated {
+                    let (out_width, out_height, pixels, reports) = match generated {
                         Ok(image) => image,
                         // A poisoned process keeps its fatal class even when cancellation raced it.
                         Err(error @ WorkerError::ProcessPoisoned(_)) => return Err(error),
@@ -3175,8 +3163,7 @@ pub(super) async fn generate_krea_imported_stream(
                         Err(error) => return Err(error),
                     };
                     let mut pag_facts = crate::JsonObject::new();
-                    super::lane_controls::record_pag_execution_report(&mut pag_facts, pag.as_ref());
-                    super::lane_controls::record_nag_execution_report(&mut pag_facts, nag.as_ref());
+                    reports.record(&mut pag_facts);
                     if !pag_facts.is_empty() {
                         let _ = facts_tx.blocking_send(GenEvent::ImageFacts {
                             index,
