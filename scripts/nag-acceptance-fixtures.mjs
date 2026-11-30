@@ -30,25 +30,30 @@ export function createNagRoutes(templates) {
   z.body.prompt = PROMPT;
   const raw = make("krea-raw-g1-t2i", "nag-krea-raw-t2i");
   raw.body.prompt = PROMPT;
+  // Freeze the advertised Raw sampling budget for meaningful image-quality review.
+  // Turbo and Turbo-on-Raw remain at eight steps.
+  raw.body.advanced.steps = 52;
   const edit = make("krea-turbo-edit", "nag-krea-turbo-edit");
   edit.nagOn.negativePrompt = "brown feathers";
   const rawEdit = structuredClone(edit);
   rawEdit.id = "nag-krea-raw-edit";
   rawEdit.model = "krea_2_raw";
   rawEdit.body.model = "krea_2_raw";
-  const img2img = (template, id, model) => {
+  rawEdit.body.advanced.steps = 52;
+  const img2img = (template, id, model, steps = 8) => {
     const route = make(template, id, { references: "img2img_single", mode: "img2img" });
     route.model = model;
     route.body.model = model;
     route.body.prompt = PROMPT;
     route.body.referenceStrength = 0.6;
+    route.body.advanced.steps = steps;
     return route;
   };
   const zLora = make("z-image-turbo-lora", "nag-z-image-turbo-lora");
   zLora.body.prompt = PROMPT;
   return Object.freeze([krea, rawTurbo, z, raw, edit, rawEdit, zLora,
     img2img("krea-turbo-t2i", "nag-krea-turbo-img2img", "krea_2_turbo"),
-    img2img("krea-raw-g1-t2i", "nag-krea-raw-img2img", "krea_2_raw"),
+    img2img("krea-raw-g1-t2i", "nag-krea-raw-img2img", "krea_2_raw", 52),
     img2img("z-image-turbo-t2i", "nag-z-image-turbo-img2img", "z_image_turbo")]);
 }
 
