@@ -43,7 +43,7 @@ apps/rust-api/src/jobs.rs sceneworks_worker::resolve_model_convert_output
 apps/rust-api/src/jobs.rs sceneworks_worker::resolve_training_output_dir_under
 apps/rust-api/src/jobs.rs sceneworks_worker::training_resume_stem
 apps/rust-api/src/jobs.rs sceneworks_worker::write_produced_artifact_receipt
-apps/rust-api/src/lib.rs sceneworks_worker::Settings::try_from_env
+apps/rust-api/src/lib.rs sceneworks_worker::Settings::for_api_utility
 apps/rust-api/src/lib.rs sceneworks_worker::WORKER_ENTRY_STACK_BYTES
 apps/rust-api/src/lib.rs sceneworks_worker::WorkerError
 apps/rust-api/src/lib.rs sceneworks_worker::WorkerResult
@@ -75,6 +75,7 @@ apps/rust-api/src/models/tests/imported_checkpoint_product_surface_tests.rs scen
 apps/rust-api/src/models/tests/imported_checkpoint_product_surface_tests.rs sceneworks_worker::minimax_h3_import_fixture::stage_managed_minimax_h3_import_source
 apps/rust-api/src/models/tests/minimax_h3_import_declaration_tests.rs sceneworks_worker::minimax_h3_import_fixture::captured_component_context
 apps/rust-api/src/portable_admission.rs sceneworks_worker::ProducedArtifactReceipt
+apps/rust-api/src/portable_admission.rs sceneworks_worker::api_utility_supports_image_analysis
 apps/rust-api/src/portable_admission.rs sceneworks_worker::verify_produced_artifact_receipt
 apps/rust-api/src/portable_routes.rs sceneworks_worker::portable_trainer_engine_id_for
 apps/rust-api/src/saved_voices.rs sceneworks_worker::voice_register
