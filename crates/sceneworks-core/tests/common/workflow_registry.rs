@@ -519,8 +519,8 @@ pub const WORKFLOW_WRITE_SEAMS: &[WorkflowWriteSeam] = &[
     },
     WorkflowWriteSeam {
         path: "crates/sceneworks-worker/src/image_jobs.rs",
-        function: "attach_pag_report_to_share",
-        lane: "POST /api/v1/image/jobs — helper attaching sanitized `pagExecutionReport` onto an existing share",
+        function: "attach_render_reports_to_share",
+        lane: "POST /api/v1/image/jobs — sanitized per-output render facts on the existing share",
         disposition: SeamDisposition::Inert(
             "Mutates `share.advanced` on an envelope already constructed and written by \
              `write_image_asset` and `upscaled_workflow_share`; it constructs and writes no \
