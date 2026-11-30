@@ -36,11 +36,12 @@ export const WORKFLOW_SHARE_DOC_URL = `${PRODUCER_URL}/blob/main/docs/workflow-s
 // sharing — so it is a declared list rather than a sentence, and
 // `the_settings_copy_names_exactly_the_path_exempt_prose_fields` in
 // `crates/sceneworks-core/tests/workflow_share_doc.rs` pins the left column against the
-// `prose-fields` table of docs/workflow-share-envelope.md, in both directions. A seventh prose
+// `prose-fields` table of docs/workflow-share-envelope.md, in both directions. A new prose
 // field added to the sanitizer fails this file, not just the doc.
 export const EMBEDDED_PROSE_FIELDS = Object.freeze([
   ["prompt", "the prompt"],
   ["negativePrompt", "the negative prompt"],
+  ["advanced.nag.negativePrompt", "the separate negative prompt for Normalized Attention Guidance"],
   ["advanced.stylePrompt", "the style prompt"],
   ["advanced.appearancePrompt", "the prompt before appearance recipes"],
   ["advanced.appearancePromptBatch[]", "the batch prompts before appearance recipes"],
@@ -141,7 +142,6 @@ export const WORKFLOW_FIELDS_IN_FILE = Object.freeze([
   ["advanced.appearancePromptBatch", L_PROSE],
   ["advanced.appearancePrompt", L_PROSE],
   ["advanced.appearanceNegativePrompt", L_PROSE],
-  ["advanced.nag.negativePrompt", L_PROSE],
   ["prompt", L_PROSE],
   ["negativePrompt", L_PROSE],
   ["advanced.stylePrompt", L_PROSE],
