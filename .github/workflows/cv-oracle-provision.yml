@@ -31,7 +31,7 @@ permissions:
   contents: read
 jobs:
   produce:
-    runs-on: [self-hosted, macOS, ARM64, rw-starvector, real-weights]
+    runs-on: ${{ fromJSON('["self-hosted","macOS","ARM64","rw-starvector","real-weights","cv-validation"]') }}
     timeout-minutes: 35
     concurrency:
       group: cv-oracle-${{ github.run_id }}-${{ github.run_attempt }}

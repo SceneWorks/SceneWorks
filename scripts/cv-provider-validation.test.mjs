@@ -75,6 +75,42 @@ test('workflow has only manual triggers and preserves native execution guards',a
   assert.match(controller,/ignoredTestRegistration/);
 });
 
+test('branch-controlled CV Mac jobs and the reusable oracle select the non-signing runner', async () => {
+  const readWorkflow = (file) => readFile(new URL(`../.github/workflows/${file}`, import.meta.url), 'utf8');
+  const [workflow, oracle] = await Promise.all([
+    readWorkflow('cv-provider-validation.yml'), readWorkflow('cv-oracle-provision.yml'),
+  ]);
+  const jobs = (text) => Object.fromEntries(
+    [...text.matchAll(/^  ([a-z0-9-]+):\n([\s\S]*?)(?=^  [a-z0-9-]+:\s*$|(?![\s\S]))/gm)].map(
+      ([, name, body]) => [name, body],
+    ),
+  );
+  const providerJobs = jobs(workflow.slice(workflow.indexOf('\njobs:')));
+  const oracleJobs = jobs(oracle.slice(oracle.indexOf('\njobs:')));
+  const labels = (job) => {
+    const scheduler = job.slice(0, job.indexOf('    steps:'));
+    const selectors = [...scheduler.matchAll(/\["self-hosted","macOS","ARM64"[^\]\n]*\]/g)].map(([text]) => JSON.parse(text));
+    assert.equal(selectors.length, 1);
+    assert.ok(selectors[0].includes('cv-validation'));
+    assert.ok(!selectors[0].includes('signing'));
+    return selectors[0];
+  };
+  for (const name of ['validate', 'image-analysis-artic', 'image-analysis-precision', 'macos-package', 'macos-installed']) {
+    labels(providerJobs[name]);
+  }
+  for (const job of [providerJobs.validate, oracleJobs.produce]) {
+    assert.ok(labels(job).includes('rw-starvector'));
+    assert.ok(labels(job).includes('real-weights'));
+  }
+  assert.match(providerJobs.oracle, /uses: \.\/\.github\/workflows\/cv-oracle-provision.yml/);
+  assert.doesNotMatch(workflow, /SCENEWORKS_MACOS_PACKAGE_RUNNER_LABEL|"signing"/);
+  assert.match(providerJobs['image-analysis-artic'], /--artic-cache "\$cache"/);
+  assert.match(providerJobs['image-analysis-precision'], /"host":"validation"/);
+  assert.doesNotMatch(providerJobs['image-analysis-precision'], /Apple M5 Max|"host":"primary"/);
+  assert.match(providerJobs['macos-installed'], /seal\.py verify "\$INSTALLED_ROOT"/);
+  assert.doesNotMatch(providerJobs['macos-installed'], /seal\.py sign|APPLE_API_KEY/);
+});
+
 test('provisioning requires pinned fixtures, runtime extraction and independent oracle provenance',async()=>{
   const pins=JSON.parse(await readFile(new URL('./cv-fixture-manifest.json',import.meta.url),'utf8'));
   const selected=[...pins.models.filter(item=>item.backends.includes('mlx')),pins.photo];

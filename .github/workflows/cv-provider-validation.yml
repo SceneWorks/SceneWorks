@@ -85,7 +85,7 @@ jobs:
   validate:
     needs: oracle
     if: ${{ (inputs.backend == 'mlx' || inputs.backend == 'cuda') && !cancelled() && (needs.oracle.result == 'success' || needs.oracle.result == 'skipped') }}
-    runs-on: ${{ inputs.backend == 'mlx' && fromJSON('["self-hosted","macOS","ARM64","rw-starvector","real-weights"]') || fromJSON('["self-hosted","Windows","X64","cuda","real-weights"]') }}
+    runs-on: ${{ inputs.backend == 'mlx' && fromJSON('["self-hosted","macOS","ARM64","rw-starvector","real-weights","cv-validation"]') || fromJSON('["self-hosted","Windows","X64","cuda","real-weights"]') }}
     timeout-minutes: 180
     concurrency:
       # Distinct dispatches remain queued; shared physical leases own execution.
@@ -207,7 +207,7 @@ jobs:
 
   image-analysis-artic:
     if: ${{ github.event_name == 'workflow_dispatch' && inputs.backend == 'image-analysis-cpu' && (inputs.analysis_profile == 'qualification' || inputs.analysis_profile == 'confirmation' || inputs.analysis_profile == 'robust-confirmation') }}
-    runs-on: ${{ inputs.analysis_artic_cache_task != '' && fromJSON('["self-hosted","macOS","ARM64","nax","signing"]') || fromJSON('["self-hosted","macOS","ARM64","nax"]') }}
+    runs-on: ${{ fromJSON('["self-hosted","macOS","ARM64","nax","cv-validation"]') }}
     timeout-minutes: 12
     concurrency:
       group: cv-qualification-artic-iiif
@@ -593,10 +593,10 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        include: ${{ fromJSON(inputs.backend == 'image-analysis-arm-kernels' && '[{"host":"m1","machine":"arm64","labels":["macos-15"]},{"host":"primary","machine":"arm64","labels":["self-hosted","macOS","ARM64","nax","signing"]}]' || '[{"host":"x86_64","machine":"x86_64","labels":["ubuntu-24.04"]},{"host":"arm64","machine":"arm64","labels":["macos-15"]}]') }}
+        include: ${{ fromJSON(inputs.backend == 'image-analysis-arm-kernels' && '[{"host":"m1","machine":"arm64","labels":["macos-15"]},{"host":"validation","machine":"arm64","labels":["self-hosted","macOS","ARM64","nax","cv-validation"]}]' || '[{"host":"x86_64","machine":"x86_64","labels":["ubuntu-24.04"]},{"host":"arm64","machine":"arm64","labels":["macos-15"]}]') }}
     runs-on: ${{ matrix.labels }}
     concurrency:
-      group: ${{ matrix.host == 'primary' && 'native-image-analysis-macos-console' || format('precision-{0}-{1}', github.run_id, matrix.host) }}
+      group: ${{ matrix.host == 'validation' && 'native-image-analysis-macos-console' || format('precision-{0}-{1}', github.run_id, matrix.host) }}
       cancel-in-progress: false
     timeout-minutes: 25
     env:
@@ -645,11 +645,11 @@ jobs:
           merge-multiple: true
           path: ${{ env.PRECISION_ROOT }}/package
       - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
-        if: ${{ matrix.host != 'primary' }}
+        if: ${{ matrix.host != 'validation' }}
         with:
           python-version: "3.12"
-      - name: Select native Python on the primary Mac
-        if: ${{ matrix.host == 'primary' }}
+      - name: Select native Python on the validation Mac
+        if: ${{ matrix.host == 'validation' }}
         run: PATH="/opt/homebrew/bin:/usr/local/bin:$PATH" bash scripts/select-cv-python.sh
       - name: Isolate the Python environment
         run: |
@@ -661,9 +661,8 @@ jobs:
           TARGET: ${{ matrix.host }}
         run: |
           test "$(uname -m)" = "$EXPECTED_MACHINE"
-          if [[ "$TARGET" == primary ]]; then
-            test "$RUNNER_NAME" = nax-macos
-            test "$(/usr/sbin/sysctl -n machdep.cpu.brand_string)" = "Apple M5 Max"
+          if [[ "$TARGET" == validation ]]; then
+            printf 'Validation runner: %s (%s)\n' "$RUNNER_NAME" "$(/usr/sbin/sysctl -n machdep.cpu.brand_string)"
           elif [[ "$TARGET" == m1 ]]; then
             [[ "$(/usr/sbin/sysctl -n machdep.cpu.brand_string)" == "Apple M1"* ]]
           fi
@@ -763,12 +762,8 @@ jobs:
 
   macos-package:
     if: ${{ github.event_name == 'workflow_dispatch' && github.repository == 'SceneWorks/SceneWorks' && inputs.backend == 'macos-package' }}
-    # Compiles and packages only. Do not require GPU or release-signing labels.
-    runs-on:
-      - self-hosted
-      - macOS
-      - ARM64
-      - "${{ vars.SCENEWORKS_MACOS_PACKAGE_RUNNER_LABEL || 'nax' }}"
+    # Branch builds run on the validation Mac, which has no release credentials.
+    runs-on: ${{ fromJSON('["self-hosted","macOS","ARM64","nax","cv-validation"]') }}
     timeout-minutes: 180
     env:
       CARGO_BUILD_JOBS: "2"
@@ -987,9 +982,8 @@ jobs:
 
   macos-installed:
     if: ${{ github.event_name == 'workflow_dispatch' && github.repository == 'SceneWorks/SceneWorks' && inputs.backend == 'macos-installed' }}
-    # Use the primary console runner for interactive WKWebView. The placement
-    # label selects the existing host. The job receives no release secrets.
-    runs-on: ${{ fromJSON('["self-hosted","macOS","ARM64","nax","signing"]') }}
+    # Interactive WKWebView runs on the validation Mac with an externally sealed app.
+    runs-on: ${{ fromJSON('["self-hosted","macOS","ARM64","nax","cv-validation"]') }}
     permissions:
       actions: read
       contents: read
@@ -1051,11 +1045,11 @@ jobs:
           set -euo pipefail
           node scripts/image_analysis/installed-inputs.mjs preflight
           "$CV_NATIVE_PYTHON" -B scripts/image_analysis/macos-installed/witness.py prepare "$INSTALLED_ROOT"
-      - name: Verify the console-signed candidate
+      - name: Verify the externally sealed candidate
         if: ${{ !inputs.build_only }}
         run: |
           set -euo pipefail
-          echo "Awaiting the console's Developer ID seal for $INSTALLED_ROOT"
+          echo "Awaiting the independently approved Developer ID app in $INSTALLED_ROOT/macos-team-app"
           touch "$INSTALLED_ROOT/ready-to-seal"
           for ((i=0; i<240; i++)); do
             if [ -f "$INSTALLED_ROOT/macos-team-app/seal.json" ]; then
@@ -1064,7 +1058,7 @@ jobs:
             sleep 1
           done
           if [ ! -s "$INSTALLED_ROOT/macos-team-app/seal.json" ]; then
-            echo "::error::The console did not complete the Developer ID seal."
+            echo "::error::The externally sealed copy did not arrive."
             exit 1
           fi
           "$CV_NATIVE_PYTHON" -I -B scripts/image_analysis/macos-installed/seal.py verify "$INSTALLED_ROOT" \

@@ -110,6 +110,15 @@ test("package reuse rejects missing files, overflow, rename, truncated patch and
   }
 });
 
+test("the CV runner isolation files preserve packages and exclude the release workflow", async () => {
+  const paths = [".github/workflows/cv-oracle-provision.yml", "scripts/cv-provider-validation.test.mjs"];
+  const files = paths.map(filename => ({ ...modifiedFile, filename }));
+  const compare = (files) => async () => ({ ...comparison(), files });
+  assert.deepEqual(await packageChanges(revision, dispatchSha, compare(files)), paths);
+  const release = { ...modifiedFile, filename: ".github/workflows/release.yml" };
+  await assert.rejects(packageChanges(revision, dispatchSha, compare([release])));
+});
+
 test("package reuse accepts only the named new macOS witness files", async () => {
   const filename = "scripts/image_analysis/macos-installed/witness.py";
   const added = { filename, status: "added", additions: 1, deletions: 0, patch: "@@ -0,0 +1 @@\n+test" };

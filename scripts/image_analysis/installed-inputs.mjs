@@ -55,6 +55,7 @@ const newEvidenceFiles = new Set([
 const witnessFiles = new Set([
   ...newEvidenceFiles,
   ".github/workflows/cv-provider-validation.yml",
+  ".github/workflows/cv-oracle-provision.yml",
   "apps/desktop/scripts/check-installed-cpu-startup.mjs",
   "apps/desktop/scripts/check-installed-image-analysis.mjs",
   "apps/desktop/scripts/check-installed-image-analysis-windows.ps1",
@@ -62,6 +63,7 @@ const witnessFiles = new Set([
   "scripts/image_analysis/installed-inputs.test.mjs",
   "scripts/image_analysis/installed.md",
   "scripts/platform-review-contracts.test.mjs",
+  "scripts/cv-provider-validation.test.mjs",
 ]);
 
 export async function packageChanges(packageSha, sourceSha, readRepository) {

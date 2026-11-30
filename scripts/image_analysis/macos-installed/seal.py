@@ -1,4 +1,4 @@
-"""Reseal an independently authenticated macOS package for installed acceptance."""
+"""Verify a prepared Developer ID copy against the authenticated macOS package."""
 
 import argparse
 import hashlib
@@ -197,43 +197,6 @@ def compare(original, signed, archive_sha):
             "originalTreeSha256": tree_sha(before), "signedTreeSha256": tree_sha(after), "code": report}
 
 
-def sign(root, archive_sha):
-    require(re.fullmatch(r"[0-9a-f]{64}", archive_sha), "expected independently verified ZIP SHA-256")
-    destination = root / "macos-team-app"
-    require(not os.path.lexists(destination), "macos-team-app already exists")
-    # No runner-controlled bundle, path, executable or metadata may be passed to
-    # the private-key operation. Sign only the snapshot inside our private temp.
-    with tempfile.TemporaryDirectory(prefix="sceneworks-acceptance-seal-") as work:
-        private = Path(work)
-        archive = private / ZIP
-        shutil.copyfile(root / "macos-package" / ZIP, archive)
-        require(file_sha(archive) == archive_sha, "authenticated archive SHA-256 mismatch")
-        original = extract_archive(archive, private / "source")
-        codesign("--verify", "--deep", "--strict", original)
-        source_rows = inventory(original)
-        require(source_rows == inventory(root / "macos-app" / APP), "prepared app differs from archive")
-        staged = private / "signed" / APP
-        shutil.copytree(original, staged)
-        for name in CODE:
-            entitlements = ENTITLEMENTS if name in (API, DESKTOP) else {}
-            signature_info(original if name == DESKTOP else original / name, False, entitlements)
-        for name in CODE:
-            target = staged if name == DESKTOP else staged / name
-            codesign("--force", "--sign", IDENTITY, "--timestamp", "--options", "runtime",
-                     "--preserve-metadata=identifier,entitlements,runtime", target)
-        receipt = compare(original, staged, archive_sha)
-        # Publish both the app and the completion marker in one final rename.
-        # A failed copy or verification leaves the run ready for a safe retry.
-        with tempfile.TemporaryDirectory(prefix=".macos-team-app-", dir=root) as staging:
-            ready = Path(staging) / "ready"
-            ready.mkdir(mode=0o700)
-            shutil.copytree(staged, ready / APP)
-            require(inventory(ready / APP) == inventory(staged), "failed to copy the signed app")
-            (ready / "seal.json").write_text(json.dumps(receipt, sort_keys=True) + "\n")
-            ready.rename(destination)
-        return receipt
-
-
 def verify(root):
     package = root / "macos-package"
     parts = (package / "SHA256SUMS").read_text().split()
@@ -255,13 +218,10 @@ def verify(root):
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     commands = parser.add_subparsers(dest="command", required=True)
-    signer = commands.add_parser("sign")
-    signer.add_argument("root", type=Path)
-    signer.add_argument("--archive-sha256", required=True)
     commands.add_parser("verify").add_argument("root", type=Path)
     args = parser.parse_args()
     try:
-        receipt = sign(args.root, args.archive_sha256) if args.command == "sign" else verify(args.root)
+        receipt = verify(args.root)
         print(json.dumps(receipt, sort_keys=True))
     except (OSError, ValueError, KeyError, struct.error, subprocess.SubprocessError, zipfile.BadZipFile) as e:
         sys.exit(str(e))

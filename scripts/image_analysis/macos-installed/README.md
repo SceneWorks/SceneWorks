@@ -4,17 +4,54 @@ Use the existing `macos-package` manual run to build the ad-hoc app. The package
 
 The `installed_inputs` JSON requires `macos` with the package **artifact ID**, and the same `e4`, `e4Sha`, `e4Digest`, `fixture`, `fixtureSha`, and `fixtureDigest` fields as the Windows/Linux lane. Use the `sha256:` prefix on archive digests. The job checks producer identity, Actions digests, the E4 point targets, the frozen model files, the app signature, and the actual Metal and ONNX Runtime resources. With `build_only=true` it ends after cache staging and a native startup and network rehearsal.
 
-For approved scoring, set `build_only=false` and use the primary macOS console runner. The existing `signing` label places the job there. GitHub grants the job read-only permissions and injects no release secrets. The job needs a logged-in graphical session and an already authorized Accessibility context. Hardened library validation requires the worker and its ONNX Runtime library to carry the same Developer ID team. The ad-hoc package supports the startup rehearsal.
+The provider workflow and its oracle use the fixed `cv-validation` label for branch-controlled native Mac jobs. It is assigned to the secondary Mac, org runner `nax-macos-2` (registration 5281). Keep the label exclusive to hosts without production signing or notarization material. Build-only uses the ad-hoc package for the startup rehearsal. Approved scoring uses `build_only=false` and a logged-in validation console. Hardened loading requires the worker and ONNX Runtime to carry the same Developer ID team.
 
-Use the absolute runner-owned `cv-macos-installed-<run>-<attempt>` directory as `RUN_ROOT`. Verify the Actions artifact archive against the digest from its authenticated API metadata, then read `APP_ZIP_SHA256` from its `SHA256SUMS`. After the job authenticates the package and writes `ready-to-seal`, run the following command from the trusted console and reviewed checkout using the existing SceneWorks Developer ID key:
+### Prepare the sealed package separately
+
+Independently approve the exact package source and obtain the unsigned archive from the successful `macos-package` run at that commit. Verify the outer Actions artifact archive against its authenticated API digest. Verify the inner app ZIP against the artifact's `SHA256SUMS` and retain that digest as `APP_ZIP_SHA256`. Transfer only the approved unsigned ZIP to the signing host. Treat the validation runner's job directory as separate from the signing host.
+
+From the signing host's trusted repository, use the immutable, reviewed signer from commit `569ad9b6a7ddec94e2b9dd0196be5c962eabad02`. Its SHA-256 is pinned below. `TRUSTED_REPO` is a trusted local clone containing that Git object. `APP_ZIP` points to the independently approved archive on the signing host. These commands read the pinned blob and prepare a private input snapshot without checking out or executing the dispatch ref.
 
 ```sh
-python3.12 -I -B scripts/image_analysis/macos-installed/seal.py sign "$RUN_ROOT" --archive-sha256 "$APP_ZIP_SHA256"
+set -eu
+seal_work="$(mktemp -d -t sceneworks-validation-seal)"
+mkdir "$seal_work/macos-package"
+cp "$APP_ZIP" "$seal_work/macos-package/SceneWorks-macos-arm64.zip"
+git -C "$TRUSTED_REPO" show \
+  569ad9b6a7ddec94e2b9dd0196be5c962eabad02:scripts/image_analysis/macos-installed/seal.py > "$seal_work/signer.py"
+printf '%s  %s\n' e3e4577715c0d2a04909c65d83af59c5b10295fedae07cc6ab0e5e0d10ccbc53 \
+  "$seal_work/signer.py" | shasum -a 256 -c -
+printf '%s  %s\n' "$APP_ZIP_SHA256" "$seal_work/macos-package/SceneWorks-macos-arm64.zip" | shasum -a 256 -c -
+python3.12 -I -B - "$seal_work/signer.py" "$seal_work" "$APP_ZIP_SHA256" <<'PYTHON'
+from pathlib import Path
+from runpy import run_path
+import sys
+
+signer = run_path(sys.argv[1])
+root = Path(sys.argv[2])
+archive = root / "macos-package" / signer["ZIP"]
+if signer["file_sha"](archive) != sys.argv[3]:
+    raise SystemExit("Approved app ZIP checksum mismatch")
+signer["extract_archive"](archive, root / "macos-app")
+signer["sign"](root, sys.argv[3])
+PYTHON
 ```
 
-The job verifies the resulting side-by-side copy against the authenticated ad-hoc app and retains the signing verification receipt. The signed copy carries the same executable code, resources and hardened entitlements. The launcher checks that copy's tree digest and Developer ID requirement before using it for the two isolated launches.
+Transfer only the generated `macos-team-app` directory containing `SceneWorks.app` and `seal.json` to the validation console. Wait for the job's `ready-to-seal` marker in its absolute run-specific `RUN_ROOT`. On that console, set `SEALED_COPY` to the transferred directory and stage it atomically.
 
-If the Actions service lacks direct Accessibility trust, set `installed_inputs.macosAxBroker` to `true` before dispatch. From the trusted console and reviewed checkout, start this command against the exact run and attempt shown by Actions:
+```sh
+set -eu
+test -f "$RUN_ROOT/ready-to-seal"
+test ! -e "$RUN_ROOT/macos-team-app"
+handoff="$(mktemp -d "$RUN_ROOT/.sealed-app.XXXXXX")"
+/usr/bin/ditto "$SEALED_COPY" "$handoff/macos-team-app"
+mv "$handoff/macos-team-app" "$RUN_ROOT/macos-team-app"
+rmdir "$handoff"
+```
+
+The job's verifier checks the external copy against the authenticated ad-hoc package, including its Developer ID team, executable payloads, resources and hardened entitlements. The launcher verifies the sealed tree digest again. The prior signed proof ran on the M5 Max before this routing change. [Signed installed acceptance run](https://github.com/SceneWorks/SceneWorks/actions/runs/46323046159).
+
+For full UI acceptance, work from the validation host’s console. If the Actions service lacks direct Accessibility trust, set `installed_inputs.macosAxBroker` to `true` before dispatch. From the trusted console and reviewed checkout, start this command against the exact run and attempt shown by Actions:
 
 ```sh
 python3.12 -B scripts/image_analysis/macos-installed/ax_broker.py "$RUN_ROOT"
@@ -39,6 +76,6 @@ The retained artifact includes the producer and package receipts, accessibility 
 
 ## Local API score diagnostic
 
-Set `installed_inputs.macosScoreProbe` to `true` with `build_only=false` to measure the qualified fixtures through the exact Developer ID–sealed app's loopback API. The same package, qualification, fixture, model and offline checks apply. Complete the console seal as usual. Skip the Accessibility broker and UI actions for this mode.
+Set `installed_inputs.macosScoreProbe` to `true` with `build_only=false` to measure the qualified fixtures through the exact Developer ID–sealed app's loopback API. The same package, qualification, fixture, model and offline checks apply. Transfer the independently sealed copy as above. Skip the Accessibility broker and UI actions for this mode.
 
 The diagnostic submits the two seeded catalog assets with the normal image-analysis route and verifies each recorded source SHA-256 and CPU worker assignment. Use `macos-score-probe.json` for actual scores, expected values, signed and absolute deltas, bands and diagnostic comparisons. The per-source `score-probe-*.json` receipts and PNGs are retained as well. `allFixtureParity` reports whether both results meet the frozen fixture references. The job's success means the measurements completed. Full installed UI acceptance still requires the four-flow witness and its `image-analysis.json`.
