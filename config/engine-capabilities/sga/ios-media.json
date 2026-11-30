@@ -193,6 +193,54 @@
       "features": [
         {
           "applicable": true,
+          "class": "equivalent",
+          "feature_id": "bounded_decode",
+          "hook_points": [
+            "phase_transition"
+          ],
+          "memory_effect": {
+            "extra_resident_weight_bytes": 0,
+            "introduces_denoise_phase_boundary": false,
+            "introduces_pass_boundary": false,
+            "retains_single_pass_schedule": true,
+            "transition_residency": "none"
+          },
+          "parameter_schema": {
+            "overlap": {
+              "default": 0,
+              "max": 4095,
+              "min": 0,
+              "required": true,
+              "type": "integer_range"
+            },
+            "tile_edge": {
+              "default": 512,
+              "max": 4096,
+              "min": 8,
+              "required": true,
+              "type": "integer_range"
+            },
+            "version": 1
+          },
+          "reasons": [],
+          "relations": {
+            "after": [
+              "hires_fix"
+            ],
+            "before": [
+              "trajectory_observer"
+            ],
+            "conflicts_with_axes": [],
+            "conflicts_with_features": [],
+            "requires_capabilities": [
+              "tiling_law"
+            ],
+            "requires_features": []
+          },
+          "version": 1
+        },
+        {
+          "applicable": true,
           "class": "recipe",
           "feature_id": "hires_fix",
           "hook_points": [
@@ -488,7 +536,8 @@
               "krea_multiphase",
               "hires_fix",
               "pag",
-              "inert_phase_split"
+              "inert_phase_split",
+              "bounded_decode"
             ],
             "before": [],
             "conflicts_with_axes": [],
@@ -834,6 +883,7 @@
       "decoders": {
         "alternate_decoder_ids": [],
         "codec_id": "qwen_image_vae",
+        "normalization": "per_channel:qwen-wan-z16-v1:ch=16",
         "output_latent_space": {
           "channels": 16,
           "normalization": "per_channel:qwen-wan-z16-v1:ch=16",
@@ -844,6 +894,18 @@
         },
         "pixel_stride": 16,
         "supports_diffusion_decoder": false,
+        "tiling_law": {
+          "causal": false,
+          "codec_family": "qwen_image_vae",
+          "decode_override": "native_codec",
+          "encode_causal": false,
+          "quality_class": "local_tile_overlap_blend",
+          "requires_global_group_norm": false,
+          "spatial_scale": 8,
+          "spatial_supported": true,
+          "temporal_scale": 1,
+          "temporal_supported": false
+        },
         "token_width": 64
       },
       "defaults": {
@@ -873,6 +935,54 @@
       },
       "family": "anima",
       "features": [
+        {
+          "applicable": true,
+          "class": "equivalent",
+          "feature_id": "bounded_decode",
+          "hook_points": [
+            "phase_transition"
+          ],
+          "memory_effect": {
+            "extra_resident_weight_bytes": 0,
+            "introduces_denoise_phase_boundary": false,
+            "introduces_pass_boundary": false,
+            "retains_single_pass_schedule": true,
+            "transition_residency": "none"
+          },
+          "parameter_schema": {
+            "overlap": {
+              "default": 8,
+              "max": 4095,
+              "min": 8,
+              "required": true,
+              "type": "integer_range"
+            },
+            "tile_edge": {
+              "default": 512,
+              "max": 4096,
+              "min": 8,
+              "required": true,
+              "type": "integer_range"
+            },
+            "version": 1
+          },
+          "reasons": [],
+          "relations": {
+            "after": [
+              "hires_fix"
+            ],
+            "before": [
+              "trajectory_observer"
+            ],
+            "conflicts_with_axes": [],
+            "conflicts_with_features": [],
+            "requires_capabilities": [
+              "tiling_law"
+            ],
+            "requires_features": []
+          },
+          "version": 1
+        },
         {
           "applicable": false,
           "class": "recipe",
@@ -1171,7 +1281,8 @@
               "krea_multiphase",
               "hires_fix",
               "pag",
-              "inert_phase_split"
+              "inert_phase_split",
+              "bounded_decode"
             ],
             "before": [],
             "conflicts_with_axes": [],
@@ -1502,6 +1613,59 @@
       },
       "family": "iris",
       "features": [
+        {
+          "applicable": false,
+          "class": "equivalent",
+          "feature_id": "bounded_decode",
+          "hook_points": [
+            "phase_transition"
+          ],
+          "memory_effect": {
+            "extra_resident_weight_bytes": 0,
+            "introduces_denoise_phase_boundary": false,
+            "introduces_pass_boundary": false,
+            "retains_single_pass_schedule": true,
+            "transition_residency": "none"
+          },
+          "parameter_schema": {
+            "overlap": {
+              "default": 64,
+              "max": 4095,
+              "min": 0,
+              "required": true,
+              "type": "integer_range"
+            },
+            "tile_edge": {
+              "default": 512,
+              "max": 4096,
+              "min": 128,
+              "required": true,
+              "type": "integer_range"
+            },
+            "version": 1
+          },
+          "reasons": [
+            {
+              "code": "missing_tiling_law",
+              "message": "route 'iris_3b' does not declare a latent_codec TilingLaw"
+            }
+          ],
+          "relations": {
+            "after": [
+              "hires_fix"
+            ],
+            "before": [
+              "trajectory_observer"
+            ],
+            "conflicts_with_axes": [],
+            "conflicts_with_features": [],
+            "requires_capabilities": [
+              "tiling_law"
+            ],
+            "requires_features": []
+          },
+          "version": 1
+        },
         {
           "applicable": false,
           "class": "recipe",
@@ -1839,7 +2003,8 @@
               "krea_multiphase",
               "hires_fix",
               "pag",
-              "inert_phase_split"
+              "inert_phase_split",
+              "bounded_decode"
             ],
             "before": [],
             "conflicts_with_axes": [],
@@ -2134,6 +2299,7 @@
       "decoders": {
         "alternate_decoder_ids": [],
         "codec_id": "dc_ae_f32c32",
+        "normalization": "affine:3ed400fc:00000000",
         "output_latent_space": {
           "channels": 32,
           "normalization": "affine:3ed400fc:00000000",
@@ -2144,6 +2310,18 @@
         },
         "pixel_stride": 32,
         "supports_diffusion_decoder": false,
+        "tiling_law": {
+          "causal": false,
+          "codec_family": "sana_dc_ae",
+          "decode_override": "native_codec",
+          "encode_causal": false,
+          "quality_class": "local_tile_overlap_blend",
+          "requires_global_group_norm": true,
+          "spatial_scale": 32,
+          "spatial_supported": true,
+          "temporal_scale": 1,
+          "temporal_supported": false
+        },
         "token_width": 32
       },
       "defaults": {
@@ -2173,6 +2351,54 @@
       },
       "family": "sana",
       "features": [
+        {
+          "applicable": true,
+          "class": "equivalent",
+          "feature_id": "bounded_decode",
+          "hook_points": [
+            "phase_transition"
+          ],
+          "memory_effect": {
+            "extra_resident_weight_bytes": 0,
+            "introduces_denoise_phase_boundary": false,
+            "introduces_pass_boundary": false,
+            "retains_single_pass_schedule": true,
+            "transition_residency": "none"
+          },
+          "parameter_schema": {
+            "overlap": {
+              "default": 48,
+              "max": 4095,
+              "min": 48,
+              "required": true,
+              "type": "integer_range"
+            },
+            "tile_edge": {
+              "default": 512,
+              "max": 4096,
+              "min": 192,
+              "required": true,
+              "type": "integer_range"
+            },
+            "version": 1
+          },
+          "reasons": [],
+          "relations": {
+            "after": [
+              "hires_fix"
+            ],
+            "before": [
+              "trajectory_observer"
+            ],
+            "conflicts_with_axes": [],
+            "conflicts_with_features": [],
+            "requires_capabilities": [
+              "tiling_law"
+            ],
+            "requires_features": []
+          },
+          "version": 1
+        },
         {
           "applicable": true,
           "class": "recipe",
@@ -2466,7 +2692,8 @@
               "krea_multiphase",
               "hires_fix",
               "pag",
-              "inert_phase_split"
+              "inert_phase_split",
+              "bounded_decode"
             ],
             "before": [],
             "conflicts_with_axes": [],
@@ -2767,6 +2994,7 @@
       "decoders": {
         "alternate_decoder_ids": [],
         "codec_id": "dc_ae_f32c32",
+        "normalization": "affine:3ed400fc:00000000",
         "output_latent_space": {
           "channels": 32,
           "normalization": "affine:3ed400fc:00000000",
@@ -2777,6 +3005,18 @@
         },
         "pixel_stride": 32,
         "supports_diffusion_decoder": false,
+        "tiling_law": {
+          "causal": false,
+          "codec_family": "sana_dc_ae",
+          "decode_override": "native_codec",
+          "encode_causal": false,
+          "quality_class": "local_tile_overlap_blend",
+          "requires_global_group_norm": true,
+          "spatial_scale": 32,
+          "spatial_supported": true,
+          "temporal_scale": 1,
+          "temporal_supported": false
+        },
         "token_width": 32
       },
       "defaults": {
@@ -2806,6 +3046,54 @@
       },
       "family": "sana",
       "features": [
+        {
+          "applicable": true,
+          "class": "equivalent",
+          "feature_id": "bounded_decode",
+          "hook_points": [
+            "phase_transition"
+          ],
+          "memory_effect": {
+            "extra_resident_weight_bytes": 0,
+            "introduces_denoise_phase_boundary": false,
+            "introduces_pass_boundary": false,
+            "retains_single_pass_schedule": true,
+            "transition_residency": "none"
+          },
+          "parameter_schema": {
+            "overlap": {
+              "default": 48,
+              "max": 4095,
+              "min": 48,
+              "required": true,
+              "type": "integer_range"
+            },
+            "tile_edge": {
+              "default": 512,
+              "max": 4096,
+              "min": 192,
+              "required": true,
+              "type": "integer_range"
+            },
+            "version": 1
+          },
+          "reasons": [],
+          "relations": {
+            "after": [
+              "hires_fix"
+            ],
+            "before": [
+              "trajectory_observer"
+            ],
+            "conflicts_with_axes": [],
+            "conflicts_with_features": [],
+            "requires_capabilities": [
+              "tiling_law"
+            ],
+            "requires_features": []
+          },
+          "version": 1
+        },
         {
           "applicable": false,
           "class": "recipe",
@@ -3143,7 +3431,8 @@
               "krea_multiphase",
               "hires_fix",
               "pag",
-              "inert_phase_split"
+              "inert_phase_split",
+              "bounded_decode"
             ],
             "before": [],
             "conflicts_with_axes": [],
@@ -3457,6 +3746,7 @@
       "decoders": {
         "alternate_decoder_ids": [],
         "codec_id": "sdxl_vae",
+        "normalization": "affine:3e056042:00000000",
         "output_latent_space": {
           "channels": 4,
           "normalization": "affine:3e056042:00000000",
@@ -3467,6 +3757,18 @@
         },
         "pixel_stride": 32,
         "supports_diffusion_decoder": false,
+        "tiling_law": {
+          "causal": false,
+          "codec_family": "kl2d_sdxl",
+          "decode_override": "native_codec",
+          "encode_causal": false,
+          "quality_class": "exact_global_norm_halo",
+          "requires_global_group_norm": true,
+          "spatial_scale": 8,
+          "spatial_supported": true,
+          "temporal_scale": 1,
+          "temporal_supported": false
+        },
         "token_width": 4
       },
       "defaults": {
@@ -3496,6 +3798,54 @@
       },
       "family": "sdxl",
       "features": [
+        {
+          "applicable": true,
+          "class": "equivalent",
+          "feature_id": "bounded_decode",
+          "hook_points": [
+            "phase_transition"
+          ],
+          "memory_effect": {
+            "extra_resident_weight_bytes": 0,
+            "introduces_denoise_phase_boundary": false,
+            "introduces_pass_boundary": false,
+            "retains_single_pass_schedule": true,
+            "transition_residency": "none"
+          },
+          "parameter_schema": {
+            "overlap": {
+              "default": 0,
+              "max": 4095,
+              "min": 0,
+              "required": true,
+              "type": "integer_range"
+            },
+            "tile_edge": {
+              "default": 512,
+              "max": 4096,
+              "min": 8,
+              "required": true,
+              "type": "integer_range"
+            },
+            "version": 1
+          },
+          "reasons": [],
+          "relations": {
+            "after": [
+              "hires_fix"
+            ],
+            "before": [
+              "trajectory_observer"
+            ],
+            "conflicts_with_axes": [],
+            "conflicts_with_features": [],
+            "requires_capabilities": [
+              "tiling_law"
+            ],
+            "requires_features": []
+          },
+          "version": 1
+        },
         {
           "applicable": true,
           "class": "recipe",
@@ -3789,7 +4139,8 @@
               "krea_multiphase",
               "hires_fix",
               "pag",
-              "inert_phase_split"
+              "inert_phase_split",
+              "bounded_decode"
             ],
             "before": [],
             "conflicts_with_axes": [],
@@ -4140,6 +4491,7 @@
       "decoders": {
         "alternate_decoder_ids": [],
         "codec_id": "flux1_ae",
+        "normalization": "affine:3eb8e219:3ded5cfb",
         "output_latent_space": {
           "channels": 16,
           "normalization": "affine:3eb8e219:3ded5cfb",
@@ -4150,6 +4502,18 @@
         },
         "pixel_stride": 16,
         "supports_diffusion_decoder": false,
+        "tiling_law": {
+          "causal": false,
+          "codec_family": "kl2d_16ch",
+          "decode_override": "native_codec",
+          "encode_causal": false,
+          "quality_class": "exact_global_norm_halo",
+          "requires_global_group_norm": true,
+          "spatial_scale": 8,
+          "spatial_supported": true,
+          "temporal_scale": 1,
+          "temporal_supported": false
+        },
         "token_width": 16
       },
       "defaults": {
@@ -4202,6 +4566,104 @@
       },
       "family": "z-image",
       "features": [
+        {
+          "applicable": true,
+          "class": "equivalent",
+          "conditioned_routes": {
+            "z_image_turbo_control": {
+              "applicable": true,
+              "class": "equivalent",
+              "feature_id": "bounded_decode",
+              "hook_points": [
+                "phase_transition"
+              ],
+              "memory_effect": {
+                "extra_resident_weight_bytes": 0,
+                "introduces_denoise_phase_boundary": false,
+                "introduces_pass_boundary": false,
+                "retains_single_pass_schedule": true,
+                "transition_residency": "none"
+              },
+              "parameter_schema": {
+                "overlap": {
+                  "default": 0,
+                  "max": 4095,
+                  "min": 0,
+                  "required": true,
+                  "type": "integer_range"
+                },
+                "tile_edge": {
+                  "default": 512,
+                  "max": 4096,
+                  "min": 8,
+                  "required": true,
+                  "type": "integer_range"
+                },
+                "version": 1
+              },
+              "reasons": [],
+              "relations": {
+                "after": [
+                  "hires_fix"
+                ],
+                "before": [
+                  "trajectory_observer"
+                ],
+                "conflicts_with_axes": [],
+                "conflicts_with_features": [],
+                "requires_capabilities": [
+                  "tiling_law"
+                ],
+                "requires_features": []
+              },
+              "version": 1
+            }
+          },
+          "feature_id": "bounded_decode",
+          "hook_points": [
+            "phase_transition"
+          ],
+          "memory_effect": {
+            "extra_resident_weight_bytes": 0,
+            "introduces_denoise_phase_boundary": false,
+            "introduces_pass_boundary": false,
+            "retains_single_pass_schedule": true,
+            "transition_residency": "none"
+          },
+          "parameter_schema": {
+            "overlap": {
+              "default": 0,
+              "max": 4095,
+              "min": 0,
+              "required": true,
+              "type": "integer_range"
+            },
+            "tile_edge": {
+              "default": 512,
+              "max": 4096,
+              "min": 8,
+              "required": true,
+              "type": "integer_range"
+            },
+            "version": 1
+          },
+          "reasons": [],
+          "relations": {
+            "after": [
+              "hires_fix"
+            ],
+            "before": [
+              "trajectory_observer"
+            ],
+            "conflicts_with_axes": [],
+            "conflicts_with_features": [],
+            "requires_capabilities": [
+              "tiling_law"
+            ],
+            "requires_features": []
+          },
+          "version": 1
+        },
         {
           "applicable": true,
           "class": "recipe",
@@ -4775,7 +5237,8 @@
                   "krea_multiphase",
                   "hires_fix",
                   "pag",
-                  "inert_phase_split"
+                  "inert_phase_split",
+                  "bounded_decode"
                 ],
                 "before": [],
                 "conflicts_with_axes": [],
@@ -4811,7 +5274,8 @@
               "krea_multiphase",
               "hires_fix",
               "pag",
-              "inert_phase_split"
+              "inert_phase_split",
+              "bounded_decode"
             ],
             "before": [],
             "conflicts_with_axes": [],
@@ -5223,6 +5687,7 @@
       "decoders": {
         "alternate_decoder_ids": [],
         "codec_id": "flux1_ae",
+        "normalization": "affine:3eb8e219:3ded5cfb",
         "output_latent_space": {
           "channels": 16,
           "normalization": "affine:3eb8e219:3ded5cfb",
@@ -5233,6 +5698,18 @@
         },
         "pixel_stride": 16,
         "supports_diffusion_decoder": false,
+        "tiling_law": {
+          "causal": false,
+          "codec_family": "kl2d_16ch",
+          "decode_override": "native_codec",
+          "encode_causal": false,
+          "quality_class": "exact_global_norm_halo",
+          "requires_global_group_norm": true,
+          "spatial_scale": 8,
+          "spatial_supported": true,
+          "temporal_scale": 1,
+          "temporal_supported": false
+        },
         "token_width": 16
       },
       "defaults": {
@@ -5272,6 +5749,54 @@
       },
       "family": "z-image",
       "features": [
+        {
+          "applicable": true,
+          "class": "equivalent",
+          "feature_id": "bounded_decode",
+          "hook_points": [
+            "phase_transition"
+          ],
+          "memory_effect": {
+            "extra_resident_weight_bytes": 0,
+            "introduces_denoise_phase_boundary": false,
+            "introduces_pass_boundary": false,
+            "retains_single_pass_schedule": true,
+            "transition_residency": "none"
+          },
+          "parameter_schema": {
+            "overlap": {
+              "default": 0,
+              "max": 4095,
+              "min": 0,
+              "required": true,
+              "type": "integer_range"
+            },
+            "tile_edge": {
+              "default": 512,
+              "max": 4096,
+              "min": 8,
+              "required": true,
+              "type": "integer_range"
+            },
+            "version": 1
+          },
+          "reasons": [],
+          "relations": {
+            "after": [
+              "hires_fix"
+            ],
+            "before": [
+              "trajectory_observer"
+            ],
+            "conflicts_with_axes": [],
+            "conflicts_with_features": [],
+            "requires_capabilities": [
+              "tiling_law"
+            ],
+            "requires_features": []
+          },
+          "version": 1
+        },
         {
           "applicable": true,
           "class": "recipe",
@@ -5569,7 +6094,8 @@
               "krea_multiphase",
               "hires_fix",
               "pag",
-              "inert_phase_split"
+              "inert_phase_split",
+              "bounded_decode"
             ],
             "before": [],
             "conflicts_with_axes": [],
