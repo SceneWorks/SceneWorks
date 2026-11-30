@@ -49,9 +49,7 @@ export function SimplePreview({
   const { audioModels = [] } = useAppStatic();
   const { displayedAsset, hasUpscaleVariants, variantMode, setVariantMode } = usePreviewImageVariant(asset, asset.id);
   const analysis = useImageAiAnalysis({
-    assetId: assetCanRenderAsImage(displayedAsset) ? displayedAsset.id : null,
-    projectId: displayedAsset.projectId,
-    sourceName: displayedAsset.displayName,
+    asset: assetCanRenderAsImage(displayedAsset) ? displayedAsset : null,
   });
   const audio = assetCanRenderAsAudio(asset);
   const title = assetCanRenderAsVideo(asset) ? "Clip" : audio ? "Audio" : "Image";

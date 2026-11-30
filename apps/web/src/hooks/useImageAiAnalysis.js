@@ -2,10 +2,14 @@ import { useCallback, useEffect, useRef, useState } from "react";
 import { useAppStaticOptional } from "../context/AppContext.js";
 import { runImageAiAnalysis } from "../imageAiAnalysis.js";
 
-export function useImageAiAnalysis({ assetId, projectId, file, sourceName, enabled = true }) {
+export function useImageAiAnalysis({ asset, assetId, projectId, file, sourceName, enabled = true }) {
   const { activeProject, token } = useAppStaticOptional() ?? {};
-  const scope = enabled ? (projectId ?? activeProject?.id) : null;
-  const source = assetId || file;
+  const scope = enabled ? (projectId ?? asset?.projectId ?? activeProject?.id) : null;
+  const datasetAsset = asset?.datasetOwned || asset?.datasetOnly;
+  const datasetPath = datasetAsset ? asset.file?.path : null;
+  const id = datasetAsset ? null : (asset?.id ?? assetId);
+  const source = id || datasetPath || file;
+  const name = sourceName ?? asset?.displayName;
   const request = useRef(null);
   const [run, setRun] = useState(null);
   const close = useCallback(() => {
@@ -28,17 +32,17 @@ export function useImageAiAnalysis({ assetId, projectId, file, sourceName, enabl
     const controller = new AbortController();
     request.current = controller;
     const { signal } = controller;
-    const identity = { scope, source, sourceName };
+    const identity = { scope, source, sourceName: name };
     setRun({ ...identity, status: "running" });
     try {
-      const result = await runImageAiAnalysis({ projectId: scope, assetId, file, signal, token });
+      const result = await runImageAiAnalysis({ projectId: scope, assetId: id, datasetPath, file, signal, token });
       if (!signal.aborted) setRun({ ...identity, status: "completed", result });
     } catch (error) {
       if (!signal.aborted) setRun({ ...identity, status: "failed", error });
     } finally {
       if (request.current === controller) request.current = null;
     }
-  }, [assetId, available, file, scope, source, sourceName, token]);
+  }, [available, datasetPath, file, id, name, scope, source, token]);
 
   return {
     available,

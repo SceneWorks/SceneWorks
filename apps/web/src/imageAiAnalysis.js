@@ -44,10 +44,11 @@ function analysisResult({ id, result }, projectId) {
   };
 }
 
-export function runImageAiAnalysis({ projectId, assetId, file, signal, token }) {
+export function runImageAiAnalysis({ projectId, assetId, datasetPath, file, signal, token }) {
   const requestId = analysisRequestId();
   const body = new FormData();
   if (assetId) body.append("assetId", assetId);
+  else if (datasetPath) body.append("datasetPath", datasetPath);
   else body.append("file", file);
   return pollJobToCompletion({
     createPath: `${JOB_PATHS.imageAiAnalysis(projectId)}?requestId=${requestId}`,
