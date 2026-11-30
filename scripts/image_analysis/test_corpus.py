@@ -108,6 +108,18 @@ class CorpusTests(unittest.TestCase):
                 self.assertEqual(fetch.call_args_list, [call(url, (10, 14)), call(url, (10, 14))])
                 sleep.assert_called_once_with(7)
 
+    def test_transient_fetch_raises_the_third_error_without_sleeping_again(self):
+        url = "https://publisher.example/archive.zip"
+        final = TimeoutError("third request")
+        with patch.object(corpus.time, "sleep") as sleep, patch.object(
+            corpus, "fetch_bytes", side_effect=[TimeoutError(), TimeoutError(), final],
+        ) as fetch:
+            with self.assertRaises(TimeoutError) as caught:
+                corpus.get_bytes(url, (10, 14))
+        self.assertIs(caught.exception, final)
+        self.assertEqual(fetch.call_args_list, [call(url, (10, 14))] * 3)
+        self.assertEqual(sleep.call_args_list, [call(1), call(2)])
+
     def test_forbidden_reports_image_and_hosts_without_retrying_or_exposing_urls(self):
         url = "https://publisher.example/image.png?token=private-value"
         redirected = "https://edge.example/blob?signature=private-signature"

@@ -72,6 +72,7 @@ def ready(process, log):
                 if any(item.get("gpuId") == "cpu" for item in rows):
                     return endpoint, health, workers
             except (OSError, ValueError):
+                # The loopback server may accept requests before returning complete JSON.
                 pass
         time.sleep(0.25)
     raise RuntimeError("No ready loopback host with a registered CPU utility worker")
@@ -98,6 +99,7 @@ def stop_process_group(process, term_timeout=10, kill_timeout=3):
         try:
             os.killpg(group, sig)
         except ProcessLookupError:
+            # The group can exit between the membership check and the signal.
             pass
         deadline = time.monotonic() + timeout
         while True:

@@ -223,7 +223,8 @@ def serve(channel, helper, wait=240, lifetime=2700):
                         try:
                             send(conn, {"ok": False, "error": str(error)}, REPLY_LIMIT)
                         except OSError:
-                            pass
+                            # The failed client may have disconnected before the reply.
+                            continue
         finally:
             if socket_path.exists() and socket_path.lstat().st_ino == info.st_ino:
                 socket_path.unlink()

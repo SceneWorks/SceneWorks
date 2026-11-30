@@ -350,10 +350,11 @@ class MissingDetector(unittest.TestCase):
         return b"".join(json.dumps(event).encode() + b"\n" for event in records)
 
     def test_withheld_checkpoint_is_restored_on_timeout(self):
-        with self.assertRaises(TimeoutError):
+        def wait_for_operator():
             with missing_checkpoint(self.hf, self.model):
                 self.assertFalse(self.checkpoint.exists())
                 raise TimeoutError("operator mock timeout")
+        self.assertRaises(TimeoutError, wait_for_operator)
         self.assertEqual(self.checkpoint.read_bytes(), self.original)
         self.assertEqual(list(self.hf.glob(".withheld-detector-*")), [])
 

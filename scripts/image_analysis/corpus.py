@@ -143,7 +143,7 @@ def validate_prompt_separation(confirmation, prior_manifests):
 
 
 def get_bytes(url, byte_range=None):
-    for attempt in range(3):
+    for attempt in range(2):
         try:
             return fetch_bytes(url, byte_range)
         except HTTPError as error:
@@ -152,16 +152,15 @@ def get_bytes(url, byte_range=None):
                 # A bare refusal is final. Retry once if the server explicitly invites it.
                 if attempt != 0 or delay is None:
                     raise
-            elif attempt == 2 or error.code not in {429, 500, 502, 503, 504}:
+            elif error.code not in {429, 500, 502, 503, 504}:
                 raise
             if delay is not None and delay > 30:
                 raise
             error.close()
             time.sleep(delay if delay is not None else 2 ** attempt)
         except (URLError, TimeoutError):
-            if attempt == 2:
-                raise
             time.sleep(2 ** attempt)
+    return fetch_bytes(url, byte_range)
 
 
 def retry_after_seconds(value):
