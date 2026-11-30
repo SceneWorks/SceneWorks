@@ -1040,9 +1040,7 @@ function FullscreenPreviewComponent({
   React.useSyncExternalStore(subscribeMediaTicket, getMediaTicket, getMediaTicket);
   const { displayedAsset, hasUpscaleVariants, variantMode, setVariantMode } = usePreviewImageVariant(asset);
   const { available: canAnalyze, start: analyze, dialog: analysisDialog } = useImageAiAnalysis({
-    assetId: assetCanRenderAsImage(displayedAsset) ? displayedAsset.id : null,
-    projectId: displayedAsset.projectId,
-    sourceName: displayedAsset.displayName,
+    asset: assetCanRenderAsImage(displayedAsset) ? displayedAsset : null,
   });
   const analysisOpen = Boolean(analysisDialog);
   const regeneratingRef = React.useRef(false);

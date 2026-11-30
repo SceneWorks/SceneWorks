@@ -306,9 +306,11 @@ pub(crate) fn validate_selected_decoder_for_manifest(
 
 pub(crate) async fn create_image_job(
     State(state): State<AppState>,
-    ApiJson(payload): ApiJson<ImageJobRequest>,
+    ApiJson(mut payload): ApiJson<ImageJobRequest>,
 ) -> Result<(StatusCode, Json<JobSnapshot>), ApiError> {
     validate_image_job(&payload)?;
+    payload.tags = sceneworks_core::options::asset_tags::normalize_asset_tags(&payload.tags)
+        .map_err(ApiError::bad_request)?;
     let job_type = if payload.mode == "edit_image" {
         JobType::ImageEdit
     } else {

@@ -2,6 +2,44 @@
 use super::support::*;
 
 #[tokio::test]
+async fn prompt_batch_tags_validate_and_clear() {
+    let temp = tempfile::tempdir().unwrap();
+    let app = create_app(test_settings(&temp)).unwrap();
+    for tags in [
+        json!("portrait"),
+        json!([42]),
+        json!(["x".repeat(41)]),
+        json!((0..25).map(|n| format!("tag-{n}")).collect::<Vec<_>>()),
+    ] {
+        let (status, _) = request(
+            app.clone(),
+            "POST",
+            "/api/v1/prompt-batches",
+            json!({"name":"Tagged", "prompts":["portrait"], "tags":tags}),
+        )
+        .await;
+        assert_eq!(status, StatusCode::BAD_REQUEST);
+    }
+    let (status, _) = request(
+        app.clone(),
+        "POST",
+        "/api/v1/prompt-batches",
+        json!({"name":"Tagged", "prompts":["portrait"], "tags":["portrait"]}),
+    )
+    .await;
+    assert_eq!(status, StatusCode::CREATED);
+    let (status, cleared) = request(
+        app,
+        "PATCH",
+        "/api/v1/prompt-batches/tagged",
+        json!({"tags":[]}),
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK);
+    assert_eq!(cleared["tags"], json!([]));
+}
+
+#[tokio::test]
 async fn prompt_batch_crud_routes_persist_global_and_project_batches() {
     let temp_dir = tempfile::tempdir().expect("temp dir creates");
     let app = create_app(test_settings(&temp_dir)).expect("app creates");
@@ -13,6 +51,7 @@ async fn prompt_batch_crud_routes_persist_global_and_project_batches() {
         "/api/v1/prompt-batches",
         json!({
             "name": "Character Turnaround",
+            "tags": [" Portrait ", "portrait", "Reference"],
             "prompts": [
                 "{{name}} with {{hair}} hair, front view",
                 "{{name}} with {{hair}} hair, profile"
@@ -28,6 +67,7 @@ async fn prompt_batch_crud_routes_persist_global_and_project_batches() {
     assert_eq!(status, StatusCode::CREATED);
     assert_eq!(created["id"], "character_turnaround");
     assert_eq!(created["scope"], "global");
+    assert_eq!(created["tags"], json!(["portrait", "reference"]));
     assert_eq!(
         created["prompts"][0],
         "{{name}} with {{hair}} hair, front view"
@@ -50,6 +90,7 @@ async fn prompt_batch_crud_routes_persist_global_and_project_batches() {
     .await;
     assert_eq!(status, StatusCode::OK);
     assert_eq!(fetched["name"], "Character Turnaround");
+    assert_eq!(fetched["tags"], created["tags"]);
 
     // Patch replaces prompts + variables and stamps updatedAt.
     let (status, updated) = request(
@@ -78,6 +119,7 @@ async fn prompt_batch_crud_routes_persist_global_and_project_batches() {
     assert_eq!(duplicated["id"], "character_turnaround_copy");
     assert_eq!(duplicated["name"], "Character Turnaround Copy");
     assert_eq!(duplicated["prompts"][0], "{{name}} smiling");
+    assert_eq!(duplicated["tags"], created["tags"]);
 
     // Non-string variable values are rejected.
     let (status, bad) = request(

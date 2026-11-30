@@ -4,6 +4,7 @@ import { composePreset } from "../../presetUtils.js";
 import { parseMagicPromptCaption } from "../../ideogramCaption.js";
 import { H3_IMAGE_EXPAND_COPY, h3ImageProposedResolution } from "../../minimaxH3ImageExpand.js";
 import { isModelMissing } from "../../modelMissing.js";
+import { parseAssetTags } from "../../assetTags.js";
 
 // Factories deliberately live outside the component. A background batch keeps
 // only its request inputs, never a closure over the studio's React fiber/media.
@@ -27,6 +28,7 @@ export function createPromptComposer({
 export function createImageRequestBuilder({
   settings, composeJobPrompt, mossEdit, mossPromptBatch, stackResolution,
   promptCharLimit, caption, magicPromptBackend,
+  batchTagsText = "",
 }) {
   const buildJobRequest = (overrides = {}) => {
     const { foldPrompt, isStructured, promptToSend } = composeJobPrompt(overrides);
@@ -49,7 +51,7 @@ export function createImageRequestBuilder({
     (candidate) => composeJobPrompt({ promptToSend: candidate }).composedPrompt).prompt;
   const buildBatchJobRequest = (resolvedPrompt, opts = {}) => {
     const fitted = opts.promptToSend == null ? fit(resolvedPrompt) : resolvedPrompt;
-    return buildJobRequest({
+    const request = buildJobRequest({
       promptToSend: opts.promptToSend ?? fitted,
       appearancePromptBatch: opts.appearancePromptBatch?.map(fit),
       submitIntent: fitted,
@@ -58,6 +60,8 @@ export function createImageRequestBuilder({
       submitBackend: opts.submitBackend ?? magicPromptBackend,
       resolutionOverride: opts.resolution ?? null,
     });
+    const tags = parseAssetTags(batchTagsText, { quoted: true });
+    return tags.length ? { ...request, tags } : request;
   };
   return { buildJobRequest, buildBatchJobRequest };
 }

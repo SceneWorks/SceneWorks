@@ -1,6 +1,7 @@
 import { useCallback, useMemo, useRef, useState } from "react";
 
 import { cardinality, extractKeys, joinPromptLines, splitPromptLines } from "../../promptBatch.js";
+import { formatAssetTags, parseAssetTags } from "../../assetTags.js";
 
 export function useBatchPromptState({
   saved,
@@ -10,6 +11,7 @@ export function useBatchPromptState({
 }) {
   const [batchMode, setBatchMode] = useState(saved.batchMode ?? false);
   const [batchPromptsText, setBatchPromptsText] = useState(saved.batchPromptsText ?? "");
+  const [batchTagsText, setBatchTagsText] = useState(saved.batchTagsText ?? "");
   const [batchVariableValues, setBatchVariableValues] = useState(saved.batchVariableValues ?? {});
   const [batchName, setBatchName] = useState(saved.batchName ?? "");
   const [batchScope, setBatchScope] = useState(saved.batchScope ?? "global");
@@ -34,8 +36,9 @@ export function useBatchPromptState({
     [batchPrompts, batchVariables],
   );
 
-  const applyBatchContent = useCallback(({ prompts, variables, lastValues, name }) => {
+  const applyBatchContent = useCallback(({ prompts, variables, lastValues, name, tags }) => {
     setBatchPromptsText(joinPromptLines(prompts));
+    setBatchTagsText(formatAssetTags(tags ?? []));
     const values = {};
     for (const variable of variables ?? []) {
       if (variable?.key) values[variable.key] = Array.isArray(variable.values) ? variable.values : [];
@@ -56,6 +59,7 @@ export function useBatchPromptState({
         name: batchName.trim(),
         scope: batchScope,
         prompts: batchPrompts,
+        tags: parseAssetTags(batchTagsText, { quoted: true }),
         variables: batchVariables,
         lastValues: Object.fromEntries(batchVariables.map((variable) => [variable.key, variable.values])),
       };
@@ -68,7 +72,7 @@ export function useBatchPromptState({
     } finally {
       setBatchBusy(false);
     }
-  }, [batchName, batchScope, batchPrompts, batchVariables, loadedBatchId, updatePromptBatch, createPromptBatch]);
+  }, [batchName, batchScope, batchPrompts, batchTagsText, batchVariables, loadedBatchId, updatePromptBatch, createPromptBatch]);
 
   const handleLoadBatch = useCallback((batch) => {
     applyBatchContent(batch);
@@ -90,6 +94,7 @@ export function useBatchPromptState({
   }, [applyBatchContent]);
   const handleNewBatch = useCallback(() => {
     setBatchPromptsText("");
+    setBatchTagsText("");
     setBatchVariableValues({});
     setBatchName("");
     setLoadedBatchId(null);
@@ -98,6 +103,7 @@ export function useBatchPromptState({
 
   return {
     batchMode, setBatchMode, batchPromptsText, setBatchPromptsText,
+    batchTagsText, setBatchTagsText,
     batchVariableValues, setBatchVariableValues, batchName, setBatchName,
     batchScope, setBatchScope, loadedBatchId, setLoadedBatchId, batchError,
     setBatchError, batchBusy, batchRun, setBatchRun, batchConfirmPending,

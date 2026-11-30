@@ -420,6 +420,7 @@ export function ImageStudio() {
   // studio; the fan-out on "Run batch" is wired in sc-9956 (slice 4).
   const {
     batchMode, setBatchMode, batchPromptsText, setBatchPromptsText,
+    batchTagsText, setBatchTagsText,
     batchVariableValues, setBatchVariableValues, batchName, setBatchName,
     batchScope, setBatchScope, loadedBatchId, batchError, setBatchError,
     batchBusy, batchRun: localBatchRun, setBatchRun: localSetBatchRun, batchConfirmPending, setBatchConfirmPending,
@@ -2548,6 +2549,7 @@ export function ImageStudio() {
     generalStackIds,
     batchMode,
     batchPromptsText,
+    batchTagsText,
     batchVariableValues,
     batchName,
     batchScope,
@@ -2857,6 +2859,7 @@ export function ImageStudio() {
     composeJobPrompt, mossEdit, mossPromptBatch,
     stackResolution: generalStack.length > 0 && composedStack.resolution ? parseResolution(composedStack.resolution) : null,
     promptCharLimit, caption, magicPromptBackend,
+    batchTagsText,
   });
 
   // The Iris post-processing plan covers what the next run renders: the Studio size for a single
@@ -3291,6 +3294,8 @@ export function ImageStudio() {
             openGuide={openGuide}
             onOpenPresets={onOpenPresets}
             batchPromptsText={batchPromptsText}
+            batchTagsText={batchTagsText}
+            setBatchTagsText={setBatchTagsText}
             resolutionOptions={resolutionOptions}
             sizeEnvelope={sizeEnvelope}
             setBatchPromptsText={setBatchPromptsText}

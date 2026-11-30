@@ -28,6 +28,8 @@ export function ImagePromptComposer({
   openGuide,
   onOpenPresets,
   batchPromptsText,
+  batchTagsText,
+  setBatchTagsText,
   resolutionOptions,
   sizeEnvelope,
   setBatchPromptsText,
@@ -302,6 +304,8 @@ export function ImagePromptComposer({
             {batchMode ? (
               <BatchPromptPanel
                 promptsText={batchPromptsText}
+                tagsText={batchTagsText}
+                onTagsTextChange={setBatchTagsText}
                 resolutionOptions={resolutionOptions}
                 sizeEnvelope={sizeEnvelope}
                 onPromptsTextChange={setBatchPromptsText}

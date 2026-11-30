@@ -190,6 +190,50 @@ describe("ImageStudio Save as Preset", () => {
       .toEqual([["first prompt", 1896, 1520], ["second prompt", 2048, 1152], ["exact prompt", 832, 1216], ["large portrait", 1464, 1960]]);
   });
 
+  it("queues batch image tags, saves them, and clears them for an older saved batch", async () => {
+    window.localStorage.setItem("sceneworks-studio-image-project_1", JSON.stringify({
+      model: Z_IMAGE.id, count: 1, batchMode: true, batchPromptsText: "one\ntwo",
+    }));
+    const createImageJob = vi.fn(async () => ({ id: `tagged-${createImageJob.mock.calls.length}` }));
+    const createPromptBatch = vi.fn(async () => ({ id: "tagged" }));
+    await render(baseContext({ createImageJob, createPromptBatch, promptBatches: [
+      { id: "old", name: "Older batch", scope: "global", prompts: ["old prompt"], variables: [] },
+    ] }));
+    await act(async () => {
+      setInput(container.querySelector('input[aria-label="Batch image tags"]'), " Portrait, reference, portrait, ");
+      setInput(container.querySelector('input[aria-label="Batch name"]'), "Tagged batch");
+    });
+    await click([...container.querySelectorAll(".batch-save button")].find((button) => button.textContent.includes("Save")));
+    expect(createPromptBatch).toHaveBeenCalledWith(expect.objectContaining({ tags: ["portrait", "reference"] }));
+    await click([...container.querySelectorAll("button")].find((button) => button.textContent.includes("Run batch")));
+    expect(createImageJob).toHaveBeenCalledTimes(2);
+    for (const [payload] of createImageJob.mock.calls) expect(payload.tags).toEqual(["portrait", "reference"]);
+    expect(JSON.parse(window.localStorage.getItem("sceneworks-studio-image-project_1")).batchTagsText)
+      .toBe(" Portrait, reference, portrait, ");
+    await click(container.querySelector(".batch-list-load"));
+    expect(container.querySelector('input[aria-label="Batch image tags"]').value).toBe("");
+  });
+
+  it("preserves imported tags containing commas and quotes through saving and generation", async () => {
+    window.localStorage.setItem("sceneworks-studio-image-project_1", JSON.stringify({
+      model: Z_IMAGE.id, count: 1, batchMode: true,
+    }));
+    const tags = ["red, wavy", 'say "hello"', "reference"];
+    const imported = JSON.stringify({ name: "Quoted tags", prompts: ["one", "two"], variables: [], tags });
+    const createImageJob = vi.fn(async () => ({ id: `quoted-${createImageJob.mock.calls.length}` }));
+    const createPromptBatch = vi.fn(async () => ({ id: "quoted" }));
+    await render(baseContext({ createImageJob, createPromptBatch }));
+    const file = new File([imported], "batch.json", { type: "application/json" });
+    file.text = async () => imported;
+    await act(async () => setFileInput(container.querySelector(".batch-file-input"), [file]));
+    expect(container.querySelector(".batch-tags").value).toBe('"red, wavy", "say ""hello""", reference');
+    await click([...container.querySelectorAll(".batch-save button")].find((button) => button.textContent.includes("Save")));
+    expect(createPromptBatch).toHaveBeenCalledWith(expect.objectContaining({ tags }));
+    await click([...container.querySelectorAll("button")].find((button) => button.textContent.includes("Run batch")));
+    expect(createImageJob).toHaveBeenCalledTimes(2);
+    for (const [payload] of createImageJob.mock.calls) expect(payload.tags).toEqual(tags);
+  });
+
   // The settings tab strip belongs INSIDE the work-panel, not floating beneath it: the Purpose
   // zone is one elevated card (sc-10476 / sc-10490). It is the panel's LAST child — it bleeds to
   // the panel's edges and rounds its bottom corners — and the old Advanced disclosure is gone.
@@ -3386,6 +3430,7 @@ describe("Image Studio batch — New batch clears a restored loaded batch", () =
         batchMode: true,
         batchName: "Turnaround",
         batchPromptsText: "a\nb",
+        batchTagsText: "turnaround",
         loadedBatchId: "batch-1",
       }),
     );
@@ -3402,6 +3447,7 @@ describe("Image Studio batch — New batch clears a restored loaded batch", () =
     // Restored linked-to-a-saved-batch state: name + prompts filled, Save reads Update.
     expect(document.body.querySelector(".batch-name").value).toBe("Turnaround");
     expect(document.body.querySelector(".batch-prompts").value).toBe("a\nb");
+    expect(document.body.querySelector(".batch-tags").value).toBe("turnaround");
     expect(batchSaveButton().textContent).toContain("Update");
 
     // Click New batch → unlink + clear the authoring fields, Save flips back to Save.
@@ -3409,6 +3455,7 @@ describe("Image Studio batch — New batch clears a restored loaded batch", () =
 
     expect(document.body.querySelector(".batch-name").value).toBe("");
     expect(document.body.querySelector(".batch-prompts").value).toBe("");
+    expect(document.body.querySelector(".batch-tags").value).toBe("");
     expect(batchSaveButton().textContent).toContain("Save");
     expect(document.body.querySelector(".batch-new-link")).toBeNull();
 

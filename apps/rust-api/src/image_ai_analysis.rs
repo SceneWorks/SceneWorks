@@ -1,4 +1,4 @@
-//! Queue exact originals for the CPU detector. Neither source form imports an asset or reads its metadata.
+//! Queue exact image bytes for the CPU detector without importing an asset or reading its metadata.
 use super::*;
 use sceneworks_core::image_ai_analysis::{self as analysis, IMAGE_AI_ANALYSIS_CACHE_DIR};
 use sceneworks_image_quality::forensics::MAX_SOURCE_BYTES;
@@ -10,24 +10,26 @@ fn io_error(error: std::io::Error) -> ApiError {
     ApiError::internal(format!("Image analysis storage: {error}"))
 }
 
-async fn asset_id_field(
+async fn source_text(
     mut field: axum::extract::multipart::Field<'_>,
+    limit: usize,
+    invalid: &'static str,
 ) -> Result<String, ApiError> {
-    let mut id = Vec::new();
+    let mut value = Vec::new();
     while let Some(chunk) = field
         .chunk()
         .await
         .map_err(|e| ApiError::bad_request(e.to_string()))?
     {
-        if id.len() + chunk.len() > 256 {
-            return Err(ApiError::bad_request("Invalid image asset ID"));
+        if value.len() + chunk.len() > limit {
+            return Err(ApiError::bad_request(invalid));
         }
-        id.extend_from_slice(&chunk);
+        value.extend_from_slice(&chunk);
     }
-    String::from_utf8(id)
+    String::from_utf8(value)
         .ok()
         .filter(|s| !s.is_empty())
-        .ok_or_else(|| ApiError::bad_request("Invalid image asset ID"))
+        .ok_or_else(|| ApiError::bad_request(invalid))
 }
 
 async fn stage_original(
@@ -44,13 +46,14 @@ async fn stage_original(
     // partially received upload is removed even if the client disconnects during the stream.
     let staged = analysis::private_directory(&root, &directory).map_err(io_error)?;
     let original = staged.path().join(analysis::ORIGINAL);
-    let required = || ApiError::bad_request("Provide exactly one assetId or original file");
+    let required =
+        || ApiError::bad_request("Provide exactly one assetId, datasetPath, or original file");
     let field = multipart
         .next_field()
         .await
         .map_err(|e| ApiError::bad_request(e.to_string()))?
         .ok_or_else(required)?;
-    match field.name() {
+    let source_path = match field.name() {
         Some("file") => {
             stream_multipart_field_to_file(
                 field,
@@ -60,24 +63,48 @@ async fn stage_original(
                 || async {},
             )
             .await?;
+            None
         }
         Some("assetId") => {
-            let asset_id = asset_id_field(field).await?;
+            let asset_id = source_text(field, 256, "Invalid image asset ID").await?;
             let owning_project = project_id.to_owned();
-            let path = project_call(state.clone(), move |store| {
-                store.analysis_original_path(&owning_project, &asset_id)
-            })
-            .await?;
-            let source = tokio::fs::File::open(path).await.map_err(io_error)?;
-            let mut target = tokio::fs::File::create_new(&original)
-                .await
-                .map_err(io_error)?;
-            tokio::io::copy(&mut source.take(MAX_SOURCE_BYTES as u64 + 1), &mut target)
-                .await
-                .map_err(io_error)?;
-            target.flush().await.map_err(io_error)?;
+            Some(
+                project_call(state.clone(), move |store| {
+                    store.analysis_original_path(&owning_project, &asset_id)
+                })
+                .await?,
+            )
+        }
+        Some("datasetPath") => {
+            let invalid = "Invalid Dataset image path";
+            let relative = source_text(field, 4096, invalid).await?;
+            if !relative.starts_with("training/datasets/")
+                && !relative.starts_with("training/uploads/")
+            {
+                return Err(ApiError::bad_request(invalid));
+            }
+            let owning_project = project_id.to_owned();
+            // Resolve the same project-confined original served to the Dataset preview.
+            Some(
+                project_call(state.clone(), move |store| {
+                    store
+                        .project_file(&owning_project, &relative)
+                        .map(|file| file.path)
+                })
+                .await?,
+            )
         }
         _ => return Err(required()),
+    };
+    if let Some(path) = source_path {
+        let source = tokio::fs::File::open(path).await.map_err(io_error)?;
+        let mut target = tokio::fs::File::create_new(&original)
+            .await
+            .map_err(io_error)?;
+        tokio::io::copy(&mut source.take(MAX_SOURCE_BYTES as u64 + 1), &mut target)
+            .await
+            .map_err(io_error)?;
+        target.flush().await.map_err(io_error)?;
     }
     if multipart
         .next_field()
@@ -378,6 +405,73 @@ mod tests {
         let (status,_,_) = request_raw(app, "POST","/api/v1/jobs", json!({"type":"image_ai_analysis", "projectId":project.id,"requestedGpu":"cpu","payload":{"analysisInputId":"spoof"}}).to_string(),
             &[("content-type","application/json")]).await;
         assert_eq!(status, StatusCode::BAD_REQUEST);
+    }
+
+    #[tokio::test]
+    async fn dataset_source_stages_exact_bytes_and_refuses_unrelated_paths() {
+        let temp = tempfile::tempdir().unwrap();
+        let (_, state) = create_app_with_state(test_settings(&temp)).unwrap();
+        let project = state
+            .project_store
+            .create_project("Dataset source")
+            .unwrap();
+        let other = state.project_store.create_project("Other source").unwrap();
+        let saved = "training/datasets/dataset-1/images/03 (1).jpg";
+        let uploaded = "training/uploads/draft.png";
+        let unrelated = "assets/images/another.png";
+        for (relative, bytes) in [
+            (saved, b"selected dataset JPEG".as_slice()),
+            (uploaded, b"selected draft PNG".as_slice()),
+            (unrelated, b"unrelated public image".as_slice()),
+        ] {
+            let file = PathBuf::from(&project.path).join(relative);
+            std::fs::create_dir_all(file.parent().unwrap()).unwrap();
+            std::fs::write(file, bytes).unwrap();
+        }
+        for (relative, expected) in [
+            (saved, b"selected dataset JPEG".as_slice()),
+            (uploaded, b"selected draft PNG".as_slice()),
+        ] {
+            let (dir, _) = stage_original(
+                &state,
+                &project.id,
+                multipart(&[("datasetPath", relative.as_bytes())]).await,
+            )
+            .await
+            .unwrap();
+            assert_eq!(
+                std::fs::read(dir.path().join(analysis::ORIGINAL)).unwrap(),
+                expected
+            );
+        }
+        for (project_id, fields) in [
+            (&other.id, vec![("datasetPath", saved.as_bytes())]),
+            (&project.id, vec![("datasetPath", unrelated.as_bytes())]),
+            (
+                &project.id,
+                vec![(
+                    "datasetPath",
+                    b"training/uploads/../../assets/images/another.png".as_slice(),
+                )],
+            ),
+            (
+                &project.id,
+                vec![
+                    ("datasetPath", saved.as_bytes()),
+                    ("file", b"another source".as_slice()),
+                ],
+            ),
+        ] {
+            assert!(stage_original(&state, project_id, multipart(&fields).await)
+                .await
+                .is_err());
+        }
+        assert_eq!(
+            std::fs::read_dir(analysis::cache_root(&state.settings.data_dir).unwrap())
+                .unwrap()
+                .count(),
+            0
+        );
     }
 
     #[tokio::test]

@@ -300,28 +300,8 @@ pub(super) fn move_normalized_upload(
 }
 
 pub(super) fn normalize_asset_tags(tags: &[String]) -> ProjectStoreResult<Vec<String>> {
-    let mut seen = BTreeSet::new();
-    let mut normalized = Vec::new();
-    for tag in tags {
-        let value = tag.trim().to_ascii_lowercase();
-        if value.is_empty() {
-            continue;
-        }
-        if value.len() > 40 {
-            return Err(ProjectStoreError::BadRequest(
-                "Asset tags must be 40 characters or fewer".to_owned(),
-            ));
-        }
-        if seen.insert(value.clone()) {
-            normalized.push(value);
-        }
-    }
-    if normalized.len() > 24 {
-        return Err(ProjectStoreError::BadRequest(
-            "Assets can have at most 24 tags".to_owned(),
-        ));
-    }
-    Ok(normalized)
+    sceneworks_options::asset_tags::normalize_asset_tags(tags)
+        .map_err(ProjectStoreError::BadRequest)
 }
 
 pub(super) fn safe_filename(value: &str, fallback: &str) -> String {
