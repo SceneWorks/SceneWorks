@@ -232,16 +232,17 @@ jobs:
           echo "SCENEWORKS_RUST_API_BINARY=${{ github.workspace }}/target/debug/sceneworks-rust-api" >> "$GITHUB_ENV"
           echo "SCENEWORKS_RUST_WORKER_BINARY=${{ github.workspace }}/target/debug/sceneworks-rust-worker" >> "$GITHUB_ENV"
       - name: Run end-to-end job pipeline test
+        # Collect product tests here. Manual model qualification has its own Python environment.
         # tests/conftest.py fails this gate (via `require_tool` + an all-skipped
         # session guard) if `CI` is set and every collected test skips -- e.g. a
         # future change dropping the cargo toolchain would otherwise turn the gate
         # into a silent green no-op. GitHub Actions sets CI=true automatically
         # (sc-8935 / F-133).
-        run: python -m pytest -q -m e2e --strict-markers
+        run: python -m pytest -q tests/ -m e2e --strict-markers
       - name: Run Rust API contract snapshot tests
         # Same all-skipped guard as the e2e step: a parity run that exercised
         # nothing fails instead of reporting success (sc-8935 / F-133).
-        run: python -m pytest -q -m parity --strict-markers
+        run: python -m pytest -q tests/ -m parity --strict-markers
 
   # Node-only: `npm run check` and its neighbours read Cargo.toml as TEXT (the pin regex in
   # generate-memory-matrix.mjs) and never invoke cargo, so this needs no Rust toolchain and no

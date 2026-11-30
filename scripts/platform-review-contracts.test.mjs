@@ -6255,8 +6255,8 @@ test("hosted parity Rust keeps lean profiles and cache restores compatible witho
     assert.match(candidate, /run: cargo fetch --locked/);
     assert.match(candidate, /run: bash scripts\/ensure-ci-ffmpeg\.sh/);
     assert.match(candidate, /run: node scripts\/unit-hf-sandbox\.mjs -- npm run rust:check/);
-    assert.match(candidate, /run: python -m pytest -q -m e2e --strict-markers/);
-    assert.match(candidate, /run: python -m pytest -q -m parity --strict-markers/);
+    assert.match(candidate, /run: python -m pytest -q tests\/ -m e2e --strict-markers/);
+    assert.match(candidate, /run: python -m pytest -q tests\/ -m parity --strict-markers/);
     return settings;
   }
   const settings = validate(job);
