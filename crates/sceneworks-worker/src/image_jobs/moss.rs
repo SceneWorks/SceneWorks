@@ -80,11 +80,51 @@ fn moss_live_budget(settings: &Settings) -> WorkerResult<gen_core::MemoryBudget>
 fn moss_admit(peak: u64, owned: u64, budget: gen_core::MemoryBudget) -> WorkerResult<()> {
     // Credit belongs only to this exact cache entry: measured load ownership or its actual
     // retained native census, bounded by current committed bytes. Source estimates earn no credit.
-    let incremental = peak.saturating_sub(owned.min(budget.committed_bytes));
+    let resident = owned.min(budget.committed_bytes);
+    let incremental = peak.saturating_sub(resident);
     if incremental > budget.effective_bytes() {
-        return Err(WorkerError::InvalidPayload(format!("MOSS-Image selected precision/context/batch needs {incremental} additional bytes; {} available. Reduce dimensions, image count or context, select the smaller precision, or free device memory.", budget.effective_bytes())));
+        return Err(WorkerError::InvalidPayload(format!("MOSS-Image selected precision/context/batch needs {incremental} additional bytes; {} available after device headroom. Estimated total: {peak} bytes; {resident} bytes of this cached model already credited. Reduce dimensions, image count or context, select the smaller precision, or free device memory.", budget.effective_bytes())));
     }
     Ok(())
+}
+
+/// Slice the prompt-major output sequence, including chunks that cut across images per prompt.
+/// Flattening to count=1 keeps the native output order and seed+index contract intact.
+fn moss_text_chunk(native: &GenerationRequest, start: usize, len: usize) -> GenerationRequest {
+    let mut chunk = native.clone();
+    chunk.count = 1;
+    if !native.prompt_batch.is_empty()
+        && start.is_multiple_of(native.count as usize)
+        && len.is_multiple_of(native.count as usize)
+    {
+        // Keep images-per-prompt when the chunk lands on prompt boundaries, avoiding duplicate
+        // text encoding and preserving the original native request when the entire batch fits.
+        let per_prompt = native.count as usize;
+        chunk.prompt_batch =
+            native.prompt_batch[start / per_prompt..(start + len) / per_prompt].to_vec();
+        chunk.prompt = chunk.prompt_batch[0].clone();
+        chunk.count = native.count;
+    } else if !native.prompt_batch.is_empty() {
+        chunk.prompt_batch = (start..start + len)
+            .map(|index| native.prompt_batch[index / native.count as usize].clone())
+            .collect();
+        chunk.prompt = chunk.prompt_batch[0].clone();
+    }
+    chunk.seed = native.seed.map(|seed| seed.wrapping_add(start as u64));
+    chunk
+}
+
+fn moss_fitting_batch(
+    peaks: &[u64],
+    remaining: usize,
+    owned: u64,
+    budget: gen_core::MemoryBudget,
+) -> WorkerResult<usize> {
+    let credit = owned.min(budget.committed_bytes);
+    (1..=remaining.min(peaks.len()))
+        .rev()
+        .find(|&images| peaks[images - 1].saturating_sub(credit) <= budget.effective_bytes())
+        .ok_or_else(|| moss_admit(peaks[0], owned, budget).unwrap_err())
 }
 /// The actual worker factory boundary: a cold estimate receives no residency credit and must
 /// pass before the provider is allowed to construct or materialize any weights.
@@ -797,6 +837,37 @@ pub(super) trait MossStreamRuntime: Send + Sync {
         progress: &mut dyn FnMut(usize, usize),
     ) -> WorkerResult<LoadSpec>;
     fn cold_peak(&self, input: MossColdRequest<'_>) -> WorkerResult<u64>;
+    fn text_batch_peaks(
+        &self,
+        variant: gen_core::moss_image::MossImageVariant,
+        spec: &LoadSpec,
+        native: &GenerationRequest,
+        resolved: &gen_core::moss_image::MossImageResolved,
+        total_count: u32,
+    ) -> WorkerResult<Vec<u64>> {
+        let max_batch = if native.prompt_batch.is_empty() {
+            1
+        } else {
+            total_count
+        };
+        (1..=max_batch)
+            .map(|images| {
+                let chunk = moss_text_chunk(native, 0, images as usize);
+                self.cold_peak(MossColdRequest {
+                    variant,
+                    spec,
+                    native: &chunk,
+                    references: &[],
+                    edit_options: Default::default(),
+                    resolved,
+                    total_count: images,
+                    edit: false,
+                    advanced: Default::default(),
+                    check: None,
+                })
+            })
+            .collect()
+    }
     fn budget(&self, settings: &Settings) -> WorkerResult<gen_core::MemoryBudget>;
     fn cache(&self) -> crate::generator_cache::GeneratorCacheHandle {
         crate::generator_cache::GeneratorCacheHandle::global()
@@ -1124,22 +1195,46 @@ pub(super) async fn generate_moss_stream_with_runtime(
         Some(&gen_core::moss_image::moss_image_pag_capability()),
         native.features.pag.as_ref(),
     );
-    let peak = runtime.cold_peak(MossColdRequest {
-        variant,
-        spec: &spec,
-        native: &native,
-        references: &references,
-        edit_options,
-        resolved: &resolved,
-        total_count: request.image_count(),
-        edit,
-        advanced: advanced.inputs(),
-        check: None,
-    })?;
-    let peak = peak
-        .checked_add(advanced.host_bytes as u64)
-        .and_then(|value| value.checked_add(moss_pag_workspace_bytes))
-        .ok_or_else(|| WorkerError::InvalidPayload("MOSS host tensor admission overflow".into()))?;
+    let peaks = if edit {
+        vec![runtime
+            .cold_peak(MossColdRequest {
+                variant,
+                spec: &spec,
+                native: &native,
+                references: &references,
+                edit_options,
+                resolved: &resolved,
+                total_count: request.image_count(),
+                edit,
+                advanced: advanced.inputs(),
+                check: None,
+            })?
+            .checked_add(advanced.host_bytes as u64)
+            .and_then(|value| value.checked_add(moss_pag_workspace_bytes))
+            .ok_or_else(|| {
+                WorkerError::InvalidPayload("MOSS host tensor admission overflow".into())
+            })?]
+    } else {
+        runtime
+            .text_batch_peaks(variant, &spec, &native, &resolved, request.image_count())?
+            .into_iter()
+            .enumerate()
+            .map(|(index, peak)| {
+                peak.checked_add(crate::execution_planner::pag_workspace_bytes(
+                    native.width,
+                    native.height,
+                    (index + 1) as u32,
+                    resolved.steps,
+                    Some(&gen_core::moss_image::moss_image_pag_capability()),
+                    native.features.pag.as_ref(),
+                ))
+                .ok_or_else(|| WorkerError::InvalidPayload("MOSS batch admission overflow".into()))
+            })
+            .collect::<WorkerResult<Vec<_>>>()?
+    };
+    // A cold load only needs to fit one image. Size actual native chunks after cache ownership
+    // is known, never borrowing another entry's residency during source or precision changes.
+    let peak = peaks[0];
     let adapter_identities =
         lane_controls::adapter_identities(api, settings, job, request, &spec.adapters).await;
     let settings_owned = settings.clone();
@@ -1210,8 +1305,8 @@ pub(super) async fn generate_moss_stream_with_runtime(
             warm_policy
                 .decline(crate::execution_planner::ServedAsIsReason::RouteHasNoRequestScopedMemory);
             native.cancel = cancel.clone();
-            let peak = if edit {
-                moss_edit_peak(
+            if edit {
+                let peak = moss_edit_peak(
                     generator,
                     &native,
                     &references,
@@ -1222,16 +1317,12 @@ pub(super) async fn generate_moss_stream_with_runtime(
                 .and_then(|value| value.checked_add(moss_pag_workspace_bytes))
                 .ok_or_else(|| {
                     WorkerError::InvalidPayload("MOSS host tensor admission overflow".into())
-                })?
-            } else {
-                peak
-            };
-            moss_admit(
-                peak,
-                moss_owned_weight_bytes(generator, owned),
-                runtime.budget(&settings_owned)?,
-            )?;
-            if edit {
+                })?;
+                moss_admit(
+                    peak,
+                    moss_owned_weight_bytes(generator, owned),
+                    runtime.budget(&settings_owned)?,
+                )?;
                 native.seed = if advanced.noise.is_some() {
                     None
                 } else {
@@ -1264,6 +1355,11 @@ pub(super) async fn generate_moss_stream_with_runtime(
                     if cancel.is_cancelled() {
                         return Err(WorkerError::Canceled("MOSS generation canceled".into()));
                     }
+                    moss_admit(
+                        peaks[0],
+                        moss_owned_weight_bytes(generator, owned),
+                        runtime.budget(&settings_owned)?,
+                    )?;
                     let seed = resolve_seed(&job_request, index);
                     native.seed = Some(seed as u64);
                     let mut progress = |p| send_gen_progress(&tx, index, p);
@@ -1286,32 +1382,52 @@ pub(super) async fn generate_moss_stream_with_runtime(
                 }
                 Ok(())
             } else {
-                let seed = resolve_seed(&job_request, 0);
-                native.seed = Some(seed as u64);
-                let mut progress = |p| send_gen_progress(&tx, 0, p);
-                native.preview = preview_sink_for(&tx, 0);
-                let (images, facts) =
-                    moss_render(generator, &native, &adapter_identities, &mut progress)?;
-                if images.len() != count {
-                    return Err(WorkerError::Engine(
-                        "MOSS batch output count mismatch".into(),
-                    ));
-                }
-                for (index, (actual_seed, image)) in images.into_iter().enumerate() {
+                native.seed = Some(resolve_seed(&job_request, 0) as u64);
+                let mut start = 0;
+                while start < count {
                     if cancel.is_cancelled() {
                         return Err(WorkerError::Canceled("MOSS generation canceled".into()));
                     }
-                    let _ = tx.blocking_send(GenEvent::ImageFacts {
-                        index,
-                        facts: facts.clone(),
-                    });
-                    if !send_generated_image(
-                        &tx,
-                        index,
-                        (actual_seed, image.width, image.height, image.pixels),
-                    ) {
-                        break;
+                    let budget = runtime.budget(&settings_owned)?;
+                    let resident = moss_owned_weight_bytes(generator, owned);
+                    let len = moss_fitting_batch(&peaks, count - start, resident, budget)?;
+                    tracing::info!(
+                        event = "moss_native_batch_chunk",
+                        start,
+                        images = len,
+                        total = count,
+                        estimated_peak_bytes = peaks[len - 1],
+                        resident_credit_bytes = resident.min(budget.committed_bytes),
+                        available_bytes = budget.effective_bytes()
+                    );
+                    let mut chunk = moss_text_chunk(&native, start, len);
+                    let mut progress = |p| send_gen_progress(&tx, start, p);
+                    chunk.preview = preview_sink_for(&tx, start);
+                    let (images, facts) =
+                        moss_render(generator, &chunk, &adapter_identities, &mut progress)?;
+                    if images.len() != len {
+                        return Err(WorkerError::Engine(
+                            "MOSS batch output count mismatch".into(),
+                        ));
                     }
+                    for (offset, (actual_seed, image)) in images.into_iter().enumerate() {
+                        if cancel.is_cancelled() {
+                            return Err(WorkerError::Canceled("MOSS generation canceled".into()));
+                        }
+                        let index = start + offset;
+                        let _ = tx.blocking_send(GenEvent::ImageFacts {
+                            index,
+                            facts: facts.clone(),
+                        });
+                        if !send_generated_image(
+                            &tx,
+                            index,
+                            (actual_seed, image.width, image.height, image.pixels),
+                        ) {
+                            return Ok(());
+                        }
+                    }
+                    start += len;
                 }
                 Ok(())
             }
