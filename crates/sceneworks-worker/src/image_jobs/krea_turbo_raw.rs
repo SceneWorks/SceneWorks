@@ -16,7 +16,7 @@ use super::quantization::resolve_quant;
 use super::resolve_seed;
 use super::sampling::resolve_authored_steps;
 use super::stream::drive_gen_items;
-use super::stream::start_cached_gen_stream;
+use super::stream::start_cached_gen_stream_with_request_state;
 use super::CancelFlag;
 #[cfg(not(target_os = "macos"))]
 use super::CandleBaseEvidence;
@@ -199,6 +199,8 @@ fn krea_turbo_on_raw_generate_one(
     steps: u32,
     text_style_gain: Option<f32>,
     sampling: &GenerationRequest,
+    memory: Option<gen_core::GenerationMemory>,
+    context: Option<&gen_core::MemoryRunContext>,
     preview: gen_core::PreviewSink,
     cancel: &CancelFlag,
     on_progress: &mut dyn FnMut(Progress),
@@ -217,6 +219,7 @@ fn krea_turbo_on_raw_generate_one(
         sampler: sampling.sampler.clone(),
         scheduler: sampling.scheduler.clone(),
         scheduler_shift: sampling.scheduler_shift,
+        memory,
         preview,
         cancel: cancel.clone(),
         ..Default::default()
@@ -226,9 +229,13 @@ fn krea_turbo_on_raw_generate_one(
     if let Some(gain) = text_style_gain {
         request.extensions.krea_mut().text_style_gain = Some(gain);
     }
-    let completed = generator
-        .generate_with_execution_report(&request, on_progress)
-        .map_err(|error| crate::generation_error("Krea turbo-on-Raw generation failed", error))?;
+    let completed = crate::memory_strategy::generate_with_scope_execution_report(
+        generator,
+        &mut request,
+        context,
+        on_progress,
+    )
+    .map_err(|error| crate::generation_error("Krea turbo-on-Raw generation failed", error))?;
     let pag = completed.generation.pag;
     let nag = completed.generation.nag;
     match completed.generation.output {
@@ -368,13 +375,47 @@ pub(super) async fn generate_krea_turbo_on_raw_stream(
     };
     sampling.features.pag = pag;
     sampling.features.nag = nag;
-    let (cancel, rx, blocking) = start_cached_gen_stream(
+    #[cfg(target_os = "macos")]
+    let guided_memory = if sampling.features.nag.is_some() {
+        let plan = crate::mlx_fit_gate::MlxRequestPlan::try_for_spec_and_manifest(
+            engine_id,
+            &request.model,
+            &spec,
+            Some(&request.model_manifest_entry),
+            None,
+        )?;
+        let mut inputs =
+            super::checkpoint_plan::checkpoint_plan_memory_inputs(request, engine_id, &spec);
+        inputs.overlay = (adapter_count > 0).then(|| format!("adapters:{adapter_count}"));
+        Some((plan, inputs))
+    } else {
+        None
+    };
+    let (cancel, rx, blocking) = start_cached_gen_stream_with_request_state(
         job.id.clone(),
         engine_id,
         adapter_count,
         spec,
         format!("{engine_id} load failed"),
-        move |generator, tx, cancel| {
+        move |generator,
+              cache_state,
+              loaded_policy,
+              warm_policy,
+              external_committed_bytes,
+              tx,
+              cancel| {
+            #[cfg(target_os = "macos")]
+            let (mut cache_state, mut warm_policy) = (
+                cache_state,
+                crate::execution_planner::WarmPolicyOnce::new(warm_policy),
+            );
+            #[cfg(not(target_os = "macos"))]
+            {
+                let _ = (loaded_policy, cache_state, external_committed_bytes);
+                warm_policy.decline(
+                    crate::execution_planner::ServedAsIsReason::RouteHasNoRequestScopedMemory,
+                );
+            }
             drive_gen_items(
                 tx.clone(),
                 work,
@@ -382,6 +423,35 @@ pub(super) async fn generate_krea_turbo_on_raw_stream(
                     if cancel.is_cancelled() {
                         return Ok(None);
                     }
+                    #[cfg(target_os = "macos")]
+                    let evaluation = if let Some((plan, inputs)) = guided_memory.as_ref() {
+                        let evaluation = crate::mlx_fit_gate::evaluate_request(
+                            generator,
+                            plan,
+                            inputs,
+                            cache_state,
+                            loaded_policy.offload_policy,
+                            warm_policy.take(),
+                            external_committed_bytes,
+                        )?;
+                        cache_state = gen_core::MemoryCacheState::Warm;
+                        Some(evaluation)
+                    } else {
+                        warm_policy.take().decline(crate::execution_planner::ServedAsIsReason::RouteHasNoRequestScopedMemory);
+                        None
+                    };
+                    #[cfg(target_os = "macos")]
+                    let _request_memory_limit = evaluation
+                        .as_ref()
+                        .and_then(|e| e.process_limit_bytes)
+                        .and_then(crate::generator_cache::apply_request_gpu_memory_limit);
+                    #[cfg(target_os = "macos")]
+                    let (memory, context) = (
+                        evaluation.as_ref().map(|e| e.memory),
+                        evaluation.as_ref().map(|e| &e.context),
+                    );
+                    #[cfg(not(target_os = "macos"))]
+                    let (memory, context) = (None, None);
                     let (out_w, out_h, pixels, execution, pag, nag) =
                         krea_turbo_on_raw_generate_one(
                             generator,
@@ -392,6 +462,8 @@ pub(super) async fn generate_krea_turbo_on_raw_stream(
                             steps,
                             text_style_gain,
                             &sampling,
+                            memory,
+                            context,
                             preview,
                             &cancel,
                             on_progress,

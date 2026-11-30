@@ -221,8 +221,6 @@ pub(super) async fn generate_krea_edit_stream(
 ) -> WorkerResult<()> {
     let request = &plan.request;
     let _ = super::sampling::resolve_bespoke_pag(request)?;
-    let _ = super::sampling::resolve_bespoke_nag(request)?;
-    let sampling_controls = super::sampling::explicit_sampling_request(request);
     let model = mlx_model(&request.model)
         .ok_or_else(|| WorkerError::InvalidPayload("not an MLX-backed model".to_owned()))?;
     let weights_dir = resolve_weights_dir(request, settings)?
@@ -243,6 +241,15 @@ pub(super) async fn generate_krea_edit_stream(
     let (quant, quant_bits) = resolve_quant(request, Some(&weights_dir));
     let steps = resolve_steps(request, &model);
     let guidance = resolve_guidance(request, &model);
+    let engine_id = krea_edit_engine_id(&request.model);
+    let descriptor = crate::inference_runtime::media().generator_descriptor(engine_id);
+    let mut sampling_controls = super::sampling::explicit_sampling_request(request);
+    sampling_controls.features.nag = request
+        .resolved_nag_with_capability(
+            descriptor.and_then(|d| d.capabilities.nag.as_ref()),
+            guidance,
+        )
+        .map_err(WorkerError::InvalidPayload)?;
     let negative_prompt = resolve_negative_prompt(request, &model);
     let adapters = resolve_adapters(request, settings)?;
     let pid_weights = resolve_pid_weights(request, &settings.data_dir, &request.model)?;
@@ -299,7 +306,6 @@ pub(super) async fn generate_krea_edit_stream(
 
     let adapter_count = adapters.len();
     // Raw → `krea_2_edit` (full-CFG); Turbo → `krea_2_turbo_edit` (CFG-free distilled, sc-11640).
-    let engine_id = krea_edit_engine_id(&request.model);
     #[cfg(target_os = "macos")]
     let load_quant = mlx_load_quant_for_resolved_artifact(engine_id, quant);
     #[cfg(not(target_os = "macos"))]

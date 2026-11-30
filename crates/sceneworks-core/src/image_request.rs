@@ -874,19 +874,7 @@ impl ImageRequest {
             .map(|bound| &bound.value)
     }
 
-    /// Resolve typed `advanced.pag` from the bound execution options, validating against
-    /// `model_manifest_entry["pag"]` (or compiled `ModelSpec::pag` when the manifest entry is a
-    /// minimal test stub).
-    pub fn resolved_nag(&self) -> Result<Option<gen_core::NagConfig>, String> {
-        let capability = sceneworks_options::nag::capability_from_entry(&self.model_manifest_entry)
-            .map_err(|error| error.detail)?
-            .or_else(|| crate::registry::builtin_model_spec(&self.model).and_then(|spec| spec.nag));
-        let guidance = self
-            .authored_advanced_f64("guidanceScale")
-            .map(|v| v as f32)
-            .or_else(|| self.advanced_f64("guidanceScale").map(|v| v as f32));
-        self.resolved_nag_with_capability(capability.as_ref(), guidance)
-    }
+    /// Validate NAG against the selected provider and the guidance actually sent to it.
     pub fn resolved_nag_with_capability(
         &self,
         capability: Option<&gen_core::NagCapability>,
@@ -903,6 +891,18 @@ impl ImageRequest {
             .value
             .to_policy_config()
             .map_err(|error| error.detail)?;
+        if !cfg.is_active() {
+            return Ok(None);
+        }
+        if capability.is_some_and(|cap| {
+            self.hires_fix.enabled
+                && self
+                    .hires_fix
+                    .cfg_scale
+                    .is_some_and(|v| v as f32 != cap.cfg_off_guidance)
+        }) {
+            return Err("NAG requires CFG off in the Hires.fix refinement".into());
+        }
         let advanced = self.effective_advanced_wire();
         let phases: Vec<_> = advanced
             .get("phases")
@@ -919,7 +919,8 @@ impl ImageRequest {
         let pag_active = self.resolved_pag()?.is_some_and(|pag| pag.scale > 0.0);
         gen_core::resolve_nag(capability, Some(&cfg), guidance, &phases, pag_active)
             .map_err(|error| format!("{}: {error}", self.model))?;
-        if cfg.is_active() && capability.is_some_and(|cap| cap.workspace.is_none()) {
+        if capability.is_some_and(|cap| cap.workspace.is_none_or(|workspace| !workspace.is_valid()))
+        {
             return Err(format!(
                 "{}: NAG route memory dimensions are unavailable",
                 self.model

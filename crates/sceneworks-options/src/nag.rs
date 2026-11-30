@@ -135,13 +135,14 @@ pub fn lora_declares_accelerator_role(value: &Value) -> bool {
         .and_then(Value::as_str)
         .is_some_and(|v| v.trim().to_lowercase().replace('-', "_") == "accelerator")
 }
-pub fn plain_accelerated_request(payload: &JsonObject, entry: &JsonObject) -> bool {
+fn plain_accelerated_request(model: &str, payload: &JsonObject, entry: &JsonObject) -> bool {
     let declares = entry
         .get("loraCompatibility")
         .and_then(|v| v.get("types"))
         .and_then(Value::as_array)
         .is_some_and(|a| a.iter().any(|v| v.as_str() == Some("acceleration")));
-    declares
+    model == "krea_2_raw"
+        && declares
         && payload
             .get("mode")
             .and_then(Value::as_str)
@@ -169,17 +170,55 @@ pub fn requested_nag(
         return Ok(None);
     };
     let cfg = validate_standalone_nag_value(raw)?;
+    if !cfg.is_active() {
+        return Ok(None);
+    }
+    if advanced
+        .get("poses")
+        .and_then(Value::as_array)
+        .is_some_and(|a| !a.is_empty())
+        || advanced
+            .get("controlImage")
+            .and_then(Value::as_str)
+            .is_some_and(|v| !v.trim().is_empty())
+        || advanced.get("controlWeights").is_some_and(|v| !v.is_null())
+    {
+        return Err(ValidationRefusal::new(
+            "advanced.nag",
+            "NAG is unsupported on dedicated control/pose routes",
+        ));
+    }
+    if payload
+        .get("negativePrompt")
+        .and_then(Value::as_str)
+        .is_some_and(|v| !v.trim().is_empty())
+    {
+        return Err(ValidationRefusal::new("negativePrompt", "NAG uses advanced.nag.negativePrompt at CFG off; clear the ordinary CFG negative prompt"));
+    }
     let mut cap = capability_from_entry(entry)?;
     if let Some(cap) = cap.as_mut() {
-        cap.default_guidance = if plain_accelerated_request(payload, entry) {
-            cap.cfg_off_guidance
-        } else {
-            entry
-                .get("defaults")
-                .and_then(|v| v.get("guidanceScale"))
-                .and_then(number)
-                .unwrap_or(cap.default_guidance)
-        };
+        let phases = advanced.get("phases").and_then(Value::as_array);
+        if phases.is_none_or(Vec::is_empty) && plain_accelerated_request(model, payload, entry) {
+            cap.default_guidance = cap.cfg_off_guidance;
+        }
+        if cap.workspace.is_none_or(|w| !w.is_valid()) {
+            return Err(ValidationRefusal::new(
+                "advanced.nag",
+                "NAG route memory dimensions are unavailable",
+            ));
+        }
+        if payload.get("hiresFix").is_some_and(|hires| {
+            hires.get("enabled").and_then(Value::as_bool) == Some(true)
+                && hires
+                    .get("cfgScale")
+                    .and_then(number)
+                    .is_some_and(|g| g != cap.cfg_off_guidance)
+        }) {
+            return Err(ValidationRefusal::new(
+                "advanced.nag",
+                "NAG requires CFG off in the Hires.fix refinement",
+            ));
+        }
     }
     let guidance = advanced.get("guidanceScale").and_then(number);
     let phases: Vec<_> = advanced
@@ -247,7 +286,7 @@ mod tests {
     use super::*;
     use serde_json::json;
     fn entry() -> JsonObject {
-        json!({"nag":{"defaultGuidance":0,"cfgOffGuidance":0},"defaults":{"guidanceScale":0}})
+        json!({"nag":{"defaultGuidance":0,"cfgOffGuidance":0,"workspace":{"hiddenSize":8,"intermediateSize":16,"textEmbeddingWidth":4,"maxTextTokens":8,"maxEditTextTokens":8,"activationElementBytes":4,"imagePatchEdge":16}},"defaults":{"guidanceScale":0}})
             .as_object()
             .unwrap()
             .clone()
@@ -287,6 +326,52 @@ mod tests {
         advanced.insert("guidanceScale".into(), json!(0));
         advanced.insert("phases".into(), json!([{"guidance":0},{"guidance":1}]));
         assert!(requested_nag("model", &JsonObject::new(), &advanced, &entry()).is_err());
+    }
+    #[test]
+    fn nag_uses_provider_defaults_and_only_the_actual_acceleration_route() {
+        let mut model = entry();
+        model["nag"]["defaultGuidance"] = json!(3.5);
+        model.insert(
+            "loraCompatibility".into(),
+            json!({"types":["acceleration"]}),
+        );
+        let mut payload = json!({"model":"krea_2_raw","loras":[{"role":"accelerator"}]})
+            .as_object()
+            .unwrap()
+            .clone();
+        let mut advanced = json!({"nag":{"negativePrompt":"eyeglasses"}})
+            .as_object()
+            .unwrap()
+            .clone();
+        assert!(requested_nag("krea_2_raw", &payload, &advanced, &model)
+            .unwrap()
+            .is_some());
+        assert!(requested_nag("other", &payload, &advanced, &model).is_err());
+        payload.insert("referenceAssetId".into(), json!("warm-start"));
+        assert!(requested_nag("krea_2_raw", &payload, &advanced, &model).is_err());
+        advanced.insert("guidanceScale".into(), json!(0));
+        assert!(requested_nag("krea_2_raw", &payload, &advanced, &model).is_ok());
+        payload.insert("negativePrompt".into(), json!("stale CFG input"));
+        assert!(requested_nag("krea_2_raw", &payload, &advanced, &model).is_err());
+        payload.remove("negativePrompt");
+        advanced.insert("phases".into(), json!([{"guidance":0},{"guidance":0}]));
+        assert!(requested_nag("krea_2_raw", &payload, &advanced, &model).is_ok());
+        advanced.insert("pag".into(), json!({"scale":1}));
+        assert!(requested_nag("krea_2_raw", &payload, &advanced, &model).is_err());
+        advanced.remove("pag");
+        advanced.insert("poses".into(), json!([{"assetId":"pose"}]));
+        assert!(requested_nag("krea_2_raw", &payload, &advanced, &model).is_err());
+        advanced.remove("poses");
+        payload.insert("hiresFix".into(), json!({"enabled":true,"cfgScale":1}));
+        assert!(requested_nag("krea_2_raw", &payload, &advanced, &model).is_err());
+        model["nag"].as_object_mut().unwrap().remove("workspace");
+        payload.remove("hiresFix");
+        assert!(requested_nag("krea_2_raw", &payload, &advanced, &model).is_err());
+        advanced.insert("nag".into(), json!({"alpha":0}));
+        assert_eq!(
+            requested_nag("krea_2_raw", &payload, &advanced, &model).unwrap(),
+            None
+        );
     }
     #[test]
     fn share_adapters_canonicalize_and_drop_invalid_receipts() {

@@ -1016,3 +1016,33 @@ fn identity_and_qwen_edit_2511_products_project_the_lossy_attention_capability()
         assert!(capability.int8.served && capability.sol.served, "{model}");
     }
 }
+
+#[test]
+fn nag_projection_drops_untrusted_capabilities_and_uses_the_linked_import_provider() {
+    let forged = json!({"defaultGuidance":999,"cfgOffGuidance":42});
+    for mut entry in [
+        json!({"id":"unsupported","type":"image","nag":forged}),
+        json!({"id":"z_image_control","type":"image","nag":forged}),
+        json!({"id":"user_checkpoint","type":"image","family":"krea_2","importSourceShape":"unsupported","nag":forged}),
+    ] {
+        project_option_route_facts(&mut entry);
+        assert!(entry.get("nag").is_none());
+    }
+    let spec = builtin_model_spec("krea_2_raw").unwrap();
+    let mut entry = json!({"id":"krea_2_raw","nag":forged});
+    project_option_route_facts(&mut entry);
+    assert_eq!(entry.get("nag").cloned(), spec.nag_value());
+    let route = ["mlx", "candle"]
+        .into_iter()
+        .flat_map(|backend| crate::jobs_store::imported_provider_routes(backend, "krea_2"))
+        .find(|route| route.operation == "generate" && route.source == "transformer_file")
+        .expect("linked Krea generation provider");
+    {
+        let mut imported = json!({"id":"user_checkpoint","type":"image","family":"krea_2","importSourceShape":route.source,"nag":forged});
+        project_option_route_facts(&mut imported);
+        assert_eq!(
+            imported.get("nag").cloned(),
+            builtin_model_spec(&route.provider_id).and_then(ModelSpec::nag_value)
+        );
+    }
+}

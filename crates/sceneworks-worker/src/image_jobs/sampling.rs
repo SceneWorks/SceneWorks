@@ -599,12 +599,6 @@ pub(super) fn explicit_sampling_request(request: &ImageRequest) -> gen_core::Gen
     req
 }
 
-pub(super) fn resolve_bespoke_nag(
-    request: &ImageRequest,
-) -> WorkerResult<Option<gen_core::NagConfig>> {
-    request.resolved_nag().map_err(WorkerError::InvalidPayload)
-}
-
 /// Validate `advanced.pag` for a bespoke worker lane before weight loading, returning the resolved
 /// [`gen_core::PagConfig`] (`None` when omitted) or a typed `InvalidPayload` refusal.
 #[cfg(any(native_lane, test))]

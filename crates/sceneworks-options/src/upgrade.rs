@@ -275,6 +275,8 @@ pub fn strip_machine_decisions(payload: &mut Map<String, Value>) {
             "moss_image_edit_execution_report",
             "pagExecutionReport",
             "pag_execution_report",
+            crate::nag::NAG_REPORT_KEY,
+            crate::nag::NAG_REPORT_SNAKE_KEY,
             "lowResStartExecutionReport",
             "low_res_start_execution_report",
             "mossImageSampleIndex",

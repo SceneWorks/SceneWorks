@@ -328,7 +328,6 @@ pub(super) async fn generate_candle_krea_edit_stream(
 ) -> WorkerResult<()> {
     let request = &plan.request;
     let _ = super::sampling::resolve_bespoke_pag(request)?;
-    let _ = super::sampling::resolve_bespoke_nag(request)?;
     if !krea_edit_candle_mode(request) {
         return Err(WorkerError::InvalidPayload(
             "Krea 2 edit requires edit_image mode + a source image".to_owned(),
@@ -379,6 +378,14 @@ pub(super) async fn generate_candle_krea_edit_stream(
     } else {
         "krea_2_edit"
     };
+    let mut sampling = super::sampling::explicit_sampling_request(request);
+    let descriptor = crate::inference_runtime::media().generator_descriptor(descriptor_id);
+    sampling.features.nag = request
+        .resolved_nag_with_capability(
+            descriptor.and_then(|d| d.capabilities.nag.as_ref()),
+            Some(guidance),
+        )
+        .map_err(WorkerError::InvalidPayload)?;
     let resolved_tier = candle_resolved_tier_key(request, &weights_dir, false);
     let pid_weights = resolve_pid_weights(request, &settings.data_dir, &request.model)?;
     let use_pid = pid_weights.is_some();
@@ -523,7 +530,6 @@ pub(super) async fn generate_candle_krea_edit_stream(
         .collect();
     let total = work.len();
 
-    let sampling = super::sampling::explicit_sampling_request(request);
     let (cancel, rx, blocking) = start_cached_gen_stream(
         job.id.clone(),
         descriptor_id,

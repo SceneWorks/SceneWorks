@@ -2447,6 +2447,12 @@ pub(super) async fn generate_checkpoint_plan_stream(
         .map_err(WorkerError::InvalidPayload)?
         .unwrap_or_else(|| checkpoint_plan_generation_request(request));
     prototype.features.pag = resolved_pag;
+    prototype.features.nag = request
+        .resolved_nag_with_capability(
+            sources.descriptor.capabilities.nag.as_ref(),
+            prototype.guidance,
+        )
+        .map_err(WorkerError::InvalidPayload)?;
     let steps = prototype.steps;
     let guidance = prototype.guidance;
     let raw_settings = checkpoint_plan_raw_settings(request, &sources, steps, guidance, quant_bits);
@@ -2499,8 +2505,12 @@ pub(super) async fn generate_checkpoint_plan_stream(
     #[cfg(target_os = "macos")]
     let memory_inputs = checkpoint_plan_memory_inputs(request, engine_id, &spec);
     #[cfg(all(not(target_os = "macos"), feature = "backend-candle"))]
+    let nag_workspace =
+        crate::execution_planner::request_nag_workspace_bytes(request, width, height, 1);
+    #[cfg(all(not(target_os = "macos"), feature = "backend-candle"))]
     let cold_admission =
-        prepare_checkpoint_plan_candle_floor(&request.model, settings, &sources, &spec)?;
+        prepare_checkpoint_plan_candle_floor(&request.model, settings, &sources, &spec)?
+            .with_pag_workspace(nag_workspace);
 
     let checkpoint_id = sources.checkpoint_id.clone();
     #[cfg(all(not(target_os = "macos"), feature = "backend-candle"))]
@@ -2523,6 +2533,7 @@ pub(super) async fn generate_checkpoint_plan_stream(
         Option<(
             GeneratedImage,
             Option<gen_core::PagExecutionReport>,
+            Option<gen_core::NagExecutionReport>,
             gen_core::generator::ExecutionIdentity,
         )>,
     > {
@@ -2557,7 +2568,7 @@ pub(super) async fn generate_checkpoint_plan_stream(
                         total_bytes: bytes(raw.total_gb),
                         committed_bytes: bytes((raw.total_gb - raw.free_gb).max(0.0)),
                         reclaimable_bytes: 0,
-                        reserved_headroom_bytes: bytes(crate::vram_gate::HEADROOM_GB),
+                        reserved_headroom_bytes: bytes(crate::vram_gate::HEADROOM_GB).saturating_add(nag_workspace),
                     },
                     _cache_state,
                 ))
@@ -2603,6 +2614,7 @@ pub(super) async fn generate_checkpoint_plan_stream(
                 Ok(Some((
                     (seed, image.width, image.height, image.pixels),
                     pag,
+                    report.generation.nag,
                     execution,
                 )))
             }
@@ -2650,7 +2662,7 @@ pub(super) async fn generate_checkpoint_plan_stream(
                     let _request_memory_limit = evaluation
                         .process_limit_bytes
                         .and_then(crate::generator_cache::apply_request_gpu_memory_limit);
-                    let Some((generated, pag, execution)) = generate_one(
+                    let Some((generated, pag, nag, execution)) = generate_one(
                         model,
                         seed,
                         prompt,
@@ -2672,6 +2684,7 @@ pub(super) async fn generate_checkpoint_plan_stream(
                         serde_json::to_value(execution).map_err(WorkerError::Json)?,
                     );
                     super::lane_controls::record_pag_execution_report(&mut pag_facts, pag.as_ref());
+                    super::lane_controls::record_nag_execution_report(&mut pag_facts, nag.as_ref());
                     if !pag_facts.is_empty() {
                         let _ = facts_tx.blocking_send(GenEvent::ImageFacts {
                             index,
@@ -2708,7 +2721,7 @@ pub(super) async fn generate_checkpoint_plan_stream(
                 tx,
                 work,
                 move |index, (seed, prompt), preview, on_progress| {
-                    let Some((generated, pag, execution)) = generate_one(
+                    let Some((generated, pag, nag, execution)) = generate_one(
                         model,
                         seed,
                         prompt,
@@ -2731,6 +2744,7 @@ pub(super) async fn generate_checkpoint_plan_stream(
                         serde_json::to_value(execution).map_err(WorkerError::Json)?,
                     );
                     super::lane_controls::record_pag_execution_report(&mut pag_facts, pag.as_ref());
+                    super::lane_controls::record_nag_execution_report(&mut pag_facts, nag.as_ref());
                     if !pag_facts.is_empty() {
                         let _ = facts_tx.blocking_send(GenEvent::ImageFacts {
                             index,

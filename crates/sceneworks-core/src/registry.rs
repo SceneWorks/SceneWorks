@@ -117,7 +117,7 @@ impl ModelSpec {
                 .any(|engine| engine.supports_lora);
         serde_json::json!({"videoMlxRouted":mlx,"candleVideoRouted":candle,"candleVideoI2v":i2v,"candleVideoVace":vace,"candleVideoLora":lora})
     }
-    /// Capability-driven Perturbed-Attention Guidance metadata, when the native route supports it.
+    /// NAG metadata published by the linked provider.
     pub fn nag_value(&self) -> Option<Value> {
         self.nag
             .as_ref()
@@ -378,8 +378,8 @@ pub fn project_option_route_facts(entry: &mut Value) {
         } else {
             object.remove("optionRouteFacts");
         }
-        let trusted_pag = if let Some(spec) = builtin_model_spec(&id) {
-            spec.pag_value()
+        let attention_provider = if let Some(spec) = builtin_model_spec(&id) {
+            Some(spec)
         } else if object.get("type").and_then(Value::as_str) == Some("image") {
             let family = object
                 .get("family")
@@ -403,42 +403,21 @@ pub fn project_option_route_facts(entry: &mut Value) {
                     })
                     .find(|route| route.source == source && route.operation == "generate")
                     .and_then(|route| builtin_model_spec(&route.provider_id))
-                    .and_then(ModelSpec::pag_value)
             } else {
                 None
             }
         } else {
             None
         };
-        if let Some(pag) = trusted_pag {
-            object.insert("pag".into(), pag);
-        } else {
-            object.remove("pag");
-        }
-        let trusted_nag = if let Some(spec) = builtin_model_spec(&id) {
-            spec.nag_value()
-        } else if object.get("type").and_then(Value::as_str) == Some("image") {
-            let family = object
-                .get("family")
-                .and_then(Value::as_str)
-                .unwrap_or_default();
-            let source = object
-                .get("importSourceShape")
-                .and_then(Value::as_str)
-                .unwrap_or_default();
-            ["mlx", "candle"]
-                .into_iter()
-                .flat_map(|backend| crate::jobs_store::imported_provider_routes(backend, family))
-                .find(|route| route.source == source && route.operation == "generate")
-                .and_then(|route| builtin_model_spec(&route.provider_id))
-                .and_then(ModelSpec::nag_value)
-        } else {
-            None
-        };
-        if let Some(nag) = trusted_nag {
-            object.insert("nag".into(), nag);
-        } else {
-            object.remove("nag");
+        for (key, capability) in [
+            ("pag", attention_provider.and_then(ModelSpec::pag_value)),
+            ("nag", attention_provider.and_then(ModelSpec::nag_value)),
+        ] {
+            if let Some(value) = capability {
+                object.insert(key.into(), value);
+            } else {
+                object.remove(key);
+            }
         }
         let (trusted_features, trusted_feature_details) =
             if let Some(spec) = builtin_model_spec(&id) {

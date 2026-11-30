@@ -799,8 +799,14 @@ pub(super) async fn generate_stream_using(
                 model.descriptor.capabilities.pag.as_ref(),
                 lane_controls.pag.as_ref(),
             )
-            .saturating_add(crate::execution_planner::request_nag_workspace_bytes(
-                request, width, height, 1,
+            .saturating_add(crate::execution_planner::request_hires_nag_workspace_bytes(
+                request,
+                width,
+                height,
+                hires_fix.map(|h| (h.width(), h.height())),
+                native_batch
+                    .as_ref()
+                    .map_or(1, lane_controls::NativePromptBatch::images),
             ))
             .saturating_add({
                 let low_res_workspace_bytes =

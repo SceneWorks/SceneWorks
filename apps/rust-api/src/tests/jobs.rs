@@ -14901,10 +14901,7 @@ async fn preset_image_job_skips_server_lora_merge_when_client_resolved() {
     );
 }
 
-#[tokio::test]
-async fn preset_pag_expands_headless_and_preserves_client_resolved_pag_off() {
-    std::env::set_var("SCENEWORKS_DISABLE_MODEL_SIZE_ESTIMATE", "1");
-    let temp_dir = tempfile::tempdir().expect("temp dir creates");
+fn z_turbo_preset_app(temp_dir: &tempfile::TempDir) -> axum::Router {
     let config_dir = temp_dir.path().join("config/manifests");
     std::fs::create_dir_all(&config_dir).expect("manifest dir creates");
     let z_entry = sceneworks_core::builtin_manifests::builtin_model_entry("z_image_turbo")
@@ -14919,7 +14916,14 @@ async fn preset_pag_expands_headless_and_preserves_client_resolved_pag_off() {
         r#"{ "schemaVersion": 1, "models": [] }"#,
     )
     .expect("user models writes");
-    let app = pinned_jobs_fixture_app(test_settings(&temp_dir)).expect("app creates");
+    pinned_jobs_fixture_app(test_settings(temp_dir)).expect("app creates")
+}
+
+#[tokio::test]
+async fn preset_pag_expands_headless_and_preserves_client_resolved_pag_off() {
+    std::env::set_var("SCENEWORKS_DISABLE_MODEL_SIZE_ESTIMATE", "1");
+    let temp_dir = tempfile::tempdir().expect("temp dir creates");
+    let app = z_turbo_preset_app(&temp_dir);
     let (_, project) =
         crate::tests::support::create_project(app.clone(), &"Preset PAG Project").await;
     let project_id = project["id"].as_str().expect("project id").to_owned();
@@ -15017,6 +15021,43 @@ async fn preset_pag_expands_headless_and_preserves_client_resolved_pag_off() {
         headless_off_job["payload"]["advanced"]["pag"],
         json!({ "scale": 0 })
     );
+}
+
+#[tokio::test]
+async fn nag_preset_roundtrip_honors_headless_inheritance_and_studio_off() {
+    let dir = tempfile::tempdir().unwrap();
+    let app = z_turbo_preset_app(&dir);
+    let (_, project) = crate::tests::support::create_project(app.clone(), &"NAG preset").await;
+    let cfg = json!({"negativePrompt":"eyeglasses","phi":3.0,"tau":1.5,"alpha":0.5});
+    let (status,preset)=request(app.clone(),"POST","/api/v1/recipe-presets",json!({
+        "id":"nag_preset","name":"NAG Preset","workflow":"text_to_image","model":"z_image_turbo",
+        "defaults":{"count":1,"resolution":"1024x1024","negativePrompt":"stored ordinary CFG draft","nag":cfg}
+    })).await;
+    assert_eq!(status, StatusCode::CREATED, "{preset}");
+    let base = json!({"projectId":project["id"],"mode":"text_to_image","prompt":"a lighthouse","model":"z_image_turbo",
+        "count":1,"width":1024,"height":1024,"recipePresetId":"nag_preset"});
+    for (client, authored, expected) in [
+        (false, None, Some(cfg.clone())),
+        (true, None, None),
+        (false, Some(json!({"phi":0})), Some(json!({"phi":0}))),
+    ] {
+        let mut body = base.clone();
+        body["presetLorasResolvedClientSide"] = json!(client);
+        if let Some(value) = authored {
+            body["advanced"] = json!({"nag":value});
+        }
+        let (status, job) = request(app.clone(), "POST", "/api/v1/image/jobs", body).await;
+        assert_eq!(status, StatusCode::CREATED, "{job}");
+        assert_eq!(
+            job["payload"]["advanced"]
+                .get("nag")
+                .filter(|v| !v.is_null()),
+            expected.as_ref()
+        );
+        assert!(job["payload"]["negativePrompt"]
+            .as_str()
+            .is_none_or(str::is_empty));
+    }
 }
 
 #[tokio::test]

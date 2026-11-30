@@ -750,8 +750,6 @@ pub(super) async fn generate_krea_multiphase_stream(
     } = target;
     let request = &plan.request;
     let _ = super::sampling::resolve_bespoke_pag(request)?;
-    let _ = super::sampling::resolve_bespoke_nag(request)?;
-    let sampling_controls = super::sampling::explicit_sampling_request(request);
 
     // Reject shapes the engine will reject (edit / pose / img2img reference / PiD), loudly, before any
     // heavy work — the router sends every `krea_2_raw` + `advanced.phases` job here, so this is the
@@ -789,6 +787,10 @@ pub(super) async fn generate_krea_multiphase_stream(
     // Request-level default guidance for any phase that omits its own (the engine inherits
     // `req.guidance.unwrap_or(DEFAULT_RAW_GUIDANCE)`) — the same Raw default the single-phase path uses.
     let guidance = resolve_guidance(request, &raw_model);
+    let mut sampling_controls = super::sampling::explicit_sampling_request(request);
+    sampling_controls.features.nag = request
+        .resolved_nag_with_capability(raw_model.descriptor.capabilities.nag.as_ref(), guidance)
+        .map_err(WorkerError::InvalidPayload)?;
     let negative_prompt =
         (!request.negative_prompt.trim().is_empty()).then(|| request.negative_prompt.clone());
 

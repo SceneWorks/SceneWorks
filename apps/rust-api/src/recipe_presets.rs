@@ -1037,11 +1037,13 @@ pub(crate) fn validate_recipe_preset_nag(models: &[Value], preset: &Value) -> Re
     let Some(model_id) = preset.get("model").and_then(Value::as_str) else {
         return Ok(());
     };
-    if let Some(entry) = models
-        .iter()
-        .find(|model| model.get("id").and_then(Value::as_str) == Some(model_id))
-        .and_then(Value::as_object)
     {
+        let empty = JsonObject::new();
+        let entry = models
+            .iter()
+            .find(|model| model.get("id").and_then(Value::as_str) == Some(model_id))
+            .and_then(Value::as_object)
+            .unwrap_or(&empty);
         let payload = serde_json::json!({"model":model_id,"mode":preset.get("workflow").and_then(Value::as_str).unwrap_or("text_to_image"),"loras":preset.get("loras").cloned().unwrap_or_else(||serde_json::json!([]))});
         sceneworks_core::options::nag::requested_nag(
             model_id,

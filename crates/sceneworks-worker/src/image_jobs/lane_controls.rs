@@ -737,6 +737,7 @@ mod tests {
                 caption_overflow: Some(CaptionOverflowPolicy::Error),
                 h3_image_sampler: None,
                 pag: None,
+                nag: None,
                 low_res_start: None,
             }
         );

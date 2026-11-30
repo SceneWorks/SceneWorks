@@ -31746,6 +31746,68 @@ fn zimage_control_forwards_experimental_sampling_to_the_native_request() {
 }
 
 #[test]
+fn nag_png_share_preserves_request_and_emits_only_completed_provider_facts() {
+    use sceneworks_core::options::nag::{NAG_REPORT_KEY, NAG_REPORT_SNAKE_KEY};
+    let dir = tempfile::tempdir().unwrap();
+    let project = dir.path().join("project");
+    std::fs::create_dir_all(project.join("assets").join("images")).unwrap();
+    let settings = settings_with_config_dir(&dir.path().join("config"));
+    let mut payload = embed_payload();
+    let cfg = json!({"negativePrompt":"glasses","phi":4.0,"tau":2.5,"alpha":0.25});
+    let forged = json!({"phi":4.0,"tau":2.5,"alpha":0.25,"activeSteps":999});
+    payload.get_mut("advanced").unwrap()["nag"] = cfg.clone();
+    for key in [NAG_REPORT_KEY, NAG_REPORT_SNAKE_KEY] {
+        payload.insert(key.into(), forged.clone());
+        payload.get_mut("advanced").unwrap()[key] = forged.clone();
+    }
+    sceneworks_core::moss_image::scrub_reports(&mut payload);
+    assert_eq!(payload["advanced"]["nag"], cfg);
+    for key in [NAG_REPORT_KEY, NAG_REPORT_SNAKE_KEY] {
+        assert!(!payload.contains_key(key) && payload["advanced"].get(key).is_none());
+    }
+    let req = ImageRequest::from_resolved(&payload, &payload).unwrap();
+    let plan = ImagePlan::with_count(&req, req.count, workflow_source(&settings, &payload));
+    for (index, steps) in [3, 0].into_iter().enumerate() {
+        let actual = json!({"phi":4.0,"tau":2.5,"alpha":0.25,"activeSteps":steps});
+        let mut raw = stub_raw_settings(&req);
+        raw.insert(NAG_REPORT_KEY.into(), actual.clone());
+        let fact = write_image_asset(
+            &plan,
+            index,
+            resolve_seed(&req, index),
+            req.width,
+            req.height,
+            stub_rgb8(req.width, req.height, 100),
+            STUB_ADAPTER,
+            raw,
+            &project,
+        )
+        .unwrap();
+        let png = project.join(fact["mediaPath"].as_str().unwrap());
+        let base = sceneworks_core::workflow_png::read_workflow_chunk_file(&png)
+            .unwrap()
+            .unwrap();
+        let upscaled =
+            upscaled_workflow_share(&req, &fact, &payload, &json!({"enabled":true,"factor":2}))
+                .unwrap();
+        for share in [base, upscaled] {
+            assert_eq!(share.advanced["nag"], cfg);
+            assert_eq!(
+                share.advanced.get(NAG_REPORT_KEY),
+                (steps > 0).then_some(&actual)
+            );
+            let mut replay = json!({"advanced":share.advanced})
+                .as_object()
+                .unwrap()
+                .clone();
+            sceneworks_core::options::upgrade::strip_machine_decisions(&mut replay);
+            assert_eq!(replay["advanced"]["nag"], cfg);
+            assert!(replay["advanced"].get(NAG_REPORT_KEY).is_none());
+        }
+    }
+}
+
+#[test]
 fn write_image_asset_and_upscaled_share_embed_sanitized_pag_execution_report() {
     let dir = tempfile::tempdir().unwrap();
     let project_path = dir.path().join("project");

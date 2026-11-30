@@ -374,6 +374,9 @@ fn render_request_on_surface(
     surface: &LaneRgbaSurface<'_>,
     on_progress: &mut dyn FnMut(Progress),
 ) -> WorkerResult<Vec<(u32, u32, Vec<u8>)>> {
+    if let Some(sink) = surface.nag_report {
+        sink.borrow_mut().take();
+    }
     // `generate_with_report` (sc-25681): the default implementation is exactly `generate`, so every
     // provider that reports nothing is unaffected; one that reports (Iris's `caption_truncated`)
     // has its warnings collected for the image's provenance.
@@ -419,16 +422,13 @@ fn render_request_on_surface(
     if let Some(sink) = surface.pag_report {
         *sink.borrow_mut() = report.pag;
     }
-    if let Some(sink) = surface.nag_report {
-        *sink.borrow_mut() = report.nag;
-    }
     if let Some(sink) = surface.low_res_start_report {
         *sink.borrow_mut() = report.low_res_start;
     }
     let output = report
         .output
         .ok_or_else(|| WorkerError::Engine("generator produced no output".to_owned()))?;
-    match output {
+    let images: Vec<_> = match output {
         GenerationOutput::Images(images) => Ok(images
             .into_iter()
             .map(|image| (image.width, image.height, image.pixels))
@@ -443,7 +443,13 @@ fn render_request_on_surface(
         _ => Err(WorkerError::Engine(
             "generator returned non-image output".to_owned(),
         )),
+    }?;
+    if !images.is_empty() {
+        if let Some(sink) = surface.nag_report {
+            *sink.borrow_mut() = report.nag;
+        }
     }
+    Ok(images)
 }
 
 /// Build the exact request sent by the generic image lane. The pre-load FLUX.1 compiler and the
@@ -1165,6 +1171,9 @@ pub(super) fn render_hires_multi_pass_on_surface(
     if let Some(sink) = surface.pag_report {
         sink.borrow_mut().take();
     }
+    if let Some(sink) = surface.nag_report {
+        sink.borrow_mut().take();
+    }
     if let Some(sink) = surface.low_res_start_report {
         sink.borrow_mut().take();
     }
@@ -1206,6 +1215,8 @@ pub(super) fn render_hires_multi_pass_on_surface(
     let cancel = base_request.cancel.clone();
 
     let base_execution_report = std::cell::RefCell::new(None);
+    let base_nag_report = std::cell::RefCell::new(None);
+    let refine_nag_report = std::cell::RefCell::new(None);
     let base_low_res_report = std::cell::RefCell::new(None);
     let base_surface = LaneRgbaSurface {
         multi_reference_alpha: surface.multi_reference_alpha,
@@ -1217,6 +1228,7 @@ pub(super) fn render_hires_multi_pass_on_surface(
         adapter_apply_reports: surface.adapter_apply_reports,
         prefix_kv_cache: surface.prefix_kv_cache,
         pag_report: None,
+        nag_report: Some(&base_nag_report),
         low_res_start_report: Some(&base_low_res_report),
         source_image: surface.source_image,
         execution_report: Some(&base_execution_report),
@@ -1236,6 +1248,7 @@ pub(super) fn render_hires_multi_pass_on_surface(
         adapter_apply_reports: surface.adapter_apply_reports,
         prefix_kv_cache: surface.prefix_kv_cache,
         pag_report: surface.pag_report,
+        nag_report: Some(&refine_nag_report),
         low_res_start_report: None,
         source_image: None,
         execution_report: Some(&refine_execution_report),
@@ -1303,7 +1316,25 @@ pub(super) fn render_hires_multi_pass_on_surface(
     if let Some(sink) = surface.low_res_start_report {
         *sink.borrow_mut() = base_low_res_report.take();
     }
+    if let Some(sink) = surface.nag_report {
+        *sink.borrow_mut() =
+            combine_nag_pass_reports(base_nag_report.take(), refine_nag_report.take());
+    }
     Ok(final_image)
+}
+
+/// Both Hires.fix passes inherit the same NAG configuration. Count only completed guided steps.
+pub(super) fn combine_nag_pass_reports(
+    base: Option<gen_core::NagExecutionReport>,
+    refine: Option<gen_core::NagExecutionReport>,
+) -> Option<gen_core::NagExecutionReport> {
+    match (base, refine) {
+        (Some(mut base), Some(refine)) => {
+            base.active_steps = base.active_steps.saturating_add(refine.active_steps);
+            Some(base)
+        }
+        (base, refine) => base.or(refine),
+    }
 }
 
 /// Drive the common RGB handoff, keeping authored progress and exposing only the final decode.
@@ -1901,11 +1932,18 @@ mod hires_report_tests {
             on_progress: &mut dyn FnMut(Progress),
         ) -> gen_core::Result<CompletedGeneration> {
             let (output, identity) = self.render(req, on_progress)?;
-            CompletedGeneration::new(
-                gen_core::GenerationReport::from_output(output),
-                identity,
-                &self.descriptor,
-            )
+            let mut report = gen_core::GenerationReport::from_output(output);
+            if let Some(config) = &req.features.nag {
+                assert_eq!(config.negative_prompt, "spectacles");
+                assert!(req.negative_prompt.is_none());
+                report.nag = Some(gen_core::NagExecutionReport {
+                    phi: config.phi,
+                    tau: config.tau,
+                    alpha: config.alpha,
+                    active_steps: 1,
+                });
+            }
+            CompletedGeneration::new(report, identity, &self.descriptor)
         }
     }
 
@@ -1914,8 +1952,25 @@ mod hires_report_tests {
         sink: &std::cell::RefCell<Option<WorkerExecutionReport>>,
         cancel: &CancelFlag,
     ) -> WorkerResult<(u32, u32, Vec<u8>)> {
+        run_with_nag(probe, sink, None, cancel)
+    }
+
+    fn run_with_nag(
+        probe: &Probe,
+        sink: &std::cell::RefCell<Option<WorkerExecutionReport>>,
+        nag: Option<&std::cell::RefCell<Option<gen_core::NagExecutionReport>>>,
+        cancel: &CancelFlag,
+    ) -> WorkerResult<(u32, u32, Vec<u8>)> {
         let surface = LaneRgbaSurface {
             execution_report: Some(sink),
+            nag_report: nag,
+            controls: super::super::lane_controls::LaneRequestControls {
+                nag: nag.map(|_| {
+                    gen_core::NagConfig::from_authored("spectacles".to_owned(), 3.0, 1.5, 0.5)
+                        .unwrap()
+                }),
+                ..Default::default()
+            },
             ..Default::default()
         };
         let base_request = build_render_request(
@@ -1967,6 +2022,38 @@ mod hires_report_tests {
             &surface,
             &mut |_| {},
         )
+    }
+
+    #[test]
+    fn nag_hires_receipt_counts_completed_passes_and_clears_failed_or_cancelled_retries() {
+        let execution = std::cell::RefCell::new(None);
+        let nag = std::cell::RefCell::new(None);
+        for failing in [
+            Probe::new(2, 0),
+            Probe::new(0, 2),
+            Probe::with_output_count(2, 0),
+        ] {
+            run_with_nag(
+                &Probe::new(0, 0),
+                &execution,
+                Some(&nag),
+                &CancelFlag::default(),
+            )
+            .unwrap();
+            assert_eq!(
+                nag.borrow().as_ref().unwrap(),
+                &gen_core::NagExecutionReport {
+                    phi: 3.0,
+                    tau: 1.5,
+                    alpha: 0.5,
+                    active_steps: 2
+                }
+            );
+            assert!(
+                run_with_nag(&failing, &execution, Some(&nag), &CancelFlag::default()).is_err()
+            );
+            assert!(nag.borrow().is_none());
+        }
     }
 
     #[test]

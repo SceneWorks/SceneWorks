@@ -735,6 +735,8 @@ async fn run_image_generate_job_unexplained(
             .map_err(|error| WorkerError::InvalidPayload(error.to_string()))?;
     let mut request = ImageRequest::from_resolved(&job.payload, resolved.as_payload())
         .map_err(|error| WorkerError::InvalidPayload(error.to_string()))?;
+    // Use the same trusted route projection for admission, including imported provider geometry.
+    request.model_manifest_entry = facts;
     // The dispatcher supplies this only after RuntimeSourceGuard has verified and stamped the
     // private source paths. Client-authored advanced fields never populate this slot.
     request.portable_aux = portable_aux.clone();
@@ -934,6 +936,38 @@ async fn run_image_generate_job_unexplained(
         if plan.workflow_source.is_some() && route_applies_loras {
             plan.loras = trusted_loras_for_share(api, settings, job, &request).await;
         }
+    }
+
+    #[cfg(target_os = "macos")]
+    let nag_lane = matches!(
+        route.as_ref().map(|r| r.kind()),
+        Some(
+            routing::ImageRoute::Mlx
+                | routing::ImageRoute::CheckpointPlan
+                | routing::ImageRoute::KreaImported
+                | routing::ImageRoute::KreaEdit
+                | routing::ImageRoute::KreaMultiPhase
+                | routing::ImageRoute::KreaTurboOnRaw
+        )
+    );
+    #[cfg(all(not(target_os = "macos"), feature = "backend-candle"))]
+    let nag_lane = matches!(
+        route.as_ref().map(|r| r.kind()),
+        Some(
+            routing::CandleImageRoute::CandleTxt2Img
+                | routing::CandleImageRoute::CheckpointPlan
+                | routing::CandleImageRoute::KreaImported
+                | routing::CandleImageRoute::KreaEdit
+                | routing::CandleImageRoute::KreaMultiPhase
+                | routing::CandleImageRoute::KreaTurboOnRaw
+        )
+    );
+    #[cfg(not(native_lane))]
+    let nag_lane = false;
+    if !nag_lane {
+        request
+            .reject_active_nag("the selected image route")
+            .map_err(WorkerError::InvalidPayload)?;
     }
 
     let backend = backend_label(&settings.gpu_id);
@@ -2349,10 +2383,25 @@ pub(crate) fn workflow_source(
     Some(Arc::new(job_payload.clone()))
 }
 
-fn attach_pag_report_to_share(
+fn attach_render_reports_to_share(
     share: &mut sceneworks_core::workflow_share::WorkflowShare,
     raw_settings: Option<&JsonObject>,
 ) {
+    // Receipts are output-specific. A replay or a prior image cannot seed a fresh receipt.
+    share
+        .advanced
+        .remove(sceneworks_core::options::nag::NAG_REPORT_KEY);
+    share
+        .advanced
+        .remove(sceneworks_core::options::nag::NAG_REPORT_SNAKE_KEY);
+    if let Some(report) = raw_settings
+        .and_then(|raw| raw.get(sceneworks_core::options::nag::NAG_REPORT_KEY))
+        .and_then(sceneworks_core::options::nag::sanitize_share_nag_report)
+    {
+        share
+            .advanced
+            .insert(sceneworks_core::options::nag::NAG_REPORT_KEY.into(), report);
+    }
     if let Some(report) = raw_settings
         .and_then(|raw| raw.get(sceneworks_core::options::pag::PAG_REPORT_KEY))
         .and_then(sceneworks_core::options::pag::sanitize_share_pag_report)
@@ -2425,7 +2474,7 @@ pub(crate) fn upscaled_workflow_share(
         },
         &overlay,
     )?;
-    attach_pag_report_to_share(
+    attach_render_reports_to_share(
         &mut share,
         base_fact
             .get("rawAdapterSettings")
@@ -3027,7 +3076,7 @@ pub(crate) fn write_image_asset(
                     .insert(sceneworks_core::moss_image::EDIT_REPORT_KEY.into(), report);
             }
         }
-        attach_pag_report_to_share(&mut share, Some(&raw_settings));
+        attach_render_reports_to_share(&mut share, Some(&raw_settings));
         share.model_hash = plan.model_hash.clone();
         // Replace request-derived hints with the exact adapter stack the worker resolved. This is
         // the only seam that can attach hashes, so client-supplied attribution fields never win.
@@ -4381,7 +4430,8 @@ mod low_res_share_attachment_tests {
     use serde_json::json;
 
     #[test]
-    fn attach_pag_report_to_share_attaches_low_res_start_without_pag_and_round_trips_png_chunk() {
+    fn attach_render_reports_to_share_attaches_low_res_start_without_pag_and_round_trips_png_chunk()
+    {
         let facts = WorkflowAssetFacts {
             mode: "text_to_image".to_owned(),
             model: "z_image_turbo".to_owned(),
@@ -4413,7 +4463,7 @@ mod low_res_share_attachment_tests {
         .as_object()
         .cloned()
         .unwrap();
-        attach_pag_report_to_share(&mut share, Some(&raw_settings));
+        attach_render_reports_to_share(&mut share, Some(&raw_settings));
         assert_eq!(
             share.schema_version,
             sceneworks_core::workflow_share::WORKFLOW_SHARE_SCHEMA_VERSION

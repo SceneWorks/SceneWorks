@@ -1002,6 +1002,9 @@ pub(super) async fn generate_krea_imported_control_stream(
     let PreparedFileDispatch { plan, sources } = dispatch;
     let request = &plan.request;
     request
+        .reject_active_nag("Krea pose control")
+        .map_err(WorkerError::InvalidPayload)?;
+    request
         .reject_active_pag("Krea pose control")
         .map_err(WorkerError::InvalidPayload)?;
     let PreparedKreaImportedControlSources {
@@ -1279,6 +1282,9 @@ pub(super) async fn generate_krea_imported_control_stream(
         backend,
     } = target;
     let request = &plan.request;
+    request
+        .reject_active_nag("Krea pose control")
+        .map_err(WorkerError::InvalidPayload)?;
     request
         .reject_active_pag("Krea pose control")
         .map_err(WorkerError::InvalidPayload)?;
@@ -2160,7 +2166,7 @@ impl PreparedKreaHires {
         let [first_context, refine_context] = contexts;
         let steps = first.steps.unwrap_or(0);
         let refine_steps = refine.steps.unwrap_or(0);
-        let (_, output) = drive_hires_passes(
+        let (base_nag, (width, height, pixels, pag, refine_nag)) = drive_hires_passes(
             steps,
             refine_steps,
             refine_plan.output_size(),
@@ -2168,7 +2174,7 @@ impl PreparedKreaHires {
             cancel,
             on_progress,
             |progress| {
-                let (width, height, pixels, _) = render_krea_imported_pass(
+                let (width, height, pixels, _, nag) = render_krea_imported_pass(
                     generator,
                     first,
                     Some(first_plan),
@@ -2181,7 +2187,7 @@ impl PreparedKreaHires {
                         height,
                         pixels,
                     },
-                    (),
+                    nag,
                 ))
             },
             |reference, progress| {
@@ -2201,7 +2207,13 @@ impl PreparedKreaHires {
                 )
             },
         )?;
-        Ok(output)
+        Ok((
+            width,
+            height,
+            pixels,
+            pag,
+            super::render::combine_nag_pass_reports(base_nag, refine_nag),
+        ))
     }
 }
 
@@ -2707,6 +2719,11 @@ pub(super) async fn generate_krea_imported_stream(
         request,
         descriptor.capabilities.pag.as_ref(),
     )?;
+    let mut sampling = super::sampling::explicit_sampling_request(request);
+    sampling.features.pag = resolved_pag;
+    sampling.features.nag = request
+        .resolved_nag_with_capability(descriptor.capabilities.nag.as_ref(), sampling.guidance)
+        .map_err(WorkerError::InvalidPayload)?;
     let (quant, quant_bits) = imported_model_quant(request, &descriptor, "Imported Krea 2")?;
 
     // img2img reference-guided latent-init (sc-14071): the SAME generic seam the builtin Krea Turbo
@@ -2752,8 +2769,6 @@ pub(super) async fn generate_krea_imported_stream(
         || resolved_option_or_manifest_u32(request, "steps", KREA_IMPORTED_DEFAULT_STEPS, 1..=100),
         |specs| specs.iter().map(|phase| phase.steps).sum(),
     );
-    let mut sampling = super::sampling::explicit_sampling_request(request);
-    sampling.features.pag = resolved_pag;
     let hires_fix = krea_imported_hires_refinement(request, steps, &sampling);
     let text_style_gain = resolve_text_style_gain(request);
     let mut raw_settings =
@@ -2873,6 +2888,14 @@ pub(super) async fn generate_krea_imported_stream(
                 .collect();
             (work, None)
         };
+    let nag_workspace = crate::execution_planner::request_hires_nag_workspace_bytes(
+        request,
+        width,
+        height,
+        hires_fix.map(|h| (h.width(), h.height())),
+        1,
+    );
+    let phase_pag_workspace = phase_pag_workspace.map(|bytes| bytes.saturating_add(nag_workspace));
     let first_hires = work.iter().find_map(|(_, item)| match item {
         KreaImportedItem::Hires(render) => Some(render),
         _ => None,
@@ -2891,6 +2914,10 @@ pub(super) async fn generate_krea_imported_stream(
             )
         })
         .transpose()?;
+    let hires_memory = hires_memory.map(|mut memory| {
+        memory.pag_workspace_bytes = memory.pag_workspace_bytes.saturating_add(nag_workspace);
+        memory
+    });
     #[cfg(all(not(target_os = "macos"), feature = "backend-candle"))]
     let hires_workspace_bytes = if let Some(hires) = &hires_memory {
         if let Some(available) = crate::yue2_admission::host_available_bytes()
@@ -2943,7 +2970,7 @@ pub(super) async fn generate_krea_imported_stream(
         let floor = floor.with_pag_workspace(
             phase_pag_workspace
                 .or_else(|| hires_memory.as_ref().map(|hires| hires.pag_workspace_bytes))
-                .unwrap_or(0),
+                .unwrap_or(nag_workspace),
         );
         if let Some((cold_bytes, ..)) = hires_weights {
             floor.with_hires_workspace(cold_bytes, hires_workspace_bytes)
@@ -3040,7 +3067,7 @@ pub(super) async fn generate_krea_imported_stream(
                     &gpu_id,
                     adapter_phase_bound
                         .request_device_bytes
-                        .saturating_add(phase_pag_workspace.unwrap_or(0)),
+                        .saturating_add(phase_pag_workspace.unwrap_or(nag_workspace)),
                 ))?;
             }
             let facts_tx = tx.clone();

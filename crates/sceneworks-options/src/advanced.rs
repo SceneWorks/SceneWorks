@@ -370,6 +370,7 @@ pub(crate) const SPECS: &[OptionSpec] = &[
     context!("mossOrdinarySettings", Object("ordinary studio settings"), MOSS, "restore inactive ordinary controls"),
     context!("mossImageExecutionReport", Object("MossImageExecutionReport"), MOSS, "MOSS provider receipt").aliases(&["moss_image_execution_report"]),
     context!("mossImageEditExecutionReport", Object("MossImageEditExecutionReport"), MOSS, "MOSS edit receipt").aliases(&["moss_image_edit_execution_report"]),
+    context!("nagExecutionReport", Object("NagExecutionReport"), IMAGE, "NAG provider execution receipt").aliases(&["nag_execution_report"]),
     context!("pagExecutionReport", Object("PagExecutionReport"), IMAGE, "PAG provider execution receipt").aliases(&["pag_execution_report"]),
     // SW-6132: the worker-owned lossy attention receipt (`rawAdapterSettings.attentionExecution`); a replay drops it.
     context!("attentionExecution", Object("lossy attention execution receipt"), VISUAL, "worker attention path receipt"),
@@ -382,7 +383,6 @@ pub(crate) const SPECS: &[OptionSpec] = &[
     context!("modelRepo", Text, Always, "artifact source attribution").aliases(&["repo"]),
     context!("realModelInference", Bool, Always, "execution receipt"),
     context!("checkpointWeightFacts", Object("checkpoint weight identity"), Always, "weight provenance"),
-    context!("nagExecutionReport", Object("Normalized Attention Guidance execution receipt"), Always, "native NAG receipt"),
     context!("memoryStrategy", Object("memory strategy"), Always, "memory execution receipt"),
     context!("memoryEvidenceRevision", Text, Always, "memory evidence provenance"),
     context!("promptEnhancement", Object("prompt enhancement receipt"), IMAGE, "worker-owned enhancement facts"),
