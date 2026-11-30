@@ -5,6 +5,7 @@ import { ImageEditor } from "../screens/ImageEditor.jsx";
 import { SimpleShell } from "../simple/SimpleShell.jsx";
 import { AppContext } from "../context/AppContext.js";
 import { click, mountRoot, setInput, unmountRoot } from "../testUtils/dom.js";
+import { datasetOwnedAssets } from "../training/datasetHelpers.js";
 
 vi.mock("react-konva", () => ({
   Stage: () => null,
@@ -152,6 +153,30 @@ describe("Analyze for AI", () => {
     expect(onEditImage).toHaveBeenCalledWith(original);
     await analyze(document.querySelector(".preview-modal"));
     expect(submissions()[1].body.get("assetId")).toBe(original.id);
+  });
+
+  const [savedImage] = datasetOwnedAssets({
+    id: "ds-example", items: [{ id: "item-1", path: "images/03 (1).jpg" }],
+  }, projectId);
+  const draftUpload = {
+    id: "dataset_upload_123", projectId, datasetOnly: true, type: "image",
+    displayName: "draft.png", file: { path: "training/uploads/draft.png" },
+  };
+
+  it.each([
+    ["saved image", savedImage],
+    ["draft upload", draftUpload],
+  ])("analyzes the exact Dataset %s displayed in fullscreen", async (_label, asset) => {
+    await render(<FullscreenPreview asset={asset} onClose={vi.fn()} />, {
+      activeProject: { id: "different-project" },
+    });
+    await analyze(document.querySelector(".preview-modal"));
+    expect(submissions()).toHaveLength(1);
+    expect([...submissions()[0].body.entries()]).toEqual([
+      ["datasetPath", asset.file.path],
+    ]);
+    await finishPoll();
+    expect(dialog().textContent).toContain("Inconclusive");
   });
 
   it("keeps Simple Library variants through catalog refresh and notices independent regional evidence", async () => {
