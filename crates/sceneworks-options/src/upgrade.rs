@@ -97,9 +97,9 @@ fn aliases_equal(left: &Value, right: &Value, shape: crate::Shape) -> bool {
                 .is_some_and(|(left, right)| left == right))
 }
 
-/// Original spellings remain available to older consumers. Canonical names are added only
-/// when an alias was authored, never for an omitted field. Even context/telemetry aliases
-/// survive byte-value-identically. Conflicts refuse rather than choosing an arbitrary winner.
+/// Top-level original spellings remain available to older consumers. Declared nested option
+/// objects use a single canonical spelling so their closed decoders receive one field per option.
+/// Conflicts refuse rather than choosing an arbitrary winner.
 fn aliases(
     object: &mut Map<String, Value>,
     location: &str,
@@ -133,6 +133,30 @@ fn aliases(
         }
         if let Some((_, value)) = authored {
             object.entry(spec.key.to_owned()).or_insert(value);
+            if location.starts_with("advanced.") {
+                for alias in spec.aliases {
+                    object.remove(*alias);
+                }
+            }
+        }
+    }
+    Ok(())
+}
+
+fn advanced_aliases(
+    options: &mut Map<String, Value>,
+    path: &str,
+    interleave: bool,
+) -> Result<(), UpgradeError> {
+    aliases(options, "advanced", path, interleave)?;
+    for (key, child) in options {
+        if let Some(nested) = child.as_object_mut() {
+            aliases(
+                nested,
+                &format!("advanced.{key}"),
+                &format!("{path}{key}."),
+                interleave,
+            )?;
         }
     }
     Ok(())
@@ -175,7 +199,7 @@ fn walk(value: &mut Value, path: &str, depth: usize, interleave: bool) -> Result
                     }
                     "advanced" | "rawAdapterSettings" => {
                         if let Some(options) = child.as_object_mut() {
-                            aliases(options, "advanced", &child_path, interleave)?;
+                            advanced_aliases(options, &child_path, interleave)?;
                         }
                         walk(child, &child_path, depth + 1, interleave)?;
                     }
@@ -232,7 +256,7 @@ fn upgrade_owned(mut result: Value, carrier: Carrier) -> Result<Value, UpgradeEr
         aliases(object, "image", "", interleave)?;
     }
     if matches!(carrier, Carrier::StudioSettings) {
-        aliases(object, "advanced", "", interleave)?;
+        advanced_aliases(object, "", interleave)?;
     }
     walk(&mut result, "", 0, interleave)?;
     Ok(result)

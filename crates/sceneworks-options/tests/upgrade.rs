@@ -45,6 +45,51 @@ fn aliases_are_canonicalized_without_erasing_originals_or_stamps() {
     assert!(after["payload"].get("seed").is_none());
 }
 #[test]
+fn declared_nested_aliases_canonicalize_only_the_upgraded_option_copy() {
+    let recipe = json!({
+        "rawAdapterSettings": {
+            "nag": {"negative_prompt": "glasses", "phi": 2},
+            "pag": {"scale": 1, "adaptiveScale": 0.25, "adaptive_scale": "0.25"},
+            "unknown": {"negative_prompt": "kept"}
+        },
+        "provenance": {"nag": {"negative_prompt": "kept"}}
+    });
+    let upgraded = upgrade(&recipe, Carrier::Recipe).unwrap();
+    assert_eq!(
+        upgraded["rawAdapterSettings"]["nag"],
+        json!({"negativePrompt": "glasses", "phi": 2})
+    );
+    assert_eq!(
+        upgraded["rawAdapterSettings"]["pag"],
+        json!({"scale": 1, "adaptiveScale": 0.25})
+    );
+    assert_eq!(
+        upgraded["rawAdapterSettings"]["unknown"],
+        recipe["rawAdapterSettings"]["unknown"]
+    );
+    assert_eq!(upgraded["provenance"], recipe["provenance"]);
+    assert_eq!(
+        recipe["rawAdapterSettings"]["nag"]["negative_prompt"],
+        "glasses"
+    );
+    assert_eq!(upgrade(&upgraded, Carrier::Recipe).unwrap(), upgraded);
+    let draft = json!({"nag": {"enabled": true, "negative_prompt": "glasses"}});
+    assert_eq!(
+        upgrade(&draft, Carrier::StudioSettings).unwrap()["nag"],
+        json!({"enabled": true, "negativePrompt": "glasses"})
+    );
+}
+
+#[test]
+fn conflicting_nested_aliases_refuse_with_the_canonical_field() {
+    let payload = json!({"advanced":{"nag":{"negativePrompt":"glasses","negative_prompt":"hats"}}});
+    let error = upgrade(&payload, Carrier::Request).unwrap_err();
+    assert_eq!(error.code, "ConflictingAliases");
+    assert_eq!(error.field, "advanced.nag.negativePrompt");
+    assert_eq!(payload["advanced"]["nag"]["negative_prompt"], "hats");
+}
+
+#[test]
 fn equivalent_numeric_aliases_keep_authored_representations() {
     for before in [
         json!({"advanced":{"schedulerShift":3.0,"timestepShift":"3"}}),

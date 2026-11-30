@@ -4,7 +4,7 @@ use crate::request_validation::ValidationRefusal;
 pub use gen_core_nag_policy::{
     resolve_nag, NagCapability, NagConfig, NagExecutionReport, NagPolicyError,
 };
-use serde::{Deserialize, Serialize};
+use serde::{Deserialize, Deserializer, Serialize};
 use serde_json::Value;
 
 pub const NAG_KEY: &str = "nag";
@@ -14,7 +14,7 @@ pub const NAG_REPORT_SNAKE_KEY: &str = "nag_execution_report";
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 #[serde(try_from = "NagWireRaw")]
 pub struct NagWireConfig {
-    #[serde(rename = "negativePrompt", alias = "negative_prompt")]
+    #[serde(rename = "negativePrompt")]
     pub negative_prompt: String,
     pub phi: f64,
     pub tau: f64,
@@ -23,17 +23,25 @@ pub struct NagWireConfig {
 #[derive(Deserialize)]
 #[serde(default, deny_unknown_fields)]
 struct NagWireRaw {
-    #[serde(rename = "negativePrompt", alias = "negative_prompt")]
-    negative_prompt: String,
+    #[serde(rename = "negativePrompt", deserialize_with = "authored_prompt")]
+    negative_prompt: Option<String>,
+    #[serde(rename = "negative_prompt", deserialize_with = "authored_prompt")]
+    legacy_negative_prompt: Option<String>,
     phi: f64,
     tau: f64,
     alpha: f64,
 }
+// Missing fields take the defaults, while an explicitly authored null is still invalid.
+fn authored_prompt<'de, D: Deserializer<'de>>(deserializer: D) -> Result<Option<String>, D::Error> {
+    String::deserialize(deserializer).map(Some)
+}
+
 impl Default for NagWireRaw {
     fn default() -> Self {
         let value = NagWireConfig::default();
         Self {
-            negative_prompt: value.negative_prompt,
+            negative_prompt: None,
+            legacy_negative_prompt: None,
             phi: value.phi,
             tau: value.tau,
             alpha: value.alpha,
@@ -43,8 +51,15 @@ impl Default for NagWireRaw {
 impl TryFrom<NagWireRaw> for NagWireConfig {
     type Error = String;
     fn try_from(raw: NagWireRaw) -> Result<Self, Self::Error> {
+        let negative_prompt = match (raw.negative_prompt, raw.legacy_negative_prompt) {
+            (Some(canonical), Some(legacy)) if canonical != legacy => {
+                return Err("conflicting negativePrompt and negative_prompt values".into());
+            }
+            (Some(value), _) | (None, Some(value)) => value,
+            (None, None) => String::new(),
+        };
         let wire = Self {
-            negative_prompt: raw.negative_prompt,
+            negative_prompt,
             phi: raw.phi,
             tau: raw.tau,
             alpha: raw.alpha,
@@ -373,6 +388,22 @@ mod tests {
             None
         );
     }
+    #[test]
+    fn standalone_wire_aliases_agree_or_refuse_and_serialize_canonically() {
+        let both = json!({"negativePrompt":"glasses","negative_prompt":"glasses"});
+        let parsed = parse_nag_wire_value(&both).unwrap();
+        assert_eq!(parsed.negative_prompt, "glasses");
+        let serialized = serde_json::to_value(parsed).unwrap();
+        assert_eq!(serialized["negativePrompt"], "glasses");
+        assert!(serialized.get("negative_prompt").is_none());
+        let conflict = json!({"negativePrompt":"glasses","negative_prompt":"hats"});
+        assert!(parse_nag_wire_value(&conflict)
+            .unwrap_err()
+            .detail
+            .contains("conflicting negativePrompt and negative_prompt"));
+        assert!(parse_nag_wire_value(&json!({"negativePrompt":null,"phi":0})).is_err());
+    }
+
     #[test]
     fn share_adapters_canonicalize_and_drop_invalid_receipts() {
         assert_eq!(
