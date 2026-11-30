@@ -11,12 +11,14 @@ import { fileURLToPath } from "node:url";
 import JSON5 from "json5";
 import { describe, expect, it } from "vitest";
 import {
+  DEFAULT_MAX_REF_MODS,
   DEFAULT_MAX_REFERENCE_ASSETS,
   DEFAULT_MAX_REFERENCE_AUDIO_ASSETS,
   DEFAULT_MAX_SOURCE_CLIP_ASSETS,
   formatDurationOption,
   formatDurationSeconds,
   minStepsForModel,
+  normalizeRefModSelections,
   referenceCaps,
 } from "./videoModelLimits.js";
 
@@ -35,6 +37,7 @@ describe("referenceCaps", () => {
       audio: DEFAULT_MAX_REFERENCE_AUDIO_ASSETS,
       combined: null,
       clipsDeclared: false,
+      refMods: DEFAULT_MAX_REF_MODS,
     });
     // Audio is the one that must be ZERO: it is surface no engine before MiniMax-H3 consumed, so
     // the picker stays hidden until a model declares it rather than offering a silent no-op.
@@ -50,6 +53,7 @@ describe("referenceCaps", () => {
       audio: minimaxH3Ref.limits.maxReferenceAudioAssets,
       combined: minimaxH3Ref.limits.maxCombinedReferenceAssets,
       clipsDeclared: true,
+      refMods: minimaxH3Ref.limits.maxRefMods,
     });
     // The shape that makes the combined cap irreducible: the per-list caps sum PAST it, so a
     // selection can satisfy all three pickers and still be refused.
@@ -128,5 +132,39 @@ describe("duration labels", () => {
     expect(formatDurationOption(6, undefined)).toBe("6s");
     expect(formatDurationOption(6, 0)).toBe("6s");
     expect(formatDurationSeconds("nope")).toBe("");
+  });
+});
+
+// SW-6056 — saved RefMods: a declared cap (zero when undeclared, like audio) and the canonical
+// selection shape restored drafts and recipes are normalized to.
+describe("RefMod caps and selections", () => {
+  it("offers RefMods only on the model that declares limits.maxRefMods", () => {
+    expect(DEFAULT_MAX_REF_MODS).toBe(0);
+    expect(referenceCaps({ limits: {} }).refMods).toBe(0);
+    expect(referenceCaps(minimaxH3).refMods).toBe(0);
+    expect(minimaxH3Ref.limits.maxRefMods).toBeGreaterThan(0);
+    expect(referenceCaps(minimaxH3Ref).refMods).toBe(minimaxH3Ref.limits.maxRefMods);
+    expect(referenceCaps({ limits: { maxRefMods: 2.5 } }).refMods).toBe(0);
+  });
+
+  it("normalizes restored selections to unique ids with strengths in 0..1", () => {
+    expect(normalizeRefModSelections(undefined)).toEqual([]);
+    expect(normalizeRefModSelections("refmod_a")).toEqual([]);
+    expect(
+      normalizeRefModSelections([
+        { id: " refmod_a ", strength: 0.5 },
+        { id: "refmod_a", strength: 1 },
+        { id: "refmod_b" },
+        { id: "refmod_c", strength: 7 },
+        { id: "refmod_d", strength: -1 },
+        { id: "" },
+        null,
+      ]),
+    ).toEqual([
+      { id: "refmod_a", strength: 0.5 },
+      { id: "refmod_b", strength: 1 },
+      { id: "refmod_c", strength: 1 },
+      { id: "refmod_d", strength: 0 },
+    ]);
   });
 });

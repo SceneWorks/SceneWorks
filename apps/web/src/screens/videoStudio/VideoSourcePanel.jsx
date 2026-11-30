@@ -3,6 +3,7 @@ import React from "react";
 import { AssetPickerField, ImageEditSourcePickerField, VideoSourcePickerField } from "../../components/AssetPicker.jsx";
 import { FitModeControl, effectiveFitMode } from "../../components/FitModeControl.jsx";
 import { ReplacePersonPanel } from "../ReplacePersonPanel.jsx";
+import { RefModPicker } from "../../components/RefModPicker.jsx";
 
 export function VideoSourcePanel({
   mode,
@@ -37,6 +38,9 @@ export function VideoSourcePanel({
   audioAssets,
   setReferenceAudioAssetIds,
   referenceAudioAssetIds,
+  showRefMods = false,
+  refModSelections = [],
+  setRefModSelections,
   scail2MultiReferenceEnabled,
   scail2ReferenceOverflow,
   createPersonDetectionJob,
@@ -267,6 +271,16 @@ export function VideoSourcePanel({
                 onChange={setReferenceAudioAssetIds}
                 showCategories={false}
                 values={referenceAudioAssetIds}
+              />
+            ) : null}
+
+            {/* Saved RefMods (SW-6056): their own catalog and picker, never the LoRA picker. Gated on
+                the model's declared `limits.maxRefMods` (MiniMax-H3 References). */}
+            {showRefMods ? (
+              <RefModPicker
+                cap={refCaps.refMods}
+                onChange={setRefModSelections}
+                selections={refModSelections}
               />
             ) : null}
 

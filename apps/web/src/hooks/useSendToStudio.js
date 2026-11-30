@@ -314,6 +314,27 @@ export function useSendToStudio({
     setActiveView("Video");
   }, [setActiveView, setStudioLaunch]);
 
+  // SW-6056: "Use in Video Studio" for a saved RefMod — open Video Studio on MiniMax-H3 References
+  // (the only model that takes RefMods) in Reference to Video with this RefMod preselected at full
+  // strength. Hydrates the Video route's domains first, like a preset launch, so the studio can
+  // resolve the model before it consumes the launch.
+  const sendRefModToVideo = useCallback(async (refMod) => {
+    if (!refMod?.id) {
+      return;
+    }
+    const projectId = activeProjectRef.current?.id;
+    setActiveView("Video");
+    const hydration = await stableHydrateLaunchDomains("Video", projectId);
+    if (hydration?.ok !== true || activeProjectRef.current?.id !== projectId) return;
+    setStudioLaunch({
+      id: crypto.randomUUID(),
+      view: "Video",
+      refModId: refMod.id,
+      model: refMod.baseModel || "minimax_h3_ref",
+      mode: "reference_to_video",
+    });
+  }, [activeProjectRef, setActiveView, setStudioLaunch, stableHydrateLaunchDomains]);
+
   // sc-2022: open a specific dataset in the Dataset editor (Character Studio's
   // "Open" action on an associated dataset). The editor consumes studioLaunch.
   const openDatasetInLibrary = useCallback((datasetId) => {
@@ -333,6 +354,7 @@ export function useSendToStudio({
     sendAssetToVideo,
     sendCharacterToImage,
     sendCharacterToVideo,
+    sendRefModToVideo,
     openDatasetInLibrary
   });
   const guardedContext = useMemo(() => Object.fromEntries(Object.entries(context).map(([key, action]) =>

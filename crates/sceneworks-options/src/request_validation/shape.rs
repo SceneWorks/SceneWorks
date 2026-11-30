@@ -1,6 +1,8 @@
 //! Shared payload shape and cross-field policy. No database, device or filesystem access.
 use super::ValidationRefusal as ApiError;
-use crate::video_request::{classify_reference_set, ReferenceSetVerdict, VIDEO_JOB_MODES};
+use crate::video_request::{
+    classify_reference_set_with_ref_mods, ReferenceSetVerdict, VIDEO_JOB_MODES,
+};
 use crate::{
     contracts::JsonObject, generation_contracts::*, MAX_IMAGE_PROMPT_CHARS, MAX_PROMPT_CHARS,
 };
@@ -287,6 +289,11 @@ pub fn validate_video_job<A>(payload: &VideoJobRequest<A>) -> Result<(), ApiErro
             "referenceAudioAssetIds must contain at most {MAX_VIDEO_REFERENCE_AUDIO_ASSET_IDS} ids"
         )));
     }
+    // SW-6056: saved RefMods. The shared rule (ids, uniqueness, strength range, blanket count)
+    // lives in `crate::ref_mods`; the per-model admission is `limits.maxRefMods`.
+    if let Some(message) = crate::ref_mods::ref_mod_selections_error(&payload.ref_mod_ids) {
+        return Err(ApiError::new("refModIds", message));
+    }
     // There is deliberately NO combined blanket here, only the three per-list ones above. 12 is
     // MiniMax-H3's number, not a product-wide truth: today's caps admit 8 images AND 8 clips on
     // one request, so a blanket 12 would refuse a 16-file shape this route accepts right now —
@@ -398,10 +405,11 @@ pub fn validate_video_job<A>(payload: &VideoJobRequest<A>) -> Result<(), ApiErro
         // with no `referenceAssetIds`, naming bernini — the model-specific half of the requirement
         // belongs with the model, exactly like `limits.maxReferenceAssets`.
         "reference_to_video"
-            if classify_reference_set(
+            if classify_reference_set_with_ref_mods(
                 payload.reference_asset_ids.len(),
                 payload.source_clip_asset_ids.len(),
                 payload.reference_audio_asset_ids.len(),
+                payload.ref_mod_ids.len(),
             ) != ReferenceSetVerdict::Conditionable =>
         {
             Err(ApiError::bad_request(

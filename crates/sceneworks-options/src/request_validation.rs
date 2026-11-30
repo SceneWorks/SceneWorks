@@ -567,6 +567,10 @@ pub fn validate(
                         entry,
                     ),
                 )?;
+                check(
+                    "refModIds",
+                    crate::ref_mods::ref_mod_limit_error(model, request.ref_mod_ids.len(), entry),
+                )?;
                 let mut canonical = payload.clone();
                 canonical.insert("model".into(), json!(request.model));
                 canonical.insert("mode".into(), json!(request.mode));

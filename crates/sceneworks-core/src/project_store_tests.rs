@@ -9232,6 +9232,22 @@ fn image_recipe_round_trips_the_ordered_reference_list_and_the_edit_source() {
 }
 
 #[test]
+fn a_video_sidecar_records_selected_ref_mods_for_replay() {
+    let mut fact = imported_video_fact();
+    fact["refModIds"] = json!([{"id": "refmod_a", "strength": 0.5}]);
+    let (_, recipe, lineage) = build_video_sidecar_parts("job-refmod", &fact);
+    assert_eq!(
+        recipe["normalizedSettings"]["refModIds"],
+        json!([{"id": "refmod_a", "strength": 0.5}])
+    );
+    // A RefMod is a catalog artifact, not a project asset: it is never a lineage parent.
+    assert!(!lineage.to_string().contains("refmod_a"));
+    // Facts written before SW-6056 still replay with an array-shaped (empty) list.
+    let (_, older, _) = build_video_sidecar_parts("job-old", &imported_video_fact());
+    assert_eq!(older["normalizedSettings"]["refModIds"], json!([]));
+}
+
+#[test]
 fn a_builtin_generation_records_no_imported_identity() {
     let mut fact = imported_video_fact();
     fact["rawAdapterSettings"] = json!({});

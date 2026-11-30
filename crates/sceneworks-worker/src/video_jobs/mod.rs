@@ -1325,6 +1325,9 @@ fn video_asset_fact(
         // builder starts with does not carry them, and a replay that omits them re-runs a
         // multi-modal reference job with its audio conditioning silently missing.
         "referenceAudioAssetIds": request.reference_audio_asset_ids,
+        // SW-6056: the selected RefMods (catalog id + strength) — top-level like the lists above,
+        // so a replay re-runs with the same stored reference latents.
+        "refModIds": request.ref_mod_ids,
         "referenceClipAssetId": request.reference_clip_asset_id,
         "characterId": request.character_id,
         "characterLookId": request.character_look_id,

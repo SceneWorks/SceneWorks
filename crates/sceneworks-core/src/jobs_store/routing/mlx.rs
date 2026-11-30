@@ -1017,6 +1017,10 @@ pub(crate) fn video_request_is_mlx_eligible(
     if !VIDEO_MLX_ROUTED_MODELS.contains(&model) {
         return false;
     }
+    // SW-6056: RefMods are Ref2VA reference conditioning; only the reference partition claims them.
+    if !sceneworks_options::video_eligibility::ref_mods_claimable_by(model, payload) {
+        return false;
+    }
     // The advanced job types carry their mode by construction (the API maps
     // `extend_clip`→`VideoExtend` / `video_bridge`→`VideoBridge` / `replace_person`→
     // `PersonReplace`), so derive it from the job type rather than trusting the payload

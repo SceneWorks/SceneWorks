@@ -8,6 +8,7 @@ import { quantizeTier, sourcePrecisionLabel } from "../../quantTier.js";
 import { finiteRecipeNumber, recipeLoraSelection, recipeRequestedResolution } from "../../recipeFields.js";
 import { restoreVedaSettings } from "../../vedaControls.js";
 import { lossyAttentionFromRecipe } from "../../lossyAttention.js";
+import { normalizeRefModSelections } from "../../videoModelLimits.js";
 
 // Extracted from VideoStudio along its existing concern boundary.
 export function useVideoRecipeReplay({
@@ -68,6 +69,7 @@ export function useVideoRecipeReplay({
   setSourceClipAssetIds,
   setReferenceAssetIds,
   setReferenceAudioAssetIds,
+  setRefModSelections,
   setReferenceClipAssetId,
   setFitMode,
   setCharacterId,
@@ -241,6 +243,9 @@ export function useVideoRecipeReplay({
     setReferenceAudioAssetIds(
       Array.isArray(settings.referenceAudioAssetIds) ? settings.referenceAudioAssetIds : [],
     );
+    // SW-6056: the recipe's saved RefMods and their strengths. A RefMod deleted since is left to
+    // the picker (which shows it as missing) and the server's catalog check.
+    setRefModSelections(normalizeRefModSelections(settings.refModIds));
     setReferenceClipAssetId(settings.referenceClipAssetId ?? "");
     setFitMode(settings.fitMode ?? "crop");
     setCharacterId(settings.characterId ?? "");

@@ -38,7 +38,7 @@ use rmcp::{
     service::{RequestContext, RoleServer},
     tool, tool_handler, tool_router, ErrorData, Peer, ServerHandler,
 };
-use sceneworks_core::video_request::{classify_reference_set, ReferenceSetVerdict};
+use sceneworks_core::video_request::{classify_reference_set_with_ref_mods, ReferenceSetVerdict};
 use serde_json::{json, Map, Value};
 
 use crate::api_client::{ApiClient, ApiClientError};
@@ -253,6 +253,46 @@ impl SceneWorksMcp {
         self.allowed_hosts = allowed_hosts;
         self
     }
+}
+
+/// One RefMod selection on a video submission (SW-6056).
+#[derive(Debug, Clone, serde::Deserialize, schemars::JsonSchema)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub struct RefModSelectionArg {
+    #[schemars(description = "RefMod id from list_ref_mods.")]
+    pub id: String,
+    #[schemars(description = "0..1, default 1.0; 0 removes this RefMod's contribution.")]
+    pub strength: Option<f64>,
+}
+
+/// `create_ref_mod` arguments (SW-6056).
+#[derive(Debug, serde::Deserialize, schemars::JsonSchema)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub struct CreateRefModArgs {
+    #[schemars(description = "Project id (from list_projects) that owns the source images.")]
+    pub project_id: String,
+    #[schemars(
+        description = "Ordered image asset ids from that project (1 to 64). Order is the RefMod's frame order; each still becomes one latent frame before the token budget is applied."
+    )]
+    pub source_asset_ids: Vec<String>,
+    #[schemars(description = "RefMod name (required).")]
+    pub name: String,
+    #[schemars(description = "Optional free-text description.")]
+    pub description: Option<String>,
+    #[schemars(
+        description = "Concept category: generic, identity (default), pose_motion, clothing, background or style."
+    )]
+    pub concept_type: Option<String>,
+    #[schemars(description = "Optional tags.")]
+    pub tags: Option<Vec<String>>,
+    #[schemars(
+        description = "Target short edge in pixels, a multiple of 64 between 256 and 2048 (default 1024). Images are only ever downscaled."
+    )]
+    pub short_edge: Option<u32>,
+    #[schemars(
+        description = "Token budget, 0 (no budget) to 65536 (default 8192). Frames are evenly resampled to fit."
+    )]
+    pub max_tokens: Option<u32>,
 }
 
 /// Optional filters for `list_loras`, forwarded verbatim to the
@@ -607,6 +647,13 @@ pub struct SubmitVideoJobArgs {
         description = "Audio clip asset ids to condition the render on (up to 3), for a model whose reference modes take audio as well as images. Every other video model rejects a non-empty list."
     )]
     pub reference_audio_asset_ids: Option<Vec<String>>,
+    /// SW-6056. Saved MiniMax-H3 RefMods (stored reference latents). Only a model declaring
+    /// `limits.maxRefMods` (MiniMax-H3 References) accepts them; every other model refuses a
+    /// non-empty list at enqueue.
+    #[schemars(
+        description = "Saved RefMods to condition a \"reference\" render on: [{id, strength}] with ids from list_ref_mods and strength 0..1 (default 1; 0 removes that RefMod's contribution). A RefMod counts as a visual reference, so it can be the only one. Only MiniMax-H3 References (minimax_h3_ref) accepts RefMods; every other model rejects a non-empty list."
+    )]
+    pub ref_mod_ids: Option<Vec<RefModSelectionArg>>,
     #[schemars(description = "Person track id to replace (person_replace mode).")]
     pub person_track_id: Option<String>,
     #[schemars(description = "person_replace scope: \"face_only\" (default) or \"full_body\".")]
@@ -831,6 +878,68 @@ impl SceneWorksMcp {
             .await
             .map_err(api_error)?;
         json_result(compact_loras(&loras))
+    }
+
+    #[tool(
+        description = "List saved MiniMax-H3 RefMods (stored reference latents built from project images). Returns compact entries: id (use in submit_video_job refModIds), name, description, conceptType, tags, kind (image/video), tokenCount, installState, baseModel (the model that accepts it: minimax_h3_ref) and createdAt. Create one with create_ref_mod."
+    )]
+    async fn list_ref_mods(&self) -> Result<CallToolResult, ErrorData> {
+        let ref_mods = self
+            .api
+            .get_json("/api/v1/ref-mods", &[])
+            .await
+            .map_err(api_error)?;
+        json_result(compact_ref_mods(&ref_mods))
+    }
+
+    #[tool(
+        description = "Create a MiniMax-H3 RefMod from ordered project images WITHOUT waiting (the H3 video VAE encodes each image). Defaults are the identity preset: encode mode, short edge 1024, token budget 8192, concept identity. Returns the job id, the new refModId and the expected token count; poll get_job_status, then list_ref_mods once completed. Use the RefMod with submit_video_job mode \"reference\" on minimax_h3_ref."
+    )]
+    async fn create_ref_mod(
+        &self,
+        Parameters(args): Parameters<CreateRefModArgs>,
+    ) -> Result<CallToolResult, ErrorData> {
+        if !valid_project_id(&args.project_id) {
+            return tool_error("invalid projectId".into());
+        }
+        let body = ref_mod_job_body(&args);
+        let job = self
+            .api
+            .post_json(
+                &format!("/api/v1/projects/{}/ref-mods/jobs", args.project_id),
+                &body,
+            )
+            .await
+            .map_err(api_error)?;
+        if job.get("id").and_then(Value::as_str).is_none() {
+            return Err(ErrorData::internal_error(
+                "RefMod job submission returned no job id",
+                None,
+            ));
+        }
+        let mut snapshot = compact_job_status(&job);
+        if let Some(out) = snapshot.as_object_mut() {
+            out.insert(
+                "refModId".to_owned(),
+                job.pointer("/payload/refModId")
+                    .cloned()
+                    .unwrap_or(Value::Null),
+            );
+            out.insert(
+                "expectedTokens".to_owned(),
+                job.pointer("/payload/tokenPreview/expectedTokens")
+                    .cloned()
+                    .unwrap_or(Value::Null),
+            );
+            out.insert(
+                "next".to_owned(),
+                json!(
+                    "Poll get_job_status with this jobId; once status is \"completed\" the \
+                     RefMod appears in list_ref_mods under refModId."
+                ),
+            );
+        }
+        json_result(snapshot)
     }
 
     #[tool(
@@ -1789,15 +1898,18 @@ pub(crate) fn video_job_body(args: &SubmitVideoJobArgs) -> Result<Value, String>
         // and the worker; only the wording is this tool's.
         "reference" => {
             let count = |ids: &Option<Vec<String>>| ids.as_deref().map_or(0, <[String]>::len);
-            if classify_reference_set(
+            if classify_reference_set_with_ref_mods(
                 count(&args.reference_asset_ids),
                 count(&args.source_clip_asset_ids),
                 count(&args.reference_audio_asset_ids),
+                args.ref_mod_ids
+                    .as_deref()
+                    .map_or(0, <[RefModSelectionArg]>::len),
             ) != ReferenceSetVerdict::Conditionable
             {
                 return Err(
-                    "reference mode requires at least one referenceAssetIds or sourceClipAssetIds \
-                     entry — an audio reference conditions the soundtrack and cannot be the only \
+                    "reference mode requires at least one referenceAssetIds, sourceClipAssetIds \
+                     or refModIds entry — an audio reference conditions the soundtrack and cannot be the only \
                      reference"
                         .to_owned(),
                 );
@@ -1993,6 +2105,24 @@ pub(crate) fn video_job_body(args: &SubmitVideoJobArgs) -> Result<Value, String>
         (
             "referenceAudioAssetIds",
             args.reference_audio_asset_ids.as_ref().map(|v| json!(v)),
+        ),
+        // SW-6056: `{id, strength}` objects; an omitted strength stays omitted (the API's 1.0).
+        (
+            "refModIds",
+            args.ref_mod_ids.as_ref().map(|selections| {
+                Value::Array(
+                    selections
+                        .iter()
+                        .map(|selection| {
+                            let mut entry = json!({ "id": selection.id });
+                            if let Some(strength) = selection.strength {
+                                entry["strength"] = json!(strength);
+                            }
+                            entry
+                        })
+                        .collect(),
+                )
+            }),
         ),
         (
             "referenceClipAssetId",
@@ -2442,6 +2572,50 @@ pub(crate) fn compact_models(models: &Value) -> Value {
         }
         Value::Object(out)
     })
+}
+
+/// `create_ref_mod` → `POST /api/v1/projects/:id/ref-mods/jobs` body. Omitted recipe fields stay
+/// omitted so the API's identity preset fills them.
+pub(crate) fn ref_mod_job_body(args: &CreateRefModArgs) -> Value {
+    let mut recipe = Map::new();
+    recipe.insert("name".to_owned(), json!(args.name));
+    for (key, value) in [
+        ("description", args.description.as_ref().map(|v| json!(v))),
+        ("conceptType", args.concept_type.as_ref().map(|v| json!(v))),
+        ("tags", args.tags.as_ref().map(|v| json!(v))),
+        ("shortEdge", args.short_edge.map(|v| json!(v))),
+        ("maxTokens", args.max_tokens.map(|v| json!(v))),
+    ] {
+        if let Some(value) = value {
+            recipe.insert(key.to_owned(), value);
+        }
+    }
+    json!({ "sourceAssetIds": args.source_asset_ids, "recipe": recipe })
+}
+
+/// Compact RefMod catalog entries for `list_ref_mods` (no paths, no provenance detail).
+pub(crate) fn compact_ref_mods(ref_mods: &Value) -> Value {
+    Value::Array(
+        ref_mods
+            .as_array()
+            .into_iter()
+            .flatten()
+            .map(|entry| {
+                json!({
+                    "id": entry["id"],
+                    "name": entry["name"],
+                    "description": entry["description"],
+                    "conceptType": entry["conceptType"],
+                    "tags": entry["tags"],
+                    "kind": entry["kind"],
+                    "tokenCount": entry["tokenCount"],
+                    "installState": entry["installState"],
+                    "baseModel": entry["baseModel"],
+                    "createdAt": entry["createdAt"],
+                })
+            })
+            .collect(),
+    )
 }
 
 pub(crate) fn compact_loras(loras: &Value) -> Value {
@@ -3505,6 +3679,65 @@ mod tests {
     /// reach for first was unreachable through MCP. A top-level `steps` key would be accepted by
     /// the DTO's `deny_unknown_fields`-free serde and then silently ignored, which is worse than
     /// a rejection.
+    /// SW-6056: `refModIds` reaches the API as `{id, strength}` objects, a RefMod alone satisfies
+    /// reference mode, and the key is absent when the caller names none.
+    #[test]
+    fn video_job_body_carries_ref_mods_and_counts_them_as_visual_references() {
+        let args: SubmitVideoJobArgs = serde_json::from_value(json!({
+            "projectId": "p", "prompt": "rain", "model": "minimax_h3_ref", "mode": "reference",
+            "refModIds": [{"id": "refmod_a", "strength": 0.5}, {"id": "refmod_b"}]
+        }))
+        .unwrap();
+        let body = video_job_body(&args).unwrap();
+        assert_eq!(body["mode"], "reference_to_video");
+        assert_eq!(
+            body["refModIds"],
+            json!([{"id": "refmod_a", "strength": 0.5}, {"id": "refmod_b"}])
+        );
+        let bare: SubmitVideoJobArgs = serde_json::from_value(json!({
+            "projectId": "p", "prompt": "rain", "model": "wan_2_2"
+        }))
+        .unwrap();
+        assert!(video_job_body(&bare).unwrap().get("refModIds").is_none());
+        // Audio beside a RefMod is paired with a visual reference.
+        let paired: SubmitVideoJobArgs = serde_json::from_value(json!({
+            "projectId": "p", "prompt": "rain", "model": "minimax_h3_ref", "mode": "reference",
+            "refModIds": [{"id": "refmod_a"}], "referenceAudioAssetIds": ["aud"]
+        }))
+        .unwrap();
+        assert!(video_job_body(&paired).is_ok());
+        assert!(serde_json::from_value::<SubmitVideoJobArgs>(json!({
+            "projectId": "p", "prompt": "rain", "refModIds": [{"id": "x", "weight": 1}]
+        }))
+        .is_err());
+    }
+
+    #[test]
+    fn ref_mod_job_body_leaves_omitted_recipe_fields_to_the_identity_preset() {
+        let args: CreateRefModArgs = serde_json::from_value(json!({
+            "projectId": "p", "sourceAssetIds": ["a", "b"], "name": "Ada", "maxTokens": 4096
+        }))
+        .unwrap();
+        assert_eq!(
+            ref_mod_job_body(&args),
+            json!({"sourceAssetIds": ["a", "b"], "recipe": {"name": "Ada", "maxTokens": 4096}})
+        );
+    }
+
+    #[test]
+    fn compact_ref_mods_keeps_the_fields_a_caller_needs() {
+        let compact = compact_ref_mods(&json!([{
+            "id": "refmod_a", "name": "Ada", "description": "", "conceptType": "identity",
+            "tags": [], "kind": "video", "tokenCount": 8192, "installState": "installed",
+            "baseModel": "minimax_h3_ref", "createdAt": "2026-11-30T00:00:00Z",
+            "provenance": {"sourceAssets": []}, "source": {"path": "refmods/refmod_a/x"}
+        }]));
+        assert_eq!(compact[0]["id"], "refmod_a");
+        assert_eq!(compact[0]["tokenCount"], 8192);
+        assert!(compact[0].get("provenance").is_none());
+        assert!(compact[0].get("source").is_none());
+    }
+
     #[test]
     fn video_job_body_puts_steps_in_advanced_and_omits_it_otherwise() {
         let args = video_args_from(json!({

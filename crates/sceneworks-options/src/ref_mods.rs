@@ -1,0 +1,214 @@
+//! MiniMax-H3 RefMod selections on a video request (SW-F281, SW-6056).
+//!
+//! A video request names saved RefMods as `refModIds: [{ id, strength }]`. The list is pure
+//! request data: the API resolves each id against the RefMod catalog and validates the file
+//! before execution, and the worker maps each selection to engine conditioning. This module owns
+//! the request-side rules every layer shares — the wire shape, the strength range and the
+//! per-model admission (`limits.maxRefMods`).
+
+use crate::contracts::JsonObject;
+use serde::{Deserialize, Serialize};
+use serde_json::Value;
+
+/// Payload-sanity ceiling on RefMods per request. The binding cap is the model's declared
+/// `limits.maxRefMods`.
+pub const MAX_VIDEO_REF_MODS: usize = 8;
+/// Strength applied when a selection omits it.
+pub const DEFAULT_REF_MOD_STRENGTH: f64 = 1.0;
+/// The RefMod cap a model gets when it declares no `limits.maxRefMods`: zero, so the field is
+/// inert for every family that cannot consume a RefMod rather than accepted-and-dropped.
+pub const DEFAULT_MAX_REF_MODS: usize = 0;
+
+fn default_strength() -> f64 {
+    DEFAULT_REF_MOD_STRENGTH
+}
+
+/// One selected RefMod: a catalog id and a strength in `0..=1` (0 removes its contribution).
+#[derive(Debug, Clone, PartialEq, Deserialize, Serialize)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub struct RefModSelection {
+    pub id: String,
+    #[serde(default = "default_strength")]
+    pub strength: f64,
+}
+
+/// The shared rule for a typed selection list: non-blank, untrimmed-free, unique ids; finite
+/// strengths in `0..=1`; at most [`MAX_VIDEO_REF_MODS`] entries.
+pub fn ref_mod_selections_error(selections: &[RefModSelection]) -> Option<String> {
+    if selections.len() > MAX_VIDEO_REF_MODS {
+        return Some(format!(
+            "refModIds must contain at most {MAX_VIDEO_REF_MODS} RefMods"
+        ));
+    }
+    for (index, selection) in selections.iter().enumerate() {
+        if let Some(message) = ref_mod_id_error(&selection.id) {
+            return Some(message);
+        }
+        if selections[..index]
+            .iter()
+            .any(|earlier| earlier.id == selection.id)
+        {
+            return Some(format!(
+                "refModIds lists RefMod '{}' more than once; select each RefMod once and set its \
+                 strength",
+                selection.id
+            ));
+        }
+        if !selection.strength.is_finite() || !(0.0..=1.0).contains(&selection.strength) {
+            return Some(format!(
+                "refModIds[{index}].strength must be between 0 and 1 (0 removes the RefMod's \
+                 contribution), got {}",
+                selection.strength
+            ));
+        }
+    }
+    None
+}
+
+fn ref_mod_id_error(id: &str) -> Option<String> {
+    if id.trim().is_empty() {
+        return Some("refModIds must not contain blank ids".to_owned());
+    }
+    if id != id.trim() {
+        return Some("refModIds ids must not contain leading or trailing whitespace".to_owned());
+    }
+    None
+}
+
+/// The same rule over an authored (untyped) `refModIds` value, for raw payload validation.
+pub fn raw_ref_mod_ids_error(value: &Value) -> Option<String> {
+    let Value::Array(entries) = value else {
+        return Some("refModIds must be a list of { id, strength } objects".to_owned());
+    };
+    let mut selections = Vec::with_capacity(entries.len());
+    for (index, entry) in entries.iter().enumerate() {
+        match serde_json::from_value::<RefModSelection>(entry.clone()) {
+            Ok(selection) => selections.push(selection),
+            Err(_) => {
+                return Some(format!(
+                    "refModIds[{index}] must be an object {{ id: string, strength?: number }}"
+                ))
+            }
+        }
+    }
+    ref_mod_selections_error(&selections)
+}
+
+/// `limits.maxRefMods` for a resolved manifest entry ([`DEFAULT_MAX_REF_MODS`] when undeclared or
+/// not a non-negative integer).
+pub fn max_ref_mods(model_manifest_entry: &JsonObject) -> usize {
+    model_manifest_entry
+        .get("limits")
+        .and_then(|limits| limits.get("maxRefMods"))
+        .and_then(Value::as_u64)
+        .and_then(|cap| usize::try_from(cap).ok())
+        .unwrap_or(DEFAULT_MAX_REF_MODS)
+}
+
+/// The actionable refusal for a request carrying more RefMods than the model declares, or `None`
+/// to admit. House message convention: name the model, what was asked, the cap and the lever.
+pub fn ref_mod_limit_error(
+    model: &str,
+    count: usize,
+    model_manifest_entry: &JsonObject,
+) -> Option<String> {
+    let cap = max_ref_mods(model_manifest_entry);
+    (count > cap).then(|| {
+        if cap == 0 {
+            format!(
+                "{model} takes no RefMods, but this request supplies {count}. Remove refModIds, \
+                 or choose MiniMax-H3 References (minimax_h3_ref) with Reference to Video."
+            )
+        } else {
+            format!(
+                "{model} takes up to {cap} RefMods, but this request supplies {count}. Reduce \
+                 refModIds to {cap} or fewer."
+            )
+        }
+    })
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use serde_json::json;
+
+    fn selection(id: &str, strength: f64) -> RefModSelection {
+        RefModSelection {
+            id: id.to_owned(),
+            strength,
+        }
+    }
+
+    #[test]
+    fn strength_defaults_to_one_and_unknown_fields_are_refused() {
+        let parsed: RefModSelection = serde_json::from_value(json!({"id": "refmod_a"})).unwrap();
+        assert_eq!(parsed.strength, 1.0);
+        assert!(
+            serde_json::from_value::<RefModSelection>(json!({"id": "a", "weight": 1})).is_err()
+        );
+    }
+
+    #[test]
+    fn selections_are_bounded_unique_and_in_range() {
+        assert_eq!(
+            ref_mod_selections_error(&[selection("refmod_a", 0.0)]),
+            None
+        );
+        assert_eq!(
+            ref_mod_selections_error(&[selection("refmod_a", 1.0)]),
+            None
+        );
+        for (selections, expected) in [
+            (vec![selection(" ", 1.0)], "blank ids"),
+            (vec![selection(" refmod_a", 1.0)], "whitespace"),
+            (vec![selection("refmod_a", 1.5)], "between 0 and 1"),
+            (vec![selection("refmod_a", -0.1)], "between 0 and 1"),
+            (vec![selection("refmod_a", f64::NAN)], "between 0 and 1"),
+            (
+                vec![selection("refmod_a", 1.0), selection("refmod_a", 0.5)],
+                "more than once",
+            ),
+            (
+                (0..=MAX_VIDEO_REF_MODS)
+                    .map(|index| selection(&format!("refmod_{index}"), 1.0))
+                    .collect(),
+                "at most",
+            ),
+        ] {
+            let message = ref_mod_selections_error(&selections).unwrap();
+            assert!(message.contains(expected), "{message}");
+        }
+    }
+
+    #[test]
+    fn raw_values_get_the_same_rule() {
+        assert_eq!(
+            raw_ref_mod_ids_error(&json!([{"id": "refmod_a", "strength": 0.5}])),
+            None
+        );
+        assert!(raw_ref_mod_ids_error(&json!("refmod_a")).is_some());
+        assert!(raw_ref_mod_ids_error(&json!(["refmod_a"])).is_some());
+        assert!(raw_ref_mod_ids_error(&json!([{"id": "refmod_a", "strength": "1"}])).is_some());
+        assert!(
+            raw_ref_mod_ids_error(&json!([{"id": "refmod_a", "strength": 2}]))
+                .unwrap()
+                .contains("between 0 and 1")
+        );
+    }
+
+    #[test]
+    fn only_a_model_declaring_max_ref_mods_admits_them() {
+        let none = JsonObject::new();
+        let message = ref_mod_limit_error("wan_2_2", 1, &none).unwrap();
+        assert!(message.contains("wan_2_2 takes no RefMods"), "{message}");
+        assert!(message.contains("minimax_h3_ref"), "{message}");
+        assert_eq!(ref_mod_limit_error("wan_2_2", 0, &none), None);
+        let ref2va = json!({"limits": {"maxRefMods": 8}});
+        let ref2va = ref2va.as_object().unwrap();
+        assert_eq!(ref_mod_limit_error("minimax_h3_ref", 8, ref2va), None);
+        assert!(ref_mod_limit_error("minimax_h3_ref", 9, ref2va)
+            .unwrap()
+            .contains("up to 8"));
+    }
+}

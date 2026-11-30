@@ -359,6 +359,8 @@ fn mlx_gpu_capability_set_matches_expected_full_set() {
         // sc-5552: runtime-macos includes the native MLX `prompt_refine` provider, so the registry
         // derives PromptRefine from its descriptor.
         WorkerCapability::PromptRefine,
+        // SW-6056: RefMod creation follows the linked MiniMax-H3 video provider.
+        WorkerCapability::RefModCreate,
         // sc-6535: runtime-macos includes the CLIP `clip_vit_l14` ImageEmbedder, so the registry
         // derives DatasetAnalysis from its descriptor.
         WorkerCapability::DatasetAnalysis,

@@ -280,6 +280,9 @@ use models::{
     retain_downloads_for_os,
 };
 mod control_overlays;
+// MiniMax-H3 RefMods (SW-6056): own catalog, `ref_mod_create` job route and completion registrar.
+mod refmods;
+use refmods::{create_ref_mod_job, delete_ref_mod, get_ref_mod, list_ref_mods, preview_ref_mod};
 mod external_base_models;
 mod external_loras;
 use control_overlays::list_control_overlays;

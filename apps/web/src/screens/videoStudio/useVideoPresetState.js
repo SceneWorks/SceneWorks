@@ -99,6 +99,7 @@ export function useVideoPresetState({
   bridgeRightClipAssetId,
   referenceAssetIds,
   referenceAudioAssetIds,
+  refModSelections = [],
   sourceClipAssetIds,
   referenceClipAssetId,
   characterId,
@@ -280,6 +281,8 @@ export function useVideoPresetState({
     bridgeRightClipAssetId,
     referenceAssetIds,
     referenceAudioAssetIds,
+    // SW-6056: the selected RefMods ({ id, strength }) persist with the other reference choices.
+    refModIds: refModSelections,
     sourceClipAssetIds,
     referenceClipAssetId,
     characterId,

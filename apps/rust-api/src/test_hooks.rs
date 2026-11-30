@@ -34,6 +34,9 @@ pub(crate) struct TestHooks {
         Arc<Mutex<Option<crate::models::ModelSizeEstimateTestHook>>>,
     pub(crate) model_size_estimate_disabled_override: Arc<Mutex<Option<bool>>>,
     pub(crate) video_platform_override: Arc<Mutex<Option<&'static str>>>,
+    /// SW-6056: a fake RefMod engine (artifact validation) for route tests.
+    pub(crate) refmod_engine_override:
+        Mutex<Option<Arc<dyn sceneworks_core::refmod::RefModEngine>>>,
     pub(crate) pinned_metadata_override: Arc<Mutex<Option<PinnedMetadataFixture>>>,
     /// Stand-in for the Hugging Face pinned-metadata request only (the persisted trusted ledger
     /// and the process cache still run in front of it): `Err` models an unreachable network.

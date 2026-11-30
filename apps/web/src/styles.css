@@ -19529,3 +19529,37 @@ pre.yue2-abc,
   display: grid;
   gap: 8px;
 }
+
+/* SW-6056 — MiniMax-H3 RefMods: the Video Studio picker and the Training Studio panel. */
+.refmod-picker,
+.refmod-studio {
+  display: grid;
+  gap: 12px;
+  min-width: 0;
+}
+
+.refmod-selection-list,
+.refmod-source-order,
+.refmod-catalog {
+  display: grid;
+  gap: 8px;
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+
+.refmod-selection,
+.refmod-source-order li,
+.refmod-catalog-item {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px 12px;
+  align-items: center;
+  justify-content: space-between;
+}
+
+.refmod-strength {
+  display: flex;
+  gap: 8px;
+  align-items: center;
+}

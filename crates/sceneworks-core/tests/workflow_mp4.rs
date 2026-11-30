@@ -16,8 +16,8 @@ use sceneworks_core::workflow_mp4::{
 use sceneworks_core::workflow_share::{
     build_video_workflow_share_from, embeddable_video_workflow_share, parse_workflow_share_json,
     WorkflowAssetFacts, WorkflowShareError, INPUT_KIND_REFERENCE, INPUT_KIND_REFERENCE_AUDIO,
-    INPUT_KIND_REFERENCE_CLIP, INPUT_KIND_SOURCE, INPUT_KIND_SOURCE_CLIP, WORKFLOW_KIND_IMAGE,
-    WORKFLOW_KIND_VIDEO, WORKFLOW_SHARE_MARKER_KEY, WORKFLOW_SHARE_MAX_BYTES,
+    INPUT_KIND_REFERENCE_CLIP, INPUT_KIND_REF_MOD, INPUT_KIND_SOURCE, INPUT_KIND_SOURCE_CLIP,
+    WORKFLOW_KIND_IMAGE, WORKFLOW_KIND_VIDEO, WORKFLOW_SHARE_MARKER_KEY, WORKFLOW_SHARE_MAX_BYTES,
 };
 
 // ---------------------------------------------------------------------------
@@ -654,6 +654,7 @@ fn clip_ids_become_shape_descriptors() {
             "referenceClipAssetId": "refclip_5566",
             "referenceAssetIds": ["ref_img_1", "ref_img_2", "ref_img_3"],
             "referenceAudioAssetIds": ["ref_aud_1", "ref_aud_2"],
+            "refModIds": [{"id": "refmod_local_1", "strength": 0.5}, {"id": "refmod_local_2"}],
             "lastFrameAssetId": "still_4321",
         })),
     );
@@ -673,6 +674,8 @@ fn clip_ids_become_shape_descriptors() {
     // Folded in, a recipient reading "5 reference images" would supply five stills and reproduce
     // an under-conditioned render, with nothing in the envelope to tell them otherwise.
     assert_eq!(by_kind(INPUT_KIND_REFERENCE_AUDIO), Some(2));
+    // SW-6056: RefMods are local catalog artifacts — counted as shape, ids never shared.
+    assert_eq!(by_kind(INPUT_KIND_REF_MOD), Some(2));
     // `lastFrameAssetId` is a STILL, so it counts as a source rather than a clip.
     assert_eq!(by_kind(INPUT_KIND_SOURCE), Some(1));
 
@@ -685,6 +688,7 @@ fn clip_ids_become_shape_descriptors() {
         "refclip_5566",
         "ref_img_1",
         "ref_aud_1",
+        "refmod_local_1",
         "still_4321",
     ] {
         assert!(

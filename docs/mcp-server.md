@@ -34,6 +34,8 @@ the existing `/api/v1/*` surface (no side-door into the engine or DB).
 | `list_projects` | read | Project ids/names — `projectId` for every other call |
 | `list_models` | read | Generation model catalog: id, family, type (image/video), capabilities, `installState`, defaults, the resolution/duration/fps menus, `minSteps`, the reference-media caps, `promptGuide`, any licence-required `attribution`, and a trained model's `trainedCheckpoint` `{task, engineModel, baseModel}` |
 | `list_loras` | read | LoRA adapter catalog (filter by `modelFamily` / `projectId`); an Iris adapter carries its `irisTask` / `baseModel` / `networkType` |
+| `list_ref_mods` | read | Saved MiniMax-H3 RefMods (SW-6056): `id` (for `submit_video_job` `refModIds`), `name`, `description`, `conceptType`, `tags`, `kind`, `tokenCount`, `installState`, `baseModel` (`minimax_h3_ref`). A catalog of its own — RefMods never appear in `list_loras` |
+| `create_ref_mod` | non-blocking | Queues a `ref_mod_create` job that encodes ordered project images (`sourceAssetIds`) into a RefMod with the H3 video VAE. Recipe defaults are the identity preset (encode, `shortEdge` 1024, `maxTokens` 8192, `conceptType` `identity`); `name` is required. Returns the job id, the new `refModId` and `expectedTokens` |
 | `generate_image` | **blocking** | Submits an image job, relays progress notifications, returns the images inline as base64 (default `count` 1) |
 | `submit_video_job` | non-blocking | Submits a video job (`generate` / `reference` / `extend` / `bridge` / `person_replace` / `video_to_video` / `reference_video_to_video` / `multi_video_to_video` / `ads2v` / `animate_character` — every mode the API admits, sc-19576) and returns the job id immediately |
 | `estimate_depth` | non-blocking | Submits an Iris-3B depth job for an image asset (`resolutionMode` `capped` (default, `maxSide` 1024) or `native`, sc-25682; `irisModel` = an installed trained depth model) and returns the job id; the result is a depth asset — raw float32 `.npy` plus a PNG preview |
@@ -324,6 +326,15 @@ Expected failure modes: no/wrong token → `401` with
    media, optionally adding `referenceAudioAssetIds`. Audio references are a
    companion: they condition the soundtrack and never reach the visual
    conditioner, so an audio-only reference set is refused (sc-19574).
+
+   Saved RefMods (SW-6056) ride on the same `reference` mode as `refModIds:
+   [{id, strength}]` — ids from `list_ref_mods`, `strength` 0–1 (default 1; 0
+   removes that RefMod's contribution). A RefMod is a stored visual reference, so
+   it may be the only one. Only `minimax_h3_ref` declares `limits.maxRefMods`
+   (8); every other model refuses a non-empty list, and an unknown RefMod id or a
+   file that fails artifact validation is refused before anything is queued.
+   Build one with `create_ref_mod` (poll `get_job_status`; the RefMod appears in
+   `list_ref_mods` once the job completes).
 
    Every mode the API admits is reachable (sc-19576): besides `generate` /
    `reference` / `extend` / `bridge` / `person_replace`, the tool takes

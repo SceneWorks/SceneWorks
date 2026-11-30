@@ -55,6 +55,7 @@ mod prompt_batches;
 mod provenance;
 mod queue_publisher;
 mod recipe_presets;
+mod refmods;
 mod routes;
 mod security;
 mod server;

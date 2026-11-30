@@ -56,7 +56,7 @@ import { DEFAULT_MAC_CAPABILITIES, wanLightningAvailable } from "../modelEligibi
 import { loadStudioSettings } from "../hooks/useStudioSettings.js";
 
 import { stepsMenuFromModel } from "../samplerOptions.js";
-import { minStepsForModel, referenceCaps } from "../videoModelLimits.js";
+import { minStepsForModel, normalizeRefModSelections, referenceCaps } from "../videoModelLimits.js";
 
 import { restoreVedaSettings, vedaControlError } from "../vedaControls.js";
 import { lossyAttentionDefaults, resolveLossyAttention } from "../lossyAttention.js";
@@ -373,6 +373,11 @@ export function VideoStudio() {
   const [referenceAudioAssetIds, setReferenceAudioAssetIds] = useState(
     saved.referenceAudioAssetIds ?? [],
   );
+  // Saved MiniMax-H3 RefMods ([{ id, strength }], SW-6056) — catalog artifacts chosen in their own
+  // picker (never the LoRA picker). Held, persisted and replayed like the reference lists above.
+  const [refModSelections, setRefModSelections] = useState(
+    normalizeRefModSelections(saved.refModIds),
+  );
   const [characterId, setCharacterId] = useState(saved.characterId ?? "");
   const [characterLookId, setCharacterLookId] = useState(saved.characterLookId ?? "");
   const [personTrackId, setPersonTrackId] = useState(saved.personTrackId ?? "");
@@ -625,6 +630,7 @@ export function VideoStudio() {
   setReferenceClipAssetId,
   setReferenceAssetIds,
   setSourceClipAssetIds,
+  setRefModSelections,
   personTracks,
   setPersonTrackId,
   selectedModel,
@@ -694,6 +700,7 @@ export function VideoStudio() {
   setSourceClipAssetIds,
   setReferenceAssetIds,
   setReferenceAudioAssetIds,
+  setRefModSelections,
   setReferenceClipAssetId,
   setFitMode,
   setCharacterId,
@@ -816,6 +823,7 @@ export function VideoStudio() {
   bridgeRightClipAssetId,
   referenceAssetIds,
   referenceAudioAssetIds,
+  refModSelections,
   sourceClipAssetIds,
   referenceClipAssetId,
   characterId,
@@ -947,6 +955,10 @@ export function VideoStudio() {
   // Before this the payload sent the raw state, so a selection made on Ref2VA rode along into a
   // job for a model that declares no audio cap at all.
   const outgoingReferenceAudioAssetIds = refCaps.audio > 0 ? referenceAudioAssetIds : [];
+  // SW-6056: RefMods ride only on a model declaring `limits.maxRefMods` (MiniMax-H3 References), in
+  // Reference to Video — the same model-fact gate as the audio references above.
+  const showRefMods = mode === "reference_to_video" && refCaps.refMods > 0;
+  const outgoingRefModIds = showRefMods ? refModSelections : [];
   const hasInputs =
     mode === "text_to_video" ||
     (mode === "image_to_video" && (sourceAssetId || (acceptsLastOnly && lastFrameAssetId))) ||
@@ -969,8 +981,11 @@ export function VideoStudio() {
     //
     // Bernini is unaffected: it declares no clip or audio caps, so `outgoingSourceClipAssetIds` is
     // empty there and this stays "needs an image".
+    // A saved RefMod (SW-6056) is a stored VISUAL reference, so it conditions the render on its own.
     (mode === "reference_to_video" &&
-      (referenceAssetIds.length > 0 || outgoingSourceClipAssetIds.length > 0)) ||
+      (referenceAssetIds.length > 0 ||
+        outgoingSourceClipAssetIds.length > 0 ||
+        outgoingRefModIds.length > 0)) ||
     (mode === "reference_video_to_video" && sourceClipAssetId && referenceAssetIds.length > 0) ||
     // Bernini multi-source modes (sc-5425): mv2v needs >=2 clips; ads2v needs a source
     // clip, a reference video, and >=1 reference image.
@@ -1140,6 +1155,7 @@ export function VideoStudio() {
   bridgeRightClipAssetId,
   outgoingReferenceAssetIds,
   outgoingReferenceAudioAssetIds,
+  outgoingRefModIds,
   referenceClipAssetId,
   personTrackId,
   replacementMode,
@@ -1351,6 +1367,9 @@ export function VideoStudio() {
             audioAssets={audioAssets}
             setReferenceAudioAssetIds={setReferenceAudioAssetIds}
             referenceAudioAssetIds={referenceAudioAssetIds}
+            showRefMods={showRefMods}
+            refModSelections={refModSelections}
+            setRefModSelections={setRefModSelections}
             scail2MultiReferenceEnabled={scail2MultiReferenceEnabled}
             scail2ReferenceOverflow={scail2ReferenceOverflow}
             createPersonDetectionJob={createPersonDetectionJob}

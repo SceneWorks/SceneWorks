@@ -628,6 +628,7 @@ fn lifecycle(job: JobType) -> Result<(&'static str, &'static str, &'static str),
         TrainingCaption | PromptRefine | DatasetBatchDescribe => {
             ("language-utility", "text+metadata", "APP-6")
         }
+        RefModCreate => ("vae-encode-utility", "refmod-latent-artifact", "APP-6"),
         Placeholder => ("utility", "placeholder-result", "APP-6"),
         Unknown(name) => return Err(format!("unclassified job type {name}")),
     })

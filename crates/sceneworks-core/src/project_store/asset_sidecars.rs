@@ -479,6 +479,13 @@ pub(super) fn build_video_sidecar_parts(job_id: &str, fact: &Value) -> (Value, V
         // sc-17160. `list_or_empty` keeps the array shape on facts written before this key
         // existed, so the replay reader never distinguishes "absent" from "empty".
         "referenceAudioAssetIds": list_or_empty("referenceAudioAssetIds"),
+        // SW-6056: the selected RefMods ({ id, strength }). Catalog artifacts, not project assets,
+        // so they are replay settings rather than lineage parents; array-shaped even on older facts.
+        "refModIds": fact
+            .get("refModIds")
+            .filter(|value| value.is_array())
+            .cloned()
+            .unwrap_or_else(|| json!([])),
         "referenceClipAssetId": get("referenceClipAssetId"),
         "characterId": get("characterId"),
         "characterLookId": get("characterLookId"),

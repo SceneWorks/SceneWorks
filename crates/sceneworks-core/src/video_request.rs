@@ -241,10 +241,28 @@ pub use sceneworks_options::video_request::{
     REFERENCE_IMAGE_SHORT_EDGE_MAX, REFERENCE_IMAGE_SHORT_EDGE_MIN,
 };
 
+/// A saved RefMod selected on a video request (SW-6056).
+pub use sceneworks_options::ref_mods::RefModSelection;
 /// Portable IC-LoRA marker shared by routing and the native video request parser.
 pub use sceneworks_options::video_eligibility::{
     lora_looks_like_ltx_ic_lora, loras_contain_ltx_ic_lora,
 };
+
+/// `refModIds` as typed selections, in order. Shape validation refuses a malformed entry at
+/// submission, so a well-formed payload parses whole; an entry that is not a `{ id, strength }`
+/// object is dropped here rather than guessed at.
+fn ref_mod_selections(payload: &JsonObject) -> Vec<RefModSelection> {
+    payload
+        .get("refModIds")
+        .and_then(Value::as_array)
+        .map(|entries| {
+            entries
+                .iter()
+                .filter_map(|entry| serde_json::from_value(entry.clone()).ok())
+                .collect()
+        })
+        .unwrap_or_default()
+}
 
 /// A typed video-generation request, parsed from a job payload. One job produces a
 /// single video asset (unlike images, which batch `count`).
@@ -344,6 +362,11 @@ pub struct VideoRequest {
     /// carries any is refused at enqueue unless the model declares
     /// `limits.maxReferenceAudioAssets`.
     pub reference_audio_asset_ids: Vec<String>,
+    /// Saved MiniMax-H3 RefMods (SW-6056), in request order: catalog id + strength. The API has
+    /// already resolved every id against the RefMod catalog and validated its artifact; the worker
+    /// resolves each id to `<data>/refmods/<id>/<id>.safetensors` (`crate::refmod`) and maps it to
+    /// RefMod latent conditioning. Admitted only by a model declaring `limits.maxRefMods`.
+    pub ref_mod_ids: Vec<RefModSelection>,
     /// Bound only by the worker after the source guard verifies its private dispatch clone.
     pub portable_aux: PortableAuxBindings,
     /// Effective advanced controls from the shared static resolver. The legacy parser leaves
@@ -488,6 +511,7 @@ impl VideoRequest {
             reference_asset_ids: string_list(payload, "referenceAssetIds"),
             reference_clip_asset_id: optional_id(payload, "referenceClipAssetId"),
             reference_audio_asset_ids: string_list(payload, "referenceAudioAssetIds"),
+            ref_mod_ids: ref_mod_selections(payload),
             portable_aux: PortableAuxBindings::default(),
             options: None,
             advanced: object_or_empty(payload, "advanced"),
@@ -711,9 +735,10 @@ pub fn is_mochi_model(model: &str) -> bool {
 /// constraint anyone could satisfy (it would reject *every* request, including the model's own
 /// `defaults.duration`), so it falls back to no cap rather than bricking the model.
 pub use sceneworks_options::video_request::{
-    allowed_fps, classify_reference_set, default_duration, default_fps, default_resolution,
-    duration_limit_error, fps_limit_error, hard_max_duration, hard_min_duration, reference_caps,
-    reference_limit_error, resolve_duration, resolve_fps, ReferenceCaps, ReferenceSetVerdict,
+    allowed_fps, classify_reference_set, classify_reference_set_with_ref_mods, default_duration,
+    default_fps, default_resolution, duration_limit_error, fps_limit_error, hard_max_duration,
+    hard_min_duration, reference_caps, reference_limit_error, resolve_duration, resolve_fps,
+    ReferenceCaps, ReferenceSetVerdict,
 };
 
 /// Clamp + floor dimensions like the Python `normalized_dimensions`: parse (default
@@ -3690,6 +3715,34 @@ mod tests {
     /// The payload parse: the new list arrives through the same `string_list` filter the two
     /// existing id lists use, so blanks and non-strings are dropped identically and an absent key
     /// yields an empty list rather than a missing one.
+    #[test]
+    fn from_payload_carries_ref_mod_selections_typed_and_in_order() {
+        let payload = json!({
+            "model": "minimax_h3_ref",
+            "mode": "reference_to_video",
+            "refModIds": [
+                {"id": "refmod_b", "strength": 0.25},
+                {"id": "refmod_a"}
+            ]
+        });
+        let request = VideoRequest::from_payload(payload.as_object().unwrap());
+        assert_eq!(
+            request.ref_mod_ids,
+            vec![
+                RefModSelection {
+                    id: "refmod_b".to_owned(),
+                    strength: 0.25
+                },
+                RefModSelection {
+                    id: "refmod_a".to_owned(),
+                    strength: 1.0
+                },
+            ]
+        );
+        let bare = VideoRequest::from_payload(json!({}).as_object().unwrap());
+        assert!(bare.ref_mod_ids.is_empty());
+    }
+
     #[test]
     fn from_payload_parses_reference_audio_asset_ids_like_the_other_id_lists() {
         let request = VideoRequest::from_payload(&payload(json!({

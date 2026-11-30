@@ -32,6 +32,19 @@ pub(super) fn routes() -> Router<AppState> {
             put(set_default_keypoint_collection),
         )
         .route("/api/v1/control-overlays", get(list_control_overlays))
+        .route("/api/v1/ref-mods", get(list_ref_mods))
+        .route(
+            "/api/v1/ref-mods/:ref_mod_id",
+            get(get_ref_mod).delete(delete_ref_mod),
+        )
+        .route(
+            "/api/v1/projects/:project_id/ref-mods/preview",
+            post(preview_ref_mod),
+        )
+        .route(
+            "/api/v1/projects/:project_id/ref-mods/jobs",
+            post(create_ref_mod_job),
+        )
         .route("/api/v1/styles", get(list_styles))
         .route("/api/v1/appearance", get(list_appearance))
         .route("/api/v1/loras", get(list_loras))

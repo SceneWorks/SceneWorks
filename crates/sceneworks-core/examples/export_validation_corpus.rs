@@ -169,6 +169,18 @@ fn main() {
         "video",
         json!({"projectId":"p","model":"ltx_2_5","mode":"reference_to_video","prompt":"tree","referenceAudioAssetIds":["audio"]}),
     );
+    // SW-6056: RefMods reach only a model declaring `limits.maxRefMods`, and the selection shape
+    // (strength 0..=1) is shared by every validating layer.
+    add(
+        "video RefMods on a model without maxRefMods",
+        "video",
+        json!({"projectId":"p","model":"ltx_2_5","mode":"reference_to_video","prompt":"tree","referenceAssetIds":["img"],"refModIds":[{"id":"refmod_a"}]}),
+    );
+    add(
+        "video RefMod strength out of range",
+        "video",
+        json!({"projectId":"p","model":"ltx_2_5","mode":"text_to_video","prompt":"tree","refModIds":[{"id":"refmod_a","strength":2}]}),
+    );
     add(
         "video SCAIL character cap",
         "video",

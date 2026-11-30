@@ -2,6 +2,8 @@ import { useAppDomainValue } from "../context/useAppDomainValue.js";
 import { jobsApi } from "../api/jobsResources.js";
 import { useCallback, useMemo } from "react";
 import { CREATE_JOB_DEFINITIONS, makeCreateJob } from "../createJob.js";
+import { refModsApi } from "../api/refModsResources.js";
+import { upsertJobNewest } from "../sorters.js";
 
 // F-189: extracted from App along its existing concern boundary.
 export function useJobCreators({
@@ -137,7 +139,22 @@ export function useJobCreators({
       }),
     [token, activeProject, requestedGpu, setJobs, setError],
   );
+  // MiniMax-H3 RefMod creation (SW-6056): queues a `ref_mod_create` job for ordered project images
+  // and a recipe. The job joins the shared feed immediately, so progress, cancel, retry and restart
+  // recovery are the ordinary job infrastructure's. Rejections propagate so the form shows them.
+  const createRefModJob = useCallback(
+    async ({ sourceAssetIds, recipe }) => {
+      const job = await refModsApi.createJob(activeProject?.id, token, {
+        method: "POST",
+        body: JSON.stringify({ sourceAssetIds, recipe, requestedGpu }),
+      });
+      setJobs((items) => upsertJobNewest(items, job));
+      return job;
+    },
+    [token, activeProject?.id, requestedGpu, setJobs],
+  );
   const context = useAppDomainValue({
+    createRefModJob,
     createVideoJob,
     createAudioJob,
     createPlaceholderJob,

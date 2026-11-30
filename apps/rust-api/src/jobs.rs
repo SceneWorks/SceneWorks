@@ -1341,6 +1341,11 @@ pub(crate) async fn duplicate_job(
     if let Some(fresh_output) = fresh_output {
         payload.payload_changes.extend(fresh_output);
     }
+    // A duplicated RefMod creation builds a NEW RefMod (SW-6056): a fresh server-minted id, merged
+    // last so a caller cannot point the duplicate at an existing RefMod. A retry keeps its id.
+    if let Some(fresh_ref_mod) = crate::refmods::fresh_ref_mod_duplicate(&state, &job_id).await? {
+        payload.payload_changes.extend(fresh_ref_mod);
+    }
     let fresh_job_id = if let Some((id, owned_output)) =
         crate::training::fresh_flux3_training_duplicate(&state, &job_id, &payload.payload_changes)
             .await?
@@ -3569,6 +3574,11 @@ async fn apply_progress_side_effects(
         // `networkType: "full"` run — so exactly one of the three registrars fires per job and the
         // LoRA registrar defers rather than mis-registering an 8 GB base checkpoint as an adapter.
         if let Some(status) = register_completed_base_checkpoint(state, &job_id).await {
+            result.extend(status);
+        }
+        // A completing `ref_mod_create` job registers its published RefMod in the RefMod catalog
+        // (SW-6056). Self-gates on the job type, so it never fires beside the three above.
+        if let Some(status) = crate::refmods::register_completed_ref_mod(state, &job).await {
             result.extend(status);
         }
     }

@@ -353,6 +353,12 @@ string_enum! {
         // provider and routes by `prompt_refine`, JoyCaption by `training_caption` (see
         // jobs_store::required_capability). Capability-routed, not GPU-required.
         DatasetBatchDescribe => "dataset_batch_describe",
+        // MiniMax-H3 RefMod creation (SW-F281 / SW-6056): VAE-encode ordered project images into
+        // a saved RefMod latent (`crate::refmod`). A catalog artifact of its own, not a trainer:
+        // the worker publishes `<data>/refmods/<id>/<id>.safetensors` atomically and the API
+        // registrar catalogs it on completion. GPU-required; routed by the dedicated
+        // `ref_mod_create` capability a worker advertises when its H3 video engine is linked.
+        RefModCreate => "ref_mod_create",
     }
 }
 
@@ -589,6 +595,10 @@ string_enum! {
         // resolves; the native path does not auto-download. Routed by capability match. See
         // crates/sceneworks-worker/src/prompt_refine_jobs.rs.
         PromptRefine => "prompt_refine",
+        // MiniMax-H3 RefMod creation (SW-6056). Advertised by a native worker whose MiniMax-H3
+        // video engine is registered on an enabled backend (engines::registry_capabilities), so a
+        // `ref_mod_create` job only routes to a worker that links the H3 video VAE.
+        RefModCreate => "ref_mod_create",
     }
 }
 

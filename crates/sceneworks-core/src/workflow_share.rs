@@ -194,6 +194,10 @@ pub const INPUT_KIND_REFERENCE_CLIP: &str = "referenceClip";
 /// for the same reason [`INPUT_KIND_SOURCE_CLIP`] is: "this recipe needs a voice or a piece of
 /// music" is a different ask of whoever replays it than "this recipe needs a picture".
 pub const INPUT_KIND_REFERENCE_AUDIO: &str = "referenceAudio";
+/// A saved MiniMax-H3 RefMod a video run conditions on (`refModIds`, SW-6056). A RefMod is a
+/// local catalog artifact (a stored reference latent), so the envelope records only HOW MANY the
+/// recipe needs, never their ids — the recipient builds or selects their own.
+pub const INPUT_KIND_REF_MOD: &str = "refMod";
 
 /// A LoRA the run applied, reduced to what another install can act on: the display name, the
 /// weight, the Hugging Face repo id when the catalog entry resolved to one, and (only when the
@@ -1890,6 +1894,30 @@ fn describe_inputs(job_payload: &JsonObject, moss_edit: bool) -> Vec<WorkflowInp
             control_mode: None,
         });
     }
+    // SW-6056: RefMods are counted by entry (each is a `{ id, strength }` object, not an id
+    // string), with their own kind for the same reason as the audio references above.
+    let ref_mods = job_payload
+        .get("refModIds")
+        .and_then(Value::as_array)
+        .map(|entries| {
+            entries
+                .iter()
+                .filter(|entry| {
+                    entry
+                        .get("id")
+                        .and_then(Value::as_str)
+                        .is_some_and(|id| !id.trim().is_empty())
+                })
+                .count()
+        })
+        .unwrap_or(0);
+    if ref_mods > 0 {
+        inputs.push(WorkflowInput {
+            kind: INPUT_KIND_REF_MOD.to_owned(),
+            count: u32::try_from(ref_mods).unwrap_or(u32::MAX),
+            control_mode: None,
+        });
+    }
     let route_options = crate::resolved_options::RouteOptionFacts::from_payload_syntax(job_payload);
     let control_image = matches!(
         &route_options.control_image,
@@ -1996,6 +2024,7 @@ pub const INPUT_KINDS: &[&str] = &[
     INPUT_KIND_SOURCE_CLIP,
     INPUT_KIND_REFERENCE_CLIP,
     INPUT_KIND_REFERENCE_AUDIO,
+    INPUT_KIND_REF_MOD,
 ];
 
 // ---------------------------------------------------------------------------
@@ -4181,8 +4210,8 @@ mod tests {
         assert_eq!(MAX_SHARE_LORAS, 10);
         assert_eq!(MAX_SHARE_INPUTS, INPUT_KINDS.len());
         // Four image kinds, the video lane's two clip kinds (sc-15956), and the audio reference
-        // (sc-17160).
-        assert_eq!(MAX_SHARE_INPUTS, 7);
+        // (sc-17160), and the saved RefMod (SW-6056).
+        assert_eq!(MAX_SHARE_INPUTS, 8);
         // The worker's `MAX_MULTIPHASE_PHASES`; pinned against its source by
         // `the_phase_cap_matches_the_multi_phase_validators` in tests/workflow_share.rs, which can
         // read the file this crate cannot import.

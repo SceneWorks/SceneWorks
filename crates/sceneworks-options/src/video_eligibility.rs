@@ -162,6 +162,7 @@ fn well_formed_carriers(payload: &JsonObject) -> bool {
         "referenceAssetIds",
         "sourceClipAssetIds",
         "referenceAudioAssetIds",
+        "refModIds",
         "loras",
     ] {
         if !matches!(
@@ -251,7 +252,7 @@ pub fn mlx_eligible(kind: VideoJobKind, payload: &JsonObject, facts: VideoRouteF
     if checkpoint_id(payload).is_some() {
         return kind == VideoJobKind::Generate && imported_h3_eligible(model, payload, facts);
     }
-    if !facts.mlx {
+    if !facts.mlx || !ref_mods_claimable_by(model, payload) {
         return false;
     }
     let Some(mode) = kind.mode(payload) else {
@@ -395,13 +396,27 @@ pub fn h3_base_shape(payload: &JsonObject) -> bool {
             "referenceAssetIds",
             "sourceClipAssetIds",
             "referenceAudioAssetIds",
+            "refModIds",
         ]
         .iter()
         .any(|key| present_or_malformed_array(payload, key))
 }
 
+/// The partition that consumes MiniMax-H3 RefMods (SW-6056). A RefMod is Ref2VA reference
+/// conditioning, so a request that carries one is claimable only by the reference partition's
+/// route; every other route would render without it.
+pub const REF_MOD_ROUTE_MODEL: &str = "minimax_h3_ref";
+
+/// Whether `route_model` may claim this payload's `refModIds` (absent or empty always may).
+pub fn ref_mods_claimable_by(route_model: &str, payload: &JsonObject) -> bool {
+    !nonempty_array(payload, "refModIds") || route_model == REF_MOD_ROUTE_MODEL
+}
+
 pub fn candle_base_eligible(model: &str, payload: &JsonObject, facts: VideoRouteFacts) -> bool {
     if !well_formed_carriers(payload) || !facts.candle || torch_quant_requested(payload) {
+        return false;
+    }
+    if !ref_mods_claimable_by(model, payload) {
         return false;
     }
     if matches!(model, "ltx_2_3" | "ltx_2_3_eros" | "ltx_2_5") {
@@ -449,6 +464,7 @@ pub fn candle_base_eligible(model: &str, payload: &JsonObject, facts: VideoRoute
                 "referenceAssetIds",
                 "sourceClipAssetIds",
                 "referenceAudioAssetIds",
+                "refModIds",
             ]
             .iter()
             .any(|key| nonempty_array(payload, key))
@@ -684,6 +700,9 @@ pub fn candle_eligible(kind: VideoJobKind, payload: &JsonObject, facts: VideoRou
     if checkpoint_id(payload).is_some() {
         return kind == VideoJobKind::Generate
             && (plan_backed_wan_eligible(payload) || imported_h3_eligible(model, payload, facts));
+    }
+    if !ref_mods_claimable_by(model, payload) {
+        return false;
     }
     match kind {
         VideoJobKind::Generate => {

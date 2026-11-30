@@ -1,0 +1,591 @@
+//! SW-6056 — MiniMax-H3 RefMods through the API: the `ref_mod_create` route and token preview,
+//! the completion registrar (atomic, idempotent, digest-verified), the RefMod catalog
+//! (list/get/delete) and the `refModIds` check on video submission.
+use super::support::*;
+use sceneworks_core::contracts::{JobSnapshot, JobStatus, JobType};
+use sceneworks_core::refmod::{
+    refmod_artifact_path, RefModArtifactFacts, RefModEngine, RefModEngineError, RefModExtractHooks,
+    RefModExtractRequest, RefModExtraction, RefModKind,
+};
+use std::sync::Arc;
+
+fn png_16x8() -> Vec<u8> {
+    let mut out = Vec::new();
+    image::RgbImage::from_pixel(16, 8, image::Rgb([10, 20, 30]))
+        .write_to(&mut std::io::Cursor::new(&mut out), image::ImageFormat::Png)
+        .expect("encode image");
+    out
+}
+
+/// Validates artifacts that start with `RMOD`; never extracts (the API does not extract).
+struct FakeValidator;
+
+impl RefModEngine for FakeValidator {
+    fn validate_artifact(&self, bytes: &[u8]) -> Result<RefModArtifactFacts, RefModEngineError> {
+        if bytes.starts_with(b"RMOD") {
+            Ok(RefModArtifactFacts {
+                kind: RefModKind::Image,
+                latent_t: 1,
+                latent_h: 20,
+                latent_w: 20,
+                token_count: 100,
+                mode: "encode".to_owned(),
+                concept_type: "identity".to_owned(),
+                name: "Ada".to_owned(),
+            })
+        } else {
+            Err(RefModEngineError::InvalidArtifact(
+                "tensor 'latent' is missing".to_owned(),
+            ))
+        }
+    }
+
+    fn extract(
+        &self,
+        _request: &RefModExtractRequest,
+        _hooks: &RefModExtractHooks<'_>,
+    ) -> Result<RefModExtraction, RefModEngineError> {
+        unreachable!("the API never extracts")
+    }
+}
+
+struct Fixture {
+    _temp: tempfile::TempDir,
+    _hf: HfCacheEnvGuard,
+    app: axum::Router,
+    state: crate::AppState,
+    project_id: String,
+}
+
+/// An app on the shipped manifests with one project holding two images and one clip.
+async fn fixture() -> Fixture {
+    let hf = isolate_hf_cache();
+    let temp = tempfile::tempdir().expect("temp dir");
+    std::env::set_var("SCENEWORKS_DISABLE_MODEL_SIZE_ESTIMATE", "1");
+    let settings = test_settings(&temp);
+    sceneworks_core::builtin_manifests::seed_builtin_manifests(
+        &settings.config_dir,
+        sceneworks_core::builtin_manifests::SeedMode::Overwrite,
+    )
+    .expect("builtin manifests seed");
+    let (app, state) = create_app_with_state(settings).expect("app creates");
+    *state
+        .test_hooks
+        .model_size_estimate_disabled_override
+        .lock() = Some(true);
+    *state.test_hooks.pinned_metadata_override.lock() =
+        Some(Arc::new(|_, _, selectors: &[String]| {
+            let mut files = selectors
+                .iter()
+                .map(|selector| {
+                    sceneworks_core::model_artifacts::portable_binding::PortableArtifactFile {
+                        relative_path: std::path::PathBuf::from(
+                            selector.replace('*', "fixture.safetensors"),
+                        ),
+                        size_bytes: 1,
+                        sha256: format!("sha256:{}", "a".repeat(64)),
+                    }
+                })
+                .collect::<Vec<_>>();
+            files.sort_by(|left, right| left.relative_path.cmp(&right.relative_path));
+            files.dedup_by(|left, right| left.relative_path == right.relative_path);
+            files
+        }));
+    let project = state.project_store.create_project("RefMods").unwrap();
+    let root = std::path::PathBuf::from(&project.path);
+    for (asset_id, file, mime) in [
+        ("img_a", "a.png", "image/png"),
+        ("img_b", "b.png", "image/png"),
+        ("clip_c", "c.mp4", "video/mp4"),
+    ] {
+        let rel = format!("assets/images/{file}");
+        std::fs::create_dir_all(root.join("assets/images")).unwrap();
+        std::fs::write(root.join(&rel), png_16x8()).unwrap();
+        state
+            .project_store
+            .persist_generated_asset(
+                &project.id,
+                "job",
+                "set",
+                &json!({
+                    "assetId": asset_id, "mediaPath": rel, "mimeType": mime,
+                    "displayName": file, "createdAt": "2026-11-30T00:00:00Z",
+                    "mode": "text_to_image", "model": "fixture", "adapter": "fixture",
+                    "prompt": "fixture"
+                }),
+            )
+            .unwrap();
+    }
+    Fixture {
+        _temp: temp,
+        _hf: hf,
+        app,
+        state,
+        project_id: project.id,
+    }
+}
+
+async fn create_job(fixture: &Fixture, body: Value) -> (StatusCode, Value) {
+    request(
+        fixture.app.clone(),
+        "POST",
+        &format!("/api/v1/projects/{}/ref-mods/jobs", fixture.project_id),
+        body,
+    )
+    .await
+}
+
+/// The JobSnapshot of a created RefMod job, completed with the result a worker would report.
+async fn completed_job(fixture: &Fixture, job_id: &str, artifact_sha256: &str) -> JobSnapshot {
+    let mut job = fixture.state.jobs_store.get_job(job_id).expect("job");
+    job.status = JobStatus::Completed;
+    job.result = json!({
+        "refModId": job.payload["refModId"],
+        "artifactSha256": artifact_sha256,
+        "artifactBytes": 11,
+        "kind": "image", "latentT": 1, "latentH": 20, "latentW": 20, "tokenCount": 100,
+        "provenance": {
+            "sourceAssets": [{"assetId": "img_a", "sha256": "f".repeat(64), "width": 16, "height": 8}],
+            "engineRevision": "e".repeat(40),
+            "backend": "mlx"
+        }
+    })
+    .as_object()
+    .unwrap()
+    .clone();
+    job
+}
+
+fn publish(fixture: &Fixture, ref_mod_id: &str, bytes: &[u8]) -> String {
+    let path = refmod_artifact_path(&fixture.state.settings.data_dir, ref_mod_id).unwrap();
+    std::fs::create_dir_all(path.parent().unwrap()).unwrap();
+    std::fs::write(&path, bytes).unwrap();
+    sceneworks_core::hashing::sha256_bytes(bytes)
+}
+
+#[tokio::test]
+async fn preview_counts_tokens_from_image_geometry() {
+    let fixture = fixture().await;
+    let (status, preview) = request(
+        fixture.app.clone(),
+        "POST",
+        &format!("/api/v1/projects/{}/ref-mods/preview", fixture.project_id),
+        json!({"sourceAssetIds": ["img_a", "img_b"], "recipe": {}}),
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK, "{preview}");
+    // 16x8 -> 32x32 (side floor) -> 320x320 (min-size floor) -> 20x20 latent -> 100 tokens/frame.
+    assert_eq!(preview["frameWidth"], 320);
+    assert_eq!(preview["tokensPerFrame"], 100);
+    assert_eq!(preview["frames"], 2);
+    assert_eq!(preview["expectedTokens"], 200);
+    assert_eq!(preview["maxTokens"], 8192);
+
+    // A budget of 100 keeps one frame.
+    let (_, fitted) = request(
+        fixture.app.clone(),
+        "POST",
+        &format!("/api/v1/projects/{}/ref-mods/preview", fixture.project_id),
+        json!({"sourceAssetIds": ["img_a", "img_b"], "recipe": {"maxTokens": 100}}),
+    )
+    .await;
+    assert_eq!(fitted["fittedFrames"], 1);
+    assert_eq!(fitted["budgetApplied"], true);
+}
+
+#[tokio::test]
+async fn create_queues_a_ref_mod_create_job_with_the_normalized_recipe_and_vae() {
+    let fixture = fixture().await;
+    let (status, job) = create_job(
+        &fixture,
+        json!({
+            "sourceAssetIds": ["img_b", "img_a"],
+            "recipe": {"name": " Ada ", "description": "portraits", "tags": ["face", "face"]}
+        }),
+    )
+    .await;
+    assert_eq!(status, StatusCode::CREATED, "{job}");
+    assert_eq!(job["type"], "ref_mod_create");
+    assert_eq!(job["title"], "Create RefMod — Ada");
+    let payload = &job["payload"];
+    assert!(payload["refModId"]
+        .as_str()
+        .is_some_and(|id| id.starts_with("refmod_")));
+    assert_eq!(payload["sourceAssetIds"], json!(["img_b", "img_a"]));
+    assert_eq!(
+        payload["recipe"],
+        json!({
+            "mode": "encode", "shortEdge": 1024, "maxTokens": 8192, "name": "Ada",
+            "description": "portraits", "conceptType": "identity", "tags": ["face"]
+        })
+    );
+    assert_eq!(payload["vae"]["repo"], "MiniMaxAI/MiniMax-H3");
+    assert_eq!(
+        payload["vae"]["revision"].as_str().map(str::len),
+        Some(40),
+        "the VAE identity is the catalog's pinned revision"
+    );
+    assert_eq!(payload["tokenPreview"]["expectedTokens"], 200);
+}
+
+#[tokio::test]
+async fn create_refuses_out_of_contract_requests_with_actionable_errors() {
+    let fixture = fixture().await;
+    for (body, status, needle) in [
+        (
+            json!({"sourceAssetIds": [], "recipe": {"name": "x"}}),
+            StatusCode::BAD_REQUEST,
+            "at least one project image",
+        ),
+        (
+            json!({"sourceAssetIds": ["img_a", "clip_c"], "recipe": {"name": "x"}}),
+            StatusCode::BAD_REQUEST,
+            "not a still image",
+        ),
+        (
+            json!({"sourceAssetIds": ["img_a"], "recipe": {"name": "x", "mode": "training"}}),
+            StatusCode::BAD_REQUEST,
+            "use 'encode'",
+        ),
+        (
+            json!({"sourceAssetIds": ["img_a"], "recipe": {"name": "x", "shortEdge": 1000}}),
+            StatusCode::BAD_REQUEST,
+            "shortEdge",
+        ),
+        (
+            json!({"sourceAssetIds": ["img_a"], "recipe": {"name": ""}}),
+            StatusCode::BAD_REQUEST,
+            "give the RefMod a name",
+        ),
+    ] {
+        let (actual, error) = create_job(&fixture, body.clone()).await;
+        assert_eq!(actual, status, "{body}: {error}");
+        assert!(
+            error["detail"]
+                .as_str()
+                .is_some_and(|detail| detail.contains(needle)),
+            "{body}: {error}"
+        );
+    }
+    // Unknown fields are refused rather than dropped.
+    let (status, _) = create_job(
+        &fixture,
+        json!({"sourceAssetIds": ["img_a"], "recipe": {"name": "x", "pool": 16}}),
+    )
+    .await;
+    assert_eq!(status, StatusCode::UNPROCESSABLE_ENTITY);
+}
+
+#[tokio::test]
+async fn cancel_retry_and_duplicate_ride_the_shared_job_infrastructure() {
+    let fixture = fixture().await;
+    let (_, job) = create_job(
+        &fixture,
+        json!({"sourceAssetIds": ["img_a"], "recipe": {"name": "Ada"}}),
+    )
+    .await;
+    let job_id = job["id"].as_str().unwrap().to_owned();
+    let ref_mod_id = job["payload"]["refModId"].as_str().unwrap().to_owned();
+
+    // A queued job cancels immediately, and a canceled RefMod registers nothing.
+    let (status, canceled) = request(
+        fixture.app.clone(),
+        "POST",
+        &format!("/api/v1/jobs/{job_id}/cancel"),
+        Value::Null,
+    )
+    .await;
+    assert!(status.is_success(), "{status}: {canceled}");
+    assert_eq!(canceled["status"], "canceled");
+    let (_, list) = request(fixture.app.clone(), "GET", "/api/v1/ref-mods", Value::Null).await;
+    assert_eq!(list, json!([]));
+
+    // Retry re-queues the SAME RefMod (an idempotent re-publication of one id).
+    let (status, retried) = request(
+        fixture.app.clone(),
+        "POST",
+        &format!("/api/v1/jobs/{job_id}/retry"),
+        json!({}),
+    )
+    .await;
+    assert!(status.is_success(), "{status}: {retried}");
+    assert_eq!(retried["status"], "queued");
+    assert_eq!(retried["payload"]["refModId"], ref_mod_id.as_str());
+
+    // Duplicate builds a NEW RefMod, even if the caller names the old id.
+    let (status, duplicate) = request(
+        fixture.app.clone(),
+        "POST",
+        &format!("/api/v1/jobs/{job_id}/duplicate"),
+        json!({"payloadChanges": {"refModId": ref_mod_id}}),
+    )
+    .await;
+    assert_eq!(status, StatusCode::CREATED, "{duplicate}");
+    assert_eq!(duplicate["type"], "ref_mod_create");
+    let fresh = duplicate["payload"]["refModId"].as_str().unwrap();
+    assert!(fresh.starts_with("refmod_"));
+    assert_ne!(fresh, ref_mod_id);
+    assert_eq!(duplicate["payload"]["recipe"]["name"], "Ada");
+}
+
+#[tokio::test]
+async fn completion_registers_a_verified_entry_idempotently() {
+    let fixture = fixture().await;
+    let (_, job) = create_job(
+        &fixture,
+        json!({"sourceAssetIds": ["img_a"], "recipe": {"name": "Ada", "tags": ["face"]}}),
+    )
+    .await;
+    let job_id = job["id"].as_str().unwrap();
+    let ref_mod_id = job["payload"]["refModId"].as_str().unwrap().to_owned();
+    let sha = publish(&fixture, &ref_mod_id, b"RMOD-latent");
+    let completed = completed_job(&fixture, job_id, &sha).await;
+
+    // Registration, then a replayed registration (restart recovery): one entry, createdAt kept.
+    let status = crate::refmods::register_completed_ref_mod(&fixture.state, &completed)
+        .await
+        .expect("a ref_mod_create job always reports");
+    assert_eq!(status["refModRegistered"], true, "{status:?}");
+    let (_, first) = request(fixture.app.clone(), "GET", "/api/v1/ref-mods", Value::Null).await;
+    crate::refmods::register_completed_ref_mod(&fixture.state, &completed)
+        .await
+        .unwrap();
+    let (status, list) = request(fixture.app.clone(), "GET", "/api/v1/ref-mods", Value::Null).await;
+    assert_eq!(status, StatusCode::OK);
+    let list = list.as_array().unwrap();
+    assert_eq!(list.len(), 1, "{list:?}");
+    let entry = &list[0];
+    assert_eq!(entry["id"], ref_mod_id.as_str());
+    assert_eq!(entry["createdAt"], first[0]["createdAt"]);
+    assert_eq!(entry["name"], "Ada");
+    assert_eq!(entry["conceptType"], "identity");
+    assert_eq!(entry["tags"], json!(["face"]));
+    assert_eq!(entry["installState"], "installed");
+    assert_eq!(entry["tokenCount"], 100);
+    assert_eq!(entry["baseModel"], "minimax_h3_ref");
+    assert_eq!(entry["artifactSha256"], sha.as_str());
+    let provenance = &entry["provenance"];
+    assert_eq!(provenance["sourceAssets"][0]["assetId"], "img_a");
+    assert_eq!(provenance["vae"]["repo"], "MiniMaxAI/MiniMax-H3");
+    assert_eq!(provenance["engineRevision"], "e".repeat(40));
+    assert_eq!(provenance["backend"], "mlx");
+    assert_eq!(provenance["recipe"]["maxTokens"], 8192);
+    assert_eq!(provenance["artifactSha256"], sha.as_str());
+    assert_eq!(provenance["jobId"], job_id);
+    assert_eq!(provenance["sourceProjectId"], fixture.project_id.as_str());
+
+    // GET by id; RefMods never appear in the LoRA catalog.
+    let (status, one) = request(
+        fixture.app.clone(),
+        "GET",
+        &format!("/api/v1/ref-mods/{ref_mod_id}"),
+        Value::Null,
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK);
+    assert_eq!(one["id"], ref_mod_id.as_str());
+    let (_, loras) = request(fixture.app.clone(), "GET", "/api/v1/loras", Value::Null).await;
+    assert!(!loras.to_string().contains(&ref_mod_id));
+}
+
+#[tokio::test]
+async fn a_missing_or_tampered_artifact_registers_nothing() {
+    let fixture = fixture().await;
+    let (_, job) = create_job(
+        &fixture,
+        json!({"sourceAssetIds": ["img_a"], "recipe": {"name": "Ada"}}),
+    )
+    .await;
+    let job_id = job["id"].as_str().unwrap();
+    let ref_mod_id = job["payload"]["refModId"].as_str().unwrap().to_owned();
+
+    // No published file (a failed or canceled run never renames one into place).
+    let missing = completed_job(&fixture, job_id, &"0".repeat(64)).await;
+    let status = crate::refmods::register_completed_ref_mod(&fixture.state, &missing)
+        .await
+        .unwrap();
+    assert_eq!(status["refModRegistered"], false);
+    assert!(status["refModRegistrationError"]
+        .as_str()
+        .unwrap()
+        .contains("missing"));
+
+    // A file whose digest differs from the worker's report.
+    publish(&fixture, &ref_mod_id, b"RMOD-other");
+    let tampered = completed_job(&fixture, job_id, &"0".repeat(64)).await;
+    let status = crate::refmods::register_completed_ref_mod(&fixture.state, &tampered)
+        .await
+        .unwrap();
+    assert_eq!(status["refModRegistered"], false);
+    let (_, list) = request(fixture.app.clone(), "GET", "/api/v1/ref-mods", Value::Null).await;
+    assert_eq!(list, json!([]));
+
+    // Other job types never reach the RefMod registrar.
+    let mut other = tampered.clone();
+    other.job_type = JobType::LoraTrain;
+    assert!(
+        crate::refmods::register_completed_ref_mod(&fixture.state, &other)
+            .await
+            .is_none()
+    );
+}
+
+#[tokio::test]
+async fn delete_removes_the_entry_and_its_artifact() {
+    let fixture = fixture().await;
+    let (_, job) = create_job(
+        &fixture,
+        json!({"sourceAssetIds": ["img_a"], "recipe": {"name": "Ada"}}),
+    )
+    .await;
+    let ref_mod_id = job["payload"]["refModId"].as_str().unwrap().to_owned();
+    let sha = publish(&fixture, &ref_mod_id, b"RMOD-latent");
+    let completed = completed_job(&fixture, job["id"].as_str().unwrap(), &sha).await;
+    crate::refmods::register_completed_ref_mod(&fixture.state, &completed)
+        .await
+        .unwrap();
+
+    let route = format!("/api/v1/ref-mods/{ref_mod_id}");
+    let (status, _) = request(fixture.app.clone(), "DELETE", &route, Value::Null).await;
+    assert_eq!(status, StatusCode::NO_CONTENT);
+    assert!(
+        !refmod_artifact_path(&fixture.state.settings.data_dir, &ref_mod_id)
+            .unwrap()
+            .parent()
+            .unwrap()
+            .exists()
+    );
+    let (status, _) = request(fixture.app.clone(), "GET", &route, Value::Null).await;
+    assert_eq!(status, StatusCode::NOT_FOUND);
+    let (status, _) = request(fixture.app.clone(), "DELETE", &route, Value::Null).await;
+    assert_eq!(status, StatusCode::NOT_FOUND);
+    let (status, _) = request(
+        fixture.app.clone(),
+        "DELETE",
+        "/api/v1/ref-mods/lora_x",
+        Value::Null,
+    )
+    .await;
+    assert_eq!(status, StatusCode::BAD_REQUEST);
+}
+
+async fn registered_ref_mod(fixture: &Fixture, bytes: &[u8]) -> String {
+    let (_, job) = create_job(
+        fixture,
+        json!({"sourceAssetIds": ["img_a"], "recipe": {"name": "Ada"}}),
+    )
+    .await;
+    let ref_mod_id = job["payload"]["refModId"].as_str().unwrap().to_owned();
+    let sha = publish(fixture, &ref_mod_id, bytes);
+    let completed = completed_job(fixture, job["id"].as_str().unwrap(), &sha).await;
+    let status = crate::refmods::register_completed_ref_mod(&fixture.state, &completed)
+        .await
+        .unwrap();
+    assert_eq!(status["refModRegistered"], true);
+    ref_mod_id
+}
+
+async fn submit_video(fixture: &Fixture, model: &str, ref_mods: Value) -> (StatusCode, Value) {
+    request(
+        fixture.app.clone(),
+        "POST",
+        "/api/v1/video/jobs",
+        json!({
+            "projectId": fixture.project_id,
+            "model": model,
+            "mode": "reference_to_video",
+            "prompt": "the subject walks through rain",
+            "refModIds": ref_mods,
+        }),
+    )
+    .await
+}
+
+#[tokio::test]
+async fn video_submission_carries_ref_mods_and_rejects_unknown_or_invalid_ones() {
+    let fixture = fixture().await;
+    *fixture.state.test_hooks.refmod_engine_override.lock() = Some(Arc::new(FakeValidator));
+    let good = registered_ref_mod(&fixture, b"RMOD-latent").await;
+    let bad = registered_ref_mod(&fixture, b"garbage").await;
+
+    // A RefMod-only Ref2VA request is conditionable and reaches the worker typed and intact.
+    let (status, job) = submit_video(
+        &fixture,
+        "minimax_h3_ref",
+        json!([{"id": good, "strength": 0.6}]),
+    )
+    .await;
+    assert_eq!(status, StatusCode::CREATED, "{job}");
+    assert_eq!(
+        job["payload"]["refModIds"],
+        json!([{"id": good, "strength": 0.6}])
+    );
+    let stored = fixture
+        .state
+        .jobs_store
+        .get_job(job["id"].as_str().unwrap())
+        .unwrap();
+    let parsed = sceneworks_core::video_request::VideoRequest::from_payload(&stored.payload);
+    assert_eq!(parsed.ref_mod_ids.len(), 1);
+    assert_eq!(parsed.ref_mod_ids[0].id, good);
+    assert!((parsed.ref_mod_ids[0].strength - 0.6).abs() < 1e-9);
+
+    // Strength defaults to 1.0.
+    let (status, job) = submit_video(&fixture, "minimax_h3_ref", json!([{"id": good}])).await;
+    assert_eq!(status, StatusCode::CREATED, "{job}");
+    assert_eq!(job["payload"]["refModIds"][0]["strength"], 1.0);
+
+    for (model, ref_mods, needle) in [
+        (
+            "minimax_h3_ref",
+            json!([{"id": "refmod_unknown"}]),
+            "was not found",
+        ),
+        ("minimax_h3_ref", json!([{"id": bad}]), "failed validation"),
+        (
+            "minimax_h3_ref",
+            json!([{"id": good, "strength": 1.5}]),
+            "between 0 and 1",
+        ),
+        (
+            "minimax_h3_ref",
+            json!([{"id": good}, {"id": good}]),
+            "more than once",
+        ),
+        ("minimax_h3", json!([{"id": good}]), "takes no RefMods"),
+    ] {
+        let (status, error) = submit_video(&fixture, model, ref_mods.clone()).await;
+        assert!(
+            status == StatusCode::BAD_REQUEST || status == StatusCode::UNPROCESSABLE_ENTITY,
+            "{model} {ref_mods}: {status} {error}"
+        );
+        assert!(
+            error.to_string().contains(needle),
+            "{model} {ref_mods}: {error}"
+        );
+    }
+}
+
+#[tokio::test]
+async fn without_a_linked_engine_ref_mod_submission_is_refused_before_execution() {
+    let fixture = fixture().await;
+    let ref_mod_id = {
+        *fixture.state.test_hooks.refmod_engine_override.lock() = Some(Arc::new(FakeValidator));
+        let id = registered_ref_mod(&fixture, b"RMOD-latent").await;
+        *fixture.state.test_hooks.refmod_engine_override.lock() = None;
+        id
+    };
+    let (status, error) =
+        submit_video(&fixture, "minimax_h3_ref", json!([{"id": ref_mod_id}])).await;
+    assert_eq!(status, StatusCode::SERVICE_UNAVAILABLE, "{error}");
+    assert_eq!(error["code"], "refmod_engine_unavailable");
+    let (_, jobs) = request(fixture.app.clone(), "GET", "/api/v1/jobs", Value::Null).await;
+    assert!(
+        !jobs
+            .as_array()
+            .unwrap()
+            .iter()
+            .any(|job| job["type"] == "video_generate"),
+        "nothing was queued"
+    );
+}

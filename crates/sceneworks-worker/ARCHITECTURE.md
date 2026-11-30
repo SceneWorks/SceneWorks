@@ -120,6 +120,7 @@ conditional/partial.
 | `dataset_subject_mask` | ✅ MLX SAM3 on Mac / Candle SAM3 off-Mac (person masks for training) | `run_utility_job` → `run_dataset_subject_mask_job`; routes by the `image_segment` capability (no capability of its own) |
 | `dataset_batch_describe` | ✅ Vision Captioner (Qwen3-VL) on the native TextLlm provider, or JoyCaption on the `training_caption` captioner (SW-7083), MLX on Mac / Candle off-Mac (prompt-batch descriptions of a training dataset, SW-7082) | `run_utility_job` → `run_dataset_batch_describe_job`; routes by the capability of its `model` (`prompt_refine` for the Vision Captioner, `training_caption` for JoyCaption; no capability of its own) |
 | `face_likeness_compare` | ✅ MLX face stack on Mac / candle face stack off-Mac | `run_utility_job` → `run_face_likeness_compare_job`; `mlx_gpu`; `with_candle_capabilities` |
+| `ref_mod_create` | ⚠️ the linked RefMod engine (H3 video VAE encode, SW-6056) — the inference engine lands in SW-6056 B2; until then the job fails with the engine's typed "not available" error | `run_utility_job` → `run_ref_mod_create_job`; `registry_capabilities` (advertised with the `minimax_h3` video provider); `mac_rust_supported`; `candle_supported` |
 | `prompt_refine` | ⚠️ native TextLlm provider when its registry lane is linked | `run_utility_job` → `run_prompt_refine_job`; `registry_capabilities`; `mac_rust_supported`; `candle_supported` |
 <!-- job-matrix:end -->
 

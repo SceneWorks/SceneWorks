@@ -2974,7 +2974,18 @@ pub(crate) async fn create_video_job(
         ) {
             return Err(ApiError::bad_request(message));
         }
+        // SW-6056: RefMods reach only a model declaring `limits.maxRefMods` (the Ref2VA partition).
+        if let Some(message) = sceneworks_core::refmod::ref_mod_limit_error(
+            &model_id,
+            payload.ref_mod_ids.len(),
+            entry,
+        ) {
+            return Err(ApiError::bad_request(message));
+        }
     }
+    // SW-6056: every selected RefMod must be in the catalog and its file must pass the engine's
+    // artifact validation before anything is queued.
+    crate::refmods::validate_video_ref_mods(&state, &job_payload).await?;
     if let Some(entry) = model_manifest_entry.as_object() {
         let fps = resolve_fps(job_payload.get("fps"), entry);
         if let Some(message) = fps_limit_error(&model_id, fps, entry) {

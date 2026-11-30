@@ -8219,6 +8219,70 @@
       }
     },
     {
+      "name": "video RefMods on a model without maxRefMods",
+      "kind": "video",
+      "model": "ltx_2_5",
+      "payload": {
+        "projectId": "p",
+        "model": "ltx_2_5",
+        "mode": "reference_to_video",
+        "prompt": "tree",
+        "referenceAssetIds": [
+          "img"
+        ],
+        "refModIds": [
+          {
+            "id": "refmod_a"
+          }
+        ]
+      },
+      "expected": {
+        "ok": false,
+        "refusal": {
+          "code": "invalid_generation_option",
+          "field": "refModIds",
+          "detail": "ltx_2_5 takes no RefMods, but this request supplies 1. Remove refModIds, or choose MiniMax-H3 References (minimax_h3_ref) with Reference to Video.",
+          "context": {
+            "kind": "video",
+            "model": "ltx_2_5",
+            "mode": "reference_to_video",
+            "field": "refModIds"
+          }
+        }
+      }
+    },
+    {
+      "name": "video RefMod strength out of range",
+      "kind": "video",
+      "model": "ltx_2_5",
+      "payload": {
+        "projectId": "p",
+        "model": "ltx_2_5",
+        "mode": "text_to_video",
+        "prompt": "tree",
+        "refModIds": [
+          {
+            "id": "refmod_a",
+            "strength": 2
+          }
+        ]
+      },
+      "expected": {
+        "ok": false,
+        "refusal": {
+          "code": "invalid_generation_option",
+          "field": "refModIds",
+          "detail": "refModIds[0].strength must be between 0 and 1 (0 removes the RefMod's contribution), got 2",
+          "context": {
+            "kind": "video",
+            "model": "ltx_2_5",
+            "mode": "text_to_video",
+            "field": "refModIds"
+          }
+        }
+      }
+    },
+    {
       "name": "video SCAIL character cap",
       "kind": "video",
       "model": "scail2_14b",

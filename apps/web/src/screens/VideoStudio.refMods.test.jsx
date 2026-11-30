@@ -1,0 +1,234 @@
+// SW-6056 — saved MiniMax-H3 RefMods in the Video Studio: a picker of their own (never the LoRA
+// picker), shown only for a model declaring `limits.maxRefMods`, carried as `refModIds` on the
+// request, persisted in the draft, restored from a recipe and preselected by "Use in Video Studio".
+//
+// Model fixtures are the SHIPPED manifest entries, so the picker's gate is the real declared cap.
+
+import { readFileSync } from "node:fs";
+import { dirname, resolve } from "node:path";
+import { fileURLToPath } from "node:url";
+
+import React, { act } from "react";
+import JSON5 from "json5";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { click, mountRoot, unmountRoot } from "../testUtils/dom.js";
+
+const REF_MODS = [
+  { id: "refmod_ada", name: "Ada", installState: "installed", tokenCount: 8192, baseModel: "minimax_h3_ref" },
+  { id: "refmod_bo", name: "Bo", installState: "installed", tokenCount: 1024, baseModel: "minimax_h3_ref" },
+];
+
+vi.mock("../api.js", async (importOriginal) => {
+  const actual = await importOriginal();
+  return {
+    ...actual,
+    apiFetch: vi.fn(async (path) => (String(path).startsWith("/api/v1/ref-mods") ? REF_MODS : {})),
+  };
+});
+vi.mock("../hooks/usePortableFeedback.js", () => ({
+  usePortableFeedback: vi.fn(() => ({ state: "valid" })),
+}));
+
+import { AppContext } from "../context/AppContext.js";
+import { VideoStudio } from "./VideoStudio.jsx";
+import { servedCatalogFacts } from "../testUtils/servedCatalogFacts.js";
+
+const HERE = dirname(fileURLToPath(import.meta.url));
+const manifestModels = (() => {
+  const parsed = JSON5.parse(
+    readFileSync(resolve(HERE, "../../../../config/manifests/builtin.models.jsonc"), "utf8"),
+  );
+  return Array.isArray(parsed) ? parsed : parsed.models;
+})();
+const shipped = (id) => ({
+  ...manifestModels.find((model) => model.id === id),
+  ...servedCatalogFacts(id),
+  installState: "installed",
+  usable: true,
+});
+const MINIMAX = shipped("minimax_h3");
+const MINIMAX_REF = shipped("minimax_h3_ref");
+
+function baseContext(overrides = {}) {
+  return {
+    token: "test-token",
+    activeProject: { id: "project_1", name: "My Project" },
+    assets: [],
+    characters: [],
+    createPersonDetectionJob: vi.fn(),
+    createPersonTrackJob: vi.fn(),
+    createVideoJob: vi.fn(),
+    createPreset: vi.fn(async (payload) => ({ id: payload.id })),
+    refinePrompt: vi.fn(),
+    deleteAsset: vi.fn(),
+    purgeAsset: vi.fn(),
+    gpuOptions: [],
+    importAsset: vi.fn(),
+    latestVideoAssets: [],
+    recentVideoAssets: [],
+    studioLaunch: null,
+    loras: [],
+    jobs: [],
+    videoLocalJobs: [],
+    jobAction: vi.fn(),
+    rememberLocalGenerationJob: vi.fn(),
+    setActiveView: vi.fn(),
+    setSelectedAssetId: vi.fn(),
+    setPreviewAsset: vi.fn(),
+    personTracks: [],
+    personReadiness: {},
+    presets: [],
+    requestedGpu: "",
+    saveTrackCorrections: vi.fn(),
+    selectedAsset: null,
+    setRequestedGpu: vi.fn(),
+    updateAssetStatus: vi.fn(),
+    models: [],
+    videoModels: [MINIMAX_REF],
+    preferencesHydrated: true,
+    ...overrides,
+  };
+}
+
+describe("RefMods in the Video Studio (SW-6056)", () => {
+  let container;
+  let root;
+
+  beforeEach(() => {
+    global.IS_REACT_ACT_ENVIRONMENT = true;
+    window.localStorage.clear();
+    ({ container, root } = mountRoot());
+  });
+
+  afterEach(async () => {
+    await unmountRoot(root, container);
+    vi.clearAllMocks();
+  });
+
+  async function render(context) {
+    await act(async () => {
+      root.render(
+        <AppContext.Provider value={context}>
+          <VideoStudio />
+        </AppContext.Provider>,
+      );
+    });
+    // Let the picker's catalog fetch resolve.
+    await act(async () => {});
+  }
+
+  const picker = () => container.querySelector(".refmod-picker");
+  const addSelect = () => picker()?.querySelector('select[aria-label="Add a RefMod"]');
+  const generate = () =>
+    [...container.querySelectorAll("button")].find((button) => button.textContent.includes("Render clip"));
+  const modeTab = (label) =>
+    [...container.querySelectorAll('.studio-mode-tabs [role="tab"]')].find((b) => b.textContent.trim() === label);
+  async function choose(select, value) {
+    await act(async () => {
+      select.value = value;
+      select.dispatchEvent(new Event("change", { bubbles: true }));
+    });
+  }
+
+  it("lets a RefMod alone condition a Ref2VA render and sends it as refModIds", async () => {
+    const context = baseContext();
+    window.localStorage.setItem(
+      "sceneworks-studio-video-project_1",
+      JSON.stringify({ mode: "reference_to_video", model: MINIMAX_REF.id, prompt: "A cellist on a rooftop" }),
+    );
+    await render(context);
+    expect(picker(), "the RefMod picker renders for minimax_h3_ref").toBeTruthy();
+    // It is its own control: the LoRA picker never lists a RefMod.
+    expect(container.querySelector(".lora-picker")?.textContent ?? "").not.toContain("Ada");
+    expect(generate().disabled).toBe(true);
+
+    await choose(addSelect(), "refmod_ada");
+    expect(picker().textContent).toContain("Ada");
+    expect(generate().disabled).toBe(false);
+
+    const strength = picker().querySelector('input[type="range"]');
+    await act(async () => {
+      const setter = Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, "value").set;
+      setter.call(strength, "0.4");
+      strength.dispatchEvent(new Event("input", { bubbles: true }));
+      strength.dispatchEvent(new Event("change", { bubbles: true }));
+    });
+    await click(generate());
+    expect(context.createVideoJob.mock.calls.at(-1)[0].refModIds).toEqual([
+      { id: "refmod_ada", strength: 0.4 },
+    ]);
+    // The selection persists in the durable draft.
+    expect(JSON.parse(window.localStorage.getItem("sceneworks-studio-video-project_1")).refModIds).toEqual([
+      { id: "refmod_ada", strength: 0.4 },
+    ]);
+
+    // Remove clears it, and Generate goes back to needing a reference.
+    const remove = [...picker().querySelectorAll("button")].find((b) => b.textContent === "Remove");
+    await click(remove);
+    expect(generate().disabled).toBe(true);
+  });
+
+  it("never offers or sends RefMods on a model that declares none", async () => {
+    const context = baseContext({ videoModels: [MINIMAX] });
+    window.localStorage.setItem(
+      "sceneworks-studio-video-project_1",
+      JSON.stringify({
+        mode: "text_to_video",
+        model: MINIMAX.id,
+        prompt: "A fox",
+        refModIds: [{ id: "refmod_ada", strength: 1 }],
+      }),
+    );
+    await render(context);
+    expect(picker()).toBeFalsy();
+    await click(generate());
+    expect(context.createVideoJob.mock.calls.at(-1)[0].refModIds).toEqual([]);
+  });
+
+  it("preselects the RefMod a 'Use in Video Studio' launch names", async () => {
+    const context = baseContext({
+      videoModels: [MINIMAX, MINIMAX_REF],
+      studioLaunch: {
+        id: "launch-1",
+        view: "Video",
+        refModId: "refmod_bo",
+        model: "minimax_h3_ref",
+        mode: "reference_to_video",
+      },
+    });
+    await render(context);
+    expect(modeTab("Reference → Video")?.getAttribute("aria-selected")).toBe("true");
+    expect(picker()?.textContent).toContain("Bo");
+    await click(generate());
+    const request = context.createVideoJob.mock.calls.at(-1)[0];
+    expect(request.model).toBe("minimax_h3_ref");
+    expect(request.refModIds).toEqual([{ id: "refmod_bo", strength: 1 }]);
+  });
+
+  it("restores a recipe's RefMods and strengths on replay", async () => {
+    const context = baseContext({
+      studioLaunch: {
+        id: "replay-1",
+        view: "Video",
+        recipe: {
+          mode: "reference_to_video",
+          model: "minimax_h3_ref",
+          prompt: "A cellist",
+          normalizedSettings: {
+            width: 1344,
+            height: 768,
+            duration: 5.1667,
+            refModIds: [{ id: "refmod_ada", strength: 0.25 }, { id: "refmod_ada", strength: 1 }],
+          },
+          rawAdapterSettings: {},
+        },
+      },
+    });
+    await render(context);
+    expect(picker()?.textContent).toContain("Ada");
+    await click(generate());
+    expect(context.createVideoJob.mock.calls.at(-1)[0].refModIds).toEqual([
+      { id: "refmod_ada", strength: 0.25 },
+    ]);
+  });
+});

@@ -13,6 +13,7 @@ import { errorMessage } from "../errorMessage.js";
 import { Icon } from "../components/Icons.jsx";
 import { WorkerProgressCard } from "../components/WorkerProgressCard.jsx";
 import { TrainingRunHistory } from "./training/TrainingRunHistory.jsx";
+import { RefModPanel } from "./training/RefModPanel.jsx";
 import { JOY_CAPTION_MODEL_ID, POSE_DETECT_MODEL_ID, terminalStatuses } from "../constants.js";
 import { missingRequiredModels } from "../modelEligibility.js";
 import {
@@ -2523,8 +2524,16 @@ export function TrainingStudio({ mode = "training" } = {}) {
                 <button className={trainingAction === "continue" ? "primary-action" : "secondary-action"}
                   type="button" aria-pressed={trainingAction === "continue"}
                   onClick={() => setTrainingAction("continue")}>Continue training</button>
+                {/* SW-6056: build a MiniMax-H3 RefMod (a saved reference latent) — its own job
+                    type and catalog, not a training target. */}
+                <button className={trainingAction === "refmod" ? "primary-action" : "secondary-action"}
+                  type="button" aria-pressed={trainingAction === "refmod"}
+                  onClick={() => setTrainingAction("refmod")}>RefMod</button>
               </div>
             ) : null}
+            {!datasetLibraryMode && trainingAction === "refmod" ? (
+              <RefModPanel key={activeProject.id} />
+            ) : (
             <ModelAvailabilityGate
               ready={trainingReady || (!datasetLibraryMode && trainingAction === "continue")}
               initializing={modelCatalogStatus === "idle" || modelCatalogStatus === "loading"}
@@ -2639,6 +2648,7 @@ export function TrainingStudio({ mode = "training" } = {}) {
               </>
             )}
             </ModelAvailabilityGate>
+            )}
           </>
         )}
       </div>

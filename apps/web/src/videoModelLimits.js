@@ -49,7 +49,36 @@ export function referenceCaps(model) {
     audio: declaredCap(limits, "maxReferenceAudioAssets") ?? DEFAULT_MAX_REFERENCE_AUDIO_ASSETS,
     combined: declaredCap(limits, "maxCombinedReferenceAssets"),
     clipsDeclared: clips !== null,
+    // SW-6056: saved RefMods (`limits.maxRefMods`). Zero when undeclared — like audio, only a model
+    // that says it consumes RefMods (MiniMax-H3 References) gets the picker. RefMods are latents,
+    // not files, so they do not count toward `combined`.
+    refMods: declaredCap(limits, "maxRefMods") ?? DEFAULT_MAX_REF_MODS,
   };
+}
+
+// `limits.maxRefMods` when the model declares none. Zero, deliberately (SW-6056).
+export const DEFAULT_MAX_REF_MODS = 0;
+// Strength a freshly selected RefMod starts at.
+export const DEFAULT_REF_MOD_STRENGTH = 1;
+
+/**
+ * Canonical `refModIds` selections ([{ id, strength }]) from saved/replayed state: drops entries
+ * without an id, de-duplicates by id (first wins) and clamps strength into 0..1 (default 1), so a
+ * restored draft or recipe can never submit a selection the server's shared rule refuses.
+ */
+export function normalizeRefModSelections(value) {
+  if (!Array.isArray(value)) return [];
+  const seen = new Set();
+  const out = [];
+  for (const entry of value) {
+    const id = typeof entry?.id === "string" ? entry.id.trim() : "";
+    if (!id || seen.has(id)) continue;
+    seen.add(id);
+    const raw = Number(entry.strength);
+    const strength = Number.isFinite(raw) ? Math.min(1, Math.max(0, raw)) : DEFAULT_REF_MOD_STRENGTH;
+    out.push({ id, strength });
+  }
+  return out;
 }
 
 /**

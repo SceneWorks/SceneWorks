@@ -270,6 +270,13 @@ pub struct VideoJobRequest<A = Value> {
     /// model accepts one.
     #[serde(default)]
     pub reference_audio_asset_ids: Vec<String>,
+    /// Saved MiniMax-H3 RefMods applied as Ref2VA reference conditioning (SW-6056), each
+    /// `{ id, strength }` with strength in `0..=1` (default 1.0). Serialized unconditionally like
+    /// the reference id lists above so the enqueued payload has one shape. Admitted only by a model
+    /// declaring `limits.maxRefMods`; the API resolves every id against the RefMod catalog and
+    /// validates its file before the job is queued.
+    #[serde(default)]
+    pub ref_mod_ids: Vec<crate::ref_mods::RefModSelection>,
     #[serde(default = "default_requested_gpu")]
     pub requested_gpu: String,
     #[serde(default)]

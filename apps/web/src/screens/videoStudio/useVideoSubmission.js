@@ -44,6 +44,7 @@ export function useVideoSubmission({
   bridgeRightClipAssetId,
   outgoingReferenceAssetIds,
   outgoingReferenceAudioAssetIds,
+  outgoingRefModIds = [],
   referenceClipAssetId,
   personTrackId,
   replacementMode,
@@ -188,6 +189,9 @@ export function useVideoSubmission({
       // takes none refuses a non-empty list at enqueue. Sending the raw state meant a selection
       // made on Ref2VA rode into a job for a model with no audio cap once the picker unmounted.
       referenceAudioAssetIds: outgoingReferenceAudioAssetIds,
+      // Saved MiniMax-H3 RefMods (SW-6056), gated like the audio above on the model's declared
+      // `limits.maxRefMods`; the API checks each id against the catalog and validates its file.
+      refModIds: outgoingRefModIds,
       // Bernini ads2v reference video (sc-5425).
       referenceClipAssetId: mode === "ads2v" ? referenceClipAssetId || null : null,
       personTrackId: mode === "replace_person" ? personTrackId || null : null,

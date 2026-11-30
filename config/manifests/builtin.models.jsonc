@@ -13243,6 +13243,10 @@
         "maxSourceClipAssets": 3,
         "maxReferenceAudioAssets": 3,
         "maxCombinedReferenceAssets": 12,
+        // SW-6056: saved RefMods (stored Ref2VA reference latents) ride beside the native
+        // references and do NOT count toward the 12-file ceiling — they are latents, never files
+        // the vision tower reads. 8 is SceneWorks' per-request bound, not an engine limit.
+        "maxRefMods": 8,
         "samplers": ["default"],
         "schedulers": ["default"]
       },

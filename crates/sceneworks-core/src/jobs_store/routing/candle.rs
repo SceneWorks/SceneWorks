@@ -1128,6 +1128,7 @@ pub(crate) fn minimax_h3_base_partition_shape(payload: &Map<String, Value>) -> b
         && !has_nonempty_or_malformed_array(payload, "referenceAssetIds")
         && !has_nonempty_or_malformed_array(payload, "sourceClipAssetIds")
         && !has_nonempty_or_malformed_array(payload, "referenceAudioAssetIds")
+        && !has_nonempty_or_malformed_array(payload, "refModIds")
 }
 
 /// Which `video_generate` modes the candle (Windows/Linux/CUDA) lane claims for `model` — the
@@ -1169,6 +1170,10 @@ fn video_request_candle_eligible_with_facts(
         return false;
     }
     if candle_request_wants_torch_quantization_with_facts(facts) {
+        return false;
+    }
+    // SW-6056: RefMods are Ref2VA reference conditioning; only the reference partition claims them.
+    if !sceneworks_options::video_eligibility::ref_mods_claimable_by(model, payload) {
         return false;
     }
     if matches!(model, "ltx_2_3" | "ltx_2_3_eros" | "ltx_2_5") {
@@ -1281,6 +1286,7 @@ fn video_request_candle_eligible_with_facts(
             "referenceAssetIds",
             "sourceClipAssetIds",
             "referenceAudioAssetIds",
+            "refModIds",
         ]
         .iter()
         .any(|key| {

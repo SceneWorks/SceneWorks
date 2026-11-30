@@ -106,6 +106,7 @@ const JOB_TYPE_CHIP = {
   audio_generate: "Generate Audio",
   person_replace: "Person Replace",
   lora_train: "Training Run",
+  ref_mod_create: "Create RefMod",
   training_caption: "Dataset Captioning",
   model_download: "Model Import",
   model_import: "Model Import",
@@ -221,6 +222,8 @@ export function deriveJobTitle(job) {
   switch (job?.type) {
     case "lora_train":
       return `Training Run — ${payload.loraName ?? payload.outputName ?? payload.targetName ?? payload.plan?.output?.loraId ?? payload.loraId ?? "(unnamed LoRA)"}`;
+    case "ref_mod_create":
+      return `Create RefMod — ${payload.recipe?.name || "(unnamed RefMod)"}`;
     case "training_caption":
       return `Dataset Captioning — ${payload.datasetName ?? payload.datasetId ?? "(unnamed dataset)"}`;
     case "model_download":

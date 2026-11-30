@@ -45527,6 +45527,7 @@
         "hardMinSteps": 2,
         "maxCombinedReferenceAssets": 12,
         "maxPixels": 1032192,
+        "maxRefMods": 8,
         "maxReferenceAssets": 9,
         "maxReferenceAudioAssets": 3,
         "maxSourceClipAssets": 3,

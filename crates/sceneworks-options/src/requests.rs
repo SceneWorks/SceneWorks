@@ -1644,6 +1644,22 @@ pub(crate) const SPECS: &[OptionSpec] = &[
     ])
     .applies(Predicate::Modality("video"))
     .ui("Reference audio asset ids", "list"),
+    // crates/sceneworks-options/src/generation_contracts.rs VideoJobRequest::ref_mod_ids (SW-6056)
+    OptionSpec::new(
+        "video.refModIds",
+        "video",
+        "refModIds",
+        Shape::List("RefMod selection { id, strength }"),
+        DefaultRule::Literal("[]"),
+        IntentClass::WhatToMake,
+        "Conditioning::RefModLatent",
+    )
+    .limits(&[
+        "crates/sceneworks-options/src/ref_mods.rs: at most 8 unique nonblank ids; strength 0..=1 (default 1.0)",
+        "crates/sceneworks-options/src/ref_mods.rs: limits.maxRefMods (default 0); apps/rust-api/src/refmods.rs: catalog id + artifact validation",
+    ])
+    .applies(Predicate::Modality("video"))
+    .ui("RefMods", "list"),
     // apps/rust-api/src/dto.rs:1260
     OptionSpec::new(
         "video.requestedGpu",

@@ -6222,6 +6222,16 @@ fn derive_job_title(job_type: &JobType, payload: &Map<String, Value>) -> Option<
                 first_str(payload, &["candidateName", "candidateAssetId"]).unwrap_or("(image)");
             Some(format!("Compare Likeness — {subject}"))
         }
+        JobType::RefModCreate => {
+            // SW-6056: the RefMod's name is the user-facing subject of a creation row.
+            let subject = payload
+                .get("recipe")
+                .and_then(|recipe| recipe.get("name"))
+                .and_then(Value::as_str)
+                .filter(|name| !name.trim().is_empty())
+                .unwrap_or("(unnamed RefMod)");
+            Some(format!("Create RefMod — {subject}"))
+        }
         JobType::ImageGenerate
         | JobType::ImageEdit
         | JobType::ImageVqa
@@ -7954,6 +7964,7 @@ fn job_requires_gpu(job_type: &JobType) -> bool {
             | JobType::DatasetFaceAnalysis
             | JobType::DatasetSubjectMask
             | JobType::FaceLikenessCompare
+            | JobType::RefModCreate
     )
 }
 

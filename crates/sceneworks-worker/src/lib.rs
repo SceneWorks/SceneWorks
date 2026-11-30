@@ -661,6 +661,10 @@ mod face_likeness;
 mod face_likeness_compare_jobs;
 mod image_ai_analysis;
 use face_likeness_compare_jobs::*;
+// SW-6056 — MiniMax-H3 RefMod creation (`ref_mod_create`): fingerprint ordered project images,
+// extract through the linked RefMod engine and publish the artifact atomically.
+mod refmod_jobs;
+use refmod_jobs::run_ref_mod_create_job;
 #[cfg(any(test, native_lane))]
 mod prompt_content_guard;
 mod prompt_refine_jobs;
