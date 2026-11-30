@@ -1395,8 +1395,8 @@ mod pag_preset_tests {
             }}
         });
         let catalog = [
-            json!({"id":"speed","family":"krea_2","role":"accelerator"}),
-            json!({"id":"style","family":"krea_2"}),
+            json!({"id":"speed","family":"krea_2","role":"accelerator","installState":"installed"}),
+            json!({"id":"style","family":"krea_2","installState":"installed"}),
         ];
         let write = |preset, require_all| {
             recipe_preset_finalize_for_write(

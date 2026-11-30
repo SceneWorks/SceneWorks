@@ -15030,7 +15030,27 @@ async fn nag_preset_raw_accelerator_saves_and_revalidates_on_adapter_change() {
     std::fs::create_dir_all(&manifest_dir).unwrap();
     let loras =
         sceneworks_core::builtin_manifests::builtin_manifest("builtin.loras.jsonc").unwrap();
-    std::fs::write(manifest_dir.join("builtin.loras.jsonc"), loras.to_string()).unwrap();
+    let data = dir.path().join("data");
+    std::fs::create_dir_all(data.join("loras")).unwrap();
+    let mut installed = Vec::new();
+    for id in ["krea2_turbo_accel", "krea2_identity_edit"] {
+        let mut row = loras["loras"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .find(|row| row["id"] == id)
+            .unwrap()
+            .clone();
+        let relative = format!("loras/{id}.safetensors");
+        write_test_safetensors(&data.join(&relative));
+        row["source"] = json!({"provider":"local","path":relative});
+        installed.push(row);
+    }
+    std::fs::write(
+        manifest_dir.join("builtin.loras.jsonc"),
+        json!({"schemaVersion":1,"loras":installed}).to_string(),
+    )
+    .unwrap();
     let app = model_preset_app(&dir, "krea_2_raw");
     let nag = json!({"negativePrompt":"eyeglasses"});
     let (status,saved) = request(app.clone(),"POST","/api/v1/recipe-presets",json!({
