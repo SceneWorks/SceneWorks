@@ -1,6 +1,6 @@
 //! Queue exact originals for the CPU detector. Neither source form imports an asset or reads its metadata.
 use super::*;
-use sceneworks_core::image_ai_analysis as analysis;
+use sceneworks_core::image_ai_analysis::{self as analysis, IMAGE_AI_ANALYSIS_CACHE_DIR};
 use sceneworks_image_quality::forensics::MAX_SOURCE_BYTES;
 use tokio::io::AsyncReadExt;
 
@@ -282,7 +282,7 @@ pub(super) fn sweep(
     }
     crate::uploads::sweep_stale_upload_entries(
         data_dir,
-        analysis::CACHE_DIR,
+        IMAGE_AI_ANALYSIS_CACHE_DIR,
         cutoff,
         should_continue,
         |entry| retained.contains(&entry.file_name()),

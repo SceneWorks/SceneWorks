@@ -4,6 +4,7 @@ use std::sync::Arc;
 use std::time::{Duration, Instant};
 
 use parking_lot::Mutex;
+use sceneworks_core::image_ai_analysis::IMAGE_AI_ANALYSIS_CACHE_DIR;
 use serde::Serialize;
 use tokio::sync::Notify;
 
@@ -354,10 +355,7 @@ fn run_upload_sweeps(
         ("pose", POSE_UPLOADS_CACHE_DIR),
         ("keypoint", KEYPOINT_UPLOADS_CACHE_DIR),
         ("asset", "uploads"),
-        (
-            "image analysis",
-            sceneworks_core::image_ai_analysis::CACHE_DIR,
-        ),
+        ("image analysis", IMAGE_AI_ANALYSIS_CACHE_DIR),
     ] {
         if cancelled.load(Ordering::Acquire) {
             result.cancelled = true;
@@ -367,7 +365,7 @@ fn run_upload_sweeps(
             crate::sweep_stale_model_uploads(data_dir, jobs, cutoff, || {
                 !cancelled.load(Ordering::Acquire)
             })
-        } else if subdir == sceneworks_core::image_ai_analysis::CACHE_DIR {
+        } else if subdir == IMAGE_AI_ANALYSIS_CACHE_DIR {
             crate::image_ai_analysis::sweep(data_dir, jobs, cutoff, || {
                 !cancelled.load(Ordering::Acquire)
             })

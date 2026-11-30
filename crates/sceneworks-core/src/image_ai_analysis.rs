@@ -76,7 +76,7 @@ pub fn is_detector_route(
     })
 }
 
-pub const CACHE_DIR: &str = "image-ai-analysis";
+pub const IMAGE_AI_ANALYSIS_CACHE_DIR: &str = "image-ai-analysis";
 pub const INPUT_KEY: &str = "analysisInputId";
 pub const ORIGINAL: &str = "original";
 pub const DIGEST_KEY: &str = "analysisOriginalSha256";
@@ -101,12 +101,12 @@ fn invalid(message: &'static str) -> io::Error {
 
 pub fn cache_root(data_dir: &Path) -> io::Result<PathBuf> {
     let root = data_dir.canonicalize()?;
-    let cache = confine_under(
-        &root,
-        &format!("cache/{CACHE_DIR}"),
-        Confinement::SymlinkSafe,
-    )?;
-    if cache != root.join("cache").join(CACHE_DIR) {
+    let relative = Path::new("cache").join(IMAGE_AI_ANALYSIS_CACHE_DIR);
+    let relative = relative
+        .to_str()
+        .ok_or_else(|| invalid("Invalid image analysis cache path"))?;
+    let cache = confine_under(&root, relative, Confinement::SymlinkSafe)?;
+    if cache != root.join("cache").join(IMAGE_AI_ANALYSIS_CACHE_DIR) {
         return Err(io::Error::new(
             io::ErrorKind::PermissionDenied,
             "Invalid image analysis cache",
