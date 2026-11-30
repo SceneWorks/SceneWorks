@@ -29,7 +29,7 @@ rustfft = "6.4"
 # Keep EXR decoding scoped here so existing image previews still use the shared HDR tone-mapper.
 exr = { version = "1.74", default-features = false }
 # Inspect HEIF/AVIF dimensions before running the bounded process used for these originals.
-imagesize = "0.13"
+imagesize = { workspace = true }
 tokio = { workspace = true, features = ["io-util", "process", "rt", "time"] }
 # Temp PNG holding ground for the transcode backstop (a valid-but-unsupported AVIF/HEIC/TIFF source
 # is converted to PNG before decode — see `decode_transcoding`).

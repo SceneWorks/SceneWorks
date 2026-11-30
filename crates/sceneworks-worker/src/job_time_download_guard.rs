@@ -649,6 +649,13 @@ const CACHE_DESTINATIONS: &[(&str, &str, &str, CacheRole)] = &[
         "trusted-pinned-files",
         CacheRole::Runtime,
     ),
+    // Ownership-aware sweep of staged originals and derived image-analysis diagnostic PNGs.
+    (
+        "rust-api",
+        "image_ai_analysis.rs",
+        "image-ai-analysis",
+        CacheRole::Scratch,
+    ),
     // Upload-sweep helpers that forward a subdir parameter.
     (
         "rust-api",
@@ -673,6 +680,13 @@ const CACHE_DESTINATIONS: &[(&str, &str, &str, CacheRole)] = &[
     // ---- crates/sceneworks-core/src -----------------------------------------------------------
     // Constructs `<data_dir>/cache` itself; no destination inside it.
     ("core", "app_paths.rs", "<cache-root>", CacheRole::CacheRoot),
+    // Private image-analysis attachments: staged originals and derived diagnostic PNGs.
+    (
+        "core",
+        "image_ai_analysis.rs",
+        "image-ai-analysis",
+        CacheRole::Scratch,
+    ),
     // The app-managed Hugging Face hub cache — the destination epic 17625 migrates everything ONTO.
     ("core", "hf_home.rs", "huggingface", CacheRole::HfCache),
     (
@@ -729,6 +743,7 @@ const PARAMETERIZED_CACHE_HELPERS: &[(&str, usize)] = &[
     // Shared API staging and its ordered-image wrapper retain the subdir at argument index 2.
     ("stage_upload", 2),
     ("stage_image_sources", 2),
+    ("sweep_stale_upload_entries", 1),
     ("sweep_stale_uploads", 1),
     ("sweep_stale_uploads_cancellable", 1),
     ("sweep_stale_uploads_retaining", 1),
@@ -2627,7 +2642,20 @@ fn cache_destinations(code: &str, constants: &BTreeMap<String, String>) -> BTree
         out.insert(if segment.is_empty() {
             "<cache-root>".to_owned()
         } else if segment.contains(['{', '}']) {
-            "{expr}".to_owned()
+            // Only a literal-format invocation with no explicit named arguments can safely
+            // resolve `format!("cache/{CONST}")` as the known constant.
+            segment
+                .strip_prefix('{')
+                .and_then(|name| name.strip_suffix('}'))
+                .filter(|_| {
+                    code[..start - 1].trim_end().ends_with("format!(")
+                        && rest[end..]
+                            .strip_prefix('"')
+                            .is_some_and(|tail| tail.trim_start().starts_with(')'))
+                })
+                .and_then(|name| constants.get(name))
+                .cloned()
+                .unwrap_or_else(|| "{expr}".to_owned())
         } else {
             segment.to_owned()
         });
@@ -2767,14 +2795,54 @@ fn parameterized_call_destinations(
     constants: &BTreeMap<String, String>,
 ) -> BTreeSet<String> {
     let mut out = BTreeSet::new();
+    let imports = std::cell::OnceCell::new();
     for (helper, index) in PARAMETERIZED_CACHE_HELPERS {
         for args in call_arguments(code, helper) {
             if let Some(argument) = args.get(*index) {
-                out.insert(subdir_label(argument, constants));
+                let path = argument.trim().trim_start_matches('&').trim();
+                let qualified = path.split_once("::").and_then(|(prefix, tail)| {
+                    let canonical = imports
+                        .get_or_init(|| module_import_aliases(code))
+                        .get(prefix)
+                        .map_or_else(|| path.to_owned(), |module| format!("{module}::{tail}"));
+                    constants.get(&canonical).cloned()
+                });
+                out.insert(qualified.unwrap_or_else(|| subdir_label(argument, constants)));
             }
         }
     }
     out
+}
+
+/// Resolve explicit file-scope module aliases. Unmatched paths stay opaque.
+fn module_import_aliases(code: &str) -> BTreeMap<String, String> {
+    let Ok(source) = syn::parse_file(code) else {
+        return BTreeMap::new();
+    };
+    source
+        .items
+        .into_iter()
+        .filter_map(|item| {
+            let syn::Item::Use(import) = item else {
+                return None;
+            };
+            if !import.attrs.is_empty() {
+                return None;
+            }
+            let mut tree = import.tree;
+            let mut path = String::new();
+            while let syn::UseTree::Path(segment) = tree {
+                path.push_str(&segment.ident.to_string());
+                path.push_str("::");
+                tree = *segment.tree;
+            }
+            let syn::UseTree::Rename(rename) = tree else {
+                return None;
+            };
+            path.push_str(&rename.ident.to_string());
+            Some((rename.rename.to_string(), path))
+        })
+        .collect()
 }
 
 /// Top-level argument expressions of every call to `name` in `code`.
@@ -2895,10 +2963,19 @@ fn all_production_sources() -> Vec<(&'static str, Vec<SourceFile>)> {
 /// by the worker AND the rust-api, so a per-crate map would leave four real destinations reading as
 /// opaque `{CONST}`.
 fn all_string_constants(crates: &[(&'static str, Vec<SourceFile>)]) -> BTreeMap<String, String> {
-    crates
-        .iter()
-        .flat_map(|(_, files)| string_constants(files))
-        .collect()
+    let mut constants = BTreeMap::new();
+    for (label, files) in crates {
+        let crate_name = format!("sceneworks_{}", label.replace('-', "_"));
+        for file in files {
+            let source_path = file.rel.trim_end_matches(".rs").trim_end_matches("/mod");
+            let module = source_path.replace('/', "::");
+            for (name, value) in string_constants(std::slice::from_ref(file)) {
+                constants.insert(format!("{crate_name}::{module}::{name}"), value.clone());
+                constants.insert(name, value);
+            }
+        }
+    }
+    constants
 }
 
 /// **AC9, half one.** The set of production worker files that reach a download primitive must equal
@@ -3671,6 +3748,18 @@ fn scanner_detects_a_new_cache_weight_destination() {
     let via_const = "let dst = data_dir.join(\"cache\").join(NEW_WEIGHTS_DIR);";
     assert!(cache_destinations(via_const, &constants).contains("brand-new-weights"));
 
+    let formatted_const = r#"let dst = format!("cache/{NEW_WEIGHTS_DIR}");"#;
+    assert_eq!(
+        cache_destinations(formatted_const, &constants),
+        BTreeSet::from(["brand-new-weights".to_owned()]),
+    );
+    let overridden_const =
+        r#"let dst = format!("cache/{NEW_WEIGHTS_DIR}", NEW_WEIGHTS_DIR = dir);"#;
+    assert_eq!(
+        cache_destinations(overridden_const, &constants),
+        BTreeSet::from(["{expr}".to_owned()]),
+    );
+
     // An unresolvable expression is loud, not absent.
     let dynamic = "let dst = data_dir.join(\"cache\").join(pick_dir(model));";
     assert!(cache_destinations(dynamic, &constants).contains("{expr}"));
@@ -3696,6 +3785,28 @@ fn scanner_detects_a_new_cache_weight_destination() {
         "the literal scan is genuinely blind here — that blindness is what the registry repairs"
     );
     assert!(parameterized_call_destinations(caller, &constants).contains("brand-new-weights"));
+
+    constants.insert(
+        "sceneworks_core::example::NEW_WEIGHTS_DIR".to_owned(),
+        "brand-new-weights".to_owned(),
+    );
+    let sweep = "use sceneworks_core::example as analysis; \
+                 fn run() { sweep_stale_upload_entries(data_dir, analysis::NEW_WEIGHTS_DIR, cutoff, allow, keep); }";
+    assert_eq!(
+        parameterized_call_destinations(sweep, &constants),
+        BTreeSet::from(["brand-new-weights".to_owned()]),
+    );
+    let other_module = sweep.replace("::example", "::other");
+    assert_eq!(
+        parameterized_call_destinations(&other_module, &constants),
+        BTreeSet::from(["{expr}".to_owned()]),
+    );
+    let dynamic_sweep =
+        "sweep_stale_upload_entries(data_dir, analysis::select(model), cutoff, allow, keep);";
+    assert_eq!(
+        parameterized_call_destinations(dynamic_sweep, &constants),
+        BTreeSet::from(["{expr}".to_owned()]),
+    );
 
     // ...and the registry's discovery half sees a NEW parameterized helper appear.
     let helper = SourceFile {

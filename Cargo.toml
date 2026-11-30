@@ -79,6 +79,7 @@ rusqlite = { version = "0.41", features = ["bundled", "fallible_uint"] }
 parquet = { version = "60.2", default-features = false, features = ["snap"] }
 rmcp = { version = "=3.11.0" }
 imageproc = { version = "0.25", default-features = false }
+imagesize = "0.13"
 tracing = "0.1"
 tracing-subscriber = { version = "0.3", features = ["env-filter", "fmt", "json"] }
 # Cross-platform "send to the OS trash" (Windows Recycle Bin / macOS Trash / Linux
