@@ -46,6 +46,9 @@ fn every_builtin_memory_fact_is_projected_from_validated_evidence() {
             if let Some(pag) = spec.pag_value() {
                 once["pag"] = pag;
             }
+            if let Some(nag) = spec.nag_value() {
+                once["nag"] = nag;
+            }
             if let Some(lossy) = spec.lossy_attention_value() {
                 once["lossyAttention"] = lossy;
             }
@@ -266,12 +269,32 @@ fn descriptor_contents_change_the_spec_while_provenance_does_not() {
 }
 
 #[test]
+fn registry_refuses_disagreement_in_native_nag_workspace_geometry() {
+    let mut mlx: Value = serde_json::from_str(MLX).unwrap();
+    let width = &mut mlx["routes"]["krea_2_raw"]["guidance"]["nag"]["workspace"]["hiddenSize"];
+    *width = json!(width.as_u64().expect("exported NAG hidden size") + 1);
+    let error = assemble::assemble(
+        &product_json(),
+        EVIDENCE,
+        POLICY,
+        &preview_json(),
+        &[("mlx", &mlx.to_string()), ("candle", CANDLE)],
+    )
+    .unwrap_err();
+    assert_eq!(
+        error,
+        "NAG capability mismatch across backends for krea_2_raw"
+    );
+}
+
+#[test]
 fn shipped_snapshot_matches_the_build_time_join() {
     let shipped = include_str!("../../../../config/manifests/registry/specs.json").trim_end();
     let compiled = include_str!(concat!(env!("OUT_DIR"), "/model-registry.json"));
-    assert_eq!(
-        compiled, shipped,
-        "refresh with cargo run -q -p sceneworks-core --bin dump-model-registry"
+    assert!(
+        compiled == shipped,
+        "registry/specs.json differs at line {}. Refresh with cargo run --locked -q -p sceneworks-core --bin dump-model-registry",
+        compiled.lines().zip(shipped.lines()).take_while(|(a, b)| a == b).count() + 1
     );
 }
 
