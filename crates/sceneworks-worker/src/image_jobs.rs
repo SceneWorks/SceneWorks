@@ -955,6 +955,7 @@ async fn run_image_generate_job_unexplained(
         route.as_ref().map(|r| r.kind()),
         Some(
             routing::CandleImageRoute::CandleTxt2Img
+                | routing::CandleImageRoute::ZimageEdit
                 | routing::CandleImageRoute::CheckpointPlan
                 | routing::CandleImageRoute::KreaImported
                 | routing::CandleImageRoute::KreaEdit
