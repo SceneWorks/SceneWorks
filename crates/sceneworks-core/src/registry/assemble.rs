@@ -78,6 +78,8 @@ struct SgaGuidance {
     methods: Vec<String>,
     #[serde(default)]
     pag: Option<PagRouteCapability>,
+    #[serde(default)]
+    nag: Option<sceneworks_options::nag::NagCapability>,
 }
 
 #[derive(Deserialize)]
@@ -148,6 +150,7 @@ impl SgaRoute {
             schedulers: self.schedules.clone(),
             supported_guidance_methods: self.guidance.methods.clone(),
             pag: self.guidance.pag.clone(),
+            nag: self.guidance.nag,
             features,
         }
     }
@@ -506,6 +509,19 @@ pub fn assemble(
         } else {
             None
         };
+        let nag = if product.model_type == "image" {
+            let capabilities: Vec<_> = routes.values().map(|route| route.nag).collect();
+            if let Some(first) = capabilities.first() {
+                if capabilities.iter().any(|candidate| candidate != first) {
+                    return Err(format!("NAG capability mismatch across backends for {id}"));
+                }
+                *first
+            } else {
+                None
+            }
+        } else {
+            None
+        };
         let mut features = BTreeMap::new();
         let mut feature_details = BTreeMap::new();
         if product.model_type == "image" && !routes.is_empty() {
@@ -536,6 +552,7 @@ pub fn assemble(
                     routing: route_policy.for_model(&id),
                     preview_by_backend: preview.get(&id).cloned().unwrap_or_default(),
                     pag,
+                    nag,
                     features,
                     feature_details,
                     routes,

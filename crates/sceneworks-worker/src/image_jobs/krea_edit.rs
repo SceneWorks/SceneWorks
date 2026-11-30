@@ -155,7 +155,13 @@ pub(super) fn krea_edit_generate_one(
     preview: gen_core::PreviewSink,
     cancel: &CancelFlag,
     on_progress: &mut dyn FnMut(Progress),
-) -> WorkerResult<(u32, u32, Vec<u8>, Option<gen_core::PagExecutionReport>)> {
+) -> WorkerResult<(
+    u32,
+    u32,
+    Vec<u8>,
+    Option<gen_core::PagExecutionReport>,
+    Option<gen_core::NagExecutionReport>,
+)> {
     let mut request = GenerationRequest {
         prompt: prompt.to_owned(),
         negative_prompt,
@@ -185,12 +191,13 @@ pub(super) fn krea_edit_generate_one(
     )
     .map_err(|error| crate::generation_error("Krea edit generation failed", error))?;
     let pag = report.pag;
+    let nag = report.nag;
     match report.output {
         Some(GenerationOutput::Images(mut images)) => {
             let image = images.pop().ok_or_else(|| {
                 WorkerError::Engine("Krea edit generator produced no image".to_owned())
             })?;
-            Ok((image.width, image.height, image.pixels, pag))
+            Ok((image.width, image.height, image.pixels, pag, nag))
         }
         _ => Err(WorkerError::Engine(
             "Krea edit generator returned non-image output".to_owned(),
@@ -214,6 +221,7 @@ pub(super) async fn generate_krea_edit_stream(
 ) -> WorkerResult<()> {
     let request = &plan.request;
     let _ = super::sampling::resolve_bespoke_pag(request)?;
+    let _ = super::sampling::resolve_bespoke_nag(request)?;
     let sampling_controls = super::sampling::explicit_sampling_request(request);
     let model = mlx_model(&request.model)
         .ok_or_else(|| WorkerError::InvalidPayload("not an MLX-backed model".to_owned()))?;
@@ -358,7 +366,10 @@ pub(super) async fn generate_krea_edit_stream(
             steps,
             model.descriptor.capabilities.pag.as_ref(),
             sampling_controls.features.pag.as_ref(),
-        ),
+        )
+        .saturating_add(crate::execution_planner::request_nag_workspace_bytes(
+            request, width, height, 1,
+        )),
     };
     // Krea "text style" tap-reweight gain (sc-12009) — self-gates on `ui.textStyleGain` (Krea only),
     // applied to the edit lane's POSITIVE grounded context by the engine (inference sc-12009).
@@ -403,7 +414,7 @@ pub(super) async fn generate_krea_edit_stream(
                         .process_limit_bytes
                         .and_then(crate::generator_cache::apply_request_gpu_memory_limit);
                     let conditioning = build_edit_conditioning(&sources);
-                    let (out_w, out_h, pixels, pag) = krea_edit_generate_one(
+                    let (out_w, out_h, pixels, pag, nag) = krea_edit_generate_one(
                         generator,
                         &sampling_controls,
                         &prompt,
@@ -423,6 +434,7 @@ pub(super) async fn generate_krea_edit_stream(
                     )?;
                     let mut facts = crate::JsonObject::new();
                     super::lane_controls::record_pag_execution_report(&mut facts, pag.as_ref());
+                    super::lane_controls::record_nag_execution_report(&mut facts, nag.as_ref());
                     if !facts.is_empty() {
                         let _ = facts_tx
                             .blocking_send(super::stream::GenEvent::ImageFacts { index, facts });

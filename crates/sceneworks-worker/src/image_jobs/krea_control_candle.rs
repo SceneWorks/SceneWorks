@@ -759,6 +759,9 @@ pub(super) async fn generate_candle_krea_control_stream(
     request
         .reject_active_pag("Krea pose control")
         .map_err(WorkerError::InvalidPayload)?;
+    request
+        .reject_active_nag("Krea pose control")
+        .map_err(WorkerError::InvalidPayload)?;
     refuse_krea_control_w4a8(request)?;
     if super::artifact_resolution::wants_krea_convrot(request) {
         super::artifact_resolution::ensure_krea_dense_base_present(api, settings, job, request)

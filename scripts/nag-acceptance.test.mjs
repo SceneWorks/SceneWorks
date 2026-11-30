@@ -1,0 +1,57 @@
+import assert from "node:assert/strict";
+import test from "node:test";
+import { NAG_ROUTES, dispatchPagAcceptanceOptions, pagExitCode, resolvePagConfig } from "./pag-acceptance.mjs";
+import { NAG_DEFAULTS, nagRunSpecs, evaluateNagRuns } from "./nag-acceptance-fixtures.mjs";
+
+const SHA = "a".repeat(40);
+test("NAG suite selects all required distinct production routes without changing PAG defaults", () => {
+  assert.deepEqual(NAG_DEFAULTS, { phi: 4, tau: 2.5, alpha: 0.25 });
+  assert.deepEqual(new Set(NAG_ROUTES.map((r) => r.id)), new Set([
+    "nag-krea-turbo-t2i", "nag-krea-turbo-on-raw", "nag-z-image-turbo-t2i", "nag-krea-raw-t2i",
+    "nag-krea-turbo-edit", "nag-krea-raw-edit", "nag-z-image-turbo-lora", "nag-krea-turbo-img2img",
+    "nag-krea-raw-img2img", "nag-z-image-turbo-img2img",
+  ]));
+  const inputs = { profile: "tier2-ab", ref: SHA, backend: "mlx", moss_options_json: JSON.stringify({ suite: "nag-acceptance", preflight_only: false, stage_missing: true }) };
+  assert.equal(dispatchPagAcceptanceOptions(inputs, SHA).suite, "nag-acceptance");
+  assert.throws(() => dispatchPagAcceptanceOptions({ ...inputs, moss_options_json: '{"suite":"nag-acceptance","routes":["krea-turbo-t2i"]}' }, SHA), /unknown guidance route/);
+  const cfg = resolvePagConfig({ PAG_ACCEPTANCE_SUITE: "nag-acceptance", PAG_ACCEPTANCE_BACKEND: "mlx", PAG_ACCEPTANCE_SOURCE_SHA: SHA, PAG_ACCEPTANCE_SOURCE_DIR: "/source", PAG_ACCEPTANCE_WORK: "/work" }, { platform: "darwin", home: "/home/test" });
+  assert.equal(cfg.routes.length, 10);
+  assert.equal(cfg.suite, "nag-acceptance");
+});
+
+test("NAG completeness refuses a skipped promised route even when its family passed elsewhere", () => {
+  const report = { mode: "run", requiredFamilies: ["krea_2", "z_image"], requiredRoutes: NAG_ROUTES.map((r) => r.id), routes: NAG_ROUTES.map((r) => ({ id: r.id, family: r.family, status: "ran", verdict: "passed" })) };
+  assert.equal(pagExitCode(report), 0);
+  report.routes.find((r) => r.id === "nag-krea-raw-edit").status = "skipped";
+  assert.equal(pagExitCode(report), 1);
+});
+
+function evidence(route) {
+  return nagRunSpecs(route).map((spec) => {
+    const active = spec.nag && spec.nag.phi > 0 && spec.nag.alpha > 0;
+    const receipt = active ? { phi: spec.nag.phi, tau: spec.nag.tau, alpha: spec.nag.alpha, activeSteps: 8 } : null;
+    return { label: spec.label, status: "completed", progress: { monotonicProgress: true }, nagReport: receipt, shareNagReport: receipt,
+      requestedRecipeNag: spec.nag, shareNag: spec.nag, contentSha256: active ? spec.label : "baseline",
+      jobMetrics: { totalMs: 1000, peakMemoryBytes: 1024 }, samplingRegime: route.expectedSamplingRegime };
+  });
+}
+
+test("NAG evidence refuses changed bypass pixels, fabricated receipts, lost overrides and missing device metrics", () => {
+  const route = NAG_ROUTES[0];
+  assert.equal(evaluateNagRuns(route, evidence(route)).verdict, "passed");
+  let runs = evidence(route);
+  runs[1].contentSha256 = "different";
+  assert.throws(() => evaluateNagRuns(route, runs), /disabled NAG changed/);
+  runs = evidence(route);
+  runs[1].nagReport = { ...runs[3].nagReport };
+  assert.throws(() => evaluateNagRuns(route, runs), /inactive NAG has receipt/);
+  runs = evidence(route);
+  runs[4].shareNag = { ...runs[4].shareNag, phi: 4 };
+  assert.throws(() => evaluateNagRuns(route, runs), /requested NAG drift/);
+  runs = evidence(route);
+  runs[3].jobMetrics.peakMemoryBytes = null;
+  assert.throws(() => evaluateNagRuns(route, runs), /missing native peak memory/);
+  runs = evidence(route);
+  runs[3].nagReport = { ...runs[3].nagReport, activeSteps: 0 };
+  assert.throws(() => evaluateNagRuns(route, runs), /activeSteps/);
+});

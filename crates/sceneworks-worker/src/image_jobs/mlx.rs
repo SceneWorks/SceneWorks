@@ -799,6 +799,9 @@ pub(super) async fn generate_stream_using(
                 model.descriptor.capabilities.pag.as_ref(),
                 lane_controls.pag.as_ref(),
             )
+            .saturating_add(crate::execution_planner::request_nag_workspace_bytes(
+                request, width, height, 1,
+            ))
             .saturating_add({
                 let low_res_workspace_bytes =
                     crate::execution_planner::low_res_start_workspace_bytes_with_source(
@@ -1282,6 +1285,7 @@ pub(super) async fn generate_stream_using(
                         let prefix_kv_cache_report = std::cell::RefCell::new(None);
                         let execution_report = std::cell::RefCell::new(None);
                         let pag_report = std::cell::RefCell::new(None);
+                        let nag_report = std::cell::RefCell::new(None);
                         let low_res_start_report = std::cell::RefCell::new(None);
                         let images = render_on_surface(
                             generator,
@@ -1318,6 +1322,7 @@ pub(super) async fn generate_stream_using(
                                 prefix_kv_cache: Some(&prefix_kv_cache_report),
                                 execution_report: Some(&execution_report),
                                 pag_report: Some(&pag_report),
+                                nag_report: Some(&nag_report),
                                 low_res_start_report: Some(&low_res_start_report),
                                 source_image: None,
                                 prompt_batch: Some(batch),
@@ -1342,6 +1347,10 @@ pub(super) async fn generate_stream_using(
                         lane_controls::record_pag_execution_report(
                             &mut facts,
                             pag_report.take().as_ref(),
+                        );
+                        lane_controls::record_nag_execution_report(
+                            &mut facts,
+                            nag_report.take().as_ref(),
                         );
                         lane_controls::record_low_res_start_execution_report(
                             &mut facts,
@@ -1391,6 +1400,7 @@ pub(super) async fn generate_stream_using(
                     let prefix_kv_cache_report = std::cell::RefCell::new(None);
                     let execution_report = std::cell::RefCell::new(None);
                     let pag_report = std::cell::RefCell::new(None);
+                    let nag_report = std::cell::RefCell::new(None);
                     let low_res_start_report = std::cell::RefCell::new(None);
                     let render = |seed: i64, on_progress: &mut dyn FnMut(Progress)| {
                         let surface = LaneRgbaSurface {
@@ -1404,6 +1414,7 @@ pub(super) async fn generate_stream_using(
                             prefix_kv_cache: Some(&prefix_kv_cache_report),
                             execution_report: Some(&execution_report),
                             pag_report: Some(&pag_report),
+                            nag_report: Some(&nag_report),
                             low_res_start_report: Some(&low_res_start_report),
                             source_image: flux_source_image.as_ref(),
                             prompt_batch: None,
@@ -1529,6 +1540,10 @@ pub(super) async fn generate_stream_using(
                     lane_controls::record_pag_execution_report(
                         &mut facts,
                         pag_report.take().as_ref(),
+                    );
+                    lane_controls::record_nag_execution_report(
+                        &mut facts,
+                        nag_report.take().as_ref(),
                     );
                     lane_controls::record_low_res_start_execution_report(
                         &mut facts,

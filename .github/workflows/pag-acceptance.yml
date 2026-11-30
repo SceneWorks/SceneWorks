@@ -10,6 +10,11 @@ name: SW-F371 PAG real-weight acceptance
 on:
   workflow_call:
     inputs:
+      suite:
+        description: "pag-acceptance or nag-acceptance (shared native guidance lifecycle)"
+        required: false
+        type: string
+        default: pag-acceptance
       source_sha:
         required: true
         type: string
@@ -58,6 +63,7 @@ jobs:
       run:
         shell: bash
     env:
+      PAG_ACCEPTANCE_SUITE: ${{ inputs.suite }}
       PAG_ACCEPTANCE_BACKEND: mlx
       PAG_ACCEPTANCE_RUNNER_TARGET: ${{ inputs.runner_target }}
       PAG_ACCEPTANCE_SOURCE_SHA: ${{ inputs.source_sha }}
@@ -141,6 +147,7 @@ jobs:
       run:
         shell: powershell
     env:
+      PAG_ACCEPTANCE_SUITE: ${{ inputs.suite }}
       PAG_ACCEPTANCE_BACKEND: cuda
       PAG_ACCEPTANCE_SOURCE_SHA: ${{ inputs.source_sha }}
       PAG_ACCEPTANCE_SOURCE_DIR: ${{ github.workspace }}\pag-acceptance-src
@@ -169,6 +176,17 @@ jobs:
       - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
         with:
           node-version: 22
+      - name: Register managed NAG build and job storage
+        if: ${{ inputs.suite == 'nag-acceptance' }}
+        uses: ./pag-acceptance-src/.github/actions/cleanup-runner-storage
+        with:
+          dev-host: 'true'
+          cargo-slot: 'true'
+      - name: Select registered NAG work directory
+        if: ${{ inputs.suite == 'nag-acceptance' }}
+        run: |
+          if (-not $env:DEV_HOST_JOB_ROOT) { throw 'Missing managed NAG job storage' }
+          Add-Content -Path $env:GITHUB_ENV -Value "PAG_ACCEPTANCE_WORK=$env:DEV_HOST_JOB_ROOT\nag-acceptance"
       - name: Stage missing public manifest-pinned snapshots (when requested)
         if: ${{ !inputs.preflight_only && inputs.stage_missing }}
         env:

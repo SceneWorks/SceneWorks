@@ -118,6 +118,12 @@ impl ModelSpec {
         serde_json::json!({"videoMlxRouted":mlx,"candleVideoRouted":candle,"candleVideoI2v":i2v,"candleVideoVace":vace,"candleVideoLora":lora})
     }
     /// Capability-driven Perturbed-Attention Guidance metadata, when the native route supports it.
+    pub fn nag_value(&self) -> Option<Value> {
+        self.nag
+            .as_ref()
+            .map(|nag| serde_json::to_value(nag).expect("serializable NAG capability"))
+    }
+
     pub fn pag_value(&self) -> Option<Value> {
         self.pag
             .as_ref()
@@ -223,6 +229,11 @@ impl ModelSpec {
             );
         }
         model["optionRouteFacts"] = self.option_route_facts();
+        if let Some(nag) = self.nag_value() {
+            model["nag"] = nag;
+        } else if let Some(object) = model.as_object_mut() {
+            object.remove("nag");
+        }
         if let Some(pag) = self.pag_value() {
             model["pag"] = pag;
         } else if let Some(object) = model.as_object_mut() {
@@ -403,6 +414,31 @@ pub fn project_option_route_facts(entry: &mut Value) {
             object.insert("pag".into(), pag);
         } else {
             object.remove("pag");
+        }
+        let trusted_nag = if let Some(spec) = builtin_model_spec(&id) {
+            spec.nag_value()
+        } else if object.get("type").and_then(Value::as_str) == Some("image") {
+            let family = object
+                .get("family")
+                .and_then(Value::as_str)
+                .unwrap_or_default();
+            let source = object
+                .get("importSourceShape")
+                .and_then(Value::as_str)
+                .unwrap_or_default();
+            ["mlx", "candle"]
+                .into_iter()
+                .flat_map(|backend| crate::jobs_store::imported_provider_routes(backend, family))
+                .find(|route| route.source == source && route.operation == "generate")
+                .and_then(|route| builtin_model_spec(&route.provider_id))
+                .and_then(ModelSpec::nag_value)
+        } else {
+            None
+        };
+        if let Some(nag) = trusted_nag {
+            object.insert("nag".into(), nag);
+        } else {
+            object.remove("nag");
         }
         let (trusted_features, trusted_feature_details) =
             if let Some(spec) = builtin_model_spec(&id) {

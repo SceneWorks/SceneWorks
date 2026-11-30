@@ -614,6 +614,8 @@ pub enum AdvancedShape {
     Pag,
     /// Completed Perturbed-Attention Guidance provider execution receipt (`{ scale, adaptiveScale, layers, start, stop, activeSteps, totalSteps }`).
     PagReport,
+    Nag,
+    NagReport,
     /// Canonical MOSS request options, validated by gen-core.
     MossImageOptions,
     /// Provider receipt with local adapter paths reduced to their frozen relative filename.
@@ -759,6 +761,17 @@ pub const ADVANCED_KEY_RULES: &[AdvancedKeyRule] = &[
         "Authored MiniMax-H3-Image sampler (SW-7106, SW-7224): Euler, Euler ancestral, or LCM \
          with its noise-scale ramp and clip. It changes the denoising recipe and names nothing local; a malformed or unknown \
          member drops the whole block rather than replaying a different sampler.",
+    ),
+    allow(
+        "nag",
+        AdvancedShape::Nag,
+        "Authored Normalized Attention Guidance negative prompt and phi/tau/alpha controls (SW-F388). The negative prompt is shared prose.",
+    ),
+    allow_from(
+        "nagExecutionReport",
+        AdvancedShape::NagReport,
+        AdvancedKeySource::Server,
+        "Completed NAG execution receipt; display provenance only and scrubbed before new execution.",
     ),
     allow(
         "pag",
@@ -2493,6 +2506,8 @@ pub fn sanitize_advanced(advanced: &JsonObject) -> JsonObject {
             AdvancedShape::H3ImageSampler => sanitize_h3_image_sampler(value),
             AdvancedShape::Pag => sceneworks_options::pag::sanitize_share_pag(value),
             AdvancedShape::PagReport => sceneworks_options::pag::sanitize_share_pag_report(value),
+            AdvancedShape::Nag => sceneworks_options::nag::sanitize_share_nag(value),
+            AdvancedShape::NagReport => sceneworks_options::nag::sanitize_share_nag_report(value),
             AdvancedShape::MossImageOptions => sanitize_moss_options(value),
             AdvancedShape::MossImageReport => sanitize_moss_execution_report(value),
             AdvancedShape::MossImageEditOptions => {

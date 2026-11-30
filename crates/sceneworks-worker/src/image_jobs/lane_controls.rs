@@ -44,8 +44,23 @@ pub(crate) struct LaneRequestControls {
     pub(crate) h3_image_sampler: Option<gen_core::h3_image::H3ImageSampler>,
     /// Perturbed-Attention Guidance policy (SW-7180), from `advanced.pag`.
     pub(crate) pag: Option<gen_core::PagConfig>,
+    pub(crate) nag: Option<gen_core::NagConfig>,
     /// Two-phase Low-Resolution Start trajectory policy (SW-6942), from `advanced.lowResStart`.
     pub(crate) low_res_start: Option<gen_core::LowResStartSpec>,
+}
+
+pub(crate) fn record_nag_execution_report(
+    facts: &mut JsonObject,
+    nag: Option<&gen_core::NagExecutionReport>,
+) {
+    let Some(report) = nag else { return };
+    let wire = sceneworks_core::options::nag::NagExecutionReportWire::from(report);
+    if let Ok(value) = serde_json::to_value(wire) {
+        facts.insert(
+            sceneworks_core::options::nag::NAG_REPORT_KEY.to_owned(),
+            value,
+        );
+    }
 }
 
 /// Record a provider's completed [`gen_core::PagExecutionReport`] into per-image facts under
@@ -266,6 +281,9 @@ pub(crate) fn resolve_lane_request_controls_with_pid(
     let pag = request
         .resolved_pag_with_capability(caps.pag.as_ref())
         .map_err(WorkerError::InvalidPayload)?;
+    let nag = request
+        .resolved_nag_with_capability(caps.nag.as_ref(), guidance)
+        .map_err(WorkerError::InvalidPayload)?;
     let default_steps = request
         .model_manifest_entry
         .get("defaults")
@@ -299,6 +317,7 @@ pub(crate) fn resolve_lane_request_controls_with_pid(
         caption_overflow: caption_overflow.map(engine_policy),
         h3_image_sampler,
         pag,
+        nag,
         low_res_start,
     })
 }

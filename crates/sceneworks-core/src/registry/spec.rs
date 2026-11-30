@@ -19,6 +19,8 @@ pub struct ModelSpec {
     /// Perturbed-Attention Guidance capability derived from native generator descriptors.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub pag: Option<PagSpec>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub nag: Option<sceneworks_options::nag::NagCapability>,
     /// Computed Feature availability flags (`features.low_res_start`) derived from native generator descriptors (`HOOK-4`, `REG-3`, `OPT-2`).
     #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
     pub features: BTreeMap<String, bool>,
@@ -200,6 +202,8 @@ pub struct GeneratorRoute {
     pub supported_guidance_methods: Vec<String>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub pag: Option<PagRouteCapability>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub nag: Option<sceneworks_options::nag::NagCapability>,
     #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
     pub features: BTreeMap<String, Value>,
 }

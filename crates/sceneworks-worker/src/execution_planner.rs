@@ -1067,6 +1067,84 @@ pub(crate) fn prefix_kv_cache_record(
 /// When `pag` is `None`, `scale <= 0.0`, or `active_steps(steps) == 0`, returns strictly `0` so
 /// every non-PAG request, static memory-matrix cell, and calibration anchor is unchanged.
 #[cfg_attr(not(native_lane), allow(dead_code))]
+/// Price NAG from the provider-owned portable geometry contract. Both models and
+/// backends share the estimator; missing geometry fails closed rather than pricing zero.
+#[cfg_attr(not(native_lane), allow(dead_code))]
+pub(crate) fn request_nag_workspace_bytes(
+    request: &sceneworks_core::image_request::ImageRequest,
+    width: u32,
+    height: u32,
+    batch: u32,
+) -> u64 {
+    let Some(bound) = request
+        .resolved_advanced
+        .as_ref()
+        .and_then(|options| options.nag.as_ref())
+    else {
+        return 0;
+    };
+    let Ok(config) = bound.value.to_policy_config() else {
+        return u64::MAX;
+    };
+    if !config.is_active() {
+        return 0;
+    }
+    let capability =
+        sceneworks_core::options::nag::capability_from_entry(&request.model_manifest_entry)
+            .ok()
+            .flatten()
+            .or_else(|| {
+                sceneworks_core::registry::builtin_model_spec(&request.model)
+                    .and_then(|spec| spec.nag)
+            });
+    let Some(workspace) = capability.and_then(|cap| cap.workspace) else {
+        return u64::MAX;
+    };
+    let edit = request.mode == "edit_image";
+    let ceiling = u64::from(if edit {
+        workspace.max_edit_text_tokens
+    } else {
+        workspace.max_text_tokens
+    });
+    let negative = if edit {
+        ceiling
+    } else {
+        (config.negative_prompt.len() as u64)
+            .saturating_add(64)
+            .min(ceiling)
+    };
+    let positive = if edit {
+        ceiling
+    } else {
+        (request.prompt.len() as u64)
+            .saturating_add(64)
+            .min(ceiling)
+    };
+    let edge = workspace.image_patch_edge.max(1);
+    let target = u64::from(width.max(1).div_ceil(edge))
+        .saturating_mul(u64::from(height.max(1).div_ceil(edge)));
+    let references = if edit {
+        request
+            .reference_asset_ids
+            .len()
+            .max(usize::from(
+                request.source_asset_id.is_some() || request.reference_asset_id.is_some(),
+            ))
+            .max(1) as u64
+    } else {
+        0
+    };
+    workspace.incremental_workspace_bytes(
+        width,
+        height,
+        batch,
+        positive,
+        negative,
+        target.saturating_mul(references),
+    )
+}
+
+#[cfg_attr(not(native_lane), allow(dead_code))]
 pub(crate) fn pag_workspace_bytes(
     width: u32,
     height: u32,
@@ -1205,6 +1283,12 @@ pub(crate) fn request_hires_pag_workspace_bytes(
         fallback_cap.as_ref(),
         pag.as_ref(),
     )
+    .saturating_add({
+        let base = request_nag_workspace_bytes(request, base_width, base_height, batch);
+        hires.map_or(base, |(width, height, _)| {
+            base.max(request_nag_workspace_bytes(request, width, height, batch))
+        })
+    })
 }
 
 /// Canonical FLUX.1 architecture parameters for `low_res_start` transition qualification (`SW-6942`).

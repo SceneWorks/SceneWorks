@@ -299,6 +299,7 @@ pub struct ImageAdvanced {
     pub moss_image_edit: Option<Bound<crate::moss_image::EditOptions>>,
     pub moss_image_advanced: Option<Bound<crate::moss_image_advanced::EditAdvanced>>,
     pub pag: Option<Bound<sceneworks_options::pag::PagWireConfig>>,
+    pub nag: Option<Bound<sceneworks_options::nag::NagWireConfig>>,
     /// SW-6132: the per-job lossy CUDA attention opt-in (`advanced.lossyAttention`).
     pub lossy_attention: Option<Bound<sceneworks_options::lossy_attention::LossyAttentionWire>>,
     pub low_res_start: Option<Bound<sceneworks_options::low_res_start::LowResStartWireConfig>>,
@@ -433,6 +434,7 @@ impl ImageAdvanced {
         put!(moss_image_edit, "mossImageEdit");
         put!(moss_image_advanced, "mossImageAdvanced");
         put!(pag, "pag");
+        put!(nag, "nag");
         put!(lossy_attention, "lossyAttention");
         put!(low_res_start, "lowResStart");
         wire
@@ -513,6 +515,7 @@ impl ImageAdvanced {
             moss_image_edit: input.structured("advanced", "mossImageEdit")?,
             moss_image_advanced: input.structured("advanced", "mossImageAdvanced")?,
             pag: input.structured("advanced", "pag")?,
+            nag: input.structured("advanced", "nag")?,
             lossy_attention: input.structured("advanced", "lossyAttention")?,
             low_res_start: input.structured("advanced", "lowResStart")?,
         })
@@ -874,6 +877,76 @@ impl ImageRequest {
     /// Resolve typed `advanced.pag` from the bound execution options, validating against
     /// `model_manifest_entry["pag"]` (or compiled `ModelSpec::pag` when the manifest entry is a
     /// minimal test stub).
+    pub fn resolved_nag(&self) -> Result<Option<gen_core::NagConfig>, String> {
+        let capability = sceneworks_options::nag::capability_from_entry(&self.model_manifest_entry)
+            .map_err(|error| error.detail)?
+            .or_else(|| crate::registry::builtin_model_spec(&self.model).and_then(|spec| spec.nag));
+        let guidance = self
+            .authored_advanced_f64("guidanceScale")
+            .map(|v| v as f32)
+            .or_else(|| self.advanced_f64("guidanceScale").map(|v| v as f32));
+        self.resolved_nag_with_capability(capability.as_ref(), guidance)
+    }
+    pub fn resolved_nag_with_capability(
+        &self,
+        capability: Option<&gen_core::NagCapability>,
+        guidance: Option<f32>,
+    ) -> Result<Option<gen_core::NagConfig>, String> {
+        let options = self
+            .resolved_advanced
+            .as_ref()
+            .expect("image options must be resolved");
+        let Some(bound) = options.nag.as_ref() else {
+            return Ok(None);
+        };
+        let cfg = bound
+            .value
+            .to_policy_config()
+            .map_err(|error| error.detail)?;
+        let advanced = self.effective_advanced_wire();
+        let phases: Vec<_> = advanced
+            .get("phases")
+            .and_then(Value::as_array)
+            .into_iter()
+            .flatten()
+            .map(|phase| {
+                phase
+                    .get("guidance")
+                    .and_then(Value::as_f64)
+                    .map(|v| v as f32)
+            })
+            .collect();
+        let pag_active = self.resolved_pag()?.is_some_and(|pag| pag.scale > 0.0);
+        gen_core::resolve_nag(capability, Some(&cfg), guidance, &phases, pag_active)
+            .map_err(|error| format!("{}: {error}", self.model))?;
+        if cfg.is_active() && capability.is_some_and(|cap| cap.workspace.is_none()) {
+            return Err(format!(
+                "{}: NAG route memory dimensions are unavailable",
+                self.model
+            ));
+        }
+        Ok(cfg.is_active().then_some(cfg))
+    }
+    pub fn reject_active_nag(&self, lane_label: &str) -> Result<(), String> {
+        let options = self
+            .resolved_advanced
+            .as_ref()
+            .expect("image options must be resolved");
+        if let Some(bound) = options.nag.as_ref() {
+            let cfg = bound
+                .value
+                .to_policy_config()
+                .map_err(|error| error.detail)?;
+            if cfg.is_active() {
+                return Err(format!(
+                    "{}: Normalized Attention Guidance is unsupported on {lane_label}",
+                    self.model
+                ));
+            }
+        }
+        Ok(())
+    }
+
     pub fn resolved_pag(&self) -> Result<Option<gen_core::PagConfig>, String> {
         let Some(bound) = self
             .resolved_advanced

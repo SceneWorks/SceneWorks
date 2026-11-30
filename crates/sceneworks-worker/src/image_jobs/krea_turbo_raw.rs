@@ -85,11 +85,7 @@ pub(super) const KREA_TURBO_ENGINE_ID: &str = "krea_2_turbo";
 /// marker straight off the payload `loras` entry — it must round-trip via `serializeLora`
 /// (web) / `serialize_job_lora` (rust-api), which forward `role` exactly like `conditioningRole`.
 pub(super) fn lora_declares_accelerator_role(lora: &Value) -> bool {
-    lora.as_object()
-        .and_then(|obj| obj.get("role"))
-        .and_then(Value::as_str)
-        .map(|role| role.trim().to_lowercase().replace('-', "_") == "accelerator")
-        .unwrap_or(false)
+    sceneworks_core::options::nag::lora_declares_accelerator_role(lora)
 }
 
 /// Whether the job carries an accelerator LoRA (any selected LoRA with `role: accelerator`).
@@ -187,6 +183,7 @@ type BespokeGeneratedOne = (
     Vec<u8>,
     gen_core::generator::ExecutionIdentity,
     Option<gen_core::PagExecutionReport>,
+    Option<gen_core::NagExecutionReport>,
 );
 
 /// Generate one turbo-on-Raw image (plain t2i, no reference/edit conditioning). By default
@@ -225,6 +222,7 @@ fn krea_turbo_on_raw_generate_one(
         ..Default::default()
     };
     request.features.pag = sampling.features.pag.clone();
+    request.features.nag = sampling.features.nag.clone();
     if let Some(gain) = text_style_gain {
         request.extensions.krea_mut().text_style_gain = Some(gain);
     }
@@ -232,6 +230,7 @@ fn krea_turbo_on_raw_generate_one(
         .generate_with_execution_report(&request, on_progress)
         .map_err(|error| crate::generation_error("Krea turbo-on-Raw generation failed", error))?;
     let pag = completed.generation.pag;
+    let nag = completed.generation.nag;
     match completed.generation.output {
         Some(GenerationOutput::Images(mut images)) => {
             let image = images.pop().ok_or_else(|| {
@@ -243,6 +242,7 @@ fn krea_turbo_on_raw_generate_one(
                 image.pixels,
                 completed.execution,
                 pag,
+                nag,
             ))
         }
         _ => Err(WorkerError::Engine(
@@ -290,6 +290,9 @@ pub(super) async fn generate_krea_turbo_on_raw_stream(
     let (quant, quant_bits) = resolve_quant(request, Some(&weights_dir));
     let steps = resolve_authored_steps(request, &turbo);
     let guidance = krea_turbo_on_raw_guidance(request);
+    let nag = request
+        .resolved_nag_with_capability(turbo.descriptor.capabilities.nag.as_ref(), guidance)
+        .map_err(WorkerError::InvalidPayload)?;
     let adapters = resolve_adapters(request, settings)?;
     #[cfg(all(not(target_os = "macos"), feature = "backend-candle"))]
     let adapter_resident_bytes = adapters
@@ -304,6 +307,12 @@ pub(super) async fn generate_krea_turbo_on_raw_stream(
             steps,
             turbo.descriptor.capabilities.pag.as_ref(),
             pag.as_ref(),
+        ))
+        .saturating_add(crate::execution_planner::request_nag_workspace_bytes(
+            request,
+            request.width,
+            request.height,
+            1,
         ));
     #[cfg(all(not(target_os = "macos"), feature = "backend-candle"))]
     let offload_policy = admit_candle_base(
@@ -358,6 +367,7 @@ pub(super) async fn generate_krea_turbo_on_raw_stream(
         ..Default::default()
     };
     sampling.features.pag = pag;
+    sampling.features.nag = nag;
     let (cancel, rx, blocking) = start_cached_gen_stream(
         job.id.clone(),
         engine_id,
@@ -372,25 +382,27 @@ pub(super) async fn generate_krea_turbo_on_raw_stream(
                     if cancel.is_cancelled() {
                         return Ok(None);
                     }
-                    let (out_w, out_h, pixels, execution, pag) = krea_turbo_on_raw_generate_one(
-                        generator,
-                        &prompt,
-                        width,
-                        height,
-                        seed,
-                        steps,
-                        text_style_gain,
-                        &sampling,
-                        preview,
-                        &cancel,
-                        on_progress,
-                    )?;
+                    let (out_w, out_h, pixels, execution, pag, nag) =
+                        krea_turbo_on_raw_generate_one(
+                            generator,
+                            &prompt,
+                            width,
+                            height,
+                            seed,
+                            steps,
+                            text_style_gain,
+                            &sampling,
+                            preview,
+                            &cancel,
+                            on_progress,
+                        )?;
                     let mut facts = crate::JsonObject::new();
                     facts.insert(
                         "workerExecutionReport".into(),
                         serde_json::to_value(execution).map_err(WorkerError::Json)?,
                     );
                     super::lane_controls::record_pag_execution_report(&mut facts, pag.as_ref());
+                    super::lane_controls::record_nag_execution_report(&mut facts, nag.as_ref());
                     let _ = tx.blocking_send(super::stream::GenEvent::ImageFacts { index, facts });
                     Ok(Some((seed, out_w, out_h, pixels)))
                 },

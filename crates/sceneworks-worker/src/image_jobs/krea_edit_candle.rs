@@ -239,7 +239,13 @@ fn krea_edit_candle_generate_one(
     preview: gen_core::PreviewSink,
     cancel: &gen_core::CancelFlag,
     on_progress: &mut dyn FnMut(gen_core::Progress),
-) -> WorkerResult<(u32, u32, Vec<u8>, Option<gen_core::PagExecutionReport>)> {
+) -> WorkerResult<(
+    u32,
+    u32,
+    Vec<u8>,
+    Option<gen_core::PagExecutionReport>,
+    Option<gen_core::NagExecutionReport>,
+)> {
     let mut request = gen_core::GenerationRequest {
         prompt,
         negative_prompt,
@@ -269,12 +275,13 @@ fn krea_edit_candle_generate_one(
     )
     .map_err(|error| crate::generation_error("Krea edit generation failed", error))?;
     let pag = report.pag;
+    let nag = report.nag;
     match report.output {
         Some(gen_core::GenerationOutput::Images(mut images)) => {
             let image = images.pop().ok_or_else(|| {
                 WorkerError::Engine("Krea edit generator produced no image".to_owned())
             })?;
-            Ok((image.width, image.height, image.pixels, pag))
+            Ok((image.width, image.height, image.pixels, pag, nag))
         }
         _ => Err(WorkerError::Engine(
             "Krea edit generator returned non-image output".to_owned(),
@@ -321,6 +328,7 @@ pub(super) async fn generate_candle_krea_edit_stream(
 ) -> WorkerResult<()> {
     let request = &plan.request;
     let _ = super::sampling::resolve_bespoke_pag(request)?;
+    let _ = super::sampling::resolve_bespoke_nag(request)?;
     if !krea_edit_candle_mode(request) {
         return Err(WorkerError::InvalidPayload(
             "Krea 2 edit requires edit_image mode + a source image".to_owned(),
@@ -553,6 +561,7 @@ pub(super) async fn generate_candle_krea_edit_stream(
                     )?;
                     let mut facts = crate::JsonObject::new();
                     super::lane_controls::record_pag_execution_report(&mut facts, image.3.as_ref());
+                    super::lane_controls::record_nag_execution_report(&mut facts, image.4.as_ref());
                     if !facts.is_empty() {
                         let _ = facts_tx
                             .blocking_send(super::stream::GenEvent::ImageFacts { index, facts });

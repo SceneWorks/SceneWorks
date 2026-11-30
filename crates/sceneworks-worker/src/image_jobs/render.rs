@@ -213,6 +213,7 @@ pub(crate) struct LaneRgbaSurface<'a> {
     /// Where the render's `GenerationReport::pag` — the Perturbed-Attention Guidance receipt that
     /// actually RAN (`pagExecutionReport`, SW-7180) — is collected for the image's provenance.
     pub(crate) pag_report: Option<&'a std::cell::RefCell<Option<gen_core::PagExecutionReport>>>,
+    pub(crate) nag_report: Option<&'a std::cell::RefCell<Option<gen_core::NagExecutionReport>>>,
     /// Where the render's `GenerationReport::low_res_start` — the two-phase Low-Resolution Start
     /// trajectory receipt (`lowResStartExecutionReport`, SW-6942) — is collected for provenance.
     pub(crate) low_res_start_report:
@@ -418,6 +419,9 @@ fn render_request_on_surface(
     if let Some(sink) = surface.pag_report {
         *sink.borrow_mut() = report.pag;
     }
+    if let Some(sink) = surface.nag_report {
+        *sink.borrow_mut() = report.nag;
+    }
     if let Some(sink) = surface.low_res_start_report {
         *sink.borrow_mut() = report.low_res_start;
     }
@@ -525,6 +529,7 @@ pub(super) fn build_render_request(
         request.features.pid = Some(gen_core::PidParams::enabled());
     }
     request.features.pag = surface.controls.pag.clone();
+    request.features.nag = surface.controls.nag.clone();
     request.features.low_res_start = surface.controls.low_res_start;
     if let Some(gain) = text_style_gain {
         request.extensions.krea_mut().text_style_gain = Some(gain);

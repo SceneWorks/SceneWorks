@@ -536,11 +536,11 @@ jobs:
           import {dispatchPagAcceptanceOptions} from './scripts/pag-acceptance.mjs';
           const parsed=JSON.parse(process.env.SELECTORS);
           const rawOpts=JSON.parse(parsed.moss_options_json || '{}');
-          if (rawOpts && typeof rawOpts === 'object' && !Array.isArray(rawOpts) && rawOpts.suite === 'pag-acceptance') {
+          if (rawOpts && typeof rawOpts === 'object' && !Array.isArray(rawOpts) && ['pag-acceptance','nag-acceptance'].includes(rawOpts.suite)) {
             const pagOptions=dispatchPagAcceptanceOptions(parsed,process.env.DISPATCH_SHA);
             console.log(JSON.stringify(assertTrustedShas({source_sha:pagOptions.source_sha},{cwd:process.cwd()})));
             const inert={base_sha:'',head_sha:'',backend:'none',routes:'',hubs:'',inference_sha:'',preflight_only:true};
-            appendFileSync(process.env.GITHUB_OUTPUT,'suite=pag-acceptance\noptions='+JSON.stringify(inert)+'\npag_options='+JSON.stringify(pagOptions)+'\n');
+            appendFileSync(process.env.GITHUB_OUTPUT,'suite='+pagOptions.suite+'\noptions='+JSON.stringify(inert)+'\npag_options='+JSON.stringify(pagOptions)+'\n');
           } else {
             const options=dispatchOptions(parsed,process.env.DISPATCH_SHA);
             console.log(JSON.stringify(assertTrustedShas({base_sha:options.base_sha,head_sha:options.head_sha},{cwd:process.cwd()})));
@@ -572,7 +572,7 @@ jobs:
       inference_sha: ${{ fromJSON(needs.tier2-ab-selector.outputs.options).inference_sha }}
       preflight_only: ${{ fromJSON(needs.tier2-ab-selector.outputs.options).preflight_only }}
   pag-acceptance:
-    if: ${{ needs.moss-selector-preflight.outputs.enabled != 'true' && inputs.profile == 'tier2-ab' && needs.tier2-ab-selector.outputs.suite == 'pag-acceptance' }}
+    if: ${{ needs.moss-selector-preflight.outputs.enabled != 'true' && inputs.profile == 'tier2-ab' && contains(fromJSON('["pag-acceptance","nag-acceptance"]'), needs.tier2-ab-selector.outputs.suite) }}
     needs: [moss-selector-preflight, tier2-ab-selector]
     permissions:
       contents: read
@@ -580,6 +580,7 @@ jobs:
     # API/worker path. Evidence artifact only: no catalog walk, branch, push or PR.
     uses: ./.github/workflows/pag-acceptance.yml
     with:
+      suite: ${{ fromJSON(needs.tier2-ab-selector.outputs.pag_options).suite }}
       source_sha: ${{ fromJSON(needs.tier2-ab-selector.outputs.pag_options).source_sha }}
       backend: ${{ fromJSON(needs.tier2-ab-selector.outputs.pag_options).backend }}
       routes: ${{ fromJSON(needs.tier2-ab-selector.outputs.pag_options).routes }}

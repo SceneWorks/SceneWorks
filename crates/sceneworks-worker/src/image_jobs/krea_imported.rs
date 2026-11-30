@@ -1878,13 +1878,20 @@ pub(super) fn krea_imported_pass_request(
         ..Default::default()
     };
     req.features.pag = sampling.features.pag.clone();
+    req.features.nag = sampling.features.nag.clone();
     if let Some(gain) = text_style_gain {
         req.extensions.krea_mut().text_style_gain = Some(gain);
     }
     req
 }
 
-type KreaImportedOutput = (u32, u32, Vec<u8>, Option<gen_core::PagExecutionReport>);
+type KreaImportedOutput = (
+    u32,
+    u32,
+    Vec<u8>,
+    Option<gen_core::PagExecutionReport>,
+    Option<gen_core::NagExecutionReport>,
+);
 
 fn render_krea_imported_pass(
     generator: &dyn Generator,
@@ -1912,6 +1919,7 @@ fn render_krea_imported_pass(
         crate::generation_error("Krea 2 imported checkpoint generation failed", error)
     })?;
     let pag = report.pag;
+    let nag = report.nag;
     match report.output {
         Some(GenerationOutput::Images(mut images)) => {
             if plan.is_some() && images.len() != 1 {
@@ -1923,7 +1931,7 @@ fn render_krea_imported_pass(
             let image = images.pop().ok_or_else(|| {
                 WorkerError::Engine("Krea 2 imported checkpoint produced no image".to_owned())
             })?;
-            Ok((image.width, image.height, image.pixels, pag))
+            Ok((image.width, image.height, image.pixels, pag, nag))
         }
         _ => Err(WorkerError::Engine(
             "Krea 2 imported checkpoint returned non-image output".to_owned(),
@@ -2575,7 +2583,7 @@ where
                     on_progress,
                 ),
             };
-            let (out_width, out_height, pixels, pag) = match generated {
+            let (out_width, out_height, pixels, pag, nag) = match generated {
                 Ok(image) => image,
                 // A poisoned process keeps its fatal class even when cancellation raced it.
                 Err(error @ WorkerError::ProcessPoisoned(_)) => return Err(error),
@@ -2584,6 +2592,7 @@ where
             };
             let mut facts = crate::JsonObject::new();
             super::lane_controls::record_pag_execution_report(&mut facts, pag.as_ref());
+            super::lane_controls::record_nag_execution_report(&mut facts, nag.as_ref());
             if !facts.is_empty() {
                 let _ = facts_tx.blocking_send(GenEvent::ImageFacts { index, facts });
             }
@@ -3131,7 +3140,7 @@ pub(super) async fn generate_krea_imported_stream(
                             on_progress,
                         ),
                     };
-                    let (out_width, out_height, pixels, pag) = match generated {
+                    let (out_width, out_height, pixels, pag, nag) = match generated {
                         Ok(image) => image,
                         // A poisoned process keeps its fatal class even when cancellation raced it.
                         Err(error @ WorkerError::ProcessPoisoned(_)) => return Err(error),
@@ -3140,6 +3149,7 @@ pub(super) async fn generate_krea_imported_stream(
                     };
                     let mut pag_facts = crate::JsonObject::new();
                     super::lane_controls::record_pag_execution_report(&mut pag_facts, pag.as_ref());
+                    super::lane_controls::record_nag_execution_report(&mut pag_facts, nag.as_ref());
                     if !pag_facts.is_empty() {
                         let _ = facts_tx.blocking_send(GenEvent::ImageFacts {
                             index,

@@ -187,6 +187,7 @@ fn recipe_preset_finalize_for_write(
     validate_recipe_preset_model_workflow(models, &value)?;
     validate_recipe_preset_resolution(models, &value)?;
     validate_recipe_preset_pag(models, &value)?;
+    validate_recipe_preset_nag(models, &value)?;
     validate_recipe_preset_lora_compatibility(models, loras, &value)?;
     Ok(value)
 }
@@ -746,6 +747,25 @@ pub(crate) fn normalize_recipe_preset_for_write(
             }
         }
     }
+    if let Some(nag) = object
+        .get("defaults")
+        .and_then(|d| d.get("nag"))
+        .filter(|v| !v.is_null())
+        .cloned()
+    {
+        if recipe_preset_object_is_general(object) {
+            return Err(ApiError::bad_request(
+                "General recipe presets cannot set defaults.nag",
+            ));
+        }
+        sceneworks_core::options::nag::validate_standalone_nag_value(&nag)
+            .map_err(|error| ApiError::bad_request(format!("Recipe preset {}", error.detail)))?;
+        if let Some(wire) = sceneworks_core::options::nag::sanitize_share_nag(&nag) {
+            if let Some(defaults) = object.get_mut("defaults").and_then(Value::as_object_mut) {
+                defaults.insert("nag".into(), wire);
+            }
+        }
+    }
     validate_recipe_preset_prompt(object.get("prompt"))?;
     Ok(preset)
 }
@@ -1003,6 +1023,33 @@ pub(crate) fn validate_recipe_preset_pag(models: &[Value], preset: &Value) -> Re
     {
         sceneworks_core::options::pag::validate_pag_value_for_model(model_id, pag, entry)
             .map_err(|error| ApiError::bad_request(format!("Recipe preset {}", error.detail)))?;
+    }
+    Ok(())
+}
+
+pub(crate) fn validate_recipe_preset_nag(models: &[Value], preset: &Value) -> Result<(), ApiError> {
+    let Some(defaults) = preset.get("defaults").and_then(Value::as_object) else {
+        return Ok(());
+    };
+    if defaults.get("nag").is_none_or(Value::is_null) {
+        return Ok(());
+    }
+    let Some(model_id) = preset.get("model").and_then(Value::as_str) else {
+        return Ok(());
+    };
+    if let Some(entry) = models
+        .iter()
+        .find(|model| model.get("id").and_then(Value::as_str) == Some(model_id))
+        .and_then(Value::as_object)
+    {
+        let payload = serde_json::json!({"model":model_id,"mode":preset.get("workflow").and_then(Value::as_str).unwrap_or("text_to_image"),"loras":preset.get("loras").cloned().unwrap_or_else(||serde_json::json!([]))});
+        sceneworks_core::options::nag::requested_nag(
+            model_id,
+            payload.as_object().expect("object"),
+            defaults,
+            entry,
+        )
+        .map_err(|error| ApiError::bad_request(format!("Recipe preset {}", error.detail)))?;
     }
     Ok(())
 }
