@@ -52,6 +52,12 @@ test("NAG evidence refuses changed bypass pixels, fabricated receipts, lost over
   runs[3].jobMetrics.peakMemoryBytes = null;
   assert.throws(() => evaluateNagRuns(route, runs), /missing native peak memory/);
   runs = evidence(route);
+  runs[1].requestedRecipeNag = null;
+  assert.throws(() => evaluateNagRuns(route, runs), /requested NAG drift/);
+  runs = evidence(route);
+  runs[4].contentSha256 = runs[3].contentSha256;
+  assert.throws(() => evaluateNagRuns(route, runs), /changed NAG settings/);
+  runs = evidence(route);
   runs[3].nagReport = { ...runs[3].nagReport, activeSteps: 0 };
   assert.throws(() => evaluateNagRuns(route, runs), /activeSteps/);
 });

@@ -75,9 +75,9 @@ export function assertNagRunEvidence(run, spec, route) {
       for (const key of ["phi", "tau", "alpha"]) assert.equal(report[key], spec.nag[key], `${name}.${key}`);
       assert.ok(Number.isInteger(report.activeSteps) && report.activeSteps > 0 && report.activeSteps <= route.body.advanced.steps, `${name}.activeSteps`);
     }
-    for (const [name, authored] of [["recipe", run.requestedRecipeNag], ["PNG", run.shareNag]]) {
-      assert.deepEqual(authored, spec.nag, `${route.id}/${spec.label}: ${name} requested NAG drift`);
-    }
+  }
+  for (const [name, authored] of [["recipe", run.requestedRecipeNag], ["PNG", run.shareNag]]) {
+    assert.deepEqual(authored ?? null, spec.nag, `${route.id}/${spec.label}: ${name} requested NAG drift`);
   }
   assert.ok(Number.isFinite(run.jobMetrics?.totalMs) && run.jobMetrics.totalMs > 0, `${route.id}/${spec.label}: missing native job timing`);
   assert.ok(Number.isFinite(run.jobMetrics?.peakMemoryBytes) && run.jobMetrics.peakMemoryBytes > 0, `${route.id}/${spec.label}: missing native peak memory`);
@@ -95,5 +95,7 @@ export function evaluateNagRuns(route, runs) {
   }
   const guided = runs.find((r) => r.label === "nag_default");
   assert.notEqual(guided.contentSha256, runs[0].contentSha256, `${route.id}: active NAG made no image change`);
+  const custom = runs.find((r) => r.label === "nag_custom");
+  if (custom) assert.notEqual(custom.contentSha256, guided.contentSha256, `${route.id}: changed NAG settings made no image change`);
   return { verdict: "passed", reason: "Native NAG receipts, requested settings, progress, metrics and applicable exact bypass checks passed; retained renders require semantic suppression review.", needsVisualReview: true };
 }
