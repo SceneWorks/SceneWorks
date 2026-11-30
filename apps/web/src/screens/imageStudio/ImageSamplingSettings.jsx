@@ -10,8 +10,9 @@ import {
   H3_IMAGE_SAMPLER_LABELS,
   LOW_RES_START_MAX_SCALE,
   LOW_RES_START_MIN_SCALE,
+  NAG_FIELDS,
 } from "./samplingControls.js";
-import { GUIDANCE_METHOD_LABELS, fixedStepsForModel, guidanceDefaultFromModel, maxStepsForModel, stepsDefaultFromModel } from "../../samplerOptions.js";
+import { GUIDANCE_METHOD_LABELS, fixedStepsForModel, maxStepsForModel, stepsDefaultFromModel } from "../../samplerOptions.js";
 import { InfoTip } from "../../components/InfoTip.jsx";
 
 // Settings tab › Sampling: the denoise knobs every model shares (cleared values → model
@@ -53,6 +54,7 @@ export function ImageSamplingSettings({
   supportsGuidance,
   setGuidanceOverride,
   guidanceOverride,
+  samplingGuidanceDefault,
   supportsCfgInterval,
   cfgIntervalDisabled,
   setCfgInterval,
@@ -81,10 +83,12 @@ export function ImageSamplingSettings({
   setGuidanceMethod,
   guidanceMethod,
   guidanceMethodOptions,
-  supportsNegativePrompt,
-  negativePromptCfgOff,
+  showCfgNegativePrompt,
   setNegativePrompt,
   negativePrompt,
+  showNag,
+  nag,
+  setNag,
   // Krea 2 multi-phase denoise (epic 13879 S5, sc-13885).
   multiPhaseAvailable,
   multiPhaseEnabled,
@@ -124,10 +128,7 @@ export function ImageSamplingSettings({
           <input
             disabled={mossDmd}
             onChange={(event) => setGuidanceOverride(event.target.value)}
-            placeholder={(() => {
-              const value = guidanceDefaultFromModel(selectedModel);
-              return value == null ? "" : String(value);
-            })()}
+            placeholder={samplingGuidanceDefault == null ? "" : String(samplingGuidanceDefault)}
             step="any"
             type="number"
             value={guidanceOverride}
@@ -354,22 +355,51 @@ export function ImageSamplingSettings({
           ) : null}
         </div>
       ) : null}
-      {supportsNegativePrompt ? (
+      {showCfgNegativePrompt ? (
         <label className="prompt-field span-full">
-          <span className="field-label">
-            Negative prompt
-            {negativePromptCfgOff ? (
-              <InfoTip label="About Negative prompt">
-                The negative prompt applies when CFG is enabled for this model.
-              </InfoTip>
-            ) : null}
-          </span>
+          Negative prompt
           <textarea
-            disabled={negativePromptCfgOff || mossDmd}
+            disabled={mossDmd}
             onChange={(event) => setNegativePrompt(event.target.value)}
             value={negativePrompt}
           />
         </label>
+      ) : null}
+      {showNag ? (
+        <div role="group" aria-label="Normalized Attention Guidance" className="studio-settings-group">
+          <label className="checkline span-full">
+            <input
+              type="checkbox"
+              checked={nag.enabled}
+              onChange={(event) => setNag((current) => ({ ...current, enabled: event.target.checked }))}
+            />
+            Normalized Attention Guidance (NAG)
+          </label>
+          {nag.enabled ? (
+            <>
+              <label className="prompt-field span-full">
+                NAG negative prompt
+                <textarea
+                  value={nag.negativePrompt}
+                  onChange={(event) => setNag((current) => ({ ...current, negativePrompt: event.target.value }))}
+                />
+              </label>
+              {NAG_FIELDS.map(({ key, label, min, max }) => (
+                <label key={key}>
+                  {label}
+                  <input
+                    type="number"
+                    min={min}
+                    max={max}
+                    step="any"
+                    value={nag[key]}
+                    onChange={(event) => setNag((current) => ({ ...current, [key]: event.target.value }))}
+                  />
+                </label>
+              ))}
+            </>
+          ) : null}
+        </div>
       ) : null}
       {modelSpecific ? (
         <StudioSettingsGroup label="For this model">
