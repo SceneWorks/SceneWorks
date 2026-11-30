@@ -76,6 +76,11 @@ Verified locally:
 
 Local builds, applications, agents, and Actions jobs share this host’s resources. An idle GitHub runner does not establish that its GPU, memory, or CPU is idle.
 
+As verified on 2026-11-30, both provisioned Macs carry the `rw-*` role labels above. A workflow
+that requires a particular Mac must also match its unique routing label: `signing` for
+`nax-macos`, or `cv-validation` for `nax-macos-2`. Runner names are not labels. The shared
+guidance acceptance workflow retains its explicit host-name preflight check and uses those labels.
+
 ### Secondary Mac: `nax-macos-2`
 
 This is a separate Apple-silicon host with its own Metal GPU and unified memory. Its verified labels appear in the inventory above.

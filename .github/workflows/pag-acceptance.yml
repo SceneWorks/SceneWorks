@@ -54,7 +54,7 @@ permissions:
 jobs:
   mlx:
     if: ${{ inputs.backend == 'mlx' }}
-    runs-on: ${{ inputs.runner_target == 'primary' && fromJSON('["self-hosted","macOS","ARM64","rw-starvector"]') || fromJSON('["self-hosted","macOS","ARM64","rw-mage"]') }}
+    runs-on: ${{ inputs.runner_target == 'primary' && fromJSON('["self-hosted","macOS","ARM64","rw-starvector","signing"]') || fromJSON('["self-hosted","macOS","ARM64","rw-mage","cv-validation"]') }}
     timeout-minutes: 360
     concurrency:
       group: pag-acceptance-mlx-${{ github.run_id }}-${{ github.run_attempt }}
