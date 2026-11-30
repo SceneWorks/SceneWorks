@@ -135,7 +135,7 @@ export default function BatchPromptPanel({
   const currentExport = () => ({
     name,
     prompts,
-    tags: parseAssetTags(tagsText),
+    tags: parseAssetTags(tagsText, { quoted: true }),
     variables,
     lastValues: Object.fromEntries(variables.map((variable) => [variable.key, variable.values])),
   });
@@ -181,7 +181,7 @@ export default function BatchPromptPanel({
             placeholder="portrait, character study"
             value={tagsText}
           />
-          <span className="field-hint">Separate tags with commas. Added to every image when it is generated.</span>
+          <span className="field-hint">Separate tags with commas; quote a tag containing commas. Added to every image when it is generated.</span>
         </label>
         <label className="batch-field">
           <span className="batch-field-label">Prompts — one per line</span>

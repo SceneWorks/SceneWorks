@@ -1,7 +1,7 @@
 import { useCallback, useMemo, useRef, useState } from "react";
 
 import { cardinality, extractKeys, joinPromptLines, splitPromptLines } from "../../promptBatch.js";
-import { parseAssetTags } from "../../assetTags.js";
+import { formatAssetTags, parseAssetTags } from "../../assetTags.js";
 
 export function useBatchPromptState({
   saved,
@@ -38,7 +38,7 @@ export function useBatchPromptState({
 
   const applyBatchContent = useCallback(({ prompts, variables, lastValues, name, tags }) => {
     setBatchPromptsText(joinPromptLines(prompts));
-    setBatchTagsText((tags ?? []).join(", "));
+    setBatchTagsText(formatAssetTags(tags ?? []));
     const values = {};
     for (const variable of variables ?? []) {
       if (variable?.key) values[variable.key] = Array.isArray(variable.values) ? variable.values : [];
@@ -59,7 +59,7 @@ export function useBatchPromptState({
         name: batchName.trim(),
         scope: batchScope,
         prompts: batchPrompts,
-        tags: parseAssetTags(batchTagsText),
+        tags: parseAssetTags(batchTagsText, { quoted: true }),
         variables: batchVariables,
         lastValues: Object.fromEntries(batchVariables.map((variable) => [variable.key, variable.values])),
       };

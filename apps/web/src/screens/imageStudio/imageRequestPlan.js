@@ -60,7 +60,7 @@ export function createImageRequestBuilder({
       submitBackend: opts.submitBackend ?? magicPromptBackend,
       resolutionOverride: opts.resolution ?? null,
     });
-    const tags = parseAssetTags(batchTagsText);
+    const tags = parseAssetTags(batchTagsText, { quoted: true });
     return tags.length ? { ...request, tags } : request;
   };
   return { buildJobRequest, buildBatchJobRequest };
