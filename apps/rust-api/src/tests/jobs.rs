@@ -14901,7 +14901,20 @@ async fn preset_image_job_skips_server_lora_merge_when_client_resolved() {
     );
 }
 
-fn model_preset_app(temp_dir: &tempfile::TempDir, model_id: &str) -> axum::Router {
+fn model_preset_app(
+    temp_dir: &tempfile::TempDir,
+    model_id: &str,
+) -> (
+    axum::Router,
+    sceneworks_core::hf_home::test_support::CacheRootGuard,
+) {
+    let settings = test_settings(temp_dir);
+    // Enqueue uses the synthetic pinned download ledger. A host snapshot would cause the
+    // catalog to backfill a real install receipt with a different file set.
+    let cache_root = sceneworks_core::hf_home::test_support::CacheRootGuard::new(
+        settings.data_dir.clone(),
+        temp_dir.path().join("fixture-hub"),
+    );
     let config_dir = temp_dir.path().join("config/manifests");
     std::fs::create_dir_all(&config_dir).expect("manifest dir creates");
     let entry = sceneworks_core::builtin_manifests::builtin_model_entry(model_id)
@@ -14916,14 +14929,17 @@ fn model_preset_app(temp_dir: &tempfile::TempDir, model_id: &str) -> axum::Route
         r#"{ "schemaVersion": 1, "models": [] }"#,
     )
     .expect("user models writes");
-    pinned_jobs_fixture_app(test_settings(temp_dir)).expect("app creates")
+    (
+        pinned_jobs_fixture_app(settings).expect("app creates"),
+        cache_root,
+    )
 }
 
 #[tokio::test]
 async fn preset_pag_expands_headless_and_preserves_client_resolved_pag_off() {
     std::env::set_var("SCENEWORKS_DISABLE_MODEL_SIZE_ESTIMATE", "1");
     let temp_dir = tempfile::tempdir().expect("temp dir creates");
-    let app = model_preset_app(&temp_dir, "z_image_turbo");
+    let (app, _cache_root) = model_preset_app(&temp_dir, "z_image_turbo");
     let (_, project) =
         crate::tests::support::create_project(app.clone(), &"Preset PAG Project").await;
     let project_id = project["id"].as_str().expect("project id").to_owned();
@@ -15051,7 +15067,7 @@ async fn nag_preset_raw_accelerator_saves_and_revalidates_on_adapter_change() {
         json!({"schemaVersion":1,"loras":installed}).to_string(),
     )
     .unwrap();
-    let app = model_preset_app(&dir, "krea_2_raw");
+    let (app, _cache_root) = model_preset_app(&dir, "krea_2_raw");
     let nag = json!({"negativePrompt":"eyeglasses"});
     let (status,saved) = request(app.clone(),"POST","/api/v1/recipe-presets",json!({
         "id":"accelerated_nag","name":"Accelerated NAG","model":"krea_2_raw","workflow":"text_to_image",
@@ -15077,7 +15093,7 @@ async fn nag_preset_raw_accelerator_saves_and_revalidates_on_adapter_change() {
 #[tokio::test]
 async fn nag_preset_roundtrip_honors_headless_inheritance_and_studio_off() {
     let dir = tempfile::tempdir().unwrap();
-    let app = model_preset_app(&dir, "z_image_turbo");
+    let (app, _cache_root) = model_preset_app(&dir, "z_image_turbo");
     let (_, project) = crate::tests::support::create_project(app.clone(), &"NAG preset").await;
     let cfg = json!({"negativePrompt":"eyeglasses","phi":3.0,"tau":1.5,"alpha":0.5});
     let (status,preset)=request(app.clone(),"POST","/api/v1/recipe-presets",json!({
