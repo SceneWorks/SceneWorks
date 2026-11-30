@@ -32821,6 +32821,70 @@
       "mlx_routed": true
     }
   },
+  "image_ai_detector_pair": {
+    "evidence": {},
+    "product": {
+      "autoDownload": false,
+      "capabilities": [],
+      "downloads": [
+        {
+          "estimatedSizeBytes": 43778110,
+          "expectedSha256": "d75791ba2fa59146025d342cfaafa9ddeab24af117642a94f752ee4c1619375d",
+          "expectedSizeBytes": 43778110,
+          "files": [
+            "community_forensics_frontier_fp16.onnx"
+          ],
+          "footprint": {
+            "diskSizeBytes": 43778110
+          },
+          "license": "MIT",
+          "platforms": [
+            "macos",
+            "windows",
+            "linux"
+          ],
+          "provider": "huggingface",
+          "repo": "Thermostatic/community-forensics-frontier-detector-2026-08",
+          "revision": "16db135220b318d811b207db576d90368980b595"
+        },
+        {
+          "coRequisite": true,
+          "componentId": "detectra",
+          "estimatedSizeBytes": 43684258,
+          "expectedSha256": "1414b9aafaa01a644ed706224973f09b53a1388282104409862df9893b1b962b",
+          "expectedSizeBytes": 43684258,
+          "files": [
+            "model.onnx"
+          ],
+          "footprint": {
+            "diskSizeBytes": 43684258
+          },
+          "license": "MIT",
+          "platforms": [
+            "macos",
+            "windows",
+            "linux"
+          ],
+          "provider": "huggingface",
+          "repo": "TensorFold/detectra-v1",
+          "revision": "2bbc31161daa46932e05ee6f96e7016ee817bbde"
+        }
+      ],
+      "family": "image_ai_detector",
+      "id": "image_ai_detector_pair",
+      "licenseUrl": "https://huggingface.co/Thermostatic/community-forensics-frontier-detector-2026-08/blob/16db135220b318d811b207db576d90368980b595/README.md",
+      "name": "AI Image Analysis",
+      "paths": {
+        "model": "${HF_CACHE}/Thermostatic/community-forensics-frontier-detector-2026-08"
+      },
+      "type": "utility",
+      "ui": {
+        "description": "Two image detectors for offline analysis on the CPU. Install both weights together from Utility Models.",
+        "label": "AI Image Analysis"
+      }
+    },
+    "routes": {}
+  },
   "instantid_face_stack": {
     "evidence": {},
     "product": {

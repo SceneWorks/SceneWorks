@@ -79,6 +79,7 @@ rusqlite = { version = "0.41", features = ["bundled", "fallible_uint"] }
 parquet = { version = "60.2", default-features = false, features = ["snap"] }
 rmcp = { version = "=3.11.0" }
 imageproc = { version = "0.25", default-features = false }
+imagesize = "0.13"
 tracing = "0.1"
 tracing-subscriber = { version = "0.3", features = ["env-filter", "fmt", "json"] }
 # Cross-platform "send to the OS trash" (Windows Recycle Bin / macOS Trash / Linux
@@ -131,9 +132,8 @@ png = "0.18"
 # `[dependencies]`/`[dev-dependencies]` fine (it did exactly that for `rmcp` in the same PR) —
 # it is the target-gated pair it half-applies. One version string here makes that impossible.
 #
-# Unlike `image` above there is no feature union to pin: the EP features stay at the call sites
-# because they are mutually exclusive (a build gets `coreml` xor `cuda`, never both), so they
-# cannot silently widen each other. Keep the `=` pin — `ort` is a pre-release and upstream
+# The portable worker uses CPU. macOS adds CoreML, and the Candle CV bundle adds
+# CUDA only for the GPU build. Keep the `=` pin — `ort` is a pre-release and upstream
 # treats rc-to-rc as freely breaking; rc.13 removed the deprecated `*ExecutionProvider`
 # aliases, a source break that a patch-shaped version bump gives no warning about.
 #

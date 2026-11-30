@@ -516,6 +516,9 @@ pub(super) fn model_cache_health_for_download(
     files: &[String],
     data_dir: &FsPath,
 ) -> Option<HuggingFaceCacheHealth> {
+    if model_id == sceneworks_core::image_ai_analysis::MODEL_ID {
+        return managed_file_cache_health(data_dir, download?);
+    }
     if model_id == sceneworks_core::loop_utility::MODEL_ID {
         let row = download?;
         let Some(snapshot) = loop_selected_snapshot(data_dir, repo, row) else {
@@ -769,7 +772,9 @@ pub(super) fn install_state_for(
             &download_context.repo,
             model.get("id").and_then(Value::as_str),
         );
-        let managed_installed = if is_flux3_runtime_model(model_id) {
+        let managed_installed = if is_flux3_runtime_model(model_id)
+            || model_id == sceneworks_core::image_ai_analysis::MODEL_ID
+        {
             false // The shared receipt-resolved cache health already covers managed snapshots.
         } else {
             !model_has_variant_matrix(model)
@@ -782,6 +787,7 @@ pub(super) fn install_state_for(
             backfill_current_receipt(&managed_path, model, &download_context, data_dir);
         }
         let stale_files_present = !is_flux3_runtime_model(model_id)
+            && model_id != sceneworks_core::image_ai_analysis::MODEL_ID
             && model_id != sceneworks_core::loop_utility::MODEL_ID
             && !cache_installed
             && receipt_file_sets.iter().any(|receipt| {
@@ -1108,6 +1114,25 @@ fn model_co_requisite_cache_health(
     Some(health)
 }
 
+fn managed_file_cache_health(data_dir: &FsPath, row: &Value) -> Option<HuggingFaceCacheHealth> {
+    use sceneworks_core::managed_file::ManagedFileIdentity;
+    match ManagedFileIdentity::from_download(row) {
+        Ok(Some(file)) => Some(if file.verify_installed(data_dir).is_ok() {
+            HuggingFaceCacheHealth::installed()
+        } else if !huggingface_repo_cache_path(data_dir, &file.repo)
+            .is_some_and(|root| root.is_dir())
+        {
+            HuggingFaceCacheHealth::absent(vec![file.file])
+        } else {
+            HuggingFaceCacheHealth::missing(vec![file.file])
+        }),
+        Ok(None) => None,
+        Err(_) => Some(HuggingFaceCacheHealth::missing(string_array_field(
+            row, "files",
+        ))),
+    }
+}
+
 /// Resolve install-state health for a hard/soft co-requisite, including exact cache-only aliases
 /// for upstream repository renames. This deliberately does not mutate the cache while serving the
 /// catalog. It lets an existing immutable legacy snapshot remain usable/installed; the worker's
@@ -1117,6 +1142,13 @@ pub(super) fn co_requisite_cache_health(
     data_dir: &FsPath,
     download: &Value,
 ) -> Option<HuggingFaceCacheHealth> {
+    if sceneworks_core::image_ai_analysis::detector_weights().is_some_and(|pair| {
+        pair.iter().any(|weight| {
+            download["repo"] == weight.repo && download["revision"] == weight.revision
+        })
+    }) {
+        return managed_file_cache_health(data_dir, download);
+    }
     match sceneworks_core::managed_file::ManagedFileIdentity::from_download(download) {
         Ok(Some(identity)) => {
             let resolver = sceneworks_core::model_artifacts::ModelArtifactResolver::new(
@@ -1699,6 +1731,7 @@ pub(super) fn model_variant_states(model: &Value, data_dir: &FsPath) -> Vec<Mode
             // FLUX 3: the shared receipt resolver already judged this root. A pin-exact model
             // (or the Loop utility): only the pinned snapshot, judged above, is what the job loads.
             let managed_installed = if loop_model
+                || model_id == sceneworks_core::image_ai_analysis::MODEL_ID
                 || is_flux3_runtime_model(model_id)
                 || is_pin_exact_model(model_id)
             {

@@ -86,7 +86,10 @@ fn private_attempt_capability_gates_atomic_terminal_receipt() {
             0,
             None,
             None,
-            true,
+            crate::jobs_store::WorkerClaimProofs {
+                dynamic_source: true,
+                ..Default::default()
+            },
         )
         .unwrap();
     assert_eq!(claimed.unwrap().id, job.id);
@@ -161,7 +164,10 @@ fn changed_accepted_payload_refuses_receipt_without_completing_job() {
             0,
             None,
             None,
-            true,
+            crate::jobs_store::WorkerClaimProofs {
+                dynamic_source: true,
+                ..Default::default()
+            },
         )
         .unwrap();
     let secret = store
@@ -501,7 +507,10 @@ fn deterministic_image_receipt_creates_separate_pinned_replay_job() {
             crate::model_artifacts::portable_binding::PORTABLE_MODEL_BINDING_VERSION,
             Some("mlx"),
             Some(std::env::consts::OS),
-            true,
+            crate::jobs_store::WorkerClaimProofs {
+                dynamic_source: true,
+                ..Default::default()
+            },
         )
         .unwrap();
     assert_eq!(claimed.unwrap().id, replay.id);
@@ -609,4 +618,107 @@ fn deterministic_image_receipt_creates_separate_pinned_replay_job() {
         )
         .unwrap();
     assert_eq!(retry_expected, expected_json);
+}
+
+#[test]
+fn image_detector_claim_requires_live_api_local_authority_and_exact_sources() {
+    use crate::image_ai_analysis::{detector_weights, is_detector_route, MODEL_ID};
+    use crate::model_artifacts::portable_binding::{
+        PortableArtifactFile, PortableArtifactMember, PortableSourceIdentity,
+        PORTABLE_MODEL_BINDING_VERSION,
+    };
+    use crate::model_artifacts::{ArtifactIdentity, ArtifactMemberRole};
+    let temp = tempfile::tempdir().unwrap();
+    let store = JobsStore::new(temp.path().join("jobs.sqlite"));
+    store.initialize().unwrap();
+    let platform = std::env::consts::OS;
+    store
+        .register_worker_with_platform(
+            RegisterWorker {
+                worker_id: "reused-local-id".into(),
+                gpu_id: "cpu".into(),
+                gpu_name: None,
+                capabilities: vec![WorkerCapability::Cpu, WorkerCapability::ImageAiAnalysis],
+                loaded_models: vec![],
+                utilization: None,
+            },
+            Some(platform),
+        )
+        .unwrap();
+    let authored = json!({});
+    let roles = [ArtifactMemberRole::Primary, ArtifactMemberRole::CoRequisite];
+    let members = detector_weights()
+        .unwrap()
+        .iter()
+        .zip(roles)
+        .map(|(w, role)| PortableArtifactMember {
+            component_id: (role == ArtifactMemberRole::CoRequisite)
+                .then(|| "modelManifestEntry/downloads/1".into()),
+            role,
+            tier: Some("default".into()),
+            source: PortableSourceIdentity::Revision {
+                identity: ArtifactIdentity::pinned(&w.repo, &w.revision, "default").unwrap(),
+            },
+            files: vec![PortableArtifactFile {
+                relative_path: (&w.file).into(),
+                size_bytes: w.bytes,
+                sha256: format!("sha256:{}", w.sha256),
+            }],
+        })
+        .collect();
+    let model = PortableModelBinding::new(
+        "modelManifestEntry",
+        MODEL_ID,
+        "cpu",
+        "default",
+        Some("default".into()),
+        canonical_authored_options_sha256(&authored).unwrap(),
+        members,
+    )
+    .unwrap();
+    let route = PortableRouteBinding::new("cpu", platform, vec![model]).unwrap();
+    assert!(is_detector_route(&route));
+    let mut bad = route.clone();
+    bad.models[0].members[0].files[0].size_bytes += 1;
+    assert!(!is_detector_route(&bad));
+    bad.models[0].members.remove(0);
+    assert!(!is_detector_route(&bad));
+    let routes = BTreeMap::from([(route.key(), route)]);
+    let binding = serde_json::to_value(PortableJobBinding::new(authored, routes).unwrap()).unwrap();
+    let job = store
+        .create_job_with_portable_binding(
+            CreateJob {
+                job_type: JobType::ImageAiAnalysis,
+                project_id: Some("p".into()),
+                project_name: None,
+                payload: json!({"analysisInputId":"in"}).as_object().unwrap().clone(),
+                requested_gpu: "cpu".into(),
+                source_job_id: None,
+                duplicate_of_job_id: None,
+                attempts: 1,
+                initial_status: None,
+            },
+            None,
+            None,
+            Some(&binding),
+        )
+        .unwrap();
+    let claim = |api_local| {
+        store
+            .claim_next_job_routed_with_portable_binding_authenticated(
+                "reused-local-id",
+                false,
+                PORTABLE_MODEL_BINDING_VERSION,
+                Some("cpu"),
+                Some(platform),
+                WorkerClaimProofs {
+                    dynamic_source: true,
+                    api_local,
+                },
+            )
+            .unwrap()
+            .0
+    };
+    assert!(claim(false).is_none());
+    assert_eq!(claim(true).unwrap().id, job.id);
 }

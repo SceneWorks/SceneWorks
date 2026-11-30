@@ -18605,6 +18605,66 @@
       }
     },
     {
+      "id": "image_ai_detector_pair",
+      "autoDownload": false,
+      "name": "AI Image Analysis",
+      "family": "image_ai_detector",
+      "type": "utility",
+      "capabilities": [],
+      "downloads": [
+        {
+          "provider": "huggingface",
+          "repo": "Thermostatic/community-forensics-frontier-detector-2026-08",
+          "revision": "16db135220b318d811b207db576d90368980b595",
+          "files": [
+            "community_forensics_frontier_fp16.onnx"
+          ],
+          "license": "MIT",
+          "expectedSizeBytes": 43778110,
+          "expectedSha256": "d75791ba2fa59146025d342cfaafa9ddeab24af117642a94f752ee4c1619375d",
+          "platforms": [
+            "macos",
+            "windows",
+            "linux"
+          ],
+          "estimatedSizeBytes": 43778110,
+          "footprint": {
+            "diskSizeBytes": 43778110
+          }
+        },
+        {
+          "provider": "huggingface",
+          "repo": "TensorFold/detectra-v1",
+          "revision": "2bbc31161daa46932e05ee6f96e7016ee817bbde",
+          "files": [
+            "model.onnx"
+          ],
+          "license": "MIT",
+          "expectedSizeBytes": 43684258,
+          "expectedSha256": "1414b9aafaa01a644ed706224973f09b53a1388282104409862df9893b1b962b",
+          "platforms": [
+            "macos",
+            "windows",
+            "linux"
+          ],
+          "estimatedSizeBytes": 43684258,
+          "footprint": {
+            "diskSizeBytes": 43684258
+          },
+          "coRequisite": true,
+          "componentId": "detectra"
+        }
+      ],
+      "paths": {
+        "model": "${HF_CACHE}/Thermostatic/community-forensics-frontier-detector-2026-08"
+      },
+      "licenseUrl": "https://huggingface.co/Thermostatic/community-forensics-frontier-detector-2026-08/blob/16db135220b318d811b207db576d90368980b595/README.md",
+      "ui": {
+        "label": "AI Image Analysis",
+        "description": "Two image detectors for offline analysis on the CPU. Install both weights together from Utility Models."
+      }
+    },
+    {
       // LAION CLAP (HTSAT-unfused) — semantic audio↔text embedder. Inference sc-12851: a candle
       // AudioEmbedder (candle-audio-clap) that loads config.json + tokenizer.json + pytorch_model.bin
       // from a passed-in snapshot DIR (LoadSpec::weights → WeightsSource::Dir) — NEVER self-resolved.

@@ -32,7 +32,6 @@ import { lazyInteraction, lazyScreen } from "./components/LazyScreen.jsx";
 import { AccessGate } from "./components/AccessGate.jsx";
 import { Logo } from "./components/Logo.jsx";
 import { StatusDot } from "./components/StatusDot.jsx";
-import { FullscreenPreview } from "./components/assetPanels.jsx";
 import { isLibraryAsset, terminalStatuses } from "./constants.js";
 import { isEditorJob } from "./jobTypes.js";
 
@@ -117,6 +116,12 @@ const LibraryScreen = lazyScreen(
   () => import("./screens/LibraryScreen.jsx"),
   "LibraryScreen",
   "Assets",
+);
+const FullscreenPreview = lazyInteraction(
+  () => import("./components/assetPanels.jsx"),
+  "FullscreenPreview",
+  "Asset preview",
+  { modal: true },
 );
 const ImageStudio = lazyScreen(
   () => import("./screens/ImageStudio.jsx"),
@@ -1354,10 +1359,13 @@ export function App() {
       return;
     }
     tauriInvoke("get_storage_setup")
-      .then((setup) => setSetupCompleted(Boolean(setup?.setupCompleted)))
+      .then((setup) => {
+        setSetupCompleted(Boolean(setup?.setupCompleted));
+        if (setup?.gpuSetupError) pushNotice("gpu-setup", setup.gpuSetupError);
+      })
       // Never block the app on a storage-state read failure; fall through to the studio.
       .catch(() => setSetupCompleted(true));
-  }, []);
+  }, [pushNotice]);
 
   useWebView2RepaintPump();
 

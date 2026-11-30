@@ -60,6 +60,9 @@ fn portable_challenge_capability(settings: &Settings) -> Option<String> {
 
 fn portable_worker_proof_extra(settings: &Settings) -> BTreeMap<String, Value> {
     let mut extra = BTreeMap::new();
+    if let Some(proof) = &settings.api_local_proof {
+        extra.insert("apiLocalProof".to_owned(), Value::String(proof.clone()));
+    }
     if let Some(key) = portable_challenge_capability(settings) {
         extra.insert("portableProofKey".to_owned(), Value::String(key));
     }
@@ -656,6 +659,7 @@ mod face_likeness;
 // against a SOURCE identity reference asset through the shared `face_likeness` scorer. Lives in
 // Character Studio Assets; routed as the `face_likeness_compare` job type.
 mod face_likeness_compare_jobs;
+mod image_ai_analysis;
 use face_likeness_compare_jobs::*;
 #[cfg(any(test, native_lane))]
 mod prompt_content_guard;
@@ -1148,8 +1152,8 @@ pub use settings::*;
 
 mod imports;
 pub use imports::*;
+pub mod image_analysis_model;
 mod load_progress;
-#[cfg(any(test, native_lane))]
 mod model_io;
 mod stream_supervision;
 #[cfg(any(test, native_lane))]
@@ -2126,11 +2130,24 @@ impl IdleHeartbeat {
     }
 }
 
+/// The API can admit a private image job during worker startup as long as its configured
+/// in-process loop will register this capability. Remote and download-only pools cannot.
+pub fn api_utility_supports_image_analysis(gpu_id: &str, utility_scope: Option<&str>) -> bool {
+    gpu::is_cpu_worker(gpu_id) && gpu::utility_job_scope(utility_scope) == gpu::UtilityJobScope::All
+}
+
 async fn register_worker(
     api: &ApiClient,
     settings: &Settings,
     gpu: &DiscoveredGpu,
 ) -> WorkerResult<WorkerSnapshot> {
+    let mut capabilities = worker_capabilities(gpu);
+    if settings.api_local_proof.is_some()
+        && gpu.id == "cpu"
+        && capabilities.contains(&WorkerCapability::FrameExtract)
+    {
+        capabilities.push(WorkerCapability::ImageAiAnalysis);
+    }
     api.post_json(
         "/api/v1/workers/register",
         &WorkerRegisterRequest {
@@ -2139,7 +2156,7 @@ async fn register_worker(
             platform: Some(std::env::consts::OS.to_owned()),
             portable_source_claims: Some(Vec::new()),
             gpu_name: Some(gpu.name.clone()),
-            capabilities: worker_capabilities(gpu),
+            capabilities,
             loaded_models: Vec::new(),
             utilization: gpu.utilization.clone(),
             extra: portable_worker_proof_extra(settings),

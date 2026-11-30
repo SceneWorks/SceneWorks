@@ -52,6 +52,10 @@ POST	/api/v1/projects	token
 GET	/api/v1/projects/:project_id	token
 HEAD	/api/v1/projects/:project_id	token
 POST	/api/v1/projects/:project_id/reindex	token
+POST	/api/v1/projects/:project_id/ai-analysis/jobs	token
+POST	/api/v1/projects/:project_id/ai-analysis/submissions/:request_id/cancel	token
+GET	/api/v1/projects/:project_id/ai-analysis/jobs/:job_id/diagnostics/:kind	token
+HEAD	/api/v1/projects/:project_id/ai-analysis/jobs/:job_id/diagnostics/:kind	token
 GET	/api/v1/projects/:project_id/assets	token
 HEAD	/api/v1/projects/:project_id/assets	token
 POST	/api/v1/projects/:project_id/assets	token

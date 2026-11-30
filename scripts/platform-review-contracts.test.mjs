@@ -3398,8 +3398,15 @@ test("macOS lanes lint every crate they ship, in the configuration they ship it"
   assert.match(manualNax, /python3\.12 -I scripts\/ci\/metal_execution_lock\.py --wait-seconds 2700 --/);
   assert.match(manualNax, /node scripts\/unit-hf-sandbox\.mjs -- cargo test -p sceneworks-worker --test nax_guard/);
   assert.doesNotMatch(manualNax, /--test nax_guard --no-run/);
-  assert.match(mlx, /inputs\.verification_profile == 'nax-kernel-guard'/);
-  assert.match(mlx, /uses: \.\/\.github\/workflows\/nax-kernel-validation\.yml/);
+  const naxCall = workflowJob(mlx, "nax-kernel-validation");
+  assert.match(naxCall, /github\.event_name == 'workflow_dispatch' &&.*inputs\.verification_profile == 'nax-kernel-guard'/);
+  assert.match(naxCall, /uses: \.\/\.github\/workflows\/nax-kernel-validation\.yml/);
+  const cvCall = workflowJob(manualNax, "cv");
+  assert.match(cvCall, /github\.event_name == 'workflow_dispatch' &&.*inputs\.suite == 'cv'/);
+  assert.match(cvCall, /uses: \.\/\.github\/workflows\/cv-provider-validation\.yml/);
+  for (const call of [naxCall, cvCall]) {
+    assert.match(call, /^    permissions:\n      contents: read\n      actions: read\n/m);
+  }
   // Running the command is only half of it — the lane must actually TRIGGER for the
   // crates it now lints. apps/rust-api carries the largest macOS-conditional surface
   // outside the worker and is not covered by the crate paths, so without this path entry the
@@ -4379,14 +4386,11 @@ test("dropping the PR path filter did not expose the self-hosted pools", async (
   );
 
   const desktop = await source(".github/workflows/desktop-windows.yml");
-  // package-windows is main + dispatch only. Before merge_group existed, `!= 'pull_request'`
-  // expressed that; it no longer does, and this job is the heavy candle/CUDA package on the
-  // `cuda` pool. It must exclude merge_group explicitly.
+  // Build on main pushes and fresh manual dispatches. Archive reuse only runs the startup witness.
   assert.match(
     desktop,
-    /if: \$\{\{ github\.event_name != 'pull_request' && github\.event_name != 'merge_group' \}\}/,
-    "package-windows must exclude merge_group explicitly, or every queued entry wakes the " +
-      "candle/CUDA packaging job on the self-hosted cuda pool.",
+    /^  package-windows:\n(?:    #[^\n]*\n)*    if: \$\{\{ github\.event_name == 'push' \|\| \(github\.event_name == 'workflow_dispatch' && inputs\.source_run_id == ''\) \}\}/m,
+    "package-windows must only wake the self-hosted CUDA pool for pushes and fresh manual packaging requests.",
   );
   // …and its cheap sibling must NOT skip on merge groups, or the required check passes vacuously.
   assert.match(
@@ -6251,8 +6255,8 @@ test("hosted parity Rust keeps lean profiles and cache restores compatible witho
     assert.match(candidate, /run: cargo fetch --locked/);
     assert.match(candidate, /run: bash scripts\/ensure-ci-ffmpeg\.sh/);
     assert.match(candidate, /run: node scripts\/unit-hf-sandbox\.mjs -- npm run rust:check/);
-    assert.match(candidate, /run: python -m pytest -q -m e2e --strict-markers/);
-    assert.match(candidate, /run: python -m pytest -q -m parity --strict-markers/);
+    assert.match(candidate, /run: python -m pytest -q tests\/ -m e2e --strict-markers/);
+    assert.match(candidate, /run: python -m pytest -q tests\/ -m parity --strict-markers/);
     return settings;
   }
   const settings = validate(job);

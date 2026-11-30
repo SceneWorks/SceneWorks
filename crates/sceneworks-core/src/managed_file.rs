@@ -91,6 +91,26 @@ impl ManagedFileIdentity {
             })
     }
 
+    /// Verify an installed single-file snapshot, including cache-only restores. A receipt cannot
+    /// authorize a different revision or a link escaping this source repository's blob directory.
+    pub fn verify_installed(&self, data_dir: &Path) -> Result<SourceVerification, String> {
+        use crate::model_artifacts::{confine_artifact_path, ArtifactSourceLibrary};
+        let library =
+            ArtifactSourceLibrary::new(crate::hf_home::huggingface_hub_cache_dir(data_dir))
+                .map_err(|error| error.to_string())?;
+        let repo_root = library
+            .repository_root(&self.repo)
+            .map_err(|error| error.to_string())?;
+        let repo_root = confine_artifact_path(&repo_root, &[library.root().to_path_buf()])
+            .map_err(|error| error.to_string())?;
+        let (_, snapshot) = library
+            .discover_snapshot(&self.repo, Some(&self.revision))
+            .map_err(|error| error.to_string())?;
+        let file = confine_artifact_path(&snapshot.join(&self.file), &[repo_root])
+            .map_err(|error| error.to_string())?;
+        self.verify(&VerifiedSourceCache::for_data_dir(data_dir), &file)
+    }
+
     pub fn reconcile(&self, payload: &Map<String, Value>) -> Result<(), String> {
         if payload.get("repo").and_then(Value::as_str) != Some(&self.repo)
             || payload.get("revision").and_then(Value::as_str) != Some(&self.revision)

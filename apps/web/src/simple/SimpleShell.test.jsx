@@ -790,6 +790,27 @@ describe("SimpleShell", () => {
       });
     }
 
+    it("favorites and trashes the visible variant of a folded gallery tile", async () => {
+      const original = { ...gallery[0], status: { favorite: true } };
+      const upscaled = { ...gallery[1], extra: { upscaledFromAssetId: original.id } };
+      const context = baseContext({ assets: [original, upscaled, gallery[2]] });
+      await renderShell(root, context);
+      await click(navButton(container, "Assets"));
+      await click(container.querySelector(`.su-asset[title="${upscaled.displayName}"]`));
+      const preview = container.querySelector(".su-preview");
+      expect(buttonWithText(preview, "Favorite")).toBeDefined();
+      const position = preview.querySelector(".su-preview-position").textContent;
+
+      await click(buttonWithText(preview, "Original"));
+      expect(previewName()).toBe(original.displayName);
+      expect(preview.querySelector(".su-preview-position").textContent).toBe(position);
+      await click(buttonWithText(preview, "Favorited"));
+      expect(context.updateAssetStatus).toHaveBeenCalledExactlyOnceWith(original, { favorite: false });
+      await click(buttonWithText(preview, "Delete"));
+      expect(context.deleteAsset).toHaveBeenCalledExactlyOnceWith(original);
+      expect(container.querySelector(".su-preview")).toBeNull();
+    });
+
     it("steps through the grid it was opened from with buttons, disabled at the ends", async () => {
       await renderShell(root, baseContext({ assets: gallery }));
       await click(navButton(container, "Assets"));

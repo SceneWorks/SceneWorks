@@ -1,0 +1,52 @@
+{
+  "schema_version": 1,
+  "susy": {
+    "repository": "HPAI-BSC/SuSy",
+    "revision": "78b4dabc543efb84384aa5605f93063c2d1b45fe",
+    "license": "Apache-2.0",
+    "file": "SuSy.pt",
+    "bytes": 50810392,
+    "sha256": "fa10fae300ee2742c7a373b6c3332c2595b461954b8f5616d2d382ef2751020e"
+  },
+  "authentilens": {
+    "repository": "iamgarvit/authentilens-weights",
+    "revision": "f6cbed5c90a5b2a1f7919a1794ae50d1228ad0eb",
+    "license": "MIT",
+    "file": "segmentation/deeplabv3plus/best_model.pth",
+    "bytes": 107067276,
+    "sha256": "574b34efa947905899f024cf5010a674ce45aa15e3fde63f58e56704ef97a13f"
+  },
+  "magicbrush": {
+    "repository": "osunlp/MagicBrush",
+    "revision": "6c254560879df7851233ea0fd2ae2a62764d0ef2",
+    "license": "CC-BY-4.0",
+    "generator": "DALL-E 2",
+    "split": "test",
+    "files": [
+      {"file": "data/test-00000-of-00006.parquet", "bytes": 522089065, "sha256": "4577b86a01317a20f11131a8c0367df868bcae88d95ed65281aa0054afeda556"},
+      {"file": "data/test-00001-of-00006.parquet", "bytes": 521861327, "sha256": "cf933c752394100e66b98a11bd74658c262f7b1efad6caa19bfc66217abb9b38"},
+      {"file": "data/test-00002-of-00006.parquet", "bytes": 514796023, "sha256": "bd5ac8d1bbd3d6a36853d063040c63b2b476e4a4b6dd4a9f0b04dd6dce60e99a"},
+      {"file": "data/test-00003-of-00006.parquet", "bytes": 514556677, "sha256": "f34c21b85d842ae6b3f5fbe83b06fcfb1165423528b86c3999ff2ce25458c4c4"},
+      {"file": "data/test-00004-of-00006.parquet", "bytes": 508121604, "sha256": "d7183c4dfdb28108f6896e342b3da8405f1867d6eae3ce45df6e4edbd88a17ad"},
+      {"file": "data/test-00005-of-00006.parquet", "bytes": 488914754, "sha256": "43dd716ac10c5884e8a301457ff86a62180d77d76427b26fdd6b55815730aeb1"}
+    ]
+  },
+  "susy_source_index": {
+    "repository": "HPAI-BSC/SuSy-Dataset",
+    "revision": "eab3719e560d0f98c61616d3b6c35588426a17fa",
+    "file": "susy_dataset.json",
+    "bytes": 868431,
+    "sha256": "07237cb4a41abd5c0838a3bc782a5094057cb33f714bf368de8cfb97f12325f4",
+    "purpose": "Extract public COCO source identifiers for overlap exclusion only"
+  },
+  "tgif": {
+    "repository": "IDLabMedia/tgif-dataset",
+    "revision": "fc5c557bd1a2d49a5dabc3676a54cfc44798f4ea",
+    "license": "CC-BY-SA-4.0",
+    "files": [
+      {"file": "metadata/orig_training.csv", "bytes": 558034, "sha256": "6952597fe883f5907f5dd91ef0f1fea34b86f29efe0de3f51ef4e3b3f33dd05f"},
+      {"file": "metadata/orig_validation.csv", "bytes": 78357, "sha256": "4d87de4ad7ab24ae7bbb4a911f83aa98657785281aa706d1ae50581ddd8c8acf"},
+      {"file": "metadata/orig_testing.csv", "bytes": 78572, "sha256": "7fbc74f0a0f5416f7a4ea66ab943ae81530bcf3f4d716dee6cb5860aaacf1f4b"}
+    ]
+  }
+}

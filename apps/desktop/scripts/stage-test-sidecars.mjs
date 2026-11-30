@@ -22,7 +22,7 @@ const exe = triple.includes("windows") ? ".exe" : "";
 const binariesDir = join(desktopDir, "binaries");
 mkdirSync(binariesDir, { recursive: true });
 
-for (const name of ["sceneworks-api"]) {
+for (const name of ["sceneworks-api", "sceneworks-api-candle"]) {
   const path = join(binariesDir, `${name}-${triple}${exe}`);
   writeFileSync(
     path,
@@ -32,6 +32,13 @@ for (const name of ["sceneworks-api"]) {
     chmodSync(path, 0o755);
   }
   console.log(`stage-test-sidecars: staged ${path}`);
+}
+
+if (triple.includes("windows")) {
+  const redistDir = join(binariesDir, "msvc-runtime");
+  mkdirSync(redistDir, { recursive: true });
+  // Packaging replaces this exact file with the official Visual C++ runtime.
+  writeFileSync(join(redistDir, "msvcp140.dll"), "SceneWorks build-script test placeholder.\n");
 }
 
 // Only the bundled resource dirs (tauri.conf.json `bundle.resources`) need a

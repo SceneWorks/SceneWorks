@@ -614,6 +614,7 @@ fn lifecycle(job: JobType) -> Result<(&'static str, &'static str, &'static str),
         ModelImport | LoraImport | ModelConvert => {
             ("import/conversion", "model/adapter-metadata", "APP-6")
         }
+        ImageAiAnalysis => ("vision-utility", "score+png-diagnostics", "APP-6"),
         DatasetParquetImport => ("io", "dataset-items", "APP-6"),
         FrameExtract => ("media-utility", "image-assets", "APP-6"),
         TimelineExport => ("media-utility", "video", "APP-6"),

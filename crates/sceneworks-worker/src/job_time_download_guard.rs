@@ -649,6 +649,13 @@ const CACHE_DESTINATIONS: &[(&str, &str, &str, CacheRole)] = &[
         "trusted-pinned-files",
         CacheRole::Runtime,
     ),
+    // Ownership-aware sweep of staged originals and derived image-analysis diagnostic PNGs.
+    (
+        "rust-api",
+        "image_ai_analysis.rs",
+        "image-ai-analysis",
+        CacheRole::Scratch,
+    ),
     // Upload-sweep helpers that forward a subdir parameter.
     (
         "rust-api",
@@ -673,6 +680,13 @@ const CACHE_DESTINATIONS: &[(&str, &str, &str, CacheRole)] = &[
     // ---- crates/sceneworks-core/src -----------------------------------------------------------
     // Constructs `<data_dir>/cache` itself; no destination inside it.
     ("core", "app_paths.rs", "<cache-root>", CacheRole::CacheRoot),
+    // Private image-analysis attachments: staged originals and derived diagnostic PNGs.
+    (
+        "core",
+        "image_ai_analysis.rs",
+        "image-ai-analysis",
+        CacheRole::Scratch,
+    ),
     // The app-managed Hugging Face hub cache — the destination epic 17625 migrates everything ONTO.
     ("core", "hf_home.rs", "huggingface", CacheRole::HfCache),
     (
@@ -729,6 +743,7 @@ const PARAMETERIZED_CACHE_HELPERS: &[(&str, usize)] = &[
     // Shared API staging and its ordered-image wrapper retain the subdir at argument index 2.
     ("stage_upload", 2),
     ("stage_image_sources", 2),
+    ("sweep_stale_upload_entries", 1),
     ("sweep_stale_uploads", 1),
     ("sweep_stale_uploads_cancellable", 1),
     ("sweep_stale_uploads_retaining", 1),

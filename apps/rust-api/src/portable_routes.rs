@@ -977,6 +977,9 @@ pub(crate) fn eligible_portable_routes_resolved(
         }
         return Ok(routes);
     }
+    if *job_type == JobType::ImageAiAnalysis {
+        return Ok(vec![("cpu".to_owned(), std::env::consts::OS.to_owned())]);
+    }
     if NON_GPU_JOB_TYPES.contains(&job_type.as_str()) {
         return Ok(["macos", "linux", "windows"]
             .into_iter()

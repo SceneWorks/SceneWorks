@@ -18,6 +18,9 @@ pub struct Settings {
     pub worker_id: String,
     pub gpu_id: String,
     pub is_child_worker: bool,
+    // Passed directly by the API process after it supplies its own loopback address and data root.
+    // Never accepted from worker environment/config, never included in Debug.
+    pub(crate) api_local_proof: Option<String>,
     pub poll_seconds: u64,
     pub heartbeat_seconds: u64,
     pub shutdown_timeout_seconds: u64,
@@ -72,6 +75,18 @@ pub struct Settings {
 }
 
 impl Settings {
+    pub fn for_api_utility(
+        port: u16,
+        data_dir: PathBuf,
+        proof: String,
+    ) -> crate::WorkerResult<Self> {
+        let mut settings = Self::try_from_env()?;
+        settings.api_url = format!("http://127.0.0.1:{port}");
+        settings.data_dir = data_dir;
+        settings.api_local_proof = Some(proof);
+        Ok(settings)
+    }
+
     pub(crate) fn verified_revision_source(
         &self,
         model_id: &str,
@@ -188,6 +203,7 @@ impl Settings {
             gpu_memory_limit_bytes: 0,
             verified_plan_layers: None,
             verified_revision_sources: Vec::new(),
+            api_local_proof: None,
         }
     }
 
@@ -228,6 +244,7 @@ impl Settings {
             gpu_memory_limit_bytes: 0,
             verified_plan_layers: None,
             verified_revision_sources: Vec::new(),
+            api_local_proof: None,
         }
     }
 
@@ -304,6 +321,7 @@ impl Settings {
             gpu_memory_limit_bytes: env_u64_any(&["SCENEWORKS_GPU_MEMORY_LIMIT_BYTES"], 0)?,
             verified_plan_layers: None,
             verified_revision_sources: Vec::new(),
+            api_local_proof: None,
             external_model_roots: sceneworks_core::external_roots::external_model_roots_from_env(),
         })
     }

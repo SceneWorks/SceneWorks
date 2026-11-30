@@ -57,12 +57,12 @@ test("pre-tag sidecars are unsigned and source-bound; tag jobs verify before sig
   const windowsPrep = job(prep, "windows"), linuxPrep = job(prep, "linux");
   assert.match(windowsPrep, /runs-on: \[self-hosted, Windows, X64, cuda\]/);
   assert.match(windowsPrep, /build-sidecar\.mjs/);
-  assert.match(windowsPrep, /seal windows/);
+  assert.match(windowsPrep, /seal windows apps\/desktop\/binaries\/sceneworks-api-candle-x86_64-pc-windows-msvc\.exe/);
   assert.ok(windowsPrep.indexOf("seal windows") < windowsPrep.indexOf("verify windows"));
   assert.match(linuxPrep, /runs-on: ubuntu-22\.04/);
   assert.ok(linuxPrep.indexOf("select-linux-flash-cache.mjs") < linuxPrep.indexOf("cache-directories:"));
   assert.ok(linuxPrep.indexOf("cache-directories:") < linuxPrep.indexOf("build-sidecar.mjs"));
-  assert.match(linuxPrep, /seal linux/);
+  assert.match(linuxPrep, /seal linux apps\/desktop\/binaries\/sceneworks-api-candle-x86_64-unknown-linux-gnu/);
   assert.ok(linuxPrep.indexOf("seal linux") < linuxPrep.indexOf("verify linux"));
   for (const platform of ["windows", "linux"]) {
     const packaging = job(release, platform);
@@ -73,6 +73,11 @@ test("pre-tag sidecars are unsigned and source-bound; tag jobs verify before sig
     assert.doesNotMatch(packaging, /cargo build -p sceneworks-rust-api/);
   }
   assert.match(builder, /await verifyReleaseSidecar\(/);
-  assert.match(builder, /const src = prebuiltBinary \?\?/);
+  const stageCandle = 'stageSidecar(prebuiltBinary ?? builtBinary, "sceneworks-api-candle")';
+  const buildPortable = 'run(npmCmd, ["run", "api:build:embedded"]';
+  const stagePortable = 'stageSidecar(builtBinary, "sceneworks-api")';
+  assert.ok(builder.includes(stageCandle));
+  assert.ok(builder.indexOf(stageCandle) < builder.indexOf(buildPortable));
+  assert.ok(builder.indexOf(buildPortable) < builder.indexOf(stagePortable));
   assert.match(job(release, "linux"), /--max-entry-bytes 1610612736/);
 });

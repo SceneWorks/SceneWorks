@@ -6800,6 +6800,50 @@
       ]
     },
     {
+      "key": "TensorFold/detectra-v1@2bbc31161daa46932e05ee6f96e7016ee817bbde",
+      "repo": "TensorFold/detectra-v1",
+      "revision": "2bbc31161daa46932e05ee6f96e7016ee817bbde",
+      "resolvedSha": "2bbc31161daa46932e05ee6f96e7016ee817bbde",
+      "servedRepo": "TensorFold/detectra-v1",
+      "gated": false,
+      "files": [
+        ".gitattributes",
+        "README.md",
+        "model.onnx",
+        "model.safetensors"
+      ]
+    },
+    {
+      "key": "Thermostatic/community-forensics-frontier-detector-2026-08@16db135220b318d811b207db576d90368980b595",
+      "repo": "Thermostatic/community-forensics-frontier-detector-2026-08",
+      "revision": "16db135220b318d811b207db576d90368980b595",
+      "resolvedSha": "16db135220b318d811b207db576d90368980b595",
+      "servedRepo": "Thermostatic/community-forensics-frontier-detector-2026-08",
+      "gated": false,
+      "files": [
+        ".gitattributes",
+        "README.md",
+        "calibrator.json",
+        "community_forensics_frontier_fp16.onnx",
+        "config.json",
+        "configs/redteam.yaml",
+        "metadata/canary_summary.json",
+        "metadata/data_audit.json",
+        "metadata/dataset_composition.json",
+        "metadata/original_comparison.json",
+        "metadata/preparation.json",
+        "metadata/ranking.json",
+        "metadata/training.json",
+        "metadata/training_recipe.json",
+        "model.safetensors",
+        "reports/final_report.json",
+        "reports/final_report.md",
+        "reports/redteam_report.json",
+        "reports/redteam_report.md",
+        "scripts/run_final_commfor.sh"
+      ]
+    },
+    {
       "key": "Veda-Sparse/Minimax-H3-T2VA-Veda-8NFE-600Step-Preview@9a1fd3a41b4a754a7886e64e82edbddf599fd1bd",
       "repo": "Veda-Sparse/Minimax-H3-T2VA-Veda-8NFE-600Step-Preview",
       "revision": "9a1fd3a41b4a754a7886e64e82edbddf599fd1bd",

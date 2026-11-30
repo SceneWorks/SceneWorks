@@ -4976,7 +4976,8 @@ fn job_requires_typed_model_source(job_type: &JobType) -> bool {
         | JobType::DatasetParquetImport
         | JobType::ModelImport
         | JobType::LoraImport => false,
-        JobType::ImageGenerate
+        JobType::ImageAiAnalysis
+        | JobType::ImageGenerate
         | JobType::ImageEdit
         | JobType::ImageVqa
         | JobType::ImageInterleave

@@ -1394,6 +1394,9 @@ jobs:
   nax-kernel-validation:
     if: ${{ github.event_name == 'workflow_dispatch' && github.repository == 'SceneWorks/SceneWorks' && inputs.verification_profile == 'nax-kernel-guard' && !inputs.run_moss_native_validation && !inputs.hosted_only && !inputs.run_memory_calibration && !inputs.run_five_rung_reference && !inputs.provision_qwen_snapshot && !inputs.provision_z_image_snapshot }}
     uses: ./.github/workflows/nax-kernel-validation.yml
+    permissions:
+      contents: read
+      actions: read
     with:
       source_sha: ${{ inputs.source_sha }}
       mac_go: ${{ inputs.mac_go }}

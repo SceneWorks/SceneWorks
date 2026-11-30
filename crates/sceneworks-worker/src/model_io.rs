@@ -58,13 +58,20 @@ fn read_weights(path: &Path) -> WorkerResult<Vec<u8>> {
     read_ranges(path, std::slice::from_ref(&(0..length)))
 }
 
-#[cfg(native_lane)]
+#[derive(Clone, Copy)]
+pub(crate) enum OnnxStorage {
+    SingleFile,
+    #[cfg(any(native_lane, test))]
+    ExternalDataAllowed,
+}
+
 pub(crate) fn ort_session(
     mut builder: ort::session::builder::SessionBuilder,
     path: &Path,
+    storage: OnnxStorage,
 ) -> WorkerResult<ort::session::Session> {
     let mut model = read_weights(path)?;
-    for (name, bytes) in external_buffers(path, &mut model)? {
+    for (name, bytes) in external_buffers(path, &mut model, storage)? {
         builder = builder
             .with_external_initializer_file_in_memory(&name, bytes.into())
             .map_err(|error| WorkerError::Engine(format!("onnxruntime: {error}")))?;
@@ -85,14 +92,28 @@ struct External {
     embed: Option<Range<usize>>,
 }
 
-fn external_buffers(path: &Path, model: &mut Vec<u8>) -> WorkerResult<Vec<(String, Vec<u8>)>> {
+fn external_buffers(
+    path: &Path,
+    model: &mut Vec<u8>,
+    storage: OnnxStorage,
+) -> WorkerResult<Vec<(String, Vec<u8>)>> {
     // ORT itself selects FlatBuffer models by this standard file identifier. Do not feed an
     // optimized ORT buffer to the ONNX protobuf walker; its embedded bytes are already read.
     if model.get(4..8) == Some(b"ORTM") {
+        if matches!(storage, OnnxStorage::SingleFile) {
+            return Err(WorkerError::Engine(
+                "expected a single-file ONNX graph, found ORT format".into(),
+            ));
+        }
         return Ok(Vec::new());
     }
     let mut references = Vec::new();
     visit(model, 0, Kind::Model, 0, &mut references)?;
+    if matches!(storage, OnnxStorage::SingleFile) && !references.is_empty() {
+        return Err(WorkerError::Engine(
+            "expected a single-file ONNX graph, found external tensor data".into(),
+        ));
+    }
     let mut files: BTreeMap<String, Vec<External>> = BTreeMap::new();
     for reference in references {
         files
@@ -609,7 +630,8 @@ mod tests {
         let mut model = field(7, &graph);
         let original = model.clone();
         std::fs::write(&path, &model).unwrap();
-        let buffers = external_buffers(&path, &mut model).unwrap();
+        let buffers =
+            external_buffers(&path, &mut model, OnnxStorage::ExternalDataAllowed).unwrap();
         assert_eq!(buffers.len(), 1);
         assert_eq!(buffers[0].1, [vec![9; 24], vec![7; 16]].concat());
         let patched = refs(&model);
@@ -659,18 +681,47 @@ mod tests {
         .concat();
         let mut bytes = model(&[tensor]);
         model_file.write_all(&bytes).unwrap();
-        let buffers = external_buffers(&model_name, &mut bytes).unwrap();
+        let buffers =
+            external_buffers(&model_name, &mut bytes, OnnxStorage::ExternalDataAllowed).unwrap();
         assert_eq!(buffers, vec![(weights_name, vec![17, 18, 19, 20])]);
         assert_eq!(refs(&bytes)[0].offset, 0);
+    }
+
+    #[test]
+    fn image_analysis_requires_single_file_onnx_before_loading_external_bytes() {
+        let directory = tempfile::tempdir().unwrap();
+        let path = directory.path().join("model.onnx");
+        let mut graph = model(&[ext("weights", 0, 1, true)]);
+        // A missing, installed or repaired sidecar cannot become untracked
+        // state in a resident classifier keyed by the graph's fingerprint.
+        for replacement in [None, Some([0; 4]), Some([1; 4])] {
+            if let Some(bytes) = replacement {
+                std::fs::write(directory.path().join("weights.bin"), bytes).unwrap();
+            }
+            let error = external_buffers(&path, &mut graph, OnnxStorage::SingleFile).unwrap_err();
+            assert!(error.to_string().contains("found external tensor data"));
+        }
+        assert!(
+            external_buffers(&path, &mut model(&[]), OnnxStorage::SingleFile)
+                .unwrap()
+                .is_empty()
+        );
+        assert!(
+            external_buffers(&path, &mut b"0000ORTM".to_vec(), OnnxStorage::SingleFile).is_err()
+        );
     }
 
     #[test]
     fn optimized_ort_buffers_bypass_the_onnx_metadata_walker_unchanged() {
         let mut bytes = b"\x08\x00\x00\x00ORTMopaque-flatbuffer".to_vec();
         let original = bytes.clone();
-        assert!(external_buffers(Path::new("unused.ort"), &mut bytes)
-            .unwrap()
-            .is_empty());
+        assert!(external_buffers(
+            Path::new("unused.ort"),
+            &mut bytes,
+            OnnxStorage::ExternalDataAllowed
+        )
+        .unwrap()
+        .is_empty());
         assert_eq!(bytes, original);
     }
 
@@ -697,12 +748,12 @@ mod tests {
         let mut graph = model(&[ext("x", 0, 1, true)]);
         std::fs::write(&path, &graph).unwrap();
         assert!(
-            external_buffers(&path, &mut graph).is_err(),
+            external_buffers(&path, &mut graph, OnnxStorage::ExternalDataAllowed).is_err(),
             "missing source"
         );
         std::fs::write(dir.path().join("weights.bin"), [1, 2]).unwrap();
         assert!(
-            external_buffers(&path, &mut graph).is_err(),
+            external_buffers(&path, &mut graph, OnnxStorage::ExternalDataAllowed).is_err(),
             "truncated source"
         );
     }
@@ -734,7 +785,8 @@ mod tests {
         let wrap = |tensor: &[u8]| field(7, &field(1, &field(5, &field(6, &field(5, tensor)))));
         let mut model = wrap(&tensor);
         std::fs::write(&path, &model).unwrap();
-        let buffers = external_buffers(&path, &mut model).unwrap();
+        let buffers =
+            external_buffers(&path, &mut model, OnnxStorage::ExternalDataAllowed).unwrap();
         let expected = [
             integer(1, 4),
             integer(2, 1),
@@ -832,7 +884,7 @@ mod tests {
             .unwrap()
             .with_execution_providers([ort::ep::CPU::default().build().error_on_failure()])
             .unwrap();
-        let mut session = ort_session(builder, &path).unwrap();
+        let mut session = ort_session(builder, &path, OnnxStorage::ExternalDataAllowed).unwrap();
         assert_eq!(session.outputs().len(), 4);
         let condition = ort::value::Tensor::from_array((Vec::<usize>::new(), vec![true])).unwrap();
         let output = session.run(ort::inputs!["condition" => condition]).unwrap();

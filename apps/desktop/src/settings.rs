@@ -1162,16 +1162,17 @@ pub struct StorageSetup {
     hf_home_from_environment: bool,
     storage_configured: bool,
     setup_completed: bool,
+    gpu_setup_error: Option<String>,
 }
 
 #[tauri::command]
-pub async fn get_storage_setup() -> Result<StorageSetup, String> {
-    tauri::async_runtime::spawn_blocking(get_storage_setup_blocking)
+pub async fn get_storage_setup(app: AppHandle) -> Result<StorageSetup, String> {
+    tauri::async_runtime::spawn_blocking(move || get_storage_setup_blocking(&app))
         .await
         .expect("desktop command task panicked")
 }
 
-fn get_storage_setup_blocking() -> Result<StorageSetup, String> {
+fn get_storage_setup_blocking(app: &AppHandle) -> Result<StorageSetup, String> {
     let settings = read_settings_at(&settings_path())?;
     let (hf_home_active, hf_home_from_environment) = huggingface_home_selection();
     Ok(StorageSetup {
@@ -1183,6 +1184,8 @@ fn get_storage_setup_blocking() -> Result<StorageSetup, String> {
         hf_home_from_environment,
         storage_configured: settings.storage_configured,
         setup_completed: settings.setup_completed,
+        gpu_setup_error: crate::setup::gpu_setup_error(app)
+            .map(|error| format!("GPU features unavailable. {error}")),
     })
 }
 

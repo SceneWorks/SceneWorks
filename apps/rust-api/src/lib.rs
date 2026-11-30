@@ -322,6 +322,7 @@ use prompts::create_prompt_refine_job;
 // On-demand "compare image to another" likeness tool (epic 4406, sc-4415): enqueues a
 // `face_likeness_compare` job scoring a candidate asset against a source identity reference asset.
 mod face_likeness;
+mod image_ai_analysis;
 use face_likeness::create_face_likeness_compare_job;
 // Iris-3B monocular depth (sc-25682): the typed `image_depth` route behind the Image Editor and
 // Library depth actions.
@@ -674,21 +675,25 @@ pub fn api_runtime() -> std::io::Result<tokio::runtime::Runtime> {
         .build()
 }
 
-/// Run this binary as a standalone worker process instead of the HTTP API.
 /// One-shot GPU preflight (sc-8411 Metal, sc-16247 CUDA). Dispatched from `main` when
 /// `SCENEWORKS_GPU_CHECK=1`: a probe that the desktop spawns at startup. Reuses this
 /// binary because it already links the GPU backends (the desktop crate does not), and
 /// runs the probe in the SAME process/spawn context the real worker uses, so it
 /// faithfully predicts whether the worker can acquire a GPU. `Ok(())` when usable;
-/// `Err(message)` is the user-facing reason the desktop relays onto the setup screen.
+/// A failure carries the reason shown in the desktop workspace.
 ///
 /// Exactly one of the two probes is ever live in a given build: `metal_preflight` is a
-/// no-op off-Mac, and `cuda_preflight` is a no-op on macOS and on any off-Mac build
-/// without `backend-candle`. Calling both keeps this dispatch platform-agnostic — the
-/// desktop decides *whether* to spawn the probe, not which one runs.
+/// no-op off-Mac, and `cuda_preflight` is a no-op on macOS. A portable build
+/// reports that it has no GPU worker.
 pub fn gpu_check() -> Result<(), GpuCheckFailure> {
+    if !cfg!(any(target_os = "macos", feature = "backend-candle")) {
+        return Err(GpuCheckFailure {
+            message: "This SceneWorks build does not include a GPU worker.".to_owned(),
+            blocking: true,
+        });
+    }
     if let Err(message) = sceneworks_worker::metal_preflight() {
-        // Metal's contract is unchanged from sc-8411: any failure blocks startup.
+        // Any failure stops the Metal worker from starting.
         return Err(GpuCheckFailure {
             message,
             blocking: true,
@@ -700,12 +705,12 @@ pub fn gpu_check() -> Result<(), GpuCheckFailure> {
     })
 }
 
-/// A failed [`gpu_check`], plus whether it should stop the app from starting.
+/// A failed [`gpu_check`], plus whether the GPU worker should stay disabled.
 ///
 /// `blocking` is the whole reason this isn't a bare `String`. The desktop can't make the call
 /// itself — it doesn't link the worker crate and so has no access to the CUDA error table — and
-/// getting it wrong is asymmetric: over-blocking locks the user out of the entire application
-/// over what may be a transient GPU state, while under-blocking costs one failed job that now
+/// getting it wrong is asymmetric: over-blocking disables GPU work after what may be a
+/// transient failure, while under-blocking costs one failed job that now
 /// carries an actionable message anyway. See `sceneworks_worker::cuda_failure_is_blocking`.
 /// Crosses the process boundary as an exit code (see `main.rs`), the message on stdout.
 pub struct GpuCheckFailure {
@@ -729,9 +734,11 @@ async fn spawn_inprocess_utility_worker(
     port: u16,
     data_dir: PathBuf,
 ) -> Result<InProcessUtilityWorker, sceneworks_worker::WorkerError> {
-    let mut worker_settings = sceneworks_worker::Settings::try_from_env()?;
-    worker_settings.api_url = format!("http://127.0.0.1:{port}");
-    worker_settings.data_dir = data_dir;
+    let mut worker_settings = sceneworks_worker::Settings::for_api_utility(
+        port,
+        data_dir,
+        workers::api_local_proof().to_owned(),
+    )?;
     worker_settings.gpu_id =
         inprocess_worker_gpu_id(std::env::var("SCENEWORKS_RUST_WORKER_GPU_ID").ok());
     // This API process is the top-level owner of the in-process utility loops, which deliberately
@@ -1053,92 +1060,13 @@ fn sweep_stale_uploads_retaining(
     should_continue: impl Fn() -> bool,
     retained: &[PathBuf],
 ) -> std::io::Result<usize> {
-    let upload_root = data_dir.join("cache").join(subdir);
-    let entries = match std::fs::read_dir(upload_root) {
-        Ok(entries) => entries,
-        Err(error) if error.kind() == std::io::ErrorKind::NotFound => return Ok(0),
-        Err(error) => return Err(error),
-    };
-    let mut removed = 0usize;
-    for entry in entries {
-        if !should_continue() {
-            break;
-        }
-        let entry = match entry {
-            Ok(entry) => entry,
-            Err(error) => {
-                tracing::warn!(
-                    event = "stale_upload_entry_read_failed",
-                    sweep = subdir,
-                    error = %error,
-                    "could not read a stale-upload dir entry; skipping it"
-                );
-                continue;
-            }
-        };
-        if !entry.file_name().to_string_lossy().starts_with("upload-") {
-            continue;
-        }
-        if entry
-            .path()
-            .canonicalize()
-            .is_ok_and(|path| retained.iter().any(|source| source.starts_with(&path)))
-        {
-            continue;
-        }
-        if !should_continue() {
-            break;
-        }
-        let is_dir = match entry.file_type() {
-            Ok(file_type) => file_type.is_dir(),
-            Err(error) => {
-                tracing::warn!(
-                    event = "stale_upload_stat_failed",
-                    sweep = subdir,
-                    error = %error,
-                    "could not stat a stale-upload entry; skipping it"
-                );
-                continue;
-            }
-        };
-        if !should_continue() {
-            break;
-        }
-        let modified = match entry.metadata() {
-            Ok(metadata) => metadata.modified().unwrap_or(UNIX_EPOCH),
-            Err(error) => {
-                tracing::warn!(
-                    event = "stale_upload_stat_failed",
-                    sweep = subdir,
-                    error = %error,
-                    "could not read a stale-upload entry's mtime; skipping it"
-                );
-                continue;
-            }
-        };
-        if modified <= cutoff && should_continue() {
-            let path = entry.path();
-            let removal = if is_dir {
-                std::fs::remove_dir_all(&path)
-            } else {
-                std::fs::remove_file(&path)
-            };
-            match removal {
-                Ok(()) => removed += 1,
-                Err(error) => {
-                    // Best-effort: one locked/permission-denied temp must not block
-                    // reclaiming the rest of the stale entries in this sweep.
-                    tracing::warn!(
-                        event = "stale_upload_remove_failed",
-                        sweep = subdir,
-                        error = %error,
-                        "could not remove a stale upload entry; leaving it and continuing"
-                    );
-                }
-            }
-        }
-    }
-    Ok(removed)
+    uploads::sweep_stale_upload_entries(data_dir, subdir, cutoff, should_continue, |entry| {
+        !retained.is_empty()
+            && entry
+                .path()
+                .canonicalize()
+                .is_ok_and(|path| retained.iter().any(|source| source.starts_with(&path)))
+    })
 }
 
 /// Log (but never fail on) a startup directory-creation error. sc-8882 (F-080): the
@@ -1466,6 +1394,15 @@ fn create_app_with_state_mode(
         (jobs_store, interrupted_jobs_on_startup)
     };
     if !defer_upload_sweeps {
+        warn_on_sweep_err(
+            "image analysis",
+            image_ai_analysis::sweep(
+                &settings.data_dir,
+                &jobs_store,
+                SystemTime::now() - Duration::from_secs(STALE_UPLOAD_SECONDS),
+                || true,
+            ),
+        );
         warn_on_sweep_err(
             "model",
             sweep_stale_model_uploads(

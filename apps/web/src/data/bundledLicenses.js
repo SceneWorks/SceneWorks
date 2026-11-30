@@ -6,6 +6,7 @@
 // JSON, and license text as emitted local assets rather than keeping a second copy
 // here. The Licenses screen loads a selected notice on demand, so the corpus cannot
 // drift from what ships and does not inflate the application JavaScript.
+import imageAnalysisNotice from "../../../desktop/licenses/image-ai-analysis/NOTICE.txt?url&no-inline";
 import manifest from "../../../desktop/licenses/manifest.json";
 import ffmpegNotice from "../../../desktop/licenses/ffmpeg/NOTICE.txt?url&no-inline";
 import ffmpegGpl from "../../../desktop/licenses/ffmpeg/COPYING.GPLv3?url&no-inline";
@@ -251,6 +252,7 @@ const DOCUMENT_URL = {
   "mmaudio-apple-amlr": mmaudioAppleAmlr,
   "mmaudio-bigvgan-mit": mmaudioBigvganMit,
   "whisper-base-apache": whisperBaseApache,
+  "image-ai-analysis-notice": imageAnalysisNotice,
   "clap-htsat-unfused-apache": clapHtsatApache,
   "anima-circlestone-labs-non-commercial-license": animaCircleStoneLabsNonCommercialLicense,
   "bernini-apache": berniniApache20,

@@ -1,0 +1,14 @@
+[package]
+name = "image-analysis-arm-kernel-probe"
+version = "0.0.0"
+edition = "2021"
+publish = false
+
+[[bin]]
+name = "arm-kernel-probe"
+path = "probe.rs"
+
+[dependencies]
+ort = { version = "=2.0.0-rc.13", default-features = false, features = ["std", "load-dynamic", "api-26"] }
+
+[workspace]

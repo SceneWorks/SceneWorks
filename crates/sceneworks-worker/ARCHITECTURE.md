@@ -55,7 +55,7 @@ Routing is by **capability advertisement**, not by queue or static config:
    `sceneworks_core::jobs_store::NON_GPU_JOB_TYPES` by the documentation drift test.
 
    <!-- non-gpu-job-types:start -->
-   `model_download`, `model_import`, `model_convert`, `lora_import`, `lora_download`, `dataset_parquet_import`
+   `model_download`, `model_import`, `model_convert`, `lora_import`, `lora_download`, `dataset_parquet_import`, `image_ai_analysis`
    <!-- non-gpu-job-types:end -->
 5. Route decisions are logged (`RouteDecision`:
    `deferred_to_mlx | claimed_by_mlx | claimed_by_candle | claimed_by_gpu | explicit_gpu`).
@@ -85,6 +85,7 @@ conditional/partial.
 | `image_generate` | ⚠️ MLX / candle, eligible models and modes only | `run_utility_job` → `run_image_generate_job`; `job_is_mlx_eligible`; `image_job_is_candle_eligible` |
 | `image_edit` | ⚠️ MLX / candle, eligible edit models only | `run_utility_job` → `run_image_generate_job`; `job_is_mlx_eligible`; `image_job_is_candle_eligible` |
 | `image_vqa` | ⚠️ MLX / candle, SenseNova-U1 only | `run_utility_job` → `run_vqa_job`; `understanding_job_is_mlx_eligible` |
+| `image_ai_analysis` | ✅ API-local CPU utility, scores decoded pixels with the installed ONNX detector and generates diagnostic images | `register_worker`, `run_utility_job` → `image_ai_analysis::run_job` |
 | `image_interleave` | ⚠️ MLX / candle, SenseNova-U1 only | `run_utility_job` → `run_interleave_job`; `understanding_job_is_mlx_eligible` |
 | `vector_generate` | ✅ CPU utility, fixture-backed `image_to_svg` only | `run_utility_job` → `run_image_to_svg_job`; `vector_jobs::run_image_to_svg_job` |
 | `video_generate` | ⚠️ MLX / candle, eligible models and modes only | `run_utility_job` → `run_video_generate_job`; `video_job_is_mlx_eligible`; `video_job_is_candle_eligible` |

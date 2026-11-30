@@ -2,6 +2,7 @@ import React, { useCallback, useEffect, useMemo, useRef, useState } from "react"
 import { Icon } from "../components/Icons.jsx";
 import { Logo } from "../components/Logo.jsx";
 import { ConfirmHost } from "../appConfirm.jsx";
+import { findFoldedAssetById, foldUpscaledAssetVariants } from "../assetVariants.js";
 import { useAppContext } from "../context/AppContext.js";
 import { assetCanRenderAsAudio } from "../components/assetMedia.jsx";
 import { lazyScreen } from "../components/LazyScreen.jsx";
@@ -325,7 +326,14 @@ export function SimpleShell({
   // The preview may be showing an asset that has since been deleted/refreshed away;
   // re-resolve it from the live catalog each render so its favorite state stays honest.
   const previewAsset = useMemo(
-    () => (preview ? (assets.find((asset) => asset.id === preview.id) ?? preview) : null),
+    () => {
+      if (!preview) return null;
+      const asset = assets.find((item) => item.id === preview.id) ?? preview;
+      const folded = foldUpscaledAssetVariants(assets.filter((item) => !item.status?.trashed));
+      const variants = findFoldedAssetById(folded, asset.id)?.variants;
+      // Keep navigation anchored to the grid tile while the preview switches variants.
+      return variants ? { ...asset, variants } : asset;
+    },
     [preview, assets],
   );
   // Neighbours within the opened-from collection, skipping ids that have left the catalog

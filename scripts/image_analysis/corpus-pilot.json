@@ -1,0 +1,788 @@
+{
+  "schema": 1,
+  "scope": "pilot",
+  "images": [
+    {
+      "id": "inat-477844175",
+      "category": "camera",
+      "split": "calibration",
+      "group": "inat-contributor-299543",
+      "source": {
+        "transport": "https",
+        "uri": "https://inaturalist-open-data.s3.amazonaws.com/photos/477844175/large.jpg",
+        "rights": "CC0",
+        "record": "https://www.inaturalist.org/observations/265979893",
+        "variant": "iNaturalist large rendition"
+      },
+      "sha256": "873e1689ae84aea25d176b47510b32711f083d078b4785f13330b59e0fdb5781"
+    },
+    {
+      "id": "inat-486248318",
+      "category": "camera",
+      "split": "test",
+      "group": "inat-contributor-560198",
+      "source": {
+        "transport": "https",
+        "uri": "https://inaturalist-open-data.s3.amazonaws.com/photos/486248318/large.jpg",
+        "rights": "CC0",
+        "record": "https://www.inaturalist.org/observations/270378637",
+        "variant": "iNaturalist large rendition"
+      },
+      "sha256": "7a14a651f4e635dbf5ef67dabca1666b81092dbc66b087c5972f1fe10f26b5bd"
+    },
+    {
+      "id": "inat-468945971",
+      "category": "edited",
+      "split": "calibration",
+      "group": "inat-contributor-1069564",
+      "source": {
+        "transport": "https",
+        "uri": "https://inaturalist-open-data.s3.amazonaws.com/photos/468945971/large.jpeg",
+        "rights": "CC0",
+        "record": "https://www.inaturalist.org/observations/261065935",
+        "variant": "iNaturalist large rendition"
+      },
+      "edit": {
+        "contrast": 1.26,
+        "saturation": 0.76
+      },
+      "sha256": "dbf9c3b792b7f2a24cfb570fdf6fb75c4c46e1c0ea5a73a7a3121a5dd8fb0dc0"
+    },
+    {
+      "id": "inat-466048838",
+      "category": "edited",
+      "split": "test",
+      "group": "inat-contributor-39066",
+      "source": {
+        "transport": "https",
+        "uri": "https://inaturalist-open-data.s3.amazonaws.com/photos/466048838/large.jpeg",
+        "rights": "CC0",
+        "record": "https://www.inaturalist.org/observations/259604459",
+        "variant": "iNaturalist large rendition"
+      },
+      "edit": {
+        "contrast": 1.26,
+        "saturation": 0.76
+      },
+      "sha256": "4c0734bfbcaa675a64548697201c4597e6b955b21493a80577146f0ac6a8caf3"
+    },
+    {
+      "id": "inat-467609685",
+      "category": "camera",
+      "split": "calibration",
+      "group": "inat-contributor-2194906",
+      "source": {
+        "transport": "https",
+        "uri": "https://inaturalist-open-data.s3.amazonaws.com/photos/467609685/large.jpeg",
+        "rights": "CC0",
+        "record": "https://www.inaturalist.org/observations/260388568",
+        "variant": "iNaturalist large rendition"
+      },
+      "sha256": "249f5cd0cd14edd9e79e5bfd7261b95034f580420c59f58f313087f4ab8f66f7"
+    },
+    {
+      "id": "inat-468568894",
+      "category": "camera",
+      "split": "test",
+      "group": "inat-contributor-13405",
+      "source": {
+        "transport": "https",
+        "uri": "https://inaturalist-open-data.s3.amazonaws.com/photos/468568894/large.jpg",
+        "rights": "CC0",
+        "record": "https://www.inaturalist.org/observations/260875934",
+        "variant": "iNaturalist large rendition"
+      },
+      "sha256": "8beee292ec825f078d7efff466171e2c3f64407e00141ee225fab1a9a822f962"
+    },
+    {
+      "id": "inat-465377759",
+      "category": "edited",
+      "split": "calibration",
+      "group": "inat-contributor-5098827",
+      "source": {
+        "transport": "https",
+        "uri": "https://inaturalist-open-data.s3.amazonaws.com/photos/465377759/large.jpeg",
+        "rights": "CC0",
+        "record": "https://www.inaturalist.org/observations/259269689",
+        "variant": "iNaturalist large rendition"
+      },
+      "edit": {
+        "contrast": 1.26,
+        "saturation": 0.76
+      },
+      "sha256": "0550b012ecde258066cf2ebde0b18f70ace82d70f88d2bf6783b934778278cb5"
+    },
+    {
+      "id": "inat-463162622",
+      "category": "edited",
+      "split": "test",
+      "group": "inat-contributor-149526",
+      "source": {
+        "transport": "https",
+        "uri": "https://inaturalist-open-data.s3.amazonaws.com/photos/463162622/large.jpeg",
+        "rights": "CC0",
+        "record": "https://www.inaturalist.org/observations/258172232",
+        "variant": "iNaturalist large rendition"
+      },
+      "edit": {
+        "contrast": 1.26,
+        "saturation": 0.76
+      },
+      "sha256": "015bc6a0014687e4920771e744929ffb1aabe8b007a28b7ec69b3db5aa9cf840"
+    },
+    {
+      "id": "inat-463415600",
+      "category": "camera",
+      "split": "calibration",
+      "group": "inat-contributor-3188668",
+      "source": {
+        "transport": "https",
+        "uri": "https://inaturalist-open-data.s3.amazonaws.com/photos/463415600/large.jpg",
+        "rights": "CC0",
+        "record": "https://www.inaturalist.org/observations/258309603",
+        "variant": "iNaturalist large rendition"
+      },
+      "sha256": "d55685f92b327e3cbba99979b5f3e0b3359a984efa975149ed32127b82c9b23d"
+    },
+    {
+      "id": "inat-471679926",
+      "category": "camera",
+      "split": "test",
+      "group": "inat-contributor-139364",
+      "source": {
+        "transport": "https",
+        "uri": "https://inaturalist-open-data.s3.amazonaws.com/photos/471679926/large.jpeg",
+        "rights": "CC0",
+        "record": "https://www.inaturalist.org/observations/262643537",
+        "variant": "iNaturalist large rendition"
+      },
+      "sha256": "67b9ed8e91532a1badc51fcd80d9b34385be07eeb331e3b8960f4a4c2dd599f1"
+    },
+    {
+      "id": "inat-465051943",
+      "category": "edited",
+      "split": "calibration",
+      "group": "inat-contributor-747703",
+      "source": {
+        "transport": "https",
+        "uri": "https://inaturalist-open-data.s3.amazonaws.com/photos/465051943/large.jpeg",
+        "rights": "CC0",
+        "record": "https://www.inaturalist.org/observations/259099815",
+        "variant": "iNaturalist large rendition"
+      },
+      "edit": {
+        "contrast": 1.26,
+        "saturation": 0.76
+      },
+      "sha256": "e8f30c8fac98ee3b790d349f31c5fe7f1825328beb47e48b047b66a25ff00981"
+    },
+    {
+      "id": "inat-462748811",
+      "category": "edited",
+      "split": "test",
+      "group": "inat-contributor-450592",
+      "source": {
+        "transport": "https",
+        "uri": "https://inaturalist-open-data.s3.amazonaws.com/photos/462748811/large.jpeg",
+        "rights": "CC0",
+        "record": "https://www.inaturalist.org/observations/257944939",
+        "variant": "iNaturalist large rendition"
+      },
+      "edit": {
+        "contrast": 1.26,
+        "saturation": 0.76
+      },
+      "sha256": "3f726b12683e74613622ba0accdfcb7d23912405180212e315bbecde68bdb3ec"
+    },
+    {
+      "id": "inat-462780647",
+      "category": "camera",
+      "split": "calibration",
+      "group": "inat-contributor-42119",
+      "source": {
+        "transport": "https",
+        "uri": "https://inaturalist-open-data.s3.amazonaws.com/photos/462780647/large.jpeg",
+        "rights": "CC0",
+        "record": "https://www.inaturalist.org/observations/257975931",
+        "variant": "iNaturalist large rendition"
+      },
+      "sha256": "13698ef6ed0f1ddf76dfafa9bcdaadd7e42204a03f74ae2c0d887e4e1e9273e5"
+    },
+    {
+      "id": "inat-462084371",
+      "category": "camera",
+      "split": "test",
+      "group": "inat-contributor-4014802",
+      "source": {
+        "transport": "https",
+        "uri": "https://inaturalist-open-data.s3.amazonaws.com/photos/462084371/large.jpeg",
+        "rights": "CC0",
+        "record": "https://www.inaturalist.org/observations/257569881",
+        "variant": "iNaturalist large rendition"
+      },
+      "sha256": "3c25d81b007298682d5ff331d2f53a2c3ace423e5ad3cae26ae8be82edd19d76"
+    },
+    {
+      "id": "inat-462924128",
+      "category": "edited",
+      "split": "calibration",
+      "group": "inat-contributor-533473",
+      "source": {
+        "transport": "https",
+        "uri": "https://inaturalist-open-data.s3.amazonaws.com/photos/462924128/large.jpg",
+        "rights": "CC0",
+        "record": "https://www.inaturalist.org/observations/258047755",
+        "variant": "iNaturalist large rendition"
+      },
+      "edit": {
+        "contrast": 1.26,
+        "saturation": 0.76
+      },
+      "sha256": "2ba1489b10926d81aeb946c24a3bb6c4f0cf5ca01e62f8f4a00a8c79b23b08ae"
+    },
+    {
+      "id": "inat-461092124",
+      "category": "edited",
+      "split": "test",
+      "group": "inat-contributor-5854272",
+      "source": {
+        "transport": "https",
+        "uri": "https://inaturalist-open-data.s3.amazonaws.com/photos/461092124/large.jpeg",
+        "rights": "CC0",
+        "record": "https://www.inaturalist.org/observations/257079193",
+        "variant": "iNaturalist large rendition"
+      },
+      "edit": {
+        "contrast": 1.26,
+        "saturation": 0.76
+      },
+      "sha256": "ee478f13b7c54016a32a8b224b258106cc25319784b3ef618ef31e7e387ff7d4"
+    },
+    {
+      "id": "aic-129436",
+      "category": "illustration",
+      "split": "calibration",
+      "group": "aic-artist-9034",
+      "source": {
+        "transport": "https",
+        "uri": "https://www.artic.edu/iiif/2/e026a502-96e2-4c6e-dad4-076b70813903/full/843,/0/default.jpg",
+        "rights": "CC0",
+        "record": "https://www.artic.edu/artworks/129436",
+        "artwork_type": "Print",
+        "variant": "IIIF 843 px rendition"
+      },
+      "sha256": "a52d295a7ea4e8c93d3a619b4f6e0b9bc92b47f825cefb86e793bc4b60830993"
+    },
+    {
+      "id": "aic-145166",
+      "category": "illustration",
+      "split": "test",
+      "group": "aic-artist-58475",
+      "source": {
+        "transport": "https",
+        "uri": "https://www.artic.edu/iiif/2/eb701b3e-f6a9-db0b-b02d-73a4250e4e21/full/843,/0/default.jpg",
+        "rights": "CC0",
+        "record": "https://www.artic.edu/artworks/145166",
+        "artwork_type": "Print",
+        "variant": "IIIF 843 px rendition"
+      },
+      "sha256": "cb224637f086fe8e9702772d8d989a819d8f37c1560c180fe5ffa8acd867e4d7"
+    },
+    {
+      "id": "aic-217045",
+      "category": "illustration",
+      "split": "calibration",
+      "group": "aic-artist-112485",
+      "source": {
+        "transport": "https",
+        "uri": "https://www.artic.edu/iiif/2/c5500c27-8085-7770-4069-172d8d42dce7/full/843,/0/default.jpg",
+        "rights": "CC0",
+        "record": "https://www.artic.edu/artworks/217045",
+        "artwork_type": "Print",
+        "variant": "IIIF 843 px rendition"
+      },
+      "sha256": "f75369075c954dbd98dc60b1c713f0c4267c3bff29427dff00d6201b3666301d"
+    },
+    {
+      "id": "aic-220487",
+      "category": "illustration",
+      "split": "test",
+      "group": "aic-artist-10229",
+      "source": {
+        "transport": "https",
+        "uri": "https://www.artic.edu/iiif/2/7dc0f92b-4d13-3f5c-c26c-57d9afd4cf38/full/843,/0/default.jpg",
+        "rights": "CC0",
+        "record": "https://www.artic.edu/artworks/220487",
+        "artwork_type": "Print",
+        "variant": "IIIF 843 px rendition"
+      },
+      "sha256": "d38690e51d0d19b8e649cc881d87440549bef6483e4d12041a4d1a7153a4e5ea"
+    },
+    {
+      "id": "aic-230305",
+      "category": "illustration",
+      "split": "calibration",
+      "group": "aic-artist-31442",
+      "source": {
+        "transport": "https",
+        "uri": "https://www.artic.edu/iiif/2/66221373-119d-5eab-684e-6238ce0f4f6a/full/843,/0/default.jpg",
+        "rights": "CC0",
+        "record": "https://www.artic.edu/artworks/230305",
+        "artwork_type": "Print",
+        "variant": "IIIF 843 px rendition"
+      },
+      "sha256": "89874d5b1f64d080c954f1cc7087c5d1dd216bc622775a5ea6248cf1f0bc18a5"
+    },
+    {
+      "id": "aic-268482",
+      "category": "illustration",
+      "split": "test",
+      "group": "aic-artist-34692",
+      "source": {
+        "transport": "https",
+        "uri": "https://www.artic.edu/iiif/2/9c995e22-27e8-ae5c-8766-8088ddda0b52/full/843,/0/default.jpg",
+        "rights": "CC0",
+        "record": "https://www.artic.edu/artworks/268482",
+        "artwork_type": "Print",
+        "variant": "IIIF 843 px rendition"
+      },
+      "sha256": "043be735ae259abe9935fb164184277eff24dadb20c1a17937af1988d4eeed61"
+    },
+    {
+      "id": "aic-268736",
+      "category": "illustration",
+      "split": "calibration",
+      "group": "aic-artist-6464",
+      "source": {
+        "transport": "https",
+        "uri": "https://www.artic.edu/iiif/2/46f45b86-3c61-f71f-2716-a8c9efc38e7b/full/843,/0/default.jpg",
+        "rights": "CC0",
+        "record": "https://www.artic.edu/artworks/268736",
+        "artwork_type": "Print",
+        "variant": "IIIF 843 px rendition"
+      },
+      "sha256": "202e1002e5d248fe23ca0faf1cfc02cbb89f00be3c6870647308040e580e9f1a"
+    },
+    {
+      "id": "aic-268811",
+      "category": "illustration",
+      "split": "test",
+      "group": "aic-artist-16627",
+      "source": {
+        "transport": "https",
+        "uri": "https://www.artic.edu/iiif/2/1383a85a-c71f-d6ce-bbea-570bb441c914/full/843,/0/default.jpg",
+        "rights": "CC0",
+        "record": "https://www.artic.edu/artworks/268811",
+        "artwork_type": "Print",
+        "variant": "IIIF 843 px rendition"
+      },
+      "sha256": "f19ee6d534e30721becd7a8519856fb25f671bc3442d942162ca887f2550419f"
+    },
+    {
+      "id": "gltf-antiquecamera",
+      "category": "cgi",
+      "split": "calibration",
+      "group": "gltf-AntiqueCamera",
+      "source": {
+        "transport": "https",
+        "uri": "https://raw.githubusercontent.com/KhronosGroup/glTF-Sample-Models/d7a3cc8e51d7c573771ae77a57f16b0662a905c6/2.0/AntiqueCamera/screenshot/screenshot.png",
+        "rights": "CC0",
+        "record": "https://github.com/KhronosGroup/glTF-Sample-Models/blob/d7a3cc8e51d7c573771ae77a57f16b0662a905c6/2.0/AntiqueCamera/README.md",
+        "revision": "d7a3cc8e51d7c573771ae77a57f16b0662a905c6",
+        "variant": "Khronos reference render"
+      },
+      "sha256": "abc61c5f8789b64d3cb66c05af2e06d34515eea0ec6eda9ada19e81e89018d97"
+    },
+    {
+      "id": "gltf-boombox",
+      "category": "cgi",
+      "split": "test",
+      "group": "gltf-BoomBox",
+      "source": {
+        "transport": "https",
+        "uri": "https://raw.githubusercontent.com/KhronosGroup/glTF-Sample-Models/d7a3cc8e51d7c573771ae77a57f16b0662a905c6/2.0/BoomBox/screenshot/screenshot.jpg",
+        "rights": "CC0",
+        "record": "https://github.com/KhronosGroup/glTF-Sample-Models/blob/d7a3cc8e51d7c573771ae77a57f16b0662a905c6/2.0/BoomBox/README.md",
+        "revision": "d7a3cc8e51d7c573771ae77a57f16b0662a905c6",
+        "variant": "Khronos reference render"
+      },
+      "sha256": "52d9237429b927b57235e69d03eeb172dadd0ff9f9864855dc5228ec7af10c5f"
+    },
+    {
+      "id": "gltf-flighthelmet",
+      "category": "cgi",
+      "split": "calibration",
+      "group": "gltf-FlightHelmet",
+      "source": {
+        "transport": "https",
+        "uri": "https://raw.githubusercontent.com/KhronosGroup/glTF-Sample-Models/d7a3cc8e51d7c573771ae77a57f16b0662a905c6/2.0/FlightHelmet/screenshot/screenshot.jpg",
+        "rights": "CC0",
+        "record": "https://github.com/KhronosGroup/glTF-Sample-Models/blob/d7a3cc8e51d7c573771ae77a57f16b0662a905c6/2.0/FlightHelmet/README.md",
+        "revision": "d7a3cc8e51d7c573771ae77a57f16b0662a905c6",
+        "variant": "Khronos reference render"
+      },
+      "sha256": "ed5d7dd6e77c0f76a8e0878d61311ec2302a01be9bf636fc4e112197e1b607f1"
+    },
+    {
+      "id": "gltf-fox",
+      "category": "cgi",
+      "split": "test",
+      "group": "gltf-Fox",
+      "source": {
+        "transport": "https",
+        "uri": "https://raw.githubusercontent.com/KhronosGroup/glTF-Sample-Models/d7a3cc8e51d7c573771ae77a57f16b0662a905c6/2.0/Fox/screenshot/screenshot.jpg",
+        "rights": "CC0 model, CC BY 4.0 rig and animation by tomkranis",
+        "record": "https://github.com/KhronosGroup/glTF-Sample-Models/blob/d7a3cc8e51d7c573771ae77a57f16b0662a905c6/2.0/Fox/README.md",
+        "revision": "d7a3cc8e51d7c573771ae77a57f16b0662a905c6",
+        "variant": "Khronos reference render"
+      },
+      "sha256": "e9268fc07e1ae6cf2118fdfaa215a169cb12b3b4acaac888ca310e53bb84d9b2"
+    },
+    {
+      "id": "gltf-toycar",
+      "category": "cgi",
+      "split": "calibration",
+      "group": "gltf-ToyCar",
+      "source": {
+        "transport": "https",
+        "uri": "https://raw.githubusercontent.com/KhronosGroup/glTF-Sample-Models/d7a3cc8e51d7c573771ae77a57f16b0662a905c6/2.0/ToyCar/screenshot/screenshot.jpg",
+        "rights": "CC0",
+        "record": "https://github.com/KhronosGroup/glTF-Sample-Models/blob/d7a3cc8e51d7c573771ae77a57f16b0662a905c6/2.0/ToyCar/README.md",
+        "revision": "d7a3cc8e51d7c573771ae77a57f16b0662a905c6",
+        "variant": "Khronos reference render"
+      },
+      "sha256": "72c12b01ead0bd6c071dacd0caa02fcd37115f3501de9e02ee82236303686d93"
+    },
+    {
+      "id": "gltf-waterbottle",
+      "category": "cgi",
+      "split": "test",
+      "group": "gltf-WaterBottle",
+      "source": {
+        "transport": "https",
+        "uri": "https://raw.githubusercontent.com/KhronosGroup/glTF-Sample-Models/d7a3cc8e51d7c573771ae77a57f16b0662a905c6/2.0/WaterBottle/screenshot/screenshot.jpg",
+        "rights": "CC0",
+        "record": "https://github.com/KhronosGroup/glTF-Sample-Models/blob/d7a3cc8e51d7c573771ae77a57f16b0662a905c6/2.0/WaterBottle/README.md",
+        "revision": "d7a3cc8e51d7c573771ae77a57f16b0662a905c6",
+        "variant": "Khronos reference render"
+      },
+      "sha256": "1b4da2987e099de32c273bcce35bb8468d5b46693c7d1b1af790fd5333ff92a9"
+    },
+    {
+      "id": "screenspot-android_studio_mac",
+      "category": "screenshot",
+      "split": "calibration",
+      "group": "screenspot-android_studio_mac",
+      "source": {
+        "transport": "https",
+        "uri": "https://huggingface.co/datasets/likaixin/ScreenSpot-Pro/resolve/210e78d3844251110bff86c95835ebd37a6930fa/images/android_studio_mac/screenshot_2024-11-05_16-01-19.png",
+        "rights": "MIT dataset label; depicted application and content rights remain with respective owners. Local benchmark only.",
+        "record": "https://huggingface.co/datasets/likaixin/ScreenSpot-Pro/blob/210e78d3844251110bff86c95835ebd37a6930fa/images/android_studio_mac/screenshot_2024-11-05_16-01-19.png",
+        "revision": "210e78d3844251110bff86c95835ebd37a6930fa"
+      },
+      "sha256": "6eb5247e83d49ffde8f464a90b9ff46b75eccd73364ad4321367f7a70646566a"
+    },
+    {
+      "id": "screenspot-blender_windows",
+      "category": "screenshot",
+      "split": "test",
+      "group": "screenspot-blender_windows",
+      "source": {
+        "transport": "https",
+        "uri": "https://huggingface.co/datasets/likaixin/ScreenSpot-Pro/resolve/210e78d3844251110bff86c95835ebd37a6930fa/images/blender_windows/screenshot_2024-11-27_16-47-00.png",
+        "rights": "MIT dataset label; depicted application and content rights remain with respective owners. Local benchmark only.",
+        "record": "https://huggingface.co/datasets/likaixin/ScreenSpot-Pro/blob/210e78d3844251110bff86c95835ebd37a6930fa/images/blender_windows/screenshot_2024-11-27_16-47-00.png",
+        "revision": "210e78d3844251110bff86c95835ebd37a6930fa"
+      },
+      "sha256": "ae8b58bbfa07c50645d9c910324f70792d15378bbbfcce7d21ccc2092ff7199a"
+    },
+    {
+      "id": "screenspot-common_linux",
+      "category": "screenshot",
+      "split": "calibration",
+      "group": "screenspot-common_linux",
+      "source": {
+        "transport": "https",
+        "uri": "https://huggingface.co/datasets/likaixin/ScreenSpot-Pro/resolve/210e78d3844251110bff86c95835ebd37a6930fa/images/common_linux/Screenshot%20from%202024-12-06%2023-46-48.png",
+        "rights": "MIT dataset label; depicted application and content rights remain with respective owners. Local benchmark only.",
+        "record": "https://huggingface.co/datasets/likaixin/ScreenSpot-Pro/blob/210e78d3844251110bff86c95835ebd37a6930fa/images/common_linux/Screenshot%20from%202024-12-06%2023-46-48.png",
+        "revision": "210e78d3844251110bff86c95835ebd37a6930fa"
+      },
+      "sha256": "7a1391c65d783c42c079bec9529d03500d339bb5df59cb017eb04fb41eba9049"
+    },
+    {
+      "id": "screenspot-vscode_mac",
+      "category": "screenshot",
+      "split": "test",
+      "group": "screenspot-vscode_mac",
+      "source": {
+        "transport": "https",
+        "uri": "https://huggingface.co/datasets/likaixin/ScreenSpot-Pro/resolve/210e78d3844251110bff86c95835ebd37a6930fa/images/vscode_mac/screenshot_2024-10-23_10-27-54.png",
+        "rights": "MIT dataset label; depicted application and content rights remain with respective owners. Local benchmark only.",
+        "record": "https://huggingface.co/datasets/likaixin/ScreenSpot-Pro/blob/210e78d3844251110bff86c95835ebd37a6930fa/images/vscode_mac/screenshot_2024-10-23_10-27-54.png",
+        "revision": "210e78d3844251110bff86c95835ebd37a6930fa"
+      },
+      "sha256": "138b094e3433476aab5ab69fcc8114dff37b661d5d275911b87547a182b0f0c7"
+    },
+    {
+      "id": "sceneworks-sdxl-endpoints",
+      "category": "sceneworks",
+      "split": "calibration",
+      "group": "sceneworks-sdxl-endpoints",
+      "family": "stable-diffusion",
+      "source": {
+        "transport": "repository",
+        "uri": "https://github.com/SceneWorks/SceneWorks/blob/3b7375b86eea9b7651692add54360072f9f1f7ec/config/sdxl-cuda-memory-endpoint-evidence/resident.png",
+        "rights": "Checked-in SceneWorks test generation. Keep output internal to qualification.",
+        "record": "https://github.com/SceneWorks/SceneWorks/blob/3b7375b86eea9b7651692add54360072f9f1f7ec/config/sdxl-cuda-memory-endpoint-evidence/sdxl-cuda-endpoints.json",
+        "path": "config/sdxl-cuda-memory-endpoint-evidence/resident.png",
+        "revision": "3b7375b86eea9b7651692add54360072f9f1f7ec"
+      },
+      "sha256": "d6ebc54591cd4c0cccd60bcdd25d378cd1e88f52164cef4a019b0a59d749f1ba"
+    },
+    {
+      "id": "sceneworks-flux2-control",
+      "category": "sceneworks",
+      "split": "test",
+      "group": "sceneworks-flux2-control",
+      "family": "flux",
+      "source": {
+        "transport": "repository",
+        "uri": "https://github.com/SceneWorks/SceneWorks/blob/0dee3feeaf9314577a6786f8fc9772a0cd64aec2/docs/calibration/sc-15833/flux2_dev_control_candle.png",
+        "rights": "Checked-in SceneWorks test generation. Keep output internal to qualification.",
+        "record": "https://github.com/SceneWorks/SceneWorks/blob/0dee3feeaf9314577a6786f8fc9772a0cd64aec2/docs/calibration/sc-15833/capture.json",
+        "path": "docs/calibration/sc-15833/flux2_dev_control_candle.png",
+        "revision": "0dee3feeaf9314577a6786f8fc9772a0cd64aec2"
+      },
+      "sha256": "926038aaa404b70e47c54991d77c831db5b88826bf52784d3bb40a0c2eeb7088"
+    },
+    {
+      "id": "terravis-genai_bench-stable-diffusion-3.5-large-seed-1111-0002",
+      "category": "generated",
+      "split": "calibration",
+      "group": "terravis-genai-bench-0002",
+      "family": "stable-diffusion",
+      "source": {
+        "transport": "hf_viewer",
+        "uri": "https://huggingface.co/datasets/ShyFoo/TerraVis-Annotations/tree/6647929257c568410b5f34d08065e9279856792c",
+        "rights": "CC BY 4.0 (TerraVis authors)",
+        "record": "genai_bench-stable-diffusion-3.5-large-seed=1111-0002",
+        "repo": "ShyFoo/TerraVis-Annotations",
+        "revision": "6647929257c568410b5f34d08065e9279856792c",
+        "upstream_split": "genai_bench",
+        "row": 9,
+        "variant": "Hugging Face Dataset Viewer JPEG rendition"
+      },
+      "sha256": "6775617111b62c8b38b7c4c4f6f00919e6d6dbebd3c52fc7e6828f6e80784dc9"
+    },
+    {
+      "id": "terravis-genai_bench-stable-diffusion-3.5-large-seed-1111-0007",
+      "category": "generated",
+      "split": "calibration",
+      "group": "terravis-genai-bench-0007",
+      "family": "stable-diffusion",
+      "source": {
+        "transport": "hf_viewer",
+        "uri": "https://huggingface.co/datasets/ShyFoo/TerraVis-Annotations/tree/6647929257c568410b5f34d08065e9279856792c",
+        "rights": "CC BY 4.0 (TerraVis authors)",
+        "record": "genai_bench-stable-diffusion-3.5-large-seed=1111-0007",
+        "repo": "ShyFoo/TerraVis-Annotations",
+        "revision": "6647929257c568410b5f34d08065e9279856792c",
+        "upstream_split": "genai_bench",
+        "row": 14,
+        "variant": "Hugging Face Dataset Viewer JPEG rendition"
+      },
+      "sha256": "3167f632226af9c704a2c96b44b38cb1ae0e539a4b777e95a97febee3ca68788"
+    },
+    {
+      "id": "terravis-genai_bench-stable-diffusion-3.5-large-seed-1111-0008",
+      "category": "generated",
+      "split": "calibration",
+      "group": "terravis-genai-bench-0008",
+      "family": "stable-diffusion",
+      "source": {
+        "transport": "hf_viewer",
+        "uri": "https://huggingface.co/datasets/ShyFoo/TerraVis-Annotations/tree/6647929257c568410b5f34d08065e9279856792c",
+        "rights": "CC BY 4.0 (TerraVis authors)",
+        "record": "genai_bench-stable-diffusion-3.5-large-seed=1111-0008",
+        "repo": "ShyFoo/TerraVis-Annotations",
+        "revision": "6647929257c568410b5f34d08065e9279856792c",
+        "upstream_split": "genai_bench",
+        "row": 19,
+        "variant": "Hugging Face Dataset Viewer JPEG rendition"
+      },
+      "sha256": "37244c5cffd6c670a60e2ded99b0924e15dd848bc40d120147e9f30275e12435"
+    },
+    {
+      "id": "terravis-genai_bench-stable-diffusion-3.5-large-seed-1111-0010",
+      "category": "generated",
+      "split": "calibration",
+      "group": "terravis-genai-bench-0010",
+      "family": "stable-diffusion",
+      "source": {
+        "transport": "hf_viewer",
+        "uri": "https://huggingface.co/datasets/ShyFoo/TerraVis-Annotations/tree/6647929257c568410b5f34d08065e9279856792c",
+        "rights": "CC BY 4.0 (TerraVis authors)",
+        "record": "genai_bench-stable-diffusion-3.5-large-seed=1111-0010",
+        "repo": "ShyFoo/TerraVis-Annotations",
+        "revision": "6647929257c568410b5f34d08065e9279856792c",
+        "upstream_split": "genai_bench",
+        "row": 24,
+        "variant": "Hugging Face Dataset Viewer JPEG rendition"
+      },
+      "sha256": "f1ba06ecf60a24a8d0b3e85ea72840bf1ec685d53464b8855d4febd907f4f1c6"
+    },
+    {
+      "id": "terravis-genai_bench-qwen-image-2512-seed-1111-0018",
+      "category": "generated",
+      "split": "test",
+      "group": "terravis-genai-bench-0018",
+      "family": "qwen-image",
+      "source": {
+        "transport": "hf_viewer",
+        "uri": "https://huggingface.co/datasets/ShyFoo/TerraVis-Annotations/tree/6647929257c568410b5f34d08065e9279856792c",
+        "rights": "CC BY 4.0 (TerraVis authors)",
+        "record": "genai_bench-qwen-image-2512-seed=1111-0018",
+        "repo": "ShyFoo/TerraVis-Annotations",
+        "revision": "6647929257c568410b5f34d08065e9279856792c",
+        "upstream_split": "genai_bench",
+        "row": 28,
+        "variant": "Hugging Face Dataset Viewer JPEG rendition"
+      },
+      "sha256": "01b3f67386dd3cc4205a6741dbaa1210aca91d74505f3f91b2f6b5fddf56fa4f"
+    },
+    {
+      "id": "terravis-genai_bench-qwen-image-2512-seed-1111-0019",
+      "category": "generated",
+      "split": "test",
+      "group": "terravis-genai-bench-0019",
+      "family": "qwen-image",
+      "source": {
+        "transport": "hf_viewer",
+        "uri": "https://huggingface.co/datasets/ShyFoo/TerraVis-Annotations/tree/6647929257c568410b5f34d08065e9279856792c",
+        "rights": "CC BY 4.0 (TerraVis authors)",
+        "record": "genai_bench-qwen-image-2512-seed=1111-0019",
+        "repo": "ShyFoo/TerraVis-Annotations",
+        "revision": "6647929257c568410b5f34d08065e9279856792c",
+        "upstream_split": "genai_bench",
+        "row": 33,
+        "variant": "Hugging Face Dataset Viewer JPEG rendition"
+      },
+      "sha256": "b3b85b085f916a90a1fd4cc36ff904d4fa0b601118bd7138f1b4f7c58da26e38"
+    },
+    {
+      "id": "terravis-genai_bench-qwen-image-2512-seed-1111-0020",
+      "category": "generated",
+      "split": "test",
+      "group": "terravis-genai-bench-0020",
+      "family": "qwen-image",
+      "source": {
+        "transport": "hf_viewer",
+        "uri": "https://huggingface.co/datasets/ShyFoo/TerraVis-Annotations/tree/6647929257c568410b5f34d08065e9279856792c",
+        "rights": "CC BY 4.0 (TerraVis authors)",
+        "record": "genai_bench-qwen-image-2512-seed=1111-0020",
+        "repo": "ShyFoo/TerraVis-Annotations",
+        "revision": "6647929257c568410b5f34d08065e9279856792c",
+        "upstream_split": "genai_bench",
+        "row": 38,
+        "variant": "Hugging Face Dataset Viewer JPEG rendition"
+      },
+      "sha256": "8dd70a476805ad6c116715654db12fc547de2e0528256bb6c3c88c6ff2697966"
+    },
+    {
+      "id": "terravis-genai_bench-qwen-image-2512-seed-1111-0021",
+      "category": "generated",
+      "split": "test",
+      "group": "terravis-genai-bench-0021",
+      "family": "qwen-image",
+      "source": {
+        "transport": "hf_viewer",
+        "uri": "https://huggingface.co/datasets/ShyFoo/TerraVis-Annotations/tree/6647929257c568410b5f34d08065e9279856792c",
+        "rights": "CC BY 4.0 (TerraVis authors)",
+        "record": "genai_bench-qwen-image-2512-seed=1111-0021",
+        "repo": "ShyFoo/TerraVis-Annotations",
+        "revision": "6647929257c568410b5f34d08065e9279856792c",
+        "upstream_split": "genai_bench",
+        "row": 43,
+        "variant": "Hugging Face Dataset Viewer JPEG rendition"
+      },
+      "sha256": "ecd93ab6028d4e5a68a13fa4dbed11a58c38929710e5ad0ff4b4460370b1b56c"
+    },
+    {
+      "id": "terravis-genai_bench-gpt-image-1.5-seed-1111-0022",
+      "category": "generated",
+      "split": "test",
+      "group": "terravis-genai-bench-0022",
+      "family": "gpt-image",
+      "source": {
+        "transport": "hf_viewer",
+        "uri": "https://huggingface.co/datasets/ShyFoo/TerraVis-Annotations/tree/6647929257c568410b5f34d08065e9279856792c",
+        "rights": "CC BY 4.0 (TerraVis authors)",
+        "record": "genai_bench-gpt-image-1.5-seed=1111-0022",
+        "repo": "ShyFoo/TerraVis-Annotations",
+        "revision": "6647929257c568410b5f34d08065e9279856792c",
+        "upstream_split": "genai_bench",
+        "row": 45,
+        "variant": "Hugging Face Dataset Viewer JPEG rendition"
+      },
+      "sha256": "67e59eca630534feb4f587536416654c147738f372ade73e144883e7832984cb"
+    },
+    {
+      "id": "terravis-genai_bench-gpt-image-1.5-seed-1111-0023",
+      "category": "generated",
+      "split": "test",
+      "group": "terravis-genai-bench-0023",
+      "family": "gpt-image",
+      "source": {
+        "transport": "hf_viewer",
+        "uri": "https://huggingface.co/datasets/ShyFoo/TerraVis-Annotations/tree/6647929257c568410b5f34d08065e9279856792c",
+        "rights": "CC BY 4.0 (TerraVis authors)",
+        "record": "genai_bench-gpt-image-1.5-seed=1111-0023",
+        "repo": "ShyFoo/TerraVis-Annotations",
+        "revision": "6647929257c568410b5f34d08065e9279856792c",
+        "upstream_split": "genai_bench",
+        "row": 50,
+        "variant": "Hugging Face Dataset Viewer JPEG rendition"
+      },
+      "sha256": "9dc7a1c8900d510c7eddf4fce3e7d26f66b70c838e3a00c63d0f48878c9af255"
+    },
+    {
+      "id": "terravis-genai_bench-gpt-image-1.5-seed-1111-0026",
+      "category": "generated",
+      "split": "test",
+      "group": "terravis-genai-bench-0026",
+      "family": "gpt-image",
+      "source": {
+        "transport": "hf_viewer",
+        "uri": "https://huggingface.co/datasets/ShyFoo/TerraVis-Annotations/tree/6647929257c568410b5f34d08065e9279856792c",
+        "rights": "CC BY 4.0 (TerraVis authors)",
+        "record": "genai_bench-gpt-image-1.5-seed=1111-0026",
+        "repo": "ShyFoo/TerraVis-Annotations",
+        "revision": "6647929257c568410b5f34d08065e9279856792c",
+        "upstream_split": "genai_bench",
+        "row": 55,
+        "variant": "Hugging Face Dataset Viewer JPEG rendition"
+      },
+      "sha256": "f24bc39b39a6cf4fac46d0913c16c2c717ccde451f0c45e8d1485ef9b8c4d007"
+    },
+    {
+      "id": "terravis-genai_bench-gpt-image-1.5-seed-1111-0028",
+      "category": "generated",
+      "split": "test",
+      "group": "terravis-genai-bench-0028",
+      "family": "gpt-image",
+      "source": {
+        "transport": "hf_viewer",
+        "uri": "https://huggingface.co/datasets/ShyFoo/TerraVis-Annotations/tree/6647929257c568410b5f34d08065e9279856792c",
+        "rights": "CC BY 4.0 (TerraVis authors)",
+        "record": "genai_bench-gpt-image-1.5-seed=1111-0028",
+        "repo": "ShyFoo/TerraVis-Annotations",
+        "revision": "6647929257c568410b5f34d08065e9279856792c",
+        "upstream_split": "genai_bench",
+        "row": 60,
+        "variant": "Hugging Face Dataset Viewer JPEG rendition"
+      },
+      "sha256": "b198f8e96459aeb5299a8c27363864cf7b5d695e4235aad456ba9a9dc7154d29"
+    }
+  ]
+}

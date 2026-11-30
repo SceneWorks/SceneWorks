@@ -34,9 +34,11 @@
       "license": "MIT",
       "homepage": "https://onnxruntime.ai/",
       "platforms": [
-        "macos"
+        "macos",
+        "windows",
+        "linux"
       ],
-      "usage": "Bundled CoreML dynamic library (macOS arm64), loaded at runtime for the in-app DWPose pose detector.",
+      "usage": "Bundled native runtime for CPU image analysis on macOS, Windows, and Linux. The macOS library also provides CoreML for the DWPose pose detector.",
       "documents": [
         {
           "label": "Notice",
@@ -597,6 +599,28 @@
         {
           "label": "Apache License 2.0",
           "key": "whisper-base-apache"
+        }
+      ]
+    },
+    {
+      "id": "image-ai-analysis",
+      "models": [
+        "image_ai_detector_pair"
+      ],
+      "name": "Community Forensics Frontier Detector and Detectra v1",
+      "publisher": "Thermostatic and TensorFold",
+      "license": "MIT",
+      "homepage": "https://huggingface.co/Thermostatic/community-forensics-frontier-detector-2026-08/blob/16db135220b318d811b207db576d90368980b595/README.md",
+      "platforms": [
+        "macos",
+        "windows",
+        "linux"
+      ],
+      "usage": "Optional CPU image classifiers downloaded together from their respective publishers. The notice links to both immutable upstream MIT model cards.",
+      "documents": [
+        {
+          "label": "Model sources and license",
+          "key": "image-ai-analysis-notice"
         }
       ]
     },

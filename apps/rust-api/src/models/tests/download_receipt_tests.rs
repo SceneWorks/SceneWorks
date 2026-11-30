@@ -2913,3 +2913,88 @@ fn backfill_prefers_manifest_pinned_revision_over_lexicographically_earlier_stal
     let receipt: Value = serde_json::from_slice(&std::fs::read(&marker).unwrap()).unwrap();
     assert_eq!(receipt["snapshotRevision"], json!(pinned_rev));
 }
+
+#[test]
+fn image_detector_cache_restore_without_companion_receipt_proves_both_weights_for_catalog_and_admission(
+) {
+    use sceneworks_core::{
+        hashing::sha256_bytes, image_ai_analysis as analysis, managed_file::ManagedFileIdentity,
+    };
+    let dir = tempfile::tempdir().unwrap();
+    let data = &dir.path().join("data");
+    std::fs::create_dir_all(data).unwrap();
+    let _hub = sceneworks_core::hf_home::test_support::CacheRootGuard::new(
+        data.clone(),
+        dir.path().join("hub"),
+    );
+    let mut model = Value::Object(
+        sceneworks_core::builtin_manifests::builtin_model_entry(analysis::MODEL_ID)
+            .unwrap()
+            .clone(),
+    );
+    let rows = model["downloads"].as_array_mut().unwrap();
+    let mut weights = Vec::new();
+    for (i, row) in rows.iter_mut().enumerate() {
+        let bytes = [i as u8; 8];
+        row["expectedSha256"] = json!(sha256_bytes(&bytes));
+        row["expectedSizeBytes"] = json!(bytes.len());
+        let w = ManagedFileIdentity::from_download(row).unwrap().unwrap();
+        let root = sceneworks_core::hf_home::huggingface_repo_cache_path(data, &w.repo)
+            .unwrap()
+            .join("snapshots")
+            .join(&w.revision);
+        std::fs::create_dir_all(&root).unwrap();
+        let path = root.join(&w.file);
+        std::fs::write(&path, bytes).unwrap();
+        let time = std::time::SystemTime::now() - std::time::Duration::from_secs(3600);
+        std::fs::File::options()
+            .write(true)
+            .open(&path)
+            .unwrap()
+            .set_modified(time)
+            .unwrap();
+        weights.push((w, path));
+    }
+    let health = || install_state_for(model_download_context(&model).unwrap(), &model, data);
+    let file = |i: usize| crate::portable_admission::installed_detector_file(data, &weights[i].0);
+    for i in [0, 1] {
+        assert_eq!(file(i).unwrap()[0].size_bytes, 8);
+    }
+    assert!(health().installed);
+    let companion_receipt = data
+        .join("models")
+        .join(safe_download_dir(&weights[1].0.repo))
+        .join(".sceneworks-download-complete.json");
+    assert!(!companion_receipt.exists());
+    for (w, path) in &weights {
+        assert!(w.verify_installed(data).is_ok());
+        let real = std::fs::canonicalize(path).unwrap();
+        assert_eq!(
+            sceneworks_core::verified_source_cache::read_counts::of(&real),
+            1
+        );
+    }
+
+    for i in [0, 1] {
+        let (_, path) = &weights[i];
+        std::fs::write(path, [9_u8; 8]).unwrap();
+        let damaged = health();
+        assert!(!damaged.installed && damaged.cache_incomplete);
+        assert!(file(i)
+            .unwrap_err()
+            .detail
+            .contains(analysis::INSTALL_MESSAGE));
+        std::fs::remove_file(path).unwrap();
+        assert!(!health().installed && file(i).is_err());
+        #[cfg(unix)]
+        {
+            let outside = dir.path().join("outside.onnx");
+            std::fs::write(&outside, [i as u8; 8]).unwrap();
+            std::os::unix::fs::symlink(&outside, path).unwrap();
+            assert!(!health().installed && file(i).is_err());
+            std::fs::remove_file(path).unwrap();
+        }
+        std::fs::write(path, [i as u8; 8]).unwrap();
+        assert!(health().installed && file(i).is_ok());
+    }
+}
