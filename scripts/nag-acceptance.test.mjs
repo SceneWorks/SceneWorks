@@ -8,6 +8,7 @@ import {
   nagRefusalCases,
   nagRunSpecs,
   observedNagDenoiseStep,
+  waitForNagMetrics,
 } from "./nag-acceptance-fixtures.mjs";
 
 const SHA = "a".repeat(40);
@@ -33,10 +34,10 @@ test("NAG completeness refuses a skipped promised route even when its family pas
   assert.equal(pagExitCode(report), 1);
 });
 
-function evidence(route) {
+function evidence(route, activeSteps = 8) {
   return nagRunSpecs(route).map((spec) => {
     const active = spec.nag && spec.nag.phi > 0 && spec.nag.alpha > 0;
-    const receipt = active ? { phi: spec.nag.phi, tau: spec.nag.tau, alpha: spec.nag.alpha, activeSteps: 8 } : null;
+    const receipt = active ? { phi: spec.nag.phi, tau: spec.nag.tau, alpha: spec.nag.alpha, activeSteps } : null;
     return { label: spec.label, status: "completed", progress: { monotonicProgress: true }, nagReport: receipt, shareNagReport: receipt,
       requestedRecipeNag: spec.nag, shareNag: spec.nag, contentSha256: active ? spec.label : "baseline",
       jobMetrics: { totalMs: 1000, peakMemoryBytes: 1024 }, samplingRegime: route.expectedSamplingRegime };
@@ -67,6 +68,60 @@ test("NAG evidence refuses changed bypass pixels, fabricated receipts, lost over
   runs = evidence(route);
   runs[3].nagReport = { ...runs[3].nagReport, activeSteps: 0 };
   assert.throws(() => evaluateNagRuns(route, runs), /activeSteps/);
+});
+
+test("NAG receipts prove the exact schedule on every full and truncated route", () => {
+  const expected = {
+    "nag-krea-turbo-t2i": 8,
+    "nag-krea-turbo-on-raw": 8,
+    "nag-z-image-turbo-t2i": 8,
+    "nag-krea-raw-t2i": 52,
+    "nag-krea-turbo-edit": 8,
+    "nag-krea-raw-edit": 52,
+    "nag-z-image-turbo-lora": 8,
+    "nag-krea-turbo-img2img": 4,
+    "nag-krea-raw-img2img": 21,
+    "nag-z-image-turbo-img2img": 4,
+  };
+  for (const route of NAG_ROUTES) {
+    const activeSteps = expected[route.id];
+    if (route.mode === "img2img") {
+      assert.equal(route.body.mode, "text_to_image");
+      assert.equal(route.body.advanced.strength, 0.6);
+      assert.equal(route.body.referenceStrength, undefined);
+    }
+    assert.equal(evaluateNagRuns(route, evidence(route, activeSteps)).verdict, "passed");
+    assert.throws(() => evaluateNagRuns(route, evidence(route, activeSteps - 1)), /activeSteps differs from the executed schedule/);
+  }
+});
+
+test("NAG metrics polling accepts delayed timing and memory after null and partial rows", async () => {
+  const complete = { totalMs: 4200, peakMemoryBytes: 1024 };
+  const responses = [null, { totalMs: 4200, peakMemoryBytes: null }, complete];
+  let timestamp = 0;
+  const metrics = await waitForNagMetrics(async () => responses.shift(), "mock job", {
+    timeoutMs: 2000,
+    now: () => timestamp,
+    pause: async (ms) => { timestamp += ms; },
+  });
+  assert.deepEqual(metrics, complete);
+  assert.equal(responses.length, 0);
+  assert.equal(timestamp, 1000);
+});
+
+test("NAG metrics polling fails closed at the deadline if peak memory never arrives", async () => {
+  let timestamp = 0;
+  let reads = 0;
+  await assert.rejects(waitForNagMetrics(async () => {
+    reads++;
+    return { totalMs: 4200, peakMemoryBytes: 0 };
+  }, "mock job", {
+    timeoutMs: 750,
+    now: () => timestamp,
+    pause: async (ms) => { timestamp += ms; },
+  }), /mock job: timed out after 750ms waiting for NAG metrics \(missing native peak memory\)/);
+  assert.equal(timestamp, 750);
+  assert.equal(reads, 2);
 });
 
 test("NAG refusal probes preserve the valid fixture and independently address each admission rule", () => {

@@ -45,7 +45,7 @@ export function createNagRoutes(templates) {
     route.model = model;
     route.body.model = model;
     route.body.prompt = PROMPT;
-    route.body.referenceStrength = 0.6;
+    route.body.advanced.strength = 0.6;
     route.body.advanced.steps = steps;
     return route;
   };
@@ -114,6 +114,41 @@ export function assertNagCancellation({ terminal, resultItems, newAssetIds, work
   assert.ok(!containsNagReceipt(result), "canceled NAG job fabricated an execution receipt");
 }
 
+function expectedNagActiveSteps(route) {
+  const { steps, strength } = route.body.advanced;
+  if (route.mode !== "img2img" || !(strength > 0)) return steps;
+  // gen_core::sampling::init_time_step uses f32 reference fidelity on both backends.
+  return steps - Math.max(1, Math.floor(Math.fround(steps * Math.fround(strength))));
+}
+
+function missingNagMetrics(metrics) {
+  return [
+    ["totalMs", "native job timing"],
+    ["peakMemoryBytes", "native peak memory"],
+  ].filter(([key]) => !(Number.isFinite(metrics?.[key]) && metrics[key] > 0)).map(([, description]) => description);
+}
+
+// Terminal status and the asset can arrive before the worker posts its hardware metrics.
+// The owned API supplies a per-request timeout; this deadline bounds polling for publication.
+export async function waitForNagMetrics(readMetrics, label, {
+  timeoutMs = 30_000,
+  now = () => performance.now(),
+  pause = (ms) => new Promise((resolve) => setTimeout(resolve, ms)),
+} = {}) {
+  const deadline = now() + timeoutMs;
+  let missing;
+  do {
+    const metrics = await readMetrics();
+    missing = missingNagMetrics(metrics);
+    const remaining = deadline - now();
+    if (missing.length === 0 && remaining >= 0) return metrics;
+    if (remaining <= 0) break;
+    await pause(Math.min(500, remaining));
+  } while (now() < deadline);
+  const detail = missing.length ? `missing ${missing.join(" and ")}` : "metrics arrived after the deadline";
+  throw new Error(`${label}: timed out after ${timeoutMs}ms waiting for NAG metrics (${detail})`);
+}
+
 export function assertNagRunEvidence(run, spec, route) {
   assert.equal(run.status, "completed", `${route.id}/${spec.label}: ${run.error ?? "job did not complete"}`);
   assert.ok(run.progress.monotonicProgress, `${route.id}/${spec.label}: progress regressed`);
@@ -125,14 +160,14 @@ export function assertNagRunEvidence(run, spec, route) {
     for (const [name, report] of [["recipe", run.nagReport], ["PNG", run.shareNagReport]]) {
       assert.ok(report, `${route.id}/${spec.label}: missing ${name} NAG receipt`);
       for (const key of ["phi", "tau", "alpha"]) assert.equal(report[key], spec.nag[key], `${name}.${key}`);
-      assert.ok(Number.isInteger(report.activeSteps) && report.activeSteps > 0 && report.activeSteps <= route.body.advanced.steps, `${name}.activeSteps`);
+      assert.equal(report.activeSteps, expectedNagActiveSteps(route), `${route.id}/${spec.label}: ${name}.activeSteps differs from the executed schedule`);
     }
   }
   for (const [name, authored] of [["recipe", run.requestedRecipeNag], ["PNG", run.shareNag]]) {
     assert.deepEqual(authored ?? null, spec.nag, `${route.id}/${spec.label}: ${name} requested NAG drift`);
   }
-  assert.ok(Number.isFinite(run.jobMetrics?.totalMs) && run.jobMetrics.totalMs > 0, `${route.id}/${spec.label}: missing native job timing`);
-  assert.ok(Number.isFinite(run.jobMetrics?.peakMemoryBytes) && run.jobMetrics.peakMemoryBytes > 0, `${route.id}/${spec.label}: missing native peak memory`);
+  const missingMetrics = missingNagMetrics(run.jobMetrics);
+  assert.equal(missingMetrics.length, 0, `${route.id}/${spec.label}: missing ${missingMetrics.join(" and ")}`);
   if (route.expectedSamplingRegime) {
     assert.equal(run.samplingRegime, route.expectedSamplingRegime, `${route.id}/${spec.label}: wrong sampling regime`);
   }

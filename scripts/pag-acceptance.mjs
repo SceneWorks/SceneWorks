@@ -15,6 +15,7 @@ import {
   nagRefusalCases,
   nagRunSpecs,
   observedNagDenoiseStep,
+  waitForNagMetrics,
 } from "./nag-acceptance-fixtures.mjs";
 import { execFile as execFileCallback, spawn } from "node:child_process";
 import { createWriteStream } from "node:fs";
@@ -1345,7 +1346,12 @@ async function submitAndVerifyOneJob({ endpoint, apiCtx, projectId, projectPath,
   const shareNagReport = share?.advanced?.nagExecutionReport ?? null;
   const requestedRecipeNag = recipe?.normalizedSettings?.nag ?? recipe?.rawAdapterSettings?.nag ?? null;
   const shareNag = share?.advanced?.nag ?? null;
-  const jobMetrics = def.kind.startsWith("nag_") ? await endpoint.call("GET", `/api/v1/jobs/${jobId}/metrics`) : null;
+  const jobMetrics = def.kind.startsWith("nag_")
+    ? await waitForNagMetrics(
+      () => endpoint.call("GET", `/api/v1/jobs/${jobId}/metrics`),
+      `${def.id}/${runLabel} (job ${jobId})`,
+    )
+    : null;
   const samplingRegime = recipe?.rawAdapterSettings?.samplingRegime ?? null;
 
   return {
