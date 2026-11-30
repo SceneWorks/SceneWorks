@@ -3754,7 +3754,7 @@ async fn capture_download_member(
         selectors.push("*".to_owned());
     }
     let detector = sceneworks_core::image_ai_analysis::detector_weights().and_then(|weights| {
-        weights.into_iter().find(|weight| {
+        weights.iter().find(|weight| {
             weight.repo == repo
                 && weight.revision == revision
                 && selectors.as_slice() == [weight.file.as_str()]
