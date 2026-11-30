@@ -572,7 +572,7 @@ jobs:
       inference_sha: ${{ fromJSON(needs.tier2-ab-selector.outputs.options).inference_sha }}
       preflight_only: ${{ fromJSON(needs.tier2-ab-selector.outputs.options).preflight_only }}
   pag-acceptance:
-    if: ${{ needs.moss-selector-preflight.outputs.enabled != 'true' && inputs.profile == 'tier2-ab' && contains(fromJSON('["pag-acceptance","nag-acceptance"]'), needs.tier2-ab-selector.outputs.suite) }}
+    if: ${{ needs.moss-selector-preflight.outputs.enabled != 'true' && inputs.profile == 'tier2-ab' && (needs.tier2-ab-selector.outputs.suite == 'pag-acceptance' || needs.tier2-ab-selector.outputs.suite == 'nag-acceptance') }}
     needs: [moss-selector-preflight, tier2-ab-selector]
     permissions:
       contents: read

@@ -188,7 +188,10 @@ function assertDispatcherIsolation(workflow) {
       assert.deepEqual(runs("flux3-image-klein-terminal-queue", backend), ["moss-selector-preflight", "flux3-terminal-queue"], "FLUX3 queue must skip all catalog mutation steps");
       assert.deepEqual(runs("load-progress-acceptance", backend), ["moss-selector-preflight", "load-progress-selector", "load-progress-acceptance"], "load progress must skip catalog walks, campaigns and publication");
       assert.deepEqual(runs("tier2-ab", backend), ["moss-selector-preflight", "tier2-ab-selector", "tier2-ab"], "SW-7033 A/B must skip catalog walks, campaigns and publication");
-      assert.deepEqual(runs("tier2-ab", backend, false, "pag-acceptance"), ["moss-selector-preflight", "tier2-ab-selector", "tier2-ab", "pag-acceptance"], "SW-7182 PAG acceptance must skip catalog walks, campaigns and publication");
+      for (const suite of ["pag-acceptance", "nag-acceptance"]) {
+        assert.deepEqual(runs("tier2-ab", backend, false, suite), ["moss-selector-preflight", "tier2-ab-selector", "tier2-ab", "pag-acceptance"], `${suite} must skip catalog walks, campaigns and publication`);
+        assert.deepEqual(runs("catalog", backend, false, suite), ["moss-selector-preflight", backend], `${suite} cannot override the catalog profile`);
+      }
       assert.deepEqual(runs("catalog", backend), ["moss-selector-preflight", backend], "default catalog contract must remain unchanged");
       assert.deepEqual(runs("", backend), ["moss-selector-preflight", backend], "omitted profile preserves catalog behavior");
       // Preserve bounded SDXL profile isolation.
@@ -204,6 +207,9 @@ test("registered dispatcher isolates app proof from both catalog lanes and their
   assertDispatcherIsolation(workflow);
   const guard = "(inputs.profile == '' || inputs.profile == 'catalog') && ";
   const mutants = [workflow.replace(guard, ""), workflow.replaceAll(guard, ""), workflow.replace("inputs.profile == 'qwen-image-2-1-app-lifecycle'", "inputs.backend == 'mlx'"), workflow.replace("default: catalog", "default: qwen-image-2-1-app-lifecycle"), workflow.replaceAll("needs.moss-selector-preflight.outputs.enabled != 'true' && ", ""), workflow.replace("source_sha: ${{ inputs.ref }}", "source_sha: ${{ github.ref }}"), workflow.replace("runner_target: ${{ inputs.qwen_app_runner_target }}", "runner_target: primary"), workflow + "\n  publish:\n    if: ${{ inputs.backend == 'mlx' }}\n    runs-on: ubuntu-latest\n", workflow + "\n  unguarded-publish:\n    runs-on: ubuntu-latest\n"];
+  const pag = "needs.tier2-ab-selector.outputs.suite == 'pag-acceptance'";
+  const nag = "needs.tier2-ab-selector.outputs.suite == 'nag-acceptance'";
+  mutants.push(workflow.replace(nag, pag), workflow.replace(`(${pag} || ${nag})`, `${pag} || ${nag}`));
   for (const [index, mutant] of mutants.entries()) {
     assert.notEqual(mutant, workflow, "each mutation must change the dispatcher");
     assert.throws(() => assertDispatcherIsolation(mutant), `dispatcher mutant ${index} must fail`);
