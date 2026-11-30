@@ -37583,6 +37583,19 @@
         "minMemoryGb": 48
       }
     },
+    "nag": {
+      "cfgOffGuidance": 0.0,
+      "defaultGuidance": 3.5,
+      "workspace": {
+        "activationElementBytes": 4,
+        "hiddenSize": 6144,
+        "imagePatchEdge": 16,
+        "intermediateSize": 16384,
+        "maxEditTextTokens": 8192,
+        "maxTextTokens": 1024,
+        "textEmbeddingWidth": 30720
+      }
+    },
     "pag": {
       "blockDomain": "single_stream_blocks",
       "defaultLayers": [
@@ -37860,6 +37873,19 @@
         "family": "krea_2",
         "id": "krea_2_raw",
         "modality": "image",
+        "nag": {
+          "cfgOffGuidance": 0.0,
+          "defaultGuidance": 3.5,
+          "workspace": {
+            "activationElementBytes": 4,
+            "hiddenSize": 6144,
+            "imagePatchEdge": 16,
+            "intermediateSize": 16384,
+            "maxEditTextTokens": 8192,
+            "maxTextTokens": 1024,
+            "textEmbeddingWidth": 30720
+          }
+        },
         "pag": {
           "block_domain": "single_stream_blocks",
           "default_layers": [
@@ -37912,6 +37938,19 @@
         "family": "krea_2",
         "id": "krea_2_raw",
         "modality": "image",
+        "nag": {
+          "cfgOffGuidance": 0.0,
+          "defaultGuidance": 3.5,
+          "workspace": {
+            "activationElementBytes": 4,
+            "hiddenSize": 6144,
+            "imagePatchEdge": 16,
+            "intermediateSize": 16384,
+            "maxEditTextTokens": 8192,
+            "maxTextTokens": 1024,
+            "textEmbeddingWidth": 30720
+          }
+        },
         "pag": {
           "block_domain": "single_stream_blocks",
           "default_layers": [
@@ -40432,6 +40471,19 @@
         "minMemoryGb": 48
       }
     },
+    "nag": {
+      "cfgOffGuidance": 0.0,
+      "defaultGuidance": 0.0,
+      "workspace": {
+        "activationElementBytes": 4,
+        "hiddenSize": 6144,
+        "imagePatchEdge": 16,
+        "intermediateSize": 16384,
+        "maxEditTextTokens": 8192,
+        "maxTextTokens": 1024,
+        "textEmbeddingWidth": 30720
+      }
+    },
     "pag": {
       "blockDomain": "single_stream_blocks",
       "defaultLayers": [
@@ -40749,6 +40801,19 @@
         "family": "krea_2",
         "id": "krea_2_turbo",
         "modality": "image",
+        "nag": {
+          "cfgOffGuidance": 0.0,
+          "defaultGuidance": 0.0,
+          "workspace": {
+            "activationElementBytes": 4,
+            "hiddenSize": 6144,
+            "imagePatchEdge": 16,
+            "intermediateSize": 16384,
+            "maxEditTextTokens": 8192,
+            "maxTextTokens": 1024,
+            "textEmbeddingWidth": 30720
+          }
+        },
         "pag": {
           "block_domain": "single_stream_blocks",
           "default_layers": [
@@ -40801,6 +40866,19 @@
         "family": "krea_2",
         "id": "krea_2_turbo",
         "modality": "image",
+        "nag": {
+          "cfgOffGuidance": 0.0,
+          "defaultGuidance": 0.0,
+          "workspace": {
+            "activationElementBytes": 4,
+            "hiddenSize": 6144,
+            "imagePatchEdge": 16,
+            "intermediateSize": 16384,
+            "maxEditTextTokens": 8192,
+            "maxTextTokens": 1024,
+            "textEmbeddingWidth": 30720
+          }
+        },
         "pag": {
           "block_domain": "single_stream_blocks",
           "default_layers": [
@@ -74757,6 +74835,19 @@
     "features": {
       "low_res_start": true
     },
+    "nag": {
+      "cfgOffGuidance": 0.0,
+      "defaultGuidance": 0.0,
+      "workspace": {
+        "activationElementBytes": 4,
+        "hiddenSize": 3840,
+        "imagePatchEdge": 16,
+        "intermediateSize": 10240,
+        "maxEditTextTokens": 512,
+        "maxTextTokens": 512,
+        "textEmbeddingWidth": 2560
+      }
+    },
     "pag": {
       "blockDomain": "layers",
       "defaultLayers": [
@@ -75068,6 +75159,19 @@
         },
         "id": "z_image_turbo",
         "modality": "image",
+        "nag": {
+          "cfgOffGuidance": 0.0,
+          "defaultGuidance": 0.0,
+          "workspace": {
+            "activationElementBytes": 4,
+            "hiddenSize": 3840,
+            "imagePatchEdge": 16,
+            "intermediateSize": 10240,
+            "maxEditTextTokens": 512,
+            "maxTextTokens": 512,
+            "textEmbeddingWidth": 2560
+          }
+        },
         "pag": {
           "block_domain": "layers",
           "default_layers": [
@@ -75257,6 +75361,19 @@
         },
         "id": "z_image_turbo",
         "modality": "image",
+        "nag": {
+          "cfgOffGuidance": 0.0,
+          "defaultGuidance": 0.0,
+          "workspace": {
+            "activationElementBytes": 4,
+            "hiddenSize": 3840,
+            "imagePatchEdge": 16,
+            "intermediateSize": 10240,
+            "maxEditTextTokens": 512,
+            "maxTextTokens": 512,
+            "textEmbeddingWidth": 2560
+          }
+        },
         "pag": {
           "block_domain": "layers",
           "default_layers": [
@@ -76307,6 +76424,19 @@
     "features": {
       "low_res_start": true
     },
+    "nag": {
+      "cfgOffGuidance": 0.0,
+      "defaultGuidance": 0.0,
+      "workspace": {
+        "activationElementBytes": 4,
+        "hiddenSize": 3840,
+        "imagePatchEdge": 16,
+        "intermediateSize": 10240,
+        "maxEditTextTokens": 512,
+        "maxTextTokens": 512,
+        "textEmbeddingWidth": 2560
+      }
+    },
     "pag": {
       "blockDomain": "layers",
       "defaultLayers": [
@@ -76663,6 +76793,19 @@
         },
         "id": "z_image_turbo",
         "modality": "image",
+        "nag": {
+          "cfgOffGuidance": 0.0,
+          "defaultGuidance": 0.0,
+          "workspace": {
+            "activationElementBytes": 4,
+            "hiddenSize": 3840,
+            "imagePatchEdge": 16,
+            "intermediateSize": 10240,
+            "maxEditTextTokens": 512,
+            "maxTextTokens": 512,
+            "textEmbeddingWidth": 2560
+          }
+        },
         "pag": {
           "block_domain": "layers",
           "default_layers": [
@@ -76852,6 +76995,19 @@
         },
         "id": "z_image_turbo",
         "modality": "image",
+        "nag": {
+          "cfgOffGuidance": 0.0,
+          "defaultGuidance": 0.0,
+          "workspace": {
+            "activationElementBytes": 4,
+            "hiddenSize": 3840,
+            "imagePatchEdge": 16,
+            "intermediateSize": 10240,
+            "maxEditTextTokens": 512,
+            "maxTextTokens": 512,
+            "textEmbeddingWidth": 2560
+          }
+        },
         "pag": {
           "block_domain": "layers",
           "default_layers": [
