@@ -1424,6 +1424,7 @@ fn portable_owner_module(file: &str) -> bool {
             | "crates/sceneworks-options/src/lossy_attention.rs"
             | "crates/sceneworks-options/src/moss_advanced.rs"
             | "crates/sceneworks-options/src/moss_validation.rs"
+            | "crates/sceneworks-options/src/nag.rs"
             | "crates/sceneworks-options/src/pag.rs"
             | "crates/sceneworks-options/src/payload_util.rs"
             | "crates/sceneworks-options/src/prompt_enhancement.rs"
@@ -1739,6 +1740,11 @@ fn production_execution_has_no_raw_advanced_reads() {
             !portable_owner_module(file)
                 && !authored_receipt_clone(file, function, expression)
                 && !resize_mode_authoring_stamp(file, function, expression)
+                // MCP copies the authored options into its HTTP request. The API binds
+                // them through the shared validator before dispatch.
+                && !(file == "crates/sceneworks-mcp/src/server.rs"
+                    && function == "image_job_body"
+                    && expression == "whole advanced map: clone")
                 // Versioned share parsing rejects unknown authored recipe keys before it
                 // constructs a new request; this is envelope validation, not execution.
                 && !(file == "crates/sceneworks-core/src/workflow_share.rs"
@@ -1808,6 +1814,13 @@ fn raw_option_map_mutations_have_reviewed_sites() {
             "apps/rust-api/src/generation.rs",
             "apply_recipe_preset_to_image_payload",
             "H3_IMAGE_SAMPLER_KEY.to_owned(...)",
+        ),
+        // Headless preset expansion fills only missing PAG/NAG on the preset's own
+        // model. The merged request is validated before dispatch.
+        (
+            "apps/rust-api/src/generation.rs",
+            "apply_recipe_preset_to_image_payload",
+            "key.to_owned(...)",
         ),
         (
             "crates/sceneworks-options/src/video_request.rs",
@@ -1896,6 +1909,24 @@ fn raw_option_map_mutations_have_reviewed_sites() {
             "scrub_reports",
             "computed expression",
         ),
+        // Strip client-supplied NAG receipts in either spelling from authored input.
+        (
+            "crates/sceneworks-core/src/moss_image.rs",
+            "scrub_reports",
+            "NAG_REPORT_KEY",
+        ),
+        (
+            "crates/sceneworks-core/src/moss_image.rs",
+            "scrub_reports",
+            "NAG_REPORT_SNAKE_KEY",
+        ),
+        // The tool's explicit MOSS argument takes precedence over the nested carrier
+        // before shared HTTP shape validation.
+        (
+            "crates/sceneworks-mcp/src/server.rs",
+            "decode",
+            "computed expression",
+        ),
         (
             "crates/sceneworks-options/src/video_request.rs",
             "stamp_replayed_reference_image_resize_mode",
@@ -1934,6 +1965,17 @@ fn raw_option_map_mutations_have_reviewed_sites() {
             "crates/sceneworks-worker/src/external_library_runtime.rs",
             "rewrite_loader_locator",
             "computed expression.to_owned(...)",
+        ),
+        // Persist only the actual worker NAG receipt in workflow metadata.
+        (
+            "crates/sceneworks-worker/src/image_jobs.rs",
+            "attach_render_reports_to_share",
+            "NAG_REPORT_KEY",
+        ),
+        (
+            "crates/sceneworks-worker/src/image_jobs.rs",
+            "attach_render_reports_to_share",
+            "NAG_REPORT_SNAKE_KEY",
         ),
         (
             "crates/sceneworks-worker/src/iris_curricula.rs",

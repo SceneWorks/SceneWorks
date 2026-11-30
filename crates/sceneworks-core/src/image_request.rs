@@ -903,12 +903,10 @@ impl ImageRequest {
         }) {
             return Err("NAG requires CFG off in the Hires.fix refinement".into());
         }
-        let advanced = self.effective_advanced_wire();
-        let phases: Vec<_> = advanced
-            .get("phases")
-            .and_then(Value::as_array)
-            .into_iter()
-            .flatten()
+        let phases: Vec<_> = options
+            .phases
+            .iter()
+            .flat_map(|bound| &bound.value)
             .map(|phase| {
                 phase
                     .get("guidance")
