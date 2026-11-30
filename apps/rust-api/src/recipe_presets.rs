@@ -187,8 +187,8 @@ fn recipe_preset_finalize_for_write(
     validate_recipe_preset_model_workflow(models, &value)?;
     validate_recipe_preset_resolution(models, &value)?;
     validate_recipe_preset_pag(models, &value)?;
-    validate_recipe_preset_nag(models, &value)?;
-    validate_recipe_preset_lora_compatibility(models, loras, &value)?;
+    let attached_loras = validate_recipe_preset_lora_compatibility(models, loras, &value)?;
+    validate_recipe_preset_nag(models, &attached_loras, &value)?;
     Ok(value)
 }
 
@@ -1027,7 +1027,11 @@ pub(crate) fn validate_recipe_preset_pag(models: &[Value], preset: &Value) -> Re
     Ok(())
 }
 
-pub(crate) fn validate_recipe_preset_nag(models: &[Value], preset: &Value) -> Result<(), ApiError> {
+fn validate_recipe_preset_nag(
+    models: &[Value],
+    attached_loras: &[Value],
+    preset: &Value,
+) -> Result<(), ApiError> {
     let Some(defaults) = preset.get("defaults").and_then(Value::as_object) else {
         return Ok(());
     };
@@ -1044,7 +1048,11 @@ pub(crate) fn validate_recipe_preset_nag(models: &[Value], preset: &Value) -> Re
             .find(|model| model.get("id").and_then(Value::as_str) == Some(model_id))
             .and_then(Value::as_object)
             .unwrap_or(&empty);
-        let payload = serde_json::json!({"model":model_id,"mode":preset.get("workflow").and_then(Value::as_str).unwrap_or("text_to_image"),"loras":preset.get("loras").cloned().unwrap_or_else(||serde_json::json!([]))});
+        let payload = json!({
+            "model": model_id,
+            "mode": preset.get("workflow").and_then(Value::as_str).unwrap_or("text_to_image"),
+            "loras": attached_loras
+        });
         sceneworks_core::options::nag::requested_nag(
             model_id,
             payload.as_object().expect("object"),
@@ -1090,13 +1098,13 @@ pub(crate) fn validate_recipe_preset_model_workflow(
     }
 }
 
-pub(crate) fn validate_recipe_preset_lora_compatibility(
+fn validate_recipe_preset_lora_compatibility(
     models: &[Value],
     loras: &[Value],
     preset: &Value,
-) -> Result<(), ApiError> {
+) -> Result<Vec<Value>, ApiError> {
     let Some(model_id) = preset.get("model").and_then(Value::as_str) else {
-        return Ok(());
+        return Ok(Vec::new());
     };
     validate_lora_specs_for_model(
         models,
@@ -1105,8 +1113,7 @@ pub(crate) fn validate_recipe_preset_lora_compatibility(
         &recipe_preset_loras(preset),
         false,
         "Recipe preset LoRA",
-    )?;
-    Ok(())
+    )
 }
 
 pub(crate) fn validate_recipe_preset_prompt(value: Option<&Value>) -> Result<(), ApiError> {
@@ -1376,6 +1383,47 @@ async fn stamp_recipe_preset_used_inner(state: &AppState, preset_id: &str) -> Re
 #[cfg(test)]
 mod pag_preset_tests {
     use super::*;
+
+    #[test]
+    fn nag_preset_uses_catalog_adapter_role_and_preserves_authored_guidance() {
+        let model = json!({
+            "id":"krea_2_raw", "family":"krea_2", "capabilities":["text_to_image"],
+            "loraCompatibility":{"families":["krea_2"],"types":["acceleration","style"]},
+            "nag":{"defaultGuidance":3.5,"cfgOffGuidance":0,"workspace":{
+                "hiddenSize":8,"intermediateSize":16,"textEmbeddingWidth":8,
+                "maxTextTokens":8,"maxEditTextTokens":16,"activationElementBytes":4,"imagePatchEdge":16
+            }}
+        });
+        let catalog = [
+            json!({"id":"speed","family":"krea_2","role":"accelerator"}),
+            json!({"id":"style","family":"krea_2"}),
+        ];
+        let write = |preset, require_all| {
+            recipe_preset_finalize_for_write(
+                preset,
+                "global",
+                require_all,
+                std::slice::from_ref(&model),
+                &catalog,
+            )
+        };
+        let mut preset = json!({
+            "id":"portrait","name":"Portrait","model":"krea_2_raw","workflow":"text_to_image",
+            "loras":[{"id":"speed","weight":0.8}],"defaults":{"nag":{"negativePrompt":"glasses"}}
+        });
+        let saved =
+            write(preset.clone(), true).expect("blank guidance follows the catalog accelerator");
+        assert_eq!(saved["loras"], preset["loras"]);
+        assert!(saved["defaults"].get("guidanceScale").is_none());
+        preset["loras"] = json!([{"id":"style","weight":0.8,"role":"accelerator"}]);
+        let error = write(preset.clone(), false)
+            .expect_err("a client-authored role cannot switch raw sampling");
+        assert!(error.detail.contains("CFG"), "{}", error.detail);
+        preset["defaults"]["guidanceScale"] = json!(0);
+        let updated =
+            write(preset, false).expect("explicit CFG off works with the ordinary adapter");
+        assert_eq!(updated["defaults"]["guidanceScale"], 0);
+    }
 
     #[test]
     fn model_preset_normalizes_valid_pag_and_rejects_general_or_malformed_pag() {

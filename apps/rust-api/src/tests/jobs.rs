@@ -14901,14 +14901,14 @@ async fn preset_image_job_skips_server_lora_merge_when_client_resolved() {
     );
 }
 
-fn z_turbo_preset_app(temp_dir: &tempfile::TempDir) -> axum::Router {
+fn model_preset_app(temp_dir: &tempfile::TempDir, model_id: &str) -> axum::Router {
     let config_dir = temp_dir.path().join("config/manifests");
     std::fs::create_dir_all(&config_dir).expect("manifest dir creates");
-    let z_entry = sceneworks_core::builtin_manifests::builtin_model_entry("z_image_turbo")
-        .expect("z_image_turbo builtin entry");
+    let entry = sceneworks_core::builtin_manifests::builtin_model_entry(model_id)
+        .expect("shipped model entry");
     std::fs::write(
         config_dir.join("builtin.models.jsonc"),
-        json!({ "schemaVersion": 1, "models": [z_entry] }).to_string(),
+        json!({ "schemaVersion": 1, "models": [entry] }).to_string(),
     )
     .expect("builtin models writes");
     std::fs::write(
@@ -14923,7 +14923,7 @@ fn z_turbo_preset_app(temp_dir: &tempfile::TempDir) -> axum::Router {
 async fn preset_pag_expands_headless_and_preserves_client_resolved_pag_off() {
     std::env::set_var("SCENEWORKS_DISABLE_MODEL_SIZE_ESTIMATE", "1");
     let temp_dir = tempfile::tempdir().expect("temp dir creates");
-    let app = z_turbo_preset_app(&temp_dir);
+    let app = model_preset_app(&temp_dir, "z_image_turbo");
     let (_, project) =
         crate::tests::support::create_project(app.clone(), &"Preset PAG Project").await;
     let project_id = project["id"].as_str().expect("project id").to_owned();
@@ -15024,9 +15024,40 @@ async fn preset_pag_expands_headless_and_preserves_client_resolved_pag_off() {
 }
 
 #[tokio::test]
+async fn nag_preset_raw_accelerator_saves_and_revalidates_on_adapter_change() {
+    let dir = tempfile::tempdir().unwrap();
+    let manifest_dir = dir.path().join("config/manifests");
+    std::fs::create_dir_all(&manifest_dir).unwrap();
+    let loras =
+        sceneworks_core::builtin_manifests::builtin_manifest("builtin.loras.jsonc").unwrap();
+    std::fs::write(manifest_dir.join("builtin.loras.jsonc"), loras.to_string()).unwrap();
+    let app = model_preset_app(&dir, "krea_2_raw");
+    let nag = json!({"negativePrompt":"eyeglasses"});
+    let (status,saved) = request(app.clone(),"POST","/api/v1/recipe-presets",json!({
+        "id":"accelerated_nag","name":"Accelerated NAG","model":"krea_2_raw","workflow":"text_to_image",
+        "loras":[{"id":"krea2_turbo_accel","weight":1.0}],"defaults":{"nag":nag}
+    })).await;
+    assert_eq!(status, StatusCode::CREATED, "{saved}");
+    assert!(saved["defaults"].get("guidanceScale").is_none());
+    let path = "/api/v1/recipe-presets/accelerated_nag";
+    let ordinary = json!([{"id":"krea2_identity_edit","weight":1.0,"role":"accelerator"}]);
+    let (status, rejected) = request(app.clone(), "PATCH", path, json!({"loras":ordinary})).await;
+    assert_eq!(status, StatusCode::BAD_REQUEST, "{rejected}");
+    assert!(
+        rejected["detail"].as_str().unwrap().contains("CFG"),
+        "{rejected}"
+    );
+    let (status, updated)=request(app,"PATCH",path,json!({
+        "loras":[{"id":"krea2_identity_edit","weight":1.0}],"defaults":{"nag":nag,"guidanceScale":0}
+    })).await;
+    assert_eq!(status, StatusCode::OK, "{updated}");
+    assert_eq!(updated["defaults"]["guidanceScale"], 0);
+}
+
+#[tokio::test]
 async fn nag_preset_roundtrip_honors_headless_inheritance_and_studio_off() {
     let dir = tempfile::tempdir().unwrap();
-    let app = z_turbo_preset_app(&dir);
+    let app = model_preset_app(&dir, "z_image_turbo");
     let (_, project) = crate::tests::support::create_project(app.clone(), &"NAG preset").await;
     let cfg = json!({"negativePrompt":"eyeglasses","phi":3.0,"tau":1.5,"alpha":0.5});
     let (status,preset)=request(app.clone(),"POST","/api/v1/recipe-presets",json!({
