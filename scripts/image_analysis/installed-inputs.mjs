@@ -1,15 +1,14 @@
 import assert from "node:assert/strict";
-import { createHash } from "node:crypto";
 import { appendFileSync, existsSync, mkdirSync, readFileSync, realpathSync, writeFileSync } from "node:fs";
 import { isAbsolute, join, relative, resolve, sep } from "node:path";
 import { pathToFileURL } from "node:url";
+import { sha256 } from "../lib/file-sha256.mjs";
 import { lockedInferenceRevision } from "../select-windows-cargo-cache.mjs";
 
 const sha = /^[0-9a-f]{40}$/;
 const digest = /^[0-9a-f]{64}$/;
 const profile = "robust-confirmation";
 const categories = ["camera", "illustration", "screenshot", "cgi", "edited", "generated"];
-const bytesHash = bytes => createHash("sha256").update(bytes).digest("hex");
 const json = file => JSON.parse(readFileSync(file));
 
 export async function resolveSource(id, expectedSha, readApi, repository) {
@@ -257,12 +256,12 @@ async function preflight() {
   assert.equal(report.source_sha, dispatch.source_sha);
   const frozen = read("frozen-mixture.json");
   const corpus = read("corpus.json");
-  assert.equal(bytesHash(frozen), report.frozen_sha256);
-  assert.equal(bytesHash(corpus), report.corpus_sha256);
+  assert.equal(sha256(frozen), report.frozen_sha256);
+  assert.equal(sha256(corpus), report.corpus_sha256);
   const spec = json(join(root, "installed-fixture", "fixture.json"));
   const provenance = JSON.parse(read("corpus-provenance.json"));
   assert.equal(provenance.manifest_sha256,
-    bytesHash(readFileSync(`scripts/image_analysis/corpus-${profile}.json`)), "source corpus manifest differs");
+    sha256(readFileSync(`scripts/image_analysis/corpus-${profile}.json`)), "source corpus manifest differs");
   verifyGate(report, JSON.parse(frozen), JSON.parse(corpus), provenance, spec, sources.e4.id);
   // The product witness owns the parsers for the stored raster and score contract.
   const { jpegFixtureRaster, pngEvidence, assertReferenceScore } =
@@ -276,7 +275,7 @@ async function preflight() {
     const rel = relative(fixtureRoot, file);
     assert.ok(rel && !isAbsolute(rel) && rel !== ".." && !rel.startsWith(".." + sep), "fixture escaped its artifact");
     const bytes = readFileSync(file);
-    assert.equal(bytesHash(bytes), image.sha256);
+    assert.equal(sha256(bytes), image.sha256);
     assertReferenceScore(image.expectedScore, image.expectedScore, image.scoreTolerance);
     assert.ok(["strong", "low", "inconclusive"].includes(image.interpretation));
     assert.equal(typeof image.regionalExpected, "boolean");
@@ -293,8 +292,8 @@ async function preflight() {
   }
   assert.ok([spec.original, spec.upscaled].some(image => image.interpretation === "inconclusive"));
   writeFileSync(join(root, "installed-evidence", "qualification.json"), JSON.stringify({
-    reportSha256: bytesHash(read("global-report.json")), frozenSha256: report.frozen_sha256, corpusSha256: report.corpus_sha256,
-    fixtureSha256: bytesHash(readFileSync(join(root, "installed-fixture", "fixture.json"))),
+    reportSha256: sha256(read("global-report.json")), frozenSha256: report.frozen_sha256, corpusSha256: report.corpus_sha256,
+    fixtureSha256: sha256(readFileSync(join(root, "installed-fixture", "fixture.json"))),
     detectorVersion: spec.detectorVersion, categories: report.results.mixture.original.categories,
   }, null, 2));
 }
