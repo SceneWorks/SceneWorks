@@ -5,7 +5,6 @@ import { createHash, randomUUID } from "node:crypto";
 import { existsSync, readFileSync, readlinkSync, writeFileSync } from "node:fs";
 import { basename, dirname, isAbsolute, join, relative, resolve, sep, win32 } from "node:path";
 import { pathToFileURL } from "node:url";
-import { DatabaseSync } from "node:sqlite";
 import { setTimeout as delay } from "node:timers/promises";
 import { assertNoGpuHost, fixture } from "./check-installed-cpu-startup.mjs";
 
@@ -472,6 +471,7 @@ async function run(executable, evidence, manifestFile, mode) {
       return all.some(({ capabilities }) => capabilities.includes("image_ai_analysis")) ? all : null;
     });
     const { projectId, originalAsset, upscaledAsset } = await seedProject(api, original, upscaled);
+    const { DatabaseSync } = await import("node:sqlite");
     db = new DatabaseSync(health.directories.jobsDb, { readOnly: true });
     const jobs = imageAnalysisJobs(db);
     async function analyze(label, container, source) {
