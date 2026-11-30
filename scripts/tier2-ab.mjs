@@ -80,7 +80,6 @@ function physicalGpu(index, backend, routes) {
     "physical GPU0 requires explicit CUDA SCAIL or Wan A14B routes");
   return index;
 }
-export const MLX_RUNNER = "nax-macos-2";
 export const CUDA_RUNNERS = Object.freeze(["cuda-windows", "cuda-windows-2"]);
 
 const PROMPT_IMAGE = "A red glass apple beside a blue ceramic cup, studio photograph";
@@ -153,10 +152,23 @@ export const DEFAULT_ROUTE_IDS = Object.freeze({
   mlx: Object.freeze(["mlx-flux1-dev-t2i", "mlx-flux3-klein-t2i", "mlx-moss-image-t2i", "mlx-ltx25-distilled-t2v", "mlx-chatterbox-tts"]),
   cuda: Object.freeze(["cuda-sdxl-q4-t2i", "cuda-moss-image-t2i", "cuda-ltx23-distilled-t2v", "cuda-wan22-ti2v-5b-t2v"]),
 });
-// Read-only hub roots tried in order per route. The first root holding every required file wins.
-export function defaultHubs(backend, home = os.homedir()) {
+export function validateAcceptancePlatform(backend, env, platform = process.platform, arch = process.arch) {
+  if (backend === "mlx") {
+    fact(platform === "darwin" && arch === "arm64", "the mlx backend needs a native Apple-silicon Mac");
+    return;
+  }
+  fact(backend === "cuda" && platform === "win32", "the cuda backend needs the Windows CUDA runner");
+  if (env.GITHUB_ACTIONS === "true") {
+    fact(CUDA_RUNNERS.includes(env.RUNNER_NAME), `cuda needs a real-weights CUDA listener (${CUDA_RUNNERS.join(", ")})`);
+  }
+}
+
+// The first hub is the staging destination. Other roots can satisfy a route from an existing snapshot.
+export function defaultHubs(backend, home = os.homedir(), env = process.env) {
   if (backend === "cuda") return ["E:\\huggingface\\hub"];
-  return ["/Volumes/Models/huggingface/hub", path.posix.join(home, ".cache/huggingface/hub"), path.posix.join(home, "sceneworks-flux1-owner-proof-weights/hub"), path.posix.join(home, "sceneworks-flux3-app-weights/hub")];
+  const localHub = path.posix.join(home, ".cache/huggingface/hub");
+  const preferred = env.HF_HUB_CACHE || env.HUGGINGFACE_HUB_CACHE || (env.HF_HOME && path.posix.join(env.HF_HOME, "hub")) || localHub;
+  return [...new Set([preferred, localHub, "/Volumes/Models/huggingface/hub", path.posix.join(home, "sceneworks-flux1-owner-proof-weights/hub"), path.posix.join(home, "sceneworks-flux3-app-weights/hub")])];
 }
 
 const pathsFor = (platform) => (platform === "win32" ? path.win32 : path.posix);
@@ -245,7 +257,7 @@ export function resolveConfig(env, { platform = process.platform, home = os.home
     assertKreaPins(baseSha, KREA_BASE_ENGINE, headSha, inferenceSha);
     fact(!env.TIER2_AB_ROUTES && !env.TIER2_AB_HUBS, "Krea uses its fixed routes and attempt-owned staging hub");
   }
-  const hubs = listInput(env.TIER2_AB_HUBS, /[;\r\n]+/) ?? defaultHubs(backend, home);
+  const hubs = listInput(env.TIER2_AB_HUBS, /[;\r\n]+/) ?? defaultHubs(backend, home, env);
   fact(hubs.length > 0 && hubs.every((hub) => absoluteFor(platform, hub)), "every hub root must be an absolute path");
   // Optional operator knob: one claim bound (minutes) for every route, e.g. to fail fast.
   const claimText = (env.TIER2_AB_CLAIM_MINUTES ?? "").trim();
@@ -1159,12 +1171,7 @@ async function readKreaLinkedSourceBuild(cfg) {
 
 async function preflight(env, cfg, report, signal) {
   const platform = process.platform;
-  if (cfg.backend === "mlx") fact(platform === "darwin" && process.arch === "arm64", "the mlx backend needs a native Apple-silicon Mac");
-  else fact(platform === "win32", "the cuda backend needs the Windows CUDA runner");
-  if (env.GITHUB_ACTIONS === "true") {
-    if (cfg.backend === "mlx") fact(env.RUNNER_NAME === MLX_RUNNER, `mlx A/B must run on ${MLX_RUNNER} (rw-mage), not ${env.RUNNER_NAME}`);
-    else fact(CUDA_RUNNERS.includes(env.RUNNER_NAME), `cuda A/B must run on a real-weights CUDA listener (${CUDA_RUNNERS.join(", ")}), not ${env.RUNNER_NAME}`);
-  }
+  validateAcceptancePlatform(cfg.backend, env);
   if (cfg.backend === "cuda") for (const key of ["CUDA_VISIBLE_DEVICES", "NVIDIA_VISIBLE_DEVICES", "SCENEWORKS_GPU_ID"]) fact(env[key] === cfg.physicalGpu, `${key} must match physical GPU${cfg.physicalGpu}`);
   if (cfg.backend === "cuda") fact(env.CUDA_DEVICE_ORDER === "PCI_BUS_ID", "CUDA_DEVICE_ORDER=PCI_BUS_ID required");
   report.base = { ...report.base, ...(await sideIdentity("base", cfg.baseDir, cfg.baseSha)) };

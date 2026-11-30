@@ -1,7 +1,7 @@
 #!/usr/bin/env node
 // SW-7182 (feature SW-F371): dispatch-only end-to-end Perturbed-Attention Guidance (PAG)
 // real-weight acceptance across all six flagship image and image-edit families over the
-// production API/worker path on MLX (nax-macos-2) and Candle CUDA (cuda-windows GPU1).
+// production API/worker path on MLX and Candle CUDA (cuda-windows GPU1).
 //
 // Reached ONLY via memory-catalog-campaign.yml (workflow_dispatch, profile `tier2-ab`,
 // moss_options_json `{"suite":"pag-acceptance", ...}`). Ordinary CI runs only pure-function
@@ -35,8 +35,7 @@ import { bindMetallib } from "./ci/memory-catalog/bind-metallib.mjs";
 import {
   BACKENDS,
   CUDA_PHYSICAL_GPU,
-  CUDA_RUNNERS,
-  MLX_RUNNER,
+  validateAcceptancePlatform,
   SHA,
   absoluteFor,
   childEnvironments,
@@ -614,7 +613,7 @@ export function dispatchPagAcceptanceOptions(inputs, dispatchedSha) {
   const runnerTarget = options.runner_target ?? "secondary";
   fact(["primary", "secondary"].includes(runnerTarget), "runner_target must be primary or secondary");
   const preflightOnly = options.preflight_only ?? true;
-  const stageMissingFlag = options.stage_missing ?? false;
+  const stageMissingFlag = options.stage_missing ?? (inputs.backend === "mlx" && !preflightOnly);
   fact(!(stageMissingFlag && preflightOnly), "stage_missing cannot be combined with preflight_only=true");
   fact(!inputs.inference_sha || SHA.test(inputs.inference_sha), "inference_sha must be empty or exact 40-hex");
   const backend = inputs.backend === "mlx" ? "mlx" : "cuda";
@@ -651,8 +650,8 @@ export function selectPagRoutes(value, suite = "pag-acceptance") {
   return ids.map((id) => routeMap[id]);
 }
 
-export function pagDefaultHubs(backend, home = os.homedir()) {
-  const base = defaultHubs(backend, home);
+export function pagDefaultHubs(backend, home = os.homedir(), env = process.env) {
+  const base = defaultHubs(backend, home, env);
   if (backend === "cuda") {
     const extra = ["D:\\.cache\\huggingface\\hub", "D:\\huggingface\\hub", path.win32.join(home, ".cache\\huggingface\\hub")];
     return [...new Set([...base, ...extra])];
@@ -683,7 +682,7 @@ export function resolvePagConfig(env, { platform = process.platform, home = os.h
   const routes = selectPagRoutes(env.PAG_ACCEPTANCE_ROUTES, suite);
   const rawHubs = (env.PAG_ACCEPTANCE_HUBS ?? "").trim();
   const hubs = !rawHubs
-    ? pagDefaultHubs(backend, home)
+    ? pagDefaultHubs(backend, home, env)
     : (rawHubs.startsWith("[") ? JSON.parse(rawHubs) : rawHubs.split(/[;\r\n]+/).map((s) => s.trim()).filter(Boolean));
   fact(Array.isArray(hubs) && hubs.length > 0 && hubs.every((hub) => absoluteFor(platform, hub)), "every hub root must be an absolute path");
   return { suite, routeMap: suite === "nag-acceptance" ? NAG_ROUTE_MAP : PAG_ROUTE_MAP, backend, sourceSha, inferenceSha, sourceDir, work, routes, hubs: hubs.map((hub) => paths.resolve(hub)) };
@@ -973,16 +972,7 @@ async function freeBytes(dir) {
 
 async function preflight(env, cfg, report) {
   const platform = process.platform;
-  if (cfg.backend === "mlx") fact(platform === "darwin" && process.arch === "arm64", "mlx needs Apple-silicon macOS");
-  else fact(platform === "win32", "cuda needs Windows runner");
-  if (env.GITHUB_ACTIONS === "true") {
-    if (cfg.backend === "mlx") {
-      const expectedMac = (env.PAG_ACCEPTANCE_RUNNER_TARGET ?? "secondary") === "primary" ? "nax-macos" : MLX_RUNNER;
-      fact(env.RUNNER_NAME === expectedMac, `mlx PAG acceptance (${env.PAG_ACCEPTANCE_RUNNER_TARGET ?? "secondary"}) must run on ${expectedMac}, not ${env.RUNNER_NAME}`);
-    } else {
-      fact(CUDA_RUNNERS.includes(env.RUNNER_NAME), `cuda PAG acceptance must run on ${CUDA_RUNNERS.join("|")}, not ${env.RUNNER_NAME}`);
-    }
-  }
+  validateAcceptancePlatform(cfg.backend, env);
   if (cfg.backend === "cuda") {
     for (const key of ["CUDA_VISIBLE_DEVICES", "NVIDIA_VISIBLE_DEVICES", "SCENEWORKS_GPU_ID"]) {
       fact(env[key] === CUDA_PHYSICAL_GPU, `${key}=${CUDA_PHYSICAL_GPU} required`);
