@@ -1427,7 +1427,7 @@ async function runAcceptance(env, cfg, report, signal) {
         fact(ack.status < 300, `license acknowledgment failed for ${modelId} (${ack.status})`);
       }
 
-      const project = await endpoint.call("POST", "/api/v1/projects", { name: "SW-F371 PAG Acceptance" });
+      const project = await endpoint.call("POST", "/api/v1/projects", { name: cfg.suite === "nag-acceptance" ? "SW-F388 NAG Acceptance" : "SW-F371 PAG Acceptance" });
       const projectPath = await realpath(project.path);
 
       const uploadPng = async (name, bytes) => {
@@ -1591,7 +1591,7 @@ export function renderPagMarkdown(report) {
   const requiredFamilies = report.requiredFamilies ?? FAMILIES;
   const s = summarizePagReport(report.routes ?? [], requiredFamilies);
   const lines = [
-    `# SW-F371 PAG Real-Weight Acceptance (${report.backend}) — ${report.mode}`,
+    `# ${report.kind === "sw-f388-nag-acceptance" ? "SW-F388 NAG" : "SW-F371 PAG"} Real-Weight Acceptance (${report.backend}) — ${report.mode}`,
     "",
     `- status: **${report.status}** (exit ${report.exitCode})`,
     `- source: \`${report.source?.sha}\` (inference \`${report.source?.inferencePin ?? "?"}\`, binary \`${report.source?.binarySha256 ?? "not built"}\`)`,
