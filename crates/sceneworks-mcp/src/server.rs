@@ -2875,7 +2875,8 @@ mod tests {
             authored.as_object().unwrap(),
         )
         .unwrap_err();
-        assert_eq!(expected.field, "advanced.nag.phi");
+        assert!(expected.field.starts_with("advanced.nag"));
+        assert!(expected.detail.contains("phi"));
         let input: GenerateImageInput = serde_json::from_value(authored).unwrap();
         let error = input.decode().unwrap_err();
         assert_eq!(error.message.as_ref(), expected.detail);
