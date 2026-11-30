@@ -2,7 +2,7 @@ import { assetMatchesSearch } from "../assetSearch.js";
 import React, { useLayoutEffect, useMemo, useState } from "react";
 import { AssetBatchModal, AssetSelectionBar, useAssetBatch } from "../assetBatch.jsx";
 import { foldUpscaledAssetVariants } from "../assetVariants.js";
-import { AssetDetail, AssetGrid, emptyTrash } from "../components/assetPanels.jsx";
+import { AssetDetail, AssetGrid, EmptyTrashButton } from "../components/assetPanels.jsx";
 import { useAudioTakePlayer } from "../components/audioTakeParts.jsx";
 import { isLibraryAsset, terminalStatuses } from "../constants.js";
 import { useAppStatic, useAppLive } from "../context/AppContext.js";
@@ -214,14 +214,7 @@ export function LibraryScreen() {
             </button>
           </div>
           {assetMode === "trashcan" ? (
-            <button
-              className="danger-action empty-trash-button"
-              disabled={!trashedInView.length}
-              onClick={() => emptyTrash(trashedInView, purgeAsset)}
-              type="button"
-            >
-              Empty Trash ({trashedInView.length})
-            </button>
+            <EmptyTrashButton assets={trashedInView} purgeAsset={purgeAsset} />
           ) : null}
         </div>
         <div className="stat-strip">
