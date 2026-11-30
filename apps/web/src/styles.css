@@ -16876,7 +16876,8 @@ input.dataset-name-input.boxed:focus {
   opacity: 0.5;
   cursor: not-allowed;
 }
-.batch-name {
+.batch-name,
+.batch-tags {
   width: 100%;
   font-family: var(--font-ui);
   font-size: 13px;

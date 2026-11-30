@@ -1241,6 +1241,44 @@ fn generated_asset_replay_preserves_discarded_and_restored_outputs() {
         .is_err());
 }
 
+#[test]
+fn generated_asset_tags_are_indexed_and_user_edits_survive_progress_replay() {
+    let temp = tempfile::tempdir().unwrap();
+    let store = ProjectStore::new(temp.path().join("data"), "test");
+    let project = store.create_project("Tagged batch").unwrap();
+    let fact = json!({
+        "assetId":"tagged", "mediaPath":"assets/images/set/tagged.png", "mimeType":"image/png",
+        "displayName":"Tagged", "model":"test", "prompt":"test",
+        "tags":[" Portrait ", "portrait", "Reference"],
+        "createdAt":"2026-11-30T00:00:00Z"
+    });
+    let asset = store
+        .persist_generated_asset(&project.id, "job", "set", &fact)
+        .unwrap();
+    assert_eq!(asset["tags"], json!(["portrait", "reference"]));
+    assert_eq!(
+        store.get_asset(&project.id, "tagged").unwrap()["tags"],
+        asset["tags"]
+    );
+    for tags in [vec!["edited".to_owned()], vec![]] {
+        store
+            .update_asset_tags(
+                &project.id,
+                "tagged",
+                crate::project_store::AssetTagsPatch { tags: tags.clone() },
+            )
+            .unwrap();
+        let replay = store
+            .persist_generated_asset(&project.id, "job", "set", &fact)
+            .unwrap();
+        assert_eq!(replay["tags"], json!(tags));
+        assert_eq!(
+            store.get_asset(&project.id, "tagged").unwrap()["tags"],
+            json!(tags)
+        );
+    }
+}
+
 /// sc-5721 (CORE-002→F): `persist_generated_asset` joins the worker-supplied
 /// `mediaPath` into the project tree and `create_dir_all`/`write`s a sidecar there,
 /// so a traversal or absolute path must be rejected before any filesystem write —

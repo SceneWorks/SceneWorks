@@ -692,9 +692,25 @@ impl ProjectStore {
             }
         }
         let mut asset = build_generated_asset_sidecar(project_id, job_id, generation_set_id, fact);
+        if let Some(tags) = fact.get("tags") {
+            let tags: Vec<String> = serde_json::from_value(tags.clone()).map_err(|_| {
+                ProjectStoreError::BadRequest("Asset tags must be an array of strings".to_owned())
+            })?;
+            asset["tags"] = json!(normalize_asset_tags(&tags)?);
+        }
         self.inherit_model_provenance(&project_path, &mut asset)?;
         let media_path = project_path.join(media_rel);
         let sidecar_path = media_path.with_extension("sceneworks.json");
+        // Cumulative progress can report the same image again after its tags were edited.
+        // Tags are generation defaults; preserve the user's current list, including removals.
+        if sidecar_path.is_file() {
+            let existing = read_json(&sidecar_path)?;
+            if existing.pointer("/lineage/jobId").and_then(Value::as_str) == Some(job_id) {
+                if let Some(tags) = existing.get("tags") {
+                    asset["tags"] = tags.clone();
+                }
+            }
+        }
         let index_mutation = AssetIndexMutation::begin(&project_path)?;
         if let Some(parent) = sidecar_path.parent() {
             fs::create_dir_all(parent)?;

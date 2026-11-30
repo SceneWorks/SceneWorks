@@ -12,6 +12,7 @@ import {
 import { fromPromptBatchImport, serializePromptBatchExport } from "../promptBatchIO.js";
 import { saveExportFile } from "../saveExportFile.js";
 import { Icon } from "./Icons.jsx";
+import { parseAssetTags } from "../assetTags.js";
 
 // Batch authoring panel (sc-9955, epic 9952). Rendered in place of the single-prompt
 // area when Image Studio's Batch mode is on. Owns the prompt-list textarea, the
@@ -81,6 +82,8 @@ function VariableChips({ label, values, onChange }) {
 
 export default function BatchPromptPanel({
   promptsText,
+  tagsText = "",
+  onTagsTextChange,
   resolutionOptions,
   // Image Studio's size envelope: `[W:H]` previews the size the run will use (promptBatch.js).
   sizeEnvelope = null,
@@ -132,6 +135,7 @@ export default function BatchPromptPanel({
   const currentExport = () => ({
     name,
     prompts,
+    tags: parseAssetTags(tagsText, { quoted: true }),
     variables,
     lastValues: Object.fromEntries(variables.map((variable) => [variable.key, variable.values])),
   });
@@ -168,6 +172,17 @@ export default function BatchPromptPanel({
   return (
     <div className="batch-panel">
       <div className="batch-panel-main">
+        <label className="batch-field">
+          <span className="batch-field-label">Tags for generated images</span>
+          <input
+            aria-label="Batch image tags"
+            className="batch-tags"
+            onChange={(event) => onTagsTextChange?.(event.target.value)}
+            placeholder="portrait, character study"
+            value={tagsText}
+          />
+          <span className="field-hint">Separate tags with commas; quote a tag containing commas. Added to every image when it is generated.</span>
+        </label>
         <label className="batch-field">
           <span className="batch-field-label">Prompts — one per line</span>
           <textarea

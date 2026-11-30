@@ -7,6 +7,9 @@ use serde_json::Value;
 #[serde(rename_all = "camelCase")]
 pub struct ImageJobRequest<A = Value, M = Value> {
     pub project_id: String,
+    /// User tags applied to each output when it is first persisted in the library.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub tags: Vec<String>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub appearance: Option<A>,
     #[serde(default, skip_serializing_if = "Option::is_none")]

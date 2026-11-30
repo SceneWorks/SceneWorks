@@ -4,6 +4,54 @@ use crate::{validate_prompt_enhancement_fields, validate_prompt_enhancement_payl
 
 const JOBS_FIXTURE_REVISION: &str = "1111111111111111111111111111111111111111";
 
+#[tokio::test]
+async fn batch_image_tags_follow_the_durable_job_into_every_output() {
+    let temp = tempfile::tempdir().unwrap();
+    let (_app, state) = create_app_with_state(test_settings(&temp)).unwrap();
+    let project = state.project_store.create_project("Tagged batch").unwrap();
+    // A stored request models completion after the submitting browser has gone away.
+    let job = state
+        .jobs_store
+        .create_job(crate::CreateJob {
+            job_type: crate::JobType::ImageGenerate,
+            project_id: Some(project.id.clone()),
+            project_name: None,
+            payload: json!({"prompt":"portrait", "tags":[" Portrait ", "portrait", "Reference"]})
+                .as_object()
+                .unwrap()
+                .clone(),
+            requested_gpu: "auto".into(),
+            source_job_id: None,
+            duplicate_of_job_id: None,
+            attempts: 1,
+            initial_status: None,
+        })
+        .unwrap();
+    let facts = ["base", "upscaled"].map(|id| {
+        json!({
+            "assetId":id, "mediaPath":format!("assets/images/set/{id}.png"), "mimeType":"image/png",
+            "displayName":id, "model":"test", "prompt":"portrait", "tags":["worker-tag"],
+            "createdAt":"2026-11-30T00:00:00Z"
+        })
+    });
+    let mut result = json!({"generationSetId":"set", "assetWrites":facts})
+        .as_object()
+        .unwrap()
+        .clone();
+    crate::jobs::persist_reported_assets(&state, &job.id, &mut result)
+        .await
+        .unwrap();
+    assert_eq!(result["assets"].as_array().unwrap().len(), 2);
+    for asset in result["assets"].as_array().unwrap() {
+        assert_eq!(asset["tags"], json!(["portrait", "reference"]));
+        let stored = state
+            .project_store
+            .get_asset(&project.id, asset["id"].as_str().unwrap())
+            .unwrap();
+        assert_eq!(stored["tags"], asset["tags"]);
+    }
+}
+
 /// Menu and routing tests use deliberately small handwritten catalogs. Give their positive
 /// source rows immutable revisions before exercising portable admission; keep missing-revision
 /// refusal in its own test below instead of weakening the production boundary.
