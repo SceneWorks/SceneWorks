@@ -261,8 +261,9 @@ test("current and legacy Illustrious download selectors fail closed independentl
   // SW-7285 wave 2 re-pins those twins, adds five more and moves Wan to its -candle-ggml repos (183 keys).
   // SW-7285 wave 3 adds the klein 9B, three Chroma1 and six SenseNova-U1 twins (193 keys).
   // SW-F384 removes eleven retired listings, leaving 182.
+  // SW-F385 adds the two CPU detector listings, bringing the census to 184.
   assert.equal(current.downloadEvidenceSha256,
-    "f1916217bbea91b128888bf899b6dac911a476f8850a2d867c24e0d6a6f91498");
+    "30042b67d6ed3f8f4d581c4bd7fa88f654a28cd504883f01131366c703f5593c");
   assert.equal(current.artifactExpectedFiles["illustrious-v1-q4"].length, 19);
   assert.equal(current.artifactExpectedFiles["illustrious-v2-q4"].length, 19);
 
