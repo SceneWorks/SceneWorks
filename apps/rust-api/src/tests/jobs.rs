@@ -15176,6 +15176,141 @@ async fn nag_preset_roundtrip_honors_headless_inheritance_and_studio_off() {
 }
 
 #[tokio::test]
+async fn nag_raw_preset_inherits_saved_cfg_off_only_for_its_active_nag() {
+    let dir = tempfile::tempdir().unwrap();
+    let (app, _cache_root) = model_preset_app(&dir, "krea_2_raw");
+    let (status, project) = create_project(app.clone(), "Raw NAG preset").await;
+    assert_eq!(status, StatusCode::CREATED, "{project}");
+    let nag = json!({"negativePrompt":"eyeglasses","phi":3.0,"tau":1.5,"alpha":0.5});
+    let (status, saved) = request(
+        app.clone(),
+        "POST",
+        "/api/v1/recipe-presets",
+        json!({
+            "id":"raw_nag_preset","name":"Raw NAG Preset","workflow":"text_to_image","model":"krea_2_raw",
+            "defaults":{"guidanceScale":0,"nag":nag,"steps":31,"negativePrompt":"stored CFG draft"}
+        }),
+    )
+    .await;
+    assert_eq!(status, StatusCode::CREATED, "{saved}");
+    assert_eq!(saved["defaults"]["guidanceScale"], 0);
+    assert_eq!(saved["defaults"]["nag"], nag);
+
+    let base = json!({
+        "projectId":project["id"],"mode":"text_to_image","prompt":"a lighthouse","model":"krea_2_raw",
+        "count":1,"width":1024,"height":1024,"recipePresetId":"raw_nag_preset"
+    });
+    let custom_nag = json!({"negativePrompt":"sunglasses","phi":2.0,"tau":2.5,"alpha":0.25});
+    for (case, authored, studio, expected) in [
+        (
+            "omitted",
+            json!({}),
+            false,
+            json!({"nag":nag,"guidanceScale":0}),
+        ),
+        (
+            "explicit zero",
+            json!({"guidanceScale":0}),
+            false,
+            json!({"nag":nag,"guidanceScale":0}),
+        ),
+        (
+            "numeric string",
+            json!({"guidanceScale":"0"}),
+            false,
+            json!({"nag":nag,"guidanceScale":"0"}),
+        ),
+        (
+            "custom active NAG",
+            json!({"nag":custom_nag}),
+            false,
+            json!({"nag":custom_nag,"guidanceScale":0}),
+        ),
+        (
+            "explicit NAG off",
+            json!({"nag":{"phi":0}}),
+            false,
+            json!({"nag":{"phi":0}}),
+        ),
+        ("explicit null NAG", json!({"nag":null}), false, json!({})),
+        ("client-resolved off", json!({}), true, json!({})),
+        (
+            "explicit CFG with NAG off",
+            json!({"nag":{"phi":0},"guidanceScale":3.5}),
+            false,
+            json!({"nag":{"phi":0},"guidanceScale":3.5}),
+        ),
+    ] {
+        let mut body = base.clone();
+        body["advanced"] = authored;
+        body["presetLorasResolvedClientSide"] = json!(studio);
+        let (status, job) = request(app.clone(), "POST", "/api/v1/image/jobs", body).await;
+        assert_eq!(status, StatusCode::CREATED, "{case}: {job}");
+        let advanced = &job["payload"]["advanced"];
+        for key in ["nag", "guidanceScale"] {
+            assert_eq!(
+                advanced.get(key).filter(|v| !v.is_null()),
+                expected.get(key),
+                "{case}: {job}"
+            );
+        }
+        assert!(advanced.get("steps").is_none(), "{case}: {job}");
+        assert_eq!(job["payload"]["negativePrompt"], "", "{case}: {job}");
+        assert_eq!(job["payload"]["loras"], json!([]), "{case}: {job}");
+    }
+
+    for (case, authored) in [
+        ("active CFG", json!({"guidanceScale":3.5})),
+        ("explicit CFG default", json!({"guidanceScale":null})),
+        (
+            "active CFG with custom NAG",
+            json!({"nag":custom_nag,"guidanceScale":3.5}),
+        ),
+    ] {
+        let mut body = base.clone();
+        body["advanced"] = authored;
+        let (status, refusal) = request(app.clone(), "POST", "/api/v1/image/jobs", body).await;
+        assert_eq!(status, StatusCode::BAD_REQUEST, "{case}: {refusal}");
+        assert_eq!(refusal["field"], "advanced.nag", "{case}: {refusal}");
+        assert!(
+            refusal["detail"]
+                .as_str()
+                .unwrap()
+                .contains("NAG requires CFG off"),
+            "{case}: {refusal}"
+        );
+    }
+
+    let (status, updated) = request(
+        app.clone(),
+        "PATCH",
+        "/api/v1/recipe-presets/raw_nag_preset",
+        json!({"defaults":{"guidanceScale":0,"nag":{"phi":0}}}),
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK, "{updated}");
+    let (status, job) = request(app.clone(), "POST", "/api/v1/image/jobs", base.clone()).await;
+    assert_eq!(status, StatusCode::CREATED, "{job}");
+    assert_eq!(job["payload"]["advanced"]["nag"]["phi"], 0.0);
+    assert!(
+        job["payload"]["advanced"].get("guidanceScale").is_none(),
+        "{job}"
+    );
+
+    let mut body = base;
+    body["advanced"] = json!({"nag":custom_nag});
+    let (status, refusal) = request(app, "POST", "/api/v1/image/jobs", body).await;
+    assert_eq!(status, StatusCode::BAD_REQUEST, "{refusal}");
+    assert!(
+        refusal["detail"]
+            .as_str()
+            .unwrap()
+            .contains("NAG requires CFG off"),
+        "{refusal}"
+    );
+}
+
+#[tokio::test]
 async fn preset_image_job_skips_server_prompt_fold_when_client_resolved() {
     // General presets stack (epic 11949): the studio composes the full preset-stack prompt
     // client-side because the server only knows how to fold ONE recipePresetId's prefix/suffix.

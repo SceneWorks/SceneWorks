@@ -2397,23 +2397,37 @@ pub(crate) async fn apply_recipe_preset_to_image_payload(
     // Studio/replay seed the form themselves, so omission preserves explicit guidance-off choices.
     // Headless requests inherit a model-scoped attention-guidance block only when absent.
     if !payload.preset_loras_resolved_client_side.unwrap_or(false) {
+        use sceneworks_core::options::nag::{validate_standalone_nag_value, NAG_KEY};
         let same_model = preset.get("model").and_then(Value::as_str)
             == job_payload.get("model").and_then(Value::as_str);
-        if same_model {
-            for key in ["pag", "nag"] {
-                if let Some(value) = preset
-                    .get("defaults")
-                    .and_then(|d| d.get(key))
-                    .filter(|v| !v.is_null())
-                {
-                    let advanced = job_payload
-                        .entry("advanced".to_owned())
-                        .or_insert_with(|| json!({}))
-                        .as_object_mut()
-                        .ok_or_else(|| ApiError::bad_request("advanced must be an object"))?;
+        if let Some(defaults) = preset.get("defaults").filter(|_| same_model) {
+            for key in ["pag", NAG_KEY] {
+                let Some(value) = defaults.get(key).filter(|v| !v.is_null()) else {
+                    continue;
+                };
+                let advanced = job_payload
+                    .entry("advanced".to_owned())
+                    .or_insert_with(|| json!({}))
+                    .as_object_mut()
+                    .ok_or_else(|| ApiError::bad_request("advanced must be an object"))?;
+                let effective = advanced
+                    .entry(key.to_owned())
+                    .or_insert_with(|| value.clone());
+                if key != NAG_KEY {
+                    continue;
+                }
+                let Some(guidance) = defaults.get("guidanceScale").filter(|v| !v.is_null()) else {
+                    continue;
+                };
+                // The saved scale belongs to the active NAG preset. An active NAG override can
+                // keep that scale, while explicit guidance (including null) or NAG off wins.
+                let active = |value: &Value| {
+                    validate_standalone_nag_value(value).is_ok_and(|nag| nag.is_active())
+                };
+                if active(value) && active(effective) {
                     advanced
-                        .entry(key.to_owned())
-                        .or_insert_with(|| value.clone());
+                        .entry("guidanceScale".to_owned())
+                        .or_insert_with(|| guidance.clone());
                 }
             }
         }
