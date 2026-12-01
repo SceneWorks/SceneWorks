@@ -177,3 +177,35 @@ fn the_worker_engine_validates_through_the_shared_reader() {
     #[cfg(not(native_lane))]
     assert!(engine.ensure_available().is_err());
 }
+
+#[test]
+fn decoded_sources_are_priced_in_the_pool_they_occupy() {
+    // 64 x 12 MP stills decode to ~2.1 GB of RGB8 before any resize.
+    let sources: Vec<(&str, u32, u32)> = (0..64).map(|_| ("a", 4000, 3000)).collect();
+    let decoded = decoded_source_bytes(&request(&sources, None));
+    assert_eq!(decoded, 64 * 4000 * 3000 * 3);
+    // Unified memory: one pool, so the decoded sources add to the device demand.
+    assert_eq!(
+        extraction_demand(1_000, decoded, true),
+        (1_000 + decoded, 0)
+    );
+    // Discrete GPU: the decoded sources are host RAM, checked on their own.
+    assert_eq!(extraction_demand(1_000, decoded, false), (1_000, decoded));
+    host_admission_decision(decoded, Some(decoded)).expect("exactly enough host RAM fits");
+    let message = host_admission_decision(decoded, Some(decoded / 2)).unwrap_err();
+    assert!(message.contains("host RAM"), "{message}");
+    assert!(host_admission_decision(decoded, None)
+        .unwrap_err()
+        .contains("could not be read"));
+    host_admission_decision(0, None).expect("nothing to decode needs no host probe");
+}
+
+/// The encode envelope tiles on the provider's own VAE tile; the published facts' defaults (the
+/// Candle fallback) must stay equal to it.
+#[cfg(target_os = "macos")]
+#[test]
+fn the_encode_tile_is_the_providers_and_matches_the_published_default() {
+    let defaults = gen_core::h3_conditioning_memory::H3ConditioningMemoryFacts::default();
+    assert_eq!(vae_tile(), (defaults.tile_edge, defaults.tile_overlap));
+    assert_eq!(vae_tile(), (256, 64));
+}

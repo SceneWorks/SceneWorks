@@ -699,12 +699,13 @@ function reportStaleCurrencyAttestations(sha) {
 }
 
 /**
- * Refresh `config/engine-capabilities/sga/*.json` from an inference checkout using its
- * hardware-free `sga-capabilities-export-*` CLIs, writing ONLY files whose semantic
- * `sga.capabilities/2` payload actually changed (`M8`: pin-only bumps produce zero churn).
+ * Export every `sga.capabilities/2` profile from an inference checkout into a fresh scratch
+ * directory using its hardware-free `sga-capabilities-export-*` CLIs, and validate each one. Writes
+ * nothing in the SceneWorks tree, so a bump stages the exports BEFORE it rewrites a manifest or the
+ * lockfile: a missing export binary (or a host that cannot build one) stops the bump with the tree
+ * untouched instead of half-applied. The caller owns `staged.dir` (see `discardStagedSgaExports`).
  */
-export function syncSgaCapabilityExports(repo, root = repoRoot, io = {}) {
-  const sgaDir = join(root, "config/engine-capabilities/sga");
+export function stageSgaCapabilityExports(repo, io = {}) {
   const {
     exportProfile = (entry, outPath) => {
       execFileSync("cargo", ["run", "--locked", ...entry.args, "--out", outPath], {
@@ -712,35 +713,51 @@ export function syncSgaCapabilityExports(repo, root = repoRoot, io = {}) {
         encoding: "utf8",
       });
     },
-    log = console.log,
   } = io;
-  mkdirSync(sgaDir, { recursive: true });
-  const scratch = mkdtempSync(join(tmpdir(), "bump-inference-sga-"));
-  const changed = [];
+  const dir = mkdtempSync(join(tmpdir(), "bump-inference-sga-"));
   try {
-    for (const entry of SGA_CAPABILITY_EXPORTS) {
-      const freshPath = join(scratch, entry.file);
+    const files = SGA_CAPABILITY_EXPORTS.map((entry) => {
+      const freshPath = join(dir, entry.file);
       exportProfile(entry, freshPath);
-      const freshRaw = readFileSync(freshPath, "utf8");
-      const fresh = validateSgaCapabilitiesExport(JSON.parse(freshRaw), freshPath);
-      const targetPath = join(sgaDir, entry.file);
-      let identical = false;
-      try {
-        const committed = validateSgaCapabilitiesExport(
-          JSON.parse(readFileSync(targetPath, "utf8")),
-          targetPath,
-        );
-        identical = isDeepStrictEqual(committed, fresh);
-      } catch {
-        identical = false;
-      }
-      if (!identical) {
-        writeFileSync(targetPath, freshRaw.endsWith("\n") ? freshRaw : `${freshRaw}\n`);
-        changed.push(entry.file);
-      }
+      const raw = readFileSync(freshPath, "utf8");
+      return { file: entry.file, raw, doc: validateSgaCapabilitiesExport(JSON.parse(raw), freshPath) };
+    });
+    return { dir, files };
+  } catch (error) {
+    rmSync(dir, { recursive: true, force: true });
+    throw error;
+  }
+}
+
+export function discardStagedSgaExports(staged) {
+  if (staged?.dir) rmSync(staged.dir, { recursive: true, force: true });
+}
+
+/**
+ * Write staged exports into `config/engine-capabilities/sga/`, touching ONLY files whose semantic
+ * `sga.capabilities/2` payload changed (`M8`: pin-only bumps produce zero churn).
+ */
+export function applySgaCapabilityExports(staged, root = repoRoot, io = {}) {
+  const { log = console.log } = io;
+  const sgaDir = join(root, "config/engine-capabilities/sga");
+  mkdirSync(sgaDir, { recursive: true });
+  const changed = [];
+  for (const { file, raw, doc } of staged.files) {
+    const targetPath = join(sgaDir, file);
+    let identical = false;
+    try {
+      const committed = validateSgaCapabilitiesExport(
+        JSON.parse(readFileSync(targetPath, "utf8")),
+        targetPath,
+      );
+      identical = isDeepStrictEqual(committed, doc);
+    } catch {
+      identical = false;
     }
-  } finally {
-    rmSync(scratch, { recursive: true, force: true });
+    if (!identical) {
+      writeFileSync(targetPath, raw.endsWith("\n") ? raw : `${raw}\n`);
+      changed.push(file);
+    }
   }
   if (root === repoRoot) {
     log(
@@ -750,6 +767,16 @@ export function syncSgaCapabilityExports(repo, root = repoRoot, io = {}) {
     );
   }
   return changed;
+}
+
+/** Stage then apply in one step (used by the self-test and any caller with nothing to protect). */
+export function syncSgaCapabilityExports(repo, root = repoRoot, io = {}) {
+  const staged = stageSgaCapabilityExports(repo, io);
+  try {
+    return applySgaCapabilityExports(staged, root, io);
+  } finally {
+    discardStagedSgaExports(staged);
+  }
 }
 
 /**
@@ -1209,11 +1236,58 @@ source = "git+${INFERENCE_GIT}?rev=${SHA}#${CURRENT_COMMIT}"
   {
     const body = main.toString();
     const checkout = body.indexOf("withInferenceCheckout(");
-    const sync = body.indexOf("syncSgaCapabilityExports(repo)");
+    const stage = body.indexOf("stageSgaCapabilityExports(repo)");
+    // Searched from the checkout callback on: the same names also appear in earlier comments.
+    const lockWrite = body.indexOf("reconcileCargoLock(", checkout);
+    const firstWrite = Math.min(
+      ...["deriveInferenceClosures(", "writeFileSync(m.path"].map((call) =>
+        body.indexOf(call, checkout),
+      ),
+      lockWrite,
+    );
+    const apply = body.indexOf("applySgaCapabilityExports(stagedSga)");
     check(
       "a pin bump regenerates the sga.capabilities/2 exports from the pinned checkout",
-      checkout >= 0 && sync > checkout && sync < body.indexOf("verifyLicenseAudit();"),
+      checkout >= 0 && stage > checkout && apply > stage && apply < body.indexOf("verifyLicenseAudit();"),
     );
+    check(
+      "the sga exports are staged before the bump writes anything and applied after the lockfile",
+      stage >= 0 && firstWrite > 0 && stage < firstWrite && apply > lockWrite,
+    );
+  }
+  // A failing export leaves the tree untouched and its scratch directory removed.
+  {
+    const root = fixture();
+    let scratch = null;
+    try {
+      const before = readFileSync(join(root, "config/engine-capabilities/sga/macos-mlx.json"), "utf8");
+      let threw = false;
+      try {
+        stageSgaCapabilityExports("/unused", {
+          exportProfile: (entry, outPath) => {
+            scratch = dirname(outPath);
+            if (entry.file === "macos-mlx.json") throw new Error("no export binary");
+            writeFileSync(outPath, `${JSON.stringify(sgaDoc(entry))}\n`);
+          },
+        });
+      } catch {
+        threw = true;
+      }
+      const after = readFileSync(join(root, "config/engine-capabilities/sga/macos-mlx.json"), "utf8");
+      let scratchGone = true;
+      try {
+        readdirSync(scratch);
+        scratchGone = false;
+      } catch {
+        scratchGone = true;
+      }
+      check(
+        "a failed sga export stops before any write and removes its scratch",
+        threw && before === after && scratchGone,
+      );
+    } finally {
+      rmSync(root, { recursive: true, force: true });
+    }
   }
 
   // --- the FLUX.2 audited window (sc-17760) --------------------------------------------------
@@ -1611,31 +1685,38 @@ function main() {
   // Every step that reads the checkout runs inside the callback: a fetched clone is removed after
   // the audit rescan, or as soon as any step before it throws.
   withInferenceCheckout(sha, explicitRepo, (repo) => {
-    const producerManifest = execFileSync("git", ["-C", repo, "show", `${sha}:Cargo.toml`], { encoding: "utf8" });
-    const root = manifests.find((entry) => entry.path === ROOT_MANIFEST);
-    root.bumped = prepareCandleNnPatch(root.bumped, producerManifest, sha);
-    deriveInferenceClosures(sha, repo);
-    verifyInferenceClosures(sha);
-    for (const m of manifests) {
-      if (m.bumped === m.current) {
-        console.log(`  unchanged ${m.path} (already at ${sha})`);
-        continue;
-      }
-      writeFileSync(m.path, m.bumped);
-      console.log(`  wrote ${m.path}`);
-    }
-    reconcileCargoLock(sha, cargoManifestsAlreadyPinned(manifests), { rootManifest: root.bumped });
-    verifyCandleNnResolution(root.bumped, readFileSync(LOCKFILE, "utf8"), sha);
-    verifyNoSkew();
     // The embedded `sga.capabilities/2` exports are a function of the pinned engine (a new
     // conditioning kind, provider or route only reaches SceneWorks' registry through them), so the
     // bump regenerates them from the same checkout. Until SW-6056 this was defined but never called
     // and every capability-changing bump refreshed the exports by hand; `verifyEngineCapabilityFacts`
-    // below only checks their shape, not that they match the new pin. Writes only semantic diffs (M8).
-    syncSgaCapabilityExports(repo);
-    // Historical measurement and inspection artifacts are deliberately not regenerated on a pin
-    // bump. Their recorded revisions remain provenance; measurement campaigns run once at epic end.
-    deriveLicenseAudit(sha, repo);
+    // below only checks their shape, not that they match the new pin. They are EXPORTED here, before
+    // anything in the tree is written, so a missing export binary leaves the bump unapplied; they
+    // are written after the lockfile, touching only semantic diffs (M8).
+    const stagedSga = stageSgaCapabilityExports(repo);
+    try {
+      const producerManifest = execFileSync("git", ["-C", repo, "show", `${sha}:Cargo.toml`], { encoding: "utf8" });
+      const root = manifests.find((entry) => entry.path === ROOT_MANIFEST);
+      root.bumped = prepareCandleNnPatch(root.bumped, producerManifest, sha);
+      deriveInferenceClosures(sha, repo);
+      verifyInferenceClosures(sha);
+      for (const m of manifests) {
+        if (m.bumped === m.current) {
+          console.log(`  unchanged ${m.path} (already at ${sha})`);
+          continue;
+        }
+        writeFileSync(m.path, m.bumped);
+        console.log(`  wrote ${m.path}`);
+      }
+      reconcileCargoLock(sha, cargoManifestsAlreadyPinned(manifests), { rootManifest: root.bumped });
+      verifyCandleNnResolution(root.bumped, readFileSync(LOCKFILE, "utf8"), sha);
+      verifyNoSkew();
+      applySgaCapabilityExports(stagedSga);
+      // Historical measurement and inspection artifacts are deliberately not regenerated on a pin
+      // bump. Their recorded revisions remain provenance; measurement campaigns run once at epic end.
+      deriveLicenseAudit(sha, repo);
+    } finally {
+      discardStagedSgaExports(stagedSga);
+    }
   });
   verifyLicenseAudit();
   // Beside the licence re-scan for the same reason: both are pin-keyed artifacts that need an input

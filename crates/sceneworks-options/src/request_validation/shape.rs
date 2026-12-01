@@ -409,7 +409,8 @@ pub fn validate_video_job<A>(payload: &VideoJobRequest<A>) -> Result<(), ApiErro
                 payload.reference_asset_ids.len(),
                 payload.source_clip_asset_ids.len(),
                 payload.reference_audio_asset_ids.len(),
-                payload.ref_mod_ids.len(),
+                // Zero-strength RefMods are dropped by the engine, so they are no reference.
+                crate::ref_mods::contributing_ref_mod_count(&payload.ref_mod_ids),
             ) != ReferenceSetVerdict::Conditionable =>
         {
             Err(ApiError::bad_request(

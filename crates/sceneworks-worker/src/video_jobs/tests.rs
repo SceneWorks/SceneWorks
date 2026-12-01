@@ -24181,6 +24181,52 @@ fn ref_mod_only_requests_route_to_the_reference_partition() {
     );
 }
 
+/// SW-6056: a zero-strength RefMod is dropped by the engine, so it is no reference. Alone it is an
+/// empty reference set (the engine would resolve t2va on the base checkpoint this entry does not
+/// load), and beside audio it is an audio-only set — both refused with the shared messages.
+#[cfg(native_lane)]
+#[test]
+fn zero_strength_ref_mods_are_not_references() {
+    use crate::video_jobs::minimax_h3::{
+        load_minimax_h3_ref_mods, minimax_h3_task, minimax_h3_validate_partition,
+    };
+    let zero = json!([{ "id": "refmod_a", "strength": 0 }]);
+    let only = minimax_h3_request("minimax_h3_ref", json!({ "refModIds": zero }));
+    let message = minimax_h3_validate_partition(&only)
+        .expect_err("a zero-strength RefMod alone is no reference")
+        .to_string();
+    assert!(message.contains("at least one reference"), "{message}");
+    let with_audio = minimax_h3_request(
+        "minimax_h3_ref",
+        json!({ "refModIds": zero, "referenceAudioAssetIds": ["a1"] }),
+    );
+    let message = minimax_h3_validate_partition(&with_audio)
+        .expect_err("audio beside only zero-strength RefMods is audio-only")
+        .to_string();
+    assert!(message.contains("audio-only"), "{message}");
+
+    // A zero-strength selection is dropped before mapping (its file is not even read), and the
+    // recorded task follows what the engine runs.
+    let data = tempfile::tempdir().unwrap();
+    write_test_ref_mod(data.path(), "refmod_b", 0.5);
+    let mixed = minimax_h3_request(
+        "minimax_h3_ref",
+        json!({ "refModIds": [{ "id": "refmod_gone", "strength": 0 }, { "id": "refmod_b" }] }),
+    );
+    let conditioning = load_minimax_h3_ref_mods(data.path(), &mixed).unwrap();
+    assert_eq!(conditioning.len(), 1);
+    assert_eq!(minimax_h3_task(&conditioning), "ref2va");
+    let Conditioning::RefModLatent { latent, .. } = &conditioning[0] else {
+        panic!("expected RefMod conditioning");
+    };
+    let dropped = vec![Conditioning::RefModLatent {
+        latent: latent.clone(),
+        strength: 0.0,
+        options: gen_core::refmod::RefModEntryOptions::default(),
+    }];
+    assert_eq!(minimax_h3_task(&dropped), "t2va");
+}
+
 /// SW-6056: the selected RefMods reach the engine request as `Conditioning::RefModLatent`, in
 /// request order, carrying the stored latent and the selection's strength — after every native
 /// reference — and the recorded task is `ref2va`. No provider runs.

@@ -31,8 +31,8 @@ pub use publish::{
 /// The request-side rules (selection shape, strength range, `limits.maxRefMods`) are shared with
 /// the browser/MCP validation in `sceneworks-options`.
 pub use sceneworks_options::ref_mods::{
-    max_ref_mods, ref_mod_limit_error, ref_mod_selections_error, RefModSelection,
-    DEFAULT_REF_MOD_STRENGTH, MAX_VIDEO_REF_MODS,
+    contributing_ref_mod_count, max_ref_mods, ref_mod_contributes, ref_mod_limit_error,
+    ref_mod_selections_error, RefModSelection, DEFAULT_REF_MOD_STRENGTH, MAX_VIDEO_REF_MODS,
 };
 
 use serde::{Deserialize, Serialize};

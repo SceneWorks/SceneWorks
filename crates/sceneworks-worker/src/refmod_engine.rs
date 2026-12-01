@@ -15,7 +15,9 @@ use sceneworks_core::refmod::{
     RefModArtifactFacts, RefModEngine, RefModEngineError, RefModExtractHooks, RefModExtractRequest,
     RefModExtraction,
 };
-use std::path::{Path, PathBuf};
+#[cfg(native_lane)]
+use std::path::Path;
+use std::path::PathBuf;
 use std::sync::Arc;
 
 /// The inference extractor id (the same on both backends).
@@ -213,6 +215,12 @@ fn extract_native(
 /// cast temporary and the encode working set of the planned sources, priced by the inference H3
 /// conditioning-memory envelope for image references at the planned pixel size. No DiT or text
 /// encoder is loaded, so neither is charged.
+///
+/// Deliberate, safe over-pricing: the resident term prices the whole `vae/` component (encode AND
+/// decode tensors). The extractor maps only the encode half (`load_encode_only`: `encoder.*` +
+/// `quant_conv.*`), but inference exposes no encoder-only allocation, and splitting the header
+/// set here would restate the provider's readset in SceneWorks. Charging the decoder's weights too
+/// can only refuse an extraction that would have fit, never admit one that would not.
 #[cfg(native_lane)]
 pub(crate) fn extraction_peak_bytes(
     root: &Path,
@@ -276,11 +284,82 @@ fn vae_encode_facts(
             encoder_layers_per_block: cfg.layers_per_block as u64,
             clip_length: cfg.clip_length as u64,
             token_drop: cfg.token_drop as u64,
+            // The VAE's spatial tile — the envelope tiles the encode on it (see `vae_tile`).
+            tile_edge: vae_tile().0,
+            tile_overlap: vae_tile().1,
             spatial_ratio: cfg.patch_size as u64,
             temporal_ratio: cfg.patch_size_t as u64,
             ..gen_core::h3_conditioning_memory::H3ConditioningMemoryFacts::default()
         },
     )
+}
+
+/// The H3 VAE spatial tile `(edge, overlap)` in pixels that the encode envelope tiles on.
+///
+/// MLX: the provider's `DECODE_TILE_EDGE` / `DECODE_OVERLAP`, which are its
+/// `spatial_tiling::TILE_SAMPLE_MIN_SIZE` / `TILE_SAMPLE_MIN_OVERLAP` (the values its own
+/// conditioning facts use). Candle: `runtime-cuda` does not re-export `spatial_tiling`, so the
+/// published `H3ConditioningMemoryFacts` defaults are used; they equal Candle's
+/// `TILE_SAMPLE_MIN_SIZE` (256) / `TILE_SAMPLE_MIN_OVERLAP` (64) at the pinned revision, and a
+/// macOS test pins the defaults to the MLX constants so the two cannot drift unseen.
+#[cfg(native_lane)]
+fn vae_tile() -> (u64, u64) {
+    #[cfg(target_os = "macos")]
+    {
+        use runtime_macos::memory_helpers::minimax_h3::memory_strategy::{
+            DECODE_OVERLAP, DECODE_TILE_EDGE,
+        };
+        (u64::from(DECODE_TILE_EDGE), u64::from(DECODE_OVERLAP))
+    }
+    #[cfg(all(not(target_os = "macos"), feature = "backend-candle"))]
+    {
+        let defaults = gen_core::h3_conditioning_memory::H3ConditioningMemoryFacts::default();
+        (defaults.tile_edge, defaults.tile_overlap)
+    }
+}
+
+/// Host bytes the decoded sources hold while the extraction runs: every source is decoded to
+/// full-resolution RGB8 before the extractor plans and resizes it, so the probed source sizes are
+/// what is live, all at once.
+pub(crate) fn decoded_source_bytes(request: &RefModExtractRequest) -> u64 {
+    request
+        .sources
+        .iter()
+        .map(|source| u64::from(source.width) * u64::from(source.height) * 3)
+        .fold(0, u64::saturating_add)
+}
+
+/// The admission demand per memory pool: `(device, host)`. On unified memory the decoded sources
+/// share the one pool with the VAE, so they are added to it; on a discrete GPU they are host RAM.
+pub(crate) fn extraction_demand(peak: u64, decoded: u64, unified_memory: bool) -> (u64, u64) {
+    if unified_memory {
+        (peak.saturating_add(decoded), 0)
+    } else {
+        (peak, decoded)
+    }
+}
+
+/// Refuse when the decoded sources exceed the host RAM available right now (discrete-GPU hosts;
+/// unified memory prices them in the one pool instead).
+#[cfg(any(test, not(target_os = "macos")))]
+pub(crate) fn host_admission_decision(needed: u64, available: Option<u64>) -> Result<(), String> {
+    const GIB: f64 = 1024.0 * 1024.0 * 1024.0;
+    if needed == 0 {
+        return Ok(());
+    }
+    let available = available.ok_or_else(|| {
+        "available host RAM could not be read; refusing to decode the RefMod sources unbounded"
+            .to_owned()
+    })?;
+    if needed > available {
+        return Err(format!(
+            "decoding the RefMod source images needs about {:.1} GB of host RAM, but {:.1} GB is \
+             available. Use fewer or smaller source images, or free host memory and retry.",
+            needed as f64 / GIB,
+            available as f64 / GIB
+        ));
+    }
+    Ok(())
 }
 
 /// The encode working set for still sources at `planned_pixels`, priced as image references on a
@@ -389,7 +468,8 @@ pub(crate) async fn admit_extraction(
     let root = refmod_vae_root(request).map_err(|error| invalid(error.to_string()))?;
     let planned = planned_source_pixels(request).map_err(|error| invalid(error.to_string()))?;
     let unified = cfg!(target_os = "macos");
-    let needed = crate::load_progress::spawn_blocking(move || {
+    let decoded = decoded_source_bytes(request);
+    let peak = crate::load_progress::spawn_blocking(move || {
         extraction_peak_bytes(&root, &planned, unified)
     })
     .await
@@ -397,8 +477,14 @@ pub(crate) async fn admit_extraction(
     .map_err(|detail| invalid(format!("RefMod extraction could not be priced: {detail}")))?;
     crate::generator_cache::evict_cached_generator().await?;
     crate::transform_cache::evict_resident_transform().await?;
+    let (device, host) = extraction_demand(peak, decoded, unified);
+    #[cfg(all(not(target_os = "macos"), feature = "backend-candle"))]
+    host_admission_decision(host, crate::yue2_admission::host_available_bytes().await)
+        .map_err(invalid)?;
+    #[cfg(target_os = "macos")]
+    debug_assert_eq!(host, 0, "unified memory has one pool");
     let available_gb = crate::fit_gate::lane_available_gb(&settings.gpu_id).await;
-    admission_decision(needed, available_gb).map_err(invalid)
+    admission_decision(device, available_gb).map_err(invalid)
 }
 
 #[cfg(test)]

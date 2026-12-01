@@ -77,6 +77,23 @@ fn ref_mod_id_error(id: &str) -> Option<String> {
     None
 }
 
+/// Whether a selected RefMod contributes to a render. The engine carries strength as `f32` and drops
+/// a block whose strength is `0` (inference `resolve_composition`), so a zero-strength selection is
+/// no reference at all: it must not choose the reference partition, satisfy "at least one visual
+/// reference", or pair with an audio reference.
+pub fn ref_mod_contributes(strength: f64) -> bool {
+    (strength as f32) > 0.0
+}
+
+/// How many selections contribute ([`ref_mod_contributes`]) — the count every layer hands the shared
+/// reference-set verdict (`classify_reference_set_with_ref_mods`).
+pub fn contributing_ref_mod_count(selections: &[RefModSelection]) -> usize {
+    selections
+        .iter()
+        .filter(|selection| ref_mod_contributes(selection.strength))
+        .count()
+}
+
 /// The same rule over an authored (untyped) `refModIds` value, for raw payload validation.
 pub fn raw_ref_mod_ids_error(value: &Value) -> Option<String> {
     let Value::Array(entries) = value else {
@@ -197,6 +214,48 @@ mod tests {
                 .unwrap()
                 .contains("between 0 and 1")
         );
+    }
+
+    #[test]
+    fn only_selections_the_engine_keeps_count_as_references() {
+        assert!(ref_mod_contributes(1.0));
+        assert!(ref_mod_contributes(0.01));
+        assert!(!ref_mod_contributes(0.0));
+        // Below f32's smallest subnormal the engine sees 0.
+        assert!(!ref_mod_contributes(1e-50));
+        assert_eq!(
+            contributing_ref_mod_count(&[
+                selection("refmod_a", 0.0),
+                selection("refmod_b", 0.5),
+                selection("refmod_c", 0.0),
+            ]),
+            1
+        );
+    }
+
+    /// The API/MCP shape gate agrees with the engine: a reference-to-video request whose only
+    /// visual references are zero-strength RefMods (alone or beside audio) is refused with the
+    /// shared reference-set message, and one contributing RefMod is enough.
+    #[test]
+    fn zero_strength_ref_mods_are_not_a_reference_set() {
+        let shape = |ref_mods: Value, audio: Value| {
+            let payload = json!({
+                "projectId": "p", "model": "minimax_h3_ref", "mode": "reference_to_video",
+                "prompt": "p", "refModIds": ref_mods, "referenceAudioAssetIds": audio,
+            });
+            crate::request_validation::validate_shape("video", payload.as_object().unwrap())
+        };
+        for audio in [json!([]), json!(["a1"])] {
+            let refusal = shape(json!([{"id": "refmod_a", "strength": 0}]), audio).unwrap_err();
+            assert!(
+                refusal
+                    .detail
+                    .contains("at least one reference image or video clip"),
+                "{refusal:?}"
+            );
+        }
+        shape(json!([{"id": "refmod_a", "strength": 0.5}]), json!(["a1"]))
+            .expect("one contributing RefMod is a visual reference");
     }
 
     #[test]

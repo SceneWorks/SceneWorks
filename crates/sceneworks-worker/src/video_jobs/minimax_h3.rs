@@ -462,8 +462,10 @@ pub(super) fn minimax_h3_validate_partition(request: &VideoRequest) -> WorkerRes
     let audio_refs = request.reference_audio_asset_ids.len();
     // SW-6056: a saved RefMod is a visual reference (a stored Ref2VA reference latent), so it
     // selects the reference partition exactly like a reference image, and a RefMod alone is a
-    // conditionable reference set (`classify_reference_set_with_ref_mods`).
-    let ref_mods = request.ref_mod_ids.len();
+    // conditionable reference set (`classify_reference_set_with_ref_mods`). Only RefMods the engine
+    // keeps count: it drops a zero-strength block, so `[{strength: 0}]` alone would resolve t2va on
+    // the base checkpoint this entry does not load, and beside audio it is an audio-only set.
+    let ref_mods = sceneworks_core::refmod::contributing_ref_mod_count(&request.ref_mod_ids);
     let has_references = image_refs + clip_refs + audio_refs + ref_mods > 0;
 
     if has_keyframes && has_references {
@@ -1327,9 +1329,12 @@ pub(super) fn minimax_h3_task(conditioning: &[Conditioning]) -> &'static str {
             Conditioning::Reference { .. }
                 | Conditioning::ReferenceVideo { .. }
                 | Conditioning::ReferenceAudio { .. }
-                // SW-6056: a RefMod is a stored reference latent; the engine resolves a request
-                // carrying one to the ref2va task, so a RefMod-only render records `ref2va`.
-                | Conditioning::RefModLatent { .. }
+        ) || matches!(
+            c,
+            // SW-6056: a RefMod is a stored reference latent; the engine resolves a request
+            // carrying one to the ref2va task, so a RefMod-only render records `ref2va`. A
+            // zero-strength one is dropped by the engine and is no reference.
+            Conditioning::RefModLatent { strength, .. } if *strength > 0.0
         )
     });
     match (has_keyframes, has_references) {
@@ -1428,9 +1433,11 @@ pub(super) fn minimax_h3_ref_mod_conditioning(
         .collect()
 }
 
-/// Load and validate every selected RefMod from `<data>/refmods/<id>/<id>.safetensors` through the
-/// shared reader (the one the API validated it with at submission), then build its conditioning.
-/// A RefMod deleted or corrupted since submission is refused by id before any model load.
+/// Load and validate every contributing RefMod from `<data>/refmods/<id>/<id>.safetensors` through
+/// the shared reader (the one the API validated it with at submission), then build its
+/// conditioning. A RefMod deleted or corrupted since submission is refused by id before any model
+/// load. A zero-strength selection is dropped here, as the engine would drop it, so the request,
+/// the partition check and the recorded task all describe the same reference set.
 #[cfg(native_lane)]
 pub(super) fn load_minimax_h3_ref_mods(
     data_dir: &Path,
@@ -1438,7 +1445,11 @@ pub(super) fn load_minimax_h3_ref_mods(
 ) -> WorkerResult<Vec<Conditioning>> {
     let engine = sceneworks_core::refmod::linked_refmod_engine();
     let mut ref_mods = Vec::with_capacity(request.ref_mod_ids.len());
-    for selection in &request.ref_mod_ids {
+    for selection in request
+        .ref_mod_ids
+        .iter()
+        .filter(|selection| sceneworks_core::refmod::ref_mod_contributes(selection.strength))
+    {
         let refuse = |detail: String| {
             WorkerError::InvalidPayload(format!(
                 "RefMod {}: {detail} Remove it from refModIds or re-create it in the Training \

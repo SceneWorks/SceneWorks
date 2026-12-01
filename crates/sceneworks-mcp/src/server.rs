@@ -1902,9 +1902,18 @@ pub(crate) fn video_job_body(args: &SubmitVideoJobArgs) -> Result<Value, String>
                 count(&args.reference_asset_ids),
                 count(&args.source_clip_asset_ids),
                 count(&args.reference_audio_asset_ids),
-                args.ref_mod_ids
-                    .as_deref()
-                    .map_or(0, <[RefModSelectionArg]>::len),
+                // Only RefMods the engine keeps (strength > 0) are references.
+                args.ref_mod_ids.as_deref().map_or(0, |ids| {
+                    ids.iter()
+                        .filter(|selection| {
+                            sceneworks_core::refmod::ref_mod_contributes(
+                                selection
+                                    .strength
+                                    .unwrap_or(sceneworks_core::refmod::DEFAULT_REF_MOD_STRENGTH),
+                            )
+                        })
+                        .count()
+                }),
             ) != ReferenceSetVerdict::Conditionable
             {
                 return Err(
