@@ -47,11 +47,29 @@ use gen_core::moss_image::*;
 use serde_json::json;
 use std::cell::{Cell, RefCell};
 
+pub(super) fn validate_native_moss_request(
+    variant: MossImageVariant,
+    request: &GenerationRequest,
+) -> gen_core::Result<()> {
+    #[cfg(not(target_os = "macos"))]
+    use runtime_cuda::providers::moss_image as provider;
+    #[cfg(target_os = "macos")]
+    use runtime_macos::providers::moss_image as provider;
+    let descriptor = match variant {
+        MossImageVariant::Base => provider::descriptor_base(),
+        MossImageVariant::Sft => provider::descriptor_sft(),
+    };
+    descriptor
+        .capabilities
+        .validate_request(descriptor.id, request)
+}
+
 #[test]
 fn native_chunks_preserve_prompt_major_order_seed_offsets_and_unsplit_shape() {
     let request = GenerationRequest {
-        prompt: "first".into(),
         prompt_batch: vec!["first".into(), "second".into(), "third".into()],
+        width: 16,
+        height: 16,
         count: 2,
         seed: Some(u64::MAX - 2),
         ..Default::default()
@@ -61,13 +79,15 @@ fn native_chunks_preserve_prompt_major_order_seed_offsets_and_unsplit_shape() {
     assert_eq!(full.count, 2);
     let crossing = moss_text_chunk(&request, 1, 3);
     assert_eq!(crossing.prompt_batch, vec!["first", "second", "second"]);
-    assert_eq!(crossing.prompt, "first");
     assert_eq!(crossing.count, 1);
     let last = moss_text_chunk(&request, 5, 1);
     assert_eq!(last.prompt_batch, vec!["third"]);
     assert_eq!(last.seed, Some(2));
     let ordinary = moss_text_chunk(
         &GenerationRequest {
+            prompt: "ordinary prompt".into(),
+            width: 16,
+            height: 16,
             count: 8,
             ..Default::default()
         },
@@ -75,7 +95,17 @@ fn native_chunks_preserve_prompt_major_order_seed_offsets_and_unsplit_shape() {
         1,
     );
     assert_eq!(ordinary.count, 1);
+    assert_eq!(ordinary.prompt, "ordinary prompt");
     assert!(ordinary.prompt_batch.is_empty());
+    let aligned = moss_text_chunk(&request, 2, 2);
+    assert_eq!(aligned.prompt_batch, vec!["second"]);
+    assert_eq!(aligned.count, 2);
+    for variant in [MossImageVariant::Base, MossImageVariant::Sft] {
+        for chunk in [&full, &aligned, &crossing, &last, &ordinary] {
+            // Use the production provider's shared request floor, rather than a permissive mock.
+            validate_native_moss_request(variant, chunk).unwrap();
+        }
+    }
 }
 
 #[test]
