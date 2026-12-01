@@ -51,10 +51,27 @@ export function createNagRoutes(templates) {
   };
   const zLora = make("z-image-turbo-lora", "nag-z-image-turbo-lora");
   zLora.body.prompt = PROMPT;
-  return Object.freeze([krea, rawTurbo, z, raw, edit, rawEdit, zLora,
+  const defaultRoutes = Object.freeze([krea, rawTurbo, z, raw, edit, rawEdit, zLora,
     img2img("krea-turbo-t2i", "nag-krea-turbo-img2img", "krea_2_turbo"),
     img2img("krea-raw-g1-t2i", "nag-krea-raw-img2img", "krea_2_raw", 52),
     img2img("z-image-turbo-t2i", "nag-z-image-turbo-img2img", "z_image_turbo")]);
+  // Frozen reference controls from 977bbc797. These cases require explicit selection.
+  const reference = (route, id) => {
+    const selected = structuredClone(route);
+    selected.id = id;
+    selected.body.prompt = "Portrait of AI researcher.";
+    selected.nagOn.negativePrompt = "Glasses.";
+    selected.nagCustom = { ...NAG_DEFAULTS, phi: 5 };
+    return selected;
+  };
+  return { defaultRoutes, referenceRoutes: [
+    reference(krea, "nag-krea-turbo-reference-t2i"),
+    reference(z, "nag-z-image-turbo-reference-t2i"),
+  ] };
+}
+
+export function nagCustomSettings(route) {
+  return { ...route.nagOn, ...(route.nagCustom ?? NAG_CUSTOM) };
 }
 
 export function nagRunSpecs(route) {
@@ -63,7 +80,7 @@ export function nagRunSpecs(route) {
     runs.push({ label: "phi_zero", nag: { ...route.nagOn, phi: 0 } }, { label: "alpha_zero", nag: { ...route.nagOn, alpha: 0 } });
   }
   runs.push({ label: "nag_default", nag: { ...route.nagOn } });
-  if (route.kind === "nag_ab") runs.push({ label: "nag_custom", nag: { ...route.nagOn, ...NAG_CUSTOM } });
+  if (route.kind === "nag_ab") runs.push({ label: "nag_custom", nag: nagCustomSettings(route) });
   return runs;
 }
 

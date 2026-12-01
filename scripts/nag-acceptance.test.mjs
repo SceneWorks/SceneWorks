@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import { readFile } from "node:fs/promises";
 import test from "node:test";
-import { NAG_ROUTES, dispatchPagAcceptanceOptions, pagExitCode, resolvePagConfig } from "./pag-acceptance.mjs";
+import { NAG_ROUTES, dispatchPagAcceptanceOptions, pagExitCode, resolvePagConfig, selectPagRoutes } from "./pag-acceptance.mjs";
 import {
   NAG_DEFAULTS,
   assertNagCancellation,
@@ -26,6 +26,54 @@ test("NAG suite selects all required distinct production routes without changing
   const cfg = resolvePagConfig({ PAG_ACCEPTANCE_SUITE: "nag-acceptance", PAG_ACCEPTANCE_BACKEND: "mlx", PAG_ACCEPTANCE_SOURCE_SHA: SHA, PAG_ACCEPTANCE_SOURCE_DIR: "/source", PAG_ACCEPTANCE_WORK: "/work" }, { platform: "darwin", home: "/home/test" });
   assert.equal(cfg.routes.length, 10);
   assert.equal(cfg.suite, "nag-acceptance");
+});
+
+test("Explicit NAG routes mix the original accelerator comparison with the frozen reference controls", () => {
+  const ids = ["nag-krea-turbo-reference-t2i", "nag-krea-turbo-on-raw", "nag-z-image-turbo-reference-t2i"];
+  assert.deepEqual(selectPagRoutes("", "nag-acceptance"), NAG_ROUTES);
+  const inputs = {
+    profile: "tier2-ab", ref: SHA, backend: "mlx",
+    moss_options_json: JSON.stringify({ suite: "nag-acceptance", routes: ids, preflight_only: false, stage_missing: true }),
+  };
+  const dispatch = dispatchPagAcceptanceOptions(inputs, SHA);
+  assert.equal(dispatch.routes, JSON.stringify(ids));
+  assert.throws(() => selectPagRoutes(JSON.stringify(ids), "pag-acceptance"), /unknown guidance route/);
+  assert.throws(() => selectPagRoutes(JSON.stringify([...ids, ids[0]]), "nag-acceptance"), /non-empty and unique/);
+  const cfg = resolvePagConfig({
+    PAG_ACCEPTANCE_SUITE: dispatch.suite, PAG_ACCEPTANCE_BACKEND: dispatch.backend,
+    PAG_ACCEPTANCE_SOURCE_SHA: dispatch.source_sha, PAG_ACCEPTANCE_ROUTES: dispatch.routes,
+    PAG_ACCEPTANCE_SOURCE_DIR: "/source", PAG_ACCEPTANCE_WORK: "/work",
+  }, { platform: "darwin", home: "/home/test" });
+  assert.deepEqual(cfg.routes.map(({ id }) => id), ids);
+  for (const [index, originalId, seed] of [[0, "nag-krea-turbo-t2i", 71760], [2, "nag-z-image-turbo-t2i", 71770]]) {
+    const route = cfg.routes[index];
+    const original = NAG_ROUTES.find(({ id }) => id === originalId);
+    const referenceNag = { negativePrompt: "Glasses.", phi: 4, tau: 2.5, alpha: 0.25 };
+    assert.deepEqual(route, {
+      ...original, id: ids[index], body: { ...original.body, prompt: "Portrait of AI researcher." },
+      nagOn: referenceNag, nagCustom: { phi: 5, tau: 2.5, alpha: 0.25 },
+    });
+    assert.equal(route.body.seed, seed);
+    assert.deepEqual(nagRunSpecs(route), [
+      { label: "off", nag: null },
+      { label: "phi_zero", nag: { ...referenceNag, phi: 0 } },
+      { label: "alpha_zero", nag: { ...referenceNag, alpha: 0 } },
+      { label: "nag_default", nag: referenceNag },
+      { label: "nag_custom", nag: { ...referenceNag, phi: 5 } },
+    ]);
+  }
+  const accelerator = cfg.routes[1];
+  assert.equal(accelerator.body.seed, 71761);
+  assert.deepEqual(accelerator.body.loras, [{ id: "krea2_turbo_accel", weight: 1 }]);
+  assert.equal(accelerator.expectedSamplingRegime, "krea_2_turbo");
+  assert.deepEqual(nagRunSpecs(accelerator).at(-1), {
+    label: "nag_custom", nag: { negativePrompt: "eyeglasses", phi: 2, tau: 1.5, alpha: 0.5 },
+  });
+  const routes = cfg.routes.map(({ id, family }) => ({ id, family, status: "ran", verdict: "passed" }));
+  const report = { mode: "run", requiredRoutes: ids, requiredFamilies: ["krea_2", "z_image"], routes };
+  assert.equal(pagExitCode(report), 0);
+  routes[0].status = "skipped";
+  assert.equal(pagExitCode(report), 1);
 });
 
 test("Managed Windows NAG retains one confirmed evidence root until post cleanup", async () => {

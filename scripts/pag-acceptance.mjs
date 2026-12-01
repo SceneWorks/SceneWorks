@@ -8,11 +8,11 @@
 // and static-contract tests in scripts/pag-acceptance.test.mjs.
 import assert from "node:assert/strict";
 import {
-  NAG_CUSTOM,
   assertNagCancellation,
   createNagRoutes,
   evaluateNagRuns,
   nagRefusalCases,
+  nagCustomSettings,
   nagRunSpecs,
   observedNagDenoiseStep,
   waitForNagMetrics,
@@ -592,8 +592,9 @@ export const PAG_ROUTES = Object.freeze([
 
 export const PAG_ROUTE_MAP = Object.freeze(Object.fromEntries(PAG_ROUTES.map((route) => [route.id, route])));
 
-export const NAG_ROUTES = createNagRoutes(PAG_ROUTE_MAP);
-export const NAG_ROUTE_MAP = Object.freeze(Object.fromEntries(NAG_ROUTES.map((route) => [route.id, route])));
+const { defaultRoutes, referenceRoutes } = createNagRoutes(PAG_ROUTE_MAP);
+export const NAG_ROUTES = defaultRoutes;
+export const NAG_ROUTE_MAP = Object.freeze(Object.fromEntries([...NAG_ROUTES, ...referenceRoutes].map((route) => [route.id, route])));
 
 export const PAG_DISPATCH_OPTION_KEYS = Object.freeze(["suite", "routes", "hubs", "preflight_only", "stage_missing", "runner_target"]);
 
@@ -1401,7 +1402,7 @@ async function verifyNagPresetRoundTrip(endpoint, projectId, def) {
   const route = "/api/v1/recipe-presets";
   const id = "sw_f388_nag_acceptance";
   const createDefaults = { guidanceScale: 0, nag: def.nagOn };
-  const updateDefaults = { guidanceScale: 0, nag: { ...def.nagOn, ...NAG_CUSTOM, negativePrompt: "round eyeglasses" } };
+  const updateDefaults = { guidanceScale: 0, nag: { ...nagCustomSettings(def), negativePrompt: "round eyeglasses" } };
   const created = await endpoint.exchange("POST", route, {
     id, scope: "project", projectId, name: "SW-F388 NAG Acceptance", model: def.model,
     workflow: def.body.mode, defaults: createDefaults,
