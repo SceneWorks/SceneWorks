@@ -1,3 +1,4 @@
+#[cfg(not(target_os = "macos"))]
 use super::adapters::resolve_adapters;
 #[cfg(not(target_os = "macos"))]
 use super::admit_candle_base;
@@ -8,7 +9,9 @@ use super::conditioning::non_empty;
 use super::conditioning::pose_entries;
 use super::conditioning::resolve_text_style_gain;
 use super::events::consume_gen_events;
+#[cfg(not(target_os = "macos"))]
 use super::load_spec::attach_manifest_text_encoder;
+#[cfg(not(target_os = "macos"))]
 use super::load_spec::attach_selected_decoder;
 use super::load_spec::load_spec;
 use super::mlx_model;
@@ -177,6 +180,35 @@ pub(super) fn krea_turbo_on_raw_guidance(request: &ImageRequest) -> Option<f32> 
         .map(|value| value as f32)
 }
 
+/// Prepare the same confined accelerator and optional decoder/encoder sources for MLX
+/// accounting and cache identity, independently of the per-generation guidance settings.
+#[cfg(any(target_os = "macos", test))]
+pub(super) fn prepare_mlx_turbo_on_raw_spec(
+    weights_dir: std::path::PathBuf,
+    quant: Option<gen_core::Quant>,
+    request: &ImageRequest,
+    settings: &Settings,
+) -> WorkerResult<gen_core::LoadSpec> {
+    use super::load_spec::{
+        attach_selected_decoder_unprepared, prepare_manifest_text_encoder_with_file_pins,
+        selected_decoder_component_pin,
+    };
+
+    let engine = KREA_TURBO_ENGINE_ID;
+    let adapters = super::adapters::resolve_prepared_adapters(request, settings)?;
+    let spec = load_spec(weights_dir, quant, adapters.specs, None);
+    let spec = attach_selected_decoder_unprepared(spec, engine, request, settings)?;
+    let decoder_pin = selected_decoder_component_pin(&spec, engine, request, settings)?;
+    prepare_manifest_text_encoder_with_file_pins(
+        spec,
+        engine,
+        request,
+        settings,
+        adapters.pins.into_iter().chain(decoder_pin),
+        "Krea turbo-on-Raw source preparation failed",
+    )
+}
+
 type BespokeGeneratedOne = (
     u32,
     u32,
@@ -300,6 +332,7 @@ pub(super) async fn generate_krea_turbo_on_raw_stream(
     let nag = request
         .resolved_nag_with_capability(turbo.descriptor.capabilities.nag.as_ref(), guidance)
         .map_err(WorkerError::InvalidPayload)?;
+    #[cfg(not(target_os = "macos"))]
     let adapters = resolve_adapters(request, settings)?;
     #[cfg(all(not(target_os = "macos"), feature = "backend-candle"))]
     let adapter_resident_bytes = adapters
@@ -347,19 +380,26 @@ pub(super) async fn generate_krea_turbo_on_raw_stream(
     let raw_settings = krea_turbo_on_raw_raw_settings(request, &repo, steps, guidance, quant_bits);
 
     let (width, height) = (request.width, request.height);
-    let adapter_count = adapters.len();
-    let spec = attach_selected_decoder(
-        load_spec(weights_dir, quant, adapters, None),
-        engine_id,
-        request,
-        settings,
-    )?;
-    let unattached_spec = spec;
-    let attached_spec =
-        attach_manifest_text_encoder(unattached_spec, engine_id, request, settings)?;
-    let spec = attached_spec.into_load_spec();
-    #[cfg(all(not(target_os = "macos"), feature = "backend-candle"))]
-    let spec = spec.with_offload_policy(offload_policy);
+    #[cfg(target_os = "macos")]
+    let resolved_tier =
+        super::artifact_resolution::resolved_mlx_artifact_tier(&weights_dir, quant_bits);
+    #[cfg(target_os = "macos")]
+    let spec = prepare_mlx_turbo_on_raw_spec(weights_dir, quant, request, settings)?;
+    #[cfg(not(target_os = "macos"))]
+    let spec = {
+        let unattached_spec = attach_selected_decoder(
+            load_spec(weights_dir, quant, adapters, None),
+            engine_id,
+            request,
+            settings,
+        )?;
+        let attached_spec =
+            attach_manifest_text_encoder(unattached_spec, engine_id, request, settings)?;
+        attached_spec
+            .into_load_spec()
+            .with_offload_policy(offload_policy)
+    };
+    let adapter_count = spec.adapters.len();
 
     let (sampler, scheduler, scheduler_shift) =
         super::sampling::read_resolved_image_sampling_knobs(request);
@@ -383,7 +423,8 @@ pub(super) async fn generate_krea_turbo_on_raw_stream(
             &spec,
             Some(&request.model_manifest_entry),
             None,
-        )?;
+        )?
+        .with_resolved_artifact_tier(resolved_tier)?;
         let mut inputs =
             super::checkpoint_plan::checkpoint_plan_memory_inputs(request, engine_id, &spec);
         inputs.overlay = (adapter_count > 0).then(|| format!("adapters:{adapter_count}"));

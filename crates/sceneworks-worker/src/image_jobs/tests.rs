@@ -14237,6 +14237,95 @@ fn krea_turbo_on_raw_selects_the_turbo_regime_not_the_raw_regime() {
 
 #[cfg(native_lane)]
 #[test]
+fn mlx_turbo_on_raw_reuses_prepared_accelerator_for_guidance() {
+    use super::krea_turbo_raw::{prepare_mlx_turbo_on_raw_spec, KREA_TURBO_ENGINE_ID};
+    use crate::generator_cache::LoadIdentity;
+
+    let dir = tempfile::tempdir().unwrap();
+    let mut settings = crate::test_env::offline_settings();
+    settings.data_dir = dir.path().to_owned();
+    let weights = dir.path().join("q4");
+    std::fs::create_dir(&weights).unwrap();
+    let accelerator = dir.path().join("accelerator.safetensors");
+    write_min_lora(&accelerator);
+    let adapter_size = std::fs::metadata(&accelerator).unwrap().len();
+    let workspace = sceneworks_core::registry::builtin_model_spec("krea_2_raw")
+        .unwrap()
+        .nag
+        .unwrap()
+        .workspace
+        .unwrap();
+    let expected_workspace = workspace.incremental_workspace_bytes(
+        768,
+        768,
+        1,
+        64 + "portrait".len() as u64,
+        64 + "glasses".len() as u64,
+        0,
+    );
+    assert!(expected_workspace > 0);
+    let mut baseline = None;
+    for (controls, expected_charge) in [
+        (None, 0),
+        (Some((0.0, 0.25)), 0),
+        (Some((4.0, 0.0)), 0),
+        (Some((4.0, 0.25)), expected_workspace),
+    ] {
+        let mut advanced = json!({"guidanceScale": 0, "steps": 8});
+        if let Some((phi, alpha)) = controls {
+            advanced["nag"] =
+                json!({"negativePrompt": "glasses", "phi": phi, "tau": 2.5, "alpha": alpha});
+        }
+        let req = request(json!({
+            "projectId": "p", "model": "krea_2_raw", "mode": "text_to_image",
+            "prompt": "portrait", "width":768, "height":768, "advanced": advanced,
+            "loras": [{"id":"krea2_turbo_accel", "role":"accelerator", "path":accelerator, "weight":1.0}]
+        }));
+        let spec = prepare_mlx_turbo_on_raw_spec(
+            weights.clone(),
+            Some(gen_core::Quant::Q4),
+            &req,
+            &settings,
+        )
+        .unwrap();
+        assert!(spec.prepared_file_pins().is_prepared());
+        assert_eq!(spec.adapters.len(), 1);
+        let pin = spec
+            .prepared_file_pin_for(&spec.adapters[0].path)
+            .unwrap()
+            .unwrap();
+        assert_eq!(pin.target_fingerprint().size, adapter_size);
+        assert_eq!(spec.weights, gen_core::WeightsSource::Dir(weights.clone()));
+        assert_eq!(
+            super::quantization::tier_key_from_resolved_dir(&weights),
+            Some("q4")
+        );
+        let identity = LoadIdentity::try_from_load_spec(KREA_TURBO_ENGINE_ID, &spec).unwrap();
+        assert_eq!(baseline.get_or_insert_with(|| identity.clone()), &identity);
+        assert_eq!(
+            crate::execution_planner::request_pag_workspace_bytes(&req, 768, 768, 1, 8, None),
+            expected_charge,
+        );
+        #[cfg(target_os = "macos")]
+        assert_eq!(
+            super::checkpoint_plan::checkpoint_plan_memory_inputs(
+                &req,
+                KREA_TURBO_ENGINE_ID,
+                &spec
+            )
+            .pag_workspace_bytes,
+            expected_charge,
+        );
+        if expected_charge > 0 {
+            // Replacing the validated file cannot mint a cache identity from the previous token.
+            std::fs::write(&accelerator, b"replacement").unwrap();
+            assert!(LoadIdentity::try_from_load_spec(KREA_TURBO_ENGINE_ID, &spec).is_err());
+        }
+    }
+}
+
+#[cfg(native_lane)]
+#[test]
 fn krea_turbo_on_raw_keeps_turbo_recipe_after_raw_defaults_materialize() {
     use super::krea_turbo_raw::{krea_turbo_on_raw_guidance, krea_turbo_on_raw_raw_settings};
     use super::sampling::resolve_authored_steps;
