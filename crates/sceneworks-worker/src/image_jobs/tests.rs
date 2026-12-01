@@ -14324,6 +14324,88 @@ fn mlx_turbo_on_raw_reuses_prepared_accelerator_for_guidance() {
     }
 }
 
+#[cfg(target_os = "macos")]
+#[test]
+fn mlx_turbo_on_raw_binds_installed_tier_without_requantizing() {
+    use super::artifact_resolution::{krea_model_subdir, resolved_mlx_artifact_tier};
+    use super::krea_turbo_raw::{
+        krea_turbo_on_raw_raw_settings, mlx_turbo_on_raw_quant, prepare_mlx_turbo_on_raw_spec,
+        KREA_TURBO_ENGINE_ID,
+    };
+    use crate::generator_cache::LoadIdentity;
+
+    for (requested_bits, installed, expected_bits) in
+        [(4, "q4", Some(4)), (8, "q4", Some(4)), (4, "bf16", None)]
+    {
+        let tmp = tempfile::tempdir().unwrap();
+        let mut settings = crate::test_env::offline_settings();
+        settings.data_dir = tmp.path().to_owned();
+        let weights = tmp.path().join(installed);
+        let transformer = weights.join("transformer");
+        std::fs::create_dir_all(&transformer).unwrap();
+        let marker = if expected_bits.is_some() {
+            "diffusion_pytorch_model.safetensors"
+        } else {
+            "diffusion_pytorch_model.safetensors.index.json"
+        };
+        std::fs::write(transformer.join(marker), b"{}").unwrap();
+        let accelerator = tmp.path().join("accelerator.safetensors");
+        write_min_lora(&accelerator);
+        let mut cached = None;
+        for (phi, alpha) in [
+            (None, 0.25),
+            (Some(0), 0.25),
+            (Some(4), 0.0),
+            (Some(4), 0.25),
+        ] {
+            let mut advanced =
+                json!({"mlxQuantize": requested_bits, "guidanceScale": 0, "steps": 8});
+            if let Some(phi) = phi {
+                advanced["nag"] =
+                    json!({"negativePrompt":"glasses", "phi":phi, "tau":2.5, "alpha":alpha});
+            }
+            let req = request(json!({
+                "projectId":"p", "model":"krea_2_raw", "mode":"text_to_image",
+                "prompt":"portrait", "advanced":advanced, "width":768, "height":768,
+                "loras":[{"id":"krea2_turbo_accel", "role":"accelerator", "path":accelerator, "weight":1.0}]
+            }));
+            let resolved = krea_model_subdir(tmp.path(), &req);
+            assert_eq!(resolved, weights);
+            let (load_quant, bits) = mlx_turbo_on_raw_quant(&req, &resolved, "tier-test", "mlx");
+            assert_eq!(load_quant, None);
+            assert_eq!(bits, expected_bits);
+            let recipe = krea_turbo_on_raw_raw_settings(&req, "raw", 8, Some(0.0), bits);
+            assert_eq!(recipe["mlxQuantize"], json!(expected_bits));
+            let tier = resolved_mlx_artifact_tier(&resolved, bits);
+            assert_eq!(tier, Some(installed));
+            let spec =
+                prepare_mlx_turbo_on_raw_spec(resolved, load_quant, &req, &settings).unwrap();
+            let identity = LoadIdentity::try_from_load_spec(KREA_TURBO_ENGINE_ID, &spec).unwrap();
+            assert_eq!(cached.get_or_insert_with(|| identity.clone()), &identity);
+
+            // This fixture checks numeric-tier binding and workspace without loading weights.
+            crate::mlx_fit_gate::MlxRequestPlan::for_spec_and_manifest(
+                KREA_TURBO_ENGINE_ID,
+                &req.model,
+                &spec,
+                None,
+                None,
+            )
+            .with_resolved_artifact_tier(tier)
+            .expect("admit the physical numeric tier");
+            let inputs = super::checkpoint_plan::checkpoint_plan_memory_inputs(
+                &req,
+                KREA_TURBO_ENGINE_ID,
+                &spec,
+            );
+            let workspace =
+                crate::execution_planner::request_nag_workspace_bytes(&req, 768, 768, 1);
+            assert_eq!(inputs.pag_workspace_bytes, workspace);
+            assert_eq!(workspace > 0, phi == Some(4) && alpha > 0.0);
+        }
+    }
+}
+
 #[cfg(native_lane)]
 #[test]
 fn krea_turbo_on_raw_keeps_turbo_recipe_after_raw_defaults_materialize() {

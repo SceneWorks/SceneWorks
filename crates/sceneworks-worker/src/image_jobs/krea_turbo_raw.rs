@@ -180,6 +180,34 @@ pub(super) fn krea_turbo_on_raw_guidance(request: &ImageRequest) -> Option<f32> 
         .map(|value| value as f32)
 }
 
+/// Use the installed Raw artifact's tier for the receipt and admission. Krea loads its
+/// packed weights directly, so this tier does not request a load-time quantization.
+#[cfg(target_os = "macos")]
+pub(super) fn mlx_turbo_on_raw_quant(
+    request: &ImageRequest,
+    weights_dir: &Path,
+    job_id: &str,
+    backend: &str,
+) -> (Option<gen_core::Quant>, Option<i64>) {
+    use super::quantization::{
+        mlx_load_quant_for_resolved_artifact, reconcile_resolved_tier_quant,
+    };
+
+    let (quant, bits) = reconcile_resolved_tier_quant(
+        resolve_quant(request, Some(weights_dir)),
+        weights_dir,
+        &request.model_manifest_entry,
+        true,
+        &request.model,
+        job_id,
+        backend,
+    );
+    (
+        mlx_load_quant_for_resolved_artifact(KREA_TURBO_ENGINE_ID, quant),
+        bits,
+    )
+}
+
 /// Prepare the same confined accelerator and optional decoder/encoder sources for MLX
 /// accounting and cache identity, independently of the per-generation guidance settings.
 #[cfg(any(target_os = "macos", test))]
@@ -326,6 +354,9 @@ pub(super) async fn generate_krea_turbo_on_raw_stream(
     })?;
     let engine_id = turbo.engine_id();
 
+    #[cfg(target_os = "macos")]
+    let (quant, quant_bits) = mlx_turbo_on_raw_quant(request, &weights_dir, &job.id, backend);
+    #[cfg(not(target_os = "macos"))]
     let (quant, quant_bits) = resolve_quant(request, Some(&weights_dir));
     let steps = resolve_authored_steps(request, &turbo);
     let guidance = krea_turbo_on_raw_guidance(request);
