@@ -1102,35 +1102,6 @@ pub(crate) fn plan_backed_wan_video_candle_eligible(payload: &Map<String, Value>
         && !has_nonempty_string(payload, "bridgeRightClipAssetId")
 }
 
-/// The exact request shape MiniMax-H3's BASE partition (`transformer/`: t2va + fl2va) serves:
-/// `text_to_video` with no keyframe, `image_to_video` with exactly ONE keyframe — the first frame
-/// or, last-frame-only, the last (FL2VA conditions on 0, 1 or 2 keyframes; the API admits the
-/// last-only shape through `h3_keyframes`, and the worker's `resolve_minimax_h3_conditioning`
-/// places it) — `first_last_frame` with both, and never a reference, clip, mask or bridge. One predicate for the builtin `minimax_h3`
-/// candle arm and the imported-DiT claim (sc-26680) on both lanes, so the partition an imported
-/// checkpoint is bound to cannot serve a shape the builtin partition refuses.
-pub(crate) fn minimax_h3_base_partition_shape(payload: &Map<String, Value>) -> bool {
-    let has_source = has_nonempty_string(payload, "sourceAssetId");
-    let has_last = has_nonempty_string(payload, "lastFrameAssetId");
-    let mode_matches = match payload.get("mode").and_then(Value::as_str) {
-        Some("text_to_video") => !has_source && !has_last,
-        // sc-26691: last-only was admitted by the API and served by the worker but claimed by no
-        // lane, so the no-lane gate refused it at submit ("no backend implements it").
-        Some("image_to_video") => has_source != has_last,
-        Some("first_last_frame") => has_source && has_last,
-        _ => false,
-    };
-    mode_matches
-        && !has_nonempty_string(payload, "sourceClipAssetId")
-        && !has_nonempty_string(payload, "bridgeRightClipAssetId")
-        && !has_nonempty_string(payload, "referenceAssetId")
-        && !has_nonempty_string(payload, "maskAssetId")
-        && !has_nonempty_or_malformed_array(payload, "referenceAssetIds")
-        && !has_nonempty_or_malformed_array(payload, "sourceClipAssetIds")
-        && !has_nonempty_or_malformed_array(payload, "referenceAudioAssetIds")
-        && !has_nonempty_or_malformed_array(payload, "refModIds")
-}
-
 /// Which `video_generate` modes the candle (Windows/Linux/CUDA) lane claims for `model` — the
 /// off-Mac twin of [`super::mlx::video_mode_is_mlx_eligible`] and the predicate
 /// [`super::catalog::video_model_candle_support`] maps over [`super::catalog::VIDEO_UI_MODES`]
@@ -1172,7 +1143,7 @@ fn video_request_candle_eligible_with_facts(
     if candle_request_wants_torch_quantization_with_facts(facts) {
         return false;
     }
-    // SW-6056: RefMods are Ref2VA reference conditioning; only the reference partition claims them.
+    // SW-6056 / SW-6060: RefMods are latent-only references; only the MiniMax-H3 entries claim them.
     if !sceneworks_options::video_eligibility::ref_mods_claimable_by(model, payload) {
         return false;
     }
@@ -1263,38 +1234,16 @@ fn video_request_candle_eligible_with_facts(
         {
             return false;
         }
-    } else if model == "minimax_h3" {
-        // MiniMax-H3 base partition (sc-20755): t2va with no anchors, or fl2va with one/two
-        // keyframes. Keep this explicit like the MLX twin: the reference partition is a different
-        // catalog entry with its own exact Ref2VA arm below. Shared with the imported-DiT claim
-        // (sc-26680), which serves exactly this partition.
-        if !minimax_h3_base_partition_shape(payload) {
-            return false;
-        }
-    } else if model == "minimax_h3_ref" {
-        // SC-20756: the reference partition serves Ref2VA alone. It must carry at least one
-        // heterogeneous reference and must not inherit the base partition's keyframe surface.
-        if payload.get("mode").and_then(Value::as_str) != Some("reference_to_video")
-            || has_nonempty_string(payload, "sourceAssetId")
-            || has_nonempty_string(payload, "lastFrameAssetId")
-            || has_nonempty_string(payload, "sourceClipAssetId")
-            || has_nonempty_string(payload, "bridgeRightClipAssetId")
-        {
-            return false;
-        }
-        if ![
-            "referenceAssetIds",
-            "sourceClipAssetIds",
-            "referenceAudioAssetIds",
-            "refModIds",
-        ]
-        .iter()
-        .any(|key| {
-            payload
-                .get(*key)
-                .and_then(Value::as_array)
-                .is_some_and(|values| !values.is_empty())
-        }) {
+    } else if sceneworks_options::h3_composition::is_minimax_h3_catalog_model(model) {
+        // MiniMax-H3 (sc-20755 / SC-20756, SW-6060): each catalog entry claims exactly the
+        // compositions the shared rule admits on its own checkpoint — the same predicate as the
+        // MLX twin and the portable validator. The imported-DiT claim keeps its audited shape
+        // (`video_eligibility::h3_imported_partition_shape`).
+        let mode = payload
+            .get("mode")
+            .and_then(Value::as_str)
+            .unwrap_or_default();
+        if !sceneworks_options::video_eligibility::h3_catalog_shape(model, mode, payload) {
             return false;
         }
     } else if CANDLE_VIDEO_I2V_ROUTED_MODELS.contains(&model) {

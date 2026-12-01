@@ -563,7 +563,7 @@ pub struct SubmitVideoJobArgs {
     #[schemars(description = "The video prompt (1-4000 characters).")]
     pub prompt: String,
     #[schemars(
-        description = "\"generate\" (default: text-to-video, or image-to-video when sourceAssetId is set, or first/last-frame when lastFrameAssetId is also set), \"reference\" (render from reference media; needs at least one referenceAssetIds or sourceClipAssetIds entry, with optional referenceAudioAssetIds), \"extend\" (continue a clip; needs sourceClipAssetId), \"bridge\" (fill between two clips; needs sourceClipAssetId + bridgeRightClipAssetId), \"person_replace\" (swap a tracked person; needs sourceClipAssetId + personTrackId + characterId), \"video_to_video\" (edit a clip; needs sourceClipAssetId), \"reference_video_to_video\" (edit a clip guided by reference images; needs sourceClipAssetId + referenceAssetIds), \"multi_video_to_video\" (blend several clips; needs 2+ sourceClipAssetIds), \"ads2v\" (edit a clip using a reference video + reference images; needs sourceClipAssetId + referenceClipAssetId + referenceAssetIds), or \"animate_character\" (animate a character with a driving video; needs sourceClipAssetId + referenceAssetIds or sourceAssetId)."
+        description = "\"generate\" (default: text-to-video, or image-to-video when sourceAssetId is set, or first/last-frame when lastFrameAssetId is also set), \"reference\" (render from reference media; needs at least one referenceAssetIds or sourceClipAssetIds entry, with optional referenceAudioAssetIds — on MiniMax-H3 References (minimax_h3_ref) the references are optional and sourceAssetId/lastFrameAssetId keyframes may ride along), \"extend\" (continue a clip; needs sourceClipAssetId — on MiniMax-H3 its last motionAnchorFrames frames and soundtrack guide the continuation), \"bridge\" (fill between two clips; needs sourceClipAssetId + bridgeRightClipAssetId), \"person_replace\" (swap a tracked person; needs sourceClipAssetId + personTrackId + characterId), \"video_to_video\" (edit a clip; needs sourceClipAssetId), \"reference_video_to_video\" (edit a clip guided by reference images; needs sourceClipAssetId + referenceAssetIds), \"multi_video_to_video\" (blend several clips; needs 2+ sourceClipAssetIds), \"ads2v\" (edit a clip using a reference video + reference images; needs sourceClipAssetId + referenceClipAssetId + referenceAssetIds), or \"animate_character\" (animate a character with a driving video; needs sourceClipAssetId + referenceAssetIds or sourceAssetId)."
     )]
     pub mode: Option<String>,
     #[schemars(description = "Things to avoid in the video.")]
@@ -651,9 +651,19 @@ pub struct SubmitVideoJobArgs {
     /// `limits.maxRefMods` (MiniMax-H3 References) accepts them; every other model refuses a
     /// non-empty list at enqueue.
     #[schemars(
-        description = "Saved RefMods to condition a \"reference\" render on: [{id, strength}] with ids from list_ref_mods and strength 0..1 (default 1; 0 removes that RefMod's contribution). A RefMod counts as a visual reference, so it can be the only one. Only MiniMax-H3 References (minimax_h3_ref) accepts RefMods; every other model rejects a non-empty list."
+        description = "Saved RefMods to condition a MiniMax-H3 render on: [{id, strength}] with ids from list_ref_mods and strength 0..1 (default 1; 0 removes that RefMod's contribution). Both MiniMax-H3 (minimax_h3: generate and extend) and MiniMax-H3 References (minimax_h3_ref: reference and extend) accept them and keep their own checkpoint; every other model rejects a non-empty list. A RefMod does not stand in for the image or video an audio reference must be paired with."
     )]
     pub ref_mod_ids: Option<Vec<RefModSelectionArg>>,
+    /// SW-6060. MiniMax-H3 continuation guide length, carried in `advanced.motionAnchorFrames`.
+    #[schemars(
+        description = "MiniMax-H3 extend: how many of the source clip's last frames (and their audio) guide the continuation — 1, or 5, 22, 39, 56, … (17k + 5). Default 22."
+    )]
+    pub motion_anchor_frames: Option<u32>,
+    /// SW-6060. Whether the continuation's guided overlap is trimmed from the output.
+    #[schemars(
+        description = "MiniMax-H3 extend: drop the guided overlap (video and audio) from the output so it follows the source clip without a repeat. Default true."
+    )]
+    pub trim_overlap: Option<bool>,
     #[schemars(description = "Person track id to replace (person_replace mode).")]
     pub person_track_id: Option<String>,
     #[schemars(description = "person_replace scope: \"face_only\" (default) or \"full_body\".")]
@@ -893,7 +903,7 @@ impl SceneWorksMcp {
     }
 
     #[tool(
-        description = "Create a MiniMax-H3 RefMod from ordered project images WITHOUT waiting (the H3 video VAE encodes each image). Defaults are the identity preset: encode mode, short edge 1024, token budget 8192, concept identity. Returns the job id, the new refModId and the expected token count; poll get_job_status, then list_ref_mods once completed. Use the RefMod with submit_video_job mode \"reference\" on minimax_h3_ref."
+        description = "Create a MiniMax-H3 RefMod from ordered project images WITHOUT waiting (the H3 video VAE encodes each image). Defaults are the identity preset: encode mode, short edge 1024, token budget 8192, concept identity. Returns the job id, the new refModId and the expected token count; poll get_job_status, then list_ref_mods once completed. Use the RefMod with submit_video_job on minimax_h3 (generate, extend) or minimax_h3_ref (reference, extend)."
     )]
     async fn create_ref_mod(
         &self,
@@ -1898,23 +1908,30 @@ pub(crate) fn video_job_body(args: &SubmitVideoJobArgs) -> Result<Value, String>
         // and the worker; only the wording is this tool's.
         "reference" => {
             let count = |ids: &Option<Vec<String>>| ids.as_deref().map_or(0, <[String]>::len);
-            if classify_reference_set_with_ref_mods(
-                count(&args.reference_asset_ids),
-                count(&args.source_clip_asset_ids),
-                count(&args.reference_audio_asset_ids),
-                // Only RefMods the engine keeps (strength > 0) are references.
-                args.ref_mod_ids.as_deref().map_or(0, |ids| {
-                    ids.iter()
-                        .filter(|selection| {
-                            sceneworks_core::refmod::ref_mod_contributes(
-                                selection
-                                    .strength
-                                    .unwrap_or(sceneworks_core::refmod::DEFAULT_REF_MOD_STRENGTH),
-                            )
-                        })
-                        .count()
-                }),
-            ) != ReferenceSetVerdict::Conditionable
+            // SW-6060: a catalog MiniMax-H3 entry is judged by the shared composition rule below
+            // (the reference entry renders text-only and keyframe compositions too).
+            let h3 = args
+                .model
+                .as_deref()
+                .is_some_and(sceneworks_core::options::h3_composition::is_minimax_h3_catalog_model);
+            if !h3
+                && classify_reference_set_with_ref_mods(
+                    count(&args.reference_asset_ids),
+                    count(&args.source_clip_asset_ids),
+                    count(&args.reference_audio_asset_ids),
+                    // Only RefMods the engine keeps (strength > 0) are references.
+                    args.ref_mod_ids.as_deref().map_or(0, |ids| {
+                        ids.iter()
+                            .filter(|selection| {
+                                sceneworks_core::refmod::ref_mod_contributes(
+                                    selection.strength.unwrap_or(
+                                        sceneworks_core::refmod::DEFAULT_REF_MOD_STRENGTH,
+                                    ),
+                                )
+                            })
+                            .count()
+                    }),
+                ) != ReferenceSetVerdict::Conditionable
             {
                 return Err(
                     "reference mode requires at least one referenceAssetIds, sourceClipAssetIds \
@@ -2155,8 +2172,35 @@ pub(crate) fn video_job_body(args: &SubmitVideoJobArgs) -> Result<Value, String>
     // `advanced.steps` and nothing else, so a top-level key would be silently dropped. Emitted
     // only when the caller named one, so an omitted step count still means "the model's own
     // default" rather than a blanket this tool invented (the same rule the optional keys follow).
+    let mut advanced = Map::new();
     if let Some(steps) = args.steps {
-        body.insert("advanced".to_owned(), json!({ "steps": steps }));
+        advanced.insert("steps".to_owned(), json!(steps));
+    }
+    // SW-6060: the MiniMax-H3 continuation guide, in the `advanced` keys the API and worker read.
+    if let Some(frames) = args.motion_anchor_frames {
+        advanced.insert("motionAnchorFrames".to_owned(), json!(frames));
+    }
+    if let Some(trim) = args.trim_overlap {
+        advanced.insert("trimOverlap".to_owned(), json!(trim));
+    }
+    if !advanced.is_empty() {
+        body.insert("advanced".to_owned(), Value::Object(advanced));
+    }
+    // SW-6060: a catalog MiniMax-H3 request is refused here by the SAME composition rule the API,
+    // the scheduler and the worker run (the frame-count half waits for the API's resolved
+    // duration), so the tool never submits a request every other layer would refuse.
+    if let Some(model) = args.model.as_deref() {
+        if sceneworks_core::options::h3_composition::is_minimax_h3_catalog_model(model) {
+            if let Some(error) =
+                sceneworks_core::options::h3_composition::minimax_h3_composition_error(
+                    &sceneworks_core::options::h3_composition::MinimaxH3Composition::from_payload(
+                        &body, None,
+                    ),
+                )
+            {
+                return Err(error);
+            }
+        }
     }
     Ok(Value::Object(body))
 }
@@ -3659,9 +3703,26 @@ mod tests {
         }));
         let error =
             video_job_body(&audio_only).expect_err("an audio-only reference set is refused");
+        // On a catalog MiniMax-H3 entry the shared composition rule (SW-6060) says so.
         assert!(
-            error.contains("cannot be the only reference"),
+            error.contains("audio reference must be paired"),
             "the refusal must name the audio rule, not the empty-set one: {error}"
+        );
+        // …and the model-agnostic arm says the same for any other reference model.
+        let generic = video_args_from(json!({
+            "projectId": "p1", "prompt": "x", "mode": "reference",
+            "referenceAudioAssetIds": ["aud_1", "aud_2"]
+        }));
+        let error = video_job_body(&generic).expect_err("audio alone is refused everywhere");
+        assert!(error.contains("cannot be the only reference"), "{error}");
+        // SW-6060: the reference entry renders text-only (zero-strength comparisons), so an
+        // empty set is admitted THERE — and only there.
+        let empty_h3 = video_args_from(json!({
+            "projectId": "p1", "prompt": "x", "mode": "reference", "model": "minimax_h3_ref"
+        }));
+        assert_eq!(
+            video_job_body(&empty_h3).unwrap()["mode"],
+            "reference_to_video"
         );
 
         // Each VISUAL kind alone is enough, and audio riding along with either is fine.
@@ -3701,13 +3762,29 @@ mod tests {
         }))
         .unwrap();
         assert!(video_job_body(&bare).unwrap().get("refModIds").is_none());
-        // Audio beside a RefMod is paired with a visual reference.
+        // SW-6060: a RefMod never reaches the conditioner, so it cannot be the image or clip an
+        // audio reference must be paired with (the engine's `validate_borrowed_with_refmods`).
         let paired: SubmitVideoJobArgs = serde_json::from_value(json!({
             "projectId": "p", "prompt": "rain", "model": "minimax_h3_ref", "mode": "reference",
             "refModIds": [{"id": "refmod_a"}], "referenceAudioAssetIds": ["aud"]
         }))
         .unwrap();
-        assert!(video_job_body(&paired).is_ok());
+        assert!(video_job_body(&paired)
+            .unwrap_err()
+            .contains("audio reference must be paired"));
+        // RefMods ride on the base entry too, in its own modes, carrying the guide knobs.
+        let base: SubmitVideoJobArgs = serde_json::from_value(json!({
+            "projectId": "p", "prompt": "rain", "model": "minimax_h3", "mode": "extend",
+            "sourceClipAssetId": "clip", "refModIds": [{"id": "refmod_a"}],
+            "motionAnchorFrames": 39, "trimOverlap": false
+        }))
+        .unwrap();
+        let body = video_job_body(&base).unwrap();
+        assert_eq!(body["mode"], "extend_clip");
+        assert_eq!(
+            body["advanced"],
+            json!({"motionAnchorFrames": 39, "trimOverlap": false})
+        );
         assert!(serde_json::from_value::<SubmitVideoJobArgs>(json!({
             "projectId": "p", "prompt": "rain", "refModIds": [{"id": "x", "weight": 1}]
         }))
@@ -4306,6 +4383,79 @@ mod tests {
             job_progress(&json!({ "progress": 7.5, "stage": "saving" })),
             (100, "saving".to_owned())
         );
+    }
+
+    /// SW-6060: the tool refuses exactly the MiniMax-H3 compositions the shared table refuses
+    /// (the frame-count half waits for the API, which knows the resolved duration), so an agent
+    /// never submits a request the API, scheduler or worker would refuse — and never loses one
+    /// they would accept.
+    #[test]
+    fn video_job_body_agrees_with_the_shared_h3_composition_table() {
+        use sceneworks_core::options::h3_composition::{
+            minimax_h3_composition_error, MinimaxH3Composition,
+        };
+        let table: Value = serde_json::from_str(include_str!(
+            "../../sceneworks-options/tests/fixtures/h3_composition_cases.json"
+        ))
+        .unwrap();
+        let mut checked = 0;
+        for case in table["cases"].as_array().unwrap() {
+            let payload = case["payload"].as_object().unwrap();
+            let wire = payload["mode"].as_str().unwrap();
+            let tool_mode = match wire {
+                "text_to_video" | "image_to_video" | "first_last_frame" => "generate",
+                "reference_to_video" => "reference",
+                "extend_clip" => "extend",
+                _ => continue,
+            };
+            // `generate` derives its wire mode from the keyframes, so a row it cannot spell
+            // (last-frame only, two keyframes under image_to_video) is not this tool's shape.
+            if tool_mode == "generate" {
+                let first = payload.contains_key("sourceAssetId");
+                let last = payload.contains_key("lastFrameAssetId");
+                let derived = match (first, last) {
+                    (false, false) => "text_to_video",
+                    (true, false) => "image_to_video",
+                    (true, true) => "first_last_frame",
+                    (false, true) => continue,
+                };
+                if derived != wire {
+                    continue;
+                }
+            }
+            let mut args = payload.clone();
+            args.insert("projectId".into(), json!("p"));
+            args.insert("prompt".into(), json!("x"));
+            args.insert("mode".into(), json!(tool_mode));
+            if let Some(advanced) = args.remove("advanced") {
+                for (key, value) in advanced.as_object().unwrap() {
+                    args.insert(key.clone(), value.clone());
+                }
+            }
+            let shape_ok =
+                minimax_h3_composition_error(&MinimaxH3Composition::from_payload(payload, None))
+                    .is_none();
+            let Ok(args) = serde_json::from_value::<SubmitVideoJobArgs>(Value::Object(args)) else {
+                // A value the tool's typed arguments cannot carry (a negative or fractional guide
+                // length, a non-boolean trim) is refused at argument parsing.
+                assert!(!shape_ok, "{}", case["name"]);
+                checked += 1;
+                continue;
+            };
+            let body = video_job_body(&args);
+            assert_eq!(body.is_ok(), shape_ok, "{}: {body:?}", case["name"]);
+            if let Ok(body) = body {
+                assert_eq!(body["mode"], json!(wire), "{}", case["name"]);
+                assert_eq!(body["model"], payload["model"], "{}", case["name"]);
+                if let Some(advanced) = payload.get("advanced") {
+                    for (key, value) in advanced.as_object().unwrap() {
+                        assert_eq!(&body["advanced"][key], value, "{}", case["name"]);
+                    }
+                }
+            }
+            checked += 1;
+        }
+        assert!(checked >= 20, "only {checked} rows were exercised");
     }
 }
 

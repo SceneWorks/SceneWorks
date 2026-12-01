@@ -100,6 +100,8 @@ export function useVideoPresetState({
   referenceAssetIds,
   referenceAudioAssetIds,
   refModSelections = [],
+  h3AnchorFrames,
+  h3TrimOverlap,
   sourceClipAssetIds,
   referenceClipAssetId,
   characterId,
@@ -283,6 +285,9 @@ export function useVideoPresetState({
     referenceAudioAssetIds,
     // SW-6056: the selected RefMods ({ id, strength }) persist with the other reference choices.
     refModIds: refModSelections,
+    // SW-6060: the MiniMax-H3 continuation guide settings.
+    h3MotionAnchorFrames: h3AnchorFrames,
+    h3TrimOverlap,
     sourceClipAssetIds,
     referenceClipAssetId,
     characterId,

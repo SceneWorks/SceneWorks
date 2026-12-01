@@ -404,14 +404,28 @@ pub fn validate_video_job<A>(payload: &VideoJobRequest<A>) -> Result<(), ApiErro
         // conditioning assembly (`resolve_bernini_conditioning`, both lanes) still refuses an r2v
         // with no `referenceAssetIds`, naming bernini — the model-specific half of the requirement
         // belongs with the model, exactly like `limits.maxReferenceAssets`.
+        // SW-6060: the MiniMax-H3 reference entry also renders text-only (and zero-strength
+        // RefMod-only) requests on its own checkpoint — what a zero-strength comparison needs — so
+        // an EMPTY set is admitted there. Its audio-only refusal stays, and the full composition
+        // rule runs with the resolved entry (`crate::h3_composition`).
         "reference_to_video"
-            if classify_reference_set_with_ref_mods(
-                payload.reference_asset_ids.len(),
-                payload.source_clip_asset_ids.len(),
-                payload.reference_audio_asset_ids.len(),
-                // Zero-strength RefMods are dropped by the engine, so they are no reference.
-                crate::ref_mods::contributing_ref_mod_count(&payload.ref_mod_ids),
-            ) != ReferenceSetVerdict::Conditionable =>
+            if !matches!(
+                (
+                    payload.model.as_str(),
+                    classify_reference_set_with_ref_mods(
+                        payload.reference_asset_ids.len(),
+                        payload.source_clip_asset_ids.len(),
+                        payload.reference_audio_asset_ids.len(),
+                        // Zero-strength RefMods are dropped by the engine, so they are no reference.
+                        crate::ref_mods::contributing_ref_mod_count(&payload.ref_mod_ids),
+                    ),
+                ),
+                (_, ReferenceSetVerdict::Conditionable)
+                    | (
+                        crate::h3_composition::MINIMAX_H3_REFERENCE_MODEL,
+                        ReferenceSetVerdict::Empty
+                    )
+            ) =>
         {
             Err(ApiError::bad_request(
                 "Reference to Video requires at least one reference image or video clip. Audio \

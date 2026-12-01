@@ -482,6 +482,9 @@ fn resolve_candle_video_route(
     } else if request.mode == "animate_character" && scail2_engine_id(&request.model).is_some() {
         let engine_id = scail2_engine_id(&request.model).expect("scail2 model");
         CandleVideoRoute::AnimateScail2(engine_id)
+    } else if request.mode == "extend_clip" && minimax_h3_engine_id(&request.model).is_some() {
+        // SW-6060: a MiniMax-H3 continuation is a guide clip on the H3 provider, never Wan-VACE.
+        CandleVideoRoute::MiniMaxH3(MINIMAX_H3_ENGINE_ID)
     } else if matches!(request.mode.as_str(), "extend_clip" | "video_bridge")
         && matches!(
             candle::candle_video_engine_id(&request.model),
@@ -620,13 +623,20 @@ fn video_preflight(request: &VideoRequest) -> WorkerResult<()> {
     ) {
         return Err(WorkerError::InvalidPayload(message));
     }
+    // SW-6060: the shared MiniMax-H3 composition rule (keyframes, continuation guide, native
+    // references, RefMods on the entry's own checkpoint), for every job that reaches the funnel.
+    if let Some(message) = sceneworks_core::options::h3_composition::minimax_h3_composition_error(
+        &request.minimax_h3_composition(),
+    ) {
+        return Err(WorkerError::InvalidPayload(message));
+    }
     ref_mod_preflight(request)
 }
 
 /// SW-6056: the selected RefMods' request-side rules, re-checked at the worker funnel like the
 /// reference caps above (a replayed or non-HTTP job never passed the API gate): the selection shape
 /// (unique non-blank ids, strengths in `0..=1`) and the model's `limits.maxRefMods`, which is 0 for
-/// every model but the MiniMax-H3 Ref2VA entry. The artifacts themselves are loaded and validated
+/// every model but the two MiniMax-H3 entries. The artifacts themselves are loaded and validated
 /// where they are consumed (`minimax_h3::load_minimax_h3_ref_mods`).
 pub(crate) fn ref_mod_preflight(request: &VideoRequest) -> WorkerResult<()> {
     if let Some(message) = sceneworks_core::refmod::ref_mod_selections_error(&request.ref_mod_ids)

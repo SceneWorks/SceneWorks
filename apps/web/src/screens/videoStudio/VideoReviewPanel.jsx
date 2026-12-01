@@ -3,8 +3,11 @@ import React from "react";
 import { AssetCard } from "../../components/assetPanels.jsx";
 import { AssetMedia } from "../../components/assetMedia.jsx";
 import { WorkerProgressCard } from "../../components/WorkerProgressCard.jsx";
+import { minimaxH3ContinuationModel } from "../../minimaxH3Composition.js";
 
 export function VideoReviewPanel({
+  // SW-6060: continue a MiniMax-H3 clip on the entry that rendered it.
+  onContinueClip = null,
   localJobs,
   assets,
   onPreview,
@@ -56,6 +59,17 @@ export function VideoReviewPanel({
                       onPreview={(previewed) => onPreview(previewed, latestAssets)}
                       purgeAsset={purgeAsset}
                       updateAssetStatus={updateAssetStatus}
+                      actions={
+                        onContinueClip && minimaxH3ContinuationModel(asset) ? (
+                          <button
+                            onClick={() => onContinueClip(asset)}
+                            title="Extend this clip on the same MiniMax-H3 model, carrying its last frames and soundtrack forward"
+                            type="button"
+                          >
+                            Continue clip
+                          </button>
+                        ) : null
+                      }
                     />
                   ))}
                 </div>

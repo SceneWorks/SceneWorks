@@ -19776,14 +19776,26 @@ fn minimax_h3_never_degrades_to_a_fake_video() {
         ("minimax_h3", "text_to_video"),
         ("minimax_h3", "image_to_video"),
         ("minimax_h3", "first_last_frame"),
+        ("minimax_h3", "extend_clip"),
         ("minimax_h3_ref", "reference_to_video"),
+        ("minimax_h3_ref", "extend_clip"),
     ] {
-        let req = request(json!({
+        // Each mode's real media (SW-6060 judges the composition first), so the refusal below is
+        // the unprovisioned-weights one and not a missing-input one.
+        let mut payload = json!({
             "projectId": "p", "model": model, "mode": mode, "prompt": "a lighthouse keeper hums",
-            // A real Ref2VA payload, so the reference partition is exercised with the shape it
-            // actually receives rather than an empty one that would be refused for a second reason.
             "referenceAssetIds": if model == "minimax_h3_ref" { json!(["asset-1"]) } else { json!([]) },
-        }));
+        });
+        match mode {
+            "image_to_video" => payload["sourceAssetId"] = json!("first"),
+            "first_last_frame" => {
+                payload["sourceAssetId"] = json!("first");
+                payload["lastFrameAssetId"] = json!("last");
+            }
+            "extend_clip" => payload["sourceClipAssetId"] = json!("clip"),
+            _ => {}
+        }
+        let req = request(payload);
         assert_eq!(
             resolve_video_route(&req, &settings),
             VideoRoute::Stub,
@@ -20248,156 +20260,226 @@ fn minimax_h3_engine_id_is_one_id_for_both_partitions() {
     }
 }
 
-/// The conditioning SHAPE must agree with the catalog entry's DiT partition (sc-19508).
-///
-/// This is the "would FAIL if the wrong partition were resolved" acceptance criterion, against the
-/// mechanism that exists. `transformer/` and `transformer_ref/` ship the same `config.json` and the
-/// same 638 tensor names — only the values differ — so a request that lands on the wrong one RUNS
-/// and returns plausible video. There is no error to catch downstream; the shape check is the only
-/// thing between a catalog id and a silently-wrong 18.78 GB checkpoint.
-///
-/// Every refusal is asserted on its own wording, never `is_err()`.
-#[cfg(target_os = "macos")]
+/// The worker's composition check and the engine's own task resolver agree with the SHARED
+/// MiniMax-H3 composition table (SW-6060) — the fixture the portable validator, both claim
+/// predicates, the MCP tool and the Video Studio also read. Every accepted row is resolved by
+/// `gen_core_h3::h3_task` with the entry's explicit checkpoint to the task and checkpoint the table
+/// names (so a request can never move to the other checkpoint), and every refused row is refused
+/// before any media is decoded. No model runs.
+#[cfg(native_lane)]
 #[test]
-fn minimax_h3_refuses_a_shape_that_would_load_the_other_partition() {
-    use crate::video_jobs::minimax_h3::minimax_h3_validate_partition;
-
-    // The shapes that are CORRECT for their entry — the discriminating half. Without these the
-    // whole test would pass against a validator hard-wired to refuse everything.
-    for (model, extra) in [
-        ("minimax_h3", json!({})),
-        ("minimax_h3", json!({ "sourceAssetId": "a" })),
-        (
-            "minimax_h3",
-            json!({ "sourceAssetId": "a", "lastFrameAssetId": "b" }),
-        ),
-        ("minimax_h3", json!({ "lastFrameAssetId": "b" })),
-        ("minimax_h3_ref", json!({ "referenceAssetIds": ["r1"] })),
-        (
-            "minimax_h3_ref",
-            json!({ "referenceAssetIds": ["r1"], "referenceAudioAssetIds": ["a1"] }),
-        ),
-    ] {
-        let req = minimax_h3_request(model, extra);
+fn minimax_h3_composition_follows_the_shared_table_and_the_engine_resolver() {
+    use crate::video_jobs::minimax_h3::{
+        compose_minimax_h3_conditioning, minimax_h3_catalog_checkpoint, minimax_h3_checkpoint_name,
+        minimax_h3_conditioning, minimax_h3_task, minimax_h3_task_name,
+        minimax_h3_validate_partition, validate_minimax_h3_guides,
+    };
+    let table: Value = serde_json::from_str(include_str!(
+        "../../../sceneworks-options/tests/fixtures/h3_composition_cases.json"
+    ))
+    .unwrap();
+    let image = |value: u8| Image {
+        width: 4,
+        height: 4,
+        pixels: vec![value; 48],
+    };
+    let track = || gen_core::AudioTrack {
+        samples: vec![0.0; 3200 * 2],
+        sample_rate: 32_000,
+        channels: 2,
+        stems: Vec::new(),
+    };
+    for case in table["cases"].as_array().unwrap() {
+        let name = case["name"].as_str().unwrap();
+        let frames = case["frames"].as_u64().unwrap() as u32;
+        let mut payload = case["payload"].as_object().unwrap().clone();
+        payload.insert("projectId".into(), json!("p"));
+        payload.insert("prompt".into(), json!("a lighthouse keeper hums"));
+        payload.insert("fps".into(), json!(24));
+        payload.insert("duration".into(), json!(f64::from(frames) / 24.0));
+        // A value the typed option binding cannot read (a non-boolean trim) is refused when the
+        // job is parsed, before the composition check — still a refusal.
+        let parsed = std::panic::catch_unwind(|| request(Value::Object(payload.clone())));
+        let Ok(request) = parsed else {
+            assert!(
+                !case["accept"].as_bool().unwrap(),
+                "{name}: refused at parse"
+            );
+            continue;
+        };
+        assert_eq!(request.frame_count(), frames, "{name}");
+        let verdict = minimax_h3_validate_partition(&request);
+        assert_eq!(
+            verdict.is_ok(),
+            case["accept"].as_bool().unwrap(),
+            "{name}: {verdict:?}"
+        );
+        if verdict.is_err() {
+            continue;
+        }
+        // The conditioning the arm assembles for this composition, from synthetic media.
+        let count = |key: &str| {
+            payload
+                .get(key)
+                .and_then(Value::as_array)
+                .map_or(0, Vec::len)
+        };
+        let continuation = request.minimax_h3_continuation().unwrap();
+        let guide = (request.mode == "extend_clip").then(|| Conditioning::GuideClip {
+            frames: (0..continuation.anchor_frames).map(|_| image(9)).collect(),
+            audio: Some(track()),
+            frame_idx: 0,
+            trim_overlap: continuation.trim_overlap,
+        });
+        let mut conditioning = minimax_h3_conditioning(
+            frames,
+            request.source_asset_id.as_ref().map(|_| image(1)),
+            request.last_frame_asset_id.as_ref().map(|_| image(2)),
+            (0..count("referenceAssetIds")).map(|_| image(3)).collect(),
+            (0..count("sourceClipAssetIds"))
+                .map(|_| Conditioning::ReferenceVideo {
+                    frames: (0..13).map(|_| image(4)).collect(),
+                    fps: 24.0,
+                    audio: None,
+                })
+                .collect(),
+            (0..count("referenceAudioAssetIds"))
+                .map(|_| Conditioning::ReferenceAudio {
+                    audio: track(),
+                    strength: None,
+                })
+                .collect(),
+        );
+        let ref_mods = request
+            .ref_mod_ids
+            .iter()
+            .map(|selection| Conditioning::RefModLatent {
+                latent: gen_core::refmod::RefModLatentTensor::new(
+                    [24, 1, 2, 2],
+                    vec![0.0; 96],
+                    gen_core::refmod::RefModSourceDtype::F16,
+                )
+                .unwrap(),
+                strength: selection.strength as f32,
+                options: gen_core::refmod::RefModEntryOptions::default(),
+            })
+            .collect();
+        compose_minimax_h3_conditioning(&mut conditioning, guide, ref_mods);
+        validate_minimax_h3_guides(&conditioning, frames)
+            .unwrap_or_else(|error| panic!("{name}: {error}"));
+        let resolution =
+            minimax_h3_task(&conditioning, minimax_h3_catalog_checkpoint(&request.model))
+                .unwrap_or_else(|error| panic!("{name}: {error}"));
         assert!(
-            minimax_h3_validate_partition(&req).is_ok(),
-            "{model}: this shape belongs to the entry it was submitted against and must be admitted"
+            resolution.explicit,
+            "{name}: SceneWorks always states the checkpoint"
+        );
+        assert_eq!(
+            minimax_h3_task_name(resolution.task),
+            case["task"].as_str().unwrap(),
+            "{name}"
+        );
+        assert_eq!(
+            minimax_h3_checkpoint_name(resolution.checkpoint),
+            case["checkpoint"].as_str().unwrap(),
+            "{name}"
         );
     }
+}
 
-    // A reference on the BASE entry would resolve ref2va and denoise on `transformer_ref/`.
-    let wrong_partition = minimax_h3_request("minimax_h3", json!({ "referenceAssetIds": ["r1"] }));
-    let message = minimax_h3_validate_partition(&wrong_partition)
-        .expect_err("a reference on the base entry must be refused")
-        .to_string();
-    assert!(
-        message.contains("minimax_h3_ref"),
-        "the refusal must name the entry that DOES serve references: {message}"
+/// SW-6060: the explicit engine checkpoint is the catalog entry's — `minimax_h3` is the base
+/// `transformer/`, `minimax_h3_ref` the reference `transformer_ref/` — and any other id (an imported
+/// checkpoint) leaves it to the engine.
+#[cfg(native_lane)]
+#[test]
+fn minimax_h3_catalog_checkpoint_pins_each_entry_to_its_own_checkpoint() {
+    use crate::video_jobs::minimax_h3::minimax_h3_catalog_checkpoint;
+    assert_eq!(
+        minimax_h3_catalog_checkpoint("minimax_h3"),
+        Some(gen_core::H3Checkpoint::Base)
     );
+    assert_eq!(
+        minimax_h3_catalog_checkpoint("minimax_h3_ref"),
+        Some(gen_core::H3Checkpoint::Reference)
+    );
+    for other in ["user_h3_import", "minimax_h3_image", "ltx_2_5", ""] {
+        assert_eq!(minimax_h3_catalog_checkpoint(other), None, "{other}");
+    }
+}
 
-    // A keyframe on the REFERENCE entry would resolve fl2va and denoise on `transformer/`.
-    let wrong_way = minimax_h3_request("minimax_h3_ref", json!({ "sourceAssetId": "a" }));
-    let message = minimax_h3_validate_partition(&wrong_way)
-        .expect_err("a keyframe-only payload on the reference entry must be refused")
-        .to_string();
-    assert!(
-        message.contains("at least one reference"),
-        "the refusal must say what the reference entry actually needs: {message}"
-    );
-
-    // Both at once is a hard error upstream too (`MiniMaxH3Task::resolve`); refused here so the
-    // user gets a SceneWorks-worded reason before a 53 GB text encoder is mapped.
-    let both = minimax_h3_request(
+/// Adversarial compositions are refused before any media is decoded, each by its own reason.
+#[cfg(native_lane)]
+#[test]
+fn minimax_h3_adversarial_compositions_are_refused_by_name() {
+    use crate::video_jobs::minimax_h3::minimax_h3_validate_partition;
+    let refuse = |model: &str, extra: Value, needle: &str| {
+        let message = minimax_h3_validate_partition(&minimax_h3_request(model, extra))
+            .expect_err(needle)
+            .to_string();
+        assert!(message.contains(needle), "{needle}: {message}");
+    };
+    // Native references on the base checkpoint point at the reference entry and at RefMods.
+    refuse(
+        "minimax_h3",
+        json!({ "referenceAssetIds": ["r1"] }),
         "minimax_h3_ref",
-        json!({ "sourceAssetId": "a", "referenceAssetIds": ["r1"] }),
     );
-    let message = minimax_h3_validate_partition(&both)
-        .expect_err("keyframes AND references are two different tasks")
-        .to_string();
-    assert!(
-        message.contains("both keyframes and references"),
-        "the refusal must name the collision: {message}"
+    refuse(
+        "minimax_h3",
+        json!({ "sourceClipAssetIds": ["c1"] }),
+        "RefMod",
     );
-
-    // Audio-only leaves the visual stream unconditioned — upstream's `before_encoder.py` raises on
-    // `set(kinds) == {"audio"}` because an audio reference never reaches the reference conditioner.
-    // Refused here first, before any load. sc-19574 lifted the RULE into
-    // `sceneworks_core::video_request::classify_reference_set`, which the API and the MCP tool read
-    // too, so this asserts the worker's end of a decision the three now share rather than the only
-    // layer that held it.
-    let audio_only = minimax_h3_request(
+    // An audio-only native set stays refused, and a RefMod does not rescue it (the engine's
+    // `validate_borrowed_with_refmods`).
+    refuse(
         "minimax_h3_ref",
-        json!({ "referenceAudioAssetIds": ["a1"] }),
+        json!({ "referenceAudioAssetIds": ["a1"], "refModIds": [{ "id": "rm" }] }),
+        "audio reference must be paired",
     );
-    let message = minimax_h3_validate_partition(&audio_only)
-        .expect_err("an audio-only reference set must be refused")
-        .to_string();
-    assert!(
-        message.contains("audio-only"),
-        "the refusal must name the shape: {message}"
+    // Continuation guides.
+    let extend = |extra: Value| {
+        let mut payload = json!({
+            "mode": "extend_clip", "sourceClipAssetId": "clip", "duration": 5.1667, "fps": 24
+        });
+        for (key, value) in extra.as_object().unwrap() {
+            payload[key] = value.clone();
+        }
+        payload
+    };
+    refuse(
+        "minimax_h3",
+        extend(json!({ "advanced": { "motionAnchorFrames": 23 } })),
+        "17k + 5",
     );
-    // WHICH refusal: a reference-free request hits a DIFFERENT arm with a different reason, and an
-    // `is_err()`-shaped assertion could not tell them apart. Both are `InvalidPayload`, so the
-    // message is the only discriminator.
-    let none_at_all = minimax_h3_request("minimax_h3_ref", json!({}));
-    let message = minimax_h3_validate_partition(&none_at_all)
-        .expect_err("a reference-free r2v request must be refused")
-        .to_string();
-    assert!(
-        message.contains("requires at least one reference") && !message.contains("audio-only"),
-        "an empty reference set must report the empty-set reason, not the audio one: {message}"
+    refuse(
+        "minimax_h3",
+        extend(json!({ "advanced": { "motionAnchorFrames": 0 } })),
+        "whole number",
     );
-    // …and an image alongside the same audio is accepted, so the audio list is a companion rather
-    // than a disqualifier. Without this leg the assertion above would pass for a guard that
-    // refused every request carrying audio at all.
-    let image_and_audio = minimax_h3_request(
+    refuse(
+        "minimax_h3",
+        extend(json!({ "advanced": { "motionAnchorFrames": -22 } })),
+        "whole number",
+    );
+    refuse(
+        "minimax_h3",
+        extend(json!({ "advanced": { "motionAnchorFrames": 124 } })),
+        "leaves nothing",
+    );
+    refuse(
+        "minimax_h3",
+        extend(json!({ "sourceAssetId": "first" })),
+        "no sourceAssetId",
+    );
+    refuse(
+        "minimax_h3",
+        json!({ "mode": "extend_clip" }),
+        "needs sourceClipAssetId",
+    );
+    refuse(
         "minimax_h3_ref",
-        json!({ "referenceAssetIds": ["r1"], "referenceAudioAssetIds": ["a1"] }),
-    );
-    minimax_h3_validate_partition(&image_and_audio)
-        .expect("an image + audio reference set is the shape Ref2VA serves");
-
-    // 🔴 THIS LEG WAS AN `expect_err` UNTIL sc-18650. It pinned a blanket "video references are not
-    // renderable in this build" refusal that outlived both of its premises: sc-19721's pin bump made
-    // `Conditioning::ReferenceVideo` and the engine's advertisement of it real, and this story built
-    // the SceneWorks half — `resolve_minimax_h3_clip_conditioning` decodes a clip into frames, the
-    // rate they carry, and the clip's own soundtrack. The capability is what is pinned now.
-    //
-    // The shape gate must stay SILENT about clips: everything a clip can get wrong is knowable only
-    // from the asset, so it is refused by the decode (which still runs before any weight is read),
-    // not guessed at here. See `minimax_h3_reference_clip_shape_refusals`.
-    let clips = minimax_h3_request(
-        "minimax_h3_ref",
-        json!({ "referenceAssetIds": ["r1"], "sourceClipAssetIds": ["c1"] }),
-    );
-    minimax_h3_validate_partition(&clips)
-        .expect("image + clip is a renderable Ref2VA set since sc-18650");
-    // …and a CLIP-ONLY set too: `classify_reference_set` counts a clip as a visual reference, so a
-    // clip alone conditions the visual stream and is not the audio-only shape.
-    let clips_only = minimax_h3_request("minimax_h3_ref", json!({ "sourceClipAssetIds": ["c1"] }));
-    minimax_h3_validate_partition(&clips_only).expect("a clip alone conditions the visual stream");
-    // The clip lists still belong to the REFERENCE partition. The base entry has no reference
-    // conditioning at all, and a clip must not be the one reference kind that sneaks past that.
-    let base_with_clip = minimax_h3_request("minimax_h3", json!({ "sourceClipAssetIds": ["c1"] }));
-    let message = minimax_h3_validate_partition(&base_with_clip)
-        .expect_err("the base checkpoint has no reference conditioning")
-        .to_string();
-    assert!(
-        message.contains("minimax_h3_ref"),
-        "the refusal must point at the entry that does load the reference partition: {message}"
-    );
-    // A clip alongside a keyframe is STILL refused: fl2va and ref2va are different checkpoints and
-    // the engine refuses `(keyframes, references)` outright.
-    let clip_and_keyframe = minimax_h3_request(
-        "minimax_h3_ref",
-        json!({ "sourceAssetId": "k1", "sourceClipAssetIds": ["c1"] }),
-    );
-    let message = minimax_h3_validate_partition(&clip_and_keyframe)
-        .expect_err("keyframes and references are different tasks")
-        .to_string();
-    assert!(
-        message.contains("keyframes and references"),
-        "the refusal must name the two-task collision: {message}"
+        json!({ "mode": "text_to_video" }),
+        "does not serve",
     );
 }
 
@@ -20932,71 +21014,76 @@ fn minimax_h3_first_last_anchors_resolve_to_distinct_ends_under_the_shared_contr
     );
 }
 
-/// The recorded task follows the CONDITIONING, which is what the engine derives the partition from.
+/// The recorded task follows the CONDITIONING and the entry's explicit checkpoint, resolved by the
+/// engine's own resolver (SW-6060): RefMods and guides compose on the base checkpoint without
+/// moving it, and native references on the base checkpoint are refused rather than rerouted.
 #[cfg(native_lane)]
 #[test]
 fn minimax_h3_task_is_derived_from_the_conditioning() {
-    use crate::video_jobs::minimax_h3::{minimax_h3_conditioning, minimax_h3_task};
+    use crate::video_jobs::minimax_h3::{
+        minimax_h3_conditioning, minimax_h3_task, minimax_h3_task_name,
+    };
     let image = Image {
         width: 2,
         height: 2,
         pixels: vec![0; 12],
     };
+    let task = |conditioning: Vec<Conditioning>, checkpoint| {
+        minimax_h3_task_name(minimax_h3_task(&conditioning, checkpoint).unwrap().task)
+    };
+    let base = Some(gen_core::H3Checkpoint::Base);
+    let reference = Some(gen_core::H3Checkpoint::Reference);
+    let none = || minimax_h3_conditioning(124, None, None, Vec::new(), Vec::new(), Vec::new());
+    assert_eq!(task(none(), base), "t2va");
     assert_eq!(
-        minimax_h3_task(&minimax_h3_conditioning(
-            124,
-            None,
-            None,
-            Vec::new(),
-            Vec::new(),
-            Vec::new()
-        )),
-        "t2va"
+        task(none(), reference),
+        "ref2va",
+        "text-only on the reference checkpoint"
     );
-    assert_eq!(
-        minimax_h3_task(&minimax_h3_conditioning(
+    assert_eq!(task(none(), None), "t2va");
+    let keyframe = || {
+        minimax_h3_conditioning(
             124,
             Some(image.clone()),
             None,
             Vec::new(),
             Vec::new(),
-            Vec::new()
-        )),
-        "fl2va"
-    );
-    assert_eq!(
-        minimax_h3_task(&minimax_h3_conditioning(
-            124,
-            None,
-            None,
-            vec![image.clone()],
             Vec::new(),
-            Vec::new()
-        )),
-        "ref2va",
-        "a reference set denoises on transformer_ref/ — the asset record is the only place a \
-         wrong-partition render is visible after the fact"
+        )
+    };
+    assert_eq!(task(keyframe(), base), "fl2va");
+    assert_eq!(task(keyframe(), reference), "ref2va");
+    let references =
+        || minimax_h3_conditioning(124, None, None, vec![image.clone()], Vec::new(), Vec::new());
+    assert_eq!(task(references(), reference), "ref2va");
+    assert_eq!(task(references(), None), "ref2va");
+    // A CLIP-ONLY reference set is the reference task too (sc-18650).
+    let clip_only = minimax_h3_conditioning(
+        124,
+        None,
+        None,
+        Vec::new(),
+        vec![Conditioning::ReferenceVideo {
+            frames: vec![image.clone()],
+            fps: 24.0,
+            audio: None,
+        }],
+        Vec::new(),
     );
-    // A CLIP-ONLY reference set is the same partition, and `minimax_h3_task` had no
-    // `ReferenceVideo` arm while the variant could not be built (sc-18650). Without this leg the
-    // record would read `t2va` for a render that denoised on `transformer_ref/` — a wrong-partition
-    // claim in the one field whose job is to say which checkpoint ran.
-    assert_eq!(
-        minimax_h3_task(&minimax_h3_conditioning(
-            124,
-            None,
-            None,
-            Vec::new(),
-            vec![Conditioning::ReferenceVideo {
-                frames: vec![image],
-                fps: 24.0,
-                audio: None,
-            }],
-            Vec::new()
-        )),
-        "ref2va",
-        "a clip-only reference set is still ref2va"
-    );
+    assert_eq!(task(clip_only, None), "ref2va");
+    // Native references on the base checkpoint are the one composition the engine refuses.
+    let message = minimax_h3_task(&references(), base)
+        .unwrap_err()
+        .to_string();
+    assert!(message.contains("checkpoint `reference`"), "{message}");
+    // A guide clip anchors the timeline: fl2va on the base checkpoint.
+    let guide = vec![Conditioning::GuideClip {
+        frames: vec![image.clone(); 22],
+        audio: None,
+        frame_idx: 0,
+        trim_overlap: true,
+    }];
+    assert_eq!(task(guide, base), "fl2va");
 }
 
 /// A tier is loadable only with BOTH DiT partitions, and the error names the missing half.
@@ -24147,55 +24234,44 @@ fn write_test_ref_mod(
         .latent
 }
 
-/// SW-6056: a RefMod is a visual reference. A RefMod-only request belongs to the Ref2VA entry
-/// (text-to-video on the reference checkpoint), is refused on the base entry, and never rides with
-/// keyframes.
+/// SW-6056 / SW-6060: a RefMod is a latent-only reference that composes on EITHER entry's
+/// checkpoint — alone, beside keyframes, or beside native references on the reference entry — and
+/// never moves a request to the other checkpoint.
 #[cfg(native_lane)]
 #[test]
-fn ref_mod_only_requests_route_to_the_reference_partition() {
+fn ref_mods_compose_on_both_entries() {
     use crate::video_jobs::minimax_h3::minimax_h3_validate_partition;
     let ref_mods = json!([{ "id": "refmod_a" }]);
-    let only = minimax_h3_request("minimax_h3_ref", json!({ "refModIds": ref_mods }));
-    minimax_h3_validate_partition(&only).expect("a RefMod alone is a conditionable reference set");
-    let with_audio = minimax_h3_request(
-        "minimax_h3_ref",
-        json!({ "refModIds": ref_mods, "referenceAudioAssetIds": ["a1"] }),
-    );
-    minimax_h3_validate_partition(&with_audio)
-        .expect("audio beside a RefMod is paired with a visual reference");
-    let base = minimax_h3_request("minimax_h3", json!({ "refModIds": ref_mods }));
-    let message = minimax_h3_validate_partition(&base)
-        .expect_err("a RefMod on the base entry would denoise on the reference checkpoint")
-        .to_string();
-    assert!(message.contains("minimax_h3_ref"), "{message}");
-    let keyframed = minimax_h3_request(
-        "minimax_h3_ref",
-        json!({ "refModIds": ref_mods, "sourceAssetId": "a" }),
-    );
-    let message = minimax_h3_validate_partition(&keyframed)
-        .expect_err("keyframes and RefMods are different tasks")
-        .to_string();
-    assert!(
-        message.contains("both keyframes and references"),
-        "{message}"
-    );
+    for (model, extra) in [
+        ("minimax_h3_ref", json!({ "refModIds": ref_mods })),
+        ("minimax_h3", json!({ "refModIds": ref_mods })),
+        (
+            "minimax_h3",
+            json!({ "mode": "image_to_video", "refModIds": ref_mods, "sourceAssetId": "a" }),
+        ),
+        (
+            "minimax_h3_ref",
+            json!({ "refModIds": ref_mods, "sourceAssetId": "a", "referenceAssetIds": ["r1"] }),
+        ),
+    ] {
+        minimax_h3_validate_partition(&minimax_h3_request(model, extra.clone()))
+            .unwrap_or_else(|error| panic!("{model} {extra}: {error}"));
+    }
 }
 
-/// SW-6056: a zero-strength RefMod is dropped by the engine, so it is no reference. Alone it is an
-/// empty reference set (the engine would resolve t2va on the base checkpoint this entry does not
-/// load), and beside audio it is an audio-only set — both refused with the shared messages.
+/// SW-6056 / SW-6060: a zero-strength RefMod is dropped by the engine, so it is no reference.
+/// Alone on the reference entry it is a plain text render on that checkpoint (what a zero-strength
+/// comparison needs); beside audio it leaves an audio-only native set, which stays refused.
 #[cfg(native_lane)]
 #[test]
 fn zero_strength_ref_mods_are_not_references() {
     use crate::video_jobs::minimax_h3::{
-        load_minimax_h3_ref_mods, minimax_h3_task, minimax_h3_validate_partition,
+        load_minimax_h3_ref_mods, minimax_h3_task, minimax_h3_task_name,
+        minimax_h3_validate_partition,
     };
     let zero = json!([{ "id": "refmod_a", "strength": 0 }]);
     let only = minimax_h3_request("minimax_h3_ref", json!({ "refModIds": zero }));
-    let message = minimax_h3_validate_partition(&only)
-        .expect_err("a zero-strength RefMod alone is no reference")
-        .to_string();
-    assert!(message.contains("at least one reference"), "{message}");
+    minimax_h3_validate_partition(&only).expect("a zero-strength comparison renders text-only");
     let with_audio = minimax_h3_request(
         "minimax_h3_ref",
         json!({ "refModIds": zero, "referenceAudioAssetIds": ["a1"] }),
@@ -24203,7 +24279,10 @@ fn zero_strength_ref_mods_are_not_references() {
     let message = minimax_h3_validate_partition(&with_audio)
         .expect_err("audio beside only zero-strength RefMods is audio-only")
         .to_string();
-    assert!(message.contains("audio-only"), "{message}");
+    assert!(
+        message.contains("audio reference must be paired"),
+        "{message}"
+    );
 
     // A zero-strength selection is dropped before mapping (its file is not even read), and the
     // recorded task follows what the engine runs.
@@ -24215,7 +24294,9 @@ fn zero_strength_ref_mods_are_not_references() {
     );
     let conditioning = load_minimax_h3_ref_mods(data.path(), &mixed).unwrap();
     assert_eq!(conditioning.len(), 1);
-    assert_eq!(minimax_h3_task(&conditioning), "ref2va");
+    let resolution = minimax_h3_task(&conditioning, None).unwrap();
+    assert_eq!(minimax_h3_task_name(resolution.task), "ref2va");
+    assert_eq!(resolution.shape.refmods, 1);
     let Conditioning::RefModLatent { latent, .. } = &conditioning[0] else {
         panic!("expected RefMod conditioning");
     };
@@ -24224,7 +24305,16 @@ fn zero_strength_ref_mods_are_not_references() {
         strength: 0.0,
         options: gen_core::refmod::RefModEntryOptions::default(),
     }];
-    assert_eq!(minimax_h3_task(&dropped), "t2va");
+    // On the reference checkpoint a dropped RefMod is identical to no RefMod at all.
+    let reference = Some(gen_core::H3Checkpoint::Reference);
+    assert_eq!(
+        minimax_h3_task(&dropped, reference).unwrap(),
+        minimax_h3_task(&[], reference).unwrap()
+    );
+    assert_eq!(
+        minimax_h3_task_name(minimax_h3_task(&dropped, None).unwrap().task),
+        "t2va"
+    );
 }
 
 /// SW-6056: the selected RefMods reach the engine request as `Conditioning::RefModLatent`, in
@@ -24234,7 +24324,7 @@ fn zero_strength_ref_mods_are_not_references() {
 #[test]
 fn selected_ref_mods_reach_the_generation_request_as_stored_latents() {
     use crate::video_jobs::minimax_h3::{
-        load_minimax_h3_ref_mods, minimax_h3_conditioning, minimax_h3_task,
+        load_minimax_h3_ref_mods, minimax_h3_conditioning, minimax_h3_task, minimax_h3_task_name,
     };
     let data = tempfile::tempdir().unwrap();
     let stored_b = write_test_ref_mod(data.path(), "refmod_b", 0.5);
@@ -24255,7 +24345,14 @@ fn selected_ref_mods_reach_the_generation_request_as_stored_latents() {
     let mut conditioning =
         minimax_h3_conditioning(121, None, None, vec![reference], Vec::new(), Vec::new());
     conditioning.extend(ref_mods);
-    assert_eq!(minimax_h3_task(&conditioning), "ref2va");
+    assert_eq!(
+        minimax_h3_task_name(
+            minimax_h3_task(&conditioning, Some(gen_core::H3Checkpoint::Reference))
+                .unwrap()
+                .task
+        ),
+        "ref2va"
+    );
     let mut input = VideoGenInput {
         engine_id: "minimax_h3",
         width: 1344,
@@ -24297,7 +24394,11 @@ fn selected_ref_mods_reach_the_generation_request_as_stored_latents() {
         json!({ "refModIds": [{ "id": "refmod_a" }] }),
     );
     assert_eq!(
-        minimax_h3_task(&load_minimax_h3_ref_mods(data.path(), &only).unwrap()),
+        minimax_h3_task_name(
+            minimax_h3_task(&load_minimax_h3_ref_mods(data.path(), &only).unwrap(), None)
+                .unwrap()
+                .task
+        ),
         "ref2va"
     );
 }
@@ -24330,4 +24431,153 @@ fn a_missing_or_invalid_ref_mod_is_refused_by_id() {
     };
     assert!(message.contains("RefMod refmod_bad"), "{message}");
     assert!(message.contains("not a usable RefMod"), "{message}");
+}
+
+/// SW-6060: a continuation's guide clip is the source clip's LAST `motionAnchorFrames` frames in
+/// order, anchored at frame 0 with the requested trim, carrying the soundtrack over that span; a
+/// source shorter than the guide is refused rather than silently cropped, and an empty soundtrack
+/// is no soundtrack.
+#[cfg(native_lane)]
+#[test]
+fn minimax_h3_guide_clip_keeps_the_source_tail_in_order() {
+    use crate::video_jobs::minimax_h3::minimax_h3_guide_clip;
+    use sceneworks_core::options::h3_composition::MinimaxH3Continuation;
+    let frame = |index: u8| Image {
+        width: 2,
+        height: 2,
+        pixels: vec![index; 12],
+    };
+    let source: Vec<Image> = (0..30).map(frame).collect();
+    let track = |samples: usize| gen_core::AudioTrack {
+        samples: vec![0.25; samples],
+        sample_rate: 32_000,
+        channels: 2,
+        stems: Vec::new(),
+    };
+    let continuation = MinimaxH3Continuation {
+        anchor_frames: 22,
+        trim_overlap: true,
+    };
+    let Conditioning::GuideClip {
+        frames,
+        audio,
+        frame_idx,
+        trim_overlap,
+    } = minimax_h3_guide_clip(
+        "minimax_h3",
+        "clip",
+        source.clone(),
+        Some(track(64)),
+        continuation,
+    )
+    .unwrap()
+    else {
+        panic!("expected a guide clip");
+    };
+    assert_eq!(frame_idx, 0);
+    assert!(trim_overlap);
+    assert_eq!(
+        frames.iter().map(|f| f.pixels[0]).collect::<Vec<_>>(),
+        (8..30).collect::<Vec<u8>>()
+    );
+    assert_eq!(audio.unwrap().samples.len(), 64);
+    let Conditioning::GuideClip { audio, .. } = minimax_h3_guide_clip(
+        "minimax_h3",
+        "clip",
+        source.clone(),
+        Some(track(0)),
+        continuation,
+    )
+    .unwrap() else {
+        panic!("expected a guide clip");
+    };
+    assert!(audio.is_none(), "an empty soundtrack carries nothing");
+    let message = minimax_h3_guide_clip(
+        "minimax_h3",
+        "clip",
+        source[..10].to_vec(),
+        None,
+        continuation,
+    )
+    .unwrap_err()
+    .to_string();
+    assert!(message.contains("fewer than the 22"), "{message}");
+}
+
+/// SW-6060: guide clips are checked with the ENGINE's guide arithmetic before any load — a
+/// malformed anchor index, a guide longer than the clip, an audio-only guide asked to trim, a
+/// soundtrack at the wrong rate and an interior trim are each refused; a well-formed continuation
+/// resolves to a head trim of exactly its guide frames, recorded with its source and soundtrack.
+#[cfg(native_lane)]
+#[test]
+fn minimax_h3_guides_are_checked_with_the_engine_arithmetic() {
+    use crate::video_jobs::minimax_h3::{
+        minimax_h3_continuation_record, minimax_h3_task, record_minimax_h3_composition,
+        validate_minimax_h3_guides,
+    };
+    let image = || Image {
+        width: 4,
+        height: 4,
+        pixels: vec![5; 48],
+    };
+    let track = |rate: u32| gen_core::AudioTrack {
+        samples: vec![0.0; 6400],
+        sample_rate: rate,
+        channels: 2,
+        stems: Vec::new(),
+    };
+    let guide = |frames: usize, audio: Option<gen_core::AudioTrack>, idx: i32, trim: bool| {
+        vec![Conditioning::GuideClip {
+            frames: (0..frames).map(|_| image()).collect(),
+            audio,
+            frame_idx: idx,
+            trim_overlap: trim,
+        }]
+    };
+    for (conditioning, needle) in [
+        (guide(1, None, 200, false), "outside the clip"),
+        (guide(22, None, -500, false), "does not fit"),
+        (guide(141, None, 0, true), "does not fit"),
+        (guide(0, Some(track(32_000)), 0, true), "audio-only guide"),
+        (guide(22, Some(track(44_100)), 0, false), "no resampler"),
+        (guide(22, None, 40, true), "lies inside the clip"),
+    ] {
+        let message = validate_minimax_h3_guides(&conditioning, 124).unwrap_err();
+        assert!(message.contains(needle), "{needle}: {message}");
+    }
+    let continuation = guide(22, Some(track(32_000)), 0, true);
+    let trim = validate_minimax_h3_guides(&continuation, 124).unwrap();
+    assert_eq!((trim.head, trim.tail), (22, 0));
+
+    let request = minimax_h3_request(
+        "minimax_h3",
+        json!({ "mode": "extend_clip", "sourceClipAssetId": "clip_7" }),
+    );
+    let record = minimax_h3_continuation_record(&request, &continuation, 124)
+        .unwrap()
+        .unwrap();
+    assert_eq!(record.source_clip_asset_id, "clip_7");
+    assert_eq!(record.guide_frames, 22);
+    assert!(record.soundtrack);
+    assert_eq!(record.trimmed_head_frames, 22);
+    let resolution = minimax_h3_task(&continuation, Some(gen_core::H3Checkpoint::Base)).unwrap();
+    let mut raw = json!({});
+    record_minimax_h3_composition(&mut raw, &resolution, Some(&record));
+    assert_eq!(raw["minimaxH3Checkpoint"], json!("base"));
+    assert_eq!(raw["minimaxH3CheckpointExplicit"], json!(true));
+    assert_eq!(raw["minimaxH3GuideClips"], json!(1));
+    assert_eq!(
+        raw["minimaxH3Continuation"],
+        json!({
+            "sourceClipAssetId": "clip_7",
+            "guideFrames": 22,
+            "soundtrack": true,
+            "trimOverlap": true,
+            "trimmedHeadFrames": 22,
+            "trimmedTailFrames": 0,
+        })
+    );
+    assert!(minimax_h3_continuation_record(&request, &[], 124)
+        .unwrap()
+        .is_none());
 }

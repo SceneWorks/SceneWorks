@@ -34,7 +34,7 @@ the existing `/api/v1/*` surface (no side-door into the engine or DB).
 | `list_projects` | read | Project ids/names — `projectId` for every other call |
 | `list_models` | read | Generation model catalog: id, family, type (image/video), capabilities, `installState`, defaults, the resolution/duration/fps menus, `minSteps`, the reference-media caps, `promptGuide`, any licence-required `attribution`, and a trained model's `trainedCheckpoint` `{task, engineModel, baseModel}` |
 | `list_loras` | read | LoRA adapter catalog (filter by `modelFamily` / `projectId`); an Iris adapter carries its `irisTask` / `baseModel` / `networkType` |
-| `list_ref_mods` | read | Saved MiniMax-H3 RefMods (SW-6056): `id` (for `submit_video_job` `refModIds`), `name`, `description`, `conceptType`, `tags`, `kind`, `tokenCount`, `installState`, `baseModel` (`minimax_h3_ref`). A catalog of its own — RefMods never appear in `list_loras` |
+| `list_ref_mods` | read | Saved MiniMax-H3 RefMods (SW-6056): `id` (for `submit_video_job` `refModIds`), `name`, `description`, `conceptType`, `tags`, `kind`, `tokenCount`, `installState`, `baseModel` (`minimax_h3_ref`; both `minimax_h3` entries accept RefMods). A catalog of its own — RefMods never appear in `list_loras` |
 | `create_ref_mod` | non-blocking | Queues a `ref_mod_create` job that encodes ordered project images (`sourceAssetIds`) into a RefMod with the H3 video VAE. Recipe defaults are the identity preset (encode, `shortEdge` 1024, `maxTokens` 8192, `conceptType` `identity`); `name` is required. Returns the job id, the new `refModId` and `expectedTokens` |
 | `generate_image` | **blocking** | Submits an image job, relays progress notifications, returns the images inline as base64 (default `count` 1) |
 | `submit_video_job` | non-blocking | Submits a video job (`generate` / `reference` / `extend` / `bridge` / `person_replace` / `video_to_video` / `reference_video_to_video` / `multi_video_to_video` / `ads2v` / `animate_character` — every mode the API admits, sc-19576) and returns the job id immediately |
@@ -327,12 +327,26 @@ Expected failure modes: no/wrong token → `401` with
    companion: they condition the soundtrack and never reach the visual
    conditioner, so an audio-only reference set is refused (sc-19574).
 
-   Saved RefMods (SW-6056) ride on the same `reference` mode as `refModIds:
-   [{id, strength}]` — ids from `list_ref_mods`, `strength` 0–1 (default 1; 0
-   removes that RefMod's contribution). A RefMod is a stored visual reference, so
-   it may be the only one. Only `minimax_h3_ref` declares `limits.maxRefMods`
-   (8); every other model refuses a non-empty list, and an unknown RefMod id or a
-   file that fails artifact validation is refused before anything is queued.
+   Saved RefMods (SW-6056) ride as `refModIds: [{id, strength}]` — ids from
+   `list_ref_mods`, `strength` 0–1 (default 1; 0 removes that RefMod's
+   contribution). Both MiniMax-H3 entries declare `limits.maxRefMods` (8) and
+   keep their own checkpoint (SW-6060): `minimax_h3` (base) takes RefMods on
+   `generate` (text, image-to-video, first/last frame) and `extend`;
+   `minimax_h3_ref` (reference) takes them on `reference` — alone, beside
+   native references, beside `sourceAssetId`/`lastFrameAssetId` keyframes, or
+   with no reference at all (a text render on the reference checkpoint, which
+   is what a zero-strength comparison needs) — and on `extend`. Native
+   image/video/audio references stay on `minimax_h3_ref`, and a RefMod does not
+   stand in for the image or clip an audio reference must be paired with. Every
+   other model refuses a non-empty list, and an unknown RefMod id or a file that
+   fails artifact validation is refused before anything is queued.
+
+   `extend` on a MiniMax-H3 entry continues `sourceClipAssetId`: its last
+   `motionAnchorFrames` frames (1, or 5, 22, 39, … — default 22) and their
+   soundtrack guide the new clip from frame 0, and with `trimOverlap` (default
+   true) that overlap is dropped from the output, video and audio together, so
+   the result follows the source without a repeat. `lastFrameAssetId` may pin
+   an end frame; `sourceAssetId` is refused.
    Build one with `create_ref_mod` (poll `get_job_status`; the RefMod appears in
    `list_ref_mods` once the job completes).
 

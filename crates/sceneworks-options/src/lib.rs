@@ -284,6 +284,7 @@ pub mod validate;
 
 pub mod contracts;
 pub mod generation_contracts;
+pub mod h3_composition;
 pub mod h3_keyframes;
 pub mod ids;
 pub mod image_limits;

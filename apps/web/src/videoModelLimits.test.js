@@ -142,7 +142,9 @@ describe("RefMod caps and selections", () => {
   it("offers RefMods only on the model that declares limits.maxRefMods", () => {
     expect(DEFAULT_MAX_REF_MODS).toBe(0);
     expect(referenceCaps({ limits: {} }).refMods).toBe(0);
-    expect(referenceCaps(minimaxH3).refMods).toBe(0);
+    // SW-6060: both MiniMax-H3 entries take RefMods on their own checkpoint.
+    expect(referenceCaps(minimaxH3).refMods).toBe(minimaxH3.limits.maxRefMods);
+    expect(minimaxH3.limits.maxRefMods).toBeGreaterThan(0);
     expect(minimaxH3Ref.limits.maxRefMods).toBeGreaterThan(0);
     expect(referenceCaps(minimaxH3Ref).refMods).toBe(minimaxH3Ref.limits.maxRefMods);
     expect(referenceCaps({ limits: { maxRefMods: 2.5 } }).refMods).toBe(0);
@@ -179,7 +181,10 @@ describe("RefMod caps and selections", () => {
     expect(normalizeRefModSelections(many, maxRefModsForModel(minimaxH3Ref))).toHaveLength(
       minimaxH3Ref.limits.maxRefMods,
     );
-    expect(normalizeRefModSelections(many, maxRefModsForModel(minimaxH3))).toEqual([]);
+    expect(normalizeRefModSelections(many, maxRefModsForModel(minimaxH3))).toHaveLength(
+      minimaxH3.limits.maxRefMods,
+    );
+    expect(normalizeRefModSelections(many, maxRefModsForModel({ limits: {} }))).toEqual([]);
     expect(normalizeRefModSelections(many)).toHaveLength(10);
   });
 });

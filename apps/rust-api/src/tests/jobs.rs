@@ -19260,16 +19260,11 @@ async fn minimax_h3_refusals_each_name_their_own_reason() {
         one_frame["detail"],
         "First/Last Frame requires first and last image assets."
     );
-    // …and a reference-driven request with NO reference of any kind is still refused. sc-17159
-    // loosened this arm from "at least one reference IMAGE" to "at least one reference", not to
-    // "no reference needed".
+    // SW-6060: on the MiniMax-H3 reference entry a request with NO reference is a plain text
+    // render on the reference checkpoint (what a zero-strength comparison needs), so it enqueues;
+    // every other reference_to_video model still needs a visual reference (Bernini below).
     let (status, no_refs) = submit("minimax_h3_ref", json!({ "mode": "reference_to_video" })).await;
-    assert_eq!(status, StatusCode::BAD_REQUEST);
-    assert_eq!(
-        no_refs["detail"],
-        "Reference to Video requires at least one reference image or video clip. Audio references \
-         condition the soundtrack and cannot be the only reference."
-    );
+    assert_eq!(status, StatusCode::CREATED, "{no_refs}");
     // THE sc-19574 SHAPE: audio references and nothing else. sc-17159's widening went one list too
     // far — upstream's `before_encoder.py` raises on `set(kinds) == {"audio"}` because an audio
     // reference never reaches the visual conditioner — so the API accepted a request the worker

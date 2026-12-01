@@ -9,6 +9,7 @@ import { finiteRecipeNumber, recipeLoraSelection, recipeRequestedResolution } fr
 import { restoreVedaSettings } from "../../vedaControls.js";
 import { lossyAttentionFromRecipe } from "../../lossyAttention.js";
 import { maxRefModsForModel, normalizeRefModSelections } from "../../videoModelLimits.js";
+import { MINIMAX_H3_CONTINUATION_DEFAULT_ANCHOR_FRAMES } from "../../minimaxH3Composition.js";
 
 // Extracted from VideoStudio along its existing concern boundary.
 export function useVideoRecipeReplay({
@@ -70,6 +71,8 @@ export function useVideoRecipeReplay({
   setReferenceAssetIds,
   setReferenceAudioAssetIds,
   setRefModSelections,
+  setH3AnchorFrames,
+  setH3TrimOverlap,
   setReferenceClipAssetId,
   setFitMode,
   setCharacterId,
@@ -253,6 +256,13 @@ export function useVideoRecipeReplay({
         recipeVideoModel ? maxRefModsForModel(recipeVideoModel) : Infinity,
       ),
     );
+    // SW-6060: a MiniMax-H3 continuation's guide length and overlap trim ride `advanced`.
+    setH3AnchorFrames?.(
+      Number.isInteger(rawSettings.motionAnchorFrames) && rawSettings.motionAnchorFrames > 0
+        ? rawSettings.motionAnchorFrames
+        : MINIMAX_H3_CONTINUATION_DEFAULT_ANCHOR_FRAMES,
+    );
+    setH3TrimOverlap?.(rawSettings.trimOverlap !== false);
     setReferenceClipAssetId(settings.referenceClipAssetId ?? "");
     setFitMode(settings.fitMode ?? "crop");
     setCharacterId(settings.characterId ?? "");

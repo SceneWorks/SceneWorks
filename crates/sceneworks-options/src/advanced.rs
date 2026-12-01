@@ -339,6 +339,7 @@ pub(crate) const SPECS: &[OptionSpec] = &[
     opt!("maskingStrength", Number, Literal("1"), Capability("replace_person"), WhatToMake, "mask conditioning strength").compat(NUMBER_INPUT),
     opt!("conditioningScale", Number, Literal("1"), VIDEO, WhatToMake, "video control scale").compat(NUMBER_INPUT),
     opt!("motionAnchorFrames", Integer, Provider("one third of output frames divided between boundaries"), CLIP, WhatToMake, "VACE retained boundary frames").limits(&["extend_anchor_frames: reserve five generated frames"]).compat(NUMBER_INPUT),
+    opt!("trimOverlap", Bool, Literal("true"), All(&[H3, Capability("extend_clip")]), WhatToMake, "GuideClip.trim_overlap").limits(&["h3_composition::minimax_h3_continuation"]),
     opt!("veda", Object("H3VedaSettings"), Absent, H3, WhatToMake, "GenerationRequest.h3_veda").limits(&["h3_veda::requested_h3_veda"]).ui("Veda sparse attention", "h3Veda"),
     opt!("referenceImageShortEdge", Integer, Literal("2048"), H3, WhatToMake, "reference-image encoding short edge").limits(&["REFERENCE_IMAGE_SHORT_EDGE_MIN..=REFERENCE_IMAGE_SHORT_EDGE_MAX"]),
     opt!("referenceImageResizeMode", OneOf("match | max | diffusers"), Literal("\"match\""), H3, WhatToMake, "ReferenceImageResizeMode")

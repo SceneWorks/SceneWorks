@@ -1,0 +1,140 @@
+// MiniMax-H3 request composition (SW-6060) — the Video Studio's copy of the shared rule
+// `sceneworks_options::h3_composition`, which the API's portable validator, both scheduler claim
+// predicates, the MCP tool and the worker run. Both read the same fixture table
+// (`crates/sceneworks-options/tests/fixtures/h3_composition_cases.json`), so the studio enables
+// Generate for exactly the compositions every other layer accepts.
+//
+// SceneWorks always states the engine checkpoint from the catalog entry: `minimax_h3` loads the
+// base checkpoint, `minimax_h3_ref` the reference one, and a request never moves between them.
+// Keyframes, a continuation guide clip, native references and RefMods compose on either
+// checkpoint; native image/video/audio references stay on `minimax_h3_ref`.
+
+export const MINIMAX_H3_BASE_MODEL = "minimax_h3";
+export const MINIMAX_H3_REFERENCE_MODEL = "minimax_h3_ref";
+
+// The guide frames a continuation keeps when the request names none (one 17k + 5 clip).
+export const MINIMAX_H3_CONTINUATION_DEFAULT_ANCHOR_FRAMES = 22;
+// The guide lengths the engine keeps whole: one frame, or a 17k + 5 clip.
+export const MINIMAX_H3_GUIDE_LENGTHS = [1, 5, 22, 39, 56, 73, 90];
+
+const MINIMAX_H3_FPS = 24;
+const MINIMAX_H3_LEGAL_FRAME_COUNTS = [
+  124, 141, 158, 175, 192, 209, 226, 243, 260, 277, 294, 311, 328, 345, 362, 379, 396, 413, 430,
+  447, 464, 481,
+];
+
+const CATALOG_MODES = {
+  [MINIMAX_H3_BASE_MODEL]: ["text_to_video", "image_to_video", "first_last_frame", "extend_clip"],
+  [MINIMAX_H3_REFERENCE_MODEL]: ["reference_to_video", "extend_clip"],
+};
+
+export function isMinimaxH3CatalogModel(model) {
+  return Object.hasOwn(CATALOG_MODES, model ?? "");
+}
+
+// The checkpoint name SceneWorks records for a catalog entry, or null.
+export function minimaxH3CheckpointName(model) {
+  return model === MINIMAX_H3_BASE_MODEL ? "base" : model === MINIMAX_H3_REFERENCE_MODEL ? "reference" : null;
+}
+
+// The pixel frames the engine keeps of a `supplied`-frame guide (upstream MiniMaxH3AddGuide).
+export function minimaxH3GuideKeptFrames(supplied) {
+  if (supplied <= 0) return 0;
+  if (supplied < 5) return 1;
+  return supplied - ((supplied + 17 - 5) % 17);
+}
+
+// The H3 frame count a duration renders at (`round(duration · 24)` aligned up the lattice).
+export function minimaxH3FramesForDuration(duration) {
+  const raw = Math.max(1, Math.round(Number(duration) * MINIMAX_H3_FPS));
+  return MINIMAX_H3_LEGAL_FRAME_COUNTS.find((frames) => frames >= raw) ?? MINIMAX_H3_LEGAL_FRAME_COUNTS.at(-1);
+}
+
+const present = (value) => typeof value === "string" && value.trim() !== "";
+const count = (value) => (Array.isArray(value) ? value.length : 0);
+
+function continuationError(model, advanced) {
+  const anchorRaw = advanced?.motionAnchorFrames;
+  let anchor = MINIMAX_H3_CONTINUATION_DEFAULT_ANCHOR_FRAMES;
+  if (anchorRaw !== undefined && anchorRaw !== null) {
+    if (typeof anchorRaw !== "number" || !Number.isInteger(anchorRaw) || anchorRaw < 1) {
+      return {
+        error: `${model}: advanced.motionAnchorFrames must be a whole number of frames (1, or 5, 22, 39, … on the 17k + 5 spacing), got ${JSON.stringify(anchorRaw)}`,
+      };
+    }
+    anchor = anchorRaw;
+  }
+  const kept = minimaxH3GuideKeptFrames(anchor);
+  if (kept !== anchor) {
+    return {
+      error: `${model}: advanced.motionAnchorFrames ${anchor} is not a MiniMax-H3 guide length — the model keeps 1 frame or a 17k + 5 clip (5, 22, 39, 56, …), so it would silently use only ${kept}. Choose ${kept} or ${kept + 17}.`,
+    };
+  }
+  const trim = advanced?.trimOverlap;
+  if (trim !== undefined && trim !== null && typeof trim !== "boolean") {
+    return { error: `${model}: advanced.trimOverlap must be true or false, got ${JSON.stringify(trim)}` };
+  }
+  return { anchor };
+}
+
+// The actionable refusal for a catalog H3 request, or null to admit. `frames` is the rendered
+// frame count when known; null judges the frame-independent half only. `guide` carries the
+// continuation knobs (`motionAnchorFrames`, `trimOverlap`) — the request's `advanced` map unless
+// the caller passes them separately.
+export function minimaxH3CompositionError(payload, frames = null, guide = payload?.advanced) {
+  const model = payload?.model;
+  if (!isMinimaxH3CatalogModel(model)) return null;
+  const mode = payload.mode ?? "";
+  const referenceEntry = model === MINIMAX_H3_REFERENCE_MODEL;
+  const modes = CATALOG_MODES[model];
+  if (!modes.includes(mode)) {
+    return `${model} does not serve the "${mode}" mode — it serves ${modes.join(", ")}.`;
+  }
+  if (present(payload.bridgeRightClipAssetId)) {
+    return `${model} has no bridge mode: bridgeRightClipAssetId is not a MiniMax-H3 input.`;
+  }
+  const images = count(payload.referenceAssetIds);
+  const clips = count(payload.sourceClipAssetIds);
+  const audio = count(payload.referenceAudioAssetIds);
+  const native = images + clips + audio;
+  if (native > 0 && !referenceEntry) {
+    return `${model} loads the base checkpoint, which cannot take native image, video or audio references (${native} supplied). Use minimax_h3_ref, or send the identity as a RefMod, which works on either entry.`;
+  }
+  if (native > 0 && images + clips === 0) {
+    return `${model}: an audio reference must be paired with at least one image or video reference — a RefMod does not count here because it is latent-only.`;
+  }
+  const first = present(payload.sourceAssetId);
+  const last = present(payload.lastFrameAssetId);
+  if (mode === "text_to_video" && (first || last)) {
+    return `${model}: text_to_video takes no keyframes; use image_to_video or first_last_frame.`;
+  }
+  if (mode === "image_to_video" && !first && !last) {
+    return `${model}: image_to_video needs a keyframe (sourceAssetId or lastFrameAssetId).`;
+  }
+  if (mode === "first_last_frame" && !(first && last)) {
+    return `${model}: first_last_frame needs both sourceAssetId and lastFrameAssetId.`;
+  }
+  const clip = present(payload.sourceClipAssetId);
+  if (mode !== "extend_clip") {
+    return clip
+      ? `${model}: sourceClipAssetId continues a clip and needs the extend_clip mode; reference video clips go in sourceClipAssetIds.`
+      : null;
+  }
+  if (!clip) return `${model}: extend_clip needs sourceClipAssetId (the clip to continue).`;
+  if (first) {
+    return `${model}: a continuation's opening frames come from the source clip, so it takes no sourceAssetId (first frame). A lastFrameAssetId end frame is allowed.`;
+  }
+  const { error, anchor } = continuationError(model, guide);
+  if (error) return error;
+  if (frames !== null && frames !== undefined && anchor + (last ? 1 : 0) >= frames) {
+    return `${model}: the continuation guide keeps ${anchor} source frames, which leaves nothing to generate in a ${frames}-frame clip. Lower the guide length or choose a longer duration.`;
+  }
+  return null;
+}
+
+// Whether a library video asset was rendered by a catalog H3 entry, so "Continue clip" can carry
+// it forward on the same entry (and therefore the same checkpoint).
+export function minimaxH3ContinuationModel(asset) {
+  const model = asset?.recipe?.model ?? asset?.generationSet?.recipe?.model;
+  return asset?.type === "video" && isMinimaxH3CatalogModel(model) ? model : null;
+}

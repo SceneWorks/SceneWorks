@@ -586,7 +586,10 @@ async fn video_submission_carries_ref_mods_and_rejects_unknown_or_invalid_ones()
             json!([{"id": good}, {"id": good}]),
             "more than once",
         ),
-        ("minimax_h3", json!([{"id": good}]), "takes no RefMods"),
+        // SW-6060: the base entry takes RefMods too, but never in reference_to_video — that
+        // mode is the reference checkpoint's, and a request never moves between checkpoints.
+        ("minimax_h3", json!([{"id": good}]), "does not serve the"),
+        ("ltx_2_5", json!([{"id": good}]), "takes no RefMods"),
     ] {
         let (status, error) = submit_video(&fixture, model, ref_mods.clone()).await;
         assert!(
@@ -848,4 +851,119 @@ async fn the_startup_sweep_keeps_catalogued_and_owned_refmods() {
     assert!(!refmod_artifact_path(&data_dir, "refmod_orphan")
         .unwrap()
         .exists());
+}
+
+/// SW-6060: the API accepts and refuses exactly the MiniMax-H3 compositions the shared table does
+/// — the table the scheduler's claim predicates, the MCP tool, the worker and the Video Studio also
+/// read — at each row's frame count, with real catalog RefMods. An accepted continuation enqueues
+/// as the extend job type, and an accepted request keeps the entry it was submitted against.
+#[tokio::test]
+async fn h3_compositions_agree_with_the_shared_table() {
+    let fixture = fixture().await;
+    let rm_a = registered_ref_mod(&fixture, b"RMOD-latent-a").await;
+    let rm_b = registered_ref_mod(&fixture, b"RMOD-latent-b").await;
+    let table: Value = serde_json::from_str(include_str!(
+        "../../../../crates/sceneworks-options/tests/fixtures/h3_composition_cases.json"
+    ))
+    .unwrap();
+    for case in table["cases"].as_array().unwrap() {
+        let name = case["name"].as_str().unwrap();
+        let mut body = case["payload"].as_object().unwrap().clone();
+        if let Some(Value::Array(selections)) = body.get_mut("refModIds") {
+            for selection in selections {
+                let id = match selection["id"].as_str().unwrap() {
+                    "rm_a" => rm_a.clone(),
+                    "rm_b" => rm_b.clone(),
+                    other => panic!("unknown fixture RefMod {other}"),
+                };
+                selection["id"] = json!(id);
+            }
+        }
+        let frames = case["frames"].as_u64().unwrap();
+        body.insert("projectId".into(), json!(fixture.project_id));
+        body.insert("prompt".into(), json!("a lighthouse keeper hums"));
+        // The shipped duration menu value whose lattice rung is this row's frame count.
+        let duration = match frames {
+            124 => 5.1667,
+            141 => 5.875,
+            158 => 6.5833,
+            other => panic!("no menu duration for {other} frames"),
+        };
+        body.insert("duration".into(), json!(duration));
+        let (status, job) = request(
+            fixture.app.clone(),
+            "POST",
+            "/api/v1/video/jobs",
+            Value::Object(body.clone()),
+        )
+        .await;
+        if case["accept"].as_bool().unwrap() {
+            assert_eq!(status, StatusCode::CREATED, "{name}: {job}");
+            assert_eq!(job["payload"]["model"], body["model"], "{name}");
+            let expected_type = if body["mode"] == "extend_clip" {
+                "video_extend"
+            } else {
+                "video_generate"
+            };
+            assert_eq!(job["type"], expected_type, "{name}");
+        } else {
+            assert!(
+                status == StatusCode::BAD_REQUEST || status == StatusCode::UNPROCESSABLE_ENTITY,
+                "{name}: {status} {job}"
+            );
+        }
+    }
+}
+
+/// SW-6060: more RefMods than an H3 entry declares are refused on the base entry too, and the
+/// continuation guide's frame-count half is judged with the resolved duration (a guide that fits
+/// a longer clip is refused for the shortest one).
+#[tokio::test]
+async fn h3_ref_mod_caps_and_guide_lengths_are_judged_at_the_api() {
+    let fixture = fixture().await;
+    let rm = registered_ref_mod(&fixture, b"RMOD-latent").await;
+    let mut many = Vec::new();
+    for index in 0..9 {
+        many.push(json!({ "id": format!("{rm}_{index}") }));
+    }
+    let (status, error) = request(
+        fixture.app.clone(),
+        "POST",
+        "/api/v1/video/jobs",
+        json!({
+            "projectId": fixture.project_id, "model": "minimax_h3", "mode": "text_to_video",
+            "prompt": "x", "refModIds": many
+        }),
+    )
+    .await;
+    assert_eq!(status, StatusCode::BAD_REQUEST, "{error}");
+    assert!(
+        error.to_string().contains("takes up to 8 RefMods"),
+        "{error}"
+    );
+    let guide = |duration: f64| {
+        json!({
+            "projectId": fixture.project_id, "model": "minimax_h3", "mode": "extend_clip",
+            "prompt": "x", "sourceClipAssetId": "clip_1", "duration": duration,
+            "advanced": { "motionAnchorFrames": 124 }
+        })
+    };
+    let (status, error) = request(
+        fixture.app.clone(),
+        "POST",
+        "/api/v1/video/jobs",
+        guide(5.1667),
+    )
+    .await;
+    assert_eq!(status, StatusCode::BAD_REQUEST, "{error}");
+    assert!(error.to_string().contains("leaves nothing"), "{error}");
+    let (status, job) = request(
+        fixture.app.clone(),
+        "POST",
+        "/api/v1/video/jobs",
+        guide(5.875),
+    )
+    .await;
+    assert_eq!(status, StatusCode::CREATED, "{job}");
+    assert_eq!(job["payload"]["advanced"]["motionAnchorFrames"], 124);
 }

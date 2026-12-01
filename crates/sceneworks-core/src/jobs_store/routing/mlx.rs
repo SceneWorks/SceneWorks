@@ -1017,7 +1017,7 @@ pub(crate) fn video_request_is_mlx_eligible(
     if !VIDEO_MLX_ROUTED_MODELS.contains(&model) {
         return false;
     }
-    // SW-6056: RefMods are Ref2VA reference conditioning; only the reference partition claims them.
+    // SW-6056 / SW-6060: RefMods are latent-only references; only the MiniMax-H3 entries claim them.
     if !sceneworks_options::video_eligibility::ref_mods_claimable_by(model, payload) {
         return false;
     }
@@ -1037,6 +1037,12 @@ pub(crate) fn video_request_is_mlx_eligible(
             .unwrap_or("image_to_video"),
     };
     if !video_mode_is_mlx_eligible(model, mode) {
+        return false;
+    }
+    // SW-6060: the catalog H3 entries claim exactly the compositions the shared rule admits.
+    if sceneworks_options::h3_composition::is_minimax_h3_catalog_model(model)
+        && !sceneworks_options::video_eligibility::h3_catalog_shape(model, mode, payload)
+    {
         return false;
     }
     if model == "wan_2_2" {
@@ -1163,48 +1169,20 @@ pub(crate) fn video_mode_is_mlx_eligible(model: &str, mode: &str) -> bool {
     if model == "wan_2_2_vace_fun_14b" {
         return mode == "replace_person";
     }
-    // MiniMax-H3 (epic 17137 / sc-17159). TWO ids, TWO different mode sets, and each needs its own
-    // arm for the opposite reason:
+    // MiniMax-H3 (epic 17137 / sc-17159, SW-6060). TWO ids, TWO mode sets, one per checkpoint —
+    // the generic arm below would grant the wrong ones in both directions. SceneWorks states the
+    // checkpoint from the entry (`minimax_h3` → base `transformer/`, `minimax_h3_ref` → reference
+    // `transformer_ref/`), so a mode an entry does not list must never be claimed for it:
     //
-    // * `minimax_h3` is the `transformer` checkpoint — t2va + fl2va. The generic arm below grants
-    //   `text_to_video | image_to_video` but lists only LTX + Wan TI2V-5B for `first_last_frame`,
-    //   so fl2va — a mode the manifest advertises in `capabilities` AND `ui.recommendedFor` —
-    //   would fall to `_ => false` and surface disabled in the Video Studio on the ONLY platform
-    //   this family installs on.
-    // * `minimax_h3_ref` is the `transformer_ref` checkpoint and serves Ref2VA ALONE. The generic
-    //   arm would have done the reverse damage: granted it `text_to_video | image_to_video`, which
-    //   its checkpoint does not do, while refusing `reference_to_video`, which is the only thing it
-    //   does. `image_to_video` on the reference partition is not a harmless extra — the two
-    //   partitions are separate 18.78 GB DiTs and routing a t2v request at the reference one loads
-    //   the wrong checkpoint.
+    // * `minimax_h3`: t2va, fl2va (one or two keyframes) and clip continuation, each with RefMods.
+    // * `minimax_h3_ref`: `reference_to_video` (native references, RefMods, optional keyframes, or
+    //   none at all) and clip continuation with references.
     //
-    // The mode sets are exactly each entry's declared `capabilities`, and
-    // `every_declared_video_capability_is_claimable_by_some_lane` (routing/catalog.rs) reads the
-    // shipped manifest bytes to hold that, so a capability added to either entry without an arm
-    // here is RED at the source rather than at the next user report.
-    if model == "minimax_h3" {
-        return matches!(
-            mode,
-            "text_to_video" | "image_to_video" | "first_last_frame"
-        );
-    }
-    if model == "minimax_h3_ref" {
-        // Ref2VA, ACTIVATED (sc-18650). `reference_to_video` is the ONLY mode this partition
-        // serves — the `transformer_ref` checkpoint. The route was withheld while
-        // `video_mode_conditioning_requirements` demanded `multiReference` alone (the old
-        // sc-17157 condition): the pinned engines deliberately declare the ORDERED omni-reference
-        // surface instead — `[Keyframe, Reference, ReferenceVideo, ReferenceAudio]`, because
-        // gen-core has no heterogeneous-reference variant for this family and the request's own
-        // order carries the semantics (`mlx-gen-minimax-h3/src/model.rs`, measured at the pinned
-        // revision). sc-18650 aligned the requirement to that shipped contract
-        // (`multiReference | reference`), so the declaration here no longer makes
-        // `dump-engine-capabilities` refuse the runtime artifact.
-        //
-        // The refusals below remain load-bearing: the generic arm would grant this partition
-        // `text_to_video | image_to_video`, which its checkpoint does not do — the two partitions
-        // are separate 18.78 GB DiTs, and routing a t2v request at the reference one loads the
-        // wrong checkpoint.
-        return mode == "reference_to_video";
+    // The sets come from the shared composition rule (`sceneworks_options::h3_composition`), and
+    // `every_declared_video_capability_is_claimable_by_some_lane` (routing/catalog.rs) holds them
+    // equal to each entry's declared `capabilities`.
+    if sceneworks_options::h3_composition::is_minimax_h3_catalog_model(model) {
+        return sceneworks_options::h3_composition::minimax_h3_catalog_modes(model).contains(&mode);
     }
     match mode {
         "text_to_video" | "image_to_video" => true,

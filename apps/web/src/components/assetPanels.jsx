@@ -824,7 +824,9 @@ export function AssetDetail({
   );
 }
 
-export function AssetCard({ asset, deleteAsset, purgeAsset, onPreview, updateAssetStatus }) {
+// `actions` renders studio-specific controls beside the shared status actions (e.g. the Video
+// Studio's "Continue clip", SW-6060).
+export function AssetCard({ asset, deleteAsset, purgeAsset, onPreview, updateAssetStatus, actions = null }) {
   const classes = ["review-card", asset.status?.rejected ? "rejected" : "", asset.status?.trashed ? "trashed" : ""]
     .filter(Boolean)
     .join(" ");
@@ -837,6 +839,7 @@ export function AssetCard({ asset, deleteAsset, purgeAsset, onPreview, updateAss
           <AssetVedaOutcome asset={asset} />
       </button>
       <div className="review-actions">
+        {actions}
         <AssetStatusActions
           asset={asset}
           deleteAsset={deleteAsset}
