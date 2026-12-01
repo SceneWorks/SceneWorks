@@ -2,6 +2,8 @@ import { describe, expect, it } from "vitest";
 import trainingTargets from "../../../../tests/fixtures/rust_migration_contracts/training/target-registry.json";
 import presetRegistry from "../../../../tests/fixtures/rust_migration_contracts/training/preset-registry.json";
 
+
+
 import { summarize } from "../validation/issues.js";
 import {
   configDraftFromTarget,
@@ -2236,4 +2238,23 @@ describe("MiniMax-H3-Image training targets", () => {
     expect(baseTierLabel("q4")).toMatch(/Q4/);
     expect(baseTierLabel("other")).toBe("other");
   });
+});
+
+it("submits MOSS-SFT quality defaults and preserves an explicit caption-dropout override", () => {
+  const selectedTarget = trainingTargets.targets.find((target) => target.id === "moss_image_sft_lora");
+  const activeDataset = { id: "ds_moss", name: "MOSS test" };
+  const configDraft = configDraftFromTarget(selectedTarget, activeDataset, ["auto"]);
+  const snapshot = () => trainingConfigSnapshot({ selectedTarget, activeDataset, configDraft });
+  const { config } = snapshot();
+  expect(config).toMatchObject({ rank: 32, alpha: 32, steps: 3000, learningRate: 0.0001 });
+  expect(config.advanced).toMatchObject({
+    sampleEvery: 500, sampleSteps: 8, sampleGuidanceScale: 1,
+    weightDecay: 0.0001, timestepType: "shift",
+    modelOptions: { caption_dropout_rate: 0.05 },
+  });
+  expect(config.advanced.loraTargetModules).toHaveLength(246);
+  expect(config.advanced.loraTargetModules.some((path) => path.startsWith("layers.22."))).toBe(false);
+  expect(config.advanced.resolutionBuckets.map((row) => row.resolution)).toEqual([512, 768, 1024]);
+  configDraft.captionDropoutRate = "0";
+  expect(snapshot().config.advanced.modelOptions.caption_dropout_rate).toBe(0);
 });

@@ -1202,7 +1202,7 @@ fn validate_advertised_advanced_choices(
 /// Validate MOSS's JSON controls before submission or native request lowering.
 /// Missing controls retain the worker defaults; present values must match the native
 /// bool/string-array/i32 contract. The native options bag accepts only its deterministic
-/// posterior policy (an empty or absent bag also selects that policy).
+/// posterior policy and an optional caption-dropout rate (absent means zero for archived plans).
 pub fn validate_moss_training_field_shapes(advanced: &JsonObject) -> Result<(), TrainingPlanError> {
     let invalid = |field: &str, message: &str| TrainingPlanError::InvalidField {
         field: field.to_owned(),
@@ -1212,13 +1212,16 @@ pub fn validate_moss_training_field_shapes(advanced: &JsonObject) -> Result<(), 
         let options = options
             .as_object()
             .ok_or_else(|| invalid("modelOptions", "must be an object"))?;
-        if options
-            .iter()
-            .any(|(k, v)| k != "vae_posterior" || v.as_str() != Some("posterior_mean_v1"))
-        {
+        if options.iter().any(|(k, v)| match k.as_str() {
+            "vae_posterior" => v.as_str() != Some("posterior_mean_v1"),
+            "caption_dropout_rate" => !v
+                .as_f64()
+                .is_some_and(|rate| rate.is_finite() && (0.0..=1.0).contains(&rate)),
+            _ => true,
+        }) {
             return Err(invalid(
                 "modelOptions",
-                "accepts only vae_posterior=posterior_mean_v1",
+                "accepts vae_posterior=posterior_mean_v1 and caption_dropout_rate from 0 to 1",
             ));
         }
     }

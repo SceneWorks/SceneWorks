@@ -35,6 +35,7 @@ pub struct TrainingAuxSelection {
     pub restore_init_parent: bool,
     pub iris_repa_enabled: bool,
     pub iris_kernel: bool,
+    pub moss_preview_dmd: bool,
 }
 
 /// The image loader accepts both a JSON boolean and the legacy string spelling.
@@ -310,6 +311,13 @@ pub fn portable_aux_source_shape(source_id: &str, entry: &Value) -> Option<Porta
                 .get("downloads")?
                 .as_array()?
                 .iter()
+                .chain(
+                    entry
+                        .get("conditionalComponents")
+                        .and_then(Value::as_array)
+                        .into_iter()
+                        .flatten(),
+                )
                 .find(|row| row.get("componentId").and_then(Value::as_str) == Some(id))?;
             let files = row.get("files")?.as_array()?;
             if files.len() == 1 && files[0].as_str().is_some_and(|file| !file.contains('*')) {
@@ -586,6 +594,11 @@ pub fn required_portable_aux_source_ids_resolved(
             .as_ref()
             .ok_or("training job lacks resolved plan")?;
         if training.base_model == id {
+            if training.moss_preview_dmd {
+                ids.extend(
+                    ["moss-dmd-lora", "moss-dmd-time", "moss-dmd-dataspace"].map(str::to_owned),
+                );
+            }
             ids.extend(
                 trainer_required_component_ids(id, backend)
                     .iter()
@@ -942,6 +955,42 @@ mod tests {
             &["tokenizer_clip_l", "tokenizer_clip_bigg", "vae_fp16_fix"]
         );
         assert!(trainer_required_component_ids("sdxl", "mlx").is_empty());
+    }
+
+    #[test]
+    fn moss_training_previews_bind_only_their_selected_dmd_components() {
+        let entry = json!({"id":"moss_image_sft", "downloads":[], "conditionalComponents":[
+            {"componentId":"moss-dmd-lora","files":["lora.safetensors"]},
+            {"componentId":"moss-dmd-time","files":["time_embedding.safetensors"]},
+            {"componentId":"moss-dmd-dataspace","files":["dataspace.safetensors"]}
+        ]});
+        let options = AuxOptionSelection {
+            training: Some(TrainingAuxSelection {
+                base_model: "moss_image_sft".into(),
+                moss_preview_dmd: true,
+                iris_kernel: false,
+                iris_repa_enabled: false,
+                depth_init_parent: false,
+                restore_init_parent: false,
+            }),
+            ..Default::default()
+        };
+        for id in ["moss-dmd-lora", "moss-dmd-time", "moss-dmd-dataspace"] {
+            assert_eq!(
+                portable_aux_source_shape(id, &entry),
+                Some(PortableAuxSourceShape::File)
+            );
+        }
+        let ids = required_portable_aux_source_ids_resolved(
+            &JobType::LoraTrain,
+            &JsonObject::new(),
+            &entry,
+            "candle",
+            &options,
+        )
+        .unwrap();
+        assert!(ids.contains(&"moss-dmd-lora".to_owned()));
+        assert!(!ids.contains(&"moss-dmd-transformer".to_owned()));
     }
 
     #[test]

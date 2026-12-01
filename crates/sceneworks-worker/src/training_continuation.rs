@@ -1,4 +1,4 @@
-//! Fork a completed generic trainer's recovery state into a new output namespace.
+//! Fork a completed trainer's recovery state into a new output namespace.
 //! Tensor bytes, optimizer moments, update counters and dataset identities stay unchanged;
 //! only the explicitly extended schedule horizon changes in the copied metadata.
 use std::{
@@ -29,6 +29,20 @@ pub fn fork_completed_training_checkpoint(
     let file_name = crate::paths::safe_weight_filename(file_name, "Training fileName")?;
     let stem = crate::training_resume_stem(&file_name);
     let source = source.canonicalize()?;
+    let moss_bundle = source.join(format!("{stem}-step{completed_steps:06}.moss-state"));
+    match fs::symlink_metadata(&moss_bundle) {
+        Ok(_) => {
+            return fork_moss_checkpoint(
+                &moss_bundle,
+                destination,
+                stem,
+                completed_steps,
+                total_steps,
+            );
+        }
+        Err(error) if error.kind() == std::io::ErrorKind::NotFound => {}
+        Err(error) => return Err(error.into()),
+    }
     let snapshot_name = format!("{stem}-step{completed_steps:06}.resume.safetensors");
     let snapshot = source.join(&snapshot_name).canonicalize().map_err(|_| refused(
         "This run has no recovery checkpoint at its completed step. Its exported LoRA is preserved, but cannot be continued with optimizer state."
@@ -140,6 +154,141 @@ pub fn fork_completed_training_checkpoint(
     Ok(())
 }
 
+fn fork_moss_checkpoint(
+    source: &Path,
+    destination: &Path,
+    stem: &str,
+    completed_steps: u32,
+    total_steps: u32,
+) -> WorkerResult<()> {
+    use gen_core_moss_image::moss_image_training::recovery::{self, bundle};
+    use sha2::{Digest, Sha256};
+
+    let invalid = |error| {
+        refused(format!(
+            "MOSS continuation checkpoint verification failed: {error}"
+        ))
+    };
+    // Read through the native bundle contract, including its complete-file checksums.
+    let mut state = bundle::read(source).map_err(invalid)?;
+    let original_state = state.clone();
+    let original_metadata: Value = serde_json::from_slice(&fs::read(source.join("run.json"))?)
+        .map_err(|error| refused(error.to_string()))?;
+    if state.version != recovery::STATE_VERSION || state.stream_version != recovery::STREAM_VERSION
+    {
+        return Err(refused("Unsupported MOSS continuation checkpoint version."));
+    }
+    let mut controls: std::collections::BTreeMap<String, Value> =
+        serde_json::from_str(&state.effective_identity.effective_config)
+            .map_err(|error| refused(format!("Invalid MOSS effective controls: {error}")))?;
+    let accumulation = controls
+        .get("gradient_accumulation")
+        .and_then(Value::as_u64)
+        .filter(|value| *value > 0)
+        .ok_or_else(|| refused("Invalid MOSS checkpoint accumulation."))?;
+    if controls.get("format").and_then(Value::as_str) != Some("moss-effective-controls-v2")
+        || controls
+            .get("original_horizon_steps")
+            .and_then(Value::as_u64)
+            != Some(u64::from(completed_steps))
+        || state.step != completed_steps
+        || u64::from(state.step) % accumulation != 0
+        || u64::from(state.update) != u64::from(state.step) / accumulation
+        || state.accumulated_tokens != 0
+    {
+        return Err(refused(
+            "MOSS checkpoint does not match the completed run's optimizer boundary and schedule.",
+        ));
+    }
+    // The sealed v2 identity includes the horizon. Adapt only that control; the native
+    // trainer still validates all controls, dataset bytes, geometry and draw counters.
+    let identity_digest = |controls: &str| {
+        format!(
+            "{:x}",
+            Sha256::digest(format!(
+                "{}:{}:{}:{}:{}:{}",
+                recovery::STATE_VERSION,
+                recovery::STREAM_VERSION,
+                state.effective_identity.source_checkpoint,
+                state.effective_identity.dataset_fingerprint,
+                state.plan_identity,
+                controls
+            ))
+        )
+    };
+    if identity_digest(&state.effective_identity.effective_config)
+        != state.effective_identity.digest
+    {
+        return Err(refused(
+            "MOSS checkpoint configuration identity is inconsistent.",
+        ));
+    }
+    controls.insert("original_horizon_steps".into(), json!(total_steps));
+    let effective_config =
+        serde_json::to_string(&controls).map_err(|error| refused(error.to_string()))?;
+    state.effective_identity.digest = identity_digest(&effective_config);
+    state.effective_identity.effective_config = effective_config;
+    // Backend recovery extensions can live beside the portable RunState fields.
+    // Keep them intact rather than dropping them through typed deserialization.
+    let mut continued_metadata = original_metadata.clone();
+    continued_metadata
+        .as_object_mut()
+        .ok_or_else(|| refused("MOSS checkpoint metadata must be an object."))?
+        .insert("effective_identity".into(), json!(state.effective_identity));
+
+    let parent = destination
+        .parent()
+        .ok_or_else(|| refused("Invalid continuation output directory."))?;
+    if destination.exists() {
+        return Err(refused("Continuation output directory already exists."));
+    }
+    fs::create_dir_all(parent)?;
+    let staging = tempfile::Builder::new()
+        .prefix(".continue-")
+        .tempdir_in(parent)?;
+    // Verify the copied population against the original seal before republishing it.
+    // A source writer racing the copy must never produce a newly sealed mixed state.
+    let copied = staging.path().join("source");
+    fs::create_dir(&copied)?;
+    for name in [
+        "complete.json",
+        "run.json",
+        "tensors.safetensors",
+        "optimizer.safetensors",
+    ] {
+        let file = source.join(name);
+        if !fs::symlink_metadata(&file)?.file_type().is_file() {
+            return Err(refused(
+                "MOSS checkpoint files must be regular owned files.",
+            ));
+        }
+        fs::copy(file, copied.join(name))?;
+    }
+    let original = bundle::read(&copied).map_err(invalid)?;
+    let copied_metadata: Value = serde_json::from_slice(&fs::read(copied.join("run.json"))?)
+        .map_err(|error| refused(error.to_string()))?;
+    if original != original_state || copied_metadata != original_metadata {
+        return Err(refused(
+            "Source checkpoint changed during the copy; wait for its writer to stop.",
+        ));
+    }
+    let output = staging.path().join("output");
+    bundle::publish(&output, stem, &state, |path| {
+        fs::write(
+            path.join("run.json"),
+            serde_json::to_vec(&continued_metadata)
+                .map_err(|error| gen_core::Error::Msg(error.to_string()))?,
+        )?;
+        for name in ["tensors.safetensors", "optimizer.safetensors"] {
+            fs::rename(copied.join(name), path.join(name))?;
+        }
+        Ok(())
+    })
+    .map_err(invalid)?;
+    fs::rename(output, destination)?;
+    Ok(())
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -155,6 +304,178 @@ mod tests {
         bytes.extend([1.25f32.to_le_bytes(), 0.75f32.to_le_bytes()].concat());
         fs::write(path, &bytes).unwrap();
         bytes
+    }
+
+    fn moss_fixture(
+        root: &Path,
+        accumulation: u32,
+    ) -> (gen_core::train::TrainingRequest, std::path::PathBuf) {
+        use gen_core_moss_image::moss_image_training::recovery::{self, bundle, DataPlan};
+        let image = root.join("data.png");
+        image::RgbImage::from_pixel(32, 32, image::Rgb([11, 27, 53]))
+            .save(&image)
+            .unwrap();
+        let request = gen_core::train::TrainingRequest {
+            items: vec![gen_core::train::TrainingItem::captioned(
+                image,
+                "fixture".into(),
+            )],
+            config: gen_core::train::TrainingConfig {
+                steps: 6,
+                resolution: 32,
+                batch_size: 1,
+                gradient_accumulation: accumulation,
+                train_dtype: "bf16".into(),
+                ..Default::default()
+            },
+            output_dir: root.join("original"),
+            file_name: "style.safetensors".into(),
+            trigger_words: Vec::new(),
+            cancel: gen_core::CancelFlag::new(),
+        };
+        let plan = DataPlan::from_request_budget(&request, 1024 * 1024 * 1024).unwrap();
+        let identity = recovery::effective_identity(&request, "fixture-parent", &plan).unwrap();
+        let state = recovery::RunState::after_step(
+            &request,
+            &plan,
+            &identity,
+            6,
+            6 / accumulation,
+            0,
+            0.25,
+        )
+        .unwrap();
+        let bundle = bundle::publish(&request.output_dir, "style", &state, |path| {
+            let mut metadata: Value =
+                serde_json::from_slice(&fs::read(path.join("run.json")).unwrap()).unwrap();
+            metadata["backendRecoveryExtension"] = json!({"format":"fixture-v1","token":173});
+            fs::write(
+                path.join("run.json"),
+                serde_json::to_vec(&metadata).unwrap(),
+            )
+            .unwrap();
+            write_snapshot(&path.join("tensors.safetensors"), json!({}));
+            write_snapshot(&path.join("optimizer.safetensors"), json!({}));
+            Ok(())
+        })
+        .unwrap();
+        (request, bundle)
+    }
+
+    #[test]
+    fn moss_continuation_preserves_state_and_passes_native_resume_validation() {
+        use gen_core_moss_image::moss_image_training::recovery::{self, bundle};
+        let temp = tempfile::tempdir().unwrap();
+        let (request, source_bundle) = moss_fixture(temp.path(), 2);
+        let original = bundle::read(&source_bundle).unwrap();
+        let original_files: Vec<_> = [
+            "complete.json",
+            "run.json",
+            "tensors.safetensors",
+            "optimizer.safetensors",
+        ]
+        .into_iter()
+        .map(|name| (name, fs::read(source_bundle.join(name)).unwrap()))
+        .collect();
+        for total_steps in [10, 12] {
+            let destination = temp.path().join(format!("continued-{total_steps}"));
+            fork_completed_training_checkpoint(
+                &request.output_dir,
+                &destination,
+                &request.file_name,
+                6,
+                total_steps,
+            )
+            .unwrap();
+            let mut continued = request.clone();
+            continued.output_dir = destination;
+            continued.config.steps = total_steps;
+            continued.config.resume = true;
+            // Native trainers supply a host budget; this fixture must not probe the CI host.
+            let resume_plan =
+                recovery::DataPlan::from_request_budget(&continued, 1024 * 1024 * 1024).unwrap();
+            recovery::validate_resume_plan(&continued, "fixture-parent", &resume_plan).unwrap();
+            let mut changed = continued.clone();
+            changed.items[0].caption.push_str(" changed");
+            let changed_plan =
+                recovery::DataPlan::from_request_budget(&changed, 1024 * 1024 * 1024).unwrap();
+            assert!(
+                recovery::validate_resume_plan(&changed, "fixture-parent", &changed_plan).is_err()
+            );
+            assert!(
+                recovery::validate_resume_plan(&continued, "different-parent", &resume_plan)
+                    .is_err()
+            );
+            let copied_bundle =
+                recovery::resume_bundle_path(&continued.output_dir, &continued.file_name, 6)
+                    .unwrap();
+            let mut copied = bundle::read(&copied_bundle).unwrap();
+            let metadata: Value =
+                serde_json::from_slice(&fs::read(copied_bundle.join("run.json")).unwrap()).unwrap();
+            assert_eq!(
+                metadata["backendRecoveryExtension"],
+                json!({"format":"fixture-v1","token":173})
+            );
+            assert_ne!(
+                copied.effective_identity.digest,
+                original.effective_identity.digest
+            );
+            copied.effective_identity = original.effective_identity.clone();
+            assert_eq!(copied, original);
+            for (name, bytes) in &original_files {
+                assert_eq!(fs::read(source_bundle.join(name)).unwrap(), *bytes);
+                if name.ends_with(".safetensors") {
+                    assert_eq!(fs::read(copied_bundle.join(name)).unwrap(), *bytes);
+                }
+            }
+            assert!(!continued.output_dir.join(&request.file_name).exists());
+            assert!(fork_completed_training_checkpoint(
+                &request.output_dir,
+                &continued.output_dir,
+                &request.file_name,
+                6,
+                total_steps
+            )
+            .is_err());
+        }
+    }
+
+    #[test]
+    fn moss_continuation_refuses_corrupt_incomplete_and_mismatched_bundles() {
+        for failure in 0..5 {
+            let temp = tempfile::tempdir().unwrap();
+            let (request, source_bundle) =
+                moss_fixture(temp.path(), if failure == 4 { 4 } else { 2 });
+            let destination = temp.path().join("continued");
+            match failure {
+                0 => {
+                    fs::remove_file(source_bundle.join("optimizer.safetensors")).unwrap();
+                }
+                1 => {
+                    fs::write(source_bundle.join("tensors.safetensors"), b"changed").unwrap();
+                }
+                2 => {
+                    fs::write(source_bundle.join("run.json"), b"changed").unwrap();
+                }
+                3 => {
+                    fs::rename(
+                        &source_bundle,
+                        request.output_dir.join("style-step000005.moss-state"),
+                    )
+                    .unwrap();
+                }
+                _ => {}
+            }
+            assert!(fork_completed_training_checkpoint(
+                &request.output_dir,
+                &destination,
+                &request.file_name,
+                if failure == 3 { 5 } else { 6 },
+                10
+            )
+            .is_err());
+            assert!(!destination.exists());
+        }
     }
 
     #[test]
