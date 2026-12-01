@@ -62,3 +62,15 @@ it("switches to the RefMod panel and back to the training configuration", async 
   await click("New training");
   expect(container.querySelector(".refmod-studio")).toBeNull();
 });
+
+// SW-6062: Video Studio's "create one" link launches Training Studio straight onto its RefMod action.
+it("opens the RefMod action from a Training Studio launch", async () => {
+  const launch = { id: "launch-1", view: "Train", action: "refmod" };
+  await act(async () =>
+    root.render(<AppContext.Provider value={context({ studioLaunch: launch })}><TrainingStudio /></AppContext.Provider>),
+  );
+  await settle({ microtasks: 10 });
+  expect(container.querySelector(".refmod-studio")).toBeTruthy();
+  const refMod = [...container.querySelectorAll(".training-run-actions button")].find((b) => b.textContent === "RefMod");
+  expect(refMod.getAttribute("aria-pressed")).toBe("true");
+});

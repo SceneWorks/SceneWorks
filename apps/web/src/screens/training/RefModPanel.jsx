@@ -8,6 +8,8 @@ import { WorkPanel } from "../../components/WorkPanel.jsx";
 import { WorkerProgressCard } from "../../components/WorkerProgressCard.jsx";
 import { useRefModCatalog } from "../../hooks/useRefModCatalog.js";
 import { RefModLibrary } from "../../components/RefModLibrary.jsx";
+import { InfoTip } from "../../components/InfoTip.jsx";
+import { RefModGuideLink } from "../../components/RefModGuide.jsx";
 import { terminalStatuses } from "../../jobTypes.js";
 import { RefModBatchItems } from "./RefModBatchItems.jsx";
 import {
@@ -16,20 +18,13 @@ import {
   batchPreviewBody,
   batchPreviewError,
   isRefModBatchJob,
-  REFMOD_CANVAS,
   REFMOD_CONCEPT_TYPES,
   REFMOD_CROPS,
+  REFMOD_DEFAULT_BOUNDS,
   REFMOD_FRAME_SNAPS,
-  REFMOD_LATENT_FRAMES,
-  REFMOD_LOAD_BOUNDS,
-  REFMOD_MAX_INPUTS,
-  REFMOD_MAX_TOKENS,
   REFMOD_METHODS,
-  REFMOD_MULTIPLIER,
-  REFMOD_POOL,
-  REFMOD_REFINE_STEPS,
-  REFMOD_SHORT_EDGE,
   completedRefModJobsKey,
+  refModBounds,
   creationBody,
   loadForApi,
   previewBody,
@@ -58,10 +53,46 @@ function inputLabel(input, assetsById, datasetsById) {
   return assetsById.get(input.assetId)?.displayName ?? input.assetId;
 }
 
-function NumberField({ label, field, draft, update, bounds, step }) {
+// Field help, consistent with docs/refmods.md ("Creating a RefMod"); each fieldset's Guide link
+// opens that guide at the matching section.
+const HELP = {
+  concept: "What the RefMod represents. With the description it builds the prompt hint Video Studio offers.",
+  description: "Free text for the prompt hint (concept: description). It never changes the extraction.",
+  tags: "Comma-separated, up to 32 tags of 64 characters, written after the automatic tags (sources, repeat, mask).",
+  method:
+    "Encode stores the full-resolution encode: best identity, most tokens. Pooled averages each source to a small grid: fewest tokens. Refined optimizes that grid toward the full encode: slower to create.",
+  shortEdge:
+    "Target short edge, downscale only, sides snapped to 32 px. A source under 320 px is upscaled to 320. Empty uses the default.",
+  maxTokens:
+    "Most tokens the RefMod injects; any whole number. Tokens = frames × (H/2) × (W/2). Over budget, near-duplicate frames are dropped, then frames are resampled evenly. 0 leaves only the 65,536-token file bound.",
+  multiplier: "Tiles the whole source stack along time 1–10 times, multiplying its tokens, before the token budget applies.",
+  latentFrames:
+    "Encode: pixel frames sampled evenly from each video. Training: the most pooled latent frames kept per video. A still is one frame.",
+  frameSnap:
+    "Trims each video's frame count before the VAE, keeping the first frames: 4k+1 (upstream node), none (upstream CLI), or 17k+5 (ComfyUI's H3 reference node; needs at least 5 frames).",
+  dedupThreshold:
+    "When fitting the budget, a frame whose relative difference from the last kept frame is below this is dropped. 0 keeps every frame.",
+  backgroundRetention: "With a mask: how much of the unmasked area survives. 0 blurs it fully; 1 makes the mask have no effect.",
+  pool: "Training-mode grid (even, 2–64). It follows the first source's aspect; a grid below 16 averages away facial detail.",
+  refineSteps: "Adam steps that fit the pooled grid to the full encode. 0 is pooled; the refined preset uses 500.",
+  refineLr: "Refinement learning rate: above 0, at most 1 (default 0.02).",
+  canvas:
+    "First source's size fits every source onto the first source's resize target (one source keeps its own). Fixed size fits every source onto exactly width × height.",
+  crop: "Center crop covers the canvas and crops the overflow; Stretch distorts the aspect to fill it. No effect without a shared canvas.",
+  mask:
+    "White keeps, black blurs. Dataset subject masks use the masks drawn in the dataset editor; a source without one is extracted unmasked.",
+  preset: "Applies a full recipe and its load caps. Built-in presets are read-only; save your own to keep every option.",
+  maxItems: "Most media files taken from one folder (images first, then videos, by name).",
+  maxFrames: "Frames decoded per video, sampled evenly, before frame sampling and the frame snap.",
+  maxEdge: "Longest edge after the load-time downscale of videos, GIFs and folder files.",
+  gifFrames: "A GIF is a still (its first frame) or a video (every frame).",
+};
+
+function NumberField({ label, field, draft, update, bounds, step, help }) {
   return (
     <label>
       {label}
+      {help ? <InfoTip label={`About ${label}`}>{help}</InfoTip> : null}
       <input
         max={bounds?.max}
         min={bounds?.min}
@@ -118,6 +149,7 @@ export function RefModPanel() {
   // SW-6058: the library the created RefMod is saved to (global by default, or this project).
   const [saveScope, setSaveScope] = useState("global");
   const [concepts, setConcepts] = useState(REFMOD_CONCEPT_TYPES);
+  const [bounds, setBounds] = useState(REFMOD_DEFAULT_BOUNDS);
   const [presets, setPresets] = useState([]);
   const [presetId, setPresetId] = useState("builtin_identity");
   const [presetName, setPresetName] = useState("");
@@ -141,12 +173,14 @@ export function RefModPanel() {
     setBatchPreview(null);
   }, [projectId]);
 
-  // Concept descriptions come from the engine through the API; the local copy renders until then.
+  // Concept descriptions and every bound come from the engine through the API; the local copies
+  // render until then.
   useEffect(() => {
     const controller = new AbortController();
     refModsApi
       .options(token, { signal: controller.signal })
       .then((options) => {
+        setBounds(refModBounds(options));
         if (!Array.isArray(options?.concepts)) return;
         setConcepts(
           options.concepts.map((concept) => ({
@@ -176,7 +210,7 @@ export function RefModPanel() {
     return () => controller.abort();
   }, [loadPresets]);
 
-  const draftError = recipeDraftError(draft) || loadDraftError(load);
+  const draftError = recipeDraftError(draft, bounds) || loadDraftError(load, bounds);
   const body = useMemo(
     () => creationBody({ inputs, mask, load, draft, scope: saveScope }),
     [inputs, mask, load, draft, saveScope],
@@ -306,7 +340,7 @@ export function RefModPanel() {
     setLoad((current) => ({ ...current, [field]: value }));
   }
   function addInputs(items) {
-    setInputs((current) => [...current, ...items.map((item) => ({ ...item, key: nextInputKey() }))].slice(0, REFMOD_MAX_INPUTS));
+    setInputs((current) => [...current, ...items.map((item) => ({ ...item, key: nextInputKey() }))].slice(0, bounds.inputs.max));
   }
   function addAssets(ids) {
     const present = new Set(inputs.filter((input) => input.kind === "asset").map((input) => input.assetId));
@@ -438,7 +472,7 @@ export function RefModPanel() {
           </div>
           {batching ? (
             <fieldset className="refmod-fieldset" aria-label="RefMod batch datasets">
-              <legend>Training datasets (one RefMod each)</legend>
+              <legend>Training datasets (one RefMod each) <RefModGuideLink section="batch-creation-and-recovery" /></legend>
               {datasets.length ? (
                 <ul className="refmod-batch-datasets">
                   {datasets.map((dataset) => {
@@ -468,7 +502,7 @@ export function RefModPanel() {
             </fieldset>
           ) : (
           <fieldset className="refmod-fieldset" aria-label="RefMod sources">
-            <legend>Sources (in order)</legend>
+            <legend>Sources (in order) <RefModGuideLink section="sources-and-their-order" /></legend>
             <MediaSourcePickerField
               assets={assets}
               buttonLabel="Add images or GIFs"
@@ -547,9 +581,10 @@ export function RefModPanel() {
           )}
 
           <fieldset className="refmod-fieldset" aria-label="RefMod mask">
-            <legend>Subject mask</legend>
+            <legend>Subject mask <RefModGuideLink section="subject-masks" /></legend>
             <label>
               Mask
+              <InfoTip label="About Mask">{HELP.mask}</InfoTip>
               <select onChange={(event) => setMask((current) => ({ ...current, kind: event.target.value }))} value={mask.kind}>
                 <option value="none">No mask</option>
                 <option value="broadcast">One mask for every source</option>
@@ -571,10 +606,11 @@ export function RefModPanel() {
           </fieldset>
 
           <fieldset className="refmod-fieldset" aria-label="RefMod presets">
-            <legend>Preset</legend>
+            <legend>Preset <RefModGuideLink section="presets" /></legend>
             <div className="training-config-grid">
               <label>
                 Creation preset
+                <InfoTip label="About Creation preset">{HELP.preset}</InfoTip>
                 <select onChange={(event) => applyPreset(event.target.value)} value={presetId}>
                   {presets.map((preset) => (
                     <option key={preset.id} value={preset.id}>{preset.builtin ? `${preset.name} (built-in)` : preset.name}</option>
@@ -597,7 +633,7 @@ export function RefModPanel() {
           </fieldset>
 
           <fieldset className="refmod-fieldset" aria-label="RefMod extraction">
-            <legend>Recipe</legend>
+            <legend>Recipe <RefModGuideLink section="method-encode-pooled-or-refined" />{" "}<RefModGuideLink section="choosing-a-method-extraction-tradeoffs">Tradeoffs</RefModGuideLink></legend>
             <div className="training-config-grid">
               {batching ? null : (
                 <label>
@@ -607,6 +643,7 @@ export function RefModPanel() {
               )}
               <label>
                 Concept
+                <InfoTip label="About Concept">{HELP.concept}</InfoTip>
                 <select onChange={(event) => update("conceptType", event.target.value)} value={draft.conceptType}>
                   {concepts.map((item) => (
                     <option key={item.id} value={item.id}>{item.label}</option>
@@ -615,45 +652,50 @@ export function RefModPanel() {
               </label>
               <label>
                 Description
+                <InfoTip label="About Description">{HELP.description}</InfoTip>
                 <input onChange={(event) => update("description", event.target.value)} value={draft.description} />
               </label>
               <label>
                 Tags
+                <InfoTip label="About Tags">{HELP.tags}</InfoTip>
                 <input onChange={(event) => update("tags", event.target.value)} placeholder="comma, separated" value={draft.tags} />
               </label>
               <label>
                 Method
+                <InfoTip label="About Method">{HELP.method}</InfoTip>
                 <select onChange={(event) => setDraft((current) => withMethod(current, event.target.value))} value={method}>
                   {REFMOD_METHODS.map(([value, label]) => (
                     <option key={value} value={value}>{label}</option>
                   ))}
                 </select>
               </label>
-              <NumberField bounds={REFMOD_SHORT_EDGE} draft={draft} field="shortEdge" label="Short edge (px)" update={update} />
-              <NumberField bounds={REFMOD_MAX_TOKENS} draft={draft} field="maxTokens" label="Token budget" update={update} />
-              <NumberField bounds={REFMOD_MULTIPLIER} draft={draft} field="multiplier" label="Repetition" update={update} />
-              <NumberField bounds={REFMOD_LATENT_FRAMES} draft={draft} field="latentFrames" label="Latent frames per video" update={update} />
+              <NumberField bounds={bounds.shortEdge} draft={draft} field="shortEdge" help={HELP.shortEdge} label="Short edge (px)" update={update} />
+              <NumberField bounds={bounds.maxTokens} draft={draft} field="maxTokens" help={HELP.maxTokens} label="Token budget" update={update} />
+              <NumberField bounds={bounds.multiplier} draft={draft} field="multiplier" help={HELP.multiplier} label="Repetition" update={update} />
+              <NumberField bounds={bounds.latentFrames} draft={draft} field="latentFrames" help={HELP.latentFrames} label="Latent frames per video" update={update} />
               <label>
                 Frame snap
+                <InfoTip label="About Frame snap">{HELP.frameSnap}</InfoTip>
                 <select onChange={(event) => update("frameSnap", event.target.value)} value={draft.frameSnap}>
                   {REFMOD_FRAME_SNAPS.map(([value, label]) => (
                     <option key={value} value={value}>{label}</option>
                   ))}
                 </select>
               </label>
-              <NumberField bounds={{ min: 0, max: 1 }} draft={draft} field="dedupThreshold" label="Near-duplicate threshold" step={0.01} update={update} />
-              <NumberField bounds={{ min: 0, max: 1 }} draft={draft} field="backgroundRetention" label="Background retention (masked)" step={0.05} update={update} />
+              <NumberField bounds={bounds.dedupThreshold} draft={draft} field="dedupThreshold" help={HELP.dedupThreshold} label="Near-duplicate threshold" step={0.01} update={update} />
+              <NumberField bounds={bounds.backgroundRetention} draft={draft} field="backgroundRetention" help={HELP.backgroundRetention} label="Background retention (masked)" step={0.05} update={update} />
               {training ? (
                 <>
-                  <NumberField bounds={REFMOD_POOL} draft={draft} field="poolH" label="Pool height" update={update} />
-                  <NumberField bounds={REFMOD_POOL} draft={draft} field="poolW" label="Pool width" update={update} />
-                  <NumberField bounds={REFMOD_REFINE_STEPS} draft={draft} field="refineSteps" label="Refinement steps" update={update} />
-                  <NumberField bounds={{ min: 0.0001, max: 1 }} draft={draft} field="refineLr" label="Refinement learning rate" step={0.001} update={update} />
+                  <NumberField bounds={bounds.pool} draft={draft} field="poolH" help={HELP.pool} label="Pool height" update={update} />
+                  <NumberField bounds={bounds.pool} draft={draft} field="poolW" help={HELP.pool} label="Pool width" update={update} />
+                  <NumberField bounds={bounds.refineSteps} draft={draft} field="refineSteps" help={HELP.refineSteps} label="Refinement steps" update={update} />
+                  <NumberField bounds={{ min: 0.0001, max: bounds.refineLr.max }} draft={draft} field="refineLr" help={HELP.refineLr} label="Refinement learning rate" step={0.001} update={update} />
                 </>
               ) : (
                 <>
                   <label>
                     Canvas
+                    <InfoTip label="About Canvas">{HELP.canvas}</InfoTip>
                     <select onChange={(event) => update("canvasKind", event.target.value)} value={draft.canvasKind}>
                       <option value="firstSource">First source&apos;s size</option>
                       <option value="fixed">Fixed size</option>
@@ -661,12 +703,13 @@ export function RefModPanel() {
                   </label>
                   {draft.canvasKind === "fixed" ? (
                     <>
-                      <NumberField bounds={REFMOD_CANVAS} draft={draft} field="canvasWidth" label="Canvas width" update={update} />
-                      <NumberField bounds={REFMOD_CANVAS} draft={draft} field="canvasHeight" label="Canvas height" update={update} />
+                      <NumberField bounds={bounds.canvas} draft={draft} field="canvasWidth" label="Canvas width" update={update} />
+                      <NumberField bounds={bounds.canvas} draft={draft} field="canvasHeight" label="Canvas height" update={update} />
                     </>
                   ) : null}
                   <label>
                     Fit
+                    <InfoTip label="About Fit">{HELP.crop}</InfoTip>
                     <select onChange={(event) => update("crop", event.target.value)} value={draft.crop}>
                       {REFMOD_CROPS.map(([value, label]) => (
                         <option key={value} value={value}>{label}</option>
@@ -688,25 +731,29 @@ export function RefModPanel() {
           </fieldset>
 
           <fieldset className="refmod-fieldset" aria-label="RefMod load caps">
-            <legend>Loading</legend>
+            <legend>Loading <RefModGuideLink section="loading-caps" /></legend>
             <div className="training-config-grid">
               <label>
                 Folder max items
-                <input max={REFMOD_LOAD_BOUNDS.maxItems.max} min={REFMOD_LOAD_BOUNDS.maxItems.min}
+                <InfoTip label="About Folder max items">{HELP.maxItems}</InfoTip>
+                <input max={bounds.load.maxItems.max} min={bounds.load.maxItems.min}
                   onChange={(event) => updateLoad("maxItems", event.target.value)} type="number" value={load.maxItems} />
               </label>
               <label>
                 Max frames per video
-                <input max={REFMOD_LOAD_BOUNDS.maxFrames.max} min={REFMOD_LOAD_BOUNDS.maxFrames.min}
+                <InfoTip label="About Max frames per video">{HELP.maxFrames}</InfoTip>
+                <input max={bounds.load.maxFrames.max} min={bounds.load.maxFrames.min}
                   onChange={(event) => updateLoad("maxFrames", event.target.value)} type="number" value={load.maxFrames} />
               </label>
               <label>
                 Max edge (videos, GIFs, folder files)
-                <input max={REFMOD_LOAD_BOUNDS.maxEdge.max} min={REFMOD_LOAD_BOUNDS.maxEdge.min} step={REFMOD_LOAD_BOUNDS.maxEdge.step}
+                <InfoTip label="About Max edge">{HELP.maxEdge}</InfoTip>
+                <input max={bounds.load.maxEdge.max} min={bounds.load.maxEdge.min} step={bounds.load.maxEdge.step}
                   onChange={(event) => updateLoad("maxEdge", event.target.value)} type="number" value={load.maxEdge} />
               </label>
               <label>
                 GIFs
+                <InfoTip label="About GIFs">{HELP.gifFrames}</InfoTip>
                 <select onChange={(event) => updateLoad("gifFrames", event.target.value)} value={load.gifFrames}>
                   <option value="first">First frame (a still)</option>
                   <option value="all">Every frame (a video)</option>
@@ -748,6 +795,9 @@ export function RefModPanel() {
             </section>
           ) : (
           <section className="refmod-preview" aria-label="RefMod preview">
+            <p className="training-field-hint">
+              <RefModGuideLink section="the-preview">About the preview</RefModGuideLink>
+            </p>
             <p className="training-field-hint" aria-label="Expected token count" role="status">
               {plan
                 ? describePlan(plan, { exact: preview.exact })
@@ -860,6 +910,9 @@ export function RefModPanel() {
       ) : null}
 
       <WorkPanel className="training-config-panel" eyebrow="Saved RefMods" hint="RefMods have their own catalog, separate from LoRAs. Import, inspect, export, rename and relink them here.">
+        <p className="training-field-hint">
+          <RefModGuideLink section="importing-and-exporting">Importing and exporting RefMods</RefModGuideLink>
+        </p>
         <RefModLibrary
           error={catalogError}
           onReuseRecipe={(refMod) => {

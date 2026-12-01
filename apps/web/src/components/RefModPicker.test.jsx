@@ -22,7 +22,14 @@ vi.mock("../api.js", async (importOriginal) => {
 });
 
 import { AppContext } from "../context/AppContext.js";
+import { useRefModCatalog } from "../hooks/useRefModCatalog.js";
 import { RefModPicker } from "./RefModPicker.jsx";
+
+// The studio owns one catalog and hands it to the picker (SW-6062).
+function Studio(props) {
+  const catalog = useRefModCatalog({ token: "t" });
+  return <RefModPicker catalog={catalog} {...props} />;
+}
 
 const REF_MODS = [
   { id: "refmod_ok", name: "Ok", installState: "installed", tokenCount: 1024 },
@@ -53,16 +60,41 @@ describe("Video Studio RefMod picker missing-file state (SW-6058)", () => {
     vi.clearAllMocks();
   });
 
-  async function render(selections) {
+  async function render(selections, context = {}) {
     await act(async () => {
       root.render(
-        <AppContext.Provider value={{ token: "t", jobs: [] }}>
-          <RefModPicker cap={4} onChange={onChange} selections={selections} />
+        <AppContext.Provider value={{ token: "t", jobs: [], ...context }}>
+          <Studio cap={4} onChange={onChange} selections={selections} />
         </AppContext.Provider>,
       );
     });
     await act(async () => {});
   }
+
+  it("badges project-library RefMods in the menu and the selection, as the library does (SW-6062)", async () => {
+    catalog.items = [
+      { id: "refmod_global", name: "Global", installState: "installed", scope: "global", tokenCount: 1024 },
+      { id: "refmod_local", name: "Local", installState: "installed", scope: "project", projectId: "p1", tokenCount: 512 },
+    ];
+    await render([{ id: "refmod_local", strength: 1 }]);
+    const options = [...container.querySelectorAll('select[aria-label="Add a RefMod"] option')].map((o) => o.textContent);
+    expect(options).toEqual(["Add a saved RefMod…", "Global (1,024 tokens)"]);
+    const selected = container.querySelector(".refmod-selection");
+    expect(selected.querySelector(".refmod-badge").textContent).toBe("This project");
+    await render([]);
+    const listed = [...container.querySelectorAll('select[aria-label="Add a RefMod"] option')].map((o) => o.textContent);
+    expect(listed).toContain("Local · This project (512 tokens)");
+  });
+
+  it("opens Training Studio's RefMod action from the empty-catalog link (SW-6062)", async () => {
+    catalog.items = [];
+    const openRefModCreation = vi.fn();
+    const setActiveView = vi.fn();
+    await render([], { openRefModCreation, setActiveView });
+    await click([...container.querySelectorAll("button")].find((b) => b.textContent.includes("Create one")));
+    expect(openRefModCreation).toHaveBeenCalledTimes(1);
+    expect(setActiveView).not.toHaveBeenCalled();
+  });
 
   it("offers only installed RefMods and badges selected ones whose file is missing or changed", async () => {
     await render([

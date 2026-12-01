@@ -1041,7 +1041,11 @@ export function VideoStudio() {
   // MiniMax-H3 entries, which keep their own checkpoint — the same model-fact gate as the audio
   // references above.
   const showRefMods = refCaps.refMods > 0;
-  const outgoingRefModIds = showRefMods ? refModSelections : [];
+  // The canonical wire form: the editing state's axis indexes and unnamed axes are dropped.
+  const outgoingRefModIds = useMemo(
+    () => (showRefMods ? normalizeRefModSelections(refModSelections) : []),
+    [showRefMods, refModSelections],
+  );
   // SW-6059: the composition rides only with RefMods on a model that takes them.
   const outgoingRefModComposition =
     showRefMods && outgoingRefModIds.length ? normalizeRefModComposition(refModComposition) : null;
@@ -1567,6 +1571,7 @@ export function VideoStudio() {
                   }
                 : null
             }
+            refModCatalog={refModCatalog}
             refModSelections={refModSelections}
             setRefModSelections={setRefModSelections}
             refModComposer={

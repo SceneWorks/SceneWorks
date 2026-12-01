@@ -171,6 +171,24 @@ describe("RefMods in the Video Studio (SW-6056)", () => {
     expect(context.createVideoJob.mock.calls.at(-1)[0].refModIds).toEqual([]);
   });
 
+  it("reads one RefMod catalog for the picker and the composition panel (SW-6062)", async () => {
+    const { apiFetch } = await import("../api.js");
+    window.localStorage.setItem(
+      "sceneworks-studio-video-project_1",
+      JSON.stringify({
+        mode: "reference_to_video",
+        model: MINIMAX_REF.id,
+        prompt: "A cellist",
+        refModIds: [{ id: "refmod_ada", strength: 1 }],
+      }),
+    );
+    await render(baseContext());
+    expect(picker()).toBeTruthy();
+    expect(container.querySelector('[aria-label="RefMod composition"]')).toBeTruthy();
+    const listCalls = apiFetch.mock.calls.filter(([path]) => /^\/api\/v1\/ref-mods(\?|$)/.test(String(path)));
+    expect(listCalls).toHaveLength(1);
+  });
+
   it("never offers or sends RefMods on a model that declares none", async () => {
     // The base entry with its declared cap removed stands in for any model that takes none.
     const { maxRefMods: _cap, ...limits } = MINIMAX.limits;

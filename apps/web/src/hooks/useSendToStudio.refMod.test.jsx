@@ -78,3 +78,44 @@ describe("sendRefModToVideo (SW-6056)", () => {
     expect(switched.setActiveView).not.toHaveBeenCalledWith("Video", expect.anything());
   });
 });
+
+describe("openRefModCreation (SW-6062)", () => {
+  let container;
+  let root;
+
+  beforeEach(() => {
+    global.IS_REACT_ACT_ENVIRONMENT = true;
+    ({ container, root } = mountRoot());
+  });
+  afterEach(async () => {
+    await unmountRoot(root, container);
+  });
+
+  it("opens Training Studio with a one-shot RefMod launch", async () => {
+    const props = {
+      setSelectedAssetId: vi.fn(),
+      setStudioLaunch: vi.fn(),
+      setActiveView: vi.fn(),
+      imageModels: [],
+      setEditorLaunch: vi.fn(),
+      activeProjectRef: { current: { id: "project_1" } },
+      stableHydrateLaunchDomains: vi.fn(async () => ({ ok: true })),
+      closePreview: vi.fn(),
+      token: "token",
+      models: [],
+      assets: [],
+      setJobs: vi.fn(),
+    };
+    let actions;
+    function Probe() {
+      actions = useSendToStudio(props).context;
+      return null;
+    }
+    await act(async () => root.render(<Probe />));
+    await act(async () => actions.openRefModCreation());
+    expect(props.setStudioLaunch).toHaveBeenCalledWith(
+      expect.objectContaining({ view: "Train", action: "refmod", id: expect.any(String) }),
+    );
+    expect(props.setActiveView).toHaveBeenCalledWith("Train");
+  });
+});

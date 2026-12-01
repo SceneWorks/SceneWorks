@@ -240,6 +240,14 @@ The final images and imported captions become an ordinary SceneWorks dataset, so
 Dataset Doctor and ControlNet condition preparation work without a separate
 dataset format.
 
+**MiniMax-H3 RefMods** are saved reference latents, not trained adapters: Training
+Studio → **RefMod** encodes ordered stills, videos, GIFs, datasets or folders once with
+the H3 video VAE, and Video Studio reuses them on both MiniMax-H3 entries with
+strength, copies, A/B axes, scrambling and frame/step curves. Portable files move to
+and from the upstream ComfyUI node pack. See the [RefMod guide](docs/refmods.md) for
+creation settings, extraction tradeoffs, import/export, batching and recovery; the
+same guide opens in the app from each RefMod control's **Guide** link.
+
 Some targets are Apple-Silicon/MLX-only and some run on both backends; see
 [documents/TRAINING_QUICKSTART.md](documents/TRAINING_QUICKSTART.md) for the
 per-target backend matrix, a step-by-step first run, recommended dataset sizes

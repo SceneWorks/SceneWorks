@@ -273,7 +273,7 @@ export function useVideoPresetState({
       ...(h3ReferenceResize ?? {}),
       ...(showRefMods && refModSelections.length
         ? {
-            refModIds: presetRefModSelections(refModSelections),
+            refModIds: presetRefModSelections(normalizeRefModSelections(refModSelections)),
             ...(normalizeRefModComposition(refModComposition)
               ? { refModComposition: normalizeRefModComposition(refModComposition) }
               : {}),
@@ -356,7 +356,7 @@ export function useVideoPresetState({
     referenceAssetIds,
     referenceAudioAssetIds,
     // SW-6056: the selected RefMods ({ id, strength }) persist with the other reference choices.
-    refModIds: refModSelections,
+    refModIds: normalizeRefModSelections(refModSelections),
     // SW-6059: the request-level composition persists with its RefMods.
     refModComposition: normalizeRefModComposition(refModComposition),
     // SW-6060: the MiniMax-H3 continuation guide settings.

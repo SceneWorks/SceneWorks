@@ -189,7 +189,8 @@ describe("RefMod composition in the Video Studio (SW-6059)", () => {
 
     await type(byLabel("Copies of Ada"), "2");
     await click(button("Add axis"));
-    await choose(byLabel("Axis for Ada"), "axis1");
+    // Axis membership is by position (SW-6062), so the option value is the axis index.
+    await choose(byLabel("Axis for Ada"), "0");
     await choose(byLabel("Axis side for Ada"), "b");
     await type(byLabel("Axis axis1 value"), "0.6");
     await choose(byLabel("Retention preset"), "attribute_transfer");

@@ -344,6 +344,13 @@ export function useSendToStudio({
     setStudioLaunch({ id: crypto.randomUUID(), view: "LibraryDataSets", datasetId });
     setActiveView("LibraryDataSets");
   }, [setActiveView, setStudioLaunch]);
+
+  // SW-6062: open Training Studio on its RefMod action (Video Studio's "create one" link). The
+  // studio consumes the launch once, by id.
+  const openRefModCreation = useCallback(() => {
+    setStudioLaunch({ id: crypto.randomUUID(), view: "Train", action: "refmod" });
+    setActiveView("Train");
+  }, [setActiveView, setStudioLaunch]);
   const context = useAppDomainValue({
     sendAssetToImage,
     sendAssetToImageEdit,
@@ -355,7 +362,8 @@ export function useSendToStudio({
     sendCharacterToImage,
     sendCharacterToVideo,
     sendRefModToVideo,
-    openDatasetInLibrary
+    openDatasetInLibrary,
+    openRefModCreation
   });
   const guardedContext = useMemo(() => Object.fromEntries(Object.entries(context).map(([key, action]) =>
     [key, key === "clearEditorLaunch" ? action : guardAction(requestPageExit, action)])), [context, requestPageExit]);

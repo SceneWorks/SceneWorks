@@ -1132,6 +1132,14 @@ export function TrainingStudio({ mode = "training" } = {}) {
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [datasetLibraryMode, studioLaunch?.id]);
 
+  // SW-6062: open the RefMod action when another studio asks for it (one-shot by launch id).
+  useEffect(() => {
+    if (!datasetLibraryMode && studioLaunch?.view === "Train" && studioLaunch?.action === "refmod") {
+      setTrainingAction("refmod");
+    }
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [datasetLibraryMode, studioLaunch?.id]);
+
   useEffect(() => {
     const datasetTriggerPhrase = triggerPhraseFromText(activeDataset?.name);
     // Seed caption drafts from the (re)loaded dataset; switching datasets or
