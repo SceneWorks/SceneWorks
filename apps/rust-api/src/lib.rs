@@ -289,6 +289,9 @@ use refmods::{
     ref_mod_options, relink_ref_mod, update_ref_mod, update_ref_mod_preset,
     MAX_REFMOD_IMPORT_BODY_BYTES,
 };
+// MiniMax-H3 RefMod composition (SW-6059): draft resolution and portable curve presets.
+mod refmod_composition;
+use refmod_composition::{compose_ref_mods, export_ref_mod_curve, import_ref_mod_curve};
 mod external_base_models;
 mod external_loras;
 use control_overlays::list_control_overlays;

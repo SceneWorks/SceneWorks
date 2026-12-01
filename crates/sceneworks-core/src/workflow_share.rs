@@ -199,6 +199,30 @@ pub const INPUT_KIND_REFERENCE_AUDIO: &str = "referenceAudio";
 /// recipe needs, never their ids — the recipient builds or selects their own.
 pub const INPUT_KIND_REF_MOD: &str = "refMod";
 
+/// A saved MiniMax-H3 RefMod a shared video recipe composes (SW-6059), reduced to what another
+/// install can act on: never the local catalog id — only the content identity of the RefMod file
+/// (`artifactSha256`, which a recipient can match against their own catalog), the strength and the
+/// per-RefMod composition options (copies, axis membership, frame curve), re-serialized from the
+/// engine's own type so a stranger's file cannot smuggle an unknown option through.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct WorkflowRefMod {
+    #[serde(
+        default,
+        skip_serializing_if = "Option::is_none",
+        deserialize_with = "deserialize_optional_sha256"
+    )]
+    pub artifact_sha256: Option<String>,
+    #[serde(default = "full_ref_mod_strength")]
+    pub strength: f64,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub options: Option<Value>,
+}
+
+fn full_ref_mod_strength() -> f64 {
+    crate::refmod::DEFAULT_REF_MOD_STRENGTH
+}
+
 /// A LoRA the run applied, reduced to what another install can act on: the display name, the
 /// weight, the Hugging Face repo id when the catalog entry resolved to one, and (only when the
 /// worker proved it from the exact bytes used) the content digest galleries use for attribution.
@@ -325,6 +349,14 @@ pub struct WorkflowShare {
     /// Input images by shape, never by id.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub inputs: Vec<WorkflowInput>,
+    /// **Video lane** (SW-6059): the RefMods the run composed, in request order, by content
+    /// identity — see [`WorkflowRefMod`]. The `refMod` input count says how many the recipe needs.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub ref_mods: Vec<WorkflowRefMod>,
+    /// **Video lane** (SW-6059): the request-level RefMod composition (retention, axes, scramble
+    /// seed, step curve), re-serialized from the engine's own type.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub ref_mod_composition: Option<Value>,
     /// The allow-listed subset of the request's `advanced` map. See [`ADVANCED_KEY_RULES`].
     #[serde(default, skip_serializing_if = "Map::is_empty")]
     pub advanced: JsonObject,
@@ -349,6 +381,10 @@ pub const OMITTED_POSES: &str = "advanced.poses";
 pub const OMITTED_PHASES: &str = "advanced.phases";
 /// A phase's own `loras` schedule, dropped.
 pub const OMITTED_PHASE_LORAS: &str = "advanced.phases[].loras";
+/// `refMods` (SW-6059), dropped or thinned.
+pub const OMITTED_REF_MODS: &str = "refMods";
+/// `refModComposition` (SW-6059), dropped because the engine refuses it.
+pub const OMITTED_REF_MOD_COMPOSITION: &str = "refModComposition";
 
 pub use sceneworks_options::image_sampling_controls::sanitize_share_low_res_start;
 
@@ -387,6 +423,8 @@ pub const OMITTED_FIELDS: &[&str] = &[
     OMITTED_POSES,
     OMITTED_PHASES,
     OMITTED_PHASE_LORAS,
+    OMITTED_REF_MODS,
+    OMITTED_REF_MOD_COMPOSITION,
 ];
 
 /// The marker, reduced to the closed vocabulary: unknown names dropped, duplicates collapsed,
@@ -1773,6 +1811,15 @@ fn build_share_of_kind(
         upscale: sanitize_upscale(job_payload.get("upscale")),
         loras: sanitize_loras(job_payload.get("loras")),
         inputs,
+        ref_mods: if is_video {
+            share_ref_mods(job_payload.get("refModIds"))
+        } else {
+            Vec::new()
+        },
+        ref_mod_composition: is_video
+            .then(|| job_payload.get("refModComposition").cloned())
+            .flatten()
+            .filter(|value| !value.is_null()),
         advanced,
         // Nothing to carry in: the marker is derived by `reduce_workflow_share` from what the
         // sanitizer actually dropped, in this direction exactly as in the other.
@@ -2237,6 +2284,8 @@ fn reduce_workflow_share(share: WorkflowShare) -> WorkflowShare {
         upscale,
         loras,
         inputs,
+        ref_mods,
+        ref_mod_composition,
         advanced,
         omitted,
     } = share;
@@ -2270,6 +2319,21 @@ fn reduce_workflow_share(share: WorkflowShare) -> WorkflowShare {
         lost.push(OMITTED_INPUTS.to_owned());
     }
     lost.extend(advanced_omissions(&advanced, &sanitized_advanced));
+    // SW-6059: RefMods and their composition, typed by the engine on the way in and out.
+    let declared_ref_mods = ref_mods.len();
+    let ref_mods: Vec<WorkflowRefMod> = if over_cap(declared_ref_mods, MAX_SHARE_REF_MODS) {
+        Vec::new()
+    } else {
+        ref_mods.into_iter().filter_map(reduce_ref_mod).collect()
+    };
+    if ref_mods.len() < declared_ref_mods {
+        lost.push(OMITTED_REF_MODS.to_owned());
+    }
+    let declared_composition = ref_mod_composition.is_some();
+    let ref_mod_composition = ref_mod_composition.and_then(reduce_ref_mod_composition);
+    if declared_composition && ref_mod_composition.is_none() {
+        lost.push(OMITTED_REF_MOD_COMPOSITION.to_owned());
+    }
     if low_res_active(advanced.get("lowResStart"))
         && !sanitized_advanced.contains_key("lowResStart")
     {
@@ -2325,9 +2389,97 @@ fn reduce_workflow_share(share: WorkflowShare) -> WorkflowShare {
         }),
         loras,
         inputs,
+        ref_mods,
+        ref_mod_composition,
         advanced: sanitized_advanced,
         omitted: reduce_omitted(lost),
     }
+}
+
+/// The most RefMods a shared recipe may declare — the request's payload-sanity ceiling.
+pub const MAX_SHARE_REF_MODS: usize = crate::refmod::MAX_VIDEO_REF_MODS;
+
+/// The request's `refModIds` as shared RefMods, in order (SW-6059). Ids never travel.
+fn share_ref_mods(value: Option<&Value>) -> Vec<WorkflowRefMod> {
+    value
+        .and_then(Value::as_array)
+        .map(|entries| {
+            entries
+                .iter()
+                .filter_map(Value::as_object)
+                .filter(|entry| {
+                    entry
+                        .get("id")
+                        .and_then(Value::as_str)
+                        .is_some_and(|id| !id.trim().is_empty())
+                })
+                .map(|entry| WorkflowRefMod {
+                    artifact_sha256: entry
+                        .get("artifactSha256")
+                        .and_then(Value::as_str)
+                        .map(str::to_owned),
+                    strength: entry
+                        .get("strength")
+                        .and_then(Value::as_f64)
+                        .unwrap_or(crate::refmod::DEFAULT_REF_MOD_STRENGTH),
+                    options: entry
+                        .get("options")
+                        .cloned()
+                        .filter(|value| !value.is_null()),
+                })
+                .collect()
+        })
+        .unwrap_or_default()
+}
+
+/// A serde value re-read from its JSON text: `f32` fields keep their shortest round-trip spelling
+/// (`0.4`, not the widened `0.4000000059604645` `serde_json::to_value` produces).
+fn canonical_json<T: Serialize>(value: &T) -> Option<Value> {
+    serde_json::to_string(value)
+        .ok()
+        .and_then(|text| serde_json::from_str(&text).ok())
+}
+
+/// One shared RefMod, kept only when its strength is in range and its options parse as the
+/// engine's `RefModEntryOptions` (re-serialized canonically; identity options are omitted).
+fn reduce_ref_mod(ref_mod: WorkflowRefMod) -> Option<WorkflowRefMod> {
+    if !ref_mod.strength.is_finite() || !(0.0..=1.0).contains(&ref_mod.strength) {
+        return None;
+    }
+    let options = match ref_mod.options {
+        None => None,
+        Some(value) => {
+            let typed: crate::refmod::compose::RefModEntryOptions =
+                serde_json::from_value(value).ok()?;
+            typed
+                .frame_curve
+                .as_ref()
+                .map_or(Ok(()), |curve| curve.validate())
+                .ok()?;
+            (typed != crate::refmod::compose::RefModEntryOptions::default())
+                .then(|| canonical_json(&typed))
+                .flatten()
+        }
+    };
+    Some(WorkflowRefMod {
+        artifact_sha256: ref_mod
+            .artifact_sha256
+            .as_deref()
+            .and_then(normalize_sha256),
+        strength: ref_mod.strength,
+        options,
+    })
+}
+
+/// The shared composition, kept only when the engine's `RefModComposition` accepts it.
+fn reduce_ref_mod_composition(value: Value) -> Option<Value> {
+    let Value::Object(object) = value else {
+        return None;
+    };
+    crate::refmod::compose::request_composition(Some(&object))
+        .ok()
+        .flatten()
+        .and_then(|typed| canonical_json(&typed))
 }
 
 /// Which `advanced` collections went missing between the raw map and the sanitized one.
@@ -3124,6 +3276,88 @@ fn field_from_serde_error(error: &serde_json::Error) -> String {
 mod tests {
     use super::*;
     use serde_json::json;
+
+    fn video_facts() -> WorkflowAssetFacts {
+        WorkflowAssetFacts {
+            mode: "reference_to_video".to_owned(),
+            model: "minimax_h3_ref".to_owned(),
+            prompt: "a cellist on a rooftop".to_owned(),
+            negative_prompt: String::new(),
+            seed: 7,
+            width: Some(1344),
+            height: Some(768),
+        }
+    }
+
+    /// SW-6059: a shared video recipe carries every RefMod's strength, composition options and
+    /// content identity (never its local id) and the request-level composition — re-serialized from
+    /// the engine types, so it survives a parse round trip unchanged.
+    #[test]
+    fn video_shares_carry_ref_mod_composition_by_content_identity() {
+        let sha = "ab".repeat(32);
+        let payload = json!({
+            "model": "minimax_h3_ref", "mode": "reference_to_video", "prompt": "rain",
+            "refModIds": [
+                {"id": "refmod_local_a", "strength": 0.5, "artifactSha256": sha,
+                 "options": {"copies": 2, "axis": {"axis": "mood", "side": "a"}}},
+                {"id": "refmod_local_b"}
+            ],
+            "refModComposition": {"retention": "attribute_transfer", "axes": [{"id": "mood", "value": -0.4}],
+                                  "scrambleSeed": -1,
+                                  "stepCurve": {"direction": "concept_at_end", "shape": "ease", "value": 1}}
+        });
+        let share = build_video_workflow_share_from(&video_facts(), payload.as_object().unwrap());
+        assert_eq!(
+            serde_json::to_value(&share.ref_mods).unwrap(),
+            json!([
+                {"artifactSha256": sha, "strength": 0.5,
+                 "options": {"copies": 2, "axis": {"axis": "mood", "side": "a"}}},
+                {"strength": 1.0}
+            ])
+        );
+        // Legacy preset names and the "off" seed are normalized to the engine's effective form.
+        assert_eq!(
+            share.ref_mod_composition,
+            Some(
+                json!({"retention": 0.4, "axes": [{"id": "mood", "value": -0.4}],
+                        "stepCurve": {"direction": "concept_at_end", "shape": "ease", "value": 1.0}})
+            )
+        );
+        let text = serde_json::to_string(&share).unwrap();
+        assert!(
+            !text.contains("refmod_local"),
+            "local ids never travel: {text}"
+        );
+        assert_eq!(parse_workflow_share_json(&text).unwrap(), share);
+        // An image share never carries them.
+        let image = build_workflow_share_from(&video_facts(), payload.as_object().unwrap());
+        assert!(image.ref_mods.is_empty() && image.ref_mod_composition.is_none());
+    }
+
+    /// A stranger's envelope cannot smuggle an unknown option or an out-of-range composition: the
+    /// engine type refuses it and the loss is recorded.
+    #[test]
+    fn invalid_shared_ref_mod_settings_are_dropped_and_marked() {
+        let base =
+            json!({"model": "minimax_h3_ref", "mode": "reference_to_video", "prompt": "rain"});
+        let mut envelope = serde_json::to_value(build_video_workflow_share_from(
+            &video_facts(),
+            base.as_object().unwrap(),
+        ))
+        .unwrap();
+        envelope["refMods"] = json!([{"strength": 1, "options": {"weight": 3}}, {"strength": 0.3}]);
+        envelope["refModComposition"] = json!({"retention": 4});
+        let share = parse_workflow_share(&envelope).unwrap();
+        assert_eq!(
+            serde_json::to_value(&share.ref_mods).unwrap(),
+            json!([{"strength": 0.3}])
+        );
+        assert_eq!(share.ref_mod_composition, None);
+        assert!(share.omitted.contains(&OMITTED_REF_MODS.to_owned()));
+        assert!(share
+            .omitted
+            .contains(&OMITTED_REF_MOD_COMPOSITION.to_owned()));
+    }
 
     #[test]
     fn flux3_reference_shares_preserve_optional_sides_not_output_crops() {

@@ -155,6 +155,9 @@ pub struct LoadedRefModArtifact {
     pub path: PathBuf,
     pub bytes: Vec<u8>,
     pub facts: RefModArtifactFacts,
+    /// The file's SHA-256 when the reader computed it (`load_catalogued_refmod_artifact` always
+    /// does, once), so a caller that records the digest never hashes the bytes a second time.
+    pub sha256: Option<String>,
 }
 
 /// Read RefMod `id`'s artifact from its recomputed location and validate it with `engine`. The one
@@ -176,6 +179,7 @@ pub fn load_refmod_artifact(
         path,
         bytes,
         facts,
+        sha256: None,
     })
 }
 

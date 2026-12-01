@@ -425,6 +425,7 @@ pub(crate) fn default_recipe_preset_modes_for_workflow(workflow: &str) -> Vec<St
         "image_to_video" => vec!["image_to_video"],
         "text_to_video" => vec!["text_to_video"],
         "first_last_frame" => vec!["first_last_frame"],
+        "reference_to_video" => vec!["reference_to_video"],
         _ => vec![workflow],
     }
     .into_iter()
@@ -444,6 +445,7 @@ pub(crate) fn inferred_recipe_preset_workflow(object: &JsonObject) -> Option<&'s
             "image_to_video" => Some("image_to_video"),
             "text_to_video" => Some("text_to_video"),
             "first_last_frame" => Some("first_last_frame"),
+            "reference_to_video" => Some("reference_to_video"),
             _ => None,
         })
 }
@@ -700,6 +702,7 @@ pub(crate) fn normalize_recipe_preset_for_write(
     }
     validate_recipe_preset_order(object.get("order"))?;
     validate_recipe_preset_defaults(object.get("defaults"))?;
+    strip_recipe_preset_ref_mod_pins(object);
     if let Some(moss) = object.get("defaults").and_then(|d| d.get("mossImage")) {
         if !object
             .get("model")
@@ -815,7 +818,7 @@ pub(crate) fn validate_recipe_preset_workflow(
     match value {
         Some(
             "text_to_image" | "edit_image" | "image_to_video" | "text_to_video"
-            | "first_last_frame",
+            | "first_last_frame" | "reference_to_video",
         ) => Ok(()),
         Some(_) => Err(ApiError::bad_request("Unsupported recipe preset workflow")),
         None if require => Err(ApiError::bad_request("Recipe preset workflow is required")),
@@ -843,6 +846,43 @@ pub(crate) fn validate_recipe_preset_defaults(value: Option<&Value>) -> Result<(
         // The size BOUNDS depend on the preset's model, so [`validate_recipe_preset_resolution`]
         // applies them at finalize time, where the model catalog is in hand. Here only the shape.
         parse_recipe_preset_resolution(resolution)?;
+    }
+    // SW-6059: a Video Studio preset may carry the RefMod selections (with their per-RefMod
+    // composition options) and the request-level composition. They are persisted only when the
+    // engine's own types accept them, so a restored preset never holds a composition the render
+    // would refuse.
+    if let Some(selections) = object.get("refModIds").filter(|value| !value.is_null()) {
+        if let Some(message) = sceneworks_core::options::ref_mods::raw_ref_mod_ids_error(selections)
+        {
+            return Err(ApiError::bad_request(format!("Recipe preset {message}")));
+        }
+        let selections: Vec<sceneworks_core::refmod::RefModSelection> =
+            serde_json::from_value(selections.clone())
+                .map_err(|error| ApiError::bad_request(error.to_string()))?;
+        sceneworks_core::refmod::compose::request_entry_options(&selections)
+            .map_err(|message| ApiError::bad_request(format!("Recipe preset {message}")))?;
+    }
+    sceneworks_core::refmod::compose::payload_composition(object)
+        .map_err(|message| ApiError::bad_request(format!("Recipe preset {message}")))?;
+    // The MiniMax-H3 reference sizing a Reference -> Video preset carries, by the same rules a
+    // request is judged with.
+    sceneworks_core::options::video_request::requested_reference_image_short_edge(object)
+        .map_err(|message| ApiError::bad_request(format!("Recipe preset {message}")))?;
+    // A preset's stored value (not a request's advanced map): the mode's own wire parse.
+    if let Some(mode) = object
+        .get("referenceImageResizeMode")
+        .filter(|value| !value.is_null())
+    {
+        if mode
+            .as_str()
+            .and_then(sceneworks_core::options::video_request::ReferenceImageResizeMode::parse)
+            .is_none()
+        {
+            return Err(ApiError::bad_request(format!(
+                "Recipe preset referenceImageResizeMode must be one of \"match\", \"max\" or \
+                 \"diffusers\", got {mode}"
+            )));
+        }
     }
     // `aspect` is the general-preset ratio (e.g. "16:9"); the studio snaps it to the
     // active model's nearest supported resolution at apply time. Stored as W:H with both
@@ -911,6 +951,21 @@ pub(crate) fn validate_recipe_preset_defaults(value: Option<&Value>) -> Result<(
         }
     }
     Ok(())
+}
+
+/// A preset is a reusable recipe, not a replay: its RefMods name a catalog id, and the API pins
+/// whatever file that id resolves to when a job is submitted. A pin authored into a preset (API or
+/// MCP) is dropped so a later re-created RefMod is not refused as stale (SW-6059).
+pub(crate) fn strip_recipe_preset_ref_mod_pins(object: &mut JsonObject) {
+    if let Some(Value::Array(entries)) = object
+        .get_mut("defaults")
+        .and_then(Value::as_object_mut)
+        .and_then(|defaults| defaults.get_mut("refModIds"))
+    {
+        for entry in entries.iter_mut().filter_map(Value::as_object_mut) {
+            entry.remove("artifactSha256");
+        }
+    }
 }
 
 // Numeric generation knobs a studio snapshot may store in `defaults`, with the

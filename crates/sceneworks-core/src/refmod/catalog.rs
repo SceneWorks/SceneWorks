@@ -286,8 +286,10 @@ pub fn load_catalogued_refmod_artifact(
             )))
         }
     };
+    // The one digest this load computes; returned so the caller never hashes the bytes again.
+    let digest = crate::hashing::sha256_bytes(&bytes);
     if let Some(expected) = expected_sha256 {
-        if !expected.eq_ignore_ascii_case(&crate::hashing::sha256_bytes(&bytes)) {
+        if !expected.eq_ignore_ascii_case(&digest) {
             return Err(RefModCatalogRefusal::Stale {
                 id: id.to_owned(),
                 message: stale_message(label, id),
@@ -313,5 +315,6 @@ pub fn load_catalogued_refmod_artifact(
         path,
         bytes,
         facts,
+        sha256: Some(digest),
     })
 }

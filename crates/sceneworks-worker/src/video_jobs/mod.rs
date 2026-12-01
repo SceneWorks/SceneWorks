@@ -636,9 +636,16 @@ fn video_preflight(request: &VideoRequest) -> WorkerResult<()> {
 /// SW-6056: the selected RefMods' request-side rules, re-checked at the worker funnel like the
 /// reference caps above (a replayed or non-HTTP job never passed the API gate): the selection shape
 /// (unique non-blank ids, strengths in `0..=1`) and the model's `limits.maxRefMods`, which is 0 for
-/// every model but the two MiniMax-H3 entries. The artifacts themselves are loaded and validated
-/// where they are consumed (`minimax_h3::load_minimax_h3_ref_mods`).
+/// every model but the two MiniMax-H3 entries. SW-6059 adds the composition: a
+/// `refModComposition` only on a model that takes RefMods, and every per-RefMod `options` object and
+/// the composition parsed into the engine types (geometry-dependent rules run where the artifacts
+/// are loaded). The artifacts themselves are loaded and validated where they are consumed
+/// (`minimax_h3::load_minimax_h3_ref_mods`).
 pub(crate) fn ref_mod_preflight(request: &VideoRequest) -> WorkerResult<()> {
+    let composition = request
+        .ref_mod_composition
+        .clone()
+        .map(serde_json::Value::Object);
     if let Some(message) = sceneworks_core::refmod::ref_mod_selections_error(&request.ref_mod_ids)
         .or_else(|| {
             sceneworks_core::refmod::ref_mod_limit_error(
@@ -647,10 +654,46 @@ pub(crate) fn ref_mod_preflight(request: &VideoRequest) -> WorkerResult<()> {
                 &request.model_manifest_entry,
             )
         })
+        .or_else(|| {
+            sceneworks_core::refmod::ref_mod_composition_limit_error(
+                &request.model,
+                composition.as_ref(),
+                &request.model_manifest_entry,
+            )
+        })
+        .or_else(|| {
+            sceneworks_core::refmod::compose::request_entry_options(&request.ref_mod_ids).err()
+        })
+        .or_else(|| {
+            sceneworks_core::refmod::compose::request_composition(
+                request.ref_mod_composition.as_ref(),
+            )
+            .err()
+        })
     {
         return Err(WorkerError::InvalidPayload(message));
     }
     Ok(())
+}
+
+/// The MiniMax-H3 RefMod half of an engine request exactly as both H3 arms build it (SW-6059):
+/// each pinned RefMod loaded from the job's project library or the global one with its per-RefMod
+/// options, and the request-level composition for `H3Extension::refmods`. Test-support access to
+/// the production seam; no model is loaded.
+#[cfg(all(feature = "test-support", native_lane))]
+pub(crate) fn minimax_h3_ref_mod_engine_parts(
+    data_dir: &Path,
+    project_path: Option<&Path>,
+    request: &VideoRequest,
+) -> WorkerResult<(
+    Vec<gen_core::Conditioning>,
+    Option<gen_core::refmod::RefModComposition>,
+)> {
+    ref_mod_preflight(request)?;
+    Ok((
+        minimax_h3::load_minimax_h3_ref_mods(data_dir, project_path, request)?,
+        minimax_h3::minimax_h3_ref_mod_composition(request)?,
+    ))
 }
 
 /// Dispatch handler for `JobType::VideoGenerate`: generate, encode, and stream a
@@ -1358,6 +1401,9 @@ fn video_asset_fact(
         // SW-6056: the selected RefMods (catalog id + strength) — top-level like the lists above,
         // so a replay re-runs with the same stored reference latents.
         "refModIds": request.ref_mod_ids,
+        // SW-6059: the request-level composition (per-RefMod options and the pinned artifact
+        // identity ride in `refModIds` above), so a replay composes the same blocks.
+        "refModComposition": request.ref_mod_composition,
         "referenceClipAssetId": request.reference_clip_asset_id,
         "characterId": request.character_id,
         "characterLookId": request.character_look_id,

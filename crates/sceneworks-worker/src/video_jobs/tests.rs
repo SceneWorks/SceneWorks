@@ -20367,9 +20367,12 @@ fn minimax_h3_composition_follows_the_shared_table_and_the_engine_resolver() {
         compose_minimax_h3_conditioning(&mut conditioning, guide, ref_mods);
         validate_minimax_h3_guides(&conditioning, frames)
             .unwrap_or_else(|error| panic!("{name}: {error}"));
-        let resolution =
-            minimax_h3_task(&conditioning, minimax_h3_catalog_checkpoint(&request.model))
-                .unwrap_or_else(|error| panic!("{name}: {error}"));
+        let resolution = minimax_h3_task(
+            &conditioning,
+            None,
+            minimax_h3_catalog_checkpoint(&request.model),
+        )
+        .unwrap_or_else(|error| panic!("{name}: {error}"));
         assert!(
             resolution.explicit,
             "{name}: SceneWorks always states the checkpoint"
@@ -21029,7 +21032,11 @@ fn minimax_h3_task_is_derived_from_the_conditioning() {
         pixels: vec![0; 12],
     };
     let task = |conditioning: Vec<Conditioning>, checkpoint| {
-        minimax_h3_task_name(minimax_h3_task(&conditioning, checkpoint).unwrap().task)
+        minimax_h3_task_name(
+            minimax_h3_task(&conditioning, None, checkpoint)
+                .unwrap()
+                .task,
+        )
     };
     let base = Some(gen_core::H3Checkpoint::Base);
     let reference = Some(gen_core::H3Checkpoint::Reference);
@@ -21072,7 +21079,7 @@ fn minimax_h3_task_is_derived_from_the_conditioning() {
     );
     assert_eq!(task(clip_only, None), "ref2va");
     // Native references on the base checkpoint are the one composition the engine refuses.
-    let message = minimax_h3_task(&references(), base)
+    let message = minimax_h3_task(&references(), None, base)
         .unwrap_err()
         .to_string();
     assert!(message.contains("checkpoint `reference`"), "{message}");
@@ -24313,7 +24320,7 @@ fn zero_strength_ref_mods_are_not_references() {
     );
     let conditioning = load_minimax_h3_ref_mods(data.path(), None, &mixed).unwrap();
     assert_eq!(conditioning.len(), 1);
-    let resolution = minimax_h3_task(&conditioning, None).unwrap();
+    let resolution = minimax_h3_task(&conditioning, None, None).unwrap();
     assert_eq!(minimax_h3_task_name(resolution.task), "ref2va");
     assert_eq!(resolution.shape.refmods, 1);
     let Conditioning::RefModLatent { latent, .. } = &conditioning[0] else {
@@ -24327,11 +24334,11 @@ fn zero_strength_ref_mods_are_not_references() {
     // On the reference checkpoint a dropped RefMod is identical to no RefMod at all.
     let reference = Some(gen_core::H3Checkpoint::Reference);
     assert_eq!(
-        minimax_h3_task(&dropped, reference).unwrap(),
-        minimax_h3_task(&[], reference).unwrap()
+        minimax_h3_task(&dropped, None, reference).unwrap(),
+        minimax_h3_task(&[], None, reference).unwrap()
     );
     assert_eq!(
-        minimax_h3_task_name(minimax_h3_task(&dropped, None).unwrap().task),
+        minimax_h3_task_name(minimax_h3_task(&dropped, None, None).unwrap().task),
         "t2va"
     );
 }
@@ -24371,7 +24378,7 @@ fn selected_ref_mods_reach_the_generation_request_as_stored_latents() {
     conditioning.extend(ref_mods);
     assert_eq!(
         minimax_h3_task_name(
-            minimax_h3_task(&conditioning, Some(gen_core::H3Checkpoint::Reference))
+            minimax_h3_task(&conditioning, None, Some(gen_core::H3Checkpoint::Reference))
                 .unwrap()
                 .task
         ),
@@ -24406,7 +24413,7 @@ fn selected_ref_mods_reach_the_generation_request_as_stored_latents() {
         })
         .collect();
     assert_eq!(carried, vec![(stored_b, 0.25), (stored_a, 1.0)]);
-    // The request-level composition stays the identity (SW-6059 owns that control).
+    // The request carries no composition, so the request-level composition stays unset.
     assert!(generation
         .extensions
         .h3
@@ -24421,7 +24428,8 @@ fn selected_ref_mods_reach_the_generation_request_as_stored_latents() {
         minimax_h3_task_name(
             minimax_h3_task(
                 &load_minimax_h3_ref_mods(data.path(), None, &only).unwrap(),
-                None
+                None,
+                None,
             )
             .unwrap()
             .task
@@ -24462,6 +24470,283 @@ fn a_missing_or_invalid_ref_mod_is_refused_by_id() {
     };
     assert!(message.contains("RefMod refmod_bad"), "{message}");
     assert!(message.contains("not a usable RefMod"), "{message}");
+}
+
+/// A real RefMod file of latent geometry `[t, h, w]` (SW-6059 parity table), returning the file's
+/// SHA-256.
+#[cfg(native_lane)]
+fn write_shaped_test_ref_mod(data_dir: &Path, id: &str, [t, h, w]: [usize; 3]) -> String {
+    let shape = [24, t, h, w];
+    let latent = gen_core::refmod::RefModLatentTensor::new(
+        shape,
+        (0..shape.iter().product::<usize>())
+            .map(|i| (i % 97) as f32 / 97.0)
+            .collect(),
+        gen_core::refmod::RefModSourceDtype::F16,
+    )
+    .unwrap();
+    let kind = if t > 1 { "video" } else { "image" };
+    let meta = gen_core::refmod::RefModMeta::from_json_object(
+        json!({"name": id, "kind": kind, "mode": "encode"})
+            .as_object()
+            .unwrap(),
+        id,
+        [t, h, w],
+    )
+    .unwrap();
+    let bytes = gen_core::refmod::RefModArtifact::new(latent, meta)
+        .unwrap()
+        .to_safetensors_bytes();
+    let path = sceneworks_core::refmod::refmod_artifact_path(data_dir, id).unwrap();
+    std::fs::create_dir_all(path.parent().unwrap()).unwrap();
+    std::fs::write(&path, &bytes).unwrap();
+    sceneworks_core::hashing::sha256_bytes(&bytes)
+}
+
+/// `selections` with each entry pinned to its file's digest in the global library under `data_dir`,
+/// as the API pins them at submission.
+#[cfg(native_lane)]
+fn pin_selections(data_dir: &Path, selections: &Value) -> Value {
+    Value::Array(
+        selections
+            .as_array()
+            .unwrap()
+            .iter()
+            .map(|entry| {
+                let mut entry = entry.clone();
+                if let Some(id) = entry.get("id").and_then(Value::as_str) {
+                    if let Ok(path) = sceneworks_core::refmod::refmod_artifact_path(data_dir, id) {
+                        if let Ok(bytes) = std::fs::read(path) {
+                            entry["artifactSha256"] =
+                                json!(sceneworks_core::hashing::sha256_bytes(&bytes));
+                        }
+                    }
+                }
+                entry
+            })
+            .collect(),
+    )
+}
+
+/// Build the engine request the MiniMax-H3 arms build for `request`: the RefMod conditioning, the
+/// parsed composition on `VideoGenInput`, then the shared `take_video_request`. No provider runs.
+#[cfg(native_lane)]
+fn ref_mod_generation_request(
+    data_dir: &Path,
+    request: &VideoRequest,
+) -> WorkerResult<GenerationRequest> {
+    use crate::video_jobs::minimax_h3::{load_minimax_h3_ref_mods, minimax_h3_ref_mod_composition};
+    // The shipped H3 entries declare `limits.maxRefMods: 8`; the funnel's preflight reads it.
+    let mut admitted = request.clone();
+    admitted
+        .model_manifest_entry
+        .insert("limits".into(), json!({ "maxRefMods": 8 }));
+    crate::video_jobs::ref_mod_preflight(&admitted)?;
+    let conditioning = load_minimax_h3_ref_mods(data_dir, None, request)?;
+    let mut input = VideoGenInput {
+        engine_id: "minimax_h3",
+        width: 1344,
+        height: 768,
+        frames: 121,
+        fps: 24,
+        conditioning,
+        h3_ref_mod_composition: minimax_h3_ref_mod_composition(request)?,
+        ..Default::default()
+    };
+    Ok(take_video_request(&mut input, &CancelFlag::new()))
+}
+
+/// SW-6059: every case of the shared parity table reaches the engine request with each RefMod's
+/// options and the request-level composition exactly as authored (parsed into the engine types,
+/// nothing pre-applied), and the engine's own resolver packs the table's block count from that
+/// request. A case the engine refuses is refused before any model load.
+#[cfg(native_lane)]
+#[test]
+fn ref_mod_options_and_composition_reach_the_engine_unchanged() {
+    let table: Value = serde_json::from_str(include_str!(
+        "../../../sceneworks-options/tests/fixtures/ref_mod_composition_cases.json"
+    ))
+    .unwrap();
+    let data = tempfile::tempdir().unwrap();
+    for (id, shape) in table["geometries"].as_object().unwrap() {
+        let axis = |i: usize| shape[i].as_u64().unwrap() as usize;
+        write_shaped_test_ref_mod(data.path(), id, [axis(0), axis(1), axis(2)]);
+    }
+    for case in table["cases"].as_array().unwrap() {
+        let name = case["name"].as_str().unwrap();
+        if case["expect"]["shapeOk"] != json!(true) {
+            continue;
+        }
+        // The API pins every selection before a job exists (SW-6058); the worker reads only pins.
+        let mut extra = json!({ "refModIds": pin_selections(data.path(), &case["refModIds"]) });
+        if let Some(composition) = case.get("refModComposition") {
+            extra["refModComposition"] = composition.clone();
+        }
+        let request = minimax_h3_request("minimax_h3_ref", extra);
+        let built = ref_mod_generation_request(data.path(), &request);
+        if case["expect"]["ok"] != json!(true) {
+            let Err(WorkerError::InvalidPayload(message)) = built else {
+                panic!("{name}: the worker must refuse what the engine refuses");
+            };
+            let wanted = case["expect"]["error"].as_str().unwrap();
+            assert!(message.contains(wanted), "{name}: {message}");
+            continue;
+        }
+        let generation = built.unwrap_or_else(|error| panic!("{name}: {error}"));
+        let kept: Vec<_> = request
+            .ref_mod_ids
+            .iter()
+            .enumerate()
+            .filter(|(_, selection)| {
+                sceneworks_core::refmod::ref_mod_contributes(selection.strength)
+            })
+            .map(|(index, selection)| {
+                (
+                    selection.strength as f32,
+                    sceneworks_core::refmod::compose::entry_options(index, selection).unwrap(),
+                )
+            })
+            .collect();
+        let carried: Vec<_> = generation
+            .conditioning
+            .iter()
+            .map(|c| match c {
+                Conditioning::RefModLatent {
+                    strength, options, ..
+                } => (*strength, options.clone()),
+                other => panic!("{name}: unexpected {:?}", other.kind()),
+            })
+            .collect();
+        assert_eq!(
+            carried, kept,
+            "{name}: per-RefMod options pass through unchanged"
+        );
+        let composition = sceneworks_core::refmod::compose::request_composition(
+            request.ref_mod_composition.as_ref(),
+        )
+        .unwrap();
+        let sent = generation
+            .extensions
+            .h3
+            .as_ref()
+            .and_then(|h3| h3.refmods.clone());
+        assert_eq!(
+            sent, composition,
+            "{name}: the composition passes through unchanged"
+        );
+        let packed =
+            gen_core_h3::h3_refmod::request_refmods(&generation.conditioning, sent.as_ref())
+                .unwrap();
+        assert_eq!(
+            packed.len(),
+            case["expect"]["blocks"].as_array().unwrap().len(),
+            "{name}: the engine packs the table's blocks from this request"
+        );
+    }
+}
+
+/// SW-6059: the worker holds no composition state between jobs. Two jobs built back to back —
+/// the first with copies, an axis, a frame curve and a full composition, the second plain — each
+/// carry exactly their own settings.
+#[cfg(native_lane)]
+#[test]
+fn sequential_jobs_inherit_no_ref_mod_settings() {
+    let data = tempfile::tempdir().unwrap();
+    write_shaped_test_ref_mod(data.path(), "refmod_a", [1, 4, 4]);
+    write_shaped_test_ref_mod(data.path(), "refmod_b", [3, 4, 6]);
+    let composed = minimax_h3_request(
+        "minimax_h3_ref",
+        json!({
+            "refModIds": pin_selections(data.path(), &json!([
+                { "id": "refmod_a", "strength": 0.5, "options": { "copies": 3, "axis": { "axis": "mood", "side": "b" } } },
+                { "id": "refmod_b", "options": { "frameCurve": { "type": "perFrame", "values": [0, 0.5, 1] } } }
+            ])),
+            "refModComposition": {
+                "retention": 0.7, "axes": [{ "id": "mood", "value": 0.8 }], "scrambleSeed": 11,
+                "stepCurve": { "direction": "concept_at_end", "shape": "ease", "value": 1 }
+            }
+        }),
+    );
+    let plain = minimax_h3_request(
+        "minimax_h3_ref",
+        json!({ "refModIds": pin_selections(data.path(), &json!([{ "id": "refmod_a" }, { "id": "refmod_b" }])) }),
+    );
+    let first = ref_mod_generation_request(data.path(), &composed).unwrap();
+    let second = ref_mod_generation_request(data.path(), &plain).unwrap();
+    let again = ref_mod_generation_request(data.path(), &composed).unwrap();
+    let options = |request: &GenerationRequest| -> Vec<gen_core::refmod::RefModEntryOptions> {
+        request
+            .conditioning
+            .iter()
+            .filter_map(|c| match c {
+                Conditioning::RefModLatent { options, .. } => Some(options.clone()),
+                _ => None,
+            })
+            .collect()
+    };
+    let composition = |request: &GenerationRequest| {
+        request
+            .extensions
+            .h3
+            .as_ref()
+            .and_then(|h3| h3.refmods.clone())
+    };
+    assert_eq!(options(&first)[0].copies, 3);
+    assert!(composition(&first).is_some());
+    assert_eq!(
+        options(&second),
+        vec![gen_core::refmod::RefModEntryOptions::default(); 2],
+        "the plain job inherits no per-RefMod option"
+    );
+    assert_eq!(
+        composition(&second),
+        None,
+        "the plain job inherits no composition"
+    );
+    assert_eq!(options(&again), options(&first));
+    assert_eq!(composition(&again), composition(&first));
+}
+
+/// SW-6059: a selection pinned to an artifact renders that artifact or nothing — a RefMod whose
+/// file changed since the request was made is refused by id before any model load.
+#[cfg(native_lane)]
+#[test]
+fn a_pinned_ref_mod_artifact_must_match_its_file() {
+    let data = tempfile::tempdir().unwrap();
+    let sha = write_shaped_test_ref_mod(data.path(), "refmod_a", [1, 4, 4]);
+    let pinned = |sha: &str| {
+        minimax_h3_request(
+            "minimax_h3_ref",
+            json!({ "refModIds": [{ "id": "refmod_a", "artifactSha256": sha }] }),
+        )
+    };
+    ref_mod_generation_request(data.path(), &pinned(&sha)).expect("the pinned artifact renders");
+    let stale = "0".repeat(64);
+    let Err(WorkerError::InvalidPayload(message)) =
+        ref_mod_generation_request(data.path(), &pinned(&stale))
+    else {
+        panic!("a changed RefMod file must be refused");
+    };
+    assert!(message.contains("RefMod refmod_a"), "{message}");
+    assert!(message.contains("changed on disk"), "{message}");
+}
+
+/// SW-6059: a composition on a model that takes no RefMods is refused, never dropped.
+#[test]
+fn a_ref_mod_composition_needs_a_ref_mod_model() {
+    let request = VideoRequest::from_payload(
+        json!({
+            "model": "wan2_2_ti2v_5b", "mode": "text_to_video",
+            "refModComposition": { "retention": 0.5 },
+        })
+        .as_object()
+        .unwrap(),
+    );
+    let Err(WorkerError::InvalidPayload(message)) = crate::video_jobs::ref_mod_preflight(&request)
+    else {
+        panic!("a composition without a RefMod model must be refused");
+    };
+    assert!(message.contains("no RefMod composition"), "{message}");
 }
 
 /// SW-6058: the worker never reads a RefMod catalog. It reads exactly the artifact the API pinned
@@ -24639,7 +24924,8 @@ fn minimax_h3_guides_are_checked_with_the_engine_arithmetic() {
     assert_eq!(record.guide_frames, 22);
     assert!(record.soundtrack);
     assert_eq!(record.trimmed_head_frames, 22);
-    let resolution = minimax_h3_task(&continuation, Some(gen_core::H3Checkpoint::Base)).unwrap();
+    let resolution =
+        minimax_h3_task(&continuation, None, Some(gen_core::H3Checkpoint::Base)).unwrap();
     let mut raw = json!({});
     record_minimax_h3_composition(&mut raw, &resolution, Some(&record));
     assert_eq!(raw["minimaxH3Checkpoint"], json!("base"));

@@ -277,6 +277,12 @@ pub struct VideoJobRequest<A = Value> {
     /// validates its file before the job is queued.
     #[serde(default)]
     pub ref_mod_ids: Vec<crate::ref_mods::RefModSelection>,
+    /// The request-level RefMod composition (SW-6059): master retention, signed A/B axis values,
+    /// the deterministic scramble seed and the denoising-step curve — the engine's
+    /// `RefModComposition` wire object, typed by `sceneworks_core::refmod::compose`. Absent is the
+    /// identity composition. Admitted only by a model declaring `limits.maxRefMods`.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub ref_mod_composition: Option<Value>,
     #[serde(default = "default_requested_gpu")]
     pub requested_gpu: String,
     #[serde(default)]

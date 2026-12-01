@@ -1229,77 +1229,146 @@ pub(crate) async fn register_ref_mod_artifact(
     Ok(ref_mod_id)
 }
 
-/// Resolve every selected RefMod against the job's project library and the global one, refuse an
-/// unknown one or one whose file is missing (removed or moved), stale (changed since it was saved)
-/// or refused by the engine — before anything is queued — and PIN the verified digest onto each
-/// selection as `artifactSha256` (replacing any client-supplied value). The worker reads exactly
-/// the pinned file and never the catalog. Admission per model (`limits.maxRefMods`) and the
-/// selection shape are already enforced by the shared request validation.
+/// Resolve every selected RefMod against the job's project library and the global one
+/// ([`resolve_ref_mod_entries`]), refuse an unknown one or one whose file is missing (removed or
+/// moved), stale (changed since it was saved) or refused by the engine — before anything is queued
+/// — and PIN the verified digest onto each selection as `artifactSha256` (SW-6058). A pin the
+/// request already carries (a saved, retried or replayed request) must equal the verified digest,
+/// or the request is refused: a replay renders the artifact its record names or nothing (SW-6059).
+/// The worker reads exactly the pinned file and never the catalog.
+///
+/// SW-6059: the per-RefMod options and `refModComposition` are resolved by the engine over each
+/// file's actual geometry, so an undefined axis, a per-frame curve of the wrong length or an
+/// out-of-range copy count is refused here rather than at render. Admission per model
+/// (`limits.maxRefMods`) and the selection shape are already enforced by the shared request
+/// validation.
 pub(crate) async fn validate_video_ref_mods(
     state: &AppState,
     payload: &mut JsonObject,
 ) -> Result<(), ApiError> {
-    let selections =
-        sceneworks_core::video_request::VideoRequest::from_payload(payload).ref_mod_ids;
+    let request = sceneworks_core::video_request::VideoRequest::from_payload(payload);
+    let selections = request.ref_mod_ids;
+    let composition = request.ref_mod_composition;
+    // The composition is typed even without RefMods (it may still carry a step curve).
+    sceneworks_core::refmod::compose::request_composition(composition.as_ref())
+        .map_err(ApiError::bad_request)?;
     if selections.is_empty() {
         return Ok(());
     }
-    for selection in &selections {
-        validate_refmod_id(&selection.id)
-            .map_err(|error| ApiError::bad_request(format!("refModIds: {}", error.message)))?;
-    }
+    sceneworks_core::refmod::compose::request_entry_options(&selections)
+        .map_err(ApiError::bad_request)?;
     let project_id = payload
         .get("projectId")
         .and_then(Value::as_str)
         .map(str::to_owned);
-    let mut resolved = Vec::with_capacity(selections.len());
-    for selection in &selections {
-        resolved.push(find_ref_mod(state, &selection.id, project_id.as_deref()).await?);
-    }
-    let selections_ids = selections
-        .iter()
-        .map(|selection| selection.id.clone())
-        .collect::<Vec<_>>();
+    let resolved = resolve_ref_mod_entries(state, project_id.as_deref(), &selections).await?;
     let engine = refmod_engine(state);
+    let checked = selections.clone();
     let pins = tokio::task::spawn_blocking(move || -> Result<Vec<String>, ApiError> {
-        selections
-            .iter()
-            .zip(resolved)
-            .map(|(selection, resolved)| {
-                let Some((library, entry)) = resolved else {
-                    return Err(video_ref_mod_refusal(RefModCatalogRefusal::NotCatalogued {
-                        id: selection.id.clone(),
-                    }));
-                };
-                let loaded = load_catalogued_refmod_artifact(
-                    engine.as_ref(),
-                    &library.base_dir,
-                    &selection.id,
-                    &refmod_entry_label(&entry, &selection.id),
-                    entry.get("artifactSha256").and_then(Value::as_str),
-                )
-                .map_err(video_ref_mod_refusal)?;
-                Ok(sceneworks_core::hashing::sha256_bytes(&loaded.bytes))
-            })
-            .collect()
+        let mut pins = Vec::with_capacity(checked.len());
+        let mut geometries = Vec::with_capacity(checked.len());
+        for (selection, (library, entry)) in checked.iter().zip(resolved) {
+            // The catalog gate: installed, unchanged since cataloged, engine-valid. The loader
+            // computes the file's digest once; it is the pin.
+            let loaded = load_catalogued_refmod_artifact(
+                engine.as_ref(),
+                &library.base_dir,
+                &selection.id,
+                &refmod_entry_label(&entry, &selection.id),
+                entry.get("artifactSha256").and_then(Value::as_str),
+            )
+            .map_err(video_ref_mod_refusal)?;
+            let actual = loaded.sha256.clone().ok_or_else(|| {
+                ApiError::internal("the catalogued RefMod load returned no digest")
+            })?;
+            if let Some(pinned) = selection.artifact_sha256.as_deref() {
+                if !pinned.eq_ignore_ascii_case(&actual) {
+                    return Err(ApiError::bad_request(format!(
+                        "RefMod '{}' changed since this request was saved (it named artifact \
+                         {pinned}; the RefMod's file is now {actual}). Remove artifactSha256 to \
+                         render with the current file, or restore the original RefMod.",
+                        selection.id
+                    )));
+                }
+            }
+            geometries.push(sceneworks_core::refmod::compose::RefModGeometry::from(
+                &loaded.facts,
+            ));
+            pins.push(actual);
+        }
+        sceneworks_core::refmod::compose::resolve_ref_mods(
+            &checked,
+            &geometries,
+            composition.as_ref(),
+        )
+        .map_err(ApiError::bad_request)?;
+        Ok(pins)
     })
     .await
     .map_err(|error| ApiError::internal(error.to_string()))??;
-    let pins = selections_ids
-        .into_iter()
-        .zip(pins)
-        .collect::<std::collections::HashMap<_, _>>();
-    if let Some(entries) = payload.get_mut("refModIds").and_then(Value::as_array_mut) {
-        for entry in entries.iter_mut() {
-            let id = entry.get("id").and_then(Value::as_str).map(str::to_owned);
-            if let (Some(pin), Some(object)) =
-                (id.and_then(|id| pins.get(&id)), entry.as_object_mut())
-            {
-                object.insert("artifactSha256".to_owned(), json!(pin));
-            }
-        }
+    stamp_ref_mod_pins(payload, &selections, &pins)
+}
+
+/// Pin each selection to the artifact it resolved to, in place, matching payload entries by id:
+/// the enqueued payload (and so the job record, sidecar, history and every replay) names the exact
+/// file this request ran. Every payload entry must be one of the checked selections — an entry the
+/// tolerant typed parse dropped is refused rather than left unpinned.
+pub(crate) fn stamp_ref_mod_pins(
+    payload: &mut JsonObject,
+    selections: &[sceneworks_core::refmod::RefModSelection],
+    pins: &[String],
+) -> Result<(), ApiError> {
+    let Some(Value::Array(entries)) = payload.get_mut("refModIds") else {
+        return Ok(());
+    };
+    if entries.len() != selections.len() {
+        return Err(ApiError::bad_request(format!(
+            "refModIds has {} entries but only {} are well-formed {{ id, strength?, options?, \
+             artifactSha256? }} selections",
+            entries.len(),
+            selections.len()
+        )));
+    }
+    for entry in entries.iter_mut() {
+        let object = entry.as_object_mut().ok_or_else(|| {
+            ApiError::bad_request("refModIds entries must be { id, strength } objects")
+        })?;
+        let id = object.get("id").and_then(Value::as_str).unwrap_or_default();
+        let pin = selections
+            .iter()
+            .position(|selection| selection.id == id)
+            .and_then(|index| pins.get(index))
+            .ok_or_else(|| {
+                ApiError::bad_request(format!("refModIds entry '{id}' was not resolved"))
+            })?;
+        object.insert("artifactSha256".to_owned(), Value::String(pin.clone()));
     }
     Ok(())
+}
+
+/// THE catalog lookup for a request's RefMods — the single call site for submit, retry, duplicate
+/// and the composition preview: every selection's library and stored entry, in order, searching the
+/// job's project library first and then the global one (SW-6058 `find_ref_mod`). Unknown or
+/// invalid ids are refused by name.
+pub(crate) async fn resolve_ref_mod_entries(
+    state: &AppState,
+    project_id: Option<&str>,
+    selections: &[sceneworks_core::refmod::RefModSelection],
+) -> Result<Vec<(RefModLibrary, Value)>, ApiError> {
+    let mut resolved = Vec::with_capacity(selections.len());
+    for selection in selections {
+        validate_refmod_id(&selection.id)
+            .map_err(|error| ApiError::bad_request(format!("refModIds: {}", error.message)))?;
+        let found = find_ref_mod(state, &selection.id, project_id)
+            .await?
+            .ok_or_else(|| {
+                video_ref_mod_refusal(RefModCatalogRefusal::NotCatalogued {
+                    id: selection.id.clone(),
+                })
+            })?;
+        resolved.push(found);
+    }
+    Ok(resolved)
 }
 
 /// A submission-time catalog refusal: the request is wrong (`400`) unless no engine is linked.

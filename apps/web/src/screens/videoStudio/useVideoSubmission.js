@@ -45,6 +45,7 @@ export function useVideoSubmission({
   outgoingReferenceAssetIds,
   outgoingReferenceAudioAssetIds,
   outgoingRefModIds = [],
+  outgoingRefModComposition = null,
   // SW-6060: optional keyframes beside references on the MiniMax-H3 reference entry, an optional
   // end frame and the guide settings for a MiniMax-H3 continuation.
   h3Keyframes = false,
@@ -200,6 +201,8 @@ export function useVideoSubmission({
       // Saved MiniMax-H3 RefMods (SW-6056), gated like the audio above on the model's declared
       // `limits.maxRefMods`; the API checks each id against the catalog and validates its file.
       refModIds: outgoingRefModIds,
+      // SW-6059: the request-level RefMod composition, only when it is not the identity.
+      ...(outgoingRefModComposition ? { refModComposition: outgoingRefModComposition } : {}),
       // Bernini ads2v reference video (sc-5425).
       referenceClipAssetId: mode === "ads2v" ? referenceClipAssetId || null : null,
       personTrackId: mode === "replace_person" ? personTrackId || null : null,

@@ -486,6 +486,14 @@ pub(super) fn build_video_sidecar_parts(job_id: &str, fact: &Value) -> (Value, V
             .filter(|value| value.is_array())
             .cloned()
             .unwrap_or_else(|| json!([])),
+        // SW-6059: the request-level RefMod composition (retention, axes, scramble seed, step
+        // curve) beside the selections (whose per-RefMod options and pinned artifactSha256 ride in
+        // `refModIds`). Null when the run carried none — the identity composition.
+        "refModComposition": fact
+            .get("refModComposition")
+            .filter(|value| value.is_object())
+            .cloned()
+            .unwrap_or(Value::Null),
         "referenceClipAssetId": get("referenceClipAssetId"),
         "characterId": get("characterId"),
         "characterLookId": get("characterLookId"),

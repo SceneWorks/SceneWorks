@@ -180,7 +180,10 @@ impl MinimaxH3Composition {
             images: list_len(payload, "referenceAssetIds"),
             clips: list_len(payload, "sourceClipAssetIds"),
             audio: list_len(payload, "referenceAudioAssetIds"),
-            ref_mods: contributing_ref_mod_count(&ref_mods),
+            ref_mods: contributing_ref_mod_count(
+                &ref_mods,
+                payload.get(crate::ref_mods::REF_MOD_COMPOSITION_FIELD),
+            ),
             ref_mod_entries: ref_mods.len(),
             anchor_frames: advanced.and_then(|a| a.get("motionAnchorFrames")).cloned(),
             trim_overlap: advanced.and_then(|a| a.get("trimOverlap")).cloned(),

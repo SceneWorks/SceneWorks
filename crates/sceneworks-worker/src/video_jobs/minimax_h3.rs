@@ -1328,9 +1328,10 @@ pub(super) async fn minimax_h3_load_reference_frames(
 #[cfg(native_lane)]
 pub(super) fn minimax_h3_task(
     conditioning: &[Conditioning],
+    composition: Option<&gen_core::refmod::RefModComposition>,
     checkpoint: Option<gen_core::H3Checkpoint>,
 ) -> WorkerResult<gen_core_h3::h3_task::H3TaskResolution> {
-    gen_core_h3::h3_task::conditioning_task(conditioning, None, checkpoint)
+    gen_core_h3::h3_task::conditioning_task(conditioning, composition, checkpoint)
         .map_err(|error| WorkerError::InvalidPayload(error.to_string()))
 }
 
@@ -1765,26 +1766,43 @@ pub(super) fn minimax_h3_conditioning(
     conditioning
 }
 
-/// The selected RefMods as MiniMax-H3 conditioning (SW-6056), in request order — the PURE half of
-/// [`load_minimax_h3_ref_mods`].
+/// The selected RefMods as MiniMax-H3 conditioning (SW-6056, SW-6059), in request order — the PURE
+/// half of [`load_minimax_h3_ref_mods`].
 ///
-/// Each becomes one `Conditioning::RefModLatent` carrying the stored latent and the selection's
-/// strength. The engine packs RefMod rows after every native reference in list order, so appending
-/// these after [`minimax_h3_conditioning`]'s output matches what it packs. `options` stays the
-/// identity row (one copy, no axis, no frame curve) and the request-level composition stays unset:
-/// those controls are SW-6059's.
+/// Each becomes one `Conditioning::RefModLatent` carrying the stored latent, the selection's
+/// strength and its per-RefMod options (copies, axis membership, frame curve) exactly as the
+/// request authored them — the engine resolver composes them with the request-level composition
+/// ([`minimax_h3_ref_mod_composition`]); nothing is pre-applied here. The engine packs RefMod rows
+/// after every native reference in list order, so appending these after
+/// [`minimax_h3_conditioning`]'s output matches what it packs.
 #[cfg(native_lane)]
 pub(super) fn minimax_h3_ref_mod_conditioning(
-    ref_mods: Vec<(gen_core::refmod::RefModLatentTensor, f64)>,
+    ref_mods: Vec<(
+        gen_core::refmod::RefModLatentTensor,
+        f64,
+        gen_core::refmod::RefModEntryOptions,
+    )>,
 ) -> Vec<Conditioning> {
     ref_mods
         .into_iter()
-        .map(|(latent, strength)| Conditioning::RefModLatent {
+        .map(|(latent, strength, options)| Conditioning::RefModLatent {
             latent,
             strength: strength as f32,
-            options: gen_core::refmod::RefModEntryOptions::default(),
+            options,
         })
         .collect()
+}
+
+/// The request-level RefMod composition (SW-6059) for `H3Extension::refmods`, parsed from this
+/// job's own payload into the engine type and passed through unchanged. `None` when the request
+/// carries none (the identity composition). Pure: derived from the request alone, so no job can
+/// inherit another job's composition.
+#[cfg(native_lane)]
+pub(super) fn minimax_h3_ref_mod_composition(
+    request: &VideoRequest,
+) -> WorkerResult<Option<gen_core::refmod::RefModComposition>> {
+    sceneworks_core::refmod::compose::request_composition(request.ref_mod_composition.as_ref())
+        .map_err(WorkerError::InvalidPayload)
 }
 
 /// Load and validate every contributing RefMod the API pinned (SW-6058), then build its
@@ -1792,10 +1810,15 @@ pub(super) fn minimax_h3_ref_mod_conditioning(
 /// `artifactSha256` the API verified at submission, and the artifact is located by id in the job's
 /// project library (`<project>/refmods/<id>/<id>.safetensors`) or the global one
 /// (`<data>/refmods/<id>/<id>.safetensors`) — ids are unique across both. The file's digest must
-/// equal the pin, then the shared engine validator must accept it. A RefMod deleted, moved,
-/// changed or corrupted since submission (or a selection the API never pinned) is refused by id
-/// before any model load. A zero-strength selection is dropped here, as the engine would drop it,
-/// so the request, the partition check and the recorded task all describe the same reference set.
+/// equal the pin (the one digest the worker computes), then the shared engine validator must
+/// accept it. A RefMod deleted, moved, changed or corrupted since submission (or a selection the
+/// API never pinned) is refused by id before any model load. A zero-strength selection is dropped
+/// here, as the engine's resolver drops it first (before axes, copies and scrambling, so its
+/// absence changes no other block), so the request, the partition check and the recorded task all
+/// describe the same reference set. Each kept selection's per-RefMod options (SW-6059) ride on its
+/// conditioning unchanged, and the composition is resolved once by the engine over the loaded
+/// geometry, so a request the engine would refuse (an undefined axis, a per-frame curve of the
+/// wrong length) is refused before any model load.
 #[cfg(native_lane)]
 pub(super) fn load_minimax_h3_ref_mods(
     data_dir: &Path,
@@ -1804,17 +1827,20 @@ pub(super) fn load_minimax_h3_ref_mods(
 ) -> WorkerResult<Vec<Conditioning>> {
     let engine = sceneworks_core::refmod::linked_refmod_engine();
     let mut ref_mods = Vec::with_capacity(request.ref_mod_ids.len());
-    for selection in request
-        .ref_mod_ids
-        .iter()
-        .filter(|selection| sceneworks_core::refmod::ref_mod_contributes(selection.strength))
-    {
+    let mut kept = Vec::with_capacity(request.ref_mod_ids.len());
+    let mut geometries = Vec::with_capacity(request.ref_mod_ids.len());
+    for (index, selection) in request.ref_mod_ids.iter().enumerate() {
+        if !sceneworks_core::refmod::ref_mod_contributes(selection.strength) {
+            continue;
+        }
         let refuse = |detail: String| {
             WorkerError::InvalidPayload(format!(
                 "RefMod {}: {detail} Remove it from refModIds to render without it.",
                 selection.id
             ))
         };
+        let options = sceneworks_core::refmod::compose::entry_options(index, selection)
+            .map_err(WorkerError::InvalidPayload)?;
         let pin = selection
             .artifact_sha256
             .as_deref()
@@ -1837,8 +1863,18 @@ pub(super) fn load_minimax_h3_ref_mods(
         .map_err(|error| refuse(error.to_string()))?;
         let artifact = sceneworks_core::refmod::read_refmod_artifact(&loaded.bytes)
             .map_err(|error| refuse(format!("{error}.")))?;
-        ref_mods.push((artifact.latent, selection.strength));
+        geometries.push(sceneworks_core::refmod::compose::RefModGeometry::from(
+            &loaded.facts,
+        ));
+        kept.push(selection.clone());
+        ref_mods.push((artifact.latent, selection.strength, options));
     }
+    sceneworks_core::refmod::compose::resolve_ref_mods(
+        &kept,
+        &geometries,
+        request.ref_mod_composition.as_ref(),
+    )
+    .map_err(WorkerError::InvalidPayload)?;
     Ok(minimax_h3_ref_mod_conditioning(ref_mods))
 }
 
@@ -2104,8 +2140,12 @@ pub(super) async fn generate_minimax_h3_using(
     };
     // SW-6060: the task and checkpoint the engine will resolve, from the conditioning and the
     // entry's explicit checkpoint — refused here, before any weight is read, if the engine would.
+    // SW-6059: the request-level RefMod composition, parsed from this job's payload and handed to
+    // the engine unchanged; the task resolver counts RefMod blocks under it.
+    let ref_mod_composition = minimax_h3_ref_mod_composition(semantics)?;
     let resolution = minimax_h3_task(
         &conditioning,
+        ref_mod_composition.as_ref(),
         minimax_h3_catalog_checkpoint(&semantics.model),
     )?;
     let task = minimax_h3_task_name(resolution.task);
@@ -2184,6 +2224,7 @@ pub(super) async fn generate_minimax_h3_using(
         reference_image_short_edge,
         reference_image_resize_mode,
         h3_checkpoint: minimax_h3_catalog_checkpoint(&semantics.model),
+        h3_ref_mod_composition: ref_mod_composition,
         ..VideoGenInput::default()
     };
     let decoded = generate_video_using(
@@ -2379,8 +2420,12 @@ pub(super) async fn generate_candle_minimax_h3_using(
     // The historical 124-frame catalog peak cannot price a different request or streamed plan.
     // SW-6060: the task and checkpoint the engine will resolve, from the conditioning and the
     // entry's explicit checkpoint — refused here, before any weight is read, if the engine would.
+    // SW-6059: the request-level RefMod composition, parsed from this job's payload and handed to
+    // the engine unchanged; the task resolver counts RefMod blocks under it.
+    let ref_mod_composition = minimax_h3_ref_mod_composition(semantics)?;
     let resolution = minimax_h3_task(
         &conditioning,
+        ref_mod_composition.as_ref(),
         minimax_h3_catalog_checkpoint(&semantics.model),
     )?;
     let task = minimax_h3_task_name(resolution.task);
@@ -2433,6 +2478,7 @@ pub(super) async fn generate_candle_minimax_h3_using(
         reference_image_short_edge,
         reference_image_resize_mode,
         h3_checkpoint: minimax_h3_catalog_checkpoint(&semantics.model),
+        h3_ref_mod_composition: ref_mod_composition,
         offload_policy: OffloadPolicy::Sequential,
         ..VideoGenInput::default()
     };

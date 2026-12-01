@@ -1604,6 +1604,11 @@ pub(super) struct VideoGenInput {
     /// (`minimax_h3` -> Base, `minimax_h3_ref` -> Reference) so the engine no longer derives it from
     /// the conditioning. `None` for every other family and for imported checkpoints.
     pub(super) h3_checkpoint: Option<gen_core::H3Checkpoint>,
+    /// MiniMax-H3's request-level RefMod composition (SW-6059: retention, A/B axis values, scramble
+    /// seed, denoising-step curve), parsed from this job's own payload and passed to
+    /// `H3Extension::refmods` unchanged. `None` = the identity composition. Per-RefMod options ride
+    /// on each `Conditioning::RefModLatent` in `conditioning`.
+    pub(super) h3_ref_mod_composition: Option<gen_core::refmod::RefModComposition>,
     /// Stage the tier's alternate diffusion decoder instead of the default Conv VAE.
     pub(super) use_diffusion_decoder: bool,
     pub(super) steps: Option<u32>,
@@ -1741,6 +1746,7 @@ impl Default for VideoGenInput {
             reference_image_short_edge: None,
             reference_image_resize_mode: None,
             h3_checkpoint: None,
+            h3_ref_mod_composition: None,
             use_diffusion_decoder: false,
             steps: None,
             guidance: None,
@@ -2454,10 +2460,12 @@ pub(super) fn take_video_request(
         ..Default::default()
     };
     let veda = input.veda.take();
+    let ref_mod_composition = input.h3_ref_mod_composition.take();
     if veda.is_some()
         || input.reference_image_short_edge.is_some()
         || input.reference_image_resize_mode.is_some()
         || input.h3_checkpoint.is_some()
+        || ref_mod_composition.is_some()
     {
         let h3 = req.extensions.h3_mut();
         h3.veda = veda;
@@ -2469,6 +2477,8 @@ pub(super) fn take_video_request(
         h3.reference_image_resize_mode = input.reference_image_resize_mode;
         // SW-6060: the engine takes the checkpoint from here; `None` keeps it derived.
         h3.checkpoint = input.h3_checkpoint;
+        // SW-6059: the request-level RefMod composition, exactly as the job authored it.
+        h3.refmods = ref_mod_composition;
     }
     if input.auto_duration.is_some()
         || input.temporal_upsample_rounds.is_some()
@@ -2752,6 +2762,7 @@ fn video_stall_timeout(input: &VideoGenInput) -> WorkerResult<VideoStallTimeoutP
             conditioning: &input.conditioning,
             reference_image_short_edge: input.reference_image_short_edge,
             reference_image_resize_mode: input.reference_image_resize_mode,
+            refmods: input.h3_ref_mod_composition.as_ref(),
         },
     ))
 }

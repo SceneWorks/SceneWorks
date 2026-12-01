@@ -15,6 +15,20 @@ pub use acceptance_progress::{
 };
 
 pub use gen_core;
+
+/// SW-6059: the MiniMax-H3 RefMod conditioning and composition the worker builds for a queued
+/// video job payload (its pinned RefMods read from `project_path`'s library or `data_dir`'s).
+pub fn minimax_h3_ref_mod_engine_parts(
+    data_dir: &std::path::Path,
+    project_path: Option<&std::path::Path>,
+    payload: &JsonObject,
+) -> WorkerResult<(
+    Vec<gen_core::Conditioning>,
+    Option<gen_core::refmod::RefModComposition>,
+)> {
+    let request = sceneworks_core::video_request::VideoRequest::from_payload(payload);
+    crate::video_jobs::minimax_h3_ref_mod_engine_parts(data_dir, project_path, &request)
+}
 pub use gen_core_moss_image;
 pub use gen_core_telemetry::host_process_rss_bytes;
 pub use gen_core_testkit::moss_training_probe::{EvaluationManifest, TrainingProbe};

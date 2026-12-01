@@ -368,7 +368,12 @@ pub struct VideoRequest {
     /// already resolved every id against the RefMod catalog and validated its artifact; the worker
     /// resolves each id to `<data>/refmods/<id>/<id>.safetensors` (`crate::refmod`) and maps it to
     /// RefMod latent conditioning. Admitted only by a model declaring `limits.maxRefMods`.
+    /// Each selection carries its per-RefMod composition options and, once the API resolved it,
+    /// the pinned `artifactSha256` (SW-6059).
     pub ref_mod_ids: Vec<RefModSelection>,
+    /// The request-level RefMod composition as authored (`refModComposition`, SW-6059), typed by
+    /// [`crate::refmod::compose::request_composition`]. `None` is the identity composition.
+    pub ref_mod_composition: Option<JsonObject>,
     /// Bound only by the worker after the source guard verifies its private dispatch clone.
     pub portable_aux: PortableAuxBindings,
     /// Effective advanced controls from the shared static resolver. The legacy parser leaves
@@ -514,6 +519,10 @@ impl VideoRequest {
             reference_clip_asset_id: optional_id(payload, "referenceClipAssetId"),
             reference_audio_asset_ids: string_list(payload, "referenceAudioAssetIds"),
             ref_mod_ids: ref_mod_selections(payload),
+            ref_mod_composition: payload
+                .get(sceneworks_options::ref_mods::REF_MOD_COMPOSITION_FIELD)
+                .and_then(Value::as_object)
+                .cloned(),
             portable_aux: PortableAuxBindings::default(),
             options: None,
             advanced: object_or_empty(payload, "advanced"),
@@ -572,7 +581,13 @@ impl VideoRequest {
             images: self.reference_asset_ids.len(),
             clips: self.source_clip_asset_ids.len(),
             audio: self.reference_audio_asset_ids.len(),
-            ref_mods: crate::refmod::contributing_ref_mod_count(&self.ref_mod_ids),
+            ref_mods: crate::refmod::contributing_ref_mod_count(
+                &self.ref_mod_ids,
+                self.ref_mod_composition
+                    .as_ref()
+                    .map(|composition| Value::Object(composition.clone()))
+                    .as_ref(),
+            ),
             ref_mod_entries: self.ref_mod_ids.len(),
             anchor_frames: options
                 .motion_anchor_frames
@@ -3773,20 +3788,39 @@ mod tests {
         assert_eq!(
             request.ref_mod_ids,
             vec![
-                RefModSelection {
-                    artifact_sha256: None,
-                    id: "refmod_b".to_owned(),
-                    strength: 0.25
-                },
-                RefModSelection {
-                    artifact_sha256: None,
-                    id: "refmod_a".to_owned(),
-                    strength: 1.0
-                },
+                RefModSelection::new("refmod_b", 0.25),
+                RefModSelection::new("refmod_a", 1.0),
             ]
         );
+        assert_eq!(request.ref_mod_composition, None);
         let bare = VideoRequest::from_payload(json!({}).as_object().unwrap());
         assert!(bare.ref_mod_ids.is_empty());
+        // SW-6059: per-RefMod options, the pinned artifact and the request-level composition
+        // arrive exactly as authored.
+        let composed = VideoRequest::from_payload(
+            json!({
+                "refModIds": [{
+                    "id": "refmod_a", "strength": 0.5,
+                    "options": {"copies": 3, "frameCurve": {"type": "perFrame", "values": [1, 0.5]}},
+                    "artifactSha256": "0".repeat(64)
+                }],
+                "refModComposition": {"retention": 0.4, "scrambleSeed": 7}
+            })
+            .as_object()
+            .unwrap(),
+        );
+        assert_eq!(
+            composed.ref_mod_ids[0].options.as_ref().unwrap()["copies"],
+            json!(3)
+        );
+        assert_eq!(
+            composed.ref_mod_ids[0].artifact_sha256.as_deref(),
+            Some("0".repeat(64).as_str())
+        );
+        assert_eq!(
+            Value::Object(composed.ref_mod_composition.unwrap()),
+            json!({"retention": 0.4, "scrambleSeed": 7})
+        );
     }
 
     #[test]

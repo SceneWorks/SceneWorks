@@ -808,12 +808,26 @@ async fn project_libraries_are_separate_and_resolve_with_the_global_one() {
     )
     .await;
     assert_eq!(status, StatusCode::OK, "{renamed}");
-    // A video job in the project resolves the project RefMod and the global one and pins both,
-    // replacing any client-supplied digest with the verified one.
-    let (status, job) = submit_video(
+    // A pin a request already carries must be the verified digest (SW-6059): a saved or replayed
+    // request renders the artifact it named or nothing — never another file under the same id.
+    let (status, refused) = submit_video(
         &fixture,
         "minimax_h3_ref",
         json!([{"id": id}, {"id": global_id, "artifactSha256": "0".repeat(64)}]),
+    )
+    .await;
+    assert_eq!(status, StatusCode::BAD_REQUEST, "{refused}");
+    assert!(
+        refused
+            .to_string()
+            .contains("changed since this request was saved"),
+        "{refused}"
+    );
+    // A video job in the project resolves the project RefMod and the global one and pins both.
+    let (status, job) = submit_video(
+        &fixture,
+        "minimax_h3_ref",
+        json!([{"id": id}, {"id": global_id}]),
     )
     .await;
     assert_eq!(status, StatusCode::CREATED, "{job}");
@@ -1112,4 +1126,116 @@ async fn relink_refreshes_the_metadata_the_file_declares() {
     assert_eq!(relinked["modeAlias"], "full");
     assert_eq!(relinked["promptHint"], "clothing: a red wool coat");
     assert_eq!(relinked["installState"], "installed");
+}
+
+/// SW-6058 x SW-6059: a project-scoped RefMod selected with a composition, end to end without a
+/// model — the draft resolver prices it from the project library (copies included), submission
+/// resolves and pins it, and the worker loads exactly that pinned file from the project library
+/// with the per-RefMod options and composition passed through unchanged.
+#[tokio::test]
+async fn a_project_ref_mod_with_a_composition_is_priced_pinned_and_loaded_from_its_project() {
+    let fixture = portable_fixture().await;
+    let project = fixture.project_id.clone();
+    let (status, body) = upload_to(
+        &fixture,
+        Some(&project),
+        "adele.safetensors",
+        &community_refmod(ADELE),
+    )
+    .await;
+    assert_eq!(status, StatusCode::CREATED, "{body}");
+    let entry = body["imported"][0].clone();
+    let id = entry["id"].as_str().unwrap().to_owned();
+    let tokens = entry["tokenCount"]
+        .as_u64()
+        .expect("an imported RefMod records its tokens");
+    let selections = json!([{"id": id, "strength": 0.8, "options": {"copies": 2}}]);
+    let composition = json!({"retention": 0.5, "axes": [{"id": "mood", "value": 0.25}]});
+
+    // Preview: priced from the project library (the global library alone does not list it).
+    let (status, preview) = compose(
+        &fixture,
+        json!({"projectId": project, "refModIds": selections, "refModComposition": composition}),
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK, "{preview}");
+    assert_eq!(preview["refModTokens"].as_u64(), Some(2 * tokens));
+    assert_eq!(preview["blocks"].as_array().unwrap().len(), 2);
+    let (status, _) = compose(&fixture, json!({"refModIds": selections})).await;
+    assert_eq!(
+        status,
+        StatusCode::BAD_REQUEST,
+        "a project RefMod needs its project"
+    );
+
+    // Submit: resolved in the project library and pinned to its file.
+    let (status, job) = request(
+        fixture.app.clone(),
+        "POST",
+        "/api/v1/video/jobs",
+        json!({
+            "projectId": project, "model": "minimax_h3_ref", "mode": "reference_to_video",
+            "prompt": "rain", "refModIds": selections, "refModComposition": composition,
+        }),
+    )
+    .await;
+    assert_eq!(status, StatusCode::CREATED, "{job}");
+    let project_root = std::path::PathBuf::from(
+        fixture
+            .state
+            .project_store
+            .get_project(&project)
+            .unwrap()
+            .path,
+    );
+    let project_sha =
+        sceneworks_core::hashing::sha256_file(&refmod_artifact_path(&project_root, &id).unwrap())
+            .unwrap();
+    assert_eq!(
+        job["payload"]["refModIds"][0]["artifactSha256"],
+        project_sha
+    );
+    assert_eq!(job["payload"]["refModComposition"], composition);
+
+    // Worker: the queued payload's RefMod read from the project library by its pin.
+    #[cfg(any(
+        target_os = "macos",
+        all(not(target_os = "macos"), feature = "backend-candle")
+    ))]
+    {
+        let stored = fixture
+            .state
+            .jobs_store
+            .get_job(job["id"].as_str().unwrap())
+            .unwrap();
+        let mut payload = stored.payload.clone();
+        // The worker's funnel reads the model's declared cap from the resolved entry.
+        payload
+            .entry("modelManifestEntry")
+            .or_insert_with(|| json!({"limits": {"maxRefMods": 8}}));
+        let (conditioning, sent) =
+            sceneworks_worker::test_support::minimax_h3_ref_mod_engine_parts(
+                &fixture.state.settings.data_dir,
+                Some(&project_root),
+                &payload,
+            )
+            .unwrap();
+        let [sceneworks_worker::test_support::gen_core::Conditioning::RefModLatent {
+            strength,
+            options,
+            ..
+        }] = conditioning.as_slice()
+        else {
+            panic!("one RefMod conditioning");
+        };
+        assert_eq!(*strength, 0.8);
+        assert_eq!(options.copies, 2);
+        let sent = sent.expect("the composition rides to the engine");
+        assert_eq!(sent.retention, 0.5);
+        assert_eq!(sent.axes.len(), 1);
+        // The global library holds no such file: the project library is what was read.
+        assert!(!refmod_artifact_path(&fixture.state.settings.data_dir, &id)
+            .unwrap()
+            .exists());
+    }
 }

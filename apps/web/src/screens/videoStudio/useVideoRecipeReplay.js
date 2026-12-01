@@ -9,6 +9,7 @@ import { finiteRecipeNumber, recipeLoraSelection, recipeRequestedResolution } fr
 import { restoreVedaSettings } from "../../vedaControls.js";
 import { lossyAttentionFromRecipe } from "../../lossyAttention.js";
 import { maxRefModsForModel, normalizeRefModSelections } from "../../videoModelLimits.js";
+import { normalizeRefModComposition } from "../../refModComposition.js";
 import { MINIMAX_H3_CONTINUATION_DEFAULT_ANCHOR_FRAMES } from "../../minimaxH3Composition.js";
 
 // Extracted from VideoStudio along its existing concern boundary.
@@ -71,6 +72,7 @@ export function useVideoRecipeReplay({
   setReferenceAssetIds,
   setReferenceAudioAssetIds,
   setRefModSelections,
+  setRefModComposition,
   setH3AnchorFrames,
   setH3TrimOverlap,
   setReferenceClipAssetId,
@@ -256,6 +258,9 @@ export function useVideoRecipeReplay({
         recipeVideoModel ? maxRefModsForModel(recipeVideoModel) : Infinity,
       ),
     );
+    // SW-6059: the recipe's composition (retention, axes, scramble seed, step curve). The
+    // per-RefMod options and the pinned artifact identities ride in `refModIds` above.
+    setRefModComposition?.(normalizeRefModComposition(settings.refModComposition));
     // SW-6060: a MiniMax-H3 continuation's guide length and overlap trim ride `advanced`.
     setH3AnchorFrames?.(
       Number.isInteger(rawSettings.motionAnchorFrames) && rawSettings.motionAnchorFrames > 0
