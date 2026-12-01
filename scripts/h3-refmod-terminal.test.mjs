@@ -4,7 +4,7 @@ import { mkdir, mkdtemp, readFile, readdir, rm, writeFile } from "node:fs/promis
 import { tmpdir } from "node:os";
 import path from "node:path";
 import test from "node:test";
-import { assertEvidenceIsPrivate, campaign, fillComfyWorkflow, installAdapters, latentDistance, legacyFixtures, malformedFixtures, preflight, projectFile, readAssetConfig, readLatent, readLoraFile, safetensorsBytes, summarize, treeOf } from "./h3-refmod-terminal.mjs";
+import { OwnedApp, assertEvidenceIsPrivate, campaign, fillComfyWorkflow, installAdapters, latentDistance, legacyFixtures, malformedFixtures, preflight, projectFile, readAssetConfig, readLatent, readLoraFile, safetensorsBytes, summarize, treeOf } from "./h3-refmod-terminal.mjs";
 import { ACCEPTANCE_TESTS, BACKENDS, DEFAULT_THRESHOLDS, assertPins, buildCasePlan, buildComfyPlan, faceVerdict, normalizeOptions, parseSelection, resolveCaptures, validateDispatch, validatePlan, verdict } from "./h3-refmod-terminal-plan.mjs";
 import { sha256 } from "./lib/file-sha256.mjs";
 
@@ -219,41 +219,67 @@ const LORA_KEY = "celshading";
 const loraBytes = () => safetensorsBytes({ meta: { name: "lora" }, dtype: "F16", shape: [16, 4], extraTensors: { "lora_unet_blocks_30_mlp_fc1.lora_up.weight": Buffer.alloc(8) } });
 
 /**
- * The fake App: the production routes the installer calls, answering from a mutable catalog.
- * `importReply` / `downloadReply` override the route's answer; jobs end as `importJobStatus` /
- * `downloadJobStatus`.
+ * The fake App: the production routes the installer calls, answering as the real server does. An
+ * import or download answers 201 with a queued job snapshot; the job then walks its status script
+ * one step per `GET /api/v1/jobs/:id`, and only on `completed` does the catalog row appear or flip
+ * to installed, carrying what the server records (the declared family, the installed file's
+ * sha256). `terminal` is the REAL shared helper (OwnedApp.prototype.terminal) over a simulated
+ * clock, so terminal states and the timeout are the driver's own. Overrides: `importReply` /
+ * `downloadReply` replace a route's answer, `importScript` / `downloadScript` the job's statuses.
  */
 class FakeApp {
-  constructor({ catalog = [], importReply, importJobStatus = "completed", downloadReply, downloadJobStatus = "completed" } = {}) {
-    Object.assign(this, { catalog: structuredClone(catalog), importReply, importJobStatus, downloadReply, downloadJobStatus, calls: [], jobs: {}, workerId: "fake", epoch: 1 });
+  constructor({ catalog = [], importReply, importScript = ["running", "completed"], downloadReply, downloadScript = ["running", "completed"] } = {}) {
+    Object.assign(this, { catalog: structuredClone(catalog), importReply, importScript, downloadReply, downloadScript, calls: [], jobs: {}, clock: 0, workerId: "fake", epoch: 1 });
+  }
+  queue(id, payload, script, onComplete) {
+    this.jobs[id] = { snapshot: { id, status: "queued", payload, error: null }, script: [...script], onComplete };
+    return { status: 201, value: structuredClone(this.jobs[id].snapshot) };
   }
   async call(method, route, body) {
     this.calls.push({ method, route, body });
-    if (method === "GET" && route === "/api/v1/loras") return { status: 200, value: this.catalog };
+    if (method === "GET" && route === "/api/v1/loras") return { status: 200, value: structuredClone(this.catalog) };
+    const job = route.match(/^\/api\/v1\/jobs\/([^/?]+)$/);
+    if (method === "GET" && job) {
+      const entry = this.jobs[decodeURIComponent(job[1])];
+      if (!entry) return { status: 404, value: { detail: "Job not found" } };
+      if (entry.script.length) {
+        entry.snapshot.status = entry.script.shift();
+        if (entry.snapshot.status === "completed") entry.onComplete?.();
+        if (["failed", "interrupted"].includes(entry.snapshot.status)) entry.snapshot.error = entry.snapshot.status === "failed" ? "LoRA import failed." : "worker stopped";
+      }
+      return { status: 200, value: structuredClone(entry.snapshot) };
+    }
     if (method === "POST" && route === "/api/v1/loras/import") {
       if (this.importReply) return this.importReply;
-      const loraId = `minimax-h3_${body.get("name").replace(/\W+/g, "_")}`;
-      this.jobs.imp = { id: "imp", status: this.importJobStatus, payload: { loraId }, error: this.importJobStatus === "completed" ? null : "Unsupported MiniMax-H3 adapter namespace or layout" };
-      if (this.importJobStatus === "completed") this.catalog.push({ id: loraId, family: body.get("family"), installState: "installed", sha256: "d".repeat(64) });
-      return { status: 201, value: { id: "imp", payload: { loraId } } };
+      const file = body.get("file"), bytes = Buffer.from(await file.arrayBuffer());
+      const family = body.get("family"), name = body.get("name");
+      const loraId = `${family.replace(/-/g, "_")}_${name.toLowerCase().replace(/[^a-z0-9]+/g, "_")}`;
+      return this.queue("imp", { loraId, name, family, scope: body.get("scope") }, this.importScript, () => this.catalog.push({ id: loraId, name, family, scope: body.get("scope"), files: [file.name], installState: "installed", sha256: sha256(bytes) }));
     }
     const download = route.match(/^\/api\/v1\/loras\/([^/]+)\/download$/);
     if (method === "POST" && download) {
       if (this.downloadReply) return this.downloadReply;
-      this.jobs.dl = { id: "dl", status: this.downloadJobStatus, error: this.downloadJobStatus === "completed" ? null : "HF fetch failed" };
-      if (this.downloadJobStatus === "completed") this.catalog.find((r) => r.id === decodeURIComponent(download[1])).installState = "installed";
-      return { status: 201, value: { id: "dl" } };
+      const id = decodeURIComponent(download[1]);
+      return this.queue("dl", { loraId: id }, this.downloadScript, () => { this.catalog.find((r) => r.id === id).installState = "installed"; });
     }
     return { status: 404, value: { detail: `fake app: no route ${method} ${route}` } };
   }
   async must(method, route, body) { const r = await this.call(method, route, body); assert.ok(r.status < 300, `${route} ${r.status}`); return r.value; }
-  async terminal(id) { return this.jobs[id]; }
+  /** OwnedApp.waitFor on a simulated clock: each poll costs the real 2 s interval, without sleeping. */
+  async waitFor(fn, seconds, label) {
+    for (const end = this.clock + seconds; this.clock < end; this.clock += 2) {
+      const value = await fn().catch(() => false);
+      if (value) return value;
+    }
+    throw new Error(`${label} timed out after ${seconds} s`);
+  }
+  terminal(id, seconds) { return OwnedApp.prototype.terminal.call(this, id, seconds); }
   async build() { return { fake: true }; }
   async start() {}
   async stop() {}
   renders() { return this.calls.filter((c) => c.route.includes("/video/") || c.route.includes("/ref-mods") || c.route.includes("/projects")); }
 }
-const turboRow = (installState) => ({ id: TURBO, family: "minimax-h3", installState, modelIds: ["minimax_h3_ref"] });
+const turboRow = (installState, family = "minimax-h3") => ({ id: TURBO, family, installState, modelIds: ["minimax_h3_ref"] });
 
 /** A private config with a lora_files entry next to the asset root, plus the LoRA file itself. */
 async function loraSetup(bytes = loraBytes()) {
@@ -296,9 +322,10 @@ test("install success: the LoRA file imports through the upload route as minimax
   assert.equal(upload.body.get("scope"), "global");
   assert.equal(upload.body.get("file").name, `${LORA_KEY}.safetensors`, "uploaded under a neutral name");
   assert.equal(out.lora.status, "installed");
-  assert.equal(out.lora.id, "minimax-h3_sw6062_celshading", "the id the app returned");
+  assert.equal(out.lora.id, "minimax_h3_sw6062_celshading", "the id the app returned");
   assert.equal(out.lora.sha256, sha256(loraBytes()));
-  assert.equal(out.lora.family, "minimax-h3");
+  assert.deepEqual({ family: out.lora.family, install_state: out.lora.install_state, catalog_sha256: out.lora.catalog_sha256, job_id: out.lora.job_id }, { family: "minimax-h3", install_state: "installed", catalog_sha256: sha256(loraBytes()), job_id: "imp" }, "what the catalog recorded after the job completed");
+  assert.ok(app.calls.some((c) => c.route === "/api/v1/jobs/imp"), "the driver waited on the import job");
   assert.deepEqual({ source: out.turbo.source, status: out.turbo.status }, { source: "model_library", status: "installed" });
   assert.ok(!app.calls.some((c) => c.route.endsWith("/download")), "a turbo already in the model library is not downloaded");
   const text = JSON.stringify(out);
@@ -333,8 +360,9 @@ test("rejected import validation fails the install with the product's reason, at
   await assert.rejects(installAdapters(refused, inputs, out), /file_key "celshading": the product refused the import as a minimax-h3 LoRA \(HTTP 400\): LoRA file appears to be a wan model/);
   assert.deepEqual({ status: out.lora.status, http_status: out.lora.http_status, sha256: out.lora.sha256 }, { status: "rejected", http_status: 400, sha256: sha256(loraBytes()) });
   assert.equal(out.turbo, undefined, "nothing after a refused import is attempted");
-  const failedJob = new FakeApp({ catalog: [turboRow("installed")], importJobStatus: "failed" });
-  await assert.rejects(installAdapters(failedJob, inputs, {}), /import job imp ended failed: Unsupported MiniMax-H3 adapter namespace/);
+  const failedJob = new FakeApp({ catalog: [turboRow("installed")], importScript: ["running", "failed"] });
+  await assert.rejects(installAdapters(failedJob, inputs, {}), /import job imp ended failed: LoRA import failed\./);
+  assert.ok(!failedJob.catalog.some((r) => r.id.startsWith("minimax_h3_sw6062")), "a failed import leaves no catalog entry");
   await s.cleanup();
 });
 
@@ -348,7 +376,7 @@ test("turbo: a builtin without weights is fetched by the product's download; a r
   const raced = await installAdapters(new FakeApp({ catalog: [turboRow("missing")], downloadReply: { status: 400, value: { detail: "LoRA is already installed", code: "lora_already_installed" } } }), inputs).catch((e) => e);
   assert.ok(raced instanceof Error && /is missing after the product's download/.test(raced.message), "an already-installed answer is re-checked against the catalog");
   await assert.rejects(installAdapters(new FakeApp({ catalog: [turboRow("missing")], downloadReply: { status: 403, value: { detail: "requires accepting its license" } } }), inputs), /request.turbo.id "minimax_h3_ref2v_turbo_4step" is not installed and the product refused its download \(HTTP 403\): requires accepting its license/);
-  await assert.rejects(installAdapters(new FakeApp({ catalog: [turboRow("missing")], downloadJobStatus: "failed" }), inputs), /download job dl ended failed: HF fetch failed/);
+  await assert.rejects(installAdapters(new FakeApp({ catalog: [turboRow("missing")], downloadScript: ["running", "failed"] }), inputs), /download job dl ended failed: LoRA import failed\./);
   await assert.rejects(installAdapters(new FakeApp({ catalog: [] }), inputs), /not in the fresh app's LoRA catalog/);
   await assert.rejects(installAdapters(new FakeApp({ catalog: [] }), await loraInputs(null, { lora: { id: "my_user_lora" } })), /request.lora.id "my_user_lora" is not in the fresh app's LoRA catalog .* request.lora.file_key/);
 });
@@ -368,4 +396,59 @@ test("the campaign installs adapters before any case and stops with no render wh
   assert.ok(receipt.cases.every((c) => c.status === "pending" || c.status === "not_run"));
   for (const f of await readdir(evidence)) assert.ok(!(await readFile(path.join(evidence, f), "utf8")).includes(s.dir), `${f} leaks the LoRA file's location`);
   await Promise.all([rm(evidence, { recursive: true }), rm(work, { recursive: true }), s.cleanup()]);
+});
+
+test("the evidence check catches a Windows path in its JSON-escaped spelling", async () => {
+  const dir = await mkdtemp(path.join(tmpdir(), "sw6062-ev-"));
+  const windows = "C:\\sw\\x.safetensors";
+  await writeFile(path.join(dir, "receipt.json"), JSON.stringify({ error: `could not read ${windows}` }));
+  assert.ok(!(await readFile(path.join(dir, "receipt.json"), "utf8")).includes(windows), "the raw spelling is not in the JSON");
+  await assert.rejects(assertEvidenceIsPrivate(dir, [windows]), /private value/);
+  await writeFile(path.join(dir, "receipt.json"), `plain ${windows}`);
+  await assert.rejects(assertEvidenceIsPrivate(dir, [windows]), /private value/, "the raw spelling is still caught");
+  await writeFile(path.join(dir, "receipt.json"), JSON.stringify({ file_key: "celshading" }));
+  await assertEvidenceIsPrivate(dir, [windows]);
+  await rm(dir, { recursive: true });
+});
+
+test("an accepted import or download without a job id fails at once instead of waiting out the timeout", async () => {
+  const s = await loraSetup();
+  const imported = new FakeApp({ catalog: [turboRow("installed")], importReply: { status: 201, value: { status: "queued" } } });
+  await assert.rejects(installAdapters(imported, await loraInputs(s.file)), /import was accepted \(HTTP 201\) but the product named no job id/);
+  assert.equal(imported.clock, 0, "no polling happened");
+  const downloaded = new FakeApp({ catalog: [turboRow("missing")], downloadReply: { status: 201, value: { id: null } } });
+  const out = {};
+  await assert.rejects(installAdapters(downloaded, await loraInputs(null, { turbo: { id: TURBO, steps: 4 } }), out), /request.turbo.id "minimax_h3_ref2v_turbo_4step": the download was accepted \(HTTP 201\) but the product named no job id/);
+  assert.equal(out.turbo.status, "failed");
+  assert.equal(downloaded.clock, 0);
+  await s.cleanup();
+});
+
+test("an interrupted install job is terminal in the shared helper; a job that never ends times out", async () => {
+  const s = await loraSetup();
+  const inputs = await loraInputs(s.file);
+  const interrupted = new FakeApp({ catalog: [turboRow("installed")], importScript: ["running", "interrupted", "running"] });
+  const out = {};
+  await assert.rejects(installAdapters(interrupted, inputs, out), /import job imp ended interrupted: worker stopped/);
+  assert.equal(interrupted.clock, 2, "the second poll saw `interrupted` and stopped waiting");
+  assert.deepEqual({ status: out.lora.status, job_status: out.lora.job_status }, { status: "rejected", job_status: "interrupted" });
+  const stuck = new FakeApp({ catalog: [turboRow("installed")], importScript: Array(10_000).fill("running") });
+  await assert.rejects(installAdapters(stuck, inputs), /job imp timed out after 1800 s/);
+  assert.equal(stuck.clock, 1800, "the wait is bounded by the import's 1800 s");
+  const slowDownload = new FakeApp({ catalog: [turboRow("missing")], downloadScript: Array(10_000).fill("running") });
+  await assert.rejects(installAdapters(slowDownload, await loraInputs(null, { turbo: { id: TURBO, steps: 4 } })), /job dl timed out after 10800 s/);
+  await s.cleanup();
+});
+
+test("a catalog adapter of another family is refused before any download or render", async () => {
+  const inputs = await loraInputs(null, { turbo: { id: TURBO, steps: 4 } });
+  for (const [family, label] of [["wan", "wan"], [null, "family-less"]]) {
+    const app = new FakeApp({ catalog: [turboRow("missing", family)] });
+    const out = {};
+    await assert.rejects(installAdapters(app, inputs, out), new RegExp(`request.turbo.id "${TURBO}" is a ${label} LoRA in the catalog, not minimax-h3`));
+    assert.equal(out.turbo.status, "wrong_family");
+    assert.ok(!app.calls.some((c) => c.route.endsWith("/download")), "no download of a wrong-family adapter");
+  }
+  const spelled = await installAdapters(new FakeApp({ catalog: [turboRow("installed", "MiniMax_H3")] }), inputs);
+  assert.equal(spelled.turbo.status, "installed", "family spellings canonicalize as the product's do");
 });

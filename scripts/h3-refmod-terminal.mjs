@@ -39,6 +39,8 @@ const execFile = promisify(execFileCallback);
 const ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "..");
 export const FIXTURES = path.join(ROOT, "tests", "fixtures", "h3-refmod-acceptance");
 const PORT = 17962;
+// contracts.rs JobStatus: the states a job never leaves (`interrupted` included: retry makes a new job).
+export const TERMINAL_JOB_STATUSES = Object.freeze(["completed", "failed", "canceled", "interrupted"]);
 const MEDIA_EXT = /\.(png|jpe?g|gif|webp|mp4|mov|webm|wav|mp3|safetensors)$/i;
 const expandHome = (p) => (p && p.startsWith("~/") ? path.join(os.homedir(), p.slice(2)) : p);
 
@@ -158,6 +160,12 @@ async function saveJson(file, value) {
   await rename(tmp, file);
 }
 
+/**
+ * Every spelling a private value can take in the evidence: as is, and JSON-escaped (a Windows path's
+ * backslashes are doubled inside a JSON string, so the raw spelling never matches it there).
+ */
+export const privateSpellings = (secret) => [...new Set([secret, JSON.stringify(secret).slice(1, -1)])];
+
 /** Refuse media/tensors, real person keys and the private asset location in the uploaded evidence. */
 export async function assertEvidenceIsPrivate(dir, secrets = []) {
   const files = (await readdir(dir, { withFileTypes: true })).filter((e) => e.isFile()).map((e) => path.join(dir, e.name));
@@ -165,8 +173,8 @@ export async function assertEvidenceIsPrivate(dir, secrets = []) {
   assert.deepEqual(media, [], `evidence directory must hold no media or tensors: ${media.map((f) => path.basename(f)).join(", ")}`);
   for (const file of files) {
     const text = await readFile(file, "utf8");
-    const leaked = secrets.filter((s) => text.includes(s));
-    assert.equal(leaked.length, 0, `${path.basename(file)} carries a private value (a real person key or the asset location)`);
+    const leaked = secrets.filter((s) => privateSpellings(s).some((spelling) => text.includes(spelling)));
+    assert.equal(leaked.length, 0, `${path.basename(file)} carries a private value (a real person key, the asset location or a LoRA file location)`);
   }
 }
 
@@ -291,7 +299,7 @@ export class OwnedApp {
     throw new Error(`${label} timed out after ${seconds} s`);
   }
   async terminal(id, seconds = 6 * 3600) {
-    return this.waitFor(async () => { const job = await this.must("GET", `/api/v1/jobs/${encodeURIComponent(id)}`); return ["completed", "failed", "canceled"].includes(job.status) && job; }, seconds, `job ${id}`);
+    return this.waitFor(async () => { const job = await this.must("GET", `/api/v1/jobs/${encodeURIComponent(id)}`); return TERMINAL_JOB_STATUSES.includes(job.status) && job; }, seconds, `job ${id}`);
   }
   async waitJob(id, { seconds = 6 * 3600, accept = ["completed"] } = {}) {
     const job = await this.terminal(id, seconds);
@@ -354,6 +362,10 @@ async function importLoraFile(app, file, record, readFileImpl) {
     throw new Error(`request.lora.file_key "${key}": the product refused the import as a ${LORA_FAMILY} LoRA (HTTP ${response.status}): ${record.reason}`);
   }
   record.job_id = response.value?.id ?? null;
+  if (!record.job_id) {
+    record.status = "rejected";
+    throw new Error(`request.lora.file_key "${key}": the import was accepted (HTTP ${response.status}) but the product named no job id to wait on`);
+  }
   const done = await app.terminal(record.job_id, 1800);
   if (done.status !== "completed") {
     Object.assign(record, { status: "rejected", job_status: done.status, reason: detailOf(done.error ?? done.message ?? "") });
@@ -376,6 +388,10 @@ async function ensureCatalogLora(app, id, label, record) {
     throw new Error(`${label} "${id}" is not in the fresh app's LoRA catalog (it has only the builtin LoRAs): name a user LoRA with request.lora.file_key and the private config's lora_files`);
   }
   record.family = row.family ?? null;
+  if (canonicalFamily(row.family) !== LORA_FAMILY) {
+    record.status = "wrong_family";
+    throw new Error(`${label} "${id}" is a ${row.family ?? "family-less"} LoRA in the catalog, not ${LORA_FAMILY}: name a MiniMax-H3 adapter`);
+  }
   if (row.installState === "installed") return Object.assign(record, { source: "model_library", install_state: "installed", catalog_sha256: row.sha256 ?? null, status: "installed" });
   Object.assign(record, { source: "product_download", route: `POST /api/v1/loras/${id}/download` });
   const response = await app.call("POST", `/api/v1/loras/${encodeURIComponent(id)}/download`, { requestedGpu: "auto" });
@@ -385,6 +401,10 @@ async function ensureCatalogLora(app, id, label, record) {
     throw new Error(`${label} "${id}" is not installed and the product refused its download (HTTP ${response.status}): ${record.reason}`);
   } else {
     record.job_id = response.value?.id ?? null;
+    if (!record.job_id) {
+      record.status = "failed";
+      throw new Error(`${label} "${id}": the download was accepted (HTTP ${response.status}) but the product named no job id to wait on`);
+    }
     const done = await app.terminal(record.job_id, 3 * 3600);
     if (done.status !== "completed") {
       Object.assign(record, { status: "failed", job_status: done.status, reason: detailOf(done.error ?? done.message ?? "") });

@@ -148,7 +148,7 @@ jobs:
           const config = env.ASSET_CONFIG_INPUT || (win ? "C:\\sw-work\\refmod-acceptance.json" : "~/.sceneworks/refmod-acceptance.json");
           // Fails clearly on a runner without the operator's private copy; prints no location.
           const {assetRoot, selectionPath, loraFiles} = await readAssetConfig(config);
-          for (const value of [assetRoot, selectionPath, ...Object.values(loraFiles)]) console.log(`::add-mask::${value}`);
+          for (const value of [assetRoot, selectionPath, ...Object.values(loraFiles)]) for (const spelling of new Set([value, JSON.stringify(value).slice(1, -1)])) console.log(`::add-mask::${spelling}`);
           await stat(assetRoot).catch(() => { throw new Error(`the private asset root named by the config is missing on ${env.RUNNER_NAME}`); });
           const library = home(env.LIBRARY_INPUT || (win ? "E:\\huggingface" : "/Volumes/Models/huggingface"));
           const work = home(env.WORK_INPUT || (win ? "C:\\sw-work\\sw6062-refmod-run" : "~/sw6062-refmod-campaign"));
