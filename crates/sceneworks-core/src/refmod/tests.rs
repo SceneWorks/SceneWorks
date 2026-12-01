@@ -118,6 +118,7 @@ fn fake_facts() -> RefModArtifactFacts {
         mode: "encode".to_owned(),
         concept_type: "identity".to_owned(),
         name: "fixture".to_owned(),
+        extraction: None,
     }
 }
 
@@ -139,171 +140,148 @@ impl RefModEngine for FakeEngine {
     fn extract(
         &self,
         _request: &RefModExtractRequest,
+        _media: RefModDecodedMedia,
         _hooks: &RefModExtractHooks<'_>,
     ) -> Result<RefModExtraction, RefModEngineError> {
         unreachable!("publication tests never extract")
     }
 }
 
-// SPEC §6 test vectors (`test_vectors.json`: resize_target_short_edge_1024, ensure_min_size,
-// token_count, fit_token_budget), transcribed as (input, expected) pairs.
-#[test]
-fn resize_target_matches_upstream_vectors() {
-    // (src_h, src_w) -> (target_w, target_h)
-    for ((h, w), (tw, th)) in [
-        ((512, 512), (512, 512)),
-        ((1080, 1920), (1824, 1024)),
-        ((2000, 1500), (1024, 1376)),
-        ((4000, 3000), (1024, 1376)),
-        ((1024, 1024), (1024, 1024)),
-        ((1023, 1023), (1024, 1024)),
-        ((100, 200), (192, 96)),
-        ((3000, 1000), (992, 3008)),
-    ] {
-        assert_eq!(resize_target(w, h, 1024), (tw, th), "src {h}x{w}");
-    }
-}
+// ---- the creation recipe (SW-6057) ------------------------------------------------------------
 
-#[test]
-fn ensure_min_size_matches_upstream_vectors() {
-    // (h, w) -> (out_w, out_h)
-    for ((h, w), (ow, oh)) in [
-        ((256, 512), (640, 320)),
-        ((320, 320), (320, 320)),
-        ((100, 50), (320, 640)),
-    ] {
-        assert_eq!(ensure_min_size(w, h), (ow, oh), "hw {h}x{w}");
-    }
-}
+use gen_core::refmod::{
+    RefModCanvas, RefModConcept, RefModCrop, RefModFrameSnap, RefModMediaKind, RefModMode,
+    RefModPlanInput, RefModSourceInfo,
+};
 
-#[test]
-fn token_count_matches_upstream_vectors() {
-    for (t, h, w, tokens) in [
-        (1, 4, 4, 4),
-        (1, 64, 64, 1024),
-        (8, 64, 64, 8192),
-        (22, 32, 32, 5632),
-        (21, 22, 22, 2541),
-        (44, 16, 16, 2816),
-    ] {
-        assert_eq!(refmod_token_count(t, h, w), tokens);
-    }
-}
-
-#[test]
-fn fitted_frame_count_matches_upstream_budget_fit() {
-    // 26 frames at 64x64 (1024 tok/frame): budget 8192 keeps 8, budget 5120 keeps 5.
-    assert_eq!(fitted_frame_count(26, 1024, 8192), 8);
-    assert_eq!(fitted_frame_count(26, 1024, 5120), 5);
-    // Under budget: untouched.
-    assert_eq!(fitted_frame_count(22, 256, 8192), 22);
-    // One frame over budget: keeps one frame (upstream only warns).
-    assert_eq!(fitted_frame_count(1, 10_000, 100), 1);
-    // Budget 0 disables the fit.
-    assert_eq!(fitted_frame_count(26, 1024, 0), 26);
-}
-
-#[test]
-fn preview_uses_the_first_source_canvas_and_the_identity_budget() {
-    let recipe = RefModRecipe::identity_preset();
-    // 26 square 1024 px stills: 64x64 latent, 1024 tokens per frame, fitted to 8 frames = 8192.
-    let sources = vec![
-        RefModSourceGeometry {
+/// A recipe with every field moved off both the identity preset and the engine defaults.
+fn every_field_recipe() -> RefModRecipe {
+    RefModRecipe {
+        name: "Ada".to_owned(),
+        description: "the captain".to_owned(),
+        concept_type: RefModConcept::Clothing,
+        tags: vec!["coat".to_owned(), "red".to_owned()],
+        mode: RefModMode::Encode,
+        short_edge: 768,
+        canvas: RefModCanvas::Fixed {
             width: 1024,
-            height: 1024
-        };
-        26
-    ];
-    let preview = preview_refmod_tokens(&sources, &recipe).unwrap();
-    assert_eq!((preview.frame_width, preview.frame_height), (1024, 1024));
-    assert_eq!((preview.latent_width, preview.latent_height), (64, 64));
-    assert_eq!(preview.tokens_per_frame, 1024);
-    assert_eq!(preview.frames, 26);
-    assert_eq!(preview.fitted_frames, 8);
-    assert_eq!(preview.expected_tokens, 8192);
-    assert!(preview.budget_applied);
-    assert!(!preview.single_frame_over_budget);
-
-    // A portrait first source sets the canvas for every later landscape source.
-    let mixed = [
-        RefModSourceGeometry {
-            width: 1500,
-            height: 2000,
+            height: 576,
         },
-        RefModSourceGeometry {
-            width: 1920,
-            height: 1080,
-        },
-    ];
-    let preview = preview_refmod_tokens(&mixed, &recipe).unwrap();
-    assert_eq!((preview.frame_width, preview.frame_height), (1024, 1376));
-    assert_eq!(preview.tokens_per_frame, (86 / 2) * (64 / 2));
-    assert_eq!(preview.expected_tokens, 2 * 43 * 32);
-    assert!(!preview.budget_applied);
-
-    // A tiny image is upscaled to the 320 px floor before encoding.
-    let tiny = [RefModSourceGeometry {
-        width: 200,
-        height: 100,
-    }];
-    let preview = preview_refmod_tokens(&tiny, &recipe).unwrap();
-    // resize 192x96 -> min-size floor 640x320 -> latent 40x20 -> 20*10 tokens.
-    assert_eq!((preview.frame_width, preview.frame_height), (640, 320));
-    assert_eq!(preview.expected_tokens, 200);
+        crop: RefModCrop::Stretch,
+        pool_h: 8,
+        pool_w: 12,
+        latent_frames: 9,
+        frame_snap: RefModFrameSnap::Clip17k5,
+        refine_steps: 0,
+        refine_lr: 0.05,
+        multiplier: 3,
+        max_tokens: 4096,
+        dedup_threshold: 0.1,
+        background_retention: 0.25,
+    }
 }
 
 #[test]
-fn preview_rejects_empty_oversized_and_unreadable_sources() {
-    let recipe = RefModRecipe::identity_preset();
+fn omitted_recipe_fields_take_the_identity_preset() {
+    assert_eq!(recipe_from_value(None).unwrap(), RefModRecipe::identity(""));
     assert_eq!(
-        preview_refmod_tokens(&[], &recipe).unwrap_err().field,
-        "sourceAssetIds"
+        recipe_from_value(Some(&Value::Null)).unwrap(),
+        RefModRecipe::identity("")
     );
-    let too_many = vec![
-        RefModSourceGeometry {
-            width: 64,
-            height: 64
-        };
-        REFMOD_MAX_SOURCE_ASSETS + 1
-    ];
-    assert!(preview_refmod_tokens(&too_many, &recipe).is_err());
-    let zero = [RefModSourceGeometry {
-        width: 0,
-        height: 64,
-    }];
-    assert!(preview_refmod_tokens(&zero, &recipe)
-        .unwrap_err()
-        .message
-        .contains("source image 1"));
-    // Geometry fields are validated even though a preview needs no name.
-    let bad_edge = RefModRecipe {
-        short_edge: 1000,
-        ..RefModRecipe::identity_preset()
-    };
-    let one = [RefModSourceGeometry {
-        width: 64,
-        height: 64,
-    }];
     assert_eq!(
-        preview_refmod_tokens(&one, &bad_edge).unwrap_err().field,
-        "recipe.shortEdge"
+        recipe_from_value(Some(&json!({"name": "Ada"}))).unwrap(),
+        RefModRecipe::identity("Ada")
+    );
+    // A SW-6056 recipe (the identity-preset subset) reads as that preset with its fields replaced.
+    let legacy = recipe_from_value(Some(&json!({
+        "mode": "encode", "shortEdge": 768, "maxTokens": 4096, "name": "Ada",
+        "description": "d", "conceptType": "clothing", "tags": ["coat"],
+    })))
+    .unwrap();
+    assert_eq!(
+        legacy,
+        RefModRecipe {
+            short_edge: 768,
+            max_tokens: 4096,
+            description: "d".to_owned(),
+            concept_type: RefModConcept::Clothing,
+            tags: vec!["coat".to_owned()],
+            ..RefModRecipe::identity("Ada")
+        }
+    );
+    // An empty concept reads as `generic`, as artifact metadata does; upstream mode aliases read.
+    let aliased = recipe_from_value(Some(&json!({"conceptType": "", "mode": "pooled"}))).unwrap();
+    assert_eq!(aliased.concept_type, RefModConcept::Generic);
+    assert_eq!(aliased.mode, RefModMode::Training);
+    assert_eq!(
+        recipe_from_value(Some(&json!({"mode": "full"})))
+            .unwrap()
+            .mode,
+        RefModMode::Encode
     );
 }
 
 #[test]
-fn recipe_defaults_to_the_identity_preset_and_normalizes() {
-    let recipe: RefModRecipe =
-        serde_json::from_value(json!({ "name": "  Ada / Lovelace  " })).unwrap();
-    assert_eq!(recipe.mode, "encode");
-    assert_eq!(recipe.short_edge, 1024);
-    assert_eq!(recipe.max_tokens, 8192);
-    assert_eq!(recipe.concept_type, "identity");
-    let normalized = RefModRecipe {
+fn every_recipe_field_round_trips_losslessly_through_the_stored_shape() {
+    for recipe in [
+        every_field_recipe(),
+        RefModRecipe::identity("Ada"),
+        RefModRecipe::pooled("Ada"),
+        RefModRecipe::refined("Ada"),
+    ] {
+        let wire = serde_json::to_value(&recipe).unwrap();
+        // Every engine field is in the stored object under its stable camelCase name.
+        for field in [
+            "name",
+            "description",
+            "conceptType",
+            "tags",
+            "mode",
+            "shortEdge",
+            "canvas",
+            "crop",
+            "poolH",
+            "poolW",
+            "latentFrames",
+            "frameSnap",
+            "refineSteps",
+            "refineLr",
+            "multiplier",
+            "maxTokens",
+            "dedupThreshold",
+            "backgroundRetention",
+        ] {
+            assert!(wire.get(field).is_some(), "{field} missing from {wire}");
+        }
+        assert_eq!(recipe_from_value(Some(&wire)).unwrap(), recipe);
+        assert_eq!(normalize_recipe(&recipe).unwrap(), recipe);
+    }
+    let wire = serde_json::to_value(every_field_recipe()).unwrap();
+    assert_eq!(
+        wire["canvas"],
+        json!({"kind": "fixed", "width": 1024, "height": 576})
+    );
+    assert_eq!(wire["frameSnap"], "clip17k5");
+    assert_eq!(wire["crop"], "stretch");
+    // An unknown or mistyped field is refused, never dropped or defaulted.
+    for bad in [
+        json!({"name": "a", "pool": 16}),
+        json!({"name": "a", "conceptType": "mood"}),
+        json!({"name": "a", "shortEdge": "1024"}),
+        json!("encode"),
+    ] {
+        let error = recipe_from_value(Some(&bad)).unwrap_err();
+        assert_eq!(error.field, "recipe", "{bad}");
+    }
+}
+
+#[test]
+fn normalization_sanitizes_text_and_applies_every_engine_bound() {
+    let normalized = normalize_recipe(&RefModRecipe {
         tags: vec![" face ".into(), "face".into(), "".into(), "studio".into()],
         description: "  portrait set ".into(),
-        ..recipe
-    }
-    .normalized()
+        ..RefModRecipe::identity("  Ada / Lovelace  ")
+    })
     .unwrap();
     assert_eq!(normalized.name, "Ada _ Lovelace");
     assert_eq!(
@@ -311,67 +289,346 @@ fn recipe_defaults_to_the_identity_preset_and_normalizes() {
         vec!["face".to_owned(), "studio".to_owned()]
     );
     assert_eq!(normalized.description, "portrait set");
-}
-
-#[test]
-fn recipe_rejects_out_of_contract_values_by_field() {
-    let base = RefModRecipe {
-        name: "ok".into(),
-        ..RefModRecipe::identity_preset()
-    };
+    let base = RefModRecipe::identity("ok");
     let cases = [
-        (
-            RefModRecipe {
-                mode: "training".into(),
-                ..base.clone()
-            },
-            "recipe.mode",
-        ),
-        (
-            RefModRecipe {
-                short_edge: 128,
-                ..base.clone()
-            },
-            "recipe.shortEdge",
-        ),
-        (
-            RefModRecipe {
-                max_tokens: 70_000,
-                ..base.clone()
-            },
-            "recipe.maxTokens",
-        ),
         (
             RefModRecipe {
                 name: "   ".into(),
                 ..base.clone()
             },
             "recipe.name",
+            "required",
         ),
         (
             RefModRecipe {
-                concept_type: "general".into(),
+                name: "x".repeat(REFMOD_MAX_NAME_CHARS + 1),
                 ..base.clone()
             },
-            "recipe.conceptType",
+            "recipe.name",
+            "at most",
         ),
         (
             RefModRecipe {
-                tags: vec!["x".repeat(REFMOD_MAX_TAG_CHARS + 1)],
+                short_edge: 1000,
                 ..base.clone()
             },
-            "recipe.tags",
+            "recipe",
+            "shortEdge",
+        ),
+        (
+            RefModRecipe {
+                max_tokens: 70_000,
+                ..base.clone()
+            },
+            "recipe",
+            "maxTokens",
+        ),
+        (
+            RefModRecipe {
+                pool_h: 3,
+                ..base.clone()
+            },
+            "recipe",
+            "poolH",
+        ),
+        (
+            RefModRecipe {
+                latent_frames: 0,
+                ..base.clone()
+            },
+            "recipe",
+            "latentFrames",
+        ),
+        (
+            RefModRecipe {
+                refine_lr: 0.0,
+                ..base.clone()
+            },
+            "recipe",
+            "refineLr",
+        ),
+        (
+            RefModRecipe {
+                multiplier: 11,
+                ..base.clone()
+            },
+            "recipe",
+            "multiplier",
+        ),
+        (
+            RefModRecipe {
+                background_retention: 1.5,
+                ..base.clone()
+            },
+            "recipe",
+            "backgroundRetention",
+        ),
+        (
+            RefModRecipe {
+                mode: RefModMode::Training,
+                canvas: RefModCanvas::Fixed {
+                    width: 512,
+                    height: 512,
+                },
+                ..base.clone()
+            },
+            "recipe",
+            "fixed canvas",
+        ),
+        (
+            RefModRecipe {
+                tags: vec!["x".repeat(65)],
+                ..base.clone()
+            },
+            "recipe",
+            "longer than",
         ),
     ];
-    for (index, (recipe, field)) in cases.into_iter().enumerate() {
-        assert_eq!(
-            recipe.normalized().unwrap_err().field,
-            field,
-            "case {index}"
+    for (index, (recipe, field, needle)) in cases.into_iter().enumerate() {
+        let error = normalize_recipe(&recipe).unwrap_err();
+        assert_eq!(error.field, field, "case {index}: {}", error.message);
+        assert!(
+            error.message.contains(needle),
+            "case {index}: {}",
+            error.message
         );
     }
-    // Unknown recipe fields are refused rather than silently dropped.
-    assert!(serde_json::from_value::<RefModRecipe>(json!({ "name": "a", "pool": 16 })).is_err());
+    // A preview or saved preset may be unnamed; every other bound still applies.
+    assert_eq!(
+        preview_recipe(&RefModRecipe::identity("")).unwrap().name,
+        ""
+    );
+    assert!(preview_recipe(&RefModRecipe {
+        short_edge: 100,
+        ..RefModRecipe::identity("")
+    })
+    .is_err());
+}
+
+#[test]
+fn built_in_presets_and_concepts_come_from_the_engine() {
+    let presets = builtin_refmod_presets();
+    let ids: Vec<&str> = presets.iter().map(|preset| preset.id).collect();
+    assert_eq!(
+        ids,
+        ["builtin_identity", "builtin_pooled", "builtin_refined"]
+    );
+    assert_eq!(presets[0].recipe, RefModRecipe::identity(""));
+    assert_eq!(presets[1].recipe, RefModRecipe::pooled(""));
+    assert_eq!(presets[2].recipe, RefModRecipe::refined(""));
+    assert_eq!(presets[0].recipe.short_edge, 1024);
+    assert_eq!(presets[0].recipe.max_tokens, 8192);
+    let concepts = refmod_concepts();
+    assert_eq!(concepts.len(), RefModConcept::ALL.len());
+    for (entry, concept) in concepts.iter().zip(RefModConcept::ALL) {
+        assert_eq!(entry["id"], concept.as_str());
+        assert_eq!(entry["description"], concept.upstream_description());
+        assert_eq!(
+            entry["id"]
+                .as_str()
+                .unwrap()
+                .parse::<RefModConcept>()
+                .unwrap(),
+            concept
+        );
+    }
+    assert_eq!(
+        concepts[1]["description"],
+        "a specific person/character — use mode=\"encode\" for this"
+    );
+}
+
+// ---- inputs and the plan (SW-6057) ------------------------------------------------------------
+
+fn still(label: &str, width: u32, height: u32) -> RefModPlanInput {
+    RefModPlanInput::Media(RefModSourceInfo {
+        label: label.to_owned(),
+        kind: RefModMediaKind::Image,
+        width,
+        height,
+        frames: 1,
+        fps: None,
+    })
+}
+
+fn clip(label: &str, width: u32, height: u32, frames: usize) -> RefModPlanInput {
+    RefModPlanInput::Media(RefModSourceInfo {
+        label: label.to_owned(),
+        kind: RefModMediaKind::Video,
+        width,
+        height,
+        frames,
+        fps: Some(24.0),
+    })
+}
+
+#[test]
+fn the_plan_reports_exclusions_frame_decisions_and_tokens_without_a_model() {
+    let inputs = vec![
+        still("a.png", 1024, 1024),
+        RefModPlanInput::Unreadable {
+            label: "broken.mp4".to_owned(),
+            reason: "no video stream".to_owned(),
+        },
+        clip("walk.mp4", 1920, 1080, 120),
+    ];
+    let recipe = RefModRecipe::identity("Ada");
+    let plan = plan_refmod(&inputs, gen_core::refmod::RefModMaskLayout::None, &recipe).unwrap();
+    assert_eq!(plan.sources.len(), 2);
+    assert_eq!(plan.excluded.len(), 1);
+    assert_eq!(plan.excluded[0].input_index, 1);
+    assert!(plan.excluded[0].reason.contains("no video stream"));
+    // Encode mode samples `latentFrames` (16) frames from the clip and centre-crops it onto the
+    // first source's canvas.
+    let walk = &plan.sources[1];
+    assert_eq!(walk.kind, RefModMediaKind::Video);
+    assert!(walk.frame_indices.len() <= 16);
+    assert!(walk.crop.is_some());
+    assert_eq!(plan.image_count, 1);
+    assert_eq!(plan.video_count, 1);
+    assert!(plan.estimated_tokens > 0);
+    assert!(plan.estimated_tokens <= 8192);
+    assert_eq!(plan.latent_shape[0], 24);
+    // Training mode pools to the aspect grid of source 0.
+    let pooled = plan_refmod(
+        &inputs,
+        gen_core::refmod::RefModMaskLayout::None,
+        &RefModRecipe::pooled("Ada"),
+    )
+    .unwrap();
+    assert_eq!(pooled.pool_grid, Some([16, 16]));
+    // Oversize and empty inputs are refused by the engine bound, naming the source.
+    let oversize = plan_refmod(
+        &[still("huge.png", 20_000, 10)],
+        gen_core::refmod::RefModMaskLayout::None,
+        &recipe,
+    )
+    .unwrap_err();
+    assert!(
+        oversize.message.contains("huge.png"),
+        "{}",
+        oversize.message
+    );
+    let all_unreadable = plan_refmod(
+        &[RefModPlanInput::Unreadable {
+            label: "x".to_owned(),
+            reason: "gone".to_owned(),
+        }],
+        gen_core::refmod::RefModMaskLayout::None,
+        &recipe,
+    )
+    .unwrap_err();
+    assert!(all_unreadable.message.contains("could be read"));
+    // A per-source mask list must match the included sources.
+    let masks = plan_refmod(
+        &inputs,
+        gen_core::refmod::RefModMaskLayout::PerSource { count: 3 },
+        &recipe,
+    )
+    .unwrap_err();
+    assert!(
+        masks.message.contains("3 masks for 2 sources"),
+        "{}",
+        masks.message
+    );
+}
+
+#[test]
+fn the_sources_spec_is_checked_before_any_filesystem_access() {
+    let spec = |value: Value| serde_json::from_value::<RefModSourcesSpec>(value);
+    let ok = spec(json!({
+        "inputs": [
+            {"kind": "asset", "assetId": "asset_a"},
+            {"kind": "dataset", "datasetId": "ds_1"},
+            {"kind": "folder", "path": "refs/ada"},
+        ],
+        "mask": {"kind": "perSource", "assetIds": ["m1", "m2"]},
+        "load": {"maxFrames": 48, "gifFrames": "all"},
+    }))
+    .unwrap();
+    ok.validate().unwrap();
+    assert_eq!(ok.load.max_frames, 48);
+    assert_eq!(ok.load.max_items, 32);
+    assert_eq!(
+        ok.mask.as_ref().unwrap().layout(),
+        gen_core::refmod::RefModMaskLayout::PerSource { count: 2 }
+    );
+    // Unknown fields and kinds are refused.
+    assert!(spec(json!({"inputs": [{"kind": "url", "url": "http://x"}]})).is_err());
+    assert!(spec(json!({"inputs": [{"kind": "asset", "assetId": "a", "x": 1}]})).is_err());
+    assert!(spec(json!({"inputs": [], "extra": true})).is_err());
+    for (value, field) in [
+        (json!({"inputs": []}), "inputs"),
+        (
+            json!({"inputs": [{"kind": "asset", "assetId": " "}]}),
+            "inputs",
+        ),
+        (
+            json!({"inputs": [{"kind": "folder", "path": "../outside"}]}),
+            "inputs",
+        ),
+        (
+            json!({"inputs": [{"kind": "folder", "path": "/abs"}]}),
+            "inputs",
+        ),
+        (
+            json!({"inputs": [{"kind": "folder", "path": ".hidden/x"}]}),
+            "inputs",
+        ),
+        (
+            json!({"inputs": [{"kind": "asset", "assetId": "a"}], "mask": {"kind": "perSource", "assetIds": []}}),
+            "mask",
+        ),
+        (
+            json!({"inputs": [{"kind": "asset", "assetId": "a"}], "load": {"maxEdge": 1000}}),
+            "load",
+        ),
+        (
+            json!({"inputs": [{"kind": "asset", "assetId": "a"}], "load": {"maxItems": 0}}),
+            "load",
+        ),
+    ] {
+        let parsed = spec(value.clone()).unwrap();
+        assert_eq!(parsed.validate().unwrap_err().field, field, "{value}");
+    }
+    let too_many = RefModSourcesSpec {
+        inputs: (0..=gen_core::refmod::REFMOD_MAX_SOURCES)
+            .map(|index| RefModInput::Asset {
+                asset_id: format!("asset_{index}"),
+            })
+            .collect(),
+        mask: None,
+        load: Default::default(),
+    };
+    assert!(too_many.validate().is_err());
+}
+
+#[test]
+fn source_formats_follow_mime_type_and_upstream_extensions() {
+    use RefModSourceFormat::*;
+    for (asset, format) in [
+        (json!({"file": {"mimeType": "image/png"}}), Some(Image)),
+        (json!({"file": {"mimeType": "image/gif"}}), Some(Gif)),
+        (json!({"file": {"mimeType": "video/mp4"}}), Some(Video)),
+        (json!({"type": "frame"}), Some(Image)),
+        (json!({"type": "video"}), Some(Video)),
+        (json!({"file": {"path": "a/b.WEBM"}}), Some(Video)),
+        (
+            json!({"file": {"mimeType": "audio/wav"}, "type": "audio"}),
+            None,
+        ),
+    ] {
+        assert_eq!(RefModSourceFormat::from_asset(&asset), format, "{asset}");
+    }
+    assert_eq!(RefModSourceFormat::from_name("x.JPEG"), Some(Image));
+    assert_eq!(RefModSourceFormat::from_name("x.txt"), None);
+    let all = gen_core::refmod::RefModFolderOptions {
+        gif_frames: gen_core::refmod::RefModGifFrames::All,
+        ..Default::default()
+    };
+    assert!(Gif.decodes_frames(&all));
+    assert!(!Gif.decodes_frames(&Default::default()));
+    assert!(Video.decodes_frames(&Default::default()));
 }
 
 #[test]
@@ -506,6 +763,7 @@ fn the_linked_engine_is_available_and_reads_facts_from_a_real_artifact() {
             mode: "encode".to_owned(),
             concept_type: "identity".to_owned(),
             name: "Ada".to_owned(),
+            extraction: None,
         }
     );
     // The stored latent comes back exactly as the conditioning carries it.
@@ -567,6 +825,10 @@ fn the_linked_engine_does_not_extract_outside_a_worker() {
     let error = linked_refmod_engine()
         .extract(
             &request,
+            RefModDecodedMedia {
+                sources: Vec::new(),
+                mask: None,
+            },
             &RefModExtractHooks {
                 cancel: &cancel,
                 progress: &|_, _| {},
@@ -577,72 +839,48 @@ fn the_linked_engine_does_not_extract_outside_a_worker() {
     assert!(error.to_string().contains("only in a SceneWorks worker"));
 }
 
-#[test]
-fn the_sceneworks_recipe_maps_one_to_one_onto_the_engine_recipe() {
-    let recipe = RefModRecipe {
-        mode: "encode".to_owned(),
-        short_edge: 768,
-        max_tokens: 4096,
-        name: "Ada".to_owned(),
-        description: "the captain".to_owned(),
-        concept_type: "clothing".to_owned(),
-        tags: vec!["coat".to_owned()],
-    };
-    let engine = engine_recipe(&recipe).unwrap();
-    assert_eq!(engine.mode, gen_core::refmod::RefModMode::Encode);
-    assert_eq!(engine.short_edge, 768);
-    assert_eq!(engine.max_tokens, 4096);
-    assert_eq!(engine.name, "Ada");
-    assert_eq!(engine.description, "the captain");
-    assert_eq!(
-        engine.concept_type,
-        gen_core::refmod::RefModConcept::Clothing
-    );
-    assert_eq!(engine.tags, vec!["coat".to_owned()]);
-    // Every control SceneWorks does not store yet keeps the inference identity preset.
-    let preset = gen_core::refmod::RefModRecipe::identity("Ada");
-    assert_eq!(engine.canvas, preset.canvas);
-    assert_eq!(engine.crop, preset.crop);
-    assert_eq!(engine.refine_steps, preset.refine_steps);
-    assert_eq!(engine.multiplier, preset.multiplier);
-    assert_eq!(engine.dedup_threshold, preset.dedup_threshold);
-    // The SceneWorks identity preset is the engine identity preset.
-    let identity = engine_recipe(&RefModRecipe {
-        name: "Ada".to_owned(),
-        ..RefModRecipe::identity_preset()
-    })
-    .unwrap();
-    assert_eq!(identity, preset);
-    // The engine recipe round-trips through its stable wire form (what provenance stores).
-    let wire = serde_json::to_value(&engine).unwrap();
-    assert_eq!(wire["shortEdge"], 768);
-    assert_eq!(wire["conceptType"], "clothing");
-    let back: gen_core::refmod::RefModRecipe = serde_json::from_value(wire).unwrap();
-    assert_eq!(back, engine);
-    // A value the engine does not know is refused, never defaulted.
-    let unknown = RefModRecipe {
-        concept_type: "mood".to_owned(),
-        ..recipe
-    };
-    assert!(matches!(
-        engine_recipe(&unknown),
-        Err(RefModEngineError::Extraction(_))
-    ));
-}
-
 fn extract_request() -> RefModExtractRequest {
+    let recipe = RefModRecipe::identity("Ada");
+    let info = RefModSourceInfo {
+        label: "a.png".to_owned(),
+        kind: RefModMediaKind::Image,
+        width: 64,
+        height: 32,
+        frames: 1,
+        fps: None,
+    };
+    let plan = plan_refmod(
+        &[RefModPlanInput::Media(info.clone())],
+        gen_core::refmod::RefModMaskLayout::None,
+        &recipe,
+    )
+    .unwrap();
     RefModExtractRequest {
         sources: vec![RefModExtractSource {
-            asset_id: "asset_a".to_owned(),
+            label: "a.png".to_owned(),
+            origin: RefModSourceOrigin::Asset {
+                asset_id: "asset_a".to_owned(),
+            },
             path: std::path::PathBuf::from("/data/a.png"),
             sha256: "a".repeat(64),
-            width: 64,
-            height: 32,
+            format: RefModSourceFormat::Image,
+            probe: RefModProbe {
+                original: RefModMediaGeometry {
+                    width: 64,
+                    height: 32,
+                    frames: 1,
+                    fps: None,
+                },
+                frames_estimated: false,
+                frame_indices: vec![0],
+                decode_width: 64,
+                decode_height: 32,
+                info,
+            },
         }],
-        recipe: RefModRecipe {
-            name: "Ada".to_owned(),
-            ..RefModRecipe::identity_preset()
-        },
+        mask: None,
+        recipe,
+        plan,
         vae: RefModVaeIdentity {
             repo: "MiniMaxAI/MiniMax-H3".to_owned(),
             revision: "939557dc".to_owned(),
@@ -651,7 +889,7 @@ fn extract_request() -> RefModExtractRequest {
         backend: "mlx".to_owned(),
         provenance: json!({
             "sourceProjectId": "project_1",
-            "sourceAssets": [{"assetId": "asset_a"}],
+            "sources": [{"label": "a.png"}],
             "backend": "ignored-duplicate",
         }),
     }
@@ -660,7 +898,7 @@ fn extract_request() -> RefModExtractRequest {
 #[test]
 fn finished_extractions_carry_sceneworks_provenance_and_validate() {
     let request = extract_request();
-    let recipe = engine_recipe(&request.recipe).unwrap();
+    let recipe = request.recipe.clone();
     let mut artifact = engine_artifact("Ada");
     let record = gen_core::refmod::RefModExtractionRecord {
         latent_shape: LATENT_SHAPE.to_vec(),
@@ -674,7 +912,9 @@ fn finished_extractions_carry_sceneworks_provenance_and_validate() {
         extraction: Some(record.clone()),
         ..Default::default()
     });
-    let finished = finish_extraction(&request, &recipe, artifact).unwrap();
+    let finished = finish_extraction(&request, artifact).unwrap();
+    // The facts carry the extractor's record of the actual geometry and tokens.
+    assert_eq!(finished.facts.extraction, Some(record.clone()));
     assert_eq!(finished.facts.token_count, 2);
     let read = read_refmod_artifact(&finished.artifact).unwrap();
     let provenance = read.meta.provenance.expect("provenance is stamped");

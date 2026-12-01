@@ -1,41 +1,55 @@
-//! MiniMax-H3 RefMods (SW-F281, SW-6056): the RefMod catalog, the `ref_mod_create` job route, the
-//! completion registrar and the video-submission check for `refModIds`.
+//! MiniMax-H3 RefMods (SW-F281, SW-6056, SW-6057): the RefMod catalog, the creation preview, the
+//! `ref_mod_create` job route, creation presets, the completion registrar and the
+//! video-submission check for `refModIds`.
 //!
 //! RefMods have a catalog of their own — `config_dir/manifests/user.refmods.jsonc`, field
 //! `refmods`, written atomically under the shared manifest file lock — and their artifacts live
 //! under `<data>/refmods/<id>/<id>.safetensors`. Artifact paths are always recomputed from a
-//! validated RefMod id, never read from a job payload or a manifest entry.
+//! validated RefMod id, never read from a job payload or a manifest entry. Creation presets live in
+//! `user.refmod_presets.jsonc` (field `presets`) beside three read-only built-ins.
+//!
+//! Preview and creation share one path ([`plan_ref_mod`]): resolve and confine the ordered inputs
+//! and masks, probe each source's header, then plan with the engine — no model, VAE or text
+//! encoder is loaded, and an out-of-contract request is refused before anything is queued.
 
 use super::*;
+use sceneworks_core::refmod::inference::{RefModFolderOptions, RefModPlan};
 use sceneworks_core::refmod::{
-    asset_is_refmod_image, load_refmod_artifact, new_refmod_id, preview_refmod_tokens,
-    purge_refmod_tombstone, refmod_artifact_file_name, refmod_artifact_path,
-    refmod_artifact_relative_path, refmod_vae_identity_from_manifest_entry,
-    restore_refmod_tombstone, source_image_geometry, tombstone_refmod_artifact, validate_refmod_id,
-    RefModEngine, RefModEngineError, RefModPublishError, RefModRecipe, RefModSourceGeometry,
-    RefModTokenPreview, REFMOD_MANIFEST_FIELD, REFMOD_MANIFEST_FILE, REFMOD_MAX_SOURCE_ASSETS,
-    REFMOD_MODEL_ID,
+    builtin_refmod_presets, load_refmod_artifact, new_refmod_id, normalize_recipe, plan_refmod,
+    plan_refmod_inputs, preview_recipe, probe_refmod_entries, purge_refmod_tombstone,
+    recipe_from_value, refmod_artifact_file_name, refmod_artifact_path,
+    refmod_artifact_relative_path, refmod_concepts, refmod_vae_identity_from_manifest_entry,
+    resolve_refmod_inputs, resolve_refmod_masks, restore_refmod_tombstone,
+    tombstone_refmod_artifact, validate_refmod_id, RefModEngine, RefModEngineError,
+    RefModEntryProbe, RefModInput, RefModMaskSpec, RefModPublishError, RefModRecipe,
+    RefModResolvedEntry, RefModSourcesSpec, REFMOD_MANIFEST_FIELD, REFMOD_MANIFEST_FILE,
+    REFMOD_MAX_DESCRIPTION_CHARS, REFMOD_MAX_NAME_CHARS, REFMOD_MODEL_ID,
 };
 
-/// `POST /api/v1/projects/:project_id/ref-mods/jobs` body.
+/// The creation request shared by preview and job submission: the ordered inputs, optional
+/// masks, the load caps and the recipe (omitted fields take the identity preset).
 #[derive(Debug, Deserialize)]
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
-pub(crate) struct RefModJobRequest {
-    /// Ordered project image asset ids; order is the RefMod's latent frame order.
-    pub source_asset_ids: Vec<String>,
+pub(crate) struct RefModCreateBody {
+    pub inputs: Vec<RefModInput>,
     #[serde(default)]
-    pub recipe: RefModRecipe,
+    pub mask: Option<RefModMaskSpec>,
+    #[serde(default)]
+    pub load: Option<RefModFolderOptions>,
+    #[serde(default)]
+    pub recipe: Option<Value>,
     #[serde(default = "default_requested_gpu")]
     pub requested_gpu: String,
 }
 
-/// `POST /api/v1/projects/:project_id/ref-mods/preview` body.
-#[derive(Debug, Deserialize)]
-#[serde(rename_all = "camelCase", deny_unknown_fields)]
-pub(crate) struct RefModPreviewRequest {
-    pub source_asset_ids: Vec<String>,
-    #[serde(default)]
-    pub recipe: RefModRecipe,
+impl RefModCreateBody {
+    fn spec(&self) -> RefModSourcesSpec {
+        RefModSourcesSpec {
+            inputs: self.inputs.clone(),
+            mask: self.mask.clone(),
+            load: self.load.unwrap_or_default(),
+        }
+    }
 }
 
 fn default_requested_gpu() -> String {
@@ -51,6 +65,17 @@ pub(crate) fn refmod_engine(state: &AppState) -> Arc<dyn RefModEngine> {
     }
     let _ = state;
     sceneworks_core::refmod::linked_refmod_engine()
+}
+
+/// The ffmpeg program video headers are probed with. Tests substitute a stand-in that prints a
+/// fixed header; production resolves the bundled/override ffmpeg.
+fn refmod_ffmpeg(state: &AppState) -> String {
+    #[cfg(test)]
+    if let Some(program) = state.test_hooks.refmod_ffmpeg_override.lock().clone() {
+        return program;
+    }
+    let _ = state;
+    sceneworks_core::media_process::ffmpeg_program("ffmpeg")
 }
 
 fn refmod_manifest_path(state: &AppState) -> PathBuf {
@@ -261,94 +286,142 @@ pub(crate) async fn sweep_refmod_artifacts_once(
     .await
 }
 
-/// The ordered, validated source asset ids plus each image's geometry. Every asset must be a
-/// still image inside the project; its path is confined by the project store.
-async fn resolve_refmod_sources(
-    state: &AppState,
-    project_id: &str,
-    source_asset_ids: &[String],
-) -> Result<(Vec<String>, Vec<RefModSourceGeometry>), ApiError> {
-    if source_asset_ids.is_empty() {
-        return Err(ApiError::bad_request(
-            "sourceAssetIds must list at least one project image",
-        ));
-    }
-    if source_asset_ids.len() > REFMOD_MAX_SOURCE_ASSETS {
-        return Err(ApiError::bad_request(format!(
-            "sourceAssetIds must contain at most {REFMOD_MAX_SOURCE_ASSETS} images"
-        )));
-    }
-    let mut ids = Vec::with_capacity(source_asset_ids.len());
-    for id in source_asset_ids {
-        let id = id.trim();
-        if id.is_empty() {
-            return Err(ApiError::bad_request(
-                "sourceAssetIds must not contain blank ids",
-            ));
-        }
-        ids.push(id.to_owned());
-    }
-    let project_id = project_id.to_owned();
-    let lookup_ids = ids.clone();
-    let paths = project_call(state.clone(), move |store| {
-        let mut paths = Vec::with_capacity(lookup_ids.len());
-        for asset_id in &lookup_ids {
-            let asset = store.get_asset(&project_id, asset_id)?;
-            if !asset_is_refmod_image(&asset) {
-                return Err(ProjectStoreError::BadRequest(format!(
-                    "Asset {asset_id} is not a still image; a RefMod is built from project images"
-                )));
-            }
-            let relative_path = asset
-                .get("file")
-                .and_then(|file| file.get("path"))
-                .and_then(Value::as_str)
-                .ok_or_else(|| {
-                    ProjectStoreError::BadRequest(format!("Asset {asset_id} has no file path"))
-                })?;
-            paths.push(store.project_file(&project_id, relative_path)?.path);
-        }
-        Ok(paths)
-    })
-    .await?;
-    let geometries = tokio::task::spawn_blocking(move || {
-        paths
-            .iter()
-            .map(|path| source_image_geometry(path))
-            .collect::<Result<Vec<_>, _>>()
-    })
-    .await
-    .map_err(|error| ApiError::internal(error.to_string()))?
-    .map_err(refmod_error)?;
-    Ok((ids, geometries))
+/// What a creation request will do, resolved and planned without a model: the engine plan, every
+/// resolved entry with its probe or its exclusion reason, folder skips and the masks.
+#[derive(Debug, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub(crate) struct RefModPreview {
+    pub plan: RefModPlan,
+    pub sources: Vec<Value>,
+    pub skipped: Vec<sceneworks_core::refmod::RefModSkippedEntry>,
+    pub masks: Vec<sceneworks_core::refmod::RefModResolvedMask>,
+    /// Whether any video's frame count is the container's duration × rate estimate.
+    pub frames_estimated: bool,
+    /// Whether the planned latent and token count are exact (no budget fit pending latents and no
+    /// estimated frame count).
+    pub exact: bool,
 }
 
-/// `POST /api/v1/projects/:project_id/ref-mods/preview`: the expected token count for the selected
-/// images under the recipe, from image geometry alone (nothing is encoded).
+/// Resolve → probe → plan: the one path preview and creation share. Nothing is decoded and no
+/// weight is read; every refusal names the input.
+pub(crate) async fn plan_ref_mod(
+    state: &AppState,
+    project_id: &str,
+    spec: &RefModSourcesSpec,
+    recipe: &RefModRecipe,
+) -> Result<RefModPreview, ApiError> {
+    spec.validate().map_err(refmod_error)?;
+    let (resolution, masks) = project_call(state.clone(), {
+        let project_id = project_id.to_owned();
+        let spec = spec.clone();
+        move |store| {
+            let bad = |error: sceneworks_core::refmod::RefModError| {
+                ProjectStoreError::BadRequest(error.message)
+            };
+            let resolution = resolve_refmod_inputs(&store, &project_id, &spec).map_err(bad)?;
+            let masks = match &spec.mask {
+                Some(mask) => resolve_refmod_masks(&store, &project_id, mask).map_err(bad)?,
+                None => Vec::new(),
+            };
+            Ok((resolution, masks))
+        }
+    })
+    .await?;
+    let probes = probe_refmod_entries(&resolution, &spec.load, &refmod_ffmpeg(state))
+        .await
+        .map_err(refmod_error)?;
+    let inputs = plan_refmod_inputs(&resolution, &probes);
+    let mask_layout = spec
+        .mask
+        .as_ref()
+        .map(|mask| mask.layout())
+        .unwrap_or_default();
+    let plan = plan_refmod(&inputs, mask_layout, recipe).map_err(refmod_error)?;
+    let frames_estimated = probes
+        .iter()
+        .filter_map(RefModEntryProbe::probe)
+        .any(|probe| probe.frames_estimated);
+    let sources = resolution
+        .entries
+        .iter()
+        .zip(&probes)
+        .map(|(entry, probe)| {
+            let mut source = json!({
+                "inputIndex": entry.input_index(),
+                "label": entry.label(),
+                "origin": entry.origin(),
+            });
+            if let RefModResolvedEntry::Source(resolved) = entry {
+                source["format"] = json!(resolved.format);
+            }
+            match probe {
+                RefModEntryProbe::Probed(probe) => {
+                    source["status"] = json!("planned");
+                    source["original"] = json!(probe.original);
+                    source["framesEstimated"] = json!(probe.frames_estimated);
+                    source["decoded"] = json!({
+                        "width": probe.decode_width,
+                        "height": probe.decode_height,
+                        "frames": probe.frame_indices.len(),
+                    });
+                }
+                RefModEntryProbe::Unreadable(reason) => {
+                    source["status"] = json!("excluded");
+                    source["reason"] = json!(reason);
+                }
+            }
+            source
+        })
+        .collect();
+    Ok(RefModPreview {
+        exact: plan.exact && !frames_estimated,
+        plan,
+        sources,
+        skipped: resolution.skipped,
+        masks,
+        frames_estimated,
+    })
+}
+
+/// `POST /api/v1/projects/:project_id/ref-mods/preview`: resolved inputs, exclusions with reasons,
+/// every crop/frame decision and the estimated latent shape and tokens. Nothing is encoded, and the
+/// RefMod need not be named yet.
 pub(crate) async fn preview_ref_mod(
     State(state): State<AppState>,
     Path(project_id): Path<String>,
-    ApiJson(request): ApiJson<RefModPreviewRequest>,
-) -> Result<Json<RefModTokenPreview>, ApiError> {
-    let (_, geometries) =
-        resolve_refmod_sources(&state, &project_id, &request.source_asset_ids).await?;
+    ApiJson(request): ApiJson<RefModCreateBody>,
+) -> Result<Json<RefModPreview>, ApiError> {
+    let recipe = recipe_from_value(request.recipe.as_ref())
+        .and_then(|recipe| preview_recipe(&recipe))
+        .map_err(refmod_error)?;
+    // The plan needs a name; an unnamed preview plans under a placeholder.
+    let planned = RefModRecipe {
+        name: if recipe.name.is_empty() {
+            "preview".to_owned()
+        } else {
+            recipe.name.clone()
+        },
+        ..recipe
+    };
     Ok(Json(
-        preview_refmod_tokens(&geometries, &request.recipe).map_err(refmod_error)?,
+        plan_ref_mod(&state, &project_id, &request.spec(), &planned).await?,
     ))
 }
 
-/// `POST /api/v1/projects/:project_id/ref-mods/jobs`: queue a `ref_mod_create` job. The RefMod id
-/// is minted here, so a retry of the job re-publishes the same RefMod rather than a second one.
+/// `POST /api/v1/projects/:project_id/ref-mods/jobs`: queue a `ref_mod_create` job. The request is
+/// resolved and planned exactly as the preview plans it before anything is queued. The RefMod id is
+/// minted here, so a retry of the job re-publishes the same RefMod rather than a second one.
 pub(crate) async fn create_ref_mod_job(
     State(state): State<AppState>,
     Path(project_id): Path<String>,
-    ApiJson(request): ApiJson<RefModJobRequest>,
+    ApiJson(request): ApiJson<RefModCreateBody>,
 ) -> Result<(StatusCode, Json<JobSnapshot>), ApiError> {
-    let recipe = request.recipe.normalized().map_err(refmod_error)?;
+    let recipe = recipe_from_value(request.recipe.as_ref())
+        .and_then(|recipe| normalize_recipe(&recipe))
+        .map_err(refmod_error)?;
     ensure_refmod_engine_available(&state)?;
-    let (source_asset_ids, geometries) =
-        resolve_refmod_sources(&state, &project_id, &request.source_asset_ids).await?;
-    let preview = preview_refmod_tokens(&geometries, &recipe).map_err(refmod_error)?;
+    let spec = request.spec();
+    let preview = plan_ref_mod(&state, &project_id, &spec, &recipe).await?;
     let model_entry = crate::models::resolve_model_manifest_entry(&state, REFMOD_MODEL_ID).await?;
     let vae = refmod_vae_identity_from_manifest_entry(&model_entry).ok_or_else(|| {
         ApiError::service_unavailable(
@@ -364,10 +437,26 @@ pub(crate) async fn create_ref_mod_job(
     payload.insert("projectId".to_owned(), json!(project_id));
     payload.insert("refModId".to_owned(), json!(ref_mod_id));
     payload.insert("model".to_owned(), json!(REFMOD_MODEL_ID));
-    payload.insert("sourceAssetIds".to_owned(), json!(source_asset_ids));
+    payload.insert("inputs".to_owned(), json!(spec.inputs));
+    if let Some(mask) = &spec.mask {
+        payload.insert("mask".to_owned(), json!(mask));
+    }
+    payload.insert("load".to_owned(), json!(spec.load));
     payload.insert("recipe".to_owned(), json!(recipe));
     payload.insert("vae".to_owned(), json!(vae));
-    payload.insert("tokenPreview".to_owned(), json!(preview));
+    payload.insert(
+        "plan".to_owned(),
+        json!({
+            "estimatedTokens": preview.plan.estimated_tokens,
+            "latentShape": preview.plan.latent_shape,
+            "exact": preview.exact,
+            "sources": preview.plan.sources.len(),
+            "excluded": preview.plan.excluded,
+            "skipped": preview.skipped,
+            "tags": preview.plan.tags,
+            "warnings": preview.plan.warnings,
+        }),
+    );
     let job = create_generation_job(
         state,
         JobType::RefModCreate,
@@ -378,6 +467,270 @@ pub(crate) async fn create_ref_mod_job(
     )
     .await?;
     Ok((StatusCode::CREATED, Json(public_job_snapshot(job))))
+}
+
+// ---- creation options and presets (SW-6057) -----------------------------------------------------
+
+/// The creation-preset catalog (`<config>/manifests/user.refmod_presets.jsonc`).
+pub(crate) const REFMOD_PRESETS_MANIFEST_FILE: &str = "user.refmod_presets.jsonc";
+const REFMOD_PRESETS_FIELD: &str = "presets";
+const REFMOD_PRESET_ID_PREFIX: &str = "refmodpreset_";
+const MAX_REFMOD_PRESETS: usize = 256;
+
+fn refmod_presets_path(state: &AppState) -> PathBuf {
+    state
+        .settings
+        .config_dir
+        .join("manifests")
+        .join(REFMOD_PRESETS_MANIFEST_FILE)
+}
+
+/// `GET /api/v1/ref-mod-options`: what the creation form offers, read from the engine — the concept
+/// categories with upstream's descriptions, the built-in presets, the defaults and every bound.
+pub(crate) async fn ref_mod_options() -> Json<Value> {
+    use sceneworks_core::refmod::inference as engine;
+    let range =
+        |range: std::ops::RangeInclusive<u32>| json!({"min": range.start(), "max": range.end()});
+    Json(json!({
+        "concepts": refmod_concepts(),
+        "presets": builtin_refmod_presets(),
+        "defaults": {
+            "recipe": RefModRecipe::identity(""),
+            "load": RefModFolderOptions::default(),
+        },
+        "bounds": {
+            "shortEdge": {"min": engine::REFMOD_SHORT_EDGE_RANGE.start(), "max": engine::REFMOD_SHORT_EDGE_RANGE.end(), "step": engine::REFMOD_SHORT_EDGE_STEP},
+            "canvas": {"min": engine::REFMOD_CANVAS_RANGE.start(), "max": engine::REFMOD_CANVAS_RANGE.end(), "step": 32},
+            "pool": {"min": engine::REFMOD_POOL_RANGE.start(), "max": engine::REFMOD_POOL_RANGE.end(), "step": 2},
+            "latentFrames": range(engine::REFMOD_LATENT_FRAMES_RANGE),
+            "refineSteps": {"min": 0, "max": engine::REFMOD_MAX_REFINE_STEPS},
+            "refineLr": {"min": 0.0, "max": engine::REFMOD_MAX_REFINE_LR, "exclusiveMin": true},
+            "multiplier": range(engine::REFMOD_MULTIPLIER_RANGE),
+            "maxTokens": {"min": 0, "max": engine::REFMOD_MAX_TOKENS},
+            "dedupThreshold": {"min": 0.0, "max": 1.0},
+            "backgroundRetention": {"min": 0.0, "max": 1.0},
+            "tags": {"max": engine::REFMOD_MAX_USER_TAGS, "maxChars": engine::REFMOD_MAX_TAG_CHARS},
+            "name": {"maxChars": REFMOD_MAX_NAME_CHARS},
+            "description": {"maxChars": REFMOD_MAX_DESCRIPTION_CHARS},
+            "inputs": {"max": engine::REFMOD_MAX_SOURCES},
+            "load": {
+                "maxItems": {"min": 1, "max": engine::REFMOD_MAX_SOURCES},
+                "maxFrames": {"min": 2, "max": engine::REFMOD_MAX_VIDEO_FRAMES},
+                "maxEdge": {"min": 256, "max": 4096, "step": 64},
+            },
+        },
+    }))
+}
+
+/// One saved creation preset as authored: a name, the full recipe and the load caps.
+#[derive(Debug, Deserialize)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub(crate) struct RefModPresetBody {
+    #[serde(default)]
+    pub name: Option<String>,
+    #[serde(default)]
+    pub recipe: Option<Value>,
+    #[serde(default)]
+    pub load: Option<RefModFolderOptions>,
+}
+
+fn preset_name(name: &str) -> Result<String, ApiError> {
+    let name = name.trim();
+    if name.is_empty() {
+        return Err(ApiError::bad_request("A RefMod preset needs a name"));
+    }
+    if name.chars().count() > REFMOD_MAX_NAME_CHARS {
+        return Err(ApiError::bad_request(format!(
+            "A RefMod preset name must be at most {REFMOD_MAX_NAME_CHARS} characters"
+        )));
+    }
+    Ok(name.to_owned())
+}
+
+fn preset_recipe(value: Option<&Value>) -> Result<RefModRecipe, ApiError> {
+    recipe_from_value(value)
+        .and_then(|recipe| preview_recipe(&recipe))
+        .map_err(refmod_error)
+}
+
+fn preset_load(load: Option<RefModFolderOptions>) -> Result<RefModFolderOptions, ApiError> {
+    let load = load.unwrap_or_default();
+    load.validate()
+        .map_err(|error| ApiError::bad_request(format!("load: {error}")))?;
+    Ok(load)
+}
+
+fn is_builtin_preset(id: &str) -> bool {
+    builtin_refmod_presets()
+        .iter()
+        .any(|preset| preset.id == id)
+}
+
+fn validate_preset_id(id: &str) -> Result<(), ApiError> {
+    if is_builtin_preset(id) {
+        return Err(ApiError {
+            status: StatusCode::FORBIDDEN,
+            detail: format!("'{id}' is a built-in RefMod preset and cannot be changed"),
+            code: None,
+            context: None,
+        });
+    }
+    let valid = id.len() <= 96
+        && id.len() > REFMOD_PRESET_ID_PREFIX.len()
+        && id.starts_with(REFMOD_PRESET_ID_PREFIX)
+        && id
+            .bytes()
+            .all(|byte| byte.is_ascii_lowercase() || byte.is_ascii_digit() || byte == b'_');
+    if valid {
+        Ok(())
+    } else {
+        Err(ApiError::bad_request(format!(
+            "'{id}' is not a RefMod preset id"
+        )))
+    }
+}
+
+/// `GET /api/v1/ref-mod-presets`: the built-in presets (read-only) then the saved ones, newest
+/// first.
+pub(crate) async fn list_ref_mod_presets(
+    State(state): State<AppState>,
+) -> Result<Json<Vec<Value>>, ApiError> {
+    let mut saved =
+        load_manifest_entries(&state, &refmod_presets_path(&state), REFMOD_PRESETS_FIELD).await?;
+    saved.sort_by(|left, right| {
+        let created = |item: &Value| {
+            item.get("createdAt")
+                .and_then(Value::as_str)
+                .unwrap_or_default()
+                .to_owned()
+        };
+        created(right).cmp(&created(left))
+    });
+    let mut presets: Vec<Value> = builtin_refmod_presets()
+        .into_iter()
+        .map(|preset| {
+            json!({
+                "id": preset.id,
+                "name": preset.name,
+                "description": preset.description,
+                "builtin": true,
+                "recipe": preset.recipe,
+                "load": RefModFolderOptions::default(),
+            })
+        })
+        .collect();
+    presets.extend(saved.into_iter().map(|mut preset| {
+        if let Some(object) = preset.as_object_mut() {
+            object.insert("builtin".to_owned(), Value::Bool(false));
+        }
+        preset
+    }));
+    Ok(Json(presets))
+}
+
+/// `POST /api/v1/ref-mod-presets`: save a creation preset (every recipe field and the load caps).
+pub(crate) async fn create_ref_mod_preset(
+    State(state): State<AppState>,
+    ApiJson(body): ApiJson<RefModPresetBody>,
+) -> Result<(StatusCode, Json<Value>), ApiError> {
+    let name = preset_name(body.name.as_deref().unwrap_or_default())?;
+    let recipe = preset_recipe(body.recipe.as_ref())?;
+    let load = preset_load(body.load)?;
+    let now = now_rfc3339();
+    let entry = json!({
+        "id": format!("{REFMOD_PRESET_ID_PREFIX}{}", uuid::Uuid::new_v4().simple()),
+        "name": name,
+        "recipe": recipe,
+        "load": load,
+        "createdAt": now,
+        "updatedAt": now,
+    });
+    let saved = entry.clone();
+    mutate_manifest_entries(
+        &state,
+        &refmod_presets_path(&state),
+        REFMOD_PRESETS_FIELD,
+        move |mut entries| {
+            if entries.len() >= MAX_REFMOD_PRESETS {
+                return Err(ApiError::bad_request(format!(
+                    "At most {MAX_REFMOD_PRESETS} RefMod presets can be saved; delete one first"
+                )));
+            }
+            entries.push(entry);
+            Ok((entries, ()))
+        },
+    )
+    .await?;
+    let mut saved = saved;
+    saved["builtin"] = Value::Bool(false);
+    Ok((StatusCode::CREATED, Json(saved)))
+}
+
+/// `PATCH /api/v1/ref-mod-presets/:preset_id`: rename a saved preset and/or replace its recipe or
+/// load caps. Built-in presets are read-only.
+pub(crate) async fn update_ref_mod_preset(
+    State(state): State<AppState>,
+    Path(preset_id): Path<String>,
+    ApiJson(body): ApiJson<RefModPresetBody>,
+) -> Result<Json<Value>, ApiError> {
+    validate_preset_id(&preset_id)?;
+    let name = body.name.as_deref().map(preset_name).transpose()?;
+    let recipe = body
+        .recipe
+        .as_ref()
+        .map(|recipe| preset_recipe(Some(recipe)))
+        .transpose()?;
+    let load = body.load.map(|load| preset_load(Some(load))).transpose()?;
+    let now = now_rfc3339();
+    let id = preset_id.clone();
+    let updated = mutate_manifest_entries(
+        &state,
+        &refmod_presets_path(&state),
+        REFMOD_PRESETS_FIELD,
+        move |mut entries| {
+            let entry = entries
+                .iter_mut()
+                .find(|entry| entry.get("id").and_then(Value::as_str) == Some(id.as_str()))
+                .ok_or_else(|| not_found(format!("RefMod preset not found: {id}")))?;
+            if let Some(object) = entry.as_object_mut() {
+                if let Some(name) = name {
+                    object.insert("name".to_owned(), json!(name));
+                }
+                if let Some(recipe) = recipe {
+                    object.insert("recipe".to_owned(), json!(recipe));
+                }
+                if let Some(load) = load {
+                    object.insert("load".to_owned(), json!(load));
+                }
+                object.insert("updatedAt".to_owned(), json!(now));
+            }
+            let updated = entry.clone();
+            Ok((entries, updated))
+        },
+    )
+    .await?;
+    let mut updated = updated;
+    updated["builtin"] = Value::Bool(false);
+    Ok(Json(updated))
+}
+
+/// `DELETE /api/v1/ref-mod-presets/:preset_id`.
+pub(crate) async fn delete_ref_mod_preset(
+    State(state): State<AppState>,
+    Path(preset_id): Path<String>,
+) -> Result<StatusCode, ApiError> {
+    validate_preset_id(&preset_id)?;
+    let removed = crate::manifest::remove_catalog_manifest_entry(
+        &state,
+        &refmod_presets_path(&state),
+        REFMOD_PRESETS_FIELD,
+        &preset_id,
+    )
+    .await?;
+    match removed {
+        Some(_) => Ok(StatusCode::NO_CONTENT),
+        None => Err(not_found(format!("RefMod preset not found: {preset_id}"))),
+    }
 }
 
 /// Duplicating a `ref_mod_create` job creates a new RefMod: the payload change that gives the copy a
@@ -471,13 +824,10 @@ async fn register_ref_mod(state: &AppState, job: &JobSnapshot) -> Result<String,
             path.display()
         )));
     }
-    let recipe: RefModRecipe = payload
-        .get("recipe")
-        .cloned()
-        .map(serde_json::from_value)
-        .transpose()
-        .map_err(|error| ApiError::internal(format!("ref_mod_create recipe: {error}")))?
-        .unwrap_or_default();
+    // The recipe the job ran: the full engine recipe (a SW-6056 payload's identity-preset subset
+    // reads back as that preset).
+    let recipe = recipe_from_value(payload.get("recipe"))
+        .map_err(|error| ApiError::internal(format!("ref_mod_create {}", error.message)))?;
     let result = &job.result;
     let mut provenance = result
         .get("provenance")
@@ -496,8 +846,14 @@ async fn register_ref_mod(state: &AppState, job: &JobSnapshot) -> Result<String,
         "id": ref_mod_id,
         "name": recipe.name,
         "description": recipe.description,
-        "conceptType": recipe.concept_type,
+        "conceptType": recipe.concept_type.as_str(),
+        "conceptDescription": recipe.concept_type.upstream_description(),
         "tags": recipe.tags,
+        "mode": recipe.mode.as_str(),
+        "recipe": recipe,
+        "load": payload.get("load").cloned().unwrap_or(Value::Null),
+        // The extractor's record of what it produced: actual latent shape, tokens and kept frames.
+        "extraction": result.get("extraction").cloned().unwrap_or(Value::Null),
         "kind": result.get("kind").cloned().unwrap_or(Value::Null),
         "latent": {
             "t": result.get("latentT").cloned().unwrap_or(Value::Null),

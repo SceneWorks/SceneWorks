@@ -2,50 +2,163 @@ import { afterEach, describe, expect, it, vi } from "vitest";
 import { API_BASE_URL } from "./api.js";
 import { refModsApi } from "./api/refModsResources.js";
 import {
+  REFMOD_CONCEPT_TYPES,
   completedRefModJobsKey,
-  describeTokenPreview,
+  creationBody,
+  defaultLoadOptions,
+  describePlan,
+  describePlannedSource,
+  describeRefModResult,
+  draftFromRecipe,
   identityPresetRecipe,
+  loadDraftError,
   recipeDraftError,
   recipeForApi,
+  recipeMethod,
+  withMethod,
 } from "./refMods.js";
 
 afterEach(() => vi.unstubAllGlobals());
 
-describe("RefMod recipe helpers (SW-6056)", () => {
-  it("starts from the identity preset and sends a canonical encode recipe", () => {
+// The engine's identity preset, every field (crates/sceneworks-core: RefModRecipe::identity).
+const IDENTITY = {
+  name: "Ada",
+  description: "portraits",
+  conceptType: "identity",
+  tags: ["face", "studio"],
+  mode: "encode",
+  shortEdge: 1024,
+  canvas: { kind: "firstSource" },
+  crop: "center",
+  poolH: 16,
+  poolW: 16,
+  latentFrames: 16,
+  frameSnap: "causal4k1",
+  refineSteps: 0,
+  refineLr: 0.02,
+  multiplier: 1,
+  maxTokens: 8192,
+  dedupThreshold: 0.02,
+  backgroundRetention: 0,
+};
+
+describe("RefMod recipe helpers (SW-6056, SW-6057)", () => {
+  it("starts from the identity preset and sends every engine recipe field", () => {
     const draft = identityPresetRecipe(" Ada ", " portraits ", " face, , studio ");
-    expect(draft).toMatchObject({ conceptType: "identity", shortEdge: 1024, maxTokens: 8192 });
-    expect(recipeForApi(draft)).toEqual({
-      mode: "encode",
-      name: "Ada",
-      description: "portraits",
-      conceptType: "identity",
-      tags: ["face", "studio"],
-      shortEdge: 1024,
-      maxTokens: 8192,
-    });
+    expect(recipeForApi(draft)).toEqual(IDENTITY);
+    expect(recipeMethod(draft)).toBe("encode");
   });
 
-  it("pre-checks the geometry fields against the server's bounds", () => {
+  it("round-trips every field of a stored recipe through the editable draft", () => {
+    const stored = {
+      ...IDENTITY,
+      conceptType: "pose_motion",
+      mode: "training",
+      shortEdge: 768,
+      crop: "stretch",
+      poolH: 8,
+      poolW: 12,
+      latentFrames: 7,
+      frameSnap: "clip17k5",
+      refineSteps: 250,
+      refineLr: 0.05,
+      multiplier: 3,
+      maxTokens: 4096,
+      dedupThreshold: 0.1,
+      backgroundRetention: 0.4,
+    };
+    expect(recipeForApi(draftFromRecipe(stored))).toEqual(stored);
+    const fixed = { ...IDENTITY, canvas: { kind: "fixed", width: 1024, height: 576 } };
+    expect(recipeForApi(draftFromRecipe(fixed))).toEqual(fixed);
+    expect(recipeMethod(draftFromRecipe(stored))).toBe("refined");
+  });
+
+  it("switches between encode, pooled and refined as upstream defines them", () => {
+    const draft = identityPresetRecipe("x");
+    const pooled = withMethod({ ...draft, canvasKind: "fixed" }, "pooled");
+    expect(pooled).toMatchObject({ mode: "training", refineSteps: 0, canvasKind: "firstSource" });
+    expect(recipeMethod(pooled)).toBe("pooled");
+    const refined = withMethod(pooled, "refined");
+    expect(refined).toMatchObject({ mode: "training", refineSteps: 500 });
+    expect(withMethod(refined, "encode")).toMatchObject({ mode: "encode", refineSteps: 0 });
+  });
+
+  it("pre-checks every recipe and load field against the engine's bounds", () => {
     const ok = identityPresetRecipe("x");
     expect(recipeDraftError(ok)).toBe("");
     expect(recipeDraftError({ ...ok, maxTokens: 0 })).toBe("");
-    expect(recipeDraftError({ ...ok, shortEdge: 1000 })).toContain("multiple of 64");
-    expect(recipeDraftError({ ...ok, shortEdge: 192 })).toContain("between 256 and 2048");
-    expect(recipeDraftError({ ...ok, maxTokens: 70000 })).toContain("Token budget");
-    expect(recipeDraftError({ ...ok, maxTokens: "abc" })).toContain("Token budget");
+    for (const [change, needle] of [
+      [{ shortEdge: 1000 }, "multiple of 64"],
+      [{ shortEdge: 192 }, "between 256 and 2048"],
+      [{ maxTokens: 70000 }, "Token budget"],
+      [{ maxTokens: "abc" }, "Token budget"],
+      [{ canvasKind: "fixed", canvasWidth: 1000 }, "Canvas sides"],
+      [{ canvasKind: "fixed", mode: "training" }, "encode mode only"],
+      [{ poolH: 3 }, "Pool height"],
+      [{ latentFrames: 17 }, "Latent frames"],
+      [{ refineSteps: 2001 }, "Refinement steps"],
+      [{ refineLr: 0 }, "learning rate"],
+      [{ multiplier: 11 }, "Repetition"],
+      [{ dedupThreshold: 2 }, "Near-duplicate"],
+      [{ backgroundRetention: -0.1 }, "Background retention"],
+      [{ tags: "x".repeat(65) }, "64 characters"],
+    ]) {
+      expect(recipeDraftError({ ...ok, ...change })).toContain(needle);
+    }
+    expect(loadDraftError(defaultLoadOptions())).toBe("");
+    expect(loadDraftError({ ...defaultLoadOptions(), maxEdge: 1000 })).toContain("multiple of 64");
+    expect(loadDraftError({ ...defaultLoadOptions(), maxFrames: 1 })).toContain("Max frames");
+    expect(loadDraftError({ ...defaultLoadOptions(), maxItems: 0 })).toContain("max items");
   });
 
-  it("describes the geometry-only preview, naming a budget fit", () => {
-    const preview = {
-      frames: 26, fittedFrames: 8, tokensPerFrame: 1024, expectedTokens: 8192,
-      frameWidth: 1024, frameHeight: 1024,
+  it("builds the creation body from ordered inputs, masks and load caps", () => {
+    const body = creationBody({
+      inputs: [
+        { key: "1", kind: "asset", assetId: "img_a" },
+        { key: "2", kind: "dataset", datasetId: "ds_1" },
+        { key: "3", kind: "folder", path: "assets/refs" },
+      ],
+      mask: { kind: "broadcast", assetId: "mask_m", assetIds: [] },
+      load: { maxItems: "8", maxFrames: "48", maxEdge: "768", gifFrames: "all" },
+      draft: identityPresetRecipe("Ada"),
+    });
+    expect(body.inputs).toEqual([
+      { kind: "asset", assetId: "img_a" },
+      { kind: "dataset", datasetId: "ds_1" },
+      { kind: "folder", path: "assets/refs" },
+    ]);
+    expect(body.mask).toEqual({ kind: "broadcast", assetId: "mask_m" });
+    expect(body.load).toEqual({ maxItems: 8, maxFrames: 48, maxEdge: 768, gifFrames: "all" });
+    expect(
+      creationBody({ inputs: [], mask: { kind: "none" }, load: defaultLoadOptions(), draft: identityPresetRecipe() }).mask,
+    ).toBeUndefined();
+  });
+
+  it("carries upstream's concept descriptions verbatim", () => {
+    expect(REFMOD_CONCEPT_TYPES.map((concept) => concept.id)).toEqual([
+      "generic", "identity", "pose_motion", "clothing", "background", "style",
+    ]);
+    expect(REFMOD_CONCEPT_TYPES[3].description).toBe("an outfit / garment, decoupled from who's wearing it");
+  });
+
+  it("describes the plan, each planned source and a saved RefMod's actual result", () => {
+    const plan = {
+      latentShape: [24, 8, 64, 64], estimatedTokens: 8192, tokensPerFrame: 1024, tokenBudget: 8192,
+      exact: true, recipe: { maxTokens: 8192 },
     };
-    expect(describeTokenPreview(preview)).toBe("≈ 8,192 tokens — 8 of 26 frames × 1,024 tokens at 1024×1024");
-    expect(describeTokenPreview({ ...preview, frames: 1, fittedFrames: 1, expectedTokens: 1024 })).toBe(
-      "≈ 1,024 tokens — 1 frame × 1,024 tokens at 1024×1024",
+    expect(describePlan(plan)).toBe("≈ 8,192 tokens — 8 latent frames at 64×64, 1,024 tokens per frame, budget 8,192");
+    expect(describePlan(plan, { exact: false })).toContain("(upper bound)");
+    expect(describePlan(null)).toBe("");
+    expect(
+      describePlannedSource({
+        kind: "video", frameIndices: [0, 5, 10], fit: "centerCrop", crop: { x: 0, y: 0, width: 720, height: 720 },
+        pixelWidth: 1024, pixelHeight: 1024, minSizeUpscaled: false, storedLatent: [1, 64, 64],
+      }),
+    ).toBe("3 frames → center-crop 720×720 → 1024×1024; latent 1×64×64");
+    expect(describeRefModResult({ extraction: { latentShape: [24, 2, 64, 64], tokens: 2048 } })).toBe(
+      "latent 2×64×64 · 2,048 tokens",
     );
-    expect(describeTokenPreview(null)).toBe("");
+    expect(describeRefModResult({ tokenCount: 100 })).toBe("100 tokens");
   });
 
   it("keys catalog refreshes on completed RefMod jobs only", () => {
@@ -66,11 +179,17 @@ describe("RefMod recipe helpers (SW-6056)", () => {
     await refModsApi.item("refmod_a/../x", "token", { method: "DELETE" });
     await refModsApi.preview("p 1", "token", { method: "POST", body: "{}" });
     await refModsApi.createJob("p 1", "token", { method: "POST", body: "{}" });
+    await refModsApi.options("token");
+    await refModsApi.presets("token");
+    await refModsApi.preset("refmodpreset_a/b", "token", { method: "PATCH", body: "{}" });
     expect(fetch.mock.calls.map(([url]) => url.slice(API_BASE_URL.length))).toEqual([
       "/api/v1/ref-mods",
       "/api/v1/ref-mods/refmod_a%2F..%2Fx",
       "/api/v1/projects/p%201/ref-mods/preview",
       "/api/v1/projects/p%201/ref-mods/jobs",
+      "/api/v1/ref-mod-options",
+      "/api/v1/ref-mod-presets",
+      "/api/v1/ref-mod-presets/refmodpreset_a%2Fb",
     ]);
     expect(fetch.mock.calls[1][1].method).toBe("DELETE");
   });

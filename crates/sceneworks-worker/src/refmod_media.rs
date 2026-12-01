@@ -1,0 +1,311 @@
+//! Decoding RefMod sources for an extraction (SW-6057).
+//!
+//! Every decode here is bounded by the probe the engine plan was checked against
+//! ([`sceneworks_core::refmod::probe`]): a still is decoded at its stored size and, for a folder
+//! file, downscaled to its planned size; an animated GIF keeps only its planned frames; a video is
+//! decoded through the shared ffmpeg runner (heartbeat + cooperative cancel) straight to its planned
+//! frame indices and size, so a long or large clip is never materialized at full length or full
+//! resolution. Upstream's loaders resample stills with Lanczos and video frames bilinearly; this
+//! does the same. Masks decode to weights in `0..=1`: the alpha channel when the image has
+//! transparency (a cut-out), else its luma (white keeps, black suppresses).
+
+use crate::media_jobs::{run_ffmpeg, FfmpegContext};
+use crate::{ApiClient, Settings, WorkerError, WorkerResult};
+use gen_core::refmod::{RefModMask, RefModMaskInput, RefModMediaKind, RefModSource};
+use sceneworks_core::refmod::{
+    RefModDecodedMedia, RefModExtractMaskImage, RefModExtractRequest, RefModExtractSource,
+    RefModMaskSpec, RefModSourceFormat,
+};
+use std::path::{Path, PathBuf};
+
+/// Decode every source and mask of `request`, in order.
+pub(crate) async fn decode_refmod_media(
+    api: &ApiClient,
+    settings: &Settings,
+    job_id: &str,
+    cancel_message: &str,
+    request: &RefModExtractRequest,
+) -> WorkerResult<RefModDecodedMedia> {
+    let mut sources = Vec::with_capacity(request.sources.len());
+    for (index, source) in request.sources.iter().enumerate() {
+        let decoded = match source.format {
+            RefModSourceFormat::Video => {
+                let context = FfmpegContext::new(api, settings, job_id, cancel_message);
+                decode_video(source, index, job_id, context).await?
+            }
+            _ => {
+                let source = source.clone();
+                crate::load_progress::spawn_blocking(move || decode_image_source(&source))
+                    .await
+                    .map_err(|error| crate::task_join_error("refmod source decode", error))??
+            }
+        };
+        sources.push(decoded);
+    }
+    let mask = match &request.mask {
+        None => None,
+        Some(mask) => {
+            let spec = mask.spec.clone();
+            let images = mask.images.clone();
+            Some(
+                crate::load_progress::spawn_blocking(move || decode_masks(&spec, &images))
+                    .await
+                    .map_err(|error| crate::task_join_error("refmod mask decode", error))??,
+            )
+        }
+    };
+    Ok(RefModDecodedMedia { sources, mask })
+}
+
+fn decode_failure(source: &RefModExtractSource, detail: impl std::fmt::Display) -> WorkerError {
+    WorkerError::InvalidPayload(format!(
+        "RefMod source {} could not be decoded: {detail}",
+        source.label
+    ))
+}
+
+fn rgb_image(rgb: image::RgbImage) -> gen_core::Image {
+    gen_core::Image {
+        width: rgb.width(),
+        height: rgb.height(),
+        pixels: rgb.into_raw(),
+    }
+}
+
+/// Resize to the planned decode size when it differs (Lanczos, upstream's still resampler).
+fn to_decode_size(rgb: image::RgbImage, width: u32, height: u32) -> image::RgbImage {
+    if (rgb.width(), rgb.height()) == (width, height) {
+        rgb
+    } else {
+        image::imageops::resize(&rgb, width, height, image::imageops::FilterType::Lanczos3)
+    }
+}
+
+/// A still, or an animated GIF's planned frames.
+pub(crate) fn decode_image_source(source: &RefModExtractSource) -> WorkerResult<RefModSource> {
+    let probe = &source.probe;
+    if source.format == RefModSourceFormat::Gif && probe.info.kind == RefModMediaKind::Video {
+        return decode_gif_frames(source);
+    }
+    let decoded = crate::image_decode::decode_image_any(&source.path)
+        .map_err(|error| decode_failure(source, error))?;
+    if (decoded.width(), decoded.height()) != (probe.original.width, probe.original.height) {
+        return Err(decode_failure(
+            source,
+            format!(
+                "it is {}x{} but was planned as {}x{} — the file changed after the job was queued",
+                decoded.width(),
+                decoded.height(),
+                probe.original.width,
+                probe.original.height
+            ),
+        ));
+    }
+    let rgb = to_decode_size(decoded.to_rgb8(), probe.decode_width, probe.decode_height);
+    Ok(RefModSource::image(&source.label, rgb_image(rgb)))
+}
+
+fn decode_gif_frames(source: &RefModExtractSource) -> WorkerResult<RefModSource> {
+    use image::AnimationDecoder;
+    let probe = &source.probe;
+    let file = std::fs::File::open(&source.path).map_err(|error| decode_failure(source, error))?;
+    let decoder = image::codecs::gif::GifDecoder::new(std::io::BufReader::new(file))
+        .map_err(|error| decode_failure(source, error))?;
+    let mut wanted = probe.frame_indices.iter().copied().peekable();
+    let mut frames = Vec::with_capacity(probe.frame_indices.len());
+    for (index, frame) in decoder.into_frames().enumerate() {
+        let Some(&next) = wanted.peek() else {
+            break;
+        };
+        let frame = frame.map_err(|error| decode_failure(source, error))?;
+        if index != next {
+            continue;
+        }
+        wanted.next();
+        // Upstream `convert("RGB")`: the alpha channel is dropped.
+        let rgb = image::DynamicImage::ImageRgba8(frame.into_buffer()).to_rgb8();
+        frames.push(rgb_image(to_decode_size(
+            rgb,
+            probe.decode_width,
+            probe.decode_height,
+        )));
+    }
+    if frames.is_empty() {
+        return Err(decode_failure(source, "the GIF produced no frames"));
+    }
+    Ok(RefModSource::video(
+        &source.label,
+        frames,
+        probed_fps(source),
+    ))
+}
+
+/// The ffmpeg `-vf` chain that keeps exactly the planned frames at the planned size.
+///
+/// The planned indices are `round_half_even(linspace(0, total − 1, kept))` of the probed total
+/// (upstream `load_video_file`). With `step = (total − 1) / (kept − 1) ≥ 1` each output frame `k`
+/// is the unique source frame `n` with `round(round(n / step) · step) = n`, so `select` keeps them
+/// in one forward pass with no per-index list on the command line. `-frames:v` caps the output at
+/// the planned count even when the container's frame estimate was short.
+pub(crate) fn video_decode_filter(total: usize, kept: usize, width: u32, height: u32) -> String {
+    let scale = format!("scale={width}:{height}:flags=bilinear,format=rgb24");
+    if kept >= total || kept < 2 {
+        return scale;
+    }
+    let step = (total - 1) as f64 / (kept - 1) as f64;
+    format!("select=eq(n\\,round(round(n/{step:.12})*{step:.12})),{scale}")
+}
+
+async fn decode_video(
+    source: &RefModExtractSource,
+    index: usize,
+    job_id: &str,
+    context: FfmpegContext<'_>,
+) -> WorkerResult<RefModSource> {
+    let probe = &source.probe;
+    let work_dir = std::env::temp_dir().join(format!(
+        "sw-refmod-src-{}-{index}",
+        crate::paths::safe_download_dir(job_id)
+    ));
+    let _ = tokio::fs::remove_dir_all(&work_dir).await;
+    tokio::fs::create_dir_all(&work_dir).await?;
+    let kept = probe.frame_indices.len();
+    let args = vec![
+        "ffmpeg".to_owned(),
+        "-nostdin".to_owned(),
+        "-y".to_owned(),
+        "-i".to_owned(),
+        source.path.display().to_string(),
+        "-map".to_owned(),
+        "0:v:0".to_owned(),
+        "-vf".to_owned(),
+        video_decode_filter(
+            probe.original.frames,
+            kept,
+            probe.decode_width,
+            probe.decode_height,
+        ),
+        "-fps_mode".to_owned(),
+        "passthrough".to_owned(),
+        "-frames:v".to_owned(),
+        kept.to_string(),
+        "-start_number".to_owned(),
+        "0".to_owned(),
+        work_dir.join("f_%05d.png").display().to_string(),
+    ];
+    let decoded = match run_ffmpeg(args, Some(context)).await {
+        Ok(()) => {
+            let dir = work_dir.clone();
+            let source = source.clone();
+            crate::load_progress::spawn_blocking(move || load_video_frames(&source, &dir))
+                .await
+                .map_err(|error| crate::task_join_error("refmod frame load", error))
+                .and_then(|frames| frames)
+        }
+        Err(WorkerError::Canceled(message)) => Err(WorkerError::Canceled(message)),
+        Err(error) => Err(decode_failure(source, error)),
+    };
+    let _ = tokio::fs::remove_dir_all(&work_dir).await;
+    decoded
+}
+
+fn load_video_frames(source: &RefModExtractSource, dir: &Path) -> WorkerResult<RefModSource> {
+    let probe = &source.probe;
+    let mut paths: Vec<PathBuf> = std::fs::read_dir(dir)?
+        .filter_map(|entry| entry.ok().map(|entry| entry.path()))
+        .filter(|path| path.extension().and_then(|ext| ext.to_str()) == Some("png"))
+        .collect();
+    // `%05d` makes the lexical order the frame order.
+    paths.sort();
+    if paths.is_empty() {
+        return Err(decode_failure(
+            source,
+            "the video produced no decodable frames",
+        ));
+    }
+    let frames = paths
+        .iter()
+        .map(|path| {
+            let rgb = crate::image_decode::decode_image_any(path)
+                .map_err(|error| decode_failure(source, error))?
+                .to_rgb8();
+            if (rgb.width(), rgb.height()) != (probe.decode_width, probe.decode_height) {
+                return Err(decode_failure(
+                    source,
+                    format!(
+                        "a frame decoded at {}x{}, not the planned {}x{}",
+                        rgb.width(),
+                        rgb.height(),
+                        probe.decode_width,
+                        probe.decode_height
+                    ),
+                ));
+            }
+            Ok(rgb_image(rgb))
+        })
+        .collect::<WorkerResult<Vec<_>>>()?;
+    // A one-frame video plans as a still (upstream classifies by frame count), so the kind is
+    // always the decoded media's own.
+    Ok(RefModSource::video(
+        &source.label,
+        frames,
+        probed_fps(source),
+    ))
+}
+
+/// The probed frame rate (the probe always reads one for a multi-frame source; the engine only
+/// records it).
+fn probed_fps(source: &RefModExtractSource) -> f32 {
+    source
+        .probe
+        .original
+        .fps
+        .filter(|fps| fps.is_finite() && *fps > 0.0)
+        .unwrap_or(24.0)
+}
+
+/// One mask image as weights: alpha when the image is transparent anywhere, else luma.
+pub(crate) fn decode_mask(image: &RefModExtractMaskImage) -> WorkerResult<RefModMask> {
+    let decoded = crate::image_decode::decode_image_any(&image.path).map_err(|error| {
+        WorkerError::InvalidPayload(format!(
+            "RefMod mask {} could not be decoded: {error}",
+            image.asset_id
+        ))
+    })?;
+    let rgba = decoded.to_rgba8();
+    let transparent = decoded.color().has_alpha() && rgba.pixels().any(|pixel| pixel[3] < 255);
+    let values = if transparent {
+        rgba.pixels()
+            .map(|pixel| f32::from(pixel[3]) / 255.0)
+            .collect()
+    } else {
+        decoded
+            .to_luma8()
+            .pixels()
+            .map(|pixel| f32::from(pixel[0]) / 255.0)
+            .collect()
+    };
+    Ok(RefModMask {
+        width: rgba.width(),
+        height: rgba.height(),
+        values,
+    })
+}
+
+pub(crate) fn decode_masks(
+    spec: &RefModMaskSpec,
+    images: &[RefModExtractMaskImage],
+) -> WorkerResult<RefModMaskInput> {
+    let masks = images
+        .iter()
+        .map(decode_mask)
+        .collect::<WorkerResult<Vec<_>>>()?;
+    Ok(match spec {
+        RefModMaskSpec::Broadcast { .. } => {
+            RefModMaskInput::Broadcast(masks.into_iter().next().ok_or_else(|| {
+                WorkerError::InvalidPayload("the RefMod mask is missing".to_owned())
+            })?)
+        }
+        RefModMaskSpec::PerSource { .. } => RefModMaskInput::PerSource(masks),
+    })
+}

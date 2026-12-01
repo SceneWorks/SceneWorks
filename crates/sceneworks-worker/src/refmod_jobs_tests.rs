@@ -36,9 +36,22 @@ enum Behavior {
     Unavailable,
 }
 
+/// What the fake engine was handed: the request, the decoded media's shape, and the engine's own
+/// plan over that decoded media.
+#[derive(Clone)]
+struct Seen {
+    request: RefModExtractRequest,
+    /// Decoded frames per source, in order.
+    frames: Vec<usize>,
+    /// Decoded frame sizes per source.
+    sizes: Vec<(u32, u32)>,
+    mask: Option<gen_core::refmod::RefModMaskLayout>,
+    replanned: Result<gen_core::refmod::RefModPlan, String>,
+}
+
 struct FakeEngine {
     behavior: Behavior,
-    seen: Mutex<Option<RefModExtractRequest>>,
+    seen: Mutex<Option<Seen>>,
 }
 
 fn facts() -> RefModArtifactFacts {
@@ -51,6 +64,13 @@ fn facts() -> RefModArtifactFacts {
         mode: "encode".to_owned(),
         concept_type: "identity".to_owned(),
         name: "Ada".to_owned(),
+        extraction: Some(gen_core::refmod::RefModExtractionRecord {
+            latent_shape: vec![24, 2, 64, 64],
+            tokens: 2048,
+            sources: 2,
+            stacked_frames: 2,
+            kept_frames: vec![0, 1],
+        }),
     }
 }
 
@@ -72,9 +92,29 @@ impl RefModEngine for FakeEngine {
     fn extract(
         &self,
         request: &RefModExtractRequest,
+        media: RefModDecodedMedia,
         hooks: &RefModExtractHooks<'_>,
     ) -> Result<RefModExtraction, RefModEngineError> {
-        *self.seen.lock().unwrap() = Some(request.clone());
+        let frames = media.sources.iter().map(|s| s.frames().len()).collect();
+        let sizes = media
+            .sources
+            .iter()
+            .map(|s| (s.frames()[0].width, s.frames()[0].height))
+            .collect();
+        let mask = media.mask.as_ref().map(|mask| mask.layout());
+        let media_for_engine = media.clone();
+        let replanned =
+            crate::refmod_engine::planned_engine_request(request, media, hooks.cancel.clone())
+                .map(|(_, plan)| plan)
+                .map_err(|error| error.to_string());
+        *self.seen.lock().unwrap() = Some(Seen {
+            request: request.clone(),
+            frames,
+            sizes,
+            mask,
+            replanned,
+        });
+        let media = media_for_engine;
         (hooks.progress)(0.5, "Encoding image 1 of 2");
         match self.behavior {
             Behavior::Succeed => Ok(RefModExtraction {
@@ -97,7 +137,7 @@ impl RefModEngine for FakeEngine {
                 Err(RefModEngineError::Canceled)
             }
             Behavior::Unavailable => {
-                sceneworks_core::refmod::linked_refmod_engine().extract(request, hooks)
+                sceneworks_core::refmod::linked_refmod_engine().extract(request, media, hooks)
             }
         }
     }
@@ -161,21 +201,53 @@ struct Fixture {
     project_id: String,
 }
 
-/// A real project with two real image assets (and one non-image asset).
+/// A three-frame animated GIF, each frame a different flat color.
+fn animated_gif(path: &std::path::Path, width: u32, height: u32) {
+    use image::codecs::gif::{GifEncoder, Repeat};
+    let file = std::fs::File::create(path).unwrap();
+    let mut encoder = GifEncoder::new(file);
+    encoder.set_repeat(Repeat::Infinite).unwrap();
+    for shade in [10u8, 120, 240] {
+        let frame = image::Frame::from_parts(
+            image::RgbaImage::from_pixel(width, height, image::Rgba([shade, shade, shade, 255])),
+            0,
+            0,
+            image::Delay::from_numer_denom_ms(100, 1),
+        );
+        encoder.encode_frame(frame).unwrap();
+    }
+}
+
+/// A real project with real image assets, an animated GIF, a mask image, an unreadable clip and a
+/// project folder (two stills, an unreadable video and an unsupported file).
 fn fixture() -> Fixture {
     let data = tempfile::tempdir().unwrap();
     let store = ProjectStore::new(data.path().to_path_buf(), "test");
     let project = store.create_project("RefMod job").unwrap();
     let project_path = PathBuf::from(&project.path);
+    let folder = project_path.join("assets/references/ada");
+    std::fs::create_dir_all(&folder).unwrap();
+    image::RgbImage::new(8, 8)
+        .save(folder.join("b.png"))
+        .unwrap();
+    image::RgbImage::new(4, 6)
+        .save(folder.join("a.png"))
+        .unwrap();
+    std::fs::write(folder.join("c.mp4"), b"not a video").unwrap();
+    std::fs::write(folder.join("notes.txt"), b"notes").unwrap();
     for (asset_id, file, width, height, mime) in [
         ("asset_a", "a.png", 6u32, 4u32, "image/png"),
         ("asset_b", "b.png", 3, 5, "image/png"),
         ("asset_clip", "clip.mp4", 0, 0, "video/mp4"),
+        ("asset_gif", "anim.gif", 8, 6, "image/gif"),
+        ("asset_mask", "mask.png", 4, 4, "image/png"),
     ] {
         let rel = format!("assets/images/refmod/{file}");
         std::fs::create_dir_all(project_path.join("assets/images/refmod")).unwrap();
-        if mime == "image/png" {
-            image::RgbImage::new(width, height)
+        if mime == "image/gif" {
+            animated_gif(&project_path.join(&rel), width, height);
+        } else if mime == "image/png" {
+            image::RgbImage::from_pixel(width, height, image::Rgb([255, 255, 255]))
                 .save(project_path.join(&rel))
                 .unwrap();
         } else {
@@ -202,26 +274,38 @@ fn fixture() -> Fixture {
 }
 
 fn job(project_id: &str, sources: &[&str]) -> JobSnapshot {
+    let inputs: Vec<Value> = sources
+        .iter()
+        .map(|id| json!({"kind": "asset", "assetId": id}))
+        .collect();
+    job_with(project_id, json!(inputs), json!({}))
+}
+
+/// A job over raw `inputs`, with `extra` payload fields (mask, load, recipe) merged in.
+fn job_with(project_id: &str, inputs: Value, extra: Value) -> JobSnapshot {
     let mut job: JobSnapshot =
         serde_json::from_value(crate::tests::job_snapshot_json("job-refmod", false)).unwrap();
     job.payload = json!({
         "projectId": project_id,
         "refModId": "refmod_fixture",
         "model": "minimax_h3_ref",
-        "sourceAssetIds": sources,
+        "inputs": inputs,
         "recipe": {"name": "Ada", "tags": ["face"]},
         "vae": {"repo": "MiniMaxAI/MiniMax-H3", "revision": "939557dc319dd91227e30195a763f272ba7f8765"},
     })
     .as_object()
     .unwrap()
     .clone();
+    if let Value::Object(extra) = extra {
+        job.payload.extend(extra);
+    }
     job
 }
 
 struct Run {
     outcome: WorkerResult<()>,
     posts: Vec<Value>,
-    seen: Option<RefModExtractRequest>,
+    seen: Option<Seen>,
 }
 
 fn run(fixture: &Fixture, job: JobSnapshot, behavior: Behavior, cancel_requested: bool) -> Run {
@@ -270,12 +354,18 @@ fn a_completed_job_publishes_the_validated_artifact_and_reports_provenance() {
     assert_eq!(std::fs::read(artifact(&fixture)).unwrap(), b"RMOD-latent");
 
     // The engine received the ordered, fingerprinted sources and the normalized recipe.
-    let seen = run.seen.expect("engine ran");
-    let order: Vec<_> = seen.sources.iter().map(|s| s.asset_id.as_str()).collect();
-    assert_eq!(order, ["asset_b", "asset_a"]);
-    assert_eq!((seen.sources[0].width, seen.sources[0].height), (3, 5));
+    let seen = run.seen.expect("engine ran").request;
+    let order: Vec<_> = seen.sources.iter().map(|s| s.label.as_str()).collect();
+    assert_eq!(order, ["b.png", "a.png"]);
+    assert_eq!(
+        (
+            seen.sources[0].probe.original.width,
+            seen.sources[0].probe.original.height
+        ),
+        (3, 5)
+    );
     assert_eq!(seen.sources[0].sha256.len(), 64);
-    assert_eq!(seen.recipe.mode, "encode");
+    assert_eq!(seen.recipe.mode, gen_core::refmod::RefModMode::Encode);
     assert_eq!(seen.recipe.max_tokens, 8192);
     assert_eq!(seen.vae.repo, "MiniMaxAI/MiniMax-H3");
     assert_eq!(seen.backend, "mlx");
@@ -293,13 +383,15 @@ fn a_completed_job_publishes_the_validated_artifact_and_reports_provenance() {
     );
     assert_eq!(result["kind"], "video");
     assert_eq!(result["tokenCount"], 2048);
+    // The actual geometry and tokens the extractor recorded.
+    assert_eq!(result["extraction"]["latentShape"], json!([24, 2, 64, 64]));
+    assert_eq!(result["extraction"]["tokens"], 2048);
+    assert_eq!(result["extraction"]["keptFrames"], json!([0, 1]));
+    assert_eq!(result["recipe"]["name"], "Ada");
+    assert_eq!(result["recipe"]["shortEdge"], 1024);
     let provenance = &result["provenance"];
-    assert_eq!(provenance["sourceAssets"][0]["assetId"], "asset_b");
-    assert_eq!(
-        provenance["sourceAssets"][0]["sha256"],
-        seen.sources[0].sha256
-    );
-    assert_eq!(provenance["recipe"]["name"], "Ada");
+    assert_eq!(provenance["sources"][0]["origin"]["assetId"], "asset_b");
+    assert_eq!(provenance["sources"][0]["sha256"], seen.sources[0].sha256);
     assert_eq!(
         provenance["vae"]["revision"],
         "939557dc319dd91227e30195a763f272ba7f8765"
@@ -417,18 +509,189 @@ fn a_retried_job_republishes_the_same_refmod_in_place() {
     );
 }
 
+/// SW-6057: a mixed dataset — stills, an animated GIF taken frame by frame, a project folder, an
+/// unreadable clip — with a broadcast mask maps onto the extraction request in order; the
+/// unreadable items and folder skips are recorded with their reasons; and the engine's own plan
+/// over the decoded media is the geometry the job was planned and admitted with.
 #[test]
-fn a_non_image_source_is_refused_before_the_engine_runs() {
+fn mixed_inputs_and_a_mask_map_onto_the_planned_extraction_request() {
     let fixture = fixture();
-    let run = run(
+    let job = job_with(
+        &fixture.project_id,
+        json!([
+            {"kind": "asset", "assetId": "asset_b"},
+            {"kind": "asset", "assetId": "asset_gif"},
+            {"kind": "folder", "path": "assets/references/ada"},
+            {"kind": "asset", "assetId": "asset_clip"},
+        ]),
+        json!({
+            "mask": {"kind": "broadcast", "assetId": "asset_mask"},
+            "load": {"gifFrames": "all", "maxFrames": 2},
+            "recipe": {"name": "Ada", "mode": "training", "refineSteps": 0, "multiplier": 2,
+                       "backgroundRetention": 0.5},
+        }),
+    );
+    let run = run(&fixture, job, Behavior::Succeed, false);
+    run.outcome.unwrap();
+    let seen = run.seen.expect("engine ran");
+    let request = &seen.request;
+    let labels: Vec<_> = request.sources.iter().map(|s| s.label.as_str()).collect();
+    // Folder files in upstream order: images sorted by name, then videos; c.mp4 is unreadable.
+    assert_eq!(labels, ["b.png", "anim.gif", "a.png", "b.png"]);
+    // The GIF keeps `maxFrames` evenly spaced frames of its three, as a video.
+    assert_eq!(request.sources[1].probe.frame_indices, vec![0, 2]);
+    assert_eq!(seen.frames, vec![1, 2, 1, 1]);
+    assert_eq!(seen.sizes[1], (8, 6));
+    // Exclusions name the unreadable folder video and the unreadable clip asset.
+    let excluded: Vec<_> = request
+        .plan
+        .excluded
+        .iter()
+        .map(|exclusion| exclusion.label.as_str())
+        .collect();
+    assert_eq!(excluded, ["c.mp4", "clip.mp4"]);
+    assert!(request
+        .plan
+        .excluded
+        .iter()
+        .all(|e| e.reason.starts_with("unreadable")));
+    // The mask was resolved, fingerprinted and decoded as a broadcast mask.
+    let mask = request.mask.as_ref().expect("mask resolved");
+    assert_eq!(mask.images[0].asset_id, "asset_mask");
+    assert_eq!(mask.images[0].sha256.len(), 64);
+    assert_eq!(
+        seen.mask,
+        Some(gen_core::refmod::RefModMaskLayout::Broadcast)
+    );
+    // The engine re-plans the decoded media to exactly the admitted geometry.
+    let replanned = seen.replanned.expect("the decoded media plans");
+    assert_eq!(replanned.latent_shape, request.plan.latent_shape);
+    assert_eq!(replanned.estimated_tokens, request.plan.estimated_tokens);
+    assert_eq!(replanned.pool_grid, request.plan.pool_grid);
+    assert_eq!(replanned.repeated_frames, request.plan.repeated_frames);
+    assert_eq!(replanned.tags, request.plan.tags);
+    for (decoded, planned) in replanned.sources.iter().zip(&request.plan.sources) {
+        assert_eq!(decoded.frame_indices, planned.frame_indices);
+        assert_eq!(decoded.stored_latent, planned.stored_latent);
+        assert_eq!(
+            (decoded.pixel_width, decoded.pixel_height),
+            (planned.pixel_width, planned.pixel_height)
+        );
+    }
+    // Provenance records the exclusions, the folder skip, the mask, the load caps and origins.
+    let result = &run
+        .posts
+        .iter()
+        .find(|post| post["status"] == "completed")
+        .expect("completed")["result"];
+    let provenance = &result["provenance"];
+    assert_eq!(provenance["excluded"].as_array().unwrap().len(), 2);
+    assert_eq!(provenance["skipped"][0]["name"], "notes.txt");
+    assert_eq!(provenance["mask"]["spec"]["kind"], "broadcast");
+    assert_eq!(provenance["load"]["maxFrames"], 2);
+    assert_eq!(provenance["sources"][2]["origin"]["kind"], "folderFile");
+    assert_eq!(
+        provenance["sources"][2]["origin"]["folder"],
+        "assets/references/ada"
+    );
+    assert_eq!(result["recipe"]["mode"], "training");
+    assert_eq!(result["recipe"]["multiplier"], 2);
+}
+
+/// SW-6057: a real video is probed from its container header and decoded through ffmpeg straight
+/// to its planned frames (the `select` filter keeps exactly `maxFrames` evenly spaced frames) at
+/// its planned load size, and the engine re-plans the decoded clip to the admitted geometry.
+#[test]
+fn a_video_source_decodes_to_its_planned_frames_and_size() {
+    if !crate::video_jobs::tests::ffmpeg_reachable() {
+        eprintln!("skipping: no ffmpeg on this lane");
+        return;
+    }
+    let fixture = fixture();
+    let store = ProjectStore::new(fixture.data.path().to_path_buf(), "test");
+    let project = store.get_project(&fixture.project_id).unwrap();
+    let rel = "assets/videos/refmod/walk.mp4";
+    let path = PathBuf::from(&project.path).join(rel);
+    std::fs::create_dir_all(path.parent().unwrap()).unwrap();
+    let built =
+        std::process::Command::new(sceneworks_core::media_process::ffmpeg_program("ffmpeg"))
+            .args([
+                "-nostdin",
+                "-y",
+                "-f",
+                "lavfi",
+                "-i",
+                "testsrc=size=96x64:rate=24:duration=2",
+                "-pix_fmt",
+                "yuv420p",
+            ])
+            .arg(&path)
+            .output()
+            .unwrap();
+    assert!(
+        built.status.success(),
+        "{}",
+        String::from_utf8_lossy(&built.stderr)
+    );
+    store
+        .persist_generated_asset(
+            &fixture.project_id,
+            "job-src",
+            "asset_walk",
+            &json!({
+                "assetId": "asset_walk", "mediaPath": rel, "mimeType": "video/mp4",
+                "displayName": "walk.mp4", "mode": "text_to_video",
+                "createdAt": "2026-11-30T00:00:00Z", "model": "fixture", "adapter": "fixture",
+                "prompt": "x", "loras": [],
+            }),
+        )
+        .unwrap();
+    let job = job_with(
+        &fixture.project_id,
+        json!([{"kind": "asset", "assetId": "asset_walk"}]),
+        json!({"load": {"maxFrames": 10, "maxEdge": 256}}),
+    );
+    let run = run(&fixture, job, Behavior::Succeed, false);
+    run.outcome.unwrap();
+    let seen = run.seen.expect("engine ran");
+    let probe = &seen.request.sources[0].probe;
+    assert_eq!(probe.original.frames, 48);
+    assert_eq!(probe.frame_indices.len(), 10);
+    assert_eq!((probe.decode_width, probe.decode_height), (96, 64));
+    assert_eq!(seen.frames, vec![10]);
+    assert_eq!(seen.sizes, vec![(96, 64)]);
+    let replanned = seen.replanned.expect("the decoded clip plans");
+    assert_eq!(replanned.latent_shape, seen.request.plan.latent_shape);
+    assert_eq!(
+        replanned.sources[0].frame_indices,
+        seen.request.plan.sources[0].frame_indices
+    );
+}
+
+#[test]
+fn an_unreadable_only_request_and_a_bad_mask_are_refused_before_the_engine_runs() {
+    let fixture = fixture();
+    let run_one = run(
         &fixture,
-        job(&fixture.project_id, &["asset_a", "asset_clip"]),
+        job(&fixture.project_id, &["asset_clip"]),
         Behavior::Succeed,
         false,
     );
-    let error = run.outcome.unwrap_err();
-    assert!(error.to_string().contains("not a still image"), "{error}");
-    assert!(run.seen.is_none(), "the engine must not run");
+    let error = run_one.outcome.unwrap_err();
+    assert!(error.to_string().contains("could be read"), "{error}");
+    assert!(run_one.seen.is_none(), "the engine must not run");
+    let masked = job_with(
+        &fixture.project_id,
+        json!([{"kind": "asset", "assetId": "asset_a"}]),
+        json!({"mask": {"kind": "perSource", "assetIds": ["asset_mask", "asset_mask"]}}),
+    );
+    let run_two = run(&fixture, masked, Behavior::Succeed, false);
+    let error = run_two.outcome.unwrap_err();
+    assert!(
+        error.to_string().contains("2 masks for 1 sources"),
+        "{error}"
+    );
+    assert!(run_two.seen.is_none());
 }
 
 #[test]
@@ -438,15 +701,19 @@ fn the_payload_contract_is_validated() {
     let parsed = parse_ref_mod_create_job(&valid).unwrap();
     assert_eq!(parsed.ref_mod_id, "refmod_fixture");
     assert_eq!(parsed.recipe.short_edge, 1024);
+    assert_eq!(parsed.recipe.tags, vec!["face".to_owned()]);
     for (key, value, expected) in [
         ("refModId", json!("../escape"), "not a RefMod id"),
-        ("sourceAssetIds", json!([]), "sourceAssetIds"),
-        ("sourceAssetIds", json!(["a", " "]), "sourceAssetIds"),
+        ("inputs", json!([]), "inputs"),
         (
-            "recipe",
-            json!({"name": "x", "mode": "training"}),
-            "not available",
+            "inputs",
+            json!([{"kind": "asset", "assetId": " "}]),
+            "inputs",
         ),
+        ("inputs", json!(["asset_a"]), "inputs"),
+        ("load", json!({"maxEdge": 100}), "maxEdge"),
+        ("recipe", json!({"name": "x", "mode": "bogus"}), "recipe"),
+        ("recipe", json!({"name": "x", "poolH": 3}), "poolH"),
         ("recipe", json!({"name": ""}), "recipe.name"),
         ("vae", json!(null), "VAE identity"),
     ] {

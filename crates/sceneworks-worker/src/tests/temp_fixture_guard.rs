@@ -30,6 +30,12 @@ const ALLOWED: &[(&str, usize, &str)] = &[
         "production: VACE replace-frames + work dir for a real render",
     ),
     (
+        "src/refmod_media.rs",
+        1,
+        "production: the RefMod video-source decode dir (planned frames extracted by ffmpeg) for a \
+         real ref_mod_create job, removed after the frames load on every exit",
+    ),
+    (
         "src/video_jobs/minimax_h3.rs",
         1,
         "production: the Ref2VA reference-clip work dir (extracted frames + the clip's own \

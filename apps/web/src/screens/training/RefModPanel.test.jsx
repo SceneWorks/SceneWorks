@@ -1,18 +1,72 @@
-// SW-6056 — Training Studio → RefMod: ordered image selection, the editable identity-preset recipe,
-// the geometry-only token preview, queueing a `ref_mod_create` job, the job's cancel/retry through
-// the shared job actions, and the separate saved-RefMod catalog with "Use in Video Studio".
+// SW-6056 / SW-6057 — Training Studio → RefMod: ordered mixed inputs (stills, videos, GIFs,
+// datasets, folders), masks and load caps, every engine extraction control, the server's plan
+// preview with exclusions and frame/crop decisions, creation presets (apply/save/rename/delete),
+// queueing a `ref_mod_create` job, the job's cancel/retry through the shared job actions, and the
+// separate saved-RefMod catalog with the actual geometry and tokens.
 
 import React, { act } from "react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-import { click, mountRoot, setInput, unmountRoot } from "../../testUtils/dom.js";
+import { click, mountRoot, setInput, setSelect, unmountRoot } from "../../testUtils/dom.js";
 
-const PREVIEW = {
-  sourceCount: 2, frameWidth: 1024, frameHeight: 1024, latentWidth: 64, latentHeight: 64,
-  tokensPerFrame: 1024, frames: 2, fittedFrames: 2, expectedTokens: 2048, maxTokens: 8192,
-  budgetApplied: false, singleFrameOverBudget: false,
+const PLAN = {
+  recipe: { maxTokens: 8192 },
+  sources: [
+    { inputIndex: 0, label: "img_a", kind: "image", frameIndices: [0], fit: "own", crop: null,
+      pixelWidth: 1024, pixelHeight: 1024, minSizeUpscaled: false, storedLatent: [1, 64, 64] },
+    { inputIndex: 2, label: "walk.mp4", kind: "video", frameIndices: [0, 8, 16], fit: "centerCrop",
+      crop: { x: 280, y: 0, width: 720, height: 720 }, pixelWidth: 1024, pixelHeight: 1024,
+      minSizeUpscaled: false, storedLatent: [2, 64, 64] },
+  ],
+  excluded: [{ inputIndex: 1, label: "broken.mp4", reason: "unreadable: no video stream" }],
+  latentShape: [24, 3, 64, 64], estimatedTokens: 3072, tokensPerFrame: 1024, tokenBudget: 8192,
+  exact: true, tags: ["1 img, 1 vid"], warnings: ["refineSteps 5 only applies to training mode"],
 };
+const PREVIEW = {
+  plan: PLAN,
+  sources: [
+    { inputIndex: 0, label: "img_a", status: "planned", original: { width: 1024, height: 1024, frames: 1 } },
+    { inputIndex: 2, label: "broken.mp4", status: "excluded", reason: "no video stream" },
+    { inputIndex: 2, label: "walk.mp4", status: "planned", original: { width: 1280, height: 720, frames: 120 } },
+  ],
+  skipped: [{ inputIndex: 2, folder: "assets/refs", name: "notes.txt", reason: "not an image or video" }],
+  masks: [],
+  framesEstimated: true,
+  exact: false,
+};
+const OPTIONS = {
+  concepts: [
+    { id: "generic", description: "unspecified / mixed" },
+    { id: "identity", description: "a specific person/character — use mode=\"encode\" for this" },
+    { id: "pose_motion", description: "a pose, dance, gesture, camera move" },
+    { id: "clothing", description: "an outfit / garment, decoupled from who's wearing it" },
+    { id: "background", description: "environment / set / location plate" },
+    { id: "style", description: "look/grade/animation style, not a concrete subject" },
+  ],
+};
+const IDENTITY = {
+  name: "", description: "", conceptType: "identity", tags: [], mode: "encode", shortEdge: 1024,
+  canvas: { kind: "firstSource" }, crop: "center", poolH: 16, poolW: 16, latentFrames: 16,
+  frameSnap: "causal4k1", refineSteps: 0, refineLr: 0.02, multiplier: 1, maxTokens: 8192,
+  dedupThreshold: 0.02, backgroundRetention: 0,
+};
+const WALK = {
+  ...IDENTITY, description: "walk cycle", conceptType: "pose_motion", tags: ["gait"], mode: "training",
+  shortEdge: 768, crop: "stretch", poolH: 8, poolW: 12, latentFrames: 7, frameSnap: "none",
+  refineSteps: 250, refineLr: 0.05, multiplier: 3, maxTokens: 4096, dedupThreshold: 0.1,
+  backgroundRetention: 0.4,
+};
+const PRESETS = [
+  { id: "builtin_identity", name: "Identity (encode)", builtin: true, recipe: IDENTITY,
+    load: { maxItems: 32, maxFrames: 240, maxEdge: 1024, gifFrames: "first" } },
+  { id: "builtin_pooled", name: "Pooled (training, no refinement)", builtin: true,
+    recipe: { ...IDENTITY, conceptType: "generic", mode: "training", maxTokens: 5120 },
+    load: { maxItems: 32, maxFrames: 240, maxEdge: 1024, gifFrames: "first" } },
+  { id: "refmodpreset_walk", name: "Walk", builtin: false, recipe: WALK,
+    load: { maxItems: 12, maxFrames: 96, maxEdge: 768, gifFrames: "all" } },
+];
 const SAVED = [
-  { id: "refmod_ada", name: "Ada", conceptType: "identity", kind: "video", tokenCount: 8192,
+  { id: "refmod_ada", name: "Ada", conceptType: "identity", mode: "encode", kind: "video", tokenCount: 8192,
+    extraction: { latentShape: [24, 8, 64, 64], tokens: 8192 }, recipe: { ...IDENTITY, name: "Ada", shortEdge: 768 },
     installState: "installed", baseModel: "minimax_h3_ref", description: "portraits" },
   { id: "refmod_gone", name: "Gone", conceptType: "style", kind: "image", tokenCount: 256,
     installState: "missing", baseModel: "minimax_h3_ref" },
@@ -27,6 +81,9 @@ vi.mock("../../api.js", async (importOriginal) => {
       apiCalls.push({ path, options });
       if (path.endsWith("/ref-mods/preview")) return PREVIEW;
       if (path === "/api/v1/ref-mods") return SAVED;
+      if (path === "/api/v1/ref-mod-options") return OPTIONS;
+      if (path === "/api/v1/ref-mod-presets" && !options.method) return PRESETS;
+      if (path === "/api/v1/ref-mod-presets") return { id: "refmodpreset_new", builtin: false };
       return {};
     }),
   };
@@ -52,11 +109,13 @@ function baseContext(overrides = {}) {
     createRefModJob: vi.fn(async () => ({ id: "job_1", payload: { refModId: "refmod_new" } })),
     sendRefModToVideo: vi.fn(),
     setPreviewAsset: vi.fn(),
+    trainingDatasets: [{ id: "ds_1", name: "Ada set" }],
+    trainingDatasetsProjectId: "project_1",
     ...overrides,
   };
 }
 
-describe("Training Studio RefMod panel (SW-6056)", () => {
+describe("Training Studio RefMod panel (SW-6056, SW-6057)", () => {
   let container;
   let root;
 
@@ -87,6 +146,8 @@ describe("Training Studio RefMod panel (SW-6056)", () => {
   const labelled = (text) =>
     [...container.querySelectorAll("label")].find((label) => label.textContent.trim().startsWith(text))?.querySelector("input, select");
   const status = () => container.querySelector('[aria-label="Expected token count"]');
+  const lastPreviewBody = () =>
+    JSON.parse(apiCalls.filter((call) => call.path.endsWith("/ref-mods/preview")).at(-1).options.body);
 
   async function pickImages(ids) {
     const field = [...container.querySelectorAll(".asset-picker-field")][0];
@@ -104,74 +165,180 @@ describe("Training Studio RefMod panel (SW-6056)", () => {
     await act(async () => {});
   }
 
-  it("queues the ordered images with the identity-preset recipe and shows the token preview", async () => {
+  it("queues ordered mixed inputs with the full recipe and shows the server's plan", async () => {
     vi.useFakeTimers({ shouldAdvanceTime: true });
     const context = baseContext();
     await render(context);
-    expect(status().textContent).toContain("Select images");
+    expect(status().textContent).toContain("Add sources");
     expect(button("Create RefMod").disabled).toBe(true);
 
     await pickImages(["img_a", "img_b"]);
+    await act(async () => setSelect(labelled("Training dataset"), "ds_1"));
+    await click(button("Add dataset"));
+    await act(async () => setInput(labelled("Project folder"), "assets/refs/"));
+    await click(button("Add folder"));
     await flushPreview();
-    expect(status().textContent).toContain("2,048 tokens");
-    const preview = apiCalls.find((call) => call.path.endsWith("/ref-mods/preview"));
-    expect(JSON.parse(preview.options.body)).toEqual({
-      sourceAssetIds: ["img_a", "img_b"],
-      recipe: { shortEdge: 1024, maxTokens: 8192 },
+    expect(lastPreviewBody()).toEqual({
+      inputs: [
+        { kind: "asset", assetId: "img_a" },
+        { kind: "asset", assetId: "img_b" },
+        { kind: "dataset", datasetId: "ds_1" },
+        { kind: "folder", path: "assets/refs" },
+      ],
+      load: { maxItems: 32, maxFrames: 240, maxEdge: 1024, gifFrames: "first" },
+      recipe: IDENTITY,
     });
+    // The plan: tokens (an upper bound while frame counts are estimated), exclusions, skips, decisions.
+    expect(status().textContent).toContain("3,072 tokens (upper bound)");
+    const planned = container.querySelector('[aria-label="Planned sources"]');
+    expect(planned.textContent).toContain("broken.mp4 excluded — unreadable: no video stream");
+    expect(planned.textContent).toContain("3 frames → center-crop 720×720 → 1024×1024; latent 2×64×64");
+    expect(container.querySelector('[aria-label="Skipped folder entries"]').textContent).toContain(
+      "assets/refs/notes.txt: not an image or video",
+    );
+    expect(container.textContent).toContain("Tags written: 1 img, 1 vid");
+    expect(container.textContent).toContain("refineSteps 5 only applies to training mode");
 
-    // A name is required; reorder so img_b leads.
+    // A name is required; reorder so img_b leads, drop the dataset.
     expect(button("Create RefMod").disabled).toBe(true);
     await act(async () => setInput(labelled("Name"), "Ada"));
     await act(async () => setInput(labelled("Tags"), "face, studio"));
     await click(container.querySelector('button[aria-label="Move img_b earlier"]'));
+    await click(container.querySelector('button[aria-label="Remove Dataset: Ada set"]'));
+    await flushPreview();
     await click(button("Create RefMod"));
     expect(context.createRefModJob).toHaveBeenCalledWith({
-      sourceAssetIds: ["img_b", "img_a"],
-      recipe: {
-        mode: "encode", name: "Ada", description: "", conceptType: "identity",
-        tags: ["face", "studio"], shortEdge: 1024, maxTokens: 8192,
-      },
+      inputs: [
+        { kind: "asset", assetId: "img_b" },
+        { kind: "asset", assetId: "img_a" },
+        { kind: "folder", path: "assets/refs" },
+      ],
+      load: { maxItems: 32, maxFrames: 240, maxEdge: 1024, gifFrames: "first" },
+      recipe: { ...IDENTITY, name: "Ada", tags: ["face", "studio"] },
     });
     expect(container.textContent).toContain("refmod_new");
   });
 
-  it("refuses an out-of-range recipe before asking the server and surfaces a server refusal", async () => {
-    const context = baseContext({
-      createRefModJob: vi.fn(async () => {
-        throw new Error("Asset img_a is not a still image; a RefMod is built from project images");
-      }),
-    });
+  it("exposes every extraction control, masks and load caps, with the concept's upstream description", async () => {
+    vi.useFakeTimers({ shouldAdvanceTime: true });
+    const context = baseContext();
     await render(context);
-    await pickImages(["img_a"]);
-    await act(async () => setInput(labelled("Name"), "Ada"));
-    await act(async () => setInput(labelled("Short edge"), "1000"));
-    expect(container.textContent).toContain("Short edge must be a multiple of 64");
-    expect(button("Create RefMod").disabled).toBe(true);
+    await pickImages(["img_a", "img_b"]);
+    expect(container.querySelector('[aria-label="Concept description"]').textContent).toBe(
+      "Identity: a specific person/character — use mode=\"encode\" for this",
+    );
+    await act(async () => setSelect(labelled("Concept"), "clothing"));
+    expect(container.querySelector('[aria-label="Concept description"]').textContent).toContain(
+      "an outfit / garment, decoupled from who's wearing it",
+    );
+    // Encode controls: fixed canvas and fit.
+    await act(async () => setSelect(labelled("Canvas"), "fixed"));
+    await act(async () => setInput(labelled("Canvas width"), "1024"));
+    await act(async () => setInput(labelled("Canvas height"), "576"));
+    await act(async () => setSelect(labelled("Fit"), "stretch"));
+    await act(async () => setInput(labelled("Repetition"), "2"));
+    await act(async () => setSelect(labelled("Frame snap"), "clip17k5"));
+    // Mask and load caps.
+    await act(async () => setSelect(labelled("Mask"), "broadcast"));
+    await act(async () => setInput(labelled("Max frames per video"), "48"));
+    await act(async () => setSelect(labelled("GIFs"), "all"));
+    await flushPreview();
+    let body = lastPreviewBody();
+    expect(body.recipe).toMatchObject({
+      conceptType: "clothing", canvas: { kind: "fixed", width: 1024, height: 576 }, crop: "stretch",
+      multiplier: 2, frameSnap: "clip17k5",
+    });
+    expect(body.load).toEqual({ maxItems: 32, maxFrames: 48, maxEdge: 1024, gifFrames: "all" });
+    // A broadcast mask without an image is not sent.
+    expect(body.mask).toBeUndefined();
 
+    // Refined training mode: pool grid and refinement controls appear; the fixed canvas is dropped.
+    await act(async () => setSelect(labelled("Method"), "refined"));
+    expect(labelled("Canvas")).toBeUndefined();
+    await act(async () => setInput(labelled("Pool height"), "8"));
+    await act(async () => setInput(labelled("Refinement steps"), "250"));
+    await act(async () => setInput(labelled("Refinement learning rate"), "0.05"));
+    await act(async () => setInput(labelled("Background retention"), "0.4"));
+    await act(async () => setInput(labelled("Near-duplicate threshold"), "0.1"));
+    await flushPreview();
+    body = lastPreviewBody();
+    expect(body.recipe).toMatchObject({
+      mode: "training", canvas: { kind: "firstSource" }, poolH: 8, refineSteps: 250, refineLr: 0.05,
+      backgroundRetention: 0.4, dedupThreshold: 0.1,
+    });
+
+    // An out-of-range value is refused before the server is asked.
+    await act(async () => setInput(labelled("Pool height"), "3"));
+    expect(container.textContent).toContain("Pool height must be an even number");
+    await act(async () => setInput(labelled("Name"), "Ada"));
+    expect(button("Create RefMod").disabled).toBe(true);
     await click(button("Reset to identity preset"));
     expect(labelled("Short edge").value).toBe("1024");
     expect(labelled("Name").value).toBe("Ada");
-    await click(button("Create RefMod"));
-    expect(container.textContent).toContain("not a still image");
+    expect(labelled("Method").value).toBe("encode");
   });
 
-  it("lists saved RefMods in their own catalog with Use in Video Studio and Delete", async () => {
+  it("applies, saves, renames and deletes creation presets with every option", async () => {
+    const confirm = vi.spyOn(window, "confirm").mockReturnValue(true);
+    const context = baseContext();
+    await render(context);
+    await act(async () => setInput(labelled("Name"), "Walker"));
+    await act(async () => setSelect(labelled("Creation preset"), "refmodpreset_walk"));
+    expect(labelled("Method").value).toBe("refined");
+    expect(labelled("Pool width").value).toBe("12");
+    expect(labelled("Max frames per video").value).toBe("96");
+    expect(labelled("GIFs").value).toBe("all");
+    // An unnamed preset keeps the RefMod's name.
+    expect(labelled("Name").value).toBe("Walker");
+    expect(labelled("Preset name").value).toBe("Walk");
+
+    await act(async () => setInput(labelled("Preset name"), "Walk 2"));
+    await click(button("Save as new preset"));
+    const created = apiCalls.find((call) => call.path === "/api/v1/ref-mod-presets" && call.options.method === "POST");
+    expect(JSON.parse(created.options.body)).toEqual({
+      name: "Walk 2",
+      recipe: { ...WALK, name: "Walker" },
+      load: { maxItems: 12, maxFrames: 96, maxEdge: 768, gifFrames: "all" },
+    });
+
+    await act(async () => setSelect(labelled("Creation preset"), "refmodpreset_walk"));
+    await act(async () => setInput(labelled("Preset name"), "Walk cycle"));
+    await click(button("Rename preset"));
+    const renamed = apiCalls.find((call) => call.options.method === "PATCH");
+    expect(renamed.path).toBe("/api/v1/ref-mod-presets/refmodpreset_walk");
+    expect(JSON.parse(renamed.options.body)).toEqual({ name: "Walk cycle" });
+
+    await click(button("Delete preset"));
+    const removed = apiCalls.find((call) => call.options.method === "DELETE");
+    expect(removed.path).toBe("/api/v1/ref-mod-presets/refmodpreset_walk");
+
+    // Built-ins are read-only.
+    await act(async () => setSelect(labelled("Creation preset"), "builtin_pooled"));
+    expect(button("Delete preset").disabled).toBe(true);
+    expect(labelled("Method").value).toBe("pooled");
+    confirm.mockRestore();
+  });
+
+  it("lists saved RefMods with their actual geometry, Reuse recipe, Use in Video Studio and Delete", async () => {
     const confirm = vi.spyOn(window, "confirm").mockReturnValue(true);
     const context = baseContext();
     await render(context);
     const catalog = container.querySelector('[aria-label="Saved RefMods"]');
     expect(catalog.textContent).toContain("Ada");
-    expect(catalog.textContent).toContain("8,192 tokens");
+    expect(catalog.textContent).toContain("latent 8×64×64 · 8,192 tokens");
+    expect(catalog.textContent).toContain("encode");
     expect(catalog.textContent).toContain("The saved file is missing.");
 
     const items = [...catalog.querySelectorAll(".refmod-catalog-item")];
-    const use = (item) => [...item.querySelectorAll("button")].find((b) => b.textContent === "Use in Video Studio");
-    expect(use(items[1]).disabled).toBe(true);
-    await click(use(items[0]));
+    const action = (item, text) => [...item.querySelectorAll("button")].find((b) => b.textContent === text);
+    expect(action(items[1], "Use in Video Studio").disabled).toBe(true);
+    expect(action(items[1], "Reuse recipe").disabled).toBe(true);
+    await click(action(items[0], "Use in Video Studio"));
     expect(context.sendRefModToVideo).toHaveBeenCalledWith(SAVED[0]);
+    await click(action(items[0], "Reuse recipe"));
+    expect(labelled("Short edge").value).toBe("768");
 
-    await click([...items[0].querySelectorAll("button")].find((b) => b.textContent === "Delete"));
+    await click(action(items[0], "Delete"));
     expect(confirm).toHaveBeenCalled();
     const removal = apiCalls.find((call) => call.options.method === "DELETE");
     expect(removal.path).toBe("/api/v1/ref-mods/refmod_ada");
