@@ -1446,12 +1446,15 @@ pub(super) fn minimax_h3_ref_mod_conditioning(
 }
 
 /// Load and validate every contributing RefMod from `<data>/refmods/<id>/<id>.safetensors` through
-/// the shared reader (the one the API validated it with at submission), then build its
-/// conditioning. A RefMod deleted or corrupted since submission is refused by id before any model
-/// load. A zero-strength selection is dropped here, as the engine would drop it, so the request,
-/// the partition check and the recorded task all describe the same reference set.
+/// the shared catalog gate (the one the API validated it with at submission: catalogued in
+/// `<config>/manifests/user.refmods.jsonc`, file present, digest unchanged, engine-valid), then
+/// build its conditioning. A RefMod deleted, moved, changed or corrupted since submission is
+/// refused by id before any model load. A zero-strength selection is dropped here, as the engine
+/// would drop it, so the request, the partition check and the recorded task all describe the same
+/// reference set.
 #[cfg(native_lane)]
 pub(super) fn load_minimax_h3_ref_mods(
+    config_dir: &Path,
     data_dir: &Path,
     request: &VideoRequest,
 ) -> WorkerResult<Vec<Conditioning>> {
@@ -1464,14 +1467,17 @@ pub(super) fn load_minimax_h3_ref_mods(
     {
         let refuse = |detail: String| {
             WorkerError::InvalidPayload(format!(
-                "RefMod {}: {detail} Remove it from refModIds or re-create it in the Training \
-                 Studio.",
+                "RefMod {}: {detail} Remove it from refModIds to render without it.",
                 selection.id
             ))
         };
-        let loaded =
-            sceneworks_core::refmod::load_refmod_artifact(engine.as_ref(), data_dir, &selection.id)
-                .map_err(|error| refuse(format!("{error}.")))?;
+        let loaded = sceneworks_core::refmod::load_catalogued_refmod_artifact_from_config(
+            engine.as_ref(),
+            config_dir,
+            data_dir,
+            &selection.id,
+        )
+        .map_err(|error| refuse(error.to_string()))?;
         let artifact = sceneworks_core::refmod::read_refmod_artifact(&loaded.bytes)
             .map_err(|error| refuse(format!("{error}.")))?;
         ref_mods.push((artifact.latent, selection.strength));
@@ -1552,7 +1558,7 @@ pub(super) async fn resolve_minimax_h3_conditioning(
     }
     // SW-6056: saved RefMods are local reads and validation only, so a missing or corrupt one is
     // refused before any clip or soundtrack is decoded.
-    let ref_mods = load_minimax_h3_ref_mods(&settings.data_dir, request)?;
+    let ref_mods = load_minimax_h3_ref_mods(&settings.config_dir, &settings.data_dir, request)?;
     // The still references are cheap, local reads and the audio references are one short ffmpeg
     // transcode each; a clip is a whole PNG sequence. So the clips are resolved LAST — a payload
     // that names a missing reference image or an undecodable soundtrack is refused before a single

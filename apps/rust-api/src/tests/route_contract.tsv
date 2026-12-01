@@ -297,6 +297,13 @@ HEAD	/api/v1/ref-mods	token
 GET	/api/v1/ref-mods/:ref_mod_id	token
 HEAD	/api/v1/ref-mods/:ref_mod_id	token
 DELETE	/api/v1/ref-mods/:ref_mod_id	token
+PATCH	/api/v1/ref-mods/:ref_mod_id	token
+POST	/api/v1/ref-mods/import	token
+GET	/api/v1/ref-mods/:ref_mod_id/inspect	token
+HEAD	/api/v1/ref-mods/:ref_mod_id/inspect	token
+GET	/api/v1/ref-mods/:ref_mod_id/export	token
+HEAD	/api/v1/ref-mods/:ref_mod_id/export	token
+POST	/api/v1/ref-mods/:ref_mod_id/relink	token
 POST	/api/v1/projects/:project_id/ref-mods/preview	token
 POST	/api/v1/projects/:project_id/ref-mods/jobs	token
 GET	/api/v1/ref-mod-options	token

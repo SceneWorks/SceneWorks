@@ -34,8 +34,20 @@ pub(super) fn routes() -> Router<AppState> {
         .route("/api/v1/control-overlays", get(list_control_overlays))
         .route("/api/v1/ref-mods", get(list_ref_mods))
         .route(
+            "/api/v1/ref-mods/import",
+            post(import_ref_mods).layer(DefaultBodyLimit::max(MAX_REFMOD_IMPORT_BODY_BYTES)),
+        )
+        .route(
             "/api/v1/ref-mods/:ref_mod_id",
-            get(get_ref_mod).delete(delete_ref_mod),
+            get(get_ref_mod)
+                .patch(update_ref_mod)
+                .delete(delete_ref_mod),
+        )
+        .route("/api/v1/ref-mods/:ref_mod_id/inspect", get(inspect_ref_mod))
+        .route("/api/v1/ref-mods/:ref_mod_id/export", get(export_ref_mod))
+        .route(
+            "/api/v1/ref-mods/:ref_mod_id/relink",
+            post(relink_ref_mod).layer(DefaultBodyLimit::max(MAX_REFMOD_IMPORT_BODY_BYTES)),
         )
         .route(
             "/api/v1/projects/:project_id/ref-mods/preview",

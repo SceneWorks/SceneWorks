@@ -83,7 +83,7 @@ fn refuse_symlink(path: &Path) -> Result<(), RefModPublishError> {
 }
 
 /// `<data>/refmods/<id>/`, refusing a symlinked root or RefMod directory.
-fn checked_refmod_dir(data_dir: &Path, id: &str) -> Result<PathBuf, RefModPublishError> {
+pub(super) fn checked_refmod_dir(data_dir: &Path, id: &str) -> Result<PathBuf, RefModPublishError> {
     let dir = refmod_artifact_dir(data_dir, id).map_err(RefModPublishError::InvalidId)?;
     refuse_symlink(&data_dir.join(REFMOD_DATA_DIR))?;
     refuse_symlink(&dir)?;

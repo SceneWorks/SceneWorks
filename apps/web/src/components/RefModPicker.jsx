@@ -1,20 +1,32 @@
-import React, { useMemo } from "react";
+import React, { useMemo, useRef, useState } from "react";
 import { useAppContext } from "../context/AppContext.js";
+import { refModsApi } from "../api/refModsResources.js";
+import { errorMessage } from "../errorMessage.js";
 import { useRefModCatalog } from "../hooks/useRefModCatalog.js";
-import { completedRefModJobsKey } from "../refMods.js";
+import { completedRefModJobsKey, refModAvailability, refModImportForm } from "../refMods.js";
 import { DEFAULT_REF_MOD_STRENGTH } from "../videoModelLimits.js";
+import { RefModLibrary } from "./RefModLibrary.jsx";
 
 // Saved MiniMax-H3 RefMod picker for Video Studio (SW-6056). Deliberately separate from the LoRA
 // picker: a RefMod is reference conditioning from its own catalog (GET /api/v1/ref-mods), applied as
 // `refModIds: [{ id, strength }]`. Rendered only where the model declares `limits.maxRefMods`.
+//
+// SW-6058: only an installed RefMod can be added. A selected RefMod whose file was removed, moved or
+// changed since it was saved is badged with the server's reason and offers Relink… (choose its file)
+// or Remove; the API and worker refuse it until then. "Manage RefMods" opens the shared library
+// (import, inspect, export, rename, delete, relink).
 export function RefModPicker({ selections, onChange, cap }) {
   const { token, jobs = [], setActiveView } = useAppContext();
   const refreshKey = completedRefModJobsKey(jobs);
-  const { refMods, status, error } = useRefModCatalog({ token, refreshKey });
+  const { refMods, status, error, reload } = useRefModCatalog({ token, refreshKey });
+  const [managing, setManaging] = useState(false);
+  const [relinkError, setRelinkError] = useState("");
+  const relinkInput = useRef(null);
+  const relinkTarget = useRef(null);
   const byId = useMemo(() => new Map(refMods.map((refMod) => [refMod.id, refMod])), [refMods]);
   const selectedIds = new Set(selections.map((entry) => entry.id));
   const available = refMods.filter(
-    (refMod) => refMod.installState === "installed" && !selectedIds.has(refMod.id),
+    (refMod) => refModAvailability(refMod).usable && !selectedIds.has(refMod.id),
   );
   const atCap = selections.length >= cap;
 
@@ -27,6 +39,28 @@ export function RefModPicker({ selections, onChange, cap }) {
   }
   function remove(id) {
     onChange(selections.filter((entry) => entry.id !== id));
+  }
+  function startRelink(id) {
+    relinkTarget.current = id;
+    relinkInput.current?.click();
+  }
+  async function relink(event) {
+    const files = [...(event.target.files ?? [])];
+    event.target.value = "";
+    const id = relinkTarget.current;
+    if (!id || !files.length) return;
+    const { form, accepted, refused } = refModImportForm(files);
+    if (accepted !== 1) {
+      setRelinkError(refused[0]?.error ?? "Choose exactly one .safetensors file to relink.");
+      return;
+    }
+    try {
+      await refModsApi.relink(id, form, token);
+      setRelinkError("");
+      reload();
+    } catch (err) {
+      setRelinkError(errorMessage(err, "Couldn't relink the RefMod."));
+    }
   }
 
   return (
@@ -49,18 +83,32 @@ export function RefModPicker({ selections, onChange, cap }) {
             </option>
           ))}
         </select>
+        <button className="link-button" onClick={() => setManaging((open) => !open)} type="button">
+          {managing ? "Close RefMod library" : "Manage RefMods"}
+        </button>
       </div>
       {status === "error" ? <p className="inline-warning">{error}</p> : null}
+      {relinkError ? <p className="inline-warning">{relinkError}</p> : null}
+      <input accept=".safetensors,.json" aria-label="Relink selected RefMod file" hidden multiple onChange={relink} ref={relinkInput} type="file" />
       {selections.length ? (
         <ul className="refmod-selection-list">
           {selections.map((entry) => {
             const refMod = byId.get(entry.id);
-            const missing = status === "ready" && (!refMod || refMod.installState !== "installed");
+            const availability = refModAvailability(refMod);
+            const gone = status === "ready" && !refMod;
+            const unusable = status === "ready" && refMod && !availability.usable;
             return (
-              <li key={entry.id} className="refmod-selection">
+              <li key={entry.id} className="refmod-selection" data-install-state={refMod?.installState ?? "deleted"}>
                 <span className="refmod-selection-name">
                   {refMod?.name || entry.id}
-                  {missing ? <span className="inline-warning"> — no longer saved; remove it</span> : null}
+                  {gone ? <span className="inline-warning"> — no longer saved; remove it</span> : null}
+                  {unusable ? (
+                    <>
+                      {" "}
+                      <span className="refmod-badge warning">{availability.label}</span>
+                      <span className="inline-warning refmod-selection-message"> {availability.message}</span>
+                    </>
+                  ) : null}
                 </span>
                 <label className="refmod-strength">
                   Strength
@@ -75,6 +123,11 @@ export function RefModPicker({ selections, onChange, cap }) {
                   />
                   <output>{Number(entry.strength).toFixed(2)}</output>
                 </label>
+                {unusable ? (
+                  <button className="secondary-action" onClick={() => startRelink(entry.id)} type="button">
+                    Relink…
+                  </button>
+                ) : null}
                 <button className="secondary-action" onClick={() => remove(entry.id)} type="button">
                   Remove
                 </button>
@@ -96,6 +149,17 @@ export function RefModPicker({ selections, onChange, cap }) {
         A RefMod is a saved reference built from your images; it can be the only reference. Strength 0
         removes its contribution.
       </p>
+      {managing ? (
+        <RefModLibrary
+          error={error}
+          onUse={(refMod) => add(refMod.id)}
+          refMods={refMods}
+          reload={reload}
+          status={status}
+          token={token}
+          useLabel="Add to render"
+        />
+      ) : null}
     </div>
   );
 }

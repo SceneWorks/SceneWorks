@@ -11,19 +11,31 @@
 //! Preview and creation share one path ([`plan_ref_mod`]): resolve and confine the ordered inputs
 //! and masks, probe each source's header, then plan with the engine — no model, VAE or text
 //! encoder is loaded, and an out-of-contract request is refused before anything is queued.
+//!
+//! Portable files (SW-6058) — import, the metadata inspector, export, rename and relink — live in
+//! [`portable`]. Every entry reports its artifact state (`installState`: `installed`, `missing` or
+//! `stale`, see `sceneworks_core::refmod::catalog`), and every consumer reads an artifact through
+//! the one catalog gate that refuses a missing, stale or invalid file.
+
+mod portable;
+pub(crate) use portable::{
+    export_ref_mod, import_ref_mods, inspect_ref_mod, relink_ref_mod, update_ref_mod,
+    MAX_REFMOD_IMPORT_BODY_BYTES,
+};
 
 use super::*;
 use sceneworks_core::refmod::inference::{RefModFolderOptions, RefModPlan};
 use sceneworks_core::refmod::{
-    builtin_refmod_presets, load_refmod_artifact, new_refmod_id, normalize_recipe, plan_refmod,
-    plan_refmod_inputs, preview_recipe, probe_refmod_entries, purge_refmod_tombstone,
-    recipe_from_value, refmod_artifact_file_name, refmod_artifact_path,
-    refmod_artifact_relative_path, refmod_concepts, refmod_masks_for_plan,
+    builtin_refmod_presets, find_refmod_entry, load_catalogued_refmod_artifact, new_refmod_id,
+    normalize_recipe, plan_refmod, plan_refmod_inputs, preview_recipe, probe_refmod_entries,
+    purge_refmod_tombstone, read_refmod_artifact, recipe_from_value, refmod_artifact_file_name,
+    refmod_artifact_path, refmod_artifact_relative_path, refmod_artifact_state, refmod_concepts,
+    refmod_export_file_stem, refmod_latent_sha256, refmod_masks_for_plan, refmod_prompt_hint,
     refmod_vae_identity_from_manifest_entry, resolve_refmod_inputs, resolve_refmod_masks,
-    restore_refmod_tombstone, tombstone_refmod_artifact, validate_refmod_id, RefModEngine,
-    RefModEngineError, RefModEntryProbe, RefModInput, RefModMaskSpec, RefModProbeAbort,
-    RefModProbeOptions, RefModPublishError, RefModRecipe, RefModResolvedEntry, RefModSourcesSpec,
-    REFMOD_MANIFEST_FIELD, REFMOD_MANIFEST_FILE, REFMOD_MAX_DESCRIPTION_CHARS,
+    restore_refmod_tombstone, sanitize_refmod_name, tombstone_refmod_artifact, validate_refmod_id,
+    RefModCatalogRefusal, RefModEngine, RefModEntryProbe, RefModInput, RefModMaskSpec,
+    RefModProbeAbort, RefModProbeOptions, RefModPublishError, RefModRecipe, RefModResolvedEntry,
+    RefModSourcesSpec, REFMOD_MANIFEST_FIELD, REFMOD_MANIFEST_FILE, REFMOD_MAX_DESCRIPTION_CHARS,
     REFMOD_MAX_NAME_CHARS, REFMOD_MODEL_ID,
 };
 
@@ -100,20 +112,43 @@ fn refmod_error(error: sceneworks_core::refmod::RefModError) -> ApiError {
     ApiError::bad_request(error.message)
 }
 
-/// Normalize one catalog entry for the wire: install state from the recomputed artifact path.
+/// Normalize one catalog entry for the wire: the artifact state from the recomputed artifact path
+/// and the recorded digest (`installState` `installed` / `missing` / `stale`, with the reason in
+/// `artifactState.message`), upstream's prompt hint for the entry, and the file name an export
+/// downloads as.
 fn normalize_refmod_entry(data_dir: &FsPath, mut entry: Value) -> Value {
-    let installed = entry
-        .get("id")
-        .and_then(Value::as_str)
-        .and_then(|id| refmod_artifact_path(data_dir, id).ok())
-        .is_some_and(|path| path.is_file());
+    let state = refmod_artifact_state(data_dir, &entry);
+    let text = |key: &str| {
+        entry
+            .get(key)
+            .and_then(Value::as_str)
+            .unwrap_or_default()
+            .to_owned()
+    };
+    let prompt_hint = refmod_prompt_hint(&text("conceptType"), &text("description"));
+    let export_file = format!("{}.safetensors", refmod_export_file_stem(&text("name")));
     if let Some(object) = entry.as_object_mut() {
         object.insert(
             "installState".to_owned(),
-            Value::String(if installed { "installed" } else { "missing" }.to_owned()),
+            Value::String(state.status.as_str().to_owned()),
         );
+        let mut artifact_state = json!({"status": state.status});
+        if let Some(message) = state.message {
+            artifact_state["message"] = json!(message);
+        }
+        object.insert("artifactState".to_owned(), artifact_state);
+        object.insert("promptHint".to_owned(), Value::String(prompt_hint));
+        object.insert("exportFileName".to_owned(), Value::String(export_file));
     }
     entry
+}
+
+/// [`normalize_refmod_entry`] off the async executor (it may hash the artifact).
+async fn normalized_refmod_entry(state: &AppState, entry: Value) -> Result<Value, ApiError> {
+    let data_dir = state.settings.data_dir.clone();
+    tokio::task::spawn_blocking(move || normalize_refmod_entry(&data_dir, entry))
+        .await
+        .map_err(|error| ApiError::internal(error.to_string()))
 }
 
 /// The whole RefMod catalog, newest first.
@@ -871,6 +906,19 @@ async fn register_ref_mod(state: &AppState, job: &JobSnapshot) -> Result<String,
         provenance.insert("vae".to_owned(), vae.clone());
     }
     provenance.insert("artifactSha256".to_owned(), json!(actual_sha));
+    // The latent's own fingerprint lets a relink accept the same RefMod from another file. The
+    // worker validated the artifact before publishing; a file the engine cannot read records none.
+    let latent_sha256 = tokio::task::spawn_blocking({
+        let path = path.clone();
+        move || {
+            std::fs::read(&path)
+                .ok()
+                .and_then(|bytes| read_refmod_artifact(&bytes).ok())
+                .map(|artifact| refmod_latent_sha256(&artifact))
+        }
+    })
+    .await
+    .map_err(|error| ApiError::internal(error.to_string()))?;
     let now = now_rfc3339();
     let mut entry = json!({
         "id": ref_mod_id,
@@ -900,6 +948,8 @@ async fn register_ref_mod(state: &AppState, job: &JobSnapshot) -> Result<String,
         "files": [refmod_artifact_file_name(&ref_mod_id)],
         "artifactSha256": actual_sha,
         "artifactBytes": bytes,
+        "latentSha256": latent_sha256,
+        "origin": "created",
         "provenance": provenance,
         "createdAt": now,
         "updatedAt": now,
@@ -929,9 +979,11 @@ async fn register_ref_mod(state: &AppState, job: &JobSnapshot) -> Result<String,
     Ok(ref_mod_id)
 }
 
-/// Reject a video submission whose `refModIds` name an unknown RefMod or a file the engine refuses,
-/// before anything is queued. Admission per model (`limits.maxRefMods`) and the selection shape are
-/// already enforced by the shared request validation.
+/// Reject a video submission whose `refModIds` name an unknown RefMod, or one whose file is missing
+/// (removed or moved), stale (changed since it was saved) or refused by the engine — before anything
+/// is queued, through the same catalog gate the worker passes. Admission per model
+/// (`limits.maxRefMods`) and the selection shape are already enforced by the shared request
+/// validation.
 pub(crate) async fn validate_video_ref_mods(
     state: &AppState,
     payload: &JsonObject,
@@ -941,43 +993,41 @@ pub(crate) async fn validate_video_ref_mods(
     if selections.is_empty() {
         return Ok(());
     }
-    let catalog = refmod_catalog(state).await?;
-    let mut ids = Vec::with_capacity(selections.len());
     for selection in &selections {
         validate_refmod_id(&selection.id)
             .map_err(|error| ApiError::bad_request(format!("refModIds: {}", error.message)))?;
-        if !catalog
-            .iter()
-            .any(|entry| entry.get("id").and_then(Value::as_str) == Some(selection.id.as_str()))
-        {
-            return Err(ApiError::bad_request(format!(
-                "RefMod '{}' was not found. Choose a saved RefMod (GET /api/v1/ref-mods) or create \
-                 one in Training Studio → RefMod.",
-                selection.id
-            )));
-        }
-        ids.push(selection.id.clone());
     }
+    let entries =
+        load_manifest_entries(state, &refmod_manifest_path(state), REFMOD_MANIFEST_FIELD).await?;
     let engine = refmod_engine(state);
     let data_dir = state.settings.data_dir.clone();
     tokio::task::spawn_blocking(move || -> Result<(), ApiError> {
-        for id in ids {
-            load_refmod_artifact(engine.as_ref(), &data_dir, &id).map_err(|error| match error {
-                RefModPublishError::Invalid(RefModEngineError::EngineUnavailable(detail)) => {
-                    ApiError::service_unavailable("refmod_engine_unavailable", detail)
-                }
-                RefModPublishError::Io(error) => ApiError::bad_request(format!(
-                    "RefMod '{id}' has no readable artifact ({error}). Delete it and create it \
-                     again in Training Studio → RefMod."
-                )),
-                RefModPublishError::Invalid(error) => ApiError::bad_request(format!(
-                    "RefMod '{id}' failed validation: {error}. Delete it and create it again."
-                )),
-                other => ApiError::bad_request(format!("RefMod '{id}': {other}")),
-            })?;
+        for selection in &selections {
+            load_catalogued_refmod_artifact(
+                engine.as_ref(),
+                &data_dir,
+                &selection.id,
+                find_refmod_entry(&entries, &selection.id),
+            )
+            .map_err(video_ref_mod_refusal)?;
         }
         Ok(())
     })
     .await
     .map_err(|error| ApiError::internal(error.to_string()))?
+}
+
+/// A submission-time catalog refusal: the request is wrong (`400`) unless no engine is linked.
+fn video_ref_mod_refusal(refusal: RefModCatalogRefusal) -> ApiError {
+    match refusal {
+        RefModCatalogRefusal::EngineUnavailable(detail) => {
+            ApiError::service_unavailable("refmod_engine_unavailable", detail)
+        }
+        other => ApiError {
+            status: StatusCode::BAD_REQUEST,
+            detail: other.to_string(),
+            code: Some(other.code()),
+            context: None,
+        },
+    }
 }

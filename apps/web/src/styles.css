@@ -19563,3 +19563,78 @@ pre.yue2-abc,
   gap: 8px;
   align-items: center;
 }
+
+/* SW-6058 — the shared RefMod library: import, inspector, export, rename, relink. */
+.refmod-library,
+.refmod-import {
+  display: grid;
+  gap: var(--gap-2);
+  min-width: 0;
+}
+
+.refmod-import-path,
+.refmod-rename {
+  display: flex;
+  flex-wrap: wrap;
+  gap: var(--gap-1);
+  align-items: center;
+}
+
+.refmod-import-path input {
+  flex: 1 1 240px;
+  min-width: 0;
+}
+
+.refmod-import-problems {
+  display: grid;
+  gap: 4px;
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+
+.refmod-catalog-summary {
+  min-width: 0;
+  overflow-wrap: anywhere;
+}
+
+.refmod-badge {
+  display: inline-block;
+  margin-left: var(--gap-1);
+  padding: 1px 8px;
+  border: 1px solid var(--border-strong);
+  border-radius: var(--r-pill);
+  color: var(--text-muted);
+  font-size: 0.8em;
+}
+
+.refmod-badge.warning {
+  border-color: var(--danger);
+  background: var(--danger-soft);
+  color: var(--danger);
+}
+
+.refmod-inspector {
+  display: grid;
+  grid-template-columns: max-content minmax(0, 1fr);
+  gap: 4px var(--gap-2);
+  width: 100%;
+  margin: 0;
+  overflow-wrap: anywhere;
+}
+
+.refmod-inspector dt {
+  color: var(--text-muted);
+}
+
+.refmod-inspector dd {
+  margin: 0;
+}
+
+.refmod-inspector pre {
+  max-height: 240px;
+  overflow: auto;
+  font-family: var(--font-mono);
+  font-size: 0.8em;
+  white-space: pre-wrap;
+}
