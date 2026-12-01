@@ -7,6 +7,7 @@ import { MediaSourcePickerField } from "../../components/AssetPicker.jsx";
 import { WorkPanel } from "../../components/WorkPanel.jsx";
 import { WorkerProgressCard } from "../../components/WorkerProgressCard.jsx";
 import { useRefModCatalog } from "../../hooks/useRefModCatalog.js";
+import { RefModLibrary } from "../../components/RefModLibrary.jsx";
 import { terminalStatuses } from "../../jobTypes.js";
 import {
   REFMOD_CANVAS,
@@ -30,7 +31,6 @@ import {
   defaultLoadOptions,
   describePlan,
   describePlannedSource,
-  describeRefModResult,
   draftFromRecipe,
   identityPresetRecipe,
   isRefModJob,
@@ -108,6 +108,8 @@ export function RefModPanel() {
   const [submitting, setSubmitting] = useState(false);
   const [submitError, setSubmitError] = useState("");
   const [submitMessage, setSubmitMessage] = useState("");
+  // SW-6058: the library the created RefMod is saved to (global by default, or this project).
+  const [saveScope, setSaveScope] = useState("global");
   const [concepts, setConcepts] = useState(REFMOD_CONCEPT_TYPES);
   const [presets, setPresets] = useState([]);
   const [presetId, setPresetId] = useState("builtin_identity");
@@ -158,7 +160,10 @@ export function RefModPanel() {
   }, [loadPresets]);
 
   const draftError = recipeDraftError(draft) || loadDraftError(load);
-  const body = useMemo(() => creationBody({ inputs, mask, load, draft }), [inputs, mask, load, draft]);
+  const body = useMemo(
+    () => creationBody({ inputs, mask, load, draft, scope: saveScope }),
+    [inputs, mask, load, draft, saveScope],
+  );
   // The preview ignores name/description/tags (they cannot change the plan), so typing them does
   // not re-probe the sources; a preview counts only for the exact request it was computed for.
   const previewKey = JSON.stringify(previewBody({ inputs, mask, load, draft }));
@@ -204,8 +209,11 @@ export function RefModPanel() {
       (job.status !== "completed" || job.result?.refModRegistered === false),
   );
   const refreshKey = completedRefModJobsKey(jobs);
-  const { refMods, status: catalogStatus, error: catalogError, reload } = useRefModCatalog({ token, refreshKey });
-  const [deleting, setDeleting] = useState(new Set());
+  const { refMods, status: catalogStatus, error: catalogError, reload } = useRefModCatalog({
+    token,
+    refreshKey,
+    projectId,
+  });
 
   const ready =
     Boolean(projectId) && inputs.length > 0 && draft.name.trim() && !draftError && previewFresh && !previewError;
@@ -310,22 +318,6 @@ export function RefModPanel() {
       setSubmitError(errorMessage(err, "Couldn't queue the RefMod."));
     } finally {
       setSubmitting(false);
-    }
-  }
-  async function remove(refMod) {
-    if (!window.confirm(`Delete RefMod “${refMod.name || refMod.id}”? Its saved file is removed.`)) return;
-    setDeleting((current) => new Set(current).add(refMod.id));
-    try {
-      await refModsApi.item(refMod.id, token, { method: "DELETE" });
-      reload();
-    } catch (err) {
-      setSubmitError(errorMessage(err, "Couldn't delete the RefMod."));
-    } finally {
-      setDeleting((current) => {
-        const next = new Set(current);
-        next.delete(refMod.id);
-        return next;
-      });
     }
   }
 
@@ -649,6 +641,13 @@ export function RefModPanel() {
           {submitError ? <p className="inline-warning">{submitError}</p> : null}
           {submitMessage ? <p className="inline-success">{submitMessage}</p> : null}
           <div className="training-run-actions">
+            <label className="refmod-import-scope">
+              Save to
+              <select aria-label="Save RefMod to" onChange={(event) => setSaveScope(event.target.value)} value={saveScope}>
+                <option value="global">Global library (every project)</option>
+                <option value="project">This project only</option>
+              </select>
+            </label>
             <button className="primary-action" disabled={!ready || submitting} onClick={submit} type="button">
               {submitting ? "Queuing…" : "Create RefMod"}
             </button>
@@ -684,40 +683,20 @@ export function RefModPanel() {
         </section>
       ) : null}
 
-      <WorkPanel className="training-config-panel" eyebrow="Saved RefMods" hint="RefMods have their own catalog, separate from LoRAs.">
-        {catalogStatus === "error" ? <p className="inline-warning">{catalogError}</p> : null}
-        {catalogStatus === "loading" ? <p className="muted">Loading saved RefMods…</p> : null}
-        {catalogStatus === "ready" && !refMods.length ? <p className="muted">No RefMods yet.</p> : null}
-        {refMods.length ? (
-          <ul className="refmod-catalog" aria-label="Saved RefMods">
-            {refMods.map((refMod) => (
-              <li key={refMod.id} className="refmod-catalog-item">
-                <div>
-                  <strong>{refMod.name || refMod.id}</strong>
-                  <span className="muted">
-                    {" "}
-                    {[refMod.conceptType, refMod.mode, refMod.kind, describeRefModResult(refMod)].filter(Boolean).join(" · ")}
-                  </span>
-                  {refMod.description ? <p className="training-field-hint">{refMod.description}</p> : null}
-                  {refMod.installState !== "installed" ? <p className="inline-warning">The saved file is missing.</p> : null}
-                </div>
-                <div className="training-run-actions">
-                  <button className="secondary-action" onClick={() => {
-                    if (refMod.recipe) {
-                      setDraft(draftFromRecipe({ ...refMod.recipe, name: "" }));
-                      if (refMod.load) setLoad({ ...defaultLoadOptions(), ...refMod.load });
-                    }
-                  }} disabled={!refMod.recipe} type="button">Reuse recipe</button>
-                  <button className="primary-action" disabled={refMod.installState !== "installed" || !sendRefModToVideo}
-                    onClick={() => sendRefModToVideo?.(refMod)} type="button">Use in Video Studio</button>
-                  <button className="secondary-action danger" disabled={deleting.has(refMod.id)} onClick={() => remove(refMod)} type="button">
-                    {deleting.has(refMod.id) ? "Deleting…" : "Delete"}
-                  </button>
-                </div>
-              </li>
-            ))}
-          </ul>
-        ) : null}
+      <WorkPanel className="training-config-panel" eyebrow="Saved RefMods" hint="RefMods have their own catalog, separate from LoRAs. Import, inspect, export, rename and relink them here.">
+        <RefModLibrary
+          error={catalogError}
+          onReuseRecipe={(refMod) => {
+            setDraft(draftFromRecipe({ ...refMod.recipe, name: "" }));
+            if (refMod.load) setLoad({ ...defaultLoadOptions(), ...refMod.load });
+          }}
+          onUse={sendRefModToVideo ? (refMod) => sendRefModToVideo(refMod) : undefined}
+          projectId={projectId ?? ""}
+          refMods={refMods}
+          reload={reload}
+          status={catalogStatus}
+          token={token}
+        />
       </WorkPanel>
     </div>
   );

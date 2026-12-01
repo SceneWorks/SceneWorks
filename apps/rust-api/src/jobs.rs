@@ -196,6 +196,13 @@ pub(crate) async fn create_job(
             "ref_mod_create jobs must be created through POST /api/v1/projects/:project_id/ref-mods/jobs",
         ));
     }
+    // SW-6058: the import route validates the sources, applies the licence gate and mints every
+    // RefMod id; a raw payload could name an existing RefMod and overwrite it.
+    if matches!(payload.job_type, JobType::RefModImport) {
+        return Err(ApiError::bad_request(
+            "ref_mod_import jobs must be created through POST /api/v1/ref-mods/import",
+        ));
+    }
     // A generation job type must be created through its typed route, which resolves the
     // model's merged manifest entry into the payload (and validates the request). This
     // route is the raw queue primitive: it enqueues `job_type` + payload verbatim, so a
@@ -1660,6 +1667,18 @@ async fn validate_and_canonicalize_merged_generation_payload(
             ));
         }
         crate::refmods::ensure_refmod_engine_available(state)?;
+    }
+    // SW-6058: a RefMod download import replays exactly as the import route queued it (its sources
+    // were validated and its ids minted there; a duplicate gets fresh ids later), and its sources
+    // pass the licence gate again.
+    if job.job_type == JobType::RefModImport {
+        if !payload_changes.is_empty() {
+            return Err(ApiError::bad_request(
+                "Retry or duplicate a RefMod import as it was queued; to import other files, \
+                 start a new import",
+            ));
+        }
+        crate::refmods::ensure_ref_mod_import_licenses(state, &job.payload).await?;
     }
     let job_type = job.job_type.clone();
     let requested_gpu = requested_gpu_override

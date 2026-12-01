@@ -24207,7 +24207,23 @@ fn video_workspace_pricing_borrows_multi_clip_conditioning_without_cloning_pixel
     );
 }
 
-/// A real RefMod file (written by the inference writer) at `<data>/refmods/<id>/<id>.safetensors`,
+/// The selection the API pins for RefMod `id` stored under `base` (SW-6058): its id, the strength
+/// and the verified digest of its file.
+#[cfg(native_lane)]
+fn pinned_ref_mod(base: &Path, id: &str, strength: Option<f64>) -> Value {
+    let path = sceneworks_core::refmod::refmod_artifact_path(base, id).unwrap();
+    let mut selection = json!({
+        "id": id,
+        "artifactSha256": sceneworks_core::hashing::sha256_bytes(&std::fs::read(path).unwrap()),
+    });
+    if let Some(strength) = strength {
+        selection["strength"] = json!(strength);
+    }
+    selection
+}
+
+/// A real RefMod file (written by the inference writer) at `<base>/refmods/<id>/<id>.safetensors`
+/// (`base` = the data dir for the global library, a project root for a project library),
 /// returning the latent a reader gets back.
 #[cfg(native_lane)]
 fn write_test_ref_mod(
@@ -24297,9 +24313,12 @@ fn zero_strength_ref_mods_are_not_references() {
     write_test_ref_mod(data.path(), "refmod_b", 0.5);
     let mixed = minimax_h3_request(
         "minimax_h3_ref",
-        json!({ "refModIds": [{ "id": "refmod_gone", "strength": 0 }, { "id": "refmod_b" }] }),
+        json!({ "refModIds": [
+            { "id": "refmod_gone", "strength": 0 },
+            pinned_ref_mod(data.path(), "refmod_b", None),
+        ] }),
     );
-    let conditioning = load_minimax_h3_ref_mods(data.path(), &mixed).unwrap();
+    let conditioning = load_minimax_h3_ref_mods(data.path(), None, &mixed).unwrap();
     assert_eq!(conditioning.len(), 1);
     let resolution = minimax_h3_task(&conditioning, None, None).unwrap();
     assert_eq!(minimax_h3_task_name(resolution.task), "ref2va");
@@ -24334,16 +24353,21 @@ fn selected_ref_mods_reach_the_generation_request_as_stored_latents() {
         load_minimax_h3_ref_mods, minimax_h3_conditioning, minimax_h3_task, minimax_h3_task_name,
     };
     let data = tempfile::tempdir().unwrap();
-    let stored_b = write_test_ref_mod(data.path(), "refmod_b", 0.5);
+    let project = tempfile::tempdir().unwrap();
+    // `refmod_b` lives in the job's project library, `refmod_a` in the global one.
+    let stored_b = write_test_ref_mod(project.path(), "refmod_b", 0.5);
     let stored_a = write_test_ref_mod(data.path(), "refmod_a", -0.5);
     let request = minimax_h3_request(
         "minimax_h3_ref",
         json!({
             "referenceAssetIds": ["r1"],
-            "refModIds": [{ "id": "refmod_b", "strength": 0.25 }, { "id": "refmod_a" }],
+            "refModIds": [
+                pinned_ref_mod(project.path(), "refmod_b", Some(0.25)),
+                pinned_ref_mod(data.path(), "refmod_a", None),
+            ],
         }),
     );
-    let ref_mods = load_minimax_h3_ref_mods(data.path(), &request).unwrap();
+    let ref_mods = load_minimax_h3_ref_mods(data.path(), Some(project.path()), &request).unwrap();
     let reference = Image {
         width: 2,
         height: 2,
@@ -24398,14 +24422,14 @@ fn selected_ref_mods_reach_the_generation_request_as_stored_latents() {
     // A RefMod-only request is ref2va too.
     let only = minimax_h3_request(
         "minimax_h3_ref",
-        json!({ "refModIds": [{ "id": "refmod_a" }] }),
+        json!({ "refModIds": [pinned_ref_mod(data.path(), "refmod_a", None)] }),
     );
     assert_eq!(
         minimax_h3_task_name(
             minimax_h3_task(
-                &load_minimax_h3_ref_mods(data.path(), &only).unwrap(),
+                &load_minimax_h3_ref_mods(data.path(), None, &only).unwrap(),
                 None,
-                None
+                None,
             )
             .unwrap()
             .task
@@ -24414,7 +24438,8 @@ fn selected_ref_mods_reach_the_generation_request_as_stored_latents() {
     );
 }
 
-/// SW-6056: a RefMod deleted or corrupted since submission is refused by id before any load.
+/// SW-6056/SW-6058: a RefMod deleted or corrupted since submission is refused by id before any
+/// load.
 #[cfg(native_lane)]
 #[test]
 fn a_missing_or_invalid_ref_mod_is_refused_by_id() {
@@ -24422,21 +24447,24 @@ fn a_missing_or_invalid_ref_mod_is_refused_by_id() {
     let data = tempfile::tempdir().unwrap();
     let missing = minimax_h3_request(
         "minimax_h3_ref",
-        json!({ "refModIds": [{ "id": "refmod_gone" }] }),
+        json!({ "refModIds": [{ "id": "refmod_gone", "artifactSha256": "0".repeat(64) }] }),
     );
-    let Err(WorkerError::InvalidPayload(message)) = load_minimax_h3_ref_mods(data.path(), &missing)
+    let Err(WorkerError::InvalidPayload(message)) =
+        load_minimax_h3_ref_mods(data.path(), None, &missing)
     else {
         panic!("a missing RefMod file must be refused");
     };
     assert!(message.contains("RefMod refmod_gone"), "{message}");
+    assert!(message.contains("missing its file"), "{message}");
     let path = sceneworks_core::refmod::refmod_artifact_path(data.path(), "refmod_bad").unwrap();
     std::fs::create_dir_all(path.parent().unwrap()).unwrap();
     std::fs::write(&path, b"not a refmod").unwrap();
     let corrupt = minimax_h3_request(
         "minimax_h3_ref",
-        json!({ "refModIds": [{ "id": "refmod_bad" }] }),
+        json!({ "refModIds": [pinned_ref_mod(data.path(), "refmod_bad", None)] }),
     );
-    let Err(WorkerError::InvalidPayload(message)) = load_minimax_h3_ref_mods(data.path(), &corrupt)
+    let Err(WorkerError::InvalidPayload(message)) =
+        load_minimax_h3_ref_mods(data.path(), None, &corrupt)
     else {
         panic!("a corrupt RefMod file must be refused");
     };
@@ -24475,6 +24503,31 @@ fn write_shaped_test_ref_mod(data_dir: &Path, id: &str, [t, h, w]: [usize; 3]) -
     sceneworks_core::hashing::sha256_bytes(&bytes)
 }
 
+/// `selections` with each entry pinned to its file's digest in the global library under `data_dir`,
+/// as the API pins them at submission.
+#[cfg(native_lane)]
+fn pin_selections(data_dir: &Path, selections: &Value) -> Value {
+    Value::Array(
+        selections
+            .as_array()
+            .unwrap()
+            .iter()
+            .map(|entry| {
+                let mut entry = entry.clone();
+                if let Some(id) = entry.get("id").and_then(Value::as_str) {
+                    if let Ok(path) = sceneworks_core::refmod::refmod_artifact_path(data_dir, id) {
+                        if let Ok(bytes) = std::fs::read(path) {
+                            entry["artifactSha256"] =
+                                json!(sceneworks_core::hashing::sha256_bytes(&bytes));
+                        }
+                    }
+                }
+                entry
+            })
+            .collect(),
+    )
+}
+
 /// Build the engine request the MiniMax-H3 arms build for `request`: the RefMod conditioning, the
 /// parsed composition on `VideoGenInput`, then the shared `take_video_request`. No provider runs.
 #[cfg(native_lane)]
@@ -24489,7 +24542,7 @@ fn ref_mod_generation_request(
         .model_manifest_entry
         .insert("limits".into(), json!({ "maxRefMods": 8 }));
     crate::video_jobs::ref_mod_preflight(&admitted)?;
-    let conditioning = load_minimax_h3_ref_mods(data_dir, request)?;
+    let conditioning = load_minimax_h3_ref_mods(data_dir, None, request)?;
     let mut input = VideoGenInput {
         engine_id: "minimax_h3",
         width: 1344,
@@ -24524,7 +24577,8 @@ fn ref_mod_options_and_composition_reach_the_engine_unchanged() {
         if case["expect"]["shapeOk"] != json!(true) {
             continue;
         }
-        let mut extra = json!({ "refModIds": case["refModIds"] });
+        // The API pins every selection before a job exists (SW-6058); the worker reads only pins.
+        let mut extra = json!({ "refModIds": pin_selections(data.path(), &case["refModIds"]) });
         if let Some(composition) = case.get("refModComposition") {
             extra["refModComposition"] = composition.clone();
         }
@@ -24603,10 +24657,10 @@ fn sequential_jobs_inherit_no_ref_mod_settings() {
     let composed = minimax_h3_request(
         "minimax_h3_ref",
         json!({
-            "refModIds": [
+            "refModIds": pin_selections(data.path(), &json!([
                 { "id": "refmod_a", "strength": 0.5, "options": { "copies": 3, "axis": { "axis": "mood", "side": "b" } } },
                 { "id": "refmod_b", "options": { "frameCurve": { "type": "perFrame", "values": [0, 0.5, 1] } } }
-            ],
+            ])),
             "refModComposition": {
                 "retention": 0.7, "axes": [{ "id": "mood", "value": 0.8 }], "scrambleSeed": 11,
                 "stepCurve": { "direction": "concept_at_end", "shape": "ease", "value": 1 }
@@ -24615,7 +24669,7 @@ fn sequential_jobs_inherit_no_ref_mod_settings() {
     );
     let plain = minimax_h3_request(
         "minimax_h3_ref",
-        json!({ "refModIds": [{ "id": "refmod_a" }, { "id": "refmod_b" }] }),
+        json!({ "refModIds": pin_selections(data.path(), &json!([{ "id": "refmod_a" }, { "id": "refmod_b" }])) }),
     );
     let first = ref_mod_generation_request(data.path(), &composed).unwrap();
     let second = ref_mod_generation_request(data.path(), &plain).unwrap();
@@ -24674,7 +24728,7 @@ fn a_pinned_ref_mod_artifact_must_match_its_file() {
         panic!("a changed RefMod file must be refused");
     };
     assert!(message.contains("RefMod refmod_a"), "{message}");
-    assert!(message.contains("changed since"), "{message}");
+    assert!(message.contains("changed on disk"), "{message}");
 }
 
 /// SW-6059: a composition on a model that takes no RefMods is refused, never dropped.
@@ -24693,6 +24747,54 @@ fn a_ref_mod_composition_needs_a_ref_mod_model() {
         panic!("a composition without a RefMod model must be refused");
     };
     assert!(message.contains("no RefMod composition"), "{message}");
+}
+
+/// SW-6058: the worker never reads a RefMod catalog. It reads exactly the artifact the API pinned
+/// (id + `artifactSha256`): a file that changed since submission is refused as changed, a removed
+/// file as missing, and a selection without a pin (not submitted through the API) is refused —
+/// each by id, before any model load.
+#[cfg(native_lane)]
+#[test]
+fn the_worker_reads_only_the_pinned_artifact() {
+    use crate::video_jobs::minimax_h3::load_minimax_h3_ref_mods;
+    let data = tempfile::tempdir().unwrap();
+    write_test_ref_mod(data.path(), "refmod_s", 0.25);
+    let pinned = pinned_ref_mod(data.path(), "refmod_s", None);
+    let request = minimax_h3_request("minimax_h3_ref", json!({ "refModIds": [pinned] }));
+    load_minimax_h3_ref_mods(data.path(), None, &request).unwrap();
+    // No catalog anywhere: the pin alone authorizes the read.
+    assert!(!data.path().join("config").exists());
+    // Replaced by a different (still valid) RefMod: refused as changed, never silently used.
+    let path = sceneworks_core::refmod::refmod_artifact_path(data.path(), "refmod_s").unwrap();
+    write_test_ref_mod(data.path(), "refmod_other", -0.75);
+    let other = sceneworks_core::refmod::refmod_artifact_path(data.path(), "refmod_other").unwrap();
+    std::fs::copy(&other, &path).unwrap();
+    let Err(WorkerError::InvalidPayload(message)) =
+        load_minimax_h3_ref_mods(data.path(), None, &request)
+    else {
+        panic!("a changed RefMod file must be refused");
+    };
+    assert!(message.contains("changed on disk"), "{message}");
+    assert!(message.contains("Relink"), "{message}");
+    // Removed: missing.
+    std::fs::remove_file(&path).unwrap();
+    let Err(WorkerError::InvalidPayload(message)) =
+        load_minimax_h3_ref_mods(data.path(), None, &request)
+    else {
+        panic!("a removed RefMod file must be refused");
+    };
+    assert!(message.contains("missing its file"), "{message}");
+    // Unpinned: not submitted through the API.
+    let unpinned = minimax_h3_request(
+        "minimax_h3_ref",
+        json!({ "refModIds": [{ "id": "refmod_other" }] }),
+    );
+    let Err(WorkerError::InvalidPayload(message)) =
+        load_minimax_h3_ref_mods(data.path(), None, &unpinned)
+    else {
+        panic!("an unpinned RefMod must be refused");
+    };
+    assert!(message.contains("no verified artifact digest"), "{message}");
 }
 
 /// SW-6060: a continuation's guide clip is the source clip's LAST `motionAnchorFrames` frames in

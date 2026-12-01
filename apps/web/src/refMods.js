@@ -226,10 +226,12 @@ export function maskForApi(mask) {
 }
 
 // The creation body shared by preview and job submission.
-export function creationBody({ inputs, mask, load, draft }) {
+export function creationBody({ inputs, mask, load, draft, scope }) {
   const body = { inputs: inputs.map(inputForApi), load: loadForApi(load), recipe: recipeForApi(draft) };
   const apiMask = maskForApi(mask);
   if (apiMask) body.mask = apiMask;
+  // SW-6058: the library the RefMod is saved to; global (the default) is omitted.
+  if (scope === "project") body.scope = "project";
   return body;
 }
 
@@ -287,11 +289,141 @@ export function isRefModJob(job) {
   return job?.type === "ref_mod_create";
 }
 
-// Changes whenever a RefMod job completes, so catalog views refetch after registration.
+// Changes whenever a RefMod creation or download-import job completes, so catalog views refetch
+// after registration.
 export function completedRefModJobsKey(jobs) {
   return (jobs ?? [])
-    .filter((job) => isRefModJob(job) && job.status === "completed")
+    .filter((job) => (isRefModJob(job) || job?.type === "ref_mod_import") && job.status === "completed")
     .map((job) => job.id)
     .sort()
     .join(",");
+}
+
+// ---- portable RefMods (SW-6058) ---------------------------------------------------------------
+
+// The engine's RefMod file bound (`REFMOD_MAX_FILE_BYTES`, 32 MiB) and the legacy sidecar bound.
+export const REFMOD_MAX_IMPORT_BYTES = 32 * 1024 * 1024;
+export const REFMOD_MAX_SIDECAR_BYTES = 1024 * 1024;
+
+const extensionOf = (name) => String(name ?? "").split(".").pop().toLowerCase();
+const stemOf = (name) => String(name ?? "").replace(/\.[^.]*$/, "");
+
+// The multipart body of POST /api/v1/ref-mods/import (or …/relink): every `.safetensors` as a
+// `file`, each legacy `<stem>.json` as the `sidecar` of its `<stem>.safetensors`. A file over the
+// RefMod bound (a ~150 MB RefLoRA bundle, a model) or an unpaired sidecar is refused here, before
+// uploading, with the server's reason; the server still validates everything it receives.
+export function refModImportForm(files, { name = "", scope = "", projectId = "" } = {}) {
+  const list = [...(files ?? [])];
+  const refused = [];
+  const form = new FormData();
+  const stems = new Set(
+    list.filter((file) => extensionOf(file.name) === "safetensors").map((file) => stemOf(file.name)),
+  );
+  let accepted = 0;
+  for (const file of list) {
+    const extension = extensionOf(file.name);
+    if (extension === "safetensors") {
+      if (file.size > REFMOD_MAX_IMPORT_BYTES) {
+        refused.push({
+          fileName: file.name,
+          error:
+            "Larger than the 32 MiB RefMod bound. A RefMod is a single small latent; a RefLoRA bundle " +
+            "(a ~150 MB LoRA plus RefMods) is not one — import its standalone _refmod.safetensors file.",
+        });
+        continue;
+      }
+      form.append("file", file, file.name);
+      accepted += 1;
+    } else if (extension === "json") {
+      if (!stems.has(stemOf(file.name))) {
+        refused.push({ fileName: file.name, error: "A legacy sidecar needs its <stem>.safetensors in the same import." });
+      } else if (file.size > REFMOD_MAX_SIDECAR_BYTES) {
+        refused.push({ fileName: file.name, error: "Larger than the 1 MiB bound for RefMod metadata." });
+      } else {
+        form.append("sidecar", file, file.name);
+      }
+    } else {
+      refused.push({ fileName: file.name, error: "Not a RefMod: choose .safetensors files (and legacy .json sidecars)." });
+    }
+  }
+  if (name.trim() && accepted === 1) form.append("name", name.trim());
+  if (scope === "project" && projectId) {
+    form.append("scope", "project");
+    form.append("projectId", projectId);
+  }
+  return { form, accepted, refused };
+}
+
+// `installState` → what the catalog shows. Only an installed RefMod can be selected or rendered.
+export function refModAvailability(refMod) {
+  switch (refMod?.installState) {
+    case "installed":
+      return { usable: true, label: "", message: "" };
+    case "stale":
+      return {
+        usable: false,
+        label: "Changed on disk",
+        message:
+          refMod.artifactState?.message ?? "The saved file changed since it was saved; relink it or remove it.",
+      };
+    default:
+      return {
+        usable: false,
+        label: "Missing file",
+        message:
+          refMod?.artifactState?.message ?? "The saved file was removed or moved; relink it or remove it.",
+      };
+  }
+}
+
+export function isRefModUsable(refMod) {
+  return refModAvailability(refMod).usable;
+}
+
+// `mode`, with the legacy spelling the file was written with (`pooled` → training).
+export function describeRefModMode(refMod) {
+  if (!refMod?.mode) return "";
+  return refMod.modeAlias ? `${refMod.mode} (written as “${refMod.modeAlias}”)` : refMod.mode;
+}
+
+// The download name of an export: the server's `exportFileName`, or its legacy sidecar name.
+export function refModExportFileName(refMod, { sidecar = false } = {}) {
+  const base = refMod?.exportFileName ?? `${refMod?.name || refMod?.id || "refmod"}.safetensors`;
+  return sidecar ? base.replace(/\.safetensors$/i, ".json") : base;
+}
+
+// The JSON import body for the download sources (SW-6058): explicit files of a Hugging Face repo
+// (one per line or comma — never a whole repo) or one URL, into the chosen library.
+export function remoteImportBody({ kind, repo = "", revision = "", files = "", url = "", scope = "", projectId = "" }) {
+  const source =
+    kind === "hf"
+      ? {
+          repo: repo.trim(),
+          files: files
+            .split(/[\n,]/)
+            .map((file) => file.trim())
+            .filter(Boolean),
+          ...(revision.trim() ? { revision: revision.trim() } : {}),
+        }
+      : { sourceUrl: url.trim() };
+  const body = { sources: [source] };
+  if (scope === "project" && projectId) {
+    body.scope = "project";
+    body.projectId = projectId;
+  }
+  return body;
+}
+
+// What is wrong with a download-import form before it is sent, or "".
+export function remoteImportError({ kind, repo = "", files = "", url = "" }) {
+  if (kind === "hf") {
+    if (!/^[^/\s]+\/[^/\s]+$/.test(repo.trim())) return "Enter a Hugging Face repo as owner/name.";
+    const list = files.split(/[\n,]/).map((file) => file.trim()).filter(Boolean);
+    if (!list.length) return "List the repo's .safetensors RefMod files (whole-repo downloads are not supported).";
+    const bad = list.find((file) => !file.toLowerCase().endsWith(".safetensors"));
+    if (bad) return `${bad} is not a .safetensors file; list RefMod files (sidecars are fetched automatically).`;
+    return "";
+  }
+  if (!/^https?:\/\/\S+\.safetensors(\?\S*)?$/i.test(url.trim())) return "Enter the URL of one .safetensors RefMod file.";
+  return "";
 }

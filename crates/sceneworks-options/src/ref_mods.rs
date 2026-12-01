@@ -38,6 +38,12 @@ fn default_strength() -> f64 {
 
 /// One selected RefMod: a catalog id, a strength in `0..=1` (0 removes its contribution), the
 /// per-RefMod composition options and the artifact identity the API resolved it to.
+///
+/// `artifactSha256` (SW-6058/SW-6059) is SERVER-PINNED: the API resolves the selection against the
+/// job's project and the global catalog, verifies the artifact (installed, unchanged, engine-valid)
+/// and records the verified digest here, so the worker reads exactly that file and never the
+/// catalog. A pin the request already carries (a saved, retried or replayed request) must match the
+/// verified digest or the request is refused, so a replay renders the artifact it named or nothing.
 #[derive(Debug, Clone, PartialEq, Deserialize, Serialize)]
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
 pub struct RefModSelection {
@@ -49,10 +55,7 @@ pub struct RefModSelection {
     /// selection). `None` is the identity row: one copy, no axis, a flat frame curve.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub options: Option<JsonObject>,
-    /// The SHA-256 of the RefMod file this selection resolved to (SW-6059). The API pins it at
-    /// submission when absent and refuses a request whose pin no longer matches the catalog, and
-    /// the worker refuses a file whose bytes differ — so a saved or replayed request renders the
-    /// exact artifact it named, never a RefMod re-created under the same id.
+    /// The verified SHA-256 of the RefMod file (see the type docs).
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub artifact_sha256: Option<String>,
 }
@@ -69,12 +72,9 @@ impl RefModSelection {
     }
 }
 
-/// Whether `text` is a lowercase hex SHA-256 (64 characters).
-pub fn is_artifact_sha256(text: &str) -> bool {
-    text.len() == 64
-        && text
-            .bytes()
-            .all(|b| b.is_ascii_digit() || (b'a'..=b'f').contains(&b))
+/// Whether `value` is a SHA-256 digest as the API pins it (64 lowercase or uppercase hex digits).
+pub fn is_artifact_sha256(value: &str) -> bool {
+    value.len() == 64 && value.bytes().all(|byte| byte.is_ascii_hexdigit())
 }
 
 /// The shared rule for a typed selection list: non-blank, untrimmed-free, unique ids; finite
@@ -99,20 +99,21 @@ pub fn ref_mod_selections_error(selections: &[RefModSelection]) -> Option<String
                 selection.id
             ));
         }
+        if selection
+            .artifact_sha256
+            .as_deref()
+            .is_some_and(|sha| !is_artifact_sha256(sha))
+        {
+            return Some(format!(
+                "refModIds[{index}].artifactSha256 must be a 64-digit hex SHA-256 digest"
+            ));
+        }
         if !selection.strength.is_finite() || !(0.0..=1.0).contains(&selection.strength) {
             return Some(format!(
                 "refModIds[{index}].strength must be between 0 and 1 (0 removes the RefMod's \
                  contribution), got {}",
                 selection.strength
             ));
-        }
-        if let Some(sha) = &selection.artifact_sha256 {
-            if !is_artifact_sha256(sha) {
-                return Some(format!(
-                    "refModIds[{index}].artifactSha256 must be the 64-character lowercase hex \
-                     SHA-256 of the RefMod file; remove it to use the RefMod's current file"
-                ));
-            }
         }
     }
     None

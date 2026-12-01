@@ -1008,16 +1008,8 @@ fn settle(
         settings.data_dir = fixture.data.path().to_path_buf();
         settings.api_url = base_url;
         let api = ApiClient::new(&settings);
-        let outcome = report_published(
-            &api,
-            &settings,
-            &job.id,
-            &request_job,
-            json!({}),
-            &published,
-            canceled,
-        )
-        .await;
+        let outcome =
+            report_published(&api, &job.id, &request_job, json!({}), &published, canceled).await;
         let posts = posts.lock().unwrap().clone();
         (outcome, posts)
     })

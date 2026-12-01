@@ -1069,11 +1069,12 @@ async fn video_submission_carries_ref_mods_and_rejects_unknown_or_invalid_ones()
     )
     .await;
     assert_eq!(status, StatusCode::CREATED, "{job}");
-    // SW-6059: the selection is pinned to the artifact it resolved to.
+    // The API pins the verified artifact digest onto the selection (SW-6058): the worker reads
+    // exactly that file and never the catalog.
+    let good_sha = sceneworks_core::hashing::sha256_bytes(b"RMOD-latent");
     assert_eq!(
         job["payload"]["refModIds"],
-        json!([{"id": good, "strength": 0.6,
-                "artifactSha256": sceneworks_core::hashing::sha256_bytes(b"RMOD-latent")}])
+        json!([{"id": good, "strength": 0.6, "artifactSha256": good_sha}])
     );
     let stored = fixture
         .state
@@ -1374,6 +1375,7 @@ async fn the_startup_sweep_keeps_catalogued_and_owned_refmods() {
         .exists());
 }
 
+mod portable;
 /// SW-6060: the API accepts and refuses exactly the MiniMax-H3 compositions the shared table does
 /// — the table the scheduler's claim predicates, the MCP tool, the worker and the Video Studio also
 /// read — at each row's frame count, with real catalog RefMods. An accepted continuation enqueues
@@ -1870,6 +1872,8 @@ async fn video_submission_pins_artifacts_and_resolves_the_composition() {
         json!(sha)
     );
     assert_eq!(replay["payload"]["refModComposition"], composition);
+    // The file replaced under the same id: the catalog gate refuses it as changed (SW-6058), so
+    // the replay never renders other latents.
     publish(&fixture, &good, b"RMOD-recreated");
     let (status, error) = request(
         fixture.app.clone(),
@@ -1879,7 +1883,7 @@ async fn video_submission_pins_artifacts_and_resolves_the_composition() {
     )
     .await;
     assert_eq!(status, StatusCode::BAD_REQUEST, "{error}");
-    assert!(error.to_string().contains("changed since"), "{error}");
+    assert_eq!(error["code"], "refmod_stale", "{error}");
 }
 
 /// Curve presets: current PNG graphs and JSON files and the legacy single-name curves import to

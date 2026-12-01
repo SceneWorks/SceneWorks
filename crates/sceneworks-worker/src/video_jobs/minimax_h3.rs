@@ -1805,19 +1805,24 @@ pub(super) fn minimax_h3_ref_mod_composition(
         .map_err(WorkerError::InvalidPayload)
 }
 
-/// Load and validate every contributing RefMod from `<data>/refmods/<id>/<id>.safetensors` through
-/// the shared reader (the one the API validated it with at submission), then build its
-/// conditioning. A RefMod deleted or corrupted since submission is refused by id before any model
-/// load, and so is one whose bytes no longer match the `artifactSha256` the request pinned
-/// (SW-6059): a saved or replayed request renders the artifact it named or nothing. A
-/// zero-strength selection is dropped here, as the engine's resolver drops it first (before axes,
-/// copies and scrambling, so its absence changes no other block), so the request, the partition
-/// check and the recorded task all describe the same reference set. The composition is then
-/// resolved once by the engine over the loaded geometry, so a request the engine would refuse
-/// (an undefined axis, a per-frame curve of the wrong length) is refused before any model load.
+/// Load and validate every contributing RefMod the API pinned (SW-6058), then build its
+/// conditioning. The worker never reads a RefMod catalog: each selection carries the id and the
+/// `artifactSha256` the API verified at submission, and the artifact is located by id in the job's
+/// project library (`<project>/refmods/<id>/<id>.safetensors`) or the global one
+/// (`<data>/refmods/<id>/<id>.safetensors`) — ids are unique across both. The file's digest must
+/// equal the pin (the one digest the worker computes), then the shared engine validator must
+/// accept it. A RefMod deleted, moved, changed or corrupted since submission (or a selection the
+/// API never pinned) is refused by id before any model load. A zero-strength selection is dropped
+/// here, as the engine's resolver drops it first (before axes, copies and scrambling, so its
+/// absence changes no other block), so the request, the partition check and the recorded task all
+/// describe the same reference set. Each kept selection's per-RefMod options (SW-6059) ride on its
+/// conditioning unchanged, and the composition is resolved once by the engine over the loaded
+/// geometry, so a request the engine would refuse (an undefined axis, a per-frame curve of the
+/// wrong length) is refused before any model load.
 #[cfg(native_lane)]
 pub(super) fn load_minimax_h3_ref_mods(
     data_dir: &Path,
+    project_path: Option<&Path>,
     request: &VideoRequest,
 ) -> WorkerResult<Vec<Conditioning>> {
     let engine = sceneworks_core::refmod::linked_refmod_engine();
@@ -1830,25 +1835,32 @@ pub(super) fn load_minimax_h3_ref_mods(
         }
         let refuse = |detail: String| {
             WorkerError::InvalidPayload(format!(
-                "RefMod {}: {detail} Remove it from refModIds or re-create it in the Training \
-                 Studio.",
+                "RefMod {}: {detail} Remove it from refModIds to render without it.",
                 selection.id
             ))
         };
         let options = sceneworks_core::refmod::compose::entry_options(index, selection)
             .map_err(WorkerError::InvalidPayload)?;
-        let loaded =
-            sceneworks_core::refmod::load_refmod_artifact(engine.as_ref(), data_dir, &selection.id)
-                .map_err(|error| refuse(format!("{error}.")))?;
-        if let Some(pinned) = selection.artifact_sha256.as_deref() {
-            let actual = sceneworks_core::hashing::sha256_bytes(&loaded.bytes);
-            if actual != pinned {
-                return Err(refuse(format!(
-                    "its file changed since this request was made (pinned artifact {pinned}, \
-                     found {actual}), so it would not render the RefMod the request named."
-                )));
-            }
-        }
+        let pin = selection
+            .artifact_sha256
+            .as_deref()
+            .filter(|sha| sceneworks_core::refmod::is_artifact_sha256(sha))
+            .ok_or_else(|| {
+                refuse(
+                    "the request carries no verified artifact digest (it was not submitted \
+                     through the SceneWorks API); resubmit the render."
+                        .to_owned(),
+                )
+            })?;
+        let base = ref_mod_base_dir(data_dir, project_path, &selection.id);
+        let loaded = sceneworks_core::refmod::load_catalogued_refmod_artifact(
+            engine.as_ref(),
+            base,
+            &selection.id,
+            &format!("'{}'", selection.id),
+            Some(pin),
+        )
+        .map_err(|error| refuse(error.to_string()))?;
         let artifact = sceneworks_core::refmod::read_refmod_artifact(&loaded.bytes)
             .map_err(|error| refuse(format!("{error}.")))?;
         geometries.push(sceneworks_core::refmod::compose::RefModGeometry::from(
@@ -1864,6 +1876,17 @@ pub(super) fn load_minimax_h3_ref_mods(
     )
     .map_err(WorkerError::InvalidPayload)?;
     Ok(minimax_h3_ref_mod_conditioning(ref_mods))
+}
+
+/// The library holding RefMod `id`: the job's project when its directory is there, else the global
+/// library (whose missing artifact is then reported).
+#[cfg(native_lane)]
+fn ref_mod_base_dir<'a>(data_dir: &'a Path, project_path: Option<&'a Path>, id: &str) -> &'a Path {
+    project_path
+        .filter(|project| {
+            sceneworks_core::refmod::refmod_artifact_dir(project, id).is_ok_and(|dir| dir.exists())
+        })
+        .unwrap_or(data_dir)
 }
 
 /// The explicit index of the LAST output frame for a `frames`-long render — see
@@ -1939,7 +1962,7 @@ pub(super) async fn resolve_minimax_h3_conditioning(
     }
     // SW-6056: saved RefMods are local reads and validation only, so a missing or corrupt one is
     // refused before any clip or soundtrack is decoded.
-    let ref_mods = load_minimax_h3_ref_mods(&settings.data_dir, request)?;
+    let ref_mods = load_minimax_h3_ref_mods(&settings.data_dir, Some(project_path), request)?;
     // The still references are cheap, local reads and the audio references are one short ffmpeg
     // transcode each; a clip is a whole PNG sequence. So the clips are resolved LAST — a payload
     // that names a missing reference image or an undecodable soundtrack is refused before a single

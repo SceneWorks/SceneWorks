@@ -11,20 +11,36 @@
 //! Preview and creation share one path ([`plan_ref_mod`]): resolve and confine the ordered inputs
 //! and masks, probe each source's header, then plan with the engine — no model, VAE or text
 //! encoder is loaded, and an out-of-contract request is refused before anything is queued.
+//!
+//! Portable files (SW-6058) — import, the metadata inspector, export, rename and relink — live in
+//! [`portable`]. Every entry reports its artifact state (`installState`: `installed`, `missing` or
+//! `stale`, see `sceneworks_core::refmod::catalog`), and every consumer reads an artifact through
+//! the one catalog gate that refuses a missing, stale or invalid file.
+
+mod library;
+mod portable;
+pub(crate) use library::{
+    find_ref_mod, refmod_libraries, resolve_ref_mod, RefModLibrary, RefModProjectQuery,
+};
+pub(crate) use portable::{
+    export_ref_mod, import_ref_mods, inspect_ref_mod, relink_ref_mod, update_ref_mod,
+    MAX_REFMOD_IMPORT_BODY_BYTES,
+};
 
 use super::*;
 use sceneworks_core::refmod::inference::{RefModFolderOptions, RefModPlan};
 use sceneworks_core::refmod::{
-    builtin_refmod_presets, load_refmod_artifact, new_refmod_id, normalize_recipe, plan_refmod,
-    plan_refmod_inputs, preview_recipe, probe_refmod_entries, purge_refmod_tombstone,
-    recipe_from_value, refmod_artifact_file_name, refmod_artifact_path,
-    refmod_artifact_relative_path, refmod_concepts, refmod_masks_for_plan,
-    refmod_vae_identity_from_manifest_entry, resolve_refmod_inputs, resolve_refmod_masks,
-    restore_refmod_tombstone, tombstone_refmod_artifact, validate_refmod_id, RefModEngine,
-    RefModEngineError, RefModEntryProbe, RefModInput, RefModMaskSpec, RefModProbeAbort,
-    RefModProbeOptions, RefModPublishError, RefModRecipe, RefModResolvedEntry, RefModSourcesSpec,
-    REFMOD_MANIFEST_FIELD, REFMOD_MANIFEST_FILE, REFMOD_MAX_DESCRIPTION_CHARS,
-    REFMOD_MAX_NAME_CHARS, REFMOD_MODEL_ID,
+    builtin_refmod_presets, find_refmod_entry, load_catalogued_refmod_artifact, new_refmod_id,
+    normalize_recipe, plan_refmod, plan_refmod_inputs, preview_recipe, probe_refmod_entries,
+    purge_refmod_tombstone, read_refmod_artifact, recipe_from_value, refmod_artifact_file_name,
+    refmod_artifact_path, refmod_artifact_relative_path, refmod_artifact_state, refmod_concepts,
+    refmod_entry_label, refmod_export_file_stem, refmod_latent_sha256, refmod_masks_for_plan,
+    refmod_prompt_hint, refmod_vae_identity_from_manifest_entry, resolve_refmod_inputs,
+    resolve_refmod_masks, restore_refmod_tombstone, sanitize_refmod_name,
+    tombstone_refmod_artifact, validate_refmod_id, RefModCatalogRefusal, RefModEngine,
+    RefModEntryProbe, RefModInput, RefModMaskSpec, RefModProbeAbort, RefModProbeOptions,
+    RefModPublishError, RefModRecipe, RefModResolvedEntry, RefModSourcesSpec,
+    REFMOD_MANIFEST_FIELD, REFMOD_MAX_DESCRIPTION_CHARS, REFMOD_MAX_NAME_CHARS, REFMOD_MODEL_ID,
 };
 
 /// The creation request shared by preview and job submission: the ordered inputs, optional
@@ -41,6 +57,9 @@ pub(crate) struct RefModCreateBody {
     pub recipe: Option<Value>,
     #[serde(default = "default_requested_gpu")]
     pub requested_gpu: String,
+    /// The library the created RefMod is saved to: `global` (default) or `project` (this project).
+    #[serde(default)]
+    pub scope: Option<String>,
 }
 
 impl RefModCreateBody {
@@ -79,14 +98,6 @@ fn refmod_ffmpeg(state: &AppState) -> String {
     sceneworks_core::media_process::ffmpeg_program("ffmpeg")
 }
 
-fn refmod_manifest_path(state: &AppState) -> PathBuf {
-    state
-        .settings
-        .config_dir
-        .join("manifests")
-        .join(REFMOD_MANIFEST_FILE)
-}
-
 fn not_found(detail: impl Into<String>) -> ApiError {
     ApiError {
         status: StatusCode::NOT_FOUND,
@@ -100,31 +111,66 @@ fn refmod_error(error: sceneworks_core::refmod::RefModError) -> ApiError {
     ApiError::bad_request(error.message)
 }
 
-/// Normalize one catalog entry for the wire: install state from the recomputed artifact path.
-fn normalize_refmod_entry(data_dir: &FsPath, mut entry: Value) -> Value {
-    let installed = entry
-        .get("id")
-        .and_then(Value::as_str)
-        .and_then(|id| refmod_artifact_path(data_dir, id).ok())
-        .is_some_and(|path| path.is_file());
+/// Normalize one catalog entry of `library` for the wire: its library (`scope`, `projectId`), the
+/// artifact state from the recomputed artifact path and the recorded digest (`installState`
+/// `installed` / `missing` / `stale`, with the reason in `artifactState.message`), upstream's
+/// prompt hint for the entry, and the file name an export downloads as.
+fn normalize_refmod_entry(library: &RefModLibrary, mut entry: Value) -> Value {
+    library.stamp(&mut entry);
+    let state = refmod_artifact_state(&library.base_dir, &entry);
+    let text = |key: &str| {
+        entry
+            .get(key)
+            .and_then(Value::as_str)
+            .unwrap_or_default()
+            .to_owned()
+    };
+    let prompt_hint = refmod_prompt_hint(&text("conceptType"), &text("description"));
+    let export_file = format!("{}.safetensors", refmod_export_file_stem(&text("name")));
     if let Some(object) = entry.as_object_mut() {
         object.insert(
             "installState".to_owned(),
-            Value::String(if installed { "installed" } else { "missing" }.to_owned()),
+            Value::String(state.status.as_str().to_owned()),
         );
+        let mut artifact_state = json!({"status": state.status});
+        if let Some(message) = state.message {
+            artifact_state["message"] = json!(message);
+        }
+        object.insert("artifactState".to_owned(), artifact_state);
+        object.insert("promptHint".to_owned(), Value::String(prompt_hint));
+        object.insert("exportFileName".to_owned(), Value::String(export_file));
     }
     entry
 }
 
-/// The whole RefMod catalog, newest first.
-pub(crate) async fn refmod_catalog(state: &AppState) -> Result<Vec<Value>, ApiError> {
-    let entries =
-        load_manifest_entries(state, &refmod_manifest_path(state), REFMOD_MANIFEST_FIELD).await?;
-    let data_dir = state.settings.data_dir.clone();
+/// [`normalize_refmod_entry`] off the async executor (it may hash the artifact).
+async fn normalized_refmod_entry(library: &RefModLibrary, entry: Value) -> Result<Value, ApiError> {
+    let library = library.clone();
+    tokio::task::spawn_blocking(move || normalize_refmod_entry(&library, entry))
+        .await
+        .map_err(|error| ApiError::internal(error.to_string()))
+}
+
+/// The RefMods a request sees — `project_id`'s library (when named) and the global one — newest
+/// first.
+pub(crate) async fn refmod_catalog(
+    state: &AppState,
+    project_id: Option<&str>,
+) -> Result<Vec<Value>, ApiError> {
+    let mut stored = Vec::new();
+    for library in refmod_libraries(state, project_id).await? {
+        let entries = library.entries(state).await?;
+        stored.push((library, entries));
+    }
     let mut items = tokio::task::spawn_blocking(move || {
-        entries
+        stored
             .into_iter()
-            .map(|entry| normalize_refmod_entry(&data_dir, entry))
+            .flat_map(|(library, entries)| {
+                entries
+                    .into_iter()
+                    .map(|entry| normalize_refmod_entry(&library, entry))
+                    .collect::<Vec<_>>()
+            })
             .collect::<Vec<_>>()
     })
     .await
@@ -141,56 +187,58 @@ pub(crate) async fn refmod_catalog(state: &AppState) -> Result<Vec<Value>, ApiEr
     Ok(items)
 }
 
-/// `GET /api/v1/ref-mods`.
+/// `GET /api/v1/ref-mods?projectId=`: the global library, plus the project's when named.
 pub(crate) async fn list_ref_mods(
     State(state): State<AppState>,
+    Query(query): Query<RefModProjectQuery>,
 ) -> Result<Json<Vec<Value>>, ApiError> {
-    Ok(Json(refmod_catalog(&state).await?))
+    Ok(Json(
+        refmod_catalog(&state, query.project_id.as_deref()).await?,
+    ))
 }
 
-/// `GET /api/v1/ref-mods/:ref_mod_id`.
+/// `GET /api/v1/ref-mods/:ref_mod_id?projectId=`: one entry, normalized alone.
 pub(crate) async fn get_ref_mod(
     State(state): State<AppState>,
     Path(ref_mod_id): Path<String>,
+    Query(query): Query<RefModProjectQuery>,
 ) -> Result<Json<Value>, ApiError> {
-    validate_refmod_id(&ref_mod_id).map_err(refmod_error)?;
-    refmod_catalog(&state)
-        .await?
-        .into_iter()
-        .find(|entry| entry.get("id").and_then(Value::as_str) == Some(ref_mod_id.as_str()))
-        .map(Json)
-        .ok_or_else(|| not_found(format!("RefMod not found: {ref_mod_id}")))
+    let (library, entry) =
+        resolve_ref_mod(&state, &ref_mod_id, query.project_id.as_deref()).await?;
+    Ok(Json(normalized_refmod_entry(&library, entry).await?))
 }
 
-/// `DELETE /api/v1/ref-mods/:ref_mod_id`: remove the catalog entry, then its artifact directory.
+/// `DELETE /api/v1/ref-mods/:ref_mod_id?projectId=`: remove the catalog entry from its library,
+/// then its artifact directory.
 pub(crate) async fn delete_ref_mod(
     State(state): State<AppState>,
     Path(ref_mod_id): Path<String>,
+    Query(query): Query<RefModProjectQuery>,
 ) -> Result<StatusCode, ApiError> {
-    validate_refmod_id(&ref_mod_id).map_err(refmod_error)?;
+    let (library, _) = resolve_ref_mod(&state, &ref_mod_id, query.project_id.as_deref()).await?;
     // Files first, as a reversible step: move the directory to a tombstone, drop the catalog
     // entry, then purge the tombstone. A failure before the entry is gone restores the directory;
     // a failure after it leaves only a tombstone the sweep reclaims. Never an entry without a file.
-    let data_dir = state.settings.data_dir.clone();
+    let base_dir = library.base_dir.clone();
     let tombstone = blocking({
-        let data_dir = data_dir.clone();
+        let base_dir = base_dir.clone();
         let id = ref_mod_id.clone();
-        move || tombstone_refmod_artifact(&data_dir, &id)
+        move || tombstone_refmod_artifact(&base_dir, &id)
     })
     .await?;
     let removed = crate::manifest::remove_catalog_manifest_entry(
         &state,
-        &refmod_manifest_path(&state),
+        &library.manifest_path,
         REFMOD_MANIFEST_FIELD,
         &ref_mod_id,
     )
     .await;
     let restore = |tombstone: Option<PathBuf>| {
-        let data_dir = data_dir.clone();
+        let base_dir = base_dir.clone();
         let id = ref_mod_id.clone();
         async move {
             if let Some(tombstone) = tombstone {
-                blocking(move || restore_refmod_tombstone(&data_dir, &id, &tombstone)).await?;
+                blocking(move || restore_refmod_tombstone(&base_dir, &id, &tombstone)).await?;
             }
             Ok::<(), ApiError>(())
         }
@@ -243,48 +291,111 @@ pub(crate) fn ensure_refmod_engine_available(state: &AppState) -> Result<(), Api
 /// Leftovers older than this are reclaimable; anything younger may belong to an in-flight publish.
 pub(crate) const REFMOD_SWEEP_MIN_AGE: std::time::Duration = std::time::Duration::from_secs(3600);
 
-/// Reclaim stale `.refmod-*.partial` temporaries, delete tombstones and published directories that
-/// no catalog entry and no queued/running/completed `ref_mod_create` job owns. Run once at
-/// startup; a failure is logged and never fatal.
-pub(crate) async fn sweep_refmod_artifacts_once(
-    state: &AppState,
-    min_age: std::time::Duration,
-) -> Result<sceneworks_core::refmod::RefModSweepReport, ApiError> {
-    let catalog_ids = refmod_catalog(state)
-        .await?
-        .iter()
-        .filter_map(|entry| entry.get("id").and_then(Value::as_str).map(str::to_owned))
-        .collect::<std::collections::HashSet<_>>();
-    let jobs = store_call(state.clone(), |store, _timeout| {
-        store.list_jobs(None, None, sceneworks_core::jobs_store::MAX_LISTED_JOBS)
-    })
-    .await?;
-    let owned_ids = jobs
-        .iter()
-        .filter(|job| matches!(job.job_type, JobType::RefModCreate))
+/// The RefMod ids a live (queued, running or completed) creation or import job owns in `library`:
+/// its artifacts may exist before the registrar catalogs them.
+fn job_owned_ref_mod_ids(
+    jobs: &[JobSnapshot],
+    library: &RefModLibrary,
+) -> std::collections::HashSet<String> {
+    let in_library = |job: &JobSnapshot| {
+        let scope = sceneworks_core::refmod::RefModScope::parse(
+            job.payload.get("scope").and_then(Value::as_str),
+        )
+        .unwrap_or_default();
+        scope == library.scope
+            && (scope == sceneworks_core::refmod::RefModScope::Global
+                || job.project_id.as_deref() == library.project_id.as_deref())
+    };
+    jobs.iter()
         .filter(|job| {
             !matches!(
                 job.status,
                 JobStatus::Failed | JobStatus::Canceled | JobStatus::Interrupted
             )
         })
-        .filter_map(|job| {
-            job.payload
+        .filter(|job| in_library(job))
+        .flat_map(|job| match job.job_type {
+            JobType::RefModCreate => job
+                .payload
                 .get("refModId")
                 .and_then(Value::as_str)
+                .map(|id| vec![id.to_owned()])
+                .unwrap_or_default(),
+            JobType::RefModImport => job
+                .payload
+                .get("items")
+                .and_then(Value::as_array)
+                .into_iter()
+                .flatten()
+                .filter_map(|item| item.get("refModId").and_then(Value::as_str))
                 .map(str::to_owned)
+                .collect(),
+            _ => Vec::new(),
         })
-        .collect::<std::collections::HashSet<_>>();
-    let data_dir = state.settings.data_dir.clone();
-    blocking(move || {
-        sceneworks_core::refmod::sweep_refmod_artifacts(
-            &data_dir,
-            &catalog_ids,
-            &owned_ids,
-            min_age,
-        )
+        .collect()
+}
+
+/// Reclaim, in the global library and every project's: stale `.refmod-*.partial` temporaries,
+/// delete tombstones, and published directories that no catalog entry and no live creation or
+/// import job owns; plus abandoned download-import work directories. Run once at startup; a
+/// failure is logged and never fatal.
+pub(crate) async fn sweep_refmod_artifacts_once(
+    state: &AppState,
+    min_age: std::time::Duration,
+) -> Result<sceneworks_core::refmod::RefModSweepReport, ApiError> {
+    let jobs = store_call(state.clone(), |store, _timeout| {
+        store.list_jobs(None, None, sceneworks_core::jobs_store::MAX_LISTED_JOBS)
     })
-    .await
+    .await?;
+    let projects = project_call(state.clone(), |store| store.list_projects()).await?;
+    let mut libraries = vec![RefModLibrary::global(state)];
+    for project in projects {
+        libraries.push(RefModLibrary::project(state, &project.id).await?);
+    }
+    let mut report = sceneworks_core::refmod::RefModSweepReport::default();
+    for library in libraries {
+        let catalog_ids = library
+            .entries(state)
+            .await?
+            .iter()
+            .filter_map(|entry| entry.get("id").and_then(Value::as_str).map(str::to_owned))
+            .collect::<std::collections::HashSet<_>>();
+        let owned_ids = job_owned_ref_mod_ids(&jobs, &library);
+        let base_dir = library.base_dir.clone();
+        let swept = blocking(move || {
+            sceneworks_core::refmod::sweep_refmod_artifacts(
+                &base_dir,
+                &catalog_ids,
+                &owned_ids,
+                min_age,
+            )
+        })
+        .await?;
+        report.partial_files += swept.partial_files;
+        report.tombstones += swept.tombstones;
+        report.orphan_dirs += swept.orphan_dirs;
+    }
+    let live_imports = jobs
+        .iter()
+        .filter(|job| matches!(job.job_type, JobType::RefModImport))
+        .filter(|job| {
+            !matches!(
+                job.status,
+                JobStatus::Completed | JobStatus::Failed | JobStatus::Canceled
+            )
+        })
+        .map(|job| job.id.clone())
+        .collect::<std::collections::HashSet<_>>();
+    let downloads = state
+        .settings
+        .data_dir
+        .join(sceneworks_core::refmod::REFMOD_DOWNLOAD_CACHE_DIR);
+    blocking(move || {
+        sceneworks_core::refmod::sweep_refmod_download_dirs(&downloads, &live_imports, min_age)
+            .map_err(RefModPublishError::Io)
+    })
+    .await?;
+    Ok(report)
 }
 
 /// What a creation request will do, resolved and planned without a model: the engine plan, every
@@ -445,10 +556,13 @@ pub(crate) async fn create_ref_mod_job(
             ),
         )
     })?;
+    let library =
+        RefModLibrary::for_scope(&state, request.scope.as_deref(), Some(&project_id)).await?;
     let ref_mod_id = new_refmod_id();
     let mut payload = JsonObject::new();
     payload.insert("projectId".to_owned(), json!(project_id));
     payload.insert("refModId".to_owned(), json!(ref_mod_id));
+    payload.insert("scope".to_owned(), json!(library.scope.as_str()));
     payload.insert("model".to_owned(), json!(REFMOD_MODEL_ID));
     payload.insert("inputs".to_owned(), json!(spec.inputs));
     if let Some(mask) = &spec.mask {
@@ -774,12 +888,70 @@ pub(crate) async fn fresh_ref_mod_duplicate(
         move |store, _timeout| store.get_job(&job_id)
     })
     .await?;
-    if !matches!(job.job_type, JobType::RefModCreate) {
-        return Ok(None);
-    }
     let mut changes = JsonObject::new();
-    changes.insert("refModId".to_owned(), json!(new_refmod_id()));
+    match job.job_type {
+        JobType::RefModCreate => {
+            changes.insert("refModId".to_owned(), json!(new_refmod_id()));
+        }
+        // A duplicated download import imports the same files again under fresh ids.
+        JobType::RefModImport => {
+            let items = job
+                .payload
+                .get("items")
+                .and_then(Value::as_array)
+                .cloned()
+                .unwrap_or_default()
+                .into_iter()
+                .map(|mut item| {
+                    item["refModId"] = json!(new_refmod_id());
+                    item
+                })
+                .collect::<Vec<_>>();
+            changes.insert("items".to_owned(), Value::Array(items));
+        }
+        _ => return Ok(None),
+    }
     Ok(Some(changes))
+}
+
+/// The licence gate a `ref_mod_import` replay passes again: every repo or URL item, with the
+/// acknowledgment the import route recorded on the payload.
+pub(crate) async fn ensure_ref_mod_import_licenses(
+    state: &AppState,
+    payload: &JsonObject,
+) -> Result<(), ApiError> {
+    let acknowledged = payload
+        .get(crate::models::LICENSE_ACKNOWLEDGED_PAYLOAD_KEY)
+        .and_then(Value::as_bool)
+        .unwrap_or(false);
+    for item in payload
+        .get("items")
+        .and_then(Value::as_array)
+        .into_iter()
+        .flatten()
+    {
+        crate::models::ensure_license_acknowledged_for_source(
+            state,
+            &[item.get("repo").and_then(Value::as_str)],
+            item.get("sourceUrl").and_then(Value::as_str),
+            acknowledged,
+        )
+        .await?;
+    }
+    Ok(())
+}
+
+/// The library a creation or import job publishes to: its payload `scope` and its project.
+pub(crate) async fn job_refmod_library(
+    state: &AppState,
+    job: &JobSnapshot,
+) -> Result<RefModLibrary, ApiError> {
+    RefModLibrary::for_scope(
+        state,
+        job.payload.get("scope").and_then(Value::as_str),
+        job.project_id.as_deref(),
+    )
+    .await
 }
 
 /// Completion hook (`apply_progress_side_effects`): register a completed `ref_mod_create` job's
@@ -788,6 +960,9 @@ pub(crate) async fn register_completed_ref_mod(
     state: &AppState,
     job: &JobSnapshot,
 ) -> Option<JsonObject> {
+    if matches!(job.job_type, JobType::RefModImport) {
+        return Some(portable::register_imported_ref_mods(state, job).await);
+    }
     if !matches!(job.job_type, JobType::RefModCreate) {
         return None;
     }
@@ -832,7 +1007,8 @@ async fn register_ref_mod(state: &AppState, job: &JobSnapshot) -> Result<String,
         .and_then(Value::as_str)
         .ok_or_else(|| ApiError::internal("ref_mod_create result has no artifactSha256"))?
         .to_owned();
-    let path = refmod_artifact_path(&state.settings.data_dir, &ref_mod_id).map_err(refmod_error)?;
+    let library = job_refmod_library(state, job).await?;
+    let path = refmod_artifact_path(&library.base_dir, &ref_mod_id).map_err(refmod_error)?;
     let (actual_sha, bytes) = tokio::task::spawn_blocking({
         let path = path.clone();
         move || -> std::io::Result<(String, u64)> {
@@ -871,6 +1047,19 @@ async fn register_ref_mod(state: &AppState, job: &JobSnapshot) -> Result<String,
         provenance.insert("vae".to_owned(), vae.clone());
     }
     provenance.insert("artifactSha256".to_owned(), json!(actual_sha));
+    // The latent's own fingerprint lets a relink accept the same RefMod from another file. The
+    // worker validated the artifact before publishing; a file the engine cannot read records none.
+    let latent_sha256 = tokio::task::spawn_blocking({
+        let path = path.clone();
+        move || {
+            std::fs::read(&path)
+                .ok()
+                .and_then(|bytes| read_refmod_artifact(&bytes).ok())
+                .map(|artifact| refmod_latent_sha256(&artifact))
+        }
+    })
+    .await
+    .map_err(|error| ApiError::internal(error.to_string()))?;
     let now = now_rfc3339();
     let mut entry = json!({
         "id": ref_mod_id,
@@ -900,14 +1089,17 @@ async fn register_ref_mod(state: &AppState, job: &JobSnapshot) -> Result<String,
         "files": [refmod_artifact_file_name(&ref_mod_id)],
         "artifactSha256": actual_sha,
         "artifactBytes": bytes,
+        "latentSha256": latent_sha256,
+        "origin": "created",
         "provenance": provenance,
         "createdAt": now,
         "updatedAt": now,
     });
+    library.stamp(&mut entry);
     let upsert_id = ref_mod_id.clone();
     mutate_manifest_entries(
         state,
-        &refmod_manifest_path(state),
+        &library.manifest_path,
         REFMOD_MANIFEST_FIELD,
         move |entries| {
             let created_at = entries
@@ -929,16 +1121,19 @@ async fn register_ref_mod(state: &AppState, job: &JobSnapshot) -> Result<String,
     Ok(ref_mod_id)
 }
 
-/// Reject a video submission whose `refModIds` name an unknown RefMod or a file the engine refuses,
-/// before anything is queued. Admission per model (`limits.maxRefMods`) and the selection shape are
-/// already enforced by the shared request validation.
+/// Resolve every selected RefMod against the job's project library and the global one
+/// ([`resolve_ref_mod_entries`]), refuse an unknown one or one whose file is missing (removed or
+/// moved), stale (changed since it was saved) or refused by the engine — before anything is queued
+/// — and PIN the verified digest onto each selection as `artifactSha256` (SW-6058). A pin the
+/// request already carries (a saved, retried or replayed request) must equal the verified digest,
+/// or the request is refused: a replay renders the artifact its record names or nothing (SW-6059).
+/// The worker reads exactly the pinned file and never the catalog.
 ///
-/// SW-6059: each selection is then pinned to the artifact it resolved to — `artifactSha256` is
-/// stamped onto the payload when absent, and a pin that no longer matches the file is refused —
-/// and the per-RefMod options and `refModComposition` are resolved by the engine over each file's
-/// actual geometry, so an undefined axis, a per-frame curve of the wrong length or an out-of-range
-/// copy count is refused here rather than at render. Retries and duplicates run the same check, so
-/// a replay renders the artifact its record names or is refused.
+/// SW-6059: the per-RefMod options and `refModComposition` are resolved by the engine over each
+/// file's actual geometry, so an undefined axis, a per-frame curve of the wrong length or an
+/// out-of-range copy count is refused here rather than at render. Admission per model
+/// (`limits.maxRefMods`) and the selection shape are already enforced by the shared request
+/// validation.
 pub(crate) async fn validate_video_ref_mods(
     state: &AppState,
     payload: &mut JsonObject,
@@ -954,42 +1149,37 @@ pub(crate) async fn validate_video_ref_mods(
     }
     sceneworks_core::refmod::compose::request_entry_options(&selections)
         .map_err(ApiError::bad_request)?;
-    let project_id = payload.get("projectId").and_then(Value::as_str);
-    resolve_ref_mod_entries(state, project_id, &selections).await?;
-    let ids: Vec<String> = selections
-        .iter()
-        .map(|selection| selection.id.clone())
-        .collect();
+    let project_id = payload
+        .get("projectId")
+        .and_then(Value::as_str)
+        .map(str::to_owned);
+    let resolved = resolve_ref_mod_entries(state, project_id.as_deref(), &selections).await?;
     let engine = refmod_engine(state);
-    let data_dir = state.settings.data_dir.clone();
     let checked = selections.clone();
     let pins = tokio::task::spawn_blocking(move || -> Result<Vec<String>, ApiError> {
-        let mut pins = Vec::with_capacity(ids.len());
-        let mut geometries = Vec::with_capacity(ids.len());
-        for (id, selection) in ids.iter().zip(&checked) {
-            let loaded =
-                load_refmod_artifact(engine.as_ref(), &data_dir, id).map_err(
-                    |error| match error {
-                        RefModPublishError::Invalid(RefModEngineError::EngineUnavailable(
-                            detail,
-                        )) => ApiError::service_unavailable("refmod_engine_unavailable", detail),
-                        RefModPublishError::Io(error) => ApiError::bad_request(format!(
-                        "RefMod '{id}' has no readable artifact ({error}). Delete it and create \
-                         it again in Training Studio → RefMod."
-                    )),
-                        RefModPublishError::Invalid(error) => ApiError::bad_request(format!(
-                        "RefMod '{id}' failed validation: {error}. Delete it and create it again."
-                    )),
-                        other => ApiError::bad_request(format!("RefMod '{id}': {other}")),
-                    },
-                )?;
-            let actual = sceneworks_core::hashing::sha256_bytes(&loaded.bytes);
+        let mut pins = Vec::with_capacity(checked.len());
+        let mut geometries = Vec::with_capacity(checked.len());
+        for (selection, (library, entry)) in checked.iter().zip(resolved) {
+            // The catalog gate: installed, unchanged since cataloged, engine-valid. The loader
+            // computes the file's digest once; it is the pin.
+            let loaded = load_catalogued_refmod_artifact(
+                engine.as_ref(),
+                &library.base_dir,
+                &selection.id,
+                &refmod_entry_label(&entry, &selection.id),
+                entry.get("artifactSha256").and_then(Value::as_str),
+            )
+            .map_err(video_ref_mod_refusal)?;
+            let actual = loaded.sha256.clone().ok_or_else(|| {
+                ApiError::internal("the catalogued RefMod load returned no digest")
+            })?;
             if let Some(pinned) = selection.artifact_sha256.as_deref() {
-                if pinned != actual {
+                if !pinned.eq_ignore_ascii_case(&actual) {
                     return Err(ApiError::bad_request(format!(
-                        "RefMod '{id}' changed since this request was saved (it named artifact \
+                        "RefMod '{}' changed since this request was saved (it named artifact \
                          {pinned}; the RefMod's file is now {actual}). Remove artifactSha256 to \
-                         render with the current file, or restore the original RefMod."
+                         render with the current file, or restore the original RefMod.",
+                        selection.id
                     )));
                 }
             }
@@ -1048,37 +1238,42 @@ pub(crate) fn stamp_ref_mod_pins(
     Ok(())
 }
 
-/// THE catalog lookup for a request's RefMods (SW-6059; the single call site the project + global
-/// catalog resolver of SW-6058 replaces): every selection's catalog entry, in order, for the job's
-/// project. Today the catalog is global, so `project_id` is not consulted yet. Unknown or invalid
-/// ids are refused by name.
+/// THE catalog lookup for a request's RefMods — the single call site for submit, retry, duplicate
+/// and the composition preview: every selection's library and stored entry, in order, searching the
+/// job's project library first and then the global one (SW-6058 `find_ref_mod`). Unknown or
+/// invalid ids are refused by name.
 pub(crate) async fn resolve_ref_mod_entries(
     state: &AppState,
-    _project_id: Option<&str>,
+    project_id: Option<&str>,
     selections: &[sceneworks_core::refmod::RefModSelection],
-) -> Result<Vec<Value>, ApiError> {
-    if selections.is_empty() {
-        return Ok(Vec::new());
+) -> Result<Vec<(RefModLibrary, Value)>, ApiError> {
+    let mut resolved = Vec::with_capacity(selections.len());
+    for selection in selections {
+        validate_refmod_id(&selection.id)
+            .map_err(|error| ApiError::bad_request(format!("refModIds: {}", error.message)))?;
+        let found = find_ref_mod(state, &selection.id, project_id)
+            .await?
+            .ok_or_else(|| {
+                video_ref_mod_refusal(RefModCatalogRefusal::NotCatalogued {
+                    id: selection.id.clone(),
+                })
+            })?;
+        resolved.push(found);
     }
-    let catalog = refmod_catalog(state).await?;
-    selections
-        .iter()
-        .map(|selection| {
-            validate_refmod_id(&selection.id)
-                .map_err(|error| ApiError::bad_request(format!("refModIds: {}", error.message)))?;
-            catalog
-                .iter()
-                .find(|entry| {
-                    entry.get("id").and_then(Value::as_str) == Some(selection.id.as_str())
-                })
-                .cloned()
-                .ok_or_else(|| {
-                    ApiError::bad_request(format!(
-                        "RefMod '{}' was not found. Choose a saved RefMod (GET /api/v1/ref-mods) \
-                         or create one in Training Studio → RefMod.",
-                        selection.id
-                    ))
-                })
-        })
-        .collect()
+    Ok(resolved)
+}
+
+/// A submission-time catalog refusal: the request is wrong (`400`) unless no engine is linked.
+fn video_ref_mod_refusal(refusal: RefModCatalogRefusal) -> ApiError {
+    match refusal {
+        RefModCatalogRefusal::EngineUnavailable(detail) => {
+            ApiError::service_unavailable("refmod_engine_unavailable", detail)
+        }
+        other => ApiError {
+            status: StatusCode::BAD_REQUEST,
+            detail: other.to_string(),
+            code: Some(other.code()),
+            context: None,
+        },
+    }
 }

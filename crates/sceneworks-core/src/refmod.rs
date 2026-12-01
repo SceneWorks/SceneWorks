@@ -17,10 +17,18 @@
 //!   the `refmods` manifest field — a catalog of its own, never the LoRA catalog;
 //! * the atomic publication protocol (temp file → fsync → validate → rename), and
 //! * the narrow [`engine::RefModEngine`] seam through which SceneWorks reaches the inference
-//!   implementation.
+//!   implementation;
+//! * portable files (SW-6058, [`portable`]): importing community/upstream RefMods (with legacy
+//!   sidecars and mode aliases), inspecting them and exporting upstream-loadable files; and
+//! * the catalog's view of each artifact (SW-6058, [`catalog`]): installed, missing or stale, and
+//!   the one gate every consumer passes before a RefMod is used.
 
+pub mod catalog;
 pub mod compose;
 pub mod engine;
+#[cfg(any(test, feature = "test-support"))]
+pub mod fixtures;
+pub mod portable;
 pub mod probe;
 pub mod publish;
 pub mod recipe;
@@ -30,11 +38,26 @@ pub mod sources;
 /// shares; re-exported so crates that do not link the engine name the same types.
 pub use gen_core::refmod as inference;
 
+pub use catalog::{
+    find_refmod_entry, load_catalogued_refmod_artifact, refmod_artifact_state, refmod_entry_label,
+    refmod_global_manifest_path, refmod_project_manifest_path, RefModArtifactState,
+    RefModArtifactStatus, RefModCatalogRefusal,
+};
 pub use engine::{
     extraction_provenance, finish_extraction, invalid_artifact, linked_refmod_engine,
     read_refmod_artifact, refmod_artifact_facts, RefModArtifactFacts, RefModDecodedMedia,
     RefModEngine, RefModEngineError, RefModExtractHooks, RefModExtractMask, RefModExtractMaskImage,
     RefModExtractRequest, RefModExtractSource, RefModExtraction, RefModKind, RefModVaeIdentity,
+};
+pub use portable::{
+    classify_refmod_error, export_refmod_artifact, file_stem, inspect_refmod_artifact,
+    is_refmod_file_name, is_sidecar_file_name, prepare_refmod_import, prepare_refmod_relink,
+    prepared_from_published, refmod_catalog_metadata, refmod_export_file_stem,
+    refmod_import_catalog_entry, refmod_import_name, refmod_import_source_shape_error,
+    refmod_latent_sha256, refmod_prompt_hint, refmod_repo_file_error, unique_refmod_name,
+    PreparedRefModImport, PreparedRefModRelink, RefModExport, RefModExportOptions,
+    RefModImportRefusal, RefModImportSource, RefModImportSourceShape, RefModInspection,
+    RefModSidecar, REFMOD_MAX_IMPORT_BYTES, REFMOD_MAX_SIDECAR_BYTES,
 };
 pub use probe::{
     count_video_frames, multi_frame_probe, probe_refmod_entries, probe_refmod_source,
@@ -43,8 +66,9 @@ pub use probe::{
 };
 pub use publish::{
     discard_refmod_artifact, load_refmod_artifact, publish_refmod_artifact, purge_refmod_tombstone,
-    restore_refmod_tombstone, sweep_refmod_artifacts, tombstone_refmod_artifact,
-    LoadedRefModArtifact, PublishedRefModArtifact, RefModPublishError, RefModSweepReport,
+    restore_refmod_tombstone, sweep_refmod_artifacts, sweep_refmod_download_dirs,
+    tombstone_refmod_artifact, LoadedRefModArtifact, PublishedRefModArtifact, RefModPublishError,
+    RefModSweepReport, REFMOD_DOWNLOAD_CACHE_DIR,
 };
 pub use recipe::{
     builtin_refmod_presets, normalize_recipe, preview_recipe, recipe_from_value, refmod_concepts,
@@ -78,6 +102,42 @@ pub const REFMOD_DATA_DIR: &str = "refmods";
 pub const REFMOD_MANIFEST_FILE: &str = "user.refmods.jsonc";
 /// The manifest field holding the RefMod entries.
 pub const REFMOD_MANIFEST_FIELD: &str = "refmods";
+/// A project's catalog file inside its `<project>/refmods/` folder.
+pub const REFMOD_PROJECT_MANIFEST_FILE: &str = "manifest.jsonc";
+
+/// Which library a RefMod lives in, mirroring LoRAs: the user-global library
+/// (`<config>/manifests/user.refmods.jsonc`, artifacts under `<data>/refmods/`) or one project's
+/// (`<project>/refmods/manifest.jsonc`, artifacts under `<project>/refmods/`). Both use the same
+/// `<base>/refmods/<id>/<id>.safetensors` layout, so every artifact function takes the base
+/// directory (`<data>` or `<project>`).
+#[derive(Debug, Clone, Copy, PartialEq, Eq, serde::Serialize, serde::Deserialize, Default)]
+#[serde(rename_all = "lowercase")]
+pub enum RefModScope {
+    #[default]
+    Global,
+    Project,
+}
+
+impl RefModScope {
+    pub fn as_str(self) -> &'static str {
+        match self {
+            Self::Global => "global",
+            Self::Project => "project",
+        }
+    }
+
+    /// `global` / `project` (absent → global, for entries and payloads written before scopes).
+    pub fn parse(value: Option<&str>) -> Result<Self, RefModError> {
+        match value.map(str::trim) {
+            None | Some("") | Some("global") => Ok(Self::Global),
+            Some("project") => Ok(Self::Project),
+            Some(other) => Err(RefModError::new(
+                "scope",
+                format!("RefMod scope must be global or project, got '{other}'"),
+            )),
+        }
+    }
+}
 /// The catalog model whose video VAE produces RefMods and whose Ref2VA route consumes them.
 pub const REFMOD_MODEL_ID: &str = "minimax_h3_ref";
 /// The model-manifest `coRequisite` component that names the H3 video VAE.

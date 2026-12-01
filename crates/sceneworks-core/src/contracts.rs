@@ -359,6 +359,11 @@ string_enum! {
         // registrar catalogs it on completion. GPU-required; routed by the dedicated
         // `ref_mod_create` capability a worker advertises when its H3 video engine is linked.
         RefModCreate => "ref_mod_create",
+        // Portable RefMod download import (SW-6058): fetch upstream/community RefMod files from a
+        // Hugging Face repo (explicit files only) or a URL, validate each with the inference reader
+        // and publish it atomically under `<data|project>/refmods/<id>/`; the API registrar catalogs
+        // every imported file on completion. A CPU utility job, like `lora_import`.
+        RefModImport => "ref_mod_import",
     }
 }
 
@@ -599,6 +604,9 @@ string_enum! {
         // video engine is registered on an enabled backend (engines::registry_capabilities), so a
         // `ref_mod_create` job only routes to a worker that links the H3 video VAE.
         RefModCreate => "ref_mod_create",
+        // Portable RefMod download import (SW-6058). Advertised by the CPU utility worker alongside
+        // `lora_import`: it downloads and validates files, with no model loaded.
+        RefModImport => "ref_mod_import",
     }
 }
 

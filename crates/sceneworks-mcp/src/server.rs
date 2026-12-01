@@ -311,9 +311,141 @@ pub struct CreateRefModArgs {
     #[schemars(description = "RefMod name (required to create; optional to preview).")]
     pub name: Option<String>,
     #[schemars(
+        description = "Library the created RefMod is saved to: \"global\" (default, every project) or \"project\" (this project only)."
+    )]
+    pub scope: Option<String>,
+    #[schemars(
         description = "The extraction recipe; every omitted field takes the identity preset (mode encode, conceptType identity, shortEdge 1024, maxTokens 8192). Fields: description, conceptType (an id from ref_mod_options concepts), tags, mode (encode|training; training with refineSteps 0 = pooled, >0 = refined), shortEdge (256-2048 step 64), canvas ({\"kind\":\"firstSource\"}|{\"kind\":\"fixed\",\"width\",\"height\"}, encode only), crop (center|stretch), poolH/poolW (2-64 even), latentFrames (1-16), frameSnap (causal4k1|none|clip17k5), refineSteps (0-2000), refineLr (0-1], multiplier (1-10), maxTokens (0 = off, up to 65536), dedupThreshold (0-1), backgroundRetention (0-1). Unknown fields are refused; ref_mod_options lists every bound, and list_ref_mod_presets gives complete recipes."
     )]
     pub recipe: Option<Value>,
+}
+
+/// One RefMod file to import or relink (SW-6058): a local path on the SceneWorks host, inline base64
+/// content, explicit files of a Hugging Face repo, or a URL. The API's
+/// `POST /api/v1/ref-mods/import` source shape.
+#[derive(Debug, Clone, serde::Deserialize, schemars::JsonSchema)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub struct RefModImportSourceArg {
+    #[schemars(
+        description = "Absolute path on the SceneWorks host to a RefMod .safetensors file or a folder of them, inside <data>/refmods or a configured external model root (e.g. ComfyUI/models/refmods). A legacy <stem>.json sidecar beside a file is read automatically."
+    )]
+    pub path: Option<String>,
+    #[schemars(description = "File name for contentBase64, e.g. adele_refmod.safetensors.")]
+    pub file_name: Option<String>,
+    #[schemars(description = "The .safetensors file, base64-encoded (at most 32 MiB decoded).")]
+    pub content_base64: Option<String>,
+    #[schemars(
+        description = "Optional legacy sidecar (<stem>.json holding refmod_meta), base64-encoded; used only when the file's header carries no refmod_meta."
+    )]
+    pub sidecar_base64: Option<String>,
+    #[schemars(
+        description = "Hugging Face repo (owner/name) to download RefMods from; requires files. Downloaded by a ref_mod_import job."
+    )]
+    pub repo: Option<String>,
+    #[schemars(description = "Repo branch, tag or commit (default main).")]
+    pub revision: Option<String>,
+    #[schemars(
+        description = "The repo's .safetensors RefMod files to import, listed explicitly (whole-repo downloads are refused; RefLoRA bundles in the same repo are ~150 MB and not RefMods). <stem>.json sidecars are fetched automatically."
+    )]
+    pub files: Option<Vec<String>>,
+    #[schemars(
+        description = "Public https URL of one RefMod .safetensors file (private/loopback hosts are refused). Downloaded by a ref_mod_import job."
+    )]
+    pub source_url: Option<String>,
+    #[schemars(
+        description = "Catalog name for a single file (default: the file's refmod_meta name). A name already in the library becomes \"name (2)\"."
+    )]
+    pub name: Option<String>,
+}
+
+/// `import_ref_mods` arguments (SW-6058).
+#[derive(Debug, serde::Deserialize, schemars::JsonSchema)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub struct ImportRefModsArgs {
+    #[schemars(description = "RefMod files to import (1 to 64 files in all).")]
+    pub sources: Vec<RefModImportSourceArg>,
+    #[schemars(
+        description = "Library to import into: \"global\" (default) or \"project\" (requires projectId)."
+    )]
+    pub scope: Option<String>,
+    #[schemars(description = "Project id for a project-scoped import.")]
+    pub project_id: Option<String>,
+    #[schemars(
+        description = "Acknowledge the licence of a gated repo or URL (required only for those, as for LoRA imports)."
+    )]
+    pub license_acknowledged: Option<bool>,
+}
+
+/// `list_ref_mods` arguments (SW-6058).
+#[derive(Debug, Default, serde::Deserialize, schemars::JsonSchema)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub struct ListRefModsArgs {
+    #[schemars(
+        description = "Project id whose RefMod library is searched together with the global one (omit for a global RefMod)."
+    )]
+    pub project_id: Option<String>,
+}
+
+/// One saved RefMod by id (SW-6058).
+#[derive(Debug, serde::Deserialize, schemars::JsonSchema)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub struct RefModIdArgs {
+    #[schemars(description = "RefMod id from list_ref_mods.")]
+    pub ref_mod_id: String,
+    #[schemars(
+        description = "Project id whose RefMod library is searched together with the global one (omit for a global RefMod)."
+    )]
+    pub project_id: Option<String>,
+}
+
+/// `export_ref_mod` arguments (SW-6058).
+#[derive(Debug, serde::Deserialize, schemars::JsonSchema)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub struct ExportRefModArgs {
+    #[schemars(description = "RefMod id from list_ref_mods.")]
+    pub ref_mod_id: String,
+    #[schemars(
+        description = "Project id whose RefMod library is searched together with the global one (omit for a global RefMod)."
+    )]
+    pub project_id: Option<String>,
+    #[schemars(
+        description = "Drop SceneWorks provenance (source hashes, recipe, import records) from the exported header. Default false: kept under the namespaced \"sceneworks\" key upstream's loader ignores."
+    )]
+    pub strip_provenance: Option<bool>,
+    #[schemars(
+        description = "\"safetensors\" (default): the upstream-loadable <name>.safetensors. \"sidecar\": the legacy <name>.json holding the same refmod_meta."
+    )]
+    pub format: Option<String>,
+}
+
+/// `rename_ref_mod` arguments (SW-6058).
+#[derive(Debug, serde::Deserialize, schemars::JsonSchema)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub struct RenameRefModArgs {
+    #[schemars(description = "RefMod id from list_ref_mods.")]
+    pub ref_mod_id: String,
+    #[schemars(
+        description = "Project id whose RefMod library is searched together with the global one (omit for a global RefMod)."
+    )]
+    pub project_id: Option<String>,
+    #[schemars(description = "New name (unique in its library, at most 120 characters).")]
+    pub name: String,
+}
+
+/// `relink_ref_mod` arguments (SW-6058).
+#[derive(Debug, serde::Deserialize, schemars::JsonSchema)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub struct RelinkRefModArgs {
+    #[schemars(description = "RefMod id whose file is missing or stale (installState).")]
+    pub ref_mod_id: String,
+    #[schemars(
+        description = "Project id whose RefMod library is searched together with the global one (omit for a global RefMod)."
+    )]
+    pub project_id: Option<String>,
+    #[schemars(
+        description = "The RefMod's file (path or contentBase64): its exact saved file, or any file carrying the same latent (e.g. the original community file). Without name."
+    )]
+    pub source: RefModImportSourceArg,
 }
 
 /// Optional filters for `list_loras`, forwarded verbatim to the
@@ -928,10 +1060,23 @@ impl SceneWorksMcp {
     #[tool(
         description = "List saved MiniMax-H3 RefMods (stored reference latents built from project stills, videos, GIFs, datasets and folders). Returns compact entries: id (use in submit_video_job refModIds), name, description, conceptType, tags, kind (image/video), mode, tokenCount, latentShape (the actual saved geometry), installState, baseModel (the model that accepts it: minimax_h3_ref) and createdAt. Create one with create_ref_mod."
     )]
-    async fn list_ref_mods(&self) -> Result<CallToolResult, ErrorData> {
+    async fn list_ref_mods(
+        &self,
+        Parameters(args): Parameters<ListRefModsArgs>,
+    ) -> Result<CallToolResult, ErrorData> {
+        if args
+            .project_id
+            .as_deref()
+            .is_some_and(|project| !valid_project_id(project))
+        {
+            return tool_error("invalid projectId".into());
+        }
         let ref_mods = self
             .api
-            .get_json("/api/v1/ref-mods", &[])
+            .get_json(
+                "/api/v1/ref-mods",
+                &[("projectId", args.project_id.as_deref())],
+            )
             .await
             .map_err(api_error)?;
         json_result(compact_ref_mods(&ref_mods))
@@ -1061,6 +1206,174 @@ impl SceneWorksMcp {
             );
         }
         json_result(snapshot)
+    }
+
+    #[tool(
+        description = "Import portable MiniMax-H3 RefMods (upstream ComfyUI-MiniMaxH3Mod / community .safetensors files) into the global RefMod library or a project's (scope + projectId). Sources: a host path (file or folder), base64 content, explicit .safetensors files of a Hugging Face repo ({repo, revision?, files}), or a public URL ({sourceUrl}); repo/URL sources are downloaded by one ref_mod_import job (returned as job; poll get_job_status, then list_ref_mods). Each file is validated by the inference reader before anything is written (tensor name/dtype/shape, finite values, metadata/geometry consistency, size and token bounds; RefLoRA bundles and unrelated safetensors are refused by name); legacy <stem>.json sidecars and the full/pooled mode aliases are read. Each accepted file is copied (never moved) under a fresh id; a name the library already uses becomes \"name (2)\". Returns {imported: [entries], rejected: [{fileName, code, error}], job?}."
+    )]
+    async fn import_ref_mods(
+        &self,
+        Parameters(args): Parameters<ImportRefModsArgs>,
+    ) -> Result<CallToolResult, ErrorData> {
+        let mut body = match ref_mod_import_body(&args.sources) {
+            Ok(body) => body,
+            Err(message) => return tool_error(message),
+        };
+        if let Some(scope) = &args.scope {
+            body["scope"] = json!(scope);
+        }
+        if let Some(project_id) = &args.project_id {
+            if !valid_project_id(project_id) {
+                return tool_error("invalid projectId".into());
+            }
+            body["projectId"] = json!(project_id);
+        }
+        if args.license_acknowledged == Some(true) {
+            body["licenseAcknowledged"] = json!(true);
+        }
+        let result = self
+            .api
+            .post_json("/api/v1/ref-mods/import", &body)
+            .await
+            .map_err(api_error)?;
+        let mut out = json!({
+            "imported": compact_ref_mods(&result["imported"]),
+            "rejected": result["rejected"],
+        });
+        if let Some(job) = result.get("job").filter(|job| job.is_object()) {
+            out["job"] = compact_job_status(job);
+        }
+        json_result(out)
+    }
+
+    #[tool(
+        description = "Inspect a saved RefMod: its catalog entry with installState (installed / missing: the file was removed or moved / stale: the file changed since it was saved, with the remedy), and for an installed file every metadata field it declares — name, conceptType (+ upstream description), description, tags, mode (normalized, plus the legacy full/pooled spelling as written), kind, latentShape [1,24,T,H,W], dtype, tokenCount, the upstream promptHint (\"concept: description\", to append to a prompt yourself), SceneWorks provenance, the creation recipe and the import records."
+    )]
+    async fn inspect_ref_mod(
+        &self,
+        Parameters(args): Parameters<RefModIdArgs>,
+    ) -> Result<CallToolResult, ErrorData> {
+        let path = match ref_mod_route(&args.ref_mod_id, "/inspect", args.project_id.as_deref()) {
+            Ok(path) => path,
+            Err(message) => return tool_error(message),
+        };
+        json_result(self.api.get_json(&path, &[]).await.map_err(api_error)?)
+    }
+
+    #[tool(
+        description = "Export a saved RefMod as a file upstream's ComfyUI loader accepts: <name>.safetensors with one `latent` tensor [1,24,T,H,W] in its stored dtype (F16 for everything upstream and SceneWorks write) and refmod_meta (format 2) in the header, named after the catalog name; or format \"sidecar\" for the legacy <name>.json. Returned as an embedded resource (base64 blob, or JSON text) plus a summary. A missing or stale RefMod is refused."
+    )]
+    async fn export_ref_mod(
+        &self,
+        Parameters(args): Parameters<ExportRefModArgs>,
+    ) -> Result<CallToolResult, ErrorData> {
+        let (path, sidecar) = match ref_mod_export_route(&args) {
+            Ok(route) => route,
+            Err(message) => return tool_error(message),
+        };
+        let (bytes, _) = self
+            .api
+            .get_bytes_bounded(&path, REF_MOD_EXPORT_MAX_BYTES)
+            .await
+            .map_err(api_error)?;
+        let Some(bytes) = bytes else {
+            return tool_error("the exported RefMod exceeded the RefMod size bound".to_owned());
+        };
+        let entry = self
+            .api
+            .get_json(
+                &format!("/api/v1/ref-mods/{}", args.ref_mod_id),
+                &[("projectId", args.project_id.as_deref())],
+            )
+            .await
+            .map_err(api_error)?;
+        let file_stem = entry["exportFileName"]
+            .as_str()
+            .and_then(|name| name.strip_suffix(".safetensors"))
+            .unwrap_or("refmod")
+            .to_owned();
+        let file_name = format!(
+            "{file_stem}.{}",
+            if sidecar { "json" } else { "safetensors" }
+        );
+        let uri = format!("sceneworks://ref-mods/{}/{file_name}", args.ref_mod_id);
+        let resource = if sidecar {
+            rmcp::model::ResourceContents::TextResourceContents {
+                uri,
+                mime_type: Some("application/json".to_owned()),
+                text: String::from_utf8_lossy(&bytes).into_owned(),
+                meta: None,
+            }
+        } else {
+            rmcp::model::ResourceContents::blob(BASE64.encode(&bytes), uri)
+                .with_mime_type("application/octet-stream")
+        };
+        Ok(CallToolResult::success(vec![
+            ContentBlock::resource(resource),
+            ContentBlock::json(json!({
+                "refModId": args.ref_mod_id,
+                "fileName": file_name,
+                "bytes": bytes.len(),
+                "sha256": sceneworks_core::hashing::sha256_bytes(&bytes),
+                "provenance": if args.strip_provenance.unwrap_or(false) { "stripped" } else { "kept" },
+            }))?,
+        ]))
+    }
+
+    #[tool(
+        description = "Rename a saved RefMod (the name must be unique among RefMods). Exports write the new name into refmod_meta."
+    )]
+    async fn rename_ref_mod(
+        &self,
+        Parameters(args): Parameters<RenameRefModArgs>,
+    ) -> Result<CallToolResult, ErrorData> {
+        let path = match ref_mod_route(&args.ref_mod_id, "", args.project_id.as_deref()) {
+            Ok(path) => path,
+            Err(message) => return tool_error(message),
+        };
+        let updated = self
+            .api
+            .patch_json(&path, &json!({"name": args.name}))
+            .await
+            .map_err(api_error)?;
+        json_result(compact_ref_mods(&json!([updated]))[0].clone())
+    }
+
+    #[tool(
+        description = "Delete a saved RefMod: removes its catalog entry and its stored file (an imported RefMod's original source file is never touched)."
+    )]
+    async fn delete_ref_mod(
+        &self,
+        Parameters(args): Parameters<RefModIdArgs>,
+    ) -> Result<CallToolResult, ErrorData> {
+        let path = match ref_mod_route(&args.ref_mod_id, "", args.project_id.as_deref()) {
+            Ok(path) => path,
+            Err(message) => return tool_error(message),
+        };
+        self.api.delete(&path).await.map_err(api_error)?;
+        json_result(json!({"refModId": args.ref_mod_id, "deleted": true}))
+    }
+
+    #[tool(
+        description = "Relink a saved RefMod whose file is missing (removed or moved) or stale (changed since it was saved) to its file: the exact saved file, or any file carrying the same latent (such as the original community file). A file with a different latent is refused (import it instead). Returns the updated entry."
+    )]
+    async fn relink_ref_mod(
+        &self,
+        Parameters(args): Parameters<RelinkRefModArgs>,
+    ) -> Result<CallToolResult, ErrorData> {
+        let path = match ref_mod_route(&args.ref_mod_id, "/relink", args.project_id.as_deref()) {
+            Ok(path) => path,
+            Err(message) => return tool_error(message),
+        };
+        if args.source.name.is_some() {
+            return tool_error("Relink keeps the RefMod's name; rename it separately".to_owned());
+        }
+        let body = match ref_mod_import_body(std::slice::from_ref(&args.source)) {
+            Ok(body) => body,
+            Err(message) => return tool_error(message),
+        };
+        let updated = self.api.post_json(&path, &body).await.map_err(api_error)?;
+        json_result(compact_ref_mods(&json!([updated]))[0].clone())
     }
 
     #[tool(
@@ -2786,7 +3099,121 @@ pub(crate) fn ref_mod_request_body(
         .map_err(|error| format!("inputs/mask/load: {error}"))?;
     spec.validate().map_err(|error| error.message)?;
     body.insert("recipe".to_owned(), recipe);
+    if let Some(scope) = &args.scope {
+        sceneworks_core::refmod::RefModScope::parse(Some(scope)).map_err(|error| error.message)?;
+        body.insert("scope".to_owned(), json!(scope));
+    }
     Ok(Value::Object(body))
+}
+
+/// The largest export `export_ref_mod` accepts from the API: the RefMod bound plus header room.
+const REF_MOD_EXPORT_MAX_BYTES: usize =
+    sceneworks_core::refmod::REFMOD_MAX_IMPORT_BYTES as usize + 2 * 1024 * 1024;
+
+/// `/api/v1/ref-mods/<id><suffix>[?projectId=…]`, refusing anything but a RefMod id and a safe
+/// project id (the shared id rules).
+pub(crate) fn ref_mod_route(
+    ref_mod_id: &str,
+    suffix: &str,
+    project_id: Option<&str>,
+) -> Result<String, String> {
+    sceneworks_core::refmod::validate_refmod_id(ref_mod_id).map_err(|error| error.message)?;
+    let mut route = format!("/api/v1/ref-mods/{ref_mod_id}{suffix}");
+    if let Some(project_id) = project_id {
+        if !valid_project_id(project_id) {
+            return Err("invalid projectId".to_owned());
+        }
+        route.push_str(&format!("?projectId={project_id}"));
+    }
+    Ok(route)
+}
+
+/// The export route and whether it is the sidecar, with the API's own option spellings.
+pub(crate) fn ref_mod_export_route(args: &ExportRefModArgs) -> Result<(String, bool), String> {
+    let sidecar = match args.format.as_deref().unwrap_or("safetensors") {
+        "safetensors" => false,
+        "sidecar" => true,
+        other => {
+            return Err(format!(
+                "format must be safetensors or sidecar, got '{other}'"
+            ))
+        }
+    };
+    let provenance = if args.strip_provenance.unwrap_or(false) {
+        "strip"
+    } else {
+        "keep"
+    };
+    let format = if sidecar { "sidecar" } else { "safetensors" };
+    let route = ref_mod_route(&args.ref_mod_id, "/export", args.project_id.as_deref())?;
+    let separator = if route.contains('?') { '&' } else { '?' };
+    Ok((
+        format!("{route}{separator}provenance={provenance}&format={format}"),
+        sidecar,
+    ))
+}
+
+/// The shared shape rule's input for one MCP source.
+fn ref_mod_source_shape(
+    source: &RefModImportSourceArg,
+) -> sceneworks_core::refmod::RefModImportSourceShape {
+    sceneworks_core::refmod::RefModImportSourceShape {
+        path: source.path.is_some(),
+        file_name: source
+            .file_name
+            .as_deref()
+            .is_some_and(|name| !name.trim().is_empty()),
+        content: source.content_base64.is_some(),
+        sidecar: source.sidecar_base64.is_some(),
+        repo: source.repo.is_some(),
+        revision: source.revision.is_some(),
+        files: source.files.as_ref().map(Vec::len),
+        source_url: source.source_url.is_some(),
+        name: source.name.is_some(),
+    }
+}
+
+/// `import_ref_mods` / `relink_ref_mod` → the API's JSON import body, refusing a malformed source
+/// with the shared rules (the API's own messages: the source shape, and each repo file path)
+/// before any request. Content is forwarded as given; the API validates every file with the
+/// inference reader.
+pub(crate) fn ref_mod_import_body(sources: &[RefModImportSourceArg]) -> Result<Value, String> {
+    if sources.is_empty() {
+        return Err("sources must list at least one RefMod".to_owned());
+    }
+    let mut out = Vec::with_capacity(sources.len());
+    for source in sources {
+        if let Some(message) =
+            sceneworks_core::refmod::refmod_import_source_shape_error(ref_mod_source_shape(source))
+        {
+            return Err(message.to_owned());
+        }
+        for file in source.files.iter().flatten() {
+            if let Some(message) = sceneworks_core::refmod::refmod_repo_file_error(file.trim()) {
+                return Err(message);
+            }
+        }
+        let mut entry = Map::new();
+        for (key, value) in [
+            ("path", &source.path),
+            ("fileName", &source.file_name),
+            ("contentBase64", &source.content_base64),
+            ("sidecarBase64", &source.sidecar_base64),
+            ("repo", &source.repo),
+            ("revision", &source.revision),
+            ("sourceUrl", &source.source_url),
+            ("name", &source.name),
+        ] {
+            if let Some(value) = value {
+                entry.insert(key.to_owned(), json!(value));
+            }
+        }
+        if let Some(files) = &source.files {
+            entry.insert("files".to_owned(), json!(files));
+        }
+        out.push(Value::Object(entry));
+    }
+    Ok(json!({ "sources": out }))
 }
 
 /// Compact RefMod catalog entries for `list_ref_mods` (no paths, no provenance detail).
@@ -2807,7 +3234,11 @@ pub(crate) fn compact_ref_mods(ref_mods: &Value) -> Value {
                     "tokenCount": entry["tokenCount"],
                     "mode": entry["mode"],
                     "latentShape": entry["extraction"]["latentShape"],
+                    "latent": entry["latent"],
                     "installState": entry["installState"],
+                    "artifactMessage": entry["artifactState"]["message"],
+                    "promptHint": entry["promptHint"],
+                    "origin": entry["origin"],
                     "baseModel": entry["baseModel"],
                     "createdAt": entry["createdAt"],
                 })

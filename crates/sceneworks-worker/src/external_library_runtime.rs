@@ -4975,7 +4975,9 @@ fn job_requires_typed_model_source(job_type: &JobType) -> bool {
         | JobType::TimelineExport
         | JobType::DatasetParquetImport
         | JobType::ModelImport
-        | JobType::LoraImport => false,
+        | JobType::LoraImport
+        // SW-6058: downloads and validates RefMod files; never opens a model.
+        | JobType::RefModImport => false,
         JobType::ImageAiAnalysis
         | JobType::ImageGenerate
         | JobType::ImageEdit

@@ -8,8 +8,15 @@ import {
   defaultLoadOptions,
   describePlan,
   describePlannedSource,
+  describeRefModMode,
   describeRefModResult,
   draftFromRecipe,
+  isRefModUsable,
+  refModAvailability,
+  refModExportFileName,
+  refModImportForm,
+  remoteImportBody,
+  remoteImportError,
   identityPresetRecipe,
   loadDraftError,
   previewBody,
@@ -208,5 +215,112 @@ describe("RefMod recipe helpers (SW-6056, SW-6057)", () => {
       "/api/v1/ref-mod-presets/refmodpreset_a%2Fb",
     ]);
     expect(fetch.mock.calls[1][1].method).toBe("DELETE");
+  });
+});
+
+describe("portable RefMod helpers (SW-6058)", () => {
+  const file = (name, size = 8) => {
+    const value = new File([new Uint8Array(4)], name);
+    Object.defineProperty(value, "size", { value: size });
+    return value;
+  };
+
+  it("pairs legacy sidecars by stem and refuses oversized or foreign files before uploading", () => {
+    const { form, accepted, refused } = refModImportForm([
+      file("a.safetensors"),
+      file("A.json"),
+      file("a.json"),
+      file("big.safetensors", 32 * 1024 * 1024 + 1),
+      file("notes.txt"),
+      file("sidecar.json", 2 * 1024 * 1024),
+      file("sidecar.safetensors"),
+    ]);
+    expect(accepted).toBe(2);
+    expect(form.getAll("file").map((f) => f.name)).toEqual(["a.safetensors", "sidecar.safetensors"]);
+    expect(form.getAll("sidecar").map((f) => f.name)).toEqual(["a.json"]);
+    expect(refused.map((item) => item.fileName)).toEqual(["A.json", "big.safetensors", "notes.txt", "sidecar.json"]);
+    expect(refused[1].error).toContain("RefLoRA bundle");
+    // A name applies to a single file only.
+    expect(refModImportForm([file("x.safetensors")], { name: " Ada " }).form.get("name")).toBe("Ada");
+    expect(refModImportForm([file("x.safetensors"), file("y.safetensors")], { name: "Ada" }).form.get("name")).toBeNull();
+  });
+
+  it("reads availability, the legacy mode spelling and export names", () => {
+    expect(isRefModUsable({ installState: "installed" })).toBe(true);
+    expect(refModAvailability({ installState: "stale" })).toMatchObject({ usable: false, label: "Changed on disk" });
+    expect(refModAvailability({ installState: "missing", artifactState: { message: "moved" } })).toEqual({
+      usable: false,
+      label: "Missing file",
+      message: "moved",
+    });
+    expect(refModAvailability(undefined).usable).toBe(false);
+    expect(describeRefModMode({ mode: "training", modeAlias: "pooled" })).toBe("training (written as “pooled”)");
+    expect(describeRefModMode({ mode: "encode" })).toBe("encode");
+    expect(refModExportFileName({ exportFileName: "Ada Lovelace.safetensors" })).toBe("Ada Lovelace.safetensors");
+    expect(refModExportFileName({ exportFileName: "Ada.safetensors" }, { sidecar: true })).toBe("Ada.json");
+    expect(refModExportFileName({ id: "refmod_a" })).toBe("refmod_a.safetensors");
+  });
+
+  it("routes import, inspect, export, rename and relink with encoded ids", async () => {
+    const fetch = vi.fn(async () => new Response(JSON.stringify({ ok: true })));
+    vi.stubGlobal("fetch", fetch);
+    await refModsApi.importFiles({ sources: [{ path: "/x" }] }, "token");
+    await refModsApi.inspect("refmod_a/b", "token");
+    await refModsApi.exportFile("refmod_a/b", { stripProvenance: true }, "token");
+    await refModsApi.exportFile("refmod_a", { sidecar: true }, "token");
+    await refModsApi.rename("refmod_a/b", "Ada", "token");
+    await refModsApi.relink("refmod_a/b", { sources: [{ path: "/y" }] }, "token");
+    expect(fetch.mock.calls.map(([url]) => url.slice(API_BASE_URL.length))).toEqual([
+      "/api/v1/ref-mods/import",
+      "/api/v1/ref-mods/refmod_a%2Fb/inspect",
+      "/api/v1/ref-mods/refmod_a%2Fb/export?provenance=strip&format=safetensors",
+      "/api/v1/ref-mods/refmod_a/export?provenance=keep&format=sidecar",
+      "/api/v1/ref-mods/refmod_a%2Fb",
+      "/api/v1/ref-mods/refmod_a%2Fb/relink",
+    ]);
+    expect(JSON.parse(fetch.mock.calls[0][1].body)).toEqual({ sources: [{ path: "/x" }] });
+    expect(fetch.mock.calls[4][1].method).toBe("PATCH");
+    expect(fetch.mock.calls[5][1].method).toBe("POST");
+  });
+});
+
+describe("RefMod libraries and download imports (SW-6058)", () => {
+  it("targets the project library only with a project, and builds explicit download sources", () => {
+    const file = new File([new Uint8Array(4)], "a.safetensors");
+    const { form } = refModImportForm([file], { scope: "project", projectId: "p1" });
+    expect(form.get("scope")).toBe("project");
+    expect(form.get("projectId")).toBe("p1");
+    expect(refModImportForm([file], { scope: "project" }).form.get("scope")).toBeNull();
+    expect(
+      remoteImportBody({
+        kind: "hf",
+        repo: " a/b ",
+        revision: "v2",
+        files: "x.safetensors,\n y.safetensors\n",
+        scope: "project",
+        projectId: "p1",
+      }),
+    ).toEqual({
+      sources: [{ repo: "a/b", files: ["x.safetensors", "y.safetensors"], revision: "v2" }],
+      scope: "project",
+      projectId: "p1",
+    });
+    expect(remoteImportBody({ kind: "url", url: " https://h/a.safetensors " })).toEqual({
+      sources: [{ sourceUrl: "https://h/a.safetensors" }],
+    });
+    expect(remoteImportError({ kind: "hf", repo: "nope", files: "a.safetensors" })).toContain("owner/name");
+    expect(remoteImportError({ kind: "hf", repo: "a/b", files: "" })).toContain("whole-repo");
+    expect(remoteImportError({ kind: "hf", repo: "a/b", files: "a.json" })).toContain("not a .safetensors");
+    expect(remoteImportError({ kind: "hf", repo: "a/b", files: "a.safetensors" })).toBe("");
+    expect(remoteImportError({ kind: "url", url: "https://h/a.bin" })).toContain(".safetensors");
+    expect(remoteImportError({ kind: "url", url: "https://h/a.safetensors?download=1" })).toBe("");
+    // A completed download import refreshes the catalog like a completed creation.
+    expect(
+      completedRefModJobsKey([
+        { id: "j2", type: "ref_mod_import", status: "completed" },
+        { id: "j1", type: "ref_mod_create", status: "completed" },
+        { id: "j3", type: "ref_mod_import", status: "running" },
+      ]),
+    ).toBe("j1,j2");
   });
 });

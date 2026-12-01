@@ -83,7 +83,7 @@ fn refuse_symlink(path: &Path) -> Result<(), RefModPublishError> {
 }
 
 /// `<data>/refmods/<id>/`, refusing a symlinked root or RefMod directory.
-fn checked_refmod_dir(data_dir: &Path, id: &str) -> Result<PathBuf, RefModPublishError> {
+pub(super) fn checked_refmod_dir(data_dir: &Path, id: &str) -> Result<PathBuf, RefModPublishError> {
     let dir = refmod_artifact_dir(data_dir, id).map_err(RefModPublishError::InvalidId)?;
     refuse_symlink(&data_dir.join(REFMOD_DATA_DIR))?;
     refuse_symlink(&dir)?;
@@ -155,6 +155,9 @@ pub struct LoadedRefModArtifact {
     pub path: PathBuf,
     pub bytes: Vec<u8>,
     pub facts: RefModArtifactFacts,
+    /// The file's SHA-256 when the reader computed it (`load_catalogued_refmod_artifact` always
+    /// does, once), so a caller that records the digest never hashes the bytes a second time.
+    pub sha256: Option<String>,
 }
 
 /// Read RefMod `id`'s artifact from its recomputed location and validate it with `engine`. The one
@@ -176,6 +179,7 @@ pub fn load_refmod_artifact(
         path,
         bytes,
         facts,
+        sha256: None,
     })
 }
 
@@ -298,4 +302,46 @@ pub fn sweep_refmod_artifacts(
         }
     }
     Ok(report)
+}
+
+/// Where a `ref_mod_import` job downloads its files (`<data>/cache/refmod-downloads/<job id>/`),
+/// relative to the data directory. A job owns its directory: partial downloads resume there on
+/// retry, and the job removes it once every file is registered or refused.
+pub const REFMOD_DOWNLOAD_CACHE_DIR: &str = "cache/refmod-downloads";
+
+/// Remove download-import work directories under `root` (`<data>/cache/refmod-downloads`) that no
+/// live `ref_mod_import` job (`live_job_ids`) owns and that are older than `min_age`. A symlinked
+/// root or entry is left alone. Returns how many were removed.
+pub fn sweep_refmod_download_dirs(
+    root: &Path,
+    live_job_ids: &HashSet<String>,
+    min_age: Duration,
+) -> std::io::Result<usize> {
+    if std::fs::symlink_metadata(root).is_ok_and(|metadata| metadata.file_type().is_symlink()) {
+        return Ok(0);
+    }
+    let entries = match std::fs::read_dir(root) {
+        Ok(entries) => entries,
+        Err(error) if error.kind() == std::io::ErrorKind::NotFound => return Ok(0),
+        Err(error) => return Err(error),
+    };
+    let mut removed = 0;
+    for entry in entries {
+        let entry = entry?;
+        let name = entry.file_name().to_string_lossy().into_owned();
+        let path = entry.path();
+        if entry.file_type()?.is_symlink()
+            || live_job_ids.contains(&name)
+            || !older_than(&path, min_age)
+        {
+            continue;
+        }
+        if entry.file_type()?.is_dir() {
+            std::fs::remove_dir_all(&path)?;
+        } else {
+            std::fs::remove_file(&path)?;
+        }
+        removed += 1;
+    }
+    Ok(removed)
 }

@@ -175,6 +175,7 @@ pub const NON_GPU_JOB_TYPES: &[&str] = &[
     "lora_download",
     "dataset_parquet_import",
     "image_ai_analysis",
+    "ref_mod_import",
 ];
 pub const MAX_JOB_ATTEMPTS: u32 = 5;
 
@@ -1650,7 +1651,7 @@ impl JobsStore {
              and historical_source_retry_after <= ?2
              and type not in ('placeholder','frame_extract','timeline_export',
                               'dataset_parquet_import','model_import','lora_import',
-                              'model_download','lora_download')
+                              'model_download','lora_download','ref_mod_import')
              and not (type in ('lora_train','control_training')
                       and coalesce(json_type(payload_json, '$.dryRun'), '') = 'true')
              and not (type = 'training_caption'
@@ -6270,6 +6271,29 @@ fn derive_job_title(job_type: &JobType, payload: &Map<String, Value>) -> Option<
             } else {
                 Some(format!("LoRA Import — {subject}"))
             }
+        }
+        JobType::RefModImport => {
+            // SW-6058: the files being imported are the subject of a download-import row.
+            let count = payload
+                .get("items")
+                .and_then(Value::as_array)
+                .map_or(0, Vec::len);
+            let first = payload
+                .get("items")
+                .and_then(Value::as_array)
+                .and_then(|items| items.first())
+                .and_then(|item| {
+                    item.get("file")
+                        .or_else(|| item.get("sourceUrl"))
+                        .and_then(Value::as_str)
+                })
+                .map(|name| name.rsplit('/').next().unwrap_or(name).to_owned())
+                .unwrap_or_default();
+            Some(match count {
+                0 | 1 if first.is_empty() => "Import RefMod".to_owned(),
+                0 | 1 => format!("Import RefMod — {first}"),
+                _ => format!("Import RefMods — {first} and {} more", count - 1),
+            })
         }
         JobType::LoraDownload => {
             let subject = first_str(payload, &["loraName", "loraId", "repo"]).unwrap_or("");

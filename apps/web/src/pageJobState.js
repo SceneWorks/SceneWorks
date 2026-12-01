@@ -25,7 +25,7 @@ function pageUsesJob(job, route, simple) {
   if (route === "Editor") return isEditorJob(job) || DOWNLOAD_TYPES.has(job.type);
   if (route === "ImageEditor") return job.type?.startsWith("image_") || job.type?.startsWith("mask_");
   if (route === "Characters") return isImageGenerationJob(job) || job.type === "lora_train" || DOWNLOAD_TYPES.has(job.type);
-  if (route === "Train" || route === "LibraryDataSets") return ["lora_train", "control_training", "ref_mod_create"].includes(job.type) || job.type?.startsWith("training_") || job.type?.startsWith("dataset_") || DOWNLOAD_TYPES.has(job.type);
+  if (route === "Train" || route === "LibraryDataSets") return ["lora_train", "control_training", "ref_mod_create", "ref_mod_import"].includes(job.type) || job.type?.startsWith("training_") || job.type?.startsWith("dataset_") || DOWNLOAD_TYPES.has(job.type);
   if (route === "Poses") return job.type === "pose_detect";
   if (route === "Keypoints") return job.type === "kps_extract";
   if (route === "VectorStudio") return job.type?.startsWith("vector_") || DOWNLOAD_TYPES.has(job.type);

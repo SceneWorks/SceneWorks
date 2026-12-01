@@ -403,7 +403,12 @@ export function VideoStudio() {
   );
   // SW-6059: the RefMod catalog the composition panel and preset restore read, and the notice a
   // restored preset leaves when it named RefMods the catalog no longer lists.
-  const refModCatalog = useRefModCatalog({ token, refreshKey: completedRefModJobsKey(jobs) });
+  // The global library plus the active project's (SW-6058), as the picker and the API see it.
+  const refModCatalog = useRefModCatalog({
+    token,
+    refreshKey: completedRefModJobsKey(jobs),
+    projectId: activeProject?.id ?? "",
+  });
   const [refModPresetNotice, setRefModPresetNotice] = useState("");
   const [refModCatalogCheck, setRefModCatalogCheck] = useState(0);
   const requestRefModCatalogCheck = useCallback(() => setRefModCatalogCheck((n) => n + 1), []);

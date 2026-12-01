@@ -163,7 +163,7 @@ pub(crate) async fn compose_ref_mods(
     let entries = crate::refmods::resolve_ref_mod_entries(&state, project_id, &selections).await?;
     let mut geometries = Vec::with_capacity(selections.len());
     let mut sources = Vec::with_capacity(selections.len());
-    for (selection, entry) in selections.iter().zip(&entries) {
+    for (selection, (_, entry)) in selections.iter().zip(&entries) {
         geometries.push(RefModGeometry::from_catalog_entry(entry).ok_or_else(|| {
             ApiError::bad_request(format!(
                 "RefMod '{}' records no latent geometry, so its tokens cannot be previewed. \\

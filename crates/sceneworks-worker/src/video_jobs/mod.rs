@@ -676,6 +676,26 @@ pub(crate) fn ref_mod_preflight(request: &VideoRequest) -> WorkerResult<()> {
     Ok(())
 }
 
+/// The MiniMax-H3 RefMod half of an engine request exactly as both H3 arms build it (SW-6059):
+/// each pinned RefMod loaded from the job's project library or the global one with its per-RefMod
+/// options, and the request-level composition for `H3Extension::refmods`. Test-support access to
+/// the production seam; no model is loaded.
+#[cfg(all(feature = "test-support", native_lane))]
+pub(crate) fn minimax_h3_ref_mod_engine_parts(
+    data_dir: &Path,
+    project_path: Option<&Path>,
+    request: &VideoRequest,
+) -> WorkerResult<(
+    Vec<gen_core::Conditioning>,
+    Option<gen_core::refmod::RefModComposition>,
+)> {
+    ref_mod_preflight(request)?;
+    Ok((
+        minimax_h3::load_minimax_h3_ref_mods(data_dir, project_path, request)?,
+        minimax_h3::minimax_h3_ref_mod_composition(request)?,
+    ))
+}
+
 /// Dispatch handler for `JobType::VideoGenerate`: generate, encode, and stream a
 /// single video asset through the Rust GPU worker.
 pub(crate) async fn run_video_generate_job(

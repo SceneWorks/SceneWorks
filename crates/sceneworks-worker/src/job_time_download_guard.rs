@@ -164,6 +164,9 @@ const DOWNLOAD_SITES: &[(&str, DownloadRole)] = &[
     ("model_jobs/download.rs", DownloadRole::Installer),
     ("model_jobs/convert.rs", DownloadRole::Installer),
     ("model_jobs/import.rs", DownloadRole::Installer),
+    // SW-6058: the user-requested RefMod download import (explicit HF files or a URL) — an
+    // installer like `lora_import`, fetching small reference latents, never model weights.
+    ("refmod_import_jobs.rs", DownloadRole::Installer),
     // -- Job-time: the population epic 17625 is migrating. Only ever shrinks. --------------------
     // Video/image tier fetches via `model_jobs::ensure_hf_files_cached` at generation time.
     // F17/F93 partitions the former image base into these four actual callers/definitions.
@@ -583,6 +586,14 @@ const CACHE_DESTINATIONS: &[(&str, &str, &str, CacheRole)] = &[
         CacheRole::Upload,
     ),
     ("worker", "pose_jobs.rs", "pose-uploads", CacheRole::Upload),
+    // SW-6058: a RefMod download import's staged files (user-requested RefMod latents, not model
+    // weights), removed once each is published or refused; the startup sweep reclaims leftovers.
+    (
+        "core",
+        "refmod/publish.rs",
+        "refmod-downloads",
+        CacheRole::Upload,
+    ),
     // Rendered pose-detection previews, regenerated from the source image.
     ("worker", "pose_jobs.rs", "pose_detect", CacheRole::Scratch),
     // Proven weight-seal SHA-256 digests (sc-26610); deleting one costs a re-hash, never a download.
