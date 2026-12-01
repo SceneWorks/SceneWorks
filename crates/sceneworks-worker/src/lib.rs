@@ -665,6 +665,9 @@ use face_likeness_compare_jobs::*;
 // extract through the linked RefMod engine and publish the artifact atomically.
 mod refmod_jobs;
 use refmod_jobs::run_ref_mod_create_job;
+// SW-6057 — decode RefMod sources (stills, GIF frames, ffmpeg video frames) and masks to the
+// planned frames and sizes before extraction.
+mod refmod_media;
 // SW-6056 B2: the worker's RefMod engine — the shared inference validator plus the VAE-only
 // extractor provider loaded from this lane's catalog. Its pure helpers compile everywhere; only the
 // extraction and admission need a tensor backend.

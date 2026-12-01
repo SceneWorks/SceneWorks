@@ -14,6 +14,7 @@ mod keypoints;
 mod media;
 mod person_tracks;
 mod poses;
+mod refmod_sources;
 mod registry;
 mod schema;
 mod storage;
@@ -71,6 +72,7 @@ use media::remove_sibling_poster_no_symlinks;
 pub use poses::GLOBAL_POSES_PROJECT_ID;
 pub use poses::GLOBAL_POSES_PROJECT_NAME;
 pub use poses::POSE_UPLOADS_CACHE_DIR;
+pub use refmod_sources::{ProjectFolderEntry, TrainingDatasetItemFile, MAX_PROJECT_FOLDER_ENTRIES};
 use registry::read_project_summary;
 #[cfg(test)]
 use registry::read_registry_payload;

@@ -1,13 +1,17 @@
-//! `ref_mod_create` (SW-F281 / SW-6056): build a MiniMax-H3 RefMod from ordered project images.
+//! `ref_mod_create` (SW-F281 / SW-6056, SW-6057): build a MiniMax-H3 RefMod from an ordered mix of
+//! project stills, videos, GIFs, training datasets and project folders, with optional subject masks.
 //!
-//! The handler resolves and fingerprints the source images, hands a fully resolved
-//! [`RefModExtractRequest`] to the worker's [`RefModEngine`] (`crate::refmod_engine`: the inference
-//! VAE-only extractor, after a memory admission), and publishes the returned artifact through the
-//! shared atomic protocol
-//! ([`sceneworks_core::refmod::publish_refmod_artifact`]: temp → fsync → validate → rename). A
-//! cancel or failure before the rename publishes nothing; the API registrar catalogs the artifact
-//! only after this handler reports `completed`. The RefMod id is minted by the API and carried in
-//! the payload, so a retried job re-publishes the same RefMod in place.
+//! The handler repeats the API's preview steps before it decodes anything — resolve and confine
+//! every input, probe each source's geometry, plan the extraction with the engine — so the decode
+//! and the memory admission are bounded by the plan the engine checked. It then fingerprints the
+//! readable sources and masks, decodes them to the planned frames and sizes
+//! ([`crate::refmod_media`]), hands the decoded media to the worker's [`RefModEngine`]
+//! (`crate::refmod_engine`: the inference VAE-only extractor) and publishes the returned artifact
+//! through the shared atomic protocol ([`sceneworks_core::refmod::publish_refmod_artifact`]:
+//! temp → fsync → validate → rename). A cancel or failure before the rename publishes nothing; the
+//! API registrar catalogs the artifact only after this handler reports `completed`. The RefMod id
+//! is minted by the API and carried in the payload, so a retried job re-publishes the same RefMod in
+//! place.
 
 use crate::{
     heartbeat, heartbeat_while_blocking, mark_job_canceled, progress_payload,
@@ -17,10 +21,13 @@ use crate::{
 use sceneworks_core::contracts::{JobSnapshot, JobStatus, JsonObject, ProgressStage, WorkerStatus};
 use sceneworks_core::project_store::ProjectStore;
 use sceneworks_core::refmod::{
-    asset_is_refmod_image, discard_refmod_artifact, publish_refmod_artifact, source_image_geometry,
-    validate_refmod_id, PublishedRefModArtifact, RefModEngine, RefModEngineError,
-    RefModExtractHooks, RefModExtractRequest, RefModExtractSource, RefModPublishError,
-    RefModRecipe, RefModVaeIdentity,
+    discard_refmod_artifact, normalize_recipe, plan_refmod, plan_refmod_inputs,
+    probe_refmod_entries, publish_refmod_artifact, recipe_from_value, refmod_masks_for_plan,
+    resolve_refmod_inputs, resolve_refmod_masks, validate_refmod_id, PublishedRefModArtifact,
+    RefModDecodedMedia, RefModEngine, RefModEngineError, RefModEntryProbe, RefModExtractHooks,
+    RefModExtractMask, RefModExtractMaskImage, RefModExtractRequest, RefModExtractSource,
+    RefModProbeAbort, RefModProbeOptions, RefModPublishError, RefModRecipe, RefModResolution,
+    RefModResolvedEntry, RefModResolvedMask, RefModSourcesSpec, RefModVaeIdentity,
 };
 use serde_json::{json, Value};
 use std::path::Path;
@@ -33,7 +40,7 @@ const CANCEL_MESSAGE: &str = "RefMod creation canceled.";
 pub(crate) struct RefModCreateJob {
     pub project_id: String,
     pub ref_mod_id: String,
-    pub source_asset_ids: Vec<String>,
+    pub spec: RefModSourcesSpec,
     pub recipe: RefModRecipe,
     pub vae: RefModVaeIdentity,
 }
@@ -52,29 +59,22 @@ pub(crate) fn parse_ref_mod_create_job(job: &JobSnapshot) -> WorkerResult<RefMod
     )?
     .to_owned();
     validate_refmod_id(&ref_mod_id).map_err(|error| invalid(error.message))?;
-    let source_asset_ids = payload
-        .get("sourceAssetIds")
-        .and_then(Value::as_array)
-        .map(|ids| {
-            ids.iter()
-                .map(|id| {
-                    id.as_str()
-                        .map(str::trim)
-                        .filter(|id| !id.is_empty())
-                        .map(str::to_owned)
-                })
-                .collect::<Option<Vec<_>>>()
-        })
-        .unwrap_or(None)
-        .filter(|ids| !ids.is_empty())
-        .ok_or_else(|| {
-            invalid("RefMod creation needs sourceAssetIds: a list of image asset ids".to_owned())
+    let mut sources = serde_json::Map::new();
+    for key in ["inputs", "mask", "load"] {
+        if let Some(value) = payload.get(key).filter(|value| !value.is_null()) {
+            sources.insert(key.to_owned(), value.clone());
+        }
+    }
+    let spec: RefModSourcesSpec =
+        serde_json::from_value(Value::Object(sources)).map_err(|error| {
+            invalid(format!(
+                "RefMod creation needs inputs: an ordered list of assets, datasets or folders \
+             ({error})"
+            ))
         })?;
-    let recipe: RefModRecipe =
-        serde_json::from_value(payload.get("recipe").cloned().unwrap_or_else(|| json!({})))
-            .map_err(|error| invalid(format!("RefMod recipe: {error}")))?;
-    let recipe = recipe
-        .normalized()
+    spec.validate().map_err(|error| invalid(error.message))?;
+    let recipe = recipe_from_value(payload.get("recipe"))
+        .and_then(|recipe| normalize_recipe(&recipe))
         .map_err(|error| invalid(error.message))?;
     let vae: RefModVaeIdentity = serde_json::from_value(
         payload.get("vae").cloned().unwrap_or(Value::Null),
@@ -83,47 +83,208 @@ pub(crate) fn parse_ref_mod_create_job(job: &JobSnapshot) -> WorkerResult<RefMod
     Ok(RefModCreateJob {
         project_id,
         ref_mod_id,
-        source_asset_ids,
+        spec,
         recipe,
         vae,
     })
 }
 
-/// Resolve every source asset to its confined path, fingerprint it and read its geometry, in the
-/// payload's order. A non-image or missing asset is a clean `InvalidPayload`.
-pub(crate) fn resolve_ref_mod_sources(
+/// Resolve and confine every input and asset mask against the project (filesystem only).
+pub(crate) fn resolve_ref_mod_job(
     data_dir: &Path,
-    request: &RefModCreateJob,
-) -> WorkerResult<Vec<RefModExtractSource>> {
+    job: &RefModCreateJob,
+) -> WorkerResult<(RefModResolution, Vec<RefModResolvedMask>)> {
     let store = ProjectStore::new(data_dir.to_path_buf(), "worker");
-    let mut sources = Vec::with_capacity(request.source_asset_ids.len());
-    for asset_id in &request.source_asset_ids {
-        let asset = store.get_asset(&request.project_id, asset_id)?;
-        if !asset_is_refmod_image(&asset) {
-            return Err(WorkerError::InvalidPayload(format!(
-                "Asset {asset_id} is not a still image; a RefMod is built from project images"
-            )));
-        }
-        let relative = asset
-            .get("file")
-            .and_then(|file| file.get("path"))
-            .and_then(Value::as_str)
-            .ok_or_else(|| {
-                WorkerError::InvalidPayload(format!("Asset {asset_id} has no file path"))
-            })?;
-        let path = store.project_file(&request.project_id, relative)?.path;
-        let geometry = source_image_geometry(&path)
-            .map_err(|error| WorkerError::InvalidPayload(error.message))?;
-        let sha256 = sceneworks_core::hashing::sha256_file(&path)?;
+    let resolution = resolve_refmod_inputs(&store, &job.project_id, &job.spec)
+        .map_err(|error| WorkerError::InvalidPayload(error.message))?;
+    let masks = match &job.spec.mask {
+        Some(mask) => resolve_refmod_masks(&store, &job.project_id, mask)
+            .map_err(|error| WorkerError::InvalidPayload(error.message))?,
+        None => Vec::new(),
+    };
+    Ok((resolution, masks))
+}
+
+/// Fingerprint every readable, probed source and every mask file, in order.
+pub(crate) fn fingerprint_ref_mod_sources(
+    resolution: &RefModResolution,
+    probes: &[RefModEntryProbe],
+    masks: &[RefModResolvedMask],
+) -> WorkerResult<(Vec<RefModExtractSource>, Vec<RefModExtractMaskImage>)> {
+    let mut sources = Vec::new();
+    for (entry, probe) in resolution.entries.iter().zip(probes) {
+        let (RefModResolvedEntry::Source(source), RefModEntryProbe::Probed(probe)) = (entry, probe)
+        else {
+            continue;
+        };
         sources.push(RefModExtractSource {
-            asset_id: asset_id.clone(),
-            path,
-            sha256,
-            width: geometry.width,
-            height: geometry.height,
+            label: source.label.clone(),
+            origin: source.origin.clone(),
+            path: source.path.clone(),
+            sha256: sceneworks_core::hashing::sha256_file(&source.path)?,
+            format: source.format,
+            probe: probe.clone(),
         });
     }
-    Ok(sources)
+    let masks = masks
+        .iter()
+        .map(|mask| {
+            Ok(RefModExtractMaskImage {
+                origin: mask.origin.clone(),
+                path: mask.path.clone(),
+                sha256: mask
+                    .path
+                    .as_deref()
+                    .map(sceneworks_core::hashing::sha256_file)
+                    .transpose()?,
+                width: mask.width,
+                height: mask.height,
+            })
+        })
+        .collect::<WorkerResult<Vec<_>>>()?;
+    Ok((sources, masks))
+}
+
+/// Watches the job for a cancel request (and keeps it heart-beating) while the worker probes its
+/// sources, tripping the flag every probe polls. Stops when dropped.
+pub(crate) struct CancelWatch {
+    pub flag: gen_core::CancelFlag,
+    task: tokio::task::JoinHandle<()>,
+}
+
+impl Drop for CancelWatch {
+    fn drop(&mut self) {
+        self.task.abort();
+    }
+}
+
+pub(crate) fn watch_job_cancel(api: &ApiClient, settings: &Settings, job_id: &str) -> CancelWatch {
+    let flag = gen_core::CancelFlag::new();
+    let task = crate::load_progress::spawn({
+        let (api, settings, job_id, flag) = (
+            api.clone(),
+            settings.clone(),
+            job_id.to_owned(),
+            flag.clone(),
+        );
+        async move {
+            let mut interval = tokio::time::interval(std::time::Duration::from_secs(1));
+            loop {
+                interval.tick().await;
+                let _ = heartbeat(&api, &settings, WorkerStatus::Busy, Some(&job_id)).await;
+                if crate::cancel_requested_peek(&api, &job_id).await {
+                    flag.cancel();
+                    return;
+                }
+            }
+        }
+    });
+    CancelWatch { flag, task }
+}
+
+/// A fully resolved extraction request plus the folder entries upstream would skip.
+pub(crate) struct PreparedRefMod {
+    pub request: RefModExtractRequest,
+    pub skipped: Vec<sceneworks_core::refmod::RefModSkippedEntry>,
+}
+
+/// The fully resolved extraction request: the API's resolve → probe → plan, with every video's
+/// frame count counted exactly (so the planned frame indices are the frames that are decoded), then
+/// fingerprints. The plan refuses an out-of-bound source before anything is decoded; a cancel
+/// request stops a running probe.
+pub(crate) async fn prepare_ref_mod_request(
+    api: &ApiClient,
+    settings: &Settings,
+    job_id: &str,
+    request_job: &RefModCreateJob,
+    backend: &str,
+) -> WorkerResult<PreparedRefMod> {
+    let (resolution, asset_masks) = {
+        let data_dir = settings.data_dir.clone();
+        let request_job = request_job.clone();
+        crate::load_progress::spawn_blocking(move || resolve_ref_mod_job(&data_dir, &request_job))
+            .await
+            .map_err(|error| crate::task_join_error("refmod source resolve", error))??
+    };
+    let watch = watch_job_cancel(api, settings, job_id);
+    let options = RefModProbeOptions {
+        ffmpeg: sceneworks_core::media_process::ffmpeg_program("ffmpeg"),
+        exact_video_frames: true,
+        cancel: watch.flag.clone(),
+    };
+    let probes = probe_refmod_entries(&resolution, &request_job.spec.load, &options).await;
+    drop(watch);
+    let probes = match probes {
+        Ok(probes) => probes,
+        Err(RefModProbeAbort::Refused(error)) => {
+            return Err(WorkerError::InvalidPayload(error.message))
+        }
+        Err(RefModProbeAbort::Canceled) => {
+            mark_job_canceled(api, job_id, CANCEL_MESSAGE).await?;
+            return Err(WorkerError::Canceled(CANCEL_MESSAGE.to_owned()));
+        }
+    };
+    let (masks, mask_layout) = refmod_masks_for_plan(
+        request_job.spec.mask.as_ref(),
+        asset_masks,
+        &resolution,
+        &probes,
+    )
+    .map_err(|error| WorkerError::InvalidPayload(error.message))?;
+    let inputs = plan_refmod_inputs(&resolution, &probes);
+    let plan = plan_refmod(&inputs, mask_layout, &request_job.recipe)
+        .map_err(|error| WorkerError::InvalidPayload(error.message))?;
+    let (sources, mask_images) =
+        heartbeat_while_blocking(api, settings, job_id, "refmod source fingerprint", {
+            let resolution = resolution.clone();
+            let probes = probes.clone();
+            crate::load_progress::spawn_blocking(move || {
+                fingerprint_ref_mod_sources(&resolution, &probes, &masks)
+            })
+        })
+        .await?;
+    let mask = request_job.spec.mask.clone().map(|spec| RefModExtractMask {
+        spec,
+        images: mask_images,
+    });
+    Ok(PreparedRefMod {
+        request: RefModExtractRequest {
+            sources,
+            mask,
+            recipe: request_job.recipe.clone(),
+            plan,
+            vae: request_job.vae.clone(),
+            vae_snapshot_dir: crate::model_jobs::huggingface_pinned_snapshot_dir(
+                &settings.data_dir,
+                &request_job.vae.repo,
+                &request_job.vae.revision,
+            ),
+            backend: backend.to_owned(),
+            // Stamped once the media is decoded (`ref_mod_provenance`).
+            provenance: Value::Null,
+        },
+        skipped: resolution.skipped,
+    })
+}
+
+/// The engine plan over the decoded media itself: the frame/crop/size decisions the extractor
+/// executes.
+pub(crate) fn decoded_plan(
+    request: &RefModExtractRequest,
+    media: &RefModDecodedMedia,
+) -> WorkerResult<gen_core::refmod::RefModPlan> {
+    let inputs: Vec<gen_core::refmod::RefModPlanInput> = media
+        .sources
+        .iter()
+        .map(|source| gen_core::refmod::RefModPlanInput::Media(source.info()))
+        .collect();
+    let layout = media
+        .mask
+        .as_ref()
+        .map(gen_core::refmod::RefModMaskInput::layout)
+        .unwrap_or_default();
+    plan_refmod(&inputs, layout, &request.recipe)
+        .map_err(|error| WorkerError::InvalidPayload(error.message))
 }
 
 fn engine_error(error: RefModEngineError) -> WorkerError {
@@ -140,11 +301,12 @@ pub(crate) fn extract_and_publish(
     data_dir: &Path,
     ref_mod_id: &str,
     request: &RefModExtractRequest,
+    media: RefModDecodedMedia,
     cancel: &gen_core::CancelFlag,
     progress: &(dyn Fn(f32, &str) + Send + Sync),
 ) -> WorkerResult<PublishedRefModArtifact> {
     let extraction = engine
-        .extract(request, &RefModExtractHooks { cancel, progress })
+        .extract(request, media, &RefModExtractHooks { cancel, progress })
         .map_err(engine_error)?;
     if cancel.is_cancelled() {
         return Err(WorkerError::Canceled(CANCEL_MESSAGE.to_owned()));
@@ -160,31 +322,68 @@ pub(crate) fn extract_and_publish(
     })
 }
 
-/// The SceneWorks provenance stamped into the artifact (namespaced metadata) and the job result.
+/// The SceneWorks provenance stamped into the artifact (namespaced metadata) and the job result:
+/// every source's origin, fingerprint, the source frames decoded at load (`loadFrameIndices`) and
+/// the plan's per-source decisions over the decoded media (frame positions, crop, fit, encoded
+/// size, masked); the exclusions and folder skips with their reasons, the masks (origin and
+/// fingerprint), the load caps, the VAE, the engine revision and the backend. The effective recipe
+/// and the source fingerprints ride the engine provenance fields.
 pub(crate) fn ref_mod_provenance(
     job: &RefModCreateJob,
-    sources: &[RefModExtractSource],
+    request: &RefModExtractRequest,
+    decoded: &gen_core::refmod::RefModPlan,
+    skipped: &[sceneworks_core::refmod::RefModSkippedEntry],
     backend: &str,
 ) -> Value {
     json!({
         "sourceProjectId": job.project_id,
-        "sourceAssets": sources
+        "sources": request
+            .sources
             .iter()
-            .map(|source| json!({
-                "assetId": source.asset_id,
-                "sha256": source.sha256,
-                "width": source.width,
-                "height": source.height,
-            }))
+            .enumerate()
+            .map(|(index, source)| {
+                let planned = decoded.sources.get(index);
+                json!({
+                    "label": source.label,
+                    "origin": source.origin,
+                    "format": source.format,
+                    "sha256": source.sha256,
+                    "original": source.probe.original,
+                    "framesEstimated": source.probe.frames_estimated,
+                    "loadFrameIndices": source.probe.frame_indices,
+                    "decoded": {
+                        "width": source.probe.decode_width,
+                        "height": source.probe.decode_height,
+                        "frames": source.probe.frame_indices.len(),
+                    },
+                    "plan": planned.map(|planned| json!({
+                        "kind": planned.kind,
+                        "frameIndices": planned.frame_indices,
+                        "crop": planned.crop,
+                        "fit": planned.fit,
+                        "resizeWidth": planned.resize_width,
+                        "resizeHeight": planned.resize_height,
+                        "minSizeUpscaled": planned.min_size_upscaled,
+                        "pixelWidth": planned.pixel_width,
+                        "pixelHeight": planned.pixel_height,
+                        "storedLatent": planned.stored_latent,
+                        "masked": planned.masked,
+                    })),
+                })
+            })
             .collect::<Vec<_>>(),
-        "recipe": job.recipe,
+        "excluded": request.plan.excluded,
+        "skipped": skipped,
+        "mask": request.mask,
+        "load": job.spec.load,
         "vae": job.vae,
         "engineRevision": sceneworks_core::inference_provenance::INFERENCE_REVISION,
         "backend": backend,
     })
 }
 
-/// The completed job's result: what the registrar verifies and catalogs.
+/// The completed job's result: what the registrar verifies and catalogs, with the extractor's
+/// record of the actual geometry and tokens.
 pub(crate) fn ref_mod_completion_result(
     job: &RefModCreateJob,
     provenance: Value,
@@ -195,6 +394,15 @@ pub(crate) fn ref_mod_completion_result(
     if let Some(object) = provenance.as_object_mut() {
         object.insert("artifactSha256".to_owned(), json!(published.sha256));
     }
+    let extraction = facts.extraction.as_ref().map(|record| {
+        json!({
+            "latentShape": record.latent_shape,
+            "tokens": record.tokens,
+            "sources": record.sources,
+            "stackedFrames": record.stacked_frames,
+            "keptFrames": record.kept_frames,
+        })
+    });
     let result = json!({
         "refModId": job.ref_mod_id,
         "artifactSha256": published.sha256,
@@ -204,6 +412,8 @@ pub(crate) fn ref_mod_completion_result(
         "latentH": facts.latent_h,
         "latentW": facts.latent_w,
         "tokenCount": facts.token_count,
+        "extraction": extraction,
+        "recipe": job.recipe,
         "provenance": provenance,
     });
     result.as_object().cloned().unwrap_or_default()
@@ -252,7 +462,7 @@ async fn run_ref_mod_create_job_with(
             JobStatus::Preparing,
             ProgressStage::Preparing,
             0.05,
-            "Reading RefMod source images.",
+            "Reading RefMod sources.",
             None,
             None,
             None,
@@ -260,31 +470,15 @@ async fn run_ref_mod_create_job_with(
     )
     .await?;
     let request_job = parse_ref_mod_create_job(job)?;
-    let sources = heartbeat_while_blocking(api, settings, &job.id, "refmod source fingerprint", {
-        let data_dir = settings.data_dir.clone();
-        let request_job = request_job.clone();
-        crate::load_progress::spawn_blocking(move || {
-            resolve_ref_mod_sources(&data_dir, &request_job)
-        })
-    })
-    .await?;
     let backend = worker_backend(settings);
-    let provenance = ref_mod_provenance(&request_job, &sources, backend);
-    let extract_request = RefModExtractRequest {
-        sources,
-        recipe: request_job.recipe.clone(),
-        vae: request_job.vae.clone(),
-        vae_snapshot_dir: crate::model_jobs::huggingface_pinned_snapshot_dir(
-            &settings.data_dir,
-            &request_job.vae.repo,
-            &request_job.vae.revision,
-        ),
-        backend: backend.to_owned(),
-        provenance: provenance.clone(),
-    };
-    // Memory admission for this VAE-only job, before anything loads: the H3 video VAE encoder and
-    // the planned encode working set against this lane's budget. Only the production engine is
-    // admitted; a test engine loads nothing.
+    let PreparedRefMod {
+        request: mut extract_request,
+        skipped,
+    } = prepare_ref_mod_request(api, settings, &job.id, &request_job, backend).await?;
+    // Memory admission for this VAE-only job, before anything is decoded or loaded: the H3 video
+    // VAE encoder, the planned encode working set (one clip per video) and the decoded sources
+    // against this lane's budget. Only the production engine is admitted; a test engine loads
+    // nothing.
     #[cfg(native_lane)]
     if admit {
         crate::refmod_engine::admit_extraction(settings, &extract_request).await?;
@@ -295,11 +489,47 @@ async fn run_ref_mod_create_job_with(
         api,
         &job.id,
         progress_payload(
+            JobStatus::Preparing,
+            ProgressStage::Preparing,
+            0.08,
+            &format!(
+                "Decoding {} source(s) to their planned frames.",
+                extract_request.sources.len()
+            ),
+            None,
+            None,
+            None,
+        ),
+    )
+    .await?;
+    let media = crate::refmod_media::decode_refmod_media(
+        api,
+        settings,
+        &job.id,
+        CANCEL_MESSAGE,
+        &extract_request,
+    )
+    .await?;
+    // Provenance records what is actually encoded: the decoded source frames and the plan over the
+    // decoded media (the extractor plans the same media).
+    let actual_plan = decoded_plan(&extract_request, &media)?;
+    let provenance = ref_mod_provenance(
+        &request_job,
+        &extract_request,
+        &actual_plan,
+        &skipped,
+        backend,
+    );
+    extract_request.provenance = provenance.clone();
+    update_job(
+        api,
+        &job.id,
+        progress_payload(
             JobStatus::Running,
             ProgressStage::Running,
             0.1,
             &format!(
-                "Encoding {} image(s) into a RefMod.",
+                "Encoding {} source(s) into a RefMod.",
                 extract_request.sources.len()
             ),
             None,
@@ -355,6 +585,7 @@ async fn run_ref_mod_create_job_with(
                 &data_dir,
                 &ref_mod_id,
                 &extract_request,
+                media,
                 &cancel,
                 &report,
             )

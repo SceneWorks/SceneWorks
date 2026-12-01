@@ -139,14 +139,17 @@ export function useJobCreators({
       }),
     [token, activeProject, requestedGpu, setJobs, setError],
   );
-  // MiniMax-H3 RefMod creation (SW-6056): queues a `ref_mod_create` job for ordered project images
-  // and a recipe. The job joins the shared feed immediately, so progress, cancel, retry and restart
-  // recovery are the ordinary job infrastructure's. Rejections propagate so the form shows them.
+  // MiniMax-H3 RefMod creation (SW-6056, SW-6057): queues a `ref_mod_create` job for the ordered
+  // inputs (assets, datasets, folders), optional masks, load caps and the full recipe. The job joins
+  // the shared feed immediately, so progress, cancel, retry and restart recovery are the ordinary
+  // job infrastructure's. Rejections propagate so the form shows them.
   const createRefModJob = useCallback(
-    async ({ sourceAssetIds, recipe }) => {
+    async ({ inputs, mask, load, recipe }) => {
+      const body = { inputs, load, recipe, requestedGpu };
+      if (mask) body.mask = mask;
       const job = await refModsApi.createJob(activeProject?.id, token, {
         method: "POST",
-        body: JSON.stringify({ sourceAssetIds, recipe, requestedGpu }),
+        body: JSON.stringify(body),
       });
       setJobs((items) => upsertJobNewest(items, job));
       return job;

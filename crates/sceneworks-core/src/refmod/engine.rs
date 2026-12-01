@@ -7,6 +7,8 @@
 //! [`linked_refmod_engine`] (the inference artifact reader/validator); the worker wraps it with the
 //! inference VAE-only extractor provider for `ref_mod_create`.
 
+use super::probe::RefModProbe;
+use super::sources::{RefModMaskOrigin, RefModMaskSpec, RefModSourceFormat, RefModSourceOrigin};
 use super::RefModRecipe;
 use serde::{Deserialize, Serialize};
 use std::fmt;
@@ -46,6 +48,10 @@ pub struct RefModArtifactFacts {
     pub concept_type: String,
     /// `refmod_meta.name`.
     pub name: String,
+    /// What the extractor recorded it produced (actual latent shape, tokens, kept frames), when the
+    /// artifact carries an extraction record.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub extraction: Option<gen_core::refmod::RefModExtractionRecord>,
 }
 
 /// The H3 video VAE identity recorded in provenance.
@@ -56,26 +62,82 @@ pub struct RefModVaeIdentity {
     pub revision: String,
 }
 
-/// One ordered source image, resolved and fingerprinted by the worker.
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+/// One ordered, readable source, resolved, probed and fingerprinted by the worker.
+#[derive(Debug, Clone, PartialEq, Serialize)]
 #[serde(rename_all = "camelCase")]
 pub struct RefModExtractSource {
-    pub asset_id: String,
-    /// Confined absolute path of the decoded-ready source file.
+    /// The engine label (the asset's display name, the dataset item's name or the file name).
+    pub label: String,
+    pub origin: RefModSourceOrigin,
+    /// Confined absolute path of the source file.
+    #[serde(skip)]
     pub path: PathBuf,
     pub sha256: String,
+    pub format: RefModSourceFormat,
+    /// The stored geometry, the load decisions (frames to decode, decode size) and the planned
+    /// geometry — the bound the decode is held to.
+    pub probe: RefModProbe,
+}
+
+/// One resolved, fingerprinted subject mask: a library image, a dataset item's subject mask, or no
+/// mask for that source (`path` and `sha256` absent: an all-keep mask).
+#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct RefModExtractMaskImage {
+    pub origin: RefModMaskOrigin,
+    #[serde(skip)]
+    pub path: Option<PathBuf>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub sha256: Option<String>,
     pub width: u32,
     pub height: u32,
 }
 
+/// The request's subject masks: the layout as authored and each image, in order.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct RefModExtractMask {
+    pub spec: RefModMaskSpec,
+    pub images: Vec<RefModExtractMaskImage>,
+}
+
+/// The decoded pixels an extraction encodes, in [`RefModExtractRequest::sources`] order: each
+/// source's planned frames at its planned decode size, and the mask weights.
+#[derive(Debug, Clone, PartialEq)]
+pub struct RefModDecodedMedia {
+    pub sources: Vec<gen_core::refmod::RefModSource>,
+    pub mask: Option<gen_core::refmod::RefModMaskInput>,
+}
+
+impl RefModDecodedMedia {
+    /// The inference extraction request over this media.
+    pub fn into_engine_request(
+        self,
+        recipe: RefModRecipe,
+        cancel: gen_core::CancelFlag,
+    ) -> gen_core::refmod::RefModExtractRequest {
+        gen_core::refmod::RefModExtractRequest {
+            sources: self.sources,
+            mask: self.mask,
+            recipe,
+            cancel,
+        }
+    }
+}
+
 /// Everything the extractor needs, fully resolved by SceneWorks.
-#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[derive(Debug, Clone, PartialEq, Serialize)]
 #[serde(rename_all = "camelCase")]
 pub struct RefModExtractRequest {
-    /// The ordered sources (images for SW-6056); order is the latent frame order.
+    /// The ordered readable sources; order is the latent frame order.
     pub sources: Vec<RefModExtractSource>,
-    /// The normalized recipe (mode, short edge, budget, name, description, concept, tags).
+    /// The subject masks, if any.
+    pub mask: Option<RefModExtractMask>,
+    /// The normalized engine recipe.
     pub recipe: RefModRecipe,
+    /// The engine plan over the probed geometry (sources, exclusions, every crop/frame decision,
+    /// the estimated latent shape and tokens) that admission prices.
+    pub plan: gen_core::refmod::RefModPlan,
     /// The VAE the job was admitted against.
     pub vae: RefModVaeIdentity,
     /// The worker's local snapshot root for `vae.repo`, when it is present on this host.
@@ -137,11 +199,12 @@ pub trait RefModEngine: Send + Sync {
     /// 24 channels, even H/W, finite values, metadata/geometry consistency, resource bounds).
     fn validate_artifact(&self, bytes: &[u8]) -> Result<RefModArtifactFacts, RefModEngineError>;
 
-    /// Run the VAE-only extraction for `request` and return the finished file bytes. Must poll
-    /// `hooks.cancel` and return [`RefModEngineError::Canceled`] when it trips.
+    /// Run the VAE-only extraction of `media` (decoded for `request`) and return the finished file
+    /// bytes. Must poll `hooks.cancel` and return [`RefModEngineError::Canceled`] when it trips.
     fn extract(
         &self,
         request: &RefModExtractRequest,
+        media: RefModDecodedMedia,
         hooks: &RefModExtractHooks<'_>,
     ) -> Result<RefModExtraction, RefModEngineError>;
 }
@@ -195,6 +258,11 @@ pub fn refmod_artifact_facts(artifact: &gen_core::refmod::RefModArtifact) -> Ref
         mode: artifact.meta.mode.clone(),
         concept_type,
         name: artifact.meta.name.clone(),
+        extraction: artifact
+            .meta
+            .provenance
+            .as_ref()
+            .and_then(|provenance| provenance.extraction.clone()),
     }
 }
 
@@ -203,51 +271,28 @@ fn dimension(value: usize) -> u32 {
     u32::try_from(value).unwrap_or(u32::MAX)
 }
 
-/// The SceneWorks recipe as the inference extraction recipe. SW-6056 stores the identity-preset
-/// fields; every other control keeps the inference identity preset's value, so the mapping is that
-/// preset with these fields replaced.
-pub fn engine_recipe(
-    recipe: &RefModRecipe,
-) -> Result<gen_core::refmod::RefModRecipe, RefModEngineError> {
-    let invalid = |message: String| RefModEngineError::Extraction(message);
-    let mode = recipe
-        .mode
-        .parse::<gen_core::refmod::RefModMode>()
-        .map_err(|error| invalid(error.to_string()))?;
-    let concept_type = recipe
-        .concept_type
-        .parse::<gen_core::refmod::RefModConcept>()
-        .map_err(|error| invalid(error.to_string()))?;
-    let engine = gen_core::refmod::RefModRecipe {
-        description: recipe.description.clone(),
-        concept_type,
-        tags: recipe.tags.clone(),
-        mode,
-        short_edge: recipe.short_edge,
-        max_tokens: recipe.max_tokens,
-        ..gen_core::refmod::RefModRecipe::identity(recipe.name.clone())
-    };
-    engine
-        .validate()
-        .map_err(|error| invalid(error.to_string()))?;
-    Ok(engine)
-}
-
 /// The provenance stamped into an extracted artifact: source fingerprints, the effective engine
 /// recipe, the VAE, the pinned inference revision and the backend, plus the SceneWorks-only facts
-/// (`sourceProjectId`, `sourceAssets`, the SceneWorks recipe) from `request.provenance`. The
+/// (`sourceProjectId`, `sources`, `masks`, `excluded`, `load`) from `request.provenance`. The
 /// extractor's own record of what it produced is kept.
 pub fn extraction_provenance(
     request: &RefModExtractRequest,
-    engine_recipe: &gen_core::refmod::RefModRecipe,
     extraction: Option<gen_core::refmod::RefModExtractionRecord>,
 ) -> gen_core::refmod::RefModProvenance {
     let mut extra = std::collections::BTreeMap::new();
     if let Some(object) = request.provenance.as_object() {
         for (key, value) in object {
+            // The engine-owned fields are written from the request itself; a same-named SceneWorks
+            // key would serialize a duplicate.
             if !matches!(
                 key.as_str(),
-                "vae" | "engineRevision" | "backend" | "artifactSha256"
+                "vae"
+                    | "engineRevision"
+                    | "backend"
+                    | "artifactSha256"
+                    | "recipe"
+                    | "sourceFingerprints"
+                    | "extraction"
             ) {
                 extra.insert(key.clone(), value.clone());
             }
@@ -259,7 +304,7 @@ pub fn extraction_provenance(
             .iter()
             .map(|source| source.sha256.clone())
             .collect(),
-        recipe: serde_json::to_value(engine_recipe).ok(),
+        recipe: serde_json::to_value(&request.recipe).ok(),
         vae: Some(gen_core::refmod::RefModVaeIdentity {
             repo: request.vae.repo.clone(),
             revision: request.vae.revision.clone(),
@@ -276,7 +321,6 @@ pub fn extraction_provenance(
 /// so the facts describe exactly the bytes that will be published.
 pub fn finish_extraction(
     request: &RefModExtractRequest,
-    engine_recipe: &gen_core::refmod::RefModRecipe,
     mut artifact: gen_core::refmod::RefModArtifact,
 ) -> Result<RefModExtraction, RefModEngineError> {
     let extraction = artifact
@@ -284,7 +328,7 @@ pub fn finish_extraction(
         .provenance
         .take()
         .and_then(|provenance| provenance.extraction);
-    artifact.meta.provenance = Some(extraction_provenance(request, engine_recipe, extraction));
+    artifact.meta.provenance = Some(extraction_provenance(request, extraction));
     let bytes = artifact.to_safetensors_bytes();
     let facts = refmod_artifact_facts(&read_refmod_artifact(&bytes)?);
     Ok(RefModExtraction {
@@ -311,6 +355,7 @@ impl RefModEngine for InferenceRefModValidator {
     fn extract(
         &self,
         _request: &RefModExtractRequest,
+        _media: RefModDecodedMedia,
         _hooks: &RefModExtractHooks<'_>,
     ) -> Result<RefModExtraction, RefModEngineError> {
         Err(RefModEngineError::EngineUnavailable(

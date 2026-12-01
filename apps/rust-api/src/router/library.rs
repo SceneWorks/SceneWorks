@@ -45,6 +45,17 @@ pub(super) fn routes() -> Router<AppState> {
             "/api/v1/projects/:project_id/ref-mods/jobs",
             post(create_ref_mod_job),
         )
+        .route("/api/v1/ref-mod-options", get(ref_mod_options))
+        .route(
+            "/api/v1/ref-mod-presets",
+            get(list_ref_mod_presets).post(create_ref_mod_preset),
+        )
+        .route(
+            "/api/v1/ref-mod-presets/:preset_id",
+            get(get_ref_mod_preset)
+                .patch(update_ref_mod_preset)
+                .delete(delete_ref_mod_preset),
+        )
         .route("/api/v1/styles", get(list_styles))
         .route("/api/v1/appearance", get(list_appearance))
         .route("/api/v1/loras", get(list_loras))

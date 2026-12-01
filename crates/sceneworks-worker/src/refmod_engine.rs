@@ -5,15 +5,15 @@
 //! the API only validates.
 //!
 //! The extraction loads the H3 video VAE's encode half from the pinned `MiniMaxAI/MiniMax-H3`
-//! snapshot the job was admitted against (no DiT, no text encoder), encodes the ordered source
-//! images under the inference plan for the job's recipe, stamps SceneWorks provenance and returns
-//! the file bytes the publication protocol validates again on disk.
+//! snapshot the job was admitted against (no DiT, no text encoder), encodes the decoded ordered
+//! sources (stills, videos, GIFs, with their masks) under the inference plan for the job's recipe,
+//! stamps SceneWorks provenance and returns the file bytes the publication protocol validates again
+//! on disk.
 
-#[cfg(native_lane)]
-use sceneworks_core::refmod::RefModExtractSource;
+use gen_core::refmod::{RefModMediaKind, RefModPlannedSource};
 use sceneworks_core::refmod::{
-    RefModArtifactFacts, RefModEngine, RefModEngineError, RefModExtractHooks, RefModExtractRequest,
-    RefModExtraction,
+    RefModArtifactFacts, RefModDecodedMedia, RefModEngine, RefModEngineError, RefModExtractHooks,
+    RefModExtractRequest, RefModExtraction,
 };
 #[cfg(native_lane)]
 use std::path::Path;
@@ -53,15 +53,16 @@ impl RefModEngine for WorkerRefModEngine {
     fn extract(
         &self,
         request: &RefModExtractRequest,
+        media: RefModDecodedMedia,
         hooks: &RefModExtractHooks<'_>,
     ) -> Result<RefModExtraction, RefModEngineError> {
         #[cfg(native_lane)]
         {
-            extract_native(request, hooks)
+            extract_native(request, media, hooks)
         }
         #[cfg(not(native_lane))]
         {
-            let _ = (request, hooks);
+            let _ = (request, media, hooks);
             Err(no_tensor_backend())
         }
     }
@@ -110,7 +111,7 @@ pub(crate) fn progress_report(
             let done = (*current).min(total);
             Some((
                 0.05 + 0.85 * done as f32 / total as f32,
-                format!("Encoded image {done} of {}.", sources.max(total as usize)),
+                format!("Encoded source {done} of {}.", sources.max(total as usize)),
             ))
         }
         gen_core::Progress::PostProcessing => Some((0.95, "Assembling the RefMod.".to_owned())),
@@ -126,49 +127,38 @@ pub(crate) fn extraction_error(error: gen_core::Error) -> RefModEngineError {
     }
 }
 
-/// Decode one fingerprinted source to the RGB8 image the extractor encodes. An alpha channel is
-/// dropped (upstream `convert("RGB")`), as every native reference image is.
-#[cfg(native_lane)]
-fn decode_source(source: &RefModExtractSource) -> Result<gen_core::Image, RefModEngineError> {
-    let decoded = crate::image_decode::decode_image_any(&source.path).map_err(|error| {
-        RefModEngineError::Extraction(format!(
-            "RefMod source {} could not be decoded ({}): {error}",
-            source.asset_id,
-            source.path.display()
-        ))
-    })?;
-    let rgb = decoded.to_rgb8();
-    Ok(gen_core::Image {
-        width: rgb.width(),
-        height: rgb.height(),
-        pixels: rgb.into_raw(),
-    })
-}
-
-/// The inference extraction request for decoded `images` (in source order), labelled with their
-/// asset ids so a plan or refusal names the asset.
-pub(crate) fn engine_extract_request(
+/// The inference request over the decoded media, checked and planned before any weight is read.
+/// The plan is the engine's own over the decoded frames; it matches the probed plan the job was
+/// admitted with whenever the container's frame count was exact (stills and GIFs always).
+pub(crate) fn planned_engine_request(
     request: &RefModExtractRequest,
-    images: Vec<gen_core::Image>,
-    recipe: gen_core::refmod::RefModRecipe,
+    media: RefModDecodedMedia,
     cancel: gen_core::CancelFlag,
-) -> gen_core::refmod::RefModExtractRequest {
-    gen_core::refmod::RefModExtractRequest {
-        sources: request
-            .sources
-            .iter()
-            .zip(images)
-            .map(|(source, image)| gen_core::refmod::RefModSource::image(&source.asset_id, image))
-            .collect(),
-        mask: None,
-        recipe,
-        cancel,
+) -> Result<
+    (
+        gen_core::refmod::RefModExtractRequest,
+        gen_core::refmod::RefModPlan,
+    ),
+    RefModEngineError,
+> {
+    if media.sources.len() != request.sources.len() {
+        return Err(RefModEngineError::Extraction(format!(
+            "{} sources were decoded for {} planned sources",
+            media.sources.len(),
+            request.sources.len()
+        )));
     }
+    let engine_request = media.into_engine_request(request.recipe.clone(), cancel);
+    let plan = engine_request
+        .plan(gen_core::refmod::RefModEncoderGeometry::MINIMAX_H3)
+        .map_err(|error| RefModEngineError::Extraction(error.to_string()))?;
+    Ok((engine_request, plan))
 }
 
 #[cfg(native_lane)]
 fn extract_native(
     request: &RefModExtractRequest,
+    media: RefModDecodedMedia,
     hooks: &RefModExtractHooks<'_>,
 ) -> Result<RefModExtraction, RefModEngineError> {
     let canceled = || hooks.cancel.is_cancelled();
@@ -176,20 +166,7 @@ fn extract_native(
         return Err(RefModEngineError::Canceled);
     }
     let root = refmod_vae_root(request)?;
-    let recipe = sceneworks_core::refmod::engine_recipe(&request.recipe)?;
-    let mut images = Vec::with_capacity(request.sources.len());
-    for source in &request.sources {
-        if canceled() {
-            return Err(RefModEngineError::Canceled);
-        }
-        images.push(decode_source(source)?);
-    }
-    let engine_request =
-        engine_extract_request(request, images, recipe.clone(), hooks.cancel.clone());
-    // The plan refusals (source bounds, recipe) before any weight is read.
-    engine_request
-        .validate()
-        .map_err(|error| RefModEngineError::Extraction(error.to_string()))?;
+    let (engine_request, _plan) = planned_engine_request(request, media, hooks.cancel.clone())?;
     let spec = gen_core::LoadSpec::new(gen_core::WeightsSource::Dir(root));
     let extractor = crate::inference_runtime::load_refmod_extractor(REFMOD_EXTRACTOR_ID, &spec)
         .map_err(extraction_error)?;
@@ -202,19 +179,58 @@ fn extract_native(
         })
         .map_err(extraction_error)?;
     drop(extractor);
+    drop(engine_request);
     if canceled() {
         return Err(RefModEngineError::Canceled);
     }
-    sceneworks_core::refmod::finish_extraction(request, &recipe, artifact)
+    sceneworks_core::refmod::finish_extraction(request, artifact)
 }
 
 // ---- memory admission ---------------------------------------------------------------------------
 
+/// One planned source as admission prices it: its VAE input size and how many frames it encodes.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) struct PlannedEncode {
+    pub width: u32,
+    pub height: u32,
+    /// Planned frames handed to the VAE (`1` for a still).
+    pub frames: usize,
+    /// `[T, H, W]` of the full encode (what training-mode refinement optimizes against).
+    pub encoded_latent: [usize; 3],
+}
+
+impl PlannedEncode {
+    fn from_plan(source: &RefModPlannedSource) -> Self {
+        Self {
+            width: source.pixel_width,
+            height: source.pixel_height,
+            frames: match source.kind {
+                RefModMediaKind::Image => 1,
+                RefModMediaKind::Video => source.frame_indices.len().max(1),
+            },
+            encoded_latent: source.encoded_latent,
+        }
+    }
+
+    fn is_clip(&self) -> bool {
+        self.frames > 1
+    }
+}
+
+/// The H3 VAE's pixel frames per encoded clip: extractors prepare and encode one clip at a time
+/// (`RefModEncoderGeometry::clip_spans`), so no more than one clip of a video is ever live.
+const CLIP_FRAMES: usize = gen_core::refmod::RefModEncoderGeometry::MINIMAX_H3.clip_length as usize;
+
+/// The canvas area the shared envelope prices a reference clip's encode at (the native clip fit,
+/// `veda::workspace`); a larger planned clip is scaled up from it by area.
+const CLIP_ENVELOPE_PIXELS: u64 = 1_032_192;
+
 /// The peak bytes a RefMod extraction holds: the H3 video VAE's resident weights (the same
 /// header-derived allocation the H3 render pricing uses for its VAE) plus the larger of the load
 /// cast temporary and the encode working set of the planned sources, priced by the inference H3
-/// conditioning-memory envelope for image references at the planned pixel size. No DiT or text
-/// encoder is loaded, so neither is charged.
+/// conditioning-memory envelope — stills as image references at their planned pixel size, each
+/// video as one 17-frame clip (the most the extractor ever has in the VAE). No DiT or text encoder
+/// is loaded, so neither is charged.
 ///
 /// Deliberate, safe over-pricing: the resident term prices the whole `vae/` component (encode AND
 /// decode tensors). The extractor maps only the encode half (`load_encode_only`: `encoder.*` +
@@ -224,7 +240,7 @@ fn extract_native(
 #[cfg(native_lane)]
 pub(crate) fn extraction_peak_bytes(
     root: &Path,
-    planned_pixels: &[[u32; 2]],
+    planned: &[PlannedEncode],
     unified_memory: bool,
 ) -> Result<u64, String> {
     let vae = root.join("vae");
@@ -243,7 +259,7 @@ pub(crate) fn extraction_peak_bytes(
         video_forward_extra_bytes: allocation.forward_extra_bytes,
         ..facts
     };
-    let encode = encode_workspace_bytes(planned_pixels, &facts)?;
+    let encode = planned_encode_bytes(planned, &facts)?;
     Ok(allocation
         .resident_bytes
         .saturating_add(allocation.load_extra_bytes.max(encode)))
@@ -318,28 +334,92 @@ fn vae_tile() -> (u64, u64) {
     }
 }
 
-/// Host bytes the decoded sources hold while the extraction runs: every source is decoded to
-/// full-resolution RGB8 before the extractor plans and resizes it, so the probed source sizes are
-/// what is live, all at once.
-pub(crate) fn decoded_source_bytes(request: &RefModExtractRequest) -> u64 {
-    request
+/// Host bytes the extraction holds outside the VAE while it runs:
+///
+/// * every source decoded at its planned decode size and frame count (RGB8), all at once — the
+///   decode is bounded by the probe, so these are the sizes that are live;
+/// * one encoder clip of prepared frames (RGB8 at the planned pixel size) for the largest source —
+///   extractors prepare a clip at a time;
+/// * the mask weights (`f32`) plus a decoded RGBA copy of the largest mask;
+/// * training-mode refinement: the full encode latent and its optimizer state (parameter, gradient,
+///   two Adam moments, reconstruction and target, `f32`) for the largest source, since refinement
+///   runs on the host latent one source at a time;
+/// * the assembled latent stack (stacked, repeated and budget-fitted copies, `f32`).
+pub(crate) fn extraction_host_bytes(request: &RefModExtractRequest) -> u64 {
+    let decoded = request
         .sources
         .iter()
-        .map(|source| u64::from(source.width) * u64::from(source.height) * 3)
-        .fold(0, u64::saturating_add)
+        .map(|source| {
+            let info = &source.probe.info;
+            (info.frames as u64)
+                .saturating_mul(u64::from(info.width))
+                .saturating_mul(u64::from(info.height))
+                .saturating_mul(3)
+        })
+        .fold(0, u64::saturating_add);
+    let prepared_clip = request
+        .plan
+        .sources
+        .iter()
+        .map(|planned| {
+            let frames = if planned.kind == RefModMediaKind::Video {
+                planned.frame_indices.len().min(CLIP_FRAMES)
+            } else {
+                1
+            };
+            (frames as u64)
+                .saturating_mul(u64::from(planned.pixel_width))
+                .saturating_mul(u64::from(planned.pixel_height))
+                .saturating_mul(3)
+        })
+        .max()
+        .unwrap_or(0);
+    let masks = request.mask.as_ref().map_or(0, |mask| {
+        let weights = mask
+            .images
+            .iter()
+            .map(|image| u64::from(image.width) * u64::from(image.height) * 4)
+            .fold(0, u64::saturating_add);
+        let decode = mask
+            .images
+            .iter()
+            .map(|image| u64::from(image.width) * u64::from(image.height) * 4)
+            .max()
+            .unwrap_or(0);
+        weights.saturating_add(decode)
+    });
+    let latent_cells = |shape: [usize; 3]| (shape[0] * shape[1] * shape[2]) as u64 * 24 * 4;
+    let refinement = if request.recipe.effective_refine_steps() > 0 {
+        request
+            .plan
+            .sources
+            .iter()
+            .map(|planned| latent_cells(planned.encoded_latent).saturating_mul(6))
+            .max()
+            .unwrap_or(0)
+    } else {
+        0
+    };
+    let [_, t, h, w] = request.plan.latent_shape;
+    let stack = latent_cells([request.plan.repeated_frames.max(t), h, w]).saturating_mul(3);
+    decoded
+        .saturating_add(prepared_clip)
+        .saturating_add(masks)
+        .saturating_add(refinement)
+        .saturating_add(stack)
 }
 
-/// The admission demand per memory pool: `(device, host)`. On unified memory the decoded sources
+/// The admission demand per memory pool: `(device, host)`. On unified memory the host-side bytes
 /// share the one pool with the VAE, so they are added to it; on a discrete GPU they are host RAM.
-pub(crate) fn extraction_demand(peak: u64, decoded: u64, unified_memory: bool) -> (u64, u64) {
+pub(crate) fn extraction_demand(peak: u64, host: u64, unified_memory: bool) -> (u64, u64) {
     if unified_memory {
-        (peak.saturating_add(decoded), 0)
+        (peak.saturating_add(host), 0)
     } else {
-        (peak, decoded)
+        (peak, host)
     }
 }
 
-/// Refuse when the decoded sources exceed the host RAM available right now (discrete-GPU hosts;
+/// Refuse when the host-side bytes exceed the host RAM available right now (discrete-GPU hosts;
 /// unified memory prices them in the one pool instead).
 #[cfg(any(test, not(target_os = "macos")))]
 pub(crate) fn host_admission_decision(needed: u64, available: Option<u64>) -> Result<(), String> {
@@ -353,13 +433,37 @@ pub(crate) fn host_admission_decision(needed: u64, available: Option<u64>) -> Re
     })?;
     if needed > available {
         return Err(format!(
-            "decoding the RefMod source images needs about {:.1} GB of host RAM, but {:.1} GB is \
-             available. Use fewer or smaller source images, or free host memory and retry.",
+            "decoding the RefMod sources needs about {:.1} GB of host RAM, but {:.1} GB is \
+             available. Use fewer or smaller sources, lower maxFrames or maxEdge, or free host \
+             memory and retry.",
             needed as f64 / GIB,
             available as f64 / GIB
         ));
     }
     Ok(())
+}
+
+/// The encode working set of the planned sources: the stills together as image references at
+/// their planned sizes, and each video as one encoder clip; the extractor encodes one source at a
+/// time, so the peak is the larger of the two.
+pub(crate) fn planned_encode_bytes(
+    planned: &[PlannedEncode],
+    facts: &gen_core::h3_conditioning_memory::H3ConditioningMemoryFacts,
+) -> Result<u64, String> {
+    let stills: Vec<[u32; 2]> = planned
+        .iter()
+        .filter(|source| !source.is_clip())
+        .map(|source| [source.width, source.height])
+        .collect();
+    let mut peak = if stills.is_empty() {
+        0
+    } else {
+        encode_workspace_bytes(&stills, facts)?
+    };
+    for clip in planned.iter().filter(|source| source.is_clip()) {
+        peak = peak.max(clip_workspace_bytes(clip.width, clip.height, facts)?);
+    }
+    Ok(peak)
 }
 
 /// The encode working set for still sources at `planned_pixels`, priced as image references on a
@@ -401,6 +505,51 @@ pub(crate) fn encode_workspace_bytes(
         .map_err(|e| e.to_string())
 }
 
+/// The encode working set of one 17-frame clip at `width x height`. The shared envelope prices a
+/// reference clip as exactly one clip when the request is one clip long (17 frames), on its native
+/// ~1 MP canvas at the clip's aspect; a larger planned clip is scaled up by area (every encode term
+/// grows at most linearly with area under spatial tiling), a smaller one keeps the canvas price.
+/// Both directions can only over-price.
+pub(crate) fn clip_workspace_bytes(
+    width: u32,
+    height: u32,
+    facts: &gen_core::h3_conditioning_memory::H3ConditioningMemoryFacts,
+) -> Result<u64, String> {
+    let conditioning = [gen_core::Conditioning::ReferenceVideo {
+        frames: vec![gen_core::Image {
+            width,
+            height,
+            pixels: Vec::new(),
+        }],
+        fps: 24.0,
+        audio: None,
+    }];
+    let shape = gen_core_h3::veda::workspace::Request {
+        veda: None,
+        width: width.max(32),
+        height: height.max(32),
+        frames: CLIP_FRAMES as u32,
+        count: 1,
+        prompt: "",
+        conditioning: &conditioning,
+        reference_image_short_edge: None,
+        reference_image_resize_mode: None,
+        refmods: None,
+        checkpoint: None,
+    };
+    let canvas = gen_core_h3::h3_conditioning_memory::workspace(&shape, facts)
+        .map(|workspace| workspace.conditioning_bytes)
+        .map_err(|e| e.to_string())?;
+    let area = u64::from(width) * u64::from(height);
+    if area <= CLIP_ENVELOPE_PIXELS {
+        return Ok(canvas);
+    }
+    Ok(
+        ((canvas as u128 * area as u128).div_ceil(CLIP_ENVELOPE_PIXELS as u128))
+            .min(u64::MAX as u128) as u64,
+    )
+}
+
 /// Refuse an extraction whose priced peak exceeds what this lane has free — the same lane budget
 /// (unified total minus the host reserve on macOS, free VRAM minus the dedicated reserve on CUDA)
 /// the other single-model GPU jobs admit against. An unreadable budget refuses rather than running
@@ -418,48 +567,25 @@ pub(crate) fn admission_decision(
         return Err(format!(
             "RefMod extraction needs about {needed_gb:.1} GB (MiniMax-H3 video VAE encoder plus \
              the encode working set), but {available_gb:.1} GB is available. Lower shortEdge, use \
-             fewer source images, or free GPU memory and retry."
+             fewer or shorter sources, or free GPU memory and retry."
         ));
     }
     Ok(())
 }
 
-/// The planned VAE input size of every source, read from the inference plan over the sources'
-/// probed geometry — no decode.
-pub(crate) fn planned_source_pixels(
-    request: &RefModExtractRequest,
-) -> Result<Vec<[u32; 2]>, RefModEngineError> {
-    let recipe = sceneworks_core::refmod::engine_recipe(&request.recipe)?;
-    let inputs: Vec<gen_core::refmod::RefModPlanInput> = request
+/// Every planned source's VAE input, read from the job's plan over the probed geometry — no decode.
+pub(crate) fn planned_encodes(request: &RefModExtractRequest) -> Vec<PlannedEncode> {
+    request
+        .plan
         .sources
         .iter()
-        .map(|source| {
-            gen_core::refmod::RefModPlanInput::Media(gen_core::refmod::RefModSourceInfo {
-                label: source.asset_id.clone(),
-                kind: gen_core::refmod::RefModMediaKind::Image,
-                width: source.width,
-                height: source.height,
-                frames: 1,
-                fps: None,
-            })
-        })
-        .collect();
-    let plan = gen_core::refmod::plan_extraction(
-        &inputs,
-        gen_core::refmod::RefModMaskLayout::None,
-        &recipe,
-        gen_core::refmod::RefModEncoderGeometry::MINIMAX_H3,
-    )
-    .map_err(|error| RefModEngineError::Extraction(error.to_string()))?;
-    Ok(plan
-        .sources
-        .iter()
-        .map(|source| [source.pixel_width, source.pixel_height])
-        .collect())
+        .map(PlannedEncode::from_plan)
+        .collect()
 }
 
-/// Price the job and admit it against this worker's lane before anything loads. Evicts a resident
-/// generator or transform first, so the budget it reads is the one the extraction will run in.
+/// Price the job and admit it against this worker's lane before anything is decoded or loaded.
+/// Evicts a resident generator or transform first, so the budget it reads is the one the
+/// extraction will run in.
 #[cfg(native_lane)]
 pub(crate) async fn admit_extraction(
     settings: &crate::Settings,
@@ -467,9 +593,9 @@ pub(crate) async fn admit_extraction(
 ) -> crate::WorkerResult<()> {
     let invalid = |message: String| crate::WorkerError::InvalidPayload(message);
     let root = refmod_vae_root(request).map_err(|error| invalid(error.to_string()))?;
-    let planned = planned_source_pixels(request).map_err(|error| invalid(error.to_string()))?;
+    let planned = planned_encodes(request);
     let unified = cfg!(target_os = "macos");
-    let decoded = decoded_source_bytes(request);
+    let host_bytes = extraction_host_bytes(request);
     let peak = crate::load_progress::spawn_blocking(move || {
         extraction_peak_bytes(&root, &planned, unified)
     })
@@ -478,7 +604,7 @@ pub(crate) async fn admit_extraction(
     .map_err(|detail| invalid(format!("RefMod extraction could not be priced: {detail}")))?;
     crate::generator_cache::evict_cached_generator().await?;
     crate::transform_cache::evict_resident_transform().await?;
-    let (device, host) = extraction_demand(peak, decoded, unified);
+    let (device, host) = extraction_demand(peak, host_bytes, unified);
     #[cfg(all(not(target_os = "macos"), feature = "backend-candle"))]
     host_admission_decision(host, crate::yue2_admission::host_available_bytes().await)
         .map_err(invalid)?;

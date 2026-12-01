@@ -1,19 +1,57 @@
-//! SW-6056 — MiniMax-H3 RefMods through the API: the `ref_mod_create` route and token preview,
-//! the completion registrar (atomic, idempotent, digest-verified), the RefMod catalog
+//! SW-6056 / SW-6057 — MiniMax-H3 RefMods through the API: the creation preview over mixed inputs
+//! (stills, GIFs, videos, datasets, folders, masks), the `ref_mod_create` route, creation presets
+//! and options, the completion registrar (atomic, idempotent, digest-verified), the RefMod catalog
 //! (list/get/delete) and the `refModIds` check on video submission.
 use super::support::*;
 use sceneworks_core::contracts::{JobSnapshot, JobStatus, JobType};
 use sceneworks_core::refmod::{
-    refmod_artifact_path, RefModArtifactFacts, RefModEngine, RefModEngineError, RefModExtractHooks,
-    RefModExtractRequest, RefModExtraction, RefModKind,
+    refmod_artifact_path, RefModArtifactFacts, RefModDecodedMedia, RefModEngine, RefModEngineError,
+    RefModExtractHooks, RefModExtractRequest, RefModExtraction, RefModKind,
 };
 use std::sync::Arc;
 
-fn png_16x8() -> Vec<u8> {
+fn png(width: u32, height: u32) -> Vec<u8> {
     let mut out = Vec::new();
-    image::RgbImage::from_pixel(16, 8, image::Rgb([10, 20, 30]))
+    image::RgbImage::from_pixel(width, height, image::Rgb([10, 20, 30]))
         .write_to(&mut std::io::Cursor::new(&mut out), image::ImageFormat::Png)
         .expect("encode image");
+    out
+}
+
+fn png_16x8() -> Vec<u8> {
+    png(16, 8)
+}
+
+/// A PNG whose header claims `width x height` (headers are all a probe reads).
+fn png_header_only(width: u32, height: u32) -> Vec<u8> {
+    let mut bytes = png(1, 1);
+    // IHDR data starts at byte 16: width then height, big-endian.
+    bytes[16..20].copy_from_slice(&width.to_be_bytes());
+    bytes[20..24].copy_from_slice(&height.to_be_bytes());
+    bytes
+}
+
+/// A five-frame animated GIF at 10 fps.
+fn animated_gif(width: u32, height: u32) -> Vec<u8> {
+    use image::codecs::gif::GifEncoder;
+    let mut out = Vec::new();
+    {
+        let mut encoder = GifEncoder::new(&mut out);
+        for shade in 0..5u8 {
+            encoder
+                .encode_frame(image::Frame::from_parts(
+                    image::RgbaImage::from_pixel(
+                        width,
+                        height,
+                        image::Rgba([shade * 40, 0, 0, 255]),
+                    ),
+                    0,
+                    0,
+                    image::Delay::from_numer_denom_ms(100, 1),
+                ))
+                .unwrap();
+        }
+    }
     out
 }
 
@@ -36,6 +74,7 @@ impl RefModEngine for FakeValidator {
                 mode: "encode".to_owned(),
                 concept_type: "identity".to_owned(),
                 name: "Ada".to_owned(),
+                extraction: None,
             })
         } else {
             Err(RefModEngineError::InvalidArtifact(
@@ -47,6 +86,7 @@ impl RefModEngine for FakeValidator {
     fn extract(
         &self,
         _request: &RefModExtractRequest,
+        _media: RefModDecodedMedia,
         _hooks: &RefModExtractHooks<'_>,
     ) -> Result<RefModExtraction, RefModEngineError> {
         unreachable!("the API never extracts")
@@ -71,6 +111,7 @@ impl RefModEngine for UnavailableEngine {
     fn extract(
         &self,
         _request: &RefModExtractRequest,
+        _media: RefModDecodedMedia,
         _hooks: &RefModExtractHooks<'_>,
     ) -> Result<RefModExtraction, RefModEngineError> {
         unreachable!("the API never extracts")
@@ -89,7 +130,9 @@ struct Fixture {
     project_id: String,
 }
 
-/// An app on the shipped manifests with one project holding two images and one clip.
+/// An app on the shipped manifests with one project holding two images, an unreadable clip, a
+/// 1280x720 clip whose header a stand-in ffmpeg reports, an animated GIF, a mask image, an image
+/// whose header exceeds the source edge bound, and a media folder.
 async fn fixture() -> Fixture {
     let hf = isolate_hf_cache();
     let temp = tempfile::tempdir().expect("temp dir");
@@ -104,6 +147,20 @@ async fn fixture() -> Fixture {
     // The fake validator accepts `RMOD…` bytes so catalog tests need no real latent; tests of an
     // unavailable engine swap in `UnavailableEngine`.
     *state.test_hooks.refmod_engine_override.lock() = Some(Arc::new(FakeValidator));
+    // Video headers come from a stand-in ffmpeg: `walk.mp4` is a 5 s 1280x720 24 fps clip; any
+    // other input has no readable stream.
+    let ffmpeg = temp.path().join("fake-ffmpeg.sh");
+    std::fs::write(
+        &ffmpeg,
+        "#!/bin/sh\nfor a in \"$@\"; do case \"$a\" in *walk.mp4) printf 'Input #0, mov, from walk.mp4:\\n  Duration: 00:00:05.00, start: 0.000000\\n  Stream #0:0: Video: h264, yuv420p, 1280x720, 24 fps, 24 tbr\\nAt least one output file must be specified\\n' >&2; exit 1;; esac; done\nprintf 'Invalid data found when processing input\\n' >&2\nexit 1\n",
+    )
+    .unwrap();
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::PermissionsExt;
+        std::fs::set_permissions(&ffmpeg, std::fs::Permissions::from_mode(0o755)).unwrap();
+    }
+    *state.test_hooks.refmod_ffmpeg_override.lock() = Some(ffmpeg.display().to_string());
     *state
         .test_hooks
         .model_size_estimate_disabled_override
@@ -128,14 +185,24 @@ async fn fixture() -> Fixture {
         }));
     let project = state.project_store.create_project("RefMods").unwrap();
     let root = std::path::PathBuf::from(&project.path);
+    let bytes_for = |file: &str| match file {
+        "anim.gif" => animated_gif(32, 16),
+        "huge.png" => png_header_only(20_000, 16),
+        "c.mp4" | "walk.mp4" => b"video bytes".to_vec(),
+        _ => png_16x8(),
+    };
     for (asset_id, file, mime) in [
         ("img_a", "a.png", "image/png"),
         ("img_b", "b.png", "image/png"),
         ("clip_c", "c.mp4", "video/mp4"),
+        ("clip_walk", "walk.mp4", "video/mp4"),
+        ("gif_anim", "anim.gif", "image/gif"),
+        ("mask_m", "mask.png", "image/png"),
+        ("img_huge", "huge.png", "image/png"),
     ] {
         let rel = format!("assets/images/{file}");
         std::fs::create_dir_all(root.join("assets/images")).unwrap();
-        std::fs::write(root.join(&rel), png_16x8()).unwrap();
+        std::fs::write(root.join(&rel), bytes_for(file)).unwrap();
         state
             .project_store
             .persist_generated_asset(
@@ -151,6 +218,13 @@ async fn fixture() -> Fixture {
             )
             .unwrap();
     }
+    // A media folder: upstream order is images by name, then videos; others are skipped.
+    let folder = root.join("assets/references/ada");
+    std::fs::create_dir_all(folder.join("nested")).unwrap();
+    std::fs::write(folder.join("z.png"), png(64, 32)).unwrap();
+    std::fs::write(folder.join("m.jpg"), b"not a jpeg").unwrap();
+    std::fs::write(folder.join("b.webm"), b"not a video").unwrap();
+    std::fs::write(folder.join("readme.txt"), b"notes").unwrap();
     Fixture {
         _temp: temp,
         _hf: hf,
@@ -158,6 +232,20 @@ async fn fixture() -> Fixture {
         state,
         project_id: project.id,
     }
+}
+
+fn asset(id: &str) -> Value {
+    json!({"kind": "asset", "assetId": id})
+}
+
+async fn preview(fixture: &Fixture, body: Value) -> (StatusCode, Value) {
+    request(
+        fixture.app.clone(),
+        "POST",
+        &format!("/api/v1/projects/{}/ref-mods/preview", fixture.project_id),
+        body,
+    )
+    .await
 }
 
 async fn create_job(fixture: &Fixture, body: Value) -> (StatusCode, Value) {
@@ -179,8 +267,11 @@ async fn completed_job(fixture: &Fixture, job_id: &str, artifact_sha256: &str) -
         "artifactSha256": artifact_sha256,
         "artifactBytes": 11,
         "kind": "image", "latentT": 1, "latentH": 20, "latentW": 20, "tokenCount": 100,
+        "extraction": {"latentShape": [24, 1, 20, 20], "tokens": 100, "sources": 1,
+                       "stackedFrames": 1, "keptFrames": [0]},
         "provenance": {
-            "sourceAssets": [{"assetId": "img_a", "sha256": "f".repeat(64), "width": 16, "height": 8}],
+            "sources": [{"label": "a.png", "origin": {"kind": "asset", "assetId": "img_a"},
+                         "sha256": "f".repeat(64)}],
             "engineRevision": "e".repeat(40),
             "backend": "mlx"
         }
@@ -199,43 +290,250 @@ fn publish(fixture: &Fixture, ref_mod_id: &str, bytes: &[u8]) -> String {
 }
 
 #[tokio::test]
-async fn preview_counts_tokens_from_image_geometry() {
+async fn preview_plans_stills_from_their_headers_without_a_model() {
     let fixture = fixture().await;
-    let (status, preview) = request(
-        fixture.app.clone(),
-        "POST",
-        &format!("/api/v1/projects/{}/ref-mods/preview", fixture.project_id),
-        json!({"sourceAssetIds": ["img_a", "img_b"], "recipe": {}}),
+    let (status, preview_body) = preview(
+        &fixture,
+        json!({"inputs": [asset("img_a"), asset("img_b")], "recipe": {}}),
     )
     .await;
-    assert_eq!(status, StatusCode::OK, "{preview}");
+    assert_eq!(status, StatusCode::OK, "{preview_body}");
+    let plan = &preview_body["plan"];
     // 16x8 -> 32x32 (side floor) -> 320x320 (min-size floor) -> 20x20 latent -> 100 tokens/frame.
-    assert_eq!(preview["frameWidth"], 320);
-    assert_eq!(preview["tokensPerFrame"], 100);
-    assert_eq!(preview["frames"], 2);
-    assert_eq!(preview["expectedTokens"], 200);
-    assert_eq!(preview["maxTokens"], 8192);
+    assert_eq!(plan["sources"][0]["pixelWidth"], 320);
+    assert_eq!(plan["tokensPerFrame"], 100);
+    assert_eq!(plan["stackedFrames"], 2);
+    assert_eq!(plan["estimatedTokens"], 200);
+    assert_eq!(plan["tokenBudget"], 8192);
+    assert_eq!(plan["recipe"]["mode"], "encode");
+    assert_eq!(preview_body["exact"], true);
+    assert_eq!(preview_body["sources"][0]["status"], "planned");
+    assert_eq!(preview_body["sources"][0]["original"]["width"], 16);
 
-    // A budget of 100 keeps one frame.
-    let (_, fitted) = request(
-        fixture.app.clone(),
-        "POST",
-        &format!("/api/v1/projects/{}/ref-mods/preview", fixture.project_id),
-        json!({"sourceAssetIds": ["img_a", "img_b"], "recipe": {"maxTokens": 100}}),
+    // A budget of 100 keeps one frame; the estimate is then an upper bound.
+    let (_, fitted) = preview(
+        &fixture,
+        json!({"inputs": [asset("img_a"), asset("img_b")], "recipe": {"maxTokens": 100}}),
     )
     .await;
-    assert_eq!(fitted["fittedFrames"], 1);
-    assert_eq!(fitted["budgetApplied"], true);
+    assert_eq!(fitted["plan"]["budgetFit"], true);
+    assert_eq!(fitted["plan"]["estimatedTokens"], 100);
+}
+
+/// AC2: a mixed dataset — stills, an animated GIF, a video, an unreadable clip, a project folder
+/// and a broadcast mask — previews with every exclusion and skip named, every frame/crop decision,
+/// and the estimated tokens, from headers alone.
+#[tokio::test]
+async fn preview_reports_mixed_media_exclusions_and_frame_decisions() {
+    let fixture = fixture().await;
+    let (status, body) = preview(
+        &fixture,
+        json!({
+            "inputs": [
+                asset("img_a"),
+                asset("gif_anim"),
+                asset("clip_walk"),
+                asset("clip_c"),
+                {"kind": "folder", "path": "assets/references/ada"},
+            ],
+            "mask": {"kind": "broadcast", "assetId": "mask_m"},
+            "load": {"gifFrames": "all", "maxFrames": 48},
+            "recipe": {"mode": "encode", "latentFrames": 9, "multiplier": 2, "backgroundRetention": 0.3},
+        }),
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK, "{body}");
+    let sources = body["sources"].as_array().unwrap();
+    let labels: Vec<_> = sources
+        .iter()
+        .map(|s| s["label"].as_str().unwrap())
+        .collect();
+    // Folder: m.jpg, z.png (images by name), then b.webm (video); readme.txt and nested/ skipped.
+    assert_eq!(
+        labels,
+        ["a.png", "anim.gif", "walk.mp4", "c.mp4", "m.jpg", "z.png", "b.webm"]
+    );
+    let status_of = |label: &str| {
+        sources
+            .iter()
+            .find(|s| s["label"] == label)
+            .map(|s| s["status"].as_str().unwrap().to_owned())
+            .unwrap()
+    };
+    for unreadable in ["c.mp4", "m.jpg", "b.webm"] {
+        assert_eq!(status_of(unreadable), "excluded", "{unreadable}");
+        let source = sources.iter().find(|s| s["label"] == unreadable).unwrap();
+        assert!(!source["reason"].as_str().unwrap().is_empty());
+    }
+    // The GIF is a 5-frame video at 10 fps; the clip's 120 frames are capped to maxFrames (48)
+    // at the load-time maxEdge (1024): 1280x720 -> 1024x576.
+    let gif = sources.iter().find(|s| s["label"] == "anim.gif").unwrap();
+    assert_eq!(gif["original"]["frames"], 5);
+    assert_eq!(gif["decoded"]["frames"], 5);
+    let walk = sources.iter().find(|s| s["label"] == "walk.mp4").unwrap();
+    assert_eq!(walk["original"]["frames"], 120);
+    assert_eq!(walk["framesEstimated"], true);
+    assert_eq!(
+        walk["decoded"],
+        json!({"width": 1024, "height": 576, "frames": 48})
+    );
+    assert_eq!(body["framesEstimated"], true);
+    assert_eq!(body["exact"], false);
+    let skipped: Vec<_> = body["skipped"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|s| s["name"].as_str().unwrap())
+        .collect();
+    assert_eq!(skipped, ["nested", "readme.txt"]);
+    assert_eq!(body["masks"][0]["origin"]["assetId"], "mask_m");
+    // The plan: exclusions with reasons, a shared encode canvas, sampled video frames, tokens.
+    let plan = &body["plan"];
+    assert_eq!(plan["excluded"].as_array().unwrap().len(), 3);
+    assert_eq!(plan["imageCount"], 2);
+    assert_eq!(plan["videoCount"], 2);
+    assert_eq!(plan["mask"]["kind"], "broadcast");
+    let walk_plan = plan["sources"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|s| s["label"] == "walk.mp4")
+        .unwrap();
+    assert!(walk_plan["frameIndices"].as_array().unwrap().len() <= 9);
+    assert!(walk_plan["crop"].is_object(), "{walk_plan}");
+    assert!(plan["estimatedTokens"].as_u64().unwrap() > 0);
+    let tags: Vec<_> = plan["tags"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|t| t.as_str().unwrap())
+        .collect();
+    assert!(tags.contains(&"2 img, 2 vid"), "{tags:?}");
+    assert!(tags.contains(&"x2 repeat"), "{tags:?}");
+    assert!(tags.contains(&"masked (bg_retention=0.3)"), "{tags:?}");
 }
 
 #[tokio::test]
-async fn create_queues_a_ref_mod_create_job_with_the_normalized_recipe_and_vae() {
+async fn preview_and_create_refuse_out_of_contract_requests_with_actionable_errors() {
+    let fixture = fixture().await;
+    for (body, needle) in [
+        (
+            json!({"inputs": [], "recipe": {"name": "x"}}),
+            "at least one",
+        ),
+        (
+            json!({"inputs": [asset("missing")], "recipe": {"name": "x"}}),
+            "asset missing",
+        ),
+        // An oversize header is refused by the engine's source edge bound, naming the source.
+        (
+            json!({"inputs": [asset("img_huge")], "recipe": {"name": "x"}}),
+            "huge.png",
+        ),
+        (
+            json!({"inputs": [asset("clip_c")], "recipe": {"name": "x"}}),
+            "could be read",
+        ),
+        (
+            json!({"inputs": [{"kind": "folder", "path": "../escape"}], "recipe": {"name": "x"}}),
+            "project-relative folder",
+        ),
+        (
+            json!({"inputs": [{"kind": "folder", "path": "films"}], "recipe": {"name": "x"}}),
+            "media folders",
+        ),
+        (
+            json!({"inputs": [{"kind": "folder", "path": "training/uploads/x"}], "recipe": {"name": "x"}}),
+            "assets/ or training/datasets/",
+        ),
+        (
+            json!({"inputs": [{"kind": "dataset", "datasetId": "ds_missing"}], "recipe": {"name": "x"}}),
+            "dataset ds_missing",
+        ),
+        (
+            json!({"inputs": [asset("img_a"), asset("img_b")], "mask": {"kind": "perSource", "assetIds": ["mask_m"]}, "recipe": {"name": "x"}}),
+            "1 masks for 2 sources",
+        ),
+        (
+            json!({"inputs": [asset("img_a")], "mask": {"kind": "broadcast", "assetId": "clip_c"}, "recipe": {"name": "x"}}),
+            "a mask must be an image",
+        ),
+        (
+            json!({"inputs": [asset("img_a")], "load": {"maxEdge": 1000}, "recipe": {"name": "x"}}),
+            "maxEdge",
+        ),
+        (
+            json!({"inputs": [asset("img_a")], "recipe": {"name": "x", "shortEdge": 1000}}),
+            "shortEdge",
+        ),
+        (
+            json!({"inputs": [asset("img_a")], "recipe": {"name": "x", "poolW": 5}}),
+            "poolW",
+        ),
+        (
+            json!({"inputs": [asset("img_a")], "recipe": {"name": "x", "mode": "training", "canvas": {"kind": "fixed", "width": 512, "height": 512}}}),
+            "fixed canvas",
+        ),
+        (
+            json!({"inputs": [asset("img_a")], "recipe": {"name": "x", "pool": 16}}),
+            "unknown field",
+        ),
+        (
+            json!({"inputs": [asset("img_a")], "recipe": {"name": "x", "conceptType": "mood"}}),
+            "unknown variant",
+        ),
+    ] {
+        for route in ["preview", "jobs"] {
+            let (status, error) = request(
+                fixture.app.clone(),
+                "POST",
+                &format!("/api/v1/projects/{}/ref-mods/{route}", fixture.project_id),
+                body.clone(),
+            )
+            .await;
+            assert_eq!(status, StatusCode::BAD_REQUEST, "{route} {body}: {error}");
+            assert!(
+                error["detail"]
+                    .as_str()
+                    .is_some_and(|detail| detail.contains(needle)),
+                "{route} {body}: {error}"
+            );
+        }
+    }
+    // Creation additionally needs a name; a preview does not.
+    let (status, error) = create_job(
+        &fixture,
+        json!({"inputs": [asset("img_a")], "recipe": {"name": ""}}),
+    )
+    .await;
+    assert_eq!(status, StatusCode::BAD_REQUEST);
+    assert!(error["detail"]
+        .as_str()
+        .unwrap()
+        .contains("give the RefMod a name"));
+    let (status, _) = preview(&fixture, json!({"inputs": [asset("img_a")]})).await;
+    assert_eq!(status, StatusCode::OK);
+    // Unknown top-level fields and input kinds are refused rather than dropped.
+    for body in [
+        json!({"sourceAssetIds": ["img_a"], "recipe": {"name": "x"}}),
+        json!({"inputs": [{"kind": "url", "url": "http://x"}]}),
+    ] {
+        let (status, _) = create_job(&fixture, body.clone()).await;
+        assert_eq!(status, StatusCode::UNPROCESSABLE_ENTITY, "{body}");
+    }
+}
+
+#[tokio::test]
+async fn create_queues_a_ref_mod_create_job_with_the_full_recipe_inputs_and_vae() {
     let fixture = fixture().await;
     let (status, job) = create_job(
         &fixture,
         json!({
-            "sourceAssetIds": ["img_b", "img_a"],
-            "recipe": {"name": " Ada ", "description": "portraits", "tags": ["face", "face"]}
+            "inputs": [asset("img_b"), asset("img_a"), {"kind": "folder", "path": "assets/references/ada"}],
+            "mask": {"kind": "broadcast", "assetId": "mask_m"},
+            "load": {"maxItems": 8},
+            "recipe": {"name": " Ada ", "description": "portraits", "tags": ["face", "face"],
+                       "conceptType": "clothing", "crop": "stretch", "dedupThreshold": 0.05}
         }),
     )
     .await;
@@ -246,69 +544,278 @@ async fn create_queues_a_ref_mod_create_job_with_the_normalized_recipe_and_vae()
     assert!(payload["refModId"]
         .as_str()
         .is_some_and(|id| id.starts_with("refmod_")));
-    assert_eq!(payload["sourceAssetIds"], json!(["img_b", "img_a"]));
+    assert_eq!(payload["inputs"][0], asset("img_b"));
+    assert_eq!(payload["inputs"][2]["kind"], "folder");
     assert_eq!(
-        payload["recipe"],
-        json!({
-            "mode": "encode", "shortEdge": 1024, "maxTokens": 8192, "name": "Ada",
-            "description": "portraits", "conceptType": "identity", "tags": ["face"]
-        })
+        payload["mask"],
+        json!({"kind": "broadcast", "assetId": "mask_m"})
     );
+    assert_eq!(payload["load"]["maxItems"], 8);
+    assert_eq!(payload["load"]["maxFrames"], 240);
+    // The full engine recipe: the identity preset with the authored fields replaced, normalized.
+    let mut expected =
+        serde_json::to_value(sceneworks_core::refmod::RefModRecipe::identity("Ada")).unwrap();
+    expected["description"] = json!("portraits");
+    expected["tags"] = json!(["face"]);
+    expected["conceptType"] = json!("clothing");
+    expected["crop"] = json!("stretch");
+    expected["dedupThreshold"] = json!(0.05);
+    assert_eq!(payload["recipe"], expected);
     assert_eq!(payload["vae"]["repo"], "MiniMaxAI/MiniMax-H3");
     assert_eq!(
         payload["vae"]["revision"].as_str().map(str::len),
         Some(40),
         "the VAE identity is the catalog's pinned revision"
     );
-    assert_eq!(payload["tokenPreview"]["expectedTokens"], 200);
+    assert!(payload["plan"]["estimatedTokens"].as_u64().unwrap() > 0);
+    assert_eq!(payload["plan"]["sources"], 3);
+    assert_eq!(payload["plan"]["excluded"].as_array().unwrap().len(), 2);
 }
 
+/// Datasets built in the dataset editor are a source: every item, in dataset order.
 #[tokio::test]
-async fn create_refuses_out_of_contract_requests_with_actionable_errors() {
+async fn a_training_dataset_is_a_source_in_dataset_order() {
     let fixture = fixture().await;
-    for (body, status, needle) in [
-        (
-            json!({"sourceAssetIds": [], "recipe": {"name": "x"}}),
-            StatusCode::BAD_REQUEST,
-            "at least one project image",
-        ),
-        (
-            json!({"sourceAssetIds": ["img_a", "clip_c"], "recipe": {"name": "x"}}),
-            StatusCode::BAD_REQUEST,
-            "not a still image",
-        ),
-        (
-            json!({"sourceAssetIds": ["img_a"], "recipe": {"name": "x", "mode": "training"}}),
-            StatusCode::BAD_REQUEST,
-            "use 'encode'",
-        ),
-        (
-            json!({"sourceAssetIds": ["img_a"], "recipe": {"name": "x", "shortEdge": 1000}}),
-            StatusCode::BAD_REQUEST,
-            "shortEdge",
-        ),
-        (
-            json!({"sourceAssetIds": ["img_a"], "recipe": {"name": ""}}),
-            StatusCode::BAD_REQUEST,
-            "give the RefMod a name",
-        ),
-    ] {
-        let (actual, error) = create_job(&fixture, body.clone()).await;
-        assert_eq!(actual, status, "{body}: {error}");
-        assert!(
-            error["detail"]
-                .as_str()
-                .is_some_and(|detail| detail.contains(needle)),
-            "{body}: {error}"
-        );
-    }
-    // Unknown fields are refused rather than dropped.
-    let (status, _) = create_job(
-        &fixture,
-        json!({"sourceAssetIds": ["img_a"], "recipe": {"name": "x", "pool": 16}}),
+    let (status, dataset) = request(
+        fixture.app.clone(),
+        "POST",
+        &format!("/api/v1/projects/{}/training/datasets", fixture.project_id),
+        json!({
+            "name": "Ada set",
+            "items": [{"assetId": "img_b"}, {"assetId": "img_a"}],
+        }),
     )
     .await;
-    assert_eq!(status, StatusCode::UNPROCESSABLE_ENTITY);
+    assert!(status.is_success(), "{status}: {dataset}");
+    let dataset_id = dataset["id"].as_str().unwrap();
+    let (status, body) = preview(
+        &fixture,
+        json!({"inputs": [{"kind": "dataset", "datasetId": dataset_id}], "recipe": {"name": "Ada"}}),
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK, "{body}");
+    let sources = body["sources"].as_array().unwrap();
+    assert_eq!(sources.len(), 2);
+    assert!(sources.iter().all(|s| s["status"] == "planned"), "{body}");
+    assert_eq!(sources[0]["origin"]["kind"], "datasetItem");
+    assert_eq!(sources[0]["origin"]["datasetId"], dataset_id);
+    assert_eq!(sources[0]["origin"]["assetId"], "img_b");
+    assert_eq!(body["plan"]["stackedFrames"], 2);
+
+    // Dataset subject masks: with no mask stored anywhere the request is refused.
+    let masked_body = json!({
+        "inputs": [{"kind": "dataset", "datasetId": dataset_id}, asset("img_a")],
+        "mask": {"kind": "datasetSubjectMasks"},
+        "recipe": {"name": "Ada"},
+    });
+    let (status, error) = preview(&fixture, masked_body.clone()).await;
+    assert_eq!(status, StatusCode::BAD_REQUEST, "{error}");
+    assert!(error["detail"]
+        .as_str()
+        .unwrap()
+        .contains("none of the sources has a subject mask"));
+    // A stored subject mask (keyed by the item's content hash) masks the dataset items; the
+    // non-dataset source is extracted unmasked and the preview says so.
+    let hash = dataset["items"][0]["contentHash"]
+        .as_str()
+        .unwrap()
+        .to_owned();
+    let project = fixture
+        .state
+        .project_store
+        .get_project(&fixture.project_id)
+        .unwrap();
+    let masks = std::path::PathBuf::from(&project.path)
+        .join("training/datasets")
+        .join(dataset_id)
+        .join("masks");
+    std::fs::create_dir_all(&masks).unwrap();
+    std::fs::write(masks.join(format!("{hash}.png")), png_16x8()).unwrap();
+    let (status, body) = preview(&fixture, masked_body).await;
+    assert_eq!(status, StatusCode::OK, "{body}");
+    assert_eq!(
+        body["plan"]["mask"],
+        json!({"kind": "perSource", "count": 3})
+    );
+    let origins: Vec<&str> = body["masks"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|mask| mask["origin"]["kind"].as_str().unwrap())
+        .collect();
+    // Both dataset items share the fixture's bytes, so both carry the mask.
+    assert_eq!(
+        origins,
+        ["datasetSubjectMask", "datasetSubjectMask", "unmasked"]
+    );
+    assert_eq!(
+        body["maskWarnings"],
+        json!(["a.png is extracted unmasked: it is not a dataset item"])
+    );
+}
+
+/// AC3: creation presets round-trip every effective option; built-ins are the engine's presets and
+/// read-only; options carry the concept list with upstream's descriptions.
+#[tokio::test]
+async fn presets_round_trip_every_option_and_options_come_from_the_engine() {
+    let fixture = fixture().await;
+    let (status, options) = request(
+        fixture.app.clone(),
+        "GET",
+        "/api/v1/ref-mod-options",
+        Value::Null,
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK);
+    assert_eq!(options["concepts"].as_array().unwrap().len(), 6);
+    assert_eq!(options["concepts"][2]["id"], "pose_motion");
+    assert_eq!(
+        options["concepts"][2]["description"],
+        "a pose, dance, gesture, camera move"
+    );
+    assert_eq!(options["defaults"]["recipe"]["mode"], "encode");
+    assert_eq!(options["defaults"]["recipe"]["maxTokens"], 8192);
+    assert_eq!(options["bounds"]["shortEdge"]["step"], 64);
+    assert_eq!(options["bounds"]["maxTokens"]["max"], 65536);
+
+    let (status, presets) = request(
+        fixture.app.clone(),
+        "GET",
+        "/api/v1/ref-mod-presets",
+        Value::Null,
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK);
+    let ids: Vec<_> = presets
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|p| p["id"].as_str().unwrap())
+        .collect();
+    assert_eq!(
+        ids,
+        ["builtin_identity", "builtin_pooled", "builtin_refined"]
+    );
+    assert_eq!(presets[1]["recipe"]["mode"], "training");
+    assert_eq!(presets[1]["recipe"]["refineSteps"], 0);
+    assert_eq!(presets[2]["recipe"]["refineSteps"], 500);
+
+    // Every field off its default, saved and read back unchanged.
+    let recipe = json!({
+        "name": "", "description": "walk cycle", "conceptType": "pose_motion", "tags": ["gait"],
+        "mode": "training", "shortEdge": 768, "canvas": {"kind": "firstSource"}, "crop": "stretch",
+        "poolH": 8, "poolW": 12, "latentFrames": 7, "frameSnap": "none", "refineSteps": 250,
+        "refineLr": 0.05, "multiplier": 3, "maxTokens": 4096, "dedupThreshold": 0.1,
+        "backgroundRetention": 0.4,
+    });
+    let load = json!({"maxItems": 12, "maxFrames": 96, "maxEdge": 768, "gifFrames": "all"});
+    let (status, saved) = request(
+        fixture.app.clone(),
+        "POST",
+        "/api/v1/ref-mod-presets",
+        json!({"name": "Walk", "recipe": recipe, "load": load}),
+    )
+    .await;
+    assert_eq!(status, StatusCode::CREATED, "{saved}");
+    let id = saved["id"].as_str().unwrap().to_owned();
+    assert_eq!(saved["recipe"], recipe);
+    assert_eq!(saved["load"], load);
+    // Rename only; the recipe is untouched.
+    let (status, renamed) = request(
+        fixture.app.clone(),
+        "PATCH",
+        &format!("/api/v1/ref-mod-presets/{id}"),
+        json!({"name": "Walk cycle"}),
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK, "{renamed}");
+    let (_, listed) = request(
+        fixture.app.clone(),
+        "GET",
+        "/api/v1/ref-mod-presets",
+        Value::Null,
+    )
+    .await;
+    let stored = listed
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|p| p["id"] == id.as_str())
+        .unwrap()
+        .clone();
+    assert_eq!(stored["name"], "Walk cycle");
+    assert_eq!(stored["recipe"], recipe);
+    assert_eq!(stored["load"], load);
+    assert_eq!(stored["builtin"], false);
+    // One preset by id (built-in or saved), as MCP's get_ref_mod_preset reads it.
+    let (status, one) = request(
+        fixture.app.clone(),
+        "GET",
+        &format!("/api/v1/ref-mod-presets/{id}"),
+        Value::Null,
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK);
+    assert_eq!(one, stored);
+    let (status, builtin) = request(
+        fixture.app.clone(),
+        "GET",
+        "/api/v1/ref-mod-presets/builtin_refined",
+        Value::Null,
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK);
+    assert_eq!(builtin["recipe"]["refineSteps"], 500);
+    // The saved recipe queues exactly as stored (plus the RefMod name).
+    let mut named = recipe.clone();
+    named["name"] = json!("Walker");
+    let (status, job) = create_job(
+        &fixture,
+        json!({"inputs": [asset("img_a")], "recipe": named, "load": load}),
+    )
+    .await;
+    assert_eq!(status, StatusCode::CREATED, "{job}");
+    assert_eq!(job["payload"]["recipe"], named);
+    assert_eq!(job["payload"]["load"], load);
+    // Out-of-contract presets are refused; built-ins are read-only.
+    for body in [
+        json!({"name": "", "recipe": {}}),
+        json!({"name": "x", "recipe": {"poolH": 3}}),
+        json!({"name": "x", "load": {"maxFrames": 1}}),
+    ] {
+        let (status, _) = request(
+            fixture.app.clone(),
+            "POST",
+            "/api/v1/ref-mod-presets",
+            body.clone(),
+        )
+        .await;
+        assert_eq!(status, StatusCode::BAD_REQUEST, "{body}");
+    }
+    let (status, _) = request(
+        fixture.app.clone(),
+        "DELETE",
+        "/api/v1/ref-mod-presets/builtin_identity",
+        Value::Null,
+    )
+    .await;
+    assert_eq!(status, StatusCode::FORBIDDEN);
+    let (status, _) = request(
+        fixture.app.clone(),
+        "DELETE",
+        &format!("/api/v1/ref-mod-presets/{id}"),
+        Value::Null,
+    )
+    .await;
+    assert_eq!(status, StatusCode::NO_CONTENT);
+    let (status, _) = request(
+        fixture.app.clone(),
+        "DELETE",
+        &format!("/api/v1/ref-mod-presets/{id}"),
+        Value::Null,
+    )
+    .await;
+    assert_eq!(status, StatusCode::NOT_FOUND);
 }
 
 #[tokio::test]
@@ -316,7 +823,7 @@ async fn cancel_retry_and_duplicate_ride_the_shared_job_infrastructure() {
     let fixture = fixture().await;
     let (_, job) = create_job(
         &fixture,
-        json!({"sourceAssetIds": ["img_a"], "recipe": {"name": "Ada"}}),
+        json!({"inputs": [{"kind": "asset", "assetId": "img_a"}], "recipe": {"name": "Ada"}}),
     )
     .await;
     let job_id = job["id"].as_str().unwrap().to_owned();
@@ -368,7 +875,7 @@ async fn completion_registers_a_verified_entry_idempotently() {
     let fixture = fixture().await;
     let (_, job) = create_job(
         &fixture,
-        json!({"sourceAssetIds": ["img_a"], "recipe": {"name": "Ada", "tags": ["face"]}}),
+        json!({"inputs": [{"kind": "asset", "assetId": "img_a"}], "recipe": {"name": "Ada", "tags": ["face"]}}),
     )
     .await;
     let job_id = job["id"].as_str().unwrap();
@@ -399,8 +906,20 @@ async fn completion_registers_a_verified_entry_idempotently() {
     assert_eq!(entry["tokenCount"], 100);
     assert_eq!(entry["baseModel"], "minimax_h3_ref");
     assert_eq!(entry["artifactSha256"], sha.as_str());
+    // AC2/AC3: the full recipe, the concept's upstream description and the extractor's record of
+    // the actual geometry and tokens are catalogued.
+    assert_eq!(entry["mode"], "encode");
+    assert_eq!(
+        entry["conceptDescription"],
+        "a specific person/character — use mode=\"encode\" for this"
+    );
+    assert_eq!(entry["recipe"]["shortEdge"], 1024);
+    assert_eq!(entry["recipe"]["canvas"], json!({"kind": "firstSource"}));
+    assert_eq!(entry["extraction"]["latentShape"], json!([24, 1, 20, 20]));
+    assert_eq!(entry["extraction"]["tokens"], 100);
+    assert_eq!(entry["load"]["maxFrames"], 240);
     let provenance = &entry["provenance"];
-    assert_eq!(provenance["sourceAssets"][0]["assetId"], "img_a");
+    assert_eq!(provenance["sources"][0]["origin"]["assetId"], "img_a");
     assert_eq!(provenance["vae"]["repo"], "MiniMaxAI/MiniMax-H3");
     assert_eq!(provenance["engineRevision"], "e".repeat(40));
     assert_eq!(provenance["backend"], "mlx");
@@ -428,7 +947,7 @@ async fn a_missing_or_tampered_artifact_registers_nothing() {
     let fixture = fixture().await;
     let (_, job) = create_job(
         &fixture,
-        json!({"sourceAssetIds": ["img_a"], "recipe": {"name": "Ada"}}),
+        json!({"inputs": [{"kind": "asset", "assetId": "img_a"}], "recipe": {"name": "Ada"}}),
     )
     .await;
     let job_id = job["id"].as_str().unwrap();
@@ -470,7 +989,7 @@ async fn delete_removes_the_entry_and_its_artifact() {
     let fixture = fixture().await;
     let (_, job) = create_job(
         &fixture,
-        json!({"sourceAssetIds": ["img_a"], "recipe": {"name": "Ada"}}),
+        json!({"inputs": [{"kind": "asset", "assetId": "img_a"}], "recipe": {"name": "Ada"}}),
     )
     .await;
     let ref_mod_id = job["payload"]["refModId"].as_str().unwrap().to_owned();
@@ -507,7 +1026,7 @@ async fn delete_removes_the_entry_and_its_artifact() {
 async fn registered_ref_mod(fixture: &Fixture, bytes: &[u8]) -> String {
     let (_, job) = create_job(
         fixture,
-        json!({"sourceAssetIds": ["img_a"], "recipe": {"name": "Ada"}}),
+        json!({"inputs": [{"kind": "asset", "assetId": "img_a"}], "recipe": {"name": "Ada"}}),
     )
     .await;
     let ref_mod_id = job["payload"]["refModId"].as_str().unwrap().to_owned();
@@ -629,7 +1148,7 @@ async fn ref_mod_creation_is_refused_up_front_without_a_linked_engine() {
     *fixture.state.test_hooks.refmod_engine_override.lock() = unavailable_engine();
     let (status, error) = create_job(
         &fixture,
-        json!({"sourceAssetIds": ["img_a"], "recipe": {"name": "Ada"}}),
+        json!({"inputs": [{"kind": "asset", "assetId": "img_a"}], "recipe": {"name": "Ada"}}),
     )
     .await;
     assert_eq!(status, StatusCode::SERVICE_UNAVAILABLE, "{error}");
@@ -649,7 +1168,7 @@ async fn the_raw_queue_route_refuses_ref_mod_create() {
             "type": "ref_mod_create",
             "projectId": fixture.project_id,
             "requestedGpu": "auto",
-            "payload": {"refModId": "refmod_existing", "sourceAssetIds": ["img_a"]}
+            "payload": {"refModId": "refmod_existing", "inputs": [{"kind": "asset", "assetId": "img_a"}]}
         }),
     )
     .await;
@@ -662,7 +1181,7 @@ async fn ref_mod_create_replays_refuse_payload_changes_and_an_unlinked_engine() 
     let fixture = fixture().await;
     let (_, job) = create_job(
         &fixture,
-        json!({"sourceAssetIds": ["img_a"], "recipe": {"name": "Ada"}}),
+        json!({"inputs": [{"kind": "asset", "assetId": "img_a"}], "recipe": {"name": "Ada"}}),
     )
     .await;
     let job_id = job["id"].as_str().unwrap().to_owned();
@@ -676,7 +1195,7 @@ async fn ref_mod_create_replays_refuse_payload_changes_and_an_unlinked_engine() 
     for action in ["retry", "duplicate"] {
         for changes in [
             json!({"refModId": "refmod_victim"}),
-            json!({"sourceAssetIds": ["img_b"]}),
+            json!({"inputs": [{"kind": "asset", "assetId": "img_b"}]}),
             json!({"recipe": {"name": "Other"}}),
         ] {
             let (status, error) = request(
@@ -814,7 +1333,7 @@ async fn the_startup_sweep_keeps_catalogued_and_owned_refmods() {
     let catalogued = registered_ref_mod(&fixture, b"RMOD-latent").await;
     let (_, queued) = create_job(
         &fixture,
-        json!({"sourceAssetIds": ["img_a"], "recipe": {"name": "Queued"}}),
+        json!({"inputs": [{"kind": "asset", "assetId": "img_a"}], "recipe": {"name": "Queued"}}),
     )
     .await;
     let owned = queued["payload"]["refModId"].as_str().unwrap().to_owned();

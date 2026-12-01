@@ -1,30 +1,73 @@
-//! SW-6056 B2: the worker RefMod engine's pure seams — VAE resolution, the engine request and
-//! recipe, progress and error mapping, the extraction plan and memory admission. No VAE is loaded
-//! and no model runs.
+//! SW-6056 B2 / SW-6057: the worker RefMod engine's pure seams — VAE resolution, the engine request
+//! over decoded media, progress and error mapping, and memory admission for stills and video clips.
+//! No VAE is loaded and no model runs.
 
 use super::*;
-use sceneworks_core::refmod::{RefModExtractSource, RefModRecipe, RefModVaeIdentity};
+use gen_core::refmod::{RefModMaskLayout, RefModPlanInput, RefModSourceInfo};
+use sceneworks_core::refmod::{
+    plan_refmod, RefModExtractSource, RefModMediaGeometry, RefModProbe, RefModRecipe,
+    RefModSourceFormat, RefModSourceOrigin, RefModVaeIdentity,
+};
 use serde_json::json;
 
-fn request(
-    sources: &[(&str, u32, u32)],
-    vae_snapshot_dir: Option<PathBuf>,
-) -> RefModExtractRequest {
-    RefModExtractRequest {
-        sources: sources
-            .iter()
-            .map(|&(asset_id, width, height)| RefModExtractSource {
-                asset_id: asset_id.to_owned(),
-                path: PathBuf::from(format!("/project/{asset_id}.png")),
-                sha256: "0".repeat(64),
+/// `(label, width, height, frames)`; `frames > 1` is a video probed at that decoded geometry.
+fn probed(label: &str, width: u32, height: u32, frames: usize) -> RefModExtractSource {
+    let video = frames > 1;
+    let info = RefModSourceInfo {
+        label: label.to_owned(),
+        kind: if video {
+            RefModMediaKind::Video
+        } else {
+            RefModMediaKind::Image
+        },
+        width,
+        height,
+        frames,
+        fps: video.then_some(24.0),
+    };
+    RefModExtractSource {
+        label: label.to_owned(),
+        origin: RefModSourceOrigin::Asset {
+            asset_id: label.to_owned(),
+        },
+        path: PathBuf::from(format!("/project/{label}")),
+        sha256: "0".repeat(64),
+        format: if video {
+            RefModSourceFormat::Video
+        } else {
+            RefModSourceFormat::Image
+        },
+        probe: RefModProbe {
+            original: RefModMediaGeometry {
                 width,
                 height,
-            })
-            .collect(),
-        recipe: RefModRecipe {
-            name: "Ada".to_owned(),
-            ..RefModRecipe::identity_preset()
+                frames,
+                fps: info.fps,
+            },
+            frames_estimated: video,
+            frame_indices: (0..frames).collect(),
+            decode_width: width,
+            decode_height: height,
+            info,
         },
+    }
+}
+
+fn request_with(
+    sources: Vec<RefModExtractSource>,
+    recipe: RefModRecipe,
+    vae_snapshot_dir: Option<PathBuf>,
+) -> RefModExtractRequest {
+    let inputs: Vec<RefModPlanInput> = sources
+        .iter()
+        .map(|source| RefModPlanInput::Media(source.probe.info.clone()))
+        .collect();
+    let plan = plan_refmod(&inputs, RefModMaskLayout::None, &recipe).unwrap();
+    RefModExtractRequest {
+        sources,
+        mask: None,
+        recipe,
+        plan,
         vae: RefModVaeIdentity {
             repo: "MiniMaxAI/MiniMax-H3".to_owned(),
             revision: "939557dc".to_owned(),
@@ -32,6 +75,28 @@ fn request(
         vae_snapshot_dir,
         backend: "mlx".to_owned(),
         provenance: json!({}),
+    }
+}
+
+fn request(
+    sources: &[(&str, u32, u32)],
+    vae_snapshot_dir: Option<PathBuf>,
+) -> RefModExtractRequest {
+    request_with(
+        sources
+            .iter()
+            .map(|&(label, width, height)| probed(label, width, height, 1))
+            .collect(),
+        RefModRecipe::identity("Ada"),
+        vae_snapshot_dir,
+    )
+}
+
+fn image(width: u32, height: u32, tag: u8) -> gen_core::Image {
+    gen_core::Image {
+        width,
+        height,
+        pixels: vec![tag; (width * height * 3) as usize],
     }
 }
 
@@ -53,31 +118,83 @@ fn the_vae_root_is_the_admitted_revision_with_its_vae_config() {
     assert_eq!(refmod_vae_root(&without_vae).unwrap(), snapshot.path());
 }
 
+/// The engine request over decoded media keeps the source order, labels, masks and recipe, and
+/// the engine's own plan over the decoded frames is the plan the job was admitted with.
 #[test]
-fn the_engine_request_keeps_source_order_labels_and_the_mapped_recipe() {
-    let request = request(&[("asset_b", 2, 2), ("asset_a", 2, 2)], None);
-    let image = |tag: u8| gen_core::Image {
-        width: 2,
-        height: 2,
-        pixels: vec![tag; 12],
+fn the_engine_request_over_decoded_media_replans_to_the_admitted_geometry() {
+    let recipe = RefModRecipe {
+        multiplier: 2,
+        background_retention: 0.25,
+        ..RefModRecipe::identity("Ada")
     };
-    let recipe = sceneworks_core::refmod::engine_recipe(&request.recipe).unwrap();
-    let cancel = gen_core::CancelFlag::default();
-    let engine = engine_extract_request(
-        &request,
-        vec![image(1), image(2)],
+    let mut request = request_with(
+        vec![
+            probed("still.png", 640, 480, 1),
+            probed("walk.mp4", 320, 240, 40),
+        ],
         recipe.clone(),
-        cancel.clone(),
+        None,
     );
+    request.plan = plan_refmod(
+        &request
+            .sources
+            .iter()
+            .map(|source| RefModPlanInput::Media(source.probe.info.clone()))
+            .collect::<Vec<_>>(),
+        RefModMaskLayout::Broadcast,
+        &recipe,
+    )
+    .unwrap();
+    let mask = gen_core::refmod::RefModMask {
+        width: 4,
+        height: 4,
+        values: vec![1.0; 16],
+    };
+    let media = RefModDecodedMedia {
+        sources: vec![
+            gen_core::refmod::RefModSource::image("still.png", image(640, 480, 1)),
+            gen_core::refmod::RefModSource::video(
+                "walk.mp4",
+                (0..40).map(|frame| image(320, 240, frame as u8)).collect(),
+                24.0,
+            ),
+        ],
+        mask: Some(gen_core::refmod::RefModMaskInput::Broadcast(mask.clone())),
+    };
+    let cancel = gen_core::CancelFlag::default();
+    let (engine, plan) = planned_engine_request(&request, media, cancel.clone()).unwrap();
     let labels: Vec<&str> = engine.sources.iter().map(|s| s.label.as_str()).collect();
-    assert_eq!(labels, ["asset_b", "asset_a"]);
-    assert_eq!(engine.sources[0].frames()[0].pixels[0], 1);
-    assert_eq!(engine.sources[1].frames()[0].pixels[0], 2);
-    assert!(engine.mask.is_none());
+    assert_eq!(labels, ["still.png", "walk.mp4"]);
+    assert_eq!(engine.sources[1].frames().len(), 40);
+    assert_eq!(
+        engine.mask,
+        Some(gen_core::refmod::RefModMaskInput::Broadcast(mask))
+    );
     assert_eq!(engine.recipe, recipe);
+    assert_eq!(plan.latent_shape, request.plan.latent_shape);
+    assert_eq!(plan.estimated_tokens, request.plan.estimated_tokens);
+    assert_eq!(plan.tags, request.plan.tags);
+    for (decoded, admitted) in plan.sources.iter().zip(&request.plan.sources) {
+        assert_eq!(decoded.frame_indices, admitted.frame_indices);
+        assert_eq!(decoded.crop, admitted.crop);
+        assert_eq!(
+            (decoded.pixel_width, decoded.pixel_height),
+            (admitted.pixel_width, admitted.pixel_height)
+        );
+        assert_eq!(decoded.stored_latent, admitted.stored_latent);
+    }
     // The hooks' cancel flag is the one the provider polls.
     cancel.cancel();
     assert!(engine.cancel.is_cancelled());
+    // A decode that lost a source is refused before the engine sees it.
+    let short = RefModDecodedMedia {
+        sources: vec![gen_core::refmod::RefModSource::image(
+            "still.png",
+            image(640, 480, 1),
+        )],
+        mask: None,
+    };
+    assert!(planned_engine_request(&request, short, gen_core::CancelFlag::default()).is_err());
 }
 
 #[test]
@@ -91,7 +208,7 @@ fn provider_progress_and_errors_map_onto_the_job() {
     )
     .expect("a finished source moves the job");
     assert!((fraction - 0.475).abs() < 1e-6, "{fraction}");
-    assert_eq!(message, "Encoded image 1 of 2.");
+    assert_eq!(message, "Encoded source 1 of 2.");
     let (done, _) = progress_report(
         &gen_core::Progress::Step {
             current: 2,
@@ -118,18 +235,23 @@ fn provider_progress_and_errors_map_onto_the_job() {
 
 #[test]
 fn the_plan_puts_every_still_on_the_shared_encode_canvas() {
-    let pixels = planned_source_pixels(&request(
+    let planned = planned_encodes(&request(
         &[("a", 4000, 3000), ("b", 1200, 1600), ("c", 640, 640)],
         None,
-    ))
-    .unwrap();
-    assert_eq!(pixels.len(), 3);
-    assert!(pixels.iter().all(|p| *p == pixels[0]), "{pixels:?}");
-    let [width, height] = pixels[0];
-    assert_eq!(width.min(height), 1024, "{pixels:?}");
+    ));
+    assert_eq!(planned.len(), 3);
+    assert!(planned.iter().all(|p| *p == planned[0]), "{planned:?}");
+    let PlannedEncode {
+        width,
+        height,
+        frames,
+        ..
+    } = planned[0];
+    assert_eq!(frames, 1);
+    assert_eq!(width.min(height), 1024, "{planned:?}");
     assert!(
         width.is_multiple_of(32) && height.is_multiple_of(32),
-        "{pixels:?}"
+        "{planned:?}"
     );
 }
 
@@ -142,6 +264,76 @@ fn the_encode_working_set_grows_with_the_planned_sources() {
     assert!(one_small > 0);
     assert!(one_large > one_small, "{one_large} vs {one_small}");
     assert!(three_large >= one_large, "{three_large} vs {one_large}");
+}
+
+/// A video is priced as one 17-frame encoder clip at its planned size — more than a still at the
+/// same size, independent of the clip's length (the extractor streams clips), and growing with
+/// area past the envelope canvas.
+#[test]
+fn a_video_source_is_priced_as_one_encoder_clip() {
+    let facts = gen_core::h3_conditioning_memory::H3ConditioningMemoryFacts::default();
+    let still = encode_workspace_bytes(&[[1024, 576]], &facts).unwrap();
+    let clip = clip_workspace_bytes(1024, 576, &facts).unwrap();
+    assert!(clip > still, "{clip} vs {still}");
+    let larger = clip_workspace_bytes(2048, 1152, &facts).unwrap();
+    assert!(larger > clip, "{larger} vs {clip}");
+    let encode = |frames: usize| PlannedEncode {
+        width: 1024,
+        height: 576,
+        frames,
+        encoded_latent: [1, 36, 64],
+    };
+    let short = planned_encode_bytes(&[encode(17)], &facts).unwrap();
+    let long = planned_encode_bytes(&[encode(400)], &facts).unwrap();
+    assert_eq!(short, long, "one clip is live whatever the clip's length");
+    assert_eq!(short, clip);
+    let mixed = planned_encode_bytes(&[encode(1), encode(17)], &facts).unwrap();
+    assert_eq!(mixed, clip.max(still));
+}
+
+/// Host bytes count every decoded frame at its decode size, one prepared clip, masks and the
+/// training-mode refinement state.
+#[test]
+fn host_bytes_price_decoded_frames_masks_and_refinement() {
+    let encode = request(&[("a", 1024, 1024)], None);
+    let still_bytes = extraction_host_bytes(&encode);
+    assert!(still_bytes >= 1024 * 1024 * 3 * 2, "{still_bytes}");
+    let video = request_with(
+        vec![probed("walk.mp4", 640, 360, 240)],
+        RefModRecipe::identity("Ada"),
+        None,
+    );
+    let video_bytes = extraction_host_bytes(&video);
+    assert!(video_bytes >= 240 * 640 * 360 * 3, "{video_bytes}");
+    // Refinement holds the full encode latent and its optimizer state on the host.
+    let refined = request_with(
+        vec![probed("a.png", 1024, 1024, 1)],
+        RefModRecipe::refined("Ada"),
+        None,
+    );
+    let pooled = request_with(
+        vec![probed("a.png", 1024, 1024, 1)],
+        RefModRecipe::pooled("Ada"),
+        None,
+    );
+    assert!(extraction_host_bytes(&refined) > extraction_host_bytes(&pooled));
+    // Masks add their weights.
+    let mut masked = request(&[("a", 1024, 1024)], None);
+    masked.mask = Some(sceneworks_core::refmod::RefModExtractMask {
+        spec: sceneworks_core::refmod::RefModMaskSpec::Broadcast {
+            asset_id: "m".to_owned(),
+        },
+        images: vec![sceneworks_core::refmod::RefModExtractMaskImage {
+            origin: sceneworks_core::refmod::RefModMaskOrigin::Asset {
+                asset_id: "m".to_owned(),
+            },
+            path: Some(PathBuf::from("/m.png")),
+            sha256: None,
+            width: 512,
+            height: 512,
+        }],
+    });
+    assert!(extraction_host_bytes(&masked) >= still_bytes + 512 * 512 * 4);
 }
 
 #[test]
@@ -179,17 +371,14 @@ fn the_worker_engine_validates_through_the_shared_reader() {
 }
 
 #[test]
-fn decoded_sources_are_priced_in_the_pool_they_occupy() {
-    // 64 x 12 MP stills decode to ~2.1 GB of RGB8 before any resize.
-    let sources: Vec<(&str, u32, u32)> = (0..64).map(|_| ("a", 4000, 3000)).collect();
-    let decoded = decoded_source_bytes(&request(&sources, None));
-    assert_eq!(decoded, 64 * 4000 * 3000 * 3);
-    // Unified memory: one pool, so the decoded sources add to the device demand.
+fn host_bytes_are_priced_in_the_pool_they_occupy() {
+    let decoded = 64 * 4000 * 3000 * 3;
+    // Unified memory: one pool, so the host-side bytes add to the device demand.
     assert_eq!(
         extraction_demand(1_000, decoded, true),
         (1_000 + decoded, 0)
     );
-    // Discrete GPU: the decoded sources are host RAM, checked on their own.
+    // Discrete GPU: the host-side bytes are host RAM, checked on their own.
     assert_eq!(extraction_demand(1_000, decoded, false), (1_000, decoded));
     host_admission_decision(decoded, Some(decoded)).expect("exactly enough host RAM fits");
     let message = host_admission_decision(decoded, Some(decoded / 2)).unwrap_err();
