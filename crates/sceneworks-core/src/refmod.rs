@@ -19,6 +19,7 @@
 //! * the narrow [`engine::RefModEngine`] seam through which SceneWorks reaches the inference
 //!   implementation.
 
+pub mod compose;
 pub mod engine;
 pub mod probe;
 pub mod publish;
@@ -52,8 +53,10 @@ pub use recipe::{
 /// The request-side rules (selection shape, strength range, `limits.maxRefMods`) are shared with
 /// the browser/MCP validation in `sceneworks-options`.
 pub use sceneworks_options::ref_mods::{
-    contributing_ref_mod_count, max_ref_mods, ref_mod_contributes, ref_mod_limit_error,
-    ref_mod_selections_error, RefModSelection, DEFAULT_REF_MOD_STRENGTH, MAX_VIDEO_REF_MODS,
+    contributing_ref_mod_count, is_artifact_sha256, max_ref_mods, raw_ref_mod_composition_error,
+    ref_mod_composition_limit_error, ref_mod_contributes, ref_mod_limit_error,
+    ref_mod_row_contributes, ref_mod_selections_error, RefModSelection, DEFAULT_REF_MOD_STRENGTH,
+    MAX_VIDEO_REF_MODS, REF_MOD_COMPOSITION_FIELD,
 };
 pub use sources::{
     plan_refmod, plan_refmod_inputs, refmod_masks_for_plan, resolve_dataset_subject_masks,

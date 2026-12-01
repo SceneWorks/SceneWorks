@@ -57,6 +57,9 @@ import { loadStudioSettings } from "../hooks/useStudioSettings.js";
 
 import { stepsMenuFromModel } from "../samplerOptions.js";
 import { minStepsForModel, normalizeRefModSelections, referenceCaps } from "../videoModelLimits.js";
+import { applyPromptHint, normalizeRefModComposition } from "../refModComposition.js";
+import { RefModCompositionPanel } from "../components/RefModCompositionPanel.jsx";
+import { useRefModCompositionPreview } from "../hooks/useRefModCompositionPreview.js";
 import {
   isMinimaxH3CatalogModel,
   MINIMAX_H3_CONTINUATION_DEFAULT_ANCHOR_FRAMES,
@@ -121,6 +124,7 @@ export function VideoStudio() {
     modelCatalogStatus = "ready",
     macCapabilities = DEFAULT_MAC_CAPABILITIES,
     preferencesHydrated,
+    token,
   } = useAppContext();
   // Prompt-refinement model catalog entry (sc-5605) — drives the "download the
   // refinement model" affordance in RefinePromptControl when Refine fails because the
@@ -388,6 +392,11 @@ export function VideoStudio() {
   // picker (never the LoRA picker). Held, persisted and replayed like the reference lists above.
   const [refModSelections, setRefModSelections] = useState(
     normalizeRefModSelections(saved.refModIds),
+  );
+  // SW-6059: the request-level RefMod composition (retention, A/B axes, scramble seed, step
+  // curve) as edited; `normalizeRefModComposition` of it is what is sent, saved and replayed.
+  const [refModComposition, setRefModComposition] = useState(() =>
+    normalizeRefModComposition(saved.refModComposition),
   );
   // SW-6060: a MiniMax-H3 continuation's guide length (`advanced.motionAnchorFrames`) and whether
   // its overlap is trimmed from the output (`advanced.trimOverlap`). Persisted and replayed.
@@ -724,6 +733,7 @@ export function VideoStudio() {
   setReferenceAssetIds,
   setReferenceAudioAssetIds,
   setRefModSelections,
+  setRefModComposition,
   setH3AnchorFrames,
   setH3TrimOverlap,
   setReferenceClipAssetId,
@@ -849,6 +859,10 @@ export function VideoStudio() {
   referenceAssetIds,
   referenceAudioAssetIds,
   refModSelections,
+  setRefModSelections,
+  refModComposition,
+  setRefModComposition,
+  showRefMods: referenceCaps(selectedModel).refMods > 0,
   h3AnchorFrames,
   h3TrimOverlap,
   sourceClipAssetIds,
@@ -995,6 +1009,9 @@ export function VideoStudio() {
   // references above.
   const showRefMods = refCaps.refMods > 0;
   const outgoingRefModIds = showRefMods ? refModSelections : [];
+  // SW-6059: the composition rides only with RefMods on a model that takes them.
+  const outgoingRefModComposition =
+    showRefMods && outgoingRefModIds.length ? normalizeRefModComposition(refModComposition) : null;
   // The keyframes and continuation guide this request carries, by the same predicates the payload
   // builder uses, so the composition gate below judges exactly what is sent.
   const outgoingFirstFrame =
@@ -1033,10 +1050,42 @@ export function VideoStudio() {
         h3ContinuationAdvanced ?? {},
       )
     : null;
+  // SW-6059: the engine-resolved preview of the draft composition (blocks, token totals, curve
+  // samples, prompt hint). The draft carries the canvas and native references so the total
+  // includes them; the API prices everything with the engine.
+  // Not memoized: the preview hook keys on the draft's JSON, so a fresh object with the same
+  // content never re-resolves.
+  const refModCompositionDraft = outgoingRefModIds.length
+    ? {
+        projectId: activeProject?.id,
+        model,
+        mode,
+        width: canvasWidth,
+        height: canvasHeight,
+        duration,
+        fps,
+        referenceAssetIds: outgoingReferenceAssetIds,
+        sourceClipAssetIds: showReferenceClips ? sourceClipAssetIds : [],
+        refModIds: outgoingRefModIds,
+        ...(outgoingRefModComposition ? { refModComposition: outgoingRefModComposition } : {}),
+      }
+    : null;
+  const refModCompositionPreview = useRefModCompositionPreview({
+    token,
+    draft: refModCompositionDraft,
+    enabled: showRefMods,
+  });
   const refModBlockMessage =
     outgoingRefModIds.length > refCaps.refMods
       ? `${selectedModel?.name ?? "This model"} takes up to ${refCaps.refMods} RefMods — remove ${outgoingRefModIds.length - refCaps.refMods}.`
-      : h3CompositionMessage;
+      : h3CompositionMessage ??
+        (showRefMods && refModCompositionPreview.status === "error"
+          ? `RefMod composition: ${refModCompositionPreview.error}`
+          : null);
+  const applyRefModPromptHint = useCallback(
+    (hint) => setPrompt((current) => applyPromptHint(current, hint)),
+    [],
+  );
   // SW-6060: "Continue clip" on a clip a MiniMax-H3 entry rendered — Extend on that same entry
   // (and therefore the same checkpoint), with the clip as the source.
   const continueH3Clip = useCallback((asset) => {
@@ -1261,6 +1310,7 @@ export function VideoStudio() {
   outgoingReferenceAssetIds,
   outgoingReferenceAudioAssetIds,
   outgoingRefModIds,
+  outgoingRefModComposition,
   h3Keyframes,
   h3Continuing,
   h3ContinuationAdvanced,
@@ -1493,6 +1543,16 @@ export function VideoStudio() {
             }
             refModSelections={refModSelections}
             setRefModSelections={setRefModSelections}
+            refModComposer={
+              <RefModCompositionPanel
+                composition={refModComposition}
+                onApplyPromptHint={applyRefModPromptHint}
+                onCompositionChange={setRefModComposition}
+                onSelectionsChange={setRefModSelections}
+                preview={refModCompositionPreview}
+                selections={refModSelections}
+              />
+            }
             scail2MultiReferenceEnabled={scail2MultiReferenceEnabled}
             scail2ReferenceOverflow={scail2ReferenceOverflow}
             createPersonDetectionJob={createPersonDetectionJob}

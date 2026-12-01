@@ -255,7 +255,7 @@ impl SceneWorksMcp {
     }
 }
 
-/// One RefMod selection on a video submission (SW-6056).
+/// One RefMod selection on a video submission (SW-6056, SW-6059).
 #[derive(Debug, Clone, serde::Deserialize, schemars::JsonSchema)]
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
 pub struct RefModSelectionArg {
@@ -263,6 +263,31 @@ pub struct RefModSelectionArg {
     pub id: String,
     #[schemars(description = "0..1, default 1.0; 0 removes this RefMod's contribution.")]
     pub strength: Option<f64>,
+    /// SW-6059: the engine's per-RefMod options object, passed to the API unchanged (it is typed
+    /// and validated there by the engine's own `RefModEntryOptions`).
+    #[schemars(
+        description = "Optional per-RefMod composition: {\"copies\": 1..10 (each copy repeats the RefMod's full token count), \"axis\": {\"axis\": axis id from refModComposition.axes, \"side\": \"a\" (selected by a negative axis value) or \"b\" (positive)}, \"frameCurve\": reference-frame curve over a video RefMod's latent frames — {\"type\":\"envelope\",\"direction\": constant|concept_at_start|concept_at_middle|concept_at_end|concept_at_ends, \"shape\": linear|ease|sigmoid|tanh|quadratic|cubic|exponential|stair|elastic|bump|dip, \"value\": 0..1} or {\"type\":\"controlPoints\",\"points\":[[x,y],...]} or {\"type\":\"perFrame\",\"values\":[one per latent frame]}}. Omit for one copy, no axis and a flat curve."
+    )]
+    pub options: Option<Map<String, Value>>,
+    /// SW-6059: pin the exact RefMod file (from a saved request's record).
+    #[schemars(
+        description = "Optional SHA-256 of the RefMod file to render (artifactSha256 from list_ref_mods or a previous job). The job is refused if the RefMod's file no longer matches; omit to use its current file (the API records the pin on the job)."
+    )]
+    pub artifact_sha256: Option<String>,
+}
+
+impl RefModSelectionArg {
+    /// The shared typed selection this argument names (an omitted strength is the API's default).
+    fn selection(&self) -> sceneworks_core::refmod::RefModSelection {
+        sceneworks_core::refmod::RefModSelection {
+            id: self.id.clone(),
+            strength: self
+                .strength
+                .unwrap_or(sceneworks_core::refmod::DEFAULT_REF_MOD_STRENGTH),
+            options: self.options.clone(),
+            artifact_sha256: self.artifact_sha256.clone(),
+        }
+    }
 }
 
 /// `create_ref_mod` / `preview_ref_mod` arguments (SW-6056, SW-6057): the API's creation request.
@@ -650,6 +675,12 @@ pub struct SubmitVideoJobArgs {
         description = "Saved RefMods to condition a MiniMax-H3 render on: [{id, strength}] with ids from list_ref_mods and strength 0..1 (default 1; 0 removes that RefMod's contribution). Both MiniMax-H3 (minimax_h3: generate and extend) and MiniMax-H3 References (minimax_h3_ref: reference and extend) accept them and keep their own checkpoint; every other model rejects a non-empty list. A RefMod does not stand in for the image or video an audio reference must be paired with."
     )]
     pub ref_mod_ids: Option<Vec<RefModSelectionArg>>,
+    /// SW-6059. The request-level RefMod composition, passed to the API unchanged (typed and
+    /// resolved there by the engine).
+    #[schemars(
+        description = "Optional MiniMax-H3 RefMod composition: {\"retention\": 0..1 master strength multiplied into every RefMod (or fully_preserved=1, partially_preserved=0.7, attribute_transfer=0.4, weak_reference=0.15), \"axes\": [{\"id\", \"value\": -1..1}] signed A/B axes the RefMods' options.axis refer to (negative selects side a, positive side b, the magnitude scales strength, 0 selects neither), \"scrambleSeed\": 0..2147483647 deterministically shuffles the expanded RefMods and keeps a seeded subset (-1 or omit = off), \"stepCurve\": {\"direction\", \"shape\", \"value\"} re-mixes every condition latent per denoising step}. Only the MiniMax-H3 entries accept it."
+    )]
+    pub ref_mod_composition: Option<Map<String, Value>>,
     /// SW-6060. MiniMax-H3 continuation guide length, carried in `advanced.motionAnchorFrames`.
     #[schemars(
         description = "MiniMax-H3 extend: how many of the source clip's last frames (and their audio) guide the continuation — 1, or 5, 22, 39, 56, … (17k + 5). Default 22."
@@ -1999,17 +2030,16 @@ pub(crate) fn video_job_body(args: &SubmitVideoJobArgs) -> Result<Value, String>
                     count(&args.reference_asset_ids),
                     count(&args.source_clip_asset_ids),
                     count(&args.reference_audio_asset_ids),
-                    // Only RefMods the engine keeps (strength > 0) are references.
+                    // Only RefMods the engine keeps (strength > 0, on the axis side the
+                    // composition selects, with a non-zero retention) are references.
                     args.ref_mod_ids.as_deref().map_or(0, |ids| {
-                        ids.iter()
-                            .filter(|selection| {
-                                sceneworks_core::refmod::ref_mod_contributes(
-                                    selection.strength.unwrap_or(
-                                        sceneworks_core::refmod::DEFAULT_REF_MOD_STRENGTH,
-                                    ),
-                                )
-                            })
-                            .count()
+                        let composition = args.ref_mod_composition.clone().map(Value::Object);
+                        sceneworks_core::refmod::contributing_ref_mod_count(
+                            &ids.iter()
+                                .map(RefModSelectionArg::selection)
+                                .collect::<Vec<_>>(),
+                            composition.as_ref(),
+                        )
                     }),
                 ) != ReferenceSetVerdict::Conditionable
             {
@@ -2213,6 +2243,7 @@ pub(crate) fn video_job_body(args: &SubmitVideoJobArgs) -> Result<Value, String>
             args.reference_audio_asset_ids.as_ref().map(|v| json!(v)),
         ),
         // SW-6056: `{id, strength}` objects; an omitted strength stays omitted (the API's 1.0).
+        // SW-6059: the per-RefMod `options` and an `artifactSha256` pin ride along unchanged.
         (
             "refModIds",
             args.ref_mod_ids.as_ref().map(|selections| {
@@ -2224,11 +2255,22 @@ pub(crate) fn video_job_body(args: &SubmitVideoJobArgs) -> Result<Value, String>
                             if let Some(strength) = selection.strength {
                                 entry["strength"] = json!(strength);
                             }
+                            if let Some(options) = &selection.options {
+                                entry["options"] = Value::Object(options.clone());
+                            }
+                            if let Some(sha) = &selection.artifact_sha256 {
+                                entry["artifactSha256"] = json!(sha);
+                            }
                             entry
                         })
                         .collect(),
                 )
             }),
+        ),
+        // SW-6059: the request-level composition, unchanged.
+        (
+            "refModComposition",
+            args.ref_mod_composition.clone().map(Value::Object),
         ),
         (
             "referenceClipAssetId",
@@ -3892,6 +3934,72 @@ mod tests {
             "projectId": "p", "prompt": "rain", "refModIds": [{"id": "x", "weight": 1}]
         }))
         .is_err());
+    }
+
+    /// SW-6059: every case of the shared composition table reaches the API body with each RefMod's
+    /// `options`, its pin and the request-level `refModComposition` exactly as authored — the tool
+    /// never re-shapes them (the API types them with the engine) — and a case whose rows all
+    /// contribute nothing is no reference set.
+    #[test]
+    fn video_job_body_carries_ref_mod_composition_unchanged() {
+        let table: Value = serde_json::from_str(include_str!(
+            "../../sceneworks-options/tests/fixtures/ref_mod_composition_cases.json"
+        ))
+        .unwrap();
+        for case in table["cases"].as_array().unwrap() {
+            let name = case["name"].as_str().unwrap();
+            let mut input = json!({
+                "projectId": "p", "prompt": "rain", "model": "minimax_h3_ref", "mode": "reference",
+                "refModIds": case["refModIds"],
+            });
+            if let Some(composition) = case.get("refModComposition") {
+                input["refModComposition"] = composition.clone();
+            }
+            let parsed = serde_json::from_value::<SubmitVideoJobArgs>(input);
+            if case["expect"]["shapeOk"] != json!(true) {
+                assert!(
+                    parsed.is_err(),
+                    "{name}: a malformed shape is refused by the tool schema"
+                );
+                continue;
+            }
+            let body =
+                video_job_body(&parsed.unwrap()).unwrap_or_else(|error| panic!("{name}: {error}"));
+            // Same selections (a strength authored as `1` arrives as the f64 `1.0`).
+            let typed = |value: &Value| {
+                serde_json::from_value::<Vec<sceneworks_core::refmod::RefModSelection>>(
+                    value.clone(),
+                )
+                .unwrap()
+            };
+            assert_eq!(
+                typed(&body["refModIds"]),
+                typed(&case["refModIds"]),
+                "{name}"
+            );
+            for (sent, authored) in body["refModIds"]
+                .as_array()
+                .unwrap()
+                .iter()
+                .zip(case["refModIds"].as_array().unwrap())
+            {
+                assert_eq!(sent.get("options"), authored.get("options"), "{name}");
+            }
+            assert_eq!(
+                body.get("refModComposition"),
+                case.get("refModComposition"),
+                "{name}"
+            );
+        }
+        let pinned: SubmitVideoJobArgs = serde_json::from_value(json!({
+            "projectId": "p", "prompt": "rain", "model": "minimax_h3_ref", "mode": "reference",
+            "refModIds": [{"id": "refmod_a", "artifactSha256": "ab".repeat(32)}]
+        }))
+        .unwrap();
+        assert_eq!(
+            video_job_body(&pinned).unwrap()["refModIds"][0]["artifactSha256"],
+            json!("ab".repeat(32))
+        );
     }
 
     #[test]

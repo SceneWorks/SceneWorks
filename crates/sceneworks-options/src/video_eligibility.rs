@@ -172,6 +172,12 @@ fn well_formed_carriers(payload: &JsonObject) -> bool {
             return false;
         }
     }
+    if !matches!(
+        payload.get(crate::ref_mods::REF_MOD_COMPOSITION_FIELD),
+        None | Some(Value::Null) | Some(Value::Object(_))
+    ) {
+        return false;
+    }
     let Some(advanced) = payload.get("advanced").filter(|value| !value.is_null()) else {
         return true;
     };
@@ -472,9 +478,14 @@ pub const REF_MOD_ROUTE_MODELS: &[&str] = &[
     crate::h3_composition::MINIMAX_H3_REFERENCE_MODEL,
 ];
 
-/// Whether `route_model` may claim this payload's `refModIds` (absent or empty always may).
+/// Whether `route_model` may claim this payload's `refModIds` and `refModComposition` (SW-6059)
+/// (absent or empty always may): only the H3 routes consume either.
 pub fn ref_mods_claimable_by(route_model: &str, payload: &JsonObject) -> bool {
-    !nonempty_array(payload, "refModIds") || REF_MOD_ROUTE_MODELS.contains(&route_model)
+    let carries_ref_mods = nonempty_array(payload, "refModIds")
+        || payload
+            .get(crate::ref_mods::REF_MOD_COMPOSITION_FIELD)
+            .is_some_and(|value| !value.is_null());
+    !carries_ref_mods || REF_MOD_ROUTE_MODELS.contains(&route_model)
 }
 
 pub fn candle_base_eligible(model: &str, payload: &JsonObject, facts: VideoRouteFacts) -> bool {

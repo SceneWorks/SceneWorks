@@ -1,0 +1,363 @@
+// SW-6059 — RefMod composition in the Video Studio: per-RefMod copies / A/B axis / frame curve,
+// master retention, axes, scrambling and the step curve; the engine-resolved preview (totals,
+// curve samples, prompt hint) from the API's draft resolver; curve preset import/export; and every
+// setting carried through the request, the durable draft, presets and recipe replay — with the
+// resolved artifact pins intact.
+
+import { readFileSync } from "node:fs";
+import { dirname, resolve } from "node:path";
+import { fileURLToPath } from "node:url";
+
+import React, { act } from "react";
+import JSON5 from "json5";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { click, mountRoot, setInput, unmountRoot } from "../testUtils/dom.js";
+
+const SHA = "ab".repeat(32);
+const REF_MODS = [
+  { id: "refmod_ada", name: "Ada", installState: "installed", tokenCount: 4096, baseModel: "minimax_h3_ref", artifactSha256: SHA },
+  { id: "refmod_bo", name: "Bo", installState: "installed", tokenCount: 1024, baseModel: "minimax_h3_ref", artifactSha256: "cd".repeat(32) },
+];
+const PREVIEW = {
+  options: [{ copies: 2 }],
+  composition: { retention: 0.4 },
+  blocks: [
+    { entry: 0, refModId: "refmod_ada", copy: 0, strength: 0.4, mix: { kind: "uniform", strength: 0.4 }, tokens: 4096 },
+    { entry: 0, refModId: "refmod_ada", copy: 1, strength: 0.4, mix: { kind: "uniform", strength: 0.4 }, tokens: 4096 },
+  ],
+  activeEntries: [0],
+  expandedEntries: 2,
+  scrambled: false,
+  refModTokens: 8192,
+  nativeReferenceTokens: 0,
+  totalReferenceTokens: 8192,
+  frameCurves: [],
+  stepCurve: [
+    { x: 0, y: 1 },
+    { x: 1, y: 0 },
+  ],
+  promptHint: "character: a red-haired cellist",
+  promptHintRows: [{ entry: 0, refModId: "refmod_ada", name: "Ada", conceptType: "character", description: "a red-haired cellist" }],
+};
+const IMPORTED_CURVE = { direction: "concept_at_start", shape: "linear", value: 1 };
+
+const calls = [];
+vi.mock("../api.js", async (importOriginal) => {
+  const actual = await importOriginal();
+  return {
+    ...actual,
+    apiFetch: vi.fn(async (path, _token, options = {}) => {
+      const url = String(path);
+      calls.push({ url, body: options.body ? JSON.parse(options.body) : undefined });
+      if (url === "/api/v1/video/ref-mods/compose") return PREVIEW;
+      if (url === "/api/v1/video/ref-mods/curves/import") {
+        return { curve: IMPORTED_CURVE, source: "legacyName", presetJson: "{}" };
+      }
+      if (url === "/api/v1/video/ref-mods/curves/export") {
+        return { fileName: "step-curve.json", mimeType: "application/json", data: btoa("{}") };
+      }
+      if (url.startsWith("/api/v1/ref-mods")) return REF_MODS;
+      return {};
+    }),
+  };
+});
+vi.mock("../hooks/usePortableFeedback.js", () => ({
+  usePortableFeedback: vi.fn(() => ({ state: "valid" })),
+}));
+
+import { AppContext } from "../context/AppContext.js";
+import { VideoStudio } from "./VideoStudio.jsx";
+import { servedCatalogFacts } from "../testUtils/servedCatalogFacts.js";
+
+const HERE = dirname(fileURLToPath(import.meta.url));
+const manifestModels = (() => {
+  const parsed = JSON5.parse(readFileSync(resolve(HERE, "../../../../config/manifests/builtin.models.jsonc"), "utf8"));
+  return Array.isArray(parsed) ? parsed : parsed.models;
+})();
+const shipped = (id) => ({
+  ...manifestModels.find((model) => model.id === id),
+  ...servedCatalogFacts(id),
+  installState: "installed",
+  usable: true,
+});
+const MINIMAX = shipped("minimax_h3");
+const MINIMAX_REF = shipped("minimax_h3_ref");
+const DRAFT_KEY = "sceneworks-studio-video-project_1";
+
+function baseContext(overrides = {}) {
+  return {
+    token: "test-token",
+    activeProject: { id: "project_1", name: "My Project" },
+    assets: [],
+    characters: [],
+    createPersonDetectionJob: vi.fn(),
+    createPersonTrackJob: vi.fn(),
+    createVideoJob: vi.fn(),
+    createPreset: vi.fn(async (payload) => ({ id: payload.id })),
+    refinePrompt: vi.fn(),
+    deleteAsset: vi.fn(),
+    purgeAsset: vi.fn(),
+    gpuOptions: [],
+    importAsset: vi.fn(),
+    latestVideoAssets: [],
+    recentVideoAssets: [],
+    studioLaunch: null,
+    loras: [],
+    jobs: [],
+    videoLocalJobs: [],
+    jobAction: vi.fn(),
+    rememberLocalGenerationJob: vi.fn(),
+    setActiveView: vi.fn(),
+    setSelectedAssetId: vi.fn(),
+    setPreviewAsset: vi.fn(),
+    personTracks: [],
+    personReadiness: {},
+    presets: [],
+    requestedGpu: "",
+    saveTrackCorrections: vi.fn(),
+    selectedAsset: null,
+    setRequestedGpu: vi.fn(),
+    updateAssetStatus: vi.fn(),
+    models: [],
+    videoModels: [MINIMAX_REF],
+    preferencesHydrated: true,
+    ...overrides,
+  };
+}
+
+describe("RefMod composition in the Video Studio (SW-6059)", () => {
+  let container;
+  let root;
+
+  beforeEach(() => {
+    global.IS_REACT_ACT_ENVIRONMENT = true;
+    window.localStorage.clear();
+    calls.length = 0;
+    ({ container, root } = mountRoot());
+  });
+
+  afterEach(async () => {
+    await unmountRoot(root, container);
+    vi.clearAllMocks();
+  });
+
+  async function render(context) {
+    await act(async () => {
+      root.render(
+        <AppContext.Provider value={context}>
+          <VideoStudio />
+        </AppContext.Provider>,
+      );
+    });
+    await settlePreview();
+  }
+  // The preview is debounced; let it resolve.
+  async function settlePreview() {
+    await act(async () => {
+      await new Promise((resolveTimer) => setTimeout(resolveTimer, 300));
+    });
+  }
+
+  const panel = () => container.querySelector('[aria-label="RefMod composition"]');
+  const byLabel = (label) => panel()?.querySelector(`[aria-label="${label}"]`);
+  const button = (text) => [...(panel()?.querySelectorAll("button") ?? [])].find((b) => b.textContent.trim() === text);
+  const generate = () => [...container.querySelectorAll("button")].find((b) => b.textContent.includes("Render clip"));
+  const promptBox = () => container.querySelector("textarea");
+  const lastCompose = () => calls.filter((call) => call.url === "/api/v1/video/ref-mods/compose").at(-1)?.body;
+  async function choose(select, value) {
+    await act(async () => {
+      select.value = value;
+      select.dispatchEvent(new Event("change", { bubbles: true }));
+    });
+  }
+  async function type(input, value) {
+    await act(async () => setInput(input, value));
+  }
+
+  function seed(draft) {
+    window.localStorage.setItem(
+      DRAFT_KEY,
+      JSON.stringify({ mode: "reference_to_video", model: MINIMAX_REF.id, prompt: "A cellist on a rooftop", ...draft }),
+    );
+  }
+
+  it("edits every composition control and sends them in the engine's wire form", async () => {
+    seed({ refModIds: [{ id: "refmod_ada", strength: 0.5 }] });
+    const context = baseContext();
+    await render(context);
+    expect(panel(), "the composition panel renders with a selected RefMod").toBeTruthy();
+
+    await type(byLabel("Copies of Ada"), "2");
+    await click(button("Add axis"));
+    await choose(byLabel("Axis for Ada"), "axis1");
+    await choose(byLabel("Axis side for Ada"), "b");
+    await type(byLabel("Axis axis1 value"), "0.6");
+    await choose(byLabel("Retention preset"), "attribute_transfer");
+    await click(byLabel("Scramble RefMods"));
+    await type(byLabel("Scramble seed"), "42");
+    await click(byLabel("Use a step curve"));
+    await choose(byLabel("Step curve shape"), "linear");
+    await choose(byLabel("Ada frame curve"), "perFrame");
+    await type(byLabel("Ada per-frame values"), "0, 0.5, 1");
+    await settlePreview();
+
+    const wantedSelections = [
+      {
+        id: "refmod_ada",
+        strength: 0.5,
+        options: {
+          copies: 2,
+          axis: { axis: "axis1", side: "b" },
+          frameCurve: { type: "perFrame", values: [0, 0.5, 1] },
+        },
+      },
+    ];
+    const wantedComposition = {
+      retention: 0.4,
+      axes: [{ id: "axis1", value: 0.6 }],
+      scrambleSeed: 42,
+      stepCurve: { direction: "concept_at_end", shape: "linear", value: 1 },
+    };
+    // The preview resolves exactly what would be sent.
+    expect(lastCompose()).toMatchObject({
+      model: "minimax_h3_ref",
+      refModIds: wantedSelections,
+      refModComposition: wantedComposition,
+    });
+    await click(generate());
+    const request = context.createVideoJob.mock.calls.at(-1)[0];
+    expect(request.refModIds).toEqual(wantedSelections);
+    expect(request.refModComposition).toEqual(wantedComposition);
+    // The durable draft keeps every setting.
+    const draft = JSON.parse(window.localStorage.getItem(DRAFT_KEY));
+    expect(draft.refModIds).toEqual(wantedSelections);
+    expect(draft.refModComposition).toEqual(wantedComposition);
+  });
+
+  it("shows the engine-resolved totals and step-curve preview", async () => {
+    seed({ refModIds: [{ id: "refmod_ada", strength: 0.5, options: { copies: 2 } }], refModComposition: { retention: 0.4, stepCurve: { direction: "concept_at_end", shape: "ease", value: 1 } } });
+    await render(baseContext());
+    expect(panel().textContent).toContain("8,192 reference tokens");
+    expect(panel().textContent).toContain("2 blocks, copies included");
+    expect(panel().textContent).toContain("2 blocks packed");
+    expect(byLabel("Step curve preview")).toBeTruthy();
+    expect(byLabel("Step curve preview").querySelector("polyline").getAttribute("points")).not.toBe("");
+  });
+
+  it("explains the prompt hint and applies it only when asked", async () => {
+    seed({ refModIds: [{ id: "refmod_ada", strength: 1 }] });
+    const context = baseContext();
+    await render(context);
+    expect(panel().textContent).toContain("character: a red-haired cellist");
+    expect(panel().textContent).toContain("never added to your prompt automatically");
+    // Nothing was appended on its own.
+    expect(promptBox().value).toBe("A cellist on a rooftop");
+    await click(generate());
+    expect(context.createVideoJob.mock.calls.at(-1)[0].prompt).toBe("A cellist on a rooftop");
+    await click(button("Apply hint to prompt"));
+    expect(promptBox().value).toBe("A cellist on a rooftop. character: a red-haired cellist");
+    // Applying again does not duplicate it.
+    await click(button("Apply hint to prompt"));
+    expect(promptBox().value).toBe("A cellist on a rooftop. character: a red-haired cellist");
+  });
+
+  it("imports and exports curve presets through the API and uses the imported curve", async () => {
+    seed({ refModIds: [{ id: "refmod_ada", strength: 1 }], refModComposition: { stepCurve: { direction: "concept_at_end", shape: "ease", value: 1 } } });
+    const created = vi.fn(() => "blob:curve");
+    const revoked = vi.fn();
+    URL.createObjectURL = created;
+    URL.revokeObjectURL = revoked;
+    await render(baseContext());
+    await choose(byLabel("Step curve legacy curve"), "fade_in");
+    expect(calls.find((call) => call.url.endsWith("/curves/import")).body).toEqual({ legacyName: "fade_in" });
+    expect(byLabel("Step curve direction").value).toBe("concept_at_start");
+    expect(byLabel("Step curve shape").value).toBe("linear");
+    await settlePreview();
+    expect(lastCompose().refModComposition.stepCurve).toEqual(IMPORTED_CURVE);
+    await click(button("Export JSON"));
+    expect(calls.find((call) => call.url.endsWith("/curves/export")).body).toEqual({
+      curve: IMPORTED_CURVE,
+      format: "json",
+      name: "step-curve",
+    });
+    expect(created).toHaveBeenCalledTimes(1);
+    expect(panel().textContent).toContain("Exported step-curve.json");
+  });
+
+  it("restores a replayed recipe with its composition and pins, and offers to drop a stale pin", async () => {
+    const recipe = {
+      model: "minimax_h3_ref",
+      mode: "reference_to_video",
+      prompt: "A cellist",
+      normalizedSettings: {
+        refModIds: [
+          { id: "refmod_ada", strength: 0.7, artifactSha256: SHA, options: { copies: 3 } },
+          { id: "refmod_bo", strength: 1, artifactSha256: "ef".repeat(32) },
+        ],
+        refModComposition: { retention: "weak_reference", scrambleSeed: 9 },
+      },
+    };
+    const context = baseContext({
+      studioLaunch: { id: "replay-1", view: "Video", recipe },
+    });
+    await render(context);
+    expect(byLabel("Copies of Ada").value).toBe("3");
+    expect(byLabel("Scramble seed").value).toBe("9");
+    expect(byLabel("Master retention").value).toBe("0.15");
+    // Bo's file changed since the recipe ran (the catalog's sha differs): say so, offer the fix.
+    const bo = panel().querySelector('[aria-label="Composition for Bo"]');
+    expect(bo.textContent).toContain("re-created since this request was made");
+    await click(generate());
+    const request = context.createVideoJob.mock.calls.at(-1)[0];
+    expect(request.refModIds).toEqual(recipe.normalizedSettings.refModIds);
+    expect(request.refModComposition).toEqual(recipe.normalizedSettings.refModComposition);
+    await click([...bo.querySelectorAll("button")].find((b) => b.textContent === "Use its current file"));
+    await click(generate());
+    expect(context.createVideoJob.mock.calls.at(-1)[0].refModIds[1]).toEqual({ id: "refmod_bo", strength: 1 });
+  });
+
+  it("blocks Render with the engine's refusal when the composition cannot resolve", async () => {
+    const { apiFetch } = await import("../api.js");
+    apiFetch.mockImplementation(async (path) => {
+      const url = String(path);
+      if (url === "/api/v1/video/ref-mods/compose") {
+        throw new Error("refmod composition: RefMod 0 is on axis \"mood\", which the composition does not define");
+      }
+      if (url.startsWith("/api/v1/ref-mods")) return REF_MODS;
+      return {};
+    });
+    seed({ refModIds: [{ id: "refmod_ada", strength: 1, options: { axis: { axis: "mood", side: "a" } } }] });
+    await render(baseContext());
+    expect(generate().disabled).toBe(true);
+    expect(container.textContent).toContain("does not define");
+  });
+
+  it("saves a composition preset without pins and restores it", async () => {
+    window.localStorage.setItem(
+      DRAFT_KEY,
+      JSON.stringify({
+        mode: "text_to_video",
+        model: MINIMAX.id,
+        prompt: "A fox",
+        refModIds: [{ id: "refmod_ada", strength: 0.5, artifactSha256: SHA, options: { copies: 2 } }],
+        refModComposition: { retention: 0.7, axes: [{ id: "mood", value: -0.5 }] },
+      }),
+    );
+    const context = baseContext({ videoModels: [MINIMAX] });
+    await render(context);
+    const tab = [...container.querySelectorAll('.studio-settings-tablist [role="tab"]')].find((node) =>
+      node.textContent.includes("Style"),
+    );
+    if (tab && tab.getAttribute("aria-selected") !== "true") await click(tab);
+    await act(async () => setInput(container.querySelector('input[aria-label="Preset name"]'), "Fox mix"));
+    await click([...container.querySelectorAll("button")].find((b) => b.textContent.includes("Save as preset")));
+    await click(
+      [...container.querySelectorAll(".save-preset-scope-picker .compact-selector-item")].find((b) =>
+        b.textContent.includes("This project"),
+      ),
+    );
+    const payload = context.createPreset.mock.calls.at(-1)[0];
+    expect(payload.defaults.refModIds).toEqual([{ id: "refmod_ada", strength: 0.5, options: { copies: 2 } }]);
+    expect(payload.defaults.refModComposition).toEqual({ retention: 0.7, axes: [{ id: "mood", value: -0.5 }] });
+  });
+});

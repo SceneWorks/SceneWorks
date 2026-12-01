@@ -239,6 +239,9 @@ POST	/api/v1/image/depth/jobs	token
 POST	/api/v1/image/vqa/jobs	token
 POST	/api/v1/image/interleave/jobs	token
 POST	/api/v1/video/jobs	token
+POST	/api/v1/video/ref-mods/compose	token
+POST	/api/v1/video/ref-mods/curves/import	token
+POST	/api/v1/video/ref-mods/curves/export	token
 POST	/api/v1/audio/jobs	token
 POST	/api/v1/prompts/refine	token
 POST	/api/v1/face-likeness/compare	token

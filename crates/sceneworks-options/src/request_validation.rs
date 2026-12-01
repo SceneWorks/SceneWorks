@@ -571,6 +571,14 @@ pub fn validate(
                     "refModIds",
                     crate::ref_mods::ref_mod_limit_error(model, request.ref_mod_ids.len(), entry),
                 )?;
+                check(
+                    crate::ref_mods::REF_MOD_COMPOSITION_FIELD,
+                    crate::ref_mods::ref_mod_composition_limit_error(
+                        model,
+                        request.ref_mod_composition.as_ref(),
+                        entry,
+                    ),
+                )?;
                 // SW-6060: the MiniMax-H3 composition rule (keyframes, continuation guide, native
                 // references, RefMods) on the entry's own checkpoint, at the frame count this
                 // request renders — the same rule the claim predicates, MCP and worker run.

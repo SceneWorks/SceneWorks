@@ -3,6 +3,15 @@ import { finiteNumberOrUndefined } from "../../presetUtils.js";
 import { useSavePreset } from "../../components/generationStudio.jsx";
 import { useStudioSettingsWriter } from "../../hooks/useStudioSettings.js";
 import { restoreVedaSettings, vedaAdvancedSettings } from "../../vedaControls.js";
+import { normalizeRefModSelections } from "../../videoModelLimits.js";
+import { normalizeRefModComposition } from "../../refModComposition.js";
+
+// A RefMod composition preset names each RefMod by its catalog id with its strength and options,
+// never a pinned file: a preset is reused later, and the API pins whatever file the id resolves
+// to when the job is submitted (SW-6059). Replays keep their pins; presets do not.
+function presetRefModSelections(selections) {
+  return selections.map(({ artifactSha256: _pin, ...selection }) => selection);
+}
 
 // Extracted from VideoStudio along its existing concern boundary.
 export function useVideoPresetState({
@@ -100,6 +109,10 @@ export function useVideoPresetState({
   referenceAssetIds,
   referenceAudioAssetIds,
   refModSelections = [],
+  setRefModSelections,
+  refModComposition = null,
+  setRefModComposition,
+  showRefMods = false,
   h3AnchorFrames,
   h3TrimOverlap,
   sourceClipAssetIds,
@@ -170,6 +183,10 @@ export function useVideoPresetState({
       ["videoCfgGuidanceScale", setLtxVideoCfg],
       ["videoStgGuidanceScale", setLtxVideoStg],
       ["videoRescaleScale", setLtxVideoRescale],
+      // SW-6059: a RefMod composition preset — the RefMods with their per-RefMod options and the
+      // request-level composition — restored like every other preset default.
+      ["refModIds", (value) => setRefModSelections?.(presetRefModSelections(normalizeRefModSelections(value)))],
+      ["refModComposition", (value) => setRefModComposition?.(normalizeRefModComposition(value))],
     ],
     // Restore the saved sub-mode ("type") when it's a generatable video workflow.
     modeIsPresetable: (savedMode) => VIDEO_PRESET_MODES.includes(savedMode),
@@ -207,6 +224,14 @@ export function useVideoPresetState({
           }
         : {}),
       ...(supportsPromptEnhancement ? { enhancePrompt } : {}),
+      ...(showRefMods && refModSelections.length
+        ? {
+            refModIds: presetRefModSelections(refModSelections),
+            ...(normalizeRefModComposition(refModComposition)
+              ? { refModComposition: normalizeRefModComposition(refModComposition) }
+              : {}),
+          }
+        : {}),
       ...(supportsTextEncoderSelection ? { textEncoderModel: selectedTextEncoderModel } : {}),
       motion,
       ...(showsLegacyLtxGuidanceControls
@@ -285,6 +310,8 @@ export function useVideoPresetState({
     referenceAudioAssetIds,
     // SW-6056: the selected RefMods ({ id, strength }) persist with the other reference choices.
     refModIds: refModSelections,
+    // SW-6059: the request-level composition persists with its RefMods.
+    refModComposition: normalizeRefModComposition(refModComposition),
     // SW-6060: the MiniMax-H3 continuation guide settings.
     h3MotionAnchorFrames: h3AnchorFrames,
     h3TrimOverlap,

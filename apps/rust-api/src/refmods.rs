@@ -932,15 +932,28 @@ async fn register_ref_mod(state: &AppState, job: &JobSnapshot) -> Result<String,
 /// Reject a video submission whose `refModIds` name an unknown RefMod or a file the engine refuses,
 /// before anything is queued. Admission per model (`limits.maxRefMods`) and the selection shape are
 /// already enforced by the shared request validation.
+///
+/// SW-6059: each selection is then pinned to the artifact it resolved to — `artifactSha256` is
+/// stamped onto the payload when absent, and a pin that no longer matches the file is refused —
+/// and the per-RefMod options and `refModComposition` are resolved by the engine over each file's
+/// actual geometry, so an undefined axis, a per-frame curve of the wrong length or an out-of-range
+/// copy count is refused here rather than at render. Retries and duplicates run the same check, so
+/// a replay renders the artifact its record names or is refused.
 pub(crate) async fn validate_video_ref_mods(
     state: &AppState,
-    payload: &JsonObject,
+    payload: &mut JsonObject,
 ) -> Result<(), ApiError> {
-    let selections =
-        sceneworks_core::video_request::VideoRequest::from_payload(payload).ref_mod_ids;
+    let request = sceneworks_core::video_request::VideoRequest::from_payload(payload);
+    let selections = request.ref_mod_ids;
+    let composition = request.ref_mod_composition;
+    // The composition is typed even without RefMods (it may still carry a step curve).
+    sceneworks_core::refmod::compose::request_composition(composition.as_ref())
+        .map_err(ApiError::bad_request)?;
     if selections.is_empty() {
         return Ok(());
     }
+    sceneworks_core::refmod::compose::request_entry_options(&selections)
+        .map_err(ApiError::bad_request)?;
     let catalog = refmod_catalog(state).await?;
     let mut ids = Vec::with_capacity(selections.len());
     for selection in &selections {
@@ -960,24 +973,60 @@ pub(crate) async fn validate_video_ref_mods(
     }
     let engine = refmod_engine(state);
     let data_dir = state.settings.data_dir.clone();
-    tokio::task::spawn_blocking(move || -> Result<(), ApiError> {
-        for id in ids {
-            load_refmod_artifact(engine.as_ref(), &data_dir, &id).map_err(|error| match error {
-                RefModPublishError::Invalid(RefModEngineError::EngineUnavailable(detail)) => {
-                    ApiError::service_unavailable("refmod_engine_unavailable", detail)
+    let checked = selections.clone();
+    let pins = tokio::task::spawn_blocking(move || -> Result<Vec<String>, ApiError> {
+        let mut pins = Vec::with_capacity(ids.len());
+        let mut geometries = Vec::with_capacity(ids.len());
+        for (id, selection) in ids.iter().zip(&checked) {
+            let loaded =
+                load_refmod_artifact(engine.as_ref(), &data_dir, id).map_err(
+                    |error| match error {
+                        RefModPublishError::Invalid(RefModEngineError::EngineUnavailable(
+                            detail,
+                        )) => ApiError::service_unavailable("refmod_engine_unavailable", detail),
+                        RefModPublishError::Io(error) => ApiError::bad_request(format!(
+                        "RefMod '{id}' has no readable artifact ({error}). Delete it and create \
+                         it again in Training Studio → RefMod."
+                    )),
+                        RefModPublishError::Invalid(error) => ApiError::bad_request(format!(
+                        "RefMod '{id}' failed validation: {error}. Delete it and create it again."
+                    )),
+                        other => ApiError::bad_request(format!("RefMod '{id}': {other}")),
+                    },
+                )?;
+            let actual = sceneworks_core::hashing::sha256_bytes(&loaded.bytes);
+            if let Some(pinned) = selection.artifact_sha256.as_deref() {
+                if pinned != actual {
+                    return Err(ApiError::bad_request(format!(
+                        "RefMod '{id}' changed since this request was saved (it named artifact \
+                         {pinned}; the RefMod's file is now {actual}). Remove artifactSha256 to \
+                         render with the current file, or restore the original RefMod."
+                    )));
                 }
-                RefModPublishError::Io(error) => ApiError::bad_request(format!(
-                    "RefMod '{id}' has no readable artifact ({error}). Delete it and create it \
-                     again in Training Studio → RefMod."
-                )),
-                RefModPublishError::Invalid(error) => ApiError::bad_request(format!(
-                    "RefMod '{id}' failed validation: {error}. Delete it and create it again."
-                )),
-                other => ApiError::bad_request(format!("RefMod '{id}': {other}")),
-            })?;
+            }
+            geometries.push(sceneworks_core::refmod::compose::RefModGeometry::from(
+                &loaded.facts,
+            ));
+            pins.push(actual);
         }
-        Ok(())
+        sceneworks_core::refmod::compose::resolve_ref_mods(
+            &checked,
+            &geometries,
+            composition.as_ref(),
+        )
+        .map_err(ApiError::bad_request)?;
+        Ok(pins)
     })
     .await
-    .map_err(|error| ApiError::internal(error.to_string()))?
+    .map_err(|error| ApiError::internal(error.to_string()))??;
+    // Pin each selection to the artifact it resolved to, in place: the enqueued payload (and so
+    // the job record, sidecar, history and every replay) names the exact file this request ran.
+    if let Some(Value::Array(entries)) = payload.get_mut("refModIds") {
+        for (entry, pin) in entries.iter_mut().zip(pins) {
+            if let Some(entry) = entry.as_object_mut() {
+                entry.insert("artifactSha256".to_owned(), Value::String(pin));
+            }
+        }
+    }
+    Ok(())
 }

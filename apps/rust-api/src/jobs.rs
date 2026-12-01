@@ -1952,7 +1952,7 @@ async fn validate_and_canonicalize_merged_generation_payload(
         validate_video_reference_asset_ids_payload(&merged, &model_manifest_entry)?;
         // SW-6056: a replayed RefMod selection passes the same catalog + artifact check as a fresh
         // submission (unknown id → 400, unlinked engine → 503) before anything is queued.
-        crate::refmods::validate_video_ref_mods(state, &merged).await?;
+        crate::refmods::validate_video_ref_mods(state, &mut merged).await?;
         // The portable video validator above checks Veda against the selected recipe and
         // authoritative entry before this replay is stamped and queued.
         crate::generation::ensure_video_model_available_on_platform(

@@ -854,6 +854,63 @@ async fn recipe_preset_accepts_full_studio_snapshot_and_rejects_bad_defaults() {
     )
     .await;
     assert_eq!(status, StatusCode::BAD_REQUEST);
+
+    // SW-6059: a RefMod composition preset round-trips the engine-valid settings and refuses the
+    // ones the render would refuse.
+    let composition = json!({
+        "retention": 0.4, "axes": [{ "id": "mood", "value": -0.5 }], "scrambleSeed": 3,
+        "stepCurve": { "direction": "concept_at_end", "shape": "ease", "value": 1 }
+    });
+    let selections = json!([{ "id": "refmod_a", "strength": 0.5,
+        "options": { "copies": 2, "axis": { "axis": "mood", "side": "a" } } }]);
+    let (status, created) = request(
+        app.clone(),
+        "POST",
+        "/api/v1/recipe-presets",
+        json!({
+            "name": "RefMod Mix",
+            "model": "z_image_turbo",
+            "workflow": "text_to_image",
+            "defaults": { "refModIds": selections, "refModComposition": composition }
+        }),
+    )
+    .await;
+    assert_eq!(status, StatusCode::CREATED, "{created}");
+    assert_eq!(created["defaults"]["refModComposition"], composition);
+    assert_eq!(created["defaults"]["refModIds"], selections);
+    for (defaults, needle) in [
+        (
+            json!({ "refModComposition": { "retention": 3 } }),
+            "retention",
+        ),
+        (
+            json!({ "refModComposition": { "strength": 1 } }),
+            "unknown field",
+        ),
+        (
+            json!({ "refModIds": [{ "id": "refmod_a", "options": { "copies": 2.5 } }] }),
+            "options",
+        ),
+        (
+            json!({ "refModIds": [{ "id": "refmod_a", "copies": 2 }] }),
+            "refModIds",
+        ),
+    ] {
+        let (status, error) = request(
+            app.clone(),
+            "POST",
+            "/api/v1/recipe-presets",
+            json!({
+                "name": "Bad RefMods",
+                "model": "z_image_turbo",
+                "workflow": "text_to_image",
+                "defaults": defaults
+            }),
+        )
+        .await;
+        assert_eq!(status, StatusCode::BAD_REQUEST, "{needle}: {error}");
+        assert!(error.to_string().contains(needle), "{needle}: {error}");
+    }
 }
 
 #[tokio::test]

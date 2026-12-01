@@ -1,0 +1,197 @@
+{
+  "$comment": "SW-6059 RefMod composition parity table. ONE table drives the options shape/contribution rule (crates/sceneworks-options/tests/ref_mod_composition.rs), the engine-typed resolver (crates/sceneworks-core/src/refmod/compose_tests.rs), the API resolve endpoint (apps/rust-api/src/tests/refmod_composition.rs), the MCP submit body (crates/sceneworks-mcp/src/server.rs), the worker request mapping (crates/sceneworks-worker/src/video_jobs/tests.rs) and the web wire round trip (apps/web/src/refModComposition.test.js). Expectations are independent of the engine code: block lists and token totals are derived by hand from the upstream rules, and scrambled orders come from CPython random.Random(seed) (shuffle, then randint(max(1, n // 2), n)) — upstream's own generator. geometries are each RefMod's latent [T, H, W]; tokens = T * (H/2) * (W/2). blocks are [entry, copy, strength]. shapeOk is the portable (engine-free) shape verdict; ok is the typed engine verdict.",
+  "geometries": {
+    "refmod_a": [1, 4, 4],
+    "refmod_b": [3, 4, 6],
+    "refmod_c": [1, 8, 8]
+  },
+  "cases": [
+    {
+      "name": "identity",
+      "refModIds": [{ "id": "refmod_a", "strength": 1 }, { "id": "refmod_b", "strength": 0.5 }],
+      "expect": { "shapeOk": true, "ok": true, "contributes": true, "blocks": [[0, 0, 1], [1, 0, 0.5]], "refModTokens": 22, "activeEntries": [0, 1], "expandedEntries": 2, "scrambled": false }
+    },
+    {
+      "name": "zero_strength_removes",
+      "refModIds": [{ "id": "refmod_a", "strength": 0 }, { "id": "refmod_b" }],
+      "expect": { "shapeOk": true, "ok": true, "contributes": true, "blocks": [[1, 0, 1]], "refModTokens": 18, "activeEntries": [1], "expandedEntries": 1, "scrambled": false }
+    },
+    {
+      "name": "all_zero_strength_is_no_reference",
+      "refModIds": [{ "id": "refmod_a", "strength": 0 }],
+      "expect": { "shapeOk": true, "ok": true, "contributes": false, "blocks": [], "refModTokens": 0, "activeEntries": [], "expandedEntries": 0, "scrambled": false }
+    },
+    {
+      "name": "copies_expand_in_stack_order",
+      "refModIds": [{ "id": "refmod_a", "strength": 1, "options": { "copies": 3 } }, { "id": "refmod_c", "strength": 0.5 }],
+      "expect": { "shapeOk": true, "ok": true, "contributes": true, "blocks": [[0, 0, 1], [0, 1, 1], [0, 2, 1], [1, 0, 0.5]], "refModTokens": 28, "activeEntries": [0, 1], "expandedEntries": 4, "scrambled": false }
+    },
+    {
+      "name": "fractional_strength_times_retention",
+      "refModIds": [{ "id": "refmod_a", "strength": 0.5 }],
+      "refModComposition": { "retention": 0.4 },
+      "expect": { "shapeOk": true, "ok": true, "contributes": true, "blocks": [[0, 0, 0.2]], "refModTokens": 4, "activeEntries": [0], "expandedEntries": 1, "scrambled": false }
+    },
+    {
+      "name": "legacy_retention_preset_name",
+      "refModIds": [{ "id": "refmod_a", "strength": 1 }],
+      "refModComposition": { "retention": "attribute_transfer" },
+      "expect": { "shapeOk": true, "ok": true, "contributes": true, "blocks": [[0, 0, 0.4]], "refModTokens": 4, "activeEntries": [0], "expandedEntries": 1, "scrambled": false, "effectiveComposition": { "retention": 0.4 } }
+    },
+    {
+      "name": "zero_retention_removes_every_block",
+      "refModIds": [{ "id": "refmod_a", "strength": 1 }],
+      "refModComposition": { "retention": 0 },
+      "expect": { "shapeOk": true, "ok": true, "contributes": false, "blocks": [], "refModTokens": 0, "activeEntries": [0], "expandedEntries": 1, "scrambled": false }
+    },
+    {
+      "name": "positive_axis_selects_side_b",
+      "refModIds": [
+        { "id": "refmod_a", "strength": 1, "options": { "axis": { "axis": "mood", "side": "a" } } },
+        { "id": "refmod_c", "strength": 1, "options": { "axis": { "axis": "mood", "side": "b" } } }
+      ],
+      "refModComposition": { "axes": [{ "id": "mood", "value": 0.6 }] },
+      "expect": { "shapeOk": true, "ok": true, "contributes": true, "blocks": [[1, 0, 0.6]], "refModTokens": 16, "activeEntries": [1], "expandedEntries": 1, "scrambled": false }
+    },
+    {
+      "name": "negative_axis_selects_side_a",
+      "refModIds": [
+        { "id": "refmod_a", "strength": 1, "options": { "axis": { "axis": "mood", "side": "a" } } },
+        { "id": "refmod_c", "strength": 1, "options": { "axis": { "axis": "mood", "side": "b" } } }
+      ],
+      "refModComposition": { "axes": [{ "id": "mood", "value": -0.25 }] },
+      "expect": { "shapeOk": true, "ok": true, "contributes": true, "blocks": [[0, 0, 0.25]], "refModTokens": 4, "activeEntries": [0], "expandedEntries": 1, "scrambled": false }
+    },
+    {
+      "name": "zero_axis_selects_neither_side",
+      "refModIds": [
+        { "id": "refmod_a", "strength": 1, "options": { "axis": { "axis": "mood", "side": "a" } } },
+        { "id": "refmod_c", "strength": 1, "options": { "axis": { "axis": "mood", "side": "b" } } }
+      ],
+      "refModComposition": { "axes": [{ "id": "mood", "value": 0 }] },
+      "expect": { "shapeOk": true, "ok": true, "contributes": false, "blocks": [], "refModTokens": 0, "activeEntries": [], "expandedEntries": 0, "scrambled": false }
+    },
+    {
+      "name": "scramble_off_with_minus_one",
+      "refModIds": [{ "id": "refmod_a", "strength": 1 }, { "id": "refmod_b", "strength": 1 }],
+      "refModComposition": { "scrambleSeed": -1 },
+      "expect": { "shapeOk": true, "ok": true, "contributes": true, "blocks": [[0, 0, 1], [1, 0, 1]], "refModTokens": 22, "activeEntries": [0, 1], "expandedEntries": 2, "scrambled": false, "effectiveComposition": {} }
+    },
+    {
+      "name": "scramble_seed_42_keeps_a_seeded_subset",
+      "refModIds": [{ "id": "refmod_a", "strength": 1, "options": { "copies": 2 } }, { "id": "refmod_b", "strength": 1 }, { "id": "refmod_c", "strength": 1 }],
+      "refModComposition": { "scrambleSeed": 42 },
+      "expect": { "shapeOk": true, "ok": true, "contributes": true, "blocks": [[1, 0, 1], [0, 1, 1]], "refModTokens": 22, "activeEntries": [0, 1, 2], "expandedEntries": 4, "scrambled": true }
+    },
+    {
+      "name": "scramble_seed_7_reorders_every_entry",
+      "refModIds": [{ "id": "refmod_a", "strength": 1, "options": { "copies": 2 } }, { "id": "refmod_b", "strength": 1 }, { "id": "refmod_c", "strength": 1 }],
+      "refModComposition": { "scrambleSeed": 7 },
+      "expect": { "shapeOk": true, "ok": true, "contributes": true, "blocks": [[2, 0, 1], [0, 1, 1], [0, 0, 1], [1, 0, 1]], "refModTokens": 42, "activeEntries": [0, 1, 2], "expandedEntries": 4, "scrambled": true }
+    },
+    {
+      "name": "frame_curve_envelope_endpoints",
+      "refModIds": [{ "id": "refmod_b", "strength": 1, "options": { "frameCurve": { "type": "envelope", "direction": "concept_at_start", "shape": "linear", "value": 1 } } }],
+      "expect": { "shapeOk": true, "ok": true, "contributes": true, "blocks": [[0, 0, 1]], "perFrame": [[0, 0.5, 1]], "refModTokens": 18, "activeEntries": [0], "expandedEntries": 1, "scrambled": false }
+    },
+    {
+      "name": "legacy_direction_alias_in_a_frame_curve",
+      "refModIds": [{ "id": "refmod_b", "strength": 1, "options": { "frameCurve": { "type": "envelope", "direction": "decrease", "shape": "linear", "value": 1 } } }],
+      "expect": { "shapeOk": true, "ok": true, "contributes": true, "blocks": [[0, 0, 1]], "perFrame": [[1, 0.5, 0]], "refModTokens": 18, "activeEntries": [0], "expandedEntries": 1, "scrambled": false }
+    },
+    {
+      "name": "frame_curve_on_an_image_refmod_is_ignored",
+      "refModIds": [{ "id": "refmod_a", "strength": 0.5, "options": { "frameCurve": { "type": "envelope", "direction": "concept_at_start", "shape": "linear", "value": 1 } } }],
+      "expect": { "shapeOk": true, "ok": true, "contributes": true, "blocks": [[0, 0, 0.5]], "refModTokens": 4, "activeEntries": [0], "expandedEntries": 1, "scrambled": false }
+    },
+    {
+      "name": "per_frame_values_times_strength",
+      "refModIds": [{ "id": "refmod_b", "strength": 0.5, "options": { "frameCurve": { "type": "perFrame", "values": [0.2, 1, 0.5] } } }],
+      "expect": { "shapeOk": true, "ok": true, "contributes": true, "blocks": [[0, 0, 0.5]], "perFrame": [[0.1, 0.5, 0.25]], "refModTokens": 18, "activeEntries": [0], "expandedEntries": 1, "scrambled": false }
+    },
+    {
+      "name": "control_points_interpolate",
+      "refModIds": [{ "id": "refmod_b", "strength": 1, "options": { "frameCurve": { "type": "controlPoints", "points": [[0, 0], [1, 1]] } } }],
+      "expect": { "shapeOk": true, "ok": true, "contributes": true, "blocks": [[0, 0, 1]], "perFrame": [[0, 0.5, 1]], "refModTokens": 18, "activeEntries": [0], "expandedEntries": 1, "scrambled": false }
+    },
+    {
+      "name": "step_curve_endpoints",
+      "refModIds": [{ "id": "refmod_a", "strength": 1 }],
+      "refModComposition": { "stepCurve": { "direction": "concept_at_end", "shape": "linear", "value": 1 } },
+      "expect": { "shapeOk": true, "ok": true, "contributes": true, "blocks": [[0, 0, 1]], "refModTokens": 4, "activeEntries": [0], "expandedEntries": 1, "scrambled": false, "stepCurveEnds": [1, 0] }
+    },
+    {
+      "name": "unknown_axis_is_refused",
+      "refModIds": [{ "id": "refmod_a", "strength": 1, "options": { "axis": { "axis": "style", "side": "b" } } }],
+      "refModComposition": { "axes": [{ "id": "mood", "value": 1 }] },
+      "expect": { "shapeOk": true, "ok": false, "error": "does not define" }
+    },
+    {
+      "name": "eleven_copies_are_refused",
+      "refModIds": [{ "id": "refmod_a", "strength": 1, "options": { "copies": 11 } }],
+      "expect": { "shapeOk": true, "ok": false, "error": "copies is 1..=10" }
+    },
+    {
+      "name": "zero_copies_are_refused",
+      "refModIds": [{ "id": "refmod_a", "strength": 1, "options": { "copies": 0 } }],
+      "expect": { "shapeOk": true, "ok": false, "error": "copies is 1..=10" }
+    },
+    {
+      "name": "an_unknown_option_is_refused_not_dropped",
+      "refModIds": [{ "id": "refmod_a", "strength": 1, "options": { "weight": 1 } }],
+      "expect": { "shapeOk": true, "ok": false, "error": "unknown field" }
+    },
+    {
+      "name": "a_flattened_option_is_an_unknown_selection_field",
+      "refModIds": [{ "id": "refmod_a", "strength": 1, "copies": 2 }],
+      "expect": { "shapeOk": false, "ok": false, "error": "refModIds[0]" }
+    },
+    {
+      "name": "retention_above_one_is_refused",
+      "refModIds": [{ "id": "refmod_a", "strength": 1 }],
+      "refModComposition": { "retention": 1.5 },
+      "expect": { "shapeOk": true, "ok": false, "error": "retention" }
+    },
+    {
+      "name": "an_unknown_retention_preset_is_refused",
+      "refModIds": [{ "id": "refmod_a", "strength": 1 }],
+      "refModComposition": { "retention": "strong" },
+      "expect": { "shapeOk": true, "ok": false, "error": "retention preset" }
+    },
+    {
+      "name": "a_scramble_seed_past_the_widget_range_is_refused",
+      "refModIds": [{ "id": "refmod_a", "strength": 1 }],
+      "refModComposition": { "scrambleSeed": 2147483648 },
+      "expect": { "shapeOk": true, "ok": false, "error": "scramble seed" }
+    },
+    {
+      "name": "an_axis_value_outside_minus_one_to_one_is_refused",
+      "refModIds": [{ "id": "refmod_a", "strength": 1 }],
+      "refModComposition": { "axes": [{ "id": "mood", "value": 1.5 }] },
+      "expect": { "shapeOk": true, "ok": false, "error": "outside -1..=1" }
+    },
+    {
+      "name": "duplicate_axis_ids_are_refused",
+      "refModIds": [{ "id": "refmod_a", "strength": 1 }],
+      "refModComposition": { "axes": [{ "id": "mood", "value": 1 }, { "id": "mood", "value": -1 }] },
+      "expect": { "shapeOk": true, "ok": false, "error": "axis ids" }
+    },
+    {
+      "name": "a_per_frame_curve_of_the_wrong_length_is_refused",
+      "refModIds": [{ "id": "refmod_b", "strength": 1, "options": { "frameCurve": { "type": "perFrame", "values": [1, 1] } } }],
+      "expect": { "shapeOk": true, "ok": false, "error": "2 values for a 3-frame" }
+    },
+    {
+      "name": "a_step_curve_value_above_one_is_refused",
+      "refModIds": [{ "id": "refmod_a", "strength": 1 }],
+      "refModComposition": { "stepCurve": { "direction": "constant", "shape": "ease", "value": 2 } },
+      "expect": { "shapeOk": true, "ok": false, "error": "step curve" }
+    },
+    {
+      "name": "a_composition_that_is_not_an_object_is_refused",
+      "refModIds": [{ "id": "refmod_a", "strength": 1 }],
+      "refModComposition": [0.5],
+      "expect": { "shapeOk": false, "ok": false, "error": "refModComposition" }
+    }
+  ]
+}

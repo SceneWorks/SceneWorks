@@ -17,6 +17,8 @@
 // ZERO is the load-bearing one: audio references are surface no shipped engine consumed before
 // MiniMax-H3, so a model has to declare that it takes them before the picker appears.
 
+import { isArtifactSha256, normalizeRefModOptions } from "./refModComposition.js";
+
 // `limits.maxReferenceAssets` when the model declares none — `DEFAULT_MAX_REFERENCE_ASSETS`.
 export const DEFAULT_MAX_REFERENCE_ASSETS = 8;
 // `limits.maxSourceClipAssets` when the model declares none.
@@ -80,7 +82,13 @@ export function normalizeRefModSelections(value, cap = Infinity) {
     // disable a RefMod the record meant at full strength.
     const raw = typeof entry.strength === "number" ? entry.strength : Number.NaN;
     const strength = Number.isFinite(raw) ? Math.min(1, Math.max(0, raw)) : DEFAULT_REF_MOD_STRENGTH;
-    out.push({ id, strength });
+    const selection = { id, strength };
+    // SW-6059: the per-RefMod composition options and the artifact the request was pinned to
+    // survive drafts, presets and replay (canonical form: an identity row stays bare).
+    const options = normalizeRefModOptions(entry.options);
+    if (options) selection.options = options;
+    if (isArtifactSha256(entry.artifactSha256)) selection.artifactSha256 = entry.artifactSha256;
+    out.push(selection);
   }
   return out;
 }

@@ -844,6 +844,23 @@ pub(crate) fn validate_recipe_preset_defaults(value: Option<&Value>) -> Result<(
         // applies them at finalize time, where the model catalog is in hand. Here only the shape.
         parse_recipe_preset_resolution(resolution)?;
     }
+    // SW-6059: a Video Studio preset may carry the RefMod selections (with their per-RefMod
+    // composition options) and the request-level composition. They are persisted only when the
+    // engine's own types accept them, so a restored preset never holds a composition the render
+    // would refuse.
+    if let Some(selections) = object.get("refModIds").filter(|value| !value.is_null()) {
+        if let Some(message) = sceneworks_core::options::ref_mods::raw_ref_mod_ids_error(selections)
+        {
+            return Err(ApiError::bad_request(format!("Recipe preset {message}")));
+        }
+        let selections: Vec<sceneworks_core::refmod::RefModSelection> =
+            serde_json::from_value(selections.clone())
+                .map_err(|error| ApiError::bad_request(error.to_string()))?;
+        sceneworks_core::refmod::compose::request_entry_options(&selections)
+            .map_err(|message| ApiError::bad_request(format!("Recipe preset {message}")))?;
+    }
+    sceneworks_core::refmod::compose::payload_composition(object)
+        .map_err(|message| ApiError::bad_request(format!("Recipe preset {message}")))?;
     // `aspect` is the general-preset ratio (e.g. "16:9"); the studio snaps it to the
     // active model's nearest supported resolution at apply time. Stored as W:H with both
     // parts positive integers.

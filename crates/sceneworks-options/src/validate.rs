@@ -78,6 +78,14 @@ pub fn shape(kind: &str, payload: &Value) -> Result<(), ShapeError> {
                 });
             }
         }
+        if let Some(value) = payload.get(crate::ref_mods::REF_MOD_COMPOSITION_FIELD) {
+            if let Some(detail) = crate::ref_mods::raw_ref_mod_composition_error(value) {
+                return Err(ShapeError {
+                    field: crate::ref_mods::REF_MOD_COMPOSITION_FIELD.to_owned(),
+                    detail,
+                });
+            }
+        }
     }
     for spec in registry() {
         let location = if spec.location == "advanced" || spec.location.starts_with("advanced.") {

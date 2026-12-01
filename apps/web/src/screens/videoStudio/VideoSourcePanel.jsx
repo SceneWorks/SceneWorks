@@ -41,6 +41,8 @@ export function VideoSourcePanel({
   showRefMods = false,
   refModSelections = [],
   setRefModSelections,
+  // SW-6059: the RefMod composition controls, rendered under the picker.
+  refModComposer = null,
   // SW-6060: MiniMax-H3 compositions. `h3Keyframes` offers optional first/last keyframes beside
   // references on the reference entry, `h3EndFrame` an optional end frame for a continuation,
   // `showReferenceImages` the reference-image picker outside Reference to Video (a continuation
@@ -324,6 +326,7 @@ export function VideoSourcePanel({
                 selections={refModSelections}
               />
             ) : null}
+            {showRefMods ? refModComposer : null}
 
             {mode === "animate_character" ? (
               <>

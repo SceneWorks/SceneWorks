@@ -315,6 +315,10 @@ keys in either direction: a key this table does not name is dropped on write **a
 | `inputs[].kind` | The kind of input image the recipe needs. See [Input images](#input-images-travel-by-shape-not-by-id). |
 | `inputs[].count` | How many of that kind. |
 | `inputs[].controlMode` | For a control input, the conditioning it feeds (`canny`, `depth`, …). |
+| `refMods[].artifactSha256` | **Video.** SHA-256 of the exact MiniMax-H3 RefMod file the run composed (SW-6059) — content identity a recipient can match against their own RefMod catalog. The local RefMod id never travels. |
+| `refMods[].strength` | **Video.** That RefMod's strength, `0..1`. |
+| `refMods[].options` | **Video.** That RefMod's composition options — copies, signed A/B axis membership and reference-frame curve — re-serialized from the engine's `RefModEntryOptions`, so an unknown option is dropped and marked rather than carried. |
+| `refModComposition` | **Video.** The run's RefMod composition — master retention, A/B axis values, scramble seed and denoising-step curve — re-serialized from the engine's `RefModComposition` (legacy retention preset names read as their values). |
 | `advanced` | The allow-listed subset of the request's advanced settings. See [Advanced settings](#advanced-settings). |
 | `omitted` | Which collections were declared but not recorded. See [The `omitted` marker](#the-omitted-marker). |
 
@@ -591,6 +595,8 @@ of field names, sorted, with unknown entries stripped on read:
 | `advanced.lowResStart` | Active low-res recipe parameters that could not be safely recorded. |
 | `advanced.phases` | The multi-phase schedule. |
 | `advanced.phases[].loras` | A phase's own LoRA schedule. |
+| `refMods` | The RefMod list (an entry whose strength or options the engine refuses). |
+| `refModComposition` | The RefMod composition (the engine refuses it). |
 
 <!-- END PINNED: omitted-fields -->
 

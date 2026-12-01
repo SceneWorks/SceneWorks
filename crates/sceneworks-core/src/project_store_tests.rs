@@ -9245,6 +9245,34 @@ fn a_video_sidecar_records_selected_ref_mods_for_replay() {
     // Facts written before SW-6056 still replay with an array-shaped (empty) list.
     let (_, older, _) = build_video_sidecar_parts("job-old", &imported_video_fact());
     assert_eq!(older["normalizedSettings"]["refModIds"], json!([]));
+    assert_eq!(
+        older["normalizedSettings"]["refModComposition"],
+        Value::Null
+    );
+}
+
+/// SW-6059: the replay record keeps every composition setting and the resolved artifact identity
+/// exactly as the job ran them.
+#[test]
+fn a_video_sidecar_records_the_ref_mod_composition_and_artifact_pins_for_replay() {
+    let mut fact = imported_video_fact();
+    let selections = json!([{
+        "id": "refmod_a", "strength": 0.5, "artifactSha256": "ab".repeat(32),
+        "options": {"copies": 2, "axis": {"axis": "mood", "side": "b"},
+                    "frameCurve": {"type": "envelope", "direction": "concept_at_end", "shape": "ease", "value": 1}}
+    }]);
+    let composition = json!({
+        "retention": 0.7, "axes": [{"id": "mood", "value": 0.4}], "scrambleSeed": 12,
+        "stepCurve": {"direction": "concept_at_start", "shape": "linear", "value": 1}
+    });
+    fact["refModIds"] = selections.clone();
+    fact["refModComposition"] = composition.clone();
+    let (_, recipe, _) = build_video_sidecar_parts("job-composed", &fact);
+    assert_eq!(recipe["normalizedSettings"]["refModIds"], selections);
+    assert_eq!(
+        recipe["normalizedSettings"]["refModComposition"],
+        composition
+    );
 }
 
 #[test]

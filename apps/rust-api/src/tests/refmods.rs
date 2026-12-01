@@ -1069,9 +1069,11 @@ async fn video_submission_carries_ref_mods_and_rejects_unknown_or_invalid_ones()
     )
     .await;
     assert_eq!(status, StatusCode::CREATED, "{job}");
+    // SW-6059: the selection is pinned to the artifact it resolved to.
     assert_eq!(
         job["payload"]["refModIds"],
-        json!([{"id": good, "strength": 0.6}])
+        json!([{"id": good, "strength": 0.6,
+                "artifactSha256": sceneworks_core::hashing::sha256_bytes(b"RMOD-latent")}])
     );
     let stored = fixture
         .state
@@ -1541,4 +1543,423 @@ async fn h3_continuation_refuses_a_clip_whose_aspect_does_not_match_the_canvas()
     )
     .await;
     assert_eq!(status, StatusCode::CREATED, "{job}");
+}
+
+// ---------------------------------------------------------------------------------------------
+// SW-6059: composition — the draft resolver, artifact pins on submission and replay, curve presets
+// ---------------------------------------------------------------------------------------------
+
+/// A catalogued RefMod whose recorded latent geometry is `[t, h, w]`, with a description (the
+/// prompt-hint text). Returns its id.
+async fn registered_ref_mod_shaped(
+    fixture: &Fixture,
+    bytes: &[u8],
+    [t, h, w]: [u64; 3],
+    description: &str,
+) -> String {
+    let (_, job) = create_job(
+        fixture,
+        json!({"inputs": [{"kind": "asset", "assetId": "img_a"}],
+               "recipe": {"name": "Shaped", "description": description}}),
+    )
+    .await;
+    let ref_mod_id = job["payload"]["refModId"].as_str().unwrap().to_owned();
+    let sha = publish(fixture, &ref_mod_id, bytes);
+    let mut completed = completed_job(fixture, job["id"].as_str().unwrap(), &sha).await;
+    for (key, value) in [("latentT", t), ("latentH", h), ("latentW", w)] {
+        completed.result.insert(key.to_owned(), json!(value));
+    }
+    completed
+        .result
+        .insert("tokenCount".to_owned(), json!(t * (h / 2) * (w / 2)));
+    crate::refmods::register_completed_ref_mod(&fixture.state, &completed)
+        .await
+        .unwrap();
+    ref_mod_id
+}
+
+async fn compose(fixture: &Fixture, body: Value) -> (StatusCode, Value) {
+    request(
+        fixture.app.clone(),
+        "POST",
+        "/api/v1/video/ref-mods/compose",
+        body,
+    )
+    .await
+}
+
+/// Rename the table's `refmod_a/b/c` to catalogued ids, everywhere in a value.
+fn renamed(value: &Value, ids: &std::collections::BTreeMap<String, String>) -> Value {
+    match value {
+        Value::String(text) => {
+            Value::String(ids.get(text).cloned().unwrap_or_else(|| text.clone()))
+        }
+        Value::Array(items) => Value::Array(items.iter().map(|item| renamed(item, ids)).collect()),
+        Value::Object(map) => Value::Object(
+            map.iter()
+                .map(|(key, item)| (key.clone(), renamed(item, ids)))
+                .collect(),
+        ),
+        other => other.clone(),
+    }
+}
+
+/// The shared parity table through the API's draft resolver: every block list, token total and
+/// typed refusal matches the hand-derived table, with geometry read from the catalog.
+#[tokio::test]
+async fn compose_resolves_the_shared_parity_table_from_the_catalog() {
+    let fixture = fixture().await;
+    let table: Value = serde_json::from_str(include_str!(
+        "../../../../crates/sceneworks-options/tests/fixtures/ref_mod_composition_cases.json"
+    ))
+    .unwrap();
+    let mut ids = std::collections::BTreeMap::new();
+    for (name, shape) in table["geometries"].as_object().unwrap() {
+        let axis = |i: usize| shape[i].as_u64().unwrap();
+        let id = registered_ref_mod_shaped(
+            &fixture,
+            format!("RMOD-{name}").as_bytes(),
+            [axis(0), axis(1), axis(2)],
+            "",
+        )
+        .await;
+        ids.insert(name.clone(), id);
+    }
+    for case in table["cases"].as_array().unwrap() {
+        let name = case["name"].as_str().unwrap();
+        let expect = &case["expect"];
+        let mut body = json!({ "refModIds": renamed(&case["refModIds"], &ids) });
+        if let Some(composition) = case.get("refModComposition") {
+            body["refModComposition"] = composition.clone();
+        }
+        let (status, preview) = compose(&fixture, body).await;
+        if expect["ok"] != json!(true) {
+            assert_eq!(status, StatusCode::BAD_REQUEST, "{name}: {preview}");
+            if expect["shapeOk"] == json!(true) {
+                let wanted = expect["error"].as_str().unwrap();
+                assert!(preview.to_string().contains(wanted), "{name}: {preview}");
+            }
+            continue;
+        }
+        assert_eq!(status, StatusCode::OK, "{name}: {preview}");
+        let blocks: Vec<Value> = preview["blocks"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .map(|block| json!([block["entry"], block["copy"]]))
+            .collect();
+        let wanted: Vec<Value> = expect["blocks"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .map(|block| json!([block[0], block[1]]))
+            .collect();
+        assert_eq!(blocks, wanted, "{name}");
+        for (block, want) in preview["blocks"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .zip(expect["blocks"].as_array().unwrap())
+        {
+            let got = block["strength"].as_f64().unwrap();
+            assert!(
+                (got - want[2].as_f64().unwrap()).abs() < 1e-6,
+                "{name}: {block}"
+            );
+        }
+        assert_eq!(preview["refModTokens"], expect["refModTokens"], "{name}");
+        assert_eq!(preview["activeEntries"], expect["activeEntries"], "{name}");
+        assert_eq!(preview["scrambled"], expect["scrambled"], "{name}");
+        if let Some(effective) = expect.get("effectiveComposition") {
+            assert_eq!(&preview["composition"], effective, "{name}");
+        }
+        if let Some(ends) = expect.get("stepCurveEnds") {
+            let points = preview["stepCurve"].as_array().unwrap();
+            assert_eq!(points[0]["y"].as_f64(), ends[0].as_f64(), "{name}");
+            assert_eq!(
+                points.last().unwrap()["y"].as_f64(),
+                ends[1].as_f64(),
+                "{name}"
+            );
+        }
+    }
+    // An unknown id is refused by name.
+    let (status, error) = compose(&fixture, json!({"refModIds": [{"id": "refmod_nope"}]})).await;
+    assert_eq!(status, StatusCode::BAD_REQUEST);
+    assert!(error.to_string().contains("was not found"), "{error}");
+}
+
+/// The draft resolver's totals include copies and the native references the engine's layout
+/// prices; the prompt hint is upstream's over the active rows and is only reported (never applied).
+#[tokio::test]
+async fn compose_reports_totals_curves_and_the_prompt_hint() {
+    let fixture = fixture().await;
+    let ada =
+        registered_ref_mod_shaped(&fixture, b"RMOD-ada", [1, 4, 4], "a red-haired cellist").await;
+    let rain = registered_ref_mod_shaped(&fixture, b"RMOD-rain", [3, 4, 6], "").await;
+    // A 1024x1024 still with recorded dimensions: on a 768x1344 canvas the engine's `match` resize
+    // keeps 1024² on its 32-pixel lattice → 32 x 32 = 1024 tokens.
+    let project = fixture
+        .state
+        .project_store
+        .get_project(&fixture.project_id)
+        .unwrap();
+    let root = std::path::PathBuf::from(&project.path);
+    std::fs::write(root.join("assets/images/still.png"), png(1024, 1024)).unwrap();
+    fixture
+        .state
+        .project_store
+        .persist_generated_asset(
+            &fixture.project_id,
+            "job",
+            "set",
+            &json!({
+                "assetId": "img_still", "mediaPath": "assets/images/still.png",
+                "mimeType": "image/png", "displayName": "still.png", "width": 1024, "height": 1024,
+                "createdAt": "2026-11-30T00:00:00Z", "mode": "text_to_image", "model": "fixture",
+                "adapter": "fixture", "prompt": "fixture"
+            }),
+        )
+        .unwrap();
+    let (status, preview) = compose(
+        &fixture,
+        json!({
+            "projectId": fixture.project_id, "model": "minimax_h3_ref",
+            "mode": "reference_to_video", "width": 768, "height": 1344, "duration": 5, "fps": 24,
+            "referenceAssetIds": ["img_still"],
+            "refModIds": [
+                {"id": ada, "options": {"copies": 2}},
+                {"id": rain, "options": {"frameCurve": {"type": "envelope", "direction": "concept_at_middle", "shape": "linear", "value": 1}}}
+            ],
+            "refModComposition": {"stepCurve": {"direction": "concept_at_end", "shape": "linear", "value": 1}}
+        }),
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK, "{preview}");
+    // 2 x 4 (copies of Ada) + 18 (Rain).
+    assert_eq!(preview["refModTokens"], 26);
+    assert_eq!(preview["nativeReferenceTokens"], 1024);
+    assert_eq!(preview["totalReferenceTokens"], 1050);
+    let hint = preview["promptHint"].as_str().unwrap();
+    assert!(hint.ends_with(": a red-haired cellist"), "{hint}");
+    assert_eq!(preview["promptHintRows"].as_array().unwrap().len(), 1);
+    assert_eq!(preview["promptHintRows"][0]["refModId"], json!(ada));
+    assert_eq!(preview["frameCurves"][0]["applies"], true);
+    assert_eq!(
+        preview["frameCurves"][0]["points"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .map(|p| p["y"].as_f64().unwrap())
+            .collect::<Vec<_>>(),
+        vec![0.0, 1.0, 0.0]
+    );
+    assert_eq!(preview["stepCurve"].as_array().unwrap().len(), 33);
+    // Without a project the native part is unknown, never guessed.
+    let (status, preview) = compose(
+        &fixture,
+        json!({"referenceAssetIds": ["img_still"], "refModIds": [{"id": ada}]}),
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK, "{preview}");
+    assert_eq!(preview["nativeReferenceTokens"], Value::Null);
+    assert_eq!(preview["totalReferenceTokens"], 4);
+}
+
+/// Submission pins every selection to the file it resolved to and resolves the composition with
+/// the engine; a replay renders that file or is refused, and a composition on a model without
+/// RefMods is refused.
+#[tokio::test]
+async fn video_submission_pins_artifacts_and_resolves_the_composition() {
+    let fixture = fixture().await;
+    let good = registered_ref_mod(&fixture, b"RMOD-latent").await;
+    let sha = sceneworks_core::hashing::sha256_bytes(b"RMOD-latent");
+    let composition = json!({"retention": 0.7, "axes": [{"id": "mood", "value": -0.5}], "scrambleSeed": 9,
+                             "stepCurve": {"direction": "constant", "shape": "ease", "value": 0.8}});
+    let ref_mods = json!([{"id": good, "strength": 0.6,
+                           "options": {"copies": 2, "axis": {"axis": "mood", "side": "a"}}}]);
+    let (status, job) = request(
+        fixture.app.clone(),
+        "POST",
+        "/api/v1/video/jobs",
+        json!({
+            "projectId": fixture.project_id, "model": "minimax_h3_ref", "mode": "reference_to_video",
+            "prompt": "rain", "refModIds": ref_mods, "refModComposition": composition,
+        }),
+    )
+    .await;
+    assert_eq!(status, StatusCode::CREATED, "{job}");
+    assert_eq!(
+        job["payload"]["refModIds"],
+        json!([{"id": good, "strength": 0.6, "artifactSha256": sha,
+                "options": {"copies": 2, "axis": {"axis": "mood", "side": "a"}}}])
+    );
+    assert_eq!(job["payload"]["refModComposition"], composition);
+    let job_id = job["id"].as_str().unwrap().to_owned();
+
+    for (ref_mods, composition, needle) in [
+        (
+            json!([{"id": good, "options": {"axis": {"axis": "style", "side": "b"}}}]),
+            json!({}),
+            "does not define",
+        ),
+        (
+            json!([{"id": good, "options": {"copies": 11}}]),
+            Value::Null,
+            "copies is 1..=10",
+        ),
+        (
+            json!([{"id": good, "artifactSha256": "0".repeat(64)}]),
+            Value::Null,
+            "changed since",
+        ),
+        (json!([{"id": good}]), json!({"retention": 2}), "retention"),
+    ] {
+        let (status, error) = request(
+            fixture.app.clone(),
+            "POST",
+            "/api/v1/video/jobs",
+            json!({
+                "projectId": fixture.project_id, "model": "minimax_h3_ref",
+                "mode": "reference_to_video", "prompt": "rain", "refModIds": ref_mods,
+                "refModComposition": composition,
+            }),
+        )
+        .await;
+        assert_eq!(status, StatusCode::BAD_REQUEST, "{needle}: {error}");
+        assert!(error.to_string().contains(needle), "{needle}: {error}");
+    }
+    let (status, error) = request(
+        fixture.app.clone(),
+        "POST",
+        "/api/v1/video/jobs",
+        json!({
+            "projectId": fixture.project_id, "model": "ltx_2_5", "mode": "text_to_video",
+            "prompt": "rain", "refModComposition": {"retention": 0.5},
+        }),
+    )
+    .await;
+    assert!(
+        status == StatusCode::BAD_REQUEST || status == StatusCode::UNPROCESSABLE_ENTITY,
+        "{status} {error}"
+    );
+    assert!(
+        error.to_string().contains("no RefMod composition"),
+        "{error}"
+    );
+
+    // A replay keeps the pin: while the file is unchanged it is accepted; once the RefMod's file
+    // is replaced under the same id, the replay is refused rather than rendering other latents.
+    request(
+        fixture.app.clone(),
+        "POST",
+        &format!("/api/v1/jobs/{job_id}/cancel"),
+        Value::Null,
+    )
+    .await;
+    let (status, replay) = request(
+        fixture.app.clone(),
+        "POST",
+        &format!("/api/v1/jobs/{job_id}/duplicate"),
+        json!({"payloadChanges": {}}),
+    )
+    .await;
+    assert!(status.is_success(), "{replay}");
+    assert_eq!(
+        replay["payload"]["refModIds"][0]["artifactSha256"],
+        json!(sha)
+    );
+    assert_eq!(replay["payload"]["refModComposition"], composition);
+    publish(&fixture, &good, b"RMOD-recreated");
+    let (status, error) = request(
+        fixture.app.clone(),
+        "POST",
+        &format!("/api/v1/jobs/{job_id}/duplicate"),
+        json!({"payloadChanges": {}}),
+    )
+    .await;
+    assert_eq!(status, StatusCode::BAD_REQUEST, "{error}");
+    assert!(error.to_string().contains("changed since"), "{error}");
+}
+
+/// Curve presets: current PNG graphs and JSON files and the legacy single-name curves import to
+/// the same effective curve the export writes.
+#[tokio::test]
+async fn curve_presets_import_and_export_current_and_legacy_forms() {
+    use base64::Engine as _;
+    let fixture = fixture().await;
+    let curve = json!({"direction": "concept_at_end", "shape": "ease", "value": 0.75});
+    for format in ["json", "png"] {
+        let (status, exported) = request(
+            fixture.app.clone(),
+            "POST",
+            "/api/v1/video/ref-mods/curves/export",
+            json!({"curve": curve, "format": format, "name": "Rain fade"}),
+        )
+        .await;
+        assert_eq!(status, StatusCode::OK, "{format}: {exported}");
+        assert_eq!(exported["fileName"], format!("Rain-fade.{format}"));
+        let (status, imported) = request(
+            fixture.app.clone(),
+            "POST",
+            "/api/v1/video/ref-mods/curves/import",
+            json!({"data": exported["data"]}),
+        )
+        .await;
+        assert_eq!(status, StatusCode::OK, "{format}: {imported}");
+        assert_eq!(imported["curve"], curve, "{format}");
+        assert_eq!(imported["source"], format, "{format}");
+        assert_eq!(
+            imported["presetJson"],
+            r#"{"direction": "concept_at_end", "shape": "ease", "value": 0.75}"#
+        );
+    }
+    let (status, legacy) = request(
+        fixture.app.clone(),
+        "POST",
+        "/api/v1/video/ref-mods/curves/import",
+        json!({"legacyName": "fade_out"}),
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK, "{legacy}");
+    assert_eq!(
+        legacy["curve"],
+        json!({"direction": "concept_at_end", "shape": "linear", "value": 1.0})
+    );
+    assert_eq!(legacy["source"], "legacyName");
+    let upstream = base64::engine::general_purpose::STANDARD
+        .encode(br#"{"direction": "concept_at_start", "shape": "bump"}"#);
+    let (status, imported) = request(
+        fixture.app.clone(),
+        "POST",
+        "/api/v1/video/ref-mods/curves/import",
+        json!({"data": upstream}),
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK, "{imported}");
+    assert_eq!(imported["curve"]["value"], 1.0);
+    for body in [
+        json!({"legacyName": "wobble"}),
+        json!({"data": "not base64!"}),
+        json!({}),
+        json!({"data": upstream, "legacyName": "flat"}),
+        json!({"data": base64::engine::general_purpose::STANDARD.encode(png(4, 4))}),
+    ] {
+        let (status, error) = request(
+            fixture.app.clone(),
+            "POST",
+            "/api/v1/video/ref-mods/curves/import",
+            body.clone(),
+        )
+        .await;
+        assert_eq!(status, StatusCode::BAD_REQUEST, "{body}: {error}");
+    }
+    let (status, _) = request(
+        fixture.app.clone(),
+        "POST",
+        "/api/v1/video/ref-mods/curves/export",
+        json!({"curve": {"direction": "constant", "shape": "ease", "value": 2}, "format": "json"}),
+    )
+    .await;
+    assert_eq!(status, StatusCode::BAD_REQUEST);
 }

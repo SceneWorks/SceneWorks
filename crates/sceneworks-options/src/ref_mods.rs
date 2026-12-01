@@ -1,10 +1,21 @@
 //! MiniMax-H3 RefMod selections on a video request (SW-F281, SW-6056).
 //!
-//! A video request names saved RefMods as `refModIds: [{ id, strength }]`. The list is pure
-//! request data: the API resolves each id against the RefMod catalog and validates the file
-//! before execution, and the worker maps each selection to engine conditioning. This module owns
-//! the request-side rules every layer shares — the wire shape, the strength range and the
-//! per-model admission (`limits.maxRefMods`).
+//! A video request names saved RefMods as `refModIds: [{ id, strength, options?, artifactSha256? }]`
+//! and may carry a request-level `refModComposition` (SW-6059). The list is pure request data: the
+//! API resolves each id against the RefMod catalog, validates the file, pins its `artifactSha256`
+//! and resolves the composition through the engine before execution, and the worker maps each
+//! selection to engine conditioning. This module owns the request-side rules every layer shares —
+//! the wire shape, the strength range, the per-model admission (`limits.maxRefMods`) and which
+//! rows contribute at all.
+//!
+//! # Composition is typed by the engine, not here
+//!
+//! `options` (`{ copies?, axis?: { axis, side }, frameCurve? }`) and `refModComposition`
+//! (`{ retention?, axes?, scrambleSeed?, stepCurve? }`) are the engine's own serde types
+//! (`gen_core::refmod::RefModEntryOptions` / `RefModComposition`). This crate is engine-free
+//! (it also builds the browser validator), so it carries them as JSON objects and checks only that
+//! they are objects; `sceneworks_core::refmod::compose` parses them into the engine types and runs
+//! the engine resolver for every typed rule, so no layer re-implements the composition math.
 
 use crate::contracts::JsonObject;
 use serde::{Deserialize, Serialize};
@@ -25,13 +36,45 @@ fn default_strength() -> f64 {
     DEFAULT_REF_MOD_STRENGTH
 }
 
-/// One selected RefMod: a catalog id and a strength in `0..=1` (0 removes its contribution).
+/// One selected RefMod: a catalog id, a strength in `0..=1` (0 removes its contribution), the
+/// per-RefMod composition options and the artifact identity the API resolved it to.
 #[derive(Debug, Clone, PartialEq, Deserialize, Serialize)]
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
 pub struct RefModSelection {
     pub id: String,
     #[serde(default = "default_strength")]
     pub strength: f64,
+    /// Per-RefMod composition options (SW-6059): the engine's `RefModEntryOptions` wire object
+    /// `{ copies?, axis?: { axis, side }, frameCurve? }`, NESTED here (never flattened into the
+    /// selection). `None` is the identity row: one copy, no axis, a flat frame curve.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub options: Option<JsonObject>,
+    /// The SHA-256 of the RefMod file this selection resolved to (SW-6059). The API pins it at
+    /// submission when absent and refuses a request whose pin no longer matches the catalog, and
+    /// the worker refuses a file whose bytes differ — so a saved or replayed request renders the
+    /// exact artifact it named, never a RefMod re-created under the same id.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub artifact_sha256: Option<String>,
+}
+
+impl RefModSelection {
+    /// A selection with only an id and a strength (identity options, no pinned artifact).
+    pub fn new(id: impl Into<String>, strength: f64) -> Self {
+        Self {
+            id: id.into(),
+            strength,
+            options: None,
+            artifact_sha256: None,
+        }
+    }
+}
+
+/// Whether `text` is a lowercase hex SHA-256 (64 characters).
+pub fn is_artifact_sha256(text: &str) -> bool {
+    text.len() == 64
+        && text
+            .bytes()
+            .all(|b| b.is_ascii_digit() || (b'a'..=b'f').contains(&b))
 }
 
 /// The shared rule for a typed selection list: non-blank, untrimmed-free, unique ids; finite
@@ -63,8 +106,112 @@ pub fn ref_mod_selections_error(selections: &[RefModSelection]) -> Option<String
                 selection.strength
             ));
         }
+        if let Some(sha) = &selection.artifact_sha256 {
+            if !is_artifact_sha256(sha) {
+                return Some(format!(
+                    "refModIds[{index}].artifactSha256 must be the 64-character lowercase hex \
+                     SHA-256 of the RefMod file; remove it to use the RefMod's current file"
+                ));
+            }
+        }
     }
     None
+}
+
+/// The request-level composition key on a video payload (SW-6059).
+pub const REF_MOD_COMPOSITION_FIELD: &str = "refModComposition";
+
+/// The portable shape rule for an authored `refModComposition`: absent, `null` or a JSON object.
+/// Its fields are typed by the engine (`sceneworks_core::refmod::compose`).
+pub fn raw_ref_mod_composition_error(value: &Value) -> Option<String> {
+    (!matches!(value, Value::Null | Value::Object(_))).then(|| {
+        "refModComposition must be an object { retention?, axes?, scrambleSeed?, stepCurve? }"
+            .to_owned()
+    })
+}
+
+/// Upstream's master-retention presets (`fully_preserved` … `weak_reference`), accepted by name on
+/// read exactly as the engine's `RefModComposition` accepts them. Mirrors
+/// `gen_core::refmod::RETENTION_PRESETS`; `sceneworks-core` pins the two tables equal.
+pub const RETENTION_PRESETS: [(&str, f32); 4] = [
+    ("fully_preserved", 1.0),
+    ("partially_preserved", 0.7),
+    ("attribute_transfer", 0.4),
+    ("weak_reference", 0.15),
+];
+
+/// The engine's axis dead zone (`gen_core::refmod::REFMOD_AXIS_DEAD_ZONE`): `|value| < 1e-6`
+/// selects neither side.
+pub const REF_MOD_AXIS_DEAD_ZONE: f32 = 1e-6;
+
+fn composition_object(composition: Option<&Value>) -> Option<&JsonObject> {
+    composition.and_then(Value::as_object)
+}
+
+/// The composition's master retention as the engine reads it (a number or a preset name; absent →
+/// 1). An unreadable value reads as 1: the typed validation refuses that request before it runs.
+fn composition_retention(composition: Option<&Value>) -> f32 {
+    match composition_object(composition).and_then(|c| c.get("retention")) {
+        Some(Value::Number(number)) => number.as_f64().map_or(1.0, |v| v as f32),
+        Some(Value::String(name)) => RETENTION_PRESETS
+            .iter()
+            .find(|(preset, _)| preset == name)
+            .map_or(1.0, |&(_, value)| value),
+        _ => 1.0,
+    }
+}
+
+/// The value of axis `id` in the composition, when it defines one.
+fn composition_axis_value(composition: Option<&Value>, id: &str) -> Option<f32> {
+    composition_object(composition)?
+        .get("axes")?
+        .as_array()?
+        .iter()
+        .find(|axis| axis.get("id").and_then(Value::as_str) == Some(id))?
+        .get("value")?
+        .as_f64()
+        .map(|v| v as f32)
+}
+
+/// Whether one selection injects at least one block under the request's composition — the
+/// engine resolver's row rule (`gen_core::refmod::resolve_composition` steps 1 and 3): strength
+/// above zero, the axis side its axis value selects (magnitude multiplied in), and a non-zero
+/// master retention. Scrambling never empties a non-empty set (it keeps at least one entry), so
+/// "does any row contribute" is exact without it. `sceneworks-core` pins this against the engine
+/// resolver over the shared fixture table.
+pub fn ref_mod_row_contributes(selection: &RefModSelection, composition: Option<&Value>) -> bool {
+    if !ref_mod_contributes(selection.strength) {
+        return false;
+    }
+    let mut row = f64::from(selection.strength as f32);
+    let membership = selection
+        .options
+        .as_ref()
+        .and_then(|options| options.get("axis"))
+        .and_then(Value::as_object);
+    if let Some(membership) = membership {
+        let (Some(axis), Some(side)) = (
+            membership.get("axis").and_then(Value::as_str),
+            membership.get("side").and_then(Value::as_str),
+        ) else {
+            return false;
+        };
+        let Some(value) = composition_axis_value(composition, axis) else {
+            return false;
+        };
+        let selected = if value.abs() < REF_MOD_AXIS_DEAD_ZONE {
+            None
+        } else if value > 0.0 {
+            Some("b")
+        } else {
+            Some("a")
+        };
+        if selected != Some(side) {
+            return false;
+        }
+        row *= f64::from(value.abs()).min(1.0);
+    }
+    row > 0.0 && (row * f64::from(composition_retention(composition))).clamp(0.0, 1.0) > 0.0
 }
 
 fn ref_mod_id_error(id: &str) -> Option<String> {
@@ -85,12 +232,16 @@ pub fn ref_mod_contributes(strength: f64) -> bool {
     (strength as f32) > 0.0
 }
 
-/// How many selections contribute ([`ref_mod_contributes`]) — the count every layer hands the shared
-/// reference-set verdict (`classify_reference_set_with_ref_mods`).
-pub fn contributing_ref_mod_count(selections: &[RefModSelection]) -> usize {
+/// How many selections contribute under the request's composition ([`ref_mod_row_contributes`]) —
+/// the count every layer hands the shared reference-set verdict
+/// (`classify_reference_set_with_ref_mods`). Only zero versus non-zero is load-bearing there.
+pub fn contributing_ref_mod_count(
+    selections: &[RefModSelection],
+    composition: Option<&Value>,
+) -> usize {
     selections
         .iter()
-        .filter(|selection| ref_mod_contributes(selection.strength))
+        .filter(|selection| ref_mod_row_contributes(selection, composition))
         .count()
 }
 
@@ -105,7 +256,8 @@ pub fn raw_ref_mod_ids_error(value: &Value) -> Option<String> {
             Ok(selection) => selections.push(selection),
             Err(_) => {
                 return Some(format!(
-                    "refModIds[{index}] must be an object {{ id: string, strength?: number }}"
+                    "refModIds[{index}] must be an object {{ id: string, strength?: number, \
+                     options?: object, artifactSha256?: string }}"
                 ))
             }
         }
@@ -147,16 +299,30 @@ pub fn ref_mod_limit_error(
     })
 }
 
+/// The refusal for a `refModComposition` on a model that takes no RefMods (`limits.maxRefMods`
+/// undeclared or 0), or `None` to admit. Composition only exists on the H3 video entries; anywhere
+/// else it would be accepted and silently dropped.
+pub fn ref_mod_composition_limit_error(
+    model: &str,
+    composition: Option<&Value>,
+    model_manifest_entry: &JsonObject,
+) -> Option<String> {
+    let present = composition.is_some_and(|value| !value.is_null());
+    (present && max_ref_mods(model_manifest_entry) == 0).then(|| {
+        format!(
+            "{model} takes no RefMods, so it has no RefMod composition. Remove refModComposition, \
+             or choose MiniMax-H3 (minimax_h3) or MiniMax-H3 References (minimax_h3_ref)."
+        )
+    })
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
     use serde_json::json;
 
     fn selection(id: &str, strength: f64) -> RefModSelection {
-        RefModSelection {
-            id: id.to_owned(),
-            strength,
-        }
+        RefModSelection::new(id, strength)
     }
 
     #[test]
@@ -224,12 +390,103 @@ mod tests {
         // Below f32's smallest subnormal the engine sees 0.
         assert!(!ref_mod_contributes(1e-50));
         assert_eq!(
-            contributing_ref_mod_count(&[
-                selection("refmod_a", 0.0),
-                selection("refmod_b", 0.5),
-                selection("refmod_c", 0.0),
-            ]),
+            contributing_ref_mod_count(
+                &[
+                    selection("refmod_a", 0.0),
+                    selection("refmod_b", 0.5),
+                    selection("refmod_c", 0.0),
+                ],
+                None
+            ),
             1
+        );
+    }
+
+    #[test]
+    fn options_and_artifact_pins_are_carried_and_checked() {
+        let parsed: RefModSelection = serde_json::from_value(json!({
+            "id": "refmod_a",
+            "strength": 0.5,
+            "options": {"copies": 2, "axis": {"axis": "mood", "side": "a"}},
+            "artifactSha256": "ab".repeat(32),
+        }))
+        .unwrap();
+        assert_eq!(parsed.options.as_ref().unwrap()["copies"], json!(2));
+        assert_eq!(
+            ref_mod_selections_error(std::slice::from_ref(&parsed)),
+            None
+        );
+        // Round trip keeps the nested options and the pin; an identity selection stays bare.
+        let back = serde_json::to_value(&parsed).unwrap();
+        assert_eq!(back["options"]["axis"]["side"], json!("a"));
+        assert_eq!(
+            serde_json::to_value(selection("refmod_b", 1.0)).unwrap(),
+            json!({"id": "refmod_b", "strength": 1.0})
+        );
+        let mut bad = parsed.clone();
+        bad.artifact_sha256 = Some("ABC".to_owned());
+        assert!(ref_mod_selections_error(&[bad])
+            .unwrap()
+            .contains("artifactSha256"));
+        // A flattened option is an unknown selection field, never silently dropped.
+        assert!(raw_ref_mod_ids_error(&json!([{"id": "refmod_a", "copies": 2}])).is_some());
+        assert!(raw_ref_mod_ids_error(&json!([{"id": "refmod_a", "options": 2}])).is_some());
+        assert_eq!(
+            raw_ref_mod_composition_error(&json!({"retention": 0.5})),
+            None
+        );
+        assert_eq!(raw_ref_mod_composition_error(&Value::Null), None);
+        assert!(raw_ref_mod_composition_error(&json!([1])).is_some());
+    }
+
+    #[test]
+    fn composition_decides_which_rows_contribute() {
+        let on_axis = |side: &str, strength: f64| {
+            let mut s = selection("refmod_a", strength);
+            s.options = json!({"axis": {"axis": "mood", "side": side}})
+                .as_object()
+                .cloned();
+            s
+        };
+        let axis = |value: f64| json!({"axes": [{"id": "mood", "value": value}]});
+        assert!(ref_mod_row_contributes(
+            &on_axis("b", 1.0),
+            Some(&axis(0.5))
+        ));
+        assert!(!ref_mod_row_contributes(
+            &on_axis("a", 1.0),
+            Some(&axis(0.5))
+        ));
+        assert!(ref_mod_row_contributes(
+            &on_axis("a", 1.0),
+            Some(&axis(-0.5))
+        ));
+        assert!(!ref_mod_row_contributes(
+            &on_axis("a", 1.0),
+            Some(&axis(0.0))
+        ));
+        assert!(!ref_mod_row_contributes(
+            &on_axis("b", 1.0),
+            Some(&axis(1e-7))
+        ));
+        // An axis the composition does not define is refused by the typed check; never a row.
+        assert!(!ref_mod_row_contributes(&on_axis("b", 1.0), None));
+        let plain = selection("refmod_b", 0.5);
+        assert!(ref_mod_row_contributes(&plain, None));
+        assert!(!ref_mod_row_contributes(
+            &plain,
+            Some(&json!({"retention": 0}))
+        ));
+        assert!(ref_mod_row_contributes(
+            &plain,
+            Some(&json!({"retention": "weak_reference"}))
+        ));
+        assert_eq!(
+            contributing_ref_mod_count(
+                &[on_axis("a", 1.0), on_axis("b", 1.0), plain],
+                Some(&axis(-1.0))
+            ),
+            2
         );
     }
 
@@ -272,5 +529,19 @@ mod tests {
         assert!(ref_mod_limit_error("minimax_h3_ref", 9, ref2va)
             .unwrap()
             .contains("up to 8"));
+        let composition = json!({"retention": 0.5});
+        assert!(
+            ref_mod_composition_limit_error("wan_2_2", Some(&composition), &none)
+                .unwrap()
+                .contains("no RefMod composition")
+        );
+        assert_eq!(
+            ref_mod_composition_limit_error("wan_2_2", Some(&Value::Null), &none),
+            None
+        );
+        assert_eq!(
+            ref_mod_composition_limit_error("minimax_h3_ref", Some(&composition), ref2va),
+            None
+        );
     }
 }
