@@ -18822,6 +18822,20 @@
     }
   },
   "platform": "macos",
+  "refmod_extractors": {
+    "minimax_h3_refmod": {
+      "backend": "mlx",
+      "family": "minimax_h3",
+      "id": "minimax_h3_refmod",
+      "latent_channels": 24,
+      "mac_only": true,
+      "max_sources": 256,
+      "modes": [
+        "encode",
+        "training"
+      ]
+    }
+  },
   "rejected_quants": {
     "nvfp4": "NVFP4 is a Blackwell/CUDA-only FP4 tier (E2M1 elements + FP8 block scales) with no MLX quantizer; MLX would otherwise int4-affine quantize it, which is a different tier's numerics"
   },
@@ -44236,7 +44250,8 @@
           "keyframe",
           "reference",
           "referenceVideo",
-          "referenceAudio"
+          "referenceAudio",
+          "refModLatent"
         ],
         "execution": {
           "cfg_batching": {
@@ -44272,7 +44287,8 @@
         },
         "supported_family_extensions": [
           "h3_veda",
-          "h3_reference"
+          "h3_reference",
+          "h3_ref_mods"
         ],
         "supported_guidance_methods": [],
         "supported_quants": [
@@ -44326,7 +44342,8 @@
           "keyframe",
           "reference",
           "referenceVideo",
-          "referenceAudio"
+          "referenceAudio",
+          "refModLatent"
         ],
         "low_res_start_forbids_reference_conditioning": false,
         "modules": [],

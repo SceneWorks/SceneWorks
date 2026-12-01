@@ -748,6 +748,7 @@
     }
   },
   "platform": "ios",
+  "refmod_extractors": {},
   "rejected_quants": {},
   "routes": {
     "anima_turbo": {

@@ -1,7 +1,7 @@
 {
   "_comment": "Current source inventory re-scanned for the combined cache/H3 update: 815 provenance candidates and 146 production-Rust crate prefixes. This combines the reviewed shared runtime-weight cache fix with the H3-only duration extension through 481 frames. The H3 delta changes temporal geometry, request validation, memory bounds, tests and comments; it introduces no new third-party material, include sites, dependency or crate classification. Existing runtime-cache, Iris, MOSS and FLUX.3 source classifications remain as reviewed on main. Unclassified source areas remain open items reported by check-license-coverage.",
-  "inferenceRevision": "d2ca5c690f14b375235a4da8ebc428ff1989f1ab",
-  "auditDigest": "b4ba9bf3e164e16f9dd2ab52900c3b42067f7305fdd8360ad122b425597f9f68",
+  "inferenceRevision": "0e860ecc6d661bc65d428236145ef1aeb473b427",
+  "auditDigest": "d2144d4dce1984493fda1ed547603ea2f5d8c968eb80413d3ee30c28355ffb26",
   "artifacts": [
     {
       "id": "cmudict",
@@ -17,12 +17,12 @@
   "provenanceScan": {
     "scanner": "scripts/scan-inference-provenance.mjs",
     "candidateList": "config/inference-provenance-candidates.tsv",
-    "revision": "d2ca5c690f14b375235a4da8ebc428ff1989f1ab",
+    "revision": "0e860ecc6d661bc65d428236145ef1aeb473b427",
     "pathFilter": "production .rs; exclude tests, testdata, benches, examples, and _vendor path segments",
     "markerRegex": "faithful ... port(s), ported from, port(s) of, vendor(s)/vendored, transcribed, copied ... verbatim, adapted from, mirror(s|ed|ing) ... <port-object>, derived from ... <port-object>, reimplemented/reimplementation from|of, translated/transliterated from, from the reference (not reference-), original implementation|repo(sitory), based on ... <port-object>, follow(s|ing) ... <port-object>, reimplements ... <port-object>, rewrite of ... <port-object>, model(l)ed after ... <port-object>, ported to ... from, 1:1 with ... <port-object>, line-for-line ... <port-object> (case-insensitive; <port-object> = reference(not followed by -)|upstream|python|pytorch|torch|diffusers|comfy(ui)|transformers|implementation). `original` is NOT a bare port-object and `followed` is excluded: both produced verified false positives on first-party prose (sc-15191 review).",
     "normalization": "matched marker text lowercased, internal whitespace collapsed, sorted, newline joined",
-    "matchedFiles": 748,
-    "populationSha256": "b8b93810e9a42349e388b3a247e312924778a1d170bd806162725ea8b4cd3463"
+    "matchedFiles": 753,
+    "populationSha256": "254861e97bb56e474acd5f7d994997dd70cd8cb6f135afc81abc1ddaae703f8a"
   },
   "portedSourceAreas": [
     {
@@ -1055,7 +1055,7 @@
   "crateCoverage": {
     "scanner": "scripts/scan-inference-provenance.mjs",
     "crateList": "config/inference-crate-prefixes.txt",
-    "revision": "d2ca5c690f14b375235a4da8ebc428ff1989f1ab",
+    "revision": "0e860ecc6d661bc65d428236145ef1aeb473b427",
     "rule": "Every production-Rust crate prefix in the pinned revision must be covered by a portedSourceAreas entry OR carry an explicit crateDispositions decision. Anything else FAILS check-license-coverage.mjs.",
     "cratePrefixes": 140,
     "cratePopulationSha256": "c0ba231bee11f2e0236518bb775cb34ac48605cd0524a3ee9cdacbaf477a4158"

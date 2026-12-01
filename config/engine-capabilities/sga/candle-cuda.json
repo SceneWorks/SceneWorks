@@ -26755,6 +26755,20 @@
     }
   },
   "platform": "cuda",
+  "refmod_extractors": {
+    "minimax_h3_refmod": {
+      "backend": "candle",
+      "family": "minimax_h3",
+      "id": "minimax_h3_refmod",
+      "latent_channels": 24,
+      "mac_only": false,
+      "max_sources": 256,
+      "modes": [
+        "encode",
+        "training"
+      ]
+    }
+  },
   "rejected_quants": {},
   "routes": {
     "anima_aesthetic": {
@@ -55861,7 +55875,8 @@
           "keyframe",
           "reference",
           "referenceVideo",
-          "referenceAudio"
+          "referenceAudio",
+          "refModLatent"
         ],
         "execution": {
           "cfg_batching": {
@@ -55898,7 +55913,8 @@
         },
         "supported_family_extensions": [
           "h3_veda",
-          "h3_reference"
+          "h3_reference",
+          "h3_ref_mods"
         ],
         "supported_guidance_methods": [],
         "supported_quants": [
@@ -55952,7 +55968,8 @@
           "keyframe",
           "reference",
           "referenceVideo",
-          "referenceAudio"
+          "referenceAudio",
+          "refModLatent"
         ],
         "low_res_start_forbids_reference_conditioning": false,
         "modules": [],

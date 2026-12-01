@@ -1204,6 +1204,18 @@ source = "git+${INFERENCE_GIT}?rev=${SHA}#${CURRENT_COMMIT}"
     }
   }
 
+  // SW-6056: the bump itself must refresh the exports. `main` is not drivable over a fixture (it
+  // rewrites the real tree), so its source is checked for the call inside the checkout callback.
+  {
+    const body = main.toString();
+    const checkout = body.indexOf("withInferenceCheckout(");
+    const sync = body.indexOf("syncSgaCapabilityExports(repo)");
+    check(
+      "a pin bump regenerates the sga.capabilities/2 exports from the pinned checkout",
+      checkout >= 0 && sync > checkout && sync < body.indexOf("verifyLicenseAudit();"),
+    );
+  }
+
   // --- the FLUX.2 audited window (sc-17760) --------------------------------------------------
   //
   // Driven over a fixture tree for the same reason as the facts checks: this guard exists because a
@@ -1615,6 +1627,12 @@ function main() {
     reconcileCargoLock(sha, cargoManifestsAlreadyPinned(manifests), { rootManifest: root.bumped });
     verifyCandleNnResolution(root.bumped, readFileSync(LOCKFILE, "utf8"), sha);
     verifyNoSkew();
+    // The embedded `sga.capabilities/2` exports are a function of the pinned engine (a new
+    // conditioning kind, provider or route only reaches SceneWorks' registry through them), so the
+    // bump regenerates them from the same checkout. Until SW-6056 this was defined but never called
+    // and every capability-changing bump refreshed the exports by hand; `verifyEngineCapabilityFacts`
+    // below only checks their shape, not that they match the new pin. Writes only semantic diffs (M8).
+    syncSgaCapabilityExports(repo);
     // Historical measurement and inspection artifacts are deliberately not regenerated on a pin
     // bump. Their recorded revisions remain provenance; measurement campaigns run once at epic end.
     deriveLicenseAudit(sha, repo);
