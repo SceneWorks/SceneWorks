@@ -768,13 +768,24 @@ export function ConfigureJobPanel({
                 <label>
                   Sample steps
                   {numericInput("sampleSteps")}
+                  {isMossTrainingTarget && selectedTarget?.baseModel === "moss_image_sft" ? (
+                    <span className="training-field-hint">8 uses the DMD acceleration LoRA with guidance 1 and bf16 training. Use 30 or 50 with guidance 3 for ordinary checkpoint evaluation.</span>
+                  ) : null}
                 </label>
               </>
             )}
             <label>
               Sample cadence
               {numericInput("sampleEvery", {}, true)}
+              <span className="training-field-hint">Every N training steps. 0 disables samples, even with sample prompts configured.</span>
             </label>
+            {isMossTrainingTarget ? (
+              <label>
+                Caption dropout
+                {numericInput("captionDropoutRate", { min: "0", max: "1", step: "0.01" }, true)}
+                <span className="training-field-hint">Fraction of training examples with the caption omitted. 0.05 means 5%.</span>
+              </label>
+            ) : null}
           </div>
 
           {memoryFloors.length ? (

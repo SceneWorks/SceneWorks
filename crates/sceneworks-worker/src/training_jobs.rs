@@ -3186,6 +3186,39 @@ impl TrainerLoadInputs {
             settings,
             plan.extra.get("__portableAuxPaths"),
         )?;
+        if sceneworks_core::training::moss_training_preview_dmd(
+            &plan.config,
+            &plan.target.base_model,
+        )
+        .map_err(WorkerError::InvalidPayload)?
+        {
+            let entry = builtin_model_manifest_entry(&plan.target.base_model).ok_or_else(|| {
+                WorkerError::InvalidPayload(
+                    "MOSS training model is missing from the catalog".into(),
+                )
+            })?;
+            let entry = Value::Object(
+                sceneworks_core::moss_image::selected_components_for_purpose(
+                    entry.as_object().expect("builtin model object"),
+                    Some("moss_dmd_unmerged_bf16"),
+                )
+                .map_err(WorkerError::InvalidPayload)?,
+            );
+            for id in ["moss-dmd-lora", "moss-dmd-time", "moss-dmd-dataspace"] {
+                let source = if let Some(paths) = plan.extra.get("__portableAuxPaths") {
+                    let path = paths.get(id).and_then(Value::as_str).ok_or_else(|| {
+                        WorkerError::InvalidPayload(format!(
+                            "portable MOSS preview component {id} is not bound"
+                        ))
+                    })?;
+                    bound_component_weights_source(PathBuf::from(path))
+                } else {
+                    crate::model_jobs::resolve_optional_component(&entry, id, settings)
+                        .ok_or_else(|| WorkerError::InvalidPayload(format!("MOSS preview component {id} missing; install the 8-step DMD package in Models")))?
+                };
+                components.insert(id.into(), source);
+            }
+        }
         // Iris REPA (sc-25689): the frozen teacher is a separately installed TRAINING resource,
         // re-verified (size + sha256) before every run and never downloaded here.
         let bound_teacher = plan
@@ -8812,7 +8845,10 @@ mod tests {
                 json!(config.model_options),
                 json!({"vae_posterior":"posterior_mean_v1"})
             );
-            assert!(config.lora_target_modules.is_empty());
+            assert_eq!(
+                json!(config.lora_target_modules),
+                target.defaults.advanced["loraTargetModules"]
+            );
             assert_eq!(config.decompose_factor, -1);
             for blank in ["", "   "] {
                 let mut unspecified = value.clone();
