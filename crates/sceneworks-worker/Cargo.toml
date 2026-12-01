@@ -46,16 +46,16 @@ reqwest = { workspace = true, features = ["json", "stream"] }
 rusqlite = { workspace = true }
 sceneworks-core = { path = "../sceneworks-core" }
 # Backend-neutral inference contracts; pinned with both platform bundles to one canonical commit.
-sceneworks-gen-core = { git = "https://github.com/SceneWorks/inference", rev = "de5f2329ca7ff4176b8c58f274de3f8f0b416119" }
-sceneworks-gen-core-checkpoint = { git = "https://github.com/SceneWorks/inference", rev = "de5f2329ca7ff4176b8c58f274de3f8f0b416119" }
-sceneworks-gen-core-telemetry = { git = "https://github.com/SceneWorks/inference", rev = "de5f2329ca7ff4176b8c58f274de3f8f0b416119" }
-sceneworks-gen-core-flux3 = { git = "https://github.com/SceneWorks/inference", rev = "de5f2329ca7ff4176b8c58f274de3f8f0b416119" }
-sceneworks-gen-core-h3 = { git = "https://github.com/SceneWorks/inference", rev = "de5f2329ca7ff4176b8c58f274de3f8f0b416119" }
-sceneworks-gen-core-iris = { git = "https://github.com/SceneWorks/inference", rev = "de5f2329ca7ff4176b8c58f274de3f8f0b416119" }
-sceneworks-gen-core-train = { git = "https://github.com/SceneWorks/inference", rev = "de5f2329ca7ff4176b8c58f274de3f8f0b416119" }
-sceneworks-gen-core-moss-image = { git = "https://github.com/SceneWorks/inference", rev = "de5f2329ca7ff4176b8c58f274de3f8f0b416119" }
+sceneworks-gen-core = { git = "https://github.com/SceneWorks/inference", rev = "b3d46ae3aa4799c103f17bb0136de47b225e0e73" }
+sceneworks-gen-core-checkpoint = { git = "https://github.com/SceneWorks/inference", rev = "b3d46ae3aa4799c103f17bb0136de47b225e0e73" }
+sceneworks-gen-core-telemetry = { git = "https://github.com/SceneWorks/inference", rev = "b3d46ae3aa4799c103f17bb0136de47b225e0e73" }
+sceneworks-gen-core-flux3 = { git = "https://github.com/SceneWorks/inference", rev = "b3d46ae3aa4799c103f17bb0136de47b225e0e73" }
+sceneworks-gen-core-h3 = { git = "https://github.com/SceneWorks/inference", rev = "b3d46ae3aa4799c103f17bb0136de47b225e0e73" }
+sceneworks-gen-core-iris = { git = "https://github.com/SceneWorks/inference", rev = "b3d46ae3aa4799c103f17bb0136de47b225e0e73" }
+sceneworks-gen-core-train = { git = "https://github.com/SceneWorks/inference", rev = "b3d46ae3aa4799c103f17bb0136de47b225e0e73" }
+sceneworks-gen-core-moss-image = { git = "https://github.com/SceneWorks/inference", rev = "b3d46ae3aa4799c103f17bb0136de47b225e0e73" }
 # Default-off native execution receipts for the API's CPU-only integration witness.
-sceneworks-gen-core-testkit = { git = "https://github.com/SceneWorks/inference", rev = "de5f2329ca7ff4176b8c58f274de3f8f0b416119", optional = true }
+sceneworks-gen-core-testkit = { git = "https://github.com/SceneWorks/inference", rev = "b3d46ae3aa4799c103f17bb0136de47b225e0e73", optional = true }
 # Original raster decoding and pure pixel diagnostics for AI image analysis.
 sceneworks-image-quality = { path = "../sceneworks-image-quality" }
 serde = { workspace = true }
@@ -70,7 +70,7 @@ uuid = { workspace = true }
 [dev-dependencies]
 sceneworks-core = { path = "../sceneworks-core", features = ["test-support"] }
 axum = { workspace = true }
-sceneworks-gen-core-testkit = { git = "https://github.com/SceneWorks/inference", rev = "de5f2329ca7ff4176b8c58f274de3f8f0b416119" }
+sceneworks-gen-core-testkit = { git = "https://github.com/SceneWorks/inference", rev = "b3d46ae3aa4799c103f17bb0136de47b225e0e73" }
 quote = "1.0"
 proc-macro2 = "1.0"
 syn = { workspace = true }
@@ -129,7 +129,7 @@ ort = { workspace = true, features = ["coreml"] }
 # weights, Metal beat CPU in every paired run for both Speech and Voice Clone, at equal-or-lower
 # peak RSS; the exact ratios are not pinned down because the box was under heavy concurrent load
 # (sc-13501 carries the clean numbers).
-runtime-macos = { git = "https://github.com/SceneWorks/inference", rev = "de5f2329ca7ff4176b8c58f274de3f8f0b416119", features = ["audio-metal", "cv"] }
+runtime-macos = { git = "https://github.com/SceneWorks/inference", rev = "b3d46ae3aa4799c103f17bb0136de47b225e0e73", features = ["audio-metal", "cv"] }
 # Retained direct dependency for worker memory controls, adapters and native proof tensors.
 # YOLO11 execution itself is owned by runtime-macos::cv.
 mlx-rs = { package = "pmetal-mlx-rs", git = "https://github.com/michaeltrefry/mlx-rs", rev = "11d0ff7c81e628beaa548e1872db974c10529efe" }
@@ -137,11 +137,11 @@ mlx-rs = { package = "pmetal-mlx-rs", git = "https://github.com/michaeltrefry/ml
 # The existing ignored YOLO oracle reads dependency-owned intermediate captures.
 # Development-only feature unification keeps shipping detection free of these references.
 [target.'cfg(target_os = "macos")'.dev-dependencies]
-runtime-macos = { git = "https://github.com/SceneWorks/inference", rev = "de5f2329ca7ff4176b8c58f274de3f8f0b416119", features = ["cv-parity-captures"] }
+runtime-macos = { git = "https://github.com/SceneWorks/inference", rev = "b3d46ae3aa4799c103f17bb0136de47b225e0e73", features = ["cv-parity-captures"] }
 
 [target.'cfg(not(target_os = "macos"))'.dependencies]
 # Canonical NVIDIA inference composition; enabled only by `backend-candle`.
-runtime-cuda = { git = "https://github.com/SceneWorks/inference", rev = "de5f2329ca7ff4176b8c58f274de3f8f0b416119", optional = true, features = ["cv"] }
+runtime-cuda = { git = "https://github.com/SceneWorks/inference", rev = "b3d46ae3aa4799c103f17bb0136de47b225e0e73", optional = true, features = ["cv"] }
 # CPU inference in the portable worker uses the bundled C runtime. The
 # runtime-cuda CV dependency enables ort/cuda for Candle builds.
 ort = { workspace = true }
