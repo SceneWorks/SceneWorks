@@ -778,12 +778,21 @@ export async function runCase(c, ctx) {
       return { rows };
     }
     if (cs.op === "token-overflow") {
+      // A synthetic (non-personal) [24, 16, 128, 128] RefMod: 65,536 tokens, 12.6 MB, inside the
+      // 32 MiB file bound; at 7 copies it exceeds the engine's 429,408-token ceiling.
+      const oversized = safetensorsBytes({ meta: META({ name: "sw6062 oversized", kind: "video", latent_t: 16, latent_h: 128, latent_w: 128, mode: "training" }), shape: [1, 24, 16, 128, 128] });
+      const imported = await app.must("POST", "/api/v1/ref-mods/import", { sources: [{ fileName: "sw6062_oversized.safetensors", contentBase64: oversized.toString("base64") }], scope: "project", projectId });
+      assert.ok(imported.imported?.[0]?.id, "the oversized synthetic RefMod must import (it is within the file bound)");
+      captures.oversized = { refModId: imported.imported[0].id };
       const body = resolveCaptures(cs.request, captures);
+      const composed = await app.call("POST", "/api/v1/video/ref-mods/compose", body);
       const response = await app.call("POST", "/api/v1/video/jobs", body);
-      assert.ok(response.status >= 400 && response.status < 500, `token overflow must be refused at submit, got ${response.status}`);
-      const message = JSON.stringify(response.value);
-      assert.match(message, /token/i, "the refusal must name the token budget");
-      return { status: response.status, message: message.slice(0, 2000) };
+      for (const [label, r] of [["compose", composed], ["submit", response]]) {
+        assert.ok(r.status >= 400 && r.status < 500, `${label}: a stack above the token ceiling must be refused, got ${r.status}`);
+        const message = JSON.stringify(r.value);
+        assert.ok(message.includes("458752") && message.includes("429408"), `${label}: the refusal must name the total and the 429,408-token ceiling: ${message.slice(0, 500)}`);
+      }
+      return { compose_status: composed.status, submit_status: response.status, message: JSON.stringify(response.value).slice(0, 2000) };
     }
     throw new Error(`${cs.id}: unknown refusal op ${cs.op}`);
   }

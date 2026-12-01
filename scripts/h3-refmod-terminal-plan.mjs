@@ -262,7 +262,9 @@ export function buildCasePlan(backend, selection, options) {
   add({ id: "at4.cancel-before-publication", at: "AT4", kind: "lifecycle", op: "cancel-create",
     request: { inputs: [{ kind: "dataset", datasetId: cap(`dataset.${b}`) }], recipe: recipe("sw6062 cancel", "refined"), requestedGpu: cap("env.requestedGpu"), scope: "project" } });
   add({ id: "at4.malformed", at: "AT4", kind: "refusal", op: "malformed-imports" });
-  add({ id: "at4.token-overflow", at: "AT4", kind: "refusal", op: "token-overflow", request: video(opts, { model: BASE_MODEL, mode: "text_to_video", refModIds: [refmod(A, 1, { copies: 10 }), refmod(B, 1, { copies: 10 })] }) });
+  // The engine's expanded-token ceiling (REFMOD_MAX_EXPANDED_TOKENS = 429,408): one imported
+  // synthetic [24, 16, 128, 128] RefMod (65,536 tokens) at 7 copies is 458,752 tokens.
+  add({ id: "at4.token-overflow", at: "AT4", kind: "refusal", op: "token-overflow", request: video(opts, { model: BASE_MODEL, mode: "text_to_video", refModIds: [{ id: cap("oversized.refModId"), strength: 1, options: { copies: 7 } }] }) });
   base("at4.sequential.with", { refModIds: [refmod(A)] }, { at: "AT4" });
   base("at4.sequential.without", {}, { at: "AT4", sameAs: "at3.base.text-only", face: "record" });
   const preexisting = { id: "at4.preexisting-ref-lora", at: "AT4", kind: "render", score: [a], face: "record",
@@ -305,7 +307,7 @@ export function validatePlan(plan) {
     }
   }
   for (const at of ACCEPTANCE_TESTS) assert.ok(plan.cases.some((c) => c.at === at && c.required !== false), `${at} has no required case`);
-  const setup = new Set(["project", "env", "dataset", "asset", "curve"]);
+  const setup = new Set(["project", "env", "dataset", "asset", "curve", "oversized"]);
   const seen = new Set();
   const walk = (value, c) => {
     if (Array.isArray(value)) return value.forEach((v) => walk(v, c));
