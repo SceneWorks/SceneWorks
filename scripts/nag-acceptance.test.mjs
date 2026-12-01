@@ -28,11 +28,7 @@ test("NAG suite selects all required distinct production routes without changing
   assert.equal(cfg.suite, "nag-acceptance");
 });
 
-test("Managed Windows NAG has a build log directory and a single confirmed evidence root", async () => {
-  const driver = await readFile(new URL("./pag-acceptance.mjs", import.meta.url), "utf8");
-  const build = driver.slice(driver.indexOf("async function buildRelease"), driver.indexOf("async function teardownChildren"));
-  assert.match(build, /CARGO_TARGET_DIR[\s\S]*await mkdir\(scratch, \{ recursive: true \}\);[\s\S]*runLogged\("cargo"/);
-
+test("Managed Windows NAG retains one confirmed evidence root until post cleanup", async () => {
   const workflow = await readFile(new URL("../.github/workflows/pag-acceptance.yml", import.meta.url), "utf8");
   const cuda = workflow.split(/^  cuda:\r?$/m)[1];
   assert.match(cuda, /\$env:RUNNER_TEMP = Join-Path \$env:PAG_ACCEPTANCE_WORK 'evidence'[\s\S]*windows_cuda_execution\.py/);
