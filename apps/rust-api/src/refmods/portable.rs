@@ -611,15 +611,22 @@ async fn multipart_request(mut multipart: Multipart) -> Result<ImportRequest, Ap
                 if field_name == "file" {
                     files.push((upload_name, bytes, total));
                 } else if total > REFMOD_MAX_SIDECAR_BYTES {
-                    return Err(ApiError::bad_request(format!(
-                        "The sidecar '{upload_name}' is {total} bytes, above the \
-                         {REFMOD_MAX_SIDECAR_BYTES}-byte bound for RefMod metadata"
-                    )));
+                    // SW-6062: the same typed refusal as an oversized inline sidecar.
+                    let refusal = RefModImportRefusal::new(
+                        "oversized",
+                        format!(
+                            "The sidecar '{upload_name}' is {total} bytes, above the \
+                             {REFMOD_MAX_SIDECAR_BYTES}-byte bound for RefMod metadata."
+                        ),
+                    );
+                    return Err(refusals_error(&[(upload_name, refusal)]));
                 } else {
                     if !is_sidecar_file_name(&upload_name) {
-                        return Err(ApiError::bad_request(format!(
-                            "'{upload_name}' is not a legacy sidecar (<stem>.json)"
-                        )));
+                        let refusal = RefModImportRefusal::new(
+                            "bad_sidecar",
+                            format!("'{upload_name}' is not a legacy sidecar (<stem>.json)."),
+                        );
+                        return Err(refusals_error(&[(upload_name, refusal)]));
                     }
                     sidecars.push(RefModSidecar {
                         file_name: upload_name,

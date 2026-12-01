@@ -102,7 +102,7 @@ The Loading section bounds what is decoded:
 | --- | --- | --- | --- |
 | Folder max items | 32 | 1–256 | Most media files taken from one folder |
 | Max frames per video | 240 | 2–4800 | Frames decoded per video, sampled evenly |
-| Max edge | 1024 | 256–4096, step 64 | Longest edge after the load-time downscale of videos, GIFs and folder files |
+| Max edge | 1024 | 256–4096, step 64 | Longest edge after the load-time downscale of videos, folder files and GIFs read with every frame. A library or dataset GIF read as a still (first frame) is not capped here |
 | GIFs | First frame | first frame / every frame | Whether a GIF is a still or a video |
 
 An empty field is unset, and the server applies its default.
@@ -139,17 +139,20 @@ fixed canvas applies to encode mode only.
 ### Short edge, canvas and fit
 
 - **Short edge (px)** (256–2048, step 64; identity default 1024). The target short
-  edge in both modes. Sources are only ever downscaled to it, never upscaled, and
-  sides round to multiples of 32. A source smaller than 320 px on a side is upscaled
-  so that its short side reaches 320 (the VAE's minimum tile).
+  edge in both modes. A source's resize target only ever shrinks it to this edge, and
+  sides round to multiples of 32. The 320 px floor (the VAE's minimum tile) then
+  applies to that target: a target with a side under 320 px is upscaled so its short
+  side reaches 320, so a short edge of 256 ends at 320. A shared canvas (below) can
+  also upscale a source smaller than the canvas, because every source is fitted onto
+  it.
 - **Canvas** (encode mode only). **First source's size** fits every source onto the
   first source's resize target when there are several sources; a single source keeps
   its own size. **Fixed size** fits every source onto exactly *width × height* pixels
   (32–4096, multiples of 32). An example is the community guide's 1024 × 1024 stills.
 - **Fit.** **Center crop** covers the canvas and crops the overflow (upstream);
   **Stretch** distorts the aspect to fill the canvas. Fit has no effect when no shared
-  canvas applies (training mode, or one source with First source's size), and the
-  preview says so.
+  canvas applies (training mode, or one source with First source's size). The preview
+  warns about that only for **Stretch**; Center crop, the default, is silent.
 
 ### Video frames
 
@@ -160,7 +163,10 @@ fixed canvas applies to encode mode only.
   - **Causal 4k+1** (upstream node default) keeps the first 4k+1 frames.
   - **None** (upstream CLI) keeps every frame; the VAE pads a partial clip.
   - **Clip 17k+5** (ComfyUI's core H3 reference node) keeps the first 17k+5 frames.
-    A video shorter than 5 frames is refused.
+    It counts the frames left *after* sampling, and refuses a video with fewer than
+    5 of them. In encode mode that count is at most *Latent frames per video*, so
+    with Latent frames per video set to 2, 3 or 4 every video is refused; use 5 or
+    more, or another snap.
 
 The H3 VAE compresses time in 17-frame clips (about 5 latent frames per clip), so
 many pixel frames become few latent frames. The preview shows the exact latent
@@ -170,7 +176,8 @@ frames for every source.
 
 - **Pool height / Pool width** (2–64, even; default 16 × 16). The grid follows the
   first source's aspect, with the larger value on the long side. The preview reports
-  any adjustment, for example "pooled grid 16x16 → 16x10". A grid below 16 averages
+  any adjustment, for example "pooled grid 16x16 -> 16x10 to match source aspect
+  1024x1536". A grid below 16 averages
   away facial detail; with concept **Identity** the preview warns and suggests encode
   mode or a grid of 32 × 32 or more.
 - **Refinement steps** (0–2000; refined preset 500). Adam steps that fit the pooled
@@ -255,11 +262,14 @@ encoded, and no model is loaded. The preview shows:
 - warnings (grid adjustments, frame snap trims, budget fitting, unmasked sources);
 - the tags that will be written.
 
-**(upper bound)** appears when the token budget applies. The plan cannot know how
-many near-duplicate frames fitting drops until the latents exist, so the estimate is
-a ceiling. When video frame counts are read from the container header, the preview
-says so; the saved RefMod records the exact count. **Create RefMod** stays disabled
-until the preview matches the current form.
+**(upper bound)** marks an estimate that can only shrink, for either of two reasons:
+
+- the stack exceeds the token budget, and the plan cannot know how many near-duplicate
+  frames fitting drops until the latents exist; or
+- a video's frame count was read from its container header, which the preview says
+  in a note. The saved RefMod records the exact count.
+
+**Create RefMod** stays disabled until the preview matches the current form.
 
 ## Choosing a method: extraction tradeoffs
 
@@ -293,17 +303,20 @@ budget, or switch to pooled.
 
 **Batch: one RefMod per training dataset** makes one RefMod from each selected
 dataset (1–64), all with the recipe, mask, load caps and library shown below the
-list. Each RefMod is named after its dataset unless you type a name. Per-source masks
-are not offered. The batch preview plans every dataset; if any dataset is refused,
-remove it before **Create N RefMods** is enabled.
+list. Each RefMod is named after its dataset unless you type a name. Each dataset
+can appear once; a repeated dataset is refused. Per-source masks are not offered. The
+batch preview plans every dataset; if any dataset is refused, remove it before
+**Create N RefMods** is enabled.
 
 A batch is one `ref_mod_batch_create` job. Its card lists each item as Waiting,
-Running (with progress), Created, Failed or Canceled, with **Use in Video Studio** on
-each created RefMod.
+Running (with progress), Created, Failed, Canceled or Interrupted, with
+**Use {name} in Video Studio** on each created RefMod.
 
 - **Per-item outcomes.** Each created RefMod is saved to the library as soon as it
-  finishes. A failed item does not stop the others. The job fails only if no item
-  succeeds.
+  finishes. A failed item does not stop the others; an item whose extraction does not
+  fit in memory is skipped with its reason while the others run. The job fails if no
+  item succeeds. A worker process fault fails the whole batch even after some items
+  succeeded; the RefMods it already created are kept, and a retry finishes the rest.
 - **Cancel** keeps every RefMod already created. Items that had not finished read as
   Canceled.
 - **Retry** replays the same batch with the same RefMod ids. An item whose earlier
@@ -320,7 +333,9 @@ each created RefMod.
   SceneWorks removes leftover temporary files and files that no catalog entry or job
   owns.
 - **VAE reuse.** Consecutive items that need the same VAE and backend share one
-  loaded VAE, so a batch pays the VAE load once.
+  loaded VAE, so a batch normally pays the VAE load once. After an item fails, the VAE
+  session is released and reopened for the next item, so a failure costs one more
+  load.
 
 A single `ref_mod_create` job can also be canceled and retried from its card or the
 Queue.
@@ -336,8 +351,15 @@ Saved RefMods live in their own catalog, separate from LoRAs:
 
 **Save to** (when creating) and **Import into library** (when importing) choose the
 library. Both studios list the global library plus the active project's. A
-project RefMod is badged **This project**, and API and MCP list results carry
-`scope` (`global` / `project`) and `projectId`.
+project RefMod is badged **This project**, and an imported one **Imported**. API and
+MCP list results carry `scope` (`global` / `project`) on every entry, and
+`projectId` on project entries only.
+
+Each saved RefMod also offers **Details**, which reads the file and shows every
+metadata field (name in the file, concept, description, prompt hint, mode, kind,
+latent, tokens, tags, source, pool, refinement steps, format version, unknown keys,
+recipe, import records and SceneWorks provenance), and **Rename** (up to 120
+characters, unique within its library; exports carry the new name).
 
 ### Importing files
 
@@ -345,17 +367,23 @@ In **Saved RefMods** (Training Studio) or **Manage RefMods** (Video Studio):
 
 - **Import RefMod files…** uploads `.safetensors` files. A legacy `<stem>.json`
   sidecar is paired with the `<stem>.safetensors` in the same import; a sidecar with
-  no matching file is refused before upload.
+  no matching file, a file over 32 MiB or a sidecar over 1 MiB is refused before
+  upload.
 - **Import from path** takes a file, or a folder whose top-level `.safetensors` files
   are imported in name order. The path must be inside the RefMod data folder or a
-  configured models folder. A `<stem>.json` sidecar next to a file is read
-  automatically.
+  configured models folder (otherwise `refmod_path_refused`). A `<stem>.json` sidecar
+  next to a file is read automatically. A folder holding more than 64 `.safetensors`
+  files is refused up front; import it in parts.
 - **Download and import → Hugging Face** takes `owner/repo`, an optional revision
-  (default `main`), and the repo's RefMod files listed explicitly, one per line.
-  Whole-repo downloads, globs and `..` are refused. Each file's `<stem>.json` sidecar
-  is fetched automatically when the repo has one.
-- **Download and import → URL** takes the URL of one `.safetensors` file. Private
-  and loopback hosts are refused.
+  (default `main`), and the repo's RefMod files listed explicitly, one per line or
+  separated by commas. Whole-repo downloads, globs and `..` are refused. Each file's
+  `<stem>.json` sidecar is fetched automatically when the repo has one and it is at
+  most 1 MiB; a larger sidecar is skipped.
+- **Download and import → URL** takes the URL of one `.safetensors` file; the
+  `<stem>.json` beside it is tried too, and ignored if it is missing. Private and
+  loopback hosts are refused.
+
+One import request takes at most 64 files and 256 MiB of file data.
 
 Downloads run as one `ref_mod_import` job; the RefMods appear when it completes.
 
@@ -389,7 +417,7 @@ its name, a code and the reason:
 
 | Code | Meaning |
 | --- | --- |
-| `oversized` | The file or its header is over the bound (32 MiB file, 1 MiB header or sidecar) |
+| `oversized` | The file or its header is over the bound (32 MiB file, 1 MiB header), or an uploaded or inline (base64) sidecar is over 1 MiB |
 | `not_safetensors` | Corrupt, or not a safetensors file |
 | `unrelated_safetensors` | A safetensors file with no `latent` tensor, such as a LoRA or model |
 | `reflora_bundle` | A RefLoRA bundle |
@@ -398,17 +426,26 @@ its name, a code and the reason:
 | `wrong_shape` | Not `[1, 24, T, H, W]` with even H and W, or the payload size disagrees |
 | `non_finite` | NaN or infinite latent values |
 | `too_many_tokens` | More than 65,536 tokens |
-| `missing_metadata` | No `refmod_meta` in the header and no usable sidecar |
+| `missing_metadata` | No `refmod_meta` in the header and no usable sidecar. A sidecar that is not valid JSON counts as absent |
 | `bad_metadata` | A metadata field has the wrong type or value |
 | `metadata_mismatch` | The declared geometry or image/video kind disagrees with the latent |
 | `unsupported_kind` | A `kind` other than image or video |
-| `bad_sidecar` | The sidecar is not valid JSON or does not match its file |
+| `bad_sidecar` | The sidecar's name does not match its file (or is not `<stem>.json`), or a sidecar read from a host path is over 1 MiB or cannot be read |
 | `bad_file_name` | Not a `.safetensors` file |
 | `bad_name` | An empty or too-long name |
 | `unreadable` | The file could not be read |
 | `not_found` / `download_refused` | A download source is missing or was refused |
 | `invalid_refmod` | Any other defect, or several files all refused |
 | `relink_mismatch` | A relink file carries a different latent (see below) |
+| `refmod_path_refused` | An import path outside the RefMod data folder and the configured models folders |
+| `license_acknowledgment_required` / `component_blocked` | A download from a licence-gated repository without the acknowledgment, or of a blocked component (HTTP 403) |
+| `refmod_relink_installed` | Relink of a RefMod whose file is installed — there is nothing to re-attach (HTTP 409) |
+| `refmod_relink_failed` | The relinked file could not be published; the earlier state is restored (HTTP 409) |
+
+Export, Details and rendering refuse a RefMod that cannot be loaded: `refmod_not_found`
+(no such RefMod in that library, HTTP 404), `refmod_missing` or `refmod_stale` (its
+file is missing or changed, HTTP 409), or `refmod_invalid` (the file fails
+validation, HTTP 409).
 
 ### Exporting
 
@@ -426,9 +463,10 @@ latent is unchanged.
 
 ### Missing and changed files, and Relink
 
-SceneWorks checks each saved file against the digest recorded when it was saved:
+SceneWorks checks each saved file against the digest recorded when it was saved. A
+file that matches carries no badge and can be used (the API reports `installState:
+"installed"`). Otherwise the RefMod is badged:
 
-- **Installed**: the file matches, and it can be used.
 - **Missing file**: the file was removed or moved.
 - **Changed on disk**: the file's contents changed since it was saved.
 
@@ -446,13 +484,20 @@ while an unfinished job renders the RefMod or is creating or importing it.
 Choose **MiniMax-H3** or **MiniMax-H3 References** and a mode that takes RefMods (see
 [Which models accept RefMods](#which-models-accept-refmods)). Then add saved RefMods
 from the **RefMods** picker, or use **Use in Video Studio** on a saved RefMod, which
-opens MiniMax-H3 References in Reference to Video with it selected. The picker lists
+opens MiniMax-H3 References in Reference to Video with it selected; when the
+selection is already at the model's limit, the launch adds nothing. The picker lists
 only installed RefMods; a project RefMod is marked "This project".
 
+Each RefMod row in **RefMod composition** says how many blocks it packs ("2 blocks
+packed") or "not packed (zero strength, or off its axis side)".
+
 Each request records the file digest (`artifactSha256`) of every RefMod it used.
-Drafts, presets, history and **Use this recipe** restore the RefMods and every
-composition setting. A saved request whose RefMod was re-created since is refused
-until you choose **Use its current file**.
+Drafts, history and **Use this recipe** restore the RefMods, those pins and every
+composition setting; a restored row says "Pinned to file …" with the first 12
+characters of the digest. A saved request whose RefMod was re-created since is
+refused until you choose **Use its current file**. Presets never keep pins: a preset
+restores the RefMods by id, and RefMods the catalog no longer lists are left out with
+a notice naming them.
 
 ### Strength
 
@@ -466,8 +511,8 @@ video RefMods with a flat curve.
 
 **Master retention** (0–1) multiplies every RefMod's strength, and 0 removes them
 all. Its presets are upstream's: Fully preserved 1.0, Partially preserved 0.7,
-Attribute transfer 0.4, Weak reference 0.15. A request saved with a preset name
-keeps that name.
+Attribute transfer 0.4, Weak reference 0.15. **Custom** appears when the slider is
+on any other value. A request saved with a preset name keeps that name.
 
 ### Copies
 
@@ -481,14 +526,20 @@ An **axis** (up to 16, value −1 to 1) blends between two RefMods or sets. Put 
 RefMod on an axis and choose side **A (negative values)** or **B (positive
 values)**. A RefMod on an axis is used only on the side the value points to. Its
 strength is multiplied by the size of the value, and a value of 0 uses neither side.
-Renaming an axis keeps its RefMods on it. While an axis has no name, it and its
-RefMods are left out of the request.
+Renaming an axis keeps its RefMods on it. While a RefMod sits on an axis with no
+name, Generate is blocked with a message naming the RefMod and the axis number —
+name the axis, or set that RefMod's axis to **No axis**. (Sent as it is, the unnamed
+axis would be dropped and the RefMod would render at full strength, off its axis.)
+**Remove axis** deletes the axis and takes every RefMod on it off any axis, so they
+render at their own strength again.
 
 ### Scramble
 
-**Shuffle the RefMods and keep a seeded subset** reproduces upstream's scramble. With
-at least two entries (copies included), the seed (0–2,147,483,647) shuffles the
-entries and keeps between half and all of them. The same seed always picks and
+**Shuffle the RefMods and keep a seeded subset** reproduces upstream's scramble. The
+entries are counted after zero-strength rows and rows on the inactive side of their
+axis are dropped, with copies included. With at least two of them, the seed
+(0–2,147,483,647) shuffles the entries and keeps between half (rounded down, at
+least one) and all of them. The same seed always picks and
 orders the same entries, matching upstream bit for bit. Scrambling reorders whole
 entries, never the frames inside a RefMod.
 
@@ -514,9 +565,10 @@ The panel draws each resolved curve.
 ### Denoising-step curve
 
 **Re-mix every reference per denoising step** applies an envelope over denoising
-progress instead of over frames. At each step, every condition row — native
+progress instead of over frames. At each step, every visual condition row — native
 references, keyframes and RefMods alike — is blended between its pristine and
-blurred form by the curve's value at that point. The upstream node default,
+blurred form by the curve's value at that point. Condition audio (an audio reference
+or a continuation's soundtrack) is never re-mixed. The upstream node default,
 Concept at end + ease, holds references fully early and releases them toward the
 end. A flat curve at 1 leaves every step unchanged.
 
@@ -539,10 +591,11 @@ as a style or a pose, and when the prompt does not already describe them.
 
 ### Token total
 
-The panel shows the **reference tokens** this request packs. That is the RefMod
-tokens (blocks after axes, copies, scramble and zero strengths, copies counted in
-full) plus the tokens of keyframes, the guide clip and native references, once
-their size is known. The engine computes the same number that admission charges.
+The panel shows the **reference tokens** this request packs, as one line: the total,
+then "RefMods N (B blocks, copies included)", then the keyframes, guide clip and
+reference media — or "counted once their size is known" until their size is known —
+and "scrambled" when scrambling applies. The RefMod part counts the blocks after
+axes, copies, scramble and zero strengths, copies counted in full. The engine computes the same number that admission charges.
 A draft whose RefMod tokens exceed the 429,408-token limit is refused here, before
 Generate.
 

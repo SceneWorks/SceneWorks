@@ -335,6 +335,32 @@ describe("RefMod composition in the Video Studio (SW-6059)", () => {
     expect(container.textContent).toContain("does not define");
   });
 
+  it("blocks Render while a RefMod sits on an axis with no name (SW-6062)", async () => {
+    // Side B on an axis set to −1: the RefMod is off. Clearing the axis name would otherwise send
+    // it at full strength (the wire form drops the unnamed axis), so Render waits.
+    seed({
+      refModIds: [{ id: "refmod_ada", strength: 1, options: { axis: { axis: "mood", side: "b" } } }],
+      refModComposition: { axes: [{ id: "mood", value: -1 }] },
+    });
+    await render(baseContext());
+    expect(generate().disabled).toBe(false);
+    await type(byLabel("Axis 1 name"), "");
+    expect(generate().disabled).toBe(true);
+    expect(container.textContent).toContain("“Ada” is on axis 1, which has no name");
+    // Naming the axis again releases it, with Ada still on it.
+    await type(byLabel("Axis 1 name"), "tone");
+    await settlePreview();
+    expect(generate().disabled).toBe(false);
+    expect(lastCompose().refModIds).toEqual([
+      { id: "refmod_ada", strength: 1, options: { axis: { axis: "tone", side: "b" } } },
+    ]);
+    // Taking Ada off the unnamed axis releases it too.
+    await type(byLabel("Axis 1 name"), "");
+    expect(generate().disabled).toBe(true);
+    await choose(byLabel("Axis for Ada"), "");
+    expect(generate().disabled).toBe(false);
+  });
+
   it("saves a composition preset without pins and restores it", async () => {
     window.localStorage.setItem(
       DRAFT_KEY,

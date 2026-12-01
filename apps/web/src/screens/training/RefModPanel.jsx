@@ -84,7 +84,8 @@ const HELP = {
   preset: "Applies a full recipe and its load caps. Built-in presets are read-only; save your own to keep every option.",
   maxItems: "Most media files taken from one folder (images first, then videos, by name).",
   maxFrames: "Frames decoded per video, sampled evenly, before frame sampling and the frame snap.",
-  maxEdge: "Longest edge after the load-time downscale of videos, GIFs and folder files.",
+  maxEdge:
+    "Longest edge after the load-time downscale of videos, folder files and GIFs read with every frame. A library or dataset GIF read as a still is not capped here.",
   gifFrames: "A GIF is a still (its first frame) or a video (every frame).",
 };
 

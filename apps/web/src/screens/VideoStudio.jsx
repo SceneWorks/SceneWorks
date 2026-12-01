@@ -57,7 +57,7 @@ import { loadStudioSettings } from "../hooks/useStudioSettings.js";
 
 import { stepsMenuFromModel } from "../samplerOptions.js";
 import { minStepsForModel, normalizeRefModSelections, referenceCaps } from "../videoModelLimits.js";
-import { applyPromptHint, normalizeRefModComposition } from "../refModComposition.js";
+import { applyPromptHint, normalizeRefModComposition, unnamedAxisRefModMessage } from "../refModComposition.js";
 import { RefModCompositionPanel } from "../components/RefModCompositionPanel.jsx";
 import { useRefModCompositionPreview } from "../hooks/useRefModCompositionPreview.js";
 import { useRefModCatalog } from "../hooks/useRefModCatalog.js";
@@ -1093,11 +1093,25 @@ export function VideoStudio() {
   // SW-6059: the engine refusal of the draft composition, if any — set from the preview below
   // (which resolves the exact request a submit would send).
   const [refModPreviewError, setRefModPreviewError] = useState("");
+  // SW-6062: a RefMod on an axis still being named would be sent at full strength (the wire form
+  // drops the unnamed axis), so Generate waits until the axis is named or the RefMod leaves it.
+  const unnamedAxisMessage = useMemo(
+    () =>
+      showRefMods
+        ? unnamedAxisRefModMessage(
+            refModSelections,
+            refModComposition,
+            new Map(refModCatalog.refMods.map((refMod) => [refMod.id, refMod.name])),
+          )
+        : "",
+    [showRefMods, refModSelections, refModComposition, refModCatalog.refMods],
+  );
   const refModBlockMessage =
     outgoingRefModIds.length > refCaps.refMods
       ? `${selectedModel?.name ?? "This model"} takes up to ${refCaps.refMods} RefMods — remove ${outgoingRefModIds.length - refCaps.refMods}.`
-      : h3CompositionMessage ??
-        (showRefMods && refModPreviewError ? `RefMod composition: ${refModPreviewError}` : null);
+      : unnamedAxisMessage ||
+        (h3CompositionMessage ??
+          (showRefMods && refModPreviewError ? `RefMod composition: ${refModPreviewError}` : null));
   const applyRefModPromptHint = useCallback(
     (hint) => setPrompt((current) => applyPromptHint(current, hint)),
     [],

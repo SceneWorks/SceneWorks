@@ -48,9 +48,10 @@ const HELP = {
   value: "Scales the whole curve, 0–1.",
   retention: "Multiplies every RefMod's strength; 0 removes them all. Presets are upstream's.",
   axes: "Blend between RefMods: negative values select side A, positive side B, and the size scales strength.",
-  scramble: "Shuffles the RefMod entries (copies included) and keeps a seeded subset of half to all of them, exactly as upstream does.",
+  scramble:
+    "Shuffles the contributing RefMod entries (copies included; zero-strength and off-axis rows dropped first) and keeps a seeded subset of half (rounded down, at least one) to all of them, exactly as upstream does.",
   stepCurve:
-    "Re-mixes every condition row — native references, keyframes and RefMods — per denoising step between its pristine and blurred form.",
+    "Re-mixes every visual condition row — native references, keyframes and RefMods — per denoising step between its pristine and blurred form. Condition audio is never re-mixed.",
   tokens:
     "RefMod tokens after axes, copies, scramble and zero strengths, plus keyframes, guide clip and native references. This is what admission charges. RefMod tokens above 429,408 (copies included) are refused.",
   promptHint: "Upstream's concept: description text for the active RefMods. Never added automatically.",
@@ -225,7 +226,9 @@ function FrameCurveEditor({ curve, onChange, label, token, exportName }) {
   // The text boxes follow `curve` when it changes from outside the editor — a restored preset, a
   // replayed recipe, an imported curve. Text that already parses to the curve is kept as typed.
   const [shownCurve, setShownCurve] = useState(curve);
-  if (curve !== shownCurve) {
+  // Compared by value: an unrelated edit on the row rebuilds an equal curve object, which must not
+  // reset text the user is still typing.
+  if (!sameJson(curve, shownCurve)) {
     setShownCurve(curve);
     if (curve?.type === "controlPoints" && !sameJson(parseControlPoints(pointsText), curve.points)) {
       setPointsText(formatControlPoints(curve.points));

@@ -139,6 +139,20 @@ describe("RefMod composition panel editing state (SW-6062)", () => {
     await act(async () => setInput(byLabel("Ada per-frame values"), "1,0.5,0"));
     expect(byLabel("Ada per-frame values").value).toBe("1,0.5,0");
   });
+
+  it("keeps text the user is still typing when another control on the row changes (SW-6062)", async () => {
+    await render({
+      initialSelections: [{ id: "refmod_ada", strength: 1, options: { frameCurve: { type: "perFrame", values: [1, 0.5, 0] } } }],
+    });
+    // A half-typed value does not parse, so the curve is unchanged and an error is shown.
+    await act(async () => setInput(byLabel("Ada per-frame values"), "1, 0.5, x"));
+    expect(container.textContent).toContain("Write one number per latent frame");
+    // Changing Copies rebuilds an equal curve object; the half-typed text survives.
+    await act(async () => setInput(byLabel("Copies of Ada"), "2"));
+    expect(wire()[0].options.copies).toBe(2);
+    expect(byLabel("Ada per-frame values").value).toBe("1, 0.5, x");
+    expect(container.textContent).toContain("Write one number per latent frame");
+  });
 });
 
 describe("axis membership helpers (SW-6062)", () => {
