@@ -84,7 +84,7 @@ it("pages older saved runs and keeps them discoverable when the Queue is cleared
   expect(trainingApi.savedRuns.mock.calls[1][2]).toEqual({ offset: 1 });
   await render({ ...ctx, jobs: [] });
   expect(history().textContent).toContain("Newest LoRA");
-  expect(history().textContent).not.toContain("No completed, canceled or interrupted LoRA runs");
+  expect(history().textContent).not.toContain("No completed or recoverable stopped LoRA runs");
 });
 
 it("ignores a late response from the previous workspace", async () => {
@@ -109,9 +109,9 @@ it("shows a load error and allows retry without treating it as an empty history"
   await render(context());
   await click("Continue training");
   expect(history().querySelector('[role="alert"]').textContent).toBe("History unavailable");
-  expect(history().textContent).not.toContain("No completed, canceled or interrupted LoRA runs");
+  expect(history().textContent).not.toContain("No completed or recoverable stopped LoRA runs");
   await click("Refresh runs", history());
-  expect(history().textContent).toContain("No completed, canceled or interrupted LoRA runs in this workspace yet.");
+  expect(history().textContent).toContain("No completed or recoverable stopped LoRA runs in this workspace yet.");
 });
 
 it("offers canceled and interrupted runs a resume from their last checkpoint", async () => {
@@ -222,4 +222,18 @@ it("does not page while a removal is pending, nor remove while a page loads", as
   await settle({ microtasks: 10 });
   expect(button("Remove").disabled).toBe(false);
   expect(history().textContent).toContain("Third LoRA");
+});
+
+it("resumes a saved MOSS failure from its recorded checkpoint with an empty Queue", async () => {
+  const failed = run("failed-moss", "MOSS preview failure", "project", {
+    status: "failed", progress: 1 / 6, result: { resumeCheckpointStep: 500 },
+    payload: { outputName: "MOSS preview failure", dryRun: false, plan: { target: { kernel: "moss_image_lora", outputKind: "lora" }, config: { steps: 3000 } } },
+  });
+  const ctx = context();
+  trainingApi.savedRuns.mockResolvedValue({ jobs: [failed], nextOffset: null });
+  await render(ctx);
+  await click("Continue training");
+  expect(history().textContent).toContain("MOSS preview failure");
+  await click("Resume from step 500", history());
+  expect(ctx.jobAction).toHaveBeenCalledExactlyOnceWith(failed, "retry", { body: { resume: true } });
 });

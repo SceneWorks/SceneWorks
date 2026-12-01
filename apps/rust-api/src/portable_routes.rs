@@ -257,6 +257,33 @@ pub(crate) fn selected_route_source_rows_resolved(
         })?;
         let aux_models =
             sceneworks_core::portable_sources::selected_training_aux_models(&plan, trainer_id)?;
+        if sceneworks_core::training::moss_training_preview_dmd(
+            &plan.config,
+            &plan.target.base_model,
+        )? {
+            let (_, entry) = entries
+                .iter()
+                .find(|(slot, _)| slot == training_slot)
+                .ok_or("MOSS preview package lacks its training model carrier")?;
+            for download in sceneworks_core::model_usage_policy::conditional_component_downloads(
+                entry,
+                "moss_dmd_unmerged_bf16",
+            )
+            .map_err(|error| error.to_string())?
+            {
+                let component_id = download
+                    .get("componentId")
+                    .and_then(Value::as_str)
+                    .ok_or("MOSS DMD download lacks componentId")?;
+                rows.push(SelectedRouteSource {
+                    model_slot: training_slot.to_owned(),
+                    component_id: component_id.to_owned(),
+                    role: ArtifactMemberRole::OptionalComponent,
+                    source: SelectedSourceLocation::ManifestDownload(download),
+                    selected_tier: None,
+                });
+            }
+        }
         if !aux_models.is_empty() {
             if training_slot.is_empty() {
                 return Err("training auxiliaries lack a captured base entry".to_owned());
@@ -2493,6 +2520,62 @@ mod tests {
         assert!(rows
             .iter()
             .all(|row| matches!(row.source, SelectedSourceLocation::ManifestDownload(_))));
+    }
+
+    #[test]
+    fn moss_training_previews_capture_the_complete_optional_dmd_package() {
+        let mut config = sceneworks_core::training::builtin_training_targets()
+            .targets
+            .into_iter()
+            .find(|target| target.id == "moss_image_sft_lora")
+            .unwrap()
+            .defaults;
+        config
+            .advanced
+            .insert("samplePrompts".into(), json!(["subject portrait"]));
+        let plan = json!({
+            "schemaVersion":1,"planVersion":1,"jobId":"job",
+            "target":{"targetId":"moss_image_sft_lora","kernel":"moss_image_lora","family":"moss-image","modality":"image","outputKind":"lora","baseModel":"moss_image_sft","baseModelPath":"/models/moss"},
+            "dataset":{"datasetId":"dataset","datasetVersion":1,"rootPath":"/dataset","items":[]},
+            "config":config,
+            "output":{"loraId":"lora","outputDir":"/output","fileName":"lora.safetensors","format":"safetensors","triggerWords":[]},
+            "provenance":{"datasetId":"dataset","datasetVersion":1,"targetId":"moss_image_sft_lora","baseModel":"moss_image_sft","configSnapshot":{},"outputLoraId":"lora","sourceJobId":"job","createdAt":"2026-12-01T00:00:00Z"}
+        });
+        let manifest =
+            sceneworks_core::builtin_manifests::builtin_manifest("builtin.models.jsonc").unwrap();
+        let entry = manifest["models"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .find(|entry| entry["id"] == "moss_image_sft")
+            .unwrap();
+        let entries = [("baseModelManifestEntry".to_owned(), entry)];
+        let mut payload = json!({"plan":plan});
+        for sampling in [true, false] {
+            payload["plan"]["config"]["advanced"]["sampleEvery"] =
+                json!(if sampling { 500 } else { 0 });
+            let rows = selected_route_source_rows(
+                &JobType::LoraTrain,
+                payload.as_object().unwrap(),
+                &entries,
+                "candle",
+                "windows",
+            )
+            .unwrap();
+            let dmd: std::collections::BTreeSet<_> = rows
+                .iter()
+                .filter(|row| row.component_id.starts_with("moss-dmd-"))
+                .map(|row| row.component_id.as_str())
+                .collect();
+            let expected = if sampling {
+                ["moss-dmd-lora", "moss-dmd-time", "moss-dmd-dataspace"]
+                    .into_iter()
+                    .collect()
+            } else {
+                std::collections::BTreeSet::new()
+            };
+            assert_eq!(dmd, expected);
+        }
     }
 
     #[test]

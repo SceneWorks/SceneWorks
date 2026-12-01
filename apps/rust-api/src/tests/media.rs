@@ -774,10 +774,10 @@ async fn event_tickets_are_protected_and_match_contract_shape() {
 async fn event_ticket_mint_preserves_the_complete_reconnect_context() {
     let temp_dir = tempfile::tempdir().expect("temp dir creates");
     let (app, state) = create_app_with_state(test_settings(&temp_dir)).expect("app creates");
-    let active_job_ids = (0..600)
+    let active_job_ids = (0..crate::MAX_EVENT_TICKET_ACTIVE_JOB_IDS)
         .map(|index| format!("00000000-0000-4000-8000-{index:012}"))
         .collect::<Vec<_>>();
-    let terminal_job_ids = (0..200)
+    let terminal_job_ids = (0..crate::MAX_LISTED_JOBS)
         .map(|index| format!("10000000-0000-4000-8000-{index:012}"))
         .collect::<Vec<_>>();
 
@@ -866,7 +866,7 @@ async fn event_ticket_context_rejects_each_route_specific_memory_bound() {
     );
 
     let aggregate = (0..crate::MAX_EVENT_TICKET_ACTIVE_JOB_IDS)
-        .map(|index| format!("{index:04}-{}", "x".repeat(44)))
+        .map(|index| format!("{index:04}-{}", "x".repeat(92)))
         .collect::<Vec<_>>();
     assert!(
         aggregate.iter().map(String::len).sum::<usize>() > crate::MAX_EVENT_TICKET_CONTEXT_BYTES

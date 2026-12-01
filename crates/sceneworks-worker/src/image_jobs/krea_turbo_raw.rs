@@ -1,3 +1,4 @@
+#[cfg(not(target_os = "macos"))]
 use super::adapters::resolve_adapters;
 #[cfg(not(target_os = "macos"))]
 use super::admit_candle_base;
@@ -8,7 +9,9 @@ use super::conditioning::non_empty;
 use super::conditioning::pose_entries;
 use super::conditioning::resolve_text_style_gain;
 use super::events::consume_gen_events;
+#[cfg(not(target_os = "macos"))]
 use super::load_spec::attach_manifest_text_encoder;
+#[cfg(not(target_os = "macos"))]
 use super::load_spec::attach_selected_decoder;
 use super::load_spec::load_spec;
 use super::mlx_model;
@@ -16,7 +19,7 @@ use super::quantization::resolve_quant;
 use super::resolve_seed;
 use super::sampling::resolve_authored_steps;
 use super::stream::drive_gen_items;
-use super::stream::start_cached_gen_stream;
+use super::stream::start_cached_gen_stream_with_request_state;
 use super::CancelFlag;
 #[cfg(not(target_os = "macos"))]
 use super::CandleBaseEvidence;
@@ -85,11 +88,7 @@ pub(super) const KREA_TURBO_ENGINE_ID: &str = "krea_2_turbo";
 /// marker straight off the payload `loras` entry — it must round-trip via `serializeLora`
 /// (web) / `serialize_job_lora` (rust-api), which forward `role` exactly like `conditioningRole`.
 pub(super) fn lora_declares_accelerator_role(lora: &Value) -> bool {
-    lora.as_object()
-        .and_then(|obj| obj.get("role"))
-        .and_then(Value::as_str)
-        .map(|role| role.trim().to_lowercase().replace('-', "_") == "accelerator")
-        .unwrap_or(false)
+    sceneworks_core::options::nag::lora_declares_accelerator_role(lora)
 }
 
 /// Whether the job carries an accelerator LoRA (any selected LoRA with `role: accelerator`).
@@ -181,12 +180,69 @@ pub(super) fn krea_turbo_on_raw_guidance(request: &ImageRequest) -> Option<f32> 
         .map(|value| value as f32)
 }
 
+/// Use the installed Raw artifact's tier for the receipt and admission. Krea loads its
+/// packed weights directly, so this tier does not request a load-time quantization.
+#[cfg(target_os = "macos")]
+pub(super) fn mlx_turbo_on_raw_quant(
+    request: &ImageRequest,
+    weights_dir: &Path,
+    job_id: &str,
+    backend: &str,
+) -> (Option<gen_core::Quant>, Option<i64>) {
+    use super::quantization::{
+        mlx_load_quant_for_resolved_artifact, reconcile_resolved_tier_quant,
+    };
+
+    let (quant, bits) = reconcile_resolved_tier_quant(
+        resolve_quant(request, Some(weights_dir)),
+        weights_dir,
+        &request.model_manifest_entry,
+        true,
+        &request.model,
+        job_id,
+        backend,
+    );
+    (
+        mlx_load_quant_for_resolved_artifact(KREA_TURBO_ENGINE_ID, quant),
+        bits,
+    )
+}
+
+/// Prepare the same confined accelerator and optional decoder/encoder sources for MLX
+/// accounting and cache identity, independently of the per-generation guidance settings.
+#[cfg(any(target_os = "macos", test))]
+pub(super) fn prepare_mlx_turbo_on_raw_spec(
+    weights_dir: std::path::PathBuf,
+    quant: Option<gen_core::Quant>,
+    request: &ImageRequest,
+    settings: &Settings,
+) -> WorkerResult<gen_core::LoadSpec> {
+    use super::load_spec::{
+        attach_selected_decoder_unprepared, prepare_manifest_text_encoder_with_file_pins,
+        selected_decoder_component_pin,
+    };
+
+    let engine = KREA_TURBO_ENGINE_ID;
+    let adapters = super::adapters::resolve_prepared_adapters(request, settings)?;
+    let spec = load_spec(weights_dir, quant, adapters.specs, None);
+    let spec = attach_selected_decoder_unprepared(spec, engine, request, settings)?;
+    let decoder_pin = selected_decoder_component_pin(&spec, engine, request, settings)?;
+    prepare_manifest_text_encoder_with_file_pins(
+        spec,
+        engine,
+        request,
+        settings,
+        adapters.pins.into_iter().chain(decoder_pin),
+        "Krea turbo-on-Raw source preparation failed",
+    )
+}
+
 type BespokeGeneratedOne = (
     u32,
     u32,
     Vec<u8>,
     gen_core::generator::ExecutionIdentity,
-    Option<gen_core::PagExecutionReport>,
+    super::render::GuidanceReports,
 );
 
 /// Generate one turbo-on-Raw image (plain t2i, no reference/edit conditioning). By default
@@ -202,6 +258,8 @@ fn krea_turbo_on_raw_generate_one(
     steps: u32,
     text_style_gain: Option<f32>,
     sampling: &GenerationRequest,
+    memory: Option<gen_core::GenerationMemory>,
+    context: Option<&gen_core::MemoryRunContext>,
     preview: gen_core::PreviewSink,
     cancel: &CancelFlag,
     on_progress: &mut dyn FnMut(Progress),
@@ -220,18 +278,27 @@ fn krea_turbo_on_raw_generate_one(
         sampler: sampling.sampler.clone(),
         scheduler: sampling.scheduler.clone(),
         scheduler_shift: sampling.scheduler_shift,
+        memory,
         preview,
         cancel: cancel.clone(),
         ..Default::default()
     };
     request.features.pag = sampling.features.pag.clone();
+    request.features.nag = sampling.features.nag.clone();
     if let Some(gain) = text_style_gain {
         request.extensions.krea_mut().text_style_gain = Some(gain);
     }
-    let completed = generator
-        .generate_with_execution_report(&request, on_progress)
-        .map_err(|error| crate::generation_error("Krea turbo-on-Raw generation failed", error))?;
-    let pag = completed.generation.pag;
+    let completed = crate::memory_strategy::generate_with_scope_execution_report(
+        generator,
+        &mut request,
+        context,
+        on_progress,
+    )
+    .map_err(|error| crate::generation_error("Krea turbo-on-Raw generation failed", error))?;
+    let reports = super::render::GuidanceReports {
+        pag: completed.generation.pag,
+        nag: completed.generation.nag,
+    };
     match completed.generation.output {
         Some(GenerationOutput::Images(mut images)) => {
             let image = images.pop().ok_or_else(|| {
@@ -242,7 +309,7 @@ fn krea_turbo_on_raw_generate_one(
                 image.height,
                 image.pixels,
                 completed.execution,
-                pag,
+                reports,
             ))
         }
         _ => Err(WorkerError::Engine(
@@ -287,9 +354,16 @@ pub(super) async fn generate_krea_turbo_on_raw_stream(
     })?;
     let engine_id = turbo.engine_id();
 
+    #[cfg(target_os = "macos")]
+    let (quant, quant_bits) = mlx_turbo_on_raw_quant(request, &weights_dir, &job.id, backend);
+    #[cfg(not(target_os = "macos"))]
     let (quant, quant_bits) = resolve_quant(request, Some(&weights_dir));
     let steps = resolve_authored_steps(request, &turbo);
     let guidance = krea_turbo_on_raw_guidance(request);
+    let nag = request
+        .resolved_nag_with_capability(turbo.descriptor.capabilities.nag.as_ref(), guidance)
+        .map_err(WorkerError::InvalidPayload)?;
+    #[cfg(not(target_os = "macos"))]
     let adapters = resolve_adapters(request, settings)?;
     #[cfg(all(not(target_os = "macos"), feature = "backend-candle"))]
     let adapter_resident_bytes = adapters
@@ -304,6 +378,12 @@ pub(super) async fn generate_krea_turbo_on_raw_stream(
             steps,
             turbo.descriptor.capabilities.pag.as_ref(),
             pag.as_ref(),
+        ))
+        .saturating_add(crate::execution_planner::request_nag_workspace_bytes(
+            request,
+            request.width,
+            request.height,
+            1,
         ));
     #[cfg(all(not(target_os = "macos"), feature = "backend-candle"))]
     let offload_policy = admit_candle_base(
@@ -331,19 +411,26 @@ pub(super) async fn generate_krea_turbo_on_raw_stream(
     let raw_settings = krea_turbo_on_raw_raw_settings(request, &repo, steps, guidance, quant_bits);
 
     let (width, height) = (request.width, request.height);
-    let adapter_count = adapters.len();
-    let spec = attach_selected_decoder(
-        load_spec(weights_dir, quant, adapters, None),
-        engine_id,
-        request,
-        settings,
-    )?;
-    let unattached_spec = spec;
-    let attached_spec =
-        attach_manifest_text_encoder(unattached_spec, engine_id, request, settings)?;
-    let spec = attached_spec.into_load_spec();
-    #[cfg(all(not(target_os = "macos"), feature = "backend-candle"))]
-    let spec = spec.with_offload_policy(offload_policy);
+    #[cfg(target_os = "macos")]
+    let resolved_tier =
+        super::artifact_resolution::resolved_mlx_artifact_tier(&weights_dir, quant_bits);
+    #[cfg(target_os = "macos")]
+    let spec = prepare_mlx_turbo_on_raw_spec(weights_dir, quant, request, settings)?;
+    #[cfg(not(target_os = "macos"))]
+    let spec = {
+        let unattached_spec = attach_selected_decoder(
+            load_spec(weights_dir, quant, adapters, None),
+            engine_id,
+            request,
+            settings,
+        )?;
+        let attached_spec =
+            attach_manifest_text_encoder(unattached_spec, engine_id, request, settings)?;
+        attached_spec
+            .into_load_spec()
+            .with_offload_policy(offload_policy)
+    };
+    let adapter_count = spec.adapters.len();
 
     let (sampler, scheduler, scheduler_shift) =
         super::sampling::read_resolved_image_sampling_knobs(request);
@@ -358,13 +445,49 @@ pub(super) async fn generate_krea_turbo_on_raw_stream(
         ..Default::default()
     };
     sampling.features.pag = pag;
-    let (cancel, rx, blocking) = start_cached_gen_stream(
+    sampling.features.nag = nag;
+    #[cfg(target_os = "macos")]
+    let guided_memory = if sampling.features.nag.is_some() {
+        let plan = crate::mlx_fit_gate::MlxRequestPlan::try_for_spec_and_manifest(
+            engine_id,
+            &request.model,
+            &spec,
+            Some(&request.model_manifest_entry),
+            None,
+        )?
+        .with_resolved_artifact_tier(resolved_tier)?;
+        let mut inputs =
+            super::checkpoint_plan::checkpoint_plan_memory_inputs(request, engine_id, &spec);
+        inputs.overlay = (adapter_count > 0).then(|| format!("adapters:{adapter_count}"));
+        Some((plan, inputs))
+    } else {
+        None
+    };
+    let (cancel, rx, blocking) = start_cached_gen_stream_with_request_state(
         job.id.clone(),
         engine_id,
         adapter_count,
         spec,
         format!("{engine_id} load failed"),
-        move |generator, tx, cancel| {
+        move |generator,
+              cache_state,
+              loaded_policy,
+              warm_policy,
+              external_committed_bytes,
+              tx,
+              cancel| {
+            #[cfg(target_os = "macos")]
+            let (mut cache_state, mut warm_policy) = (
+                cache_state,
+                crate::execution_planner::WarmPolicyOnce::new(warm_policy),
+            );
+            #[cfg(not(target_os = "macos"))]
+            {
+                let _ = (loaded_policy, cache_state, external_committed_bytes);
+                warm_policy.decline(
+                    crate::execution_planner::ServedAsIsReason::RouteHasNoRequestScopedMemory,
+                );
+            }
             drive_gen_items(
                 tx.clone(),
                 work,
@@ -372,25 +495,57 @@ pub(super) async fn generate_krea_turbo_on_raw_stream(
                     if cancel.is_cancelled() {
                         return Ok(None);
                     }
-                    let (out_w, out_h, pixels, execution, pag) = krea_turbo_on_raw_generate_one(
-                        generator,
-                        &prompt,
-                        width,
-                        height,
-                        seed,
-                        steps,
-                        text_style_gain,
-                        &sampling,
-                        preview,
-                        &cancel,
-                        on_progress,
-                    )?;
+                    #[cfg(target_os = "macos")]
+                    let evaluation = if let Some((plan, inputs)) = guided_memory.as_ref() {
+                        let evaluation = crate::mlx_fit_gate::evaluate_request(
+                            generator,
+                            plan,
+                            inputs,
+                            cache_state,
+                            loaded_policy.offload_policy,
+                            warm_policy.take(),
+                            external_committed_bytes,
+                        )?;
+                        cache_state = gen_core::MemoryCacheState::Warm;
+                        Some(evaluation)
+                    } else {
+                        warm_policy.take().decline(crate::execution_planner::ServedAsIsReason::RouteHasNoRequestScopedMemory);
+                        None
+                    };
+                    #[cfg(target_os = "macos")]
+                    let _request_memory_limit = evaluation
+                        .as_ref()
+                        .and_then(|e| e.process_limit_bytes)
+                        .and_then(crate::generator_cache::apply_request_gpu_memory_limit);
+                    #[cfg(target_os = "macos")]
+                    let (memory, context) = (
+                        evaluation.as_ref().map(|e| e.memory),
+                        evaluation.as_ref().map(|e| &e.context),
+                    );
+                    #[cfg(not(target_os = "macos"))]
+                    let (memory, context) = (None, None);
+                    let (out_w, out_h, pixels, execution, reports) =
+                        krea_turbo_on_raw_generate_one(
+                            generator,
+                            &prompt,
+                            width,
+                            height,
+                            seed,
+                            steps,
+                            text_style_gain,
+                            &sampling,
+                            memory,
+                            context,
+                            preview,
+                            &cancel,
+                            on_progress,
+                        )?;
                     let mut facts = crate::JsonObject::new();
                     facts.insert(
                         "workerExecutionReport".into(),
                         serde_json::to_value(execution).map_err(WorkerError::Json)?,
                     );
-                    super::lane_controls::record_pag_execution_report(&mut facts, pag.as_ref());
+                    reports.record(&mut facts);
                     let _ = tx.blocking_send(super::stream::GenEvent::ImageFacts { index, facts });
                     Ok(Some((seed, out_w, out_h, pixels)))
                 },

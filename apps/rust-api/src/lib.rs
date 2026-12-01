@@ -422,12 +422,13 @@ const EVENT_BUFFER_SIZE: usize = 100;
 const EVENT_TICKET_TTL_SECONDS: u64 = 30;
 // Reconnect context is bounded independently from the router-wide 10 MiB JSON
 // allowance. 1,024 active UUIDs preserves the tested 600-job reconnect case;
-// terminal IDs mirror the web client's 200-row retained-history cap.
+// terminal IDs mirror the web client's full queue-history page. Keep enough
+// aggregate/body space for both sets of normal UUID/job IDs at their count caps.
 const MAX_EVENT_TICKET_ACTIVE_JOB_IDS: usize = 1024;
-const MAX_EVENT_TICKET_TERMINAL_JOB_IDS: usize = 200;
+const MAX_EVENT_TICKET_TERMINAL_JOB_IDS: usize = MAX_LISTED_JOBS as usize;
 const MAX_EVENT_TICKET_JOB_ID_BYTES: usize = 128;
-const MAX_EVENT_TICKET_CONTEXT_BYTES: usize = 48 * 1024;
-const MAX_EVENT_TICKET_BODY_BYTES: usize = 64 * 1024;
+const MAX_EVENT_TICKET_CONTEXT_BYTES: usize = 96 * 1024;
+const MAX_EVENT_TICKET_BODY_BYTES: usize = 128 * 1024;
 const MAX_OUTSTANDING_EVENT_TICKETS: usize = 128;
 // Media tickets ride in <img>/<video>/<a download> URLs (headers impossible), so
 // they are multi-use; the web client re-arms the sliding ticket every TTL/3, and a
@@ -2096,10 +2097,8 @@ fn serialize_job_lora(lora: &Value, selected_lora: &Value, lora_id: &str) -> Val
         "compatibility": preferred_lora_object(selected_lora, lora, "compatibility"),
         "icLora": preferred_lora_value(selected_lora, lora, "icLora"),
         "conditioningRole": preferred_lora_value(selected_lora, lora, "conditioningRole"),
-        // Sampling-regime role (`accelerator`, sc-13882): carried into the generation payload so the
-        // worker can switch a Krea 2 Raw t2i job to the turbo sampling regime (epic 13879 S3, sc-13883)
-        // — the sibling of `conditioningRole`, round-tripped identically.
-        "role": preferred_lora_value(selected_lora, lora, "role"),
+        // The catalog identifies adapters that switch a model's sampling regime.
+        "role": lora.get("role").cloned().unwrap_or(Value::Null),
         "installedPath": preferred_lora_value(selected_lora, lora, "installedPath"),
         "sourcePath": preferred_lora_value(selected_lora, lora, "sourcePath"),
         // Declared adapter filename(s): lets the worker load the record's final adapter

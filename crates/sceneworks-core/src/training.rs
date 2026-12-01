@@ -3818,7 +3818,7 @@ fn moss_image_lora_target(sft: bool) -> TrainingTarget {
             "MOSS-Image Base",
         )
     };
-    TrainingTarget {
+    let mut target = TrainingTarget {
         id: format!("{base}_lora"),
         name: format!("{name} LoRA / LoKr"),
         modality: TrainingModality::Image,
@@ -3847,7 +3847,7 @@ fn moss_image_lora_target(sft: bool) -> TrainingTarget {
                 "timestepType":"moss_stage3_v1","timestepBias":"balanced","lossType":"mse",
                 "lrScheduler":"constant","weightDecay":0.0,
                 "modelOptions":{"vae_posterior":"posterior_mean_v1"},
-                "sampleEvery":0,"sampleSteps":50,"sampleGuidanceScale":3.0,
+                "sampleEvery":500,"sampleSteps":50,"sampleGuidanceScale":3.0,
                 "qualityPreset":"balanced","outputScope":"project","requestedGpu":"auto"})),
             extra: ExtraFields::new(),
         },
@@ -3865,12 +3865,115 @@ fn moss_image_lora_target(sft: bool) -> TrainingTarget {
             "recommendedFor":["character","style"]}),
         ),
         extra: ExtraFields::new(),
+    };
+    if sft {
+        target.defaults.rank = 32;
+        target.defaults.alpha = ContractNumber::from(32);
+        target.defaults.steps = 3000;
+        let modules: Vec<_> = gen_core_moss_image::moss_image_training::target_paths(42, &[])
+            .expect("MOSS projection names")
+            .into_iter()
+            .filter(|path| !path.starts_with("layers.22."))
+            .collect();
+        target.defaults.advanced.extend(object(json!({
+            "loraTargetModules": modules,
+            "weightDecay": 0.0001,
+            "modelOptions": {"vae_posterior":"posterior_mean_v1", "caption_dropout_rate":0.05},
+            "timestepType": "shift",
+            "sampleSteps": 8,
+            "sampleGuidanceScale": 1.0,
+            "resolutionBuckets": [
+                {"resolution":512,"repeats":1},
+                {"resolution":768,"repeats":1},
+                {"resolution":1024,"repeats":1}
+            ]
+        })));
+        target.ui.insert("description".into(), json!("Native MLX and CUDA transformer adapters for MOSS-Image SFT. Text encoder, VAE and base weights stay frozen. Defaults use shift-5 flow-matching timesteps and exclude layer 22 from adaptation. Eight-step DMD previews use guidance 1; ordinary 30/50-step evaluation uses guidance 3."));
     }
+    target.limits.insert(
+        "timestepTypes".into(),
+        json!([
+            "shift",
+            "moss_stage3_v1",
+            "sigmoid",
+            "linear",
+            "uniform",
+            "weighted"
+        ]),
+    );
+    target
+}
+
+/// Eight-step SFT previews select the published DMD package; archived 30/50-step runs
+/// and runs with sampling disabled need only their original parent checkpoint.
+pub fn moss_training_preview_dmd(
+    config: &TrainingConfig,
+    base_model: &str,
+) -> Result<bool, String> {
+    if base_model != "moss_image_sft" {
+        return Ok(false);
+    }
+    let options = crate::resolved_options::TrainingExecutionOptions::for_config(
+        config,
+        "moss_image_lora",
+        base_model,
+    )?;
+    let enabled = options.common.sample_every > 0
+        && options.common.sample_steps == 8
+        && !options.common.sample_prompts.is_empty();
+    if enabled && options.common.train_dtype != "bf16" {
+        return Err("Eight-step MOSS DMD previews require bf16 training; use ordinary 30/50-step previews for f32 training.".into());
+    }
+    if enabled && options.common.sample_guidance_scale != 1.0 {
+        return Err("Eight-step MOSS DMD previews use guidance 1 (no CFG).".into());
+    }
+    Ok(enabled)
 }
 
 #[cfg(test)]
 mod moss_training_s1_tests {
     use super::*;
+    #[test]
+    fn sft_quality_defaults_and_preview_source_selection_preserve_archived_runs() {
+        let target = moss_image_lora_target(true);
+        let config = &target.defaults;
+        assert_eq!((config.rank, config.steps), (32, 3000));
+        assert_eq!(config.alpha.as_f64(), Some(32.0));
+        assert_eq!(config.advanced["weightDecay"], json!(0.0001));
+        assert_eq!(
+            config.advanced["modelOptions"]["caption_dropout_rate"],
+            json!(0.05)
+        );
+        assert_eq!(config.advanced["sampleEvery"], json!(500));
+        assert_eq!(config.advanced["sampleSteps"], json!(8));
+        assert_eq!(config.advanced["sampleGuidanceScale"], json!(1.0));
+        assert_eq!(config.advanced["timestepType"], json!("shift"));
+        let modules = config.advanced["loraTargetModules"].as_array().unwrap();
+        assert_eq!(modules.len(), 41 * 6);
+        assert!(modules
+            .iter()
+            .all(|path| !path.as_str().unwrap().starts_with("layers.22.")));
+        assert_eq!(
+            config.advanced["resolutionBuckets"]
+                .as_array()
+                .unwrap()
+                .len(),
+            3
+        );
+        let mut config = config.clone();
+        config
+            .advanced
+            .insert("samplePrompts".into(), json!(["subject"]));
+        assert!(moss_training_preview_dmd(&config, "moss_image_sft").unwrap());
+        config.advanced.insert("sampleEvery".into(), json!(0));
+        assert!(!moss_training_preview_dmd(&config, "moss_image_sft").unwrap());
+        config.advanced.insert("sampleEvery".into(), json!(500));
+        config.advanced.insert("sampleSteps".into(), json!(50));
+        config
+            .advanced
+            .insert("sampleGuidanceScale".into(), json!(3));
+        assert!(!moss_training_preview_dmd(&config, "moss_image_sft").unwrap());
+    }
     #[test]
     fn moss_targets_keep_explicit_checkpoint_and_method_choices() {
         let registry = builtin_training_targets();
@@ -3886,7 +3989,11 @@ mod moss_training_s1_tests {
         for target in moss {
             assert_eq!(
                 target.defaults.advanced["timestepType"],
-                json!("moss_stage3_v1")
+                json!(if target.base_model == "moss_image_sft" {
+                    "shift"
+                } else {
+                    "moss_stage3_v1"
+                })
             );
             assert_eq!(
                 target.defaults.advanced["modelOptions"]["vae_posterior"],
@@ -3895,7 +4002,9 @@ mod moss_training_s1_tests {
             assert_eq!(target.limits["networkTypes"], json!(["lora", "lokr"]));
             assert_eq!(target.limits["mixedPrecisions"], json!(["bf16", "f32"]));
             assert_eq!(target.defaults.advanced["mixedPrecision"], json!("bf16"));
-            assert_eq!(target.defaults.advanced["loraTargetModules"], json!([]));
+            if target.base_model == "moss_image_base" {
+                assert_eq!(target.defaults.advanced["loraTargetModules"], json!([]));
+            }
             assert_eq!(target.defaults.advanced["decomposeFactor"], json!(-1));
             assert!(!target.limits.contains_key("alpha"));
             for metadata in [&target.limits, &target.ui] {
@@ -3954,6 +4063,9 @@ mod moss_training_s1_tests {
             ("loraTargetModules", json!([7])),
             ("loraTargetModules", json!("q")),
             ("modelOptions", json!({"vae_posterior":"sample"})),
+            ("modelOptions", json!({"caption_dropout_rate":-0.01})),
+            ("modelOptions", json!({"caption_dropout_rate":1.01})),
+            ("modelOptions", json!({"caption_dropout_rate":"0.05"})),
             ("modelOptions", json!({"unknown":true})),
             ("modelOptions", json!([])),
             ("decomposeFactor", json!(0)),

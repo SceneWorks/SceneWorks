@@ -129,8 +129,8 @@
         {
           "file": "crates/sceneworks-core/src/training.rs",
           "op": "replace",
-          "old": "\"vae_posterior\":\"posterior_mean_v1\"",
-          "new": "\"vae_posterior\":\"sample\"",
+          "old": "\"modelOptions\":{\"vae_posterior\":\"posterior_mean_v1\"}",
+          "new": "\"modelOptions\":{\"vae_posterior\":\"sample\"}",
           "anchor": "fn moss_image_lora_target("
         }
       ]

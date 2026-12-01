@@ -34,7 +34,7 @@ import {
 // Advanced keys a depth / restoration run refuses when present (previews are dataset items, no
 // prompt or sampler; the depth run is a full fine-tune).
 const IRIS_TASK_UNREAD_KEYS = [
-  "samplePrompts", "sampleSteps", "sampleGuidanceScale", "sampleCount", "timestepType", "timestepBias", "loraTargetModules",
+  "samplePrompts", "sampleSteps", "sampleGuidanceScale", "sampleCount", "timestepType", "timestepBias", "loraTargetModules", "captionDropoutRate",
 ];
 
 export const defaultGpuOptions = ["auto"];
@@ -847,6 +847,7 @@ export function configDraftFromTarget(target, dataset, gpuOptions, triggerPhrase
     // Line-separated literal native target paths. Empty means the native all-projection
     // default; no aliases or case folding occur in the Studio.
     loraTargetModules: loraTargetModulesDraft(advanced.loraTargetModules),
+    captionDropoutRate: numericDraft(advanced.modelOptions?.caption_dropout_rate),
     optimizer: asText(defaults.optimizer),
     learningRate: numericDraft(defaults.learningRate),
     weightDecay: numericDraft(advanced.weightDecay),
@@ -1401,6 +1402,12 @@ export function trainingConfigSnapshot({ activeDataset, configDraft, selectedPre
       loraTargetModules: loraTargetModulesSnapshot(configDraft.loraTargetModules),
       cacheLatents: configDraft.cacheLatents !== false,
       cacheTextEmbeddings: configDraft.cacheTextEmbeddings !== false,
+      modelOptions: {
+        ...(defaultAdvanced.modelOptions ?? {}),
+        ...(String(configDraft.captionDropoutRate ?? "").trim()
+          ? { caption_dropout_rate: numberFromDraft(configDraft.captionDropoutRate) }
+          : {}),
+      },
     } : {}),
     weightDecay: numberFromDraft(configDraft.weightDecay),
     lrScheduler: asText(configDraft.lrScheduler).trim() || "constant",

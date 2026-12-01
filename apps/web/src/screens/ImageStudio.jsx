@@ -35,7 +35,7 @@ import { ImageEditSourcePickerField } from "../components/AssetPicker.jsx";
 
 import { AssetMedia, assetUrl } from "../components/assetMedia.jsx";
 import { Icon } from "../components/Icons.jsx";
-import { buildTurboFinishPhases, modelSupportsMultiPhase, multiPhaseIssues as computeMultiPhaseIssues, serializePhases } from "../imageMultiPhase.js";
+import { acceleratorLora, buildTurboFinishPhases, modelSupportsMultiPhase, multiPhaseIssues as computeMultiPhaseIssues, serializePhases } from "../imageMultiPhase.js";
 import { WorkPanel } from "../components/WorkPanel.jsx";
 
 import { PoseLibraryPicker } from "../components/PoseLibraryPicker.jsx";
@@ -134,12 +134,16 @@ import {
   h3ImageSamplerFromRecipe,
   lowResStartDefaults,
   lowResStartFromRecipe,
+  nagCapabilityForModel,
+  nagDefaults,
+  nagFromRecipe,
   pagDefaults,
   pagFromRecipe,
   resolveCfgInterval,
   resolveH3ImageSampler,
   resolveLowResStart,
   resolveLowResStartExecutedSteps,
+  resolveNag,
   resolvePag,
   supportsH3ImageSampler,
   supportsLowResStart,
@@ -191,7 +195,7 @@ import { FitModeControl, effectiveFitMode } from "../components/FitModeControl.j
 import { lossyAttentionPreference, resolveLossyAttention } from "../lossyAttention.js";
 import { styleHintForId, styleTextForId } from "../data/styleCatalog.js";
 import { batchClipNotice, fitPromptToLimit, imagePromptCharLimit } from "../imagePromptLimit.js";
-import { fixedStepsForModel, guidanceMethodDefaultFromModel, guidanceMethodOptionsFromModel, negativePromptInertAtGuidance, guidanceIsOff, patchGridHint, nativeResolutionHint, promptTokenLimitHint } from "../samplerOptions.js";
+import { fixedStepsForModel, guidanceDefaultFromModel, guidanceMethodDefaultFromModel, guidanceMethodOptionsFromModel, negativePromptInertAtGuidance, guidanceIsOff, patchGridHint, nativeResolutionHint, promptTokenLimitHint } from "../samplerOptions.js";
 
 // Used only for models that don't declare limits.resolutions (e.g. user-imported).
 const DEFAULT_RESOLUTION_OPTIONS = ["768x768", "1024x1024", "1280x720", "720x1280"];
@@ -475,7 +479,7 @@ export function ImageStudio() {
   const {
     seed,
     setSeed,
-    negativePrompt,
+    negativePrompt: negativePromptDraft,
     setNegativePrompt,
     sampler,
     setSampler,
@@ -488,7 +492,12 @@ export function ImageStudio() {
     setStepsOverride,
     guidanceOverride,
     setGuidanceOverride,
-  } = useStudioAdvancedSettings(saved, { schedulerShift: mossEdit ? 5 : null, steps: mossEdit ? 30 : "", guidanceScale: mossEdit ? 4 : "" });
+  } = useStudioAdvancedSettings(saved, {
+    schedulerShift: mossEdit ? 5 : null,
+    steps: mossEdit ? 30 : "",
+    guidanceScale: mossEdit ? 4 : "",
+    negativePrompt: null,
+  });
 
   const [resolution, setResolution] = useState(saved.resolution ?? (mossEdit ? "512x512" : "1024x1024"));
   const [sourceAssetId, setSourceAssetId] = useState(saved.sourceAssetId ?? selectedAsset?.id ?? "");
@@ -604,6 +613,7 @@ export function ImageStudio() {
   const [h3ImageSampler, setH3ImageSampler] = useState(() => ({ ...h3ImageSamplerDefaults(), ...saved.h3ImageSampler }));
   // SW-7181: Perturbed-Attention Guidance (PAG) controls, capability-gated per selectedModel.pag.
   const [pag, setPag] = useState(() => ({ ...pagDefaults(), ...saved.pag }));
+  const [nag, setNag] = useState(() => ({ ...nagDefaults(), ...saved.nag }));
   // SW-6942: Two-phase low-resolution start controls, capability-gated per selectedModel.features?.low_res_start.
   const [lowResStart, setLowResStart] = useState(() => ({ ...lowResStartDefaults(), ...saved.lowResStart }));
   // Guidance method (epic 7434). "cfg" is the engine-standard no-op default; the
@@ -835,6 +845,7 @@ export function ImageStudio() {
       setFlux3ReferenceSlots([]);
       setOrderedCharacterReferences(false);
       setReferenceDimensionIntent(null);
+      setNag(nagDefaults());
     }
     if (launchRequest.characterId) {
       setMode(normalizeImageMode(launchRequest.mode ?? "character_image"));
@@ -962,6 +973,12 @@ export function ImageStudio() {
   // selection can be stale until the snap effect runs; it must never become the
   // effective model for either rendering defaults or submitting a job.
   const selectedModel = availableModels.find((item) => item.id === model);
+  // An untouched negative draft follows the current model's curated default. Authored text,
+  // including a deliberately empty or replayed prompt, survives CFG and model changes.
+  const defaultNegativePrompt = seedsNegativeInMode(mode) && selectedModel?.image?.supportsNegativePrompt !== false
+    ? selectedModel?.ui?.defaultNegativePrompt
+    : null;
+  const negativePrompt = negativePromptDraft ?? (typeof defaultNegativePrompt === "string" ? defaultNegativePrompt : "");
   const selectedModelServesMode = Boolean(selectedModel);
   const tierOptions = useMemo(
     () => nativeTierEligibility(selectedModel, visibleWorkers),
@@ -1435,29 +1452,6 @@ export function ImageStudio() {
       setPrompt(defaultCharacterPrompt(character));
     }
   }, [mode, characterId, characters]);
-  // Seed the model's curated default negative prompt into an EMPTY negative box (sc-3857, sc-10760).
-  // Originally character-mode only (InstantID/RealVisXL declares one to fight its shiny/over-saturated
-  // look); now also text-to-image, so booru models (Anima, Illustrious) get their booru negative there
-  // too — a bare negative was a big reason their anime renders looked worse. Only fills an empty box, so
-  // it never clobbers a typed, restored, or preset negative.
-  useEffect(() => {
-    if (!seedsNegativeInMode(mode) || negativePrompt !== "") {
-      return;
-    }
-    const entry = imageModels.find((item) => item.id === model);
-    // An engine with no negative-prompt axis (sc-15299) never gets one seeded: the box is hidden
-    // for it and the value is not sent, so seeding would only plant a ghost the user cannot see.
-    // Read off the entry rather than the `supportsNegativePrompt` const below — that binding is
-    // declared later in this component body, so touching it from a dep array would be a TDZ hit.
-    if (entry?.image?.supportsNegativePrompt === false) {
-      return;
-    }
-    const ui = entry?.ui ?? {};
-    if (typeof ui.defaultNegativePrompt === "string" && ui.defaultNegativePrompt) {
-      setNegativePrompt(ui.defaultNegativePrompt);
-    }
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [mode, model]);
   // Seed the model's booru quality prefix (`ui.defaultPrompt`) into an UNEDITED prompt box in
   // text-to-image (sc-10760). Anima/Illustrious are danbooru-tag models that render low-effort art from a
   // bare sentence; opening with `masterpiece, best quality,` and building on it is what their model cards
@@ -1599,11 +1593,6 @@ export function ImageStudio() {
   // SW-7100: a fixed step count (hardMinSteps === hardMaxSteps) is no control at all — the Steps field
   // is hidden and a stale override (a replayed recipe, another model's sticky value) is never sent.
   const stepsFixed = fixedStepsForModel(selectedModel) != null;
-  // sc-25679: a model whose negative prompt IS the CFG unconditional
-  // (`image.negativePromptRequiresGuidance`, Iris-3B) refuses one with CFG off. The field stays
-  // visible (the axis exists — raise Guidance and it applies) but is DISABLED and not sent while
-  // the effective guidance is 1.0: a transient inertness, the Wan-Lightning precedent above.
-  const negativePromptCfgOff = negativePromptInertAtGuidance(selectedModel, guidanceOverride);
   // sc-25681: the remaining declared sampling controls. A schedule-shift axis without a scheduler
   // menu shows the Schedule shift control on its own; the CFG interval is disabled (and not sent)
   // while CFG is off, exactly like the CFG-bound negative prompt; the caption-overflow menu only
@@ -1711,6 +1700,7 @@ export function ImageStudio() {
     setCaptionOverflow("default");
     setH3ImageSampler(h3ImageSamplerDefaults());
     setPag(pagDefaults());
+    setNag(nagDefaults());
     setLowResStart(lowResStartDefaults());
     setGuidanceMethod(
       preferredOption(guidanceMethodDefaultFromModel(selectedModel), guidanceMethodOptions, [], { empty: "default" }),
@@ -1950,6 +1940,31 @@ export function ImageStudio() {
     () => computeMultiPhaseIssues({ enabled: multiPhaseActive, phases: multiPhasePhases }),
     [multiPhaseActive, multiPhasePhases],
   );
+  const nagCapability = nagCapabilityForModel(selectedModel);
+  const strictConditioning = Boolean(posePayload.length || controlPreprocessSourceId || controlPassthroughId || controlOverlayId);
+  // The accelerator role selects the Turbo sampler for ordinary single-phase text-to-image.
+  // Edit and starting-image routes retain their own defaults.
+  const acceleratorRegime = multiPhaseAvailable && !multiPhaseActive && !strictConditioning &&
+    !(supportsImg2img && img2imgReferenceAssetId) && Boolean(acceleratorLora(selectedLoras));
+  const guidanceOffValue = selectedModel?.image?.guidanceOffValue ?? 1;
+  const samplingGuidanceDefault = acceleratorRegime ? guidanceOffValue : guidanceDefaultFromModel(selectedModel);
+  const samplingGuidanceOverrides = multiPhaseActive && serializedPhases.length
+    ? serializedPhases.map(({ guidance }) => guidance)
+    : [guidanceOverride];
+  const showCfgNegativePrompt = supportsNegativePrompt && !samplingGuidanceOverrides.every((value) =>
+    negativePromptInertAtGuidance(selectedModel, value, { defaultValue: samplingGuidanceDefault }));
+  const cfgNegativeEnabled = showCfgNegativePrompt && !mossDmd;
+  const { block: outgoingNag, preset: presetNag, error: nagError } = resolveNag({
+    options: nag,
+    capability: nagCapability,
+    supported: (mode === "text_to_image" || mode === "edit_image") && !strictConditioning,
+    cfgOff: nagCapability && samplingGuidanceOverrides.every((value) =>
+      guidanceIsOff(selectedModel, supportsGuidance ? value : "", {
+        offValue: nagCapability.cfgOffGuidance,
+        defaultValue: acceleratorRegime ? nagCapability.cfgOffGuidance : nagCapability.defaultGuidance,
+      })),
+    pagActive: Boolean(outgoingPag),
+  });
   const applyTurboFinishPreset = useCallback(() => {
     setMultiPhasePhases(buildTurboFinishPhases(selectedLoras));
     setMultiPhaseEnabled(true);
@@ -2046,6 +2061,7 @@ export function ImageStudio() {
   setCaptionOverflow,
   setH3ImageSampler,
   setPag,
+  setNag,
   setLowResStart,
   setBatchMode,
   setBatchPromptsText,
@@ -2070,6 +2086,7 @@ export function ImageStudio() {
   setDecoder,
   setFaceRestore,
   setImg2imgStrength,
+  setImg2imgReferenceAssetId,
   img2imgStrength,
   setTextStyleGain,
   textStyleGain,
@@ -2298,16 +2315,17 @@ export function ImageStudio() {
   // The model is intentionally absent — presets never switch the model.
   const normalizedSelectedPreset = useMemo(() => {
     const base = moss ? mossPresetWithOrdinarySettings(selectedPreset) : selectedPreset;
-    if (!base?.defaults) return base;
-    const hasTopPag = Object.hasOwn(base.defaults, "pag");
-    const hasNestedMossPag = Boolean(base.defaults.mossImage && Object.hasOwn(base.defaults.mossImage, "pag"));
-    const hasLowResStart = Object.hasOwn(base.defaults, "lowResStart");
-    if (!hasTopPag && !hasNestedMossPag && !hasLowResStart) return base;
-    const { pag: nestedMossPag, ...restMossImage } = base.defaults.mossImage ?? {};
+    if (!base) return base;
+    const defaults = base.defaults ?? {};
+    const hasTopPag = Object.hasOwn(defaults, "pag");
+    const hasNestedMossPag = Boolean(defaults.mossImage && Object.hasOwn(defaults.mossImage, "pag"));
+    const hasLowResStart = Object.hasOwn(defaults, "lowResStart");
+    const { pag: nestedMossPag, ...restMossImage } = defaults.mossImage ?? {};
     return {
       ...base,
       defaults: {
-        ...base.defaults,
+        ...defaults,
+        nag: nagFromRecipe(defaults.nag),
         ...(hasNestedMossPag ? { mossImage: restMossImage } : {}),
         ...(hasTopPag || hasNestedMossPag
           ? { pag: pagFromRecipe(hasTopPag ? base.defaults.pag : nestedMossPag) }
@@ -2365,6 +2383,7 @@ export function ImageStudio() {
       // The preset machinery applies through a functional update (to snapshot the prior value).
       ["h3ImageSampler", (update) => setH3ImageSampler((current) => h3ImageSamplerFromRecipe(typeof update === "function" ? update(current) : update))],
       ["pag", setPag],
+      ["nag", setNag],
       ["lowResStart", setLowResStart],
       ["guidanceMethod", setGuidanceMethod],
       ["textEncoderModel", setTextEncoderModel],
@@ -2405,6 +2424,7 @@ export function ImageStudio() {
         referenceTuningDeclaredArmed.current = false;
       }
     },
+    extraSaveGuard: () => nagError,
     buildDefaults: () => ({
       ...(moss ? { mossImage: mossEdit ? { acceleration: "off", max_sequence_length: mossImage.max_sequence_length ?? 4096, uncond_skip_layers: [] } : mossWireOptions(mossImage), mossDmdSteps,
         mossOrdinarySettings: { options: { ...mossImage, acceleration: "off" }, steps: stepsOverride, guidanceScale: guidanceOverride, negativePrompt, schedulerShift } } : {}),
@@ -2414,7 +2434,7 @@ export function ImageStudio() {
       // negative-prompt / guidance axis must not bank a value the studio never showed and the
       // worker never reads — applying that preset later on a guidance-taking model would
       // resurrect a "negative prompt" the user never typed there.
-      negativePrompt: supportsNegativePrompt ? negativePrompt : "",
+      negativePrompt: showCfgNegativePrompt ? negativePrompt : "",
       resolution,
       count,
       mode,
@@ -2433,6 +2453,7 @@ export function ImageStudio() {
         h3ImageSampler: outgoingH3ImageSampler ?? { sampler: "lcm", sNoise: Number(h3ImageSampler.sNoise), sNoiseEnd: Number(h3ImageSampler.sNoiseEnd), noiseClipStd: Number(h3ImageSampler.noiseClipStd) },
       } : {}),
       ...(outgoingPag ? { pag: outgoingPag } : {}),
+      ...(presetNag ? { nag: presetNag } : {}),
       ...(outgoingLowResStart ? { lowResStart: outgoingLowResStart } : {}),
       guidanceMethod,
       ...(supportsTextEncoderSelection &&
@@ -2476,7 +2497,7 @@ export function ImageStudio() {
     model,
     textEncoderModel,
     seed,
-    negativePrompt,
+    negativePrompt: negativePromptDraft,
     resolution,
     widthOverride,
     heightOverride,
@@ -2541,6 +2562,7 @@ export function ImageStudio() {
     captionOverflow,
     h3ImageSampler,
     pag,
+    nag,
     lowResStart,
     guidanceMethod,
     steps: stepsOverride,
@@ -2717,7 +2739,7 @@ export function ImageStudio() {
       // preset stack composed or a replayed recipe restored — the field is hidden for it, so
       // sending text the user cannot see or edit (and the worker's `resolve_negative_prompt`
       // discards anyway) would be a ghost input recorded on this job's recipe.
-      negativePrompt: supportsNegativePrompt && !negativePromptCfgOff && !mossDmd
+      negativePrompt: cfgNegativeEnabled
         ? generalStack.length > 0
           ? composedStack.negativePrompt
           : negativePrompt
@@ -2739,7 +2761,7 @@ export function ImageStudio() {
       styleId: effectiveStyleId,
       appearance: appearance.selection,
       appearanceModel: selectedModel,
-      appearanceNegativeEnabled: supportsNegativePrompt && !negativePromptCfgOff && !mossDmd,
+      appearanceNegativeEnabled: cfgNegativeEnabled,
       characterId,
       characterLookId,
       multiReference,
@@ -2773,6 +2795,7 @@ export function ImageStudio() {
       captionOverflow: outgoingCaptionOverflow,
       h3ImageSampler: outgoingH3ImageSampler,
       pag: outgoingPag,
+      nag: outgoingNag,
       lowResStart: outgoingLowResStart,
       stepsOverride: stepsFixed ? "" : stepsOverride,
       // Same rule for the guidance axis (sc-15299): a CFG-free engine never receives a scale, so
@@ -2876,7 +2899,7 @@ export function ImageStudio() {
     structuredPromptModel && (magicModelMissing || typeof magicPrompt !== "function");
   const styleSelected = typeof activeStyleText === "string" && activeStyleText.trim() !== "";
   const stylePreviewActive = !structuredPromptModel && (styleSelected || appearance.active);
-  const appearanceNegativePreview = supportsNegativePrompt && !negativePromptCfgOff && !mossDmd
+  const appearanceNegativePreview = cfgNegativeEnabled
     ? composeNegativePrompt(generalStack.length ? composedStack.negativePrompt : negativePrompt, appearance.resolved.negative) : "";
   // sc-13224: structured JSON-caption models apply the Style axis by merging into the caption's
   // `style_description.aesthetics` (see imageJobRequest.js), so the outgoing prompt is the injected,
@@ -2901,6 +2924,7 @@ export function ImageStudio() {
       missingKeys: batchMissingKeys,
       groupIssues: batchGroupIssues,
       dimensionAdvice: batchDimensionAdvice,
+      nagError,
       decoderCapabilitiesPending,
       restorePlan: irisUpscale ? restorePlanStatus : null,
     }),
@@ -2913,6 +2937,7 @@ export function ImageStudio() {
       batchMissingKeys,
       batchGroupIssues,
       batchDimensionAdvice,
+      nagError,
       decoderCapabilitiesPending,
       irisUpscale,
       restorePlanStatus,
@@ -2967,6 +2992,7 @@ export function ImageStudio() {
       modelName: selectedModel?.name,
       // Multi-phase denoise problems (sc-13885): an enabled-but-broken phase list blocks Generate.
       multiPhaseIssues: multiPhaseValidationIssues,
+      nagError,
       decoderCapabilitiesPending,
       restorePlan: irisUpscale ? restorePlanStatus : null,
     }),
@@ -2994,6 +3020,7 @@ export function ImageStudio() {
       selectedLoraValidationResult,
       selectedModel,
       multiPhaseValidationIssues,
+      nagError,
       decoderCapabilitiesPending,
       irisUpscale,
       restorePlanStatus,
@@ -3856,6 +3883,7 @@ export function ImageStudio() {
                     supportsGuidance={supportsGuidance}
                     setGuidanceOverride={setGuidanceOverride}
                     guidanceOverride={guidanceOverride}
+                    samplingGuidanceDefault={samplingGuidanceDefault}
                     supportsCfgInterval={supportsCfgInterval}
                     cfgIntervalDisabled={cfgIntervalDisabled}
                     setCfgInterval={setCfgInterval}
@@ -3884,10 +3912,12 @@ export function ImageStudio() {
                     setGuidanceMethod={setGuidanceMethod}
                     guidanceMethod={guidanceMethod}
                     guidanceMethodOptions={guidanceMethodOptions}
-                    supportsNegativePrompt={supportsNegativePrompt}
-                    negativePromptCfgOff={negativePromptCfgOff}
+                    showCfgNegativePrompt={showCfgNegativePrompt}
                     setNegativePrompt={setNegativePrompt}
                     negativePrompt={negativePrompt}
+                    showNag={Boolean(nagCapability) || nag.enabled}
+                    nag={nag}
+                    setNag={setNag}
                     multiPhaseAvailable={multiPhaseAvailable}
                     multiPhaseEnabled={multiPhaseEnabled}
                     applyTurboFinishPreset={applyTurboFinishPreset}

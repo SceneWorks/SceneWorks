@@ -573,7 +573,13 @@ pub(super) async fn generate_candle_zimage_control_stream(
 ) -> WorkerResult<()> {
     let request = &plan.request;
     request
+        .reject_active_nag("dedicated pose/control generation")
+        .map_err(WorkerError::InvalidPayload)?;
+    request
         .reject_active_pag("Candle Z-Image pose control")
+        .map_err(WorkerError::InvalidPayload)?;
+    request
+        .reject_active_nag("Candle Z-Image pose control")
         .map_err(WorkerError::InvalidPayload)?;
     let is_base = is_zimage_base_model(&request.model);
     let engine_id = if is_base {

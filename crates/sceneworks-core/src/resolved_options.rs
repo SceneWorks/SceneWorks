@@ -747,6 +747,9 @@ impl IrisTrainingOptions {
             matches_entry && crate::training::iris::is_iris_training_kernel(&plan.target.kernel);
         crate::portable_sources::TrainingAuxSelection {
             base_model: plan.target.base_model.clone(),
+            moss_preview_dmd: matches_entry
+                && crate::training::moss_training_preview_dmd(&plan.config, entry_id)
+                    .unwrap_or(false),
             depth_init_parent: matches_entry
                 && entry_id == "iris_3b_depth"
                 && self.depth_init.as_ref().map(|value| value.value.as_str()) == Some("parent"),

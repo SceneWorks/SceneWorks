@@ -153,7 +153,7 @@ describe("ImageStudio — Iris-3B (sc-25679)", () => {
     expect(field(container, "Width override").getAttribute("step")).toBe("16");
   });
 
-  it("disables the negative prompt and sends none while guidance is 1.0", async () => {
+  it("hides the negative prompt and sends none while guidance is 1.0", async () => {
     const createImageJob = vi.fn(async () => ({ id: "job-iris" }));
     await render(baseContext({ createImageJob }));
     const negative = field(container, "Negative prompt");
@@ -161,7 +161,7 @@ describe("ImageStudio — Iris-3B (sc-25679)", () => {
     await act(async () => setTextarea(negative, "blurry"));
 
     await act(async () => setInput(field(container, "Guidance"), "1"));
-    expect(field(container, "Negative prompt").disabled).toBe(true);
+    expect(field(container, "Negative prompt")).toBeUndefined();
     await click(generateButton());
     expect(createImageJob.mock.calls[0][0].negativePrompt).toBe("");
 

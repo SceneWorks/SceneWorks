@@ -207,19 +207,21 @@ export function fixedStepsForModel(model) {
 
 // Is the negative prompt inert for this model at this guidance (sc-25679)? A model declaring
 // `image.negativePromptRequiresGuidance` treats the negative prompt as the CFG unconditional, so at
-// guidance 1.0 (CFG off) its engine refuses one. `guidanceOverride` is the Studio's raw override
+// the model's CFG-off guidance its engine refuses one. `guidanceOverride` is the Studio's raw override
 // ("" = use the model default). Absent declaration = never inert.
-export function negativePromptInertAtGuidance(model, guidanceOverride) {
+export function negativePromptInertAtGuidance(model, guidanceOverride, guidance) {
   if (model?.image?.negativePromptRequiresGuidance !== true) return false;
-  return guidanceIsOff(model, guidanceOverride);
+  return guidanceIsOff(model, guidanceOverride, guidance);
 }
 
-// Is classifier-free guidance OFF at this override (sc-25681)? Exactly 1.0 — the override, or the
-// model default when the override is cleared — is CFG off (the engines' `uses_cfg` test).
-export function guidanceIsOff(model, guidanceOverride) {
+// An explicit override wins over a cleared field's default. Alternate sampling regimes can
+// supply their own default and off value without changing the model's ordinary guidance.
+export function guidanceIsOff(model, guidanceOverride, {
+  defaultValue = guidanceDefaultFromModel(model),
+  offValue = model?.image?.guidanceOffValue ?? 1,
+} = {}) {
   const override = guidanceOverride === "" || guidanceOverride == null ? Number.NaN : Number(guidanceOverride);
-  const effective = Number.isFinite(override) ? override : guidanceDefaultFromModel(model);
-  return effective === (model?.image?.guidanceOffValue ?? 1);
+  return (Number.isFinite(override) ? override : defaultValue) === offValue;
 }
 
 // sc-24215: a model with ONE native size (`limits.minDimension === limits.maxDimension`,

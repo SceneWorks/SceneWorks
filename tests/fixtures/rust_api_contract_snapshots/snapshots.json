@@ -2426,7 +2426,7 @@
                     },
                     {
                       "code": "conflicts_with_pass0_control_conditioning",
-                      "message": "route 'z_image_turbo_control' requires pass-0 control conditioning, which conflicts with noise-start low_res_start"
+                      "message": "route 'z_image_turbo_control' requires pass-0 control conditioning without a declared shared ConditioningModuleSpec boundary contract"
                     }
                   ],
                   "relations": {
@@ -2614,6 +2614,19 @@
             "minMemoryGb": "<registry-evidence>",
             "quantize": 4,
             "standardTierLayout": true
+          },
+          "nag": {
+            "cfgOffGuidance": 0.0,
+            "defaultGuidance": 0.0,
+            "workspace": {
+              "activationElementBytes": 4,
+              "hiddenSize": 3840,
+              "imagePatchEdge": 16,
+              "intermediateSize": 10240,
+              "maxEditTextTokens": 512,
+              "maxTextTokens": 512,
+              "textEmbeddingWidth": 2560
+            }
           },
           "name": "Z-Image-Turbo",
           "pag": {
@@ -3271,7 +3284,7 @@
                 },
                 {
                   "code": "conflicts_with_pass0_control_conditioning",
-                  "message": "route 'z_image_turbo_control' requires pass-0 control conditioning, which conflicts with noise-start low_res_start"
+                  "message": "route 'z_image_turbo_control' requires pass-0 control conditioning without a declared shared ConditioningModuleSpec boundary contract"
                 }
               ],
               "relations": {
@@ -3500,6 +3513,19 @@
         "localArtifact": null,
         "requirements": [],
         "schemaVersion": 1
+      },
+      "nag": {
+        "cfgOffGuidance": 0.0,
+        "defaultGuidance": 0.0,
+        "workspace": {
+          "activationElementBytes": 4,
+          "hiddenSize": 3840,
+          "imagePatchEdge": 16,
+          "intermediateSize": 10240,
+          "maxEditTextTokens": 512,
+          "maxTextTokens": 512,
+          "textEmbeddingWidth": 2560
+        }
       },
       "name": "Z-Image-Turbo",
       "optionRouteFacts": {

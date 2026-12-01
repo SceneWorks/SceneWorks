@@ -14237,6 +14237,177 @@ fn krea_turbo_on_raw_selects_the_turbo_regime_not_the_raw_regime() {
 
 #[cfg(native_lane)]
 #[test]
+fn mlx_turbo_on_raw_reuses_prepared_accelerator_for_guidance() {
+    use super::krea_turbo_raw::{prepare_mlx_turbo_on_raw_spec, KREA_TURBO_ENGINE_ID};
+    use crate::generator_cache::LoadIdentity;
+
+    let dir = tempfile::tempdir().unwrap();
+    let mut settings = crate::test_env::offline_settings();
+    settings.data_dir = dir.path().to_owned();
+    let weights = dir.path().join("q4");
+    std::fs::create_dir(&weights).unwrap();
+    let accelerator = dir.path().join("accelerator.safetensors");
+    write_min_lora(&accelerator);
+    let adapter_size = std::fs::metadata(&accelerator).unwrap().len();
+    let workspace = sceneworks_core::registry::builtin_model_spec("krea_2_raw")
+        .unwrap()
+        .nag
+        .unwrap()
+        .workspace
+        .unwrap();
+    let expected_workspace = workspace.incremental_workspace_bytes(
+        768,
+        768,
+        1,
+        64 + "portrait".len() as u64,
+        64 + "glasses".len() as u64,
+        0,
+    );
+    assert!(expected_workspace > 0);
+    let mut baseline = None;
+    for (controls, expected_charge) in [
+        (None, 0),
+        (Some((0.0, 0.25)), 0),
+        (Some((4.0, 0.0)), 0),
+        (Some((4.0, 0.25)), expected_workspace),
+    ] {
+        let mut advanced = json!({"guidanceScale": 0, "steps": 8});
+        if let Some((phi, alpha)) = controls {
+            advanced["nag"] =
+                json!({"negativePrompt": "glasses", "phi": phi, "tau": 2.5, "alpha": alpha});
+        }
+        let req = request(json!({
+            "projectId": "p", "model": "krea_2_raw", "mode": "text_to_image",
+            "prompt": "portrait", "width":768, "height":768, "advanced": advanced,
+            "loras": [{"id":"krea2_turbo_accel", "role":"accelerator", "path":accelerator, "weight":1.0}]
+        }));
+        let spec = prepare_mlx_turbo_on_raw_spec(
+            weights.clone(),
+            Some(gen_core::Quant::Q4),
+            &req,
+            &settings,
+        )
+        .unwrap();
+        assert!(spec.prepared_file_pins().is_prepared());
+        assert_eq!(spec.adapters.len(), 1);
+        let pin = spec
+            .prepared_file_pin_for(&spec.adapters[0].path)
+            .unwrap()
+            .unwrap();
+        assert_eq!(pin.target_fingerprint().size, adapter_size);
+        assert_eq!(spec.weights, gen_core::WeightsSource::Dir(weights.clone()));
+        assert_eq!(
+            super::quantization::tier_key_from_resolved_dir(&weights),
+            Some("q4")
+        );
+        let identity = LoadIdentity::try_from_load_spec(KREA_TURBO_ENGINE_ID, &spec).unwrap();
+        assert_eq!(baseline.get_or_insert_with(|| identity.clone()), &identity);
+        assert_eq!(
+            crate::execution_planner::request_pag_workspace_bytes(&req, 768, 768, 1, 8, None),
+            expected_charge,
+        );
+        #[cfg(target_os = "macos")]
+        assert_eq!(
+            super::checkpoint_plan::checkpoint_plan_memory_inputs(
+                &req,
+                KREA_TURBO_ENGINE_ID,
+                &spec
+            )
+            .pag_workspace_bytes,
+            expected_charge,
+        );
+        if expected_charge > 0 {
+            // Replacing the validated file cannot mint a cache identity from the previous token.
+            std::fs::write(&accelerator, b"replacement").unwrap();
+            assert!(LoadIdentity::try_from_load_spec(KREA_TURBO_ENGINE_ID, &spec).is_err());
+        }
+    }
+}
+
+#[cfg(target_os = "macos")]
+#[test]
+fn mlx_turbo_on_raw_binds_installed_tier_without_requantizing() {
+    use super::artifact_resolution::{krea_model_subdir, resolved_mlx_artifact_tier};
+    use super::krea_turbo_raw::{
+        krea_turbo_on_raw_raw_settings, mlx_turbo_on_raw_quant, prepare_mlx_turbo_on_raw_spec,
+        KREA_TURBO_ENGINE_ID,
+    };
+    use crate::generator_cache::LoadIdentity;
+
+    for (requested_bits, installed, expected_bits) in
+        [(4, "q4", Some(4)), (8, "q4", Some(4)), (4, "bf16", None)]
+    {
+        let tmp = tempfile::tempdir().unwrap();
+        let mut settings = crate::test_env::offline_settings();
+        settings.data_dir = tmp.path().to_owned();
+        let weights = tmp.path().join(installed);
+        let transformer = weights.join("transformer");
+        std::fs::create_dir_all(&transformer).unwrap();
+        let marker = if expected_bits.is_some() {
+            "diffusion_pytorch_model.safetensors"
+        } else {
+            "diffusion_pytorch_model.safetensors.index.json"
+        };
+        std::fs::write(transformer.join(marker), b"{}").unwrap();
+        let accelerator = tmp.path().join("accelerator.safetensors");
+        write_min_lora(&accelerator);
+        let mut cached = None;
+        for (phi, alpha) in [
+            (None, 0.25),
+            (Some(0), 0.25),
+            (Some(4), 0.0),
+            (Some(4), 0.25),
+        ] {
+            let mut advanced =
+                json!({"mlxQuantize": requested_bits, "guidanceScale": 0, "steps": 8});
+            if let Some(phi) = phi {
+                advanced["nag"] =
+                    json!({"negativePrompt":"glasses", "phi":phi, "tau":2.5, "alpha":alpha});
+            }
+            let req = request(json!({
+                "projectId":"p", "model":"krea_2_raw", "mode":"text_to_image",
+                "prompt":"portrait", "advanced":advanced, "width":768, "height":768,
+                "loras":[{"id":"krea2_turbo_accel", "role":"accelerator", "path":accelerator, "weight":1.0}]
+            }));
+            let resolved = krea_model_subdir(tmp.path(), &req);
+            assert_eq!(resolved, weights);
+            let (load_quant, bits) = mlx_turbo_on_raw_quant(&req, &resolved, "tier-test", "mlx");
+            assert_eq!(load_quant, None);
+            assert_eq!(bits, expected_bits);
+            let recipe = krea_turbo_on_raw_raw_settings(&req, "raw", 8, Some(0.0), bits);
+            assert_eq!(recipe["mlxQuantize"], json!(expected_bits));
+            let tier = resolved_mlx_artifact_tier(&resolved, bits);
+            assert_eq!(tier, Some(installed));
+            let spec =
+                prepare_mlx_turbo_on_raw_spec(resolved, load_quant, &req, &settings).unwrap();
+            let identity = LoadIdentity::try_from_load_spec(KREA_TURBO_ENGINE_ID, &spec).unwrap();
+            assert_eq!(cached.get_or_insert_with(|| identity.clone()), &identity);
+
+            // This fixture checks numeric-tier binding and workspace without loading weights.
+            crate::mlx_fit_gate::MlxRequestPlan::for_spec_and_manifest(
+                KREA_TURBO_ENGINE_ID,
+                &req.model,
+                &spec,
+                None,
+                None,
+            )
+            .with_resolved_artifact_tier(tier)
+            .expect("admit the physical numeric tier");
+            let inputs = super::checkpoint_plan::checkpoint_plan_memory_inputs(
+                &req,
+                KREA_TURBO_ENGINE_ID,
+                &spec,
+            );
+            let workspace =
+                crate::execution_planner::request_nag_workspace_bytes(&req, 768, 768, 1);
+            assert_eq!(inputs.pag_workspace_bytes, workspace);
+            assert_eq!(workspace > 0, phi == Some(4) && alpha > 0.0);
+        }
+    }
+}
+
+#[cfg(native_lane)]
+#[test]
 fn krea_turbo_on_raw_keeps_turbo_recipe_after_raw_defaults_materialize() {
     use super::krea_turbo_raw::{krea_turbo_on_raw_guidance, krea_turbo_on_raw_raw_settings};
     use super::sampling::resolve_authored_steps;
@@ -31743,6 +31914,68 @@ fn zimage_control_forwards_experimental_sampling_to_the_native_request() {
     assert_eq!(native.scheduler_shift, Some(33.375));
     assert_eq!(native.sampler.as_deref(), Some("heun"));
     assert_eq!(native.scheduler.as_deref(), Some("karras"));
+}
+
+#[test]
+fn nag_png_share_preserves_request_and_emits_only_completed_provider_facts() {
+    use sceneworks_core::options::nag::{NAG_REPORT_KEY, NAG_REPORT_SNAKE_KEY};
+    let dir = tempfile::tempdir().unwrap();
+    let project = dir.path().join("project");
+    std::fs::create_dir_all(project.join("assets").join("images")).unwrap();
+    let settings = settings_with_config_dir(&dir.path().join("config"));
+    let mut payload = embed_payload();
+    let cfg = json!({"negativePrompt":"glasses","phi":4.0,"tau":2.5,"alpha":0.25});
+    let forged = json!({"phi":4.0,"tau":2.5,"alpha":0.25,"activeSteps":999});
+    payload.get_mut("advanced").unwrap()["nag"] = cfg.clone();
+    for key in [NAG_REPORT_KEY, NAG_REPORT_SNAKE_KEY] {
+        payload.insert(key.into(), forged.clone());
+        payload.get_mut("advanced").unwrap()[key] = forged.clone();
+    }
+    sceneworks_core::moss_image::scrub_reports(&mut payload);
+    assert_eq!(payload["advanced"]["nag"], cfg);
+    for key in [NAG_REPORT_KEY, NAG_REPORT_SNAKE_KEY] {
+        assert!(!payload.contains_key(key) && payload["advanced"].get(key).is_none());
+    }
+    let req = ImageRequest::from_resolved(&payload, &payload).unwrap();
+    let plan = ImagePlan::with_count(&req, req.count, workflow_source(&settings, &payload));
+    for (index, steps) in [3, 0].into_iter().enumerate() {
+        let actual = json!({"phi":4.0,"tau":2.5,"alpha":0.25,"activeSteps":steps});
+        let mut raw = stub_raw_settings(&req);
+        raw.insert(NAG_REPORT_KEY.into(), actual.clone());
+        let fact = write_image_asset(
+            &plan,
+            index,
+            resolve_seed(&req, index),
+            req.width,
+            req.height,
+            stub_rgb8(req.width, req.height, 100),
+            STUB_ADAPTER,
+            raw,
+            &project,
+        )
+        .unwrap();
+        let png = project.join(fact["mediaPath"].as_str().unwrap());
+        let base = sceneworks_core::workflow_png::read_workflow_chunk_file(&png)
+            .unwrap()
+            .unwrap();
+        let upscaled =
+            upscaled_workflow_share(&req, &fact, &payload, &json!({"enabled":true,"factor":2}))
+                .unwrap();
+        for share in [base, upscaled] {
+            assert_eq!(share.advanced["nag"], cfg);
+            assert_eq!(
+                share.advanced.get(NAG_REPORT_KEY),
+                (steps > 0).then_some(&actual)
+            );
+            let mut replay = json!({"advanced":share.advanced})
+                .as_object()
+                .unwrap()
+                .clone();
+            sceneworks_core::options::upgrade::strip_machine_decisions(&mut replay);
+            assert_eq!(replay["advanced"]["nag"], cfg);
+            assert!(replay["advanced"].get(NAG_REPORT_KEY).is_none());
+        }
+    }
 }
 
 #[test]

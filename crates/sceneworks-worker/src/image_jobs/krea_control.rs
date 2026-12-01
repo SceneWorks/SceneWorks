@@ -555,6 +555,9 @@ pub(super) async fn generate_krea_control_stream(
     request
         .reject_active_pag("Krea pose control")
         .map_err(WorkerError::InvalidPayload)?;
+    request
+        .reject_active_nag("Krea pose control")
+        .map_err(WorkerError::InvalidPayload)?;
     let weights_dir = resolve_krea_control_base(request, settings)?.ok_or_else(|| {
         WorkerError::InvalidPayload(
             "Krea 2 Turbo base (krea/Krea-2-Turbo) weights not found".to_owned(),

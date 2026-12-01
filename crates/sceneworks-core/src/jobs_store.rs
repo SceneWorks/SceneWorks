@@ -34,8 +34,8 @@ const PORTABLE_CLAIM_CACHE_MAX_WORKERS: usize = 64;
 pub const IMPORT_CLAIM_CAPABILITY_KEY: &str = "importClaimCapability";
 
 // Saved LoRA runs are training work, independent of the disposable queue view: completed runs
-// (continued with more steps) and canceled or interrupted runs (resumed from their last
-// checkpoint). A stopped run that a retry has superseded is not saved work any more: the retry
+// (continued with more steps) and canceled, interrupted or checkpointed failed runs (resumed
+// from their last checkpoint). A stopped run that a retry has superseded is not saved work any more: the retry
 // is a new job carrying `source_job_id`, and it owns the run's output from then on. Only a
 // retry links a stopped run (a continuation requires a completed source), so a completed run
 // stays saved however many continuations it has. A run the user removed from the saved list
@@ -44,7 +44,9 @@ pub const IMPORT_CLAIM_CAPABILITY_KEY: &str = "importClaimCapability";
 const SAVED_LORA_RUN_SQL: &str = "type = 'lora_train' and history_removed_at is null \
     and json_extract(payload_json, '$.dryRun') = 0 \
     and json_extract(payload_json, '$.plan.target.outputKind') = 'lora' \
-    and (status = 'completed' or (status in ('canceled', 'interrupted') \
+    and (status = 'completed' or ((status in ('canceled', 'interrupted') \
+         or (status = 'failed' and json_type(result_json, '$.resumeCheckpointStep') = 'integer' \
+             and json_extract(result_json, '$.resumeCheckpointStep') > 0)) \
          and not exists (select 1 from jobs as retry where retry.source_job_id = jobs.id)))";
 
 fn mint_import_claim_capability(
@@ -1338,7 +1340,7 @@ impl JobsStore {
     /// owning jobs. Legacy orphan metrics are also removed. Every statement
     /// shares the one caller-supplied cutoff, so the window cannot move
     /// underneath the sweep; a job completed exactly ON the cutoff is retained.
-    /// Saved LoRA runs (completed, or canceled/interrupted and not yet retried) are cleared
+    /// Saved LoRA runs (completed, or recoverable stopped runs not yet retried) are cleared
     /// from the queue at the cutoff, but retained for training history, continuation and resume.
     pub fn purge_terminal_jobs_completed_before(&self, cutoff: &str) -> JobsStoreResult<usize> {
         let mut guard = self.lock.lock();

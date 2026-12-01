@@ -21,7 +21,7 @@ This document is the contract. It exists for two people:
 
 > ## Your prompt is in the file, as you wrote it
 >
-> These ten fields are recorded as authored, and are deliberately **exempt from the filesystem-path
+> These eleven fields are recorded as authored, and are deliberately **exempt from the filesystem-path
 > guard** that drops every other field that looks like a location. Silently mangling someone's
 > prompt because it mentions a directory would be worse than the leak it prevents — you wrote it,
 > and you can read it back before you share. The only things removed from them are control
@@ -36,6 +36,7 @@ This document is the contract. It exists for two people:
 > | --- | --- |
 > | `prompt` | The prompt. |
 > | `negativePrompt` | The negative prompt. |
+> | `advanced.nag.negativePrompt` | The separate negative prompt for Normalized Attention Guidance. |
 > | `advanced.appearancePromptBatch[]` | Each pre-appearance native batch prompt. |
 > | `advanced.promptBatch[]` | Each effective native batch prompt recorded by the worker. |
 > | `advanced.appearancePrompt` | The authored prompt before Camera, Film, Looks and Lighting were composed. |
@@ -343,7 +344,7 @@ in that table is not in the file. Named explicitly because these are the ones pe
   the shape of a Hugging Face repo id (`acme/mira`), which `loras[].repo` carries for real, and a
   slash turns up in free-text labels people write by hand (`Ghibli / soft light`). So a
   `loras[].name` or a `styleId` reading `Clients/Acme` is not caught and reaches the file; three or
-  more segments (`Clients/Acme/brief`) is. **Three:** it does not apply at all to the ten prose
+  more segments (`Clients/Acme/brief`) is. **Three:** it does not apply at all to the eleven prose
   fields, which is the callout at the top of this document.
 - **Project, job and asset identity.** `projectId`, `projectName`, `jobId`, `assetId`,
   `generationSetId`, `characterId`, `characterLookId`.
@@ -413,6 +414,8 @@ smuggled under a scalar key.
 | `h3ImageSampler` | `H3ImageSampler` | MiniMax-H3-Image's sampler: `{"sampler": "lcm", "sNoise", "sNoiseEnd", "noiseClipStd"}` (or `{"sampler": "euler"}`), validated as one closed object; a malformed or unknown member drops the block. New MiniMax-H3-Image jobs send LCM `1.1 / 0.9 / 0` explicitly (the default since 2026-11-12). A shared job recorded without the block ran Euler, so it applies as Euler. |
 | `pag` | `Pag` | Perturbed-Attention Guidance controls: `{"scale", "layers"?, "start"?, "stop"?, "adaptiveScale"?}`, validated as one closed object; malformed or unknown members drop the block. |
 | `pagExecutionReport` | `PagReport` | Completed provider Perturbed-Attention Guidance execution receipt (`{"scale", "adaptiveScale", "layers", "start", "stop", "activeSteps", "totalSteps"}`). Imported receipts are display provenance only; replay discards them and computes a new receipt. |
+| `nag` | `Nag` | Normalized Attention Guidance settings, including the separate negative prompt and the Phi, Tau, and Alpha values. |
+| `nagExecutionReport` | `NagReport` | Provider NAG receipt for the exported image. A replay computes its own receipt. |
 | `steps` | `Scalar` | Step-count override. |
 | `guidanceScale` | `Scalar` | Guidance override. |
 | `guidanceMethod` | `Scalar` | Guidance method (CFG / CFG++). |
@@ -904,7 +907,7 @@ deferred.
 | `crates/sceneworks-worker/src/image_jobs/moss.rs` | `write_moss_tensor_companion` | Embeds — writes the bounded portable workflow companion for each MOSS sampled-latent output. |
 | `crates/sceneworks-worker/src/image_jobs.rs` | `upscaled_workflow_share` | Embeds — the inline-upscale sub-step's envelope: the generation payload with the applied pass overlaid. |
 | `crates/sceneworks-worker/src/image_jobs.rs` | `write_upscaled_asset` | Embeds — the inline-upscaled variant's own PNG. |
-| `crates/sceneworks-worker/src/image_jobs.rs` | `attach_pag_report_to_share` | Inert — attaches the sanitized `pagExecutionReport` onto an envelope already constructed and written by `write_image_asset` and `upscaled_workflow_share`; it constructs and writes no envelope of its own. |
+| `crates/sceneworks-worker/src/image_jobs.rs` | `attach_render_reports_to_share` | Inert — updates the existing envelope with sanitized PAG, NAG, and low-resolution start facts for this output. |
 | `crates/sceneworks-worker/src/image_jobs.rs` | `detail_workflow_share` | Embeds — the standalone detail pass's envelope. |
 | `crates/sceneworks-worker/src/image_jobs.rs` | `standalone_upscale_workflow_share` | Embeds — the standalone upscale job's envelope. |
 | `crates/sceneworks-worker/src/image_jobs.rs` | `standalone_restore_workflow_share` | Embeds — the standalone Iris restoration job's envelope (sc-25683). |
@@ -1144,7 +1147,7 @@ Three claims outside a pinned block are checked too, because each had a way to d
   stopped having;
 - the pose **coordinate arrays** the callout-adjacent bullet and the `poses` row name are asserted
   to be exactly `POSE_FIELDS`;
-- the number of prose fields the callout says it lists ("These ten fields") is asserted against the
+- the number of prose fields the callout says it lists ("These eleven fields") is asserted against the
   row count of the table under it.
 
 What is **not** machine-checked is the prose in the right-hand "what it is" columns and the narrative

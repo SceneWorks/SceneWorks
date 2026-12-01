@@ -1,12 +1,22 @@
 #!/usr/bin/env node
 // SW-7182 (feature SW-F371): dispatch-only end-to-end Perturbed-Attention Guidance (PAG)
 // real-weight acceptance across all six flagship image and image-edit families over the
-// production API/worker path on MLX (nax-macos-2) and Candle CUDA (cuda-windows GPU1).
+// production API/worker path on MLX and Candle CUDA (cuda-windows GPU1).
 //
 // Reached ONLY via memory-catalog-campaign.yml (workflow_dispatch, profile `tier2-ab`,
 // moss_options_json `{"suite":"pag-acceptance", ...}`). Ordinary CI runs only pure-function
 // and static-contract tests in scripts/pag-acceptance.test.mjs.
 import assert from "node:assert/strict";
+import {
+  assertNagCancellation,
+  createNagRoutes,
+  evaluateNagRuns,
+  nagRefusalCases,
+  nagCustomSettings,
+  nagRunSpecs,
+  observedNagDenoiseStep,
+  waitForNagMetrics,
+} from "./nag-acceptance-fixtures.mjs";
 import { execFile as execFileCallback, spawn } from "node:child_process";
 import { createWriteStream } from "node:fs";
 import { copyFile, cp, mkdir, open, readFile, readdir, realpath, rename, rm, stat, statfs, writeFile } from "node:fs/promises";
@@ -25,8 +35,7 @@ import { bindMetallib } from "./ci/memory-catalog/bind-metallib.mjs";
 import {
   BACKENDS,
   CUDA_PHYSICAL_GPU,
-  CUDA_RUNNERS,
-  MLX_RUNNER,
+  validateAcceptancePlatform,
   SHA,
   absoluteFor,
   childEnvironments,
@@ -583,6 +592,10 @@ export const PAG_ROUTES = Object.freeze([
 
 export const PAG_ROUTE_MAP = Object.freeze(Object.fromEntries(PAG_ROUTES.map((route) => [route.id, route])));
 
+const { defaultRoutes, referenceRoutes } = createNagRoutes(PAG_ROUTE_MAP);
+export const NAG_ROUTES = defaultRoutes;
+export const NAG_ROUTE_MAP = Object.freeze(Object.fromEntries([...NAG_ROUTES, ...referenceRoutes].map((route) => [route.id, route])));
+
 export const PAG_DISPATCH_OPTION_KEYS = Object.freeze(["suite", "routes", "hubs", "preflight_only", "stage_missing", "runner_target"]);
 
 export function dispatchPagAcceptanceOptions(inputs, dispatchedSha) {
@@ -593,7 +606,7 @@ export function dispatchPagAcceptanceOptions(inputs, dispatchedSha) {
   let options;
   try { options = JSON.parse(inputs.moss_options_json || "{}"); } catch { throw new Error("moss_options_json must be a JSON object"); }
   fact(options && typeof options === "object" && !Array.isArray(options), "pag-acceptance options must be a JSON object");
-  assert.equal(options.suite, "pag-acceptance");
+  fact(["pag-acceptance", "nag-acceptance"].includes(options.suite), "unknown attention guidance acceptance suite");
   const unknown = Object.keys(options).filter((key) => !PAG_DISPATCH_OPTION_KEYS.includes(key));
   fact(unknown.length === 0, `unknown pag-acceptance option(s): ${unknown.join(", ")}`);
   fact(options.preflight_only === undefined || typeof options.preflight_only === "boolean", "preflight_only must be boolean");
@@ -601,17 +614,17 @@ export function dispatchPagAcceptanceOptions(inputs, dispatchedSha) {
   const runnerTarget = options.runner_target ?? "secondary";
   fact(["primary", "secondary"].includes(runnerTarget), "runner_target must be primary or secondary");
   const preflightOnly = options.preflight_only ?? true;
-  const stageMissingFlag = options.stage_missing ?? false;
+  const stageMissingFlag = options.stage_missing ?? (inputs.backend === "mlx" && !preflightOnly);
   fact(!(stageMissingFlag && preflightOnly), "stage_missing cannot be combined with preflight_only=true");
   fact(!inputs.inference_sha || SHA.test(inputs.inference_sha), "inference_sha must be empty or exact 40-hex");
   const backend = inputs.backend === "mlx" ? "mlx" : "cuda";
   for (const key of ["routes", "hubs"]) {
     fact(options[key] === undefined || (Array.isArray(options[key]) && options[key].every((item) => typeof item === "string" && item.trim())), `${key} must be an array of strings`);
   }
-  const selected = selectPagRoutes(options.routes ? JSON.stringify(options.routes) : "").map((route) => route.id);
+  const selected = selectPagRoutes(options.routes ? JSON.stringify(options.routes) : "", options.suite).map((route) => route.id);
   if (options.hubs) fact(options.hubs.length > 0 && options.hubs.every((hub) => absoluteFor(backend === "mlx" ? "darwin" : "win32", hub)), "hubs must be absolute paths for the selected backend's OS");
   return {
-    suite: "pag-acceptance",
+    suite: options.suite,
     source_sha: dispatchedSha,
     backend,
     routes: options.routes ? JSON.stringify(selected) : "",
@@ -623,20 +636,23 @@ export function dispatchPagAcceptanceOptions(inputs, dispatchedSha) {
   };
 }
 
-export function selectPagRoutes(value) {
+export function selectPagRoutes(value, suite = "pag-acceptance") {
+  fact(["pag-acceptance", "nag-acceptance"].includes(suite), "unknown attention guidance acceptance suite");
+  const routes = suite === "nag-acceptance" ? NAG_ROUTES : PAG_ROUTES;
+  const routeMap = suite === "nag-acceptance" ? NAG_ROUTE_MAP : PAG_ROUTE_MAP;
   const text = (value ?? "").trim();
   const ids = !text || text === "default"
-    ? PAG_ROUTES.map((route) => route.id)
+    ? routes.map((route) => route.id)
     : text.startsWith("[")
       ? JSON.parse(text)
       : text.split(/[,\s]+/).map((item) => item.trim()).filter(Boolean);
   fact(Array.isArray(ids) && ids.length > 0 && new Set(ids).size === ids.length, "route list must be non-empty and unique");
-  for (const id of ids) fact(Object.hasOwn(PAG_ROUTE_MAP, id), `unknown PAG route ${id}`);
-  return ids.map((id) => PAG_ROUTE_MAP[id]);
+  for (const id of ids) fact(Object.hasOwn(routeMap, id), `unknown guidance route ${id}`);
+  return ids.map((id) => routeMap[id]);
 }
 
-export function pagDefaultHubs(backend, home = os.homedir()) {
-  const base = defaultHubs(backend, home);
+export function pagDefaultHubs(backend, home = os.homedir(), env = process.env) {
+  const base = defaultHubs(backend, home, env);
   if (backend === "cuda") {
     const extra = ["D:\\.cache\\huggingface\\hub", "D:\\huggingface\\hub", path.win32.join(home, ".cache\\huggingface\\hub")];
     return [...new Set([...base, ...extra])];
@@ -647,6 +663,7 @@ export function pagDefaultHubs(backend, home = os.homedir()) {
 
 export function resolvePagConfig(env, { platform = process.platform, home = os.homedir() } = {}) {
   const paths = pathsFor(platform);
+  const suite = env.PAG_ACCEPTANCE_SUITE || "pag-acceptance";
   const backend = env.PAG_ACCEPTANCE_BACKEND;
   fact(BACKENDS.includes(backend), `PAG_ACCEPTANCE_BACKEND must be one of ${BACKENDS.join("|")}`);
   const sourceSha = env.PAG_ACCEPTANCE_SOURCE_SHA ?? "";
@@ -658,17 +675,18 @@ export function resolvePagConfig(env, { platform = process.platform, home = os.h
   const rel = paths.relative(sourceDir, work);
   fact(rel.startsWith("..") || paths.isAbsolute(rel), "work directory must be outside checkout");
   if (env.GITHUB_ACTIONS === "true") {
-    fact(env.RUNNER_TEMP && paths.isAbsolute(env.RUNNER_TEMP), "RUNNER_TEMP required in Actions");
-    const tempRel = paths.relative(paths.resolve(env.RUNNER_TEMP), work);
+    const storageRoot = env.DEV_HOST_JOB_ROOT || env.RUNNER_TEMP;
+    fact(storageRoot && paths.isAbsolute(storageRoot), "managed job root or RUNNER_TEMP required in Actions");
+    const tempRel = paths.relative(paths.resolve(storageRoot), work);
     fact(tempRel && !tempRel.startsWith("..") && !paths.isAbsolute(tempRel), "PAG_ACCEPTANCE_WORK must be under RUNNER_TEMP in Actions");
   }
-  const routes = selectPagRoutes(env.PAG_ACCEPTANCE_ROUTES);
+  const routes = selectPagRoutes(env.PAG_ACCEPTANCE_ROUTES, suite);
   const rawHubs = (env.PAG_ACCEPTANCE_HUBS ?? "").trim();
   const hubs = !rawHubs
-    ? pagDefaultHubs(backend, home)
+    ? pagDefaultHubs(backend, home, env)
     : (rawHubs.startsWith("[") ? JSON.parse(rawHubs) : rawHubs.split(/[;\r\n]+/).map((s) => s.trim()).filter(Boolean));
   fact(Array.isArray(hubs) && hubs.length > 0 && hubs.every((hub) => absoluteFor(platform, hub)), "every hub root must be an absolute path");
-  return { backend, sourceSha, inferenceSha, sourceDir, work, routes, hubs: hubs.map((hub) => paths.resolve(hub)) };
+  return { suite, routeMap: suite === "nag-acceptance" ? NAG_ROUTE_MAP : PAG_ROUTE_MAP, backend, sourceSha, inferenceSha, sourceDir, work, routes, hubs: hubs.map((hub) => paths.resolve(hub)) };
 }
 
 // ---- deterministic synthetic reference PNGs & rank-4 Z-Image safetensors LoRA -------------------
@@ -955,16 +973,7 @@ async function freeBytes(dir) {
 
 async function preflight(env, cfg, report) {
   const platform = process.platform;
-  if (cfg.backend === "mlx") fact(platform === "darwin" && process.arch === "arm64", "mlx needs Apple-silicon macOS");
-  else fact(platform === "win32", "cuda needs Windows runner");
-  if (env.GITHUB_ACTIONS === "true") {
-    if (cfg.backend === "mlx") {
-      const expectedMac = (env.PAG_ACCEPTANCE_RUNNER_TARGET ?? "secondary") === "primary" ? "nax-macos" : MLX_RUNNER;
-      fact(env.RUNNER_NAME === expectedMac, `mlx PAG acceptance (${env.PAG_ACCEPTANCE_RUNNER_TARGET ?? "secondary"}) must run on ${expectedMac}, not ${env.RUNNER_NAME}`);
-    } else {
-      fact(CUDA_RUNNERS.includes(env.RUNNER_NAME), `cuda PAG acceptance must run on ${CUDA_RUNNERS.join("|")}, not ${env.RUNNER_NAME}`);
-    }
-  }
+  validateAcceptancePlatform(cfg.backend, env);
   if (cfg.backend === "cuda") {
     for (const key of ["CUDA_VISIBLE_DEVICES", "NVIDIA_VISIBLE_DEVICES", "SCENEWORKS_GPU_ID"]) {
       fact(env[key] === CUDA_PHYSICAL_GPU, `${key}=${CUDA_PHYSICAL_GPU} required`);
@@ -1101,7 +1110,8 @@ async function tailText(file, bytes = 64_000) {
 }
 
 async function buildRelease(env, cfg, report) {
-  const scratch = path.join(cfg.work, "scratch"), target = path.join(scratch, "target"), evidence = path.join(cfg.work, "evidence");
+  const scratch = path.join(cfg.work, "scratch"), target = cfg.suite === "nag-acceptance" && env.CARGO_TARGET_DIR ? path.resolve(env.CARGO_TARGET_DIR) : path.join(scratch, "target"), evidence = path.join(cfg.work, "evidence");
+  await mkdir(scratch, { recursive: true });
   await mkdir(target, { recursive: true }); await mkdir(evidence, { recursive: true });
   const exe = process.platform === "win32" ? "sceneworks-rust-api.exe" : "sceneworks-rust-api";
   const args = [
@@ -1177,9 +1187,11 @@ function buildRequestBody(def, plan, projectId, refs, pagOverride) {
     body.referenceAssetIds = [refs.primary, refs.secondary];
   } else if (def.references === "source_single") {
     body.sourceAssetId = refs.primary;
+  } else if (def.references === "img2img_single") {
+    body.referenceAssetId = refs.primary;
   }
   if (pagOverride !== null && pagOverride !== undefined) {
-    body.advanced.pag = structuredClone(pagOverride);
+    body.advanced[def.kind.startsWith("nag_") ? "nag" : "pag"] = structuredClone(pagOverride);
   }
   return body;
 }
@@ -1221,8 +1233,22 @@ async function longOwnedJsonExchange({ endpoint, url, api, controller }, method,
   return result;
 }
 
-async function submitAndVerifyOneJob({ endpoint, apiCtx, projectId, projectPath, workerId, def, plan, refs, runLabel, pagOverride, evidenceDir }) {
+async function cancelAndReadTerminalJob(apiCtx, jobId) {
+  const request = await longOwnedJsonExchange(apiCtx, "POST", `/api/v1/jobs/${jobId}/cancel`, {}, 30_000).catch(() => null);
+  for (let i = 0; i < 60; i++) {
+    const after = await apiCtx.endpoint.call("GET", `/api/v1/jobs/${jobId}`).catch(() => null);
+    if (!after || ["canceled", "failed", "completed", "interrupted"].includes(after.status)) {
+      return { request, terminal: after };
+    }
+    await delay(1000);
+  }
+  return { request, terminal: null };
+}
+
+async function submitAndVerifyOneJob({ endpoint, apiCtx, projectId, projectPath, workerId, def, plan, refs, runLabel, pagOverride, evidenceDir, cancelAfterStep = false }) {
   const body = buildRequestBody(def, plan, projectId, refs, pagOverride);
+  const assetsRoute = `/api/v1/projects/${projectId}/assets`;
+  const priorAssets = cancelAfterStep ? new Set((await endpoint.call("GET", assetsRoute)).map(({ id }) => id)) : null;
   const posted = Date.now();
   let response = await longOwnedJsonExchange(apiCtx, "POST", "/api/v1/image/jobs", body);
   // A newly imported LoRA or freshly started worker publishes its overlay digest claims on the
@@ -1254,16 +1280,24 @@ async function submitAndVerifyOneJob({ endpoint, apiCtx, projectId, projectPath,
       timeoutMinutes,
     });
     if (decision.state === "stop") {
-      await longOwnedJsonExchange(apiCtx, "POST", `/api/v1/jobs/${jobId}/cancel`, {}, 30_000).catch(() => {});
-      for (let i = 0; i < 60; i++) {
-        const after = await endpoint.call("GET", `/api/v1/jobs/${jobId}`).catch(() => null);
-        if (!after || ["canceled", "failed", "completed", "interrupted"].includes(after.status)) break;
-        await delay(1000);
-      }
+      await cancelAndReadTerminalJob(apiCtx, jobId);
       return { label: runLabel, jobId, status: "error", error: decision.reason, diagnostics: jobDiagnostics(current) };
     }
-    if (decision.state === "completed") break;
-    await delay(500);
+    if (decision.state === "completed") {
+      if (cancelAfterStep) return { label: runLabel, jobId, status: "error", error: "Job finished before cancellation observed a denoise step" };
+      break;
+    }
+    const denoise = cancelAfterStep && observedNagDenoiseStep(current, workerId);
+    if (denoise) {
+      const { request, terminal } = await cancelAndReadTerminalJob(apiCtx, jobId);
+      fact(request?.status === 200, `NAG cancellation request failed (${request?.status ?? "no response"})`);
+      const items = await endpoint.call("GET", `/api/v1/jobs/${jobId}/result-items?limit=1`);
+      const newAssetIds = (await endpoint.call("GET", assetsRoute)).map(({ id }) => id).filter((id) => !priorAssets.has(id));
+      assertNagCancellation({ terminal, resultItems: items, newAssetIds, workerId });
+      await waitForIdleWorker(endpoint, workerId);
+      return { label: runLabel, jobId, status: terminal.status, denoise, workerId, workerIdle: true, resultItems: items.total, newAssetIds, hasExecutionReceipt: false };
+    }
+    await delay(cancelAfterStep ? 100 : 500);
   }
   const seconds = Number(((Date.now() - posted) / 1000).toFixed(2));
   // Wait for API asset persistence + library hydration.
@@ -1293,13 +1327,24 @@ async function submitAndVerifyOneJob({ endpoint, apiCtx, projectId, projectPath,
   fact(share && typeof share === "object", `${def.id}/${runLabel}: saved PNG missing sceneworks:workflow iTXt chunk`);
 
   // Also read hydrated library asset to verify GenerationSet recipe round-trip.
-  const libraryAssets = await endpoint.call("GET", `/api/v1/projects/${projectId}/assets`);
+  const libraryAssets = await endpoint.call("GET", assetsRoute);
   const hydrated = Array.isArray(libraryAssets) ? libraryAssets.find((item) => item.id === asset.id) : null;
   const recipe = hydrated?.generationSet?.recipe ?? hydrated?.recipe ?? asset.recipe ?? null;
   const pagReport = recipe?.rawAdapterSettings?.pagExecutionReport ?? null;
   const sharePagReport = share?.advanced?.pagExecutionReport ?? null;
   const requestedRecipePag = recipe?.normalizedSettings?.pag ?? recipe?.rawAdapterSettings?.pag ?? null;
   const sharePag = share?.advanced?.pag ?? null;
+  const nagReport = recipe?.rawAdapterSettings?.nagExecutionReport ?? null;
+  const shareNagReport = share?.advanced?.nagExecutionReport ?? null;
+  const requestedRecipeNag = recipe?.normalizedSettings?.nag ?? recipe?.rawAdapterSettings?.nag ?? null;
+  const shareNag = share?.advanced?.nag ?? null;
+  const jobMetrics = def.kind.startsWith("nag_")
+    ? await waitForNagMetrics(
+      () => endpoint.call("GET", `/api/v1/jobs/${jobId}/metrics`),
+      `${def.id}/${runLabel} (job ${jobId})`,
+    )
+    : null;
+  const samplingRegime = recipe?.rawAdapterSettings?.samplingRegime ?? null;
 
   return {
     label: runLabel,
@@ -1316,9 +1361,65 @@ async function submitAndVerifyOneJob({ endpoint, apiCtx, projectId, projectPath,
     sharePagReport,
     requestedRecipePag,
     sharePag,
+    nagReport, shareNagReport, requestedRecipeNag, shareNag, jobMetrics, samplingRegime,
     progress: { maxProgress, progressUpdates, monotonicProgress },
     buffer: rgba,
   };
+}
+
+async function waitForIdleWorker(endpoint, workerId) {
+  for (let i = 0; i < 60; i++) {
+    const worker = (await endpoint.call("GET", "/api/v1/workers")).find(({ id }) => id === workerId);
+    if (worker?.status === "idle" && worker.currentJobId == null) return;
+    await delay(1000);
+  }
+  throw new Error("NAG acceptance worker did not return to idle");
+}
+
+async function verifyNagApiRefusals({ endpoint, apiCtx, projectId, workerId, def, plan, refs }) {
+  const jobList = `/api/v1/jobs?projectId=${encodeURIComponent(projectId)}`;
+  const before = (await endpoint.call("GET", jobList)).map(({ id }) => id).sort();
+  const valid = buildRequestBody(def, plan, projectId, refs, def.nagOn);
+  const results = [];
+  for (const refusal of nagRefusalCases(valid, refs.primary)) {
+    const { status, body } = await endpoint.exchange("POST", "/api/v1/image/jobs", refusal.body);
+    if (status >= 200 && status < 300 && typeof body?.id === "string") {
+      await cancelAndReadTerminalJob(apiCtx, body.id);
+    }
+    assert.equal(status, 400, `${refusal.label}: expected NAG admission refusal: ${JSON.stringify(body).slice(0, 320)}`);
+    assert.equal(body?.code, "invalid_generation_option", refusal.label);
+    assert.match(body?.field ?? "", /^advanced\.nag(?:\.|$)/, refusal.label);
+    assert.match(body?.detail ?? "", refusal.detail, refusal.label);
+    assert.equal(body.id, undefined, `${refusal.label}: refusal exposed a job id`);
+    results.push({ label: refusal.label, status, code: body.code, field: body.field, detail: body.detail });
+  }
+  assert.deepEqual((await endpoint.call("GET", jobList)).map(({ id }) => id).sort(), before, "an invalid NAG request reached the queue");
+  await waitForIdleWorker(endpoint, workerId);
+  return results;
+}
+
+async function verifyNagPresetRoundTrip(endpoint, projectId, def) {
+  const route = "/api/v1/recipe-presets";
+  const id = "sw_f388_nag_acceptance";
+  const createDefaults = { guidanceScale: 0, nag: def.nagOn };
+  const updateDefaults = { guidanceScale: 0, nag: { ...nagCustomSettings(def), negativePrompt: "round eyeglasses" } };
+  const created = await endpoint.exchange("POST", route, {
+    id, scope: "project", projectId, name: "SW-F388 NAG Acceptance", model: def.model,
+    workflow: def.body.mode, defaults: createDefaults,
+  });
+  assert.equal(created.status, 201, `NAG preset create: ${JSON.stringify(created.body).slice(0, 320)}`);
+  assert.equal(created.body.id, id);
+  assert.deepEqual(created.body.defaults.nag, createDefaults.nag);
+  const scoped = `${route}/${id}?projectId=${encodeURIComponent(projectId)}&scope=project`;
+  const updated = await endpoint.exchange("PATCH", scoped, { defaults: updateDefaults });
+  assert.equal(updated.status, 200, `NAG preset update: ${JSON.stringify(updated.body).slice(0, 320)}`);
+  assert.deepEqual(updated.body.defaults.nag, updateDefaults.nag);
+  const loaded = await endpoint.call("GET", scoped);
+  assert.equal(loaded.model, def.model);
+  assert.equal(loaded.scope, "project");
+  assert.equal(loaded.defaults.guidanceScale, 0);
+  assert.deepEqual(loaded.defaults.nag, updateDefaults.nag);
+  return { id, scope: loaded.scope, model: loaded.model, createdNag: created.body.defaults.nag, reloadedNag: loaded.defaults.nag };
 }
 
 async function runAcceptance(env, cfg, report, signal) {
@@ -1335,6 +1436,14 @@ async function runAcceptance(env, cfg, report, signal) {
     readyByHub.get(plan.hub).push(plan);
   }
 
+  const lifecycleRoutes = cfg.suite === "nag-acceptance"
+    ? [...readyByHub.values()].flat().filter(({ id }) => {
+      const def = cfg.routeMap[id];
+      return def.mode === "text_to_image" && !def.references && !def.syntheticLora;
+    })
+    : [];
+  const lifecycleRouteId = (lifecycleRoutes.find(({ id }) => id === "nag-krea-raw-t2i") ?? lifecycleRoutes[0])?.id;
+
   for (const [hub, hubPlans] of readyByHub.entries()) {
     if (signal.aborted) break;
     const sessionDir = path.join(scratch, "session-" + sha256(Buffer.from(hub)).slice(0, 8));
@@ -1344,7 +1453,7 @@ async function runAcceptance(env, cfg, report, signal) {
     }
     await cp(path.join(cfg.sourceDir, "config"), path.join(state, "config"), { recursive: true });
     for (const plan of hubPlans) {
-      for (const extra of PAG_ROUTE_MAP[plan.id]?.extraHuggingFaceRows ?? []) {
+      for (const extra of cfg.routeMap[plan.id]?.extraHuggingFaceRows ?? []) {
         const loraId = typeof extra.componentId === "string" && extra.componentId.startsWith("lora:") ? extra.componentId.slice(5) : null;
         if (!loraId) continue;
         const receiptDir = path.join(state, "data", "loras", loraId);
@@ -1404,12 +1513,12 @@ async function runAcceptance(env, cfg, report, signal) {
       fact(registered, "worker idle registration timed out");
 
       // Acknowledge licenses for models that require them.
-      for (const modelId of new Set(hubPlans.map((p) => PAG_ROUTE_MAP[p.id]).filter((d) => d.licenseAck).map((d) => d.model))) {
+      for (const modelId of new Set(hubPlans.map((p) => cfg.routeMap[p.id]).filter((d) => d.licenseAck).map((d) => d.model))) {
         const ack = await endpoint.exchange("PUT", `/api/v1/models/${modelId}/license-acknowledgment`, null);
         fact(ack.status < 300, `license acknowledgment failed for ${modelId} (${ack.status})`);
       }
 
-      const project = await endpoint.call("POST", "/api/v1/projects", { name: "SW-F371 PAG Acceptance" });
+      const project = await endpoint.call("POST", "/api/v1/projects", { name: cfg.suite === "nag-acceptance" ? "SW-F388 NAG Acceptance" : "SW-F371 PAG Acceptance" });
       const projectPath = await realpath(project.path);
 
       const uploadPng = async (name, bytes) => {
@@ -1424,7 +1533,7 @@ async function runAcceptance(env, cfg, report, signal) {
         secondary: await uploadPng("ref-secondary.png", syntheticReferencePng("secondary")),
         syntheticLoraId: null,
       };
-      if (hubPlans.some((p) => PAG_ROUTE_MAP[p.id].syntheticLora)) {
+      if (hubPlans.some((p) => cfg.routeMap[p.id].syntheticLora)) {
         const loraForm = new FormData();
         loraForm.append("name", "SW F371 Z PAG LoRA");
         loraForm.append("scope", "global");
@@ -1448,12 +1557,40 @@ async function runAcceptance(env, cfg, report, signal) {
       const pngOutDir = path.join(evidence, "pngs");
       for (const plan of hubPlans) {
         if (signal.aborted) break;
-        const def = PAG_ROUTE_MAP[plan.id];
+        const def = cfg.routeMap[plan.id];
         process.stdout.write(`[pag-acceptance] ${new Date().toISOString()} route=${plan.id} model=${plan.model} tier=${plan.tier ?? "untiered"} phase=start\n`);
         plan.runs = [];
         const stripBuf = ({ buffer: _buf, ...rest }) => rest;
         try {
-          if (def.kind === "t2i_ab") {
+          if (def.kind.startsWith("nag_")) {
+            if (plan.id === lifecycleRouteId) {
+              const context = { endpoint, apiCtx, projectId: project.id, projectPath, workerId, def, plan, refs };
+              plan.lifecycle = {};
+              plan.lifecycle.refusals = await verifyNagApiRefusals(context);
+              plan.lifecycle.preset = await verifyNagPresetRoundTrip(endpoint, project.id, def);
+              // A single output and a longer step budget give the worker time to observe the
+              // cancel request before decoding. The normal route below proves the worker recovered.
+              const cancelDef = { ...def, body: { ...def.body, advanced: { ...def.body.advanced, steps: 32 } } };
+              plan.lifecycle.cancellation = await submitAndVerifyOneJob({
+                ...context, def: cancelDef, runLabel: "nag_cancel", pagOverride: def.nagOn, cancelAfterStep: true,
+              });
+              fact(plan.lifecycle.cancellation.status === "canceled", plan.lifecycle.cancellation.error);
+            }
+            for (const spec of nagRunSpecs(def)) {
+              const result = await submitAndVerifyOneJob({ endpoint, apiCtx, projectId: project.id, projectPath, workerId, def, plan, refs, runLabel: spec.label, pagOverride: spec.nag, evidenceDir: pngOutDir });
+              plan.runs.push(stripBuf(result));
+              if (result.status !== "completed") break;
+              assertCoherentStats(result.stats, `${plan.id}/${spec.label}`);
+            }
+            const verdict = evaluateNagRuns(def, plan.runs);
+            if (plan.lifecycle) {
+              plan.lifecycle.cancellation.recoveryJobId = plan.runs.find(({ label }) => label === "nag_default").jobId;
+            }
+            plan.status = "ran";
+            plan.verdict = verdict.verdict;
+            plan.verdictReason = verdict.reason;
+            plan.needsVisualReview = verdict.needsVisualReview;
+          } else if (def.kind === "t2i_ab") {
             const off1 = await submitAndVerifyOneJob({ endpoint, apiCtx, projectId: project.id, projectPath, workerId, def, plan, refs, runLabel: "off1", pagOverride: null, evidenceDir: pngOutDir });
             plan.runs.push(stripBuf(off1));
             const zero = off1.status === "completed"
@@ -1548,6 +1685,10 @@ export function pagExitCode(report) {
   const requiredFamilies = report.requiredFamilies ?? FAMILIES;
   const s = summarizePagReport(report.routes ?? [], requiredFamilies);
   if (report.fatal) return 1;
+  if (report.requiredRoutes) {
+    const successful = new Set((report.routes ?? []).filter((r) => report.mode === "run" ? r.status === "ran" && r.verdict === "passed" : r.status === "ready").map((r) => r.id));
+    if (report.mode !== "build" && report.requiredRoutes.some((id) => !successful.has(id))) return 1;
+  }
   if (report.mode === "preflight" || report.mode === "stage") return s.ready > 0 && s.missingFamilies.length === 0 ? 0 : 1;
   if (report.mode === "build") return 0;
   return s.ran > 0 && s.errors === 0 && s.missingFamilies.length === 0 ? 0 : 1;
@@ -1557,7 +1698,7 @@ export function renderPagMarkdown(report) {
   const requiredFamilies = report.requiredFamilies ?? FAMILIES;
   const s = summarizePagReport(report.routes ?? [], requiredFamilies);
   const lines = [
-    `# SW-F371 PAG Real-Weight Acceptance (${report.backend}) — ${report.mode}`,
+    `# ${report.kind === "sw-f388-nag-acceptance" ? "SW-F388 NAG" : "SW-F371 PAG"} Real-Weight Acceptance (${report.backend}) — ${report.mode}`,
     "",
     `- status: **${report.status}** (exit ${report.exitCode})`,
     `- source: \`${report.source?.sha}\` (inference \`${report.source?.inferencePin ?? "?"}\`, binary \`${report.source?.binarySha256 ?? "not built"}\`)`,
@@ -1569,6 +1710,12 @@ export function renderPagMarkdown(report) {
   ];
   for (const r of report.routes ?? []) {
     lines.push(`| ${r.id} | ${r.family} | ${r.model}${r.tier ? ` (${r.tier})` : ""} | ${(r.at ?? []).join(",")} | ${r.status} | ${r.verdict ?? "–"} | ${String(r.verdictReason ?? r.skipReason ?? "").replace(/\|/g, "/").slice(0, 320)} |`);
+  }
+  for (const route of report.routes ?? []) {
+    const lifecycle = route.lifecycle;
+    if (!lifecycle) continue;
+    const { cancellation } = lifecycle;
+    lines.push("", `- NAG lifecycle on \`${route.id}\`: ${lifecycle.refusals?.length ?? 0} API refusals, preset ${lifecycle.preset ? "reloaded" : "pending"}, cancel ${cancellation?.status ?? "pending"}${cancellation?.recoveryJobId ? " with a successful recovery render" : ""}.`);
   }
   if (report.fatal) lines.push("", `**Fatal:** ${report.fatal}`);
   return lines.join("\n") + "\n";
@@ -1584,7 +1731,7 @@ async function writePagReport(cfg, report) {
 }
 
 async function cleanup(env, cfg) {
-  const allowedRoots = [env.RUNNER_TEMP, env.GITHUB_WORKSPACE].filter(Boolean);
+  const allowedRoots = [env.DEV_HOST_JOB_ROOT, env.RUNNER_TEMP, env.GITHUB_WORKSPACE].filter(Boolean);
   fact(allowedRoots.length > 0, "--cleanup requires RUNNER_TEMP or GITHUB_WORKSPACE");
   const protectedRoots = [...cfg.hubs, ...pagDefaultHubs(cfg.backend)];
   let failed = 0;
@@ -1602,10 +1749,11 @@ export async function main(argv = process.argv.slice(2), env = process.env) {
   const cfg = resolvePagConfig(env);
   if (mode === "cleanup") return cleanup(env, cfg);
   const explicitRoutes = Boolean((env.PAG_ACCEPTANCE_ROUTES ?? "").trim() && (env.PAG_ACCEPTANCE_ROUTES ?? "").trim() !== "default");
-  const requiredFamilies = explicitRoutes ? [...new Set(cfg.routes.map((r) => r.family))] : [...FAMILIES];
+  const requiredFamilies = explicitRoutes || cfg.suite === "nag-acceptance" ? [...new Set(cfg.routes.map((r) => r.family))] : [...FAMILIES];
   const report = {
     schemaVersion: 1,
-    kind: "sw-f371-pag-acceptance",
+    kind: cfg.suite === "nag-acceptance" ? "sw-f388-nag-acceptance" : "sw-f371-pag-acceptance",
+    ...(cfg.suite === "nag-acceptance" ? { requiredRoutes: cfg.routes.map((r) => r.id), semanticReview: "pending retained-render review", memoryProvenance: cfg.backend === "cuda" ? "sampled physical-device memory.used high-water (includes other processes), 1-second sampling" : "MLX allocator high-water" } : {}),
     mode,
     status: "running",
     backend: cfg.backend,

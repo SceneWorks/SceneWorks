@@ -537,6 +537,7 @@ impl GenerateImageInput {
             "referenceAssetIds",
             "maskAssetId",
             "includeWorkflow",
+            "advanced",
             "steps",
             "guidanceScale",
             "sampler",
@@ -562,7 +563,7 @@ impl GenerateImageInput {
         // This is transport mapping only: the portable owner decides shape and compatibility.
         // mossImageAdvanced is also an HTTP top-level carrier. Keep its authored value there
         // until shared shape validation has checked it; the typed mapper folds it afterward.
-        let advanced: Map<String, Value> = [
+        let explicit: Map<String, Value> = [
             "mossImage",
             "mossImageEdit",
             "steps",
@@ -580,9 +581,21 @@ impl GenerateImageInput {
                 .map(|value| (key.to_owned(), value))
         })
         .collect();
-        canonical.remove("advanced");
-        if !advanced.is_empty() {
-            canonical.insert("advanced".into(), Value::Object(advanced));
+        // The explicit MOSS tool argument remains top-level for shape validation. Its nested
+        // counterpart yields to it here just as it does in the final body.
+        let moss_explicit = canonical.contains_key("mossImageAdvanced");
+        match canonical.get_mut("advanced") {
+            Some(Value::Object(advanced)) => {
+                if moss_explicit {
+                    advanced.remove("mossImageAdvanced");
+                }
+                advanced.extend(explicit);
+            }
+            None if !explicit.is_empty() => {
+                canonical.insert("advanced".into(), Value::Object(explicit));
+            }
+            // Leave an invalid authored carrier intact for the shared shape validator.
+            _ => {}
         }
         sceneworks_core::request_validation::validate_shape("image", &canonical).map_err(
             |error| {
@@ -666,6 +679,10 @@ pub struct GenerateImageArgs {
         description = "Include SceneWorks workflow metadata in returned images. Default false: MCP outputs often travel to model-provider infrastructure, so workflow metadata is stripped unless explicitly requested."
     )]
     pub include_workflow: Option<bool>,
+    #[schemars(
+        description = "Model-specific advanced options, forwarded to the image API. Explicit non-null top-level convenience controls override the same keys here. For models reporting a nag capability in list_models, use nag {negativePrompt, phi, tau, alpha} with that model's CFG-off guidance scale. The NAG negative prompt is separate from the ordinary CFG negativePrompt."
+    )]
+    pub advanced: Option<Map<String, Value>>,
     // sc-25681: the per-model sampling controls, carried in `advanced` — the only keys the API
     // and worker read them from. Each is validated at enqueue against the model's catalog row (a
     // control the model does not declare is refused by name, never dropped), so the descriptions
@@ -673,7 +690,7 @@ pub struct GenerateImageArgs {
     #[schemars(description = "Denoise steps. Omit for the model's own default.")]
     pub steps: Option<u32>,
     #[schemars(
-        description = "Classifier-free guidance scale. Omit for the model's default. 1.0 turns guidance off, so a model that binds its negative prompt / guidance interval to guidance refuses those at 1.0."
+        description = "Classifier-free guidance scale. Omit for the model's default. The CFG-off value depends on the model. Krea 2 and Z-Image Turbo use 0. For models supporting NAG, see nag.cfgOffGuidance in list_models."
     )]
     pub guidance_scale: Option<f64>,
     #[schemars(
@@ -1177,7 +1194,7 @@ impl SceneWorksMcp {
     }
 
     #[tool(
-        description = "List the generation model catalog. Returns compact entries: id (use as the model for a job), name, family, type (image/video), capabilities, installState, defaults (resolution/steps/guidanceScale/count), the supported resolutions/durations/fps menus, the sampler menu (samplers) and image sampling-control declarations (imageControls: supportsSchedulerShift / supportsCfgInterval / captionOverflowPolicies / negativePromptRequiresGuidance / maxPromptBatchImages; MOSS Base/SFT accepts mossImage with acceleration default off; only SFT offers unmerged_bf16/full_fp32 acceleration; see generate_image schema), minSteps, the reference-media caps (maxReferenceAssets / maxSourceClipAssets / maxReferenceAudioAssets / maxCombinedReferenceAssets), promptGuide, any licence-required attribution string, and for a trained model its trainedCheckpoint {task, engineModel, baseModel} (task \"generation\" → use the id as generate_image's model; \"depth\" / \"restoration\" → estimate_depth's / restore_image's irisModel). An fps menu is EXHAUSTIVE — an off-menu fps is refused, never rounded. A durations menu lists the model's exactly renderable clip lengths: a duration outside the model's hard min/max bounds is refused, but an in-range off-menu value is silently snapped onto the model's frame lattice (MiniMax-H3 rounds UP to the next 17n+5 rung) — send a menu value to get exactly the length you asked for."
+        description = "List the generation model catalog. Returns compact entries: id (use as the model for a job), name, family, type (image/video), capabilities, installState, defaults (resolution/steps/guidanceScale/count), the supported resolutions/durations/fps menus, the sampler menu (samplers) and image sampling-control declarations (a nag capability with cfgOffGuidance for NAG-capable models; imageControls: supportsSchedulerShift / supportsCfgInterval / captionOverflowPolicies / negativePromptRequiresGuidance / maxPromptBatchImages; MOSS Base/SFT accepts mossImage with acceleration default off; only SFT offers unmerged_bf16/full_fp32 acceleration; see generate_image schema), minSteps, the reference-media caps (maxReferenceAssets / maxSourceClipAssets / maxReferenceAudioAssets / maxCombinedReferenceAssets), promptGuide, any licence-required attribution string, and for a trained model its trainedCheckpoint {task, engineModel, baseModel} (task \"generation\" → use the id as generate_image's model; \"depth\" / \"restoration\" → estimate_depth's / restore_image's irisModel). An fps menu is EXHAUSTIVE — an off-menu fps is refused, never rounded. A durations menu lists the model's exactly renderable clip lengths: a duration outside the model's hard min/max bounds is refused, but an in-range off-menu value is silently snapped onto the model's frame lattice (MiniMax-H3 rounds UP to the next 17n+5 rung) — send a menu value to get exactly the length you asked for."
     )]
     async fn list_models(&self) -> Result<CallToolResult, ErrorData> {
         let models = self
@@ -2662,7 +2679,7 @@ pub(crate) fn image_job_body(args: &GenerateImageArgs) -> Result<Value, String> 
             body.insert(key.to_owned(), value);
         }
     }
-    let advanced: Map<String, Value> = [
+    let explicit = [
         ("mossImageAdvanced", args.moss_image_advanced.clone()),
         ("mossImage", args.moss_image.clone()),
         ("mossImageEdit", args.moss_image_edit.clone()),
@@ -2677,8 +2694,9 @@ pub(crate) fn image_job_body(args: &GenerateImageArgs) -> Result<Value, String> 
         ),
     ]
     .into_iter()
-    .filter_map(|(key, value)| value.map(|value| (key.to_owned(), value)))
-    .collect();
+    .filter_map(|(key, value)| value.map(|value| (key.to_owned(), value)));
+    let mut advanced = args.advanced.clone().unwrap_or_default();
+    advanced.extend(explicit);
     if !advanced.is_empty() {
         body.insert("advanced".to_owned(), Value::Object(advanced));
     }
@@ -3416,6 +3434,9 @@ pub(crate) fn compact_models(models: &Value) -> Value {
             ],
             &mut out,
         );
+        if let Some(nag) = model.get("nag").filter(|value| value.is_object()) {
+            out.insert("nag".to_owned(), nag.clone());
+        }
         // The menus and floors a caller needs to build a request the enqueue gate ACCEPTS.
         // Resolutions were the only one carried before sc-17161, and that was survivable while
         // every video model took a continuous duration range. MiniMax-H3 is not that shape: its
@@ -3902,6 +3923,7 @@ mod tests {
             "referenceAssetIds",
             "maskAssetId",
             "includeWorkflow",
+            "advanced",
             "steps",
             "guidanceScale",
             "sampler",
@@ -4186,6 +4208,83 @@ mod tests {
     // -----------------------------------------------------------------------
     // generate_image (sc-10234): args → ImageJobRequest mapping.
     // -----------------------------------------------------------------------
+
+    #[test]
+    fn image_tool_forwards_advanced_controls_with_explicit_precedence() {
+        let nag = json!({"negativePrompt":"blue background","phi":5.5,"tau":3.0,"alpha":0.4});
+        let future = json!({"enabled":true});
+        let mut authored = json!({
+            "projectId": "p",
+            "model": "krea_2_turbo",
+            "prompt": "a red apple",
+            "negativePrompt": "ordinary CFG negative",
+            "sampler": null,
+            "advanced": {
+                "nag": nag, "guidanceScale": 0, "steps": 6,
+                "sampler": "euler", "futureSamplerOptions": future
+            }
+        });
+        let body = |input| {
+            let input: GenerateImageInput = serde_json::from_value(input).unwrap();
+            image_job_body(&input.decode().unwrap()).unwrap()
+        };
+        let nested = body(authored.clone());
+        assert_eq!(nested["negativePrompt"], "ordinary CFG negative");
+        assert_eq!(nested["advanced"], authored["advanced"]);
+
+        authored["guidanceScale"] = json!(0);
+        authored["steps"] = json!(8);
+        authored["advanced"]["guidanceScale"] = json!(4);
+        authored["advanced"]["steps"] = json!("invalid shadowed value");
+        let overridden = body(authored);
+        assert_eq!(overridden["negativePrompt"], "ordinary CFG negative");
+        assert_eq!(overridden["advanced"]["nag"], nag);
+        assert_eq!(overridden["advanced"]["guidanceScale"], json!(0.0));
+        assert_eq!(overridden["advanced"]["steps"], 8);
+        assert_eq!(overridden["advanced"]["sampler"], "euler");
+        assert_eq!(overridden["advanced"]["futureSamplerOptions"], future);
+    }
+
+    #[test]
+    fn image_tool_uses_shared_shape_refusals_for_advanced_nag() {
+        let authored = json!({
+            "projectId":"p","model":"z_image_turbo","prompt":"a red apple",
+            "advanced":{"nag":{"negativePrompt":"blue","phi":21}}
+        });
+        let expected = sceneworks_core::request_validation::validate_shape(
+            "image",
+            authored.as_object().unwrap(),
+        )
+        .unwrap_err();
+        assert!(expected.field.starts_with("advanced.nag"));
+        assert!(expected.detail.contains("phi"));
+        let input: GenerateImageInput = serde_json::from_value(authored).unwrap();
+        let error = input.decode().unwrap_err();
+        assert_eq!(error.message.as_ref(), expected.detail);
+        assert_eq!(error.data, Some(serde_json::to_value(expected).unwrap()));
+    }
+
+    #[test]
+    fn image_tool_discovery_publishes_advanced_and_model_specific_nag_capabilities() {
+        let schema = serde_json::to_value(schemars::schema_for!(GenerateImageInput)).unwrap();
+        let description = schema["properties"]["advanced"]["description"]
+            .as_str()
+            .unwrap();
+        assert!(description.contains("negativePrompt, phi, tau, alpha"));
+        assert!(schema["properties"]["guidanceScale"]["description"]
+            .as_str()
+            .unwrap()
+            .contains("Krea 2 and Z-Image Turbo use 0"));
+        let capability = json!({"cfgOffGuidance":0,"defaultGuidance":3.5});
+        let models = compact_models(&json!([
+            {"id":"krea_2_raw","nag":capability},
+            {"id":"z_image_control"},
+            {"id":"sdxl","nag":null}
+        ]));
+        assert_eq!(models[0]["nag"], capability);
+        assert!(models[1].get("nag").is_none());
+        assert!(models[2].get("nag").is_none());
+    }
 
     #[test]
     fn prompt_batch_schema_describes_each_models_output_order() {

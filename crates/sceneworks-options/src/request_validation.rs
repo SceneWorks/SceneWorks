@@ -136,6 +136,14 @@ pub fn validate_shape(kind: &str, payload: &JsonObject) -> Result<(), Validation
         let numeric_payload = crate::sensenova_validation::canonical_numbers(kind, payload)?;
         crate::validate::shape(kind, &Value::Object(numeric_payload))
             .map_err(|error| ValidationRefusal::new(error.field, error.detail))?;
+        if let Some(raw_nag) = payload
+            .get("advanced")
+            .and_then(Value::as_object)
+            .and_then(|advanced| advanced.get(crate::nag::NAG_KEY))
+            .filter(|value| !value.is_null())
+        {
+            crate::nag::validate_standalone_nag_value(raw_nag)?;
+        }
         if let Some(raw_pag) = payload
             .get("advanced")
             .and_then(Value::as_object)
@@ -388,6 +396,7 @@ pub fn validate(
             .unwrap_or_default();
         crate::low_res_start::requested_low_res_start(model, payload, advanced, entry)?;
         crate::pag::requested_pag(model, advanced, entry)?;
+        crate::nag::requested_nag(model,payload,advanced,entry)?;
         // SW-6132: a generation job is admitted against its model's catalog capability. A
         // standalone engine job (`videoUpscale`; image upscale has no kind) names an engine, not a
         // generation model, and is admitted by `sceneworks_core::lossy_attention` (the engine-aware

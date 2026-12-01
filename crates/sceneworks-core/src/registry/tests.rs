@@ -46,6 +46,9 @@ fn every_builtin_memory_fact_is_projected_from_validated_evidence() {
             if let Some(pag) = spec.pag_value() {
                 once["pag"] = pag;
             }
+            if let Some(nag) = spec.nag_value() {
+                once["nag"] = nag;
+            }
             if let Some(lossy) = spec.lossy_attention_value() {
                 once["lossyAttention"] = lossy;
             }
@@ -266,12 +269,32 @@ fn descriptor_contents_change_the_spec_while_provenance_does_not() {
 }
 
 #[test]
+fn registry_refuses_disagreement_in_native_nag_workspace_geometry() {
+    let mut mlx: Value = serde_json::from_str(MLX).unwrap();
+    let width = &mut mlx["routes"]["krea_2_raw"]["guidance"]["nag"]["workspace"]["hiddenSize"];
+    *width = json!(width.as_u64().expect("exported NAG hidden size") + 1);
+    let error = assemble::assemble(
+        &product_json(),
+        EVIDENCE,
+        POLICY,
+        &preview_json(),
+        &[("mlx", &mlx.to_string()), ("candle", CANDLE)],
+    )
+    .unwrap_err();
+    assert_eq!(
+        error,
+        "NAG capability mismatch across backends for krea_2_raw"
+    );
+}
+
+#[test]
 fn shipped_snapshot_matches_the_build_time_join() {
     let shipped = include_str!("../../../../config/manifests/registry/specs.json").trim_end();
     let compiled = include_str!(concat!(env!("OUT_DIR"), "/model-registry.json"));
-    assert_eq!(
-        compiled, shipped,
-        "refresh with cargo run -q -p sceneworks-core --bin dump-model-registry"
+    assert!(
+        compiled == shipped,
+        "registry/specs.json differs at line {}. Refresh with cargo run --locked -q -p sceneworks-core --bin dump-model-registry",
+        compiled.lines().zip(shipped.lines()).take_while(|(a, b)| a == b).count() + 1
     );
 }
 
@@ -1014,5 +1037,35 @@ fn identity_and_qwen_edit_2511_products_project_the_lossy_attention_capability()
             .lossy_attention_capability()
             .unwrap_or_else(|| panic!("{model} projects a lossy attention capability"));
         assert!(capability.int8.served && capability.sol.served, "{model}");
+    }
+}
+
+#[test]
+fn nag_projection_drops_untrusted_capabilities_and_uses_the_linked_import_provider() {
+    let forged = json!({"defaultGuidance":999,"cfgOffGuidance":42});
+    for mut entry in [
+        json!({"id":"unsupported","type":"image","nag":forged}),
+        json!({"id":"z_image_control","type":"image","nag":forged}),
+        json!({"id":"user_checkpoint","type":"image","family":"krea_2","importSourceShape":"unsupported","nag":forged}),
+    ] {
+        project_option_route_facts(&mut entry);
+        assert!(entry.get("nag").is_none());
+    }
+    let spec = builtin_model_spec("krea_2_raw").unwrap();
+    let mut entry = json!({"id":"krea_2_raw","nag":forged});
+    project_option_route_facts(&mut entry);
+    assert_eq!(entry.get("nag").cloned(), spec.nag_value());
+    let route = ["mlx", "candle"]
+        .into_iter()
+        .flat_map(|backend| crate::jobs_store::imported_provider_routes(backend, "krea_2"))
+        .find(|route| route.operation == "generate" && route.source == "transformer_file")
+        .expect("linked Krea generation provider");
+    {
+        let mut imported = json!({"id":"user_checkpoint","type":"image","family":"krea_2","importSourceShape":route.source,"nag":forged});
+        project_option_route_facts(&mut imported);
+        assert_eq!(
+            imported.get("nag").cloned(),
+            builtin_model_spec(&route.provider_id).and_then(ModelSpec::nag_value)
+        );
     }
 }

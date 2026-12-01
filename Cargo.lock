@@ -7829,6 +7829,7 @@ name = "sceneworks-options"
 version = "0.11.1"
 dependencies = [
  "sceneworks-gen-core-moss-image-policy",
+ "sceneworks-gen-core-nag-policy",
  "sceneworks-gen-core-pag-policy",
  "sceneworks-gen-core-supra2-policy",
  "serde",

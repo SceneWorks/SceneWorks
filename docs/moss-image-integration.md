@@ -36,6 +36,8 @@ For API clients, `GET /api/v1/training/targets` supplies current target defaults
 
 Training uses the configured GPU memory budget and authenticates required model files before loading weights. An over-budget plan is refused rather than silently changing its precision or training controls. Review the refusal and reduce the requested workload or cache residency before submitting a new plan; a dry run validates the plan but does not establish that actual device execution fits.
 
+The shared training entrypoint releases this worker's cached generation model and restoration transform before the trainer queries its live device budget. The trainer loads its own weights; an idle inference model cannot consume that budget through the generation cache's reuse window.
+
 ### Saved adapters and generation
 
 The exported `.safetensors` adapter can be imported through **Import LoRA** and used on MLX or CUDA with the same exact parent checkpoint, method, rank and alpha metadata. Parent identity is preserved through library registration and import: a Base adapter is not advertised as compatible with SFT, or vice versa. Cross-backend portability here concerns the adapter export; it does not promise cross-backend transfer of an in-progress optimizer checkpoint.
@@ -60,6 +62,8 @@ Typed `POST /api/v1/image/jobs`, MCP `generate_image`, presets, retry and duplic
 Generic steps, guidance, negative prompt and schedule shift retain their ordinary wire fields. `advanced.mossImage` accepts the native strict options object: acceleration, context, `uncond_skip_layers`, `training_shift` and `slg` (layers, scale, start and stop). For unconditional skip layers, null/omission means the author's `[22]`; `[]` disables skipping. An empty SLG layer list remains empty. CFG 0 retains its negative prompt. Accelerated requests refuse explicit incompatible controls instead of discarding them. The studio disables those controls and retains ordinary choices locally for switching OFF.
 
 Prompt text is preserved, including multilingual prose, tags and authored JSON. Native prompt batches preserve order; outputs are prompt-major and image-minor. Batch recipes retain images per prompt, while generation-set counts report the total output count. Optional native tensor inputs are also exposed for explicit MOSS edit requests through project NPY uploads and the **Import tensor NPY (optional)** control.
+
+Text-to-image native batches are split into the largest chunks admitted by the live device budget. Each chunk credits only the selected cached generator's actual residency, rechecks memory before rendering, and preserves the original prompt-major order and seed offsets. Precision, context and dimensions stay as requested. If even one image cannot fit, the refusal reports the estimated total, cached residency credit and remaining device headroom.
 
 Requested options persist through studio state, saved presets, recipes and image history. PNG workflow exports preserve canonical options and a validated actual execution receipt, replacing any local adapter path with its frozen filename. Imported receipts are display metadata. Generation scrubs supplied or replayed reports and reads a new report only after successful, uncanceled provider execution while holding the serialized generator transaction.
 

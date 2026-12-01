@@ -117,7 +117,13 @@ impl ModelSpec {
                 .any(|engine| engine.supports_lora);
         serde_json::json!({"videoMlxRouted":mlx,"candleVideoRouted":candle,"candleVideoI2v":i2v,"candleVideoVace":vace,"candleVideoLora":lora})
     }
-    /// Capability-driven Perturbed-Attention Guidance metadata, when the native route supports it.
+    /// NAG metadata published by the linked provider.
+    pub fn nag_value(&self) -> Option<Value> {
+        self.nag
+            .as_ref()
+            .map(|nag| serde_json::to_value(nag).expect("serializable NAG capability"))
+    }
+
     pub fn pag_value(&self) -> Option<Value> {
         self.pag
             .as_ref()
@@ -223,6 +229,11 @@ impl ModelSpec {
             );
         }
         model["optionRouteFacts"] = self.option_route_facts();
+        if let Some(nag) = self.nag_value() {
+            model["nag"] = nag;
+        } else if let Some(object) = model.as_object_mut() {
+            object.remove("nag");
+        }
         if let Some(pag) = self.pag_value() {
             model["pag"] = pag;
         } else if let Some(object) = model.as_object_mut() {
@@ -367,8 +378,8 @@ pub fn project_option_route_facts(entry: &mut Value) {
         } else {
             object.remove("optionRouteFacts");
         }
-        let trusted_pag = if let Some(spec) = builtin_model_spec(&id) {
-            spec.pag_value()
+        let attention_provider = if let Some(spec) = builtin_model_spec(&id) {
+            Some(spec)
         } else if object.get("type").and_then(Value::as_str) == Some("image") {
             let family = object
                 .get("family")
@@ -392,17 +403,21 @@ pub fn project_option_route_facts(entry: &mut Value) {
                     })
                     .find(|route| route.source == source && route.operation == "generate")
                     .and_then(|route| builtin_model_spec(&route.provider_id))
-                    .and_then(ModelSpec::pag_value)
             } else {
                 None
             }
         } else {
             None
         };
-        if let Some(pag) = trusted_pag {
-            object.insert("pag".into(), pag);
-        } else {
-            object.remove("pag");
+        for (key, capability) in [
+            ("pag", attention_provider.and_then(ModelSpec::pag_value)),
+            ("nag", attention_provider.and_then(ModelSpec::nag_value)),
+        ] {
+            if let Some(value) = capability {
+                object.insert(key.into(), value);
+            } else {
+                object.remove(key);
+            }
         }
         let (trusted_features, trusted_feature_details) =
             if let Some(spec) = builtin_model_spec(&id) {

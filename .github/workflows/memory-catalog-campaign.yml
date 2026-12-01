@@ -200,6 +200,8 @@ on:
           at the manifest's pinned revision, one at a time; a gated repo needs $HF_TOKEN on the
           runner. Tier 2 A/B accepts this only for explicit Wan A14B or SCAIL-2 routes, staging into
           the first moss_options_json.hubs entry (or the default hub) before the comparison.
+          MLX PAG/NAG executions stage missing public snapshots by default. Set the suite option
+          stage_missing=false for cache-only execution. Preflight reads the local caches.
         required: false
         type: boolean
         default: false
@@ -220,10 +222,8 @@ on:
         default: feature/sc-22723-memory-anchor-measurability
       runner_label:
         description: >-
-          Which Mac the mlx lane runs on (ignored for candle). `rw-krea` is the SECOND Mac
-          (nax-macos-2); the `nax` choice selects `nax` + `rw-starvector`, which only Michael's dev Mac
-          (nax-macos) carries. `nax` alone matches BOTH Macs. Check `gh api orgs/SceneWorks/actions/runners`
-          before changing either -- see the runbook note.
+          MLX provisioning role (ignored for candle). The legacy rw-krea choice selects rw-krea;
+          the nax choice selects rw-starvector. Both provisioned Macs carry both roles.
         required: true
         type: choice
         options:
@@ -536,11 +536,11 @@ jobs:
           import {dispatchPagAcceptanceOptions} from './scripts/pag-acceptance.mjs';
           const parsed=JSON.parse(process.env.SELECTORS);
           const rawOpts=JSON.parse(parsed.moss_options_json || '{}');
-          if (rawOpts && typeof rawOpts === 'object' && !Array.isArray(rawOpts) && rawOpts.suite === 'pag-acceptance') {
+          if (rawOpts && typeof rawOpts === 'object' && !Array.isArray(rawOpts) && ['pag-acceptance','nag-acceptance'].includes(rawOpts.suite)) {
             const pagOptions=dispatchPagAcceptanceOptions(parsed,process.env.DISPATCH_SHA);
             console.log(JSON.stringify(assertTrustedShas({source_sha:pagOptions.source_sha},{cwd:process.cwd()})));
             const inert={base_sha:'',head_sha:'',backend:'none',routes:'',hubs:'',inference_sha:'',preflight_only:true};
-            appendFileSync(process.env.GITHUB_OUTPUT,'suite=pag-acceptance\noptions='+JSON.stringify(inert)+'\npag_options='+JSON.stringify(pagOptions)+'\n');
+            appendFileSync(process.env.GITHUB_OUTPUT,'suite='+pagOptions.suite+'\noptions='+JSON.stringify(inert)+'\npag_options='+JSON.stringify(pagOptions)+'\n');
           } else {
             const options=dispatchOptions(parsed,process.env.DISPATCH_SHA);
             console.log(JSON.stringify(assertTrustedShas({base_sha:options.base_sha,head_sha:options.head_sha},{cwd:process.cwd()})));
@@ -572,7 +572,7 @@ jobs:
       inference_sha: ${{ fromJSON(needs.tier2-ab-selector.outputs.options).inference_sha }}
       preflight_only: ${{ fromJSON(needs.tier2-ab-selector.outputs.options).preflight_only }}
   pag-acceptance:
-    if: ${{ needs.moss-selector-preflight.outputs.enabled != 'true' && inputs.profile == 'tier2-ab' && needs.tier2-ab-selector.outputs.suite == 'pag-acceptance' }}
+    if: ${{ needs.moss-selector-preflight.outputs.enabled != 'true' && inputs.profile == 'tier2-ab' && (needs.tier2-ab-selector.outputs.suite == 'pag-acceptance' || needs.tier2-ab-selector.outputs.suite == 'nag-acceptance') }}
     needs: [moss-selector-preflight, tier2-ab-selector]
     permissions:
       contents: read
@@ -580,6 +580,7 @@ jobs:
     # API/worker path. Evidence artifact only: no catalog walk, branch, push or PR.
     uses: ./.github/workflows/pag-acceptance.yml
     with:
+      suite: ${{ fromJSON(needs.tier2-ab-selector.outputs.pag_options).suite }}
       source_sha: ${{ fromJSON(needs.tier2-ab-selector.outputs.pag_options).source_sha }}
       backend: ${{ fromJSON(needs.tier2-ab-selector.outputs.pag_options).backend }}
       routes: ${{ fromJSON(needs.tier2-ab-selector.outputs.pag_options).routes }}
@@ -627,13 +628,8 @@ jobs:
     if: ${{ needs.moss-selector-preflight.outputs.enabled != 'true' && (inputs.profile == '' || inputs.profile == 'catalog') && inputs.backend == 'mlx' }}
     needs: moss-selector-preflight
     name: mlx catalog campaign
-    # `rw-krea` is carried only by nax-macos-2 and `rw-starvector` only by nax-macos (checked with
-    # `gh api orgs/SceneWorks/actions/runners`, 2026-11-16). `nax` alone is carried by BOTH Macs, so
-    # the dev-Mac choice must add `rw-starvector`: run 43946963737 asked for nax-macos and landed on
-    # nax-macos-2. A label NO runner carries does not fail the
-    # dispatch -- the job queues silently until the run is cancelled -- so this is a closed choice
-    # rather than a free-text label.
-    runs-on: ${{ startsWith(inputs.runner_label, 'nax') && fromJSON('["self-hosted","macOS","ARM64","nax","rw-starvector"]') || fromJSON('["self-hosted","macOS","ARM64","rw-krea"]') }}
+    # Legacy input labels identify provisioning roles shared by both real-weight Macs.
+    runs-on: ${{ startsWith(inputs.runner_label, 'nax') && fromJSON('["self-hosted","macOS","ARM64","rw-starvector"]') || fromJSON('["self-hosted","macOS","ARM64","rw-krea"]') }}
     concurrency:
       group: memory-catalog-campaign-mlx-${{ github.run_id }}-${{ github.run_attempt }}
       cancel-in-progress: false

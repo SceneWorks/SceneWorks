@@ -581,6 +581,10 @@ function sampleValueFor(key) {
       return { intent: "a lighthouse" };
     case "h3ImageSampler":
       return { sampler: "lcm", sNoise: 1.1, sNoiseEnd: 0.9, noiseClipStd: 0 };
+    case "nag":
+      return { negativePrompt: "watermark", phi: 4, tau: 2.5, alpha: 0.25 };
+    case "nagExecutionReport":
+      return { phi: 4, tau: 2.5, alpha: 0.25, activeSteps: 8, totalSteps: 8 };
     case "pag":
       return { scale: 1.5, layers: [2, 5], start: 0.1, stop: 0.9 };
     case "pagExecutionReport":
@@ -717,6 +721,8 @@ describe("ADVANCED_PREFILL is the source of truth for both the prefill and the p
       "mossImageSampleIndex",
       "motion",
       "motionAnchorFrames",
+      "nag",
+      "nagExecutionReport",
       "pagExecutionReport",
       "structuredPrompt",
       "systemMessage",

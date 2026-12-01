@@ -155,7 +155,7 @@ pub(super) fn krea_edit_generate_one(
     preview: gen_core::PreviewSink,
     cancel: &CancelFlag,
     on_progress: &mut dyn FnMut(Progress),
-) -> WorkerResult<(u32, u32, Vec<u8>, Option<gen_core::PagExecutionReport>)> {
+) -> WorkerResult<super::render::GuidedPixels> {
     let mut request = GenerationRequest {
         prompt: prompt.to_owned(),
         negative_prompt,
@@ -184,13 +184,16 @@ pub(super) fn krea_edit_generate_one(
         on_progress,
     )
     .map_err(|error| crate::generation_error("Krea edit generation failed", error))?;
-    let pag = report.pag;
+    let reports = super::render::GuidanceReports {
+        pag: report.pag,
+        nag: report.nag,
+    };
     match report.output {
         Some(GenerationOutput::Images(mut images)) => {
             let image = images.pop().ok_or_else(|| {
                 WorkerError::Engine("Krea edit generator produced no image".to_owned())
             })?;
-            Ok((image.width, image.height, image.pixels, pag))
+            Ok((image.width, image.height, image.pixels, reports))
         }
         _ => Err(WorkerError::Engine(
             "Krea edit generator returned non-image output".to_owned(),
@@ -214,7 +217,6 @@ pub(super) async fn generate_krea_edit_stream(
 ) -> WorkerResult<()> {
     let request = &plan.request;
     let _ = super::sampling::resolve_bespoke_pag(request)?;
-    let sampling_controls = super::sampling::explicit_sampling_request(request);
     let model = mlx_model(&request.model)
         .ok_or_else(|| WorkerError::InvalidPayload("not an MLX-backed model".to_owned()))?;
     let weights_dir = resolve_weights_dir(request, settings)?
@@ -235,6 +237,15 @@ pub(super) async fn generate_krea_edit_stream(
     let (quant, quant_bits) = resolve_quant(request, Some(&weights_dir));
     let steps = resolve_steps(request, &model);
     let guidance = resolve_guidance(request, &model);
+    let engine_id = krea_edit_engine_id(&request.model);
+    let descriptor = crate::inference_runtime::media().generator_descriptor(engine_id);
+    let mut sampling_controls = super::sampling::explicit_sampling_request(request);
+    sampling_controls.features.nag = request
+        .resolved_nag_with_capability(
+            descriptor.and_then(|d| d.capabilities.nag.as_ref()),
+            guidance,
+        )
+        .map_err(WorkerError::InvalidPayload)?;
     let negative_prompt = resolve_negative_prompt(request, &model);
     let adapters = resolve_adapters(request, settings)?;
     let pid_weights = resolve_pid_weights(request, &settings.data_dir, &request.model)?;
@@ -291,7 +302,6 @@ pub(super) async fn generate_krea_edit_stream(
 
     let adapter_count = adapters.len();
     // Raw → `krea_2_edit` (full-CFG); Turbo → `krea_2_turbo_edit` (CFG-free distilled, sc-11640).
-    let engine_id = krea_edit_engine_id(&request.model);
     #[cfg(target_os = "macos")]
     let load_quant = mlx_load_quant_for_resolved_artifact(engine_id, quant);
     #[cfg(not(target_os = "macos"))]
@@ -358,7 +368,10 @@ pub(super) async fn generate_krea_edit_stream(
             steps,
             model.descriptor.capabilities.pag.as_ref(),
             sampling_controls.features.pag.as_ref(),
-        ),
+        )
+        .saturating_add(crate::execution_planner::request_nag_workspace_bytes(
+            request, width, height, 1,
+        )),
     };
     // Krea "text style" tap-reweight gain (sc-12009) — self-gates on `ui.textStyleGain` (Krea only),
     // applied to the edit lane's POSITIVE grounded context by the engine (inference sc-12009).
@@ -403,7 +416,7 @@ pub(super) async fn generate_krea_edit_stream(
                         .process_limit_bytes
                         .and_then(crate::generator_cache::apply_request_gpu_memory_limit);
                     let conditioning = build_edit_conditioning(&sources);
-                    let (out_w, out_h, pixels, pag) = krea_edit_generate_one(
+                    let (out_w, out_h, pixels, reports) = krea_edit_generate_one(
                         generator,
                         &sampling_controls,
                         &prompt,
@@ -422,7 +435,7 @@ pub(super) async fn generate_krea_edit_stream(
                         on_progress,
                     )?;
                     let mut facts = crate::JsonObject::new();
-                    super::lane_controls::record_pag_execution_report(&mut facts, pag.as_ref());
+                    reports.record(&mut facts);
                     if !facts.is_empty() {
                         let _ = facts_tx
                             .blocking_send(super::stream::GenEvent::ImageFacts { index, facts });

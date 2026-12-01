@@ -340,6 +340,9 @@ pub(super) async fn generate_zimage_control_stream(
         backend,
     } = target;
     let request = &plan.request;
+    request
+        .reject_active_nag("dedicated pose/control generation")
+        .map_err(WorkerError::InvalidPayload)?;
     let _ = super::sampling::resolve_bespoke_pag(request)?;
     let sampling_controls = super::sampling::explicit_sampling_request(request);
     // Identity img2img-init (sc-2328 / sc-3146) — OPT-IN escape hatch, off by default. The
@@ -635,6 +638,9 @@ pub(super) async fn generate_zimage_base_control_stream(
         backend,
     } = target;
     let request = &plan.request;
+    request
+        .reject_active_nag("dedicated pose/control generation")
+        .map_err(WorkerError::InvalidPayload)?;
     let _ = super::sampling::resolve_bespoke_pag(request)?;
     let sampling_controls = super::sampling::explicit_sampling_request(request);
     // Identity img2img-init (opt-in escape hatch, off by default) — same gate as the Turbo path
