@@ -128,6 +128,18 @@ test("NAG evidence refuses changed bypass pixels, fabricated receipts, lost over
   assert.throws(() => evaluateNagRuns(route, runs), /activeSteps/);
 });
 
+test("NAG verdict reports an unsuccessful arm before checking later missing arms", () => {
+  const route = NAG_ROUTES.find(({ id }) => id === "nag-krea-turbo-on-raw");
+  const completed = evidence(route).slice(0, 3);
+  const error = "job failed: MLX prepared source accounting failed: unsupported: prepared accounting requires a finalized prepared LoadSpec";
+  const failed = { label: "nag_default", status: "error", error };
+  assert.throws(() => evaluateNagRuns(route, [...completed, failed]), (err) => {
+    assert.ok(err.message.startsWith(`${route.id}/${failed.label}: ${error}`));
+    return true;
+  });
+  assert.throws(() => evaluateNagRuns(route, completed), { code: "ERR_ASSERTION", actual: 3, expected: 5 });
+});
+
 test("NAG receipts prove the exact schedule on every full and truncated route", () => {
   const expected = {
     "nag-krea-turbo-t2i": 8,

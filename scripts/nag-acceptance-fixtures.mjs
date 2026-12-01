@@ -166,8 +166,12 @@ export async function waitForNagMetrics(readMetrics, label, {
   throw new Error(`${label}: timed out after ${timeoutMs}ms waiting for NAG metrics (${detail})`);
 }
 
+function assertNagRunCompleted(run, route, label) {
+  assert.equal(run.status, "completed", `${route.id}/${label}: ${run.error ?? "job did not complete"}`);
+}
+
 export function assertNagRunEvidence(run, spec, route) {
-  assert.equal(run.status, "completed", `${route.id}/${spec.label}: ${run.error ?? "job did not complete"}`);
+  assertNagRunCompleted(run, route, spec.label);
   assert.ok(run.progress.monotonicProgress, `${route.id}/${spec.label}: progress regressed`);
   const active = spec.nag && spec.nag.phi > 0 && spec.nag.alpha > 0;
   if (!active) {
@@ -191,6 +195,9 @@ export function assertNagRunEvidence(run, spec, route) {
 }
 
 export function evaluateNagRuns(route, runs) {
+  // An unsuccessful arm stops the run loop, so later arms may be absent.
+  const failed = runs.find((run) => run.status !== "completed");
+  if (failed) assertNagRunCompleted(failed, route, failed.label);
   const specs = nagRunSpecs(route);
   assert.equal(runs.length, specs.length);
   specs.forEach((spec, index) => assertNagRunEvidence(runs[index], spec, route));
