@@ -727,9 +727,9 @@ jobs:
 
   # SW-6062: the SW-F281 RefMod terminal campaign. Same bridge as h3-terminal: the reusable file
   # resolves at THIS caller commit, so it need not exist on main. campaign_run_id carries the
-  # request JSON {sceneworks_sha, inference_sha, expected_runner, asset_root, selection?, phase?,
-  # request?, model_library?, work_root?, comfy_url?, comfy_workflow?}; phase defaults to campaign
-  # (`preflight` runs the metadata-only checks on the selected runner and stops).
+  # request JSON {sceneworks_sha, inference_sha, expected_runner, phase?, request?, asset_config?,
+  # model_library?, work_root?, campaign_run_dir?}. No personal value travels here: the identity
+  # images' location is a runner-local private config file (asset_config names only that file).
   h3-refmod:
     if: ${{ github.event_name == 'workflow_dispatch' && (inputs.starvector_terminal_operation == 'h3-refmod-mlx' || inputs.starvector_terminal_operation == 'h3-refmod-cuda' || inputs.starvector_terminal_operation == 'h3-refmod-comfy') }}
     uses: ./.github/workflows/h3-refmod-terminal.yml
@@ -738,14 +738,12 @@ jobs:
       inference_sha: ${{ fromJSON(inputs.campaign_run_id).inference_sha }}
       backend: ${{ inputs.starvector_terminal_operation == 'h3-refmod-mlx' && 'mlx' || 'cuda' }}
       expected_runner: ${{ fromJSON(inputs.campaign_run_id).expected_runner }}
-      asset_root: ${{ fromJSON(inputs.campaign_run_id).asset_root }}
-      selection: ${{ fromJSON(inputs.campaign_run_id).selection || '' }}
+      asset_config: ${{ fromJSON(inputs.campaign_run_id).asset_config || '' }}
       request: ${{ toJSON(fromJSON(inputs.campaign_run_id).request || fromJSON('{}')) }}
       model_library: ${{ fromJSON(inputs.campaign_run_id).model_library || '' }}
       work_root: ${{ fromJSON(inputs.campaign_run_id).work_root || '' }}
       phase: ${{ inputs.starvector_terminal_operation == 'h3-refmod-comfy' && 'comfy-reference' || fromJSON(inputs.campaign_run_id).phase || 'campaign' }}
-      comfy_url: ${{ fromJSON(inputs.campaign_run_id).comfy_url || '' }}
-      comfy_workflow: ${{ fromJSON(inputs.campaign_run_id).comfy_workflow || '' }}
+      campaign_run_dir: ${{ fromJSON(inputs.campaign_run_id).campaign_run_dir || '' }}
 
   # GitHub exposes workflow_dispatch only for files that already exist on the
   # default branch. This standing manual workflow is therefore the narrow

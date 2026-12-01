@@ -1,42 +1,180 @@
 {
-  "$comment": "SW-6062: the receipt the H3 RefMod terminal campaign writes (scripts/h3-refmod-terminal.mjs). The uploaded evidence holds this JSON and summary.json only: hashes, settings, job/checkpoint identities, backend and scores, never media or tensor bytes.",
+  "$comment": "SW-6062: the receipt the H3 RefMod terminal campaign writes (scripts/h3-refmod-terminal.mjs). The uploaded evidence holds this JSON and summary.json only: pseudonymized subjects, hashes, settings, job/checkpoint identities, backend, gate rules and scores; never media, tensors, real person keys or the asset location.",
   "type": "object",
-  "required": ["schema_version", "kind", "plan_id", "phase", "status", "identity", "started_at", "personal_media_policy", "cases"],
+  "required": [
+    "schema_version",
+    "kind",
+    "plan_id",
+    "phase",
+    "status",
+    "identity",
+    "subjects",
+    "started_at",
+    "personal_media_policy",
+    "gate_rules",
+    "cases"
+  ],
   "properties": {
-    "schema_version": { "type": "integer", "enum": [1] },
-    "kind": { "type": "string", "enum": ["h3_refmod_terminal"] },
-    "plan_id": { "type": "string", "pattern": "^sw-f281-refmod-terminal-v[0-9]+$" },
-    "phase": { "type": "string", "enum": ["preflight", "campaign", "comfy-reference"] },
-    "status": { "type": "string", "enum": ["running", "passed", "failed"] },
+    "schema_version": {
+      "type": "integer",
+      "enum": [
+        2
+      ]
+    },
+    "kind": {
+      "type": "string",
+      "enum": [
+        "h3_refmod_terminal"
+      ]
+    },
+    "plan_id": {
+      "type": "string",
+      "pattern": "^sw-f281-refmod-terminal-v[0-9]+$"
+    },
+    "phase": {
+      "type": "string",
+      "enum": [
+        "preflight",
+        "campaign",
+        "comfy-reference"
+      ]
+    },
+    "status": {
+      "type": "string",
+      "enum": [
+        "running",
+        "passed",
+        "failed"
+      ]
+    },
     "identity": {
       "type": "object",
-      "required": ["backend", "sceneworks_sha", "inference_sha", "expected_runner", "runner_name", "runner_labels"],
+      "required": [
+        "backend",
+        "sceneworks_sha",
+        "inference_sha",
+        "expected_runner",
+        "runner_name",
+        "runner_labels"
+      ],
       "properties": {
-        "backend": { "type": "string", "enum": ["mlx", "cuda"] },
-        "sceneworks_sha": { "type": "string", "pattern": "^[0-9a-f]{40}$" },
-        "inference_sha": { "type": "string", "pattern": "^[0-9a-f]{40}$" },
-        "expected_runner": { "type": "string" },
-        "runner_name": { "type": ["string", "null"] },
-        "runner_labels": { "type": "array", "items": { "type": "string" } }
+        "backend": {
+          "type": "string",
+          "enum": [
+            "mlx",
+            "cuda"
+          ]
+        },
+        "sceneworks_sha": {
+          "type": "string",
+          "pattern": "^[0-9a-f]{40}$"
+        },
+        "inference_sha": {
+          "type": "string",
+          "pattern": "^[0-9a-f]{40}$"
+        },
+        "expected_runner": {
+          "type": "string"
+        },
+        "runner_name": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "runner_labels": {
+          "type": "array",
+          "items": {
+            "type": "string"
+          }
+        }
       }
     },
-    "started_at": { "type": "string" },
-    "personal_media_policy": { "type": "string" },
+    "started_at": {
+      "type": "string"
+    },
+    "personal_media_policy": {
+      "type": "string"
+    },
     "cases": {
       "type": "array",
       "items": {
         "type": "object",
-        "required": ["id", "at", "kind", "required", "status"],
+        "required": [
+          "id",
+          "at",
+          "kind",
+          "required",
+          "status"
+        ],
         "properties": {
-          "id": { "type": "string" },
-          "at": { "type": "string", "enum": ["AT1", "AT2", "AT3", "AT4"] },
-          "kind": { "type": "string", "enum": ["setup", "create", "lifecycle", "render", "exchange", "import", "refusal", "comfy-reference"] },
-          "required": { "type": "boolean" },
-          "status": { "type": "string", "enum": ["pending", "passed", "failed", "not_run"] },
-          "reason": { "type": "string" },
-          "gate": { "type": "string" }
+          "id": {
+            "type": "string",
+            "pattern": "^[a-z0-9_.-]+$"
+          },
+          "at": {
+            "type": "string",
+            "enum": [
+              "AT1",
+              "AT2",
+              "AT3",
+              "AT4"
+            ]
+          },
+          "kind": {
+            "type": "string",
+            "enum": [
+              "setup",
+              "create",
+              "lifecycle",
+              "render",
+              "exchange",
+              "import",
+              "refusal",
+              "curves",
+              "settings",
+              "comfy-extract",
+              "comfy-render"
+            ]
+          },
+          "required": {
+            "type": "boolean"
+          },
+          "status": {
+            "type": "string",
+            "enum": [
+              "pending",
+              "passed",
+              "failed",
+              "not_run"
+            ]
+          },
+          "reason": {
+            "type": "string"
+          },
+          "gate": {
+            "type": "string"
+          }
         }
       }
+    },
+    "subjects": {
+      "type": "array",
+      "items": {
+        "type": "string",
+        "pattern": "^subject_[a-z]$"
+      }
+    },
+    "gate_rules": {
+      "type": "object",
+      "required": [
+        "identity",
+        "leakage",
+        "dominant",
+        "comfy",
+        "threshold_source",
+        "thresholds"
+      ]
     }
   }
 }

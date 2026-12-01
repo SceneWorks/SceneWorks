@@ -4,17 +4,26 @@
 //
 // The plan is one ordered list of cases per backend. Every case names the feature acceptance test
 // it evidences (AT1..AT4), the production API request it makes (with `{"$cap": "<name>.<path>"}`
-// references to values earlier cases captured) and what it records.
-// scripts/h3-refmod-terminal.mjs executes it; `--preflight` validates it without loading a model.
+// references to values earlier cases captured), the gate its outcome is held to, and what it
+// records. scripts/h3-refmod-terminal.mjs executes it; `preflight` validates it without a model.
+//
+// PRIVACY: the selection manifest's person keys are personal. They are mapped, in sorted order, to
+// the pseudonyms `subject_a`, `subject_b`, … here, and only the pseudonyms appear in case ids,
+// dataset names, score keys, receipts and summaries. The real keys and every asset path stay in
+// memory on the runner (needed only to read the files) and never reach an output.
 import assert from "node:assert/strict";
 import { readFile } from "node:fs/promises";
 import path from "node:path";
 import { sha256 } from "./lib/file-sha256.mjs";
 
-export const PLAN_ID = "sw-f281-refmod-terminal-v1";
+export const PLAN_ID = "sw-f281-refmod-terminal-v2";
 export const BACKENDS = Object.freeze({
-  mlx: { labels: ["self-hosted", "macOS", "ARM64", "real-weights", "rw-mage"], requestedGpu: "mlx", runners: ["nax-macos", "nax-macos-2"] },
-  cuda: { labels: ["self-hosted", "windows", "cuda", "real-weights"], requestedGpu: "0", runners: null },
+  // Both Macs carry every rw-* label; `signing` is unique to nax-macos, so pinning that Mac adds it.
+  // Any other MLX request accepts either Mac and records which one ran.
+  mlx: { labels: ["self-hosted", "macOS", "ARM64", "real-weights", "rw-mage"], pinLabels: { "nax-macos": "signing" }, requestedGpu: "mlx" },
+  // Each approved CUDA listener carries its own name as a label; the card is bound by UUID, so the
+  // product sees exactly one device, `0`.
+  cuda: { labels: ["self-hosted", "windows", "cuda", "real-weights"], requestedGpu: "0" },
 });
 export const BASE_MODEL = "minimax_h3";
 export const REFERENCE_MODEL = "minimax_h3_ref";
@@ -27,6 +36,30 @@ export const COMMUNITY = Object.freeze({
 });
 // Render defaults: the smallest legal MiniMax-H3 clip (124 frames at 24 fps) at a 16:9 canvas.
 export const DEFAULT_RENDER = Object.freeze({ width: 768, height: 432, fps: 24, duration: 124 / 24, steps: 30, seed: 6062 });
+// Gate thresholds. All face numbers are ArcFace cosine similarities from SceneWorks' own
+// face-likeness compare job (crates/sceneworks-worker/src/face_likeness_compare_jobs.rs).
+// They are INITIAL values chosen for this campaign (no prior real-weight measurement exists); every
+// run records the measured values next to them so the next campaign can re-derive them.
+export const DEFAULT_THRESHOLDS = Object.freeze({
+  // A RefMod render's identity score must beat the no-RefMod render of the same prompt and seed by
+  // at least this much (mean over first/middle/last frames), with a face detected in >= 2 frames.
+  identityMargin: 0.05,
+  // Two-character scene: each half's score for its own subject must exceed the other subject's by
+  // at least this much (a cross-subject leakage bound).
+  leakageMargin: 0.02,
+  // ComfyUI reference lane: |SceneWorks identity mean − reference identity mean| at most this.
+  comfyScoreTolerance: 0.15,
+  // Mean |Δ| (0..255, 64x36 decode) two renders may differ by and still count as the same render.
+  sameMax: 1.0,
+  // Mean |Δ| a conditioning change must move a render by.
+  contrastMin: 2.0,
+  // Extraction parity against upstream extract_mod.py (ComfyUI's VAE): peak-relative max |Δ| per mode.
+  // encode/pooled compare one VAE implementation against another at bf16 (house value 2e-2);
+  // refined adds 500 Adam steps on top, so its bound is a looser relative L2.
+  latentEncodePeakRel: 0.02,
+  latentPooledPeakRel: 0.02,
+  latentRefinedRelL2: 0.1,
+});
 export const ACCEPTANCE_TESTS = Object.freeze(["AT1", "AT2", "AT3", "AT4"]);
 export const PROMPTS = Object.freeze({
   single: "The person looks into the camera, turns slightly and smiles; soft window light, steady close-up.",
@@ -35,54 +68,62 @@ export const PROMPTS = Object.freeze({
 
 const SHA = /^[0-9a-f]{40}$/;
 const HEX64 = /^[0-9a-f]{64}$/;
+const UUID = /^GPU-[0-9a-fA-F]{8}(?:-[0-9a-fA-F]{4}){3}-[0-9a-fA-F]{12}$/;
 export const cap = (ref) => ({ $cap: ref });
+export const pseudonym = (index) => `subject_${String.fromCharCode(97 + index)}`;
 
-/** Read the selection manifest: {source_root, persons: {name: {creation, held_out}}, sha256: {file: hex}}. */
+/**
+ * Read the selection manifest ({source_root, persons: {key: {creation, held_out}}, sha256}) and
+ * pseudonymize it. The returned `subjects` are `subject_a`, `subject_b`, …; each entry keeps its
+ * `file` (relative, needed to read it) and a `label` (`subject_a creation[2]`) for every message.
+ */
 export function parseSelection(value) {
   assert.ok(value && typeof value === "object" && !Array.isArray(value), "selection manifest must be a JSON object");
   assert.ok(value.persons && typeof value.persons === "object", "selection.persons is required");
   assert.ok(value.sha256 && typeof value.sha256 === "object", "selection.sha256 is required");
-  const names = Object.keys(value.persons).sort();
-  assert.ok(names.length >= 2, "the campaign needs two persons (two-character scene, cross-subject leakage)");
+  const keys = Object.keys(value.persons).sort();
+  assert.ok(keys.length >= 2, "the campaign needs two persons (two-character scene, cross-subject leakage)");
+  const subjects = keys.map((_, i) => pseudonym(i));
   const persons = {};
-  for (const name of names) {
-    const list = (key) => {
-      const entries = value.persons[name]?.[key];
-      assert.ok(Array.isArray(entries) && entries.length > 0, `persons.${name}.${key} must be a nonempty list`);
-      return entries.map((entry) => {
+  keys.forEach((key, i) => {
+    const subject = subjects[i];
+    const list = (field, label) => {
+      const entries = value.persons[key]?.[field];
+      assert.ok(Array.isArray(entries) && entries.length > 0, `${subject}.${field} must be a nonempty list`);
+      return entries.map((entry, n) => {
         const file = typeof entry === "string" ? entry : entry?.file;
-        assert.ok(typeof file === "string" && file.length > 0, `persons.${name}.${key}[].file is required`);
-        assert.ok(!path.isAbsolute(file) && !/^[A-Za-z]:/.test(file) && !file.split(/[\\/]/).includes(".."), `${file}: must be relative inside the asset root`);
-        const sha256 = String(value.sha256[file] ?? "").toLowerCase();
-        assert.match(sha256, HEX64, `${file}: selection.sha256 has no digest for it`);
-        return { file, sha256 };
+        const tag = `${subject} ${label}[${n}]`;
+        assert.ok(typeof file === "string" && file.length > 0, `${tag}: file is required`);
+        assert.ok(!path.isAbsolute(file) && !/^[A-Za-z]:/.test(file) && !file.split(/[\\/]/).includes(".."), `${tag}: must be relative inside the asset root`);
+        const digest = String(value.sha256[file] ?? "").toLowerCase();
+        assert.match(digest, HEX64, `${tag}: selection.sha256 has no digest for it`);
+        return { file, sha256: digest, label: tag };
       });
     };
-    persons[name] = { creation: list("creation"), heldOut: list("held_out") };
-    assert.ok(persons[name].creation.length >= 3, `persons.${name}.creation needs at least three images`);
-    assert.ok(persons[name].heldOut.length >= 2, `persons.${name}.held_out needs two images (keyframes and scoring)`);
-  }
-  return { sourceRoot: value.source_root ?? null, persons, names };
+    persons[subject] = { creation: list("creation", "creation"), heldOut: list("held_out", "held_out") };
+    assert.ok(persons[subject].creation.length >= 3, `${subject}.creation needs at least three images`);
+    assert.ok(persons[subject].heldOut.length >= 2, `${subject}.held_out needs two images (keyframes/references and scoring)`);
+  });
+  return { persons, subjects };
 }
 
 /** Hash every selected file under `root`; refuse any absence or mismatch, before anything else runs. */
 export async function verifySelection(selection, root, { read = readFile } = {}) {
   assert.ok(root, "asset root is required: the campaign reads the operator's private copy and never fetches personal images");
-  const verified = [];
-  for (const name of selection.names) {
-    for (const entry of [...selection.persons[name].creation, ...selection.persons[name].heldOut]) {
+  let count = 0;
+  for (const subject of selection.subjects) {
+    for (const entry of [...selection.persons[subject].creation, ...selection.persons[subject].heldOut]) {
       let bytes;
-      try { bytes = await read(path.join(root, entry.file)); } catch (error) { throw new Error(`asset ${entry.file} is missing under the asset root (${error.code ?? error.message})`); }
-      const actual = sha256(bytes);
-      assert.equal(actual, entry.sha256, `asset ${entry.file}: sha256 ${actual} does not match the selection manifest`);
-      verified.push({ file: entry.file, sha256: actual, bytes: bytes.length });
+      try { bytes = await read(path.join(root, entry.file)); } catch (error) { throw new Error(`${entry.label} is missing under the asset root (${error.code ?? "unreadable"})`); }
+      assert.equal(sha256(bytes), entry.sha256, `${entry.label}: sha256 does not match the selection manifest`);
+      count += 1;
     }
   }
-  return verified;
+  return count;
 }
 
 /** Campaign options from the dispatch request, every default spelled out. */
-export function normalizeOptions(request = {}) {
+export function normalizeOptions(request = {}, backend = "mlx") {
   const lora = request.lora ?? null;
   const turbo = request.turbo ?? null;
   if (lora !== null) assert.ok(typeof lora.id === "string" && lora.id, "request.lora.id must name an installed MiniMax-H3 LoRA");
@@ -90,13 +131,14 @@ export function normalizeOptions(request = {}) {
   const render = { ...DEFAULT_RENDER, ...(request.render ?? {}) };
   for (const key of ["width", "height", "fps", "steps", "seed"]) assert.ok(Number.isInteger(render[key]) && render[key] > 0, `render.${key} must be a positive integer`);
   assert.ok(request.community_license_acknowledged === undefined || typeof request.community_license_acknowledged === "boolean", "community_license_acknowledged must be a boolean");
+  if (backend === "cuda") assert.match(String(request.cuda_uuid ?? ""), UUID, "request.cuda_uuid must name the card this campaign may use (nvidia-smi --query-gpu=uuid) — never the card in use for training");
+  const baseline = request.preexisting_baseline ?? null;
+  if (baseline !== null) assert.match(String(baseline.sha256 ?? ""), HEX64, "request.preexisting_baseline.sha256 must be the output digest the pre-feature build produced");
   return {
-    render,
-    lora,
-    turbo,
+    render, lora, turbo, cudaUuid: request.cuda_uuid ?? null,
     communityLicenseAcknowledged: request.community_license_acknowledged === true,
-    comfyReference: request.comfy_reference === true,
-    preexistingBaseline: request.preexisting_baseline ?? null,
+    preexistingBaseline: baseline,
+    thresholds: { ...DEFAULT_THRESHOLDS, ...(request.thresholds ?? {}) },
   };
 }
 
@@ -113,107 +155,140 @@ const recipe = (name, mode) => ({
 }[mode]);
 
 /**
- * The ordered case plan for one backend. Kinds: `setup`, `create` (Training Studio preview + job +
- * catalog entry), `lifecycle` (retain, delete originals, restart, batch recovery, cancel),
- * `render` (Video Studio compose + submit + output + face scores), `exchange`/`import`/`refusal`
- * (portable files), `comfy-reference` (the optional, separately dispatched reference lane).
- * A case with `required: false` is reported `not_run` with its `gate` (the input that enables it).
+ * The ordered case plan for one backend. Kinds: `setup`, `create`, `lifecycle`, `render`
+ * (compose + submit + output + gated face scores), `exchange`/`import`/`refusal`, `curves`,
+ * `settings`. A case with `required: false` is reported `not_run` with the `gate` input that
+ * enables it — never `passed`.
+ *
+ * Face gates (`face`): `identity` — face detected in >= 2 of 3 frames and the identity mean beats
+ * the `baseline` render (same prompt/seed, no RefMod) by `identityMargin`; `leakage` — in the
+ * two-character scene each half scores its own subject above the other by `leakageMargin`;
+ * `dominant:<subject>` — that subject scores above the other; `record` — scored, not gated.
  */
 export function buildCasePlan(backend, selection, options) {
   assert.ok(BACKENDS[backend], `backend must be mlx or cuda, got ${backend}`);
-  const opts = options ?? normalizeOptions();
-  const [a, b] = selection.names;
+  const opts = options ?? normalizeOptions({}, "mlx");
+  const [a, b] = selection.subjects;
   const cases = [];
   const add = (c) => { assert.ok(!cases.some((x) => x.id === c.id), `duplicate case ${c.id}`); cases.push({ backend, required: true, ...c }); };
+  const notRun = (c, gate, reason) => add({ ...c, required: false, gate, skipReason: reason });
 
   // AT1 — create through the Training Studio API path, retain, delete originals, restart, render.
   add({ id: "at1.setup", at: "AT1", kind: "setup" });
-  for (const person of [a, b]) {
-    add({ id: `at1.identity.${person}`, at: "AT1", kind: "create", person,
-      request: { inputs: [{ kind: "dataset", datasetId: cap(`dataset.${person}`) }], recipe: recipe(`sw6062 identity ${person}`, "identity"), requestedGpu: cap("env.requestedGpu"), scope: "project" },
-      expect: { mode: "encode", conceptType: "identity", maxTokens: 8192, shortEdge: 1024 } });
+  for (const subject of [a, b]) {
+    add({ id: `at1.identity.${subject}`, at: "AT1", kind: "create",
+      request: { inputs: [{ kind: "dataset", datasetId: cap(`dataset.${subject}`) }], recipe: recipe(`sw6062 identity ${subject}`, "identity"), requestedGpu: cap("env.requestedGpu"), scope: "project" },
+      expect: { mode: "encode" } });
   }
   for (const mode of ["pooled", "refined"]) {
-    add({ id: `at1.mixed.${mode}`, at: "AT1", kind: "create", person: a,
+    add({ id: `at1.mixed.${mode}`, at: "AT1", kind: "create",
       request: { inputs: [{ kind: "asset", assetId: cap(`asset.${a}.creation.0`) }, { kind: "asset", assetId: cap("asset.media.video") }, { kind: "asset", assetId: cap("asset.media.gif") }],
         mask: { kind: "perSource", assetIds: [cap("asset.media.mask_image"), cap("asset.media.mask_video"), cap("asset.media.mask_gif")] },
         recipe: recipe(`sw6062 mixed ${mode}`, mode), requestedGpu: cap("env.requestedGpu"), scope: "project" },
-      expect: { mode: "training", kind: "video" } });
+      expect: { mode: "training" } });
+  }
+  // Unmasked twins on the inputs upstream extract_mod.py can take (two stills + the clip), so the
+  // ComfyUI lane can compare SceneWorks' extraction with upstream's own (AT2 numeric parity).
+  for (const mode of ["identity", "pooled", "refined"]) {
+    add({ id: `at2.numeric.${mode}`, at: "AT2", kind: "create",
+      request: { inputs: [{ kind: "asset", assetId: cap(`asset.${a}.creation.0`) }, { kind: "asset", assetId: cap(`asset.${a}.creation.1`) }, { kind: "asset", assetId: cap("asset.media.video") }],
+        recipe: recipe(`sw6062 numeric ${mode}`, mode), requestedGpu: cap("env.requestedGpu"), scope: "project" },
+      expect: { mode: mode === "identity" ? "encode" : "training" } });
   }
   const created = [`at1.identity.${a}`, `at1.identity.${b}`, "at1.mixed.pooled", "at1.mixed.refined"];
   add({ id: "at1.retain", at: "AT1", kind: "lifecycle", op: "retain", refmods: created });
   add({ id: "at1.delete-originals", at: "AT1", kind: "lifecycle", op: "delete-originals" });
   add({ id: "at1.restart", at: "AT1", kind: "lifecycle", op: "restart", refmods: created });
   const A = `at1.identity.${a}.refModId`, B = `at1.identity.${b}.refModId`, mixed = "at1.mixed.refined.refModId", pooled = "at1.mixed.pooled.refModId";
-  add({ id: "at1.render.identity", at: "AT1", kind: "render", score: [a], leakage: [b], request: video(opts, { model: BASE_MODEL, mode: "text_to_video", refModIds: [refmod(A)] }) });
-  add({ id: "at1.render.mixed", at: "AT1", kind: "render", score: [a], request: video(opts, { model: REFERENCE_MODEL, mode: "reference_to_video", refModIds: [refmod(mixed), refmod(pooled, 0.6)] }) });
+  const base = (id, body, extra = {}) => add({ id, at: "AT3", kind: "render", score: [a], face: "identity", baseline: "at3.base.text-only", ...extra, request: video(opts, { model: BASE_MODEL, mode: "text_to_video", ...body }) });
+  const ref = (id, body, extra = {}) => add({ id, at: "AT3", kind: "render", score: [a], face: "identity", baseline: "at3.reference.text-only", ...extra, request: video(opts, { model: REFERENCE_MODEL, mode: "reference_to_video", ...body }) });
+  // The no-RefMod baselines every identity gate is measured against (same prompt and seed).
+  base("at3.base.text-only", {}, { at: "AT1", face: "record", baseline: undefined });
+  ref("at3.reference.text-only", {}, { at: "AT1", face: "record", baseline: undefined });
+  base("at1.render.identity", { refModIds: [refmod(A)] }, { at: "AT1" });
+  ref("at1.render.mixed", { refModIds: [refmod(mixed), refmod(pooled, 0.6)] }, { at: "AT1" });
 
   // AT2 (app half) — export both provenance modes, upstream load/save on the runner (the files are
   // derived from personal images and never leave it), re-import; legacy fixtures; community files.
-  add({ id: "at2.export", at: "AT2", kind: "exchange", op: "export", refmods: [`at1.identity.${a}`, `at1.identity.${b}`, "at1.mixed.refined"] });
+  const exported = [`at1.identity.${a}`, `at1.identity.${b}`, "at1.mixed.refined", "at2.numeric.identity", "at2.numeric.pooled", "at2.numeric.refined"];
+  add({ id: "at2.export", at: "AT2", kind: "exchange", op: "export", refmods: exported });
   add({ id: "at2.upstream-resave", at: "AT2", kind: "exchange", op: "upstream-resave" });
   add({ id: "at2.reimport", at: "AT2", kind: "exchange", op: "reimport" });
   add({ id: "at2.legacy", at: "AT2", kind: "import", op: "legacy-fixtures" });
-  add({ id: "at2.community", at: "AT2", kind: "import", op: "community",
-    required: opts.communityLicenseAcknowledged, gate: "community_license_acknowledged",
-    ...(opts.communityLicenseAcknowledged ? {} : { skipReason: "the malcolmrey/minimaxh3 licence was not acknowledged for this dispatch" }),
+  const community = { id: "at2.community", at: "AT2", kind: "import", op: "community",
     request: { sources: [{ repo: COMMUNITY.repo, revision: COMMUNITY.revision, files: [...COMMUNITY.refmods, ...COMMUNITY.refused] }], scope: "project", projectId: cap("project.id"), licenseAcknowledged: true },
-    expect: { imported: COMMUNITY.refmods, refused: COMMUNITY.refused } });
+    expect: { imported: COMMUNITY.refmods, refused: COMMUNITY.refused } };
+  if (opts.communityLicenseAcknowledged) add(community);
+  else notRun(community, "community_license_acknowledged", "the malcolmrey/minimaxh3 licence was not acknowledged for this dispatch");
 
-  // AT3 — the coverage inventory, every render seeded, recorded and face-scored.
-  const base = (id, body, extra = {}) => add({ id, at: "AT3", kind: "render", score: [a], leakage: [b], ...extra, request: video(opts, { model: BASE_MODEL, mode: "text_to_video", ...body }) });
-  const ref = (id, body, extra = {}) => add({ id, at: "AT3", kind: "render", score: [a], leakage: [b], ...extra, request: video(opts, { model: REFERENCE_MODEL, mode: "reference_to_video", ...body }) });
-  const gated = (id, gate, reason) => add({ id, at: "AT3", kind: "render", required: false, gate, skipReason: reason });
-  base("at3.base.text-only", {});
+  // AT3 — the coverage inventory, every render seeded, recorded and face-gated.
   base("at3.base.text-refmod", { refModIds: [refmod(A)] }, { contrastWith: "at3.base.text-only" });
-  base("at3.base.keyframes-refmod", { mode: "first_last_frame", sourceAssetId: cap(`asset.${a}.heldOut.0`), lastFrameAssetId: cap(`asset.${a}.heldOut.1`), refModIds: [refmod(A)] });
+  base("at3.base.image-to-video-refmod", { mode: "image_to_video", sourceAssetId: cap(`asset.${a}.heldOut.0`), refModIds: [refmod(A)] });
+  base("at3.base.keyframes-refmod", { mode: "first_last_frame", sourceAssetId: cap(`asset.${a}.heldOut.0`), lastFrameAssetId: cap(`asset.${a}.heldOut.1`), refModIds: [refmod(A)] }, { face: "record" });
   base("at3.base.continuation-trim-refmod", { mode: "extend_clip", sourceClipAssetId: cap("asset.media.video"), advanced: { steps: opts.render.steps, motionAnchorFrames: 22, trimOverlap: true }, refModIds: [refmod(A)] });
   if (opts.lora) base("at3.base.lora-refmod", { loras: [{ id: opts.lora.id, strength: opts.lora.strength ?? 1 }], refModIds: [refmod(A)] });
-  else gated("at3.base.lora-refmod", "request.lora", "no installed MiniMax-H3 LoRA was named (request.lora)");
+  else notRun({ id: "at3.base.lora-refmod", at: "AT3", kind: "render" }, "request.lora", "no installed MiniMax-H3 LoRA was named (request.lora)");
   ref("at3.reference.refmods-alone", { refModIds: [refmod(A), refmod(mixed, 0.5)] });
-  ref("at3.reference.ref2va-refmod", { referenceAssetIds: [cap(`asset.${a}.heldOut.0`)], sourceClipAssetIds: [cap("asset.media.video")], referenceAudioAssetIds: [cap("asset.media.audio")], refModIds: [refmod(A)] });
+  ref("at3.reference.ref2va-refmod", { referenceAssetIds: [cap(`asset.${a}.heldOut.0`)], sourceClipAssetIds: [cap("asset.media.video")], referenceAudioAssetIds: [cap("asset.media.audio")], refModIds: [refmod(A)] }, { face: "record" });
+  ref("at3.reference.audio-refmod-only", { referenceAudioAssetIds: [cap("asset.media.audio")], refModIds: [refmod(A)] });
   if (opts.turbo) ref("at3.reference.turbo-refmod", { loras: [{ id: opts.turbo.id, strength: 1 }], advanced: { steps: opts.turbo.steps }, refModIds: [refmod(A)] });
-  else gated("at3.reference.turbo-refmod", "request.turbo", "no installed Ref2VA turbo adapter was named (request.turbo)");
-  base("at3.control.zero-strength", { refModIds: [refmod(A, 0)] }, { sameAs: "at3.base.text-only" });
-  base("at3.control.disabled", {}, { sameAs: "at3.control.zero-strength" });
-  base("at3.control.fractional", { refModIds: [refmod(A, 0.5)] }, { contrastWith: "at3.base.text-refmod" });
+  else notRun({ id: "at3.reference.turbo-refmod", at: "AT3", kind: "render" }, "request.turbo", "no installed Ref2VA turbo adapter was named (request.turbo)");
+  base("at3.control.zero-strength", { refModIds: [refmod(A, 0)] }, { sameAs: "at3.base.text-only", face: "record" });
+  base("at3.control.disabled", {}, { sameAs: "at3.control.zero-strength", face: "record" });
+  base("at3.control.fractional", { refModIds: [refmod(A, 0.5)] }, { contrastWith: "at3.base.text-refmod", face: "record" });
+  base("at3.control.retention", { refModIds: [refmod(A)], refModComposition: { retention: 0.4 } }, { contrastWith: "at3.base.text-refmod", face: "record" });
+  base("at3.control.retention-preset", { refModIds: [refmod(A)], refModComposition: { retention: "attribute_transfer" } }, { sameAs: "at3.control.retention", face: "record" });
   base("at3.control.copies", { refModIds: [refmod(A, 1, { copies: 3 })] }, { contrastWith: "at3.base.text-refmod" });
-  for (const [side, value] of [["a", 0.6], ["b", -0.6]]) {
-    add({ id: `at3.control.axis-${side}`, at: "AT3", kind: "render", score: [a, b],
+  // Positive axis values select side b (subject_b), negative side a (the composition fixture rule).
+  for (const [tag, value, dominant] of [["positive", 0.6, b], ["negative", -0.6, a]]) {
+    add({ id: `at3.control.axis-${tag}`, at: "AT3", kind: "render", score: [a, b], face: `dominant:${dominant}`,
       request: video(opts, { model: BASE_MODEL, mode: "text_to_video", refModIds: [refmod(A, 1, { axis: { axis: "who", side: "a" } }), refmod(B, 1, { axis: { axis: "who", side: "b" } })], refModComposition: { axes: [{ id: "who", value }] } }) });
   }
-  add({ id: "at3.control.scramble", at: "AT3", kind: "render", score: [a, b], request: video(opts, { model: BASE_MODEL, mode: "text_to_video", refModIds: [refmod(A, 1, { copies: 2 }), refmod(B)], refModComposition: { scrambleSeed: 42 } }) });
-  base("at3.control.frame-curve", { refModIds: [refmod(mixed, 1, { frameCurve: { type: "envelope", direction: "concept_at_start", shape: "linear", value: 1 } })] });
-  base("at3.control.step-curve", { refModIds: [refmod(A)], refModComposition: { stepCurve: { direction: "concept_at_end", shape: "linear", value: 1 } } });
-  base("at3.control.legacy-curve-preset", { refModIds: [refmod(mixed, 1, { frameCurve: cap("curve.fade_in") })] }, { curveImport: { legacyName: "fade_in" } });
-  add({ id: "at3.two-character", at: "AT3", kind: "render", score: [a, b], request: video(opts, { model: BASE_MODEL, mode: "text_to_video", prompt: PROMPTS.two, refModIds: [refmod(A), refmod(B)] }) });
+  add({ id: "at3.control.scramble", at: "AT3", kind: "render", score: [a, b], face: "record", request: video(opts, { model: BASE_MODEL, mode: "text_to_video", refModIds: [refmod(A, 1, { copies: 2 }), refmod(B)], refModComposition: { scrambleSeed: 42 } }) });
+  base("at3.control.frame-curve-envelope", { refModIds: [refmod(mixed, 1, { frameCurve: { type: "envelope", direction: "concept_at_start", shape: "linear", value: 1 } })] }, { face: "record" });
+  base("at3.control.frame-curve-control-points", { refModIds: [refmod(mixed, 1, { frameCurve: { type: "controlPoints", points: [[0, 0.2], [0.5, 1], [1, 0.2]] } })] }, { face: "record" });
+  base("at3.control.frame-curve-per-frame", { refModIds: [refmod(mixed, 1, { frameCurve: cap("curve.perFrame") })] }, { face: "record", perFrameOf: "at1.mixed.refined" });
+  base("at3.control.step-curve", { refModIds: [refmod(A)], refModComposition: { stepCurve: { direction: "concept_at_end", shape: "linear", value: 1 } } }, { face: "record" });
+  base("at3.control.legacy-curve-preset", { refModIds: [refmod(mixed, 1, { frameCurve: cap("curve.fade_in") })] }, { face: "record", curveImport: { legacyName: "fade_in" } });
+  add({ id: "at3.curves.presets", at: "AT3", kind: "curves", refmod: mixed });
+  add({ id: "at3.settings.preset-and-replay", at: "AT3", kind: "settings", of: "at3.control.retention" });
+  add({ id: "at3.two-character.none", at: "AT3", kind: "render", score: [a, b], face: "record", regions: true, request: video(opts, { model: BASE_MODEL, mode: "text_to_video", prompt: PROMPTS.two }) });
+  add({ id: "at3.two-character", at: "AT3", kind: "render", score: [a, b], face: "leakage", regions: true, request: video(opts, { model: BASE_MODEL, mode: "text_to_video", prompt: PROMPTS.two, refModIds: [refmod(A), refmod(B)] }) });
   base("at3.determinism.repeat", { refModIds: [refmod(A)] }, { sameAs: "at3.base.text-refmod" });
 
   // AT4 — recovery, cancellation, refusals, conditioning isolation, the unchanged pre-existing case.
   add({ id: "at4.batch-recovery", at: "AT4", kind: "lifecycle", op: "batch-kill-worker",
-    request: { items: [{ datasetId: cap(`dataset.${a}`), name: "sw6062 batch a" }, { datasetId: cap(`dataset.${b}`), name: "sw6062 batch b" }, { datasetId: cap(`dataset.${a}`), name: "sw6062 batch a2" }], recipe: recipe("sw6062 batch", "identity"), requestedGpu: cap("env.requestedGpu"), scope: "project" } });
+    request: { items: [{ datasetId: cap(`dataset.${a}`), name: "sw6062 batch 1" }, { datasetId: cap(`dataset.${b}`), name: "sw6062 batch 2" }, { datasetId: cap(`dataset.${a}`), name: "sw6062 batch 3" }], recipe: recipe("sw6062 batch", "identity"), requestedGpu: cap("env.requestedGpu"), scope: "project" } });
   add({ id: "at4.cancel-before-publication", at: "AT4", kind: "lifecycle", op: "cancel-create",
     request: { inputs: [{ kind: "dataset", datasetId: cap(`dataset.${b}`) }], recipe: recipe("sw6062 cancel", "refined"), requestedGpu: cap("env.requestedGpu"), scope: "project" } });
   add({ id: "at4.malformed", at: "AT4", kind: "refusal", op: "malformed-imports" });
   add({ id: "at4.token-overflow", at: "AT4", kind: "refusal", op: "token-overflow", request: video(opts, { model: BASE_MODEL, mode: "text_to_video", refModIds: [refmod(A, 1, { copies: 10 }), refmod(B, 1, { copies: 10 })] }) });
-  add({ id: "at4.sequential.with", at: "AT4", kind: "render", score: [a], request: video(opts, { model: BASE_MODEL, mode: "text_to_video", refModIds: [refmod(A)] }) });
-  add({ id: "at4.sequential.without", at: "AT4", kind: "render", sameAs: "at3.base.text-only", request: video(opts, { model: BASE_MODEL, mode: "text_to_video" }) });
-  if (opts.lora) add({ id: "at4.preexisting-ref-lora", at: "AT4", kind: "render", score: [a], baseline: opts.preexistingBaseline, request: video(opts, { model: REFERENCE_MODEL, mode: "reference_to_video", referenceAssetIds: [cap(`asset.${a}.heldOut.0`)], loras: [{ id: opts.lora.id, strength: opts.lora.strength ?? 1 }] }) });
-  else add({ id: "at4.preexisting-ref-lora", at: "AT4", kind: "render", required: false, gate: "request.lora", skipReason: "no installed MiniMax-H3 LoRA was named (request.lora)" });
+  base("at4.sequential.with", { refModIds: [refmod(A)] }, { at: "AT4" });
+  base("at4.sequential.without", {}, { at: "AT4", sameAs: "at3.base.text-only", face: "record" });
+  const preexisting = { id: "at4.preexisting-ref-lora", at: "AT4", kind: "render", score: [a], face: "record",
+    request: opts.lora ? video(opts, { model: REFERENCE_MODEL, mode: "reference_to_video", referenceAssetIds: [cap(`asset.${a}.heldOut.0`)], loras: [{ id: opts.lora.id, strength: opts.lora.strength ?? 1 }] }) : undefined,
+    baselineSha256: opts.preexistingBaseline?.sha256 };
+  if (opts.lora && opts.preexistingBaseline) add(preexisting);
+  else notRun(preexisting, opts.lora ? "request.preexisting_baseline" : "request.lora", opts.lora ? "no pre-feature output digest was given to compare against (request.preexisting_baseline)" : "no installed MiniMax-H3 LoRA was named (request.lora)");
 
-  return { planId: PLAN_ID, backend, persons: [a, b], options: opts, cases };
+  return { planId: PLAN_ID, backend, subjects: [a, b], options: opts, cases };
 }
 
-/** The optional ComfyUI reference lane's cases: the same seeded settings rendered by upstream. */
+/**
+ * The optional ComfyUI reference lane (CUDA, dispatched separately after the campaign on the same
+ * runner): numeric extraction parity against upstream extract_mod.py on the AT2 numeric inputs, and
+ * the same seeded renders through the reference workflow, face-scored against the campaign's own.
+ */
 export function buildComfyPlan(backend, selection, options) {
   const plan = buildCasePlan(backend, selection, options);
-  const of = ["at3.base.text-refmod", "at3.two-character"];
-  const setup = plan.cases.find((c) => c.id === "at1.setup");
-  const comfy = plan.cases.filter((c) => of.includes(c.id)).map((c) => ({ ...c, id: `comfy.${c.id}`, kind: "comfy-reference", of: c.id, required: true,
-    // The upstream render reads the campaign's provenance-stripped exports by file, in request order.
-    refmodFiles: c.request.refModIds.map((r) => `app_${r.id.$cap.replace(/\.refModId$/, "").replace(/[^a-z0-9]/gi, "_")}_strip.safetensors`),
-    request: { ...c.request, refModIds: undefined } }));
-  return { ...plan, cases: [setup, ...comfy] };
+  const cases = [];
+  for (const mode of ["identity", "pooled", "refined"]) cases.push({ id: `comfy.extract.${mode}`, at: "AT2", kind: "comfy-extract", of: `at2.numeric.${mode}`, mode, required: true, backend });
+  for (const id of ["at3.base.text-refmod", "at3.two-character"]) {
+    const c = plan.cases.find((x) => x.id === id);
+    cases.push({ ...c, id: `comfy.${id}`, kind: "comfy-render", of: id, required: true,
+      refmodFiles: c.request.refModIds.map((r) => `app_${r.id.$cap.replace(/\.refModId$/, "").replace(/[^a-z0-9]/gi, "_")}_strip.safetensors`) });
+  }
+  return { ...plan, cases };
 }
 
 /** Structural checks the preflight runs on a built plan. */
@@ -223,7 +298,11 @@ export function validatePlan(plan) {
     assert.ok(!ids.has(c.id), `duplicate case ${c.id}`); ids.add(c.id);
     assert.ok(ACCEPTANCE_TESTS.includes(c.at), `${c.id}: unknown acceptance test ${c.at}`);
     if (c.required === false) assert.ok(c.gate, `${c.id}: an optional case must name the input that enables it`);
-    if (c.kind === "render" && c.required !== false) assert.ok(c.request?.model && c.request?.mode, `${c.id}: render without a model/mode`);
+    if (c.kind === "render" && c.required !== false) {
+      assert.ok(c.request?.model && c.request?.mode, `${c.id}: render without a model/mode`);
+      assert.ok(c.face, `${c.id}: render without a face gate`);
+      if (c.face === "identity") assert.ok(c.baseline, `${c.id}: identity gate without a no-RefMod baseline`);
+    }
   }
   for (const at of ACCEPTANCE_TESTS) assert.ok(plan.cases.some((c) => c.at === at && c.required !== false), `${at} has no required case`);
   const setup = new Set(["project", "env", "dataset", "asset", "curve"]);
@@ -239,8 +318,13 @@ export function validatePlan(plan) {
     }
     Object.values(value).forEach((v) => walk(v, c));
   };
-  for (const c of plan.cases) { walk(c.request, c); seen.add(c.id); }
-  for (const c of plan.cases) for (const key of ["sameAs", "contrastWith"]) if (c[key]) assert.ok(ids.has(c[key]) && plan.cases.findIndex((x) => x.id === c[key]) < plan.cases.indexOf(c), `${c.id}: ${key} ${c[key]} is not an earlier case`);
+  const index = (id) => plan.cases.findIndex((x) => x.id === id);
+  for (const c of plan.cases) {
+    walk(c.request, c); seen.add(c.id);
+    for (const key of ["sameAs", "contrastWith", "baseline", "of", "perFrameOf"]) {
+      if (c[key] && !c.kind.startsWith("comfy")) assert.ok(index(c[key]) >= 0 && index(c[key]) < index(c.id), `${c.id}: ${key} ${c[key]} is not an earlier case`);
+    }
+  }
   return { cases: plan.cases.length, required: plan.cases.filter((c) => c.required !== false).length, notRun: plan.cases.filter((c) => c.required === false).map((c) => c.id) };
 }
 
@@ -249,9 +333,13 @@ export function validateDispatch({ sceneworksSha, inferenceSha, backend, expecte
   assert.match(sceneworksSha ?? "", SHA, "sceneworks_sha must be a 40-hex commit");
   assert.match(inferenceSha ?? "", SHA, "inference_sha must be a 40-hex commit");
   assert.ok(BACKENDS[backend], "backend must be mlx or cuda");
-  assert.ok(typeof expectedRunner === "string" && expectedRunner, "expected_runner is required");
-  if (BACKENDS[backend].runners) assert.ok(BACKENDS[backend].runners.includes(expectedRunner), `MLX expected_runner must be one of ${BACKENDS[backend].runners.join(", ")}`);
-  if (runnerName) assert.equal(runnerName, expectedRunner, "this job landed on a runner other than expected_runner");
+  assert.ok(typeof expectedRunner === "string" && expectedRunner, "expected_runner is required (MLX: nax-macos, or any)");
+  // Assert the landed runner only where a unique label pins it: a named CUDA listener, or the Mac
+  // whose unique label routes it. An unpinned MLX request accepts either Mac and records which ran.
+  const pinned = backend === "cuda" || Boolean(BACKENDS.mlx.pinLabels[expectedRunner]);
+  if (backend === "mlx") assert.ok(expectedRunner === "any" || pinned, `MLX expected_runner must be "any" or one of ${Object.keys(BACKENDS.mlx.pinLabels).join(", ")} (a Mac with a unique label)`);
+  if (pinned && runnerName) assert.equal(runnerName, expectedRunner, "this job landed on a runner other than expected_runner");
+  return { pinned };
 }
 
 /** Every inference git dependency and lock entry must resolve the dispatched inference SHA. */
@@ -285,10 +373,19 @@ export function validateSchema(schema, value, at = "$") {
 /** The receipt every run (preflight or campaign) starts from. */
 export function receiptSkeleton({ phase, backend, sceneworksSha, inferenceSha, expectedRunner, runnerName, plan }) {
   return {
-    schema_version: 1, kind: "h3_refmod_terminal", plan_id: PLAN_ID, phase, status: "running",
+    schema_version: 2, kind: "h3_refmod_terminal", plan_id: PLAN_ID, phase, status: "running",
     identity: { backend, sceneworks_sha: sceneworksSha, inference_sha: inferenceSha, expected_runner: expectedRunner, runner_name: runnerName ?? null, runner_labels: BACKENDS[backend]?.labels ?? [] },
+    subjects: plan.subjects,
     started_at: new Date().toISOString(),
-    personal_media_policy: "selection images and every artifact derived from them stay on the runner; the uploaded evidence carries hashes, settings, ids and scores only",
+    personal_media_policy: "person keys are pseudonymized (subject_a, subject_b); the selection images and every artifact derived from them stay on the runner; the uploaded evidence carries hashes, settings, ids and scores only",
+    gate_rules: {
+      identity: "face detected in >= 2 of first/middle/last frames AND mean identity score − the no-RefMod baseline render's (same prompt/seed) >= thresholds.identityMargin",
+      leakage: "two-character scene: left half scores subject_a above subject_b and right half subject_b above subject_a, each by >= thresholds.leakageMargin",
+      dominant: "the named subject's mean score exceeds the other's",
+      comfy: "|SceneWorks identity mean − ComfyUI reference identity mean| <= thresholds.comfyScoreTolerance",
+      threshold_source: "initial campaign values (DEFAULT_THRESHOLDS in scripts/h3-refmod-terminal-plan.mjs) or the dispatch request's thresholds; measured values are recorded beside them",
+      thresholds: plan.options.thresholds,
+    },
     cases: plan.cases.map((c) => ({ id: c.id, at: c.at, kind: c.kind, required: c.required !== false, status: c.required === false ? "not_run" : "pending", ...(c.skipReason ? { reason: c.skipReason } : {}), ...(c.gate ? { gate: c.gate } : {}) })),
   };
 }
@@ -303,6 +400,33 @@ export function resolveCaptures(value, captures) {
     return found;
   }
   return Object.fromEntries(Object.entries(value).map(([k, v]) => [k, resolveCaptures(v, captures)]));
+}
+
+/** Hold a render's face scores to its gate. Returns {gate, passed, detail}. */
+export function faceVerdict(c, scores, baselineScores, thresholds) {
+  const mean = (subject, s = scores) => s?.[subject]?.mean ?? null;
+  if (!c.face || c.face === "record") return { gate: "record", passed: true, detail: "scored, not gated" };
+  if (c.face === "identity") {
+    const [subject] = c.score;
+    const detected = Object.values(scores?.[subject]?.frames ?? {}).filter((f) => f.detected).length;
+    const now = mean(subject), before = mean(subject, baselineScores);
+    const margin = now !== null && before !== null ? now - before : null;
+    const passed = detected >= 2 && margin !== null && margin >= thresholds.identityMargin;
+    return { gate: "identity", passed, detail: { detected_frames: detected, score: now, baseline_score: before, margin, required_margin: thresholds.identityMargin } };
+  }
+  if (c.face === "leakage") {
+    const [a, b] = c.score;
+    const left = scores?.regions?.left ?? {}, right = scores?.regions?.right ?? {};
+    const own = [(left[a] ?? -1) - (left[b] ?? 1), (right[b] ?? -1) - (right[a] ?? 1)];
+    const passed = own.every((d) => d >= thresholds.leakageMargin);
+    return { gate: "leakage", passed, detail: { left, right, own_minus_other: own, required_margin: thresholds.leakageMargin } };
+  }
+  if (c.face.startsWith("dominant:")) {
+    const winner = c.face.slice("dominant:".length), loser = c.score.find((s) => s !== winner);
+    const passed = mean(winner) !== null && mean(loser) !== null && mean(winner) > mean(loser);
+    return { gate: c.face, passed, detail: { [winner]: mean(winner), [loser]: mean(loser) } };
+  }
+  throw new Error(`${c.id}: unknown face gate ${c.face}`);
 }
 
 /** The final verdict: every required case passed; optional cases are reported, never counted. */
