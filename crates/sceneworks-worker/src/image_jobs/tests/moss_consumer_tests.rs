@@ -51,14 +51,8 @@ pub(super) fn validate_native_moss_request(
     variant: MossImageVariant,
     request: &GenerationRequest,
 ) -> gen_core::Result<()> {
-    #[cfg(not(target_os = "macos"))]
-    use runtime_cuda::providers::moss_image as provider;
-    #[cfg(target_os = "macos")]
-    use runtime_macos::providers::moss_image as provider;
-    let descriptor = match variant {
-        MossImageVariant::Base => provider::descriptor_base(),
-        MossImageVariant::Sft => provider::descriptor_sft(),
-    };
+    let descriptor = crate::inference_runtime::media_descriptor(variant.provider_id())
+        .expect("MOSS provider is registered in the native catalog");
     descriptor
         .capabilities
         .validate_request(descriptor.id, request)
