@@ -1600,6 +1600,10 @@ pub(super) struct VideoGenInput {
     /// MiniMax-H3's image-reference resize policy (`advanced.referenceImageResizeMode`, sc-26691).
     /// `None` ⇒ the engine's own default (`match`); set only by the MiniMax-H3 arms.
     pub(super) reference_image_resize_mode: Option<gen_core::ReferenceImageResizeMode>,
+    /// MiniMax-H3's explicit video checkpoint (SW-6060), set from the selected catalog entry
+    /// (`minimax_h3` -> Base, `minimax_h3_ref` -> Reference) so the engine no longer derives it from
+    /// the conditioning. `None` for every other family and for imported checkpoints.
+    pub(super) h3_checkpoint: Option<gen_core::H3Checkpoint>,
     /// Stage the tier's alternate diffusion decoder instead of the default Conv VAE.
     pub(super) use_diffusion_decoder: bool,
     pub(super) steps: Option<u32>,
@@ -1736,6 +1740,7 @@ impl Default for VideoGenInput {
             temporal_upsample_rounds: None,
             reference_image_short_edge: None,
             reference_image_resize_mode: None,
+            h3_checkpoint: None,
             use_diffusion_decoder: false,
             steps: None,
             guidance: None,
@@ -2452,6 +2457,7 @@ pub(super) fn take_video_request(
     if veda.is_some()
         || input.reference_image_short_edge.is_some()
         || input.reference_image_resize_mode.is_some()
+        || input.h3_checkpoint.is_some()
     {
         let h3 = req.extensions.h3_mut();
         h3.veda = veda;
@@ -2461,6 +2467,8 @@ pub(super) fn take_video_request(
         // sc-26691. `None` ⇒ gen-core's `match`; a misspelt mode never reaches here, because the
         // parse that produced it refused it.
         h3.reference_image_resize_mode = input.reference_image_resize_mode;
+        // SW-6060: the engine takes the checkpoint from here; `None` keeps it derived.
+        h3.checkpoint = input.h3_checkpoint;
     }
     if input.auto_duration.is_some()
         || input.temporal_upsample_rounds.is_some()
@@ -3610,6 +3618,11 @@ pub(super) async fn generate_video_using(
                                 .h3
                                 .as_ref()
                                 .and_then(|ext| ext.refmods.as_ref()),
+                            checkpoint: request
+                                .extensions
+                                .h3
+                                .as_ref()
+                                .and_then(|ext| ext.checkpoint),
                         },
                         evaluations: input.steps,
                     });
@@ -3710,6 +3723,11 @@ pub(super) async fn generate_video_using(
                                     .h3
                                     .as_ref()
                                     .and_then(|h3| h3.refmods.as_ref()),
+                                checkpoint: request
+                                    .extensions
+                                    .h3
+                                    .as_ref()
+                                    .and_then(|h3| h3.checkpoint),
                             },
                             outcome
                                 .memory

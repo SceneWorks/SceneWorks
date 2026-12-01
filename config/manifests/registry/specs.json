@@ -43902,7 +43902,8 @@
                 "reference",
                 "referenceVideo",
                 "referenceAudio",
-                "refModLatent"
+                "refModLatent",
+                "guideClip"
               ],
               "family": "minimax_h3",
               "id": "minimax_h3",
@@ -43931,7 +43932,8 @@
                 "reference",
                 "referenceVideo",
                 "referenceAudio",
-                "refModLatent"
+                "refModLatent",
+                "guideClip"
               ],
               "family": "minimax_h3",
               "id": "minimax_h3",
@@ -43960,7 +43962,8 @@
                 "reference",
                 "referenceVideo",
                 "referenceAudio",
-                "refModLatent"
+                "refModLatent",
+                "guideClip"
               ],
               "family": "minimax_h3",
               "id": "minimax_h3",
@@ -43991,7 +43994,8 @@
                 "reference",
                 "referenceVideo",
                 "referenceAudio",
-                "refModLatent"
+                "refModLatent",
+                "guideClip"
               ],
               "family": "minimax_h3",
               "id": "minimax_h3",
@@ -44020,7 +44024,8 @@
                 "reference",
                 "referenceVideo",
                 "referenceAudio",
-                "refModLatent"
+                "refModLatent",
+                "guideClip"
               ],
               "family": "minimax_h3",
               "id": "minimax_h3",
@@ -44049,7 +44054,8 @@
                 "reference",
                 "referenceVideo",
                 "referenceAudio",
-                "refModLatent"
+                "refModLatent",
+                "guideClip"
               ],
               "family": "minimax_h3",
               "id": "minimax_h3",
@@ -45636,7 +45642,8 @@
                 "reference",
                 "referenceVideo",
                 "referenceAudio",
-                "refModLatent"
+                "refModLatent",
+                "guideClip"
               ],
               "family": "minimax_h3",
               "id": "minimax_h3",
@@ -45667,7 +45674,8 @@
                 "reference",
                 "referenceVideo",
                 "referenceAudio",
-                "refModLatent"
+                "refModLatent",
+                "guideClip"
               ],
               "family": "minimax_h3",
               "id": "minimax_h3",

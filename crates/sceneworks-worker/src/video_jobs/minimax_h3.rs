@@ -178,6 +178,18 @@ pub(super) const MINIMAX_H3_TIER_DIR_ENV: &str = "SCENEWORKS_MLX_MINIMAX_H3_TIER
 #[cfg(target_os = "macos")]
 pub(super) const MINIMAX_H3_BASE_DIR_ENV: &str = "SCENEWORKS_MLX_MINIMAX_H3_BASE_DIR";
 
+/// The explicit engine checkpoint for a catalog MiniMax-H3 entry (SW-6060): `minimax_h3` is the
+/// base `transformer/`, `minimax_h3_ref` the reference `transformer_ref/`. Anything else (an
+/// imported checkpoint) stays `None`, so the engine derives it from the conditioning as before.
+#[cfg(native_lane)]
+pub(super) fn minimax_h3_catalog_checkpoint(model: &str) -> Option<gen_core::H3Checkpoint> {
+    match model {
+        "minimax_h3" => Some(gen_core::H3Checkpoint::Base),
+        "minimax_h3_ref" => Some(gen_core::H3Checkpoint::Reference),
+        _ => None,
+    }
+}
+
 /// SceneWorks MiniMax-H3 model id → the gen-core registry id, or `None` outside the family.
 ///
 /// BOTH catalog ids resolve to the SAME engine id on purpose (fact 1). The partition they own is
@@ -1732,6 +1744,7 @@ pub(super) async fn generate_minimax_h3_using(
         seed: resolve_video_seed(request) as u64,
         reference_image_short_edge,
         reference_image_resize_mode,
+        h3_checkpoint: minimax_h3_catalog_checkpoint(&request.model),
         ..VideoGenInput::default()
     };
     let decoded = generate_video_using(
@@ -1969,6 +1982,7 @@ pub(super) async fn generate_candle_minimax_h3_using(
         seed: resolve_video_seed(request) as u64,
         reference_image_short_edge,
         reference_image_resize_mode,
+        h3_checkpoint: minimax_h3_catalog_checkpoint(&request.model),
         offload_policy: OffloadPolicy::Sequential,
         ..VideoGenInput::default()
     };

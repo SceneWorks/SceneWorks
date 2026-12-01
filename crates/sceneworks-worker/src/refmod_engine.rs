@@ -394,6 +394,7 @@ pub(crate) fn encode_workspace_bytes(
         reference_image_short_edge: Some(width.min(height).max(1)),
         reference_image_resize_mode: Some(gen_core::ReferenceImageResizeMode::Max),
         refmods: None,
+        checkpoint: None,
     };
     gen_core_h3::h3_conditioning_memory::workspace(&shape, facts)
         .map(|workspace| workspace.conditioning_bytes)

@@ -624,6 +624,8 @@ fn conditioning_label(kind: gen_core::ConditioningKind) -> &'static str {
         gen_core::ConditioningKind::ReferenceRgba => "reference_rgba",
         // SW-6056's stored MiniMax-H3 RefMod latent (`conditioning.ref_mod_latent.strength`).
         gen_core::ConditioningKind::RefModLatent => "ref_mod_latent",
+        // SW-6060's MiniMax-H3 guide clip (`conditioning.guide_clip`), spelled like its siblings.
+        gen_core::ConditioningKind::GuideClip => "guide_clip",
     }
 }
 

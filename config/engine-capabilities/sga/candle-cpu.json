@@ -55840,7 +55840,8 @@
           "reference",
           "referenceVideo",
           "referenceAudio",
-          "refModLatent"
+          "refModLatent",
+          "guideClip"
         ],
         "execution": {
           "cfg_batching": {
@@ -55933,7 +55934,8 @@
           "reference",
           "referenceVideo",
           "referenceAudio",
-          "refModLatent"
+          "refModLatent",
+          "guideClip"
         ],
         "low_res_start_forbids_reference_conditioning": false,
         "modules": [],
@@ -56505,6 +56507,7 @@
       "modes": [
         "text_to_video",
         "image_to_video",
+        "video_to_video",
         "audio_to_video"
       ],
       "preview": "unsupported",

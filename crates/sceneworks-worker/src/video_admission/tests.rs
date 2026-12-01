@@ -5897,6 +5897,7 @@ fn native_quant_request<'a>(conditioning: &'a [gen_core::Conditioning]) -> Nativ
             // the scaled plate, so they name that mode rather than the engine's `match` default.
             reference_image_resize_mode: Some(gen_core::ReferenceImageResizeMode::Diffusers),
             refmods: None,
+            checkpoint: None,
         },
         evaluations: Some(4),
     }
