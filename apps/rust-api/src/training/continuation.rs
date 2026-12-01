@@ -7,7 +7,7 @@ pub(crate) struct TrainingRunsQuery {
     limit: Option<u32>,
 }
 
-/// Saved LoRA runs: completed runs to continue and canceled/interrupted runs to resume. This
+/// Saved LoRA runs: completed runs to continue and recoverable stopped runs to resume. This
 /// history includes queue-cleared runs; it never adds them back to the queue. A stopped Iris run
 /// carries `irisResumable`: whether it left a complete checkpoint, which decides between its
 /// Training Studio resume and a restart from step 0.

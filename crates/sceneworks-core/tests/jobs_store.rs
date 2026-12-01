@@ -488,8 +488,8 @@ fn completed_lora_history_survives_queue_clearing_and_retention() {
 }
 
 /// Canceled and interrupted LoRA runs are saved work too (resumed from their last checkpoint):
-/// listed and retained like completed runs until a retry supersedes them. A failed run, and a
-/// stopped run whose retry already exists, stay ordinary queue history.
+/// listed and retained like completed runs until a retry supersedes them. Checkpointed failures
+/// are saved too; a failure without a checkpoint or a superseded run stays queue history.
 #[test]
 fn stopped_lora_runs_are_saved_until_a_retry_supersedes_them() {
     let db = temp_db("stopped-lora-history");
@@ -501,6 +501,14 @@ fn stopped_lora_runs_are_saved_until_a_retry_supersedes_them() {
         ("canceled", "canceled", None, "2020-01-01T00:00:03Z"),
         ("interrupted", "interrupted", None, "2020-01-01T00:00:02Z"),
         ("failed", "failed", None, "2020-01-01T00:00:01Z"),
+        ("failed-checkpoint", "failed", None, "2020-01-01T00:00:01Z"),
+        ("failed-superseded", "failed", None, "2020-01-01T00:00:00Z"),
+        (
+            "failed-retry",
+            "running",
+            Some("failed-superseded"),
+            "2020-01-01T00:00:00Z",
+        ),
         ("superseded", "canceled", None, "2020-01-01T00:00:00Z"),
         (
             "retry",
@@ -529,6 +537,10 @@ fn stopped_lora_runs_are_saved_until_a_retry_supersedes_them() {
             params![id, status, payload.to_string(), source, completed_at],
         ).unwrap();
     }
+    connection.execute(
+        "update jobs set result_json = '{\"resumeCheckpointStep\":500}' where id in ('failed-checkpoint', 'failed-superseded')",
+        [],
+    ).unwrap();
     let ids = |store: &JobsStore| {
         store
             .list_saved_lora_runs("project", 0, 100)
@@ -537,18 +549,29 @@ fn stopped_lora_runs_are_saved_until_a_retry_supersedes_them() {
             .map(|job| job.id)
             .collect::<Vec<_>>()
     };
-    assert_eq!(ids(&store), ["completed", "canceled", "interrupted"]);
-    // Retention clears saved runs from the queue but keeps them; the failed and superseded
+    assert_eq!(
+        ids(&store),
+        ["completed", "canceled", "interrupted", "failed-checkpoint"]
+    );
+    // Retention keeps checkpointed failures; failed runs without checkpoints and superseded
     // runs are purged as ordinary history.
     assert_eq!(
         store
             .purge_terminal_jobs_completed_before("2021-01-01T00:00:00Z")
             .unwrap(),
-        2
+        3
     );
     assert!(store.get_job("failed").is_err());
+    assert!(store.get_job("failed-superseded").is_err());
+    assert_eq!(
+        store.get_job("failed-checkpoint").unwrap().result["resumeCheckpointStep"],
+        500
+    );
     assert!(store.get_job("superseded").is_err());
-    assert_eq!(ids(&store), ["completed", "canceled", "interrupted"]);
+    assert_eq!(
+        ids(&store),
+        ["completed", "canceled", "interrupted", "failed-checkpoint"]
+    );
     let queue = store
         .list_jobs(Some("project"), None, 100)
         .unwrap()
