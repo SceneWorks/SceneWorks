@@ -90,6 +90,7 @@ fn moss_admit(peak: u64, owned: u64, budget: gen_core::MemoryBudget) -> WorkerRe
 
 /// Slice the prompt-major output sequence, including chunks that cut across images per prompt.
 /// Flattening to count=1 keeps the native output order and seed+index contract intact.
+/// Preserve the native choice of scalar prompt or prompt batch; they are mutually exclusive.
 fn moss_text_chunk(native: &GenerationRequest, start: usize, len: usize) -> GenerationRequest {
     let mut chunk = native.clone();
     chunk.count = 1;
@@ -102,13 +103,11 @@ fn moss_text_chunk(native: &GenerationRequest, start: usize, len: usize) -> Gene
         let per_prompt = native.count as usize;
         chunk.prompt_batch =
             native.prompt_batch[start / per_prompt..(start + len) / per_prompt].to_vec();
-        chunk.prompt = chunk.prompt_batch[0].clone();
         chunk.count = native.count;
     } else if !native.prompt_batch.is_empty() {
         chunk.prompt_batch = (start..start + len)
             .map(|index| native.prompt_batch[index / native.count as usize].clone())
             .collect();
-        chunk.prompt = chunk.prompt_batch[0].clone();
     }
     chunk.seed = native.seed.map(|seed| seed.wrapping_add(start as u64));
     chunk

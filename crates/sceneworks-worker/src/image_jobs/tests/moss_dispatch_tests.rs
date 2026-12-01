@@ -3,6 +3,7 @@ use super::super::super::moss::generate_moss_stream_with_runtime;
 use super::super::super::moss::moss_adapter_label;
 use super::super::super::moss::MossColdRequest;
 use super::super::super::moss::MossPreparation;
+use super::validate_native_moss_request;
 use super::ApiClient;
 use super::Arc;
 use super::GenerationOutput;
@@ -207,6 +208,8 @@ impl MossStreamRuntime for FixtureRuntime {
         assert_eq!(input.resolved.acceleration, MossImageAcceleration::Off);
         if self.control.text_batch.load(Ordering::SeqCst) {
             assert!(!input.edit);
+            validate_native_moss_request(input.variant, input.native)
+                .map_err(|e| crate::classify_engine_error("native text admission", e))?;
             return Ok(20 + u64::from(input.total_count) * 20);
         }
         assert_eq!(input.total_count, 1);
@@ -323,6 +326,7 @@ impl Generator for TransactionProbe {
         progress: &mut dyn FnMut(Progress),
     ) -> gen_core::Result<gen_core::GenerationReport> {
         if self.control.text_batch.load(Ordering::SeqCst) {
+            validate_native_moss_request(MossImageVariant::Sft, request)?;
             self.control.text_requests.lock().unwrap().push(json!({
                 "prompts":request.prompt_batch,"seed":request.seed,"count":request.count
             }));
@@ -348,6 +352,7 @@ impl Generator for TransactionProbe {
                 .collect();
             data.conditioning =
                 vec![data.conditioning[0].clone(); request.prompt_batch.len().max(1)];
+            data.images_per_prompt = request.count;
             data.latent_shape[0] = len;
             let receipt = gen_core::moss_image::MossImageExecutionReport::new(data)?;
             let mut report = gen_core::GenerationReport::from_output(GenerationOutput::Images(
@@ -1029,6 +1034,28 @@ async fn native_text_batch_splits_with_resident_credit_and_rechecks_each_chunk()
         1,
         "warm chunks reuse this exact provider"
     );
+
+    // A whole batch that fits keeps its native images-per-prompt shape at the render boundary.
+    control.budget.lock().unwrap().total_bytes = 200;
+    control.committed(30);
+    control.text_requests.lock().unwrap().clear();
+    let (result, writes, _) = dispatch_payload(
+        &settings,
+        Path::new(&project.path),
+        payload.clone(),
+        MossImageVariant::Sft,
+        runtime.clone(),
+        control.clone(),
+    )
+    .await;
+    result.unwrap();
+    assert_eq!(writes.len(), 6);
+    assert_eq!(
+        *control.text_requests.lock().unwrap(),
+        vec![json!({"prompts":["first","second","third"],"seed":42,"count":2})]
+    );
+    assert_eq!(control.loads.load(Ordering::SeqCst), 1);
+    control.budget.lock().unwrap().total_bytes = 100;
 
     // A warm retry cannot render if even one image no longer fits, or borrow extra ownership.
     control.committed(90);
