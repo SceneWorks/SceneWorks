@@ -3703,6 +3703,13 @@ pub(super) async fn generate_video_using(
                                 conditioning: &request.conditioning,
                                 reference_image_short_edge: input.reference_image_short_edge,
                                 reference_image_resize_mode: input.reference_image_resize_mode,
+                                // SW-6056: RefMod rows price from `conditioning` under this
+                                // composition, exactly as the CUDA engine packs them.
+                                refmods: request
+                                    .extensions
+                                    .h3
+                                    .as_ref()
+                                    .and_then(|h3| h3.refmods.as_ref()),
                             },
                             outcome
                                 .memory

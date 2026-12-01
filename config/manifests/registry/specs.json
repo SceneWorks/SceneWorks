@@ -43901,7 +43901,8 @@
                 "keyframe",
                 "reference",
                 "referenceVideo",
-                "referenceAudio"
+                "referenceAudio",
+                "refModLatent"
               ],
               "family": "minimax_h3",
               "id": "minimax_h3",
@@ -43929,7 +43930,8 @@
                 "keyframe",
                 "reference",
                 "referenceVideo",
-                "referenceAudio"
+                "referenceAudio",
+                "refModLatent"
               ],
               "family": "minimax_h3",
               "id": "minimax_h3",
@@ -43957,7 +43959,8 @@
                 "keyframe",
                 "reference",
                 "referenceVideo",
-                "referenceAudio"
+                "referenceAudio",
+                "refModLatent"
               ],
               "family": "minimax_h3",
               "id": "minimax_h3",
@@ -43987,7 +43990,8 @@
                 "keyframe",
                 "reference",
                 "referenceVideo",
-                "referenceAudio"
+                "referenceAudio",
+                "refModLatent"
               ],
               "family": "minimax_h3",
               "id": "minimax_h3",
@@ -44015,7 +44019,8 @@
                 "keyframe",
                 "reference",
                 "referenceVideo",
-                "referenceAudio"
+                "referenceAudio",
+                "refModLatent"
               ],
               "family": "minimax_h3",
               "id": "minimax_h3",
@@ -44043,7 +44048,8 @@
                 "keyframe",
                 "reference",
                 "referenceVideo",
-                "referenceAudio"
+                "referenceAudio",
+                "refModLatent"
               ],
               "family": "minimax_h3",
               "id": "minimax_h3",
@@ -45629,7 +45635,8 @@
                 "keyframe",
                 "reference",
                 "referenceVideo",
-                "referenceAudio"
+                "referenceAudio",
+                "refModLatent"
               ],
               "family": "minimax_h3",
               "id": "minimax_h3",
@@ -45659,7 +45666,8 @@
                 "keyframe",
                 "reference",
                 "referenceVideo",
-                "referenceAudio"
+                "referenceAudio",
+                "refModLatent"
               ],
               "family": "minimax_h3",
               "id": "minimax_h3",
