@@ -3521,6 +3521,15 @@ pub(crate) async fn run_training_execution_drive_observing_cancel(
         return prepared_run.finish(Err(error));
     }
 
+    // Trainers own a separate model, including when the generation cache holds the same family.
+    // Release this worker's idle engines before the trainer measures its live memory budget.
+    // Iris already does this in its earlier, model-specific preflight.
+    if !sceneworks_core::training::iris::is_iris_training_kernel(&plan.target.kernel) {
+        if let Err(error) = evict_training_resident_engines(&job.id).await {
+            return prepared_run.finish(Err(error));
+        }
+    }
+
     let PreparedTrainingRun {
         engine_id,
         request,
@@ -3637,6 +3646,23 @@ pub(crate) async fn run_training_execution_drive_observing_cancel(
     .await
 }
 
+/// Release only this worker's resident inference engines. A trainer measures its budget after
+/// this boundary and owns its own weights; generation residency cannot be reused or credited.
+#[cfg(native_lane)]
+async fn evict_training_resident_engines(job_id: &str) -> WorkerResult<()> {
+    let generator = crate::generator_cache::evict_cached_generator().await?;
+    let transform = crate::transform_cache::evict_resident_transform().await?;
+    if generator || transform {
+        tracing::info!(
+            event = "training_evicted_resident_engines",
+            job_id,
+            generator,
+            transform
+        );
+    }
+    Ok(())
+}
+
 /// The Iris-only pre-load gate of [`run_training_execution_using`]: refuse a host under the
 /// declared memory floor (never admitted unbounded), and report the trainer's unused-tail condition.
 /// Returns the notes folded into the completion result (`dataWalk`, `warnings`).
@@ -3700,16 +3726,7 @@ async fn iris_training_preflight(
     // warm generator (an `iris_3b` render keeps 15–22 GB resident for the idle window) or a resident
     // restoration transform leaves first — the declared floor above is judged against the whole
     // capacity and does not see them. Depth jobs do the same before their estimator loads.
-    let generator = crate::generator_cache::evict_cached_generator().await?;
-    let transform = crate::transform_cache::evict_resident_transform().await?;
-    if generator || transform {
-        tracing::info!(
-            event = "iris_training_evicted_resident_engines",
-            job_id = %job.id,
-            generator,
-            transform
-        );
-    }
+    evict_training_resident_engines(&job.id).await?;
     // The engine's own request resolution (stage lineage aside, which needs the checkpoint): every
     // typed refusal — an invalid mesh, a global-batch mismatch, a REPA layer outside the trunk, a
     // shape policy the backbone's patch cannot tile — before anything loads.
@@ -4860,6 +4877,45 @@ mod tests {
     // per-MODULE lock is distinct from `video_jobs`' and `image_jobs`' in exactly the same way, and
     // those modules write `HF_HUB_CACHE` too (sc-12380).
     use crate::test_env::EnvVars;
+
+    #[cfg(native_lane)]
+    #[test]
+    fn training_releases_resident_inference_engines_before_measuring_its_budget() {
+        let _env = EnvVars::set(&[]);
+        let weights = tempfile::tempdir().unwrap();
+        let runtime = tokio::runtime::Builder::new_multi_thread()
+            .worker_threads(1)
+            .enable_all()
+            .build()
+            .unwrap();
+        runtime.block_on(async {
+            for generator in [true, false] {
+                if generator {
+                    crate::generator_cache::load_stub_into_global_cache(weights.path())
+                        .await
+                        .unwrap();
+                    assert!(crate::generator_cache::global_generator_resident()
+                        .await
+                        .is_some());
+                } else {
+                    crate::transform_cache::load_stub_into_global_cache(weights.path())
+                        .await
+                        .unwrap();
+                    assert!(crate::transform_cache::global_transform_resident().await);
+                }
+                evict_training_resident_engines("moss-training-budget")
+                    .await
+                    .unwrap();
+                assert!(crate::generator_cache::global_generator_resident()
+                    .await
+                    .is_none());
+                assert!(!crate::transform_cache::global_transform_resident().await);
+            }
+            evict_training_resident_engines("empty-training-cache")
+                .await
+                .unwrap();
+        });
+    }
 
     /// A lazily loaded base can fail from `validate`: those load-class errors are `Engine`, while
     /// the plan-refusal variants stay `InvalidPayload`. Mutation: map `Backend | MissingTensor |

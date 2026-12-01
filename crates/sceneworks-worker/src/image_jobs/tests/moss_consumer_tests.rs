@@ -38,12 +38,71 @@ use super::PathBuf;
 use super::Progress;
 use super::ProjectStore;
 use super::Settings;
+use super::{moss_fitting_batch, moss_text_chunk};
+
 use super::Value;
 use super::WeightsSource;
 use super::WorkerError;
 use gen_core::moss_image::*;
 use serde_json::json;
 use std::cell::{Cell, RefCell};
+
+#[test]
+fn native_chunks_preserve_prompt_major_order_seed_offsets_and_unsplit_shape() {
+    let request = GenerationRequest {
+        prompt: "first".into(),
+        prompt_batch: vec!["first".into(), "second".into(), "third".into()],
+        count: 2,
+        seed: Some(u64::MAX - 2),
+        ..Default::default()
+    };
+    let full = moss_text_chunk(&request, 0, 6);
+    assert_eq!(full.prompt_batch, request.prompt_batch);
+    assert_eq!(full.count, 2);
+    let crossing = moss_text_chunk(&request, 1, 3);
+    assert_eq!(crossing.prompt_batch, vec!["first", "second", "second"]);
+    assert_eq!(crossing.prompt, "first");
+    assert_eq!(crossing.count, 1);
+    let last = moss_text_chunk(&request, 5, 1);
+    assert_eq!(last.prompt_batch, vec!["third"]);
+    assert_eq!(last.seed, Some(2));
+    let ordinary = moss_text_chunk(
+        &GenerationRequest {
+            count: 8,
+            ..Default::default()
+        },
+        0,
+        1,
+    );
+    assert_eq!(ordinary.count, 1);
+    assert!(ordinary.prompt_batch.is_empty());
+}
+
+#[test]
+fn batch_fit_credits_only_owned_residency_and_bounds_the_tail() {
+    let budget = gen_core::MemoryBudget {
+        total_bytes: 100,
+        committed_bytes: 30,
+        reclaimable_bytes: 0,
+        reserved_headroom_bytes: 10,
+    };
+    let peaks = [40, 60, 80, 100, 120, 140, 160];
+    assert_eq!(moss_fitting_batch(&peaks, 7, 20, budget).unwrap(), 3);
+    assert_eq!(moss_fitting_batch(&peaks, 2, 20, budget).unwrap(), 2);
+    assert_eq!(moss_fitting_batch(&peaks, 7, 0, budget).unwrap(), 2);
+    assert_eq!(moss_fitting_batch(&peaks, 7, u64::MAX, budget).unwrap(), 3);
+    let full = gen_core::MemoryBudget {
+        committed_bytes: 90,
+        ..budget
+    };
+    let error = moss_fitting_batch(&peaks, 7, 20, full)
+        .unwrap_err()
+        .to_string();
+    assert!(
+        error.contains("40 bytes")
+            && error.contains("20 bytes of this cached model already credited")
+    );
+}
 
 fn resolved_request(payload: &JsonObject) -> ImageRequest {
     ImageRequest::from_resolved(payload, payload).expect("MOSS fixture options bind")
