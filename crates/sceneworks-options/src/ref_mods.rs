@@ -167,7 +167,7 @@ pub fn ref_mod_limit_error(
         if cap == 0 {
             format!(
                 "{model} takes no RefMods, but this request supplies {count}. Remove refModIds, \
-                 or choose MiniMax-H3 References (minimax_h3_ref) with Reference to Video."
+                 or choose MiniMax-H3 (minimax_h3) or MiniMax-H3 References (minimax_h3_ref)."
             )
         } else {
             format!(
@@ -265,29 +265,30 @@ mod tests {
         );
     }
 
-    /// The API/MCP shape gate agrees with the engine: a reference-to-video request whose only
-    /// visual references are zero-strength RefMods (alone or beside audio) is refused with the
-    /// shared reference-set message, and one contributing RefMod is enough.
+    /// The API/MCP shape gate agrees with the engine (SW-6060): a zero-strength RefMod is no
+    /// reference, so beside audio it leaves an audio-only set (refused) — while alone it is a plain
+    /// text render on the reference checkpoint, which the reference entry admits for zero-strength
+    /// comparisons. Other reference-to-video models still need a visual reference.
     #[test]
     fn zero_strength_ref_mods_are_not_a_reference_set() {
-        let shape = |ref_mods: Value, audio: Value| {
+        let shape = |model: &str, ref_mods: Value, audio: Value| {
             let payload = json!({
-                "projectId": "p", "model": "minimax_h3_ref", "mode": "reference_to_video",
+                "projectId": "p", "model": model, "mode": "reference_to_video",
                 "prompt": "p", "refModIds": ref_mods, "referenceAudioAssetIds": audio,
             });
             crate::request_validation::validate_shape("video", payload.as_object().unwrap())
         };
-        for audio in [json!([]), json!(["a1"])] {
-            let refusal = shape(json!([{"id": "refmod_a", "strength": 0}]), audio).unwrap_err();
-            assert!(
-                refusal
-                    .detail
-                    .contains("at least one reference image or video clip"),
-                "{refusal:?}"
-            );
-        }
-        shape(json!([{"id": "refmod_a", "strength": 0.5}]), json!(["a1"]))
-            .expect("one contributing RefMod is a visual reference");
+        let zero = json!([{"id": "refmod_a", "strength": 0}]);
+        let refusal = shape("minimax_h3_ref", zero.clone(), json!(["a1"])).unwrap_err();
+        assert!(
+            refusal
+                .detail
+                .contains("at least one reference image or video clip"),
+            "{refusal:?}"
+        );
+        shape("minimax_h3_ref", zero.clone(), json!([]))
+            .expect("text-only on the reference checkpoint is admitted");
+        assert!(shape("bernini", zero, json!([])).is_err());
     }
 
     #[test]

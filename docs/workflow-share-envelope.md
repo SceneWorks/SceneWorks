@@ -454,6 +454,8 @@ smuggled under a scalar key.
 | `videoRescaleScale` | `Scalar` | **Video.** LTX guidance-rescale factor. |
 | `videoConditioningStrength` | `Scalar` | **Video.** Source-clip conditioning strength for extend / bridge / v2v — the video lane's `strength`. |
 | `bridgeRightVideoConditioningStrength` | `Scalar` | **Video.** The right-clip strength for a bridge. Without it a shared bridge replays lopsided. |
+| `motionAnchorFrames` | `Scalar` | **Video.** MiniMax-H3 continuation guide length (SW-6060): how many of the source clip's last frames and their soundtrack guide the new clip. |
+| `trimOverlap` | `Scalar` | **Video.** Whether a MiniMax-H3 continuation drops its guided overlap (video and audio) from the output. |
 | `veda` | `H3VedaSettings` | **Video.** The complete MiniMax-H3 Veda control object, validated as one closed request shape so sparsity and full-attention settings replay together. |
 | `timelineAction` | `Scalar` | **Video.** Which timeline operation made the clip (`extend` / `replace` / `bridge`). A closed vocabulary with no id in it; its companion `timelineContext` is withheld. |
 

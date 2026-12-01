@@ -118,7 +118,8 @@ pub(super) fn minimax_h3_packed_rows(
         // SceneWorks never sends a RefMod composition (SW-6059 owns that control), so RefMod rows
         // in `conditioning` resolve to the identity composition: one block per selected RefMod.
         refmods: None,
-        // The estimator prices the checkpoint the engine derives from the conditioning.
+        // The packed layout is the same on both checkpoints (they share one geometry), so the row
+        // bound does not depend on which one SceneWorks states (SW-6060).
         checkpoint: None,
     })
     .ok()

@@ -34,7 +34,7 @@ the existing `/api/v1/*` surface (no side-door into the engine or DB).
 | `list_projects` | read | Project ids/names — `projectId` for every other call |
 | `list_models` | read | Generation model catalog: id, family, type (image/video), capabilities, `installState`, defaults, the resolution/duration/fps menus, `minSteps`, the reference-media caps, `promptGuide`, any licence-required `attribution`, and a trained model's `trainedCheckpoint` `{task, engineModel, baseModel}` |
 | `list_loras` | read | LoRA adapter catalog (filter by `modelFamily` / `projectId`); an Iris adapter carries its `irisTask` / `baseModel` / `networkType` |
-| `list_ref_mods` | read | Saved MiniMax-H3 RefMods (SW-6056): `id` (for `submit_video_job` `refModIds`), `name`, `description`, `conceptType`, `tags`, `kind`, `mode`, `tokenCount`, `latentShape` (the extractor's actual record), `installState`, `baseModel` (`minimax_h3_ref`), `scope` (`global` / `project`). Lists the global library, plus `projectId`'s library when given (SW-6058). A catalog of its own — RefMods never appear in `list_loras` |
+| `list_ref_mods` | read | Saved MiniMax-H3 RefMods (SW-6056): `id` (for `submit_video_job` `refModIds`), `name`, `description`, `conceptType`, `tags`, `kind`, `mode`, `tokenCount`, `latentShape` (the extractor's actual record), `installState`, `baseModel` (`minimax_h3_ref`; both `minimax_h3` entries accept RefMods), `scope` (`global` / `project`). Lists the global library, plus `projectId`'s library when given (SW-6058). A catalog of its own — RefMods never appear in `list_loras` |
 | `preview_ref_mod` | read | SW-6057: plans a RefMod without encoding anything — resolves the ordered `inputs`, lists excluded/unreadable sources and skipped folder entries with reasons, each source's frame and crop decisions, the latent shape and `estimatedTokens`. Same arguments as `create_ref_mod`; `name` optional |
 | `create_ref_mod` | non-blocking | Queues a `ref_mod_create` job that encodes an ordered mix of sources into a RefMod with the H3 video VAE (SW-6056/6057). `inputs`: `{kind:"asset",assetId}` (still, video or GIF), `{kind:"dataset",datasetId}` (a training dataset in item order) or `{kind:"folder",path}` (a project folder under `assets/` or `training/datasets/`, expanded like upstream's folder loader); optional `mask` (`broadcast` / `perSource` images, or `datasetSubjectMasks`: each dataset item's subject mask from the dataset editor, sources without one extracted unmasked and listed in the preview's `maskWarnings`) and `load` caps (`maxItems`, `maxFrames`, `maxEdge`, `gifFrames`). `recipe` takes every engine extraction field (mode `encode`/`training`, pool grid, refinement, canvas, crop, frame snap, repetition, token budget, dedup, background retention); omitted fields take the identity preset (encode, `shortEdge` 1024, `maxTokens` 8192, `conceptType` `identity`); `name` is required; `scope: "project"` saves it to the project's library instead of the global one (SW-6058). Validated with the same rules as the API before the call. Returns the job id, the new `refModId`, `estimatedTokens` and the excluded sources |
 | `ref_mod_options` | read | SW-6057: RefMod creation options from the engine — concept categories with upstream's verbatim descriptions, the built-in presets (identity / pooled / refined), defaults and every recipe and load bound |
@@ -335,15 +335,30 @@ Expected failure modes: no/wrong token → `401` with
    companion: they condition the soundtrack and never reach the visual
    conditioner, so an audio-only reference set is refused (sc-19574).
 
-   Saved RefMods (SW-6056) ride on the same `reference` mode as `refModIds:
-   [{id, strength}]` — ids from `list_ref_mods`, `strength` 0–1 (default 1; 0
-   removes that RefMod's contribution). A RefMod is a stored visual reference, so
-   it may be the only one. Only `minimax_h3_ref` declares `limits.maxRefMods`
-   (8); every other model refuses a non-empty list, and an unknown RefMod id or a
-   file that fails artifact validation is refused before anything is queued.
-   A RefMod whose file was removed or moved (`installState: "missing"`) or
-   changed since it was saved (`"stale"`) is refused the same way — by the API
-   and again by the worker — until `relink_ref_mod` re-attaches it.
+   Saved RefMods (SW-6056) ride as `refModIds: [{id, strength}]` — ids from
+   `list_ref_mods`, `strength` 0–1 (default 1; 0 removes that RefMod's
+   contribution). Both MiniMax-H3 entries declare `limits.maxRefMods` (8) and
+   keep their own checkpoint (SW-6060): `minimax_h3` (base) takes RefMods on
+   `generate` (text, image-to-video, first/last frame) and `extend`;
+   `minimax_h3_ref` (reference) takes them on `reference` — alone, beside
+   native references, beside `sourceAssetId`/`lastFrameAssetId` keyframes, or
+   with no reference at all (a text render on the reference checkpoint, which
+   is what a zero-strength comparison needs) — and on `extend`. Native
+   image/video/audio references stay on `minimax_h3_ref`, and a RefMod does not
+   stand in for the image or clip an audio reference must be paired with. Every
+   other model refuses a non-empty list, and an unknown RefMod id or a file that
+   fails artifact validation is refused before anything is queued. A RefMod
+   whose file was removed or moved (`installState: "missing"`) or changed since
+   it was saved (`"stale"`) is refused the same way; an accepted selection
+   carries the verified `artifactSha256` the API pins (SW-6058), and the worker
+   renders exactly that file until `relink_ref_mod` re-attaches a changed one.
+
+   `extend` on a MiniMax-H3 entry continues `sourceClipAssetId`: its last
+   `motionAnchorFrames` frames (1, or 5, 22, 39, … — default 22) and their
+   soundtrack guide the new clip from frame 0, and with `trimOverlap` (default
+   true) that overlap is dropped from the output, video and audio together, so
+   the result follows the source without a repeat. `lastFrameAssetId` may pin
+   an end frame; `sourceAssetId` is refused.
    Build one with `create_ref_mod` (poll `get_job_status`; the RefMod appears in
    `list_ref_mods` once the job completes), or bring a community/upstream file in
    with `import_ref_mods` and take one out with `export_ref_mod`.

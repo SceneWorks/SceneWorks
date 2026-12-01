@@ -67,7 +67,9 @@ pub fn video_mode_conditioning_requirements(mode: &str) -> &'static [&'static [&
         "replace_person" | "animate_character" => {
             &[&["controlClip"], &["reference", "multiReference"]]
         }
-        "extend_clip" | "video_bridge" => &[&["controlClip", "keyframe", "videoClip"]],
+        // SW-6060: MiniMax-H3 continues a clip through `guideClip` (upstream `MiniMaxH3AddGuide`).
+        "extend_clip" => &[&["controlClip", "keyframe", "videoClip", "guideClip"]],
+        "video_bridge" => &[&["controlClip", "keyframe", "videoClip"]],
         _ => &[],
     }
 }

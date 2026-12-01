@@ -1112,6 +1112,21 @@ pub const ADVANCED_KEY_RULES: &[AdvancedKeyRule] = &[
          `videoConditioningStrength`, and dropping it would make a shared bridge replay lopsided.",
     ),
     allow_from(
+        "motionAnchorFrames",
+        AdvancedShape::Scalar,
+        AdvancedKeySource::VideoStudioBuilder,
+        "Authored continuation guide length (SW-6060): how many of the source clip's last frames \
+         and their soundtrack guide a MiniMax-H3 continuation. It changes the render, so a shared \
+         continuation replays with the same motion context.",
+    ),
+    allow_from(
+        "trimOverlap",
+        AdvancedShape::Scalar,
+        AdvancedKeySource::VideoStudioBuilder,
+        "Authored continuation overlap trim (SW-6060): whether the guided frames and their audio \
+         are dropped from the output. It changes the clip's length and content.",
+    ),
+    allow_from(
         "veda",
         AdvancedShape::H3VedaSettings,
         AdvancedKeySource::VideoStudioBuilder,

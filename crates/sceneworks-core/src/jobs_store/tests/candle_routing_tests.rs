@@ -82,20 +82,47 @@ fn minimax_h3_candle_surface_is_user_routed_per_partition() {
             "referenceAssetIds": ["reference"]
         }))
     ));
+    // SW-6060: the reference checkpoint also serves text-only (zero-strength comparisons),
+    // keyframes beside references, and continuation with references.
     for payload in [
         json!({ "mode": "reference_to_video" }),
-        json!({ "mode": "text_to_video", "referenceAssetIds": ["reference"] }),
         json!({
             "mode": "reference_to_video",
             "referenceAssetIds": ["reference"],
-            "sourceAssetId": "base-keyframe"
+            "sourceAssetId": "keyframe"
         }),
+        json!({
+            "mode": "extend_clip",
+            "sourceClipAssetId": "clip",
+            "referenceAssetIds": ["reference"]
+        }),
+    ] {
+        assert!(video_request_candle_eligible(
+            "minimax_h3_ref",
+            &object(payload)
+        ));
+    }
+    for payload in [
+        json!({ "mode": "text_to_video", "referenceAssetIds": ["reference"] }),
+        json!({ "mode": "reference_to_video", "referenceAudioAssetIds": ["voice"] }),
+        json!({ "mode": "extend_clip" }),
     ] {
         assert!(!video_request_candle_eligible(
             "minimax_h3_ref",
             &object(payload)
         ));
     }
+    // RefMods compose on the base checkpoint; native references never do.
+    assert!(video_request_candle_eligible(
+        "minimax_h3",
+        &object(
+            json!({ "mode": "extend_clip", "sourceClipAssetId": "clip", "refModIds": [{ "id": "rm" }] })
+        )
+    ));
+    assert!(!video_request_candle_eligible(
+        "minimax_h3",
+        &object(json!({ "mode": "text_to_video", "referenceAssetIds": ["reference"] }))
+    ));
     assert!(
         CANDLE_VIDEO_ROUTED_MODELS.contains(&"minimax_h3"),
         "the base executor route must advertise the user-facing Candle capability"

@@ -637,7 +637,9 @@ describe("MiniMax-H3 in the Video Studio (sc-17161)", () => {
     expect(confirm().disabled).toBe(false);
     await click(confirm());
     expect(fieldLabelled("Reference images").textContent).toContain("No reference images selected");
-    expect(generate().disabled).toBe(true);
+    // SW-6060: a reference-free request is a text render on the reference checkpoint (what a
+    // zero-strength comparison needs), so Render stays available — and sends no references.
+    expect(generate().disabled).toBe(false);
     expect(JSON.parse(window.localStorage.getItem("sceneworks-studio-video-project_1")).referenceAssetIds)
       .toEqual([]);
 
@@ -648,7 +650,7 @@ describe("MiniMax-H3 in the Video Studio (sc-17161)", () => {
     const remove = fieldLabelled("Reference images").querySelector(".asset-picker-clear");
     expect(remove).toBeTruthy();
     await click(remove);
-    expect(generate().disabled).toBe(true);
+    expect(generate().disabled).toBe(false);
     expect(JSON.parse(window.localStorage.getItem("sceneworks-studio-video-project_1")).referenceAssetIds)
       .toEqual([]);
   });
@@ -684,7 +686,8 @@ describe("MiniMax-H3 in the Video Studio (sc-17161)", () => {
     const generate = [...container.querySelectorAll("button")].find((b) =>
       b.textContent.includes("Render clip"),
     );
-    expect(generate.disabled, "no references selected yet").toBe(true);
+    // SW-6060: with nothing selected this is a text render on the reference checkpoint.
+    expect(generate.disabled, "no references selected yet").toBe(false);
 
     await click(fieldLabelled("Reference audio").querySelector("button"));
     await click(

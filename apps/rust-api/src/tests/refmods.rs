@@ -1108,7 +1108,10 @@ async fn video_submission_carries_ref_mods_and_rejects_unknown_or_invalid_ones()
             json!([{"id": good}, {"id": good}]),
             "more than once",
         ),
-        ("minimax_h3", json!([{"id": good}]), "takes no RefMods"),
+        // SW-6060: the base entry takes RefMods too, but never in reference_to_video — that
+        // mode is the reference checkpoint's, and a request never moves between checkpoints.
+        ("minimax_h3", json!([{"id": good}]), "does not serve the"),
+        ("ltx_2_5", json!([{"id": good}]), "takes no RefMods"),
     ] {
         let (status, error) = submit_video(&fixture, model, ref_mods.clone()).await;
         assert!(
@@ -1373,3 +1376,173 @@ async fn the_startup_sweep_keeps_catalogued_and_owned_refmods() {
 }
 
 mod portable;
+/// SW-6060: the API accepts and refuses exactly the MiniMax-H3 compositions the shared table does
+/// — the table the scheduler's claim predicates, the MCP tool, the worker and the Video Studio also
+/// read — at each row's frame count, with real catalog RefMods. An accepted continuation enqueues
+/// as the extend job type, and an accepted request keeps the entry it was submitted against.
+#[tokio::test]
+async fn h3_compositions_agree_with_the_shared_table() {
+    let fixture = fixture().await;
+    let rm_a = registered_ref_mod(&fixture, b"RMOD-latent-a").await;
+    let rm_b = registered_ref_mod(&fixture, b"RMOD-latent-b").await;
+    let table: Value = serde_json::from_str(include_str!(
+        "../../../../crates/sceneworks-options/tests/fixtures/h3_composition_cases.json"
+    ))
+    .unwrap();
+    for case in table["cases"].as_array().unwrap() {
+        let name = case["name"].as_str().unwrap();
+        let mut body = case["payload"].as_object().unwrap().clone();
+        if let Some(Value::Array(selections)) = body.get_mut("refModIds") {
+            for selection in selections {
+                let id = match selection["id"].as_str().unwrap() {
+                    "rm_a" => rm_a.clone(),
+                    "rm_b" => rm_b.clone(),
+                    other => panic!("unknown fixture RefMod {other}"),
+                };
+                selection["id"] = json!(id);
+            }
+        }
+        let frames = case["frames"].as_u64().unwrap();
+        body.insert("projectId".into(), json!(fixture.project_id));
+        body.insert("prompt".into(), json!("a lighthouse keeper hums"));
+        // The shipped duration menu value whose lattice rung is this row's frame count.
+        let duration = match frames {
+            124 => 5.1667,
+            141 => 5.875,
+            158 => 6.5833,
+            other => panic!("no menu duration for {other} frames"),
+        };
+        body.insert("duration".into(), json!(duration));
+        let (status, job) = request(
+            fixture.app.clone(),
+            "POST",
+            "/api/v1/video/jobs",
+            Value::Object(body.clone()),
+        )
+        .await;
+        if case["accept"].as_bool().unwrap() {
+            assert_eq!(status, StatusCode::CREATED, "{name}: {job}");
+            assert_eq!(job["payload"]["model"], body["model"], "{name}");
+            let expected_type = if body["mode"] == "extend_clip" {
+                "video_extend"
+            } else {
+                "video_generate"
+            };
+            assert_eq!(job["type"], expected_type, "{name}");
+        } else {
+            assert!(
+                status == StatusCode::BAD_REQUEST || status == StatusCode::UNPROCESSABLE_ENTITY,
+                "{name}: {status} {job}"
+            );
+        }
+    }
+}
+
+/// SW-6060: more RefMods than an H3 entry declares are refused on the base entry too, and the
+/// continuation guide's frame-count half is judged with the resolved duration (a guide that fits
+/// a longer clip is refused for the shortest one).
+#[tokio::test]
+async fn h3_ref_mod_caps_and_guide_lengths_are_judged_at_the_api() {
+    let fixture = fixture().await;
+    let rm = registered_ref_mod(&fixture, b"RMOD-latent").await;
+    let mut many = Vec::new();
+    for index in 0..9 {
+        many.push(json!({ "id": format!("{rm}_{index}") }));
+    }
+    let (status, error) = request(
+        fixture.app.clone(),
+        "POST",
+        "/api/v1/video/jobs",
+        json!({
+            "projectId": fixture.project_id, "model": "minimax_h3", "mode": "text_to_video",
+            "prompt": "x", "refModIds": many
+        }),
+    )
+    .await;
+    assert_eq!(status, StatusCode::BAD_REQUEST, "{error}");
+    assert!(
+        error.to_string().contains("takes up to 8 RefMods"),
+        "{error}"
+    );
+    let guide = |duration: f64| {
+        json!({
+            "projectId": fixture.project_id, "model": "minimax_h3", "mode": "extend_clip",
+            "prompt": "x", "sourceClipAssetId": "clip_1", "duration": duration,
+            "advanced": { "motionAnchorFrames": 124 }
+        })
+    };
+    let (status, error) = request(
+        fixture.app.clone(),
+        "POST",
+        "/api/v1/video/jobs",
+        guide(5.1667),
+    )
+    .await;
+    assert_eq!(status, StatusCode::BAD_REQUEST, "{error}");
+    assert!(error.to_string().contains("leaves nothing"), "{error}");
+    let (status, job) = request(
+        fixture.app.clone(),
+        "POST",
+        "/api/v1/video/jobs",
+        guide(5.875),
+    )
+    .await;
+    assert_eq!(status, StatusCode::CREATED, "{job}");
+    assert_eq!(job["payload"]["advanced"]["motionAnchorFrames"], 124);
+}
+
+/// SW-6060 review: a MiniMax-H3 continuation is refused when the source clip's recorded size does
+/// not match the render canvas's aspect ratio (the engine would cover-crop the guide and reframe
+/// the shot), and admitted at the matching geometry.
+#[tokio::test]
+async fn h3_continuation_refuses_a_clip_whose_aspect_does_not_match_the_canvas() {
+    let fixture = fixture().await;
+    let project = fixture
+        .state
+        .project_store
+        .get_project(&fixture.project_id)
+        .unwrap();
+    let root = std::path::PathBuf::from(&project.path);
+    let rel = "assets/videos/tall.mp4";
+    std::fs::create_dir_all(root.join("assets/videos")).unwrap();
+    std::fs::write(root.join(rel), b"not decoded by the API").unwrap();
+    fixture
+        .state
+        .project_store
+        .persist_generated_asset(
+            &fixture.project_id,
+            "job",
+            "set",
+            &json!({
+                "type": "video", "assetId": "clip_tall", "mediaPath": rel,
+                "mimeType": "video/mp4", "width": 720, "height": 1280,
+                "displayName": "tall.mp4", "createdAt": "2026-12-01T00:00:00Z",
+                "mode": "text_to_video", "model": "minimax_h3", "adapter": "fixture",
+                "prompt": "fixture"
+            }),
+        )
+        .unwrap();
+    let continuation = |width: u32, height: u32| {
+        json!({
+            "projectId": fixture.project_id, "model": "minimax_h3", "mode": "extend_clip",
+            "prompt": "x", "sourceClipAssetId": "clip_tall", "width": width, "height": height
+        })
+    };
+    let (status, error) = request(
+        fixture.app.clone(),
+        "POST",
+        "/api/v1/video/jobs",
+        continuation(1344, 768),
+    )
+    .await;
+    assert_eq!(status, StatusCode::BAD_REQUEST, "{error}");
+    assert!(error.to_string().contains("reframe at the seam"), "{error}");
+    let (status, job) = request(
+        fixture.app.clone(),
+        "POST",
+        "/api/v1/video/jobs",
+        continuation(768, 1344),
+    )
+    .await;
+    assert_eq!(status, StatusCode::CREATED, "{job}");
+}

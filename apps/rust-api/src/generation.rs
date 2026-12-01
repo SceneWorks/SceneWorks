@@ -817,6 +817,69 @@ fn validate_vector_provider_request(
         .map_err(ApiError::from)
 }
 
+/// SW-6060: a MiniMax-H3 continuation whose source clip's recorded size does not match the render
+/// canvas's aspect ratio is refused before anything is queued — the engine cover-crops the guide,
+/// so the shot would reframe at the seam. The rule is shared with the worker, which re-checks the
+/// decoded frames (`h3_composition::minimax_h3_guide_aspect_error`). A clip this project does not
+/// hold, or one with no recorded size, is left to the worker, which resolves the real media.
+async fn validate_minimax_h3_continuation_aspect(
+    state: &AppState,
+    project_id: &str,
+    model_id: &str,
+    job_payload: &serde_json::Map<String, Value>,
+) -> Result<(), ApiError> {
+    if !sceneworks_core::options::h3_composition::is_minimax_h3_catalog_model(model_id)
+        || job_payload.get("mode").and_then(Value::as_str) != Some("extend_clip")
+    {
+        return Ok(());
+    }
+    let Some(clip_id) = job_payload
+        .get("sourceClipAssetId")
+        .and_then(Value::as_str)
+        .map(str::to_owned)
+    else {
+        return Ok(());
+    };
+    let dimension = |key: &str| {
+        job_payload
+            .get(key)
+            .and_then(Value::as_u64)
+            .and_then(|value| u32::try_from(value).ok())
+    };
+    let (Some(canvas_width), Some(canvas_height)) = (dimension("width"), dimension("height"))
+    else {
+        return Ok(());
+    };
+    let project = project_id.to_owned();
+    let Ok(asset) = project_call(state.clone(), move |store| {
+        store.get_asset(&project, &clip_id)
+    })
+    .await
+    else {
+        return Ok(());
+    };
+    let size = |key: &str| {
+        asset
+            .pointer(&format!("/file/{key}"))
+            .and_then(Value::as_u64)
+            .and_then(|value| u32::try_from(value).ok())
+    };
+    if let (Some(width), Some(height)) = (size("width"), size("height")) {
+        if let Some(message) =
+            sceneworks_core::options::h3_composition::minimax_h3_guide_aspect_error(
+                model_id,
+                width,
+                height,
+                canvas_width,
+                canvas_height,
+            )
+        {
+            return Err(ApiError::bad_request(message));
+        }
+    }
+    Ok(())
+}
+
 async fn validate_vector_source_asset(
     state: AppState,
     project_id: String,
@@ -3013,6 +3076,8 @@ pub(crate) async fn create_video_job(
             job_payload.insert("height".to_owned(), Value::from(default_height));
         }
     }
+    validate_minimax_h3_continuation_aspect(&state, &payload.project_id, &model_id, &job_payload)
+        .await?;
     job_payload.insert("modelManifestEntry".to_owned(), model_manifest_entry);
     // sc-26691. A fresh request takes the engine's own `match` when it names no resize mode, and
     // the persisted job SAYS so: the only job payload that may then lack the key is one written

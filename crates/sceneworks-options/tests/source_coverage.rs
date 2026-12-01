@@ -1414,6 +1414,8 @@ fn portable_owner_module(file: &str) -> bool {
     matches!(
         file,
         "crates/sceneworks-options/src/h3_veda.rs"
+            // SW-6060: the shared H3 composition rule reads the continuation guide knobs.
+            | "crates/sceneworks-options/src/h3_composition.rs"
             | "crates/sceneworks-options/src/image_limits.rs"
             | "crates/sceneworks-options/src/image_request.rs"
             | "crates/sceneworks-options/src/image_request/flux3.rs"

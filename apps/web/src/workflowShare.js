@@ -611,6 +611,17 @@ export const ADVANCED_PREFILL = {
     prefill: PREFILL_NONE,
     detail: "A Video Studio setting: the second clip strength in a bridge.",
   },
+  // SW-6060: the MiniMax-H3 continuation guide; replays in Video Studio with the recipe.
+  motionAnchorFrames: {
+    label: "Motion context",
+    prefill: PREFILL_NONE,
+    detail: "A Video Studio setting: how many of the source clip's last frames guided a continuation.",
+  },
+  trimOverlap: {
+    label: "Trim overlap",
+    prefill: PREFILL_NONE,
+    detail: "A Video Studio setting: whether a continuation dropped its guided overlap from the result.",
+  },
   timelineAction: {
     label: "Timeline action",
     prefill: PREFILL_NONE,

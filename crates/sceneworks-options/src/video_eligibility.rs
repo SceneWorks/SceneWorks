@@ -223,11 +223,11 @@ pub fn mlx_mode_eligible(model: &str, mode: &str) -> bool {
         "krea_realtime_14b" => {
             matches!(mode, "text_to_video" | "image_to_video" | "video_to_video")
         }
-        "minimax_h3" => matches!(
-            mode,
-            "text_to_video" | "image_to_video" | "first_last_frame"
-        ),
-        "minimax_h3_ref" => mode == "reference_to_video",
+        // SW-6060: each catalog entry's modes, continuation included, come from the shared
+        // composition rule.
+        "minimax_h3" | "minimax_h3_ref" => {
+            crate::h3_composition::minimax_h3_catalog_modes(model).contains(&mode)
+        }
         _ => match mode {
             "text_to_video" | "image_to_video" => true,
             "first_last_frame" | "extend_clip" | "video_bridge" | "replace_person" => {
@@ -259,6 +259,11 @@ pub fn mlx_eligible(kind: VideoJobKind, payload: &JsonObject, facts: VideoRouteF
         return false;
     };
     if !mlx_mode_eligible(model, mode) {
+        return false;
+    }
+    if crate::h3_composition::is_minimax_h3_catalog_model(model)
+        && !h3_catalog_shape(model, mode, payload)
+    {
         return false;
     }
     if model == "wan_2_2" {
@@ -402,14 +407,74 @@ pub fn h3_base_shape(payload: &JsonObject) -> bool {
         .any(|key| present_or_malformed_array(payload, key))
 }
 
-/// The partition that consumes MiniMax-H3 RefMods (SW-6056). A RefMod is Ref2VA reference
-/// conditioning, so a request that carries one is claimable only by the reference partition's
-/// route; every other route would render without it.
-pub const REF_MOD_ROUTE_MODEL: &str = "minimax_h3_ref";
+/// The imported Ref2VA partition's claimable shape: `reference_to_video` with at least one
+/// reference and no keyframe or clip slot. Imported checkpoints keep the pre-SW-6060 shapes
+/// ([`h3_base_shape`] / this) because their declared-partition binding was audited for exactly
+/// those; the catalog entries compose through [`h3_catalog_shape`].
+fn h3_imported_reference_shape(payload: &JsonObject) -> bool {
+    payload.get("mode").and_then(Value::as_str) == Some("reference_to_video")
+        && ![
+            "sourceAssetId",
+            "lastFrameAssetId",
+            "sourceClipAssetId",
+            "bridgeRightClipAssetId",
+        ]
+        .iter()
+        .any(|key| nonempty(payload, key))
+        && [
+            "referenceAssetIds",
+            "sourceClipAssetIds",
+            "referenceAudioAssetIds",
+            "refModIds",
+        ]
+        .iter()
+        .any(|key| nonempty_array(payload, key))
+}
+
+/// The audited shape an IMPORTED H3 checkpoint bound to `route`'s partition may serve: the
+/// structural slot checks plus the shared imported composition rule, which counts only
+/// CONTRIBUTING RefMods (a zero-strength-only set is no reference).
+pub fn h3_imported_partition_shape(route: &str, payload: &JsonObject) -> bool {
+    let structural = if route == crate::h3_composition::MINIMAX_H3_REFERENCE_MODEL {
+        h3_imported_reference_shape(payload)
+    } else {
+        h3_base_shape(payload)
+    };
+    let mut composed = payload.clone();
+    composed.insert("model".into(), Value::String(route.to_owned()));
+    structural
+        && crate::h3_composition::minimax_h3_imported_composition_error(
+            &crate::h3_composition::MinimaxH3Composition::from_payload(&composed, None),
+        )
+        .is_none()
+}
+
+/// Whether a catalog MiniMax-H3 entry can claim this payload under `mode` (SW-6060): the shared
+/// composition rule at an unknown frame count (the API judges the frame-dependent half with the
+/// resolved duration), plus no single-reference or mask slot H3 never reads.
+pub fn h3_catalog_shape(model: &str, mode: &str, payload: &JsonObject) -> bool {
+    let mut composed = payload.clone();
+    composed.insert("model".into(), Value::String(model.to_owned()));
+    composed.insert("mode".into(), Value::String(mode.to_owned()));
+    crate::h3_composition::minimax_h3_composition_error(
+        &crate::h3_composition::MinimaxH3Composition::from_payload(&composed, None),
+    )
+    .is_none()
+        && !nonempty(payload, "referenceAssetId")
+        && !nonempty(payload, "maskAssetId")
+}
+
+/// The routes that consume MiniMax-H3 RefMods: both catalog entries (SW-6060). A RefMod is a
+/// latent-only reference that composes on either checkpoint; every other route would render
+/// without it.
+pub const REF_MOD_ROUTE_MODELS: &[&str] = &[
+    crate::h3_composition::MINIMAX_H3_BASE_MODEL,
+    crate::h3_composition::MINIMAX_H3_REFERENCE_MODEL,
+];
 
 /// Whether `route_model` may claim this payload's `refModIds` (absent or empty always may).
 pub fn ref_mods_claimable_by(route_model: &str, payload: &JsonObject) -> bool {
-    !nonempty_array(payload, "refModIds") || route_model == REF_MOD_ROUTE_MODEL
+    !nonempty_array(payload, "refModIds") || REF_MOD_ROUTE_MODELS.contains(&route_model)
 }
 
 pub fn candle_base_eligible(model: &str, payload: &JsonObject, facts: VideoRouteFacts) -> bool {
@@ -446,29 +511,12 @@ pub fn candle_base_eligible(model: &str, payload: &JsonObject, facts: VideoRoute
         if nonempty(payload, "sourceClipAssetId") || nonempty(payload, "bridgeRightClipAssetId") {
             return false;
         }
-    } else if model == "minimax_h3" {
-        if !h3_base_shape(payload) {
-            return false;
-        }
-    } else if model == "minimax_h3_ref" {
-        if payload.get("mode").and_then(Value::as_str) != Some("reference_to_video")
-            || [
-                "sourceAssetId",
-                "lastFrameAssetId",
-                "sourceClipAssetId",
-                "bridgeRightClipAssetId",
-            ]
-            .iter()
-            .any(|key| nonempty(payload, key))
-            || ![
-                "referenceAssetIds",
-                "sourceClipAssetIds",
-                "referenceAudioAssetIds",
-                "refModIds",
-            ]
-            .iter()
-            .any(|key| nonempty_array(payload, key))
-        {
+    } else if crate::h3_composition::is_minimax_h3_catalog_model(model) {
+        let mode = payload
+            .get("mode")
+            .and_then(Value::as_str)
+            .unwrap_or_default();
+        if !h3_catalog_shape(model, mode, payload) {
             return false;
         }
     } else if facts.candle_i2v {
@@ -674,6 +722,12 @@ pub fn imported_h3_eligible(
     } else {
         return false;
     };
+    // The imported partitions keep their audited pre-SW-6060 shapes; the catalog compositions
+    // (continuation, keyframes beside references, RefMods on the base) are not part of an
+    // imported checkpoint's declared contract.
+    if !h3_imported_partition_shape(route, payload) {
+        return false;
+    }
     // These two shipped partition routes are pinned by the generated ModelSpec route-policy
     // source and a native parity test. They are task semantics, never imported weight identity.
     candle_base_eligible(

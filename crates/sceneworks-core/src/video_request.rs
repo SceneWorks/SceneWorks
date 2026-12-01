@@ -107,6 +107,8 @@ video_option_fields! {
     masking_strength: f64 => number("maskingStrength"),
     conditioning_scale: f64 => number("conditioningScale"),
     motion_anchor_frames: i64 => integer("motionAnchorFrames"),
+    // SW-6060: whether an H3 continuation trims its guided overlap from the output.
+    trim_overlap: bool => boolean("trimOverlap"),
     veda: H3VedaWire => structured("veda"),
     reference_image_short_edge: i64 => integer("referenceImageShortEdge"),
     reference_image_resize_mode: String => text("referenceImageResizeMode"),
@@ -551,6 +553,48 @@ impl VideoRequest {
     /// for the real models (sc-3034 / sc-3035); this is the pre-snap.
     pub fn frame_count(&self) -> u32 {
         video_frame_count(&self.model, self.raw_frame_count())
+    }
+
+    /// This request's MiniMax-H3 composition (SW-6060) at the frame count it renders, read from
+    /// the bound options — the input of the shared
+    /// [`sceneworks_options::h3_composition::minimax_h3_composition_error`] rule.
+    pub fn minimax_h3_composition(
+        &self,
+    ) -> sceneworks_options::h3_composition::MinimaxH3Composition {
+        let options = self.options();
+        sceneworks_options::h3_composition::MinimaxH3Composition {
+            model: self.model.clone(),
+            mode: self.mode.clone(),
+            first_frame: self.source_asset_id.is_some(),
+            last_frame: self.last_frame_asset_id.is_some(),
+            continuation_clip: self.source_clip_asset_id.is_some(),
+            bridge_clip: self.bridge_right_clip_asset_id.is_some(),
+            images: self.reference_asset_ids.len(),
+            clips: self.source_clip_asset_ids.len(),
+            audio: self.reference_audio_asset_ids.len(),
+            ref_mods: crate::refmod::contributing_ref_mod_count(&self.ref_mod_ids),
+            ref_mod_entries: self.ref_mod_ids.len(),
+            anchor_frames: options
+                .motion_anchor_frames
+                .as_ref()
+                .map(|bound| Value::from(bound.value)),
+            trim_overlap: options
+                .trim_overlap
+                .as_ref()
+                .map(|bound| Value::Bool(bound.value)),
+            frames: Some(self.frame_count()),
+        }
+    }
+
+    /// The resolved MiniMax-H3 clip continuation (guide frames and overlap trim), or the refusal.
+    pub fn minimax_h3_continuation(
+        &self,
+    ) -> Result<sceneworks_options::h3_composition::MinimaxH3Continuation, String> {
+        let composition = self.minimax_h3_composition();
+        sceneworks_options::h3_composition::minimax_h3_continuation(
+            composition.anchor_frames.as_ref(),
+            composition.trim_overlap.as_ref(),
+        )
     }
 }
 
