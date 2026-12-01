@@ -50,8 +50,11 @@ Each entry keeps its own checkpoint, and a request never moves to the other one.
   soundtrack guide the start of the new clip. **Trim overlap** (on by default) drops
   that overlap from the output, video and audio together. You can pin an end frame;
   a start frame is refused. RefMods ride along.
-- **Audio pairing.** An audio reference must sit beside at least one image or video
-  reference. A RefMod does not count, because it is latent-only.
+- **Audio pairing.** On MiniMax-H3 References, an audio reference needs a visual
+  partner: an image, a clip, or a *contributing* RefMod (strength above 0, on the
+  active side of its axis, with retention above 0). Audio alone, or audio beside only
+  zero-strength RefMods, is refused. MiniMax-H3 (base) refuses every native
+  reference, audio included.
 - **LoRAs and Turbo.** LoRAs, including the MiniMax-H3 Turbo LoRAs, apply as usual
   beside RefMods.
 - **Imported trained checkpoints.** A trained base-task checkpoint takes no RefMods
@@ -68,8 +71,10 @@ Open **Training Studio**, choose **RefMod**, then choose **One RefMod from order
 sources** or **Batch: one RefMod per training dataset** ([Batch creation and
 recovery](#batch-creation-and-recovery)). Add sources, choose a preset or edit the
 recipe, check the preview, then **Create RefMod**. Creation is an ordinary
-`ref_mod_create` job in the Queue. When it completes, the RefMod appears under
-**Saved RefMods** and in Video Studio's picker.
+`ref_mod_create` job in the Queue. Its card shows "Extracting the RefMod: step N of
+M", where the steps are the VAE encoder clips across the plan plus any refinement
+steps. When it completes, the RefMod appears under **Saved RefMods** and in Video
+Studio's picker.
 
 ### Sources and their order
 
@@ -305,7 +310,9 @@ each created RefMod.
   attempt succeeded is kept ("kept from an earlier attempt") when its fingerprint is
   unchanged and its file is still the one recorded. The fingerprint covers the source
   files, mask, load caps, recipe, VAE, backend and engine revision. Everything else
-  is extracted again.
+  is extracted again. A re-extracted file is staged beside the saved one and replaces
+  it only once the library accepts it, so a failed retry leaves the earlier RefMod
+  intact. The swap is refused while a render uses that RefMod.
 - **Restart recovery.** If SceneWorks stops mid-batch, the unfinished items read as
   Interrupted, and a retry finishes them. Publishing a RefMod is atomic: a temporary
   file is written, flushed, validated and renamed, and only then is the catalog
@@ -370,7 +377,8 @@ import as they are. Metadata is read from the header, or from the legacy sidecar
 the header has none. The legacy mode names are understood (`full` is encode, `pooled`
 is training), and the file keeps the spelling it was written with (shown as "written
 as “pooled”"). Imported files are copied under fresh ids; the original is never moved
-or changed. A name already in the library becomes `name (2)`.
+or changed. Names are unique within a library: an imported name already in the
+library becomes `name (2)`, and a rename to a taken name is refused.
 
 **RefLoRA bundles are not RefMods.** A `*_reflora.safetensors` bundle (about 150 MB:
 a LoRA plus RefMod members) is refused with `reflora_bundle`. Import the bundle's
@@ -425,11 +433,13 @@ SceneWorks checks each saved file against the digest recorded when it was saved:
 - **Changed on disk**: the file's contents changed since it was saved.
 
 A missing or changed RefMod cannot be selected, exported or rendered. Video Studio
-badges a selected one with the reason. **Relink…** re-attaches a RefMod to a file: the
-exact saved file, or any file carrying the same latent (for example the original
-community file, even with a different header). A different latent is refused with
-`relink_mismatch`. **Delete** removes the entry and its stored copy; an imported
-RefMod's original source file is never touched.
+badges a selected one with the reason. **Relink…** is offered only for a missing or
+changed RefMod. It re-attaches the RefMod to a file: the exact saved file, or any file
+carrying the same latent (for example the original community file, even with a
+different header). A different latent is refused with `relink_mismatch`, and a
+failed relink restores the earlier state. **Delete** removes the entry and its stored
+copy; an imported RefMod's original source file is never touched. Delete is refused
+while an unfinished job renders the RefMod or is creating or importing it.
 
 ## Using RefMods in Video Studio
 
@@ -462,7 +472,8 @@ keeps that name.
 ### Copies
 
 **Copies** (1–10) stacks the same RefMod several times in a row, which strengthens
-its pull. Each copy adds the RefMod's full token count.
+its pull. Each copy adds the RefMod's full token count, and every copy counts toward
+the [RefMod token limit](#tokens-capacity-and-refusals).
 
 ### A/B axes
 
@@ -532,6 +543,8 @@ The panel shows the **reference tokens** this request packs. That is the RefMod
 tokens (blocks after axes, copies, scramble and zero strengths, copies counted in
 full) plus the tokens of keyframes, the guide clip and native references, once
 their size is known. The engine computes the same number that admission charges.
+A draft whose RefMod tokens exceed the 429,408-token limit is refused here, before
+Generate.
 
 ## Tokens, capacity and refusals
 
@@ -546,13 +559,23 @@ memory:
   count nothing.
 - Native references, keyframes and the continuation guide add their own tokens.
 
+**The RefMod token limit.** A request's expanded RefMod tokens, copies included, may
+not exceed **429,408** — the condition rows of three full native reference clips.
+Both the composition preview and submission refuse a larger draft: "These RefMods
+expand to {total} tokens (copies included); the limit is 429408 tokens for one
+MiniMax-H3 request." Lower copies, remove a RefMod, or use RefMods created with a
+smaller token budget.
+
 Before anything is queued, a render is refused when:
 
+- its RefMod tokens exceed the 429,408-token limit (above);
 - it carries more RefMods than the model takes (8). Remove some;
 - the model takes no RefMods. Choose MiniMax-H3 or MiniMax-H3 References;
 - a RefMod is missing, changed, or no longer in the library. Relink or remove it;
 - a composition is invalid (copies out of range, an axis that is not defined, a
   per-frame curve whose length does not match). The message names the entry;
+- an audio reference has no visual partner (see [Which models accept
+  RefMods](#which-models-accept-refmods));
 - the RefMod engine is not available in this build (`refmod_engine_unavailable`).
 
 The plan prices the expanded reference tokens with the rest of the request. If memory

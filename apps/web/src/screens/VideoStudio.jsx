@@ -1082,6 +1082,9 @@ export function VideoStudio() {
           sourceClipAssetIds: showReferenceClips ? sourceClipAssetIds : [],
           referenceAudioAssetIds: refCaps.audio > 0 ? referenceAudioAssetIds : [],
           refModIds: outgoingRefModIds,
+          // An audio reference may pair with a contributing RefMod; whether one contributes depends
+          // on the axes and retention, so the rule sees the composition that is sent.
+          refModComposition: outgoingRefModComposition,
         },
         minimaxH3FramesForDuration(duration),
         h3ContinuationAdvanced ?? {},

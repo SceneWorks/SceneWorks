@@ -38,7 +38,7 @@ import {
 // Control help, consistent with docs/refmods.md ("Using RefMods in Video Studio"); each group's
 // Guide link opens that guide at the matching section.
 const HELP = {
-  copies: "Stacks this RefMod 1–10 times in a row to strengthen its pull. Each copy adds its full token count.",
+  copies: "Stacks this RefMod 1–10 times in a row to strengthen its pull. Each copy adds its full token count; a request’s RefMod tokens, copies included, are capped at 429,408.",
   axis: "Put this RefMod on an A/B axis: it is used only on the side the axis value points to, scaled by the value's size.",
   side: "A is used for negative axis values, B for positive ones; 0 uses neither.",
   frameCurve:
@@ -52,7 +52,7 @@ const HELP = {
   stepCurve:
     "Re-mixes every condition row — native references, keyframes and RefMods — per denoising step between its pristine and blurred form.",
   tokens:
-    "RefMod tokens after axes, copies, scramble and zero strengths, plus keyframes, guide clip and native references. This is what admission charges.",
+    "RefMod tokens after axes, copies, scramble and zero strengths, plus keyframes, guide clip and native references. This is what admission charges. RefMod tokens above 429,408 (copies included) are refused.",
   promptHint: "Upstream's concept: description text for the active RefMods. Never added automatically.",
 };
 

@@ -47,6 +47,12 @@ the existing `/api/v1/*` surface (no side-door into the engine or DB).
 | `export_ref_mod` | read | SW-6058: the RefMod as a file upstream's loader accepts (`<name>.safetensors`: one `latent` in its stored dtype — F16 for everything upstream and SceneWorks write — and `refmod_meta` format 2 in the header, named after the catalog name), returned as an embedded resource; `stripProvenance` drops the namespaced `sceneworks` key; `format: "sidecar"` returns the legacy `<name>.json`. Missing or stale RefMods are refused |
 | `rename_ref_mod` / `delete_ref_mod` | write | SW-6058: rename (unique in its library, ≤ 120 characters; exports carry the new name) or delete (entry and stored copy; an import's source file is never touched) |
 | `relink_ref_mod` | write | SW-6058: re-attaches a missing or stale RefMod to its file — the exact saved file or any file carrying the same latent (e.g. the original community file); a different latent is refused. The item tools (`inspect`/`export`/`rename`/`delete`/`relink`) take `projectId` for a project RefMod |
+| `create_ref_mod_preset` | write | SW-6062: saves a RefMod creation preset (`POST /api/v1/ref-mod-presets`): `name`, optional `recipe` (omitted fields take the identity preset) and `load` caps. Returns the preset with its `refmodpreset_…` id |
+| `update_ref_mod_preset` | write | SW-6062: updates a saved preset (`PATCH /api/v1/ref-mod-presets/:id`): `presetId`, and any of `name`, `recipe`, `load` (a name alone renames it). Built-in presets are refused |
+| `delete_ref_mod_preset` | write | SW-6062: deletes a saved preset (`DELETE /api/v1/ref-mod-presets/:id`): `presetId`. Built-in presets are refused |
+| `compose_ref_mods` | read | SW-6062: resolves a draft video request's RefMod composition without queueing anything (`POST /api/v1/video/ref-mods/compose`): `refModIds` (`[{id, strength?, options?, artifactSha256?}]`), optional `projectId`, `model`, `mode`, `refModComposition`, `width`, `height`, `duration`, `fps`, `referenceAssetIds`, `sourceClipAssetIds`, `referenceImageShortEdge`, `referenceImageResizeMode`. Returns the packed `blocks`, the expanded `refModTokens` and `totalTokens` (copies included; native references counted once their size is known), frame- and step-curve samples and the upstream `promptHint`. It refuses what `submit_video_job` refuses — the model's RefMod cap, missing or changed files, a stale `artifactSha256`, the MiniMax-H3 composition rule, an invalid composition, and more than 429,408 expanded RefMod tokens |
+| `import_ref_mod_curve` | read | SW-6062: parses an upstream graph preset (`POST /api/v1/video/ref-mods/curves/import`): either `data` (a base64 PNG whose `graph` text chunk holds the curve, or a legacy JSON preset) or `legacyName` (`flat`, `fade_in`, `fade_out`, `bump`, `dip`). Returns `{curve, source, presetJson}` — the envelope to use as a `frameCurve` or `stepCurve` |
+| `export_ref_mod_curve` | read | SW-6062: writes an envelope as an upstream graph preset (`POST /api/v1/video/ref-mods/curves/export`): `curve` (`{direction, shape, value}`), `format` `json` or `png`, optional `name`. Returns the file as an embedded resource plus `{fileName, mimeType, bytes}` |
 | `generate_image` | **blocking** | Submits an image job, relays progress notifications, returns the images inline as base64 (default `count` 1) |
 | `submit_video_job` | non-blocking | Submits a video job (`generate` / `reference` / `extend` / `bridge` / `person_replace` / `video_to_video` / `reference_video_to_video` / `multi_video_to_video` / `ads2v` / `animate_character` — every mode the API admits, sc-19576) and returns the job id immediately |
 | `estimate_depth` | non-blocking | Submits an Iris-3B depth job for an image asset (`resolutionMode` `capped` (default, `maxSide` 1024) or `native`, sc-25682; `irisModel` = an installed trained depth model) and returns the job id; the result is a depth asset — raw float32 `.npy` plus a PNG preview |
@@ -108,20 +114,22 @@ named.
 
 **Expanded tokens.** Admission prices the RefMod blocks after axes, copies, scramble
 and zero strengths, with copies counted in full, together with the keyframes, guide
-clip and native references. The Video Studio shows the same total from
-`POST /api/v1/video/ref-mods/compose`.
+clip and native references. The expanded RefMod tokens (copies included) are capped
+at 429,408, the condition rows of three full native reference clips: `compose_ref_mods`
+and `submit_video_job` both refuse a larger draft with "These RefMods expand to {total}
+tokens (copies included); the limit is 429408 tokens for one MiniMax-H3 request". The
+Video Studio shows the same totals from `POST /api/v1/video/ref-mods/compose`.
 
-**Tools added for presets, composition previews and curve presets.** The coordinator
-fills in the rows below with the exact tool names and arguments before merge.
+**Audio pairing.** On `minimax_h3_ref` an audio reference needs a visual partner: an
+image, a clip, or a contributing RefMod (strength above 0 after its axis side and
+retention). Audio alone, or audio beside only zero-strength RefMods, is refused;
+`minimax_h3` refuses every native reference.
 
-<!-- SW-6062 MCP tools: pending
-| `<create preset tool>` | write | Saves a RefMod creation preset (`POST /api/v1/ref-mod-presets`): `name`, `recipe`, `load` |
-| `<update preset tool>` | write | Updates or renames a saved preset (`PATCH /api/v1/ref-mod-presets/:id`); built-in presets are refused |
-| `<delete preset tool>` | write | Deletes a saved preset (`DELETE /api/v1/ref-mod-presets/:id`); built-in presets are refused |
-| `<compose preview tool>` | read | Resolves a draft composition without queueing (`POST /api/v1/video/ref-mods/compose`): blocks, `refModTokens`, `nativeConditionTokens`, `totalTokens`, frame and step curve samples, `promptHint` |
-| `<curve import tool>` | read | Parses an upstream graph preset (`POST /api/v1/video/ref-mods/curves/import`): base64 PNG/JSON `data` or a `legacyName` → `{curve, source, presetJson}` |
-| `<curve export tool>` | read | Writes a curve as an upstream graph preset (`POST /api/v1/video/ref-mods/curves/export`): `curve`, `format` `png`/`json`, `name` → a file |
--->
+**Presets, composition previews and curve presets.** `create_ref_mod_preset`,
+`update_ref_mod_preset` and `delete_ref_mod_preset` manage saved creation presets;
+`compose_ref_mods` resolves a draft's composition exactly as `submit_video_job` would,
+without queueing; `import_ref_mod_curve` and `export_ref_mod_curve` read and write
+upstream graph presets. They are listed in the [Tools](#tools) table.
 
 ## Environment variables
 
@@ -412,8 +420,9 @@ Expected failure modes: no/wrong token → `401` with
    native references, beside `sourceAssetId`/`lastFrameAssetId` keyframes, or
    with no reference at all (a text render on the reference checkpoint, which
    is what a zero-strength comparison needs) — and on `extend`. Native
-   image/video/audio references stay on `minimax_h3_ref`, and a RefMod does not
-   stand in for the image or clip an audio reference must be paired with. Every
+   image/video/audio references stay on `minimax_h3_ref`, where an audio
+   reference needs an image, a clip or a contributing RefMod (strength above 0)
+   beside it. Every
    other model refuses a non-empty list, and an unknown RefMod id or a file that
    fails artifact validation is refused before anything is queued. A RefMod
    whose file was removed or moved (`installState: "missing"`) or changed since
