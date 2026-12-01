@@ -26760,6 +26760,38 @@
       "backend": "candle",
       "family": "minimax_h3",
       "id": "minimax_h3_refmod",
+      "inputs": {
+        "gif_frames": [
+          "first",
+          "all"
+        ],
+        "image_extensions": [
+          ".png",
+          ".jpg",
+          ".jpeg",
+          ".webp",
+          ".bmp",
+          ".gif"
+        ],
+        "mask_layouts": [
+          "none",
+          "broadcast",
+          "perSource"
+        ],
+        "max_video_frames": 4800,
+        "source_kinds": [
+          "image",
+          "video"
+        ],
+        "video_extensions": [
+          ".mp4",
+          ".webm",
+          ".mov",
+          ".mkv",
+          ".avi",
+          ".m4v"
+        ]
+      },
       "latent_channels": 24,
       "mac_only": false,
       "max_sources": 256,
