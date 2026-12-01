@@ -194,6 +194,88 @@
         {
           "applicable": true,
           "class": "equivalent",
+          "feature_id": "block_residency",
+          "hook_points": [
+            "attention_block"
+          ],
+          "memory_effect": {
+            "extra_resident_weight_bytes": 0,
+            "introduces_denoise_phase_boundary": false,
+            "introduces_pass_boundary": false,
+            "retains_single_pass_schedule": true,
+            "transition_residency": "none"
+          },
+          "parameter_schema": {
+            "version": 1,
+            "window_size": {
+              "default": 1,
+              "max": 36,
+              "min": 1,
+              "required": true,
+              "type": "integer_range"
+            }
+          },
+          "reasons": [],
+          "relations": {
+            "after": [
+              "hires_fix"
+            ],
+            "before": [
+              "trajectory_observer"
+            ],
+            "conflicts_with_axes": [],
+            "conflicts_with_features": [],
+            "requires_capabilities": [
+              "streamable_block_layout"
+            ],
+            "requires_features": []
+          },
+          "version": 1
+        },
+        {
+          "applicable": true,
+          "class": "equivalent",
+          "feature_id": "bounded_attention",
+          "hook_points": [
+            "attention_block"
+          ],
+          "memory_effect": {
+            "extra_resident_weight_bytes": 0,
+            "introduces_denoise_phase_boundary": false,
+            "introduces_pass_boundary": false,
+            "retains_single_pass_schedule": true,
+            "transition_residency": "none"
+          },
+          "parameter_schema": {
+            "max_score_elements": {
+              "default": 67108864,
+              "max": 4294967295,
+              "min": 1,
+              "required": true,
+              "type": "integer_range"
+            },
+            "version": 1
+          },
+          "reasons": [],
+          "relations": {
+            "after": [
+              "hires_fix"
+            ],
+            "before": [
+              "trajectory_observer"
+            ],
+            "conflicts_with_axes": [],
+            "conflicts_with_features": [],
+            "requires_capabilities": [
+              "attention_op"
+            ],
+            "requires_features": []
+          },
+          "version": 1
+        },
+        {
+          "applicable": true,
+          "class": "equivalent",
           "feature_id": "bounded_decode",
           "hook_points": [
             "phase_transition"
@@ -234,6 +316,47 @@
             "conflicts_with_features": [],
             "requires_capabilities": [
               "tiling_law"
+            ],
+            "requires_features": []
+          },
+          "version": 1
+        },
+        {
+          "applicable": true,
+          "class": "equivalent",
+          "feature_id": "head_chunked_attention",
+          "hook_points": [
+            "attention_block"
+          ],
+          "memory_effect": {
+            "extra_resident_weight_bytes": 0,
+            "introduces_denoise_phase_boundary": false,
+            "introduces_pass_boundary": false,
+            "retains_single_pass_schedule": true,
+            "transition_residency": "none"
+          },
+          "parameter_schema": {
+            "head_chunk_size": {
+              "default": 8,
+              "max": 256,
+              "min": 1,
+              "required": true,
+              "type": "integer_range"
+            },
+            "version": 1
+          },
+          "reasons": [],
+          "relations": {
+            "after": [
+              "hires_fix"
+            ],
+            "before": [
+              "trajectory_observer"
+            ],
+            "conflicts_with_axes": [],
+            "conflicts_with_features": [],
+            "requires_capabilities": [
+              "attention_op"
             ],
             "requires_features": []
           },
@@ -436,7 +559,7 @@
             },
             {
               "code": "conflicts_with_pass0_control_conditioning",
-              "message": "route 'z_image_turbo_control' requires pass-0 control conditioning, which conflicts with noise-start low_res_start"
+              "message": "route 'z_image_turbo_control' requires pass-0 control conditioning without a declared shared ConditioningModuleSpec boundary contract"
             }
           ],
           "relations": {
@@ -537,7 +660,10 @@
               "hires_fix",
               "pag",
               "inert_phase_split",
-              "bounded_decode"
+              "bounded_decode",
+              "bounded_attention",
+              "head_chunked_attention",
+              "block_residency"
             ],
             "before": [],
             "conflicts_with_axes": [],
@@ -938,6 +1064,88 @@
         {
           "applicable": true,
           "class": "equivalent",
+          "feature_id": "block_residency",
+          "hook_points": [
+            "attention_block"
+          ],
+          "memory_effect": {
+            "extra_resident_weight_bytes": 0,
+            "introduces_denoise_phase_boundary": false,
+            "introduces_pass_boundary": false,
+            "retains_single_pass_schedule": true,
+            "transition_residency": "none"
+          },
+          "parameter_schema": {
+            "version": 1,
+            "window_size": {
+              "default": 1,
+              "max": 28,
+              "min": 1,
+              "required": true,
+              "type": "integer_range"
+            }
+          },
+          "reasons": [],
+          "relations": {
+            "after": [
+              "hires_fix"
+            ],
+            "before": [
+              "trajectory_observer"
+            ],
+            "conflicts_with_axes": [],
+            "conflicts_with_features": [],
+            "requires_capabilities": [
+              "streamable_block_layout"
+            ],
+            "requires_features": []
+          },
+          "version": 1
+        },
+        {
+          "applicable": true,
+          "class": "equivalent",
+          "feature_id": "bounded_attention",
+          "hook_points": [
+            "attention_block"
+          ],
+          "memory_effect": {
+            "extra_resident_weight_bytes": 0,
+            "introduces_denoise_phase_boundary": false,
+            "introduces_pass_boundary": false,
+            "retains_single_pass_schedule": true,
+            "transition_residency": "none"
+          },
+          "parameter_schema": {
+            "max_score_elements": {
+              "default": 67108864,
+              "max": 4294967295,
+              "min": 1,
+              "required": true,
+              "type": "integer_range"
+            },
+            "version": 1
+          },
+          "reasons": [],
+          "relations": {
+            "after": [
+              "hires_fix"
+            ],
+            "before": [
+              "trajectory_observer"
+            ],
+            "conflicts_with_axes": [],
+            "conflicts_with_features": [],
+            "requires_capabilities": [
+              "attention_op"
+            ],
+            "requires_features": []
+          },
+          "version": 1
+        },
+        {
+          "applicable": true,
+          "class": "equivalent",
           "feature_id": "bounded_decode",
           "hook_points": [
             "phase_transition"
@@ -978,6 +1186,47 @@
             "conflicts_with_features": [],
             "requires_capabilities": [
               "tiling_law"
+            ],
+            "requires_features": []
+          },
+          "version": 1
+        },
+        {
+          "applicable": true,
+          "class": "equivalent",
+          "feature_id": "head_chunked_attention",
+          "hook_points": [
+            "attention_block"
+          ],
+          "memory_effect": {
+            "extra_resident_weight_bytes": 0,
+            "introduces_denoise_phase_boundary": false,
+            "introduces_pass_boundary": false,
+            "retains_single_pass_schedule": true,
+            "transition_residency": "none"
+          },
+          "parameter_schema": {
+            "head_chunk_size": {
+              "default": 8,
+              "max": 256,
+              "min": 1,
+              "required": true,
+              "type": "integer_range"
+            },
+            "version": 1
+          },
+          "reasons": [],
+          "relations": {
+            "after": [
+              "hires_fix"
+            ],
+            "before": [
+              "trajectory_observer"
+            ],
+            "conflicts_with_axes": [],
+            "conflicts_with_features": [],
+            "requires_capabilities": [
+              "attention_op"
             ],
             "requires_features": []
           },
@@ -1282,7 +1531,10 @@
               "hires_fix",
               "pag",
               "inert_phase_split",
-              "bounded_decode"
+              "bounded_decode",
+              "bounded_attention",
+              "head_chunked_attention",
+              "block_residency"
             ],
             "before": [],
             "conflicts_with_axes": [],
@@ -1614,6 +1866,88 @@
       "family": "iris",
       "features": [
         {
+          "applicable": true,
+          "class": "equivalent",
+          "feature_id": "block_residency",
+          "hook_points": [
+            "attention_block"
+          ],
+          "memory_effect": {
+            "extra_resident_weight_bytes": 0,
+            "introduces_denoise_phase_boundary": false,
+            "introduces_pass_boundary": false,
+            "retains_single_pass_schedule": true,
+            "transition_residency": "none"
+          },
+          "parameter_schema": {
+            "version": 1,
+            "window_size": {
+              "default": 1,
+              "max": 28,
+              "min": 1,
+              "required": true,
+              "type": "integer_range"
+            }
+          },
+          "reasons": [],
+          "relations": {
+            "after": [
+              "hires_fix"
+            ],
+            "before": [
+              "trajectory_observer"
+            ],
+            "conflicts_with_axes": [],
+            "conflicts_with_features": [],
+            "requires_capabilities": [
+              "streamable_block_layout"
+            ],
+            "requires_features": []
+          },
+          "version": 1
+        },
+        {
+          "applicable": true,
+          "class": "equivalent",
+          "feature_id": "bounded_attention",
+          "hook_points": [
+            "attention_block"
+          ],
+          "memory_effect": {
+            "extra_resident_weight_bytes": 0,
+            "introduces_denoise_phase_boundary": false,
+            "introduces_pass_boundary": false,
+            "retains_single_pass_schedule": true,
+            "transition_residency": "none"
+          },
+          "parameter_schema": {
+            "max_score_elements": {
+              "default": 67108864,
+              "max": 4294967295,
+              "min": 1,
+              "required": true,
+              "type": "integer_range"
+            },
+            "version": 1
+          },
+          "reasons": [],
+          "relations": {
+            "after": [
+              "hires_fix"
+            ],
+            "before": [
+              "trajectory_observer"
+            ],
+            "conflicts_with_axes": [],
+            "conflicts_with_features": [],
+            "requires_capabilities": [
+              "attention_op"
+            ],
+            "requires_features": []
+          },
+          "version": 1
+        },
+        {
           "applicable": false,
           "class": "equivalent",
           "feature_id": "bounded_decode",
@@ -1661,6 +1995,47 @@
             "conflicts_with_features": [],
             "requires_capabilities": [
               "tiling_law"
+            ],
+            "requires_features": []
+          },
+          "version": 1
+        },
+        {
+          "applicable": true,
+          "class": "equivalent",
+          "feature_id": "head_chunked_attention",
+          "hook_points": [
+            "attention_block"
+          ],
+          "memory_effect": {
+            "extra_resident_weight_bytes": 0,
+            "introduces_denoise_phase_boundary": false,
+            "introduces_pass_boundary": false,
+            "retains_single_pass_schedule": true,
+            "transition_residency": "none"
+          },
+          "parameter_schema": {
+            "head_chunk_size": {
+              "default": 8,
+              "max": 256,
+              "min": 1,
+              "required": true,
+              "type": "integer_range"
+            },
+            "version": 1
+          },
+          "reasons": [],
+          "relations": {
+            "after": [
+              "hires_fix"
+            ],
+            "before": [
+              "trajectory_observer"
+            ],
+            "conflicts_with_axes": [],
+            "conflicts_with_features": [],
+            "requires_capabilities": [
+              "attention_op"
             ],
             "requires_features": []
           },
@@ -2004,7 +2379,10 @@
               "hires_fix",
               "pag",
               "inert_phase_split",
-              "bounded_decode"
+              "bounded_decode",
+              "bounded_attention",
+              "head_chunked_attention",
+              "block_residency"
             ],
             "before": [],
             "conflicts_with_axes": [],
@@ -2354,6 +2732,88 @@
         {
           "applicable": true,
           "class": "equivalent",
+          "feature_id": "block_residency",
+          "hook_points": [
+            "attention_block"
+          ],
+          "memory_effect": {
+            "extra_resident_weight_bytes": 0,
+            "introduces_denoise_phase_boundary": false,
+            "introduces_pass_boundary": false,
+            "retains_single_pass_schedule": true,
+            "transition_residency": "none"
+          },
+          "parameter_schema": {
+            "version": 1,
+            "window_size": {
+              "default": 1,
+              "max": 20,
+              "min": 1,
+              "required": true,
+              "type": "integer_range"
+            }
+          },
+          "reasons": [],
+          "relations": {
+            "after": [
+              "hires_fix"
+            ],
+            "before": [
+              "trajectory_observer"
+            ],
+            "conflicts_with_axes": [],
+            "conflicts_with_features": [],
+            "requires_capabilities": [
+              "streamable_block_layout"
+            ],
+            "requires_features": []
+          },
+          "version": 1
+        },
+        {
+          "applicable": true,
+          "class": "equivalent",
+          "feature_id": "bounded_attention",
+          "hook_points": [
+            "attention_block"
+          ],
+          "memory_effect": {
+            "extra_resident_weight_bytes": 0,
+            "introduces_denoise_phase_boundary": false,
+            "introduces_pass_boundary": false,
+            "retains_single_pass_schedule": true,
+            "transition_residency": "none"
+          },
+          "parameter_schema": {
+            "max_score_elements": {
+              "default": 67108864,
+              "max": 4294967295,
+              "min": 1,
+              "required": true,
+              "type": "integer_range"
+            },
+            "version": 1
+          },
+          "reasons": [],
+          "relations": {
+            "after": [
+              "hires_fix"
+            ],
+            "before": [
+              "trajectory_observer"
+            ],
+            "conflicts_with_axes": [],
+            "conflicts_with_features": [],
+            "requires_capabilities": [
+              "attention_op"
+            ],
+            "requires_features": []
+          },
+          "version": 1
+        },
+        {
+          "applicable": true,
+          "class": "equivalent",
           "feature_id": "bounded_decode",
           "hook_points": [
             "phase_transition"
@@ -2394,6 +2854,47 @@
             "conflicts_with_features": [],
             "requires_capabilities": [
               "tiling_law"
+            ],
+            "requires_features": []
+          },
+          "version": 1
+        },
+        {
+          "applicable": true,
+          "class": "equivalent",
+          "feature_id": "head_chunked_attention",
+          "hook_points": [
+            "attention_block"
+          ],
+          "memory_effect": {
+            "extra_resident_weight_bytes": 0,
+            "introduces_denoise_phase_boundary": false,
+            "introduces_pass_boundary": false,
+            "retains_single_pass_schedule": true,
+            "transition_residency": "none"
+          },
+          "parameter_schema": {
+            "head_chunk_size": {
+              "default": 8,
+              "max": 256,
+              "min": 1,
+              "required": true,
+              "type": "integer_range"
+            },
+            "version": 1
+          },
+          "reasons": [],
+          "relations": {
+            "after": [
+              "hires_fix"
+            ],
+            "before": [
+              "trajectory_observer"
+            ],
+            "conflicts_with_axes": [],
+            "conflicts_with_features": [],
+            "requires_capabilities": [
+              "attention_op"
             ],
             "requires_features": []
           },
@@ -2693,7 +3194,10 @@
               "hires_fix",
               "pag",
               "inert_phase_split",
-              "bounded_decode"
+              "bounded_decode",
+              "bounded_attention",
+              "head_chunked_attention",
+              "block_residency"
             ],
             "before": [],
             "conflicts_with_axes": [],
@@ -3049,6 +3553,88 @@
         {
           "applicable": true,
           "class": "equivalent",
+          "feature_id": "block_residency",
+          "hook_points": [
+            "attention_block"
+          ],
+          "memory_effect": {
+            "extra_resident_weight_bytes": 0,
+            "introduces_denoise_phase_boundary": false,
+            "introduces_pass_boundary": false,
+            "retains_single_pass_schedule": true,
+            "transition_residency": "none"
+          },
+          "parameter_schema": {
+            "version": 1,
+            "window_size": {
+              "default": 1,
+              "max": 20,
+              "min": 1,
+              "required": true,
+              "type": "integer_range"
+            }
+          },
+          "reasons": [],
+          "relations": {
+            "after": [
+              "hires_fix"
+            ],
+            "before": [
+              "trajectory_observer"
+            ],
+            "conflicts_with_axes": [],
+            "conflicts_with_features": [],
+            "requires_capabilities": [
+              "streamable_block_layout"
+            ],
+            "requires_features": []
+          },
+          "version": 1
+        },
+        {
+          "applicable": true,
+          "class": "equivalent",
+          "feature_id": "bounded_attention",
+          "hook_points": [
+            "attention_block"
+          ],
+          "memory_effect": {
+            "extra_resident_weight_bytes": 0,
+            "introduces_denoise_phase_boundary": false,
+            "introduces_pass_boundary": false,
+            "retains_single_pass_schedule": true,
+            "transition_residency": "none"
+          },
+          "parameter_schema": {
+            "max_score_elements": {
+              "default": 67108864,
+              "max": 4294967295,
+              "min": 1,
+              "required": true,
+              "type": "integer_range"
+            },
+            "version": 1
+          },
+          "reasons": [],
+          "relations": {
+            "after": [
+              "hires_fix"
+            ],
+            "before": [
+              "trajectory_observer"
+            ],
+            "conflicts_with_axes": [],
+            "conflicts_with_features": [],
+            "requires_capabilities": [
+              "attention_op"
+            ],
+            "requires_features": []
+          },
+          "version": 1
+        },
+        {
+          "applicable": true,
+          "class": "equivalent",
           "feature_id": "bounded_decode",
           "hook_points": [
             "phase_transition"
@@ -3089,6 +3675,47 @@
             "conflicts_with_features": [],
             "requires_capabilities": [
               "tiling_law"
+            ],
+            "requires_features": []
+          },
+          "version": 1
+        },
+        {
+          "applicable": true,
+          "class": "equivalent",
+          "feature_id": "head_chunked_attention",
+          "hook_points": [
+            "attention_block"
+          ],
+          "memory_effect": {
+            "extra_resident_weight_bytes": 0,
+            "introduces_denoise_phase_boundary": false,
+            "introduces_pass_boundary": false,
+            "retains_single_pass_schedule": true,
+            "transition_residency": "none"
+          },
+          "parameter_schema": {
+            "head_chunk_size": {
+              "default": 8,
+              "max": 256,
+              "min": 1,
+              "required": true,
+              "type": "integer_range"
+            },
+            "version": 1
+          },
+          "reasons": [],
+          "relations": {
+            "after": [
+              "hires_fix"
+            ],
+            "before": [
+              "trajectory_observer"
+            ],
+            "conflicts_with_axes": [],
+            "conflicts_with_features": [],
+            "requires_capabilities": [
+              "attention_op"
             ],
             "requires_features": []
           },
@@ -3432,7 +4059,10 @@
               "hires_fix",
               "pag",
               "inert_phase_split",
-              "bounded_decode"
+              "bounded_decode",
+              "bounded_attention",
+              "head_chunked_attention",
+              "block_residency"
             ],
             "before": [],
             "conflicts_with_axes": [],
@@ -3799,6 +4429,93 @@
       "family": "sdxl",
       "features": [
         {
+          "applicable": false,
+          "class": "equivalent",
+          "feature_id": "block_residency",
+          "hook_points": [
+            "attention_block"
+          ],
+          "memory_effect": {
+            "extra_resident_weight_bytes": 0,
+            "introduces_denoise_phase_boundary": false,
+            "introduces_pass_boundary": false,
+            "retains_single_pass_schedule": true,
+            "transition_residency": "none"
+          },
+          "parameter_schema": {
+            "version": 1,
+            "window_size": {
+              "default": 1,
+              "max": 64,
+              "min": 1,
+              "required": true,
+              "type": "integer_range"
+            }
+          },
+          "reasons": [
+            {
+              "code": "missing_streamable_block_layout",
+              "message": "route 'sdxl' does not declare a streamable indexed block layout in WeightPlan.blocks"
+            }
+          ],
+          "relations": {
+            "after": [
+              "hires_fix"
+            ],
+            "before": [
+              "trajectory_observer"
+            ],
+            "conflicts_with_axes": [],
+            "conflicts_with_features": [],
+            "requires_capabilities": [
+              "streamable_block_layout"
+            ],
+            "requires_features": []
+          },
+          "version": 1
+        },
+        {
+          "applicable": true,
+          "class": "equivalent",
+          "feature_id": "bounded_attention",
+          "hook_points": [
+            "attention_block"
+          ],
+          "memory_effect": {
+            "extra_resident_weight_bytes": 0,
+            "introduces_denoise_phase_boundary": false,
+            "introduces_pass_boundary": false,
+            "retains_single_pass_schedule": true,
+            "transition_residency": "none"
+          },
+          "parameter_schema": {
+            "max_score_elements": {
+              "default": 67108864,
+              "max": 4294967295,
+              "min": 1,
+              "required": true,
+              "type": "integer_range"
+            },
+            "version": 1
+          },
+          "reasons": [],
+          "relations": {
+            "after": [
+              "hires_fix"
+            ],
+            "before": [
+              "trajectory_observer"
+            ],
+            "conflicts_with_axes": [],
+            "conflicts_with_features": [],
+            "requires_capabilities": [
+              "attention_op"
+            ],
+            "requires_features": []
+          },
+          "version": 1
+        },
+        {
           "applicable": true,
           "class": "equivalent",
           "feature_id": "bounded_decode",
@@ -3841,6 +4558,47 @@
             "conflicts_with_features": [],
             "requires_capabilities": [
               "tiling_law"
+            ],
+            "requires_features": []
+          },
+          "version": 1
+        },
+        {
+          "applicable": true,
+          "class": "equivalent",
+          "feature_id": "head_chunked_attention",
+          "hook_points": [
+            "attention_block"
+          ],
+          "memory_effect": {
+            "extra_resident_weight_bytes": 0,
+            "introduces_denoise_phase_boundary": false,
+            "introduces_pass_boundary": false,
+            "retains_single_pass_schedule": true,
+            "transition_residency": "none"
+          },
+          "parameter_schema": {
+            "head_chunk_size": {
+              "default": 8,
+              "max": 256,
+              "min": 1,
+              "required": true,
+              "type": "integer_range"
+            },
+            "version": 1
+          },
+          "reasons": [],
+          "relations": {
+            "after": [
+              "hires_fix"
+            ],
+            "before": [
+              "trajectory_observer"
+            ],
+            "conflicts_with_axes": [],
+            "conflicts_with_features": [],
+            "requires_capabilities": [
+              "attention_op"
             ],
             "requires_features": []
           },
@@ -4140,7 +4898,10 @@
               "hires_fix",
               "pag",
               "inert_phase_split",
-              "bounded_decode"
+              "bounded_decode",
+              "bounded_attention",
+              "head_chunked_attention",
+              "block_residency"
             ],
             "before": [],
             "conflicts_with_axes": [],
@@ -4573,6 +5334,174 @@
             "z_image_turbo_control": {
               "applicable": true,
               "class": "equivalent",
+              "feature_id": "block_residency",
+              "hook_points": [
+                "attention_block"
+              ],
+              "memory_effect": {
+                "extra_resident_weight_bytes": 0,
+                "introduces_denoise_phase_boundary": false,
+                "introduces_pass_boundary": false,
+                "retains_single_pass_schedule": true,
+                "transition_residency": "none"
+              },
+              "parameter_schema": {
+                "version": 1,
+                "window_size": {
+                  "default": 1,
+                  "max": 36,
+                  "min": 1,
+                  "required": true,
+                  "type": "integer_range"
+                }
+              },
+              "reasons": [],
+              "relations": {
+                "after": [
+                  "hires_fix"
+                ],
+                "before": [
+                  "trajectory_observer"
+                ],
+                "conflicts_with_axes": [],
+                "conflicts_with_features": [],
+                "requires_capabilities": [
+                  "streamable_block_layout"
+                ],
+                "requires_features": []
+              },
+              "version": 1
+            }
+          },
+          "feature_id": "block_residency",
+          "hook_points": [
+            "attention_block"
+          ],
+          "memory_effect": {
+            "extra_resident_weight_bytes": 0,
+            "introduces_denoise_phase_boundary": false,
+            "introduces_pass_boundary": false,
+            "retains_single_pass_schedule": true,
+            "transition_residency": "none"
+          },
+          "parameter_schema": {
+            "version": 1,
+            "window_size": {
+              "default": 1,
+              "max": 36,
+              "min": 1,
+              "required": true,
+              "type": "integer_range"
+            }
+          },
+          "reasons": [],
+          "relations": {
+            "after": [
+              "hires_fix"
+            ],
+            "before": [
+              "trajectory_observer"
+            ],
+            "conflicts_with_axes": [],
+            "conflicts_with_features": [],
+            "requires_capabilities": [
+              "streamable_block_layout"
+            ],
+            "requires_features": []
+          },
+          "version": 1
+        },
+        {
+          "applicable": true,
+          "class": "equivalent",
+          "conditioned_routes": {
+            "z_image_turbo_control": {
+              "applicable": true,
+              "class": "equivalent",
+              "feature_id": "bounded_attention",
+              "hook_points": [
+                "attention_block"
+              ],
+              "memory_effect": {
+                "extra_resident_weight_bytes": 0,
+                "introduces_denoise_phase_boundary": false,
+                "introduces_pass_boundary": false,
+                "retains_single_pass_schedule": true,
+                "transition_residency": "none"
+              },
+              "parameter_schema": {
+                "max_score_elements": {
+                  "default": 67108864,
+                  "max": 4294967295,
+                  "min": 1,
+                  "required": true,
+                  "type": "integer_range"
+                },
+                "version": 1
+              },
+              "reasons": [],
+              "relations": {
+                "after": [
+                  "hires_fix"
+                ],
+                "before": [
+                  "trajectory_observer"
+                ],
+                "conflicts_with_axes": [],
+                "conflicts_with_features": [],
+                "requires_capabilities": [
+                  "attention_op"
+                ],
+                "requires_features": []
+              },
+              "version": 1
+            }
+          },
+          "feature_id": "bounded_attention",
+          "hook_points": [
+            "attention_block"
+          ],
+          "memory_effect": {
+            "extra_resident_weight_bytes": 0,
+            "introduces_denoise_phase_boundary": false,
+            "introduces_pass_boundary": false,
+            "retains_single_pass_schedule": true,
+            "transition_residency": "none"
+          },
+          "parameter_schema": {
+            "max_score_elements": {
+              "default": 67108864,
+              "max": 4294967295,
+              "min": 1,
+              "required": true,
+              "type": "integer_range"
+            },
+            "version": 1
+          },
+          "reasons": [],
+          "relations": {
+            "after": [
+              "hires_fix"
+            ],
+            "before": [
+              "trajectory_observer"
+            ],
+            "conflicts_with_axes": [],
+            "conflicts_with_features": [],
+            "requires_capabilities": [
+              "attention_op"
+            ],
+            "requires_features": []
+          },
+          "version": 1
+        },
+        {
+          "applicable": true,
+          "class": "equivalent",
+          "conditioned_routes": {
+            "z_image_turbo_control": {
+              "applicable": true,
+              "class": "equivalent",
               "feature_id": "bounded_decode",
               "hook_points": [
                 "phase_transition"
@@ -4659,6 +5588,90 @@
             "conflicts_with_features": [],
             "requires_capabilities": [
               "tiling_law"
+            ],
+            "requires_features": []
+          },
+          "version": 1
+        },
+        {
+          "applicable": true,
+          "class": "equivalent",
+          "conditioned_routes": {
+            "z_image_turbo_control": {
+              "applicable": true,
+              "class": "equivalent",
+              "feature_id": "head_chunked_attention",
+              "hook_points": [
+                "attention_block"
+              ],
+              "memory_effect": {
+                "extra_resident_weight_bytes": 0,
+                "introduces_denoise_phase_boundary": false,
+                "introduces_pass_boundary": false,
+                "retains_single_pass_schedule": true,
+                "transition_residency": "none"
+              },
+              "parameter_schema": {
+                "head_chunk_size": {
+                  "default": 8,
+                  "max": 256,
+                  "min": 1,
+                  "required": true,
+                  "type": "integer_range"
+                },
+                "version": 1
+              },
+              "reasons": [],
+              "relations": {
+                "after": [
+                  "hires_fix"
+                ],
+                "before": [
+                  "trajectory_observer"
+                ],
+                "conflicts_with_axes": [],
+                "conflicts_with_features": [],
+                "requires_capabilities": [
+                  "attention_op"
+                ],
+                "requires_features": []
+              },
+              "version": 1
+            }
+          },
+          "feature_id": "head_chunked_attention",
+          "hook_points": [
+            "attention_block"
+          ],
+          "memory_effect": {
+            "extra_resident_weight_bytes": 0,
+            "introduces_denoise_phase_boundary": false,
+            "introduces_pass_boundary": false,
+            "retains_single_pass_schedule": true,
+            "transition_residency": "none"
+          },
+          "parameter_schema": {
+            "head_chunk_size": {
+              "default": 8,
+              "max": 256,
+              "min": 1,
+              "required": true,
+              "type": "integer_range"
+            },
+            "version": 1
+          },
+          "reasons": [],
+          "relations": {
+            "after": [
+              "hires_fix"
+            ],
+            "before": [
+              "trajectory_observer"
+            ],
+            "conflicts_with_axes": [],
+            "conflicts_with_features": [],
+            "requires_capabilities": [
+              "attention_op"
             ],
             "requires_features": []
           },
@@ -5026,7 +6039,7 @@
                 },
                 {
                   "code": "conflicts_with_pass0_control_conditioning",
-                  "message": "route 'z_image_turbo_control' requires pass-0 control conditioning, which conflicts with noise-start low_res_start"
+                  "message": "route 'z_image_turbo_control' requires pass-0 control conditioning without a declared shared ConditioningModuleSpec boundary contract"
                 }
               ],
               "relations": {
@@ -5238,7 +6251,10 @@
                   "hires_fix",
                   "pag",
                   "inert_phase_split",
-                  "bounded_decode"
+                  "bounded_decode",
+                  "bounded_attention",
+                  "head_chunked_attention",
+                  "block_residency"
                 ],
                 "before": [],
                 "conflicts_with_axes": [],
@@ -5275,7 +6291,10 @@
               "hires_fix",
               "pag",
               "inert_phase_split",
-              "bounded_decode"
+              "bounded_decode",
+              "bounded_attention",
+              "head_chunked_attention",
+              "block_residency"
             ],
             "before": [],
             "conflicts_with_axes": [],
@@ -5752,6 +6771,88 @@
         {
           "applicable": true,
           "class": "equivalent",
+          "feature_id": "block_residency",
+          "hook_points": [
+            "attention_block"
+          ],
+          "memory_effect": {
+            "extra_resident_weight_bytes": 0,
+            "introduces_denoise_phase_boundary": false,
+            "introduces_pass_boundary": false,
+            "retains_single_pass_schedule": true,
+            "transition_residency": "none"
+          },
+          "parameter_schema": {
+            "version": 1,
+            "window_size": {
+              "default": 1,
+              "max": 36,
+              "min": 1,
+              "required": true,
+              "type": "integer_range"
+            }
+          },
+          "reasons": [],
+          "relations": {
+            "after": [
+              "hires_fix"
+            ],
+            "before": [
+              "trajectory_observer"
+            ],
+            "conflicts_with_axes": [],
+            "conflicts_with_features": [],
+            "requires_capabilities": [
+              "streamable_block_layout"
+            ],
+            "requires_features": []
+          },
+          "version": 1
+        },
+        {
+          "applicable": true,
+          "class": "equivalent",
+          "feature_id": "bounded_attention",
+          "hook_points": [
+            "attention_block"
+          ],
+          "memory_effect": {
+            "extra_resident_weight_bytes": 0,
+            "introduces_denoise_phase_boundary": false,
+            "introduces_pass_boundary": false,
+            "retains_single_pass_schedule": true,
+            "transition_residency": "none"
+          },
+          "parameter_schema": {
+            "max_score_elements": {
+              "default": 67108864,
+              "max": 4294967295,
+              "min": 1,
+              "required": true,
+              "type": "integer_range"
+            },
+            "version": 1
+          },
+          "reasons": [],
+          "relations": {
+            "after": [
+              "hires_fix"
+            ],
+            "before": [
+              "trajectory_observer"
+            ],
+            "conflicts_with_axes": [],
+            "conflicts_with_features": [],
+            "requires_capabilities": [
+              "attention_op"
+            ],
+            "requires_features": []
+          },
+          "version": 1
+        },
+        {
+          "applicable": true,
+          "class": "equivalent",
           "feature_id": "bounded_decode",
           "hook_points": [
             "phase_transition"
@@ -5792,6 +6893,47 @@
             "conflicts_with_features": [],
             "requires_capabilities": [
               "tiling_law"
+            ],
+            "requires_features": []
+          },
+          "version": 1
+        },
+        {
+          "applicable": true,
+          "class": "equivalent",
+          "feature_id": "head_chunked_attention",
+          "hook_points": [
+            "attention_block"
+          ],
+          "memory_effect": {
+            "extra_resident_weight_bytes": 0,
+            "introduces_denoise_phase_boundary": false,
+            "introduces_pass_boundary": false,
+            "retains_single_pass_schedule": true,
+            "transition_residency": "none"
+          },
+          "parameter_schema": {
+            "head_chunk_size": {
+              "default": 8,
+              "max": 256,
+              "min": 1,
+              "required": true,
+              "type": "integer_range"
+            },
+            "version": 1
+          },
+          "reasons": [],
+          "relations": {
+            "after": [
+              "hires_fix"
+            ],
+            "before": [
+              "trajectory_observer"
+            ],
+            "conflicts_with_axes": [],
+            "conflicts_with_features": [],
+            "requires_capabilities": [
+              "attention_op"
             ],
             "requires_features": []
           },
@@ -5994,7 +7136,7 @@
             },
             {
               "code": "conflicts_with_pass0_control_conditioning",
-              "message": "route 'z_image_turbo_control' requires pass-0 control conditioning, which conflicts with noise-start low_res_start"
+              "message": "route 'z_image_turbo_control' requires pass-0 control conditioning without a declared shared ConditioningModuleSpec boundary contract"
             }
           ],
           "relations": {
@@ -6095,7 +7237,10 @@
               "hires_fix",
               "pag",
               "inert_phase_split",
-              "bounded_decode"
+              "bounded_decode",
+              "bounded_attention",
+              "head_chunked_attention",
+              "block_residency"
             ],
             "before": [],
             "conflicts_with_axes": [],
