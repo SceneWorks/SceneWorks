@@ -2426,7 +2426,7 @@
                     },
                     {
                       "code": "conflicts_with_pass0_control_conditioning",
-                      "message": "route 'z_image_turbo_control' requires pass-0 control conditioning, which conflicts with noise-start low_res_start"
+                      "message": "route 'z_image_turbo_control' requires pass-0 control conditioning without a declared shared ConditioningModuleSpec boundary contract"
                     }
                   ],
                   "relations": {
@@ -3284,7 +3284,7 @@
                 },
                 {
                   "code": "conflicts_with_pass0_control_conditioning",
-                  "message": "route 'z_image_turbo_control' requires pass-0 control conditioning, which conflicts with noise-start low_res_start"
+                  "message": "route 'z_image_turbo_control' requires pass-0 control conditioning without a declared shared ConditioningModuleSpec boundary contract"
                 }
               ],
               "relations": {

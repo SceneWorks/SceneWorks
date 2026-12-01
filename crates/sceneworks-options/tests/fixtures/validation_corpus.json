@@ -1649,8 +1649,8 @@
                   "message": "route 'flux1_dev_control' does not support clean-estimate spatial resize and re-noise phase transitions"
                 },
                 {
-                  "code": "conflicts_with_pass0_control_conditioning",
-                  "message": "route 'flux1_dev_control' requires pass-0 control conditioning, which conflicts with noise-start low_res_start"
+                  "code": "conditioning_boundary_proof_missing",
+                  "message": "route 'flux1_dev_control' conditioning module 'flux_controlnet_union' (controlnet) lacks verified phase-boundary proof qualification for low_res_start"
                 }
               ],
               "relations": {
@@ -1718,8 +1718,12 @@
               },
               "reasons": [
                 {
-                  "code": "conflicts_with_pass0_reference_conditioning",
-                  "message": "route 'flux1_dev_ip_adapter' requires pass-0 reference/identity conditioning, which conflicts with noise-start low_res_start"
+                  "code": "missing_clean_estimate_renoise_transition",
+                  "message": "route 'flux1_dev_ip_adapter' does not support clean-estimate spatial resize and re-noise phase transitions"
+                },
+                {
+                  "code": "conditioning_boundary_proof_missing",
+                  "message": "route 'flux1_dev_ip_adapter' conditioning module 'xlabs_ip_adapter' (ip_adapter) lacks verified phase-boundary proof qualification for low_res_start"
                 }
               ],
               "relations": {
@@ -1751,7 +1755,7 @@
               "version": 1
             },
             "flux1_dev_pulid": {
-              "applicable": false,
+              "applicable": true,
               "class": "recipe",
               "feature_id": "low_res_start",
               "hook_points": [
@@ -1785,16 +1789,7 @@
                 },
                 "version": 1
               },
-              "reasons": [
-                {
-                  "code": "missing_clean_estimate_renoise_transition",
-                  "message": "route 'flux1_dev_pulid' does not support clean-estimate spatial resize and re-noise phase transitions"
-                },
-                {
-                  "code": "conflicts_with_pass0_reference_conditioning",
-                  "message": "route 'flux1_dev_pulid' requires pass-0 reference/identity conditioning, which conflicts with noise-start low_res_start"
-                }
-              ],
+              "reasons": [],
               "relations": {
                 "after": [],
                 "before": [
@@ -7087,8 +7082,8 @@
                     "message": "route 'flux1_dev_control' does not support clean-estimate spatial resize and re-noise phase transitions"
                   },
                   {
-                    "code": "conflicts_with_pass0_control_conditioning",
-                    "message": "route 'flux1_dev_control' requires pass-0 control conditioning, which conflicts with noise-start low_res_start"
+                    "code": "conditioning_boundary_proof_missing",
+                    "message": "route 'flux1_dev_control' conditioning module 'flux_controlnet_union' (controlnet) lacks verified phase-boundary proof qualification for low_res_start"
                   }
                 ],
                 "relations": {
@@ -7156,8 +7151,12 @@
                 },
                 "reasons": [
                   {
-                    "code": "conflicts_with_pass0_reference_conditioning",
-                    "message": "route 'flux1_dev_ip_adapter' requires pass-0 reference/identity conditioning, which conflicts with noise-start low_res_start"
+                    "code": "missing_clean_estimate_renoise_transition",
+                    "message": "route 'flux1_dev_ip_adapter' does not support clean-estimate spatial resize and re-noise phase transitions"
+                  },
+                  {
+                    "code": "conditioning_boundary_proof_missing",
+                    "message": "route 'flux1_dev_ip_adapter' conditioning module 'xlabs_ip_adapter' (ip_adapter) lacks verified phase-boundary proof qualification for low_res_start"
                   }
                 ],
                 "relations": {
@@ -7189,7 +7188,7 @@
                 "version": 1
               },
               "flux1_dev_pulid": {
-                "applicable": false,
+                "applicable": true,
                 "class": "recipe",
                 "feature_id": "low_res_start",
                 "hook_points": [
@@ -7223,16 +7222,7 @@
                   },
                   "version": 1
                 },
-                "reasons": [
-                  {
-                    "code": "missing_clean_estimate_renoise_transition",
-                    "message": "route 'flux1_dev_pulid' does not support clean-estimate spatial resize and re-noise phase transitions"
-                  },
-                  {
-                    "code": "conflicts_with_pass0_reference_conditioning",
-                    "message": "route 'flux1_dev_pulid' requires pass-0 reference/identity conditioning, which conflicts with noise-start low_res_start"
-                  }
-                ],
+                "reasons": [],
                 "relations": {
                   "after": [],
                   "before": [
