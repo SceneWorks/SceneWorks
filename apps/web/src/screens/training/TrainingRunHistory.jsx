@@ -71,10 +71,10 @@ export function TrainingRunHistory({ projectId, token, refreshKey, renderRuns })
   return (
     <WorkPanel className="training-live-panel" aria-label="Saved training runs"
       eyebrow="Saved training runs"
-      hint="Add more steps to a completed LoRA run, or resume a canceled or interrupted run from its last checkpoint. Clearing the Queue keeps these runs available.">
+      hint="Add more steps to a completed LoRA run, or resume a canceled, interrupted or checkpointed failed run. Clearing the Queue keeps these runs available.">
       {page.loading ? <p role="status">Loading saved training runs…</p> : null}
       {page.error ? <p role="alert">{page.error}</p> : null}
-      {!page.loading && !page.error && page.jobs.length === 0 ? <p>No completed, canceled or interrupted LoRA runs in this workspace yet.</p> : null}
+      {!page.loading && !page.error && page.jobs.length === 0 ? <p>No completed or recoverable stopped LoRA runs in this workspace yet.</p> : null}
       {renderRuns(page.jobs, { onRemove: remove, removing, removeDisabled: page.loading })}
       <div className="training-run-actions">
         <button className="secondary-action" type="button" disabled={page.loading || removalPending} onClick={() => load()}>Refresh runs</button>
