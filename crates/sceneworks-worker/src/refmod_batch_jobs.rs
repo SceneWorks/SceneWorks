@@ -30,8 +30,8 @@ use crate::refmod_jobs::{
     PreparedRefMod, RefModCreateJob,
 };
 use crate::{
-    heartbeat, mark_job_canceled, progress_payload, run_blocking_with_heartbeat_keeping_ok,
-    update_job, ApiClient, Settings, WorkerError, WorkerResult,
+    heartbeat, mark_job_canceled, progress_payload, update_job, ApiClient, Settings, WorkerError,
+    WorkerResult,
 };
 use sceneworks_core::contracts::{JobSnapshot, JobStatus, JsonObject, ProgressStage, WorkerStatus};
 use sceneworks_core::refmod::inference::RefModFolderOptions;
@@ -519,6 +519,9 @@ fn serve_extractions(
         if result.is_err() {
             release(&mut open, counters);
         }
+        // The progress sink goes before the answer: the batch awaits its progress forwarder after
+        // the answer, so no progress write can follow the item's outcome.
+        drop(progress);
         let _ = reply.send(result);
     }
     release(&mut open, counters);
@@ -526,11 +529,90 @@ fn serve_extractions(
 
 // ---- the job ------------------------------------------------------------------------------------
 
+/// How often a running item's own record takes the latest engine progress (the job's progress
+/// follows every report). Every report in tests, so ordering tests see the writes.
+const ITEM_PROGRESS_INTERVAL: std::time::Duration = if cfg!(test) {
+    std::time::Duration::ZERO
+} else {
+    std::time::Duration::from_secs(2)
+};
+
 /// A prepared item waiting for admission and extraction.
 struct PreparedItem {
     index: usize,
     prepared: PreparedRefMod,
     fingerprint: String,
+}
+
+/// How the batch admits its items before anything loads.
+pub(crate) enum BatchAdmission {
+    /// No admission: the engine loads nothing (tests of the job flow), or the worker has no
+    /// tensor backend and every extraction fails on its own.
+    #[cfg_attr(all(native_lane, not(test)), allow(dead_code))]
+    Skip,
+    /// Price each item from its plan and the VAE headers and read this lane's budget.
+    #[cfg(native_lane)]
+    Native,
+    /// Fixed prices and budget (tests of the admission path through the job).
+    #[cfg(test)]
+    Fixed {
+        price: FixedPrice,
+        budget: crate::refmod_engine::ExtractionBudget,
+    },
+}
+
+/// A test's price for each request.
+#[cfg(test)]
+pub(crate) type FixedPrice = Box<
+    dyn Fn(&RefModExtractRequest) -> WorkerResult<crate::refmod_engine::ExtractionPrice>
+        + Send
+        + Sync,
+>;
+
+impl BatchAdmission {
+    /// The production admission for this build.
+    pub(crate) fn for_this_worker() -> Self {
+        #[cfg(native_lane)]
+        {
+            Self::Native
+        }
+        #[cfg(not(native_lane))]
+        {
+            Self::Skip
+        }
+    }
+
+    async fn price(
+        &self,
+        request: &RefModExtractRequest,
+    ) -> WorkerResult<crate::refmod_engine::ExtractionPrice> {
+        let _ = request;
+        match self {
+            Self::Skip => Err(WorkerError::Engine(
+                "a batch without admission prices nothing".to_owned(),
+            )),
+            #[cfg(native_lane)]
+            Self::Native => crate::refmod_engine::price_extraction(request).await,
+            #[cfg(test)]
+            Self::Fixed { price, .. } => price(request),
+        }
+    }
+
+    async fn budget(
+        &self,
+        settings: &Settings,
+    ) -> WorkerResult<crate::refmod_engine::ExtractionBudget> {
+        let _ = settings;
+        match self {
+            Self::Skip => Err(WorkerError::Engine(
+                "a batch without admission has no budget".to_owned(),
+            )),
+            #[cfg(native_lane)]
+            Self::Native => crate::refmod_engine::read_extraction_budget(settings).await,
+            #[cfg(test)]
+            Self::Fixed { budget, .. } => Ok(*budget),
+        }
+    }
 }
 
 fn batch_progress(done: usize, total: usize, within: f64) -> f64 {
@@ -553,6 +635,14 @@ async fn post_progress(
     )
     .await
     .map(drop)
+}
+
+/// How the body of a batch ended; the job reports it only after the extractor is released.
+enum BatchEnd {
+    /// Every item settled.
+    Settled,
+    /// A cancel was requested; unsettled items are recorded canceled.
+    Canceled,
 }
 
 /// End the batch canceled: every item that has not settled is recorded `canceled`, then the job.
@@ -592,24 +682,63 @@ pub(crate) async fn run_ref_mod_batch_job(
         settings,
         job,
         crate::refmod_engine::worker_refmod_engine(),
-        true,
+        BatchAdmission::for_this_worker(),
     )
     .await
 }
 
-/// The production body. `admit` runs the memory admission (the production engine); tests pass a
-/// fake engine that loads nothing and admit through [`crate::refmod_engine::admit_batch`]
-/// directly.
+/// The production body. The extraction thread starts here and is always released (awaited)
+/// before the job is reported over — completed, failed (the caller reports an `Err`) or canceled —
+/// so the next job's admission never meets an extractor this batch still holds.
 pub(crate) async fn run_ref_mod_batch_job_with(
     api: &ApiClient,
     settings: &Settings,
     job: &JobSnapshot,
     engine: Arc<dyn RefModEngine>,
-    admit: bool,
+    admission: BatchAdmission,
 ) -> WorkerResult<()> {
     let base_dir = refmod_job_base_dir(settings, &job.payload)?;
     heartbeat(api, settings, WorkerStatus::Busy, Some(&job.id)).await?;
     let batch = parse_ref_mod_batch_job(job)?;
+    let mut records: Vec<ItemRecord> = batch
+        .items
+        .iter()
+        .enumerate()
+        .map(|(position, item)| ItemRecord::pending(position, item))
+        .collect();
+    let sessions = ExtractionSessions::start(engine);
+    let end = run_batch_body(
+        api,
+        settings,
+        job,
+        &batch,
+        &base_dir,
+        &admission,
+        &sessions,
+        &mut records,
+    )
+    .await;
+    let (opened, released) = sessions.finish().await;
+    match end {
+        Ok(BatchEnd::Settled) => finish_batch(api, &job.id, &records, opened, released).await,
+        Ok(BatchEnd::Canceled) => cancel_batch(api, &job.id, &mut records).await,
+        Err(error) => Err(error),
+    }
+}
+
+/// Prepare, admit and extract every item. Reports progress and per-item records, never the job's
+/// terminal state.
+#[allow(clippy::too_many_arguments)]
+async fn run_batch_body(
+    api: &ApiClient,
+    settings: &Settings,
+    job: &JobSnapshot,
+    batch: &RefModBatchJob,
+    base_dir: &Path,
+    admission: &BatchAdmission,
+    sessions: &ExtractionSessions,
+    records: &mut [ItemRecord],
+) -> WorkerResult<BatchEnd> {
     let total = batch.items.len();
     post_progress(
         api,
@@ -621,12 +750,6 @@ pub(crate) async fn run_ref_mod_batch_job_with(
     )
     .await?;
     let backend = worker_backend(settings);
-    let mut records: Vec<ItemRecord> = batch
-        .items
-        .iter()
-        .enumerate()
-        .map(|(position, item)| ItemRecord::pending(position, item))
-        .collect();
     record_items(api, &job.id, &records.iter().collect::<Vec<_>>()).await?;
     let previous = previous_item_records(api, job).await;
 
@@ -635,7 +758,7 @@ pub(crate) async fn run_ref_mod_batch_job_with(
     let mut prepared: Vec<PreparedItem> = Vec::new();
     for (index, item) in batch.items.iter().enumerate() {
         if crate::cancel_requested_peek(api, &job.id).await {
-            return cancel_batch(api, &job.id, &mut records).await;
+            return Ok(BatchEnd::Canceled);
         }
         post_progress(
             api,
@@ -653,7 +776,7 @@ pub(crate) async fn run_ref_mod_batch_job_with(
                 if let Some(kept) = keepable_record(
                     previous.get(&item.ref_mod_id),
                     &fingerprint,
-                    &base_dir,
+                    base_dir,
                     &item.ref_mod_id,
                 )
                 .await
@@ -678,9 +801,7 @@ pub(crate) async fn run_ref_mod_batch_job_with(
                     fingerprint,
                 });
             }
-            Err(WorkerError::Canceled(_)) => {
-                return cancel_batch(api, &job.id, &mut records).await;
-            }
+            Err(WorkerError::Canceled(_)) => return Ok(BatchEnd::Canceled),
             Err(error) if is_item_failure(&error) => {
                 records[index].fail(&error.to_string());
                 record_items(api, &job.id, &[&records[index]]).await?;
@@ -691,12 +812,11 @@ pub(crate) async fn run_ref_mod_batch_job_with(
 
     // Admission: one budget read before anything loads; each item at the resident VAE plus its
     // own working set.
-    #[cfg(native_lane)]
-    if admit && !prepared.is_empty() {
+    if !matches!(admission, BatchAdmission::Skip) && !prepared.is_empty() {
         let mut prices = Vec::with_capacity(prepared.len());
         let mut priced = Vec::with_capacity(prepared.len());
         for item in prepared {
-            match crate::refmod_engine::price_extraction(&item.prepared.request).await {
+            match admission.price(&item.prepared.request).await {
                 Ok(price) => {
                     prices.push(price);
                     priced.push(item);
@@ -707,7 +827,7 @@ pub(crate) async fn run_ref_mod_batch_job_with(
                 }
             }
         }
-        let budget = crate::refmod_engine::read_extraction_budget(settings).await?;
+        let budget = admission.budget(settings).await?;
         let decisions = crate::refmod_engine::admit_batch(&prices, &budget);
         prepared = Vec::with_capacity(priced.len());
         for (item, decision) in priced.into_iter().zip(decisions) {
@@ -724,51 +844,114 @@ pub(crate) async fn run_ref_mod_batch_job_with(
             }
         }
     }
-    #[cfg(not(native_lane))]
-    let _ = admit;
 
     // Extraction: one thread, one extractor session for compatible items.
-    let sessions = ExtractionSessions::start(engine.clone());
     let queued = prepared.len();
     for (done, item) in prepared.into_iter().enumerate() {
         if crate::cancel_requested_peek(api, &job.id).await {
-            drop(sessions);
-            return cancel_batch(api, &job.id, &mut records).await;
+            return Ok(BatchEnd::Canceled);
         }
-        let outcome = run_item(
-            api,
-            settings,
-            job,
-            &batch,
-            &base_dir,
-            backend,
-            &sessions,
-            &mut records,
-            item,
-            done,
-            queued,
+        let end = run_item(
+            api, settings, job, batch, base_dir, backend, sessions, records, item, done, queued,
         )
-        .await;
-        match outcome {
-            Ok(ItemEnd::Done) => {}
-            Ok(ItemEnd::CancelAfter) => {
-                drop(sessions);
-                return cancel_batch(api, &job.id, &mut records).await;
-            }
-            // The shared helpers already ended the job canceled (a cancel seen mid-item); the
-            // reader shows the items that never settled as canceled.
-            Err(WorkerError::Canceled(message)) => return Err(WorkerError::Canceled(message)),
-            Err(error) => return Err(error),
+        .await?;
+        if matches!(end, ItemEnd::CancelAfter) {
+            return Ok(BatchEnd::Canceled);
         }
     }
-    let (opened, released) = sessions.finish().await;
-    finish_batch(api, &job.id, &records, opened, released).await
+    Ok(BatchEnd::Settled)
 }
 
 enum ItemEnd {
     Done,
-    /// The item settled, and a cancel was requested while it ran.
+    /// A cancel was requested while the item ran (it settled, or stopped unsettled).
     CancelAfter,
+}
+
+/// Wait for one extraction while keeping the worker's heartbeat and honoring a cancel: a cancel
+/// request trips `cancel` (the extractor stops at its next checkpoint) and the extraction's own
+/// result is returned either way — an extraction that passed its last checkpoint and published is
+/// kept. The job is never ended here (the batch settles a cancel after releasing its extractor).
+/// A heartbeat failure stops the extraction and waits for it before returning the error.
+async fn await_extraction(
+    api: &ApiClient,
+    settings: &Settings,
+    job_id: &str,
+    cancel: &gen_core::CancelFlag,
+    mut task: tokio::task::JoinHandle<WorkerResult<PublishedRefModArtifact>>,
+) -> WorkerResult<PublishedRefModArtifact> {
+    let mut interval = tokio::time::interval(crate::progress_report_interval(settings));
+    interval.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Delay);
+    interval.tick().await;
+    loop {
+        tokio::select! {
+            result = &mut task => {
+                return result
+                    .map_err(|error| crate::task_join_error("refmod batch extraction", error))?;
+            }
+            _ = interval.tick() => {
+                if let Err(error) = heartbeat(api, settings, WorkerStatus::Busy, Some(job_id)).await {
+                    cancel.cancel();
+                    let _ = (&mut task).await;
+                    return Err(error);
+                }
+                if !cancel.is_cancelled()
+                    && (crate::progress::shutdown_requested()
+                        || crate::cancel_requested_peek(api, job_id).await)
+                {
+                    cancel.cancel();
+                }
+            }
+        }
+    }
+}
+
+/// After the API refused a `succeeded` record (the batch ended or changed owner meanwhile):
+/// remove the artifact this attempt published only when nothing else owns it — the file on disk
+/// must still be exactly this attempt's bytes, and the RefMod must not be registered with them
+/// (a retry that published and registered the same RefMod keeps it). Anything uncertain (the
+/// file or the catalog cannot be read) is left for the startup sweep.
+async fn discard_unowned_artifact(
+    api: &ApiClient,
+    project_id: &str,
+    base_dir: &Path,
+    ref_mod_id: &str,
+    published_sha256: &str,
+) {
+    let Ok(path) = refmod_artifact_path(base_dir, ref_mod_id) else {
+        return;
+    };
+    let on_disk = crate::load_progress::spawn_blocking(move || {
+        sceneworks_core::hashing::sha256_file(&path).ok()
+    })
+    .await
+    .ok()
+    .flatten();
+    if on_disk.as_deref() != Some(published_sha256) {
+        return;
+    }
+    let entry: WorkerResult<Value> = api
+        .get_json(&format!(
+            "/api/v1/ref-mods/{ref_mod_id}?projectId={project_id}"
+        ))
+        .await;
+    match entry {
+        // Registered — with these bytes (a retry owns them now), or with other bytes another owner
+        // may still republish over this file: either way the catalog's owner or the sweep settles
+        // it, never this stale attempt.
+        Ok(_) => {}
+        Err(WorkerError::Api { status, .. }) if status == reqwest::StatusCode::NOT_FOUND => {
+            discard_published(base_dir, ref_mod_id);
+        }
+        Err(error) => {
+            tracing::warn!(
+                event = "refmod_batch_discard_unverified",
+                refModId = %ref_mod_id,
+                detail = %error,
+                "could not check whether a refused RefMod is registered; leaving it to the sweep"
+            );
+        }
+    }
 }
 
 /// Decode, extract, publish and record one prepared item.
@@ -816,11 +999,13 @@ async fn run_item(
         settings,
         &job.id,
         CANCEL_MESSAGE,
+        false,
         &extract_request,
     )
     .await
     {
         Ok(media) => media,
+        Err(WorkerError::Canceled(_)) => return Ok(ItemEnd::CancelAfter),
         Err(error) if is_item_failure(&error) => {
             records[index].fail(&error.to_string());
             record_items(api, &job.id, &[&records[index]]).await?;
@@ -851,7 +1036,9 @@ async fn run_item(
     extract_request.provenance = provenance.clone();
 
     // Engine progress reaches the job (and, every few seconds, the item) through a channel, so a
-    // slow encode never blocks the extractor on an HTTP post.
+    // slow encode never blocks the extractor on an HTTP post. The extraction thread drops the
+    // sender when it answers, so awaiting the forwarder after the extraction lands every progress
+    // write before the item's outcome is recorded.
     let (progress_tx, mut progress_rx) = tokio::sync::mpsc::unbounded_channel::<(f32, String)>();
     let forwarder = crate::load_progress::spawn({
         let api = api.clone();
@@ -859,7 +1046,7 @@ async fn run_item(
         let mut record = records[index].clone();
         let name = name.clone();
         async move {
-            let mut last_item_write = std::time::Instant::now();
+            let mut last_item_write: Option<std::time::Instant> = None;
             while let Some(mut latest) = progress_rx.recv().await {
                 while let Ok(newer) = progress_rx.try_recv() {
                     latest = newer;
@@ -875,8 +1062,8 @@ async fn run_item(
                     &format!("{name}: {message}"),
                 )
                 .await;
-                if last_item_write.elapsed() >= std::time::Duration::from_secs(2) {
-                    last_item_write = std::time::Instant::now();
+                if last_item_write.is_none_or(|at| at.elapsed() >= ITEM_PROGRESS_INTERVAL) {
+                    last_item_write = Some(std::time::Instant::now());
                     record.fields.insert("progress".to_owned(), json!(fraction));
                     record.fields.insert("message".to_owned(), json!(message));
                     let _ = record_items(&api, &job_id, &[&record]).await;
@@ -895,34 +1082,22 @@ async fn run_item(
             let _ = progress_tx.send((fraction, message.to_owned()));
         }),
     );
-    // `keeping_ok`: an item that passed its last cancel checkpoint and published is kept — a batch
-    // preserves every finished RefMod — and the batch ends canceled right after recording it.
-    let published = run_blocking_with_heartbeat_keeping_ok(
-        api,
-        settings,
-        &job.id,
-        Some(cancel.clone()),
-        CANCEL_MESSAGE,
-        "refmod batch extraction",
-        crate::no_cancel_ack(),
-        task,
-    )
-    .await;
+    let published = await_extraction(api, settings, &job.id, &cancel, task).await;
+    // The extraction is over and its sender gone: no progress write can land after the outcome.
+    let _ = forwarder.await;
     let published = match published {
-        Ok(published) => {
-            let _ = forwarder.await;
-            published
-        }
+        Ok(published) => published,
+        Err(WorkerError::Canceled(_)) => return Ok(ItemEnd::CancelAfter),
         Err(error) if is_item_failure(&error) => {
-            forwarder.abort();
             records[index].fail(&error.to_string());
             record_items(api, &job.id, &[&records[index]]).await?;
-            return Ok(ItemEnd::Done);
+            return Ok(if cancel.is_cancelled() {
+                ItemEnd::CancelAfter
+            } else {
+                ItemEnd::Done
+            });
         }
-        Err(error) => {
-            forwarder.abort();
-            return Err(error);
-        }
+        Err(error) => return Err(error),
     };
     let completion = ref_mod_completion_result(&request_job, provenance, &published);
     let record = &mut records[index];
@@ -939,11 +1114,18 @@ async fn run_item(
             }
         }
         Err(error) => {
-            // The API refused the record (the batch was canceled or reclaimed meanwhile), so
-            // nothing will register this artifact: remove it rather than orphan it. A transport
-            // failure may still have been accepted, so its artifact stays for a retry to keep.
+            // The API refused the record (the batch ended or changed owner meanwhile) and took
+            // back any registration it made. A transport failure may still have been accepted,
+            // so its artifact stays for a retry to keep.
             if crate::refmod_jobs::completion_was_refused(&error) {
-                discard_published(base_dir, &batch_item.ref_mod_id);
+                discard_unowned_artifact(
+                    api,
+                    &batch.project_id,
+                    base_dir,
+                    &batch_item.ref_mod_id,
+                    &published.sha256,
+                )
+                .await;
             }
             return Err(error);
         }

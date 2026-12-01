@@ -18,19 +18,26 @@ use sceneworks_core::refmod::{
 };
 use std::path::{Path, PathBuf};
 
-/// Decode every source and mask of `request`, in order.
+/// Decode every source and mask of `request`, in order. A cancel seen while a video decodes ends
+/// the job `Canceled` when `settle_cancel` is set; otherwise it only returns
+/// `WorkerError::Canceled` and the caller settles it (SW-6061: a batch records its items and
+/// releases its extractor first).
 pub(crate) async fn decode_refmod_media(
     api: &ApiClient,
     settings: &Settings,
     job_id: &str,
     cancel_message: &str,
+    settle_cancel: bool,
     request: &RefModExtractRequest,
 ) -> WorkerResult<RefModDecodedMedia> {
     let mut sources = Vec::with_capacity(request.sources.len());
     for (index, source) in request.sources.iter().enumerate() {
         let decoded = match source.format {
             RefModSourceFormat::Video => {
-                let context = FfmpegContext::new(api, settings, job_id, cancel_message);
+                let mut context = FfmpegContext::new(api, settings, job_id, cancel_message);
+                if !settle_cancel {
+                    context = context.leaving_cancel_to_caller();
+                }
                 decode_video(source, index, job_id, context).await?
             }
             _ => {

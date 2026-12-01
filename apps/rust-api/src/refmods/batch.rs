@@ -281,18 +281,36 @@ pub(crate) async fn create_ref_mod_batch_job(
     Ok((StatusCode::CREATED, Json(public_job_snapshot(job))))
 }
 
+/// What registering a batch's records did: the refusals to report by RefMod id, and how to undo
+/// each registration if the records are then not stored.
+#[derive(Debug, Default)]
+pub(crate) struct BatchRegistrations {
+    pub errors: JsonObject,
+    undo: Vec<RegistrationUndo>,
+}
+
+/// One registration and the catalog entry it replaced (`None`: there was none).
+#[derive(Debug)]
+struct RegistrationUndo {
+    library: RefModLibrary,
+    ref_mod_id: String,
+    previous: Option<Value>,
+}
+
 /// Result-items hook (`POST /api/v1/jobs/:job_id/result-items`): register every `succeeded` record
 /// a batch's owning worker appends, before it is stored. A record whose artifact does not verify
 /// is stored `failed` with the reason instead, and the reason is returned by RefMod id so the
 /// worker records it too. Records of any other job, or from a worker that does not own the batch
-/// (which the store refuses next), register nothing.
+/// (which the store refuses next), register nothing. If the store then refuses the records (the
+/// batch ended in between), the caller undoes the registrations with
+/// [`undo_batch_registrations`], so a RefMod is catalogued only with a stored record.
 pub(crate) async fn register_batch_result_items(
     state: &AppState,
     job_id: &str,
     worker_id: Option<&str>,
     writes: &mut [JobResultItemWrite],
-) -> Result<JsonObject, ApiError> {
-    let mut errors = JsonObject::new();
+) -> Result<BatchRegistrations, ApiError> {
+    let mut registrations = BatchRegistrations::default();
     let job = match store_call(state.clone(), {
         let job_id = job_id.to_owned();
         move |store, _timeout| store.get_job(&job_id)
@@ -301,7 +319,7 @@ pub(crate) async fn register_batch_result_items(
     {
         Ok(job) => job,
         // The store's own append reports a missing job.
-        Err(_) => return Ok(errors),
+        Err(_) => return Ok(registrations),
     };
     let owned = job.worker_id.is_some() && job.worker_id.as_deref() == worker_id;
     if job.job_type != JobType::RefModBatchCreate
@@ -311,7 +329,7 @@ pub(crate) async fn register_batch_result_items(
             JobStatus::Completed | JobStatus::Failed | JobStatus::Canceled | JobStatus::Interrupted
         )
     {
-        return Ok(errors);
+        return Ok(registrations);
     }
     let library = job_refmod_library(state, &job).await?;
     let items = job
@@ -332,6 +350,11 @@ pub(crate) async fn register_batch_result_items(
             .and_then(Value::as_str)
             .unwrap_or_default()
             .to_owned();
+        let previous = library
+            .entries(state)
+            .await?
+            .into_iter()
+            .find(|entry| entry.get("id").and_then(Value::as_str) == Some(ref_mod_id.as_str()));
         let queued = items
             .iter()
             .find(|item| item.get("refModId").and_then(Value::as_str) == Some(ref_mod_id.as_str()));
@@ -354,6 +377,11 @@ pub(crate) async fn register_batch_result_items(
         match registered {
             Ok(_) => {
                 write.item.insert("registered".to_owned(), json!(true));
+                registrations.undo.push(RegistrationUndo {
+                    library: library.clone(),
+                    ref_mod_id: ref_mod_id.clone(),
+                    previous,
+                });
             }
             Err(error) => {
                 tracing::error!(
@@ -373,11 +401,47 @@ pub(crate) async fn register_batch_result_items(
                 );
                 write.item.insert("registered".to_owned(), json!(false));
                 write.item.insert("error".to_owned(), json!(message));
-                errors.insert(ref_mod_id, json!(message));
+                registrations.errors.insert(ref_mod_id, json!(message));
             }
         }
     }
-    Ok(errors)
+    Ok(registrations)
+}
+
+/// Undo `registrations` after their records were refused: each RefMod's catalog entry goes back
+/// to what it was before (the earlier entry, or none). Undoing is best effort — a failure is
+/// logged, and the startup sweep and the next registration reconcile the catalog.
+pub(crate) async fn undo_batch_registrations(state: &AppState, registrations: BatchRegistrations) {
+    for undo in registrations.undo.into_iter().rev() {
+        let RegistrationUndo {
+            library,
+            ref_mod_id,
+            previous,
+        } = undo;
+        let id = ref_mod_id.clone();
+        let restored = mutate_manifest_entries(
+            state,
+            &library.manifest_path,
+            REFMOD_MANIFEST_FIELD,
+            move |entries| {
+                let mut entries = entries
+                    .into_iter()
+                    .filter(|entry| entry.get("id").and_then(Value::as_str) != Some(id.as_str()))
+                    .collect::<Vec<_>>();
+                entries.extend(previous);
+                Ok((entries, ()))
+            },
+        )
+        .await;
+        if let Err(error) = restored {
+            tracing::error!(
+                event = "refmod_batch_registration_undo_failed",
+                refModId = %ref_mod_id,
+                detail = %error.detail,
+                "could not undo a RefMod registration whose record was refused"
+            );
+        }
+    }
 }
 
 /// Present a page of a batch's records for reading: an item that never settled in a batch that is

@@ -133,17 +133,27 @@ pub(crate) async fn append_job_result_items(
         .collect();
     // SW-6061: a RefMod batch's finished item is registered in the catalog before its record is
     // stored, so it is catalogued whatever happens to the rest of the batch.
-    let registration_errors = crate::refmods::register_batch_result_items(
+    let mut registrations = crate::refmods::register_batch_result_items(
         &state,
         &job_id,
         payload.worker_id.as_deref(),
         &mut writes,
     )
     .await?;
-    let total = store_call(state, move |store, _timeout| {
+    let registration_errors = std::mem::take(&mut registrations.errors);
+    let stored = store_call(state.clone(), move |store, _timeout| {
         store.append_job_result_items(&job_id, payload.worker_id.as_deref(), &writes)
     })
-    .await?;
+    .await;
+    let total = match stored {
+        Ok(total) => total,
+        Err(error) => {
+            // The batch ended (or changed owner) between registration and the store: a RefMod is
+            // catalogued only together with its stored record, so take the registrations back.
+            crate::refmods::undo_batch_registrations(&state, registrations).await;
+            return Err(error);
+        }
+    };
     let mut answer = json!({ "total": total });
     if !registration_errors.is_empty() {
         answer["registrationErrors"] = Value::Object(registration_errors);
@@ -1066,6 +1076,8 @@ pub(crate) async fn retry_job(
 ) -> Result<(StatusCode, Json<JobSnapshot>), ApiError> {
     let mut payload = retry_job_request_from_body(request).await?;
     guard_iris_training_rerun(&state, &job_id, false).await?;
+    // SW-6061: a RefMod retry checks for an active owner of its ids and enqueues under one lock.
+    let _refmod_retry = crate::refmods::lock_ref_mod_retry(&state, &job_id).await?;
     apply_training_retry_resume(
         &state,
         &job_id,
@@ -1688,6 +1700,9 @@ async fn validate_and_canonicalize_merged_generation_payload(
             ));
         }
         crate::refmods::ensure_refmod_engine_available(state)?;
+        if retry {
+            crate::refmods::ensure_no_active_ref_mod_owner(state, &job).await?;
+        }
     }
     // SW-6061: a RefMod batch replays exactly as the batch route queued it: the same RefMod ids, so
     // a retry keeps every item an earlier attempt finished with unchanged sources and recipe, and
@@ -1700,6 +1715,9 @@ async fn validate_and_canonicalize_merged_generation_payload(
             ));
         }
         crate::refmods::ensure_refmod_engine_available(state)?;
+        if retry {
+            crate::refmods::ensure_no_active_ref_mod_owner(state, &job).await?;
+        }
     }
     // SW-6058: a RefMod download import replays exactly as the import route queued it (its sources
     // were validated and its ids minted there; a duplicate gets fresh ids later), and its sources

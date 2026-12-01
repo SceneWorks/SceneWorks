@@ -975,6 +975,20 @@ pub struct JobIdArgs {
     pub job_id: String,
 }
 
+/// Arguments for `get_job_items` (SW-6061): one page of a job's per-item results.
+#[derive(Debug, serde::Deserialize, schemars::JsonSchema)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub struct JobItemsArgs {
+    #[schemars(description = "The job id (e.g. from create_ref_mod_batch).")]
+    pub job_id: String,
+    #[schemars(
+        description = "First item to return (default 0); pass the previous page's nextOffset."
+    )]
+    pub offset: Option<u64>,
+    #[schemars(description = "Most items to return (default 100, at most 500).")]
+    pub limit: Option<u64>,
+}
+
 /// Arguments for `get_job_result`. Image links follow the same privacy-first workflow metadata
 /// policy as inline `generate_image` results; video and other non-PNG bytes are unchanged.
 #[derive(Debug, serde::Deserialize, schemars::JsonSchema)]
@@ -1244,7 +1258,7 @@ impl SceneWorksMcp {
     }
 
     #[tool(
-        description = "Create MiniMax-H3 RefMods in one batch WITHOUT waiting: one RefMod per training dataset, with a shared recipe (identity preset by default) and per-item names. Every dataset must plan (see preview_ref_mod_batch) or nothing is queued. Returns the job id and each item's refModId; poll get_job_status — each finished RefMod appears in list_ref_mods as it completes, a failed item does not stop the others, and a cancel or retry keeps the finished ones (a retry re-creates only unfinished or changed items)."
+        description = "Create MiniMax-H3 RefMods in one batch WITHOUT waiting: one RefMod per training dataset, with a shared recipe (identity preset by default) and per-item names. Every dataset must plan (see preview_ref_mod_batch) or nothing is queued. Returns the job id and each item's refModId; poll get_job_status for the batch and get_job_items for each item — each finished RefMod appears in list_ref_mods as it completes, a failed item does not stop the others, and a cancel or retry keeps the finished ones (a retry re-creates only unfinished or changed items)."
     )]
     async fn create_ref_mod_batch(
         &self,
@@ -1734,6 +1748,31 @@ impl SceneWorksMcp {
             .await
             .map_err(api_error)?;
         json_result(compact_job_status(&job))
+    }
+
+    #[tool(
+        description = "Get a job's per-item results, in order, one page at a time: for a RefMod batch (create_ref_mod_batch) each dataset's item — refModId, datasetId, name, status (pending/running/succeeded/failed/canceled/interrupted; an unfinished item of a batch that is over reads canceled or interrupted), progress, error, and once succeeded its artifactSha256, latent shape and tokens (the RefMod is then in list_ref_mods); for a dataset prompt batch each image's description. Returns {items, total, nextOffset} — pass nextOffset as offset for the next page; null means the last page."
+    )]
+    async fn get_job_items(
+        &self,
+        Parameters(args): Parameters<JobItemsArgs>,
+    ) -> Result<CallToolResult, ErrorData> {
+        let job_id = valid_job_id(&args.job_id)
+            .map_err(|message| ErrorData::invalid_params(message, None))?;
+        let offset = args.offset.unwrap_or(0).to_string();
+        let limit = args.limit.map(|limit| limit.to_string());
+        json_result(
+            self.api
+                .get_json(
+                    &format!("/api/v1/jobs/{job_id}/result-items"),
+                    &[
+                        ("offset", Some(offset.as_str())),
+                        ("limit", limit.as_deref()),
+                    ],
+                )
+                .await
+                .map_err(api_error)?,
+        )
     }
 
     #[tool(

@@ -143,10 +143,13 @@ export function useJobCreators({
   // inputs (assets, datasets, folders), optional masks, load caps and the full recipe. The job joins
   // the shared feed immediately, so progress, cancel, retry and restart recovery are the ordinary
   // job infrastructure's. Rejections propagate so the form shows them.
+  // SW-6058: `scope: "project"` saves the RefMod to this project's library; the project is the one
+  // the route names.
   const createRefModJob = useCallback(
-    async ({ inputs, mask, load, recipe }) => {
+    async ({ inputs, mask, load, recipe, scope }) => {
       const body = { inputs, load, recipe, requestedGpu };
       if (mask) body.mask = mask;
+      if (scope) body.scope = scope;
       const job = await refModsApi.createJob(activeProject?.id, token, {
         method: "POST",
         body: JSON.stringify(body),

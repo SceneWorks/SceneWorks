@@ -6,9 +6,9 @@ mod common;
 
 use std::sync::{Arc, Mutex};
 
-use axum::extract::{Path, State};
+use axum::extract::{Path, Query, State};
 use axum::http::StatusCode;
-use axum::routing::post;
+use axum::routing::{get, post};
 use axum::{Json, Router};
 use rmcp::model::CallToolRequestParams;
 use serde_json::{json, Value};
@@ -62,7 +62,58 @@ fn router(calls: Calls) -> Router {
                 },
             ),
         )
+        .route(
+            "/api/v1/jobs/:job_id/result-items",
+            get(
+                |State(calls): State<Calls>,
+                 Path(job): Path<String>,
+                 Query(query): Query<std::collections::HashMap<String, String>>| async move {
+                    calls
+                        .lock()
+                        .unwrap()
+                        .push((format!("items {job}"), json!(query)));
+                    Json(json!({
+                        "items": [
+                            {"itemId": "refmod_a", "refModId": "refmod_a", "status": "succeeded",
+                             "artifactSha256": "a".repeat(64)},
+                            {"itemId": "refmod_b", "refModId": "refmod_b", "status": "canceled"}
+                        ],
+                        "total": 2, "nextOffset": null,
+                    }))
+                },
+            ),
+        )
         .with_state(calls)
+}
+
+/// SW-6061: `get_job_items` pages a batch's per-item results back, one per dataset.
+#[tokio::test]
+async fn get_job_items_pages_a_batchs_items() {
+    let calls: Calls = Arc::default();
+    let api_base = spawn(router(calls.clone())).await;
+    let (_mcp, client) = connect_mcp(api_base, None, fast_job_wait(), TestClient).await;
+    let result = client
+        .call_tool(
+            CallToolRequestParams::new("get_job_items").with_arguments(call_args(
+                json!({"jobId": "job_batch", "offset": 0, "limit": 50}),
+            )),
+        )
+        .await
+        .expect("tool call");
+    assert_ne!(result.is_error, Some(true), "{result:?}");
+    let page = result_json(&result);
+    assert_eq!(page["total"], 2);
+    assert_eq!(page["items"][0]["status"], "succeeded");
+    assert_eq!(page["items"][1]["status"], "canceled");
+    assert_eq!(page["nextOffset"], Value::Null);
+    let log = calls.lock().unwrap().clone();
+    assert_eq!(
+        log,
+        vec![(
+            "items job_batch".to_owned(),
+            json!({"offset": "0", "limit": "50"})
+        )]
+    );
 }
 
 #[tokio::test]

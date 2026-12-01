@@ -22,7 +22,7 @@ mod library;
 mod portable;
 pub(crate) use batch::{
     create_ref_mod_batch_job, preview_ref_mod_batch, register_batch_result_items,
-    settle_batch_result_items,
+    settle_batch_result_items, undo_batch_registrations,
 };
 pub(crate) use library::{
     find_ref_mod, refmod_libraries, resolve_ref_mod, RefModLibrary, RefModProjectQuery,
@@ -296,49 +296,128 @@ pub(crate) fn ensure_refmod_engine_available(state: &AppState) -> Result<(), Api
 /// Leftovers older than this are reclaimable; anything younger may belong to an in-flight publish.
 pub(crate) const REFMOD_SWEEP_MIN_AGE: std::time::Duration = std::time::Duration::from_secs(3600);
 
-/// The RefMod ids a live (queued, running or completed) creation or import job owns in `library`:
-/// its artifacts may exist before the registrar catalogs them.
+/// The library a creation or import job publishes into, as `(scope, project)`.
+fn job_library_key(job: &JobSnapshot) -> (sceneworks_core::refmod::RefModScope, Option<&str>) {
+    let scope = sceneworks_core::refmod::RefModScope::parse(
+        job.payload.get("scope").and_then(Value::as_str),
+    )
+    .unwrap_or_default();
+    let project = match scope {
+        sceneworks_core::refmod::RefModScope::Global => None,
+        sceneworks_core::refmod::RefModScope::Project => job.project_id.as_deref(),
+    };
+    (scope, project)
+}
+
+/// Every RefMod id a creation, batch or import job publishes under (none for any other job).
+fn job_ref_mod_ids(job: &JobSnapshot) -> Vec<String> {
+    match job.job_type {
+        JobType::RefModCreate => job
+            .payload
+            .get("refModId")
+            .and_then(Value::as_str)
+            .map(|id| vec![id.to_owned()])
+            .unwrap_or_default(),
+        // SW-6061: a batch owns every item's RefMod id until it is over.
+        JobType::RefModImport | JobType::RefModBatchCreate => job
+            .payload
+            .get("items")
+            .and_then(Value::as_array)
+            .into_iter()
+            .flatten()
+            .filter_map(|item| item.get("refModId").and_then(Value::as_str))
+            .map(str::to_owned)
+            .collect(),
+        _ => Vec::new(),
+    }
+}
+
+/// The RefMod ids the jobs `owning` selects own in `library`.
 fn job_owned_ref_mod_ids(
     jobs: &[JobSnapshot],
     library: &RefModLibrary,
+    owning: impl Fn(&JobStatus) -> bool,
 ) -> std::collections::HashSet<String> {
-    let in_library = |job: &JobSnapshot| {
-        let scope = sceneworks_core::refmod::RefModScope::parse(
-            job.payload.get("scope").and_then(Value::as_str),
-        )
-        .unwrap_or_default();
-        scope == library.scope
-            && (scope == sceneworks_core::refmod::RefModScope::Global
-                || job.project_id.as_deref() == library.project_id.as_deref())
-    };
     jobs.iter()
-        .filter(|job| {
-            !matches!(
-                job.status,
-                JobStatus::Failed | JobStatus::Canceled | JobStatus::Interrupted
-            )
-        })
-        .filter(|job| in_library(job))
-        .flat_map(|job| match job.job_type {
-            JobType::RefModCreate => job
-                .payload
-                .get("refModId")
-                .and_then(Value::as_str)
-                .map(|id| vec![id.to_owned()])
-                .unwrap_or_default(),
-            // SW-6061: a batch owns every item's RefMod id until it is over.
-            JobType::RefModImport | JobType::RefModBatchCreate => job
-                .payload
-                .get("items")
-                .and_then(Value::as_array)
-                .into_iter()
-                .flatten()
-                .filter_map(|item| item.get("refModId").and_then(Value::as_str))
-                .map(str::to_owned)
-                .collect(),
-            _ => Vec::new(),
-        })
+        .filter(|job| owning(&job.status))
+        .filter(|job| job_library_key(job) == (library.scope, library.project_id.as_deref()))
+        .flat_map(job_ref_mod_ids)
         .collect()
+}
+
+/// A live (queued, running or completed) job's RefMods: its artifacts may exist before the
+/// registrar catalogs them.
+fn is_live_owner(status: &JobStatus) -> bool {
+    !matches!(
+        status,
+        JobStatus::Failed | JobStatus::Canceled | JobStatus::Interrupted
+    )
+}
+
+/// A job still queued or running: it may yet publish or register any of its RefMods.
+fn is_active_owner(status: &JobStatus) -> bool {
+    !matches!(
+        status,
+        JobStatus::Completed | JobStatus::Failed | JobStatus::Canceled | JobStatus::Interrupted
+    )
+}
+
+/// Serializes RefMod creation retries in this API process, so the active-owner check below and
+/// the retry's enqueue happen as one step: two concurrent retries can never both pass the check.
+static REFMOD_RETRY_LOCK: tokio::sync::Mutex<()> = tokio::sync::Mutex::const_new(());
+
+/// Hold the RefMod retry lock while `job_id` (a `ref_mod_create` or `ref_mod_batch_create` job)
+/// is retried; `None` for any other job, which needs no lock.
+pub(crate) async fn lock_ref_mod_retry(
+    state: &AppState,
+    job_id: &str,
+) -> Result<Option<tokio::sync::MutexGuard<'static, ()>>, ApiError> {
+    let job = store_call(state.clone(), {
+        let job_id = job_id.to_owned();
+        move |store, _timeout| store.get_job(&job_id)
+    })
+    .await;
+    let Ok(job) = job else {
+        // The retry itself reports a missing job.
+        return Ok(None);
+    };
+    Ok(matches!(
+        job.job_type,
+        JobType::RefModCreate | JobType::RefModBatchCreate
+    )
+    .then_some(REFMOD_RETRY_LOCK.lock().await))
+}
+
+/// Refuse to retry a RefMod creation while any queued or running job — the original itself, an
+/// earlier retry, or another job — still owns one of its RefMod ids in its library: the retry
+/// replays the same ids, so two workers would publish and register the same RefMod at once.
+/// Called under [`lock_ref_mod_retry`].
+pub(crate) async fn ensure_no_active_ref_mod_owner(
+    state: &AppState,
+    job: &JobSnapshot,
+) -> Result<(), ApiError> {
+    let ids: std::collections::HashSet<String> = job_ref_mod_ids(job).into_iter().collect();
+    if ids.is_empty() {
+        return Ok(());
+    }
+    let jobs = store_call(state.clone(), |store, _timeout| {
+        store.list_jobs(None, None, sceneworks_core::jobs_store::MAX_LISTED_JOBS)
+    })
+    .await?;
+    let library = job_library_key(job);
+    let owner = jobs.iter().find(|other| {
+        is_active_owner(&other.status)
+            && job_library_key(other) == library
+            && job_ref_mod_ids(other).iter().any(|id| ids.contains(id))
+    });
+    match owner {
+        Some(owner) => Err(ApiError::conflict(format!(
+            "Job {} is still queued or running and creates the same RefMod(s); wait for it to \
+             finish or cancel it before retrying. Duplicate the job to create separate copies.",
+            owner.id
+        ))),
+        None => Ok(()),
+    }
 }
 
 /// Reclaim, in the global library and every project's: stale `.refmod-*.partial` temporaries,
@@ -366,7 +445,7 @@ pub(crate) async fn sweep_refmod_artifacts_once(
             .iter()
             .filter_map(|entry| entry.get("id").and_then(Value::as_str).map(str::to_owned))
             .collect::<std::collections::HashSet<_>>();
-        let owned_ids = job_owned_ref_mod_ids(&jobs, &library);
+        let owned_ids = job_owned_ref_mod_ids(&jobs, &library, is_live_owner);
         let base_dir = library.base_dir.clone();
         let swept = blocking(move || {
             sceneworks_core::refmod::sweep_refmod_artifacts(

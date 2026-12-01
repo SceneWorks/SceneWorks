@@ -181,9 +181,18 @@ enum Fault {
     BeforeRegistrar,
     /// The API registers the RefMod, then dies before it stores the record (a 500).
     AfterRegistrar,
-    /// The API refuses the record: the batch was canceled meanwhile (a 409).
-    Refuse,
+    /// The API registers the RefMod, then the store refuses the record (the batch ended
+    /// meanwhile): the API takes the registration back and answers 409.
+    StoreRefuses,
+    /// As `StoreRefuses`, but this worker is stale: a retry already published the same bytes
+    /// under the same id and registered them, so after the undo the RefMod is still registered.
+    StoreRefusesAfterRetryRegistered,
+    /// As `StoreRefuses`, but a retry republished the RefMod with other bytes and registered them.
+    StoreRefusesAfterRetryRepublished,
 }
+
+/// The engine's lifecycle counters as `(opened, released)`.
+type LifecycleProbe = Arc<dyn Fn() -> (usize, usize) + Send + Sync>;
 
 #[derive(Default)]
 struct Stub {
@@ -196,9 +205,16 @@ struct Stub {
     fault: Option<(String, Fault)>,
     /// Per job: item id → (position, record).
     records: HashMap<String, BTreeMap<String, (u64, Value)>>,
+    /// Every stored record write in order: `(item id, status)`.
+    history: Vec<(String, String)>,
     posts: Vec<Value>,
     /// The catalog: RefMod id → (digest, how many times it was registered).
     catalog: HashMap<String, (String, usize)>,
+    /// Where RefMods are published (the retry faults write there).
+    data_dir: Option<PathBuf>,
+    /// Read at the terminal progress post: whether the extractor was already released.
+    lifecycle: Option<LifecycleProbe>,
+    lifecycle_at_terminal: Option<(usize, usize)>,
 }
 
 type Shared = Arc<Mutex<Stub>>;
@@ -225,16 +241,32 @@ async fn progress_route(
     Json(body): Json<Value>,
 ) -> Response {
     let mut stub = stub.lock().unwrap();
+    if matches!(
+        body["status"].as_str(),
+        Some("completed" | "failed" | "canceled")
+    ) {
+        stub.lifecycle_at_terminal = stub.lifecycle.as_ref().map(|probe| probe());
+    }
     stub.posts.push(body);
     Json(running_snapshot(&job_id, stub.cancel)).into_response()
 }
 
+fn api_error(status: axum::http::StatusCode, detail: &str) -> Response {
+    (status, Json(json!({"detail": detail}))).into_response()
+}
+
+/// The result-items route in the API's order: register each `succeeded` record (an idempotent
+/// upsert by RefMod id), then store the records; if the store refuses, take the registrations
+/// back (restore the earlier entry) and answer 409.
 async fn append_route(
     State(stub): State<Shared>,
     AxumPath(job_id): AxumPath<String>,
     Json(body): Json<Value>,
 ) -> Response {
     let mut stub = stub.lock().unwrap();
+    let mut undo: Vec<(String, Option<(String, usize)>)> = Vec::new();
+    let mut store_refuses = false;
+    let mut items = Vec::new();
     for write in body["items"].as_array().unwrap() {
         let mut item = write["item"].clone();
         let id = item["itemId"].as_str().unwrap().to_owned();
@@ -246,33 +278,65 @@ async fn append_route(
             if fault.is_some() {
                 stub.fault = None;
             }
-            if fault == Some(Fault::Refuse) {
-                return (
-                    axum::http::StatusCode::CONFLICT,
-                    Json(json!({"detail": "Job is already canceled"})),
-                )
-                    .into_response();
-            }
             if fault == Some(Fault::BeforeRegistrar) {
-                return (
+                return api_error(
                     axum::http::StatusCode::INTERNAL_SERVER_ERROR,
-                    Json(json!({"detail": "the API stopped"})),
-                )
-                    .into_response();
+                    "the API stopped",
+                );
+            }
+            // A retry that finished first, as a stale worker's refused record finds it.
+            let path = stub
+                .data_dir
+                .as_ref()
+                .map(|dir| refmod_artifact_path(dir, &id).unwrap());
+            match fault {
+                Some(Fault::StoreRefusesAfterRetryRegistered) => {
+                    let sha = item["artifactSha256"].as_str().unwrap().to_owned();
+                    stub.catalog.insert(id.clone(), (sha, 1));
+                }
+                Some(Fault::StoreRefusesAfterRetryRepublished) => {
+                    let path = path.expect("a data dir");
+                    std::fs::write(&path, b"RMOD-the-retry's-bytes").unwrap();
+                    let sha = sceneworks_core::hashing::sha256_file(&path).unwrap();
+                    stub.catalog.insert(id.clone(), (sha, 1));
+                }
+                _ => {}
             }
             // The registrar: an idempotent upsert by RefMod id.
+            undo.push((id.clone(), stub.catalog.get(&id).cloned()));
             let sha = item["artifactSha256"].as_str().unwrap().to_owned();
             let entry = stub.catalog.entry(id.clone()).or_insert((sha.clone(), 0));
             entry.0 = sha;
             entry.1 += 1;
             if fault == Some(Fault::AfterRegistrar) {
-                return (
+                return api_error(
                     axum::http::StatusCode::INTERNAL_SERVER_ERROR,
-                    Json(json!({"detail": "the API stopped"})),
-                )
-                    .into_response();
+                    "the API stopped",
+                );
             }
+            store_refuses |= matches!(
+                fault,
+                Some(
+                    Fault::StoreRefuses
+                        | Fault::StoreRefusesAfterRetryRegistered
+                        | Fault::StoreRefusesAfterRetryRepublished
+                )
+            );
             item["registered"] = json!(true);
+        }
+        items.push((write["position"].as_u64().unwrap(), id, item));
+    }
+    if store_refuses {
+        for (id, previous) in undo.into_iter().rev() {
+            match previous {
+                Some(previous) => stub.catalog.insert(id, previous),
+                None => stub.catalog.remove(&id),
+            };
+        }
+        return api_error(axum::http::StatusCode::CONFLICT, "Job is already canceled");
+    }
+    for (position, id, item) in items {
+        if item["status"] == "succeeded" {
             stub.succeeded_records += 1;
             if stub
                 .cancel_after_succeeded
@@ -281,7 +345,8 @@ async fn append_route(
                 stub.cancel = true;
             }
         }
-        let position = write["position"].as_u64().unwrap();
+        let status = item["status"].as_str().unwrap_or_default().to_owned();
+        stub.history.push((id.clone(), status));
         stub.records
             .entry(job_id.clone())
             .or_default()
@@ -307,6 +372,15 @@ async fn list_route(
     Json(json!({"items": items, "total": items.len(), "nextOffset": null})).into_response()
 }
 
+/// `GET /api/v1/ref-mods/:id`: the catalog entry, or 404.
+async fn ref_mod_route(State(stub): State<Shared>, AxumPath(id): AxumPath<String>) -> Response {
+    let stub = stub.lock().unwrap();
+    match stub.catalog.get(&id) {
+        Some((sha, _)) => Json(json!({"id": id, "artifactSha256": sha})).into_response(),
+        None => api_error(axum::http::StatusCode::NOT_FOUND, "RefMod not found"),
+    }
+}
+
 async fn heartbeat_route(AxumPath(worker_id): AxumPath<String>) -> Response {
     Json(json!({
         "id": worker_id, "gpuId": "cpu", "gpuName": null, "status": "busy",
@@ -324,6 +398,7 @@ async fn spawn_stub(stub: Shared) -> String {
             "/api/v1/jobs/:job_id/result-items",
             post(append_route).get(list_route),
         )
+        .route("/api/v1/ref-mods/:ref_mod_id", get(ref_mod_route))
         .route(
             "/api/v1/workers/:worker_id/heartbeat",
             post(heartbeat_route),
@@ -479,6 +554,33 @@ impl Run {
 }
 
 fn run_with(fixture: &Fixture, job: &JobSnapshot, engine: Arc<FakeEngine>, stub: Shared) -> Run {
+    run_with_admission(fixture, job, engine, stub, BatchAdmission::Skip)
+}
+
+/// Request a cancel once the engine has started its `nth` extraction.
+fn cancel_once_extracting(
+    stub: &Shared,
+    engine: &Arc<FakeEngine>,
+    nth: usize,
+) -> std::thread::JoinHandle<()> {
+    let (stub, engine) = (stub.clone(), engine.clone());
+    std::thread::spawn(move || {
+        let deadline = Instant::now() + Duration::from_secs(30);
+        while engine.extractions() < nth {
+            assert!(Instant::now() < deadline, "extraction {nth} never started");
+            std::thread::sleep(Duration::from_millis(10));
+        }
+        stub.lock().unwrap().cancel = true;
+    })
+}
+
+fn run_with_admission(
+    fixture: &Fixture,
+    job: &JobSnapshot,
+    engine: Arc<FakeEngine>,
+    stub: Shared,
+    admission: BatchAdmission,
+) -> Run {
     let runtime = tokio::runtime::Builder::new_multi_thread()
         .worker_threads(2)
         .enable_all()
@@ -490,12 +592,12 @@ fn run_with(fixture: &Fixture, job: &JobSnapshot, engine: Arc<FakeEngine>, stub:
         settings.data_dir = fixture.data.path().to_path_buf();
         settings.api_url = base_url;
         let api = ApiClient::new(&settings);
-        run_ref_mod_batch_job_with(&api, &settings, job, engine, false).await
+        run_ref_mod_batch_job_with(&api, &settings, job, engine, admission).await
     });
-    // Dropping the runtime waits for its blocking work: the batch's extraction thread (so the
-    // lifecycle counters are final) and any process-wide background inventory a heartbeat started,
-    // which must finish rather than be abandoned mid-scan.
-    drop(runtime);
+    // The batch has already awaited its extraction thread (the lifecycle counters are final); the
+    // worker's heartbeats may have started the process-wide background inventory, an unrelated
+    // scan this test does not wait for (as the audio job tests do).
+    runtime.shutdown_timeout(Duration::from_millis(50));
     Run { outcome, stub }
 }
 
@@ -730,28 +832,19 @@ fn a_cancel_during_an_extraction_stops_it_and_releases_the_extractor() {
     let fixture = fixture();
     let job = batch_job("job-batch", &fixture.project_id, &fixture.datasets, None);
     let engine = FakeEngine::new(&[Behavior::Succeed, Behavior::WaitForCancel]);
-    let stub = Shared::default();
     // The cancel arrives while Bea extracts, past the item-boundary check.
-    let canceler = {
-        let stub = stub.clone();
-        let engine = engine.clone();
-        std::thread::spawn(move || {
-            let deadline = Instant::now() + Duration::from_secs(30);
-            while engine.extractions() < 2 {
-                assert!(Instant::now() < deadline, "Bea never started");
-                std::thread::sleep(Duration::from_millis(10));
-            }
-            stub.lock().unwrap().cancel = true;
-        })
-    };
+    let stub = probed_stub(&engine);
+    let canceler = cancel_once_extracting(&stub, &engine, 2);
     let run = run_with(&fixture, &job, engine.clone(), stub);
     canceler.join().unwrap();
     assert!(matches!(run.outcome, Err(WorkerError::Canceled(_))));
-    let statuses = run.statuses("job-batch");
-    assert_eq!(statuses[0], "succeeded");
-    // Bea and Cy never settled; the API reads them back canceled (`settle_batch_item_for_read`).
-    assert!(["running", "pending"].contains(&statuses[1].as_str()));
-    assert_eq!(statuses[2], "pending");
+    // The batch settles the cancel itself, after the extractor stopped: every item that did not
+    // finish is recorded canceled, and the job is reported canceled only once it is released.
+    assert_eq!(
+        run.statuses("job-batch"),
+        ["succeeded", "canceled", "canceled"]
+    );
+    assert_eq!(run.stub.lock().unwrap().lifecycle_at_terminal, Some((1, 1)));
     assert!(artifact(&fixture, "Ada").is_file());
     assert!(!artifact(&fixture, "Bea").exists());
     assert_eq!(run.terminal().unwrap()["status"], "canceled");
@@ -978,8 +1071,7 @@ fn a_crash_after_the_registrar_before_the_record_re_registers_in_place() {
     );
 }
 
-#[test]
-fn a_refused_record_removes_the_artifact_nothing_will_register() {
+fn refused_record_run(fault: Fault) -> (Fixture, Run, Arc<FakeEngine>) {
     let fixture = fixture();
     let job = batch_job(
         "job-batch",
@@ -988,26 +1080,183 @@ fn a_refused_record_removes_the_artifact_nothing_will_register() {
         None,
     );
     let stub = Shared::default();
-    stub.lock().unwrap().fault = Some(("refmod_bea".to_owned(), Fault::Refuse));
+    {
+        let mut stub = stub.lock().unwrap();
+        stub.fault = Some(("refmod_bea".to_owned(), fault));
+        stub.data_dir = Some(fixture.data.path().to_path_buf());
+    }
     let engine = FakeEngine::new(&[]);
     let run = run_with(&fixture, &job, engine.clone(), stub);
     assert!(matches!(
-        run.outcome,
-        Err(WorkerError::Api { status, .. }) if status == axum::http::StatusCode::CONFLICT
+        &run.outcome,
+        Err(WorkerError::Api { status, .. }) if *status == axum::http::StatusCode::CONFLICT
     ));
-    assert!(
-        artifact(&fixture, "Ada").is_file(),
-        "the registered RefMod stays"
-    );
-    assert!(
-        !artifact(&fixture, "Bea").exists(),
-        "the refused one is removed"
-    );
     assert_eq!(
         engine.opened(),
         engine.released(),
         "an early return releases the extractor"
     );
+    (fixture, run, engine)
+}
+
+#[test]
+fn a_record_the_store_refuses_is_unregistered_and_its_artifact_removed() {
+    let (fixture, run, _engine) = refused_record_run(Fault::StoreRefuses);
+    assert!(
+        artifact(&fixture, "Ada").is_file(),
+        "the registered RefMod stays"
+    );
+    // The API registered Bea, the store refused the record, the API took the registration back:
+    // nothing owns the file, so the worker removes it.
+    assert!(!run.catalog().contains_key("refmod_bea"));
+    assert!(!artifact(&fixture, "Bea").exists());
+}
+
+#[test]
+fn a_stale_worker_keeps_an_artifact_a_retry_registered_with_the_same_bytes() {
+    let (fixture, run, _engine) = refused_record_run(Fault::StoreRefusesAfterRetryRegistered);
+    let sha = sceneworks_core::hashing::sha256_file(&artifact(&fixture, "Bea")).unwrap();
+    assert_eq!(
+        run.catalog()["refmod_bea"].0,
+        sha,
+        "the retry's entry is restored"
+    );
+    assert!(
+        artifact(&fixture, "Bea").is_file(),
+        "the registered file stays"
+    );
+}
+
+#[test]
+fn a_stale_worker_keeps_an_artifact_a_retry_republished() {
+    let (fixture, run, _engine) = refused_record_run(Fault::StoreRefusesAfterRetryRepublished);
+    let bytes = std::fs::read(artifact(&fixture, "Bea")).unwrap();
+    assert_eq!(
+        bytes, b"RMOD-the-retry's-bytes",
+        "the retry's file is untouched"
+    );
+    assert_eq!(
+        run.catalog()["refmod_bea"].0,
+        sceneworks_core::hashing::sha256_bytes(&bytes)
+    );
+}
+
+// ---- release before the terminal report; progress ordering; admission through the job ------
+
+fn probed_stub(engine: &Arc<FakeEngine>) -> Shared {
+    let stub = Shared::default();
+    let lifecycle = engine.lifecycle.clone();
+    stub.lock().unwrap().lifecycle = Some(Arc::new(move || {
+        (
+            lifecycle.opened.load(Ordering::SeqCst),
+            lifecycle.released.load(Ordering::SeqCst),
+        )
+    }));
+    stub
+}
+
+#[test]
+fn the_extractor_is_released_before_the_batch_is_reported_over() {
+    // Completed.
+    let fixture = fixture();
+    let job = batch_job("job-batch", &fixture.project_id, &fixture.datasets, None);
+    let engine = FakeEngine::new(&[]);
+    let run = run_with(&fixture, &job, engine.clone(), probed_stub(&engine));
+    run.outcome.as_ref().unwrap();
+    assert_eq!(run.terminal().unwrap()["status"], "completed");
+    assert_eq!(run.stub.lock().unwrap().lifecycle_at_terminal, Some((1, 1)));
+
+    // Every item failed: the batch fails after the release (cancel: see
+    // `a_cancel_during_an_extraction_stops_it_and_releases_the_extractor`).
+    let fixture = self::fixture();
+    let job = batch_job(
+        "job-batch",
+        &fixture.project_id,
+        &fixture.datasets[..1],
+        None,
+    );
+    let engine = FakeEngine::new(&[Behavior::Fail]);
+    let run = run_with(&fixture, &job, engine.clone(), probed_stub(&engine));
+    assert_eq!(run.terminal().unwrap()["status"], "failed");
+    assert_eq!(run.stub.lock().unwrap().lifecycle_at_terminal, Some((1, 1)));
+}
+
+#[test]
+fn no_progress_write_lands_after_an_items_outcome() {
+    let fixture = fixture();
+    let job = batch_job("job-batch", &fixture.project_id, &fixture.datasets, None);
+    // Every extraction reports progress before its outcome; Bea fails.
+    let engine = FakeEngine::new(&[Behavior::Succeed, Behavior::Fail, Behavior::Succeed]);
+    let run = run_with(&fixture, &job, engine, Shared::default());
+    run.outcome.as_ref().unwrap();
+    let history = run.stub.lock().unwrap().history.clone();
+    for name in ["Ada", "Bea", "Cy"] {
+        let id = ref_mod_id(name);
+        let writes: Vec<&str> = history
+            .iter()
+            .filter(|(item, _)| *item == id)
+            .map(|(_, status)| status.as_str())
+            .collect();
+        assert!(
+            writes.contains(&"running"),
+            "{name}: progress reached the item ({writes:?})"
+        );
+        let last = *writes.last().unwrap();
+        assert!(
+            matches!(last, "succeeded" | "failed"),
+            "{name}: the outcome is the last write ({writes:?})"
+        );
+        let settled_at = writes.iter().position(|status| *status == last).unwrap();
+        assert!(
+            writes[settled_at..].iter().all(|status| *status == last),
+            "{name}: nothing follows the outcome ({writes:?})"
+        );
+    }
+}
+
+#[test]
+fn admission_through_the_job_skips_only_the_item_that_cannot_fit() {
+    const GIB: u64 = 1 << 30;
+    let fixture = fixture();
+    let job = batch_job("job-batch", &fixture.project_id, &fixture.datasets, None);
+    let engine = FakeEngine::new(&[]);
+    // A 10 GB resident VAE; Bea needs 25 GB of working set on a 30 GB budget, the others 4 GB
+    // (together they would need far more than 30 GB, but they share the VAE and run in turn).
+    let admission = BatchAdmission::Fixed {
+        price: Box::new(|request: &RefModExtractRequest| {
+            let working = if request.recipe.name == "Bea" { 25 } else { 4 };
+            Ok(crate::refmod_engine::ExtractionPrice {
+                resident: 10 * GIB,
+                working: working * GIB,
+                host: 0,
+            })
+        }),
+        budget: crate::refmod_engine::ExtractionBudget {
+            available_gb: Some(30.0),
+            host_available: None,
+            unified_memory: true,
+        },
+    };
+    let run = run_with_admission(&fixture, &job, engine.clone(), Shared::default(), admission);
+    run.outcome.as_ref().unwrap();
+    assert_eq!(
+        run.statuses("job-batch"),
+        ["succeeded", "failed", "succeeded"]
+    );
+    let error = run.records("job-batch")[1]["error"]
+        .as_str()
+        .unwrap()
+        .to_owned();
+    assert!(error.contains("Bea does not fit in memory"), "{error}");
+    assert!(error.contains("about 35.0 GB"), "{error}");
+    let extracted: Vec<String> = engine
+        .seen
+        .lock()
+        .unwrap()
+        .iter()
+        .map(|request| request.recipe.name.clone())
+        .collect();
+    assert_eq!(extracted, ["Ada", "Cy"]);
 }
 
 // ---- payload contract ---------------------------------------------------------------------------

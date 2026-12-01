@@ -388,3 +388,143 @@ async fn each_finished_item_registers_as_it_is_recorded_and_survives_a_cancel() 
             .is_file()
     );
 }
+
+/// Review fix: a retry replays the same RefMod ids, so it is refused while any queued or running
+/// job still owns one of them — the original, or an earlier retry — and two concurrent retries
+/// cannot both pass. The single `ref_mod_create` path follows the same rule.
+#[tokio::test]
+async fn a_retry_is_refused_while_another_job_still_owns_its_ref_mods() {
+    let fixture = fixture().await;
+    let ada = dataset(&fixture, "Ada set", "img_a").await;
+    let (_, batch) = batch_create(&fixture, json!({"items": [{"datasetId": ada}]})).await;
+    let (_, single) = create_job(
+        &fixture,
+        json!({"inputs": [{"kind": "asset", "assetId": "img_a"}], "recipe": {"name": "Ada"}}),
+    )
+    .await;
+    for job in [&batch, &single] {
+        let job_id = job["id"].as_str().unwrap().to_owned();
+        let retry_route = format!("/api/v1/jobs/{job_id}/retry");
+        let retry = || request(fixture.app.clone(), "POST", &retry_route, json!({}));
+        // The original is still queued: a retry would run the same RefMods twice.
+        let (status, refused) = retry().await;
+        assert_eq!(status, StatusCode::CONFLICT, "{refused}");
+        assert!(
+            refused["detail"].as_str().unwrap().contains(&job_id),
+            "{refused}"
+        );
+        let (status, _) = request(
+            fixture.app.clone(),
+            "POST",
+            &format!("/api/v1/jobs/{job_id}/cancel"),
+            Value::Null,
+        )
+        .await;
+        assert!(status.is_success());
+        // Two concurrent retries of the canceled job: exactly one is queued.
+        let ((first, a), (second, b)) = tokio::join!(retry(), retry());
+        let statuses = [first, second];
+        assert!(
+            statuses.contains(&StatusCode::CREATED) && statuses.contains(&StatusCode::CONFLICT),
+            "{first} {a} / {second} {b}"
+        );
+        let queued = if first == StatusCode::CREATED { a } else { b };
+        // While that retry is queued, the original cannot be retried again.
+        let (status, refused) = retry().await;
+        assert_eq!(status, StatusCode::CONFLICT, "{refused}");
+        assert!(refused["detail"]
+            .as_str()
+            .unwrap()
+            .contains(queued["id"].as_str().unwrap()));
+        // A duplicate creates fresh RefMods, so it is never refused.
+        let (status, duplicate) = request(
+            fixture.app.clone(),
+            "POST",
+            &format!("/api/v1/jobs/{job_id}/duplicate"),
+            json!({"payloadChanges": {}}),
+        )
+        .await;
+        assert_eq!(status, StatusCode::CREATED, "{duplicate}");
+    }
+}
+
+/// Review fix: a registration whose record the store then refuses is taken back — the catalog
+/// entry returns to what it was (the earlier entry, or none).
+#[tokio::test]
+async fn registrations_are_undone_when_their_records_are_refused() {
+    use sceneworks_core::jobs_store::JobResultItemWrite;
+    let fixture = fixture().await;
+    let ada = dataset(&fixture, "Ada set", "img_a").await;
+    let bea = dataset(&fixture, "Bea set", "img_b").await;
+    let (_, job) = batch_create(
+        &fixture,
+        json!({"items": [{"datasetId": ada}, {"datasetId": bea}]}),
+    )
+    .await;
+    let job_id = job["id"].as_str().unwrap().to_owned();
+    const WORKER: &str = "test-refmod-worker";
+    let (route, lane) = if cfg!(target_os = "macos") {
+        (TestPortableRoute::MlxMacos, "mlx")
+    } else {
+        (TestPortableRoute::CandleLinux, "candle")
+    };
+    claim_job_as_worker_on_route(
+        &fixture.app,
+        &job_id,
+        WORKER,
+        &["gpu", "ref_mod_create", lane],
+        route,
+    )
+    .await;
+    let ada_id = job["payload"]["items"][0]["refModId"]
+        .as_str()
+        .unwrap()
+        .to_owned();
+    let bea_id = job["payload"]["items"][1]["refModId"]
+        .as_str()
+        .unwrap()
+        .to_owned();
+    let first_sha = publish(&fixture, &ada_id, b"RMOD-ada-1");
+    let (status, _) = request(
+        fixture.app.clone(),
+        "POST",
+        &format!("/api/v1/jobs/{job_id}/result-items"),
+        json!({"workerId": WORKER, "items": [succeeded(&job, 0, &first_sha)]}),
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK);
+
+    // A second registration of Ada (other bytes) and a first of Bea, then the store refuses.
+    let second_sha = publish(&fixture, &ada_id, b"RMOD-ada-2");
+    let bea_sha = publish(&fixture, &bea_id, b"RMOD-bea");
+    let write = |index: usize, sha: &str| {
+        let body = succeeded(&job, index, sha);
+        JobResultItemWrite {
+            position: body["position"].as_u64().unwrap(),
+            item: body["item"].as_object().unwrap().clone(),
+        }
+    };
+    let mut writes = vec![write(0, &second_sha), write(1, &bea_sha)];
+    let registrations = crate::refmods::register_batch_result_items(
+        &fixture.state,
+        &job_id,
+        Some(WORKER),
+        &mut writes,
+    )
+    .await
+    .unwrap();
+    assert!(registrations.errors.is_empty());
+    let entry = |id: String| {
+        let app = fixture.app.clone();
+        async move { request(app, "GET", &format!("/api/v1/ref-mods/{id}"), Value::Null).await }
+    };
+    assert_eq!(
+        entry(ada_id.clone()).await.1["artifactSha256"],
+        second_sha.as_str()
+    );
+    assert_eq!(entry(bea_id.clone()).await.0, StatusCode::OK);
+    crate::refmods::undo_batch_registrations(&fixture.state, registrations).await;
+    // Ada is back to its earlier entry; Bea is not catalogued.
+    assert_eq!(entry(ada_id).await.1["artifactSha256"], first_sha.as_str());
+    assert_eq!(entry(bea_id).await.0, StatusCode::NOT_FOUND);
+}

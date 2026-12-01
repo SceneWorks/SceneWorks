@@ -527,6 +527,7 @@ async fn run_ref_mod_create_job_with(
         settings,
         &job.id,
         CANCEL_MESSAGE,
+        true,
         &extract_request,
     )
     .await?;
