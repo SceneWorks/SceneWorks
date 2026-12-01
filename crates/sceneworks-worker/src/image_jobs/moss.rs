@@ -140,10 +140,7 @@ fn moss_execution_asset_selected(
     repo: &str,
     path: &str,
 ) -> bool {
-    !(mode
-        == gen_core::moss_image::MossImageAcceleration::Dmd(
-            gen_core::moss_image::MossDmdPrecision::FullFp32,
-        )
+    !(mode.is_full_fp32()
         && repo == gen_core::moss_image::SFT_REPO
         && path.starts_with("transformer/"))
 }
@@ -1022,12 +1019,13 @@ impl MossStreamRuntime for NativeMossStreamRuntime {
                 } else {
                     1
                 };
-            let workspace = moss_memory::request_workspace_bytes(
+            let workspace = moss_memory::request_workspace_bytes_for_mode(
                 native.width,
                 native.height,
                 expanded as usize,
                 resolved.max_sequence_length,
                 branches,
+                resolved.acceleration,
             )
             .map_err(|e| {
                 crate::provider_error(e, |e| WorkerError::InvalidPayload(e.to_string()))

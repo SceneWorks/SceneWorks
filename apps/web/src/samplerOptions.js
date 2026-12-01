@@ -9,6 +9,7 @@
 export const SAMPLER_LABELS = {
   default: "Model default",
   euler: "Euler",
+  er_sde: "ER-SDE",
   euler_ancestral: "Euler ancestral",
   heun: "Heun (2nd-order)",
   dpmpp_2m: "DPM++ (2M)",
@@ -21,6 +22,7 @@ export const SAMPLER_LABELS = {
 export const SCHEDULER_LABELS = {
   default: "Model default",
   normal: "Normal",
+  moss_training_grid: "MOSS training grid",
   simple: "Simple (uniform)",
   karras: "Karras",
   exponential: "Exponential",

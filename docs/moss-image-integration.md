@@ -1,8 +1,10 @@
 # MOSS-Image product integration
 
-The catalog exposes `moss_image_base` and `moss_image_sft` as native text-to-image models. Ordinary execution requests 50 steps, CFG 3, schedule shift 5, training shift 1 and context 4096. The native training grid can deduplicate timesteps; the completed receipt records both requested settings and the steps that ran.
+The catalog exposes `moss_image_base` and `moss_image_sft` as native text-to-image models. Ordinary execution requests 50 steps, CFG 3, schedule shift 5, training shift 1 and context 4096. The native training grid can deduplicate timesteps; the completed receipt records both requested settings and the steps that ran. Ordinary SFT also offers Euler or ER-SDE with Simple, Beta, Normal or SGM Uniform; Euler with the MOSS training grid remains the default. Karras and Exponential are not offered. Both Base and SFT expose presets through 2048x2048 (4MP), with the existing 16-pixel dimension grid.
 
 SFT's **8-step acceleration** starts OFF. Its two explicit policies are `unmerged_bf16` (BF16 backbone with the published FP32 residual/time/modulation operations) and `full_fp32` (the published already distilled FP32 transformer, without a second LoRA). Both select a trained prefix of 1–8 steps, defaulting to 8. Installing components or requesting eight ordinary steps never enables acceleration.
+
+The acceleration selector offers Off, 8-step DMD, and 4-step Euler turbo. `turbo4_fp32` selects the pinned `akhaliq/MOSS-Image-SFT-4-steps` transformer at `2ded95c37a029360245926fe72e475e30039bbfb` as a separately downloaded FP32 component. It reuses the ordinary Euler loop with the release training-grid schedule, CFG 1, shift 5 and training shift 1; it has no data-space mix or replacement time embeddings. Four steps is the default; 4-8 steps are accepted for the author's higher-resolution guidance (6 around 1536 wide, 8 at 2048 square). Ordinary sampler/guidance choices are retained while acceleration is active. The package's Apache-2.0 terms are declared in its model card; it has no standalone LICENSE.
 
 ## Full checkpoint imports
 

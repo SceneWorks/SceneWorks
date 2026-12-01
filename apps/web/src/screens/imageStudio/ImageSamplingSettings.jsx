@@ -35,7 +35,7 @@ export function ImageSamplingSettings({
   heightOverride,
   moss,
   mossDmd,
-  mossImage,
+  mossImage = {},
   setMossField,
   setSampler,
   sampler,
@@ -116,12 +116,13 @@ export function ImageSamplingSettings({
         value={mossDmd ? mossDmdSteps : stepsOverride}
         onChange={(value) => mossDmd ? setMossDmdSteps(value) : setStepsOverride(value)}
         inputProps={{
-          min: String(mossDmd ? 1 : minStepsForModel(selectedModel)),
+          min: String(mossDmd ? mossImage.acceleration === "turbo4_fp32" ? 4 : 1 : minStepsForModel(selectedModel)),
           max: mossDmd ? "8" : moss ? undefined : String(maxStepsForModel(selectedModel)),
-          placeholder: String(mossDmd ? 8 : stepsDefaultFromModel(selectedModel) ?? ""),
+          placeholder: String(mossDmd ? mossImage.acceleration === "turbo4_fp32" ? 4 : 8 : stepsDefaultFromModel(selectedModel) ?? ""),
           type: "number"
         }}
       /> : null}
+      {mossDmd && mossImage.acceleration === "turbo4_fp32" ? <p className="field-hint">Use 4 steps around 1MP, 6 around 1536 wide, or 8 at 2048 square.</p> : null}
       {supportsGuidance ? (
         <label>
           Guidance
@@ -131,7 +132,7 @@ export function ImageSamplingSettings({
             placeholder={samplingGuidanceDefault == null ? "" : String(samplingGuidanceDefault)}
             step="any"
             type="number"
-            value={guidanceOverride}
+            value={mossImage.acceleration === "turbo4_fp32" ? 1 : guidanceOverride}
           />
         </label>
       ) : null}
@@ -151,13 +152,13 @@ export function ImageSamplingSettings({
         </label>
       ) : null}
       <SamplerSchedulerFields
-        sampler={sampler}
-        scheduler={scheduler}
+        sampler={mossEdit ? "euler" : sampler}
+        scheduler={mossEdit ? "moss_training_grid" : scheduler}
         samplerOptions={samplerOptions}
         schedulerOptions={schedulerOptions}
         onSamplerChange={setSampler}
         onSchedulerChange={setScheduler}
-        disabled={mossDmd}
+        disabled={mossDmd || mossEdit}
       />
       <label>
         Width override
@@ -405,7 +406,7 @@ export function ImageSamplingSettings({
         <StudioSettingsGroup label="For this model">
           {moss ? (
             <>
-              {mossDmd ? <>
+              {mossDmd && mossImage.acceleration !== "turbo4_fp32" ? <>
                 <label>Acceleration precision<select value={mossImage.acceleration} onChange={(event) => setMossField("acceleration", event.target.value)}>
                   <option value="unmerged_bf16">Standard precision · less memory</option>
                   <option value="full_fp32">Full precision · more memory</option>
@@ -455,7 +456,7 @@ export function ImageSamplingSettings({
               ) : null}
             </>
           ) : null}
-          {pagCapability ? (
+          {pagCapability && mossImage.acceleration !== "turbo4_fp32" ? (
             <div className="pag-controls span-full">
               <label>
                 <span className="field-label">

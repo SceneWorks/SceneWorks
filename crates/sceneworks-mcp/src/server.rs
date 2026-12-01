@@ -483,7 +483,7 @@ pub struct GenerateImageArgs {
     )]
     pub prompts: Option<Vec<String>>,
     #[schemars(
-        description = "MOSS-Image controls, passed as advanced.mossImage. Canonical keys: acceleration (off default, unmerged_bf16, full_fp32; SFT only), max_sequence_length (1–4096), uncond_skip_layers (null author default [22], [] disables), training_shift, slg {layers,scale,start,stop}. DMD steps select prefix 1–8 (default 8); omit guidance/negative/sampler/scheduler/shift/SLG when accelerated. Ordinary/DMD controls are text-to-image only; edit_image also accepts max_sequence_length with acceleration off and no SLG/skip layers. Tag and JSON prompts are preserved."
+        description = "MOSS-Image controls, passed as advanced.mossImage. Canonical keys: acceleration (off default, unmerged_bf16, full_fp32, turbo4_fp32; SFT only), max_sequence_length (1–4096), uncond_skip_layers (null author default [22], [] disables), training_shift, slg {layers,scale,start,stop}. DMD steps select prefix 1–8 (default 8). turbo4_fp32 uses release Euler, CFG 1, default 4 steps (4–8 for larger images). Omit guidance/negative/sampler/scheduler/shift/SLG when accelerated. Ordinary/DMD controls are text-to-image only; edit_image also accepts max_sequence_length with acceleration off and no SLG/skip layers. Tag and JSON prompts are preserved."
     )]
     #[schemars(schema_with = "moss_image_options_schema")]
     pub moss_image: Option<Value>,
