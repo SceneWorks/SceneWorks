@@ -9214,8 +9214,8 @@
                     "message": "route 'flux2_dev_control' does not support clean-estimate spatial resize and re-noise phase transitions"
                   },
                   {
-                    "code": "conflicts_with_pass0_control_conditioning",
-                    "message": "route 'flux2_dev_control' requires pass-0 control conditioning, which conflicts with noise-start low_res_start"
+                    "code": "conditioning_boundary_proof_missing",
+                    "message": "route 'flux2_dev_control' conditioning module 'flux2_controlnet_union' (controlnet) lacks verified phase-boundary proof qualification for low_res_start"
                   }
                 ],
                 "relations": {
@@ -9287,8 +9287,8 @@
                     "message": "route 'flux2_dev_edit' does not support clean-estimate spatial resize and re-noise phase transitions"
                   },
                   {
-                    "code": "conflicts_with_pass0_edit_conditioning",
-                    "message": "route 'flux2_dev_edit' requires pass-0 edit conditioning, which conflicts with noise-start low_res_start"
+                    "code": "conditioning_boundary_proof_missing",
+                    "message": "route 'flux2_dev_edit' conditioning module 'flux2_ref_concat' (reference_concat_own_geometry) lacks verified phase-boundary proof qualification for low_res_start"
                   }
                 ],
                 "relations": {
@@ -10954,8 +10954,8 @@
                     "message": "route 'flux2_klein_9b_edit' does not support clean-estimate spatial resize and re-noise phase transitions"
                   },
                   {
-                    "code": "conflicts_with_pass0_edit_conditioning",
-                    "message": "route 'flux2_klein_9b_edit' requires pass-0 edit conditioning, which conflicts with noise-start low_res_start"
+                    "code": "conditioning_boundary_proof_missing",
+                    "message": "route 'flux2_klein_9b_edit' conditioning module 'flux2_ref_concat' (reference_concat_own_geometry) lacks verified phase-boundary proof qualification for low_res_start"
                   }
                 ],
                 "relations": {
@@ -12517,8 +12517,8 @@
                     "message": "route 'flux2_klein_9b_edit' does not support clean-estimate spatial resize and re-noise phase transitions"
                   },
                   {
-                    "code": "conflicts_with_pass0_edit_conditioning",
-                    "message": "route 'flux2_klein_9b_edit' requires pass-0 edit conditioning, which conflicts with noise-start low_res_start"
+                    "code": "conditioning_boundary_proof_missing",
+                    "message": "route 'flux2_klein_9b_edit' conditioning module 'flux2_ref_concat' (reference_concat_own_geometry) lacks verified phase-boundary proof qualification for low_res_start"
                   }
                 ],
                 "relations": {
@@ -13948,8 +13948,8 @@
                     "message": "route 'flux2_klein_9b_edit' does not support clean-estimate spatial resize and re-noise phase transitions"
                   },
                   {
-                    "code": "conflicts_with_pass0_edit_conditioning",
-                    "message": "route 'flux2_klein_9b_edit' requires pass-0 edit conditioning, which conflicts with noise-start low_res_start"
+                    "code": "conditioning_boundary_proof_missing",
+                    "message": "route 'flux2_klein_9b_edit' conditioning module 'flux2_ref_concat' (reference_concat_own_geometry) lacks verified phase-boundary proof qualification for low_res_start"
                   }
                 ],
                 "relations": {
@@ -16678,8 +16678,8 @@
                 "message": "route 'flux1_dev_control' does not support clean-estimate spatial resize and re-noise phase transitions"
               },
               {
-                "code": "conflicts_with_pass0_control_conditioning",
-                "message": "route 'flux1_dev_control' requires pass-0 control conditioning, which conflicts with noise-start low_res_start"
+                "code": "conditioning_boundary_proof_missing",
+                "message": "route 'flux1_dev_control' conditioning module 'flux_controlnet_union' (controlnet) lacks verified phase-boundary proof qualification for low_res_start"
               }
             ],
             "relations": {
@@ -16747,8 +16747,12 @@
             },
             "reasons": [
               {
-                "code": "conflicts_with_pass0_reference_conditioning",
-                "message": "route 'flux1_dev_ip_adapter' requires pass-0 reference/identity conditioning, which conflicts with noise-start low_res_start"
+                "code": "missing_clean_estimate_renoise_transition",
+                "message": "route 'flux1_dev_ip_adapter' does not support clean-estimate spatial resize and re-noise phase transitions"
+              },
+              {
+                "code": "conditioning_boundary_proof_missing",
+                "message": "route 'flux1_dev_ip_adapter' conditioning module 'xlabs_ip_adapter' (ip_adapter) lacks verified phase-boundary proof qualification for low_res_start"
               }
             ],
             "relations": {
@@ -16780,7 +16784,7 @@
             "version": 1
           },
           "flux1_dev_pulid": {
-            "applicable": false,
+            "applicable": true,
             "class": "recipe",
             "feature_id": "low_res_start",
             "hook_points": [
@@ -16814,16 +16818,7 @@
               },
               "version": 1
             },
-            "reasons": [
-              {
-                "code": "missing_clean_estimate_renoise_transition",
-                "message": "route 'flux1_dev_pulid' does not support clean-estimate spatial resize and re-noise phase transitions"
-              },
-              {
-                "code": "conflicts_with_pass0_reference_conditioning",
-                "message": "route 'flux1_dev_pulid' requires pass-0 reference/identity conditioning, which conflicts with noise-start low_res_start"
-              }
-            ],
+            "reasons": [],
             "relations": {
               "after": [],
               "before": [
@@ -17184,8 +17179,12 @@
                 },
                 "reasons": [
                   {
-                    "code": "conflicts_with_pass0_control_conditioning",
-                    "message": "route 'flux1_dev_control' requires pass-0 control conditioning, which conflicts with noise-start low_res_start"
+                    "code": "missing_clean_estimate_renoise_transition",
+                    "message": "route 'flux1_dev_control' does not support clean-estimate spatial resize and re-noise phase transitions"
+                  },
+                  {
+                    "code": "conditioning_boundary_proof_missing",
+                    "message": "route 'flux1_dev_control' conditioning module 'flux_controlnet_union' (controlnet) lacks verified phase-boundary proof qualification for low_res_start"
                   }
                 ],
                 "relations": {
@@ -17253,8 +17252,12 @@
                 },
                 "reasons": [
                   {
-                    "code": "conflicts_with_pass0_reference_conditioning",
-                    "message": "route 'flux1_dev_ip_adapter' requires pass-0 reference/identity conditioning, which conflicts with noise-start low_res_start"
+                    "code": "missing_clean_estimate_renoise_transition",
+                    "message": "route 'flux1_dev_ip_adapter' does not support clean-estimate spatial resize and re-noise phase transitions"
+                  },
+                  {
+                    "code": "conditioning_boundary_proof_missing",
+                    "message": "route 'flux1_dev_ip_adapter' conditioning module 'xlabs_ip_adapter' (ip_adapter) lacks verified phase-boundary proof qualification for low_res_start"
                   }
                 ],
                 "relations": {
@@ -17322,8 +17325,12 @@
                 },
                 "reasons": [
                   {
-                    "code": "conflicts_with_pass0_reference_conditioning",
-                    "message": "route 'flux1_dev_pulid' requires pass-0 reference/identity conditioning, which conflicts with noise-start low_res_start"
+                    "code": "missing_clean_estimate_renoise_transition",
+                    "message": "route 'flux1_dev_pulid' does not support clean-estimate spatial resize and re-noise phase transitions"
+                  },
+                  {
+                    "code": "conditioning_boundary_proof_missing",
+                    "message": "route 'flux1_dev_pulid' conditioning module 'pulid_flux' (pulid) lacks verified phase-boundary proof qualification for low_res_start"
                   }
                 ],
                 "relations": {
@@ -17511,8 +17518,8 @@
                     "message": "route 'flux1_dev_control' does not support clean-estimate spatial resize and re-noise phase transitions"
                   },
                   {
-                    "code": "conflicts_with_pass0_control_conditioning",
-                    "message": "route 'flux1_dev_control' requires pass-0 control conditioning, which conflicts with noise-start low_res_start"
+                    "code": "conditioning_boundary_proof_missing",
+                    "message": "route 'flux1_dev_control' conditioning module 'flux_controlnet_union' (controlnet) lacks verified phase-boundary proof qualification for low_res_start"
                   }
                 ],
                 "relations": {
@@ -17580,8 +17587,12 @@
                 },
                 "reasons": [
                   {
-                    "code": "conflicts_with_pass0_reference_conditioning",
-                    "message": "route 'flux1_dev_ip_adapter' requires pass-0 reference/identity conditioning, which conflicts with noise-start low_res_start"
+                    "code": "missing_clean_estimate_renoise_transition",
+                    "message": "route 'flux1_dev_ip_adapter' does not support clean-estimate spatial resize and re-noise phase transitions"
+                  },
+                  {
+                    "code": "conditioning_boundary_proof_missing",
+                    "message": "route 'flux1_dev_ip_adapter' conditioning module 'xlabs_ip_adapter' (ip_adapter) lacks verified phase-boundary proof qualification for low_res_start"
                   }
                 ],
                 "relations": {
@@ -17613,7 +17624,7 @@
                 "version": 1
               },
               "flux1_dev_pulid": {
-                "applicable": false,
+                "applicable": true,
                 "class": "recipe",
                 "feature_id": "low_res_start",
                 "hook_points": [
@@ -17647,16 +17658,7 @@
                   },
                   "version": 1
                 },
-                "reasons": [
-                  {
-                    "code": "missing_clean_estimate_renoise_transition",
-                    "message": "route 'flux1_dev_pulid' does not support clean-estimate spatial resize and re-noise phase transitions"
-                  },
-                  {
-                    "code": "conflicts_with_pass0_reference_conditioning",
-                    "message": "route 'flux1_dev_pulid' requires pass-0 reference/identity conditioning, which conflicts with noise-start low_res_start"
-                  }
-                ],
+                "reasons": [],
                 "relations": {
                   "after": [],
                   "before": [
@@ -18677,8 +18679,12 @@
             },
             "reasons": [
               {
-                "code": "conflicts_with_pass0_reference_conditioning",
-                "message": "route 'flux1_schnell_ip_adapter' requires pass-0 reference/identity conditioning, which conflicts with noise-start low_res_start"
+                "code": "missing_clean_estimate_renoise_transition",
+                "message": "route 'flux1_schnell_ip_adapter' does not support clean-estimate spatial resize and re-noise phase transitions"
+              },
+              {
+                "code": "conditioning_boundary_proof_missing",
+                "message": "route 'flux1_schnell_ip_adapter' conditioning module 'xlabs_ip_adapter' (ip_adapter) lacks verified phase-boundary proof qualification for low_res_start"
               }
             ],
             "relations": {
@@ -19018,8 +19024,12 @@
                 },
                 "reasons": [
                   {
-                    "code": "conflicts_with_pass0_reference_conditioning",
-                    "message": "route 'flux1_schnell_ip_adapter' requires pass-0 reference/identity conditioning, which conflicts with noise-start low_res_start"
+                    "code": "missing_clean_estimate_renoise_transition",
+                    "message": "route 'flux1_schnell_ip_adapter' does not support clean-estimate spatial resize and re-noise phase transitions"
+                  },
+                  {
+                    "code": "conditioning_boundary_proof_missing",
+                    "message": "route 'flux1_schnell_ip_adapter' conditioning module 'xlabs_ip_adapter' (ip_adapter) lacks verified phase-boundary proof qualification for low_res_start"
                   }
                 ],
                 "relations": {
@@ -19203,8 +19213,12 @@
                 },
                 "reasons": [
                   {
-                    "code": "conflicts_with_pass0_reference_conditioning",
-                    "message": "route 'flux1_schnell_ip_adapter' requires pass-0 reference/identity conditioning, which conflicts with noise-start low_res_start"
+                    "code": "missing_clean_estimate_renoise_transition",
+                    "message": "route 'flux1_schnell_ip_adapter' does not support clean-estimate spatial resize and re-noise phase transitions"
+                  },
+                  {
+                    "code": "conditioning_boundary_proof_missing",
+                    "message": "route 'flux1_schnell_ip_adapter' conditioning module 'xlabs_ip_adapter' (ip_adapter) lacks verified phase-boundary proof qualification for low_res_start"
                   }
                 ],
                 "relations": {
@@ -30364,7 +30378,7 @@
                   },
                   {
                     "code": "conflicts_with_pass0_control_conditioning",
-                    "message": "route 'sdxl_control' requires pass-0 control conditioning, which conflicts with noise-start low_res_start"
+                    "message": "route 'sdxl_control' requires pass-0 control conditioning without a declared shared ConditioningModuleSpec boundary contract"
                   }
                 ],
                 "relations": {
@@ -30449,7 +30463,7 @@
                   },
                   {
                     "code": "conflicts_with_pass0_reference_conditioning",
-                    "message": "route 'sdxl_detail' requires pass-0 reference/identity conditioning, which conflicts with noise-start low_res_start"
+                    "message": "route 'sdxl_detail' requires pass-0 reference/identity conditioning without a declared shared ConditioningModuleSpec boundary contract"
                   }
                 ],
                 "relations": {
@@ -30534,7 +30548,7 @@
                   },
                   {
                     "code": "conflicts_with_pass0_edit_conditioning",
-                    "message": "route 'sdxl_edit' requires pass-0 edit conditioning, which conflicts with noise-start low_res_start"
+                    "message": "route 'sdxl_edit' requires pass-0 edit conditioning without a declared shared ConditioningModuleSpec boundary contract"
                   }
                 ],
                 "relations": {
@@ -30618,8 +30632,8 @@
                     "message": "route 'sdxl_ip_adapter' does not support clean-estimate spatial resize and re-noise phase transitions"
                   },
                   {
-                    "code": "conflicts_with_pass0_reference_conditioning",
-                    "message": "route 'sdxl_ip_adapter' requires pass-0 reference/identity conditioning, which conflicts with noise-start low_res_start"
+                    "code": "conditioning_boundary_proof_missing",
+                    "message": "route 'sdxl_ip_adapter' conditioning module 'sdxl_ip_adapter' (ip_adapter) lacks verified phase-boundary proof qualification for low_res_start"
                   }
                 ],
                 "relations": {
@@ -32311,7 +32325,7 @@
                   },
                   {
                     "code": "conflicts_with_pass0_control_conditioning",
-                    "message": "route 'sdxl_control' requires pass-0 control conditioning, which conflicts with noise-start low_res_start"
+                    "message": "route 'sdxl_control' requires pass-0 control conditioning without a declared shared ConditioningModuleSpec boundary contract"
                   }
                 ],
                 "relations": {
@@ -32396,7 +32410,7 @@
                   },
                   {
                     "code": "conflicts_with_pass0_reference_conditioning",
-                    "message": "route 'sdxl_detail' requires pass-0 reference/identity conditioning, which conflicts with noise-start low_res_start"
+                    "message": "route 'sdxl_detail' requires pass-0 reference/identity conditioning without a declared shared ConditioningModuleSpec boundary contract"
                   }
                 ],
                 "relations": {
@@ -32481,7 +32495,7 @@
                   },
                   {
                     "code": "conflicts_with_pass0_edit_conditioning",
-                    "message": "route 'sdxl_edit' requires pass-0 edit conditioning, which conflicts with noise-start low_res_start"
+                    "message": "route 'sdxl_edit' requires pass-0 edit conditioning without a declared shared ConditioningModuleSpec boundary contract"
                   }
                 ],
                 "relations": {
@@ -32565,8 +32579,8 @@
                     "message": "route 'sdxl_ip_adapter' does not support clean-estimate spatial resize and re-noise phase transitions"
                   },
                   {
-                    "code": "conflicts_with_pass0_reference_conditioning",
-                    "message": "route 'sdxl_ip_adapter' requires pass-0 reference/identity conditioning, which conflicts with noise-start low_res_start"
+                    "code": "conditioning_boundary_proof_missing",
+                    "message": "route 'sdxl_ip_adapter' conditioning module 'sdxl_ip_adapter' (ip_adapter) lacks verified phase-boundary proof qualification for low_res_start"
                   }
                 ],
                 "relations": {
@@ -35511,7 +35525,7 @@
                   },
                   {
                     "code": "conflicts_with_pass0_control_conditioning",
-                    "message": "route 'kolors_control' requires pass-0 control conditioning, which conflicts with noise-start low_res_start"
+                    "message": "route 'kolors_control' requires pass-0 control conditioning without a declared shared ConditioningModuleSpec boundary contract"
                   }
                 ],
                 "relations": {
@@ -35596,7 +35610,7 @@
                   },
                   {
                     "code": "conflicts_with_pass0_reference_conditioning",
-                    "message": "route 'kolors_ip_adapter' requires pass-0 reference/identity conditioning, which conflicts with noise-start low_res_start"
+                    "message": "route 'kolors_ip_adapter' requires pass-0 reference/identity conditioning without a declared shared ConditioningModuleSpec boundary contract"
                   }
                 ],
                 "relations": {
@@ -49146,8 +49160,12 @@
                 },
                 "reasons": [
                   {
-                    "code": "conflicts_with_pass0_control_conditioning",
-                    "message": "route 'qwen_image_control' requires pass-0 control conditioning, which conflicts with noise-start low_res_start"
+                    "code": "missing_clean_estimate_renoise_transition",
+                    "message": "route 'qwen_image_control' does not support clean-estimate spatial resize and re-noise phase transitions"
+                  },
+                  {
+                    "code": "conditioning_boundary_proof_missing",
+                    "message": "route 'qwen_image_control' conditioning module 'qwen_image_controlnet_union' (controlnet) lacks verified phase-boundary proof qualification for low_res_start"
                   }
                 ],
                 "relations": {
@@ -49215,8 +49233,12 @@
                 },
                 "reasons": [
                   {
-                    "code": "conflicts_with_pass0_edit_conditioning",
-                    "message": "route 'qwen_image_edit' requires pass-0 edit conditioning, which conflicts with noise-start low_res_start"
+                    "code": "missing_clean_estimate_renoise_transition",
+                    "message": "route 'qwen_image_edit' does not support clean-estimate spatial resize and re-noise phase transitions"
+                  },
+                  {
+                    "code": "conditioning_boundary_proof_missing",
+                    "message": "route 'qwen_image_edit' conditioning module 'qwen_image_edit_ref_concat' (reference_concat_own_geometry) lacks verified phase-boundary proof qualification for low_res_start"
                   }
                 ],
                 "relations": {
@@ -49284,8 +49306,12 @@
                 },
                 "reasons": [
                   {
-                    "code": "conflicts_with_pass0_edit_conditioning",
-                    "message": "route 'qwen_image_edit_2509' requires pass-0 edit conditioning, which conflicts with noise-start low_res_start"
+                    "code": "missing_clean_estimate_renoise_transition",
+                    "message": "route 'qwen_image_edit_2509' does not support clean-estimate spatial resize and re-noise phase transitions"
+                  },
+                  {
+                    "code": "conditioning_boundary_proof_missing",
+                    "message": "route 'qwen_image_edit_2509' conditioning module 'qwen_image_edit_ref_concat' (reference_concat_own_geometry) lacks verified phase-boundary proof qualification for low_res_start"
                   }
                 ],
                 "relations": {
@@ -49353,8 +49379,12 @@
                 },
                 "reasons": [
                   {
-                    "code": "conflicts_with_pass0_edit_conditioning",
-                    "message": "route 'qwen_image_edit_2511' requires pass-0 edit conditioning, which conflicts with noise-start low_res_start"
+                    "code": "missing_clean_estimate_renoise_transition",
+                    "message": "route 'qwen_image_edit_2511' does not support clean-estimate spatial resize and re-noise phase transitions"
+                  },
+                  {
+                    "code": "conditioning_boundary_proof_missing",
+                    "message": "route 'qwen_image_edit_2511' conditioning module 'qwen_image_edit_ref_concat' (reference_concat_own_geometry) lacks verified phase-boundary proof qualification for low_res_start"
                   }
                 ],
                 "relations": {
@@ -49422,8 +49452,12 @@
                 },
                 "reasons": [
                   {
-                    "code": "conflicts_with_pass0_edit_conditioning",
-                    "message": "route 'qwen_image_edit_2511_lightning' requires pass-0 edit conditioning, which conflicts with noise-start low_res_start"
+                    "code": "missing_clean_estimate_renoise_transition",
+                    "message": "route 'qwen_image_edit_2511_lightning' does not support clean-estimate spatial resize and re-noise phase transitions"
+                  },
+                  {
+                    "code": "conditioning_boundary_proof_missing",
+                    "message": "route 'qwen_image_edit_2511_lightning' conditioning module 'qwen_image_edit_ref_concat' (reference_concat_own_geometry) lacks verified phase-boundary proof qualification for low_res_start"
                   }
                 ],
                 "relations": {
@@ -56202,7 +56236,7 @@
                   },
                   {
                     "code": "conflicts_with_pass0_control_conditioning",
-                    "message": "route 'sdxl_control' requires pass-0 control conditioning, which conflicts with noise-start low_res_start"
+                    "message": "route 'sdxl_control' requires pass-0 control conditioning without a declared shared ConditioningModuleSpec boundary contract"
                   }
                 ],
                 "relations": {
@@ -56287,7 +56321,7 @@
                   },
                   {
                     "code": "conflicts_with_pass0_reference_conditioning",
-                    "message": "route 'sdxl_detail' requires pass-0 reference/identity conditioning, which conflicts with noise-start low_res_start"
+                    "message": "route 'sdxl_detail' requires pass-0 reference/identity conditioning without a declared shared ConditioningModuleSpec boundary contract"
                   }
                 ],
                 "relations": {
@@ -56372,7 +56406,7 @@
                   },
                   {
                     "code": "conflicts_with_pass0_edit_conditioning",
-                    "message": "route 'sdxl_edit' requires pass-0 edit conditioning, which conflicts with noise-start low_res_start"
+                    "message": "route 'sdxl_edit' requires pass-0 edit conditioning without a declared shared ConditioningModuleSpec boundary contract"
                   }
                 ],
                 "relations": {
@@ -56456,8 +56490,8 @@
                     "message": "route 'sdxl_ip_adapter' does not support clean-estimate spatial resize and re-noise phase transitions"
                   },
                   {
-                    "code": "conflicts_with_pass0_reference_conditioning",
-                    "message": "route 'sdxl_ip_adapter' requires pass-0 reference/identity conditioning, which conflicts with noise-start low_res_start"
+                    "code": "conditioning_boundary_proof_missing",
+                    "message": "route 'sdxl_ip_adapter' conditioning module 'sdxl_ip_adapter' (ip_adapter) lacks verified phase-boundary proof qualification for low_res_start"
                   }
                 ],
                 "relations": {
@@ -58114,7 +58148,7 @@
                   },
                   {
                     "code": "conflicts_with_pass0_control_conditioning",
-                    "message": "route 'sdxl_control' requires pass-0 control conditioning, which conflicts with noise-start low_res_start"
+                    "message": "route 'sdxl_control' requires pass-0 control conditioning without a declared shared ConditioningModuleSpec boundary contract"
                   }
                 ],
                 "relations": {
@@ -58199,7 +58233,7 @@
                   },
                   {
                     "code": "conflicts_with_pass0_reference_conditioning",
-                    "message": "route 'sdxl_detail' requires pass-0 reference/identity conditioning, which conflicts with noise-start low_res_start"
+                    "message": "route 'sdxl_detail' requires pass-0 reference/identity conditioning without a declared shared ConditioningModuleSpec boundary contract"
                   }
                 ],
                 "relations": {
@@ -58284,7 +58318,7 @@
                   },
                   {
                     "code": "conflicts_with_pass0_edit_conditioning",
-                    "message": "route 'sdxl_edit' requires pass-0 edit conditioning, which conflicts with noise-start low_res_start"
+                    "message": "route 'sdxl_edit' requires pass-0 edit conditioning without a declared shared ConditioningModuleSpec boundary contract"
                   }
                 ],
                 "relations": {
@@ -58368,8 +58402,8 @@
                     "message": "route 'sdxl_ip_adapter' does not support clean-estimate spatial resize and re-noise phase transitions"
                   },
                   {
-                    "code": "conflicts_with_pass0_reference_conditioning",
-                    "message": "route 'sdxl_ip_adapter' requires pass-0 reference/identity conditioning, which conflicts with noise-start low_res_start"
+                    "code": "conditioning_boundary_proof_missing",
+                    "message": "route 'sdxl_ip_adapter' conditioning module 'sdxl_ip_adapter' (ip_adapter) lacks verified phase-boundary proof qualification for low_res_start"
                   }
                 ],
                 "relations": {
@@ -64745,7 +64779,7 @@
                   },
                   {
                     "code": "conflicts_with_pass0_control_conditioning",
-                    "message": "route 'sdxl_control' requires pass-0 control conditioning, which conflicts with noise-start low_res_start"
+                    "message": "route 'sdxl_control' requires pass-0 control conditioning without a declared shared ConditioningModuleSpec boundary contract"
                   }
                 ],
                 "relations": {
@@ -64830,7 +64864,7 @@
                   },
                   {
                     "code": "conflicts_with_pass0_reference_conditioning",
-                    "message": "route 'sdxl_detail' requires pass-0 reference/identity conditioning, which conflicts with noise-start low_res_start"
+                    "message": "route 'sdxl_detail' requires pass-0 reference/identity conditioning without a declared shared ConditioningModuleSpec boundary contract"
                   }
                 ],
                 "relations": {
@@ -64915,7 +64949,7 @@
                   },
                   {
                     "code": "conflicts_with_pass0_edit_conditioning",
-                    "message": "route 'sdxl_edit' requires pass-0 edit conditioning, which conflicts with noise-start low_res_start"
+                    "message": "route 'sdxl_edit' requires pass-0 edit conditioning without a declared shared ConditioningModuleSpec boundary contract"
                   }
                 ],
                 "relations": {
@@ -64999,8 +65033,8 @@
                     "message": "route 'sdxl_ip_adapter' does not support clean-estimate spatial resize and re-noise phase transitions"
                   },
                   {
-                    "code": "conflicts_with_pass0_reference_conditioning",
-                    "message": "route 'sdxl_ip_adapter' requires pass-0 reference/identity conditioning, which conflicts with noise-start low_res_start"
+                    "code": "conditioning_boundary_proof_missing",
+                    "message": "route 'sdxl_ip_adapter' conditioning module 'sdxl_ip_adapter' (ip_adapter) lacks verified phase-boundary proof qualification for low_res_start"
                   }
                 ],
                 "relations": {
@@ -73837,7 +73871,7 @@
               },
               {
                 "code": "conflicts_with_pass0_control_conditioning",
-                "message": "route 'z_image_control' requires pass-0 control conditioning, which conflicts with noise-start low_res_start"
+                "message": "route 'z_image_control' requires pass-0 control conditioning without a declared shared ConditioningModuleSpec boundary contract"
               }
             ],
             "relations": {
@@ -74184,7 +74218,7 @@
                 "reasons": [
                   {
                     "code": "conflicts_with_pass0_control_conditioning",
-                    "message": "route 'z_image_control' requires pass-0 control conditioning, which conflicts with noise-start low_res_start"
+                    "message": "route 'z_image_control' requires pass-0 control conditioning without a declared shared ConditioningModuleSpec boundary contract"
                   }
                 ],
                 "relations": {
@@ -74373,7 +74407,7 @@
                   },
                   {
                     "code": "conflicts_with_pass0_control_conditioning",
-                    "message": "route 'z_image_control' requires pass-0 control conditioning, which conflicts with noise-start low_res_start"
+                    "message": "route 'z_image_control' requires pass-0 control conditioning without a declared shared ConditioningModuleSpec boundary contract"
                   }
                 ],
                 "relations": {
@@ -74738,7 +74772,7 @@
               },
               {
                 "code": "conflicts_with_pass0_control_conditioning",
-                "message": "route 'z_image_turbo_control' requires pass-0 control conditioning, which conflicts with noise-start low_res_start"
+                "message": "route 'z_image_turbo_control' requires pass-0 control conditioning without a declared shared ConditioningModuleSpec boundary contract"
               }
             ],
             "relations": {
@@ -75063,7 +75097,7 @@
                 "reasons": [
                   {
                     "code": "conflicts_with_pass0_control_conditioning",
-                    "message": "route 'z_image_turbo_control' requires pass-0 control conditioning, which conflicts with noise-start low_res_start"
+                    "message": "route 'z_image_turbo_control' requires pass-0 control conditioning without a declared shared ConditioningModuleSpec boundary contract"
                   }
                 ],
                 "relations": {
@@ -75265,7 +75299,7 @@
                   },
                   {
                     "code": "conflicts_with_pass0_control_conditioning",
-                    "message": "route 'z_image_turbo_control' requires pass-0 control conditioning, which conflicts with noise-start low_res_start"
+                    "message": "route 'z_image_turbo_control' requires pass-0 control conditioning without a declared shared ConditioningModuleSpec boundary contract"
                   }
                 ],
                 "relations": {
@@ -76327,7 +76361,7 @@
               },
               {
                 "code": "conflicts_with_pass0_control_conditioning",
-                "message": "route 'z_image_turbo_control' requires pass-0 control conditioning, which conflicts with noise-start low_res_start"
+                "message": "route 'z_image_turbo_control' requires pass-0 control conditioning without a declared shared ConditioningModuleSpec boundary contract"
               }
             ],
             "relations": {
@@ -76697,7 +76731,7 @@
                 "reasons": [
                   {
                     "code": "conflicts_with_pass0_control_conditioning",
-                    "message": "route 'z_image_turbo_control' requires pass-0 control conditioning, which conflicts with noise-start low_res_start"
+                    "message": "route 'z_image_turbo_control' requires pass-0 control conditioning without a declared shared ConditioningModuleSpec boundary contract"
                   }
                 ],
                 "relations": {
@@ -76899,7 +76933,7 @@
                   },
                   {
                     "code": "conflicts_with_pass0_control_conditioning",
-                    "message": "route 'z_image_turbo_control' requires pass-0 control conditioning, which conflicts with noise-start low_res_start"
+                    "message": "route 'z_image_turbo_control' requires pass-0 control conditioning without a declared shared ConditioningModuleSpec boundary contract"
                   }
                 ],
                 "relations": {
