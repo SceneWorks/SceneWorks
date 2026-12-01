@@ -430,3 +430,17 @@ fn malformed_payloads_are_refused_before_any_transfer() {
     );
     assert_eq!(sidecar_path("h3/a.safetensors"), "h3/a.json");
 }
+
+/// SW-6062: the revision is one path segment of the Hub revision API, so a pull-request ref's `/`
+/// is percent-encoded rather than splitting the path.
+#[test]
+fn a_pull_request_revision_is_one_encoded_path_segment() {
+    assert_eq!(
+        crate::downloads::hf_revision_api_url("https://hf.test/", REPO, "refs/pr/3"),
+        "https://hf.test/api/models/someone/h3-refmods/revision/refs%2Fpr%2F3"
+    );
+    assert_eq!(
+        crate::downloads::hf_revision_api_url("https://hf.test", REPO, "main"),
+        "https://hf.test/api/models/someone/h3-refmods/revision/main"
+    );
+}

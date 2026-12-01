@@ -643,7 +643,58 @@ async fn staged_re_extractions_replace_the_artifact_only_after_the_record_is_sto
     assert_eq!(catalog_sha().await, first_sha);
     assert_eq!(disk_sha(), first_sha);
 
+    // A crash after the record was stored but before the swap (registered, never committed):
+    // the startup sweep completes the swap, so the RefMod is installed with matching bytes.
+    let crash_sha = stage(b"RMOD-ada-crash");
+    let body = staged_item(&crash_sha);
+    let mut writes = vec![JobResultItemWrite {
+        position: 0,
+        item: body["item"].as_object().unwrap().clone(),
+    }];
+    let registrations = crate::refmods::register_batch_result_items(
+        &fixture.state,
+        &job_id,
+        Some(WORKER),
+        &mut writes,
+    )
+    .await
+    .unwrap();
+    assert!(registrations.errors.is_empty());
+    drop(registrations);
+    assert_eq!(catalog_sha().await, crash_sha);
+    assert_eq!(disk_sha(), first_sha, "the crash left the swap undone");
+    let report = crate::refmods::sweep_refmod_artifacts_once(
+        &fixture.state,
+        crate::refmods::REFMOD_SWEEP_MIN_AGE,
+    )
+    .await
+    .unwrap();
+    assert_eq!(report.rolled_forward, 1);
+    assert_eq!(disk_sha(), crash_sha, "the sweep finished the swap");
+    let (_, entry) = request(
+        fixture.app.clone(),
+        "GET",
+        &format!("/api/v1/ref-mods/{ada_id}"),
+        Value::Null,
+    )
+    .await;
+    assert_eq!(entry["installState"], "installed", "{entry}");
+    // The RefMod is still owned by the running batch, so it cannot be deleted in this window.
+    let (status, refused) = request(
+        fixture.app.clone(),
+        "DELETE",
+        &format!("/api/v1/ref-mods/{ada_id}"),
+        Value::Null,
+    )
+    .await;
+    assert_eq!(status, StatusCode::CONFLICT, "{refused}");
+    assert!(
+        refused["detail"].as_str().unwrap().contains(&job_id),
+        "{refused}"
+    );
+
     // Accepted and stored: the staged bytes replace the artifact, and the catalog names them.
+    let second_sha = stage(b"RMOD-ada-2");
     let (status, answer) = request(
         fixture.app.clone(),
         "POST",
@@ -655,4 +706,34 @@ async fn staged_re_extractions_replace_the_artifact_only_after_the_record_is_sto
     assert_eq!(catalog_sha().await, second_sha);
     assert_eq!(disk_sha(), second_sha);
     assert!(!staged_path.exists(), "the staged file was swapped in");
+
+    // A queued render pinning the RefMod's current file blocks the swap: the item fails with an
+    // actionable message and the file the render pinned stays.
+    let (status, render) = request(
+        fixture.app.clone(),
+        "POST",
+        "/api/v1/video/jobs",
+        json!({
+            "projectId": fixture.project_id, "model": "minimax_h3_ref",
+            "mode": "reference_to_video", "prompt": "rain", "refModIds": [{"id": ada_id}],
+        }),
+    )
+    .await;
+    assert_eq!(status, StatusCode::CREATED, "{render}");
+    let third_sha = stage(b"RMOD-ada-3");
+    let (status, answer) = request(
+        fixture.app.clone(),
+        "POST",
+        &format!("/api/v1/jobs/{job_id}/result-items"),
+        json!({"workerId": WORKER, "items": [staged_item(&third_sha)]}),
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK, "{answer}");
+    let refusal = answer["registrationErrors"][&ada_id].as_str().unwrap();
+    assert!(
+        refusal.contains(render["id"].as_str().unwrap()) && refusal.contains("Retry the batch"),
+        "{refusal}"
+    );
+    assert_eq!(catalog_sha().await, second_sha);
+    assert_eq!(disk_sha(), second_sha, "the pinned file stays");
 }

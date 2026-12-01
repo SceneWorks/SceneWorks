@@ -1386,6 +1386,9 @@ pub(crate) async fn relink_ref_mod(
     Query(query): Query<RefModProjectQuery>,
     request: AxumRequest,
 ) -> Result<Json<Value>, Response> {
+    // SW-6062: relinks (and deletes) are serialized, so two relinks of one RefMod never interleave
+    // their set-aside, publish and restore steps. The entry is read under the lock.
+    let _refmod_lock = super::REFMOD_RETRY_LOCK.lock().await;
     let (library, entry) = resolve_ref_mod(&state, &ref_mod_id, query.project_id.as_deref())
         .await
         .map_err(IntoResponse::into_response)?;
@@ -1550,6 +1553,12 @@ fn set_aside_relinked_file(base_dir: &FsPath, id: &str) -> std::io::Result<Optio
         uuid::Uuid::new_v4().simple()
     ));
     std::fs::rename(&path, &backup)?;
+    // A rename keeps the stale file's old mtime, which would make the backup look like an
+    // abandoned partial to a startup sweep running beside this relink; it is fresh as of now.
+    std::fs::File::options()
+        .write(true)
+        .open(&backup)?
+        .set_modified(std::time::SystemTime::now())?;
     Ok(Some(backup))
 }
 
@@ -1612,9 +1621,28 @@ mod tests {
         let path = refmod_artifact_path(base.path(), id).unwrap();
         std::fs::create_dir_all(path.parent().unwrap()).unwrap();
         std::fs::write(&path, b"stale bytes").unwrap();
+        // The stale file is days old; its set-aside copy must not look like an abandoned partial
+        // to a startup sweep running beside the relink.
+        let days_ago = std::time::SystemTime::now() - std::time::Duration::from_secs(3 * 86_400);
+        std::fs::File::options()
+            .write(true)
+            .open(&path)
+            .unwrap()
+            .set_modified(days_ago)
+            .unwrap();
         let backup = set_aside_relinked_file(base.path(), id)
             .unwrap()
             .expect("the stale file is set aside");
+        let age = std::fs::metadata(&backup)
+            .unwrap()
+            .modified()
+            .unwrap()
+            .elapsed()
+            .unwrap_or_default();
+        assert!(
+            age < crate::refmods::REFMOD_SWEEP_MIN_AGE,
+            "the backup is fresh ({age:?})"
+        );
         assert!(!path.exists());
         assert!(backup
             .file_name()

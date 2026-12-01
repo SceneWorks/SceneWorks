@@ -221,7 +221,10 @@ pub(crate) async fn delete_ref_mod(
     Query(query): Query<RefModProjectQuery>,
 ) -> Result<StatusCode, ApiError> {
     let (library, _) = resolve_ref_mod(&state, &ref_mod_id, query.project_id.as_deref()).await?;
-    ensure_ref_mod_not_in_use(&state, &ref_mod_id).await?;
+    // SW-6062: under the lock a retry checks and enqueues under, so a retry cannot start owning
+    // this RefMod between the check below and the delete.
+    let _refmod_lock = REFMOD_RETRY_LOCK.lock().await;
+    ensure_ref_mod_not_in_use(&state, &library, &ref_mod_id).await?;
     // Files first, as a reversible step: move the directory to a tombstone, drop the catalog
     // entry, then purge the tombstone. A failure before the entry is gone restores the directory;
     // a failure after it leaves only a tombstone the sweep reclaims. Never an entry without a file.
@@ -285,17 +288,33 @@ fn job_renders_ref_mod(job: &JobSnapshot, ref_mod_id: &str) -> bool {
         .any(|entry| entry.get("id").and_then(Value::as_str) == Some(ref_mod_id))
 }
 
-/// Refuse to delete a RefMod a queued or running job renders (SW-6062): the worker reads the file
-/// the job pinned, so deleting it under the job would fail the render. `409` names the job.
-async fn ensure_ref_mod_not_in_use(state: &AppState, ref_mod_id: &str) -> Result<(), ApiError> {
-    let jobs = store_call(state.clone(), |store, _timeout| {
-        store.list_jobs(None, None, sceneworks_core::jobs_store::MAX_LISTED_JOBS)
+/// Every queued or running job, without the queue UI's row cap: an ownership check must see
+/// them all.
+pub(crate) async fn unfinished_jobs(state: &AppState) -> Result<Vec<JobSnapshot>, ApiError> {
+    store_call(state.clone(), |store, _timeout| {
+        store.list_unfinished_jobs()
     })
-    .await?;
-    match jobs
-        .iter()
-        .find(|job| is_active_owner(&job.status) && job_renders_ref_mod(job, ref_mod_id))
-    {
+    .await
+}
+
+/// Refuse to delete a RefMod a queued or running job still needs (SW-6062), `409` naming the job:
+/// a render that selects it (the worker reads the file the job pinned), or a creation, batch or
+/// import job that owns its id in this library (it may still publish or register it — a batch
+/// between registration and the staged swap included).
+async fn ensure_ref_mod_not_in_use(
+    state: &AppState,
+    library: &RefModLibrary,
+    ref_mod_id: &str,
+) -> Result<(), ApiError> {
+    let jobs = unfinished_jobs(state).await?;
+    let key = (library.scope, library.project_id.as_deref());
+    let blocking = jobs.iter().find(|job| {
+        is_active_owner(&job.status)
+            && (job_renders_ref_mod(job, ref_mod_id)
+                || (job_library_key(job) == key
+                    && job_ref_mod_ids(job).iter().any(|id| id == ref_mod_id)))
+    });
+    match blocking {
         Some(job) => Err(ApiError::conflict(format!(
             "RefMod {ref_mod_id} is used by job {}, which is still queued or running; wait for it \
              to finish or cancel it, then delete the RefMod.",
@@ -394,9 +413,10 @@ fn is_active_owner(status: &JobStatus) -> bool {
     )
 }
 
-/// Serializes RefMod creation retries in this API process, so the active-owner check below and
-/// the retry's enqueue happen as one step: two concurrent retries can never both pass the check.
-static REFMOD_RETRY_LOCK: tokio::sync::Mutex<()> = tokio::sync::Mutex::const_new(());
+/// Serializes RefMod ownership changes in this API process: a creation retry's active-owner check
+/// and enqueue happen as one step (two concurrent retries can never both pass the check), and a
+/// delete or relink checks and changes a RefMod under the same lock (SW-6062).
+pub(crate) static REFMOD_RETRY_LOCK: tokio::sync::Mutex<()> = tokio::sync::Mutex::const_new(());
 
 /// Hold the RefMod retry lock while `job_id` (a `ref_mod_create`, `ref_mod_batch_create` or
 /// `ref_mod_import` job — every job that publishes under payload-minted RefMod ids) is retried;
@@ -433,10 +453,7 @@ pub(crate) async fn ensure_no_active_ref_mod_owner(
     if ids.is_empty() {
         return Ok(());
     }
-    let jobs = store_call(state.clone(), |store, _timeout| {
-        store.list_jobs(None, None, sceneworks_core::jobs_store::MAX_LISTED_JOBS)
-    })
-    .await?;
+    let jobs = unfinished_jobs(state).await?;
     let library = job_library_key(job);
     let owner = jobs.iter().find(|other| {
         is_active_owner(&other.status)
@@ -472,26 +489,34 @@ pub(crate) async fn sweep_refmod_artifacts_once(
     }
     let mut report = sceneworks_core::refmod::RefModSweepReport::default();
     for library in libraries {
-        let catalog_ids = library
+        // Id → the digest the catalog records (empty when none), so the sweep can finish a staged
+        // swap a crash interrupted (SW-6062).
+        let catalog = library
             .entries(state)
             .await?
             .iter()
-            .filter_map(|entry| entry.get("id").and_then(Value::as_str).map(str::to_owned))
-            .collect::<std::collections::HashSet<_>>();
+            .filter_map(|entry| {
+                let id = entry.get("id").and_then(Value::as_str)?.to_owned();
+                let sha = entry
+                    .get("artifactSha256")
+                    .and_then(Value::as_str)
+                    .unwrap_or_default()
+                    .to_owned();
+                Some((id, sha))
+            })
+            .collect::<std::collections::HashMap<_, _>>();
         let owned_ids = job_owned_ref_mod_ids(&jobs, &library, is_live_owner);
         let base_dir = library.base_dir.clone();
         let swept = blocking(move || {
             sceneworks_core::refmod::sweep_refmod_artifacts(
-                &base_dir,
-                &catalog_ids,
-                &owned_ids,
-                min_age,
+                &base_dir, &catalog, &owned_ids, min_age,
             )
         })
         .await?;
         report.partial_files += swept.partial_files;
         report.tombstones += swept.tombstones;
         report.orphan_dirs += swept.orphan_dirs;
+        report.rolled_forward += swept.rolled_forward;
     }
     let live_imports = live_import_job_ids(&jobs);
     let downloads = state

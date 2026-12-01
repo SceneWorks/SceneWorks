@@ -96,6 +96,59 @@ fn a_republish_is_staged_until_committed() {
         .exists());
 }
 
+/// SW-6062: a crash after the record was stored but before the staged swap leaves the catalog
+/// naming the staged bytes; the sweep completes the swap at any age, so the RefMod is installed
+/// with matching bytes. A staged file the catalog does not name is still reclaimed when stale.
+#[test]
+fn the_sweep_rolls_forward_a_swap_a_crash_interrupted() {
+    let data = tempfile::tempdir().unwrap();
+    let (id, other) = ("refmod_rollforward", "refmod_unrecorded");
+    for id in [id, other] {
+        publish_refmod_artifact(&FakeEngine, data.path(), id, b"RMOD-old", &|| false).unwrap();
+    }
+    let staged =
+        publish_refmod_artifact_staged(&FakeEngine, data.path(), id, b"RMOD-new", &|| false)
+            .unwrap();
+    publish_refmod_artifact_staged(&FakeEngine, data.path(), other, b"RMOD-x", &|| false).unwrap();
+    let old_sha = crate::hashing::sha256_bytes(b"RMOD-old");
+    let catalog: std::collections::HashMap<String, String> = [
+        (id.to_owned(), staged.sha256.clone()),
+        (other.to_owned(), old_sha),
+    ]
+    .into();
+    // Fresh (an hour's age guard): the swap still completes; nothing stale is removed.
+    let report = sweep_refmod_artifacts(
+        data.path(),
+        &catalog,
+        &HashSet::new(),
+        Duration::from_secs(3600),
+    )
+    .unwrap();
+    assert_eq!(report.rolled_forward, 1);
+    assert_eq!(report.partial_files, 0);
+    let artifact = refmod_artifact_path(data.path(), id).unwrap();
+    assert_eq!(std::fs::read(&artifact).unwrap(), b"RMOD-new");
+    assert_eq!(
+        crate::hashing::sha256_file(&artifact).unwrap(),
+        staged.sha256
+    );
+    assert!(!refmod_staged_artifact_path(data.path(), id)
+        .unwrap()
+        .exists());
+    // The unrecorded staging is an ordinary stale partial.
+    let report =
+        sweep_refmod_artifacts(data.path(), &catalog, &HashSet::new(), Duration::ZERO).unwrap();
+    assert_eq!(report.rolled_forward, 0);
+    assert_eq!(report.partial_files, 1);
+    assert!(!refmod_staged_artifact_path(data.path(), other)
+        .unwrap()
+        .exists());
+    assert_eq!(
+        std::fs::read(refmod_artifact_path(data.path(), other).unwrap()).unwrap(),
+        b"RMOD-old"
+    );
+}
+
 #[test]
 fn the_sweep_reclaims_only_unowned_stale_leftovers() {
     let data = tempfile::tempdir().unwrap();
@@ -106,7 +159,8 @@ fn the_sweep_reclaims_only_unowned_stale_leftovers() {
     std::fs::write(root.join("refmod_catalogued/.refmod-abc.partial"), b"x").unwrap();
     std::fs::create_dir_all(root.join(".deleting-refmod_gone-1")).unwrap();
     std::fs::create_dir_all(root.join("not_a_refmod")).unwrap();
-    let catalog: HashSet<String> = ["refmod_catalogued".to_owned()].into();
+    let catalog: std::collections::HashMap<String, String> =
+        [("refmod_catalogued".to_owned(), String::new())].into();
     let owned: HashSet<String> = ["refmod_owned".to_owned()].into();
 
     // Fresh leftovers are left alone (an in-flight publish may own them).
@@ -120,7 +174,8 @@ fn the_sweep_reclaims_only_unowned_stale_leftovers() {
         RefModSweepReport {
             partial_files: 1,
             tombstones: 1,
-            orphan_dirs: 1
+            orphan_dirs: 1,
+            rolled_forward: 0,
         }
     );
     assert!(root

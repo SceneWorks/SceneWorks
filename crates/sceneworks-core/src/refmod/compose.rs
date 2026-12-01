@@ -38,25 +38,14 @@ type JsonObject = Map<String, Value>;
 pub const STEP_CURVE_PREVIEW_SAMPLES: usize = 33;
 
 /// The most expanded RefMod tokens (every block's tokens, copies included — the engine
-/// resolution's `total_tokens`) one MiniMax-H3 request may pack (SW-6062, E7). Submission, replay
-/// and the composition preview all refuse a request above it with [`ref_mod_token_ceiling_error`].
-///
-/// The value is the engine's request-level ceiling, `gen_core::refmod::REFMOD_MAX_EXPANDED_TOKENS`
-/// = **429 408** (inference 971ba904f): RefMods ride the same condition rows as native reference
-/// clips, so the ceiling is the condition budget of the largest legal reference set —
-/// `MAX_VIDEO_REFERENCES` (3 clips) x 142 latent frames (the 481-frame maximum output:
-/// (481 − 5) / 17 x 5 + 2) x 1 008 tokens per full 768 x 1344 frame at 32 px per token =
-/// 3 x 142 x 1 008 = 429 408 condition tokens. The pinned engine (5ba0e244d) predates that
-/// constant, so the value is derived here from the pinned engine's own frame and canvas limits;
-/// the terminal pin swap points this function at `gen_core::refmod::REFMOD_MAX_EXPANDED_TOKENS`
-/// (the engine's `resolve_composition` then also returns `RefModComposeError::TooManyTokens`).
+/// resolution's `total_tokens`) one MiniMax-H3 request may pack (SW-6062, E7): the engine's own
+/// `gen_core::refmod::REFMOD_MAX_EXPANDED_TOKENS` (429 408 — `MAX_VIDEO_REFERENCES` 3 clips x 142
+/// latent frames of the 481-frame maximum x 1 008 tokens per full 768 x 1344 frame; RefMods ride
+/// the same condition rows as native reference clips). The engine's `resolve_composition` refuses
+/// above it (`RefModComposeError::TooManyTokens`), which [`resolve_ref_mods`] reports with
+/// [`ref_mod_token_ceiling_error`], so submission, replay and the preview speak one message.
 pub fn ref_mod_token_ceiling() -> usize {
-    use gen_core_h3::h3_memory::{CANVAS_MAX_PIXELS, MAX_FRAMES, SPATIAL_STRIDE};
-    use gen_core_h3::h3_reference::MAX_VIDEO_REFERENCES;
-    let latent_frames = (MAX_FRAMES as usize - 5).div_ceil(17) * 5 + 2;
-    let tokens_per_frame =
-        CANVAS_MAX_PIXELS as usize / (SPATIAL_STRIDE as usize * SPATIAL_STRIDE as usize);
-    MAX_VIDEO_REFERENCES * latent_frames * tokens_per_frame
+    engine::REFMOD_MAX_EXPANDED_TOKENS
 }
 
 /// The actionable refusal for a request whose RefMods expand to more than
@@ -210,7 +199,12 @@ pub fn resolve_ref_mods(
             .as_ref()
             .unwrap_or(&RefModComposition::default()),
     )
-    .map_err(|error| error.to_string())?;
+    .map_err(|error| match error {
+        engine::RefModComposeError::TooManyTokens { total, .. } => {
+            ref_mod_token_ceiling_error(total).unwrap_or_else(|| error.to_string())
+        }
+        other => other.to_string(),
+    })?;
     Ok(ResolvedRefMods {
         options,
         composition,

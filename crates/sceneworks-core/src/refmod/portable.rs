@@ -81,7 +81,9 @@ const NOT_A_REFMOD: &str = "This file is not a usable RefMod —";
 /// defect and the remedy; only an unrelated file's tensor list is shortened (a LoRA lists hundreds).
 pub fn classify_refmod_error(error: &EngineError) -> RefModImportRefusal {
     let code = match error {
-        EngineError::FileTooLarge { .. } | EngineError::HeaderTooLarge { .. } => "oversized",
+        EngineError::FileTooLarge { .. }
+        | EngineError::HeaderTooLarge { .. }
+        | EngineError::SidecarTooLarge { .. } => "oversized",
         EngineError::Container(_) => "not_safetensors",
         EngineError::MissingTensor { found, hint } => {
             let (code, what) = if hint.is_empty() {

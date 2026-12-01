@@ -44,7 +44,18 @@ pub(crate) async fn decode_refmod_media(
                 if !settle_cancel {
                     context = context.leaving_cancel_to_caller();
                 }
-                decode_video(source, index, job_id, context).await?
+                // The fingerprinted copy is cancellable (and keeps the job heart-beating).
+                let watch = crate::refmod_jobs::watch_job_cancel(api, settings, job_id);
+                let decoded =
+                    decode_video(source, index, job_id, &watch.flag, cancel_message, context).await;
+                drop(watch);
+                match decoded {
+                    Err(WorkerError::Canceled(message)) if settle_cancel => {
+                        crate::mark_job_canceled(api, job_id, &message).await?;
+                        return Err(WorkerError::Canceled(message));
+                    }
+                    decoded => decoded?,
+                }
             }
             _ => {
                 let source = source.clone();
@@ -92,21 +103,49 @@ pub(crate) fn read_fingerprinted(
     Ok(bytes)
 }
 
+/// Room the copy leaves free on its volume beyond its own size (the decoded frames land beside it).
+const COPY_FREE_SPACE_MARGIN: u64 = 256 * 1024 * 1024;
+
 /// Copy `source` to `copy` in one streamed pass, hashing the bytes as they are written, and prove
-/// they are the ones the job fingerprinted. The decode then reads only the copy.
+/// they are the ones the job fingerprinted. The decode then reads only the copy. The copy is
+/// refused up front when its volume cannot hold it, and stops (removing the partial copy) at the
+/// first chunk after `is_canceled` turns true.
 pub(crate) fn copy_fingerprinted(
     source: &Path,
     copy: &Path,
     expected: &str,
     label: &str,
+    is_canceled: &dyn Fn() -> bool,
+    cancel_message: &str,
 ) -> WorkerResult<()> {
     use sha2::Digest as _;
     use std::io::{Read, Write};
     let mut reader = std::fs::File::open(source)?;
+    let size = reader.metadata()?.len();
+    if let Some(dir) = copy.parent() {
+        let free = sceneworks_core::disk::disk_free_bytes(dir)?;
+        if free < size.saturating_add(COPY_FREE_SPACE_MARGIN) {
+            return Err(WorkerError::InvalidPayload(format!(
+                "RefMod source {label} needs {} free in {} to be decoded (a {} copy plus room for \
+                 its frames), but only {} is free. Free space on that volume and try again.",
+                sceneworks_core::display_util::format_bytes(
+                    size.saturating_add(COPY_FREE_SPACE_MARGIN)
+                ),
+                dir.display(),
+                sceneworks_core::display_util::format_bytes(size),
+                sceneworks_core::display_util::format_bytes(free),
+            )));
+        }
+    }
     let mut writer = std::io::BufWriter::new(std::fs::File::create(copy)?);
     let mut digest = sha2::Sha256::new();
     let mut buffer = vec![0u8; 1 << 20];
     loop {
+        if is_canceled() {
+            drop(writer);
+            let _ = std::fs::remove_file(copy);
+            return Err(WorkerError::Canceled(cancel_message.to_owned()));
+        }
         let read = reader.read(&mut buffer)?;
         if read == 0 {
             break;
@@ -233,6 +272,8 @@ async fn decode_video(
     source: &RefModExtractSource,
     index: usize,
     job_id: &str,
+    cancel: &gen_core::CancelFlag,
+    cancel_message: &str,
     context: FfmpegContext<'_>,
 ) -> WorkerResult<RefModSource> {
     let probe = &source.probe;
@@ -253,13 +294,24 @@ async fn decode_video(
             .unwrap_or("bin")
     ));
     let copied = crate::load_progress::spawn_blocking({
-        let (path, input, sha, label) = (
+        let (path, input, sha, label, cancel, message) = (
             source.path.clone(),
             input.clone(),
             source.sha256.clone(),
             source.label.clone(),
+            cancel.clone(),
+            cancel_message.to_owned(),
         );
-        move || copy_fingerprinted(&path, &input, &sha, &label)
+        move || {
+            copy_fingerprinted(
+                &path,
+                &input,
+                &sha,
+                &label,
+                &|| cancel.is_cancelled(),
+                &message,
+            )
+        }
     })
     .await
     .map_err(|error| crate::task_join_error("refmod source copy", error))

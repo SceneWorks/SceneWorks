@@ -169,10 +169,33 @@ pub(crate) async fn compose_ref_mods(
         .filter(|model| !model.is_empty())
     {
         model_ref_mod_admission(&state, model, selections.len(), composition.as_ref()).await?;
+        // The shared MiniMax-H3 composition rule submission runs (keyframes, continuation guide,
+        // native references beside RefMods), at the draft's frame count when it has a canvas —
+        // once the draft names its mode (a RefMod-only draft without one is still previewed).
+        let mode_named = payload
+            .get("mode")
+            .and_then(Value::as_str)
+            .is_some_and(|mode| !mode.trim().is_empty());
+        let frames = ReferenceCanvas::from_payload(&payload)
+            .ok()
+            .flatten()
+            .map(|canvas| canvas.frames);
+        if let Some(message) = mode_named
+            .then(|| {
+                sceneworks_core::options::h3_composition::minimax_h3_composition_error(
+                    &sceneworks_core::options::h3_composition::MinimaxH3Composition::from_payload(
+                        &payload, frames,
+                    ),
+                )
+            })
+            .flatten()
+        {
+            return Err(ApiError::bad_request(message));
+        }
     }
     let project_id = payload.get("projectId").and_then(Value::as_str);
     let entries = crate::refmods::resolve_ref_mod_entries(&state, project_id, &selections).await?;
-    ensure_ref_mods_installed(&entries).await?;
+    ensure_ref_mods_installed(&selections, &entries).await?;
     let mut geometries = Vec::with_capacity(selections.len());
     let mut sources = Vec::with_capacity(selections.len());
     for (selection, (_, entry)) in selections.iter().zip(&entries) {
@@ -228,31 +251,55 @@ async fn model_ref_mod_admission(
 }
 
 /// Refuse a RefMod whose artifact is not installed (missing or stale), with the catalog's own
-/// message and code — the state submission's catalog gate refuses too.
+/// message and code, and a selection whose `artifactSha256` pin no longer matches the file — the
+/// two refusals submission's catalog gate makes.
 async fn ensure_ref_mods_installed(
+    selections: &[RefModSelection],
     entries: &[(crate::refmods::RefModLibrary, Value)],
 ) -> Result<(), ApiError> {
-    let entries = entries.to_vec();
+    let checked: Vec<(Option<String>, crate::refmods::RefModLibrary, Value)> = selections
+        .iter()
+        .zip(entries)
+        .map(|(selection, (library, entry))| {
+            (
+                selection.artifact_sha256.clone(),
+                library.clone(),
+                entry.clone(),
+            )
+        })
+        .collect();
     let refusal = tokio::task::spawn_blocking(move || {
-        entries.iter().find_map(|(library, entry)| {
+        checked.iter().find_map(|(pin, library, entry)| {
             let state = sceneworks_core::refmod::refmod_artifact_state(&library.base_dir, entry);
-            (state.status != sceneworks_core::refmod::RefModArtifactStatus::Installed)
-                .then_some(state)
+            if state.status != sceneworks_core::refmod::RefModArtifactStatus::Installed {
+                return Some(ApiError {
+                    status: StatusCode::BAD_REQUEST,
+                    detail: state.message.unwrap_or_default(),
+                    code: Some(match state.status {
+                        sceneworks_core::refmod::RefModArtifactStatus::Stale => "refmod_stale",
+                        _ => "refmod_missing",
+                    }),
+                    context: None,
+                });
+            }
+            let id = entry.get("id").and_then(Value::as_str).unwrap_or_default();
+            let actual = state.actual_sha256.unwrap_or_default();
+            pin.as_deref()
+                .filter(|pinned| !pinned.eq_ignore_ascii_case(&actual))
+                .map(|pinned| {
+                    ApiError::bad_request(format!(
+                        "RefMod '{id}' changed since this request was saved (it named artifact \
+                         {pinned}; the RefMod's file is now {actual}). Remove artifactSha256 to \
+                         render with the current file, or restore the original RefMod."
+                    ))
+                })
         })
     })
     .await
     .map_err(|error| ApiError::internal(error.to_string()))?;
     match refusal {
         None => Ok(()),
-        Some(state) => Err(ApiError {
-            status: StatusCode::BAD_REQUEST,
-            detail: state.message.unwrap_or_default(),
-            code: Some(match state.status {
-                sceneworks_core::refmod::RefModArtifactStatus::Stale => "refmod_stale",
-                _ => "refmod_missing",
-            }),
-            context: None,
-        }),
+        Some(error) => Err(error),
     }
 }
 

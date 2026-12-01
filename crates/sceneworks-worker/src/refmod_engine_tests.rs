@@ -199,15 +199,15 @@ fn the_engine_request_over_decoded_media_replans_to_the_admitted_geometry() {
 
 #[test]
 fn provider_progress_and_errors_map_onto_the_job() {
-    // SW-6062: `total` counts encoder clips across the plan, which may exceed the sources (a
-    // video encodes several clips); the fraction and message follow the engine's own total.
+    // SW-6062: `total` counts the plan's work units (encoder clips plus refinement steps), which
+    // may exceed the sources; the fraction and message follow the engine's own total.
     let (fraction, message) = progress_report(&gen_core::Progress::Step {
         current: 1,
         total: 2,
     })
     .expect("a finished clip moves the job");
     assert!((fraction - 0.475).abs() < 1e-6, "{fraction}");
-    assert_eq!(message, "Encoded clip 1 of 2.");
+    assert_eq!(message, "Extracting the RefMod: step 1 of 2.");
     let (fraction, message) = progress_report(&gen_core::Progress::Step {
         current: 3,
         total: 7,
@@ -217,7 +217,7 @@ fn provider_progress_and_errors_map_onto_the_job() {
         (fraction - (0.05 + 0.85 * 3.0 / 7.0)).abs() < 1e-6,
         "{fraction}"
     );
-    assert_eq!(message, "Encoded clip 3 of 7.");
+    assert_eq!(message, "Extracting the RefMod: step 3 of 7.");
     let (done, _) = progress_report(&gen_core::Progress::Step {
         current: 2,
         total: 2,
@@ -474,4 +474,28 @@ fn a_batch_charges_the_resident_vae_once_and_refuses_only_the_item_that_cannot_f
         unified_memory: true,
     };
     assert!(admit_batch(&[price(1, 0)], &unknown)[0].is_err());
+}
+
+/// SW-6062: once an extractor reported the VAE's measured resident bytes, admission charges those
+/// instead of the header estimate — for that snapshot and backend only.
+#[test]
+fn admission_charges_the_measured_resident_vae_once_one_was_reported() {
+    let key = |backend: &str| sceneworks_core::refmod::RefModSessionKey {
+        vae: sceneworks_core::refmod::RefModVaeIdentity {
+            repo: "MiniMaxAI/MiniMax-H3".to_owned(),
+            revision: "sw6062-measured-fixture".to_owned(),
+        },
+        vae_snapshot_dir: Some(std::path::PathBuf::from("/sw6062/measured")),
+        backend: backend.to_owned(),
+    };
+    assert_eq!(resident_term(&key("mlx"), 900), 900, "no measurement yet");
+    record_measured_vae_resident(&key("mlx"), 0);
+    assert_eq!(
+        resident_term(&key("mlx"), 900),
+        900,
+        "nothing resident records nothing"
+    );
+    record_measured_vae_resident(&key("mlx"), 600);
+    assert_eq!(resident_term(&key("mlx"), 900), 600);
+    assert_eq!(resident_term(&key("candle"), 900), 900, "per backend");
 }

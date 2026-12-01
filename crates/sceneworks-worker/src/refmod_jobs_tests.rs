@@ -599,13 +599,23 @@ fn a_file_changed_after_its_fingerprint_is_refused_at_decode() {
         &copy,
         &"0".repeat(64),
         "clip.mp4",
+        &|| false,
+        "canceled",
     ) else {
         panic!("a changed video must be refused");
     };
     assert!(message.contains("clip.mp4"), "{message}");
     assert!(!copy.exists(), "the refused copy is removed");
     let actual = sceneworks_core::hashing::sha256_file(&sources[0].path).unwrap();
-    crate::refmod_media::copy_fingerprinted(&sources[0].path, &copy, &actual, "a.png").unwrap();
+    crate::refmod_media::copy_fingerprinted(
+        &sources[0].path,
+        &copy,
+        &actual,
+        "a.png",
+        &|| false,
+        "canceled",
+    )
+    .unwrap();
     assert_eq!(
         std::fs::read(&copy).unwrap(),
         std::fs::read(&sources[0].path).unwrap()
@@ -1149,4 +1159,32 @@ fn a_refused_completion_removes_the_artifact_nothing_will_register() {
     let (outcome, _) = settle(&accepted, false, false);
     outcome.unwrap();
     assert!(artifact(&accepted).exists());
+}
+
+/// SW-6062: a cancel stops the fingerprinted copy mid-stream and removes the partial copy.
+#[test]
+fn a_cancel_stops_the_fingerprinted_copy_mid_stream() {
+    let dir = tempfile::tempdir().unwrap();
+    let source = dir.path().join("clip.mp4");
+    // Three 1 MiB chunks, so the copy loop reads more than once.
+    std::fs::write(&source, vec![7u8; 3 << 20]).unwrap();
+    let sha = sceneworks_core::hashing::sha256_file(&source).unwrap();
+    let copy = dir.path().join("copy.mp4");
+    let checks = std::sync::atomic::AtomicUsize::new(0);
+    let cancel_after_first_chunk = || checks.fetch_add(1, std::sync::atomic::Ordering::SeqCst) >= 1;
+    let error = crate::refmod_media::copy_fingerprinted(
+        &source,
+        &copy,
+        &sha,
+        "clip.mp4",
+        &cancel_after_first_chunk,
+        "RefMod creation canceled.",
+    )
+    .unwrap_err();
+    assert!(
+        matches!(&error, WorkerError::Canceled(message) if message == "RefMod creation canceled."),
+        "{error:?}"
+    );
+    assert!(!copy.exists(), "the partial copy is removed");
+    assert_eq!(checks.load(std::sync::atomic::Ordering::SeqCst), 2);
 }

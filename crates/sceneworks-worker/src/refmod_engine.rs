@@ -119,9 +119,10 @@ pub(crate) fn refmod_vae_root_for(
 }
 
 /// The engine's progress as `(fraction, message)` for the job, or `None` for an event that does
-/// not move it. `Step { current, total }` counts encoder CLIPS across the whole plan (a still is
-/// one clip; a video may encode several), not sources, so the fraction and the message read the
-/// engine's own `total` and never assume one step per source (SW-6062).
+/// not move it. `Step { current, total }` counts the plan's WORK UNITS (SW-6062): one per encoder
+/// clip across the whole plan (a still is one clip; a video may encode several) plus, in training
+/// mode, one per refinement step — not sources — so the fraction and the message read the engine's
+/// own `total` and never assume one step per source.
 pub(crate) fn progress_report(progress: &gen_core::Progress) -> Option<(f32, String)> {
     match progress {
         gen_core::Progress::Loading(_) => {
@@ -132,7 +133,7 @@ pub(crate) fn progress_report(progress: &gen_core::Progress) -> Option<(f32, Str
             let done = (*current).min(total);
             Some((
                 0.05 + 0.85 * done as f32 / total as f32,
-                format!("Encoded clip {done} of {total}."),
+                format!("Extracting the RefMod: step {done} of {total}."),
             ))
         }
         gen_core::Progress::PostProcessing => Some((0.95, "Assembling the RefMod.".to_owned())),
@@ -248,11 +249,70 @@ impl RefModExtractSession for NativeExtractSession {
             })
             .map_err(extraction_error)?;
         drop(engine_request);
+        // SW-6062: the VAE is resident now; its measured weights replace the header estimate in
+        // every later admission for this snapshot and backend.
+        let measured: u64 = self
+            .extractor
+            .checkpoint_weight_facts_by_source()
+            .iter()
+            .map(gen_core::CheckpointWeightFacts::resident_bytes)
+            .sum();
+        record_measured_vae_resident(&self.key, measured);
         if hooks.cancel.is_cancelled() {
             return Err(RefModEngineError::Canceled);
         }
         sceneworks_core::refmod::finish_extraction(request, artifact)
     }
+}
+
+/// What identifies one loaded VAE for its measured resident bytes: the snapshot root, the
+/// repository revision and the backend (the session key, minus nothing).
+#[cfg_attr(not(native_lane), allow(dead_code))]
+type ResidentKey = (Option<PathBuf>, String, String, String);
+
+#[cfg_attr(not(native_lane), allow(dead_code))]
+fn resident_key(key: &RefModSessionKey) -> ResidentKey {
+    (
+        key.vae_snapshot_dir.clone(),
+        key.vae.repo.clone(),
+        key.vae.revision.clone(),
+        key.backend.clone(),
+    )
+}
+
+/// Measured resident bytes of each VAE an extractor has held in this process (SW-6062): the sum of
+/// the extractor's `checkpoint_weight_facts_by_source` resident bytes while it was loaded.
+#[cfg_attr(not(native_lane), allow(dead_code))]
+fn measured_vae_residents() -> &'static std::sync::Mutex<std::collections::HashMap<ResidentKey, u64>>
+{
+    static MEASURED: std::sync::OnceLock<
+        std::sync::Mutex<std::collections::HashMap<ResidentKey, u64>>,
+    > = std::sync::OnceLock::new();
+    MEASURED.get_or_init(Default::default)
+}
+
+/// Record what a loaded extractor reports as resident; nothing (zero) records nothing.
+#[cfg_attr(not(native_lane), allow(dead_code))]
+pub(crate) fn record_measured_vae_resident(key: &RefModSessionKey, bytes: u64) {
+    if bytes == 0 {
+        return;
+    }
+    measured_vae_residents()
+        .lock()
+        .unwrap_or_else(std::sync::PoisonError::into_inner)
+        .insert(resident_key(key), bytes);
+}
+
+/// The resident term admission charges: the VAE's measured resident bytes when an extractor in
+/// this process already held this snapshot, else the header-derived estimate.
+#[cfg_attr(not(native_lane), allow(dead_code))]
+pub(crate) fn resident_term(key: &RefModSessionKey, estimated: u64) -> u64 {
+    measured_vae_residents()
+        .lock()
+        .unwrap_or_else(std::sync::PoisonError::into_inner)
+        .get(&resident_key(key))
+        .copied()
+        .unwrap_or(estimated)
 }
 
 // ---- memory admission ---------------------------------------------------------------------------
@@ -722,7 +782,7 @@ pub(crate) async fn price_extraction(
     .map_err(|error| crate::task_join_error("refmod admission", error))?
     .map_err(|detail| invalid(format!("RefMod extraction could not be priced: {detail}")))?;
     Ok(ExtractionPrice {
-        resident,
+        resident: resident_term(&RefModSessionKey::for_request(request), resident),
         working,
         host,
     })

@@ -3706,7 +3706,6 @@ pub(crate) fn ref_mod_import_body(sources: &[RefModImportSourceArg]) -> Result<V
     Ok(json!({ "sources": out }))
 }
 
-/// Compact RefMod catalog entries for `list_ref_mods` (no paths, no provenance detail).
 /// The `PATCH /api/v1/ref-mod-presets/:id` body: only the fields the caller changes.
 pub(crate) fn ref_mod_preset_update_body(args: &UpdateRefModPresetArgs) -> Value {
     let mut body = Map::new();
@@ -3771,6 +3770,7 @@ pub(crate) fn compose_ref_mods_body(args: &ComposeRefModsArgs) -> Value {
     Value::Object(body)
 }
 
+/// Compact RefMod catalog entries for `list_ref_mods` (no paths, no provenance detail).
 pub(crate) fn compact_ref_mods(ref_mods: &Value) -> Value {
     Value::Array(
         ref_mods

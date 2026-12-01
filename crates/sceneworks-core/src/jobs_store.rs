@@ -2224,6 +2224,20 @@ impl JobsStore {
         Ok(jobs)
     }
 
+    /// Every job still queued or running (any status but completed, failed, canceled or
+    /// interrupted), cleared or not, without the queue UI's row cap (SW-6062): an ownership check
+    /// that must see every job able to publish or read a file cannot stop at the newest 500.
+    pub fn list_unfinished_jobs(&self) -> JobsStoreResult<Vec<JobSnapshot>> {
+        let connection = self.open_connection()?;
+        let mut statement = connection.prepare(
+            "select * from jobs
+              where status not in ('completed', 'failed', 'canceled', 'interrupted')
+              order by created_at desc",
+        )?;
+        let jobs = collect_jobs(statement.query_map([], row_to_job)?)?;
+        Ok(jobs)
+    }
+
     /// Retained model-import retry inputs, without the queue UI's 500-row cap. Cleared or
     /// completed jobs relinquish ownership; failed, canceled and interrupted jobs remain retryable.
     pub fn model_upload_sources_for_recovery(&self) -> JobsStoreResult<Vec<String>> {

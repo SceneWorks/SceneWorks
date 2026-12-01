@@ -362,11 +362,30 @@ pub(crate) async fn register_batch_result_items(
         let queued = items
             .iter()
             .find(|item| item.get("refModId").and_then(Value::as_str) == Some(ref_mod_id.as_str()));
-        let registered = match queued {
-            None => Err(ApiError::bad_request(format!(
+        let staged = write.item.get("staged").and_then(Value::as_bool) == Some(true);
+        // SW-6062: a staged re-creation replaces the RefMod's file once its record is stored. A
+        // queued or running render that selects this RefMod reads the file it pinned, so the swap
+        // would pull that file out from under it: the item fails instead (its staged bytes are
+        // discarded) and a later retry re-creates it once the render is over.
+        let pinned_by = if staged {
+            crate::refmods::unfinished_jobs(state)
+                .await?
+                .into_iter()
+                .find(|job| is_active_owner(&job.status) && job_renders_ref_mod(job, &ref_mod_id))
+                .map(|job| job.id)
+        } else {
+            None
+        };
+        let registered = match (queued, pinned_by) {
+            (None, _) => Err(ApiError::bad_request(format!(
                 "{ref_mod_id} is not an item of this batch"
             ))),
-            Some(queued) => {
+            (Some(_), Some(render)) => Err(ApiError::conflict(format!(
+                "render job {render} is queued or running with this RefMod's current file, so the \
+                 re-created file was not swapped in. Retry the batch once that job finishes, or \
+                 cancel it first."
+            ))),
+            (Some(queued), None) => {
                 register_ref_mod_artifact(
                     state,
                     &library,

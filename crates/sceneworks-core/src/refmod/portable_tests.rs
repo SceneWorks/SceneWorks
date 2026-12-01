@@ -1107,3 +1107,14 @@ fn the_digest_cache_notices_a_same_size_same_mtime_replacement() {
         RefModArtifactStatus::Stale
     );
 }
+
+/// SW-6062: the engine's oversized-sidecar refusal is classified as an oversized import.
+#[test]
+fn an_oversized_sidecar_is_an_oversized_import() {
+    let refusal = classify_refmod_error(&EngineError::SidecarTooLarge {
+        path: "adele.json".to_owned(),
+        bytes: 2 << 20,
+        max: 1 << 20,
+    });
+    assert_eq!(refusal.code, "oversized");
+}

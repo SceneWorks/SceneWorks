@@ -692,6 +692,18 @@ async fn sync_parent_directory(path: &Path) -> WorkerResult<()> {
     .map_err(|error| task_join_error("download directory sync", error))?
 }
 
+/// The Hub revision API URL for `repo@revision`. The revision is ONE path segment, so its `/` is
+/// percent-encoded too: a pull-request ref `refs/pr/3` must reach the API as `refs%2Fpr%2F3`, or
+/// the Hub reads `refs` as the revision and `pr/3` as a trailing path (SW-6062).
+pub(crate) fn hf_revision_api_url(base_url: &str, repo: &str, revision: &str) -> String {
+    format!(
+        "{}/api/models/{}/revision/{}",
+        base_url.trim_end_matches('/'),
+        sceneworks_core::display_util::quote_path(repo),
+        sceneworks_core::display_util::quote_path(revision).replace('/', "%2F")
+    )
+}
+
 /// The immutable commit `revision` names in `repo` (SW-6062): a 40-hex revision is already one;
 /// a branch or tag is resolved through the Hub's revision API, so the files are downloaded from —
 /// and the provenance records — exactly that commit, never a moving branch name.
@@ -704,12 +716,7 @@ pub(crate) async fn resolve_hf_commit(
     if revision.len() == 40 && revision.bytes().all(|byte| byte.is_ascii_hexdigit()) {
         return Ok(revision.to_ascii_lowercase());
     }
-    let base_url = settings.huggingface_base_url.trim_end_matches('/');
-    let url = format!(
-        "{base_url}/api/models/{}/revision/{}",
-        sceneworks_core::display_util::quote_path(repo),
-        sceneworks_core::display_util::quote_path(revision)
-    );
+    let url = hf_revision_api_url(&settings.huggingface_base_url, repo, revision);
     let payload: Value = with_hf_auth(settings, client.get(&url))
         .await
         .send()

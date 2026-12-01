@@ -282,6 +282,19 @@ async fn completed_job(fixture: &Fixture, job_id: &str, artifact_sha256: &str) -
     job
 }
 
+/// End a creation job the test completed by hand (its registration ran directly): a queued job
+/// still owns its RefMod id, so the catalog entry could not be deleted under it (SW-6062).
+async fn end_creation_job(fixture: &Fixture, job_id: &str) {
+    let (status, body) = request(
+        fixture.app.clone(),
+        "POST",
+        &format!("/api/v1/jobs/{job_id}/cancel"),
+        Value::Null,
+    )
+    .await;
+    assert!(status.is_success(), "{status}: {body}");
+}
+
 fn publish(fixture: &Fixture, ref_mod_id: &str, bytes: &[u8]) -> String {
     let path = refmod_artifact_path(&fixture.state.settings.data_dir, ref_mod_id).unwrap();
     std::fs::create_dir_all(path.parent().unwrap()).unwrap();
@@ -998,8 +1011,12 @@ async fn delete_removes_the_entry_and_its_artifact() {
     crate::refmods::register_completed_ref_mod(&fixture.state, &completed)
         .await
         .unwrap();
-
+    // SW-6062: a queued creation job owns its RefMod, so delete waits for it to be over.
     let route = format!("/api/v1/ref-mods/{ref_mod_id}");
+    let (status, refused) = request(fixture.app.clone(), "DELETE", &route, Value::Null).await;
+    assert_eq!(status, StatusCode::CONFLICT, "{refused}");
+    end_creation_job(&fixture, job["id"].as_str().unwrap()).await;
+
     let (status, _) = request(fixture.app.clone(), "DELETE", &route, Value::Null).await;
     assert_eq!(status, StatusCode::NO_CONTENT);
     assert!(
@@ -1036,6 +1053,7 @@ async fn registered_ref_mod(fixture: &Fixture, bytes: &[u8]) -> String {
         .await
         .unwrap();
     assert_eq!(status["refModRegistered"], true);
+    end_creation_job(fixture, job["id"].as_str().unwrap()).await;
     ref_mod_id
 }
 
@@ -1578,6 +1596,7 @@ async fn registered_ref_mod_shaped(
     crate::refmods::register_completed_ref_mod(&fixture.state, &completed)
         .await
         .unwrap();
+    end_creation_job(fixture, job["id"].as_str().unwrap()).await;
     ref_mod_id
 }
 
@@ -2260,6 +2279,63 @@ async fn compose_and_submission_apply_the_submit_checks_and_the_token_ceiling() 
     let (status, error) = compose(&fixture, json!({"refModIds": one})).await;
     assert_eq!(status, StatusCode::BAD_REQUEST, "{error}");
     assert_eq!(error["code"], "refmod_stale", "{error}");
+}
+
+/// SW-6062: the compose preview also runs the shared H3 composition rule and the selection pin
+/// check, refusing what submission refuses.
+#[tokio::test]
+async fn compose_refuses_what_submission_refuses_for_composition_and_pins() {
+    let fixture = fixture().await;
+    let ada = registered_ref_mod_shaped(&fixture, b"RMOD-ada", [1, 20, 20], "").await;
+    // The base entry takes no native references beside its RefMods.
+    let (status, error) = compose(
+        &fixture,
+        json!({"model": "minimax_h3", "mode": "text_to_video",
+               "referenceAssetIds": ["img_a"], "refModIds": [{"id": ada}]}),
+    )
+    .await;
+    assert_eq!(status, StatusCode::BAD_REQUEST, "{error}");
+    assert!(error.to_string().contains("base checkpoint"), "{error}");
+    // Audio beside only a zero-strength RefMod has no visual partner.
+    let (status, error) = compose(
+        &fixture,
+        json!({"model": "minimax_h3_ref", "mode": "reference_to_video",
+               "referenceAudioAssetIds": ["voice"], "refModIds": [{"id": ada, "strength": 0}]}),
+    )
+    .await;
+    assert_eq!(status, StatusCode::BAD_REQUEST, "{error}");
+    assert!(
+        error.to_string().contains("audio reference must be paired"),
+        "{error}"
+    );
+    // A contributing RefMod partners the audio reference.
+    let (status, preview) = compose(
+        &fixture,
+        json!({"model": "minimax_h3_ref", "mode": "reference_to_video",
+               "referenceAudioAssetIds": ["voice"], "refModIds": [{"id": ada}]}),
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK, "{preview}");
+    // A pin that no longer matches the file is refused, as at submission.
+    let (status, error) = compose(
+        &fixture,
+        json!({"refModIds": [{"id": ada, "artifactSha256": "0".repeat(64)}]}),
+    )
+    .await;
+    assert_eq!(status, StatusCode::BAD_REQUEST, "{error}");
+    assert!(
+        error
+            .to_string()
+            .contains("changed since this request was saved"),
+        "{error}"
+    );
+    let actual = sceneworks_core::hashing::sha256_bytes(b"RMOD-ada");
+    let (status, preview) = compose(
+        &fixture,
+        json!({"refModIds": [{"id": ada, "artifactSha256": actual}]}),
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK, "{preview}");
 }
 
 /// A `refModIds` entry the typed parse cannot read is refused by index at the shared submission
