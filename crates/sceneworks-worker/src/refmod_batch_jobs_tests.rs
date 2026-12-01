@@ -594,10 +594,12 @@ fn run_with_admission(
         let api = ApiClient::new(&settings);
         run_ref_mod_batch_job_with(&api, &settings, job, engine, admission).await
     });
-    // The batch has already awaited its extraction thread (the lifecycle counters are final); the
-    // worker's heartbeats may have started the process-wide background inventory, an unrelated
-    // scan this test does not wait for (as the audio job tests do).
-    runtime.shutdown_timeout(Duration::from_millis(50));
+    // Drop (not `shutdown_timeout`): the worker's heartbeats may start the process-wide background
+    // inventory on this runtime, and abandoning that scan mid-flight leaves it running detached
+    // with this test's fixture cache root retained — in full-suite runs that stalled
+    // `portable_source_claims::tests::a_full_inventory_pass_publishes_each_verified_claim`.
+    // Waiting for it costs these tests about 40 s in all.
+    drop(runtime);
     Run { outcome, stub }
 }
 
