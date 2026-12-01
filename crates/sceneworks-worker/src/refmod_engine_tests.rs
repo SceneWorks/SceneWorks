@@ -199,27 +199,33 @@ fn the_engine_request_over_decoded_media_replans_to_the_admitted_geometry() {
 
 #[test]
 fn provider_progress_and_errors_map_onto_the_job() {
-    let (fraction, message) = progress_report(
-        &gen_core::Progress::Step {
-            current: 1,
-            total: 2,
-        },
-        2,
-    )
-    .expect("a finished source moves the job");
+    // SW-6062: `total` counts encoder clips across the plan, which may exceed the sources (a
+    // video encodes several clips); the fraction and message follow the engine's own total.
+    let (fraction, message) = progress_report(&gen_core::Progress::Step {
+        current: 1,
+        total: 2,
+    })
+    .expect("a finished clip moves the job");
     assert!((fraction - 0.475).abs() < 1e-6, "{fraction}");
-    assert_eq!(message, "Encoded source 1 of 2.");
-    let (done, _) = progress_report(
-        &gen_core::Progress::Step {
-            current: 2,
-            total: 2,
-        },
-        2,
-    )
+    assert_eq!(message, "Encoded clip 1 of 2.");
+    let (fraction, message) = progress_report(&gen_core::Progress::Step {
+        current: 3,
+        total: 7,
+    })
     .unwrap();
-    let (assembling, _) = progress_report(&gen_core::Progress::PostProcessing, 2).unwrap();
+    assert!(
+        (fraction - (0.05 + 0.85 * 3.0 / 7.0)).abs() < 1e-6,
+        "{fraction}"
+    );
+    assert_eq!(message, "Encoded clip 3 of 7.");
+    let (done, _) = progress_report(&gen_core::Progress::Step {
+        current: 2,
+        total: 2,
+    })
+    .unwrap();
+    let (assembling, _) = progress_report(&gen_core::Progress::PostProcessing).unwrap();
     assert!(done < assembling && assembling < 1.0);
-    assert!(progress_report(&gen_core::Progress::Decoding, 2).is_none());
+    assert!(progress_report(&gen_core::Progress::Decoding).is_none());
 
     assert_eq!(
         extraction_error(gen_core::Error::Canceled),

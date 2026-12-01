@@ -67,8 +67,10 @@
       "payload": { "model": "minimax_h3_ref", "mode": "reference_to_video", "sourceAssetId": "first", "lastFrameAssetId": "last" } },
     { "name": "reference refuses audio-only references", "frames": 124, "accept": false,
       "payload": { "model": "minimax_h3_ref", "mode": "reference_to_video", "referenceAudioAssetIds": ["voice"] } },
-    { "name": "reference refuses audio beside only a RefMod", "frames": 124, "accept": false,
+    { "name": "reference accepts audio whose visual partner is a RefMod", "frames": 124, "accept": true, "checkpoint": "reference", "task": "ref2va",
       "payload": { "model": "minimax_h3_ref", "mode": "reference_to_video", "referenceAudioAssetIds": ["voice"], "refModIds": [{ "id": "rm_a", "strength": 1 }] } },
+    { "name": "reference refuses audio beside only a zero-strength RefMod", "frames": 124, "accept": false,
+      "payload": { "model": "minimax_h3_ref", "mode": "reference_to_video", "referenceAudioAssetIds": ["voice"], "refModIds": [{ "id": "rm_a", "strength": 0 }] } },
     { "name": "reference refuses text_to_video", "frames": 124, "accept": false,
       "payload": { "model": "minimax_h3_ref", "mode": "text_to_video" } }
   ]

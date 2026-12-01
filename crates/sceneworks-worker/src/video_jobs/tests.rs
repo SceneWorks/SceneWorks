@@ -20443,11 +20443,11 @@ fn minimax_h3_adversarial_compositions_are_refused_by_name() {
         json!({ "sourceClipAssetIds": ["c1"] }),
         "RefMod",
     );
-    // An audio-only native set stays refused, and a RefMod does not rescue it (the engine's
-    // `validate_borrowed_with_refmods`).
+    // An audio-only native set stays refused; only a contributing RefMod partners it (SW-6062,
+    // the engine's `validate_borrowed_with_refmods`).
     refuse(
         "minimax_h3_ref",
-        json!({ "referenceAudioAssetIds": ["a1"], "refModIds": [{ "id": "rm" }] }),
+        json!({ "referenceAudioAssetIds": ["a1"], "refModIds": [{ "id": "rm", "strength": 0 }] }),
         "audio reference must be paired",
     );
     // Continuation guides.

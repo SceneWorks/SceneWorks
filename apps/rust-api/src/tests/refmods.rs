@@ -2226,13 +2226,13 @@ async fn compose_and_submission_apply_the_submit_checks_and_the_token_ceiling() 
     .await;
     assert_eq!(status, StatusCode::OK, "{preview}");
     assert_eq!(preview["refModTokens"], 65_536);
-    // Three copies expand past the ceiling: refused with the total and the limit.
-    let three = json!([{"id": ada, "options": {"copies": 3}}]);
+    // Seven copies expand past the ceiling: refused with the total and the limit.
+    let three = json!([{"id": ada, "options": {"copies": 7}}]);
     let (status, error) = compose(&fixture, json!({"refModIds": three})).await;
     assert_eq!(status, StatusCode::BAD_REQUEST, "{error}");
     let detail = error["detail"].as_str().unwrap();
     assert!(
-        detail.contains("196608 tokens") && detail.contains("143136-token limit"),
+        detail.contains("458752 tokens") && detail.contains("the limit is 429408 tokens"),
         "{detail}"
     );
     // Submission refuses the same request.
@@ -2243,7 +2243,7 @@ async fn compose_and_submission_apply_the_submit_checks_and_the_token_ceiling() 
         error["detail"]
             .as_str()
             .unwrap()
-            .contains("143136-token limit"),
+            .contains("the limit is 429408 tokens"),
         "{error}"
     );
     let (status, job) = submit_video(&fixture, "minimax_h3_ref", one.clone()).await;
@@ -2419,7 +2419,7 @@ async fn the_sweep_treats_an_interrupted_import_like_any_finished_one() {
         job
     };
     assert!(
-        crate::refmods::live_import_job_ids(&[queued.clone()]).contains(&queued.id),
+        crate::refmods::live_import_job_ids(std::slice::from_ref(&queued)).contains(&queued.id),
         "a queued import keeps its directory"
     );
     for over in [

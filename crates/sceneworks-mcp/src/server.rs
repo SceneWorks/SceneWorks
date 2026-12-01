@@ -842,7 +842,7 @@ pub struct SubmitVideoJobArgs {
     /// `limits.maxRefMods` (MiniMax-H3 References) accepts them; every other model refuses a
     /// non-empty list at enqueue.
     #[schemars(
-        description = "Saved RefMods to condition a MiniMax-H3 render on: [{id, strength}] with ids from list_ref_mods and strength 0..1 (default 1; 0 removes that RefMod's contribution). Both MiniMax-H3 (minimax_h3: generate and extend) and MiniMax-H3 References (minimax_h3_ref: reference and extend) accept them and keep their own checkpoint; every other model rejects a non-empty list. A RefMod does not stand in for the image or video an audio reference must be paired with."
+        description = "Saved RefMods to condition a MiniMax-H3 render on: [{id, strength}] with ids from list_ref_mods and strength 0..1 (default 1; 0 removes that RefMod's contribution). Both MiniMax-H3 (minimax_h3: generate and extend) and MiniMax-H3 References (minimax_h3_ref: reference and extend) accept them and keep their own checkpoint; every other model rejects a non-empty list. On minimax_h3_ref a contributing RefMod (strength > 0) is a visual partner for an audio reference; audio beside only zero-strength RefMods is refused."
     )]
     pub ref_mod_ids: Option<Vec<RefModSelectionArg>>,
     /// SW-6059. The request-level RefMod composition, passed to the API unchanged (typed and
@@ -1066,9 +1066,13 @@ pub struct ComposeRefModsArgs {
     #[schemars(description = "Native reference clip asset ids.")]
     pub source_clip_asset_ids: Option<Vec<String>>,
     #[schemars(
-        description = "Advanced controls as on the video request (referenceImageShortEdge, referenceImageResizeMode, ...)."
+        description = "advanced.referenceImageShortEdge of the draft: the short edge native reference images are resized to (prices their tokens)."
     )]
-    pub advanced: Option<Map<String, Value>>,
+    pub reference_image_short_edge: Option<u32>,
+    #[schemars(
+        description = "advanced.referenceImageResizeMode of the draft: match, max or diffusers."
+    )]
+    pub reference_image_resize_mode: Option<String>,
 }
 
 /// `import_ref_mod_curve` arguments (SW-6062).
@@ -3748,12 +3752,21 @@ pub(crate) fn compose_ref_mods_body(args: &ComposeRefModsArgs) -> Value {
             "sourceClipAssetIds",
             args.source_clip_asset_ids.clone().map(|ids| json!(ids)),
         ),
-        ("advanced", args.advanced.clone().map(Value::Object)),
     ];
+    let mut reference_sizing = Map::new();
+    if let Some(edge) = args.reference_image_short_edge {
+        reference_sizing.insert("referenceImageShortEdge".to_owned(), json!(edge));
+    }
+    if let Some(mode) = &args.reference_image_resize_mode {
+        reference_sizing.insert("referenceImageResizeMode".to_owned(), json!(mode));
+    }
     for (key, value) in fields {
         if let Some(value) = value {
             body.insert(key.to_owned(), value);
         }
+    }
+    if !reference_sizing.is_empty() {
+        body.insert("advanced".to_owned(), Value::Object(reference_sizing));
     }
     Value::Object(body)
 }
@@ -4882,14 +4895,21 @@ mod tests {
         }))
         .unwrap();
         assert!(video_job_body(&bare).unwrap().get("refModIds").is_none());
-        // SW-6060: a RefMod never reaches the conditioner, so it cannot be the image or clip an
-        // audio reference must be paired with (the engine's `validate_borrowed_with_refmods`).
+        // SW-6062: a contributing RefMod is a visual partner for an audio reference on the
+        // reference entry (the engine's `validate_borrowed_with_refmods`, inference 971ba904f); a
+        // zero-strength one is not.
         let paired: SubmitVideoJobArgs = serde_json::from_value(json!({
             "projectId": "p", "prompt": "rain", "model": "minimax_h3_ref", "mode": "reference",
             "refModIds": [{"id": "refmod_a"}], "referenceAudioAssetIds": ["aud"]
         }))
         .unwrap();
-        assert!(video_job_body(&paired)
+        video_job_body(&paired).expect("audio beside a contributing RefMod is accepted");
+        let unpaired: SubmitVideoJobArgs = serde_json::from_value(json!({
+            "projectId": "p", "prompt": "rain", "model": "minimax_h3_ref", "mode": "reference",
+            "refModIds": [{"id": "refmod_a", "strength": 0}], "referenceAudioAssetIds": ["aud"]
+        }))
+        .unwrap();
+        assert!(video_job_body(&unpaired)
             .unwrap_err()
             .contains("audio reference must be paired"));
         // RefMods ride on the base entry too, in its own modes, carrying the guide knobs.

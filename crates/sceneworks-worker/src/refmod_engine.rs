@@ -119,11 +119,10 @@ pub(crate) fn refmod_vae_root_for(
 }
 
 /// The engine's progress as `(fraction, message)` for the job, or `None` for an event that does
-/// not move it. `Step` is one finished source.
-pub(crate) fn progress_report(
-    progress: &gen_core::Progress,
-    sources: usize,
-) -> Option<(f32, String)> {
+/// not move it. `Step { current, total }` counts encoder CLIPS across the whole plan (a still is
+/// one clip; a video may encode several), not sources, so the fraction and the message read the
+/// engine's own `total` and never assume one step per source (SW-6062).
+pub(crate) fn progress_report(progress: &gen_core::Progress) -> Option<(f32, String)> {
     match progress {
         gen_core::Progress::Loading(_) => {
             Some((0.02, "Loading the MiniMax-H3 video VAE encoder.".to_owned()))
@@ -133,7 +132,7 @@ pub(crate) fn progress_report(
             let done = (*current).min(total);
             Some((
                 0.05 + 0.85 * done as f32 / total as f32,
-                format!("Encoded source {done} of {}.", sources.max(total as usize)),
+                format!("Encoded clip {done} of {total}."),
             ))
         }
         gen_core::Progress::PostProcessing => Some((0.95, "Assembling the RefMod.".to_owned())),
@@ -240,11 +239,10 @@ impl RefModExtractSession for NativeExtractSession {
             return Err(RefModEngineError::Canceled);
         }
         let (engine_request, _plan) = planned_engine_request(request, media, hooks.cancel.clone())?;
-        let sources = request.sources.len();
         let artifact = self
             .extractor
             .extract(&engine_request, &mut |progress| {
-                if let Some((fraction, message)) = progress_report(&progress, sources) {
+                if let Some((fraction, message)) = progress_report(&progress) {
                     (hooks.progress)(fraction, &message);
                 }
             })
