@@ -215,8 +215,7 @@ describe("ImageStudio — Perturbed-Attention Guidance (PAG, SW-7181)", () => {
 
     // Enable 8-step acceleration in MOSS T2I: PAG remains visible.
     await openSettingsTab("Model");
-    const dmdCheckbox = labelled(container, "8-step acceleration").querySelector("input");
-    await click(dmdCheckbox);
+    await act(async () => setSelect(field(container, "Acceleration"), "unmerged_bf16"));
     await act(async () => {});
     await openSettingsTab("Sampling");
     expect(field(container, "PAG scale")).toBeTruthy();

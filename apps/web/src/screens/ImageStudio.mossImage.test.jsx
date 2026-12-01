@@ -31,16 +31,17 @@ import { CREATE_JOB_DEFINITIONS, makeCreateJob } from "../createJob.js";
 const HERE = dirname(fileURLToPath(import.meta.url));
 const MANIFEST_PATH = resolve(HERE, "../../../../config/manifests/builtin.models.jsonc");
 const manifestModels = JSON5.parse(readFileSync(MANIFEST_PATH, "utf8")).models;
+const projectedModels = JSON.parse(readFileSync(resolve(HERE, "../testUtils/catalogBaseline/candidate-catalog.json"), "utf8")).models;
 // Rust's real worker -> ProjectStore regression verifies this persisted recipe projection.
 const BATCH_RECIPE = JSON.parse(readFileSync(resolve(HERE, "../../../../tests/fixtures/moss-batch-recipe.json"), "utf8"));
 const installed = (id) => ({
-  ...manifestModels.find((model) => model.id === id),
+  ...(id === "moss_image_sft" ? projectedModels.find((model) => model.id === id) : manifestModels.find((model) => model.id === id)),
   installState: "installed",
   usable: true,
   ...(id.startsWith("moss_image_") ? { capabilities: ["text_to_image", "edit_image"] } : {}),
 });
 
-const TURBO = { ...installed("moss_image_sft"), limits: { ...installed("moss_image_sft").limits, samplers: ["euler", "er_sde"], schedulers: ["moss_training_grid", "simple", "beta", "normal", "sgm_uniform"] }, conditionalPurposes: { moss_dmd_unmerged_bf16: { installState: "installed" }, moss_dmd_full_fp32: { installState: "missing" }, moss_turbo4_fp32: { installState: "installed" } } };
+const TURBO = { ...installed("moss_image_sft"), conditionalPurposes: { moss_dmd_unmerged_bf16: { installState: "installed" }, moss_dmd_full_fp32: { installState: "missing" }, moss_turbo4_fp32: { installState: "installed" } } };
 const BASE = installed("moss_image_base");
 const REWRITE_T2I = installed("qwen_image_2_1_pe_t2i");
 const REWRITE_I2I = installed("qwen_image_2_1_pe_i2i");
@@ -123,6 +124,8 @@ describe("MOSS Image Studio", () => {
  it("submits ER-SDE/Simple and preserves choices across acceleration", async () => {
   const ctx = await render();
   const sampler = await f("Sampler");
+  expect(sampler.value).toBe("euler");
+  expect((await f("Scheduler")).value).toBe("moss_training_grid");
   await act(async () => setSelect(sampler, "er_sde"));
   const scheduler = await f("Scheduler");
   expect([...scheduler.options].map(option => option.value)).not.toContain("karras");
@@ -146,6 +149,26 @@ describe("MOSS Image Studio", () => {
   const restored = await f("Acceleration");
   await act(async () => setSelect(restored, "off"));
   expect((await f("Guidance")).disabled).toBe(false);
+ });
+ it("keeps edit guidance visible, editable and submitted after four-step turbo", async () => {
+  const editable = {...TURBO, conditionalPurposes: {...TURBO.conditionalPurposes, moss_image_edit: {installState: "installed"}}};
+  const ctx = await render(baseContext({imageModels:[editable],models:[editable]}));
+  await act(async () => setSelect(await f("Acceleration"), "turbo4_fp32"));
+  expect((await f("Guidance")).value).toBe("1");
+  await openSettingsTab("Model");
+  await click([...container.querySelectorAll(".mode-tabs button")].find(button => button.textContent === "Edit"));
+  expect((await f("Guidance")).disabled).toBe(false);
+  expect((await f("Guidance")).value).toBe("4");
+  await act(async () => setInput(field(container, "Guidance"), "4.5"));
+  expect(field(container, "Guidance").value).toBe("4.5");
+  await click(buttonWithText("Add reference image"));
+  await click(buttonWithText("Select image"));
+  const dialog = document.body.querySelector('[role="dialog"]');
+  await click(dialog.querySelector('small[title="ref-0"]').closest('[role="option"]'));
+  await click([...dialog.querySelectorAll("button")].find(button => button.textContent === "Use Selection"));
+  expect((await f("Guidance")).value).toBe("4.5");
+  await click(generateButton());
+  expect(ctx.createImageJob.mock.calls.at(-1)[0].advanced.guidanceScale).toBe(4.5);
  });
  it("disables incompatible controls and restores ordinary settings on OFF",async()=>{
   await render(); await advanced(); await openSettingsTab(TAB["Guidance"]);await act(async()=>setInput(field(container,"Guidance"),"4.5"));

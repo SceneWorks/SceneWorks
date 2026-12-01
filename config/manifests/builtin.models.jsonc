@@ -238,10 +238,14 @@
         "resolution": "1024x1024",
         "steps": 50,
         "guidanceScale": 3,
+        "sampler": "euler",
+        "scheduler": "moss_training_grid",
         "schedulerShift": 5,
         "count": 1
       },
       "limits": {
+        "samplers": ["euler", "er_sde"],
+        "schedulers": ["moss_training_grid", "simple", "beta", "normal", "sgm_uniform"],
         "resolutions": [
           "1024x1024",
           "1152x896",

@@ -263,6 +263,7 @@ fn prepared_preload_requires_exact_frozen_snapshot_for_each_admissible_mode() {
         (MossImageVariant::Sft, "off"),
         (MossImageVariant::Sft, "unmerged_bf16"),
         (MossImageVariant::Sft, "full_fp32"),
+        (MossImageVariant::Sft, "turbo4_fp32"),
     ] {
         // An unrelated empty revision must not become a fallback. No model
         // file is created, and native/backend demand functions remain unreachable.
@@ -293,6 +294,43 @@ fn prepared_preload_requires_exact_frozen_snapshot_for_each_admissible_mode() {
             "no model payload may be staged by a pre-load refusal"
         );
     }
+}
+
+#[test]
+fn turbo4_preparation_binds_the_selected_optional_transformer() {
+    let temp = tempfile::tempdir().unwrap();
+    let hub = temp.path().join("hub");
+    let _env = crate::test_env::EnvVars::set(&[
+        ("HF_HUB_CACHE", hub.to_str().unwrap()),
+        ("HF_HOME", ""),
+        ("HUGGINGFACE_HUB_CACHE", ""),
+    ]);
+    let turbo = hub
+        .join(format!("models--{}", TURBO4_REPO.replace('/', "--")))
+        .join("snapshots")
+        .join(TURBO4_REVISION);
+    std::fs::create_dir_all(&turbo).unwrap();
+    let payload = preload_payload_for_pure_test(MossImageVariant::Sft, "turbo4_fp32");
+    let selected = sceneworks_core::moss_image::selected_components(
+        payload["modelManifestEntry"].as_object().unwrap(),
+        &MossImageOptions {
+            acceleration: MossImageAcceleration::Turbo4Fp32,
+            ..Default::default()
+        },
+    )
+    .unwrap();
+    let spec = super::moss_bind_optional_components(
+        LoadSpec::new(WeightsSource::Dir(temp.path().join("ordinary"))),
+        selected.as_object().unwrap(),
+        &Settings::for_test(temp.path().join("data")),
+        &resolved_request(&payload),
+    )
+    .unwrap();
+    assert!(
+        matches!(spec.components.get(TURBO4_TRANSFORMER_COMPONENT), Some(WeightsSource::Dir(path)) if path == &turbo)
+    );
+    assert!(!spec.components.contains_key(DMD_TRANSFORMER_COMPONENT));
+    assert!(!spec.components.contains_key(DMD_DATASPACE_COMPONENT));
 }
 
 #[test]
@@ -1947,6 +1985,7 @@ fn each_mode_prepares_exactly_its_frozen_execution_assets_and_selected_corruptio
     for variant in [MossImageVariant::Base, MossImageVariant::Sft] {
         for mode in [
             MossImageAcceleration::Off,
+            MossImageAcceleration::Turbo4Fp32,
             MossImageAcceleration::Dmd(MossDmdPrecision::UnmergedBf16),
             MossImageAcceleration::Dmd(MossDmdPrecision::FullFp32),
         ] {
@@ -1988,12 +2027,14 @@ fn each_mode_prepares_exactly_its_frozen_execution_assets_and_selected_corruptio
                     }
                     if a.repository == SFT_REPO {
                         return !a.relative_path.starts_with("transformer/")
-                            || (variant == MossImageVariant::Sft
-                                && mode != MossImageAcceleration::Dmd(MossDmdPrecision::FullFp32));
+                            || (variant == MossImageVariant::Sft && !mode.is_full_fp32());
+                    }
+                    if a.repository == TURBO4_REPO {
+                        return mode == MossImageAcceleration::Turbo4Fp32;
                     }
                     if a.repository == DMD_REPO {
                         return match mode {
-                            MossImageAcceleration::Off => false,
+                            MossImageAcceleration::Off | MossImageAcceleration::Turbo4Fp32 => false,
                             MossImageAcceleration::Dmd(MossDmdPrecision::UnmergedBf16) => [
                                 "lora.safetensors",
                                 "time_embedding.safetensors",

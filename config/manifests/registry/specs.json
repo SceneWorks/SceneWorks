@@ -46488,6 +46488,8 @@
         "count": 1,
         "guidanceScale": 3,
         "resolution": "1024x1024",
+        "sampler": "euler",
+        "scheduler": "moss_training_grid",
         "schedulerShift": 5,
         "steps": 50
       },
@@ -46570,6 +46572,17 @@
           "2048x2048",
           "2560x1536",
           "1536x2560"
+        ],
+        "samplers": [
+          "euler",
+          "er_sde"
+        ],
+        "schedulers": [
+          "moss_training_grid",
+          "simple",
+          "beta",
+          "normal",
+          "sgm_uniform"
         ]
       },
       "loraCompatibility": {

@@ -443,6 +443,7 @@
       "type": "string",
       "enum": [
         "default",
+        "moss_training_grid",
         "normal",
         "simple",
         "karras",

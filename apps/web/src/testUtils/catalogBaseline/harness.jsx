@@ -124,10 +124,11 @@ export async function change(node, value) {
   await settleServerFeedback();
 }
 async function settleServerFeedback() {
-  // Load the same validator as the hook and let act flush the immediate fixture
-  // response. Routine validation no longer renders a user-facing pending status.
+  // Wait for both lazy validator modules so act can flush the immediate fixture
+  // response before a click. Routine validation has no visible pending status.
   await act(async () => {
     await import("../../portableValidation.js");
+    await import("../../portableValidationServer.js");
   });
 }
 export function submissionButton(container, studio) {

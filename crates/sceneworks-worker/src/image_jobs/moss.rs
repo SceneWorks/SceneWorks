@@ -869,6 +869,65 @@ pub(super) trait MossStreamRuntime: Send + Sync {
         crate::generator_cache::GeneratorCacheHandle::global()
     }
 }
+// Component binding is the common preparation stage before frozen-byte sealing.
+fn moss_bind_optional_components(
+    mut spec: LoadSpec,
+    entry: &JsonObject,
+    settings: &Settings,
+    request: &ImageRequest,
+) -> WorkerResult<LoadSpec> {
+    for row in entry
+        .get("downloads")
+        .and_then(Value::as_array)
+        .into_iter()
+        .flatten()
+    {
+        if let Some(id) = row
+            .get("componentId")
+            .and_then(Value::as_str)
+            .filter(|id| sceneworks_core::moss_image::is_runtime_optional_component_id(id))
+        {
+            let source = if request.portable_aux.has_paths() {
+                let path = request
+                    .portable_aux
+                    .path(id)
+                    .map(std::path::Path::to_path_buf)
+                    .ok_or_else(|| {
+                        WorkerError::InvalidPayload(format!(
+                            "portable MOSS component {id} is not bound"
+                        ))
+                    })?;
+                match sceneworks_core::portable_sources::portable_aux_source_shape(
+                    id,
+                    &Value::Object(entry.clone()),
+                ) {
+                    Some(sceneworks_core::portable_sources::PortableAuxSourceShape::File) => {
+                        WeightsSource::File(path)
+                    }
+                    Some(sceneworks_core::portable_sources::PortableAuxSourceShape::Directory) => {
+                        WeightsSource::Dir(path)
+                    }
+                    None => {
+                        return Err(WorkerError::InvalidPayload(format!(
+                            "portable MOSS component {id} has no declared source shape"
+                        )))
+                    }
+                }
+            } else {
+                crate::model_jobs::resolve_optional_component(
+                        &Value::Object(entry.clone()),
+                        id,
+                        settings,
+                    )
+                    .ok_or_else(|| WorkerError::InvalidPayload(format!(
+                        "MOSS component {id} missing; install the selected optional package in Models"
+                    )))?
+            };
+            spec = spec.with_component(id, source);
+        }
+    }
+    Ok(spec)
+}
 pub(super) struct NativeMossStreamRuntime;
 impl MossStreamRuntime for NativeMossStreamRuntime {
     fn prepare(
@@ -905,54 +964,7 @@ impl MossStreamRuntime for NativeMossStreamRuntime {
             mode
         ));
         spec = attach_required_components(spec, variant.provider_id(), entry, settings)?;
-        for row in entry
-            .get("downloads")
-            .and_then(Value::as_array)
-            .into_iter()
-            .flatten()
-        {
-            if let Some(id) = row.get("componentId").and_then(Value::as_str).filter(|id| {
-                id.starts_with("moss-dmd-") || *id == gen_core::moss_image_edit::EDIT_COMPONENT
-            }) {
-                let source = if request.portable_aux.has_paths() {
-                    let path = request
-                        .portable_aux
-                        .path(id)
-                        .map(std::path::Path::to_path_buf)
-                        .ok_or_else(|| {
-                            WorkerError::InvalidPayload(format!(
-                                "portable MOSS component {id} is not bound"
-                            ))
-                        })?;
-                    match sceneworks_core::portable_sources::portable_aux_source_shape(
-                        id,
-                        &Value::Object(entry.clone()),
-                    ) {
-                        Some(sceneworks_core::portable_sources::PortableAuxSourceShape::File) => {
-                            WeightsSource::File(path)
-                        }
-                        Some(
-                            sceneworks_core::portable_sources::PortableAuxSourceShape::Directory,
-                        ) => WeightsSource::Dir(path),
-                        None => {
-                            return Err(WorkerError::InvalidPayload(format!(
-                                "portable MOSS component {id} has no declared source shape"
-                            )))
-                        }
-                    }
-                } else {
-                    crate::model_jobs::resolve_optional_component(
-                        &Value::Object(entry.clone()),
-                        id,
-                        settings,
-                    )
-                    .ok_or_else(|| WorkerError::InvalidPayload(format!(
-                        "MOSS component {id} missing; install the selected optional package in Models"
-                    )))?
-                };
-                spec = spec.with_component(id, source);
-            }
-        }
+        spec = moss_bind_optional_components(spec, entry, settings, request)?;
         let prepared_adapters = resolve_prepared_adapters(request, settings)?;
         spec = spec.with_adapters(prepared_adapters.specs);
         moss_pin_spec_with_adapters(

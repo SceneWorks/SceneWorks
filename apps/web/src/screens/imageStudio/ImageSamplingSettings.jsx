@@ -132,7 +132,7 @@ export function ImageSamplingSettings({
             placeholder={samplingGuidanceDefault == null ? "" : String(samplingGuidanceDefault)}
             step="any"
             type="number"
-            value={mossImage.acceleration === "turbo4_fp32" ? 1 : guidanceOverride}
+            value={mossDmd && mossImage.acceleration === "turbo4_fp32" ? 1 : guidanceOverride}
           />
         </label>
       ) : null}
