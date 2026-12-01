@@ -8,7 +8,8 @@
 //
 // Inputs (the reusable workflow sets them; none of them is a personal value):
 //   H3RM_BACKEND (mlx|cuda), H3RM_SCENEWORKS_SHA, H3RM_INFERENCE_SHA, H3RM_EXPECTED_RUNNER,
-//   H3RM_ASSET_CONFIG (runner-local JSON {asset_root, selection}: the PRIVATE asset location),
+//   H3RM_ASSET_CONFIG (runner-local JSON {asset_root, selection, lora_files}: the PRIVATE asset
+//   location, and `lora_files` = {"<file_key>": "<path>"} naming LoRA files by a non-personal key),
 //   H3RM_REQUEST (JSON options, see normalizeOptions), H3RM_WORK (runner-local run directory: app
 //   state, media, renders, exports, captures — NEVER uploaded), H3RM_EVIDENCE (the uploaded JSON
 //   evidence directory), H3RM_MODEL_LIBRARY, H3RM_INFERENCE_CHECKOUT, H3RM_UPSTREAM_PYTHON,
@@ -27,7 +28,7 @@ import path from "node:path";
 import { fileURLToPath } from "node:url";
 import { promisify } from "node:util";
 import {
-  BACKENDS, COMMUNITY, assertPins, buildCasePlan, buildComfyPlan, faceVerdict, normalizeOptions, parseSelection,
+  BACKENDS, COMMUNITY, FILE_KEY, assertPins, buildCasePlan, buildComfyPlan, faceVerdict, normalizeOptions, parseSelection,
   receiptSkeleton, resolveCaptures, validateDispatch, validatePlan, validateSchema, verdict, verifySelection,
 } from "./h3-refmod-terminal-plan.mjs";
 import { enterMacMetalExecution, metalChildOptions } from "./lib/apple-metal-execution-lock.mjs";
@@ -41,7 +42,11 @@ const PORT = 17962;
 const MEDIA_EXT = /\.(png|jpe?g|gif|webp|mp4|mov|webm|wav|mp3|safetensors)$/i;
 const expandHome = (p) => (p && p.startsWith("~/") ? path.join(os.homedir(), p.slice(2)) : p);
 
-/** Read the runner-local private asset config: {asset_root, selection?}. Never logged. */
+/**
+ * Read the runner-local private asset config: {asset_root, selection?, lora_files?}. Never logged.
+ * `lora_files` maps a short, non-personal key (the request's `lora.file_key`) to a LoRA file on this
+ * runner, so the public request never carries a path.
+ */
 export async function readAssetConfig(file, { readFileImpl = readFile } = {}) {
   assert.ok(file, "H3RM_ASSET_CONFIG is required: the runner-local file naming the private asset copy");
   let raw;
@@ -49,7 +54,16 @@ export async function readAssetConfig(file, { readFileImpl = readFile } = {}) {
   const config = JSON.parse(raw);
   assert.ok(typeof config.asset_root === "string" && config.asset_root, "the private asset config needs asset_root");
   const assetRoot = expandHome(config.asset_root);
-  return { assetRoot, selectionPath: expandHome(config.selection || path.join(assetRoot, "selection.json")) };
+  const loraFiles = {};
+  if (config.lora_files !== undefined) {
+    assert.ok(config.lora_files && typeof config.lora_files === "object" && !Array.isArray(config.lora_files), "the private asset config's lora_files must be an object of {file_key: path}");
+    for (const [key, file] of Object.entries(config.lora_files)) {
+      assert.match(key, FILE_KEY, "each lora_files key must be a short label (letters, digits, _ or -)");
+      assert.ok(typeof file === "string" && file, `lora_files.${key} must name a file`);
+      loraFiles[key] = expandHome(file);
+    }
+  }
+  return { assetRoot, selectionPath: expandHome(config.selection || path.join(assetRoot, "selection.json")), loraFiles };
 }
 
 /** Read and check every input that does not need a model. Shared by preflight and the campaign. */
@@ -58,20 +72,42 @@ export async function loadInputs(env, { readFileImpl = readFile, platform = proc
   const dispatch = { sceneworksSha: env.H3RM_SCENEWORKS_SHA, inferenceSha: env.H3RM_INFERENCE_SHA, backend, expectedRunner: env.H3RM_EXPECTED_RUNNER, runnerName: env.RUNNER_NAME };
   const { pinned } = validateDispatch(dispatch);
   if (env.RUNNER_NAME) assert.equal(platform === "darwin" ? "mlx" : "cuda", backend, `a ${platform} runner cannot run the ${backend} lane`);
-  const { assetRoot, selectionPath } = await readAssetConfig(env.H3RM_ASSET_CONFIG, { readFileImpl });
+  const { assetRoot, selectionPath, loraFiles } = await readAssetConfig(env.H3RM_ASSET_CONFIG, { readFileImpl });
   let raw;
   try { raw = await readFileImpl(selectionPath, "utf8"); } catch (error) { throw new Error(`the selection manifest named by the private asset config is missing (${error.code ?? "unreadable"})`); }
   const selection = parseSelection(JSON.parse(raw));
   const verified = await verifySelection(selection, assetRoot, { read: readFileImpl });
   const request = JSON.parse(env.H3RM_REQUEST || "{}");
   const options = normalizeOptions(request, backend);
-  return { dispatch, pinned, backend, assetRoot, selectionPath, selectionRaw: raw, selection, verified, options, request };
+  const loraFile = options.lora?.file_key ? await readLoraFile(options.lora.file_key, loraFiles, { readFileImpl }) : null;
+  return { dispatch, pinned, backend, assetRoot, selectionPath, selectionRaw: raw, selection, verified, options, request, loraFiles, loraFile };
+}
+
+/**
+ * Resolve `request.lora.file_key` through the private config and check the file without an app:
+ * it exists and is a safetensors file with at least one tensor. Errors name the key, never the path.
+ */
+export async function readLoraFile(key, loraFiles, { readFileImpl = readFile } = {}) {
+  const file = loraFiles?.[key];
+  assert.ok(file, `request.lora.file_key "${key}" is not in this runner's private config: add "lora_files": {"${key}": "<path to the .safetensors>"} to it`);
+  let bytes;
+  try { bytes = await readFileImpl(file); } catch (error) { throw new Error(`the LoRA file lora_files.${key} is missing on this runner (${error.code ?? "unreadable"}): copy it there or fix the private config`); }
+  const tensors = safetensorsTensorCount(bytes);
+  assert.ok(tensors > 0, `the LoRA file lora_files.${key} is not a safetensors file with tensors`);
+  return { key, path: file, sha256: sha256(bytes), bytes: bytes.length, tensors };
+}
+
+function safetensorsTensorCount(buf) {
+  if (!Buffer.isBuffer(buf) || buf.length < 8) return 0;
+  const n = Number(buf.readBigUInt64LE(0));
+  if (n <= 0 || 8 + n > buf.length) return 0;
+  try { return Object.keys(JSON.parse(buf.subarray(8, 8 + n).toString("utf8"))).filter((k) => k !== "__metadata__").length; } catch { return 0; }
 }
 
 /** Values that must never reach the evidence: the asset location and the manifest's real keys. */
 export function privateValues(inputs) {
   const keys = Object.keys(JSON.parse(inputs.selectionRaw).persons ?? {});
-  return [inputs.assetRoot, inputs.selectionPath, ...keys].filter((v) => typeof v === "string" && v.length >= 3);
+  return [inputs.assetRoot, inputs.selectionPath, ...keys, ...Object.values(inputs.loraFiles ?? {})].filter((v) => typeof v === "string" && v.length >= 3);
 }
 
 export async function preflight(env, deps = {}) {
@@ -107,6 +143,8 @@ export async function preflight(env, deps = {}) {
     selection: { manifest_sha256: sha256(Buffer.from(inputs.selectionRaw)), subjects: inputs.selection.subjects, files_verified: inputs.verified },
     plan: planCheck, options: { ...inputs.options, cudaUuid: inputs.options.cudaUuid ? "set" : null }, tools,
     pin_check: env.H3RM_SKIP_PIN_CHECK === "1" ? "skipped (local preflight)" : "passed",
+    // The operator's LoRA file by key and digest; its path and file name stay on the runner.
+    lora_file: inputs.loraFile ? { file_key: inputs.loraFile.key, sha256: inputs.loraFile.sha256, bytes: inputs.loraFile.bytes, tensors: inputs.loraFile.tensors } : null,
     model_execution: false,
   };
   await saveJson(path.join(evidence, "preflight.json"), receipt);
@@ -273,6 +311,93 @@ export class OwnedApp {
   }
 }
 
+// ── adapters the plan renders with, installed into the fresh app before any case ──────────────
+export const LORA_FAMILY = "minimax-h3";
+const canonicalFamily = (f) => String(f ?? "").trim().toLowerCase().replace(/_/g, "-");
+async function catalogRow(app, id) {
+  const rows = await app.must("GET", "/api/v1/loras");
+  return (Array.isArray(rows) ? rows : []).find((row) => row.id === id) ?? null;
+}
+const detailOf = (value) => (typeof value === "string" ? value : value?.detail ?? value?.error ?? JSON.stringify(value)).toString().slice(0, 1500);
+
+/**
+ * Install every adapter the plan uses through the production API, filling `out` as it goes (a
+ * failure leaves what happened in the receipt) and throwing an actionable error before any render:
+ *   lora (file_key) — the Models screen's upload import, family minimax-h3 (detection alone cannot
+ *                     settle a partial kohya H3 LoRA), rendered by the id the app returns;
+ *   lora (id), turbo — a catalog entry: used as is when its weights are in the model library,
+ *                     otherwise fetched by the product's own LoRA download.
+ */
+export async function installAdapters(app, inputs, out = {}, { readFileImpl = readFile } = {}) {
+  const { lora, turbo } = inputs.options;
+  if (lora?.file_key) await importLoraFile(app, inputs.loraFile, (out.lora = {}), readFileImpl);
+  else if (lora?.id) await ensureCatalogLora(app, lora.id, "request.lora.id", (out.lora = {}));
+  if (turbo) await ensureCatalogLora(app, turbo.id, "request.turbo.id", (out.turbo = {}));
+  return out;
+}
+
+async function importLoraFile(app, file, record, readFileImpl) {
+  const key = file.key;
+  Object.assign(record, { source: "file", file_key: key, sha256: file.sha256, bytes: file.bytes, family_requested: LORA_FAMILY, route: "POST /api/v1/loras/import (multipart upload, scope global)", status: "pending" });
+  let bytes;
+  try { bytes = await readFileImpl(file.path); } catch (error) { record.status = "missing"; throw new Error(`the LoRA file lora_files.${key} is no longer readable on this runner (${error.code ?? "unreadable"})`); }
+  assert.equal(sha256(bytes), file.sha256, `the LoRA file lora_files.${key} changed after preflight`);
+  const form = new FormData();
+  // A neutral upload name: the product never sees the operator's file name or folder.
+  form.append("name", `sw6062 ${key}`);
+  form.append("family", LORA_FAMILY);
+  form.append("scope", "global");
+  form.append("file", new Blob([bytes], { type: "application/octet-stream" }), `${key}.safetensors`);
+  const response = await app.call("POST", "/api/v1/loras/import", form);
+  if (response.status < 200 || response.status >= 300) {
+    Object.assign(record, { status: "rejected", http_status: response.status, reason: detailOf(response.value) });
+    throw new Error(`request.lora.file_key "${key}": the product refused the import as a ${LORA_FAMILY} LoRA (HTTP ${response.status}): ${record.reason}`);
+  }
+  record.job_id = response.value?.id ?? null;
+  const done = await app.terminal(record.job_id, 1800);
+  if (done.status !== "completed") {
+    Object.assign(record, { status: "rejected", job_status: done.status, reason: detailOf(done.error ?? done.message ?? "") });
+    throw new Error(`request.lora.file_key "${key}": the import job ${record.job_id} ended ${done.status}: ${record.reason}`);
+  }
+  const id = done.payload?.loraId ?? response.value?.payload?.loraId;
+  const row = id ? await catalogRow(app, id) : null;
+  assert.ok(row, `request.lora.file_key "${key}": the import completed but the LoRA catalog has no entry ${id ?? "(no loraId)"}`);
+  Object.assign(record, { id, family: row.family ?? null, install_state: row.installState ?? null, catalog_sha256: row.sha256 ?? null });
+  assert.equal(row.installState, "installed", `request.lora.file_key "${key}": ${id} is ${row.installState} after the import`);
+  assert.equal(canonicalFamily(row.family), LORA_FAMILY, `request.lora.file_key "${key}": ${id} was installed as family ${row.family}, not ${LORA_FAMILY}`);
+  record.status = "installed";
+}
+
+async function ensureCatalogLora(app, id, label, record) {
+  Object.assign(record, { id, status: "pending" });
+  let row = await catalogRow(app, id);
+  if (!row) {
+    record.status = "absent";
+    throw new Error(`${label} "${id}" is not in the fresh app's LoRA catalog (it has only the builtin LoRAs): name a user LoRA with request.lora.file_key and the private config's lora_files`);
+  }
+  record.family = row.family ?? null;
+  if (row.installState === "installed") return Object.assign(record, { source: "model_library", install_state: "installed", catalog_sha256: row.sha256 ?? null, status: "installed" });
+  Object.assign(record, { source: "product_download", route: `POST /api/v1/loras/${id}/download` });
+  const response = await app.call("POST", `/api/v1/loras/${encodeURIComponent(id)}/download`, { requestedGpu: "auto" });
+  if (response.value?.code === "lora_already_installed") record.source = "model_library";
+  else if (response.status < 200 || response.status >= 300) {
+    Object.assign(record, { status: "failed", http_status: response.status, reason: detailOf(response.value) });
+    throw new Error(`${label} "${id}" is not installed and the product refused its download (HTTP ${response.status}): ${record.reason}`);
+  } else {
+    record.job_id = response.value?.id ?? null;
+    const done = await app.terminal(record.job_id, 3 * 3600);
+    if (done.status !== "completed") {
+      Object.assign(record, { status: "failed", job_status: done.status, reason: detailOf(done.error ?? done.message ?? "") });
+      throw new Error(`${label} "${id}" is not installed and its download job ${record.job_id} ended ${done.status}: ${record.reason}`);
+    }
+  }
+  row = await catalogRow(app, id);
+  Object.assign(record, { install_state: row?.installState ?? null, catalog_sha256: row?.sha256 ?? null });
+  assert.equal(row?.installState, "installed", `${label} "${id}" is ${row?.installState ?? "absent"} after the product's download`);
+  record.status = "installed";
+  return record;
+}
+
 // ── non-personal synthetic media (masks, a short clip, a GIF, a voice-free audio bed) ─────────
 export async function makeSyntheticMedia(dir, run = (cmd, args) => execFile(cmd, args, { maxBuffer: 1 << 24 })) {
   await mkdir(dir, { recursive: true });
@@ -378,6 +503,12 @@ export async function campaign(env, deps = {}) {
     receipt.worker = app.workerId;
     receipt.identity.runner_name = env.RUNNER_NAME ?? null;
     await save();
+    if (!comfy) {
+      // Before any render: the fresh app has no user LoRAs and may lack the builtin adapters' weights.
+      receipt.adapters = {};
+      try { await installAdapters(app, inputs, receipt.adapters, deps); } finally { await save(); }
+      captures.adapters = Object.fromEntries(Object.entries(receipt.adapters).map(([role, a]) => [role, { id: a.id }]));
+    }
     for (const c of plan.cases) {
       const r = record(c.id);
       if (c.required === false) continue;

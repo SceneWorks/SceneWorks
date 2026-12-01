@@ -68,6 +68,7 @@ export const PROMPTS = Object.freeze({
 
 const SHA = /^[0-9a-f]{40}$/;
 const HEX64 = /^[0-9a-f]{64}$/;
+export const FILE_KEY = /^[a-z0-9][a-z0-9_-]{0,63}$/i;
 const UUID = /^GPU-[0-9a-fA-F]{8}(?:-[0-9a-fA-F]{4}){3}-[0-9a-fA-F]{12}$/;
 export const cap = (ref) => ({ $cap: ref });
 export const pseudonym = (index) => `subject_${String.fromCharCode(97 + index)}`;
@@ -126,7 +127,16 @@ export async function verifySelection(selection, root, { read = readFile } = {})
 export function normalizeOptions(request = {}, backend = "mlx") {
   const lora = request.lora ?? null;
   const turbo = request.turbo ?? null;
-  if (lora !== null) assert.ok(typeof lora.id === "string" && lora.id, "request.lora.id must name an installed MiniMax-H3 LoRA");
+  // request.lora names EITHER a catalog id ({id}) OR a LoRA file through the runner's private
+  // config ({file_key}: a label the config's `lora_files` maps to a path). A file is installed into
+  // the fresh app through the production import before any render, and its cases use the id the
+  // app returns (the `adapters.lora.id` capture).
+  if (lora !== null) {
+    const hasId = typeof lora.id === "string" && lora.id !== "", hasFile = typeof lora.file_key === "string" && lora.file_key !== "";
+    assert.ok(hasId !== hasFile, "request.lora needs exactly one of id (an installed MiniMax-H3 LoRA) or file_key (a key of the private config's lora_files)");
+    if (hasFile) assert.match(lora.file_key, FILE_KEY, "request.lora.file_key must be a short label (letters, digits, _ or -), never a path");
+    assert.ok(lora.strength === undefined || typeof lora.strength === "number", "request.lora.strength must be a number");
+  }
   if (turbo !== null) assert.ok(typeof turbo.id === "string" && turbo.id && Number.isInteger(turbo.steps), "request.turbo needs {id, steps}");
   const render = { ...DEFAULT_RENDER, ...(request.render ?? {}) };
   for (const key of ["width", "height", "fps", "steps", "seed"]) assert.ok(Number.isInteger(render[key]) && render[key] > 0, `render.${key} must be a positive integer`);
@@ -147,6 +157,8 @@ const video = (opts, body) => ({
   width: opts.render.width, height: opts.render.height, fps: opts.render.fps, duration: opts.render.duration,
   advanced: { steps: opts.render.steps }, ...body,
 });
+// The LoRA a case renders with: the named catalog id, or the id the app returned for the file.
+const loraRow = (opts) => ({ id: opts.lora.file_key ? cap("adapters.lora.id") : opts.lora.id, strength: opts.lora.strength ?? 1 });
 const refmod = (id, strength = 1, options) => ({ id: cap(id), strength, ...(options ? { options } : {}) });
 const recipe = (name, mode) => ({
   identity: { name, conceptType: "identity" },
@@ -226,13 +238,13 @@ export function buildCasePlan(backend, selection, options) {
   base("at3.base.image-to-video-refmod", { mode: "image_to_video", sourceAssetId: cap(`asset.${a}.heldOut.0`), refModIds: [refmod(A)] });
   base("at3.base.keyframes-refmod", { mode: "first_last_frame", sourceAssetId: cap(`asset.${a}.heldOut.0`), lastFrameAssetId: cap(`asset.${a}.heldOut.1`), refModIds: [refmod(A)] }, { face: "record" });
   base("at3.base.continuation-trim-refmod", { mode: "extend_clip", sourceClipAssetId: cap("asset.media.video"), advanced: { steps: opts.render.steps, motionAnchorFrames: 22, trimOverlap: true }, refModIds: [refmod(A)] });
-  if (opts.lora) base("at3.base.lora-refmod", { loras: [{ id: opts.lora.id, strength: opts.lora.strength ?? 1 }], refModIds: [refmod(A)] });
-  else notRun({ id: "at3.base.lora-refmod", at: "AT3", kind: "render" }, "request.lora", "no installed MiniMax-H3 LoRA was named (request.lora)");
+  if (opts.lora) base("at3.base.lora-refmod", { loras: [loraRow(opts)], refModIds: [refmod(A)] });
+  else notRun({ id: "at3.base.lora-refmod", at: "AT3", kind: "render" }, "request.lora", "no MiniMax-H3 LoRA was named (request.lora: id or file_key)");
   ref("at3.reference.refmods-alone", { refModIds: [refmod(A), refmod(mixed, 0.5)] });
   ref("at3.reference.ref2va-refmod", { referenceAssetIds: [cap(`asset.${a}.heldOut.0`)], sourceClipAssetIds: [cap("asset.media.video")], referenceAudioAssetIds: [cap("asset.media.audio")], refModIds: [refmod(A)] }, { face: "record" });
   ref("at3.reference.audio-refmod-only", { referenceAudioAssetIds: [cap("asset.media.audio")], refModIds: [refmod(A)] });
   if (opts.turbo) ref("at3.reference.turbo-refmod", { loras: [{ id: opts.turbo.id, strength: 1 }], advanced: { steps: opts.turbo.steps }, refModIds: [refmod(A)] });
-  else notRun({ id: "at3.reference.turbo-refmod", at: "AT3", kind: "render" }, "request.turbo", "no installed Ref2VA turbo adapter was named (request.turbo)");
+  else notRun({ id: "at3.reference.turbo-refmod", at: "AT3", kind: "render" }, "request.turbo", "no Ref2VA turbo adapter was named (request.turbo)");
   base("at3.control.zero-strength", { refModIds: [refmod(A, 0)] }, { sameAs: "at3.base.text-only", face: "record" });
   base("at3.control.disabled", {}, { sameAs: "at3.control.zero-strength", face: "record" });
   base("at3.control.fractional", { refModIds: [refmod(A, 0.5)] }, { contrastWith: "at3.base.text-refmod", face: "record" });
@@ -268,10 +280,10 @@ export function buildCasePlan(backend, selection, options) {
   base("at4.sequential.with", { refModIds: [refmod(A)] }, { at: "AT4" });
   base("at4.sequential.without", {}, { at: "AT4", sameAs: "at3.base.text-only", face: "record" });
   const preexisting = { id: "at4.preexisting-ref-lora", at: "AT4", kind: "render", score: [a], face: "record",
-    request: opts.lora ? video(opts, { model: REFERENCE_MODEL, mode: "reference_to_video", referenceAssetIds: [cap(`asset.${a}.heldOut.0`)], loras: [{ id: opts.lora.id, strength: opts.lora.strength ?? 1 }] }) : undefined,
+    request: opts.lora ? video(opts, { model: REFERENCE_MODEL, mode: "reference_to_video", referenceAssetIds: [cap(`asset.${a}.heldOut.0`)], loras: [loraRow(opts)] }) : undefined,
     baselineSha256: opts.preexistingBaseline?.sha256 };
   if (opts.lora && opts.preexistingBaseline) add(preexisting);
-  else notRun(preexisting, opts.lora ? "request.preexisting_baseline" : "request.lora", opts.lora ? "no pre-feature output digest was given to compare against (request.preexisting_baseline)" : "no installed MiniMax-H3 LoRA was named (request.lora)");
+  else notRun(preexisting, opts.lora ? "request.preexisting_baseline" : "request.lora", opts.lora ? "no pre-feature output digest was given to compare against (request.preexisting_baseline)" : "no MiniMax-H3 LoRA was named (request.lora: id or file_key)");
 
   return { planId: PLAN_ID, backend, subjects: [a, b], options: opts, cases };
 }
@@ -307,7 +319,7 @@ export function validatePlan(plan) {
     }
   }
   for (const at of ACCEPTANCE_TESTS) assert.ok(plan.cases.some((c) => c.at === at && c.required !== false), `${at} has no required case`);
-  const setup = new Set(["project", "env", "dataset", "asset", "curve", "oversized"]);
+  const setup = new Set(["project", "env", "dataset", "asset", "curve", "oversized", "adapters"]);
   const seen = new Set();
   const walk = (value, c) => {
     if (Array.isArray(value)) return value.forEach((v) => walk(v, c));

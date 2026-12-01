@@ -11,11 +11,14 @@ name: H3 RefMod terminal campaign (SW-6062)
 # PERSONAL MEDIA. The identity images are the operator's personal photos and this repository is
 # PUBLIC. Their location is NOT an input: each runner that may take a lane carries a private config
 # file (`asset_config`, default MLX `~/.sceneworks/refmod-acceptance.json`, Windows
-# `C:\sw-work\refmod-acceptance.json`: `{"asset_root", "selection"}`), read on the runner and
-# masked. The person keys are pseudonymized to subject_a/subject_b, every image is SHA-256 verified
-# against the selection manifest, and nothing derived from the images leaves the run directory. The
-# uploaded artifact is the JSON evidence directory only; the driver refuses to finish if any media,
-# tensor, real person key or the asset location is in it.
+# `C:\sw-work\refmod-acceptance.json`: `{"asset_root", "selection", "lora_files"}`), read on the
+# runner and masked. `lora_files` maps a short key to a LoRA file on the runner; `request.lora.file_key`
+# names the key, and the driver installs that file into the fresh app through the production LoRA
+# import (family minimax-h3) before any render, recording its sha256 but never its path. The person
+# keys are pseudonymized to subject_a/subject_b, every image is SHA-256 verified against the
+# selection manifest, and nothing derived from the images leaves the run directory. The uploaded
+# artifact is the JSON evidence directory only; the driver refuses to finish if any media, tensor,
+# real person key, the asset location or a LoRA file location is in it.
 on:
   workflow_call:
     inputs:
@@ -41,7 +44,7 @@ on:
         type: string
         default: ''
       request:
-        description: 'Case-plan options JSON: {render, lora, turbo, community_license_acknowledged (default false), cuda_uuid (CUDA, required), preexisting_baseline, thresholds, comfy}'
+        description: 'Case-plan options JSON: {render, lora ({id} or {file_key} from the private config lora_files, strength), turbo ({id, steps}; installed by the product if missing), community_license_acknowledged (default false), cuda_uuid (CUDA, required), preexisting_baseline, thresholds, comfy}'
         required: false
         type: string
         default: '{}'
@@ -144,8 +147,8 @@ jobs:
           const home = (p) => p.startsWith("~/") ? path.join(env.HOME || env.USERPROFILE, p.slice(2)) : p;
           const config = env.ASSET_CONFIG_INPUT || (win ? "C:\\sw-work\\refmod-acceptance.json" : "~/.sceneworks/refmod-acceptance.json");
           // Fails clearly on a runner without the operator's private copy; prints no location.
-          const {assetRoot, selectionPath} = await readAssetConfig(config);
-          for (const value of [assetRoot, selectionPath]) console.log(`::add-mask::${value}`);
+          const {assetRoot, selectionPath, loraFiles} = await readAssetConfig(config);
+          for (const value of [assetRoot, selectionPath, ...Object.values(loraFiles)]) console.log(`::add-mask::${value}`);
           await stat(assetRoot).catch(() => { throw new Error(`the private asset root named by the config is missing on ${env.RUNNER_NAME}`); });
           const library = home(env.LIBRARY_INPUT || (win ? "E:\\huggingface" : "/Volumes/Models/huggingface"));
           const work = home(env.WORK_INPUT || (win ? "C:\\sw-work\\sw6062-refmod-run" : "~/sw6062-refmod-campaign"));
