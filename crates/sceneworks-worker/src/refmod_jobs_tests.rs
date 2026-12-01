@@ -45,7 +45,11 @@ struct Seen {
     frames: Vec<usize>,
     /// Decoded frame sizes per source.
     sizes: Vec<(u32, u32)>,
+    /// The red value of every decoded frame's first pixel, per source.
+    first_pixels: Vec<Vec<u8>>,
     mask: Option<gen_core::refmod::RefModMaskLayout>,
+    /// Each decoded mask's size and first weight.
+    masks: Vec<(u32, u32, f32)>,
     replanned: Result<gen_core::refmod::RefModPlan, String>,
 }
 
@@ -101,6 +105,21 @@ impl RefModEngine for FakeEngine {
             .iter()
             .map(|s| (s.frames()[0].width, s.frames()[0].height))
             .collect();
+        let first_pixels = media
+            .sources
+            .iter()
+            .map(|s| s.frames().iter().map(|frame| frame.pixels[0]).collect())
+            .collect();
+        let masks = match &media.mask {
+            Some(gen_core::refmod::RefModMaskInput::Broadcast(mask)) => {
+                vec![(mask.width, mask.height, mask.values[0])]
+            }
+            Some(gen_core::refmod::RefModMaskInput::PerSource(masks)) => masks
+                .iter()
+                .map(|mask| (mask.width, mask.height, mask.values[0]))
+                .collect(),
+            None => Vec::new(),
+        };
         let mask = media.mask.as_ref().map(|mask| mask.layout());
         let media_for_engine = media.clone();
         let replanned =
@@ -111,7 +130,9 @@ impl RefModEngine for FakeEngine {
             request: request.clone(),
             frames,
             sizes,
+            first_pixels,
             mask,
+            masks,
             replanned,
         });
         let media = media_for_engine;
@@ -557,8 +578,13 @@ fn mixed_inputs_and_a_mask_map_onto_the_planned_extraction_request() {
         .all(|e| e.reason.starts_with("unreadable")));
     // The mask was resolved, fingerprinted and decoded as a broadcast mask.
     let mask = request.mask.as_ref().expect("mask resolved");
-    assert_eq!(mask.images[0].asset_id, "asset_mask");
-    assert_eq!(mask.images[0].sha256.len(), 64);
+    assert_eq!(
+        mask.images[0].origin,
+        sceneworks_core::refmod::RefModMaskOrigin::Asset {
+            asset_id: "asset_mask".to_owned()
+        }
+    );
+    assert_eq!(mask.images[0].sha256.as_deref().map(str::len), Some(64));
     assert_eq!(
         seen.mask,
         Some(gen_core::refmod::RefModMaskLayout::Broadcast)
@@ -596,6 +622,233 @@ fn mixed_inputs_and_a_mask_map_onto_the_planned_extraction_request() {
     );
     assert_eq!(result["recipe"]["mode"], "training");
     assert_eq!(result["recipe"]["multiplier"], 2);
+    // E6: per source, the source frames sampled at load and the plan's decisions over the decoded
+    // media (frame positions, crop, fit, encoded size, masked).
+    let gif = &provenance["sources"][1];
+    assert_eq!(gif["loadFrameIndices"], json!([0, 2]));
+    assert_eq!(
+        gif["plan"]["frameIndices"],
+        json!(replanned.sources[1].frame_indices)
+    );
+    assert_eq!(gif["plan"]["fit"], json!(replanned.sources[1].fit));
+    assert_eq!(gif["plan"]["crop"], json!(replanned.sources[1].crop));
+    assert_eq!(gif["plan"]["pixelWidth"], replanned.sources[1].pixel_width);
+    assert_eq!(
+        gif["plan"]["pixelHeight"],
+        replanned.sources[1].pixel_height
+    );
+    assert_eq!(gif["plan"]["masked"], true);
+    assert_eq!(provenance["sources"][0]["loadFrameIndices"], json!([0]));
+    assert_eq!(
+        provenance["mask"]["images"][0]["origin"]["assetId"],
+        "asset_mask"
+    );
+    assert_eq!(
+        provenance["mask"]["images"][0]["sha256"],
+        json!(request.mask.as_ref().unwrap().images[0].sha256)
+    );
+}
+
+/// SW-6057 / E2: `datasetSubjectMasks` masks each dataset item with its stored subject mask from
+/// the dataset editor; an item without one, an empty mask and a non-dataset source are extracted
+/// unmasked (an all-keep mask), and the masks are fingerprinted into the provenance.
+#[test]
+fn dataset_subject_masks_mask_each_item_and_leave_the_rest_unmasked() {
+    let fixture = fixture();
+    let store = ProjectStore::new(fixture.data.path().to_path_buf(), "test");
+    let dataset = store
+        .create_training_dataset(
+            &fixture.project_id,
+            serde_json::from_value(json!({
+                "name": "Ada set",
+                "items": [{"assetId": "asset_a"}, {"assetId": "asset_b"}, {"assetId": "asset_mask"}],
+            }))
+            .unwrap(),
+        )
+        .unwrap();
+    let project = store.get_project(&fixture.project_id).unwrap();
+    let root = PathBuf::from(&project.path)
+        .join("training/datasets")
+        .join(&dataset.id);
+    std::fs::create_dir_all(root.join("masks")).unwrap();
+    // Item 0: a half-white mask. Item 1: an all-black mask the index marks empty. Item 2: none.
+    let hash = |index: usize| dataset.items[index].content_hash.clone().unwrap();
+    let mut mask = image::GrayImage::new(6, 4);
+    for (x, _, pixel) in mask.enumerate_pixels_mut() {
+        pixel.0 = [if x == 0 { 255 } else { 0 }];
+    }
+    mask.save(root.join(format!("masks/{}.png", hash(0))))
+        .unwrap();
+    image::GrayImage::new(3, 5)
+        .save(root.join(format!("masks/{}.png", hash(1))))
+        .unwrap();
+    std::fs::write(
+        root.join("dataset.sceneworks.subject-masks.json"),
+        serde_json::to_vec(&json!({
+            "schemaVersion": 1,
+            "masks": {
+                hash(0): {"source": "upload", "empty": false, "width": 6, "height": 4,
+                          "updatedAt": "2026-11-30T00:00:00Z"},
+                hash(1): {"source": "auto", "empty": true, "width": 3, "height": 5,
+                          "updatedAt": "2026-11-30T00:00:00Z"},
+            },
+        }))
+        .unwrap(),
+    )
+    .unwrap();
+    let job = job_with(
+        &fixture.project_id,
+        json!([{"kind": "dataset", "datasetId": dataset.id}, {"kind": "asset", "assetId": "asset_b"}]),
+        json!({"mask": {"kind": "datasetSubjectMasks"}}),
+    );
+    let run = run(&fixture, job, Behavior::Succeed, false);
+    run.outcome.unwrap();
+    let seen = run.seen.expect("engine ran");
+    assert_eq!(
+        seen.mask,
+        Some(gen_core::refmod::RefModMaskLayout::PerSource { count: 4 })
+    );
+    // The stored mask decodes to its weights; the others are 1x1 all-keep masks.
+    assert_eq!(seen.masks[0], (6, 4, 1.0));
+    assert_eq!(&seen.masks[1..], &[(1, 1, 1.0), (1, 1, 1.0), (1, 1, 1.0)]);
+    let images = &seen.request.mask.as_ref().unwrap().images;
+    assert_eq!(images[0].sha256.as_deref().map(str::len), Some(64));
+    assert!(images[1..].iter().all(|image| image.sha256.is_none()));
+    let reasons: Vec<String> = images[1..]
+        .iter()
+        .map(|image| match &image.origin {
+            sceneworks_core::refmod::RefModMaskOrigin::Unmasked { reason, .. } => reason.clone(),
+            other => panic!("{other:?}"),
+        })
+        .collect();
+    assert!(reasons[0].contains("empty"), "{reasons:?}");
+    assert!(reasons[1].contains("no subject mask"), "{reasons:?}");
+    assert!(reasons[2].contains("not a dataset item"), "{reasons:?}");
+    let replanned = seen.replanned.expect("the masked media plans");
+    assert!(replanned.sources.iter().all(|source| source.masked));
+    let result = &run
+        .posts
+        .iter()
+        .find(|post| post["status"] == "completed")
+        .expect("completed")["result"];
+    let provenance_mask = &result["provenance"]["mask"];
+    assert_eq!(provenance_mask["spec"]["kind"], "datasetSubjectMasks");
+    assert_eq!(
+        provenance_mask["images"][0]["origin"]["kind"],
+        "datasetSubjectMask"
+    );
+    assert_eq!(
+        provenance_mask["images"][0]["sha256"],
+        json!(images[0].sha256)
+    );
+    assert_eq!(provenance_mask["images"][3]["origin"]["kind"], "unmasked");
+
+    // A request where no source has a subject mask is refused before anything is decoded.
+    let none = job_with(
+        &fixture.project_id,
+        json!([{"kind": "asset", "assetId": "asset_a"}]),
+        json!({"mask": {"kind": "datasetSubjectMasks"}}),
+    );
+    let refused = run_job(&fixture, none);
+    assert!(
+        refused
+            .to_string()
+            .contains("none of the sources has a subject mask"),
+        "{refused}"
+    );
+}
+
+fn run_job(fixture: &Fixture, job: JobSnapshot) -> WorkerError {
+    let outcome = run(fixture, job, Behavior::Succeed, false);
+    assert!(outcome.seen.is_none(), "the engine must not run");
+    outcome.outcome.unwrap_err()
+}
+
+/// SW-6057 review: the planned frame indices of a long video round half to even
+/// (`folder_video_frame_indices`); the decode must keep exactly those source frames. A 118-frame
+/// source kept at 17 frames has a planned index at the exact half 58.5 → 58 (ffmpeg's own `round`
+/// would take 59). Each frame of the lossless fixture carries its index in its red value, so the
+/// decoded frames name the source frames they came from.
+#[test]
+fn a_video_decodes_exactly_its_planned_source_frames() {
+    if !crate::video_jobs::tests::ffmpeg_reachable() {
+        eprintln!("skipping: no ffmpeg on this lane");
+        return;
+    }
+    let fixture = fixture();
+    let store = ProjectStore::new(fixture.data.path().to_path_buf(), "test");
+    let project = store.get_project(&fixture.project_id).unwrap();
+    let frames_dir = tempfile::tempdir().unwrap();
+    for index in 0..118u32 {
+        image::RgbImage::from_pixel(32, 16, image::Rgb([(index * 2) as u8, 0, 0]))
+            .save(frames_dir.path().join(format!("f_{index:03}.png")))
+            .unwrap();
+    }
+    let rel = "assets/videos/refmod/count.mov";
+    let path = PathBuf::from(&project.path).join(rel);
+    std::fs::create_dir_all(path.parent().unwrap()).unwrap();
+    let built =
+        std::process::Command::new(sceneworks_core::media_process::ffmpeg_program("ffmpeg"))
+            .args(["-nostdin", "-y", "-framerate", "24", "-i"])
+            .arg(frames_dir.path().join("f_%03d.png"))
+            .args(["-c:v", "png"])
+            .arg(&path)
+            .output()
+            .unwrap();
+    assert!(
+        built.status.success(),
+        "{}",
+        String::from_utf8_lossy(&built.stderr)
+    );
+    store
+        .persist_generated_asset(
+            &fixture.project_id,
+            "job-src",
+            "asset_count",
+            &json!({
+                "assetId": "asset_count", "mediaPath": rel, "mimeType": "video/quicktime",
+                "displayName": "count.mov", "mode": "text_to_video",
+                "createdAt": "2026-11-30T00:00:00Z", "model": "fixture", "adapter": "fixture",
+                "prompt": "x", "loras": [],
+            }),
+        )
+        .unwrap();
+    let job = job_with(
+        &fixture.project_id,
+        json!([{"kind": "asset", "assetId": "asset_count"}]),
+        json!({"load": {"maxFrames": 17}}),
+    );
+    let run = run(&fixture, job, Behavior::Succeed, false);
+    run.outcome.unwrap();
+    let seen = run.seen.expect("engine ran");
+    let probe = &seen.request.sources[0].probe;
+    // The worker counted the frames exactly (no estimate) and planned 17 of them.
+    assert!(!probe.frames_estimated);
+    assert_eq!(probe.original.frames, 118);
+    let planned = gen_core::refmod::folder_video_frame_indices(118, 17);
+    assert!(
+        planned.contains(&58) && !planned.contains(&59),
+        "{planned:?}"
+    );
+    assert_eq!(probe.frame_indices, planned);
+    let decoded: Vec<usize> = seen.first_pixels[0]
+        .iter()
+        .map(|red| usize::from(*red) / 2)
+        .collect();
+    assert_eq!(
+        decoded, planned,
+        "the decoded frames are the planned source frames"
+    );
+    let result = &run
+        .posts
+        .iter()
+        .find(|post| post["status"] == "completed")
+        .expect("completed")["result"];
+    assert_eq!(
+        result["provenance"]["sources"][0]["loadFrameIndices"],
+        json!(planned)
+    );
+    assert_eq!(result["provenance"]["sources"][0]["framesEstimated"], false);
 }
 
 /// SW-6057: a real video is probed from its container header and decoded through ffmpeg straight

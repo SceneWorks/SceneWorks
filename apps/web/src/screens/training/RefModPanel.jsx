@@ -24,6 +24,9 @@ import {
   REFMOD_SHORT_EDGE,
   completedRefModJobsKey,
   creationBody,
+  loadForApi,
+  previewBody,
+  writtenTags,
   defaultLoadOptions,
   describePlan,
   describePlannedSource,
@@ -156,7 +159,11 @@ export function RefModPanel() {
 
   const draftError = recipeDraftError(draft) || loadDraftError(load);
   const body = useMemo(() => creationBody({ inputs, mask, load, draft }), [inputs, mask, load, draft]);
-  const bodyKey = JSON.stringify(body);
+  // The preview ignores name/description/tags (they cannot change the plan), so typing them does
+  // not re-probe the sources; a preview counts only for the exact request it was computed for.
+  const previewKey = JSON.stringify(previewBody({ inputs, mask, load, draft }));
+  const [previewFor, setPreviewFor] = useState("");
+  const previewFresh = Boolean(preview) && previewFor === previewKey;
   useEffect(() => {
     if (!projectId || !inputs.length || draftError) {
       setPreview(null);
@@ -166,9 +173,10 @@ export function RefModPanel() {
     const controller = new AbortController();
     const timer = setTimeout(() => {
       refModsApi
-        .preview(projectId, token, { method: "POST", body: bodyKey, signal: controller.signal })
+        .preview(projectId, token, { method: "POST", body: previewKey, signal: controller.signal })
         .then((result) => {
           setPreview(result);
+          setPreviewFor(previewKey);
           setPreviewError("");
         })
         .catch((err) => {
@@ -181,7 +189,7 @@ export function RefModPanel() {
       clearTimeout(timer);
       controller.abort();
     };
-  }, [projectId, token, bodyKey, inputs.length, draftError]);
+  }, [projectId, token, previewKey, inputs.length, draftError]);
 
   const refModJobs = useMemo(
     () => jobs.filter((job) => isRefModJob(job) && (!job.projectId || job.projectId === projectId)),
@@ -200,7 +208,7 @@ export function RefModPanel() {
   const [deleting, setDeleting] = useState(new Set());
 
   const ready =
-    Boolean(projectId) && inputs.length > 0 && draft.name.trim() && !draftError && Boolean(preview) && !previewError;
+    Boolean(projectId) && inputs.length > 0 && draft.name.trim() && !draftError && previewFresh && !previewError;
 
   function update(field, value) {
     setDraft((current) => ({ ...current, [field]: value }));
@@ -248,7 +256,7 @@ export function RefModPanel() {
       return;
     }
     const selected = presets.find((item) => item.id === presetId);
-    const payload = JSON.stringify({ name, recipe: recipeForApi(draft), load });
+    const payload = JSON.stringify({ name, recipe: recipeForApi(draft), load: loadForApi(load) });
     try {
       const saved =
         asNew || !selected || selected.builtin
@@ -327,7 +335,8 @@ export function RefModPanel() {
   const training = draft.mode === "training";
   const concept = concepts.find((item) => item.id === draft.conceptType);
   const selectedPreset = presets.find((item) => item.id === presetId);
-  const plan = preview?.plan;
+  const plan = previewFresh ? preview.plan : null;
+  const tagsWritten = writtenTags(plan, draft);
   const plannedByInput = useMemo(
     () => new Map((plan?.sources ?? []).map((source) => [source.label + source.inputIndex, source])),
     [plan],
@@ -389,7 +398,7 @@ export function RefModPanel() {
                 setDatasetChoice("");
               }} type="button">Add dataset</button>
               <label>
-                Project folder
+                Project folder (under assets/ or training/datasets/)
                 <input onChange={(event) => setFolderPath(event.target.value)} placeholder="assets/uploads/my-refs" value={folderPath} />
               </label>
               <button className="secondary-action" disabled={!folderPath.trim()} onClick={() => {
@@ -427,6 +436,7 @@ export function RefModPanel() {
                 <option value="none">No mask</option>
                 <option value="broadcast">One mask for every source</option>
                 <option value="perSource">One mask per source (in order)</option>
+                <option value="datasetSubjectMasks">Each dataset item&apos;s subject mask</option>
               </select>
             </label>
             {mask.kind === "broadcast" ? (
@@ -596,7 +606,10 @@ export function RefModPanel() {
             </p>
             {plan ? (
               <>
-                {plan.tags?.length ? <p className="training-field-hint">Tags written: {plan.tags.join(" · ")}</p> : null}
+                {tagsWritten.length ? <p className="training-field-hint">Tags written: {tagsWritten.join(" · ")}</p> : null}
+                {(preview.maskWarnings ?? []).map((warning) => (
+                  <p className="inline-warning" key={warning}>{warning}</p>
+                ))}
                 {preview.framesEstimated ? (
                   <p className="training-field-hint">Video frame counts are read from the container header; the saved RefMod records the exact count.</p>
                 ) : null}

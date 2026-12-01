@@ -20,6 +20,7 @@
 use super::probe::{RefModEntryProbe, RefModProbe};
 use super::RefModError;
 use crate::project_store::{ProjectStore, ProjectStoreError};
+pub use crate::training_subject_masks::SubjectMaskLookup;
 use gen_core::refmod::{
     plan_extraction, plan_folder, RefModEncoderGeometry, RefModFolderEntry, RefModFolderOptions,
     RefModFolderSkipReason, RefModGifFrames, RefModMaskLayout, RefModPlan, RefModPlanInput,
@@ -48,33 +49,51 @@ pub enum RefModInput {
     Folder { path: String },
 }
 
-/// The subject mask(s): one image broadcast to every source, or one image per included source in
-/// source order (upstream `nodes:1356-1364`). White keeps, black suppresses toward a blurred copy.
+/// The subject mask(s): one image broadcast to every source, one image per included source in
+/// source order (upstream `nodes:1356-1364`), or each dataset item's own subject mask from the
+/// dataset editor. White keeps, black suppresses toward a blurred copy.
+///
+/// `datasetSubjectMasks` is a per-source layout built from the dataset: each readable dataset item
+/// with a stored, non-empty subject mask (`<dataset>/masks/<content hash>.png`) is masked by it. A
+/// source with no such mask — a dataset item the editor has not masked, one whose mask is all black
+/// (no subject found), or a source that is not a dataset item — is extracted **unmasked** (an
+/// all-keep mask, which the engine's blend leaves unchanged), and the preview warns about each one.
+/// A request where no source has a mask is refused: it would silently be an unmasked extraction.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(tag = "kind", rename_all = "camelCase", deny_unknown_fields)]
 pub enum RefModMaskSpec {
     #[serde(rename_all = "camelCase")]
-    Broadcast { asset_id: String },
+    Broadcast {
+        asset_id: String,
+    },
     #[serde(rename_all = "camelCase")]
-    PerSource { asset_ids: Vec<String> },
+    PerSource {
+        asset_ids: Vec<String>,
+    },
+    DatasetSubjectMasks {},
 }
 
 impl RefModMaskSpec {
-    /// The engine plan's mask layout.
-    pub fn layout(&self) -> RefModMaskLayout {
+    /// The engine plan's mask layout, given the number of masks resolved for the readable sources
+    /// (only `datasetSubjectMasks` depends on it: one per readable source).
+    pub fn layout(&self, resolved_masks: usize) -> RefModMaskLayout {
         match self {
             Self::Broadcast { .. } => RefModMaskLayout::Broadcast,
             Self::PerSource { asset_ids } => RefModMaskLayout::PerSource {
                 count: asset_ids.len(),
             },
+            Self::DatasetSubjectMasks {} => RefModMaskLayout::PerSource {
+                count: resolved_masks,
+            },
         }
     }
 
-    /// The mask asset ids, in order.
+    /// The mask asset ids, in order (none for dataset subject masks).
     pub fn asset_ids(&self) -> Vec<&str> {
         match self {
             Self::Broadcast { asset_id } => vec![asset_id.as_str()],
             Self::PerSource { asset_ids } => asset_ids.iter().map(String::as_str).collect(),
+            Self::DatasetSubjectMasks {} => Vec::new(),
         }
     }
 }
@@ -137,7 +156,11 @@ impl RefModSourcesSpec {
                 }
             }
         }
-        if let Some(mask) = &self.mask {
+        if let Some(mask) = self
+            .mask
+            .as_ref()
+            .filter(|mask| !matches!(mask, RefModMaskSpec::DatasetSubjectMasks {}))
+        {
             let ids = mask.asset_ids();
             if ids.is_empty() || ids.len() > REFMOD_MAX_SOURCES {
                 return Err(RefModError::new(
@@ -254,6 +277,8 @@ pub struct RefModResolvedSource {
     /// Upstream's folder loader downscales stills to `maxEdge` as it loads them; project assets
     /// and dataset items are upstream image slots and keep their size.
     pub still_downscale: bool,
+    /// A dataset item's stored subject mask (`None` for a source that is not a dataset item).
+    pub subject_mask: Option<SubjectMaskLookup>,
 }
 
 /// One expanded source, in extraction order.
@@ -378,6 +403,7 @@ pub fn resolve_refmod_inputs(
                         path,
                         format,
                         still_downscale: false,
+                        subject_mask: None,
                     }),
                     Err(reason) => RefModResolvedEntry::Unreadable {
                         input_index,
@@ -422,6 +448,7 @@ pub fn resolve_refmod_inputs(
                                     path,
                                     format,
                                     still_downscale: false,
+                                    subject_mask: Some(item.subject_mask.clone()),
                                 }),
                                 None => RefModResolvedEntry::Unreadable {
                                     input_index,
@@ -492,6 +519,7 @@ pub fn resolve_refmod_inputs(
                                 path: file.path,
                                 format,
                                 still_downscale: true,
+                                subject_mask: None,
                             }),
                             Err(error) => RefModResolvedEntry::Unreadable {
                                 input_index,
@@ -516,19 +544,69 @@ pub fn resolve_refmod_inputs(
     Ok(resolution)
 }
 
-/// One resolved mask image.
+/// Where one mask comes from.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(tag = "kind", rename_all = "camelCase")]
+pub enum RefModMaskOrigin {
+    /// A library image.
+    #[serde(rename_all = "camelCase")]
+    Asset { asset_id: String },
+    /// A dataset item's subject mask from the dataset editor.
+    #[serde(rename_all = "camelCase")]
+    DatasetSubjectMask {
+        dataset_id: String,
+        item_id: String,
+        /// The source's label, so the mask names what it masks.
+        source: String,
+    },
+    /// No mask for this source: it is extracted unmasked (an all-keep mask), for `reason`.
+    #[serde(rename_all = "camelCase")]
+    Unmasked { source: String, reason: String },
+}
+
+/// One resolved mask.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize)]
 #[serde(rename_all = "camelCase")]
 pub struct RefModResolvedMask {
-    pub asset_id: String,
+    pub origin: RefModMaskOrigin,
+    /// The mask image (`None` for an unmasked source).
     #[serde(skip)]
-    pub path: PathBuf,
+    pub path: Option<PathBuf>,
     pub width: u32,
     pub height: u32,
 }
 
+impl RefModResolvedMask {
+    /// The warning a preview shows for a source this mask leaves unmasked.
+    pub fn warning(&self) -> Option<String> {
+        match &self.origin {
+            RefModMaskOrigin::Unmasked { source, reason } => {
+                Some(format!("{source} is extracted unmasked: {reason}"))
+            }
+            _ => None,
+        }
+    }
+}
+
+fn mask_image_size(path: &std::path::Path) -> Result<(u32, u32), String> {
+    let size = imagesize::size(path).map_err(|error| format!("not a readable image: {error}"))?;
+    let width = u32::try_from(size.width).unwrap_or(u32::MAX);
+    let height = u32::try_from(size.height).unwrap_or(u32::MAX);
+    if width == 0
+        || height == 0
+        || width > REFMOD_MAX_SOURCE_EDGE
+        || height > REFMOD_MAX_SOURCE_EDGE
+    {
+        return Err(format!(
+            "{width}x{height} is outside 1..={REFMOD_MAX_SOURCE_EDGE} px per side"
+        ));
+    }
+    Ok((width, height))
+}
+
 /// Resolve every mask asset to a confined still whose header is readable. A mask that cannot be
-/// read is an error, never a silent unmasked extraction.
+/// read is an error, never a silent unmasked extraction. `datasetSubjectMasks` resolves nothing
+/// here; its masks follow the probed sources ([`resolve_dataset_subject_masks`]).
 pub fn resolve_refmod_masks(
     store: &ProjectStore,
     project_id: &str,
@@ -559,27 +637,107 @@ pub fn resolve_refmod_masks(
             .project_file(project_id, relative)
             .map_err(|error| refuse(store_message(error)))?
             .path;
-        let size = imagesize::size(&path)
-            .map_err(|error| refuse(format!("not a readable image: {error}")))?;
-        let width = u32::try_from(size.width).unwrap_or(u32::MAX);
-        let height = u32::try_from(size.height).unwrap_or(u32::MAX);
-        if width == 0
-            || height == 0
-            || width > REFMOD_MAX_SOURCE_EDGE
-            || height > REFMOD_MAX_SOURCE_EDGE
-        {
-            return Err(refuse(format!(
-                "{width}x{height} is outside 1..={REFMOD_MAX_SOURCE_EDGE} px per side"
-            )));
-        }
+        let (width, height) = mask_image_size(&path).map_err(refuse)?;
         masks.push(RefModResolvedMask {
-            asset_id: asset_id.to_owned(),
-            path,
+            origin: RefModMaskOrigin::Asset {
+                asset_id: asset_id.to_owned(),
+            },
+            path: Some(path),
             width,
             height,
         });
     }
     Ok(masks)
+}
+
+/// The per-source masks of `datasetSubjectMasks`, one per readable (probed) source in order: a
+/// dataset item's stored, non-empty subject mask, else an unmasked entry with the reason. Refused
+/// when no source has a mask.
+pub fn resolve_dataset_subject_masks(
+    resolution: &RefModResolution,
+    probes: &[RefModEntryProbe],
+) -> Result<Vec<RefModResolvedMask>, RefModError> {
+    let mut masks = Vec::new();
+    for (entry, probe) in resolution.entries.iter().zip(probes) {
+        let (RefModResolvedEntry::Source(source), RefModEntryProbe::Probed(_)) = (entry, probe)
+        else {
+            continue;
+        };
+        let unmasked = |reason: &str| RefModResolvedMask {
+            origin: RefModMaskOrigin::Unmasked {
+                source: source.label.clone(),
+                reason: reason.to_owned(),
+            },
+            path: None,
+            width: 1,
+            height: 1,
+        };
+        let mask = match (&source.origin, &source.subject_mask) {
+            (
+                RefModSourceOrigin::DatasetItem {
+                    dataset_id,
+                    item_id,
+                    ..
+                },
+                Some(SubjectMaskLookup::Present(path)),
+            ) => {
+                let (width, height) = mask_image_size(path).map_err(|detail| {
+                    RefModError::new(
+                        MASK_FIELD,
+                        format!("the subject mask of {}: {detail}", source.label),
+                    )
+                })?;
+                RefModResolvedMask {
+                    origin: RefModMaskOrigin::DatasetSubjectMask {
+                        dataset_id: dataset_id.clone(),
+                        item_id: item_id.clone(),
+                        source: source.label.clone(),
+                    },
+                    path: Some(path.clone()),
+                    width,
+                    height,
+                }
+            }
+            (_, Some(SubjectMaskLookup::Empty)) => {
+                unmasked("its subject mask is empty (no subject was found)")
+            }
+            (_, Some(_)) => {
+                unmasked("the dataset item has no subject mask — generate or upload one in the dataset editor")
+            }
+            (_, None) => unmasked("it is not a dataset item"),
+        };
+        masks.push(mask);
+    }
+    if !masks.is_empty() && masks.iter().all(|mask| mask.path.is_none()) {
+        return Err(RefModError::new(
+            MASK_FIELD,
+            "datasetSubjectMasks: none of the sources has a subject mask — generate masks in the \
+             dataset editor, or extract without a mask",
+        ));
+    }
+    Ok(masks)
+}
+
+/// Every mask of a request: the asset masks already resolved, or the dataset subject masks for the
+/// probed sources; with the engine plan's layout.
+pub fn refmod_masks_for_plan(
+    spec: Option<&RefModMaskSpec>,
+    asset_masks: Vec<RefModResolvedMask>,
+    resolution: &RefModResolution,
+    probes: &[RefModEntryProbe],
+) -> Result<(Vec<RefModResolvedMask>, RefModMaskLayout), RefModError> {
+    match spec {
+        None => Ok((Vec::new(), RefModMaskLayout::None)),
+        Some(RefModMaskSpec::DatasetSubjectMasks {}) => {
+            let masks = resolve_dataset_subject_masks(resolution, probes)?;
+            let layout = (RefModMaskSpec::DatasetSubjectMasks {}).layout(masks.len());
+            Ok((masks, layout))
+        }
+        Some(spec) => {
+            let layout = spec.layout(asset_masks.len());
+            Ok((asset_masks, layout))
+        }
+    }
 }
 
 /// The engine plan's ordered inputs: each probed source's load-capped geometry, or the reason it is

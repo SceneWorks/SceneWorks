@@ -36,8 +36,9 @@ pub use engine::{
     RefModExtractRequest, RefModExtractSource, RefModExtraction, RefModKind, RefModVaeIdentity,
 };
 pub use probe::{
-    probe_refmod_entries, probe_refmod_source, RefModEntryProbe, RefModMediaGeometry, RefModProbe,
-    RefModProbeError,
+    count_video_frames, multi_frame_probe, probe_refmod_entries, probe_refmod_source,
+    RefModEntryProbe, RefModMediaGeometry, RefModProbe, RefModProbeAbort, RefModProbeError,
+    RefModProbeOptions,
 };
 pub use publish::{
     discard_refmod_artifact, load_refmod_artifact, publish_refmod_artifact, purge_refmod_tombstone,
@@ -55,10 +56,10 @@ pub use sceneworks_options::ref_mods::{
     ref_mod_selections_error, RefModSelection, DEFAULT_REF_MOD_STRENGTH, MAX_VIDEO_REF_MODS,
 };
 pub use sources::{
-    plan_refmod, plan_refmod_inputs, resolve_refmod_inputs, resolve_refmod_masks, RefModInput,
-    RefModMaskSpec, RefModResolution, RefModResolvedEntry, RefModResolvedMask,
-    RefModResolvedSource, RefModSkippedEntry, RefModSourceFormat, RefModSourceOrigin,
-    RefModSourcesSpec,
+    plan_refmod, plan_refmod_inputs, refmod_masks_for_plan, resolve_dataset_subject_masks,
+    resolve_refmod_inputs, resolve_refmod_masks, RefModInput, RefModMaskOrigin, RefModMaskSpec,
+    RefModResolution, RefModResolvedEntry, RefModResolvedMask, RefModResolvedSource,
+    RefModSkippedEntry, RefModSourceFormat, RefModSourceOrigin, RefModSourcesSpec,
 };
 
 use serde_json::Value;

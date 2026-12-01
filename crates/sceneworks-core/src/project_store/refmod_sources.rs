@@ -22,6 +22,33 @@ pub struct TrainingDatasetItemFile {
     pub display_name: String,
     pub asset_id: Option<String>,
     pub path: Result<PathBuf, String>,
+    /// The item's stored subject mask from the dataset editor (an all-black mask is `Empty`).
+    pub subject_mask: crate::training_subject_masks::SubjectMaskLookup,
+}
+
+/// An item's subject mask: the stored file for its current content hash, `Empty` when the index
+/// marks it all black (no subject found), else `Missing`.
+fn subject_mask(
+    root: &Path,
+    index: &crate::training_subject_masks::DatasetSubjectMasks,
+    item: &crate::training::TrainingDatasetItem,
+) -> crate::training_subject_masks::SubjectMaskLookup {
+    use crate::training_subject_masks::{resolve_subject_mask_path, SubjectMaskLookup};
+    match resolve_subject_mask_path(root, item) {
+        None => SubjectMaskLookup::Missing,
+        Some(path) => {
+            let empty = item
+                .content_hash
+                .as_deref()
+                .and_then(|hash| index.masks.get(hash))
+                .is_some_and(|record| record.empty);
+            if empty {
+                SubjectMaskLookup::Empty
+            } else {
+                SubjectMaskLookup::Present(path)
+            }
+        }
+    }
 }
 
 impl ProjectStore {
@@ -39,6 +66,8 @@ impl ProjectStore {
         let project_path = self.find_project_path(project_id)?;
         let dataset =
             TrainingDatasetStore::new(project_path.clone()).get_dataset(project_id, dataset_id)?;
+        let root = crate::training_store::dataset_root(&project_path, dataset_id);
+        let index = crate::training_subject_masks::read_subject_mask_index_at(&root)?;
         Ok(dataset
             .items
             .iter()
@@ -52,6 +81,7 @@ impl ProjectStore {
                 asset_id: item.asset_id.clone(),
                 path: crate::training_store::dataset_item_path(&project_path, &dataset, item)
                     .map_err(|error| error.to_string()),
+                subject_mask: subject_mask(&root, &index, item),
             })
             .collect())
     }
@@ -80,7 +110,7 @@ impl ProjectStore {
         let parts: Vec<&str> = relative.split(['/', '\\']).collect();
         if !matches!(
             parts.as_slice(),
-            ["assets", _, ..] | ["training", "datasets" | "uploads", _, ..]
+            ["assets", _, ..] | ["training", "datasets", _, ..]
         ) {
             return Err(ProjectStoreError::BadRequest(format!(
                 "Folder '{relative}' is outside the project's media folders; choose a folder under \

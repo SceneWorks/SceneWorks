@@ -8,7 +8,7 @@
 //! inference VAE-only extractor provider for `ref_mod_create`.
 
 use super::probe::RefModProbe;
-use super::sources::{RefModMaskSpec, RefModSourceFormat, RefModSourceOrigin};
+use super::sources::{RefModMaskOrigin, RefModMaskSpec, RefModSourceFormat, RefModSourceOrigin};
 use super::RefModRecipe;
 use serde::{Deserialize, Serialize};
 use std::fmt;
@@ -79,14 +79,16 @@ pub struct RefModExtractSource {
     pub probe: RefModProbe,
 }
 
-/// One resolved, fingerprinted subject mask image.
+/// One resolved, fingerprinted subject mask: a library image, a dataset item's subject mask, or no
+/// mask for that source (`path` and `sha256` absent: an all-keep mask).
 #[derive(Debug, Clone, PartialEq, Eq, Serialize)]
 #[serde(rename_all = "camelCase")]
 pub struct RefModExtractMaskImage {
-    pub asset_id: String,
+    pub origin: RefModMaskOrigin,
     #[serde(skip)]
-    pub path: PathBuf,
-    pub sha256: String,
+    pub path: Option<PathBuf>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub sha256: Option<String>,
     pub width: u32,
     pub height: u32,
 }

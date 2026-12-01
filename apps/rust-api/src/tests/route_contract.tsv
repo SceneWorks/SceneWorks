@@ -304,6 +304,8 @@ HEAD	/api/v1/ref-mod-options	token
 GET	/api/v1/ref-mod-presets	token
 HEAD	/api/v1/ref-mod-presets	token
 POST	/api/v1/ref-mod-presets	token
+GET	/api/v1/ref-mod-presets/:preset_id	token
+HEAD	/api/v1/ref-mod-presets/:preset_id	token
 PATCH	/api/v1/ref-mod-presets/:preset_id	token
 DELETE	/api/v1/ref-mod-presets/:preset_id	token
 GET	/api/v1/styles	token

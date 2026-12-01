@@ -221,6 +221,7 @@ export function inputForApi(input) {
 export function maskForApi(mask) {
   if (mask?.kind === "broadcast" && mask.assetId) return { kind: "broadcast", assetId: mask.assetId };
   if (mask?.kind === "perSource" && mask.assetIds?.length) return { kind: "perSource", assetIds: mask.assetIds };
+  if (mask?.kind === "datasetSubjectMasks") return { kind: "datasetSubjectMasks" };
   return undefined;
 }
 
@@ -230,6 +231,18 @@ export function creationBody({ inputs, mask, load, draft }) {
   const apiMask = maskForApi(mask);
   if (apiMask) body.mask = apiMask;
   return body;
+}
+
+// The preview request: the creation body without the text fields that cannot change the plan (name,
+// description, SceneWorks tags), so typing them does not re-probe every source. The plan's written
+// tags are then the auto tags; the form appends the typed tags (`writtenTags`).
+export function previewBody({ inputs, mask, load, draft }) {
+  return creationBody({ inputs, mask, load, draft: { ...draft, name: "", description: "", tags: "" } });
+}
+
+// The tags the RefMod will carry: the plan's auto tags, then the typed SceneWorks tags.
+export function writtenTags(plan, draft) {
+  return [...(plan?.tags ?? []), ...recipeForApi(draft).tags];
 }
 
 // One line describing the server's plan.

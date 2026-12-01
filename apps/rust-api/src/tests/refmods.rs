@@ -386,7 +386,7 @@ async fn preview_reports_mixed_media_exclusions_and_frame_decisions() {
         .map(|s| s["name"].as_str().unwrap())
         .collect();
     assert_eq!(skipped, ["nested", "readme.txt"]);
-    assert_eq!(body["masks"][0]["assetId"], "mask_m");
+    assert_eq!(body["masks"][0]["origin"]["assetId"], "mask_m");
     // The plan: exclusions with reasons, a shared encode canvas, sampled video frames, tokens.
     let plan = &body["plan"];
     assert_eq!(plan["excluded"].as_array().unwrap().len(), 3);
@@ -441,6 +441,10 @@ async fn preview_and_create_refuse_out_of_contract_requests_with_actionable_erro
         (
             json!({"inputs": [{"kind": "folder", "path": "films"}], "recipe": {"name": "x"}}),
             "media folders",
+        ),
+        (
+            json!({"inputs": [{"kind": "folder", "path": "training/uploads/x"}], "recipe": {"name": "x"}}),
+            "assets/ or training/datasets/",
         ),
         (
             json!({"inputs": [{"kind": "dataset", "datasetId": "ds_missing"}], "recipe": {"name": "x"}}),
@@ -597,6 +601,57 @@ async fn a_training_dataset_is_a_source_in_dataset_order() {
     assert_eq!(sources[0]["origin"]["datasetId"], dataset_id);
     assert_eq!(sources[0]["origin"]["assetId"], "img_b");
     assert_eq!(body["plan"]["stackedFrames"], 2);
+
+    // Dataset subject masks: with no mask stored anywhere the request is refused.
+    let masked_body = json!({
+        "inputs": [{"kind": "dataset", "datasetId": dataset_id}, asset("img_a")],
+        "mask": {"kind": "datasetSubjectMasks"},
+        "recipe": {"name": "Ada"},
+    });
+    let (status, error) = preview(&fixture, masked_body.clone()).await;
+    assert_eq!(status, StatusCode::BAD_REQUEST, "{error}");
+    assert!(error["detail"]
+        .as_str()
+        .unwrap()
+        .contains("none of the sources has a subject mask"));
+    // A stored subject mask (keyed by the item's content hash) masks the dataset items; the
+    // non-dataset source is extracted unmasked and the preview says so.
+    let hash = dataset["items"][0]["contentHash"]
+        .as_str()
+        .unwrap()
+        .to_owned();
+    let project = fixture
+        .state
+        .project_store
+        .get_project(&fixture.project_id)
+        .unwrap();
+    let masks = std::path::PathBuf::from(&project.path)
+        .join("training/datasets")
+        .join(dataset_id)
+        .join("masks");
+    std::fs::create_dir_all(&masks).unwrap();
+    std::fs::write(masks.join(format!("{hash}.png")), png_16x8()).unwrap();
+    let (status, body) = preview(&fixture, masked_body).await;
+    assert_eq!(status, StatusCode::OK, "{body}");
+    assert_eq!(
+        body["plan"]["mask"],
+        json!({"kind": "perSource", "count": 3})
+    );
+    let origins: Vec<&str> = body["masks"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|mask| mask["origin"]["kind"].as_str().unwrap())
+        .collect();
+    // Both dataset items share the fixture's bytes, so both carry the mask.
+    assert_eq!(
+        origins,
+        ["datasetSubjectMask", "datasetSubjectMask", "unmasked"]
+    );
+    assert_eq!(
+        body["maskWarnings"],
+        json!(["a.png is extracted unmasked: it is not a dataset item"])
+    );
 }
 
 /// AC3: creation presets round-trip every effective option; built-ins are the engine's presets and
@@ -692,6 +747,25 @@ async fn presets_round_trip_every_option_and_options_come_from_the_engine() {
     assert_eq!(stored["recipe"], recipe);
     assert_eq!(stored["load"], load);
     assert_eq!(stored["builtin"], false);
+    // One preset by id (built-in or saved), as MCP's get_ref_mod_preset reads it.
+    let (status, one) = request(
+        fixture.app.clone(),
+        "GET",
+        &format!("/api/v1/ref-mod-presets/{id}"),
+        Value::Null,
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK);
+    assert_eq!(one, stored);
+    let (status, builtin) = request(
+        fixture.app.clone(),
+        "GET",
+        "/api/v1/ref-mod-presets/builtin_refined",
+        Value::Null,
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK);
+    assert_eq!(builtin["recipe"]["refineSteps"], 500);
     // The saved recipe queues exactly as stored (plus the RefMod name).
     let mut named = recipe.clone();
     named["name"] = json!("Walker");

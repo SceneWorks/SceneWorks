@@ -4,12 +4,18 @@
 //!
 //! * **Stills** read their size from the file header.
 //! * **GIFs** taken as stills (`gifFrames: first`, upstream's folder loader) read their header; taken
-//!   as videos (`gifFrames: all`) count their frames and delays by streaming the decoder, one frame
-//!   at a time.
+//!   as videos (`gifFrames: all`) count their frames and delays from the GIF block structure (image
+//!   descriptors and graphic-control extensions) without decoding a pixel, bounded in file size and
+//!   frame count and polling the cancel flag.
 //! * **Videos** read width, height, rotation, duration and frame rate from the container header
-//!   that `ffmpeg -i` prints (the desktop bundle ships no `ffprobe`). The frame count is
-//!   `round(duration × rate)` — a header estimate, as upstream's `CAP_PROP_FRAME_COUNT` is — so the
-//!   plan marks it estimated and the worker plans again from the frames it actually decoded.
+//!   that `ffmpeg -i` prints (the desktop bundle ships no `ffprobe`). The preview's frame count is
+//!   `round(duration × rate)` — a header estimate, as upstream's `CAP_PROP_FRAME_COUNT` is — and is
+//!   marked estimated. With [`RefModProbeOptions::exact_video_frames`] (the worker) the count is
+//!   exact instead: ffmpeg stream-copies the video packets to a null muxer (no decode) and the
+//!   packet count is the frame count the decode will see, so the planned frame indices are the
+//!   frames that are decoded.
+//!
+//! Every ffmpeg run is bounded by a timeout and stops when the caller's cancel flag trips.
 //!
 //! Load caps follow upstream's loader (`common.load_image_file`, `common.load_video_file`): a video
 //! or animated GIF keeps `folder_video_frame_indices(total, maxFrames)` frames at
@@ -24,19 +30,27 @@ use gen_core::refmod::{
     folder_image_size, folder_video_frame_indices, RefModFolderOptions, RefModMediaKind,
     RefModSourceInfo, REFMOD_MAX_SOURCE_EDGE,
 };
-use serde::Serialize;
+use gen_core::CancelFlag;
+use serde::{Deserialize, Serialize};
+use std::io::Read;
 use std::path::Path;
 use std::time::Duration;
 
 /// The longest a header probe may run.
 const VIDEO_PROBE_TIMEOUT: Duration = Duration::from_secs(60);
+/// The longest an exact packet count (stream copy, no decode) may run.
+const VIDEO_COUNT_TIMEOUT: Duration = Duration::from_secs(300);
+/// How often a running probe polls the cancel flag.
+const CANCEL_POLL: Duration = Duration::from_millis(100);
 /// Frames counted in an animated GIF before it is refused as unbounded.
 const MAX_GIF_FRAMES_COUNTED: usize = 100_000;
+/// The largest GIF whose block structure is walked.
+const MAX_GIF_BYTES: u64 = 1 << 30;
 /// Browsers' delay for a GIF frame that declares none (10 fps).
 const GIF_DEFAULT_FPS: f32 = 10.0;
 
 /// A source's geometry as stored.
-#[derive(Debug, Clone, Copy, PartialEq, Serialize)]
+#[derive(Debug, Clone, Copy, PartialEq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct RefModMediaGeometry {
     pub width: u32,
@@ -46,7 +60,7 @@ pub struct RefModMediaGeometry {
 }
 
 /// A probed source: as stored, the load decisions, and what the engine plans from.
-#[derive(Debug, Clone, PartialEq, Serialize)]
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct RefModProbe {
     pub original: RefModMediaGeometry,
@@ -68,6 +82,39 @@ pub enum RefModProbeError {
     Unreadable(String),
     /// Readable but outside a bound no load cap repairs: the request is refused.
     Refused(String),
+    /// The caller's cancel flag tripped.
+    Canceled,
+}
+
+/// Why probing a whole request stopped.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum RefModProbeAbort {
+    /// A source is out of contract; the message names it.
+    Refused(RefModError),
+    /// The caller's cancel flag tripped.
+    Canceled,
+}
+
+/// How to probe.
+#[derive(Debug, Clone)]
+pub struct RefModProbeOptions {
+    /// The ffmpeg program headers and packet counts are read with.
+    pub ffmpeg: String,
+    /// Count video frames exactly (a stream-copy packet count) instead of estimating them.
+    pub exact_video_frames: bool,
+    /// Stops a running probe.
+    pub cancel: CancelFlag,
+}
+
+impl RefModProbeOptions {
+    /// A preview probe: estimated video frame counts, never canceled.
+    pub fn preview(ffmpeg: impl Into<String>) -> Self {
+        Self {
+            ffmpeg: ffmpeg.into(),
+            exact_video_frames: false,
+            cancel: CancelFlag::default(),
+        }
+    }
 }
 
 /// A probed entry, aligned with [`RefModResolution::entries`].
@@ -91,26 +138,32 @@ impl RefModEntryProbe {
 pub async fn probe_refmod_entries(
     resolution: &RefModResolution,
     load: &RefModFolderOptions,
-    ffmpeg: &str,
-) -> Result<Vec<RefModEntryProbe>, RefModError> {
+    options: &RefModProbeOptions,
+) -> Result<Vec<RefModEntryProbe>, RefModProbeAbort> {
     let mut probes = Vec::with_capacity(resolution.entries.len());
     for entry in &resolution.entries {
+        if options.cancel.is_cancelled() {
+            return Err(RefModProbeAbort::Canceled);
+        }
         probes.push(match entry {
             RefModResolvedEntry::Unreadable { reason, .. } => {
                 RefModEntryProbe::Unreadable(reason.clone())
             }
-            RefModResolvedEntry::Source(source) => match probe_refmod_source(source, load, ffmpeg)
-                .await
-            {
-                Ok(probe) => RefModEntryProbe::Probed(probe),
-                Err(RefModProbeError::Unreadable(reason)) => RefModEntryProbe::Unreadable(reason),
-                Err(RefModProbeError::Refused(message)) => {
-                    return Err(RefModError::new(
-                        "inputs",
-                        format!("{} ({}): {message}", source.label, source.path.display()),
-                    ))
+            RefModResolvedEntry::Source(source) => {
+                match probe_refmod_source(source, load, options).await {
+                    Ok(probe) => RefModEntryProbe::Probed(probe),
+                    Err(RefModProbeError::Unreadable(reason)) => {
+                        RefModEntryProbe::Unreadable(reason)
+                    }
+                    Err(RefModProbeError::Canceled) => return Err(RefModProbeAbort::Canceled),
+                    Err(RefModProbeError::Refused(message)) => {
+                        return Err(RefModProbeAbort::Refused(RefModError::new(
+                            "inputs",
+                            format!("{} ({}): {message}", source.label, source.path.display()),
+                        )))
+                    }
                 }
-            },
+            }
         });
     }
     Ok(probes)
@@ -139,7 +192,8 @@ fn image_header(path: &Path) -> Result<(u32, u32), RefModProbeError> {
     Ok((width, height))
 }
 
-fn multi_frame_probe(
+/// The load decisions for a multi-frame source of `original` geometry.
+pub fn multi_frame_probe(
     original: RefModMediaGeometry,
     frames_estimated: bool,
     label: &str,
@@ -169,17 +223,28 @@ fn multi_frame_probe(
 pub async fn probe_refmod_source(
     source: &RefModResolvedSource,
     load: &RefModFolderOptions,
-    ffmpeg: &str,
+    options: &RefModProbeOptions,
 ) -> Result<RefModProbe, RefModProbeError> {
     let load = *load;
     match source.format {
         RefModSourceFormat::Video => {
-            let header = probe_video_header(&source.path, ffmpeg).await?;
-            Ok(multi_frame_probe(header, true, &source.label, &load))
+            let mut header =
+                probe_video_header(&source.path, &options.ffmpeg, &options.cancel).await?;
+            if options.exact_video_frames {
+                header.frames =
+                    count_video_frames(&source.path, &options.ffmpeg, &options.cancel).await?;
+            }
+            Ok(multi_frame_probe(
+                header,
+                !options.exact_video_frames,
+                &source.label,
+                &load,
+            ))
         }
         format if format.decodes_frames(&load) => {
             let path = source.path.clone();
-            let original = tokio::task::spawn_blocking(move || count_gif_frames(&path))
+            let cancel = options.cancel.clone();
+            let original = tokio::task::spawn_blocking(move || count_gif_frames(&path, &cancel))
                 .await
                 .map_err(|error| RefModProbeError::Unreadable(error.to_string()))??;
             Ok(multi_frame_probe(original, false, &source.label, &load))
@@ -218,32 +283,34 @@ pub async fn probe_refmod_source(
     }
 }
 
-/// An animated GIF's canvas, frame count and mean rate, streamed one frame at a time.
-fn count_gif_frames(path: &Path) -> Result<RefModMediaGeometry, RefModProbeError> {
-    use image::AnimationDecoder;
+/// An animated GIF's canvas, frame count and mean rate (see [`gif_block_stats`]).
+fn count_gif_frames(
+    path: &Path,
+    cancel: &CancelFlag,
+) -> Result<RefModMediaGeometry, RefModProbeError> {
     let (width, height) = image_header(path)?;
     let unreadable =
         |error: String| RefModProbeError::Unreadable(format!("not a readable GIF: {error}"));
     let file = std::fs::File::open(path).map_err(|error| unreadable(error.to_string()))?;
-    let decoder = image::codecs::gif::GifDecoder::new(std::io::BufReader::new(file))
-        .map_err(|error| unreadable(error.to_string()))?;
-    let (mut frames, mut millis) = (0usize, 0f64);
-    for frame in decoder.into_frames() {
-        let frame = frame.map_err(|error| unreadable(error.to_string()))?;
-        let (numer, denom) = frame.delay().numer_denom_ms();
-        millis += f64::from(numer) / f64::from(denom.max(1));
-        frames += 1;
-        if frames > MAX_GIF_FRAMES_COUNTED {
-            return Err(RefModProbeError::Refused(format!(
+    let length = file
+        .metadata()
+        .map_err(|error| unreadable(error.to_string()))?
+        .len();
+    if length > MAX_GIF_BYTES {
+        return Err(RefModProbeError::Refused(format!(
+            "the GIF is {length} bytes, above the {MAX_GIF_BYTES}-byte bound"
+        )));
+    }
+    let (frames, centiseconds) =
+        gif_block_stats(std::io::BufReader::new(file), cancel).map_err(|error| match error {
+            GifWalkError::Canceled => RefModProbeError::Canceled,
+            GifWalkError::TooManyFrames => RefModProbeError::Refused(format!(
                 "the GIF has more than {MAX_GIF_FRAMES_COUNTED} frames"
-            )));
-        }
-    }
-    if frames == 0 {
-        return Err(unreadable("it has no frames".to_owned()));
-    }
-    let fps = if millis > 0.0 {
-        (frames as f64 * 1000.0 / millis) as f32
+            )),
+            GifWalkError::Malformed(message) => unreadable(message),
+        })?;
+    let fps = if centiseconds > 0 {
+        (frames as f64 * 100.0 / centiseconds as f64) as f32
     } else {
         GIF_DEFAULT_FPS
     };
@@ -255,39 +322,166 @@ fn count_gif_frames(path: &Path) -> Result<RefModMediaGeometry, RefModProbeError
     })
 }
 
+/// Why a GIF block walk stopped.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum GifWalkError {
+    Canceled,
+    TooManyFrames,
+    Malformed(String),
+}
+
+fn read_exact_or<R: Read>(reader: &mut R, buffer: &mut [u8]) -> Result<(), GifWalkError> {
+    reader
+        .read_exact(buffer)
+        .map_err(|error| GifWalkError::Malformed(error.to_string()))
+}
+
+fn read_u8<R: Read>(reader: &mut R) -> Result<u8, GifWalkError> {
+    let mut byte = [0u8; 1];
+    read_exact_or(reader, &mut byte)?;
+    Ok(byte[0])
+}
+
+fn skip_bytes<R: Read>(reader: &mut R, count: u64) -> Result<(), GifWalkError> {
+    let copied = std::io::copy(&mut reader.by_ref().take(count), &mut std::io::sink())
+        .map_err(|error| GifWalkError::Malformed(error.to_string()))?;
+    if copied != count {
+        return Err(GifWalkError::Malformed(
+            "the file ends inside a block".to_owned(),
+        ));
+    }
+    Ok(())
+}
+
+/// Skip a chain of data sub-blocks (length-prefixed, ended by a zero length).
+fn skip_sub_blocks<R: Read>(reader: &mut R) -> Result<(), GifWalkError> {
+    loop {
+        let length = read_u8(reader)?;
+        if length == 0 {
+            return Ok(());
+        }
+        skip_bytes(reader, u64::from(length))?;
+    }
+}
+
+/// Walk a GIF's block structure without decoding pixels: the number of image descriptors (frames)
+/// and the sum of their graphic-control delays in centiseconds. The image data sub-blocks are
+/// skipped unread; the cancel flag is polled every 64 frames.
+pub fn gif_block_stats<R: Read>(
+    mut reader: R,
+    cancel: &CancelFlag,
+) -> Result<(usize, u64), GifWalkError> {
+    let mut header = [0u8; 13];
+    read_exact_or(&mut reader, &mut header)?;
+    if &header[..3] != b"GIF" {
+        return Err(GifWalkError::Malformed("no GIF signature".to_owned()));
+    }
+    let packed = header[10];
+    if packed & 0x80 != 0 {
+        skip_bytes(&mut reader, 3 * (1u64 << ((packed & 0x07) + 1)))?;
+    }
+    let (mut frames, mut centiseconds, mut pending_delay) = (0usize, 0u64, 0u64);
+    loop {
+        match read_u8(&mut reader)? {
+            0x3B => break,
+            0x21 => {
+                let label = read_u8(&mut reader)?;
+                if label == 0xF9 {
+                    let size = read_u8(&mut reader)?;
+                    let mut block = vec![0u8; usize::from(size)];
+                    read_exact_or(&mut reader, &mut block)?;
+                    if block.len() >= 3 {
+                        pending_delay = u64::from(u16::from_le_bytes([block[1], block[2]]));
+                    }
+                }
+                skip_sub_blocks(&mut reader)?;
+            }
+            0x2C => {
+                let mut descriptor = [0u8; 9];
+                read_exact_or(&mut reader, &mut descriptor)?;
+                if descriptor[8] & 0x80 != 0 {
+                    skip_bytes(&mut reader, 3 * (1u64 << ((descriptor[8] & 0x07) + 1)))?;
+                }
+                // LZW minimum code size, then the image data sub-blocks.
+                read_u8(&mut reader)?;
+                skip_sub_blocks(&mut reader)?;
+                frames += 1;
+                centiseconds += pending_delay;
+                pending_delay = 0;
+                if frames > MAX_GIF_FRAMES_COUNTED {
+                    return Err(GifWalkError::TooManyFrames);
+                }
+                if frames.is_multiple_of(64) && cancel.is_cancelled() {
+                    return Err(GifWalkError::Canceled);
+                }
+            }
+            other => {
+                return Err(GifWalkError::Malformed(format!(
+                    "unexpected block 0x{other:02x}"
+                )))
+            }
+        }
+    }
+    if frames == 0 {
+        return Err(GifWalkError::Malformed("it has no frames".to_owned()));
+    }
+    Ok((frames, centiseconds))
+}
+
+/// A control future that resolves once `cancel` trips.
+async fn canceled(cancel: CancelFlag) {
+    while !cancel.is_cancelled() {
+        tokio::time::sleep(CANCEL_POLL).await;
+    }
+}
+
+/// Run ffmpeg with `args`, bounded by `timeout` and stopped by `cancel`; the stderr tail.
+async fn run_probe(
+    ffmpeg: &str,
+    args: &[&std::ffi::OsStr],
+    timeout: Duration,
+    cancel: &CancelFlag,
+) -> Result<String, RefModProbeError> {
+    let mut command = tokio::process::Command::new(ffmpeg);
+    command.args(args);
+    let output = crate::media_process::run_command(
+        command,
+        None,
+        timeout,
+        canceled(cancel.clone()),
+        crate::media_process::discard_stdout,
+    )
+    .await
+    .map_err(|error| match error {
+        crate::media_process::ProcessError::Spawn(error) => RefModProbeError::Unreadable(format!(
+            "ffmpeg could not be started to read the video: {error}"
+        )),
+        crate::media_process::ProcessError::Io(error) => {
+            RefModProbeError::Unreadable(format!("ffmpeg could not read the video: {error}"))
+        }
+        crate::media_process::ProcessError::Control((), _) => RefModProbeError::Canceled,
+    })?;
+    Ok(String::from_utf8_lossy(&output.stderr).into_owned())
+}
+
 /// A video's geometry from the header `ffmpeg -i` prints (no decode).
 pub async fn probe_video_header(
     path: &Path,
     ffmpeg: &str,
+    cancel: &CancelFlag,
 ) -> Result<RefModMediaGeometry, RefModProbeError> {
-    let mut command = tokio::process::Command::new(ffmpeg);
-    command
-        .arg("-hide_banner")
-        .arg("-nostdin")
-        .arg("-i")
-        .arg(path);
-    let output = crate::media_process::run_command(
-        command,
-        None,
+    let stderr = run_probe(
+        ffmpeg,
+        &[
+            "-hide_banner".as_ref(),
+            "-nostdin".as_ref(),
+            "-i".as_ref(),
+            path.as_os_str(),
+        ],
         VIDEO_PROBE_TIMEOUT,
-        std::future::pending::<()>(),
-        crate::media_process::discard_stdout,
+        cancel,
     )
-    .await
-    .map_err(|error| {
-        RefModProbeError::Unreadable(match error {
-            crate::media_process::ProcessError::Spawn(error) => {
-                format!("ffmpeg could not be started to read the video: {error}")
-            }
-            crate::media_process::ProcessError::Io(error) => {
-                format!("ffmpeg could not read the video: {error}")
-            }
-            crate::media_process::ProcessError::Control((), _) => {
-                "the video probe was interrupted".to_owned()
-            }
-        })
-    })?;
-    let stderr = String::from_utf8_lossy(&output.stderr);
+    .await?;
     let header = parse_video_header(&stderr).ok_or_else(|| {
         RefModProbeError::Unreadable(
             "no video stream with a size, duration and frame rate was found".to_owned(),
@@ -295,6 +489,51 @@ pub async fn probe_video_header(
     })?;
     check_edges(header.width, header.height)?;
     Ok(header)
+}
+
+/// The exact frame count of a video's first stream: ffmpeg stream-copies its packets to a null
+/// muxer (nothing is decoded) and reports how many it wrote.
+pub async fn count_video_frames(
+    path: &Path,
+    ffmpeg: &str,
+    cancel: &CancelFlag,
+) -> Result<usize, RefModProbeError> {
+    let stderr = run_probe(
+        ffmpeg,
+        &[
+            "-hide_banner".as_ref(),
+            "-nostdin".as_ref(),
+            "-i".as_ref(),
+            path.as_os_str(),
+            "-map".as_ref(),
+            "0:v:0".as_ref(),
+            "-c".as_ref(),
+            "copy".as_ref(),
+            "-f".as_ref(),
+            "null".as_ref(),
+            "-".as_ref(),
+        ],
+        VIDEO_COUNT_TIMEOUT,
+        cancel,
+    )
+    .await?;
+    parse_frame_counter(&stderr)
+        .filter(|frames| *frames > 0)
+        .ok_or_else(|| {
+            RefModProbeError::Unreadable("ffmpeg reported no video frames to count".to_owned())
+        })
+}
+
+/// The last `frame=<N>` counter ffmpeg printed (its final packet/frame count).
+pub fn parse_frame_counter(stderr: &str) -> Option<usize> {
+    stderr.rmatch_indices("frame=").find_map(|(index, _)| {
+        stderr[index + "frame=".len()..]
+            .trim_start()
+            .split(|c: char| !c.is_ascii_digit())
+            .next()
+            .filter(|digits| !digits.is_empty())
+            .and_then(|digits| digits.parse().ok())
+    })
 }
 
 fn parse_duration_seconds(line: &str) -> Option<f64> {
@@ -428,5 +667,97 @@ mod tests {
                 .is_none()
         );
         assert!(parse_video_header("garbage").is_none());
+    }
+
+    fn animated_gif(frames: u8, delay_ms: u32) -> Vec<u8> {
+        use image::codecs::gif::GifEncoder;
+        let mut out = Vec::new();
+        {
+            let mut encoder = GifEncoder::new(&mut out);
+            for shade in 0..frames {
+                encoder
+                    .encode_frame(image::Frame::from_parts(
+                        image::RgbaImage::from_pixel(9, 5, image::Rgba([shade, 0, 0, 255])),
+                        0,
+                        0,
+                        image::Delay::from_numer_denom_ms(delay_ms, 1),
+                    ))
+                    .unwrap();
+            }
+        }
+        out
+    }
+
+    /// The block walk counts the frames and delays the decoder would yield, without decoding.
+    #[test]
+    fn gif_frames_and_delays_are_counted_from_the_block_structure() {
+        use image::AnimationDecoder;
+        let bytes = animated_gif(7, 40);
+        let (frames, centiseconds) =
+            gif_block_stats(std::io::Cursor::new(&bytes), &CancelFlag::default()).unwrap();
+        let decoded = image::codecs::gif::GifDecoder::new(std::io::Cursor::new(&bytes))
+            .unwrap()
+            .into_frames()
+            .count();
+        assert_eq!(frames, decoded);
+        assert_eq!(frames, 7);
+        assert_eq!(centiseconds, 28);
+        // Truncated or foreign bytes are unreadable, not a panic.
+        assert!(matches!(
+            gif_block_stats(
+                std::io::Cursor::new(&bytes[..bytes.len() / 2]),
+                &CancelFlag::default()
+            ),
+            Err(GifWalkError::Malformed(_))
+        ));
+        assert!(matches!(
+            gif_block_stats(
+                std::io::Cursor::new(b"PNG not a gif".to_vec()),
+                &CancelFlag::default()
+            ),
+            Err(GifWalkError::Malformed(_))
+        ));
+        // A tripped cancel flag stops the walk.
+        let cancel = CancelFlag::default();
+        cancel.cancel();
+        assert_eq!(
+            gif_block_stats(std::io::Cursor::new(animated_gif(70, 10)), &cancel),
+            Err(GifWalkError::Canceled)
+        );
+    }
+
+    #[test]
+    fn the_last_frame_counter_is_the_count() {
+        assert_eq!(
+            parse_frame_counter("frame=   10 fps=0.0\rframe=  118 fps=0.0 q=-1.0 Lsize=N/A\n"),
+            Some(118)
+        );
+        assert_eq!(parse_frame_counter("no counter"), None);
+    }
+
+    /// A probe in flight stops when its cancel flag trips, without waiting out the timeout.
+    #[cfg(unix)]
+    #[tokio::test]
+    async fn a_running_probe_stops_on_cancel() {
+        use std::os::unix::fs::PermissionsExt;
+        let dir = tempfile::tempdir().unwrap();
+        let program = dir.path().join("slow-ffmpeg.sh");
+        std::fs::write(&program, "#!/bin/sh\nsleep 30\n").unwrap();
+        std::fs::set_permissions(&program, std::fs::Permissions::from_mode(0o755)).unwrap();
+        let cancel = CancelFlag::default();
+        let trip = cancel.clone();
+        tokio::spawn(async move {
+            tokio::time::sleep(Duration::from_millis(200)).await;
+            trip.cancel();
+        });
+        let started = std::time::Instant::now();
+        let outcome =
+            probe_video_header(Path::new("clip.mp4"), program.to_str().unwrap(), &cancel).await;
+        assert_eq!(outcome, Err(RefModProbeError::Canceled));
+        assert!(
+            started.elapsed() < Duration::from_secs(10),
+            "{:?}",
+            started.elapsed()
+        );
     }
 }

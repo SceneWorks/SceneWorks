@@ -276,7 +276,7 @@ pub struct CreateRefModArgs {
     )]
     pub inputs: Vec<Value>,
     #[schemars(
-        description = "Optional subject mask: {\"kind\":\"broadcast\",\"assetId\"} (one image for every source) or {\"kind\":\"perSource\",\"assetIds\":[...]} (one image per readable source, in order). White keeps, black suppresses toward a blurred copy; backgroundRetention sets how much is kept outside."
+        description = "Optional subject mask: {\"kind\":\"broadcast\",\"assetId\"} (one image for every source) or {\"kind\":\"perSource\",\"assetIds\":[...]} (one image per readable source, in order) or {\"kind\":\"datasetSubjectMasks\"} (each dataset item uses its subject mask from the dataset editor; a source without one is extracted unmasked and the preview lists it in maskWarnings; refused if no source has a mask). White keeps, black suppresses toward a blurred copy; backgroundRetention sets how much is kept outside."
     )]
     pub mask: Option<Value>,
     #[schemars(
@@ -286,7 +286,7 @@ pub struct CreateRefModArgs {
     #[schemars(description = "RefMod name (required to create; optional to preview).")]
     pub name: Option<String>,
     #[schemars(
-        description = "The extraction recipe; every omitted field takes the identity preset (mode encode, conceptType identity, shortEdge 1024, maxTokens 8192). Fields: description, conceptType (generic|identity|pose_motion|clothing|background|style), tags, mode (encode|training; training with refineSteps 0 = pooled, >0 = refined), shortEdge (256-2048 step 64), canvas ({\"kind\":\"firstSource\"}|{\"kind\":\"fixed\",\"width\",\"height\"}, encode only), crop (center|stretch), poolH/poolW (2-64 even), latentFrames (1-16), frameSnap (causal4k1|none|clip17k5), refineSteps (0-2000), refineLr (0-1], multiplier (1-10), maxTokens (0 = off, up to 65536), dedupThreshold (0-1), backgroundRetention (0-1). Unknown fields are refused."
+        description = "The extraction recipe; every omitted field takes the identity preset (mode encode, conceptType identity, shortEdge 1024, maxTokens 8192). Fields: description, conceptType (an id from ref_mod_options concepts), tags, mode (encode|training; training with refineSteps 0 = pooled, >0 = refined), shortEdge (256-2048 step 64), canvas ({\"kind\":\"firstSource\"}|{\"kind\":\"fixed\",\"width\",\"height\"}, encode only), crop (center|stretch), poolH/poolW (2-64 even), latentFrames (1-16), frameSnap (causal4k1|none|clip17k5), refineSteps (0-2000), refineLr (0-1], multiplier (1-10), maxTokens (0 = off, up to 65536), dedupThreshold (0-1), backgroundRetention (0-1). Unknown fields are refused; ref_mod_options lists every bound, and list_ref_mod_presets gives complete recipes."
     )]
     pub recipe: Option<Value>,
 }
@@ -776,6 +776,14 @@ pub(crate) fn depth_job_body(args: &EstimateDepthArgs) -> Result<Value, String> 
     Ok(body)
 }
 
+/// `get_ref_mod_preset` arguments (SW-6057).
+#[derive(Debug, serde::Deserialize, schemars::JsonSchema)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub struct RefModPresetIdArgs {
+    #[schemars(description = "Preset id from list_ref_mod_presets (built-in ids start builtin_).")]
+    pub preset_id: String,
+}
+
 /// Arguments for the generic job-polling tools (`get_job_status` /
 /// `get_job_result`) — they work for any job type (video AND image).
 #[derive(Debug, serde::Deserialize, schemars::JsonSchema)]
@@ -886,6 +894,48 @@ impl SceneWorksMcp {
             .await
             .map_err(api_error)?;
         json_result(compact_ref_mods(&ref_mods))
+    }
+
+    #[tool(
+        description = "RefMod creation options, read from the inference engine through the API: the concept categories (id + upstream's verbatim description, for create_ref_mod recipe.conceptType), the built-in presets (identity / pooled / refined), the identity-preset defaults and every recipe and load bound. The same list the Training Studio form shows."
+    )]
+    async fn ref_mod_options(&self) -> Result<CallToolResult, ErrorData> {
+        json_result(
+            self.api
+                .get_json("/api/v1/ref-mod-options", &[])
+                .await
+                .map_err(api_error)?,
+        )
+    }
+
+    #[tool(
+        description = "List RefMod creation presets: the built-ins (builtin: true, read-only) then the saved ones, each with id, name, the full recipe and the load caps. Pass a preset's recipe and load to create_ref_mod or preview_ref_mod to reuse it."
+    )]
+    async fn list_ref_mod_presets(&self) -> Result<CallToolResult, ErrorData> {
+        json_result(
+            self.api
+                .get_json("/api/v1/ref-mod-presets", &[])
+                .await
+                .map_err(api_error)?,
+        )
+    }
+
+    #[tool(
+        description = "Get one RefMod creation preset (built-in or saved) by id: its full recipe and load caps."
+    )]
+    async fn get_ref_mod_preset(
+        &self,
+        Parameters(args): Parameters<RefModPresetIdArgs>,
+    ) -> Result<CallToolResult, ErrorData> {
+        if !valid_project_id(&args.preset_id) {
+            return tool_error("invalid presetId".into());
+        }
+        json_result(
+            self.api
+                .get_json(&format!("/api/v1/ref-mod-presets/{}", args.preset_id), &[])
+                .await
+                .map_err(api_error)?,
+        )
     }
 
     #[tool(
@@ -3825,6 +3875,19 @@ mod tests {
             assert!(message.contains(needle), "{message}");
             assert_eq!(message, shared_recipe(recipe));
         }
+        // Dataset subject masks take no ids.
+        body(
+            json!({"projectId": "p", "inputs": [{"kind": "dataset", "datasetId": "ds"}],
+                   "mask": {"kind": "datasetSubjectMasks"}, "name": "x"}),
+            true,
+        )
+        .unwrap();
+        assert!(body(
+            json!({"projectId": "p", "inputs": [{"kind": "dataset", "datasetId": "ds"}],
+                   "mask": {"kind": "datasetSubjectMasks", "assetId": "m"}, "name": "x"}),
+            true,
+        )
+        .is_err());
         // A preview may be unnamed.
         body(
             json!({"projectId": "p", "inputs": [{"kind": "asset", "assetId": "a"}]}),

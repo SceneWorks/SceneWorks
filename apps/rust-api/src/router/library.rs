@@ -52,7 +52,9 @@ pub(super) fn routes() -> Router<AppState> {
         )
         .route(
             "/api/v1/ref-mod-presets/:preset_id",
-            patch(update_ref_mod_preset).delete(delete_ref_mod_preset),
+            get(get_ref_mod_preset)
+                .patch(update_ref_mod_preset)
+                .delete(delete_ref_mod_preset),
         )
         .route("/api/v1/styles", get(list_styles))
         .route("/api/v1/appearance", get(list_appearance))

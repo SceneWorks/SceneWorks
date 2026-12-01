@@ -219,6 +219,47 @@ describe("Training Studio RefMod panel (SW-6056, SW-6057)", () => {
     expect(container.textContent).toContain("refmod_new");
   });
 
+  it("re-previews only plan changes and keeps Create disabled until the preview is fresh", async () => {
+    vi.useFakeTimers({ shouldAdvanceTime: true });
+    const context = baseContext();
+    await render(context);
+    await pickImages(["img_a"]);
+    await flushPreview();
+    const previews = () => apiCalls.filter((call) => call.path.endsWith("/ref-mods/preview")).length;
+    expect(previews()).toBe(1);
+    // Name, description and tags cannot change the plan: no new preview, Create enabled.
+    await act(async () => setInput(labelled("Name"), "Ada"));
+    await act(async () => setInput(labelled("Description"), "portraits"));
+    await act(async () => setInput(labelled("Tags"), "face"));
+    await flushPreview();
+    expect(previews()).toBe(1);
+    expect(button("Create RefMod").disabled).toBe(false);
+    expect(container.textContent).toContain("Tags written: 1 img, 1 vid · face");
+    // A plan change hides the stale plan and disables Create until the new preview lands.
+    await act(async () => setInput(labelled("Short edge"), "768"));
+    expect(status().textContent).toContain("Planning the RefMod");
+    expect(container.querySelector('[aria-label="Planned sources"]')).toBeNull();
+    expect(button("Create RefMod").disabled).toBe(true);
+    await flushPreview();
+    expect(previews()).toBe(2);
+    expect(lastPreviewBody().recipe).toMatchObject({ name: "", description: "", tags: [], shortEdge: 768 });
+    expect(button("Create RefMod").disabled).toBe(false);
+  });
+
+  it("masks dataset items with their subject masks and shows the unmasked sources", async () => {
+    vi.useFakeTimers({ shouldAdvanceTime: true });
+    const context = baseContext();
+    await render(context);
+    await act(async () => setSelect(labelled("Training dataset"), "ds_1"));
+    await click(button("Add dataset"));
+    await act(async () => setSelect(labelled("Mask"), "datasetSubjectMasks"));
+    PREVIEW.maskWarnings = ["img_b is extracted unmasked: it is not a dataset item"];
+    await flushPreview();
+    expect(lastPreviewBody().mask).toEqual({ kind: "datasetSubjectMasks" });
+    expect(container.textContent).toContain("img_b is extracted unmasked: it is not a dataset item");
+    delete PREVIEW.maskWarnings;
+  });
+
   it("exposes every extraction control, masks and load caps, with the concept's upstream description", async () => {
     vi.useFakeTimers({ shouldAdvanceTime: true });
     const context = baseContext();
@@ -293,12 +334,14 @@ describe("Training Studio RefMod panel (SW-6056, SW-6057)", () => {
     expect(labelled("Preset name").value).toBe("Walk");
 
     await act(async () => setInput(labelled("Preset name"), "Walk 2"));
+    // An edited load field is sent as a number (the API refuses a string).
+    await act(async () => setInput(labelled("Max frames per video"), "64"));
     await click(button("Save as new preset"));
     const created = apiCalls.find((call) => call.path === "/api/v1/ref-mod-presets" && call.options.method === "POST");
     expect(JSON.parse(created.options.body)).toEqual({
       name: "Walk 2",
       recipe: { ...WALK, name: "Walker" },
-      load: { maxItems: 12, maxFrames: 96, maxEdge: 768, gifFrames: "all" },
+      load: { maxItems: 12, maxFrames: 64, maxEdge: 768, gifFrames: "all" },
     });
 
     await act(async () => setSelect(labelled("Creation preset"), "refmodpreset_walk"));

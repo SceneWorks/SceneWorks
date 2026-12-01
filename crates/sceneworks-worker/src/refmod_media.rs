@@ -142,18 +142,25 @@ fn decode_gif_frames(source: &RefModExtractSource) -> WorkerResult<RefModSource>
 
 /// The ffmpeg `-vf` chain that keeps exactly the planned frames at the planned size.
 ///
-/// The planned indices are `round_half_even(linspace(0, total − 1, kept))` of the probed total
-/// (upstream `load_video_file`). With `step = (total − 1) / (kept − 1) ≥ 1` each output frame `k`
-/// is the unique source frame `n` with `round(round(n / step) · step) = n`, so `select` keeps them
-/// in one forward pass with no per-index list on the command line. `-frames:v` caps the output at
-/// the planned count even when the container's frame estimate was short.
+/// The planned indices are `folder_video_frame_indices(total, kept)`:
+/// `round_half_even(k · step)` for `step = (total − 1) / (kept − 1)`, of the exact (packet-counted)
+/// total. With `step ≥ 1` the only candidate `k` for a source frame `n` is `round(n / step)`, so
+/// `select` keeps frame `n` iff `round_half_even(round(n / step) · step) = n` — one forward pass,
+/// no per-index list on the command line. ffmpeg's `round` rounds halves away from zero, so the
+/// half-even rounding is spelled out: at an exact `.5`, `floor(v) + mod(floor(v), 2)` is the even
+/// neighbour. `step` is written in Rust's shortest round-trip form, so ffmpeg multiplies the same
+/// double the plan did. `-frames:v` caps the output at the planned count.
 pub(crate) fn video_decode_filter(total: usize, kept: usize, width: u32, height: u32) -> String {
     let scale = format!("scale={width}:{height}:flags=bilinear,format=rgb24");
     if kept >= total || kept < 2 {
         return scale;
     }
     let step = (total - 1) as f64 / (kept - 1) as f64;
-    format!("select=eq(n\\,round(round(n/{step:.12})*{step:.12})),{scale}")
+    let v = format!("(round(n/{step:?})*{step:?})");
+    format!(
+        "select=eq(n\\,if(eq({v}-floor({v})\\,0.5)\\,floor({v})+mod(floor({v})\\,2)\\,round({v}))),\
+         {scale}"
+    )
 }
 
 async fn decode_video(
@@ -244,6 +251,18 @@ fn load_video_frames(source: &RefModExtractSource, dir: &Path) -> WorkerResult<R
             Ok(rgb_image(rgb))
         })
         .collect::<WorkerResult<Vec<_>>>()?;
+    // Exactly the planned source frames, or the recorded indices would misdescribe the encode.
+    if frames.len() != probe.frame_indices.len() {
+        return Err(decode_failure(
+            source,
+            format!(
+                "ffmpeg decoded {} frames but {} were planned from its {} counted frames",
+                frames.len(),
+                probe.frame_indices.len(),
+                probe.original.frames
+            ),
+        ));
+    }
     // A one-frame video plans as a still (upstream classifies by frame count), so the kind is
     // always the decoded media's own.
     Ok(RefModSource::video(
@@ -264,12 +283,20 @@ fn probed_fps(source: &RefModExtractSource) -> f32 {
         .unwrap_or(24.0)
 }
 
-/// One mask image as weights: alpha when the image is transparent anywhere, else luma.
+/// One mask image as weights: alpha when the image is transparent anywhere, else luma. A source
+/// with no mask (`path` absent) gets an all-keep mask, which the engine's blend leaves unchanged.
 pub(crate) fn decode_mask(image: &RefModExtractMaskImage) -> WorkerResult<RefModMask> {
-    let decoded = crate::image_decode::decode_image_any(&image.path).map_err(|error| {
+    let Some(path) = &image.path else {
+        return Ok(RefModMask {
+            width: 1,
+            height: 1,
+            values: vec![1.0],
+        });
+    };
+    let decoded = crate::image_decode::decode_image_any(path).map_err(|error| {
         WorkerError::InvalidPayload(format!(
-            "RefMod mask {} could not be decoded: {error}",
-            image.asset_id
+            "RefMod mask ({}) could not be decoded: {error}",
+            serde_json::to_string(&image.origin).unwrap_or_default()
         ))
     })?;
     let rgba = decoded.to_rgba8();
@@ -306,6 +333,8 @@ pub(crate) fn decode_masks(
                 WorkerError::InvalidPayload("the RefMod mask is missing".to_owned())
             })?)
         }
-        RefModMaskSpec::PerSource { .. } => RefModMaskInput::PerSource(masks),
+        RefModMaskSpec::PerSource { .. } | RefModMaskSpec::DatasetSubjectMasks {} => {
+            RefModMaskInput::PerSource(masks)
+        }
     })
 }

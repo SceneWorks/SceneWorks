@@ -12,10 +12,12 @@ import {
   draftFromRecipe,
   identityPresetRecipe,
   loadDraftError,
+  previewBody,
   recipeDraftError,
   recipeForApi,
   recipeMethod,
   withMethod,
+  writtenTags,
 } from "./refMods.js";
 
 afterEach(() => vi.unstubAllGlobals());
@@ -132,6 +134,20 @@ describe("RefMod recipe helpers (SW-6056, SW-6057)", () => {
     expect(
       creationBody({ inputs: [], mask: { kind: "none" }, load: defaultLoadOptions(), draft: identityPresetRecipe() }).mask,
     ).toBeUndefined();
+  });
+
+  it("previews without the text fields and sends dataset subject masks", () => {
+    const args = {
+      inputs: [{ key: "1", kind: "dataset", datasetId: "ds_1" }],
+      mask: { kind: "datasetSubjectMasks", assetId: "", assetIds: [] },
+      load: defaultLoadOptions(),
+      draft: identityPresetRecipe("Ada", "portraits", "face"),
+    };
+    const preview = previewBody(args);
+    expect(preview.recipe).toMatchObject({ name: "", description: "", tags: [] });
+    expect(preview.mask).toEqual({ kind: "datasetSubjectMasks" });
+    expect(creationBody(args).recipe).toMatchObject({ name: "Ada", description: "portraits", tags: ["face"] });
+    expect(writtenTags({ tags: ["1 img, 0 vid"] }, args.draft)).toEqual(["1 img, 0 vid", "face"]);
   });
 
   it("carries upstream's concept descriptions verbatim", () => {

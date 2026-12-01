@@ -18,12 +18,13 @@ use sceneworks_core::refmod::{
     builtin_refmod_presets, load_refmod_artifact, new_refmod_id, normalize_recipe, plan_refmod,
     plan_refmod_inputs, preview_recipe, probe_refmod_entries, purge_refmod_tombstone,
     recipe_from_value, refmod_artifact_file_name, refmod_artifact_path,
-    refmod_artifact_relative_path, refmod_concepts, refmod_vae_identity_from_manifest_entry,
-    resolve_refmod_inputs, resolve_refmod_masks, restore_refmod_tombstone,
-    tombstone_refmod_artifact, validate_refmod_id, RefModEngine, RefModEngineError,
-    RefModEntryProbe, RefModInput, RefModMaskSpec, RefModPublishError, RefModRecipe,
-    RefModResolvedEntry, RefModSourcesSpec, REFMOD_MANIFEST_FIELD, REFMOD_MANIFEST_FILE,
-    REFMOD_MAX_DESCRIPTION_CHARS, REFMOD_MAX_NAME_CHARS, REFMOD_MODEL_ID,
+    refmod_artifact_relative_path, refmod_concepts, refmod_masks_for_plan,
+    refmod_vae_identity_from_manifest_entry, resolve_refmod_inputs, resolve_refmod_masks,
+    restore_refmod_tombstone, tombstone_refmod_artifact, validate_refmod_id, RefModEngine,
+    RefModEngineError, RefModEntryProbe, RefModInput, RefModMaskSpec, RefModProbeAbort,
+    RefModProbeOptions, RefModPublishError, RefModRecipe, RefModResolvedEntry, RefModSourcesSpec,
+    REFMOD_MANIFEST_FIELD, REFMOD_MANIFEST_FILE, REFMOD_MAX_DESCRIPTION_CHARS,
+    REFMOD_MAX_NAME_CHARS, REFMOD_MODEL_ID,
 };
 
 /// The creation request shared by preview and job submission: the ordered inputs, optional
@@ -295,6 +296,8 @@ pub(crate) struct RefModPreview {
     pub sources: Vec<Value>,
     pub skipped: Vec<sceneworks_core::refmod::RefModSkippedEntry>,
     pub masks: Vec<sceneworks_core::refmod::RefModResolvedMask>,
+    /// Sources a `datasetSubjectMasks` request extracts unmasked, with the reason.
+    pub mask_warnings: Vec<String>,
     /// Whether any video's frame count is the container's duration × rate estimate.
     pub frames_estimated: bool,
     /// Whether the planned latent and token count are exact (no budget fit pending latents and no
@@ -327,16 +330,25 @@ pub(crate) async fn plan_ref_mod(
         }
     })
     .await?;
-    let probes = probe_refmod_entries(&resolution, &spec.load, &refmod_ffmpeg(state))
-        .await
-        .map_err(refmod_error)?;
+    let probes = probe_refmod_entries(
+        &resolution,
+        &spec.load,
+        &RefModProbeOptions::preview(refmod_ffmpeg(state)),
+    )
+    .await
+    .map_err(|abort| match abort {
+        RefModProbeAbort::Refused(error) => refmod_error(error),
+        RefModProbeAbort::Canceled => ApiError::internal("the RefMod preview was canceled"),
+    })?;
+    let (masks, mask_layout) =
+        refmod_masks_for_plan(spec.mask.as_ref(), masks, &resolution, &probes)
+            .map_err(refmod_error)?;
     let inputs = plan_refmod_inputs(&resolution, &probes);
-    let mask_layout = spec
-        .mask
-        .as_ref()
-        .map(|mask| mask.layout())
-        .unwrap_or_default();
     let plan = plan_refmod(&inputs, mask_layout, recipe).map_err(refmod_error)?;
+    let mask_warnings = masks
+        .iter()
+        .filter_map(sceneworks_core::refmod::RefModResolvedMask::warning)
+        .collect();
     let frames_estimated = probes
         .iter()
         .filter_map(RefModEntryProbe::probe)
@@ -379,6 +391,7 @@ pub(crate) async fn plan_ref_mod(
         sources,
         skipped: resolution.skipped,
         masks,
+        mask_warnings,
         frames_estimated,
     })
 }
@@ -595,8 +608,25 @@ fn validate_preset_id(id: &str) -> Result<(), ApiError> {
 pub(crate) async fn list_ref_mod_presets(
     State(state): State<AppState>,
 ) -> Result<Json<Vec<Value>>, ApiError> {
+    Ok(Json(ref_mod_preset_catalog(&state).await?))
+}
+
+/// `GET /api/v1/ref-mod-presets/:preset_id`: one built-in or saved preset.
+pub(crate) async fn get_ref_mod_preset(
+    State(state): State<AppState>,
+    Path(preset_id): Path<String>,
+) -> Result<Json<Value>, ApiError> {
+    ref_mod_preset_catalog(&state)
+        .await?
+        .into_iter()
+        .find(|preset| preset.get("id").and_then(Value::as_str) == Some(preset_id.as_str()))
+        .map(Json)
+        .ok_or_else(|| not_found(format!("RefMod preset not found: {preset_id}")))
+}
+
+async fn ref_mod_preset_catalog(state: &AppState) -> Result<Vec<Value>, ApiError> {
     let mut saved =
-        load_manifest_entries(&state, &refmod_presets_path(&state), REFMOD_PRESETS_FIELD).await?;
+        load_manifest_entries(state, &refmod_presets_path(state), REFMOD_PRESETS_FIELD).await?;
     saved.sort_by(|left, right| {
         let created = |item: &Value| {
             item.get("createdAt")
@@ -625,7 +655,7 @@ pub(crate) async fn list_ref_mod_presets(
         }
         preset
     }));
-    Ok(Json(presets))
+    Ok(presets)
 }
 
 /// `POST /api/v1/ref-mod-presets`: save a creation preset (every recipe field and the load caps).

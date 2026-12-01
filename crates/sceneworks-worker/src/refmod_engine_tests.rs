@@ -324,9 +324,11 @@ fn host_bytes_price_decoded_frames_masks_and_refinement() {
             asset_id: "m".to_owned(),
         },
         images: vec![sceneworks_core::refmod::RefModExtractMaskImage {
-            asset_id: "m".to_owned(),
-            path: PathBuf::from("/m.png"),
-            sha256: String::new(),
+            origin: sceneworks_core::refmod::RefModMaskOrigin::Asset {
+                asset_id: "m".to_owned(),
+            },
+            path: Some(PathBuf::from("/m.png")),
+            sha256: None,
             width: 512,
             height: 512,
         }],

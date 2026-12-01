@@ -550,9 +550,25 @@ fn the_sources_spec_is_checked_before_any_filesystem_access() {
     assert_eq!(ok.load.max_frames, 48);
     assert_eq!(ok.load.max_items, 32);
     assert_eq!(
-        ok.mask.as_ref().unwrap().layout(),
+        ok.mask.as_ref().unwrap().layout(2),
         gen_core::refmod::RefModMaskLayout::PerSource { count: 2 }
     );
+    // Dataset subject masks take no ids: one mask per readable source.
+    let subject = spec(json!({
+        "inputs": [{"kind": "dataset", "datasetId": "ds_1"}],
+        "mask": {"kind": "datasetSubjectMasks"},
+    }))
+    .unwrap();
+    subject.validate().unwrap();
+    assert_eq!(
+        subject.mask.as_ref().unwrap().layout(5),
+        gen_core::refmod::RefModMaskLayout::PerSource { count: 5 }
+    );
+    assert!(spec(json!({
+        "inputs": [{"kind": "dataset", "datasetId": "ds_1"}],
+        "mask": {"kind": "datasetSubjectMasks", "assetIds": ["m"]},
+    }))
+    .is_err());
     // Unknown fields and kinds are refused.
     assert!(spec(json!({"inputs": [{"kind": "url", "url": "http://x"}]})).is_err());
     assert!(spec(json!({"inputs": [{"kind": "asset", "assetId": "a", "x": 1}]})).is_err());
