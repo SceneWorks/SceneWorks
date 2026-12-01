@@ -692,6 +692,43 @@ async fn sync_parent_directory(path: &Path) -> WorkerResult<()> {
     .map_err(|error| task_join_error("download directory sync", error))?
 }
 
+/// The immutable commit `revision` names in `repo` (SW-6062): a 40-hex revision is already one;
+/// a branch or tag is resolved through the Hub's revision API, so the files are downloaded from —
+/// and the provenance records — exactly that commit, never a moving branch name.
+pub(crate) async fn resolve_hf_commit(
+    client: &reqwest::Client,
+    settings: &Settings,
+    repo: &str,
+    revision: &str,
+) -> WorkerResult<String> {
+    if revision.len() == 40 && revision.bytes().all(|byte| byte.is_ascii_hexdigit()) {
+        return Ok(revision.to_ascii_lowercase());
+    }
+    let base_url = settings.huggingface_base_url.trim_end_matches('/');
+    let url = format!(
+        "{base_url}/api/models/{}/revision/{}",
+        sceneworks_core::display_util::quote_path(repo),
+        sceneworks_core::display_util::quote_path(revision)
+    );
+    let payload: Value = with_hf_auth(settings, client.get(&url))
+        .await
+        .send()
+        .await?
+        .error_for_status()?
+        .json()
+        .await?;
+    payload
+        .get("sha")
+        .and_then(Value::as_str)
+        .filter(|sha| sha.len() == 40 && sha.bytes().all(|byte| byte.is_ascii_hexdigit()))
+        .map(str::to_ascii_lowercase)
+        .ok_or_else(|| {
+            WorkerError::Engine(format!(
+                "Hugging Face did not resolve {repo}@{revision} to a commit; retry the import"
+            ))
+        })
+}
+
 #[derive(Debug, Clone)]
 pub(crate) struct SnapshotFile {
     pub(crate) path: String,

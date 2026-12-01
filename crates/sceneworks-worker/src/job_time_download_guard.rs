@@ -842,6 +842,10 @@ const NON_WEIGHT_FETCHERS: &[&str] = &[
     // Verifies an installed receipt against pinned upstream content. Returns only SHA-256 text;
     // no remote bytes or caller-chosen filesystem destination can reach a generation lane.
     "huggingface_file_content_sha256",
+    // Resolves a Hub branch or tag to its immutable commit SHA (the revision API's `sha` field) so a
+    // RefMod import records and downloads exactly that commit (SW-6062). Returns only the SHA
+    // text; it writes nothing and fetches no file content.
+    "resolve_hf_commit",
     // `HfSnapshot::resolve` — an `impl` method that pages the HF *file listing* API for a repo. It
     // returns metadata (names, sizes, SHAs) and writes nothing; a caller still needs a real primitive
     // to turn that listing into bytes on disk. It also needs a `reqwest::Client` handed to it, which
