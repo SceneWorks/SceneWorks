@@ -614,6 +614,8 @@ pub enum AdvancedShape {
     Pag,
     /// Completed Perturbed-Attention Guidance provider execution receipt (`{ scale, adaptiveScale, layers, start, stop, activeSteps, totalSteps }`).
     PagReport,
+    Nag,
+    NagReport,
     /// Canonical MOSS request options, validated by gen-core.
     MossImageOptions,
     /// Provider receipt with local adapter paths reduced to their frozen relative filename.
@@ -759,6 +761,17 @@ pub const ADVANCED_KEY_RULES: &[AdvancedKeyRule] = &[
         "Authored MiniMax-H3-Image sampler (SW-7106, SW-7224): Euler, Euler ancestral, or LCM \
          with its noise-scale ramp and clip. It changes the denoising recipe and names nothing local; a malformed or unknown \
          member drops the whole block rather than replaying a different sampler.",
+    ),
+    allow(
+        "nag",
+        AdvancedShape::Nag,
+        "Authored Normalized Attention Guidance negative prompt and phi/tau/alpha controls (SW-F388). The negative prompt is shared prose.",
+    ),
+    allow_from(
+        "nagExecutionReport",
+        AdvancedShape::NagReport,
+        AdvancedKeySource::Server,
+        "Completed NAG execution receipt; display provenance only and scrubbed before new execution.",
     ),
     allow(
         "pag",
@@ -2473,6 +2486,14 @@ fn validate_low_res_start(value: &Value) -> Result<(), String> {
     Ok(())
 }
 
+fn sanitize_nag_settings(value: &Value) -> Option<Value> {
+    let mut nag = sceneworks_options::nag::parse_nag_wire_value(value).ok()?;
+    nag.negative_prompt = shareable_prose(&nag.negative_prompt);
+    // Prose reduction can empty an active prompt. Reuse the portable validity rules.
+    nag.to_policy_config().ok()?;
+    serde_json::to_value(nag).ok()
+}
+
 pub fn sanitize_advanced(advanced: &JsonObject) -> JsonObject {
     let mut out = JsonObject::new();
     for (key, value) in advanced {
@@ -2493,6 +2514,8 @@ pub fn sanitize_advanced(advanced: &JsonObject) -> JsonObject {
             AdvancedShape::H3ImageSampler => sanitize_h3_image_sampler(value),
             AdvancedShape::Pag => sceneworks_options::pag::sanitize_share_pag(value),
             AdvancedShape::PagReport => sceneworks_options::pag::sanitize_share_pag_report(value),
+            AdvancedShape::Nag => sanitize_nag_settings(value),
+            AdvancedShape::NagReport => sceneworks_options::nag::sanitize_share_nag_report(value),
             AdvancedShape::MossImageOptions => sanitize_moss_options(value),
             AdvancedShape::MossImageReport => sanitize_moss_execution_report(value),
             AdvancedShape::MossImageEditOptions => {
@@ -4840,6 +4863,71 @@ mod tests {
         let envelope = serde_json::to_value(&built).expect("serializes");
         let parsed = parse_workflow_share(&envelope).expect("parses");
         assert_eq!(parsed.prompt.as_bytes(), real.as_bytes());
+    }
+
+    #[test]
+    fn nag_workflow_share_reduces_nested_prose_on_build_and_parse() {
+        let invisible = "\u{202e}\u{200b}\u{001b}\u{3164}";
+        let bounded = "界".repeat(PROSE_MAX_BYTES / '界'.len_utf8());
+        let oversized = format!("{bounded}🦉more");
+        let cases = [
+            (
+                "canonical prose",
+                json!({
+                    "negativePrompt": format!("  gla{invisible}sses\n\tframes  "),
+                    "phi": 3.0, "tau": 2.0, "alpha": 0.5,
+                }),
+                Some(json!({
+                    "negativePrompt": "glasses\n\tframes", "phi": 3.0, "tau": 2.0, "alpha": 0.5,
+                })),
+            ),
+            (
+                "legacy alias and UTF-8 bound",
+                json!({ "negative_prompt": oversized }),
+                Some(json!({
+                    "negativePrompt": bounded, "phi": 4.0, "tau": 2.5, "alpha": 0.25,
+                })),
+            ),
+            (
+                "blank active prompt",
+                json!({ "negativePrompt": invisible }),
+                None,
+            ),
+            (
+                "phi zero",
+                json!({ "negativePrompt": invisible, "phi": 0.0 }),
+                Some(json!({ "negativePrompt": "", "phi": 0.0, "tau": 2.5, "alpha": 0.25 })),
+            ),
+            (
+                "alpha zero",
+                json!({ "negative_prompt": invisible, "alpha": 0.0 }),
+                Some(json!({ "negativePrompt": "", "phi": 4.0, "tau": 2.5, "alpha": 0.0 })),
+            ),
+            (
+                "execution receipt field inside authored settings",
+                json!({ "negativePrompt": "glasses", "activeSteps": 8 }),
+                None,
+            ),
+        ];
+        for (label, nag, expected) in cases {
+            let mut payload = payload_fixture();
+            let advanced = json!({ "nag": nag });
+            payload.insert("advanced".to_owned(), advanced.clone());
+            let built = build_workflow_share(&asset_fixture(), &payload);
+            let mut incoming = serde_json::to_value(&built).expect("serializes");
+            incoming["advanced"] = advanced;
+            let parsed = parse_workflow_share(&incoming).expect("parses");
+            assert_eq!(
+                built.advanced.get("nag"),
+                expected.as_ref(),
+                "build: {label}"
+            );
+            assert_eq!(
+                parsed.advanced.get("nag"),
+                expected.as_ref(),
+                "parse: {label}"
+            );
+        }
     }
 
     #[test]

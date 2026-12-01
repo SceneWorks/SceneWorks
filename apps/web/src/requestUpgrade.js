@@ -43,6 +43,15 @@ function aliases(value, location, path, interleave) {
     if (!names.length) continue;
     if (names.some((name) => !aliasesEqual(value[name], value[names[0]], rule))) throw new UpgradeError("ConflictingAliases", `${path}${rule.key}`, `${names.join(" and ")} contain different authored values`);
     value[rule.key] = value[names[0]];
+    if (location.startsWith("advanced.")) {
+      for (const alias of rule.aliases) delete value[alias];
+    }
+  }
+}
+function advancedAliases(value, path, interleave) {
+  aliases(value, "advanced", path, interleave);
+  for (const [key, child] of Object.entries(value)) {
+    if (object(child)) aliases(child, `advanced.${key}`, `${path}${key}.`, interleave);
   }
 }
 function walk(value, path = "", depth = 0, interleave = false) {
@@ -60,7 +69,7 @@ function walk(value, path = "", depth = 0, interleave = false) {
       if (!Object.hasOwn(child, "version")) throw new UpgradeError("MissingRecipeVersion", `${childPath}version`, `${key} requires an explicit recipe version`);
       version(child, "version", metadata.recipeVersions[key], childPath);
     } else if (["advanced", "rawAdapterSettings"].includes(key)) {
-      if (object(child)) aliases(child, "advanced", childPath, interleave);
+      if (object(child)) advancedAliases(child, childPath, interleave);
       walk(child, childPath, depth + 1, interleave);
     } else if (key === "payload") {
       if (object(child)) aliases(child, "image", childPath, interleave);
@@ -75,7 +84,7 @@ export function upgradeCarrier(input, carrier = "request") {
   const result = JSON.parse(JSON.stringify(input));
   const interleave = carrier === "interleaveRequest" || carrier === "interleaveJob";
   if (["request", "interleaveRequest", "job", "interleaveJob"].includes(carrier)) aliases(result, "image", "", interleave);
-  if (carrier === "studioSettings") aliases(result, "advanced", "", interleave);
+  if (carrier === "studioSettings") advancedAliases(result, "", interleave);
   walk(result, "", 0, interleave);
   return result;
 }

@@ -3688,12 +3688,11 @@ describe("ImageStudio CFG-free axis gating (sc-15299)", () => {
     await openAdvanced();
     expect(labelStartingWith("Sampler")?.querySelector("select")).toBeTruthy();
     expect(labelStartingWith("Scheduler")?.querySelector("select")).toBeTruthy();
-    const negative = labelStartingWith("Negative prompt").querySelector("textarea");
-    expect(negative.disabled).toBe(true);
+    expect(labelStartingWith("Negative prompt")).toBeUndefined();
     await generate();
     expect(createImageJob.mock.calls[0][0].advanced.schedulerShift).toBeUndefined();
     await act(async () => setInput(field(container, "Guidance"), "1.5"));
-    expect(negative.disabled).toBe(false);
+    const negative = labelStartingWith("Negative prompt").querySelector("textarea");
     await setTextarea(negative, "blurry");
     const shift = field(container, "Schedule shift");
     expect(shift.getAttribute("max")).toBeNull();

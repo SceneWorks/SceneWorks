@@ -67,6 +67,7 @@ export function imageGenerateValidation({
   multiPhaseIssues = [],
   imageReferenceError = null,
   imageReferencePending = false,
+  nagError = null,
   // A restored alternate decoder cannot be reconciled or safely omitted until the platform
   // capability response identifies the active engine. Native selections never set this gate.
   decoderCapabilitiesPending = false,
@@ -77,6 +78,7 @@ export function imageGenerateValidation({
 } = {}) {
   const issues = [];
   issues.push(...imageReferenceIssues(imageReferenceError, imageReferencePending));
+  if (nagError) issues.push(issue.error("advanced.nag", nagError));
   if (!activeProject) {
     issues.push(issue.requirement("project", "Open a project to generate"));
   }
@@ -144,6 +146,7 @@ export function imageBatchValidation({
   activeProject,
   imageReferenceError = null,
   imageReferencePending = false,
+  nagError = null,
   batchStructuredExpandBlocked,
   batchTotal,
   missingKeys = [],
@@ -157,6 +160,7 @@ export function imageBatchValidation({
 } = {}) {
   const issues = [];
   issues.push(...imageReferenceIssues(imageReferenceError, imageReferencePending));
+  if (nagError) issues.push(issue.error("advanced.nag", nagError));
   if (!activeProject) {
     issues.push(issue.requirement("project", "Open a project to run a batch"));
   }

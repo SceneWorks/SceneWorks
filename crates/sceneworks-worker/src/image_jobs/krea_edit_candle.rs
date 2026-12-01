@@ -239,7 +239,7 @@ fn krea_edit_candle_generate_one(
     preview: gen_core::PreviewSink,
     cancel: &gen_core::CancelFlag,
     on_progress: &mut dyn FnMut(gen_core::Progress),
-) -> WorkerResult<(u32, u32, Vec<u8>, Option<gen_core::PagExecutionReport>)> {
+) -> WorkerResult<super::render::GuidedPixels> {
     let mut request = gen_core::GenerationRequest {
         prompt,
         negative_prompt,
@@ -268,13 +268,16 @@ fn krea_edit_candle_generate_one(
         on_progress,
     )
     .map_err(|error| crate::generation_error("Krea edit generation failed", error))?;
-    let pag = report.pag;
+    let reports = super::render::GuidanceReports {
+        pag: report.pag,
+        nag: report.nag,
+    };
     match report.output {
         Some(gen_core::GenerationOutput::Images(mut images)) => {
             let image = images.pop().ok_or_else(|| {
                 WorkerError::Engine("Krea edit generator produced no image".to_owned())
             })?;
-            Ok((image.width, image.height, image.pixels, pag))
+            Ok((image.width, image.height, image.pixels, reports))
         }
         _ => Err(WorkerError::Engine(
             "Krea edit generator returned non-image output".to_owned(),
@@ -371,6 +374,14 @@ pub(super) async fn generate_candle_krea_edit_stream(
     } else {
         "krea_2_edit"
     };
+    let mut sampling = super::sampling::explicit_sampling_request(request);
+    let descriptor = crate::inference_runtime::media().generator_descriptor(descriptor_id);
+    sampling.features.nag = request
+        .resolved_nag_with_capability(
+            descriptor.and_then(|d| d.capabilities.nag.as_ref()),
+            Some(guidance),
+        )
+        .map_err(WorkerError::InvalidPayload)?;
     let resolved_tier = candle_resolved_tier_key(request, &weights_dir, false);
     let pid_weights = resolve_pid_weights(request, &settings.data_dir, &request.model)?;
     let use_pid = pid_weights.is_some();
@@ -515,7 +526,6 @@ pub(super) async fn generate_candle_krea_edit_stream(
         .collect();
     let total = work.len();
 
-    let sampling = super::sampling::explicit_sampling_request(request);
     let (cancel, rx, blocking) = start_cached_gen_stream(
         job.id.clone(),
         descriptor_id,
@@ -552,7 +562,7 @@ pub(super) async fn generate_candle_krea_edit_stream(
                         on_progress,
                     )?;
                     let mut facts = crate::JsonObject::new();
-                    super::lane_controls::record_pag_execution_report(&mut facts, image.3.as_ref());
+                    image.3.record(&mut facts);
                     if !facts.is_empty() {
                         let _ = facts_tx
                             .blocking_send(super::stream::GenEvent::ImageFacts { index, facts });

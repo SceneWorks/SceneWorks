@@ -8,8 +8,7 @@ text encoder, so it reads your prompt as plain language. Describe the image the 
 a person; it is especially strong on **photographic realism, lighting, and coherent composition**.
 
 > **Krea 2 Turbo** is the fast, few-step (~8) distilled variant shipped here — the model is trajectory-
-> distilled (TDM) and runs classifier-free guidance internally, so it is **CFG-free** (no guidance
-> slider, no negative prompt). Best for quick, high-quality iteration up to 2048².
+> distilled (TDM) and runs with **CFG off** by default. Best for quick, high-quality iteration up to 2048².
 
 ## Prompt Shape
 
@@ -32,9 +31,7 @@ The goal is a clear prompt, not a long one:
   `85mm f/1.4`), film stock (`Kodak Portra 400`), and aperture. Krea understands and honors these, so
   dropping them makes a photographic prompt worse. Concrete quality words like `cinematic` or `soft
   window light` are fine.
-- **Describe what you want, not what you don't.** Krea Turbo is CFG-free and takes **no negative
-  prompt**, so avoid negations ("no people", "without text") — state the positive scene instead; a thing
-  you don't name simply won't appear.
+- **Describe the scene you want.** Use the NAG negative prompt in **Sampling** to suppress specific unwanted details.
 
 ## Build The Prompt
 
@@ -67,7 +64,10 @@ realistic subjects you don't need to say "photorealistic"; that's already the de
   and height must be multiples of 16. 1024² is the default. Native presets go up to 2048²;
   Hires.fix can refine the generated image at up to 4096 pixels per side.
 - **Steps:** ~8 (few-step distilled — more steps rarely help and slow you down).
-- **Guidance:** none — Krea Turbo is CFG-free (the guidance slider is inert).
+- **Guidance:** **0** by default. The ordinary Negative prompt appears when CFG is active.
+- **Normalized Attention Guidance (NAG):** With Guidance at **0** and PAG off, enable NAG in
+  **Sampling** and enter a separate NAG negative prompt. The initial values are Phi **4.0**, Tau **2.5**,
+  and Alpha **0.25**. Setting Phi or Alpha to **0** disables the effect.
 - **Sampler / scheduler:** `default` is the native rectified-flow loop and the best starting point; the
   curated samplers/schedulers are exposed for experimentation.
 - **Quantization:** Q8 is the default (near-lossless, ~27 GB peak — needs a 48 GB-class Mac); Q4 is a

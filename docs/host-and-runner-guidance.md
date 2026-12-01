@@ -1,10 +1,10 @@
 # Host and Runner Guidance
 
-Verified **2026-10-24**. Confidence is **high** for GitHub registration, labels, repository access, and the primary Mac’s hardware. Windows hardware and paths below include host-reported facts; refresh them when relevant. The secondary Mac’s exact hardware was not verified.
+Runner registrations, labels and repository access were checked on **2026-11-30**. The machine inventory below was collected on **2026-10-24**. Read current hardware and available memory on the runner when measuring a workload.
 
 ## 1. Runner inventory
 
-All six runners are **organization-scoped**, in the **`self-hosted-gpu`** group, and accessible to:
+All seven runners are **organization-scoped**, in the **`self-hosted-gpu`** group, and accessible to:
 
 - `SceneWorks/SceneWorks`
 - `SceneWorks/inference`
@@ -16,8 +16,9 @@ All six runners are **organization-scoped**, in the **`self-hosted-gpu`** group,
 | `cuda-windows-2` | `self-hosted`, `Windows`, `X64`, `cuda` | `real-weights`, `cuda-windows-2` |
 | `cuda-windows-3` | `self-hosted`, `Windows`, `X64`, `cuda` | — |
 | `cuda-windows-4` | `self-hosted`, `Windows`, `X64`, `cuda` | — |
-| `nax-macos` | `self-hosted`, `macOS`, `ARM64`, `nax` | `signing`, `real-weights`, `weights`, `rw-starvector` |
-| `nax-macos-2` | `self-hosted`, `macOS`, `ARM64`, `nax` | `weights`, `rw-mage`, `rw-sa3`, `rw-krea`, `rw-audio`, `rw-llm`, `rw-chroma` |
+| `nax-macos` | `self-hosted`, `macOS`, `ARM64`, `nax` | `signing`, `real-weights`, `weights`, all shared MLX roles below |
+| `nax-macos-2` | `self-hosted`, `macOS`, `ARM64`, `nax` | `cv-validation`, `real-weights`, `weights`, all shared MLX roles below |
+| `nax-macos-3` | `self-hosted`, `macOS`, `ARM64`, `nax` | — |
 
 Runners 3 and 4 moved from repository scope to organization scope on 2026-10-24. Inference and ChatWorks can now use all four CUDA listeners.
 
@@ -25,9 +26,8 @@ Runners 3 and 4 moved from repository scope to organization scope on 2026-10-24.
 
 - Ordinary `cuda` jobs can match all four Windows runners.
 - Windows jobs requiring `real-weights` match only the first two.
-- Both Macs carry `nax`; it does **not** uniquely select the primary Mac.
-- Only `nax-macos` carries `signing`. Preserve signing-workflow routing.
-- The secondary Mac supports workflows using `weights` and its role labels despite lacking the literal `real-weights` label.
+- The two provisioned MLX runners share `rw-starvector`, `rw-mage`, `rw-krea`, `rw-llm`, `rw-audio`, `rw-chroma`, and `rw-sa3`. A real-weight workflow selects the required role and can execute on either Mac.
+- All three Macs carry `nax`. Only `nax-macos` carries `signing`. Use it for tasks that require signing.
 - Runner names are not automatically labels. Match the labels actually advertised.
 
 Labels establish routing eligibility; they do not prove that a particular model snapshot, toolchain, or application is ready.
@@ -75,6 +75,8 @@ Verified locally:
 | Roles | Development host, MLX/Metal CI, and signing-capable runner |
 
 Local builds, applications, agents, and Actions jobs share this host’s resources. An idle GitHub runner does not establish that its GPU, memory, or CPU is idle.
+
+The guidance and Tier 2 A/B workflows validate Apple-silicon macOS at startup and record the assigned runner in their evidence. A guidance execution stages missing public snapshots at the manifest revisions on the assigned Mac by default. The dispatch can explicitly select cache-only operation. Preflight alone reads the caches without downloading. The first explicit hub, the runner's configured Hugging Face hub, or its home-directory cache supplies the staging destination.
 
 ### Secondary Mac: `nax-macos-2`
 

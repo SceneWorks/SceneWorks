@@ -33,7 +33,7 @@ on:
         required: true
         type: string
       backend:
-        description: "mlx (nax-macos-2 via rw-mage) or cuda (Windows real-weights listener, GPU1 by default)"
+        description: "mlx (provisioned rw-mage runner) or cuda (Windows real-weights listener, GPU1 by default)"
         required: true
         type: string
       cuda_physical_index:
@@ -88,8 +88,7 @@ permissions:
 jobs:
   mlx:
     if: ${{ inputs.backend == 'mlx' }}
-    # rw-mage isolates nax-macos-2. Never `nax`, `weights`, `real-weights` or `rw-starvector`:
-    # those also match the owner's desktop Mac.
+    # Both provisioned Apple-silicon runners carry the real-weight role.
     runs-on: [self-hosted, macOS, ARM64, rw-mage]
     # Two release builds (the second reuses the first's dependency units) plus at most three cold
     # runs per route; each run has its own driver timeout. This is a wedge ceiling.

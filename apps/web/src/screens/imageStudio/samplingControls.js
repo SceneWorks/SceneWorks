@@ -261,6 +261,73 @@ export function pagFromRecipe(recorded) {
   };
 }
 
+// NAG uses its own negative text and is independent of the ordinary CFG negative prompt.
+export const NAG_FIELDS = [
+  { key: "phi", label: "Phi", min: 0, max: 20, initial: "4.0" },
+  { key: "tau", label: "Tau", min: 0.01, max: 20, initial: "2.5" },
+  { key: "alpha", label: "Alpha", min: 0, max: 1, initial: "0.25" },
+];
+
+export const nagDefaults = () => ({
+  enabled: false,
+  negativePrompt: "",
+  ...Object.fromEntries(NAG_FIELDS.map(({ key, initial }) => [key, initial])),
+});
+
+export function nagCapabilityForModel(model) {
+  const capability = model?.nag;
+  return Number.isFinite(capability?.defaultGuidance) && Number.isFinite(capability?.cfgOffGuidance)
+    ? capability
+    : null;
+}
+
+// Presets and recipes record wire values. Present f32 round trips as their shortest equivalent
+// decimal, including Tau at its lower bound.
+export function nagFromRecipe(recorded) {
+  const defaults = nagDefaults();
+  if (!recorded || typeof recorded !== "object" || Array.isArray(recorded)) return defaults;
+  return {
+    ...defaults,
+    enabled: true,
+    negativePrompt: typeof recorded.negativePrompt === "string" ? recorded.negativePrompt : "",
+    ...Object.fromEntries(NAG_FIELDS.map(({ key, initial }) => {
+      const value = recorded[key];
+      if (value == null) return [key, initial];
+      const recordedFloat = typeof value === "number" && Math.fround(value) === value;
+      return [key, String(recordedFloat ? f32Decimal(value) : value)];
+    })),
+  };
+}
+
+export function resolveNag({ options, capability, supported, cfgOff, pagActive }) {
+  const inactive = { block: null, preset: null, error: null };
+  if (!options?.enabled) return inactive;
+  const invalid = (error) => ({ ...inactive, error });
+  const config = { negativePrompt: typeof options.negativePrompt === "string" ? options.negativePrompt : "" };
+  for (const { key, label, min, max } of NAG_FIELDS) {
+    const raw = options[key];
+    const numeric = typeof raw === "string" || typeof raw === "number";
+    const value = !numeric || isBlankText(raw) ? Number.NaN : Number(raw);
+    if (!Number.isFinite(value) || value < min || value > max) {
+      return invalid(`NAG ${label} must be between ${min} and ${max}.`);
+    }
+    if (value !== 0 && Math.fround(value) === 0) {
+      return invalid(`NAG ${label} is too small. Use 0 or a larger value.`);
+    }
+    config[key] = value;
+  }
+  if (config.phi === 0 || config.alpha === 0) {
+    return { ...inactive, preset: capability && supported ? config : null };
+  }
+  if (!capability || !supported) {
+    return invalid("NAG is unavailable for this model or conditioning mode. Turn NAG off or select a supported route.");
+  }
+  if (!config.negativePrompt.trim()) return invalid("Enter a NAG negative prompt.");
+  if (!cfgOff) return invalid(`NAG requires CFG off. Set all active guidance values to ${capability.cfgOffGuidance} or turn NAG off.`);
+  if (pagActive) return invalid("NAG requires PAG off. Set PAG scale to 0 or turn NAG off.");
+  return { block: config, preset: config, error: null };
+}
+
 // SW-6942: Two-phase Low-Resolution Start trajectory controls, capability-driven from
 // `model?.features?.low_res_start === true` and `model?.feature_details?.low_res_start`.
 // Available only for T2I or ordinary single-source img2img (`text_to_image` mode, not edit,

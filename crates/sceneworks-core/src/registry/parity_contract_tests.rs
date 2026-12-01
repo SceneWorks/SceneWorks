@@ -44,6 +44,9 @@ fn exported_route_to_generator_json(route: &ExportedRouteV2) -> Value {
     if let Some(pag) = &route.guidance.pag {
         obj.insert("pag".into(), serde_json::to_value(pag).unwrap());
     }
+    if let Some(nag) = &route.guidance.nag {
+        obj.insert("nag".into(), serde_json::to_value(nag).unwrap());
+    }
     if !features.is_empty() {
         obj.insert("features".into(), Value::Object(features));
     }

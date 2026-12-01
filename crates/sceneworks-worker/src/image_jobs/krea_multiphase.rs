@@ -664,7 +664,7 @@ impl PreparedKreaMultiphase {
         preview: gen_core::PreviewSink,
         cancel: &CancelFlag,
         on_progress: &mut dyn FnMut(Progress),
-    ) -> WorkerResult<(u32, u32, Vec<u8>, Option<gen_core::PagExecutionReport>)> {
+    ) -> WorkerResult<super::render::GuidedPixels> {
         self.request.memory = memory;
         self.request.preview = preview;
         self.request.cancel = cancel.clone();
@@ -676,13 +676,16 @@ impl PreparedKreaMultiphase {
             on_progress,
         )
         .map_err(|error| crate::generation_error("Krea multi-phase generation failed", error))?;
-        let pag = report.pag;
+        let reports = super::render::GuidanceReports {
+            pag: report.pag,
+            nag: report.nag,
+        };
         match report.output {
             Some(GenerationOutput::Images(mut images)) => {
                 let image = images.pop().ok_or_else(|| {
                     WorkerError::Engine("Krea multi-phase generator produced no image".to_owned())
                 })?;
-                Ok((image.width, image.height, image.pixels, pag))
+                Ok((image.width, image.height, image.pixels, reports))
             }
             _ => Err(WorkerError::Engine(
                 "Krea multi-phase generator returned non-image output".to_owned(),
@@ -743,7 +746,6 @@ pub(super) async fn generate_krea_multiphase_stream(
     } = target;
     let request = &plan.request;
     let _ = super::sampling::resolve_bespoke_pag(request)?;
-    let sampling_controls = super::sampling::explicit_sampling_request(request);
 
     // Reject shapes the engine will reject (edit / pose / img2img reference / PiD), loudly, before any
     // heavy work — the router sends every `krea_2_raw` + `advanced.phases` job here, so this is the
@@ -781,6 +783,10 @@ pub(super) async fn generate_krea_multiphase_stream(
     // Request-level default guidance for any phase that omits its own (the engine inherits
     // `req.guidance.unwrap_or(DEFAULT_RAW_GUIDANCE)`) — the same Raw default the single-phase path uses.
     let guidance = resolve_guidance(request, &raw_model);
+    let mut sampling_controls = super::sampling::explicit_sampling_request(request);
+    sampling_controls.features.nag = request
+        .resolved_nag_with_capability(raw_model.descriptor.capabilities.nag.as_ref(), guidance)
+        .map_err(WorkerError::InvalidPayload)?;
     let negative_prompt =
         (!request.negative_prompt.trim().is_empty()).then(|| request.negative_prompt.clone());
 
@@ -860,7 +866,10 @@ pub(super) async fn generate_krea_multiphase_stream(
     let phase_adapter_workspace = mlx_phase_adapter_workspace(&spec, &phase_request)?;
     let work = prepare_multiphase_work(engine_id, &spec, phase_request, work)?;
     let pag_workspace_bytes =
-        multiphase_pag_workspace(&work, raw_model.descriptor.capabilities.pag.as_ref());
+        multiphase_pag_workspace(&work, raw_model.descriptor.capabilities.pag.as_ref())
+            .saturating_add(crate::execution_planner::request_nag_workspace_bytes(
+                request, width, height, 1,
+            ));
 
     #[cfg(all(not(target_os = "macos"), feature = "backend-candle"))]
     let offload_policy = admit_candle_base(
@@ -983,7 +992,7 @@ pub(super) async fn generate_krea_multiphase_stream(
                     if cancel.is_cancelled() {
                         return Ok(None);
                     }
-                    let (out_w, out_h, pixels, pag) =
+                    let (out_w, out_h, pixels, reports) =
                         render.with_loaded_placement(loaded_policy)?.generate(
                             generator,
                             generation_memory,
@@ -993,7 +1002,7 @@ pub(super) async fn generate_krea_multiphase_stream(
                             on_progress,
                         )?;
                     let mut facts = crate::JsonObject::new();
-                    super::lane_controls::record_pag_execution_report(&mut facts, pag.as_ref());
+                    reports.record(&mut facts);
                     if !facts.is_empty() {
                         let _ = facts_tx
                             .blocking_send(super::stream::GenEvent::ImageFacts { index, facts });
@@ -1043,7 +1052,7 @@ pub(super) async fn generate_krea_multiphase_stream(
                     let _request_memory_limit = memory_evaluation
                         .process_limit_bytes
                         .and_then(crate::generator_cache::apply_request_gpu_memory_limit);
-                    let (out_w, out_h, pixels, pag) =
+                    let (out_w, out_h, pixels, reports) =
                         render.with_loaded_placement(loaded_policy)?.generate(
                             generator,
                             Some(memory_evaluation.memory),
@@ -1053,7 +1062,7 @@ pub(super) async fn generate_krea_multiphase_stream(
                             on_progress,
                         )?;
                     let mut facts = crate::JsonObject::new();
-                    super::lane_controls::record_pag_execution_report(&mut facts, pag.as_ref());
+                    reports.record(&mut facts);
                     if !facts.is_empty() {
                         let _ = facts_tx
                             .blocking_send(super::stream::GenEvent::ImageFacts { index, facts });
