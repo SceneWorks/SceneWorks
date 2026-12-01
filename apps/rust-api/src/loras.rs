@@ -3981,6 +3981,40 @@ mod base_model_gating_tests {
     }
 
     #[test]
+    fn unstamped_partial_h3_kohya_lora_imports_and_passes_h3_preflight() {
+        // The MMH3-CelShadingStyle-V1 layout: an MLP-only blocks 30..40 subset with no trainer
+        // stamps. Inference installs it through its generic kohya route (SW-7096).
+        let tmp = tempfile::tempdir().unwrap();
+        write_minimax_h3_trainer_lora(tmp.path(), "cel.safetensors", |header| {
+            header.retain(|key, _| {
+                key == "__metadata__"
+                    || (30..=40)
+                        .any(|block| key.starts_with(&format!("lora_unet_blocks_{block}_mlp_fc")))
+            });
+            header.insert("__metadata__".to_owned(), json!({ "comment": "filler" }));
+        });
+        let path = tmp.path().join("cel.safetensors");
+        inspect_lora_source_for_family(path.to_str().unwrap(), true)
+            .expect("an unstamped partial H3 kohya LoRA imports when declared H3");
+        inspect_lora_source(path.to_str().unwrap())
+            .expect("an unstamped partial H3 kohya LoRA imports without a declared family");
+        validate_lora_specs_for_model(
+            &minimax_h3_model_fixture(),
+            &[],
+            "minimax_h3",
+            &[json!({
+                "id": "minimax_h3_cel",
+                "installState": "installed",
+                "installedPath": path,
+                "families": ["minimax-h3"],
+            })],
+            true,
+            "LoRA",
+        )
+        .expect("an unstamped partial H3 kohya LoRA passes generation preflight");
+    }
+
+    #[test]
     fn malformed_or_unsupported_h3_trainer_namespaces_fail_actionably_before_generation() {
         let partial = tempfile::tempdir().unwrap();
         write_minimax_h3_trainer_lora(partial.path(), "partial.safetensors", |header| {
@@ -3997,7 +4031,7 @@ mod base_model_gating_tests {
         let unsupported = tempfile::tempdir().unwrap();
         use std::io::Write;
         let header = serde_json::to_vec(&json!({
-            "lora_unet_transformer_blocks_0_attn_to_q.lora_down.weight": {
+            "lora_unet_transformer_blocks_0_attn_bogus.lora_down.weight": {
                 "dtype": "F16", "shape": [16, 5376], "data_offsets": [0, 0]
             }
         }))

@@ -345,6 +345,78 @@ async fn lora_url_import_records_the_downloaded_adapters_declared_metadata() {
     );
 }
 
+/// A URL import declared `minimax-h3` whose file is a community LoRA in the flattened H3 key space
+/// without the trainer stamps — the `MMH3-CelShadingStyle-V1` layout: MLP-only blocks 30..40,
+/// rank 16, fused FC1. The post-download header check must route it as generic kohya (as
+/// inference's installs do, SW-7096) and complete the import, not demand the trainer stamp.
+#[tokio::test]
+async fn lora_url_import_accepts_an_unstamped_partial_minimax_h3_kohya_adapter() {
+    let temp = tempdir().expect("tempdir creates");
+    let mut header = serde_json::Map::new();
+    header.insert("__metadata__".to_owned(), json!({ "comment": "filler" }));
+    for block in 30..=40 {
+        for (leaf, input, output) in [("mlp_fc1", 5_376, 28_672), ("mlp_fc2", 14_336, 5_376)] {
+            let target = format!("lora_unet_blocks_{block}_{leaf}");
+            for (suffix, shape) in [
+                ("lora_down.weight", json!([16, input])),
+                ("lora_up.weight", json!([output, 16])),
+                ("alpha", json!([])),
+            ] {
+                header.insert(
+                    format!("{target}.{suffix}"),
+                    json!({"dtype": "F32", "shape": shape, "data_offsets": [0, 0]}),
+                );
+            }
+        }
+    }
+    let header_bytes = serde_json::to_vec(&Value::Object(header)).expect("serialize header");
+    let mut adapter = (header_bytes.len() as u64).to_le_bytes().to_vec();
+    adapter.extend_from_slice(&header_bytes);
+    let base_url = spawn_binary_stub(adapter).await;
+    let mut settings = test_settings(base_url.clone(), None);
+    settings.api_url = base_url.clone();
+    settings.data_dir = temp.path().join("data");
+    settings.config_dir = temp.path().join("config");
+    let manifest_path = settings
+        .config_dir
+        .join("manifests")
+        .join("user.loras.jsonc");
+    let api = ApiClient::new(&settings);
+    let client = reqwest::Client::new();
+
+    let mut job_json = job_snapshot_json("job-1", false);
+    job_json["type"] = json!("lora_import");
+    job_json["payload"] = json!({
+        "loraId": "mmh3_cel_shading",
+        "family": "minimax-h3",
+        "sourceUrl": format!("{base_url}/loras/cel.safetensors"),
+        "manifestPath": manifest_path.display().to_string(),
+        "manifestEntry": {
+            "id": "mmh3_cel_shading",
+            "name": "Cel shading",
+            "scope": "global",
+            "family": "minimax-h3",
+            "source": {
+                "provider": "url",
+                "url": format!("{base_url}/loras/cel.safetensors"),
+                "path": "loras/mmh3_cel_shading",
+            },
+            "files": ["cel.safetensors"],
+            "triggerWords": [],
+        },
+    });
+    let job: JobSnapshot = serde_json::from_value(job_json).expect("job deserializes");
+
+    super::model_jobs::run_lora_import_job(&api, &settings, &client, &job)
+        .await
+        .expect("an unstamped partial MiniMax-H3 kohya LoRA imports");
+
+    let written = tokio::fs::read_to_string(&manifest_path)
+        .await
+        .expect("manifest written: the import completed instead of failing the job");
+    assert!(written.contains("mmh3_cel_shading"), "{written}");
+}
+
 #[tokio::test]
 async fn lora_url_import_skips_existing_matching_file() {
     let temp = tempdir().expect("tempdir creates");
