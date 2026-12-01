@@ -171,6 +171,24 @@ describe("RefMods in the Video Studio (SW-6056)", () => {
     expect(context.createVideoJob.mock.calls.at(-1)[0].refModIds).toEqual([]);
   });
 
+  it("reads one RefMod catalog for the picker and the composition panel (SW-6062)", async () => {
+    const { apiFetch } = await import("../api.js");
+    window.localStorage.setItem(
+      "sceneworks-studio-video-project_1",
+      JSON.stringify({
+        mode: "reference_to_video",
+        model: MINIMAX_REF.id,
+        prompt: "A cellist",
+        refModIds: [{ id: "refmod_ada", strength: 1 }],
+      }),
+    );
+    await render(baseContext());
+    expect(picker()).toBeTruthy();
+    expect(container.querySelector('[aria-label="RefMod composition"]')).toBeTruthy();
+    const listCalls = apiFetch.mock.calls.filter(([path]) => /^\/api\/v1\/ref-mods(\?|$)/.test(String(path)));
+    expect(listCalls).toHaveLength(1);
+  });
+
   it("never offers or sends RefMods on a model that declares none", async () => {
     // The base entry with its declared cap removed stands in for any model that takes none.
     const { maxRefMods: _cap, ...limits } = MINIMAX.limits;
@@ -336,8 +354,8 @@ describe("RefMods in the Video Studio (SW-6056)", () => {
     });
 
     it("blocks a composition the shared rule refuses, with its reason", async () => {
-      // Audio beside only a RefMod: the RefMod is latent-only and cannot stand in for the image or
-      // clip an audio reference must be paired with (the engine's own rule).
+      // Audio beside only a zero-strength RefMod has no visual partner (SW-6062: a CONTRIBUTING
+      // RefMod pairs with audio on the reference entry; one at strength 0 contributes nothing).
       window.localStorage.setItem(
         "sceneworks-studio-video-project_1",
         JSON.stringify({
@@ -345,7 +363,7 @@ describe("RefMods in the Video Studio (SW-6056)", () => {
           model: MINIMAX_REF.id,
           prompt: "A cellist",
           referenceAudioAssetIds: ["voice_1"],
-          refModIds: [{ id: "refmod_ada", strength: 1 }],
+          refModIds: [{ id: "refmod_ada", strength: 0 }],
         }),
       );
       const context = baseContext({
@@ -354,6 +372,36 @@ describe("RefMods in the Video Studio (SW-6056)", () => {
       await render(context);
       expect(generate().disabled).toBe(true);
       expect(container.textContent).toContain("an audio reference must be paired");
+    });
+
+    it("pairs audio with a contributing RefMod, judged with the composition that is sent (SW-6062)", async () => {
+      const seed = (refModComposition) =>
+        window.localStorage.setItem(
+          "sceneworks-studio-video-project_1",
+          JSON.stringify({
+            mode: "reference_to_video",
+            model: MINIMAX_REF.id,
+            prompt: "A cellist",
+            referenceAudioAssetIds: ["voice_1"],
+            refModIds: [{ id: "refmod_ada", strength: 1, options: { axis: { axis: "mood", side: "b" } } }],
+            refModComposition,
+          }),
+        );
+      const context = baseContext({
+        assets: [{ id: "voice_1", type: "audio", name: "voice", projectId: "project_1", status: {} }],
+      });
+      // The axis points at side B, so the RefMod contributes and pairs with the audio.
+      seed({ axes: [{ id: "mood", value: 0.8 }] });
+      await render(context);
+      expect(container.textContent).not.toContain("an audio reference must be paired");
+      expect(generate().disabled).toBe(false);
+      await unmountRoot(root, container);
+      ({ container, root } = mountRoot());
+      // The axis points at side A: the RefMod contributes nothing, so the audio is unpaired.
+      seed({ axes: [{ id: "mood", value: -0.8 }] });
+      await render(context);
+      expect(container.textContent).toContain("an audio reference must be paired");
+      expect(generate().disabled).toBe(true);
     });
 
     it("falls back to the default guide length when a restored one is not on the menu", async () => {

@@ -3,6 +3,7 @@ import { API_BASE_URL } from "./api.js";
 import { refModsApi } from "./api/refModsResources.js";
 import {
   REFMOD_CONCEPT_TYPES,
+  REFMOD_DEFAULT_BOUNDS,
   batchBody,
   batchItemCounts,
   batchPreviewBody,
@@ -24,8 +25,11 @@ import {
   remoteImportBody,
   remoteImportError,
   identityPresetRecipe,
+  isUnset,
   loadDraftError,
+  loadForApi,
   previewBody,
+  refModBounds,
   recipeDraftError,
   recipeForApi,
   recipeMethod,
@@ -380,5 +384,85 @@ describe("RefMod libraries and download imports (SW-6058)", () => {
         { id: "j3", type: "ref_mod_import", status: "running" },
       ]),
     ).toBe("j1,j2");
+  });
+});
+
+// SW-6062: the form checks the bounds GET /api/v1/ref-mod-options serves (no invented step), and an
+// empty number field is unset — left out of the request so the server's default applies, never 0.
+describe("RefMod form bounds and unset fields (SW-6062)", () => {
+  const SERVED = {
+    bounds: {
+      shortEdge: { min: 256, max: 2048, step: 64 },
+      maxTokens: { min: 0, max: 65536 },
+      canvas: { min: 32, max: 4096, step: 32 },
+      pool: { min: 2, max: 64, step: 2 },
+      latentFrames: { min: 1, max: 16 },
+      refineSteps: { min: 0, max: 2000 },
+      refineLr: { min: 0, max: 1, exclusiveMin: true },
+      multiplier: { min: 1, max: 10 },
+      dedupThreshold: { min: 0, max: 1 },
+      backgroundRetention: { min: 0, max: 1 },
+      tags: { max: 32, maxChars: 64 },
+      inputs: { max: 256 },
+      load: {
+        maxItems: { min: 1, max: 256 },
+        maxFrames: { min: 2, max: 4800 },
+        maxEdge: { min: 256, max: 4096, step: 64 },
+      },
+    },
+  };
+
+  it("accepts any whole token budget the API accepts", () => {
+    const draft = identityPresetRecipe("x");
+    expect(recipeDraftError({ ...draft, maxTokens: 5000 })).toBe("");
+    expect(recipeDraftError({ ...draft, maxTokens: "5000" }, refModBounds(SERVED))).toBe("");
+    expect(recipeForApi({ ...draft, maxTokens: "5000" }).maxTokens).toBe(5000);
+    expect(recipeDraftError({ ...draft, maxTokens: 5000.5 }, refModBounds(SERVED))).toContain("Token budget");
+    expect(recipeDraftError({ ...draft, maxTokens: 65537 }, refModBounds(SERVED))).toContain("65536");
+  });
+
+  it("lays the served bounds over the local ones, range by range", () => {
+    const bounds = refModBounds({
+      bounds: { maxTokens: { min: 0, max: 4096 }, load: { maxFrames: { min: 2, max: 100 } }, unknown: { max: 1 } },
+    });
+    expect(bounds.maxTokens).toEqual({ min: 0, max: 4096 });
+    expect(bounds.load.maxFrames).toEqual({ min: 2, max: 100 });
+    // Ranges the API did not send keep their local values.
+    expect(bounds.shortEdge).toEqual(REFMOD_DEFAULT_BOUNDS.shortEdge);
+    expect(bounds.load.maxEdge).toEqual(REFMOD_DEFAULT_BOUNDS.load.maxEdge);
+    expect(bounds.unknown).toBeUndefined();
+    const draft = identityPresetRecipe("x");
+    expect(recipeDraftError({ ...draft, maxTokens: 5000 }, bounds)).toContain("between 0 (no budget) and 4096");
+    expect(loadDraftError({ ...defaultLoadOptions(), maxFrames: 101 }, bounds)).toContain("between 2 and 100");
+    // A missing or malformed response leaves the local bounds.
+    expect(refModBounds(undefined)).toEqual(REFMOD_DEFAULT_BOUNDS);
+    expect(refModBounds({ bounds: "nope" })).toEqual(REFMOD_DEFAULT_BOUNDS);
+    // A step the API states is checked; one it does not state is not.
+    expect(recipeDraftError({ ...draft, shortEdge: 1000 }, refModBounds(SERVED))).toContain("multiple of 64");
+    expect(
+      recipeDraftError({ ...draft, shortEdge: 1000 }, refModBounds({ bounds: { shortEdge: { min: 256, max: 2048 } } })),
+    ).toBe("");
+  });
+
+  it("leaves empty number fields out of the request instead of sending 0", () => {
+    const draft = { ...identityPresetRecipe("x"), dedupThreshold: "", backgroundRetention: " ", maxTokens: "" };
+    expect(isUnset("")).toBe(true);
+    expect(isUnset(" ")).toBe(true);
+    expect(isUnset(0)).toBe(false);
+    expect(recipeDraftError(draft)).toBe("");
+    const recipe = recipeForApi(draft);
+    expect(recipe).not.toHaveProperty("dedupThreshold");
+    expect(recipe).not.toHaveProperty("backgroundRetention");
+    expect(recipe).not.toHaveProperty("maxTokens");
+    expect(recipe.shortEdge).toBe(1024);
+    // An explicit 0 is a value, and is sent.
+    expect(recipeForApi({ ...identityPresetRecipe("x"), backgroundRetention: 0 }).backgroundRetention).toBe(0);
+    const load = { ...defaultLoadOptions(), maxFrames: "", maxEdge: "" };
+    expect(loadDraftError(load)).toBe("");
+    expect(loadForApi(load)).toEqual({ maxItems: 32, gifFrames: "first" });
+    // A fixed canvas has no server default, so its sides stay required.
+    expect(
+      recipeDraftError({ ...identityPresetRecipe("x"), canvasKind: "fixed", canvasWidth: "" }),
+    ).toContain("Canvas sides");
   });
 });

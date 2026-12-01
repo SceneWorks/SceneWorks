@@ -11,6 +11,7 @@ import {
   arrayBufferBase64,
   base64Blob,
   curvePolyline,
+  editableRefModComposition,
   formatControlPoints,
   isArtifactSha256,
   normalizeRefModComposition,
@@ -18,6 +19,7 @@ import {
   parseControlPoints,
   parsePerFrameValues,
   retentionValue,
+  unnamedAxisRefModMessage,
 } from "./refModComposition.js";
 import { normalizeRefModSelections } from "./videoModelLimits.js";
 
@@ -119,5 +121,31 @@ describe("curve helpers", () => {
     const blob = base64Blob(encoded, "image/png");
     expect(blob.type).toBe("image/png");
     expect(blob.size).toBe(bytes.length);
+  });
+});
+
+// SW-6062: the preset setters keep the editing form, so "None" puts an in-progress edit back —
+// an axis being renamed, and the RefMods on it — instead of the wire form that drops both.
+describe("editing forms survive a preset undo", () => {
+  it("keeps unnamed axes and axis indexes, and is its own canonical form", () => {
+    const composition = { retention: 0.7, axes: [{ id: "", value: -1 }, { id: "tone", value: 0.5 }] };
+    expect(editableRefModComposition(composition)).toEqual(composition);
+    expect(normalizeRefModComposition(composition)).toEqual({ retention: 0.7, axes: [{ id: "tone", value: 0.5 }] });
+    const selections = [{ id: "refmod_ada", strength: 1, options: { axis: { axis: "", side: "b", index: 0 } } }];
+    expect(normalizeRefModSelections(selections, Infinity, { editing: true })).toEqual(selections);
+    expect(normalizeRefModSelections(selections)).toEqual([{ id: "refmod_ada", strength: 1 }]);
+  });
+
+  it("names the RefMod and the axis it is stranded on", () => {
+    const composition = { axes: [{ id: "mood", value: 1 }, { id: " ", value: -1 }] };
+    const selections = [
+      { id: "refmod_ada", strength: 1, options: { axis: { axis: "mood", side: "b" } } },
+      { id: "refmod_bo", strength: 1, options: { axis: { axis: "", side: "a", index: 1 } } },
+    ];
+    expect(unnamedAxisRefModMessage(selections, composition, new Map([["refmod_bo", "Bo"]]))).toContain(
+      "“Bo” is on axis 2, which has no name",
+    );
+    expect(unnamedAxisRefModMessage(selections.slice(0, 1), composition)).toBe("");
+    expect(unnamedAxisRefModMessage([], null)).toBe("");
   });
 });

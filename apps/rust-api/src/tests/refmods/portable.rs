@@ -1295,3 +1295,40 @@ async fn a_project_ref_mod_with_a_composition_is_priced_pinned_and_loaded_from_i
             .exists());
     }
 }
+
+/// SW-6062: an uploaded sidecar over the metadata bound, or one not named `<stem>.json`, is
+/// refused with the same typed code as the inline and host-path imports.
+#[tokio::test]
+async fn an_uploaded_sidecar_is_refused_with_a_typed_code() {
+    let fixture = portable_fixture().await;
+    let oversized =
+        vec![b' '; usize::try_from(sceneworks_core::refmod::REFMOD_MAX_SIDECAR_BYTES).unwrap() + 1];
+    let (status, error) = upload(
+        &fixture,
+        "/api/v1/ref-mods/import",
+        &[
+            ("file", "a.safetensors", b"RMOD"),
+            ("sidecar", "a.json", &oversized),
+        ],
+    )
+    .await;
+    assert_eq!(status, StatusCode::BAD_REQUEST, "{error}");
+    assert_eq!(error["code"], "oversized", "{error}");
+    assert_eq!(
+        error["context"]["rejected"][0]["fileName"], "a.json",
+        "{error}"
+    );
+
+    let (status, error) = upload(
+        &fixture,
+        "/api/v1/ref-mods/import",
+        &[
+            ("file", "a.safetensors", b"RMOD"),
+            ("sidecar", "a.txt", b"{}"),
+        ],
+    )
+    .await;
+    assert_eq!(status, StatusCode::BAD_REQUEST, "{error}");
+    assert_eq!(error["code"], "bad_sidecar", "{error}");
+    assert!(artifact_dirs(&fixture).is_empty());
+}

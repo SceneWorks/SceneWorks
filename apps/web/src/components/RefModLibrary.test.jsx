@@ -3,7 +3,7 @@
 // rename, delete, and the missing/stale state with relink.
 
 import React, { act } from "react";
-import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { afterEach, beforeEach, describe, expect, it, onTestFinished, vi } from "vitest";
 import { click, mountRoot, setInput, setSelect, unmountRoot } from "../testUtils/dom.js";
 
 const apiCalls = vi.hoisted(() => []);
@@ -37,6 +37,7 @@ vi.mock("../saveExportFile.js", () => ({
 }));
 
 import { ApiError } from "../api.js";
+import { AppContext } from "../context/AppContext.js";
 import { RefModLibrary } from "./RefModLibrary.jsx";
 
 const SAVED = [
@@ -284,5 +285,136 @@ describe("RefMod library (SW-6058)", () => {
     await click(action(items()[0], "Delete"));
     expect(apiCalls.find((entry) => entry.options.method === "DELETE").path).toBe("/api/v1/ref-mods/refmod_adele");
     confirm.mockRestore();
+  });
+});
+
+// SW-6062: a Hugging Face / URL download that supplies a licence-gated model's weights follows the
+// Models screen's pre-download gate — the licence notice, an explicit acknowledgment checkbox, and
+// `licenseAcknowledged: true` only once it is ticked; the API's licence refusal opens the same gate.
+describe("RefMod library download licence gate (SW-6062)", () => {
+  let container;
+  let root;
+  const GATED = {
+    id: "minimax_h3",
+    name: "MiniMax-H3",
+    requiresLicenseAcknowledgment: true,
+    licenseUrl: "https://huggingface.co/MiniMaxAI/MiniMax-H3/blob/main/LICENSE",
+    licenseNotice: "The MiniMax H3 Community License use restrictions apply to you.",
+    downloads: [{ provider: "huggingface", repo: "MiniMaxAI/MiniMax-H3" }],
+  };
+  const OPEN = { id: "open_model", name: "Open", downloads: [{ provider: "huggingface", repo: "someone/open" }] };
+
+  beforeEach(() => {
+    global.IS_REACT_ACT_ENVIRONMENT = true;
+    apiCalls.length = 0;
+    responses.import = { imported: [], rejected: [], job: { id: "job_dl", type: "ref_mod_import" } };
+    responses.importError = null;
+    ({ container, root } = mountRoot());
+  });
+  afterEach(async () => {
+    await unmountRoot(root, container);
+    vi.clearAllMocks();
+  });
+
+  async function render(models = [GATED, OPEN]) {
+    await act(async () => {
+      root.render(
+        <AppContext.Provider value={{ token: "test-token", models, setActiveView: vi.fn() }}>
+          <RefModLibrary refMods={[]} reload={vi.fn()} status="ready" token="test-token" />
+        </AppContext.Provider>,
+      );
+    });
+    await act(async () => {});
+  }
+  const field = (label) => container.querySelector(`[aria-label="${label}"]`);
+  const download = () => [...container.querySelectorAll("button")].find((b) => b.textContent === "Download and import");
+  const gate = () => field("RefMod download license");
+  const imports = () => apiCalls.filter((entry) => entry.path === "/api/v1/ref-mods/import");
+  async function typeFiles(text) {
+    await act(async () => {
+      const textarea = field("Repo RefMod files");
+      Object.getOwnPropertyDescriptor(window.HTMLTextAreaElement.prototype, "value").set.call(textarea, text);
+      textarea.dispatchEvent(new Event("input", { bubbles: true }));
+    });
+  }
+
+  it("blocks a gated repo until the licence is ticked, then sends licenseAcknowledged", async () => {
+    await render();
+    await act(async () => setInput(field("Hugging Face repo"), "minimaxai/MiniMax-H3"));
+    await typeFiles("refmods/ada_refmod.safetensors");
+    await act(async () => {});
+    expect(gate()).toBeTruthy();
+    expect(gate().textContent).toContain("The MiniMax H3 Community License use restrictions apply to you.");
+    expect(gate().textContent).toContain("MiniMax-H3");
+    expect(download().disabled).toBe(true);
+    await click(download());
+    expect(imports()).toHaveLength(0);
+
+    const checkbox = gate().querySelector('input[type="checkbox"]');
+    await click(checkbox);
+    expect(download().disabled).toBe(false);
+    await click(download());
+    expect(JSON.parse(imports().at(-1).options.body)).toEqual({
+      sources: [{ repo: "minimaxai/MiniMax-H3", files: ["refmods/ada_refmod.safetensors"] }],
+      licenseAcknowledged: true,
+    });
+
+    // A URL on the same repo is gated too, and needs its own tick.
+    await click([...container.querySelectorAll("button")].find((b) => b.textContent === "URL"));
+    await act(async () =>
+      setInput(field("RefMod URL"), "https://huggingface.co/MiniMaxAI/MiniMax-H3/resolve/main/a_refmod.safetensors"),
+    );
+    expect(gate()).toBeTruthy();
+    expect(download().disabled).toBe(true);
+  });
+
+  it("shows no licence checkbox for an ungated repo and sends no acknowledgment", async () => {
+    await render();
+    await act(async () => setInput(field("Hugging Face repo"), "someone/open"));
+    await typeFiles("a_refmod.safetensors");
+    expect(gate()).toBeNull();
+    expect(container.querySelector('input[type="checkbox"]')).toBeNull();
+    expect(download().disabled).toBe(false);
+    await click(download());
+    expect(JSON.parse(imports().at(-1).options.body)).not.toHaveProperty("licenseAcknowledged");
+  });
+
+  it("turns the API's licence refusal into the gate for that source", async () => {
+    // The catalog this client holds does not list the gating repo (an OS-filtered download row).
+    await render([{ ...GATED, downloads: [] }]);
+    await act(async () => setInput(field("Hugging Face repo"), "MiniMaxAI/MiniMax-H3"));
+    await typeFiles("a_refmod.safetensors");
+    expect(gate()).toBeNull();
+    responses.importError = new ApiError(
+      "'MiniMaxAI/MiniMax-H3' supplies 'minimax_h3', which requires accepting its license before download.",
+      { status: 403, code: "license_acknowledgment_required" },
+    );
+    await click(download());
+    expect(container.textContent).toContain("MiniMax-H3 requires accepting its license before these files are downloaded");
+    expect(gate().textContent).toContain("The MiniMax H3 Community License use restrictions apply to you.");
+    expect(download().disabled).toBe(true);
+    responses.importError = null;
+    await click(gate().querySelector('input[type="checkbox"]'));
+    await click(download());
+    expect(JSON.parse(imports().at(-1).options.body).licenseAcknowledged).toBe(true);
+  });
+
+  it("needs no checkbox for a licence already accepted on the Models screen", async () => {
+    const { apiFetch } = await import("../api.js");
+    const original = apiFetch.getMockImplementation();
+    onTestFinished(() => apiFetch.mockImplementation(original));
+    apiFetch.mockImplementation(async (path, _token, options = {}) => {
+      apiCalls.push({ path, options });
+      if (path === "/api/v1/models/minimax_h3/license-acknowledgment") return { acknowledged: true };
+      if (path === "/api/v1/ref-mods/import") return responses.import;
+      return {};
+    });
+    await render();
+    await act(async () => setInput(field("Hugging Face repo"), "MiniMaxAI/MiniMax-H3"));
+    await typeFiles("a_refmod.safetensors");
+    await act(async () => {});
+    expect(gate()).toBeNull();
+    await click(download());
+    expect(JSON.parse(imports().at(-1).options.body)).not.toHaveProperty("licenseAcknowledged");
   });
 });

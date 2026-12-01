@@ -40,6 +40,7 @@ export function VideoSourcePanel({
   referenceAudioAssetIds,
   showRefMods = false,
   refModSelections = [],
+  refModCatalog,
   setRefModSelections,
   // SW-6059: the RefMod composition controls, rendered under the picker.
   refModComposer = null,
@@ -322,6 +323,7 @@ export function VideoSourcePanel({
             {showRefMods ? (
               <RefModPicker
                 cap={refCaps.refMods}
+                catalog={refModCatalog}
                 onChange={setRefModSelections}
                 selections={refModSelections}
               />

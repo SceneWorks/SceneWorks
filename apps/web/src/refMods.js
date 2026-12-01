@@ -5,6 +5,8 @@
 // bounds only so the form can show and pre-check them — the API is the authority and refuses
 // anything out of contract. GET /api/v1/ref-mod-options serves the same concepts and bounds.
 
+import { requiresLicenseAcknowledgment } from "./licenseAcknowledgment.js";
+
 // Upstream CONCEPT_TYPES, verbatim and in order, with upstream's own descriptions (the API serves
 // the same list from the engine; this copy renders before it loads).
 export const REFMOD_CONCEPT_TYPES = [
@@ -17,7 +19,7 @@ export const REFMOD_CONCEPT_TYPES = [
 ];
 
 export const REFMOD_SHORT_EDGE = { min: 256, max: 2048, step: 64 };
-export const REFMOD_MAX_TOKENS = { min: 0, max: 65536, step: 512 };
+export const REFMOD_MAX_TOKENS = { min: 0, max: 65536 };
 export const REFMOD_CANVAS = { min: 32, max: 4096, step: 32 };
 export const REFMOD_POOL = { min: 2, max: 64, step: 2 };
 export const REFMOD_LATENT_FRAMES = { min: 1, max: 16 };
@@ -32,6 +34,51 @@ export const REFMOD_LOAD_BOUNDS = {
   maxFrames: { min: 2, max: 4800 },
   maxEdge: { min: 256, max: 4096, step: 64 },
 };
+
+// The bounds the form checks, shaped like `bounds` of GET /api/v1/ref-mod-options. These local
+// copies render before the options load; `refModBounds` lays the API's bounds over them.
+export const REFMOD_DEFAULT_BOUNDS = {
+  shortEdge: REFMOD_SHORT_EDGE,
+  maxTokens: REFMOD_MAX_TOKENS,
+  canvas: REFMOD_CANVAS,
+  pool: REFMOD_POOL,
+  latentFrames: REFMOD_LATENT_FRAMES,
+  refineSteps: REFMOD_REFINE_STEPS,
+  refineLr: { min: 0, max: REFMOD_REFINE_LR.max, exclusiveMin: true },
+  multiplier: REFMOD_MULTIPLIER,
+  dedupThreshold: { min: 0, max: 1 },
+  backgroundRetention: { min: 0, max: 1 },
+  tags: { max: REFMOD_MAX_TAGS, maxChars: REFMOD_MAX_TAG_CHARS },
+  inputs: { max: REFMOD_MAX_INPUTS },
+  load: REFMOD_LOAD_BOUNDS,
+};
+
+const isPlainObject = (value) => Boolean(value) && typeof value === "object" && !Array.isArray(value);
+
+// The API's `bounds` (GET /api/v1/ref-mod-options) laid over the local defaults one range at a
+// time: a range the API omits keeps its local value, and a step the API does not state is not
+// checked.
+export function refModBounds(options) {
+  const served = isPlainObject(options?.bounds) ? options.bounds : {};
+  const merged = { ...REFMOD_DEFAULT_BOUNDS };
+  for (const key of Object.keys(REFMOD_DEFAULT_BOUNDS)) {
+    if (!isPlainObject(served[key])) continue;
+    if (key === "load") {
+      merged.load = { ...REFMOD_DEFAULT_BOUNDS.load };
+      for (const [field, range] of Object.entries(served.load)) {
+        if (isPlainObject(range)) merged.load[field] = range;
+      }
+    } else {
+      merged[key] = served[key];
+    }
+  }
+  return merged;
+}
+
+// An empty number field is unset: it is left out of the request, so the server's default applies.
+export function isUnset(value) {
+  return value === undefined || value === null || String(value).trim() === "";
+}
 
 export const REFMOD_METHODS = [
   ["encode", "Encode (full-resolution latent)"],
@@ -96,9 +143,24 @@ export function draftFromRecipe(recipe = {}) {
   };
 }
 
-// The draft → the full engine recipe the API stores (every field, nothing left to a default).
+// Number fields of the recipe draft; a blank one is unset and left out of the request.
+const RECIPE_NUMBER_FIELDS = [
+  "shortEdge",
+  "poolH",
+  "poolW",
+  "latentFrames",
+  "refineSteps",
+  "refineLr",
+  "multiplier",
+  "maxTokens",
+  "dedupThreshold",
+  "backgroundRetention",
+];
+
+// The draft → the engine recipe the API stores. Every set field is sent; a blank number field is
+// left out so the server applies its default (the identity preset's value) rather than 0.
 export function recipeForApi(draft) {
-  return {
+  const recipe = {
     name: String(draft.name ?? "").trim(),
     description: String(draft.description ?? "").trim(),
     conceptType: draft.conceptType || "identity",
@@ -124,6 +186,10 @@ export function recipeForApi(draft) {
     dedupThreshold: Number(draft.dedupThreshold),
     backgroundRetention: Number(draft.backgroundRetention),
   };
+  for (const field of RECIPE_NUMBER_FIELDS) {
+    if (isUnset(draft[field])) delete recipe[field];
+  }
+  return recipe;
 }
 
 // Upstream's three methods: encode, or training mode without ("pooled") / with ("refined") steps.
@@ -139,74 +205,94 @@ export function withMethod(draft, method) {
   return { ...draft, mode: "training", refineSteps: steps, canvasKind: "firstSource" };
 }
 
+// A whole number in range, and on the step when the bounds state one.
 function integerIn(value, { min, max, step }) {
   const number = Number(value);
   return Number.isInteger(number) && number >= min && number <= max && (!step || number % step === 0);
 }
 
-function unitInterval(value) {
+function numberIn(value, { min, max, exclusiveMin }) {
   const number = Number(value);
-  return Number.isFinite(number) && number >= 0 && number <= 1;
+  return Number.isFinite(number) && (exclusiveMin ? number > min : number >= min) && number <= max;
 }
 
-// Client pre-check of the recipe; returns a message or "" (the API re-checks everything).
-export function recipeDraftError(draft) {
-  if (!integerIn(draft.shortEdge, REFMOD_SHORT_EDGE)) {
-    return `Short edge must be a multiple of ${REFMOD_SHORT_EDGE.step} between ${REFMOD_SHORT_EDGE.min} and ${REFMOD_SHORT_EDGE.max}.`;
+// "a multiple of 64 " when the range has a step, else the given wording.
+const stepText = (range, otherwise) => (range.step ? `a multiple of ${range.step} ` : otherwise);
+
+// Client pre-check of the recipe against the bounds (the API's once loaded); returns a message or
+// "". A blank number field is unset — the server applies its default — so it is not an error. The
+// API re-checks everything.
+export function recipeDraftError(draft, bounds = REFMOD_DEFAULT_BOUNDS) {
+  const set = (field) => !isUnset(draft[field]);
+  const { shortEdge, maxTokens, canvas, pool, latentFrames, refineSteps, refineLr, multiplier } = bounds;
+  if (set("shortEdge") && !integerIn(draft.shortEdge, shortEdge)) {
+    return `Short edge must be ${stepText(shortEdge, "a whole number ")}between ${shortEdge.min} and ${shortEdge.max}.`;
   }
-  if (!integerIn(draft.maxTokens, REFMOD_MAX_TOKENS)) {
-    return `Token budget must be between ${REFMOD_MAX_TOKENS.min} (no budget) and ${REFMOD_MAX_TOKENS.max}.`;
+  if (set("maxTokens") && !integerIn(draft.maxTokens, maxTokens)) {
+    return `Token budget must be a whole number between ${maxTokens.min} (no budget) and ${maxTokens.max}.`;
   }
   if (draft.canvasKind === "fixed") {
     if (draft.mode === "training") return "A fixed canvas applies to encode mode only.";
     for (const side of [draft.canvasWidth, draft.canvasHeight]) {
-      if (!integerIn(side, REFMOD_CANVAS)) {
-        return `Canvas sides must be multiples of ${REFMOD_CANVAS.step} between ${REFMOD_CANVAS.min} and ${REFMOD_CANVAS.max}.`;
+      if (!integerIn(side, canvas)) {
+        const unit = canvas.step ? `multiples of ${canvas.step} ` : "whole numbers ";
+        return `Canvas sides must be ${unit}between ${canvas.min} and ${canvas.max}.`;
       }
     }
   }
-  for (const [label, value] of [["Pool height", draft.poolH], ["Pool width", draft.poolW]]) {
-    if (!integerIn(value, REFMOD_POOL)) {
-      return `${label} must be an even number between ${REFMOD_POOL.min} and ${REFMOD_POOL.max}.`;
+  for (const [label, field] of [["Pool height", "poolH"], ["Pool width", "poolW"]]) {
+    if (set(field) && !integerIn(draft[field], pool)) {
+      const unit = pool.step === 2 ? "an even number " : stepText(pool, "a whole number ");
+      return `${label} must be ${unit}between ${pool.min} and ${pool.max}.`;
     }
   }
-  if (!integerIn(draft.latentFrames, REFMOD_LATENT_FRAMES)) {
-    return `Latent frames must be between ${REFMOD_LATENT_FRAMES.min} and ${REFMOD_LATENT_FRAMES.max}.`;
+  if (set("latentFrames") && !integerIn(draft.latentFrames, latentFrames)) {
+    return `Latent frames must be between ${latentFrames.min} and ${latentFrames.max}.`;
   }
-  if (!integerIn(draft.refineSteps, REFMOD_REFINE_STEPS)) {
-    return `Refinement steps must be between ${REFMOD_REFINE_STEPS.min} and ${REFMOD_REFINE_STEPS.max}.`;
+  if (set("refineSteps") && !integerIn(draft.refineSteps, refineSteps)) {
+    return `Refinement steps must be between ${refineSteps.min} and ${refineSteps.max}.`;
   }
-  const lr = Number(draft.refineLr);
-  if (!Number.isFinite(lr) || lr <= 0 || lr > REFMOD_REFINE_LR.max) {
-    return `Refinement learning rate must be above 0 and at most ${REFMOD_REFINE_LR.max}.`;
+  if (set("refineLr") && !numberIn(draft.refineLr, { exclusiveMin: true, ...refineLr })) {
+    return `Refinement learning rate must be above ${refineLr.min} and at most ${refineLr.max}.`;
   }
-  if (!integerIn(draft.multiplier, REFMOD_MULTIPLIER)) {
-    return `Repetition must be between ${REFMOD_MULTIPLIER.min} and ${REFMOD_MULTIPLIER.max}.`;
+  if (set("multiplier") && !integerIn(draft.multiplier, multiplier)) {
+    return `Repetition must be between ${multiplier.min} and ${multiplier.max}.`;
   }
-  if (!unitInterval(draft.dedupThreshold)) return "Near-duplicate threshold must be between 0 and 1.";
-  if (!unitInterval(draft.backgroundRetention)) return "Background retention must be between 0 and 1.";
+  const { dedupThreshold, backgroundRetention } = bounds;
+  if (set("dedupThreshold") && !numberIn(draft.dedupThreshold, dedupThreshold)) {
+    return `Near-duplicate threshold must be between ${dedupThreshold.min} and ${dedupThreshold.max}.`;
+  }
+  if (set("backgroundRetention") && !numberIn(draft.backgroundRetention, backgroundRetention)) {
+    return `Background retention must be between ${backgroundRetention.min} and ${backgroundRetention.max}.`;
+  }
   const tags = recipeForApi(draft).tags;
-  if (tags.length > REFMOD_MAX_TAGS) return `At most ${REFMOD_MAX_TAGS} tags.`;
-  if (tags.some((tag) => tag.length > REFMOD_MAX_TAG_CHARS)) {
-    return `Each tag must be at most ${REFMOD_MAX_TAG_CHARS} characters.`;
+  if (tags.length > bounds.tags.max) return `At most ${bounds.tags.max} tags.`;
+  if (tags.some((tag) => tag.length > bounds.tags.maxChars)) {
+    return `Each tag must be at most ${bounds.tags.maxChars} characters.`;
   }
   return "";
 }
 
+// The load caps as the API takes them; a blank cap is unset (the server's default applies).
 export function loadForApi(load) {
-  return {
-    maxItems: Number(load.maxItems),
-    maxFrames: Number(load.maxFrames),
-    maxEdge: Number(load.maxEdge),
-    gifFrames: load.gifFrames === "all" ? "all" : "first",
-  };
+  const body = {};
+  for (const field of ["maxItems", "maxFrames", "maxEdge"]) {
+    if (!isUnset(load[field])) body[field] = Number(load[field]);
+  }
+  body.gifFrames = load.gifFrames === "all" ? "all" : "first";
+  return body;
 }
 
-export function loadDraftError(load) {
-  if (!integerIn(load.maxItems, REFMOD_LOAD_BOUNDS.maxItems)) return "Folder max items must be between 1 and 256.";
-  if (!integerIn(load.maxFrames, REFMOD_LOAD_BOUNDS.maxFrames)) return "Max frames per video must be between 2 and 4800.";
-  if (!integerIn(load.maxEdge, REFMOD_LOAD_BOUNDS.maxEdge)) {
-    return "Max edge must be a multiple of 64 between 256 and 4096.";
+export function loadDraftError(load, bounds = REFMOD_DEFAULT_BOUNDS) {
+  const { maxItems, maxFrames, maxEdge } = bounds.load;
+  if (!isUnset(load.maxItems) && !integerIn(load.maxItems, maxItems)) {
+    return `Folder max items must be between ${maxItems.min} and ${maxItems.max}.`;
+  }
+  if (!isUnset(load.maxFrames) && !integerIn(load.maxFrames, maxFrames)) {
+    return `Max frames per video must be between ${maxFrames.min} and ${maxFrames.max}.`;
+  }
+  if (!isUnset(load.maxEdge) && !integerIn(load.maxEdge, maxEdge)) {
+    return `Max edge must be ${stepText(maxEdge, "a whole number ")}between ${maxEdge.min} and ${maxEdge.max}.`;
   }
   return "";
 }
@@ -474,7 +560,17 @@ export function refModExportFileName(refMod, { sidecar = false } = {}) {
 
 // The JSON import body for the download sources (SW-6058): explicit files of a Hugging Face repo
 // (one per line or comma — never a whole repo) or one URL, into the chosen library.
-export function remoteImportBody({ kind, repo = "", revision = "", files = "", url = "", scope = "", projectId = "" }) {
+// `licenseAcknowledged` is sent only as `true`, and only when the user ticked the licence box.
+export function remoteImportBody({
+  kind,
+  repo = "",
+  revision = "",
+  files = "",
+  url = "",
+  scope = "",
+  projectId = "",
+  licenseAcknowledged = false,
+}) {
   const source =
     kind === "hf"
       ? {
@@ -491,7 +587,57 @@ export function remoteImportBody({ kind, repo = "", revision = "", files = "", u
     body.scope = "project";
     body.projectId = projectId;
   }
+  if (licenseAcknowledged === true) body.licenseAcknowledged = true;
   return body;
+}
+
+// The Hugging Face repo a download source names, as the API keys its licence gate
+// (`huggingface_repo_key` / `huggingface_repo_from_url`, apps/rust-api/src/models/license.rs):
+// lowercase, without a trailing `/` or `.git`. A URL counts only on huggingface.co / hf.co, and
+// only for a model repo (not `datasets/`, `spaces/` or `api/`). "" when it names none.
+function huggingFaceRepoKey(repo) {
+  const trimmed = String(repo ?? "").trim().replace(/\/+$/, "").replace(/\.git$/i, "").replace(/\/+$/, "").trim();
+  return trimmed.toLowerCase();
+}
+
+export function remoteImportRepoKey({ kind, repo = "", url = "" }) {
+  if (kind === "hf") return huggingFaceRepoKey(repo);
+  const match = /^https?:\/\/([^/]+)\/(.*)$/i.exec(String(url).trim());
+  if (!match) return "";
+  const host = match[1].split("@").pop().split(":")[0].toLowerCase();
+  if (!["huggingface.co", "www.huggingface.co", "hf.co"].includes(host)) return "";
+  const segments = match[2].replace(/^models\//, "").split("/").filter(Boolean);
+  if (segments.length < 2 || ["datasets", "spaces", "api"].includes(segments[0])) return "";
+  return huggingFaceRepoKey(`${segments[0]}/${segments[1]}`);
+}
+
+// The licence-gated catalog model whose weights a download source supplies — the model whose
+// licence notice the import form shows and asks the user to accept — or null. Mirrors the API's
+// repo index: every `downloads[].repo`, the MLX repo and every `conditionalComponents[].repo` of a
+// model that requires an acknowledgment. The API stays the authority (its index reads the
+// unfiltered manifest), so a refusal it returns is handled too (`licenseRefusalModel`).
+export function licenseGateModelFor(remote, models = []) {
+  const key = remoteImportRepoKey(remote);
+  if (!key) return null;
+  return (
+    (models ?? []).find((model) => {
+      if (!requiresLicenseAcknowledgment(model)) return false;
+      const repos = [
+        ...(model.downloads ?? []).map((entry) => entry?.repo),
+        model.mlx?.repo,
+        ...(model.conditionalComponents ?? []).map((entry) => entry?.repo),
+      ];
+      return repos.some((repo) => repo && huggingFaceRepoKey(repo) === key);
+    }) ?? null
+  );
+}
+
+// The catalog model a `license_acknowledgment_required` refusal names ("… supplies '<model>' …"),
+// or null when the client's catalog does not list it.
+export function licenseRefusalModel(error, models = []) {
+  const text = `${error?.message ?? ""} ${typeof error?.detail === "string" ? error.detail : ""}`;
+  const id = /supplies '([^']+)'/.exec(text)?.[1];
+  return id ? (models ?? []).find((model) => model.id === id) ?? null : null;
 }
 
 // What is wrong with a download-import form before it is sent, or "".

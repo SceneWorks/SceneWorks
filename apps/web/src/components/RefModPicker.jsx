@@ -2,10 +2,11 @@ import React, { useMemo, useRef, useState } from "react";
 import { useAppContext } from "../context/AppContext.js";
 import { refModsApi } from "../api/refModsResources.js";
 import { errorMessage } from "../errorMessage.js";
-import { useRefModCatalog } from "../hooks/useRefModCatalog.js";
-import { completedRefModJobsKey, refModAvailability, refModImportForm } from "../refMods.js";
+import { refModAvailability, refModImportForm } from "../refMods.js";
 import { DEFAULT_REF_MOD_STRENGTH } from "../videoModelLimits.js";
 import { RefModLibrary } from "./RefModLibrary.jsx";
+import { InfoTip } from "./InfoTip.jsx";
+import { RefModGuideLink } from "./RefModGuide.jsx";
 
 // Saved MiniMax-H3 RefMod picker for Video Studio (SW-6056). Deliberately separate from the LoRA
 // picker: a RefMod is reference conditioning from its own catalog (GET /api/v1/ref-mods), applied as
@@ -15,12 +16,13 @@ import { RefModLibrary } from "./RefModLibrary.jsx";
 // changed since it was saved is badged with the server's reason and offers Relink… (choose its file)
 // or Remove; the API and worker refuse it until then. "Manage RefMods" opens the shared library
 // (import, inspect, export, rename, delete, relink).
-export function RefModPicker({ selections, onChange, cap }) {
-  const { token, jobs = [], setActiveView, activeProject } = useAppContext();
+//
+// `catalog` is the studio's one `useRefModCatalog` instance (the global library plus the active
+// project's), shared with the composition panel so both always read the same list.
+export function RefModPicker({ selections, onChange, cap, catalog }) {
+  const { token, activeProject, openRefModCreation } = useAppContext();
   const projectId = activeProject?.id ?? "";
-  const refreshKey = completedRefModJobsKey(jobs);
-  // The global library plus the active project's (SW-6058).
-  const { refMods, status, error, reload } = useRefModCatalog({ token, refreshKey, projectId });
+  const { refMods, status, error, reload } = catalog;
   const [managing, setManaging] = useState(false);
   const [relinkError, setRelinkError] = useState("");
   const relinkInput = useRef(null);
@@ -68,7 +70,9 @@ export function RefModPicker({ selections, onChange, cap }) {
   return (
     <div className="refmod-picker" aria-label="RefMods">
       <div className="asset-picker-head">
-        <span className="asset-picker-label">RefMods</span>
+        <span className="asset-picker-label">
+          RefMods <RefModGuideLink section="using-refmods-in-video-studio" />
+        </span>
         <select
           aria-label="Add a RefMod"
           disabled={atCap || status !== "ready" || !available.length}
@@ -81,6 +85,7 @@ export function RefModPicker({ selections, onChange, cap }) {
           {available.map((refMod) => (
             <option key={refMod.id} value={refMod.id}>
               {refMod.name || refMod.id}
+              {refMod.scope === "project" ? " · This project" : ""}
               {Number.isFinite(refMod.tokenCount) ? ` (${refMod.tokenCount.toLocaleString()} tokens)` : ""}
             </option>
           ))}
@@ -103,6 +108,7 @@ export function RefModPicker({ selections, onChange, cap }) {
               <li key={entry.id} className="refmod-selection" data-install-state={refMod?.installState ?? "deleted"}>
                 <span className="refmod-selection-name">
                   {refMod?.name || entry.id}
+                  {refMod?.scope === "project" ? <span className="refmod-badge">This project</span> : null}
                   {gone ? <span className="inline-warning"> — no longer saved; remove it</span> : null}
                   {unusable ? (
                     <>
@@ -114,6 +120,10 @@ export function RefModPicker({ selections, onChange, cap }) {
                 </span>
                 <label className="refmod-strength">
                   Strength
+                  <InfoTip label="About Strength">
+                    Blends the RefMod toward a blurred copy of itself; 1 uses it as saved. 0 adds no tokens — keep it
+                    selected for an A/B comparison.
+                  </InfoTip>
                   <input
                     aria-label={`Strength for ${refMod?.name || entry.id}`}
                     max="1"
@@ -140,8 +150,8 @@ export function RefModPicker({ selections, onChange, cap }) {
       ) : (
         <p className="muted">
           No RefMods selected.{" "}
-          {status === "ready" && !refMods.length ? (
-            <button className="link-button" onClick={() => setActiveView?.("Train")} type="button">
+          {status === "ready" && !refMods.length && openRefModCreation ? (
+            <button className="link-button" onClick={() => openRefModCreation()} type="button">
               Create one in Training Studio → RefMod
             </button>
           ) : null}

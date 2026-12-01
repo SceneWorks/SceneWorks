@@ -2,6 +2,8 @@ import React, { useMemo, useRef, useState } from "react";
 import { useAppContext } from "../context/AppContext.js";
 import { refModCompositionApi } from "../api/refModCompositionResources.js";
 import { errorMessage } from "../errorMessage.js";
+import { InfoTip } from "./InfoTip.jsx";
+import { RefModGuideLink } from "./RefModGuide.jsx";
 import {
   CURVE_DIRECTIONS,
   CURVE_SHAPES,
@@ -16,10 +18,11 @@ import {
   base64Blob,
   compositionAxisIds,
   curvePolyline,
+  editableRefModOptions,
   formatControlPoints,
-  normalizeRefModOptions,
   parseControlPoints,
   parsePerFrameValues,
+  refModAxisIndex,
   retentionValue,
 } from "../refModComposition.js";
 
@@ -31,6 +34,28 @@ import {
 // Every number shown comes from the API's draft resolver (`preview`, which runs the engine
 // resolver), never from math in the browser. Rendered beside the RefMod picker, which still owns
 // adding, removing and per-RefMod strength.
+
+// Control help, consistent with docs/refmods.md ("Using RefMods in Video Studio"); each group's
+// Guide link opens that guide at the matching section.
+const HELP = {
+  copies: "Stacks this RefMod 1–10 times in a row to strengthen its pull. Each copy adds its full token count; a request’s RefMod tokens, copies included, are capped at 429,408.",
+  axis: "Put this RefMod on an A/B axis: it is used only on the side the axis value points to, scaled by the value's size.",
+  side: "A is used for negative axis values, B for positive ones; 0 uses neither.",
+  frameCurve:
+    "Weights a video RefMod's latent frames: an envelope, x:y control points, or one multiplier per frame. An image RefMod ignores it.",
+  direction: "Where along the frames (or denoising steps) the reference is strongest.",
+  shape: "The easing between full and released strength (upstream's curve shapes).",
+  value: "Scales the whole curve, 0–1.",
+  retention: "Multiplies every RefMod's strength; 0 removes them all. Presets are upstream's.",
+  axes: "Blend between RefMods: negative values select side A, positive side B, and the size scales strength.",
+  scramble:
+    "Shuffles the contributing RefMod entries (copies included; zero-strength and off-axis rows dropped first) and keeps a seeded subset of half (rounded down, at least one) to all of them, exactly as upstream does.",
+  stepCurve:
+    "Re-mixes every visual condition row — native references, keyframes and RefMods — per denoising step between its pristine and blurred form. Condition audio is never re-mixed.",
+  tokens:
+    "RefMod tokens after axes, copies, scramble and zero strengths, plus keyframes, guide clip and native references. This is what admission charges. RefMod tokens above 429,408 (copies included) are refused.",
+  promptHint: "Upstream's concept: description text for the active RefMods. Never added automatically.",
+};
 
 const PREVIEW_W = 160;
 const PREVIEW_H = 48;
@@ -103,6 +128,7 @@ function EnvelopeEditor({ curve, onChange, label, token, exportName }) {
     <div className="refmod-curve-editor">
       <label>
         Direction
+        <InfoTip label="About Direction">{HELP.direction}</InfoTip>
         <select
           aria-label={`${label} direction`}
           onChange={(event) => onChange({ ...curve, direction: event.target.value })}
@@ -117,6 +143,7 @@ function EnvelopeEditor({ curve, onChange, label, token, exportName }) {
       </label>
       <label>
         Shape
+        <InfoTip label="About Shape">{HELP.shape}</InfoTip>
         <select
           aria-label={`${label} shape`}
           onChange={(event) => onChange({ ...curve, shape: event.target.value })}
@@ -131,6 +158,7 @@ function EnvelopeEditor({ curve, onChange, label, token, exportName }) {
       </label>
       <label>
         Value
+        <InfoTip label="About Value">{HELP.value}</InfoTip>
         <input
           aria-label={`${label} value`}
           max="1"
@@ -189,10 +217,28 @@ const FRAME_CURVE_TYPES = [
   ["perFrame", "Per frame"],
 ];
 
+const sameJson = (a, b) => JSON.stringify(a) === JSON.stringify(b);
+
 function FrameCurveEditor({ curve, onChange, label, token, exportName }) {
   const [pointsText, setPointsText] = useState(() => (curve?.type === "controlPoints" ? formatControlPoints(curve.points) : "0:0, 1:1"));
   const [valuesText, setValuesText] = useState(() => (curve?.type === "perFrame" ? curve.values.join(", ") : "1, 1, 1"));
   const [textError, setTextError] = useState("");
+  // The text boxes follow `curve` when it changes from outside the editor — a restored preset, a
+  // replayed recipe, an imported curve. Text that already parses to the curve is kept as typed.
+  const [shownCurve, setShownCurve] = useState(curve);
+  // Compared by value: an unrelated edit on the row rebuilds an equal curve object, which must not
+  // reset text the user is still typing.
+  if (!sameJson(curve, shownCurve)) {
+    setShownCurve(curve);
+    if (curve?.type === "controlPoints" && !sameJson(parseControlPoints(pointsText), curve.points)) {
+      setPointsText(formatControlPoints(curve.points));
+      setTextError("");
+    }
+    if (curve?.type === "perFrame" && !sameJson(parsePerFrameValues(valuesText), curve.values)) {
+      setValuesText(curve.values.join(", "));
+      setTextError("");
+    }
+  }
   function setType(type) {
     setTextError("");
     if (!type) onChange(undefined);
@@ -204,6 +250,7 @@ function FrameCurveEditor({ curve, onChange, label, token, exportName }) {
     <div className="refmod-frame-curve">
       <label>
         Frame curve
+        <InfoTip label="About Frame curve">{HELP.frameCurve}</InfoTip>
         <select aria-label={`${label} frame curve`} onChange={(event) => setType(event.target.value)} value={curve?.type ?? ""}>
           {FRAME_CURVE_TYPES.map(([value, text]) => (
             <option key={value} value={value}>
@@ -258,7 +305,7 @@ function FrameCurveEditor({ curve, onChange, label, token, exportName }) {
   );
 }
 
-function RefModRow({ entry, index, refMod, catalogReady, axisIds, preview, onOptions, onUnpin, token }) {
+function RefModRow({ entry, index, refMod, catalogReady, axes, preview, onOptions, onUnpin, token }) {
   const options = entry.options ?? {};
   const name = refMod?.name || entry.id;
   const frameCurve = preview?.frameCurves?.find((curve) => curve.entry === index);
@@ -266,7 +313,18 @@ function RefModRow({ entry, index, refMod, catalogReady, axisIds, preview, onOpt
   const active = preview?.activeEntries?.includes(index);
   const stale =
     catalogReady && entry.artifactSha256 && refMod?.artifactSha256 && refMod.artifactSha256 !== entry.artifactSha256;
-  const update = (patch) => onOptions(normalizeRefModOptions({ ...options, ...patch }));
+  const update = (patch) => onOptions(editableRefModOptions({ ...options, ...patch }));
+  // Membership is by axis index; an axis the composition does not define stays listed by name.
+  const axisIndex = refModAxisIndex(options.axis, axes);
+  const undefinedAxis = options.axis && axisIndex < 0 ? options.axis.axis : "";
+  const axisValue = axisIndex >= 0 ? String(axisIndex) : undefinedAxis ? "undefined" : "";
+  const chooseAxis = (value) => {
+    if (value === "") update({ axis: undefined });
+    else if (value !== "undefined") {
+      const target = Number(value);
+      update({ axis: { axis: axes[target].id, side: options.axis?.side ?? "a", index: target } });
+    }
+  };
   return (
     <li className="refmod-composition-row" aria-label={`Composition for ${name}`}>
       <div className="refmod-composition-row-head">
@@ -289,6 +347,7 @@ function RefModRow({ entry, index, refMod, catalogReady, axisIds, preview, onOpt
       ) : null}
       <label>
         Copies
+        <InfoTip label="About Copies">{HELP.copies}</InfoTip>
         <input
           aria-label={`Copies of ${name}`}
           max={MAX_REF_MOD_COPIES}
@@ -304,24 +363,21 @@ function RefModRow({ entry, index, refMod, catalogReady, axisIds, preview, onOpt
       </label>
       <label>
         A/B axis
-        <select
-          aria-label={`Axis for ${name}`}
-          onChange={(event) =>
-            update({ axis: event.target.value ? { axis: event.target.value, side: options.axis?.side ?? "a" } : undefined })
-          }
-          value={options.axis?.axis ?? ""}
-        >
+        <InfoTip label="About A/B axis">{HELP.axis}</InfoTip>
+        <select aria-label={`Axis for ${name}`} onChange={(event) => chooseAxis(event.target.value)} value={axisValue}>
           <option value="">No axis</option>
-          {[...new Set([...axisIds, ...(options.axis ? [options.axis.axis] : [])])].map((id) => (
-            <option key={id} value={id}>
-              {id}
+          {axes.map((axis, position) => (
+            <option key={position} value={String(position)}>
+              {axis.id.trim() ? axis.id : `Axis ${position + 1} (unnamed)`}
             </option>
           ))}
+          {undefinedAxis ? <option value="undefined">{undefinedAxis} (not defined)</option> : null}
         </select>
       </label>
       {options.axis ? (
         <label>
           Side
+          <InfoTip label="About Side">{HELP.side}</InfoTip>
           <select
             aria-label={`Axis side for ${name}`}
             onChange={(event) => update({ axis: { ...options.axis, side: event.target.value } })}
@@ -374,19 +430,31 @@ export function RefModCompositionPanel({
     for (const key of Object.keys(next)) if (next[key] === undefined) delete next[key];
     onCompositionChange(Object.keys(next).length ? next : null);
   };
-  // Renaming an axis carries the RefMods on it along.
+  // RefMods belong to an axis by its index, so renaming carries them along — even through an empty
+  // name, while which axis they are on is still known — and removing an axis takes them off it.
+  const moveAxisMembers = (remap) => {
+    let changed = false;
+    const next = selections.map((entry) => {
+      const axis = entry.options?.axis;
+      const index = refModAxisIndex(axis, axes);
+      if (index < 0) return entry;
+      const target = remap(index);
+      const nextAxis = target ? { axis: target.id, side: axis.side, index: target.index } : undefined;
+      if (sameJson(nextAxis, axis)) return entry;
+      changed = true;
+      const options = editableRefModOptions({ ...entry.options, axis: nextAxis });
+      const { options: _old, ...rest } = entry;
+      return options ? { ...rest, options } : rest;
+    });
+    if (changed) onSelectionsChange(next);
+  };
   const renameAxis = (index, id) => {
-    const previous = axes[index]?.id;
     setComposition({ axes: axes.map((item, i) => (i === index ? { ...item, id } : item)) });
-    if (previous && selections.some((entry) => entry.options?.axis?.axis === previous)) {
-      onSelectionsChange(
-        selections.map((entry) =>
-          entry.options?.axis?.axis === previous
-            ? { ...entry, options: { ...entry.options, axis: { ...entry.options.axis, axis: id } } }
-            : entry,
-        ),
-      );
-    }
+    moveAxisMembers((at) => ({ id: at === index ? id : axes[at].id, index: at }));
+  };
+  const removeAxis = (index) => {
+    setComposition({ axes: axes.filter((_, i) => i !== index) });
+    moveAxisMembers((at) => (at === index ? null : { id: axes[at].id, index: at > index ? at - 1 : at }));
   };
   const setEntry = (index, patch) =>
     onSelectionsChange(
@@ -404,11 +472,13 @@ export function RefModCompositionPanel({
   return (
     <section aria-label="RefMod composition" className="refmod-composition">
       {notice ? <p className="inline-warning refmod-preset-notice">{notice}</p> : null}
-      <h4>RefMod composition</h4>
+      <h4>
+        RefMod composition <RefModGuideLink section="using-refmods-in-video-studio" />
+      </h4>
       <ul className="refmod-composition-rows">
         {selections.map((entry, index) => (
           <RefModRow
-            axisIds={axisIds}
+            axes={axes}
             catalogReady={status === "ready"}
             entry={entry}
             index={index}
@@ -422,7 +492,10 @@ export function RefModCompositionPanel({
         ))}
       </ul>
       <fieldset className="refmod-composition-request">
-        <legend>Master retention</legend>
+        <legend>
+          Master retention <InfoTip label="About Master retention">{HELP.retention}</InfoTip>{" "}
+          <RefModGuideLink section="master-retention" />
+        </legend>
         <select
           aria-label="Retention preset"
           onChange={(event) => {
@@ -451,7 +524,9 @@ export function RefModCompositionPanel({
         <p className="muted">Multiplies every RefMod's strength; 0 removes them all.</p>
       </fieldset>
       <fieldset className="refmod-composition-request">
-        <legend>A/B axes</legend>
+        <legend>
+          A/B axes <InfoTip label="About A/B axes">{HELP.axes}</InfoTip> <RefModGuideLink section="ab-axes" />
+        </legend>
         {axes.map((axis, index) => (
           <div className="refmod-axis" key={index}>
             <input
@@ -474,7 +549,7 @@ export function RefModCompositionPanel({
             <output>{Number(axis.value).toFixed(2)}</output>
             <button
               className="secondary-action"
-              onClick={() => setComposition({ axes: axes.filter((_, i) => i !== index) })}
+              onClick={() => removeAxis(index)}
               type="button"
             >
               Remove axis
@@ -499,7 +574,9 @@ export function RefModCompositionPanel({
         </p>
       </fieldset>
       <fieldset className="refmod-composition-request">
-        <legend>Scramble</legend>
+        <legend>
+          Scramble <InfoTip label="About Scramble">{HELP.scramble}</InfoTip> <RefModGuideLink section="scramble" />
+        </legend>
         <label>
           <input
             aria-label="Scramble RefMods"
@@ -529,7 +606,10 @@ export function RefModCompositionPanel({
         <p className="muted">The same seed always picks and orders the same RefMods.</p>
       </fieldset>
       <fieldset className="refmod-composition-request">
-        <legend>Denoising-step curve</legend>
+        <legend>
+          Denoising-step curve <InfoTip label="About the step curve">{HELP.stepCurve}</InfoTip>{" "}
+          <RefModGuideLink section="denoising-step-curve" />
+        </legend>
         <label>
           <input
             aria-label="Use a step curve"
@@ -560,6 +640,7 @@ export function RefModCompositionPanel({
         {Array.isArray(resolved?.blocks) ? (
           <p>
             <strong>{Number(resolved.totalTokens).toLocaleString()} reference tokens</strong>
+            <InfoTip label="About reference tokens">{HELP.tokens}</InfoTip>
             {" — "}
             RefMods {Number(resolved.refModTokens).toLocaleString()} ({resolved.blocks.length} block
             {resolved.blocks.length === 1 ? "" : "s"}, copies included)
@@ -575,7 +656,8 @@ export function RefModCompositionPanel({
       {resolved?.promptHint ? (
         <div className="refmod-prompt-hint">
           <p>
-            <strong>Prompt hint:</strong> <q>{resolved.promptHint}</q>
+            <strong>Prompt hint:</strong> <q>{resolved.promptHint}</q>{" "}
+            <RefModGuideLink section="prompt-hints" />
           </p>
           <p className="muted">
             Built from the active RefMods' concept types and descriptions. It is never added to your prompt

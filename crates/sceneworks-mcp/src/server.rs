@@ -1041,7 +1041,9 @@ pub struct ComposeRefModsArgs {
         description = "The video model the draft targets (minimax_h3 or minimax_h3_ref): its limits.maxRefMods and composition admission are checked exactly as at submission. Omit to preview without a model."
     )]
     pub model: Option<String>,
-    #[schemars(description = "The draft's video mode (e.g. reference_to_video, extend_clip).")]
+    #[schemars(
+        description = "The draft's video mode, as submit_video_job spells it (generate, reference, extend) or as the API does (text_to_video, reference_to_video, extend_clip, …). The MiniMax-H3 composition rule is checked for it exactly as at submission."
+    )]
     pub mode: Option<String>,
     #[schemars(
         description = "Selected RefMods, as submit_video_job's refModIds: [{id, strength?, options?, artifactSha256?}]."
@@ -1094,7 +1096,7 @@ pub struct ImportRefModCurveArgs {
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
 pub struct ExportRefModCurveArgs {
     #[schemars(
-        description = "The curve: an envelope {direction, shape, value} or control points, as import_ref_mod_curve returns it (curve)."
+        description = "The envelope to export: {direction, shape, value} — direction one of constant, concept_at_start, concept_at_middle, concept_at_end, concept_at_ends; shape one of linear, ease, sigmoid, tanh, quadratic, cubic, exponential, stair, elastic, bump, dip; value 0..1 — as import_ref_mod_curve returns it (curve). No other fields are accepted."
     )]
     pub curve: Map<String, Value>,
     #[schemars(
@@ -3723,6 +3725,20 @@ pub(crate) fn ref_mod_preset_update_body(args: &UpdateRefModPresetArgs) -> Value
 
 /// The `POST /api/v1/video/ref-mods/compose` body: the draft video payload's RefMod and canvas
 /// fields, under the names submission reads.
+/// SW-6062: `compose_ref_mods` takes `submit_video_job`'s mode names, and the API's composition
+/// rule judges API mode names, so the preview translates them the way submission does —
+/// `reference` → `reference_to_video`, `extend` → `extend_clip`, and `generate` (which has no
+/// keyframes in a composition preview) → `text_to_video`. API names pass through unchanged, so the
+/// preview refuses exactly what submission refuses.
+pub(crate) fn compose_api_mode(mode: &str) -> &str {
+    match mode.trim() {
+        "generate" => "text_to_video",
+        "reference" => "reference_to_video",
+        "extend" => "extend_clip",
+        other => other,
+    }
+}
+
 pub(crate) fn compose_ref_mods_body(args: &ComposeRefModsArgs) -> Value {
     let mut body = Map::new();
     let selections: Vec<sceneworks_core::refmod::RefModSelection> = args
@@ -3734,7 +3750,12 @@ pub(crate) fn compose_ref_mods_body(args: &ComposeRefModsArgs) -> Value {
     let fields = [
         ("projectId", args.project_id.clone().map(Value::String)),
         ("model", args.model.clone().map(Value::String)),
-        ("mode", args.mode.clone().map(Value::String)),
+        (
+            "mode",
+            args.mode
+                .as_deref()
+                .map(|mode| Value::String(compose_api_mode(mode).to_owned())),
+        ),
         (
             "refModComposition",
             args.ref_mod_composition.clone().map(Value::Object),
@@ -5759,6 +5780,51 @@ mod tests {
             checked += 1;
         }
         assert!(checked >= 20, "only {checked} rows were exercised");
+    }
+
+    /// SW-6062: `compose_ref_mods` takes `submit_video_job`'s mode names and sends the API mode
+    /// the composition rule judges, so the preview refuses what submission refuses. Every row of
+    /// the shared table spelled the tool's way reaches the API as the table's wire mode.
+    #[test]
+    fn compose_ref_mods_sends_the_api_mode_for_the_tools_mode_names() {
+        let body = |mode: &str| {
+            let args: ComposeRefModsArgs = serde_json::from_value(json!({
+                "model": "minimax_h3_ref", "mode": mode, "refModIds": [{"id": "refmod_a"}]
+            }))
+            .unwrap();
+            compose_ref_mods_body(&args)["mode"].clone()
+        };
+        assert_eq!(body("reference"), "reference_to_video");
+        assert_eq!(body(" extend "), "extend_clip");
+        assert_eq!(body("generate"), "text_to_video");
+        // API names pass through unchanged.
+        for wire in [
+            "reference_to_video",
+            "extend_clip",
+            "first_last_frame",
+            "text_to_video",
+        ] {
+            assert_eq!(body(wire), wire);
+        }
+        // The translated draft is judged by the shared rule exactly like the submitted one: the
+        // base entry serves no `reference` mode, which an untranslated name would never reveal.
+        use sceneworks_core::options::h3_composition::{
+            minimax_h3_composition_error, MinimaxH3Composition,
+        };
+        let args: ComposeRefModsArgs = serde_json::from_value(json!({
+            "model": "minimax_h3", "mode": "reference",
+            "refModIds": [{"id": "refmod_a"}], "referenceAssetIds": ["img_1"]
+        }))
+        .unwrap();
+        let body = compose_ref_mods_body(&args);
+        let verdict = minimax_h3_composition_error(&MinimaxH3Composition::from_payload(
+            body.as_object().unwrap(),
+            None,
+        ));
+        assert!(
+            verdict.is_some(),
+            "the base entry has no reference_to_video mode"
+        );
     }
 }
 

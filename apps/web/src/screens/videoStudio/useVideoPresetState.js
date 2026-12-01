@@ -4,7 +4,7 @@ import { useSavePreset } from "../../components/generationStudio.jsx";
 import { useStudioSettingsWriter } from "../../hooks/useStudioSettings.js";
 import { restoreVedaSettings, vedaAdvancedSettings } from "../../vedaControls.js";
 import { normalizeRefModSelections } from "../../videoModelLimits.js";
-import { normalizeRefModComposition } from "../../refModComposition.js";
+import { editableRefModComposition, normalizeRefModComposition } from "../../refModComposition.js";
 
 // A RefMod composition preset names each RefMod by its catalog id with its strength and options,
 // never a pinned file: a preset is reused later, and the API pins whatever file the id resolves
@@ -225,10 +225,11 @@ export function useVideoPresetState({
         "refModIds",
         canonicalSetter(setRefModSelections, (value) => {
           requestRefModCatalogCheck?.();
-          return presetRefModSelections(normalizeRefModSelections(value, refModCap));
+          // Editing form: "None" restores an in-progress edit, unnamed-axis membership included.
+          return presetRefModSelections(normalizeRefModSelections(value, refModCap, { editing: true }));
         }),
       ],
-      ["refModComposition", canonicalSetter(setRefModComposition, normalizeRefModComposition)],
+      ["refModComposition", canonicalSetter(setRefModComposition, editableRefModComposition)],
       ["referenceImageShortEdge", referenceResizeSetter(setReplayReferenceResize, "referenceImageShortEdge")],
       ["referenceImageResizeMode", referenceResizeSetter(setReplayReferenceResize, "referenceImageResizeMode")],
     ],
@@ -273,7 +274,7 @@ export function useVideoPresetState({
       ...(h3ReferenceResize ?? {}),
       ...(showRefMods && refModSelections.length
         ? {
-            refModIds: presetRefModSelections(refModSelections),
+            refModIds: presetRefModSelections(normalizeRefModSelections(refModSelections)),
             ...(normalizeRefModComposition(refModComposition)
               ? { refModComposition: normalizeRefModComposition(refModComposition) }
               : {}),
@@ -356,7 +357,7 @@ export function useVideoPresetState({
     referenceAssetIds,
     referenceAudioAssetIds,
     // SW-6056: the selected RefMods ({ id, strength }) persist with the other reference choices.
-    refModIds: refModSelections,
+    refModIds: normalizeRefModSelections(refModSelections),
     // SW-6059: the request-level composition persists with its RefMods.
     refModComposition: normalizeRefModComposition(refModComposition),
     // SW-6060: the MiniMax-H3 continuation guide settings.

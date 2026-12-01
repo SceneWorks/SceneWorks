@@ -17,7 +17,7 @@
 // ZERO is the load-bearing one: audio references are surface no shipped engine consumed before
 // MiniMax-H3, so a model has to declare that it takes them before the picker appears.
 
-import { isArtifactSha256, normalizeRefModOptions } from "./refModComposition.js";
+import { editableRefModOptions, isArtifactSha256, normalizeRefModOptions } from "./refModComposition.js";
 
 // `limits.maxReferenceAssets` when the model declares none — `DEFAULT_MAX_REFERENCE_ASSETS`.
 export const DEFAULT_MAX_REFERENCE_ASSETS = 8;
@@ -69,7 +69,7 @@ export const DEFAULT_REF_MOD_STRENGTH = 1;
  * or not a number) and keeps at most `cap` (the model's `limits.maxRefMods` when known), so a
  * restored draft or recipe can never submit a selection the server's shared rule refuses.
  */
-export function normalizeRefModSelections(value, cap = Infinity) {
+export function normalizeRefModSelections(value, cap = Infinity, { editing = false } = {}) {
   if (!Array.isArray(value)) return [];
   const seen = new Set();
   const out = [];
@@ -85,7 +85,9 @@ export function normalizeRefModSelections(value, cap = Infinity) {
     const selection = { id, strength };
     // SW-6059: the per-RefMod composition options and the artifact the request was pinned to
     // survive drafts, presets and replay (canonical form: an identity row stays bare).
-    const options = normalizeRefModOptions(entry.options);
+    // `editing` keeps the composition panel's axis-membership index (SW-6062), so undoing a
+    // preset puts an in-progress edit back unchanged; the wire form drops it.
+    const options = editing ? editableRefModOptions(entry.options) : normalizeRefModOptions(entry.options);
     if (options) selection.options = options;
     if (isArtifactSha256(entry.artifactSha256)) selection.artifactSha256 = entry.artifactSha256;
     out.push(selection);

@@ -98,6 +98,34 @@ export function normalizeRefModOptions(value) {
 }
 
 /**
+ * A selection's per-RefMod options in EDITING form: canonical, except that an axis membership keeps
+ * the index of the axis it belongs to (`axis: { axis, side, index }`), even while that axis has no
+ * name. The composition panel tracks membership by that index, so renaming an axis — through an
+ * empty name — never orphans its RefMods. `normalizeRefModOptions` drops the index and any unnamed
+ * axis, and is what is sent, saved and replayed.
+ */
+export function editableRefModOptions(value) {
+  const options = normalizeRefModOptions(value) ?? {};
+  const axis = value?.axis;
+  if (isObject(axis) && Number.isInteger(axis.index) && axis.index >= 0 && ["a", "b"].includes(axis.side)) {
+    options.axis = { axis: typeof axis.axis === "string" ? axis.axis : "", side: axis.side, index: axis.index };
+  }
+  return Object.keys(options).length ? options : undefined;
+}
+
+/**
+ * The index in `axes` of the axis a RefMod's `axis` membership names: its tracked index while that
+ * axis exists, else the first axis with its name; `-1` when it is on no axis (or an undefined one).
+ */
+export function refModAxisIndex(axis, axes) {
+  if (!isObject(axis)) return -1;
+  const list = Array.isArray(axes) ? axes : [];
+  if (Number.isInteger(axis.index) && axis.index >= 0 && axis.index < list.length) return axis.index;
+  if (typeof axis.axis !== "string" || !axis.axis.trim()) return -1;
+  return list.findIndex((item) => item?.id === axis.axis);
+}
+
+/**
  * The request-level composition in canonical wire form, or `null` for the identity composition
  * (full retention, no axes, scrambling off, no step curve) so an untouched request carries none.
  * A legacy retention preset name is kept as authored (the engine reads it); `-1` / absent scramble
@@ -123,6 +151,36 @@ export function normalizeRefModComposition(value) {
   const stepCurve = normalizeEnvelope(value.stepCurve);
   if (stepCurve) composition.stepCurve = stepCurve;
   return Object.keys(composition).length ? composition : null;
+}
+
+/**
+ * The request-level composition in EDITING form: canonical, except that axes the user is still
+ * naming (an empty id) are kept, so undoing a preset puts an in-progress edit back unchanged.
+ */
+export function editableRefModComposition(value) {
+  const composition = normalizeRefModComposition(value);
+  if (!isObject(value) || !Array.isArray(value.axes)) return composition;
+  const axes = value.axes
+    .filter((axis) => isObject(axis) && typeof axis.id === "string" && finite(axis.value))
+    .map((axis) => ({ id: axis.id, value: axis.value }));
+  return axes.length ? { ...(composition ?? {}), axes } : composition;
+}
+
+/**
+ * Why the draft cannot be sent while a RefMod sits on an axis that has no name, or "" (SW-6062).
+ * The wire form drops an unnamed axis and its membership, which would send that RefMod at full
+ * strength instead of on its axis side — so Generate is blocked until the axis is named or the
+ * RefMod is taken off it. `names` maps a RefMod id to its display name.
+ */
+export function unnamedAxisRefModMessage(selections, composition, names = new Map()) {
+  const axes = Array.isArray(composition?.axes) ? composition.axes : [];
+  for (const entry of selections ?? []) {
+    const index = refModAxisIndex(entry?.options?.axis, axes);
+    if (index < 0 || String(axes[index]?.id ?? "").trim()) continue;
+    const name = names.get(entry.id) || entry.id;
+    return `“${name}” is on axis ${index + 1}, which has no name. Name axis ${index + 1} or set ${name}'s A/B axis to No axis — otherwise it would be sent at full strength, off its axis.`;
+  }
+  return "";
 }
 
 /** The retention a composition applies, as a number (a preset name resolved to its value). */

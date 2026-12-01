@@ -394,6 +394,60 @@ describe("Training Studio RefMod panel (SW-6056, SW-6057)", () => {
     confirm.mockRestore();
   });
 
+  it("checks the API's bounds, accepts any whole token budget and leaves an emptied field unset (SW-6062)", async () => {
+    vi.useFakeTimers({ shouldAdvanceTime: true });
+    OPTIONS.bounds = { maxTokens: { min: 0, max: 6000 } };
+    try {
+      await render(baseContext());
+      await pickImages(["img_a"]);
+      await flushPreview();
+      expect(labelled("Token budget").getAttribute("max")).toBe("6000");
+      // 5000 is no multiple of 512, and the API takes it.
+      await act(async () => setInput(labelled("Token budget"), "5000"));
+      await flushPreview();
+      expect(lastPreviewBody().recipe.maxTokens).toBe(5000);
+      expect(container.textContent).not.toMatch(/Token budget must|threshold must|Max edge must/);
+      // Above the served maximum: refused before any preview.
+      const previews = apiCalls.filter((call) => call.path.endsWith("/ref-mods/preview")).length;
+      await act(async () => setInput(labelled("Token budget"), "7000"));
+      await flushPreview();
+      expect(container.textContent).toContain("Token budget must be a whole number between 0 (no budget) and 6000.");
+      expect(apiCalls.filter((call) => call.path.endsWith("/ref-mods/preview")).length).toBe(previews);
+      // Emptied fields are unset: left out, so the server's defaults apply (never 0).
+      await act(async () => setInput(labelled("Token budget"), ""));
+      await act(async () => setInput(labelled("Near-duplicate threshold"), ""));
+      await act(async () => setInput(labelled("Max edge"), ""));
+      await flushPreview();
+      const body = lastPreviewBody();
+      expect(body.recipe).not.toHaveProperty("maxTokens");
+      expect(body.recipe).not.toHaveProperty("dedupThreshold");
+      expect(body.load).not.toHaveProperty("maxEdge");
+      expect(container.textContent).not.toMatch(/Token budget must|threshold must|Max edge must/);
+    } finally {
+      delete OPTIONS.bounds;
+    }
+  });
+
+  it("explains each recipe field and links each group to its guide section (SW-6062)", async () => {
+    await render(baseContext());
+    for (const label of ["Method", "Short edge (px)", "Token budget", "Frame snap", "Mask", "Creation preset", "GIFs"]) {
+      const tip = container.querySelector(`button[aria-label="About ${label}"]`);
+      expect(tip, `${label} has an InfoTip`).toBeTruthy();
+    }
+    const sections = [...container.querySelectorAll("[data-guide-section]")].map((node) => node.dataset.guideSection);
+    expect(sections).toEqual(
+      expect.arrayContaining([
+        "sources-and-their-order",
+        "subject-masks",
+        "presets",
+        "method-encode-pooled-or-refined",
+        "choosing-a-method-extraction-tradeoffs",
+        "loading-caps",
+        "importing-and-exporting",
+      ]),
+    );
+  });
+
   it("shows RefMod jobs with cancel for an active run and retry for a failed one", async () => {
     const running = {
       id: "job_run", type: "ref_mod_create", status: "running", projectId: "project_1",
