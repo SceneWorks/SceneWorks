@@ -3,6 +3,7 @@ import { dirname, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 import { describe, expect, it } from "vitest";
 import {
+  contributingRefModCount,
   minimaxH3CheckpointName,
   minimaxH3CompositionError,
   minimaxH3ContinuationModel,
@@ -69,5 +70,45 @@ describe("MiniMax-H3 composition (SW-6060)", () => {
 
   it("leaves other models to their own rules", () => {
     expect(minimaxH3CompositionError({ model: "ltx_2_5", mode: "extend_clip" })).toBeNull();
+  });
+
+  // SW-6062: a contributing RefMod partners an audio reference, counted exactly as the Rust rule
+  // (`contributing_ref_mod_count`) counts it.
+  it("counts only contributing RefMods as an audio reference's visual partner", () => {
+    const audio = (refModIds, refModComposition) => ({
+      model: "minimax_h3_ref",
+      mode: "reference_to_video",
+      referenceAudioAssetIds: ["voice"],
+      refModIds,
+      refModComposition,
+    });
+    expect(minimaxH3CompositionError(audio([{ id: "a" }]))).toBeNull();
+    for (const [refModIds, composition] of [
+      [[{ id: "a", strength: 0 }], undefined],
+      [[{ id: "a", strength: "1" }], undefined],
+      [[{ id: "a", copies: 2 }], undefined],
+      [[{ id: "a" }], { retention: 0 }],
+      [[{ id: "a", options: { axis: { axis: "mood", side: "b" } } }], { axes: [{ id: "mood", value: -0.5 }] }],
+      [[{ id: "a", options: { axis: { axis: "mood", side: "a" } } }], { axes: [{ id: "mood", value: 0 }] }],
+    ]) {
+      expect(minimaxH3CompositionError(audio(refModIds, composition))).toMatch(/contributing RefMod/);
+    }
+    expect(
+      contributingRefModCount(
+        audio([{ id: "a", options: { axis: { axis: "mood", side: "a" } } }, { id: "b", strength: 0.5 }], {
+          axes: [{ id: "mood", value: -0.5 }],
+          retention: "weak_reference",
+        }),
+      ),
+    ).toBe(2);
+    // Base still refuses every native reference, audio beside a RefMod included.
+    expect(
+      minimaxH3CompositionError({
+        model: "minimax_h3",
+        mode: "text_to_video",
+        referenceAudioAssetIds: ["voice"],
+        refModIds: [{ id: "a" }],
+      }),
+    ).toMatch(/base checkpoint/);
   });
 });

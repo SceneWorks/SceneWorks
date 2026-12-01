@@ -642,6 +642,11 @@ fn video_preflight(request: &VideoRequest) -> WorkerResult<()> {
 /// are loaded). The artifacts themselves are loaded and validated where they are consumed
 /// (`minimax_h3::load_minimax_h3_ref_mods`).
 pub(crate) fn ref_mod_preflight(request: &VideoRequest) -> WorkerResult<()> {
+    // SW-6062: a stored or replayed payload whose `refModIds` cannot be read whole is refused, never
+    // rendered without the entries the tolerant parse left out.
+    if let Some(message) = &request.ref_mod_ids_error {
+        return Err(WorkerError::InvalidPayload(message.clone()));
+    }
     let composition = request
         .ref_mod_composition
         .clone()

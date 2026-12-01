@@ -385,3 +385,57 @@ fn native_condition_tokens_come_from_the_engine_layout() {
     )
     .is_err());
 }
+
+/// SW-6062 (E7): the RefMod token ceiling is the engine's request-level constant (429 408 = three
+/// full reference clips of the longest legal render on the largest canvas, each frame priced by the
+/// engine's own H3 layout); the engine's own `TooManyTokens` refusal is reported with the same
+/// actionable message, naming the total and the limit.
+#[test]
+fn the_ref_mod_token_ceiling_is_the_engines_and_its_refusal_is_actionable() {
+    use gen_core_h3::h3_memory::{CANVAS_MAX_PIXELS, CANVAS_SHORT_EDGE, MAX_FRAMES};
+    assert_eq!(ref_mod_token_ceiling(), engine::REFMOD_MAX_EXPANDED_TOKENS);
+    let long_edge = CANVAS_MAX_PIXELS / CANVAS_SHORT_EDGE;
+    let (grid, _) =
+        gen_core_h3::veda::workspace::h3_visual_grids(gen_core::veda::workspace::Request {
+            veda: None,
+            width: long_edge,
+            height: CANVAS_SHORT_EDGE,
+            frames: MAX_FRAMES,
+            count: 1,
+            prompt: "",
+            conditioning: &[],
+            reference_image_short_edge: None,
+            reference_image_resize_mode: None,
+            refmods: None,
+            checkpoint: None,
+        })
+        .expect("the engine prices its largest legal render");
+    assert_eq!(
+        ref_mod_token_ceiling() as u64,
+        3 * grid.iter().product::<u64>()
+    );
+    assert_eq!(ref_mod_token_ceiling(), 429_408);
+    assert_eq!(ref_mod_token_ceiling_error(429_408), None);
+    let error = ref_mod_token_ceiling_error(429_409).expect("refused");
+    assert!(
+        error.contains("expand to 429409 tokens") && error.contains("the limit is 429408 tokens"),
+        "{error}"
+    );
+    // Through the engine resolver: 7 copies of a 16x128x128 latent (65 536 tokens each).
+    let selections = vec![RefModSelection {
+        id: "rm".to_owned(),
+        strength: 1.0,
+        options: Some(json!({"copies": 7}).as_object().unwrap().clone()),
+        artifact_sha256: None,
+    }];
+    let geometry = RefModGeometry {
+        frames: 16,
+        height: 128,
+        width: 128,
+    };
+    let error = resolve_ref_mods(&selections, &[geometry], None).unwrap_err();
+    assert!(
+        error.contains("expand to 458752 tokens") && error.contains("the limit is 429408 tokens"),
+        "{error}"
+    );
+}

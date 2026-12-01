@@ -431,9 +431,11 @@ impl Drop for ExtractionSessions {
 /// The extraction thread's open session and the key it was opened for.
 type OpenSession<'a> = Option<(RefModSessionKey, Box<dyn RefModExtractSession + 'a>)>;
 
+/// Release the open session: dropped while device cleanup is allowed, forgotten once this thread
+/// (or the process) holds a typed fault — its destructor must not touch a poisoned device.
 fn release(open: &mut OpenSession<'_>, counters: &SessionCounters) {
     if let Some((_, session)) = open.take() {
-        drop(session);
+        crate::release_or_forget(session);
         counters.released.fetch_add(1, Ordering::SeqCst);
     }
 }
@@ -457,6 +459,15 @@ fn serve_extractions(
     use std::panic::{catch_unwind, AssertUnwindSafe};
     let mut open: OpenSession<'_> = None;
     while let Ok(call) = calls.recv() {
+        // A latched process fault (classified on this thread by an earlier item, or on any other
+        // thread) ends GPU work here: no item starts on a poisoned device, and the answer carries
+        // the fault so the batch fails as a whole and the worker recycles.
+        if let Some(detail) = crate::latched_process_fault() {
+            release(&mut open, counters);
+            drop(call.progress);
+            let _ = call.reply.send(Err(WorkerError::ProcessPoisoned(detail)));
+            continue;
+        }
         if open.as_ref().is_some_and(|(key, _)| *key != call.key) {
             release(&mut open, counters);
         }
@@ -501,11 +512,14 @@ fn serve_extractions(
                     progress: progress.as_ref(),
                 },
             );
+            // SW-6062: a retry that extracts an already-published RefMod again stages the new
+            // bytes; the published artifact changes only once the registrar accepts them.
             publish_extraction(
                 engine,
                 &base_dir,
                 &ref_mod_id,
                 extraction,
+                crate::refmod_jobs::Publication::StagedOverExisting,
                 &cancel,
                 progress.as_ref(),
             )
@@ -848,6 +862,12 @@ async fn run_batch_body(
     // Extraction: one thread, one extractor session for compatible items.
     let queued = prepared.len();
     for (done, item) in prepared.into_iter().enumerate() {
+        // A process fault latched anywhere (an earlier item's extraction, an abandoned task, any
+        // other thread) fails the batch before more GPU work starts; the job's failure path
+        // quarantines and recycles the worker.
+        if let Some(detail) = crate::latched_process_fault() {
+            return Err(WorkerError::ProcessPoisoned(detail));
+        }
         if crate::cancel_requested_peek(api, &job.id).await {
             return Ok(BatchEnd::Canceled);
         }
@@ -872,28 +892,31 @@ enum ItemEnd {
 /// request trips `cancel` (the extractor stops at its next checkpoint) and the extraction's own
 /// result is returned either way — an extraction that passed its last checkpoint and published is
 /// kept. The job is never ended here (the batch settles a cancel after releasing its extractor).
-/// A heartbeat failure stops the extraction and waits for it before returning the error.
+/// A heartbeat failure stops the extraction through the same bounded cancel-and-join a single
+/// creation uses ([`crate::CancelJoinGuard`]); see [`after_abandoned_wait`] for its outcome.
 async fn await_extraction(
     api: &ApiClient,
     settings: &Settings,
     job_id: &str,
     cancel: &gen_core::CancelFlag,
-    mut task: tokio::task::JoinHandle<WorkerResult<PublishedRefModArtifact>>,
+    task: tokio::task::JoinHandle<WorkerResult<PublishedRefModArtifact>>,
 ) -> WorkerResult<PublishedRefModArtifact> {
+    let mut guard: crate::CancelJoinGuard<gen_core::CancelFlag, _> =
+        crate::CancelJoinGuard::new(cancel.clone(), task);
     let mut interval = tokio::time::interval(crate::progress_report_interval(settings));
     interval.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Delay);
     interval.tick().await;
     loop {
         tokio::select! {
-            result = &mut task => {
+            result = &mut *guard.handle_mut() => {
+                guard.disarm();
                 return result
                     .map_err(|error| crate::task_join_error("refmod batch extraction", error))?;
             }
             _ = interval.tick() => {
                 if let Err(error) = heartbeat(api, settings, WorkerStatus::Busy, Some(job_id)).await {
-                    cancel.cancel();
-                    let _ = (&mut task).await;
-                    return Err(error);
+                    let joined = guard.cancel_and_join_result().await;
+                    return Err(after_abandoned_wait(error, joined));
                 }
                 if !cancel.is_cancelled()
                     && (crate::progress::shutdown_requested()
@@ -902,6 +925,34 @@ async fn await_extraction(
                     cancel.cancel();
                 }
             }
+        }
+    }
+}
+
+/// The error a heartbeat failure ends an extraction wait with, given what the bounded
+/// cancel-and-join saw:
+///
+/// * the extraction finished (or panicked) within the grace — the heartbeat error, unless the
+///   extraction itself reported a fatal process fault, which outranks it;
+/// * the extraction did not stop within the grace — it may still be running on the device, so the
+///   worker quarantines itself (latched process-wide) and the batch fails with a process fault: the
+///   worker recycles instead of claiming another GPU job beside the abandoned one.
+fn after_abandoned_wait(
+    error: WorkerError,
+    joined: Option<Result<WorkerResult<PublishedRefModArtifact>, tokio::task::JoinError>>,
+) -> WorkerError {
+    match joined {
+        Some(Ok(Err(fault @ WorkerError::ProcessPoisoned(_)))) => fault,
+        Some(Ok(_)) => error,
+        Some(Err(join)) if join.is_panic() => error,
+        _ => {
+            let detail = format!(
+                "A RefMod extraction did not stop within the cancel grace after the worker lost \
+                 contact with the API ({error}); the worker quarantines itself and restarts rather \
+                 than run another GPU job beside it."
+            );
+            crate::latch_process_fault(&detail);
+            WorkerError::ProcessPoisoned(detail)
         }
     }
 }
@@ -951,6 +1002,22 @@ async fn discard_unowned_artifact(
                 "could not check whether a refused RefMod is registered; leaving it to the sweep"
             );
         }
+    }
+}
+
+/// Remove an item's staged bytes the registrar did not commit; a failure leaves them to the sweep.
+async fn discard_staged(base_dir: &Path, ref_mod_id: &str) {
+    let (base_dir, id) = (base_dir.to_path_buf(), ref_mod_id.to_owned());
+    let discarded = crate::load_progress::spawn_blocking(move || {
+        sceneworks_core::refmod::discard_staged_refmod_artifact(&base_dir, &id)
+    })
+    .await;
+    if !matches!(discarded, Ok(Ok(()))) {
+        tracing::warn!(
+            event = "refmod_batch_staged_discard_failed",
+            refModId = %ref_mod_id,
+            "could not remove refused staged RefMod bytes; the startup sweep reclaims them"
+        );
     }
 }
 
@@ -1109,6 +1176,10 @@ async fn run_item(
     match record_items(api, &job.id, &[&records[index]]).await {
         Ok(answer) => {
             if let Some(error) = registration_error(&answer, &batch_item.ref_mod_id) {
+                // The registrar refused the bytes: staged ones never replace the artifact.
+                if published.staged {
+                    discard_staged(base_dir, &batch_item.ref_mod_id).await;
+                }
                 records[index].fail(&error);
                 record_items(api, &job.id, &[&records[index]]).await?;
             }
@@ -1118,14 +1189,19 @@ async fn run_item(
             // back any registration it made. A transport failure may still have been accepted,
             // so its artifact stays for a retry to keep.
             if crate::refmod_jobs::completion_was_refused(&error) {
-                discard_unowned_artifact(
-                    api,
-                    &batch.project_id,
-                    base_dir,
-                    &batch_item.ref_mod_id,
-                    &published.sha256,
-                )
-                .await;
+                if published.staged {
+                    // Only the staged bytes are this attempt's; the artifact is the catalog's.
+                    discard_staged(base_dir, &batch_item.ref_mod_id).await;
+                } else {
+                    discard_unowned_artifact(
+                        api,
+                        &batch.project_id,
+                        base_dir,
+                        &batch_item.ref_mod_id,
+                        &published.sha256,
+                    )
+                    .await;
+                }
             }
             return Err(error);
         }

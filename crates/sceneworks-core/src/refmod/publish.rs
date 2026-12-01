@@ -32,6 +32,76 @@ pub struct PublishedRefModArtifact {
     pub sha256: String,
     pub bytes: u64,
     pub facts: RefModArtifactFacts,
+    /// Whether the bytes were STAGED beside an already-published artifact rather than renamed
+    /// over it ([`publish_refmod_artifact_staged`]): `path` is then the staged file, and the
+    /// artifact itself changes only when [`commit_staged_refmod_artifact`] swaps it in.
+    pub staged: bool,
+}
+
+/// The file a staged replacement of RefMod `id` is written to, in the RefMod's own directory. It
+/// is a `.refmod-*.partial`, so one a crash leaves behind is reclaimed by the sweep.
+pub fn refmod_staged_artifact_path(data_dir: &Path, id: &str) -> Result<PathBuf, RefModError> {
+    Ok(refmod_artifact_dir(data_dir, id)?.join(format!("{PARTIAL_PREFIX}staged{PARTIAL_SUFFIX}")))
+}
+
+/// [`publish_refmod_artifact`] for a job that may re-publish a RefMod that is already published
+/// (SW-6062, a batch retry that extracts an item again): when `<id>.safetensors` already exists,
+/// the validated bytes are written to [`refmod_staged_artifact_path`] instead, so the published
+/// artifact — and every catalog entry and pinned job that names its digest — stays exactly as it
+/// is until the registrar accepts the new bytes and [`commit_staged_refmod_artifact`] swaps them
+/// in. A RefMod with no published artifact yet is published in place as before.
+pub fn publish_refmod_artifact_staged(
+    engine: &dyn RefModEngine,
+    data_dir: &Path,
+    id: &str,
+    artifact: &[u8],
+    is_canceled: &dyn Fn() -> bool,
+) -> Result<PublishedRefModArtifact, RefModPublishError> {
+    let final_path = refmod_artifact_path(data_dir, id).map_err(RefModPublishError::InvalidId)?;
+    let dir = checked_refmod_dir(data_dir, id)?;
+    if !final_path.is_file() {
+        return publish_refmod_artifact(engine, data_dir, id, artifact, is_canceled);
+    }
+    let staged =
+        refmod_staged_artifact_path(data_dir, id).map_err(RefModPublishError::InvalidId)?;
+    let mut published = publish_into(engine, &dir, &staged, artifact, is_canceled)?;
+    published.staged = true;
+    Ok(published)
+}
+
+/// Swap RefMod `id`'s staged bytes in as its artifact, once the registrar has accepted them: the
+/// staged file must still have `expected_sha256` (the digest the registrar verified), then it is
+/// renamed over `<id>.safetensors` and the directory is synced.
+pub fn commit_staged_refmod_artifact(
+    data_dir: &Path,
+    id: &str,
+    expected_sha256: &str,
+) -> Result<(), RefModPublishError> {
+    checked_refmod_dir(data_dir, id)?;
+    let staged =
+        refmod_staged_artifact_path(data_dir, id).map_err(RefModPublishError::InvalidId)?;
+    let final_path = refmod_artifact_path(data_dir, id).map_err(RefModPublishError::InvalidId)?;
+    let actual = crate::hashing::sha256_file(&staged)?;
+    if !actual.eq_ignore_ascii_case(expected_sha256) {
+        return Err(RefModPublishError::Io(std::io::Error::other(format!(
+            "the staged RefMod {} no longer has the registered digest",
+            staged.display()
+        ))));
+    }
+    std::fs::rename(&staged, &final_path)?;
+    crate::fsutil::sync_parent_directory(&final_path)?;
+    Ok(())
+}
+
+/// Remove RefMod `id`'s staged bytes (the registrar refused them). Missing is not an error.
+pub fn discard_staged_refmod_artifact(data_dir: &Path, id: &str) -> Result<(), RefModPublishError> {
+    checked_refmod_dir(data_dir, id)?;
+    let staged =
+        refmod_staged_artifact_path(data_dir, id).map_err(RefModPublishError::InvalidId)?;
+    match std::fs::remove_file(&staged) {
+        Err(error) if error.kind() != std::io::ErrorKind::NotFound => Err(error.into()),
+        _ => Ok(()),
+    }
 }
 
 /// Why publication published nothing.
@@ -145,6 +215,7 @@ fn publish_into(
         sha256: crate::hashing::sha256_bytes(&written),
         bytes: written.len() as u64,
         facts,
+        staged: false,
     })
 }
 
@@ -238,6 +309,39 @@ pub struct RefModSweepReport {
     pub partial_files: usize,
     pub tombstones: usize,
     pub orphan_dirs: usize,
+    /// Staged re-creations the catalog already records, swapped in by the sweep (SW-6062).
+    pub rolled_forward: usize,
+}
+
+/// Finish a staged swap a crash interrupted (SW-6062): the registrar recorded the staged bytes'
+/// digest in the catalog and the record was stored, but the process stopped before the rename.
+/// When `<id>/.refmod-staged.partial` has exactly the catalog digest and the artifact does not, the
+/// rename is completed. Returns whether the staged file is the catalog's bytes (so it must never be
+/// deleted as a stale partial) and whether it was rolled forward.
+fn roll_forward_staged(
+    dir: &Path,
+    id: &str,
+    catalog_sha256: &str,
+) -> std::io::Result<(bool, bool)> {
+    let staged = dir.join(format!("{PARTIAL_PREFIX}staged{PARTIAL_SUFFIX}"));
+    if !staged.is_file() {
+        return Ok((false, false));
+    }
+    if !crate::hashing::sha256_file(&staged)?.eq_ignore_ascii_case(catalog_sha256) {
+        return Ok((false, false));
+    }
+    let artifact = dir.join(super::refmod_artifact_file_name(id));
+    let current = crate::hashing::sha256_file(&artifact).ok();
+    if current
+        .as_deref()
+        .is_some_and(|sha| sha.eq_ignore_ascii_case(catalog_sha256))
+    {
+        // Both hold the catalog's bytes: the staged copy is a leftover duplicate.
+        return Ok((false, false));
+    }
+    std::fs::rename(&staged, &artifact)?;
+    crate::fsutil::sync_parent_directory(&artifact)?;
+    Ok((true, true))
 }
 
 fn older_than(path: &Path, min_age: Duration) -> bool {
@@ -250,12 +354,16 @@ fn older_than(path: &Path, min_age: Duration) -> bool {
 
 /// Reclaim what an interrupted publish or delete left under `<data>/refmods`: stale
 /// `.refmod-*.partial` temporaries, `.deleting-*` tombstones, and published RefMod directories
-/// that neither the catalog (`catalog_ids`) nor a live or completed creation job (`owned_ids`)
-/// owns. Only entries older than `min_age` are touched, so an in-flight publish is never raced. A
-/// symlinked root is left alone (and nothing under it is deleted).
+/// that neither the catalog (`catalog` — id → recorded artifact digest) nor a live or completed
+/// creation job (`owned_ids`) owns. Only entries older than `min_age` are touched, so an in-flight
+/// publish is never raced. A symlinked root is left alone (and nothing under it is deleted).
+///
+/// First, at any age, a staged re-creation whose digest the catalog already records is swapped in
+/// ([`commit_staged_refmod_artifact`]'s rename, interrupted by a crash), and a staged file holding
+/// the catalog's digest is never deleted as a stale partial.
 pub fn sweep_refmod_artifacts(
     data_dir: &Path,
-    catalog_ids: &HashSet<String>,
+    catalog: &std::collections::HashMap<String, String>,
     owned_ids: &HashSet<String>,
     min_age: Duration,
 ) -> Result<RefModSweepReport, RefModPublishError> {
@@ -272,7 +380,18 @@ pub fn sweep_refmod_artifacts(
         let name = entry.file_name().to_string_lossy().into_owned();
         let path = entry.path();
         let file_type = entry.file_type()?;
-        if file_type.is_symlink() || !older_than(&path, min_age) {
+        if file_type.is_symlink() {
+            continue;
+        }
+        let mut keep_staged = false;
+        if file_type.is_dir() && validate_refmod_id(&name).is_ok() {
+            if let Some(sha) = catalog.get(&name).filter(|sha| !sha.is_empty()) {
+                let (matches, rolled) = roll_forward_staged(&path, &name, sha)?;
+                keep_staged = matches && !rolled;
+                report.rolled_forward += usize::from(rolled);
+            }
+        }
+        if !older_than(&path, min_age) {
             continue;
         }
         if name.starts_with(TOMBSTONE_PREFIX) && file_type.is_dir() {
@@ -283,7 +402,7 @@ pub fn sweep_refmod_artifacts(
         if !file_type.is_dir() || validate_refmod_id(&name).is_err() {
             continue;
         }
-        if !catalog_ids.contains(&name) && !owned_ids.contains(&name) {
+        if !catalog.contains_key(&name) && !owned_ids.contains(&name) {
             std::fs::remove_dir_all(&path)?;
             report.orphan_dirs += 1;
             continue;
@@ -291,8 +410,10 @@ pub fn sweep_refmod_artifacts(
         for inner in std::fs::read_dir(&path)? {
             let inner = inner?;
             let inner_name = inner.file_name().to_string_lossy().into_owned();
+            let staged = inner_name == format!("{PARTIAL_PREFIX}staged{PARTIAL_SUFFIX}");
             if inner_name.starts_with(PARTIAL_PREFIX)
                 && inner_name.ends_with(PARTIAL_SUFFIX)
+                && !(staged && keep_staged)
                 && inner.file_type()?.is_file()
                 && older_than(&inner.path(), min_age)
             {

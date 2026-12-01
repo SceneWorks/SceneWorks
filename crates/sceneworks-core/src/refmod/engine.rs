@@ -174,6 +174,11 @@ pub enum RefModEngineError {
     Canceled,
     /// The extraction itself failed (missing VAE weights, decode error, device error…).
     Extraction(String),
+    /// The backend classified a fatal process fault (`gen_core::Error::ProcessPoisoned`): the
+    /// device state cannot be touched again in this process. The worker quarantines and recycles
+    /// itself rather than failing one RefMod and claiming more work. The detail is the engine's,
+    /// byte for byte.
+    ProcessPoisoned(String),
 }
 
 impl fmt::Display for RefModEngineError {
@@ -181,7 +186,8 @@ impl fmt::Display for RefModEngineError {
         match self {
             Self::EngineUnavailable(message)
             | Self::InvalidArtifact(message)
-            | Self::Extraction(message) => formatter.write_str(message),
+            | Self::Extraction(message)
+            | Self::ProcessPoisoned(message) => formatter.write_str(message),
             Self::Canceled => formatter.write_str("RefMod extraction canceled"),
         }
     }

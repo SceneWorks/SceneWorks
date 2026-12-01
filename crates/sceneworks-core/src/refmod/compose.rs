@@ -37,6 +37,30 @@ type JsonObject = Map<String, Value>;
 /// Samples in a step-curve preview: enough to draw every shape (stair, elastic) without aliasing.
 pub const STEP_CURVE_PREVIEW_SAMPLES: usize = 33;
 
+/// The most expanded RefMod tokens (every block's tokens, copies included — the engine
+/// resolution's `total_tokens`) one MiniMax-H3 request may pack (SW-6062, E7): the engine's own
+/// `gen_core::refmod::REFMOD_MAX_EXPANDED_TOKENS` (429 408 — `MAX_VIDEO_REFERENCES` 3 clips x 142
+/// latent frames of the 481-frame maximum x 1 008 tokens per full 768 x 1344 frame; RefMods ride
+/// the same condition rows as native reference clips). The engine's `resolve_composition` refuses
+/// above it (`RefModComposeError::TooManyTokens`), which [`resolve_ref_mods`] reports with
+/// [`ref_mod_token_ceiling_error`], so submission, replay and the preview speak one message.
+pub fn ref_mod_token_ceiling() -> usize {
+    engine::REFMOD_MAX_EXPANDED_TOKENS
+}
+
+/// The actionable refusal for a request whose RefMods expand to more than
+/// [`ref_mod_token_ceiling`] tokens, naming the total and the limit; `None` to admit.
+pub fn ref_mod_token_ceiling_error(total_tokens: usize) -> Option<String> {
+    let limit = ref_mod_token_ceiling();
+    (total_tokens > limit).then(|| {
+        format!(
+            "These RefMods expand to {total_tokens} tokens (copies included); the limit is \
+             {limit} tokens for one MiniMax-H3 request. Lower copies, remove a RefMod, or use \
+             RefMods created with a smaller maxTokens."
+        )
+    })
+}
+
 /// The per-RefMod options of selection `index`, parsed into the engine type. Absent is the
 /// identity row (one copy, no axis, a flat frame curve).
 pub fn entry_options(
@@ -175,7 +199,12 @@ pub fn resolve_ref_mods(
             .as_ref()
             .unwrap_or(&RefModComposition::default()),
     )
-    .map_err(|error| error.to_string())?;
+    .map_err(|error| match error {
+        engine::RefModComposeError::TooManyTokens { total, .. } => {
+            ref_mod_token_ceiling_error(total).unwrap_or_else(|| error.to_string())
+        }
+        other => other.to_string(),
+    })?;
     Ok(ResolvedRefMods {
         options,
         composition,

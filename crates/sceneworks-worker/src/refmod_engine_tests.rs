@@ -199,27 +199,33 @@ fn the_engine_request_over_decoded_media_replans_to_the_admitted_geometry() {
 
 #[test]
 fn provider_progress_and_errors_map_onto_the_job() {
-    let (fraction, message) = progress_report(
-        &gen_core::Progress::Step {
-            current: 1,
-            total: 2,
-        },
-        2,
-    )
-    .expect("a finished source moves the job");
+    // SW-6062: `total` counts the plan's work units (encoder clips plus refinement steps), which
+    // may exceed the sources; the fraction and message follow the engine's own total.
+    let (fraction, message) = progress_report(&gen_core::Progress::Step {
+        current: 1,
+        total: 2,
+    })
+    .expect("a finished clip moves the job");
     assert!((fraction - 0.475).abs() < 1e-6, "{fraction}");
-    assert_eq!(message, "Encoded source 1 of 2.");
-    let (done, _) = progress_report(
-        &gen_core::Progress::Step {
-            current: 2,
-            total: 2,
-        },
-        2,
-    )
+    assert_eq!(message, "Extracting the RefMod: step 1 of 2.");
+    let (fraction, message) = progress_report(&gen_core::Progress::Step {
+        current: 3,
+        total: 7,
+    })
     .unwrap();
-    let (assembling, _) = progress_report(&gen_core::Progress::PostProcessing, 2).unwrap();
+    assert!(
+        (fraction - (0.05 + 0.85 * 3.0 / 7.0)).abs() < 1e-6,
+        "{fraction}"
+    );
+    assert_eq!(message, "Extracting the RefMod: step 3 of 7.");
+    let (done, _) = progress_report(&gen_core::Progress::Step {
+        current: 2,
+        total: 2,
+    })
+    .unwrap();
+    let (assembling, _) = progress_report(&gen_core::Progress::PostProcessing).unwrap();
     assert!(done < assembling && assembling < 1.0);
-    assert!(progress_report(&gen_core::Progress::Decoding, 2).is_none());
+    assert!(progress_report(&gen_core::Progress::Decoding).is_none());
 
     assert_eq!(
         extraction_error(gen_core::Error::Canceled),
@@ -231,6 +237,36 @@ fn provider_progress_and_errors_map_onto_the_job() {
         panic!("a provider failure is an extraction error");
     };
     assert!(message.contains("vae/config.json is missing"), "{message}");
+}
+
+/// SW-6062: a typed process fault keeps its class through the RefMod engine, is latched on the
+/// extracting thread, and makes that thread's device cleanup unsafe (the session is forgotten).
+#[test]
+fn a_process_fault_stays_a_process_fault_and_is_latched_where_it_is_classified() {
+    std::thread::spawn(|| {
+        assert!(crate::owner_device_cleanup_allowed());
+        assert_eq!(
+            extraction_error(gen_core::Error::ProcessPoisoned(
+                "sw6062 engine fixture: device lost".to_owned()
+            )),
+            RefModEngineError::ProcessPoisoned("sw6062 engine fixture: device lost".to_owned())
+        );
+        assert!(
+            !crate::owner_device_cleanup_allowed(),
+            "the extracting thread must not drop device state after a fault"
+        );
+        assert_eq!(
+            crate::latched_process_fault().as_deref(),
+            Some("sw6062 engine fixture: device lost")
+        );
+    })
+    .join()
+    .unwrap();
+    assert!(crate::error::test_latched_process_faults()
+        .lock()
+        .unwrap()
+        .iter()
+        .any(|detail| detail == "sw6062 engine fixture: device lost"));
 }
 
 #[test]
@@ -438,4 +474,28 @@ fn a_batch_charges_the_resident_vae_once_and_refuses_only_the_item_that_cannot_f
         unified_memory: true,
     };
     assert!(admit_batch(&[price(1, 0)], &unknown)[0].is_err());
+}
+
+/// SW-6062: once an extractor reported the VAE's measured resident bytes, admission charges those
+/// instead of the header estimate — for that snapshot and backend only.
+#[test]
+fn admission_charges_the_measured_resident_vae_once_one_was_reported() {
+    let key = |backend: &str| sceneworks_core::refmod::RefModSessionKey {
+        vae: sceneworks_core::refmod::RefModVaeIdentity {
+            repo: "MiniMaxAI/MiniMax-H3".to_owned(),
+            revision: "sw6062-measured-fixture".to_owned(),
+        },
+        vae_snapshot_dir: Some(std::path::PathBuf::from("/sw6062/measured")),
+        backend: backend.to_owned(),
+    };
+    assert_eq!(resident_term(&key("mlx"), 900), 900, "no measurement yet");
+    record_measured_vae_resident(&key("mlx"), 0);
+    assert_eq!(
+        resident_term(&key("mlx"), 900),
+        900,
+        "nothing resident records nothing"
+    );
+    record_measured_vae_resident(&key("mlx"), 600);
+    assert_eq!(resident_term(&key("mlx"), 900), 600);
+    assert_eq!(resident_term(&key("candle"), 900), 900, "per backend");
 }

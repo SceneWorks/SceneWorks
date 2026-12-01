@@ -250,9 +250,10 @@ pub use sceneworks_options::video_eligibility::{
     lora_looks_like_ltx_ic_lora, loras_contain_ltx_ic_lora,
 };
 
-/// `refModIds` as typed selections, in order. Shape validation refuses a malformed entry at
-/// submission, so a well-formed payload parses whole; an entry that is not a `{ id, strength }`
-/// object is dropped here rather than guessed at.
+/// `refModIds` as typed selections, in order. An entry that is not a well-formed selection object
+/// is never guessed at; it is left out here, and [`ref_mod_ids_payload_error`] (carried on the
+/// request as [`VideoRequest::ref_mod_ids_error`]) refuses such a payload on every path that reads
+/// it — submission, replay and the worker funnel — so a dropped RefMod never renders silently.
 fn ref_mod_selections(payload: &JsonObject) -> Vec<RefModSelection> {
     payload
         .get("refModIds")
@@ -264,6 +265,40 @@ fn ref_mod_selections(payload: &JsonObject) -> Vec<RefModSelection> {
                 .collect()
         })
         .unwrap_or_default()
+}
+
+/// The actionable refusal for a `refModIds` value the typed parse cannot read whole: not a list,
+/// or an entry that is not a `{ id, strength?, options?, artifactSha256? }` object. `None` when it
+/// is absent, `null` or every entry parses (the selection rules themselves — unique ids, strength
+/// range — are [`crate::refmod::ref_mod_selections_error`]'s).
+pub fn ref_mod_ids_payload_error(payload: &JsonObject) -> Option<String> {
+    let value = payload.get("refModIds").filter(|value| !value.is_null())?;
+    let Some(entries) = value.as_array() else {
+        return Some(
+            "refModIds must be a list of { id, strength?, options?, artifactSha256? } RefMod \
+             selections"
+                .to_owned(),
+        );
+    };
+    let readable = ref_mod_selections(payload).len();
+    if readable == entries.len() {
+        return None;
+    }
+    let (index, reason) = entries
+        .iter()
+        .enumerate()
+        .find_map(|(index, entry)| {
+            serde_json::from_value::<RefModSelection>(entry.clone())
+                .err()
+                .map(|error| (index, error.to_string()))
+        })
+        .unwrap_or((0, "unreadable".to_owned()));
+    Some(format!(
+        "refModIds[{index}] is not a RefMod selection {{ id: string, strength?: number, options?: \
+         object, artifactSha256?: string }} ({reason}); only {readable} of {} entries can be \
+         read. Fix or remove that entry and submit again — a RefMod is never dropped silently.",
+        entries.len()
+    ))
 }
 
 /// A typed video-generation request, parsed from a job payload. One job produces a
@@ -364,13 +399,15 @@ pub struct VideoRequest {
     /// carries any is refused at enqueue unless the model declares
     /// `limits.maxReferenceAudioAssets`.
     pub reference_audio_asset_ids: Vec<String>,
-    /// Saved MiniMax-H3 RefMods (SW-6056), in request order: catalog id + strength. The API has
-    /// already resolved every id against the RefMod catalog and validated its artifact; the worker
-    /// resolves each id to `<data>/refmods/<id>/<id>.safetensors` (`crate::refmod`) and maps it to
-    /// RefMod latent conditioning. Admitted only by a model declaring `limits.maxRefMods`.
-    /// Each selection carries its per-RefMod composition options and, once the API resolved it,
-    /// the pinned `artifactSha256` (SW-6059).
+    /// Saved MiniMax-H3 RefMods (SW-6056), in request order: catalog id, strength, per-RefMod
+    /// composition options and, once the API resolved it, the pinned `artifactSha256` (SW-6059).
+    /// The API resolved every id against the job's project library and the global one (SW-6058)
+    /// and pinned the verified digest; the worker loads exactly the pinned file and never reads the
+    /// catalog. Admitted only by a model declaring `limits.maxRefMods`.
     pub ref_mod_ids: Vec<RefModSelection>,
+    /// Why `refModIds` could not be read whole ([`ref_mod_ids_payload_error`]), when it could not:
+    /// the worker funnel refuses such a request rather than render without the unreadable RefMods.
+    pub ref_mod_ids_error: Option<String>,
     /// The request-level RefMod composition as authored (`refModComposition`, SW-6059), typed by
     /// [`crate::refmod::compose::request_composition`]. `None` is the identity composition.
     pub ref_mod_composition: Option<JsonObject>,
@@ -519,6 +556,7 @@ impl VideoRequest {
             reference_clip_asset_id: optional_id(payload, "referenceClipAssetId"),
             reference_audio_asset_ids: string_list(payload, "referenceAudioAssetIds"),
             ref_mod_ids: ref_mod_selections(payload),
+            ref_mod_ids_error: ref_mod_ids_payload_error(payload),
             ref_mod_composition: payload
                 .get(sceneworks_options::ref_mods::REF_MOD_COMPOSITION_FIELD)
                 .and_then(Value::as_object)
@@ -3821,6 +3859,48 @@ mod tests {
             Value::Object(composed.ref_mod_composition.unwrap()),
             json!({"retention": 0.4, "scrambleSeed": 7})
         );
+        assert_eq!(request.ref_mod_ids_error, None);
+    }
+
+    /// SW-6062: a `refModIds` entry the typed parse cannot read is never dropped silently — the
+    /// request carries an actionable refusal naming the entry, for every reader to refuse.
+    #[test]
+    fn a_malformed_ref_mod_entry_is_refused_not_dropped() {
+        let payload = json!({
+            "refModIds": [
+                {"id": "refmod_a", "strength": 0.5},
+                {"id": "refmod_b", "strength": "high"},
+                "refmod_c"
+            ]
+        });
+        let request = VideoRequest::from_payload(payload.as_object().unwrap());
+        assert_eq!(
+            request.ref_mod_ids.len(),
+            1,
+            "only well-formed entries are typed"
+        );
+        let error = request
+            .ref_mod_ids_error
+            .expect("the payload must be refused");
+        assert!(
+            error.starts_with("refModIds[1] is not a RefMod selection"),
+            "{error}"
+        );
+        assert!(error.contains("only 1 of 3 entries"), "{error}");
+        assert_eq!(
+            ref_mod_ids_payload_error(json!({"refModIds": "refmod_a"}).as_object().unwrap())
+                .as_deref()
+                .map(|error| error.starts_with("refModIds must be a list")),
+            Some(true)
+        );
+        for fine in [
+            json!({}),
+            json!({"refModIds": null}),
+            json!({"refModIds": []}),
+            json!({"refModIds": [{"id": "refmod_a"}]}),
+        ] {
+            assert_eq!(ref_mod_ids_payload_error(fine.as_object().unwrap()), None);
+        }
     }
 
     #[test]

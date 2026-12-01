@@ -8,6 +8,12 @@
 //! resolution. Upstream's loaders resample stills with Lanczos and video frames bilinearly; this
 //! does the same. Masks decode to weights in `0..=1`: the alpha channel when the image has
 //! transparency (a cut-out), else its luma (white keeps, black suppresses).
+//!
+//! SW-6062: every file is decoded from the very bytes whose digest the job recorded. A still, a GIF
+//! or a mask is read once, hashed and decoded from that buffer; a video is copied once into the
+//! decode's work directory while it is hashed, and ffmpeg decodes the copy. A file that changed
+//! after it was fingerprinted is refused, so the provenance digests always describe the content
+//! that was encoded.
 
 use crate::media_jobs::{run_ffmpeg, FfmpegContext};
 use crate::{ApiClient, Settings, WorkerError, WorkerResult};
@@ -38,7 +44,18 @@ pub(crate) async fn decode_refmod_media(
                 if !settle_cancel {
                     context = context.leaving_cancel_to_caller();
                 }
-                decode_video(source, index, job_id, context).await?
+                // The fingerprinted copy is cancellable (and keeps the job heart-beating).
+                let watch = crate::refmod_jobs::watch_job_cancel(api, settings, job_id);
+                let decoded =
+                    decode_video(source, index, job_id, &watch.flag, cancel_message, context).await;
+                drop(watch);
+                match decoded {
+                    Err(WorkerError::Canceled(message)) if settle_cancel => {
+                        crate::mark_job_canceled(api, job_id, &message).await?;
+                        return Err(WorkerError::Canceled(message));
+                    }
+                    decoded => decoded?,
+                }
             }
             _ => {
                 let source = source.clone();
@@ -62,6 +79,87 @@ pub(crate) async fn decode_refmod_media(
         }
     };
     Ok(RefModDecodedMedia { sources, mask })
+}
+
+/// The refusal for a file whose bytes no longer have the digest the job recorded.
+fn changed_since_fingerprint(label: &str, expected: &str, actual: &str) -> WorkerError {
+    WorkerError::InvalidPayload(format!(
+        "RefMod source {label} changed after it was fingerprinted (recorded {expected}, now \
+         {actual}); nothing was encoded from it. Create the RefMod again from the current file."
+    ))
+}
+
+/// Read `path` once and prove the bytes are the ones the job fingerprinted.
+pub(crate) fn read_fingerprinted(
+    path: &Path,
+    expected: &str,
+    label: &str,
+) -> WorkerResult<Vec<u8>> {
+    let bytes = std::fs::read(path)?;
+    let actual = sceneworks_core::hashing::sha256_bytes(&bytes);
+    if !actual.eq_ignore_ascii_case(expected) {
+        return Err(changed_since_fingerprint(label, expected, &actual));
+    }
+    Ok(bytes)
+}
+
+/// Room the copy leaves free on its volume beyond its own size (the decoded frames land beside it).
+const COPY_FREE_SPACE_MARGIN: u64 = 256 * 1024 * 1024;
+
+/// Copy `source` to `copy` in one streamed pass, hashing the bytes as they are written, and prove
+/// they are the ones the job fingerprinted. The decode then reads only the copy. The copy is
+/// refused up front when its volume cannot hold it, and stops (removing the partial copy) at the
+/// first chunk after `is_canceled` turns true.
+pub(crate) fn copy_fingerprinted(
+    source: &Path,
+    copy: &Path,
+    expected: &str,
+    label: &str,
+    is_canceled: &dyn Fn() -> bool,
+    cancel_message: &str,
+) -> WorkerResult<()> {
+    use sha2::Digest as _;
+    use std::io::{Read, Write};
+    let mut reader = std::fs::File::open(source)?;
+    let size = reader.metadata()?.len();
+    if let Some(dir) = copy.parent() {
+        let free = sceneworks_core::disk::disk_free_bytes(dir)?;
+        if free < size.saturating_add(COPY_FREE_SPACE_MARGIN) {
+            return Err(WorkerError::InvalidPayload(format!(
+                "RefMod source {label} needs {} free in {} to be decoded (a {} copy plus room for \
+                 its frames), but only {} is free. Free space on that volume and try again.",
+                sceneworks_core::display_util::format_bytes(
+                    size.saturating_add(COPY_FREE_SPACE_MARGIN)
+                ),
+                dir.display(),
+                sceneworks_core::display_util::format_bytes(size),
+                sceneworks_core::display_util::format_bytes(free),
+            )));
+        }
+    }
+    let mut writer = std::io::BufWriter::new(std::fs::File::create(copy)?);
+    let mut digest = sha2::Sha256::new();
+    let mut buffer = vec![0u8; 1 << 20];
+    loop {
+        if is_canceled() {
+            drop(writer);
+            let _ = std::fs::remove_file(copy);
+            return Err(WorkerError::Canceled(cancel_message.to_owned()));
+        }
+        let read = reader.read(&mut buffer)?;
+        if read == 0 {
+            break;
+        }
+        digest.update(&buffer[..read]);
+        writer.write_all(&buffer[..read])?;
+    }
+    writer.flush()?;
+    let actual = sceneworks_core::hashing::hex(&digest.finalize());
+    if !actual.eq_ignore_ascii_case(expected) {
+        let _ = std::fs::remove_file(copy);
+        return Err(changed_since_fingerprint(label, expected, &actual));
+    }
+    Ok(())
 }
 
 fn decode_failure(source: &RefModExtractSource, detail: impl std::fmt::Display) -> WorkerError {
@@ -91,10 +189,11 @@ fn to_decode_size(rgb: image::RgbImage, width: u32, height: u32) -> image::RgbIm
 /// A still, or an animated GIF's planned frames.
 pub(crate) fn decode_image_source(source: &RefModExtractSource) -> WorkerResult<RefModSource> {
     let probe = &source.probe;
+    let bytes = read_fingerprinted(&source.path, &source.sha256, &source.label)?;
     if source.format == RefModSourceFormat::Gif && probe.info.kind == RefModMediaKind::Video {
-        return decode_gif_frames(source);
+        return decode_gif_frames(source, bytes);
     }
-    let decoded = crate::image_decode::decode_image_any(&source.path)
+    let decoded = crate::image_decode::decode_image_bytes_any(&bytes)
         .map_err(|error| decode_failure(source, error))?;
     if (decoded.width(), decoded.height()) != (probe.original.width, probe.original.height) {
         return Err(decode_failure(
@@ -112,11 +211,10 @@ pub(crate) fn decode_image_source(source: &RefModExtractSource) -> WorkerResult<
     Ok(RefModSource::image(&source.label, rgb_image(rgb)))
 }
 
-fn decode_gif_frames(source: &RefModExtractSource) -> WorkerResult<RefModSource> {
+fn decode_gif_frames(source: &RefModExtractSource, bytes: Vec<u8>) -> WorkerResult<RefModSource> {
     use image::AnimationDecoder;
     let probe = &source.probe;
-    let file = std::fs::File::open(&source.path).map_err(|error| decode_failure(source, error))?;
-    let decoder = image::codecs::gif::GifDecoder::new(std::io::BufReader::new(file))
+    let decoder = image::codecs::gif::GifDecoder::new(std::io::Cursor::new(bytes))
         .map_err(|error| decode_failure(source, error))?;
     let mut wanted = probe.frame_indices.iter().copied().peekable();
     let mut frames = Vec::with_capacity(probe.frame_indices.len());
@@ -174,6 +272,8 @@ async fn decode_video(
     source: &RefModExtractSource,
     index: usize,
     job_id: &str,
+    cancel: &gen_core::CancelFlag,
+    cancel_message: &str,
     context: FfmpegContext<'_>,
 ) -> WorkerResult<RefModSource> {
     let probe = &source.probe;
@@ -183,13 +283,50 @@ async fn decode_video(
     ));
     let _ = tokio::fs::remove_dir_all(&work_dir).await;
     tokio::fs::create_dir_all(&work_dir).await?;
+    // ffmpeg decodes a copy taken while hashing, never the live file.
+    let input = work_dir.join(format!(
+        "source.{}",
+        source
+            .path
+            .extension()
+            .and_then(|extension| extension.to_str())
+            .filter(|extension| extension.chars().all(|c| c.is_ascii_alphanumeric()))
+            .unwrap_or("bin")
+    ));
+    let copied = crate::load_progress::spawn_blocking({
+        let (path, input, sha, label, cancel, message) = (
+            source.path.clone(),
+            input.clone(),
+            source.sha256.clone(),
+            source.label.clone(),
+            cancel.clone(),
+            cancel_message.to_owned(),
+        );
+        move || {
+            copy_fingerprinted(
+                &path,
+                &input,
+                &sha,
+                &label,
+                &|| cancel.is_cancelled(),
+                &message,
+            )
+        }
+    })
+    .await
+    .map_err(|error| crate::task_join_error("refmod source copy", error))
+    .and_then(|copied| copied);
+    if let Err(error) = copied {
+        let _ = tokio::fs::remove_dir_all(&work_dir).await;
+        return Err(error);
+    }
     let kept = probe.frame_indices.len();
     let args = vec![
         "ffmpeg".to_owned(),
         "-nostdin".to_owned(),
         "-y".to_owned(),
         "-i".to_owned(),
-        source.path.display().to_string(),
+        input.display().to_string(),
         "-map".to_owned(),
         "0:v:0".to_owned(),
         "-vf".to_owned(),
@@ -228,6 +365,11 @@ fn load_video_frames(source: &RefModExtractSource, dir: &Path) -> WorkerResult<R
     let mut paths: Vec<PathBuf> = std::fs::read_dir(dir)?
         .filter_map(|entry| entry.ok().map(|entry| entry.path()))
         .filter(|path| path.extension().and_then(|ext| ext.to_str()) == Some("png"))
+        .filter(|path| {
+            path.file_name()
+                .and_then(|name| name.to_str())
+                .is_some_and(|name| name.starts_with("f_"))
+        })
         .collect();
     // `%05d` makes the lexical order the frame order.
     paths.sort();
@@ -300,10 +442,14 @@ pub(crate) fn decode_mask(image: &RefModExtractMaskImage) -> WorkerResult<RefMod
             values: vec![1.0],
         });
     };
-    let decoded = crate::image_decode::decode_image_any(path).map_err(|error| {
+    let origin = serde_json::to_string(&image.origin).unwrap_or_default();
+    let bytes = match &image.sha256 {
+        Some(sha256) => read_fingerprinted(path, sha256, &format!("mask {origin}"))?,
+        None => std::fs::read(path)?,
+    };
+    let decoded = crate::image_decode::decode_image_bytes_any(&bytes).map_err(|error| {
         WorkerError::InvalidPayload(format!(
-            "RefMod mask ({}) could not be decoded: {error}",
-            serde_json::to_string(&image.origin).unwrap_or_default()
+            "RefMod mask ({origin}) could not be decoded: {error}"
         ))
     })?;
     let rgba = decoded.to_rgba8();

@@ -400,6 +400,23 @@ fn inline_source(
             file_name,
         });
     }
+    // SW-6062: an oversized sidecar is refused before anything is decoded.
+    if body
+        .sidecar_base64
+        .as_deref()
+        .is_some_and(|sidecar| sidecar.len() as u64 > (REFMOD_MAX_SIDECAR_BYTES / 3 + 1) * 4 + 4)
+    {
+        return Ok(ResolvedSource::Refused {
+            refusal: RefModImportRefusal::new(
+                "oversized",
+                format!(
+                    "The sidecar for '{file_name}' is larger than the \
+                     {REFMOD_MAX_SIDECAR_BYTES}-byte RefMod sidecar bound."
+                ),
+            ),
+            file_name,
+        });
+    }
     let bytes = decode_base64("contentBase64", content)?;
     retained.add(bytes.len() as u64)?;
     let sidecar = match body.sidecar_base64.as_deref() {
@@ -855,15 +872,14 @@ async fn import_one(
     }
 }
 
-/// Queue the `ref_mod_import` download job for a request's remote sources: one item per file, each
-/// with the id it will be published under, in the request's library.
-async fn queue_download_import(
+/// The licence gate every remote (repo or URL) source passes before anything of the request is
+/// imported or queued: a mixed request that the gate refuses imports nothing, local files included.
+async fn ensure_remote_import_licenses(
     state: &AppState,
-    library: &RefModLibrary,
-    remote: Vec<RemoteItem>,
+    remote: &[RemoteItem],
     license_acknowledged: bool,
-) -> Result<JobSnapshot, ApiError> {
-    for item in &remote {
+) -> Result<(), ApiError> {
+    for item in remote {
         crate::models::ensure_license_acknowledged_for_source(
             state,
             &[item.item.get("repo").and_then(Value::as_str)],
@@ -872,6 +888,18 @@ async fn queue_download_import(
         )
         .await?;
     }
+    Ok(())
+}
+
+/// Queue the `ref_mod_import` download job for a request's remote sources (already through
+/// [`ensure_remote_import_licenses`]): one item per file, each with the id it will be published
+/// under, in the request's library.
+async fn queue_download_import(
+    state: &AppState,
+    library: &RefModLibrary,
+    remote: Vec<RemoteItem>,
+    license_acknowledged: bool,
+) -> Result<JobSnapshot, ApiError> {
     let items = remote
         .into_iter()
         .map(|mut remote| {
@@ -926,6 +954,11 @@ pub(crate) async fn import_ref_mods(
     )
     .await
     .map_err(IntoResponse::into_response)?;
+    // SW-6062: the remote sources' gates run before any local file is imported, so a refused
+    // remote source leaves the whole request unapplied rather than half imported.
+    ensure_remote_import_licenses(&state, &request.remote, request.license_acknowledged)
+        .await
+        .map_err(IntoResponse::into_response)?;
     let mut imported = Vec::new();
     let mut rejected = Vec::new();
     for source in request.sources {
@@ -1353,9 +1386,36 @@ pub(crate) async fn relink_ref_mod(
     Query(query): Query<RefModProjectQuery>,
     request: AxumRequest,
 ) -> Result<Json<Value>, Response> {
+    // SW-6062: relinks (and deletes) are serialized, so two relinks of one RefMod never interleave
+    // their set-aside, publish and restore steps. The entry is read under the lock.
+    let _refmod_lock = super::REFMOD_RETRY_LOCK.lock().await;
     let (library, entry) = resolve_ref_mod(&state, &ref_mod_id, query.project_id.as_deref())
         .await
         .map_err(IntoResponse::into_response)?;
+    // SW-6062: relink re-attaches a missing or stale file only. An installed RefMod's file may be
+    // pinned by queued jobs (they render exactly the digest they recorded), so its bytes are never
+    // replaced here.
+    let current = tokio::task::spawn_blocking({
+        let base_dir = library.base_dir.clone();
+        let entry = entry.clone();
+        move || sceneworks_core::refmod::refmod_artifact_state(&base_dir, &entry)
+    })
+    .await
+    .map_err(|error| ApiError::internal(error.to_string()).into_response())?;
+    if current.status == sceneworks_core::refmod::RefModArtifactStatus::Installed {
+        return Err(ApiError {
+            status: StatusCode::CONFLICT,
+            detail: format!(
+                "RefMod {} is installed (its file matches the catalog), so there is nothing to \
+                 relink. Relink only re-attaches a missing or stale file; import the other file \
+                 as a new RefMod instead.",
+                sceneworks_core::refmod::refmod_entry_label(&entry, &ref_mod_id)
+            ),
+            code: Some("refmod_relink_installed"),
+            context: None,
+        }
+        .into_response());
+    }
     let mut request = parse_request(&state, request).await?;
     if !request.remote.is_empty() || request.sources.len() != 1 {
         return Err(ApiError::bad_request(
@@ -1388,6 +1448,16 @@ pub(crate) async fn relink_ref_mod(
     .map_err(|error| ApiError::internal(error.to_string()).into_response())?
     .map_err(|refusal| refusals_error(&[(file_name.clone(), refusal)]).into_response())?;
     let engine = refmod_engine(&state);
+    // The file being replaced (a stale one) is set aside first, so a failed publish or catalog
+    // update puts it back instead of leaving the entry pointing at bytes it never recorded.
+    let backup = tokio::task::spawn_blocking({
+        let base_dir = library.base_dir.clone();
+        let id = ref_mod_id.clone();
+        move || set_aside_relinked_file(&base_dir, &id)
+    })
+    .await
+    .map_err(|error| ApiError::internal(error.to_string()).into_response())?
+    .map_err(|error| ApiError::internal(error.to_string()).into_response())?;
     let published = tokio::task::spawn_blocking({
         let id = ref_mod_id.clone();
         let bytes = prepared.bytes.clone();
@@ -1395,8 +1465,15 @@ pub(crate) async fn relink_ref_mod(
         move || publish_refmod_artifact(engine.as_ref(), &base_dir, &id, &bytes, &|| false)
     })
     .await
-    .map_err(|error| ApiError::internal(error.to_string()).into_response())?
-    .map_err(|error| relink_publish_error(error).into_response())?;
+    .map_err(|error| ApiError::internal(error.to_string()).into_response())
+    .and_then(|published| published.map_err(|error| relink_publish_error(error).into_response()));
+    let published = match published {
+        Ok(published) => published,
+        Err(response) => {
+            restore_relinked_file(&library.base_dir, &ref_mod_id, backup).await;
+            return Err(response);
+        }
+    };
     let id = ref_mod_id.clone();
     let metadata = refmod_catalog_metadata(&prepared.inspection);
     let recipe = prepared
@@ -1437,13 +1514,86 @@ pub(crate) async fn relink_ref_mod(
             Ok((entries, updated))
         },
     )
-    .await
-    .map_err(IntoResponse::into_response)?;
+    .await;
+    let updated = match updated {
+        Ok(updated) => updated,
+        Err(error) => {
+            restore_relinked_file(&library.base_dir, &ref_mod_id, backup).await;
+            return Err(error.into_response());
+        }
+    };
+    if let Some(backup) = backup {
+        // The entry now records the new file; the old one is no longer anyone's. A leftover is a
+        // `.refmod-*.partial` the startup sweep reclaims.
+        let _ = tokio::task::spawn_blocking(move || std::fs::remove_file(backup)).await;
+    }
     Ok(Json(
         normalized_refmod_entry(&library, updated)
             .await
             .map_err(IntoResponse::into_response)?,
     ))
+}
+
+/// Move RefMod `id`'s current file (a stale one) aside inside its directory, as a
+/// `.refmod-relink-*.partial` the startup sweep reclaims if a crash leaves it; `None` when there
+/// is no file (or its directory is a symbolic link, which is never followed).
+fn set_aside_relinked_file(base_dir: &FsPath, id: &str) -> std::io::Result<Option<PathBuf>> {
+    let path = refmod_artifact_path(base_dir, id)
+        .map_err(|error| std::io::Error::new(std::io::ErrorKind::InvalidInput, error.message))?;
+    let Some(dir) = path.parent() else {
+        return Ok(None);
+    };
+    if std::fs::symlink_metadata(dir).is_ok_and(|metadata| metadata.file_type().is_symlink())
+        || !path.is_file()
+    {
+        return Ok(None);
+    }
+    let backup = dir.join(format!(
+        ".refmod-relink-{}.partial",
+        uuid::Uuid::new_v4().simple()
+    ));
+    std::fs::rename(&path, &backup)?;
+    // A rename keeps the stale file's old mtime, which would make the backup look like an
+    // abandoned partial to a startup sweep running beside this relink; it is fresh as of now.
+    std::fs::File::options()
+        .write(true)
+        .open(&backup)?
+        .set_modified(std::time::SystemTime::now())?;
+    Ok(Some(backup))
+}
+
+/// Undo a relink that did not complete: put the set-aside file back (or, for a RefMod that had
+/// no file, remove what the relink published), so the catalog entry and the disk agree again.
+async fn restore_relinked_file(base_dir: &FsPath, id: &str, backup: Option<PathBuf>) {
+    let path = match refmod_artifact_path(base_dir, id) {
+        Ok(path) => path,
+        Err(_) => return,
+    };
+    let restored = tokio::task::spawn_blocking(move || -> std::io::Result<()> {
+        match backup {
+            Some(backup) => std::fs::rename(backup, &path),
+            None => match std::fs::remove_file(&path) {
+                Err(error) if error.kind() != std::io::ErrorKind::NotFound => Err(error),
+                _ => Ok(()),
+            },
+        }
+    })
+    .await;
+    match restored {
+        Ok(Ok(())) => {}
+        Ok(Err(error)) => tracing::error!(
+            event = "refmod_relink_restore_failed",
+            refModId = %id,
+            detail = %error,
+            "a failed relink could not restore the RefMod's previous file"
+        ),
+        Err(error) => tracing::error!(
+            event = "refmod_relink_restore_failed",
+            refModId = %id,
+            detail = %error,
+            "a failed relink could not restore the RefMod's previous file"
+        ),
+    }
 }
 
 fn relink_publish_error(error: RefModPublishError) -> ApiError {
@@ -1461,6 +1611,57 @@ fn relink_publish_error(error: RefModPublishError) -> ApiError {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// SW-6062: a relink that does not complete puts the stale file back (or, when there was no
+    /// file, removes what it published), so the entry and the disk agree again.
+    #[tokio::test]
+    async fn an_incomplete_relink_restores_the_previous_file() {
+        let base = tempfile::tempdir().unwrap();
+        let id = "refmod_relinkrestore";
+        let path = refmod_artifact_path(base.path(), id).unwrap();
+        std::fs::create_dir_all(path.parent().unwrap()).unwrap();
+        std::fs::write(&path, b"stale bytes").unwrap();
+        // The stale file is days old; its set-aside copy must not look like an abandoned partial
+        // to a startup sweep running beside the relink.
+        let days_ago = std::time::SystemTime::now() - std::time::Duration::from_secs(3 * 86_400);
+        std::fs::File::options()
+            .write(true)
+            .open(&path)
+            .unwrap()
+            .set_modified(days_ago)
+            .unwrap();
+        let backup = set_aside_relinked_file(base.path(), id)
+            .unwrap()
+            .expect("the stale file is set aside");
+        let age = std::fs::metadata(&backup)
+            .unwrap()
+            .modified()
+            .unwrap()
+            .elapsed()
+            .unwrap_or_default();
+        assert!(
+            age < crate::refmods::REFMOD_SWEEP_MIN_AGE,
+            "the backup is fresh ({age:?})"
+        );
+        assert!(!path.exists());
+        assert!(backup
+            .file_name()
+            .unwrap()
+            .to_string_lossy()
+            .ends_with(".partial"));
+        // The relink publishes new bytes, then its catalog update fails.
+        std::fs::write(&path, b"relinked bytes").unwrap();
+        restore_relinked_file(base.path(), id, Some(backup.clone())).await;
+        assert_eq!(std::fs::read(&path).unwrap(), b"stale bytes");
+        assert!(!backup.exists());
+
+        // A missing RefMod had no file: the published one is removed again.
+        std::fs::remove_file(&path).unwrap();
+        assert_eq!(set_aside_relinked_file(base.path(), id).unwrap(), None);
+        std::fs::write(&path, b"relinked bytes").unwrap();
+        restore_relinked_file(base.path(), id, None).await;
+        assert!(!path.exists());
+    }
 
     #[test]
     fn a_request_holds_at_most_the_retained_byte_cap() {

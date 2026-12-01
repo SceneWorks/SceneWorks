@@ -199,6 +199,9 @@ pub(crate) async fn create_ref_mod_batch_job(
     ApiJson(request): ApiJson<RefModBatchBody>,
 ) -> Result<(StatusCode, Json<JobSnapshot>), ApiError> {
     ensure_refmod_engine_available(&state)?;
+    // SW-6062: the library is checked before any dataset is resolved or probed.
+    let library =
+        RefModLibrary::for_scope(&state, request.scope.as_deref(), Some(&project_id)).await?;
     let planned = plan_batch(&state, &project_id, &request, true).await?;
     let refusals: Vec<String> = planned
         .iter()
@@ -227,8 +230,6 @@ pub(crate) async fn create_ref_mod_batch_job(
             ),
         )
     })?;
-    let library =
-        RefModLibrary::for_scope(&state, request.scope.as_deref(), Some(&project_id)).await?;
     let shared = recipe_from_value(request.recipe.as_ref())
         .and_then(|recipe| {
             preview_recipe(&RefModRecipe {
@@ -295,6 +296,9 @@ struct RegistrationUndo {
     library: RefModLibrary,
     ref_mod_id: String,
     previous: Option<Value>,
+    /// The digest of staged bytes this registration accepted (SW-6062), committed over the
+    /// artifact once the record is stored.
+    staged_sha256: Option<String>,
 }
 
 /// Result-items hook (`POST /api/v1/jobs/:job_id/result-items`): register every `succeeded` record
@@ -358,11 +362,30 @@ pub(crate) async fn register_batch_result_items(
         let queued = items
             .iter()
             .find(|item| item.get("refModId").and_then(Value::as_str) == Some(ref_mod_id.as_str()));
-        let registered = match queued {
-            None => Err(ApiError::bad_request(format!(
+        let staged = write.item.get("staged").and_then(Value::as_bool) == Some(true);
+        // SW-6062: a staged re-creation replaces the RefMod's file once its record is stored. A
+        // queued or running render that selects this RefMod reads the file it pinned, so the swap
+        // would pull that file out from under it: the item fails instead (its staged bytes are
+        // discarded) and a later retry re-creates it once the render is over.
+        let pinned_by = if staged {
+            crate::refmods::unfinished_jobs(state)
+                .await?
+                .into_iter()
+                .find(|job| is_active_owner(&job.status) && job_renders_ref_mod(job, &ref_mod_id))
+                .map(|job| job.id)
+        } else {
+            None
+        };
+        let registered = match (queued, pinned_by) {
+            (None, _) => Err(ApiError::bad_request(format!(
                 "{ref_mod_id} is not an item of this batch"
             ))),
-            Some(queued) => {
+            (Some(_), Some(render)) => Err(ApiError::conflict(format!(
+                "render job {render} is queued or running with this RefMod's current file, so the \
+                 re-created file was not swapped in. Retry the batch once that job finishes, or \
+                 cancel it first."
+            ))),
+            (Some(queued), None) => {
                 register_ref_mod_artifact(
                     state,
                     &library,
@@ -377,10 +400,21 @@ pub(crate) async fn register_batch_result_items(
         match registered {
             Ok(_) => {
                 write.item.insert("registered".to_owned(), json!(true));
+                let staged_sha256 = (write.item.get("staged").and_then(Value::as_bool)
+                    == Some(true))
+                .then(|| {
+                    write
+                        .item
+                        .get("artifactSha256")
+                        .and_then(Value::as_str)
+                        .map(str::to_owned)
+                })
+                .flatten();
                 registrations.undo.push(RegistrationUndo {
                     library: library.clone(),
                     ref_mod_id: ref_mod_id.clone(),
                     previous,
+                    staged_sha256,
                 });
             }
             Err(error) => {
@@ -409,38 +443,77 @@ pub(crate) async fn register_batch_result_items(
 }
 
 /// Undo `registrations` after their records were refused: each RefMod's catalog entry goes back
-/// to what it was before (the earlier entry, or none). Undoing is best effort — a failure is
-/// logged, and the startup sweep and the next registration reconcile the catalog.
+/// to what it was before (the earlier entry, or none). Staged bytes were never committed, so the
+/// artifact on disk is still the one the restored entry records. Undoing is best effort — a
+/// failure is logged, and the startup sweep and the next registration reconcile the catalog.
 pub(crate) async fn undo_batch_registrations(state: &AppState, registrations: BatchRegistrations) {
     for undo in registrations.undo.into_iter().rev() {
-        let RegistrationUndo {
-            library,
-            ref_mod_id,
-            previous,
-        } = undo;
-        let id = ref_mod_id.clone();
-        let restored = mutate_manifest_entries(
-            state,
-            &library.manifest_path,
-            REFMOD_MANIFEST_FIELD,
-            move |entries| {
-                let mut entries = entries
-                    .into_iter()
-                    .filter(|entry| entry.get("id").and_then(Value::as_str) != Some(id.as_str()))
-                    .collect::<Vec<_>>();
-                entries.extend(previous);
-                Ok((entries, ()))
-            },
-        )
+        restore_registration(state, undo).await;
+    }
+}
+
+/// Put one registration's catalog entry back to what it was before it.
+async fn restore_registration(state: &AppState, undo: RegistrationUndo) {
+    let RegistrationUndo {
+        library,
+        ref_mod_id,
+        previous,
+        ..
+    } = undo;
+    let id = ref_mod_id.clone();
+    let restored = mutate_manifest_entries(
+        state,
+        &library.manifest_path,
+        REFMOD_MANIFEST_FIELD,
+        move |entries| {
+            let mut entries = entries
+                .into_iter()
+                .filter(|entry| entry.get("id").and_then(Value::as_str) != Some(id.as_str()))
+                .collect::<Vec<_>>();
+            entries.extend(previous);
+            Ok((entries, ()))
+        },
+    )
+    .await;
+    if let Err(error) = restored {
+        tracing::error!(
+            event = "refmod_batch_registration_undo_failed",
+            refModId = %ref_mod_id,
+            detail = %error.detail,
+            "could not undo a RefMod registration whose record was refused"
+        );
+    }
+}
+
+/// After the records of `registrations` were stored (SW-6062): swap each accepted staged artifact
+/// in over the published one. A swap that fails puts the catalog entry back to the one the
+/// unchanged artifact on disk still matches, so the catalog digest never names bytes that are not
+/// there.
+pub(crate) async fn commit_batch_registrations(
+    state: &AppState,
+    registrations: BatchRegistrations,
+) {
+    for undo in registrations.undo {
+        let Some(sha256) = undo.staged_sha256.clone() else {
+            continue;
+        };
+        let (base_dir, id) = (undo.library.base_dir.clone(), undo.ref_mod_id.clone());
+        let committed = tokio::task::spawn_blocking(move || {
+            sceneworks_core::refmod::commit_staged_refmod_artifact(&base_dir, &id, &sha256)
+        })
         .await;
-        if let Err(error) = restored {
-            tracing::error!(
-                event = "refmod_batch_registration_undo_failed",
-                refModId = %ref_mod_id,
-                detail = %error.detail,
-                "could not undo a RefMod registration whose record was refused"
-            );
-        }
+        let failure = match committed {
+            Ok(Ok(())) => continue,
+            Ok(Err(error)) => error.to_string(),
+            Err(error) => error.to_string(),
+        };
+        tracing::error!(
+            event = "refmod_batch_staged_commit_failed",
+            refModId = %undo.ref_mod_id,
+            detail = %failure,
+            "a re-created RefMod could not replace its artifact; the earlier entry stays"
+        );
+        restore_registration(state, undo).await;
     }
 }
 

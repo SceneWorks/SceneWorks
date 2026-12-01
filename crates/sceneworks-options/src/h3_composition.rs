@@ -22,9 +22,10 @@
 //! A text-only (or zero-strength-RefMod-only) `reference_to_video` on `minimax_h3_ref` is a plain
 //! text render on the reference checkpoint — what a zero-strength comparison needs.
 //!
-//! A native reference set must still carry an image or a video clip: an audio reference never
-//! reaches the conditioner, and a RefMod does not stand in for one (the engine's
-//! `Ref2VaReferences::validate_borrowed_with_refmods`).
+//! An audio reference needs a visual partner: an image, a video clip or a CONTRIBUTING RefMod
+//! (a stored visual latent; SW-6062, the engine's `Ref2VaReferences::validate_borrowed_with_refmods`
+//! from inference 971ba904f). Native audio alone — or beside only zero-strength RefMods — is still
+//! refused, and on `Base` every native reference (audio included) is refused anyway.
 //!
 //! # Clip continuation
 //!
@@ -282,11 +283,11 @@ pub fn minimax_h3_composition_error(c: &MinimaxH3Composition) -> Option<String> 
              RefMod, which works on either entry."
         ));
     }
-    if native > 0 && c.images + c.clips == 0 {
+    if native > 0 && c.images + c.clips + c.ref_mods == 0 {
         return Some(format!(
             "{model}: an audio reference must be paired with at least one image or video \
-             reference — a waveform never reaches the conditioner, and a RefMod does not count \
-             here because it is latent-only."
+             reference or a contributing RefMod — a waveform never reaches the visual \
+             conditioner on its own."
         ));
     }
     match c.mode.as_str() {

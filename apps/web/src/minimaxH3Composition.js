@@ -7,7 +7,8 @@
 // SceneWorks always states the engine checkpoint from the catalog entry: `minimax_h3` loads the
 // base checkpoint, `minimax_h3_ref` the reference one, and a request never moves between them.
 // Keyframes, a continuation guide clip, native references and RefMods compose on either
-// checkpoint; native image/video/audio references stay on `minimax_h3_ref`.
+// checkpoint; native image/video/audio references stay on `minimax_h3_ref`. An audio reference
+// needs a visual partner: an image, a clip or a contributing RefMod (SW-6062).
 
 export const MINIMAX_H3_BASE_MODEL = "minimax_h3";
 export const MINIMAX_H3_REFERENCE_MODEL = "minimax_h3_ref";
@@ -60,6 +61,64 @@ export function minimaxH3FramesForDuration(duration) {
 const present = (value) => typeof value === "string" && value.trim() !== "";
 const count = (value) => (Array.isArray(value) ? value.length : 0);
 
+// Upstream's master-retention presets, as `sceneworks_options::ref_mods::RETENTION_PRESETS`.
+const RETENTION_PRESETS = {
+  fully_preserved: 1.0,
+  partially_preserved: 0.7,
+  attribute_transfer: 0.4,
+  weak_reference: 0.15,
+};
+const AXIS_DEAD_ZONE = 1e-6;
+const SELECTION_KEYS = new Set(["id", "strength", "options", "artifactSha256"]);
+
+// A `refModIds` entry as the Rust rule parses it (`RefModSelection`, deny_unknown_fields): an
+// object with a string id, a numeric strength (default 1) and no unknown key — else not a row.
+function parsedSelection(entry) {
+  if (!entry || typeof entry !== "object" || Array.isArray(entry)) return null;
+  if (Object.keys(entry).some((key) => !SELECTION_KEYS.has(key))) return null;
+  if (typeof entry.id !== "string") return null;
+  const strength = entry.strength === undefined ? 1 : entry.strength;
+  if (typeof strength !== "number") return null;
+  const options = entry.options ?? null;
+  if (options !== null && (typeof options !== "object" || Array.isArray(options))) return null;
+  return { strength, options };
+}
+
+// `sceneworks_options::ref_mods::ref_mod_row_contributes`: strength above zero (as f32), the axis
+// side its axis value selects (magnitude multiplied in), and a non-zero master retention.
+function refModRowContributes(selection, composition) {
+  const strength = Math.fround(selection.strength);
+  if (!(strength > 0)) return false;
+  let row = strength;
+  const membership = selection.options?.axis;
+  if (membership && typeof membership === "object" && !Array.isArray(membership)) {
+    if (typeof membership.axis !== "string" || typeof membership.side !== "string") return false;
+    const axis = Array.isArray(composition?.axes)
+      ? composition.axes.find((candidate) => candidate?.id === membership.axis)
+      : undefined;
+    if (typeof axis?.value !== "number") return false;
+    const value = Math.fround(axis.value);
+    const selected = Math.abs(value) < AXIS_DEAD_ZONE ? null : value > 0 ? "b" : "a";
+    if (selected !== membership.side) return false;
+    row *= Math.min(Math.abs(value), 1);
+  }
+  const rawRetention = composition?.retention;
+  let retention = 1;
+  if (typeof rawRetention === "number") retention = Math.fround(rawRetention);
+  else if (typeof rawRetention === "string") retention = RETENTION_PRESETS[rawRetention] ?? 1;
+  return row > 0 && Math.min(Math.max(row * retention, 0), 1) > 0;
+}
+
+// How many `refModIds` rows contribute under the request's composition — the count the shared
+// rule pairs an audio reference with (`contributing_ref_mod_count`).
+export function contributingRefModCount(payload) {
+  const raw = payload?.refModComposition;
+  const composition = raw && typeof raw === "object" && !Array.isArray(raw) ? raw : null;
+  return (Array.isArray(payload?.refModIds) ? payload.refModIds : [])
+    .map(parsedSelection)
+    .filter((selection) => selection && refModRowContributes(selection, composition)).length;
+}
+
 function continuationError(model, advanced) {
   const anchorRaw = advanced?.motionAnchorFrames;
   let anchor = MINIMAX_H3_CONTINUATION_DEFAULT_ANCHOR_FRAMES;
@@ -107,8 +166,8 @@ export function minimaxH3CompositionError(payload, frames = null, guide = payloa
   if (native > 0 && !referenceEntry) {
     return `${model} loads the base checkpoint, which cannot take native image, video or audio references (${native} supplied). Use minimax_h3_ref, or send the identity as a RefMod, which works on either entry.`;
   }
-  if (native > 0 && images + clips === 0) {
-    return `${model}: an audio reference must be paired with at least one image or video reference — a RefMod does not count here because it is latent-only.`;
+  if (native > 0 && images + clips + contributingRefModCount(payload) === 0) {
+    return `${model}: an audio reference must be paired with at least one image or video reference or a contributing RefMod — a waveform never reaches the visual conditioner on its own.`;
   }
   const first = present(payload.sourceAssetId);
   const last = present(payload.lastFrameAssetId);

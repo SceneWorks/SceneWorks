@@ -1778,6 +1778,17 @@ fn build_share_of_kind(
     let invalid_moss_references = invalid_moss_references
         || (moss_edit && crate::moss_image::edit_reference_slots(job_payload).is_err());
     let inputs = describe_inputs(job_payload, moss_edit);
+    // SW-6062: a `refModIds` entry the run's typed parse could not read is not carried silently
+    // as a shorter list; the share says RefMods were omitted.
+    let unreadable_ref_mods =
+        is_video && crate::video_request::ref_mod_ids_payload_error(job_payload).is_some();
+    let mut omitted = Vec::new();
+    if invalid_moss_references {
+        omitted.push(OMITTED_INPUTS.to_owned());
+    }
+    if unreadable_ref_mods {
+        omitted.push(OMITTED_REF_MODS.to_owned());
+    }
     reduce_workflow_share(WorkflowShare {
         kind: kind.to_owned(),
         schema_version: if low_res_active(advanced.get("lowResStart")) {
@@ -1823,11 +1834,7 @@ fn build_share_of_kind(
         advanced,
         // Nothing to carry in: the marker is derived by `reduce_workflow_share` from what the
         // sanitizer actually dropped, in this direction exactly as in the other.
-        omitted: if invalid_moss_references {
-            vec![OMITTED_INPUTS.to_owned()]
-        } else {
-            Vec::new()
-        },
+        omitted,
     })
 }
 
@@ -3287,6 +3294,34 @@ mod tests {
             width: Some(1344),
             height: Some(768),
         }
+    }
+
+    /// SW-6062: a run whose `refModIds` held an unreadable entry shares as "RefMods omitted",
+    /// never as a silently shorter RefMod list.
+    #[test]
+    fn a_share_of_a_run_with_an_unreadable_ref_mod_entry_marks_ref_mods_omitted() {
+        let payload = json!({
+            "model": "minimax_h3_ref", "mode": "reference_to_video", "prompt": "rain",
+            "refModIds": [{"id": "refmod_local_a"}, {"id": "refmod_local_b", "strength": "x"}],
+        });
+        let share = build_video_workflow_share_from(&video_facts(), payload.as_object().unwrap());
+        assert!(
+            share
+                .omitted
+                .iter()
+                .any(|marker| marker == OMITTED_REF_MODS),
+            "{:?}",
+            share.omitted
+        );
+        let clean = json!({
+            "model": "minimax_h3_ref", "mode": "reference_to_video", "prompt": "rain",
+            "refModIds": [{"id": "refmod_local_a"}],
+        });
+        let share = build_video_workflow_share_from(&video_facts(), clean.as_object().unwrap());
+        assert!(!share
+            .omitted
+            .iter()
+            .any(|marker| marker == OMITTED_REF_MODS));
     }
 
     /// SW-6059: a shared video recipe carries every RefMod's strength, composition options and

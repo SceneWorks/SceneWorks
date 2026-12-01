@@ -654,6 +654,15 @@ async fn missing_relocated_and_stale_artifacts_are_shown_refused_and_relinkable(
     assert!(relinked["relinkedAt"].is_string());
     let (status, job) = submit_video(&fixture, "minimax_h3_ref", json!([{"id": id}])).await;
     assert_eq!(status, StatusCode::CREATED, "{job}");
+    // SW-6062: the queued render pins the RefMod, so it is deleted only once that job is over.
+    let (status, _) = request(
+        fixture.app.clone(),
+        "POST",
+        &format!("/api/v1/jobs/{}/cancel", job["id"].as_str().unwrap()),
+        Value::Null,
+    )
+    .await;
+    assert!(status.is_success());
 
     // Remove: delete drops the entry and the stored copy only.
     let (status, _) = request(
@@ -841,6 +850,15 @@ async fn project_libraries_are_separate_and_resolve_with_the_global_one() {
     )
     .unwrap();
     assert_eq!(pins[1]["artifactSha256"], global_sha);
+    // SW-6062: the queued render pins the RefMod, so it is deleted only once that job is over.
+    let (status, _) = request(
+        fixture.app.clone(),
+        "POST",
+        &format!("/api/v1/jobs/{}/cancel", job["id"].as_str().unwrap()),
+        Value::Null,
+    )
+    .await;
+    assert!(status.is_success());
     // Delete removes it from the project library only.
     let (status, _) = request(
         fixture.app.clone(),
@@ -1009,6 +1027,30 @@ async fn repo_and_url_sources_queue_one_download_import_that_registers_on_comple
     assert_eq!(status, StatusCode::BAD_REQUEST, "{error}");
 }
 
+/// SW-6062: a mixed request whose remote source the licence gate refuses imports nothing — the
+/// local file in the same request is not imported first.
+#[tokio::test]
+async fn a_licence_refused_remote_source_imports_none_of_a_mixed_request() {
+    use base64::Engine as _;
+    let fixture = portable_fixture().await;
+    let content = base64::engine::general_purpose::STANDARD.encode(community_refmod(ADELE));
+    let (status, error) = import_json_with(
+        &fixture,
+        json!({"sources": [
+            {"fileName": "adele.safetensors", "contentBase64": content},
+            {"repo": "MiniMaxAI/MiniMax-H3", "files": ["refmods/adele.safetensors"]},
+        ]}),
+    )
+    .await;
+    assert_eq!(status, StatusCode::FORBIDDEN, "{error}");
+    assert!(catalog(&fixture).await.is_empty(), "nothing was imported");
+    assert!(artifact_dirs(&fixture).is_empty(), "nothing was written");
+    let jobs = fixture.state.jobs_store.list_jobs(None, None, 100).unwrap();
+    assert!(!jobs
+        .iter()
+        .any(|job| matches!(job.job_type, JobType::RefModImport)));
+}
+
 #[tokio::test]
 async fn remote_sources_are_validated_before_anything_is_queued() {
     let fixture = portable_fixture().await;
@@ -1114,6 +1156,20 @@ async fn relink_refreshes_the_metadata_the_file_declares() {
     meta["concept_type"] = json!("clothing");
     meta["mode"] = json!("full");
     let new = small_refmod(Some(&meta), [1, 2, 4], "F16", 11);
+    // SW-6062: an installed RefMod is never relinked — queued jobs may pin its bytes.
+    let path = refmod_artifact_path(&fixture.state.settings.data_dir, &id).unwrap();
+    let installed = std::fs::read(&path).unwrap();
+    let (status, error) = upload(
+        &fixture,
+        &format!("/api/v1/ref-mods/{id}/relink"),
+        &[("file", "coat.safetensors", &new)],
+    )
+    .await;
+    assert_eq!(status, StatusCode::CONFLICT, "{error}");
+    assert_eq!(error["code"], "refmod_relink_installed");
+    assert_eq!(std::fs::read(&path).unwrap(), installed, "bytes untouched");
+    // Once its file is missing, the re-described file relinks it.
+    std::fs::remove_file(&path).unwrap();
     let (status, relinked) = upload(
         &fixture,
         &format!("/api/v1/ref-mods/{id}/relink"),

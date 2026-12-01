@@ -16,6 +16,8 @@ use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex};
 
 const REPO: &str = "someone/h3-refmods";
+/// The commit the fake Hub resolves `main` to.
+const COMMIT: &str = "0123456789abcdef0123456789abcdef01234567";
 
 #[derive(Clone, Default)]
 struct Fake {
@@ -57,8 +59,12 @@ async fn hf_and_urls(State(fake): State<Fake>, request: Request) -> Response {
         .lock()
         .unwrap()
         .push(format!("{} {path}", request.method()));
-    let tree = format!("/api/models/{REPO}/tree/main");
-    if path == tree {
+    if path == format!("/api/models/{REPO}/revision/main") {
+        return axum::Json(json!({"sha": COMMIT})).into_response();
+    }
+    if path == format!("/api/models/{REPO}/tree/main")
+        || path == format!("/api/models/{REPO}/tree/{COMMIT}")
+    {
         let entries = fake
             .repo
             .iter()
@@ -66,7 +72,10 @@ async fn hf_and_urls(State(fake): State<Fake>, request: Request) -> Response {
             .collect::<Vec<_>>();
         return axum::Json(Value::Array(entries)).into_response();
     }
-    if let Some(file) = path.strip_prefix(&format!("/{REPO}/resolve/main/")) {
+    if let Some(file) = path
+        .strip_prefix(&format!("/{REPO}/resolve/main/"))
+        .or_else(|| path.strip_prefix(&format!("/{REPO}/resolve/{COMMIT}/")))
+    {
         return match fake.repo.get(file) {
             Some((bytes, _)) => serve_bytes(request.method(), bytes),
             None => StatusCode::NOT_FOUND.into_response(),
@@ -216,6 +225,9 @@ async fn explicit_repo_files_import_with_sidecars_and_per_file_outcomes() {
     }
     assert_eq!(outcomes[0]["import"]["repo"], REPO);
     assert_eq!(outcomes[0]["import"]["file"], "h3/adele.safetensors");
+    // SW-6062: the provenance names the commit the bytes came from, not the moving branch.
+    assert_eq!(outcomes[0]["import"]["revision"], COMMIT);
+    assert_eq!(outcomes[0]["import"]["requestedRevision"], "main");
     assert_eq!(outcomes[1]["import"]["metadataSource"], "sidecar");
     assert_eq!(outcomes[1]["import"]["modeAlias"], "pooled");
     assert!(outcomes[2]["error"]
@@ -224,6 +236,12 @@ async fn explicit_repo_files_import_with_sidecars_and_per_file_outcomes() {
         .contains("RefLoRA bundle"));
     // Never a whole-repo snapshot: the oversized file and unlisted files were not downloaded.
     let requests = h.fake.requests.lock().unwrap().clone();
+    assert!(
+        requests
+            .iter()
+            .any(|r| r.contains(&format!("/resolve/{COMMIT}/h3/adele.safetensors"))),
+        "files are downloaded from the resolved commit: {requests:?}"
+    );
     assert!(
         !requests.iter().any(|r| r.contains("aaliyah_reflora")),
         "{requests:?}"
@@ -334,6 +352,29 @@ async fn a_cancel_publishes_nothing_and_removes_the_work_directory() {
         .exists());
 }
 
+/// SW-6062: an I/O failure partway through fails the job and removes what it already published —
+/// a failed job registers nothing, so no artifact of it may stay behind.
+#[tokio::test]
+async fn an_io_failure_mid_import_discards_what_was_published() {
+    let h = harness(repo_fake()).await;
+    // The second item's RefMod directory cannot be created (a file is in the way).
+    let blocked = h.settings.data_dir.join("refmods").join("refmod_b2");
+    std::fs::create_dir_all(blocked.parent().unwrap()).unwrap();
+    std::fs::write(&blocked, b"not a directory").unwrap();
+    let payload = json!({"items": [
+        {"refModId": "refmod_b1", "repo": REPO, "file": "h3/adele.safetensors"},
+        {"refModId": "refmod_b2", "repo": REPO, "file": "h3/legacy.safetensors"},
+    ]});
+    let error = h.run(&job("job_b1", payload)).await.unwrap_err();
+    assert!(matches!(error, WorkerError::Io(_)), "{error:?}");
+    assert!(
+        !sceneworks_core::refmod::refmod_artifact_path(&h.settings.data_dir, "refmod_b1")
+            .unwrap()
+            .exists(),
+        "the first item's artifact is discarded"
+    );
+}
+
 #[test]
 fn malformed_payloads_are_refused_before_any_transfer() {
     for (payload, needle) in [
@@ -388,4 +429,18 @@ fn malformed_payloads_are_refused_before_any_transfer() {
         Some("https://h/x/a.json?download=1")
     );
     assert_eq!(sidecar_path("h3/a.safetensors"), "h3/a.json");
+}
+
+/// SW-6062: the revision is one path segment of the Hub revision API, so a pull-request ref's `/`
+/// is percent-encoded rather than splitting the path.
+#[test]
+fn a_pull_request_revision_is_one_encoded_path_segment() {
+    assert_eq!(
+        crate::downloads::hf_revision_api_url("https://hf.test/", REPO, "refs/pr/3"),
+        "https://hf.test/api/models/someone/h3-refmods/revision/refs%2Fpr%2F3"
+    );
+    assert_eq!(
+        crate::downloads::hf_revision_api_url("https://hf.test", REPO, "main"),
+        "https://hf.test/api/models/someone/h3-refmods/revision/main"
+    );
 }
