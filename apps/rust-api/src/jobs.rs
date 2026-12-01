@@ -154,6 +154,8 @@ pub(crate) async fn append_job_result_items(
             return Err(error);
         }
     };
+    // SW-6062: the records are stored, so a re-created RefMod's staged bytes replace its artifact.
+    crate::refmods::commit_batch_registrations(&state, registrations).await;
     let mut answer = json!({ "total": total });
     if !registration_errors.is_empty() {
         answer["registrationErrors"] = Value::Object(registration_errors);
@@ -1730,6 +1732,10 @@ async fn validate_and_canonicalize_merged_generation_payload(
             ));
         }
         crate::refmods::ensure_ref_mod_import_licenses(state, &job.payload).await?;
+        // SW-6062: a retried import replays the same ids, so it waits for any active owner.
+        if retry {
+            crate::refmods::ensure_no_active_ref_mod_owner(state, &job).await?;
+        }
     }
     let job_type = job.job_type.clone();
     let requested_gpu = requested_gpu_override

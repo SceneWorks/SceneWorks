@@ -34,6 +34,8 @@ enum Behavior {
     /// Delegate to the process-wide validator engine, which refuses to extract (extraction is the
     /// worker engine's).
     Unavailable,
+    /// The backend classifies a fatal process fault (SW-6062).
+    Poison,
 }
 
 /// What the fake engine was handed: the request, the decoded media's shape, and the engine's own
@@ -160,6 +162,9 @@ impl RefModEngine for FakeEngine {
             Behavior::Unavailable => {
                 sceneworks_core::refmod::linked_refmod_engine().extract(request, media, hooks)
             }
+            Behavior::Poison => Err(RefModEngineError::ProcessPoisoned(
+                "sw6062 single fixture: device lost".to_owned(),
+            )),
         }
     }
 }
@@ -453,6 +458,32 @@ fn an_engine_failure_fails_the_job_and_publishes_nothing() {
     assert!(!run.posts.iter().any(|post| post["status"] == "completed"));
 }
 
+/// SW-6062: a fatal process fault is never flattened into an engine failure: the job ends with
+/// `ProcessPoisoned` (the worker's quarantine/recycle class), latched process-wide.
+#[test]
+fn a_process_fault_keeps_its_class_and_latches_the_quarantine() {
+    let fixture = fixture();
+    let run = run(
+        &fixture,
+        job(&fixture.project_id, &["asset_a"]),
+        Behavior::Poison,
+        false,
+    );
+    match run.outcome {
+        Err(WorkerError::ProcessPoisoned(detail)) => {
+            assert_eq!(detail, "sw6062 single fixture: device lost")
+        }
+        other => panic!("expected ProcessPoisoned, got {other:?}"),
+    }
+    assert!(crate::error::test_latched_process_faults()
+        .lock()
+        .unwrap()
+        .iter()
+        .any(|detail| detail == "sw6062 single fixture: device lost"));
+    assert!(!artifact(&fixture).parent().unwrap().exists());
+    assert!(!run.posts.iter().any(|post| post["status"] == "completed"));
+}
+
 #[test]
 fn an_invalid_artifact_is_never_published() {
     let fixture = fixture();
@@ -503,6 +534,82 @@ fn an_engine_that_cannot_extract_fails_the_job_with_its_typed_message() {
         "{error}"
     );
     assert!(!artifact(&fixture).parent().unwrap().exists());
+}
+
+/// SW-6062: the decode reads the very bytes the job fingerprinted. A source or mask file that
+/// changed between the fingerprint and the decode is refused, so the provenance digest always
+/// describes the encoded content; an unchanged file decodes as before.
+#[test]
+fn a_file_changed_after_its_fingerprint_is_refused_at_decode() {
+    let fixture = fixture();
+    let job = job_with(
+        &fixture.project_id,
+        json!([{"kind": "asset", "assetId": "asset_a"}, {"kind": "asset", "assetId": "asset_gif"}]),
+        json!({"mask": {"kind": "broadcast", "assetId": "asset_mask"}}),
+    );
+    let request_job = parse_ref_mod_create_job(&job).unwrap();
+    let (resolution, masks) = resolve_ref_mod_job(fixture.data.path(), &request_job).unwrap();
+    let runtime = tokio::runtime::Builder::new_current_thread()
+        .enable_all()
+        .build()
+        .unwrap();
+    let probes = runtime
+        .block_on(sceneworks_core::refmod::probe_refmod_entries(
+            &resolution,
+            &request_job.spec.load,
+            &sceneworks_core::refmod::RefModProbeOptions::preview("ffmpeg"),
+        ))
+        .unwrap_or_else(|_| panic!("the stills probe from their headers"));
+    let (sources, mask_images) = fingerprint_ref_mod_sources(&resolution, &probes, &masks).unwrap();
+    // Unchanged: decoded from the fingerprinted bytes.
+    for source in &sources {
+        crate::refmod_media::decode_image_source(source).unwrap();
+    }
+    crate::refmod_media::decode_mask(&mask_images[0]).unwrap();
+    // Changed after the fingerprint (same size, other pixels): refused, naming the file.
+    for path in [&sources[0].path, mask_images[0].path.as_ref().unwrap()] {
+        let (width, height) = image::image_dimensions(path).unwrap();
+        image::RgbImage::from_pixel(width, height, image::Rgb([1, 2, 3]))
+            .save(path)
+            .unwrap();
+    }
+    let Err(WorkerError::InvalidPayload(message)) =
+        crate::refmod_media::decode_image_source(&sources[0])
+    else {
+        panic!("a changed source must be refused");
+    };
+    assert!(
+        message.contains("changed after it was fingerprinted"),
+        "{message}"
+    );
+    assert!(message.contains(&sources[0].sha256), "{message}");
+    let Err(WorkerError::InvalidPayload(message)) =
+        crate::refmod_media::decode_mask(&mask_images[0])
+    else {
+        panic!("a changed mask must be refused");
+    };
+    assert!(
+        message.contains("changed after it was fingerprinted"),
+        "{message}"
+    );
+    // A video is copied while hashed; a changed file is refused before ffmpeg runs.
+    let copy = fixture.data.path().join("copy.bin");
+    let Err(WorkerError::InvalidPayload(message)) = crate::refmod_media::copy_fingerprinted(
+        &sources[0].path,
+        &copy,
+        &"0".repeat(64),
+        "clip.mp4",
+    ) else {
+        panic!("a changed video must be refused");
+    };
+    assert!(message.contains("clip.mp4"), "{message}");
+    assert!(!copy.exists(), "the refused copy is removed");
+    let actual = sceneworks_core::hashing::sha256_file(&sources[0].path).unwrap();
+    crate::refmod_media::copy_fingerprinted(&sources[0].path, &copy, &actual, "a.png").unwrap();
+    assert_eq!(
+        std::fs::read(&copy).unwrap(),
+        std::fs::read(&sources[0].path).unwrap()
+    );
 }
 
 #[test]

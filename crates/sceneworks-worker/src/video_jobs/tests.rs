@@ -3267,6 +3267,17 @@ fn video_preflight_admits_ref_mods_only_up_to_the_models_declared_cap() {
         panic!("a model without limits.maxRefMods must refuse RefMods, never ignore them");
     };
     assert!(message.contains("takes no RefMods"), "{message}");
+
+    // SW-6062: a replayed payload with an unreadable entry is refused, never rendered without it.
+    let malformed = request(json!({
+        "projectId": "p", "model": "minimax_h3_ref", "mode": "reference_to_video", "prompt": "p",
+        "refModIds": [{"id": "refmod_a"}, {"id": "refmod_b", "strength": "full"}],
+        "modelManifestEntry": { "limits": { "maxRefMods": 8 } },
+    }));
+    let Err(WorkerError::InvalidPayload(message)) = ref_mod_preflight(&malformed) else {
+        panic!("an unreadable refModIds entry must be refused at the funnel");
+    };
+    assert!(message.contains("refModIds[1]"), "{message}");
 }
 
 /// sc-17160: the worker's backstop refuses reference media past what the model declares, BEFORE

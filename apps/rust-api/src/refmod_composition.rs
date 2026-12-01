@@ -159,14 +159,26 @@ pub(crate) async fn compose_ref_mods(
             value.as_object().cloned()
         }
     };
+    // SW-6062: the preview judges a draft exactly as submission will: the selected model's
+    // RefMod admission (`limits.maxRefMods`, and no composition on a model that takes no RefMods)
+    // when the draft names one, every RefMod's artifact state, and the expanded token ceiling.
+    if let Some(model) = payload
+        .get("model")
+        .and_then(Value::as_str)
+        .map(str::trim)
+        .filter(|model| !model.is_empty())
+    {
+        model_ref_mod_admission(&state, model, selections.len(), composition.as_ref()).await?;
+    }
     let project_id = payload.get("projectId").and_then(Value::as_str);
     let entries = crate::refmods::resolve_ref_mod_entries(&state, project_id, &selections).await?;
+    ensure_ref_mods_installed(&entries).await?;
     let mut geometries = Vec::with_capacity(selections.len());
     let mut sources = Vec::with_capacity(selections.len());
     for (selection, (_, entry)) in selections.iter().zip(&entries) {
         geometries.push(RefModGeometry::from_catalog_entry(entry).ok_or_else(|| {
             ApiError::bad_request(format!(
-                "RefMod '{}' records no latent geometry, so its tokens cannot be previewed. \\
+                "RefMod '{}' records no latent geometry, so its tokens cannot be previewed. \
                  Delete it and create it again.",
                 selection.id
             ))
@@ -174,15 +186,74 @@ pub(crate) async fn compose_ref_mods(
         sources.push(RefModHintSource::from_catalog_entry(entry));
     }
     let native = native_condition_tokens(&state, &payload).await?;
-    compose::preview_composition(
+    let preview = compose::preview_composition(
         &selections,
         &geometries,
         &sources,
         composition.as_ref(),
         native,
     )
-    .map(Json)
-    .map_err(ApiError::bad_request)
+    .map_err(ApiError::bad_request)?;
+    if let Some(message) = compose::ref_mod_token_ceiling_error(preview.ref_mod_tokens) {
+        return Err(ApiError::bad_request(message));
+    }
+    Ok(Json(preview))
+}
+
+/// The submit path's per-model RefMod admission for `model`: its declared `limits.maxRefMods`
+/// over `count` selections, and a composition only on a model that takes RefMods.
+async fn model_ref_mod_admission(
+    state: &AppState,
+    model: &str,
+    count: usize,
+    composition: Option<&JsonObject>,
+) -> Result<(), ApiError> {
+    let entry = crate::models::resolve_model_manifest_entry(state, model).await?;
+    let Some(entry) = entry.as_object() else {
+        return Ok(());
+    };
+    let composition = composition.cloned().map(Value::Object);
+    if let Some(message) = sceneworks_core::refmod::ref_mod_limit_error(model, count, entry)
+        .or_else(|| {
+            sceneworks_core::refmod::ref_mod_composition_limit_error(
+                model,
+                composition.as_ref(),
+                entry,
+            )
+        })
+    {
+        return Err(ApiError::bad_request(message));
+    }
+    Ok(())
+}
+
+/// Refuse a RefMod whose artifact is not installed (missing or stale), with the catalog's own
+/// message and code — the state submission's catalog gate refuses too.
+async fn ensure_ref_mods_installed(
+    entries: &[(crate::refmods::RefModLibrary, Value)],
+) -> Result<(), ApiError> {
+    let entries = entries.to_vec();
+    let refusal = tokio::task::spawn_blocking(move || {
+        entries.iter().find_map(|(library, entry)| {
+            let state = sceneworks_core::refmod::refmod_artifact_state(&library.base_dir, entry);
+            (state.status != sceneworks_core::refmod::RefModArtifactStatus::Installed)
+                .then_some(state)
+        })
+    })
+    .await
+    .map_err(|error| ApiError::internal(error.to_string()))?;
+    match refusal {
+        None => Ok(()),
+        Some(state) => Err(ApiError {
+            status: StatusCode::BAD_REQUEST,
+            detail: state.message.unwrap_or_default(),
+            code: Some(match state.status {
+                sceneworks_core::refmod::RefModArtifactStatus::Stale => "refmod_stale",
+                _ => "refmod_missing",
+            }),
+            context: None,
+        }),
+    }
 }
 
 /// `POST /api/v1/video/ref-mods/curves/import` body.

@@ -37,6 +37,39 @@ type JsonObject = Map<String, Value>;
 /// Samples in a step-curve preview: enough to draw every shape (stair, elastic) without aliasing.
 pub const STEP_CURVE_PREVIEW_SAMPLES: usize = 33;
 
+/// The most expanded RefMod tokens (every block's tokens, copies included — the engine
+/// resolution's `total_tokens`) one MiniMax-H3 request may pack (SW-6062, E7). Submission, replay
+/// and the composition preview all refuse a request above it with [`ref_mod_token_ceiling_error`].
+///
+/// The pinned engine (5ba0e244d) declares no request-level RefMod token constant yet, only the
+/// per-file bound (`REFMOD_MAX_TOKENS`, 65 536) and the block bound (16 rows x 10 copies = 160
+/// blocks), which together still allow ~10.5 M tokens. Until it does, the ceiling is derived from
+/// the engine's H3 admission layout: the largest target sequence it prices — the DiT patch grid of
+/// the longest legal render (`MAX_FRAMES` = 481 frames → (481 − 5) / 17 x 5 + 2 = 142 latent
+/// frames) on the largest canvas (`CANVAS_MAX_PIXELS` = 768 x 1344 → 1 008 patches of 32 x 32
+/// pixels) = **143 136 tokens**. RefMod context never outgrows the largest sequence the render
+/// itself is admitted with. This is the single seam the terminal pin bump points at the engine's
+/// shared constant.
+pub fn ref_mod_token_ceiling() -> usize {
+    use gen_core_h3::h3_memory::{CANVAS_MAX_PIXELS, MAX_FRAMES, SPATIAL_STRIDE};
+    let latent_frames = (MAX_FRAMES as usize - 5).div_ceil(17) * 5 + 2;
+    let patches = CANVAS_MAX_PIXELS as usize / (SPATIAL_STRIDE as usize * SPATIAL_STRIDE as usize);
+    latent_frames * patches
+}
+
+/// The actionable refusal for a request whose RefMods expand to more than
+/// [`ref_mod_token_ceiling`] tokens, naming the total and the limit; `None` to admit.
+pub fn ref_mod_token_ceiling_error(total_tokens: usize) -> Option<String> {
+    let limit = ref_mod_token_ceiling();
+    (total_tokens > limit).then(|| {
+        format!(
+            "These RefMods expand to {total_tokens} tokens (copies included), above the {limit}-token \
+             limit for one MiniMax-H3 request. Lower copies, remove a RefMod, or use RefMods \
+             created with a smaller maxTokens."
+        )
+    })
+}
+
 /// The per-RefMod options of selection `index`, parsed into the engine type. Absent is the
 /// identity row (one copy, no axis, a flat frame curve).
 pub fn entry_options(

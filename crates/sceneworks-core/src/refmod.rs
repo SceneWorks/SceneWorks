@@ -72,10 +72,12 @@ pub use probe::{
     RefModProbeOptions,
 };
 pub use publish::{
-    discard_refmod_artifact, load_refmod_artifact, publish_refmod_artifact, purge_refmod_tombstone,
-    restore_refmod_tombstone, sweep_refmod_artifacts, sweep_refmod_download_dirs,
-    tombstone_refmod_artifact, LoadedRefModArtifact, PublishedRefModArtifact, RefModPublishError,
-    RefModSweepReport, REFMOD_DOWNLOAD_CACHE_DIR,
+    commit_staged_refmod_artifact, discard_refmod_artifact, discard_staged_refmod_artifact,
+    load_refmod_artifact, publish_refmod_artifact, publish_refmod_artifact_staged,
+    purge_refmod_tombstone, refmod_staged_artifact_path, restore_refmod_tombstone,
+    sweep_refmod_artifacts, sweep_refmod_download_dirs, tombstone_refmod_artifact,
+    LoadedRefModArtifact, PublishedRefModArtifact, RefModPublishError, RefModSweepReport,
+    REFMOD_DOWNLOAD_CACHE_DIR,
 };
 pub use recipe::{
     builtin_refmod_presets, normalize_recipe, preview_recipe, recipe_from_value, refmod_concepts,

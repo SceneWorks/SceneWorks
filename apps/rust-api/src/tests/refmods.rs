@@ -2162,3 +2162,337 @@ async fn compose_accepts_the_studio_request_and_prices_its_reference_sizing() {
     assert_eq!(status, StatusCode::OK, "{preview}");
     assert_eq!(preview["nativeConditionTokens"], 169);
 }
+
+// ---- SW-6062: feature-end review fixes --------------------------------------------------------
+
+/// Validates `RMOD…` bytes as a 16-frame 128x128 latent (65 536 tokens a copy), so the expanded
+/// token ceiling can be crossed at submission.
+struct LargeValidator;
+
+impl RefModEngine for LargeValidator {
+    fn ensure_available(&self) -> Result<(), RefModEngineError> {
+        Ok(())
+    }
+
+    fn validate_artifact(&self, bytes: &[u8]) -> Result<RefModArtifactFacts, RefModEngineError> {
+        let mut facts = FakeValidator.validate_artifact(bytes)?;
+        facts.kind = RefModKind::Video;
+        (facts.latent_t, facts.latent_h, facts.latent_w) = (16, 128, 128);
+        facts.token_count = 16 * 64 * 64;
+        Ok(facts)
+    }
+
+    fn extract(
+        &self,
+        _request: &RefModExtractRequest,
+        _media: RefModDecodedMedia,
+        _hooks: &RefModExtractHooks<'_>,
+    ) -> Result<RefModExtraction, RefModEngineError> {
+        unreachable!("the API never extracts")
+    }
+}
+
+/// The compose preview judges a draft as submission does: the named model's `limits.maxRefMods`
+/// and composition admission, every RefMod's artifact state, and the expanded token ceiling — and
+/// submission enforces the same ceiling (E7).
+#[tokio::test]
+async fn compose_and_submission_apply_the_submit_checks_and_the_token_ceiling() {
+    let fixture = fixture().await;
+    let ada = registered_ref_mod_shaped(&fixture, b"RMOD-ada", [16, 128, 128], "").await;
+    let one = json!([{"id": ada}]);
+    // A model that takes no RefMods (and no composition) is refused by name.
+    let (status, error) = compose(
+        &fixture,
+        json!({"model": "ltx_2_5", "refModIds": one, "refModComposition": {"retention": 0.5}}),
+    )
+    .await;
+    assert_eq!(status, StatusCode::BAD_REQUEST, "{error}");
+    assert!(error.to_string().contains("takes no RefMods"), "{error}");
+    let (status, error) = compose(
+        &fixture,
+        json!({"model": "ltx_2_5", "refModIds": [], "refModComposition": {"retention": 0.5}}),
+    )
+    .await;
+    assert_eq!(status, StatusCode::BAD_REQUEST, "{error}");
+    assert!(
+        error.to_string().contains("no RefMod composition"),
+        "{error}"
+    );
+    // The reference entry admits it.
+    let (status, preview) = compose(
+        &fixture,
+        json!({"model": "minimax_h3_ref", "refModIds": one}),
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK, "{preview}");
+    assert_eq!(preview["refModTokens"], 65_536);
+    // Three copies expand past the ceiling: refused with the total and the limit.
+    let three = json!([{"id": ada, "options": {"copies": 3}}]);
+    let (status, error) = compose(&fixture, json!({"refModIds": three})).await;
+    assert_eq!(status, StatusCode::BAD_REQUEST, "{error}");
+    let detail = error["detail"].as_str().unwrap();
+    assert!(
+        detail.contains("196608 tokens") && detail.contains("143136-token limit"),
+        "{detail}"
+    );
+    // Submission refuses the same request.
+    *fixture.state.test_hooks.refmod_engine_override.lock() = Some(Arc::new(LargeValidator));
+    let (status, error) = submit_video(&fixture, "minimax_h3_ref", three).await;
+    assert_eq!(status, StatusCode::BAD_REQUEST, "{error}");
+    assert!(
+        error["detail"]
+            .as_str()
+            .unwrap()
+            .contains("143136-token limit"),
+        "{error}"
+    );
+    let (status, job) = submit_video(&fixture, "minimax_h3_ref", one.clone()).await;
+    assert_eq!(status, StatusCode::CREATED, "{job}");
+    *fixture.state.test_hooks.refmod_engine_override.lock() = Some(Arc::new(FakeValidator));
+    // A missing artifact is refused by the preview with the catalog's code.
+    let path = refmod_artifact_path(&fixture.state.settings.data_dir, &ada).unwrap();
+    std::fs::rename(&path, path.with_extension("moved")).unwrap();
+    let (status, error) = compose(&fixture, json!({"refModIds": one})).await;
+    assert_eq!(status, StatusCode::BAD_REQUEST, "{error}");
+    assert_eq!(error["code"], "refmod_missing", "{error}");
+    // A stale one too.
+    std::fs::write(&path, b"RMOD-changed").unwrap();
+    let (status, error) = compose(&fixture, json!({"refModIds": one})).await;
+    assert_eq!(status, StatusCode::BAD_REQUEST, "{error}");
+    assert_eq!(error["code"], "refmod_stale", "{error}");
+}
+
+/// A `refModIds` entry the typed parse cannot read is refused by index at the shared submission
+/// and replay check, never dropped.
+#[tokio::test]
+async fn an_unreadable_ref_mod_entry_is_refused_by_the_submission_check() {
+    let fixture = fixture().await;
+    let ada = registered_ref_mod(&fixture, b"RMOD-latent").await;
+    let mut payload = json!({
+        "projectId": fixture.project_id,
+        "refModIds": [{"id": ada}, {"id": "refmod_b", "strength": "full"}],
+    })
+    .as_object()
+    .unwrap()
+    .clone();
+    let error = crate::refmods::validate_video_ref_mods(&fixture.state, &mut payload)
+        .await
+        .unwrap_err();
+    assert_eq!(error.status, StatusCode::BAD_REQUEST);
+    assert!(error.detail.starts_with("refModIds[1]"), "{}", error.detail);
+}
+
+/// RefMod names are unique in a library: a creation whose name is taken registers as "name (2)",
+/// and a re-registration keeps the entry's current name.
+#[tokio::test]
+async fn created_ref_mods_get_unique_names_at_registration() {
+    let fixture = fixture().await;
+    let first = registered_ref_mod(&fixture, b"RMOD-one").await;
+    let second = registered_ref_mod(&fixture, b"RMOD-two").await;
+    let name = |id: String| {
+        let app = fixture.app.clone();
+        async move {
+            request(app, "GET", &format!("/api/v1/ref-mods/{id}"), Value::Null)
+                .await
+                .1["name"]
+                .clone()
+        }
+    };
+    assert_eq!(name(first.clone()).await, "Ada");
+    assert_eq!(name(second.clone()).await, "Ada (2)");
+    // Re-registering the first (a replayed completion) keeps its name.
+    let (status, renamed) = request(
+        fixture.app.clone(),
+        "PATCH",
+        &format!("/api/v1/ref-mods/{first}"),
+        json!({"name": "Ada Prime"}),
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK, "{renamed}");
+    let job = fixture
+        .state
+        .jobs_store
+        .list_jobs(None, None, 100)
+        .unwrap()
+        .into_iter()
+        .find(|job| job.payload.get("refModId").and_then(Value::as_str) == Some(first.as_str()))
+        .unwrap();
+    let sha = sceneworks_core::hashing::sha256_bytes(b"RMOD-one");
+    let completed = completed_job(&fixture, &job.id, &sha).await;
+    crate::refmods::register_completed_ref_mod(&fixture.state, &completed)
+        .await
+        .unwrap();
+    assert_eq!(name(first).await, "Ada Prime");
+}
+
+/// A RefMod a queued video job renders cannot be deleted (409 naming the job) until that job is
+/// over.
+#[tokio::test]
+async fn a_ref_mod_an_active_job_uses_cannot_be_deleted() {
+    let fixture = fixture().await;
+    let ada = registered_ref_mod(&fixture, b"RMOD-latent").await;
+    let (status, job) = submit_video(&fixture, "minimax_h3_ref", json!([{"id": ada}])).await;
+    assert_eq!(status, StatusCode::CREATED, "{job}");
+    let job_id = job["id"].as_str().unwrap().to_owned();
+    let route = format!("/api/v1/ref-mods/{ada}");
+    let (status, error) = request(fixture.app.clone(), "DELETE", &route, Value::Null).await;
+    assert_eq!(status, StatusCode::CONFLICT, "{error}");
+    assert!(
+        error["detail"].as_str().unwrap().contains(&job_id),
+        "{error}"
+    );
+    assert!(refmod_artifact_path(&fixture.state.settings.data_dir, &ada)
+        .unwrap()
+        .is_file());
+    let (status, _) = request(
+        fixture.app.clone(),
+        "POST",
+        &format!("/api/v1/jobs/{job_id}/cancel"),
+        Value::Null,
+    )
+    .await;
+    assert!(status.is_success());
+    let (status, _) = request(fixture.app.clone(), "DELETE", &route, Value::Null).await;
+    assert_eq!(status, StatusCode::NO_CONTENT);
+}
+
+/// The library is checked before any source is resolved: a bad scope is refused as a bad scope,
+/// not as whatever its datasets would have failed with.
+#[tokio::test]
+async fn the_library_scope_is_checked_before_any_source_is_probed() {
+    let fixture = fixture().await;
+    let (status, error) = create_job(
+        &fixture,
+        json!({"inputs": [{"kind": "dataset", "datasetId": "dataset_missing"}],
+               "recipe": {"name": "Ada"}, "scope": "team"}),
+    )
+    .await;
+    assert_eq!(status, StatusCode::BAD_REQUEST, "{error}");
+    assert!(
+        error["detail"]
+            .as_str()
+            .unwrap()
+            .contains("scope must be global or project"),
+        "{error}"
+    );
+    let (status, error) = request(
+        fixture.app.clone(),
+        "POST",
+        &format!(
+            "/api/v1/projects/{}/ref-mods/batch/jobs",
+            fixture.project_id
+        ),
+        json!({"items": [{"datasetId": "dataset_missing"}], "scope": "team"}),
+    )
+    .await;
+    assert_eq!(status, StatusCode::BAD_REQUEST, "{error}");
+    assert!(
+        error["detail"]
+            .as_str()
+            .unwrap()
+            .contains("scope must be global or project"),
+        "{error}"
+    );
+}
+
+/// The startup sweep keeps a download import's work directory only while the import can still
+/// run: an interrupted import is treated like a failed or canceled one.
+#[tokio::test]
+async fn the_sweep_treats_an_interrupted_import_like_any_finished_one() {
+    let fixture = fixture().await;
+    let (status, body) = request(
+        fixture.app.clone(),
+        "POST",
+        "/api/v1/ref-mods/import",
+        json!({"sources": [{"repo": "someone/h3-refmods", "files": ["a.safetensors"]}]}),
+    )
+    .await;
+    assert_eq!(status, StatusCode::CREATED, "{body}");
+    let queued = fixture
+        .state
+        .jobs_store
+        .get_job(body["job"]["id"].as_str().unwrap())
+        .unwrap();
+    let with_status = |status: JobStatus| {
+        let mut job = queued.clone();
+        job.status = status;
+        job
+    };
+    assert!(
+        crate::refmods::live_import_job_ids(&[queued.clone()]).contains(&queued.id),
+        "a queued import keeps its directory"
+    );
+    for over in [
+        JobStatus::Completed,
+        JobStatus::Failed,
+        JobStatus::Canceled,
+        JobStatus::Interrupted,
+    ] {
+        assert!(
+            crate::refmods::live_import_job_ids(&[with_status(over.clone())]).is_empty(),
+            "{over:?}"
+        );
+    }
+}
+
+/// A retried download import replays the same RefMod ids, so it waits for any active owner
+/// (the retry lock and the owner check cover imports too).
+#[tokio::test]
+async fn an_import_retry_is_refused_while_another_job_owns_its_ref_mods() {
+    let fixture = fixture().await;
+    let (status, body) = request(
+        fixture.app.clone(),
+        "POST",
+        "/api/v1/ref-mods/import",
+        json!({"sources": [{"repo": "someone/h3-refmods", "files": ["a.safetensors"]}]}),
+    )
+    .await;
+    assert_eq!(status, StatusCode::CREATED, "{body}");
+    let job_id = body["job"]["id"].as_str().unwrap().to_owned();
+    let retry_route = format!("/api/v1/jobs/{job_id}/retry");
+    let retry = || request(fixture.app.clone(), "POST", &retry_route, json!({}));
+    let (status, refused) = retry().await;
+    assert_eq!(status, StatusCode::CONFLICT, "{refused}");
+    assert!(
+        refused["detail"].as_str().unwrap().contains(&job_id),
+        "{refused}"
+    );
+    let (status, _) = request(
+        fixture.app.clone(),
+        "POST",
+        &format!("/api/v1/jobs/{job_id}/cancel"),
+        Value::Null,
+    )
+    .await;
+    assert!(status.is_success());
+    let ((first, a), (second, b)) = tokio::join!(retry(), retry());
+    let statuses = [first, second];
+    assert!(
+        statuses.contains(&StatusCode::CREATED) && statuses.contains(&StatusCode::CONFLICT),
+        "{first} {a} / {second} {b}"
+    );
+}
+
+/// An inline sidecar larger than the sidecar bound is refused before anything is decoded.
+#[tokio::test]
+async fn an_oversized_inline_sidecar_is_refused_before_it_is_decoded() {
+    use base64::Engine as _;
+    let fixture = fixture().await;
+    let sidecar = "A".repeat(
+        usize::try_from(sceneworks_core::refmod::REFMOD_MAX_SIDECAR_BYTES).unwrap() / 3 * 4 + 64,
+    );
+    let (status, error) = request(
+        fixture.app.clone(),
+        "POST",
+        "/api/v1/ref-mods/import",
+        json!({"sources": [{
+            "fileName": "a.safetensors",
+            "contentBase64": base64::engine::general_purpose::STANDARD.encode(b"RMOD"),
+            "sidecarBase64": sidecar,
+        }]}),
+    )
+    .await;
+    assert_eq!(status, StatusCode::BAD_REQUEST, "{error}");
+    assert!(error.to_string().contains("sidecar"), "{error}");
+    assert!(error.to_string().contains("oversized"), "{error}");
+}

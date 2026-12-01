@@ -29,6 +29,8 @@ enum Behavior {
     Panic,
     /// Spin until the cancel flag trips, then report `Canceled` (bounded by a timeout).
     WaitForCancel,
+    /// The backend classifies a fatal process fault (SW-6062).
+    Poison,
 }
 
 #[derive(Default)]
@@ -127,6 +129,9 @@ impl RefModExtractSession for FakeSession<'_> {
                 "the device ran out of memory".to_owned(),
             )),
             Behavior::Panic => panic!("extractor bug"),
+            Behavior::Poison => Err(RefModEngineError::ProcessPoisoned(
+                "sw6062 fixture: the Metal device was lost".to_owned(),
+            )),
             Behavior::WaitForCancel => {
                 let deadline = Instant::now() + Duration::from_secs(30);
                 while !hooks.cancel.is_cancelled() {
@@ -196,6 +201,8 @@ type LifecycleProbe = Arc<dyn Fn() -> (usize, usize) + Send + Sync>;
 
 #[derive(Default)]
 struct Stub {
+    /// Every worker heartbeat fails (SW-6062: the worker lost the API mid-extraction).
+    heartbeat_fails: bool,
     /// Job snapshots the stub serves by id (earlier attempts); the running job is synthesized.
     jobs: HashMap<String, Value>,
     cancel: bool,
@@ -336,6 +343,13 @@ async fn append_route(
         return api_error(axum::http::StatusCode::CONFLICT, "Job is already canceled");
     }
     for (position, id, item) in items {
+        // SW-6062: the stored record's staged bytes replace the artifact (the API's commit).
+        if item["status"] == "succeeded" && item["staged"] == true {
+            let data_dir = stub.data_dir.clone().expect("a data dir");
+            let staged =
+                sceneworks_core::refmod::refmod_staged_artifact_path(&data_dir, &id).unwrap();
+            std::fs::rename(staged, refmod_artifact_path(&data_dir, &id).unwrap()).unwrap();
+        }
         if item["status"] == "succeeded" {
             stub.succeeded_records += 1;
             if stub
@@ -381,7 +395,13 @@ async fn ref_mod_route(State(stub): State<Shared>, AxumPath(id): AxumPath<String
     }
 }
 
-async fn heartbeat_route(AxumPath(worker_id): AxumPath<String>) -> Response {
+async fn heartbeat_route(
+    State(stub): State<Shared>,
+    AxumPath(worker_id): AxumPath<String>,
+) -> Response {
+    if stub.lock().unwrap().heartbeat_fails {
+        return api_error(axum::http::StatusCode::CONFLICT, "the job was reclaimed");
+    }
     Json(json!({
         "id": worker_id, "gpuId": "cpu", "gpuName": null, "status": "busy",
         "currentJobId": "job-batch", "capabilities": [], "loadedModels": [],
@@ -586,6 +606,10 @@ fn run_with_admission(
         .enable_all()
         .build()
         .unwrap();
+    stub.lock()
+        .unwrap()
+        .data_dir
+        .get_or_insert_with(|| fixture.data.path().to_path_buf());
     let outcome = runtime.block_on(async {
         let base_url = spawn_stub(stub.clone()).await;
         let mut settings = crate::tests::test_settings("http://127.0.0.1:0".to_owned(), None);
@@ -987,6 +1011,58 @@ fn a_changed_dataset_is_extracted_again_and_unchanged_ones_are_kept() {
     assert_eq!(run.catalog().len(), 2);
 }
 
+/// SW-6062: a retry that re-extracts an already-registered RefMod stages its bytes; when the API
+/// refuses them (the record is refused and the registration undone, or the registrar refuses), the
+/// published artifact is untouched, so the catalog digest still matches the bytes on disk.
+#[test]
+fn a_refused_re_extraction_never_replaces_the_registered_artifact() {
+    for fault in [Fault::StoreRefuses, Fault::BeforeRegistrar] {
+        let fixture = fixture();
+        let first = batch_job(
+            "job-batch",
+            &fixture.project_id,
+            &fixture.datasets[..2],
+            None,
+        );
+        let stub = Shared::default();
+        run_with(&fixture, &first, FakeEngine::new(&[]), stub.clone())
+            .outcome
+            .unwrap();
+        finish_attempt(&stub, &first, "completed");
+        let registered = sceneworks_core::hashing::sha256_file(&artifact(&fixture, "Bea")).unwrap();
+        // Bea's dataset changes, so the retry extracts it again — and the API refuses that.
+        let store = ProjectStore::new(fixture.data.path().to_path_buf(), "test");
+        let files = store
+            .training_dataset_item_files(&fixture.project_id, &fixture.datasets[1].0)
+            .unwrap();
+        image::RgbImage::from_pixel(8, 6, image::Rgb([250, 10, 10]))
+            .save(files[0].path.clone().unwrap())
+            .unwrap();
+        stub.lock().unwrap().fault = Some(("refmod_bea".to_owned(), fault.clone()));
+        let retry = batch_job(
+            "job-batch-2",
+            &fixture.project_id,
+            &fixture.datasets[..2],
+            Some("job-batch"),
+        );
+        let run = run_with(&fixture, &retry, FakeEngine::new(&[]), stub.clone());
+        assert!(run.outcome.is_err(), "{fault:?}");
+        let on_disk = sceneworks_core::hashing::sha256_file(&artifact(&fixture, "Bea")).unwrap();
+        assert_eq!(on_disk, registered, "{fault:?}: the artifact is untouched");
+        assert_eq!(
+            run.catalog()["refmod_bea"].0,
+            on_disk,
+            "{fault:?}: the catalog digest matches the bytes on disk"
+        );
+        let staged =
+            sceneworks_core::refmod::refmod_staged_artifact_path(fixture.data.path(), "refmod_bea")
+                .unwrap();
+        if fault == Fault::StoreRefuses {
+            assert!(!staged.exists(), "refused staged bytes are discarded");
+        }
+    }
+}
+
 #[test]
 fn a_tampered_artifact_is_not_kept() {
     let fixture = fixture();
@@ -1304,4 +1380,184 @@ fn a_malformed_batch_payload_is_refused_before_anything_runs() {
         .unwrap_err()
         .to_string()
         .contains("vae"));
+}
+
+// ---- SW-6062: process faults and abandoned extractions -----------------------------------------
+
+#[test]
+fn a_process_fault_fails_the_batch_latches_the_quarantine_and_forgets_the_extractor() {
+    let fixture = fixture();
+    let job = batch_job("job-batch", &fixture.project_id, &fixture.datasets, None);
+    let engine = FakeEngine::new(&[Behavior::Succeed, Behavior::Poison, Behavior::Succeed]);
+    let run = run_with(&fixture, &job, engine.clone(), Shared::default());
+    match &run.outcome {
+        Err(WorkerError::ProcessPoisoned(detail)) => {
+            assert_eq!(detail, "sw6062 fixture: the Metal device was lost")
+        }
+        other => panic!("a process fault must fail the batch as a whole, got {other:?}"),
+    }
+    assert_eq!(engine.extractions(), 2, "no item starts after the fault");
+    assert_eq!(engine.opened(), 1);
+    assert_eq!(
+        engine.released(),
+        0,
+        "the poisoned session is forgotten, never dropped onto the device"
+    );
+    assert!(crate::error::test_latched_process_faults()
+        .lock()
+        .unwrap()
+        .iter()
+        .any(|detail| detail == "sw6062 fixture: the Metal device was lost"));
+    let statuses = run.statuses("job-batch");
+    assert_eq!(statuses[0], "succeeded", "a finished RefMod stays");
+    assert_ne!(statuses[1], "failed", "a fault is not an item failure");
+    assert!(
+        run.terminal().is_none(),
+        "the job's failure path reports the fault, not the batch"
+    );
+}
+
+#[test]
+fn the_extraction_thread_refuses_work_after_a_latched_fault() {
+    let fixture = fixture();
+    let job = batch_job(
+        "job-batch",
+        &fixture.project_id,
+        &fixture.datasets[..1],
+        None,
+    );
+    let probe = FakeEngine::new(&[]);
+    run_with(&fixture, &job, probe.clone(), Shared::default())
+        .outcome
+        .unwrap();
+    let request = probe.seen.lock().unwrap()[0].clone();
+    let engine = FakeEngine::new(&[Behavior::Poison]);
+    let runtime = tokio::runtime::Builder::new_multi_thread()
+        .worker_threads(2)
+        .enable_all()
+        .build()
+        .unwrap();
+    runtime.block_on(async {
+        let sessions = ExtractionSessions::start(engine.clone());
+        let mut outcomes = Vec::new();
+        for index in 0..2 {
+            outcomes.push(
+                sessions
+                    .submit(
+                        request.clone(),
+                        RefModDecodedMedia {
+                            sources: Vec::new(),
+                            mask: None,
+                        },
+                        fixture.data.path().to_path_buf(),
+                        format!("refmod_fault_{index}"),
+                        gen_core::CancelFlag::new(),
+                        Box::new(|_, _| {}),
+                    )
+                    .await
+                    .unwrap(),
+            );
+        }
+        for outcome in outcomes {
+            assert!(
+                matches!(outcome, Err(WorkerError::ProcessPoisoned(_))),
+                "{outcome:?}"
+            );
+        }
+        sessions.finish().await;
+    });
+    assert_eq!(
+        engine.extractions(),
+        1,
+        "the second call never reached the engine"
+    );
+    assert_eq!(
+        engine.opened(),
+        1,
+        "no extractor reopens on a poisoned thread"
+    );
+    assert_eq!(engine.released(), 0);
+}
+
+#[test]
+fn a_heartbeat_failure_mid_extraction_cancels_and_joins_it() {
+    let fixture = fixture();
+    let job = batch_job(
+        "job-batch",
+        &fixture.project_id,
+        &fixture.datasets[..1],
+        None,
+    );
+    let engine = FakeEngine::new(&[Behavior::WaitForCancel]);
+    let stub = Shared::default();
+    // Heartbeats fail once the extraction is running: the bounded cancel-and-join trips the
+    // engine's flag and waits for it; a cooperative stop is not a quarantine.
+    let failing = {
+        let (stub, engine) = (stub.clone(), engine.clone());
+        std::thread::spawn(move || {
+            let deadline = Instant::now() + Duration::from_secs(30);
+            while engine.extractions() < 1 {
+                assert!(Instant::now() < deadline, "the extraction never started");
+                std::thread::sleep(Duration::from_millis(10));
+            }
+            stub.lock().unwrap().heartbeat_fails = true;
+        })
+    };
+    let run = run_with(&fixture, &job, engine.clone(), stub);
+    failing.join().unwrap();
+    assert!(
+        matches!(&run.outcome, Err(WorkerError::Api { status, .. }) if *status == reqwest::StatusCode::CONFLICT),
+        "{:?}",
+        run.outcome
+    );
+    assert_eq!(
+        engine.opened(),
+        engine.released(),
+        "the extractor is released"
+    );
+    assert!(!artifact(&fixture, "Ada").exists());
+}
+
+#[test]
+fn an_extraction_that_outlives_the_cancel_grace_quarantines_the_worker() {
+    let heartbeat = || WorkerError::Engine("heartbeat refused".to_owned());
+    // Finished within the grace: the heartbeat error, unless the task itself faulted.
+    assert!(matches!(
+        after_abandoned_wait(heartbeat(), Some(Ok(Err(WorkerError::Engine("x".into()))))),
+        WorkerError::Engine(ref detail) if detail == "heartbeat refused"
+    ));
+    assert!(matches!(
+        after_abandoned_wait(
+            heartbeat(),
+            Some(Ok(Err(WorkerError::ProcessPoisoned("device lost".into()))))
+        ),
+        WorkerError::ProcessPoisoned(ref detail) if detail == "device lost"
+    ));
+    // Never joined: the extraction may still be on the device.
+    let abandoned = after_abandoned_wait(heartbeat(), None);
+    let WorkerError::ProcessPoisoned(detail) = abandoned else {
+        panic!("an abandoned extraction must quarantine, got {abandoned:?}");
+    };
+    assert!(
+        detail.contains("did not stop within the cancel grace"),
+        "{detail}"
+    );
+    assert!(crate::error::test_latched_process_faults()
+        .lock()
+        .unwrap()
+        .contains(&detail));
+    // Aborted after the grace (the reply waiter is cancelled, the extraction thread is not).
+    let runtime = tokio::runtime::Builder::new_current_thread()
+        .enable_all()
+        .build()
+        .unwrap();
+    let cancelled = runtime.block_on(async {
+        let task = tokio::spawn(std::future::pending::<WorkerResult<PublishedRefModArtifact>>());
+        task.abort();
+        task.await.unwrap_err()
+    });
+    assert!(matches!(
+        after_abandoned_wait(heartbeat(), Some(Err(cancelled))),
+        WorkerError::ProcessPoisoned(_)
+    ));
 }

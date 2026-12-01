@@ -385,3 +385,41 @@ fn native_condition_tokens_come_from_the_engine_layout() {
     )
     .is_err());
 }
+
+/// SW-6062 (E7): the RefMod token ceiling is the largest target sequence the engine's own H3
+/// admission layout prices (longest legal render on the largest canvas), and the refusal names the
+/// total and the limit.
+#[test]
+fn the_ref_mod_token_ceiling_is_the_engines_largest_priced_target_sequence() {
+    use gen_core_h3::h3_memory::{CANVAS_MAX_PIXELS, CANVAS_SHORT_EDGE, MAX_FRAMES};
+    let long_edge = CANVAS_MAX_PIXELS / CANVAS_SHORT_EDGE;
+    let (grid, _) =
+        gen_core_h3::veda::workspace::h3_visual_grids(gen_core::veda::workspace::Request {
+            veda: None,
+            width: long_edge,
+            height: CANVAS_SHORT_EDGE,
+            frames: MAX_FRAMES,
+            count: 1,
+            prompt: "",
+            conditioning: &[],
+            reference_image_short_edge: None,
+            reference_image_resize_mode: None,
+            refmods: None,
+            checkpoint: None,
+        })
+        .expect("the engine prices its largest legal render");
+    assert_eq!(
+        ref_mod_token_ceiling() as u64,
+        grid.iter().product::<u64>(),
+        "the ceiling must be the engine's own priced target grid"
+    );
+    assert_eq!(ref_mod_token_ceiling(), 143_136);
+    // 16 identity-preset RefMods (8 192 tokens each) fit; 160 blocks of them do not.
+    assert_eq!(ref_mod_token_ceiling_error(16 * 8192), None);
+    assert_eq!(ref_mod_token_ceiling_error(ref_mod_token_ceiling()), None);
+    let error = ref_mod_token_ceiling_error(160 * 8192).expect("refused");
+    assert!(
+        error.contains("1310720 tokens") && error.contains("143136-token limit"),
+        "{error}"
+    );
+}

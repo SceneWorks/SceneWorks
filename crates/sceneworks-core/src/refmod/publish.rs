@@ -32,6 +32,76 @@ pub struct PublishedRefModArtifact {
     pub sha256: String,
     pub bytes: u64,
     pub facts: RefModArtifactFacts,
+    /// Whether the bytes were STAGED beside an already-published artifact rather than renamed
+    /// over it ([`publish_refmod_artifact_staged`]): `path` is then the staged file, and the
+    /// artifact itself changes only when [`commit_staged_refmod_artifact`] swaps it in.
+    pub staged: bool,
+}
+
+/// The file a staged replacement of RefMod `id` is written to, in the RefMod's own directory. It
+/// is a `.refmod-*.partial`, so one a crash leaves behind is reclaimed by the sweep.
+pub fn refmod_staged_artifact_path(data_dir: &Path, id: &str) -> Result<PathBuf, RefModError> {
+    Ok(refmod_artifact_dir(data_dir, id)?.join(format!("{PARTIAL_PREFIX}staged{PARTIAL_SUFFIX}")))
+}
+
+/// [`publish_refmod_artifact`] for a job that may re-publish a RefMod that is already published
+/// (SW-6062, a batch retry that extracts an item again): when `<id>.safetensors` already exists,
+/// the validated bytes are written to [`refmod_staged_artifact_path`] instead, so the published
+/// artifact — and every catalog entry and pinned job that names its digest — stays exactly as it
+/// is until the registrar accepts the new bytes and [`commit_staged_refmod_artifact`] swaps them
+/// in. A RefMod with no published artifact yet is published in place as before.
+pub fn publish_refmod_artifact_staged(
+    engine: &dyn RefModEngine,
+    data_dir: &Path,
+    id: &str,
+    artifact: &[u8],
+    is_canceled: &dyn Fn() -> bool,
+) -> Result<PublishedRefModArtifact, RefModPublishError> {
+    let final_path = refmod_artifact_path(data_dir, id).map_err(RefModPublishError::InvalidId)?;
+    let dir = checked_refmod_dir(data_dir, id)?;
+    if !final_path.is_file() {
+        return publish_refmod_artifact(engine, data_dir, id, artifact, is_canceled);
+    }
+    let staged =
+        refmod_staged_artifact_path(data_dir, id).map_err(RefModPublishError::InvalidId)?;
+    let mut published = publish_into(engine, &dir, &staged, artifact, is_canceled)?;
+    published.staged = true;
+    Ok(published)
+}
+
+/// Swap RefMod `id`'s staged bytes in as its artifact, once the registrar has accepted them: the
+/// staged file must still have `expected_sha256` (the digest the registrar verified), then it is
+/// renamed over `<id>.safetensors` and the directory is synced.
+pub fn commit_staged_refmod_artifact(
+    data_dir: &Path,
+    id: &str,
+    expected_sha256: &str,
+) -> Result<(), RefModPublishError> {
+    checked_refmod_dir(data_dir, id)?;
+    let staged =
+        refmod_staged_artifact_path(data_dir, id).map_err(RefModPublishError::InvalidId)?;
+    let final_path = refmod_artifact_path(data_dir, id).map_err(RefModPublishError::InvalidId)?;
+    let actual = crate::hashing::sha256_file(&staged)?;
+    if !actual.eq_ignore_ascii_case(expected_sha256) {
+        return Err(RefModPublishError::Io(std::io::Error::other(format!(
+            "the staged RefMod {} no longer has the registered digest",
+            staged.display()
+        ))));
+    }
+    std::fs::rename(&staged, &final_path)?;
+    crate::fsutil::sync_parent_directory(&final_path)?;
+    Ok(())
+}
+
+/// Remove RefMod `id`'s staged bytes (the registrar refused them). Missing is not an error.
+pub fn discard_staged_refmod_artifact(data_dir: &Path, id: &str) -> Result<(), RefModPublishError> {
+    checked_refmod_dir(data_dir, id)?;
+    let staged =
+        refmod_staged_artifact_path(data_dir, id).map_err(RefModPublishError::InvalidId)?;
+    match std::fs::remove_file(&staged) {
+        Err(error) if error.kind() != std::io::ErrorKind::NotFound => Err(error.into()),
+        _ => Ok(()),
+    }
 }
 
 /// Why publication published nothing.
@@ -145,6 +215,7 @@ fn publish_into(
         sha256: crate::hashing::sha256_bytes(&written),
         bytes: written.len() as u64,
         facts,
+        staged: false,
     })
 }
 

@@ -59,6 +59,43 @@ fn a_tombstoned_delete_can_be_restored_or_purged() {
     assert_eq!(tombstone_refmod_artifact(data.path(), id).unwrap(), None);
 }
 
+/// SW-6062: re-publishing an already-published RefMod stages the new bytes beside it; the artifact
+/// changes only when the registrar's digest is committed, and a refused staging is discarded.
+#[test]
+fn a_republish_is_staged_until_committed() {
+    let data = tempfile::tempdir().unwrap();
+    let id = "refmod_staged";
+    let path = refmod_artifact_path(data.path(), id).unwrap();
+    // The first publication of an id is in place.
+    let first =
+        publish_refmod_artifact_staged(&FakeEngine, data.path(), id, b"RMOD-a", &|| false).unwrap();
+    assert!(!first.staged);
+    assert_eq!(first.path, path);
+    // A second one leaves the artifact as it is.
+    let second =
+        publish_refmod_artifact_staged(&FakeEngine, data.path(), id, b"RMOD-b", &|| false).unwrap();
+    assert!(second.staged);
+    assert_eq!(
+        second.path,
+        refmod_staged_artifact_path(data.path(), id).unwrap()
+    );
+    assert_eq!(std::fs::read(&path).unwrap(), b"RMOD-a");
+    // A commit must name the staged digest.
+    assert!(commit_staged_refmod_artifact(data.path(), id, &first.sha256).is_err());
+    assert_eq!(std::fs::read(&path).unwrap(), b"RMOD-a");
+    commit_staged_refmod_artifact(data.path(), id, &second.sha256).unwrap();
+    assert_eq!(std::fs::read(&path).unwrap(), b"RMOD-b");
+    assert!(!second.path.exists());
+    // A refused staging is discarded; the artifact is untouched.
+    publish_refmod_artifact_staged(&FakeEngine, data.path(), id, b"RMOD-c", &|| false).unwrap();
+    discard_staged_refmod_artifact(data.path(), id).unwrap();
+    discard_staged_refmod_artifact(data.path(), id).unwrap();
+    assert_eq!(std::fs::read(&path).unwrap(), b"RMOD-b");
+    assert!(!refmod_staged_artifact_path(data.path(), id)
+        .unwrap()
+        .exists());
+}
+
 #[test]
 fn the_sweep_reclaims_only_unowned_stale_leftovers() {
     let data = tempfile::tempdir().unwrap();

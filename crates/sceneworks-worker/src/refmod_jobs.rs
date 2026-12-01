@@ -288,9 +288,17 @@ pub(crate) fn decoded_plan(
         .map_err(|error| WorkerError::InvalidPayload(error.message))
 }
 
+/// An engine failure as the worker's error class. A fatal process fault stays
+/// [`WorkerError::ProcessPoisoned`] (classified, and so latched, on the calling thread), so the
+/// job's failure path quarantines and recycles the worker instead of failing one RefMod and
+/// claiming the next GPU job on a poisoned device.
 pub(crate) fn engine_error(error: RefModEngineError) -> WorkerError {
     match error {
         RefModEngineError::Canceled => WorkerError::Canceled(CANCEL_MESSAGE.to_owned()),
+        RefModEngineError::ProcessPoisoned(detail) => crate::classify_engine_error(
+            "RefMod extraction",
+            gen_core::Error::ProcessPoisoned(detail),
+        ),
         other => WorkerError::Engine(other.to_string()),
     }
 }
@@ -307,7 +315,25 @@ pub(crate) fn extract_and_publish(
     progress: &(dyn Fn(f32, &str) + Send + Sync),
 ) -> WorkerResult<PublishedRefModArtifact> {
     let extraction = engine.extract(request, media, &RefModExtractHooks { cancel, progress });
-    publish_extraction(engine, data_dir, ref_mod_id, extraction, cancel, progress)
+    publish_extraction(
+        engine,
+        data_dir,
+        ref_mod_id,
+        extraction,
+        Publication::InPlace,
+        cancel,
+        progress,
+    )
+}
+
+/// How a finished extraction is published.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) enum Publication {
+    /// Renamed over `<id>.safetensors` (a single creation: the registrar runs on completion).
+    InPlace,
+    /// Staged beside an already-published artifact until the registrar accepts it (SW-6062, a
+    /// batch retry; [`sceneworks_core::refmod::publish_refmod_artifact_staged`]).
+    StagedOverExisting,
 }
 
 /// Publish a finished extraction atomically, unless it failed or the cancel flag tripped.
@@ -316,6 +342,7 @@ pub(crate) fn publish_extraction(
     data_dir: &Path,
     ref_mod_id: &str,
     extraction: Result<sceneworks_core::refmod::RefModExtraction, RefModEngineError>,
+    publication: Publication,
     cancel: &gen_core::CancelFlag,
     progress: &(dyn Fn(f32, &str) + Send + Sync),
 ) -> WorkerResult<PublishedRefModArtifact> {
@@ -324,9 +351,23 @@ pub(crate) fn publish_extraction(
         return Err(WorkerError::Canceled(CANCEL_MESSAGE.to_owned()));
     }
     progress(1.0, "Saving RefMod");
-    publish_refmod_artifact(engine, data_dir, ref_mod_id, &extraction.artifact, &|| {
-        cancel.is_cancelled()
-    })
+    let is_canceled = || cancel.is_cancelled();
+    match publication {
+        Publication::InPlace => publish_refmod_artifact(
+            engine,
+            data_dir,
+            ref_mod_id,
+            &extraction.artifact,
+            &is_canceled,
+        ),
+        Publication::StagedOverExisting => sceneworks_core::refmod::publish_refmod_artifact_staged(
+            engine,
+            data_dir,
+            ref_mod_id,
+            &extraction.artifact,
+            &is_canceled,
+        ),
+    }
     .map_err(|error| match error {
         RefModPublishError::Canceled => WorkerError::Canceled(CANCEL_MESSAGE.to_owned()),
         RefModPublishError::Io(error) => WorkerError::Io(error),
@@ -415,7 +456,7 @@ pub(crate) fn ref_mod_completion_result(
             "keptFrames": record.kept_frames,
         })
     });
-    let result = json!({
+    let mut result = json!({
         "refModId": job.ref_mod_id,
         "artifactSha256": published.sha256,
         "artifactBytes": published.bytes,
@@ -428,6 +469,10 @@ pub(crate) fn ref_mod_completion_result(
         "recipe": job.recipe,
         "provenance": provenance,
     });
+    if published.staged {
+        // The registrar verifies the staged bytes and commits them (SW-6062).
+        result["staged"] = json!(true);
+    }
     result.as_object().cloned().unwrap_or_default()
 }
 

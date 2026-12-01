@@ -21,8 +21,8 @@ mod batch;
 mod library;
 mod portable;
 pub(crate) use batch::{
-    create_ref_mod_batch_job, preview_ref_mod_batch, register_batch_result_items,
-    settle_batch_result_items, undo_batch_registrations,
+    commit_batch_registrations, create_ref_mod_batch_job, preview_ref_mod_batch,
+    register_batch_result_items, settle_batch_result_items, undo_batch_registrations,
 };
 pub(crate) use library::{
     find_ref_mod, refmod_libraries, resolve_ref_mod, RefModLibrary, RefModProjectQuery,
@@ -221,6 +221,7 @@ pub(crate) async fn delete_ref_mod(
     Query(query): Query<RefModProjectQuery>,
 ) -> Result<StatusCode, ApiError> {
     let (library, _) = resolve_ref_mod(&state, &ref_mod_id, query.project_id.as_deref()).await?;
+    ensure_ref_mod_not_in_use(&state, &ref_mod_id).await?;
     // Files first, as a reversible step: move the directory to a tombstone, drop the catalog
     // entry, then purge the tombstone. A failure before the entry is gone restores the directory;
     // a failure after it leaves only a tombstone the sweep reclaims. Never an entry without a file.
@@ -270,6 +271,37 @@ pub(crate) async fn delete_ref_mod(
             }
             Ok(StatusCode::NO_CONTENT)
         }
+    }
+}
+
+/// Whether `job` renders RefMod `ref_mod_id` (a `refModIds` selection; the worker reads its pinned
+/// file when the job runs).
+fn job_renders_ref_mod(job: &JobSnapshot, ref_mod_id: &str) -> bool {
+    job.payload
+        .get("refModIds")
+        .and_then(Value::as_array)
+        .into_iter()
+        .flatten()
+        .any(|entry| entry.get("id").and_then(Value::as_str) == Some(ref_mod_id))
+}
+
+/// Refuse to delete a RefMod a queued or running job renders (SW-6062): the worker reads the file
+/// the job pinned, so deleting it under the job would fail the render. `409` names the job.
+async fn ensure_ref_mod_not_in_use(state: &AppState, ref_mod_id: &str) -> Result<(), ApiError> {
+    let jobs = store_call(state.clone(), |store, _timeout| {
+        store.list_jobs(None, None, sceneworks_core::jobs_store::MAX_LISTED_JOBS)
+    })
+    .await?;
+    match jobs
+        .iter()
+        .find(|job| is_active_owner(&job.status) && job_renders_ref_mod(job, ref_mod_id))
+    {
+        Some(job) => Err(ApiError::conflict(format!(
+            "RefMod {ref_mod_id} is used by job {}, which is still queued or running; wait for it \
+             to finish or cancel it, then delete the RefMod.",
+            job.id
+        ))),
+        None => Ok(()),
     }
 }
 
@@ -366,8 +398,9 @@ fn is_active_owner(status: &JobStatus) -> bool {
 /// the retry's enqueue happen as one step: two concurrent retries can never both pass the check.
 static REFMOD_RETRY_LOCK: tokio::sync::Mutex<()> = tokio::sync::Mutex::const_new(());
 
-/// Hold the RefMod retry lock while `job_id` (a `ref_mod_create` or `ref_mod_batch_create` job)
-/// is retried; `None` for any other job, which needs no lock.
+/// Hold the RefMod retry lock while `job_id` (a `ref_mod_create`, `ref_mod_batch_create` or
+/// `ref_mod_import` job — every job that publishes under payload-minted RefMod ids) is retried;
+/// `None` for any other job, which needs no lock.
 pub(crate) async fn lock_ref_mod_retry(
     state: &AppState,
     job_id: &str,
@@ -383,7 +416,7 @@ pub(crate) async fn lock_ref_mod_retry(
     };
     Ok(matches!(
         job.job_type,
-        JobType::RefModCreate | JobType::RefModBatchCreate
+        JobType::RefModCreate | JobType::RefModBatchCreate | JobType::RefModImport
     )
     .then_some(REFMOD_RETRY_LOCK.lock().await))
 }
@@ -460,17 +493,7 @@ pub(crate) async fn sweep_refmod_artifacts_once(
         report.tombstones += swept.tombstones;
         report.orphan_dirs += swept.orphan_dirs;
     }
-    let live_imports = jobs
-        .iter()
-        .filter(|job| matches!(job.job_type, JobType::RefModImport))
-        .filter(|job| {
-            !matches!(
-                job.status,
-                JobStatus::Completed | JobStatus::Failed | JobStatus::Canceled
-            )
-        })
-        .map(|job| job.id.clone())
-        .collect::<std::collections::HashSet<_>>();
+    let live_imports = live_import_job_ids(&jobs);
     let downloads = state
         .settings
         .data_dir
@@ -481,6 +504,18 @@ pub(crate) async fn sweep_refmod_artifacts_once(
     })
     .await?;
     Ok(report)
+}
+
+/// The `ref_mod_import` jobs whose download work directories the sweep keeps (SW-6062): only
+/// those that can still run — the same [`is_active_owner`] predicate the retry check uses, so an
+/// interrupted import's directory is reclaimed exactly like a failed or canceled one's (its retry
+/// is a new job with a directory of its own).
+pub(crate) fn live_import_job_ids(jobs: &[JobSnapshot]) -> std::collections::HashSet<String> {
+    jobs.iter()
+        .filter(|job| matches!(job.job_type, JobType::RefModImport))
+        .filter(|job| is_active_owner(&job.status))
+        .map(|job| job.id.clone())
+        .collect()
 }
 
 /// What a creation request will do, resolved and planned without a model: the engine plan, every
@@ -629,6 +664,9 @@ pub(crate) async fn create_ref_mod_job(
         .and_then(|recipe| normalize_recipe(&recipe))
         .map_err(refmod_error)?;
     ensure_refmod_engine_available(&state)?;
+    // SW-6062: the library is checked before any source is resolved or probed.
+    let library =
+        RefModLibrary::for_scope(&state, request.scope.as_deref(), Some(&project_id)).await?;
     let spec = request.spec();
     let preview = plan_ref_mod(&state, &project_id, &spec, &recipe).await?;
     let model_entry = crate::models::resolve_model_manifest_entry(&state, REFMOD_MODEL_ID).await?;
@@ -641,8 +679,6 @@ pub(crate) async fn create_ref_mod_job(
             ),
         )
     })?;
-    let library =
-        RefModLibrary::for_scope(&state, request.scope.as_deref(), Some(&project_id)).await?;
     let ref_mod_id = new_refmod_id();
     let mut payload = JsonObject::new();
     payload.insert("projectId".to_owned(), json!(project_id));
@@ -1117,7 +1153,16 @@ pub(crate) async fn register_ref_mod_artifact(
         .and_then(Value::as_str)
         .ok_or_else(|| ApiError::internal("RefMod creation result has no artifactSha256"))?
         .to_owned();
-    let path = refmod_artifact_path(&library.base_dir, &ref_mod_id).map_err(refmod_error)?;
+    // SW-6062: a batch retry that extracted an already-published RefMod again staged its bytes
+    // beside the artifact (`staged`); the registrar verifies those, and the caller commits them
+    // only once the record is stored ([`commit_batch_registrations`]). The staged path is
+    // recomputed from the validated id like the artifact's, never read from the result.
+    let path = if result.get("staged").and_then(Value::as_bool) == Some(true) {
+        sceneworks_core::refmod::refmod_staged_artifact_path(&library.base_dir, &ref_mod_id)
+    } else {
+        refmod_artifact_path(&library.base_dir, &ref_mod_id)
+    }
+    .map_err(refmod_error)?;
     let (actual_sha, bytes) = tokio::task::spawn_blocking({
         let path = path.clone();
         move || -> std::io::Result<(String, u64)> {
@@ -1210,13 +1255,32 @@ pub(crate) async fn register_ref_mod_artifact(
         &library.manifest_path,
         REFMOD_MANIFEST_FIELD,
         move |entries| {
-            let created_at = entries
+            let previous = entries
                 .iter()
-                .find(|item| item.get("id").and_then(Value::as_str) == Some(upsert_id.as_str()))
-                .and_then(|item| item.get("createdAt").cloned());
+                .find(|item| item.get("id").and_then(Value::as_str) == Some(upsert_id.as_str()));
+            let created_at = previous.and_then(|item| item.get("createdAt").cloned());
             if let (Some(created_at), Some(object)) = (created_at, entry.as_object_mut()) {
                 object.insert("createdAt".to_owned(), created_at);
             }
+            // SW-6062: names are unique in a library. A re-registration keeps the name the entry
+            // already has (a rename survives a retry); a new RefMod whose name another entry uses
+            // becomes "name (2)", as an import does.
+            let name = match previous.and_then(|item| item.get("name").cloned()) {
+                Some(name) => name,
+                None => json!(sceneworks_core::refmod::unique_refmod_name(
+                    entry
+                        .get("name")
+                        .and_then(Value::as_str)
+                        .unwrap_or_default(),
+                    entries
+                        .iter()
+                        .filter(|item| {
+                            item.get("id").and_then(Value::as_str) != Some(upsert_id.as_str())
+                        })
+                        .filter_map(|item| item.get("name").and_then(Value::as_str)),
+                )),
+            };
+            entry["name"] = name;
             let mut entries = entries
                 .into_iter()
                 .filter(|item| item.get("id").and_then(Value::as_str) != Some(upsert_id.as_str()))
@@ -1247,6 +1311,10 @@ pub(crate) async fn validate_video_ref_mods(
     payload: &mut JsonObject,
 ) -> Result<(), ApiError> {
     let request = sceneworks_core::video_request::VideoRequest::from_payload(payload);
+    // SW-6062: submission and replay refuse an entry the typed parse cannot read, by index.
+    if let Some(message) = request.ref_mod_ids_error {
+        return Err(ApiError::bad_request(message));
+    }
     let selections = request.ref_mod_ids;
     let composition = request.ref_mod_composition;
     // The composition is typed even without RefMods (it may still carry a step curve).
@@ -1296,12 +1364,18 @@ pub(crate) async fn validate_video_ref_mods(
             ));
             pins.push(actual);
         }
-        sceneworks_core::refmod::compose::resolve_ref_mods(
+        let resolved = sceneworks_core::refmod::compose::resolve_ref_mods(
             &checked,
             &geometries,
             composition.as_ref(),
         )
         .map_err(ApiError::bad_request)?;
+        // SW-6062 (E7): the expanded token total (copies included) stays within the shared ceiling.
+        if let Some(message) = sceneworks_core::refmod::compose::ref_mod_token_ceiling_error(
+            resolved.resolution.total_tokens,
+        ) {
+            return Err(ApiError::bad_request(message));
+        }
         Ok(pins)
     })
     .await

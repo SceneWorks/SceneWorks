@@ -58,9 +58,12 @@ impl RefModEngine for WorkerRefModEngine {
         hooks: &RefModExtractHooks<'_>,
     ) -> Result<RefModExtraction, RefModEngineError> {
         // A single extraction is a one-request session: the extractor loads here and is released
-        // when the session drops at the end of this call.
-        self.open_extract_session(&RefModSessionKey::for_request(request))?
-            .extract(request, media, hooks)
+        // at the end of this call — unless the extraction classified a fatal process fault, in
+        // which case the session is forgotten: its destructor must not touch the poisoned device.
+        let mut session = self.open_extract_session(&RefModSessionKey::for_request(request))?;
+        let extracted = session.extract(request, media, hooks);
+        crate::release_or_forget(session);
+        extracted
     }
 
     fn open_extract_session<'a>(
@@ -138,10 +141,22 @@ pub(crate) fn progress_report(
     }
 }
 
-/// A provider failure as a typed engine error; a cancellation stays a cancellation.
+/// A provider failure as a typed engine error; a cancellation stays a cancellation and a fatal
+/// process fault stays a process fault. The fault is classified here, on the extracting thread
+/// ([`crate::classify_engine_error`]): that latches the quarantine process-wide and marks this
+/// thread's device cleanup unsafe, so the session holding the extractor is forgotten rather than
+/// dropped, even when no consumer is left to see the error.
 pub(crate) fn extraction_error(error: gen_core::Error) -> RefModEngineError {
     match error {
         gen_core::Error::Canceled => RefModEngineError::Canceled,
+        poisoned @ gen_core::Error::ProcessPoisoned(_) => {
+            match crate::classify_engine_error("RefMod extraction", poisoned) {
+                crate::WorkerError::ProcessPoisoned(detail) => {
+                    RefModEngineError::ProcessPoisoned(detail)
+                }
+                other => RefModEngineError::Extraction(other.to_string()),
+            }
+        }
         other => RefModEngineError::Extraction(format!("RefMod extraction failed: {other}")),
     }
 }
@@ -174,15 +189,13 @@ pub(crate) fn planned_engine_request(
     Ok((engine_request, plan))
 }
 
-/// The inference extractor, loaded once for every compatible request (SW-6061): a single
-/// creation opens one for its one extraction, a batch keeps one open across its items. Dropping it
-/// releases the extractor and everything it holds on the device.
-///
-/// At the pinned inference revision the `minimax_h3_refmod` extractor maps the H3 video VAE's
-/// encode half inside each `extract` call and drops it before returning
-/// (`MiniMaxH3RefModExtractor::extract` on both backends), so the VAE weights themselves are
-/// re-mapped per request even while the session stays open; a session can only keep them resident
-/// once the extractor does.
+/// One loaded inference extractor shared by compatible requests (SW-6061): a single creation
+/// opens one for its one extraction, a batch keeps one open across its items. The session owns
+/// whatever the extractor keeps loaded between `extract` calls; what that is — the H3 video VAE's
+/// encode half kept resident, or only its snapshot root with the VAE mapped inside each call — is
+/// the pinned extractor's own choice (`MiniMaxH3RefModExtractor` on each backend), not this
+/// session's. Releasing the session releases it, through `release_or_forget`: once the extracting
+/// thread classified a process fault the session is forgotten, never dropped onto the device.
 #[cfg(native_lane)]
 struct NativeExtractSession {
     key: RefModSessionKey,

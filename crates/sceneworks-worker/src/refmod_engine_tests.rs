@@ -233,6 +233,36 @@ fn provider_progress_and_errors_map_onto_the_job() {
     assert!(message.contains("vae/config.json is missing"), "{message}");
 }
 
+/// SW-6062: a typed process fault keeps its class through the RefMod engine, is latched on the
+/// extracting thread, and makes that thread's device cleanup unsafe (the session is forgotten).
+#[test]
+fn a_process_fault_stays_a_process_fault_and_is_latched_where_it_is_classified() {
+    std::thread::spawn(|| {
+        assert!(crate::owner_device_cleanup_allowed());
+        assert_eq!(
+            extraction_error(gen_core::Error::ProcessPoisoned(
+                "sw6062 engine fixture: device lost".to_owned()
+            )),
+            RefModEngineError::ProcessPoisoned("sw6062 engine fixture: device lost".to_owned())
+        );
+        assert!(
+            !crate::owner_device_cleanup_allowed(),
+            "the extracting thread must not drop device state after a fault"
+        );
+        assert_eq!(
+            crate::latched_process_fault().as_deref(),
+            Some("sw6062 engine fixture: device lost")
+        );
+    })
+    .join()
+    .unwrap();
+    assert!(crate::error::test_latched_process_faults()
+        .lock()
+        .unwrap()
+        .iter()
+        .any(|detail| detail == "sw6062 engine fixture: device lost"));
+}
+
 #[test]
 fn the_plan_puts_every_still_on_the_shared_encode_canvas() {
     let planned = planned_encodes(&request(

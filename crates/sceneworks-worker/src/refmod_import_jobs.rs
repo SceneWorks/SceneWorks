@@ -160,6 +160,43 @@ fn refused_transfer(error: &WorkerError) -> Option<RefModImportRefusal> {
     }
 }
 
+/// The immutable commit `revision` names in `repo` (SW-6062): a 40-hex revision is already one;
+/// a branch or tag is resolved through the Hub's revision API, so the files are downloaded from —
+/// and the provenance records — exactly that commit, never a moving branch name.
+async fn resolve_hf_commit(
+    client: &reqwest::Client,
+    settings: &Settings,
+    repo: &str,
+    revision: &str,
+) -> WorkerResult<String> {
+    if revision.len() == 40 && revision.bytes().all(|byte| byte.is_ascii_hexdigit()) {
+        return Ok(revision.to_ascii_lowercase());
+    }
+    let base_url = settings.huggingface_base_url.trim_end_matches('/');
+    let url = format!(
+        "{base_url}/api/models/{}/revision/{}",
+        sceneworks_core::display_util::quote_path(repo),
+        sceneworks_core::display_util::quote_path(revision)
+    );
+    let payload: Value = with_hf_auth(settings, client.get(&url))
+        .await
+        .send()
+        .await?
+        .error_for_status()?
+        .json()
+        .await?;
+    payload
+        .get("sha")
+        .and_then(Value::as_str)
+        .filter(|sha| sha.len() == 40 && sha.bytes().all(|byte| byte.is_ascii_hexdigit()))
+        .map(str::to_ascii_lowercase)
+        .ok_or_else(|| {
+            WorkerError::Engine(format!(
+                "Hugging Face did not resolve {repo}@{revision} to a commit; retry the import"
+            ))
+        })
+}
+
 /// Download one item into `work_dir`; `Ok(Err(refusal))` when the file cannot be a RefMod (absent
 /// from the repo, too large), `Err` for a transfer failure (the job fails and can resume).
 async fn download_item(
@@ -174,18 +211,20 @@ async fn download_item(
             file,
         } => {
             let sidecar = sidecar_path(file);
+            let commit =
+                resolve_hf_commit(context.client, context.settings, repo, revision).await?;
             let snapshot = HuggingFaceSnapshot::resolve(
                 context.client,
                 context.settings,
                 repo,
-                revision,
+                &commit,
                 &[file.clone(), sidecar.clone()],
             )
             .await?;
             let Some(main) = snapshot.files.iter().find(|entry| &entry.path == file) else {
                 return Ok(Err(RefModImportRefusal::new(
                     "not_found",
-                    format!("'{file}' is not a file of {repo}@{revision}."),
+                    format!("'{file}' is not a file of {repo}@{revision} ({commit})."),
                 )));
             };
             if let Some(size) = main.size.filter(|size| *size > REFMOD_MAX_IMPORT_BYTES) {
@@ -221,7 +260,11 @@ async fn download_item(
             let sidecar_path = safe_join(work_dir, &sidecar)?;
             let mut origin = JsonObject::new();
             origin.insert("repo".to_owned(), json!(repo));
-            origin.insert("revision".to_owned(), json!(revision));
+            // The commit the bytes came from; the branch or tag the request named rides beside it.
+            origin.insert("revision".to_owned(), json!(commit));
+            if !commit.eq_ignore_ascii_case(revision) {
+                origin.insert("requestedRevision".to_owned(), json!(revision));
+            }
             origin.insert("file".to_owned(), json!(file));
             Ok(Ok((
                 main_path,
@@ -414,7 +457,14 @@ pub(crate) async fn run_ref_mod_import_job(
         let outcome = match transfer {
             Err(refusal) => ItemOutcome::Refused(refusal),
             Ok((path, sidecar, origin)) => {
-                import_item(&base_dir, item, path, sidecar, origin).await?
+                match import_item(&base_dir, item, path, sidecar, origin).await {
+                    Ok(outcome) => outcome,
+                    // SW-6062: a failed job registers nothing, so nothing it published may stay.
+                    Err(error) => {
+                        discard_all(&base_dir, &published);
+                        return Err(error);
+                    }
+                }
             }
         };
         let mut record = JsonObject::new();
@@ -434,7 +484,7 @@ pub(crate) async fn run_ref_mod_import_job(
             }
         }
         outcomes.push(Value::Object(record));
-        update_job(
+        if let Err(error) = update_job(
             api,
             &job.id,
             progress_payload(
@@ -447,7 +497,11 @@ pub(crate) async fn run_ref_mod_import_job(
                 None,
             ),
         )
-        .await?;
+        .await
+        {
+            discard_all(&base_dir, &published);
+            return Err(error);
+        }
     }
     let _ = tokio::fs::remove_dir_all(&work_root).await;
     if published.is_empty() {
