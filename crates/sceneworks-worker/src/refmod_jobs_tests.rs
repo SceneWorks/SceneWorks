@@ -54,6 +54,10 @@ fn facts() -> RefModArtifactFacts {
 }
 
 impl RefModEngine for FakeEngine {
+    fn ensure_available(&self) -> Result<(), RefModEngineError> {
+        Ok(())
+    }
+
     fn validate_artifact(&self, bytes: &[u8]) -> Result<RefModArtifactFacts, RefModEngineError> {
         if bytes.starts_with(b"RMOD") {
             Ok(facts())
@@ -99,19 +103,33 @@ impl RefModEngine for FakeEngine {
 }
 
 async fn spawn_job_api(cancel_requested: bool) -> (String, Posts) {
-    type ApiState = (Posts, bool);
+    spawn_job_api_with(cancel_requested, false).await
+}
+
+/// `reject_completion`: the API answers a `completed` post with 409, as it does for a job that was
+/// canceled or reclaimed while the worker finished.
+async fn spawn_job_api_with(cancel_requested: bool, reject_completion: bool) -> (String, Posts) {
+    type ApiState = (Posts, bool, bool);
     async fn job_route(
-        State((_, cancel)): State<ApiState>,
+        State((_, cancel, _)): State<ApiState>,
         AxumPath(job_id): AxumPath<String>,
     ) -> Response {
         Json(crate::tests::job_snapshot_json(&job_id, cancel)).into_response()
     }
     async fn progress_route(
-        State((posts, cancel)): State<ApiState>,
+        State((posts, cancel, reject_completion)): State<ApiState>,
         AxumPath(job_id): AxumPath<String>,
         Json(body): Json<Value>,
     ) -> Response {
+        let completing = body["status"] == "completed";
         posts.lock().unwrap().push(body);
+        if reject_completion && completing {
+            return (
+                axum::http::StatusCode::CONFLICT,
+                Json(json!({"detail": "Job is already canceled"})),
+            )
+                .into_response();
+        }
         Json(crate::tests::job_snapshot_json(&job_id, cancel)).into_response()
     }
     async fn heartbeat_route(AxumPath(worker_id): AxumPath<String>) -> Response {
@@ -128,7 +146,7 @@ async fn spawn_job_api(cancel_requested: bool) -> (String, Posts) {
         progress_route,
         heartbeat_route,
     )
-    .with_state((posts.clone(), cancel_requested));
+    .with_state((posts.clone(), cancel_requested, reject_completion));
     let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
     let address = listener.local_addr().unwrap();
     tokio::spawn(async move {
@@ -435,4 +453,79 @@ fn the_payload_contract_is_validated() {
         let error = parse_ref_mod_create_job(&broken).unwrap_err();
         assert!(error.to_string().contains(expected), "{key}: {error}");
     }
+}
+
+/// Settle an already-published artifact through `report_published` against a stub API.
+fn settle(
+    fixture: &Fixture,
+    canceled: bool,
+    reject_completion: bool,
+) -> (WorkerResult<()>, Vec<Value>) {
+    let job = job(&fixture.project_id, &["asset_a"]);
+    let request_job = parse_ref_mod_create_job(&job).unwrap();
+    let engine = FakeEngine {
+        behavior: Behavior::Succeed,
+        seen: Mutex::new(None),
+    };
+    let published = publish_refmod_artifact(
+        &engine,
+        fixture.data.path(),
+        &request_job.ref_mod_id,
+        b"RMOD-latent",
+        &|| false,
+    )
+    .unwrap();
+    let runtime = tokio::runtime::Builder::new_multi_thread()
+        .worker_threads(2)
+        .enable_all()
+        .build()
+        .unwrap();
+    runtime.block_on(async {
+        let (base_url, posts) = spawn_job_api_with(false, reject_completion).await;
+        let mut settings = crate::tests::test_settings("http://127.0.0.1:0".to_owned(), None);
+        settings.data_dir = fixture.data.path().to_path_buf();
+        settings.api_url = base_url;
+        let api = ApiClient::new(&settings);
+        let outcome = report_published(
+            &api,
+            &settings,
+            &job.id,
+            &request_job,
+            json!({}),
+            &published,
+            canceled,
+        )
+        .await;
+        let posts = posts.lock().unwrap().clone();
+        (outcome, posts)
+    })
+}
+
+#[test]
+fn a_cancel_that_raced_the_rename_removes_the_published_artifact() {
+    let fixture = fixture();
+    let (outcome, posts) = settle(&fixture, true, false);
+    assert!(matches!(outcome, Err(WorkerError::Canceled(_))));
+    assert!(posts.iter().any(|post| post["status"] == "canceled"));
+    assert!(!posts.iter().any(|post| post["status"] == "completed"));
+    assert!(!artifact(&fixture).parent().unwrap().exists());
+}
+
+#[test]
+fn a_refused_completion_removes_the_artifact_nothing_will_register() {
+    let fixture = fixture();
+    let (outcome, posts) = settle(&fixture, false, true);
+    assert!(
+        matches!(outcome, Err(WorkerError::Api { status, .. }) if status.as_u16() == 409),
+        "{:?}",
+        outcome.err().map(|error| error.to_string())
+    );
+    assert!(posts.iter().any(|post| post["status"] == "completed"));
+    assert!(!artifact(&fixture).parent().unwrap().exists());
+
+    // An accepted completion keeps it for the registrar.
+    let accepted = self::fixture();
+    let (outcome, _) = settle(&accepted, false, false);
+    outcome.unwrap();
+    assert!(artifact(&accepted).exists());
 }

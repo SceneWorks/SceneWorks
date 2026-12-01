@@ -10,9 +10,11 @@ use crate::contracts::JsonObject;
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
 
-/// Payload-sanity ceiling on RefMods per request. The binding cap is the model's declared
-/// `limits.maxRefMods`.
-pub const MAX_VIDEO_REF_MODS: usize = 8;
+/// Payload-sanity ceiling on RefMods per request, checked before the model is known so an absurd
+/// list is refused before any catalog lookup. It is NOT the admission cap: that is each model's
+/// declared `limits.maxRefMods` ([`ref_mod_limit_error`]), so a model may declare any count up to
+/// this bound without a code change.
+pub const MAX_VIDEO_REF_MODS: usize = 64;
 /// Strength applied when a selection omits it.
 pub const DEFAULT_REF_MOD_STRENGTH: f64 = 1.0;
 /// The RefMod cap a model gets when it declares no `limits.maxRefMods`: zero, so the field is

@@ -124,12 +124,24 @@ export async function change(node, value) {
   await settleServerFeedback();
 }
 async function settleServerFeedback() {
-  // Load the same validator as the hook and let act flush the immediate fixture
-  // response. Routine validation no longer renders a user-facing pending status.
+  // Load the same validator modules the hook loads — `usePortableFeedback` imports
+  // `portableValidation.js`, which in turn imports `portableValidationServer.js` — so neither
+  // dynamic import is still pending, then let act flush the fixture response and the state
+  // updates it schedules. A studio keeps its submit disabled while feedback is pending, so an
+  // unsettled observe would read a transient `disabled` and never click.
   await act(async () => {
     await import("../../portableValidation.js");
+    await import("../../portableValidationServer.js");
   });
+  for (let tick = 0; tick < SETTLE_TICKS; tick += 1) {
+    await act(async () => {
+      await new Promise((resolve) => setTimeout(resolve, 0));
+    });
+  }
 }
+// Each tick drains the microtask queue and one macrotask turn inside act; the validation chain
+// (debounce-free hook → two dynamic imports → fixture server → setState) settles within these.
+const SETTLE_TICKS = 3;
 export function submissionButton(container, studio) {
   return [...container.querySelectorAll("button")].filter((node) => !node.closest("[hidden]"))
     .find((node) => {

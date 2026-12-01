@@ -129,6 +129,10 @@ impl std::error::Error for RefModEngineError {}
 
 /// The inference RefMod implementation, as SceneWorks consumes it.
 pub trait RefModEngine: Send + Sync {
+    /// Whether this build can serve RefMods at all. Submission boundaries ask before queueing, so
+    /// an unlinked engine is refused up front rather than failing a queued job.
+    fn ensure_available(&self) -> Result<(), RefModEngineError>;
+
     /// Validate a complete RefMod safetensors file (tensor `latent`, `refmod_meta`, dtype, rank,
     /// 24 channels, even H/W, finite values, metadata/geometry consistency, resource bounds).
     fn validate_artifact(&self, bytes: &[u8]) -> Result<RefModArtifactFacts, RefModEngineError>;
@@ -156,6 +160,12 @@ const ENGINE_UNAVAILABLE: &str = "RefMod support is not available in this build 
 struct PendingInferenceRefModEngine;
 
 impl RefModEngine for PendingInferenceRefModEngine {
+    fn ensure_available(&self) -> Result<(), RefModEngineError> {
+        Err(RefModEngineError::EngineUnavailable(
+            ENGINE_UNAVAILABLE.to_owned(),
+        ))
+    }
+
     fn validate_artifact(&self, _bytes: &[u8]) -> Result<RefModArtifactFacts, RefModEngineError> {
         Err(RefModEngineError::EngineUnavailable(
             ENGINE_UNAVAILABLE.to_owned(),

@@ -189,6 +189,13 @@ pub(crate) async fn create_job(
             "catalog_analysis jobs must be created through POST /api/v1/catalogs/:catalog_id/analyze",
         ));
     }
+    // SW-6056: the RefMod route resolves and fingerprints the sources, normalizes the recipe and
+    // mints the RefMod id; a raw payload could name an existing RefMod and overwrite it.
+    if matches!(payload.job_type, JobType::RefModCreate) {
+        return Err(ApiError::bad_request(
+            "ref_mod_create jobs must be created through POST /api/v1/projects/:project_id/ref-mods/jobs",
+        ));
+    }
     // A generation job type must be created through its typed route, which resolves the
     // model's merged manifest entry into the payload (and validates the request). This
     // route is the raw queue primitive: it enqueues `job_type` + payload verbatim, so a
@@ -1642,6 +1649,18 @@ async fn validate_and_canonicalize_merged_generation_payload(
             "Retry or duplicate image analysis with its original and CPU worker",
         ));
     }
+    // SW-6056: a RefMod creation replays exactly as the typed route queued it — its sources were
+    // resolved and its recipe normalized there, and its RefMod id is server-owned (a duplicate gets
+    // a fresh one later). A changed copy is a new creation, made through that route.
+    if job.job_type == JobType::RefModCreate {
+        if !payload_changes.is_empty() {
+            return Err(ApiError::bad_request(
+                "Retry or duplicate a RefMod creation as it was queued; to change its images or \
+                 recipe, create a new RefMod in Training Studio → RefMod",
+            ));
+        }
+        crate::refmods::ensure_refmod_engine_available(state)?;
+    }
     let job_type = job.job_type.clone();
     let requested_gpu = requested_gpu_override
         .unwrap_or(&job.requested_gpu)
@@ -1931,6 +1950,9 @@ async fn validate_and_canonicalize_merged_generation_payload(
         // arrays must not be cleaned by VideoRequest's tolerant parser, and a legacy multi-ref row
         // must not bypass today's descriptor gate simply because its stored entry is rebuilt here.
         validate_video_reference_asset_ids_payload(&merged, &model_manifest_entry)?;
+        // SW-6056: a replayed RefMod selection passes the same catalog + artifact check as a fresh
+        // submission (unknown id → 400, unlinked engine → 503) before anything is queued.
+        crate::refmods::validate_video_ref_mods(state, &merged).await?;
         // The portable video validator above checks Veda against the selected recipe and
         // authoritative entry before this replay is stamped and queued.
         crate::generation::ensure_video_model_available_on_platform(

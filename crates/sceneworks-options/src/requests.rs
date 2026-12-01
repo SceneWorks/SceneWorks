@@ -1655,7 +1655,7 @@ pub(crate) const SPECS: &[OptionSpec] = &[
         "Conditioning::RefModLatent",
     )
     .limits(&[
-        "crates/sceneworks-options/src/ref_mods.rs: at most 8 unique nonblank ids; strength 0..=1 (default 1.0)",
+        "crates/sceneworks-options/src/ref_mods.rs: unique nonblank ids (payload-sanity ceiling 64); strength 0..=1 (default 1.0)",
         "crates/sceneworks-options/src/ref_mods.rs: limits.maxRefMods (default 0); apps/rust-api/src/refmods.rs: catalog id + artifact validation",
     ])
     .applies(Predicate::Modality("video"))

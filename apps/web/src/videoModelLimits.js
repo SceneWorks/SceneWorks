@@ -63,22 +63,31 @@ export const DEFAULT_REF_MOD_STRENGTH = 1;
 
 /**
  * Canonical `refModIds` selections ([{ id, strength }]) from saved/replayed state: drops entries
- * without an id, de-duplicates by id (first wins) and clamps strength into 0..1 (default 1), so a
+ * without an id, de-duplicates by id (first wins), clamps strength into 0..1 (default 1 when absent
+ * or not a number) and keeps at most `cap` (the model's `limits.maxRefMods` when known), so a
  * restored draft or recipe can never submit a selection the server's shared rule refuses.
  */
-export function normalizeRefModSelections(value) {
+export function normalizeRefModSelections(value, cap = Infinity) {
   if (!Array.isArray(value)) return [];
   const seen = new Set();
   const out = [];
   for (const entry of value) {
+    if (out.length >= cap) break;
     const id = typeof entry?.id === "string" ? entry.id.trim() : "";
     if (!id || seen.has(id)) continue;
     seen.add(id);
-    const raw = Number(entry.strength);
+    // Only a real number is a strength: `null`, `""` and booleans would coerce to 0 and silently
+    // disable a RefMod the record meant at full strength.
+    const raw = typeof entry.strength === "number" ? entry.strength : Number.NaN;
     const strength = Number.isFinite(raw) ? Math.min(1, Math.max(0, raw)) : DEFAULT_REF_MOD_STRENGTH;
     out.push({ id, strength });
   }
   return out;
+}
+
+/** `limits.maxRefMods` for a model entry (0 when undeclared). */
+export function maxRefModsForModel(model) {
+  return referenceCaps(model).refMods;
 }
 
 /**

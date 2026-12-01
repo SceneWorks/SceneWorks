@@ -17,6 +17,7 @@ import {
   DEFAULT_MAX_SOURCE_CLIP_ASSETS,
   formatDurationOption,
   formatDurationSeconds,
+  maxRefModsForModel,
   minStepsForModel,
   normalizeRefModSelections,
   referenceCaps,
@@ -157,6 +158,8 @@ describe("RefMod caps and selections", () => {
         { id: "refmod_b" },
         { id: "refmod_c", strength: 7 },
         { id: "refmod_d", strength: -1 },
+        { id: "refmod_e", strength: null },
+        { id: "refmod_f", strength: "0.3" },
         { id: "" },
         null,
       ]),
@@ -165,6 +168,18 @@ describe("RefMod caps and selections", () => {
       { id: "refmod_b", strength: 1 },
       { id: "refmod_c", strength: 1 },
       { id: "refmod_d", strength: 0 },
+      // A null or non-numeric strength is absent, not zero.
+      { id: "refmod_e", strength: 1 },
+      { id: "refmod_f", strength: 1 },
     ]);
+  });
+
+  it("keeps at most the model's declared cap when restoring", () => {
+    const many = Array.from({ length: 10 }, (_, index) => ({ id: `refmod_${index}`, strength: 1 }));
+    expect(normalizeRefModSelections(many, maxRefModsForModel(minimaxH3Ref))).toHaveLength(
+      minimaxH3Ref.limits.maxRefMods,
+    );
+    expect(normalizeRefModSelections(many, maxRefModsForModel(minimaxH3))).toEqual([]);
+    expect(normalizeRefModSelections(many)).toHaveLength(10);
   });
 });

@@ -631,6 +631,7 @@ export function VideoStudio() {
   setReferenceAssetIds,
   setSourceClipAssetIds,
   setRefModSelections,
+  videoModels,
   personTracks,
   setPersonTrackId,
   selectedModel,
@@ -959,6 +960,10 @@ export function VideoStudio() {
   // Reference to Video — the same model-fact gate as the audio references above.
   const showRefMods = mode === "reference_to_video" && refCaps.refMods > 0;
   const outgoingRefModIds = showRefMods ? refModSelections : [];
+  const refModBlockMessage =
+    outgoingRefModIds.length > refCaps.refMods
+      ? `${selectedModel?.name ?? "This model"} takes up to ${refCaps.refMods} RefMods — remove ${outgoingRefModIds.length - refCaps.refMods}.`
+      : null;
   const hasInputs =
     mode === "text_to_video" ||
     (mode === "image_to_video" && (sourceAssetId || (acceptsLastOnly && lastFrameAssetId))) ||
@@ -1077,6 +1082,7 @@ export function VideoStudio() {
       executionTierBlockMessage,
       vedaBlockMessage,
       lossyAttentionBlockMessage,
+      refModBlockMessage,
       modelName: selectedModel?.name,
       presetMissing: presetValidationResult.missing,
       presetIncompatible: presetValidationResult.incompatible,
@@ -1094,6 +1100,7 @@ export function VideoStudio() {
       executionTierBlockMessage,
       vedaBlockMessage,
       lossyAttentionBlockMessage,
+      refModBlockMessage,
       selectedModel,
       presetValidationResult,
       selectedLoraValidationResult,

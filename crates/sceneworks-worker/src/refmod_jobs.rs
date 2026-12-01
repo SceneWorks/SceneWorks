@@ -9,15 +9,17 @@
 //! the payload, so a retried job re-publishes the same RefMod in place.
 
 use crate::{
-    heartbeat, heartbeat_while_blocking, progress_payload, run_blocking_with_heartbeat_keeping_ok,
-    update_job, ApiClient, Settings, WorkerError, WorkerResult,
+    heartbeat, heartbeat_while_blocking, mark_job_canceled, progress_payload,
+    run_blocking_with_heartbeat_keeping_ok, update_job, ApiClient, Settings, WorkerError,
+    WorkerResult,
 };
 use sceneworks_core::contracts::{JobSnapshot, JobStatus, JsonObject, ProgressStage, WorkerStatus};
 use sceneworks_core::project_store::ProjectStore;
 use sceneworks_core::refmod::{
-    asset_is_refmod_image, publish_refmod_artifact, source_image_geometry, validate_refmod_id,
-    PublishedRefModArtifact, RefModEngine, RefModEngineError, RefModExtractHooks,
-    RefModExtractRequest, RefModExtractSource, RefModPublishError, RefModRecipe, RefModVaeIdentity,
+    asset_is_refmod_image, discard_refmod_artifact, publish_refmod_artifact, source_image_geometry,
+    validate_refmod_id, PublishedRefModArtifact, RefModEngine, RefModEngineError,
+    RefModExtractHooks, RefModExtractRequest, RefModExtractSource, RefModPublishError,
+    RefModRecipe, RefModVaeIdentity,
 };
 use serde_json::{json, Value};
 use std::path::Path;
@@ -344,8 +346,10 @@ async fn run_ref_mod_create_job_with(
             )
         })
     };
-    // `keeping_ok`: once the artifact is renamed into place the task returns Ok, and a cancel that
-    // raced that last checkpoint must not discard a published RefMod no job owns.
+    // `keeping_ok` hands back a task that passed its last cancel checkpoint and published, so the
+    // published artifact is never left behind unowned: a cancel that raced the rename is honored
+    // below by removing that artifact before the job ends canceled.
+    let cancel_requested = cancel.clone();
     let published = run_blocking_with_heartbeat_keeping_ok(
         api,
         settings,
@@ -370,10 +374,39 @@ async fn run_ref_mod_create_job_with(
         }
     };
 
-    let result = ref_mod_completion_result(&request_job, provenance, &published);
-    update_job(
+    report_published(
         api,
+        settings,
         &job.id,
+        &request_job,
+        provenance,
+        &published,
+        cancel_requested.is_cancelled(),
+    )
+    .await
+}
+
+/// Settle a published artifact: a cancel that raced the rename removes it and ends the job
+/// canceled; otherwise the job completes with the registrar's result, and a completion the API
+/// refuses removes the artifact nothing will ever register.
+pub(crate) async fn report_published(
+    api: &ApiClient,
+    settings: &Settings,
+    job_id: &str,
+    request_job: &RefModCreateJob,
+    provenance: Value,
+    published: &PublishedRefModArtifact,
+    canceled: bool,
+) -> WorkerResult<()> {
+    if canceled {
+        discard_published(settings, &request_job.ref_mod_id);
+        mark_job_canceled(api, job_id, CANCEL_MESSAGE).await?;
+        return Err(WorkerError::Canceled(CANCEL_MESSAGE.to_owned()));
+    }
+    let result = ref_mod_completion_result(request_job, provenance, published);
+    let completed = update_job(
+        api,
+        job_id,
         progress_payload(
             JobStatus::Completed,
             ProgressStage::Completed,
@@ -384,8 +417,33 @@ async fn run_ref_mod_create_job_with(
             None,
         ),
     )
-    .await?;
+    .await;
+    if let Err(error) = completed {
+        // The API refused the completion (the job was canceled or reclaimed meanwhile), so nothing
+        // will ever register this artifact: remove it rather than orphan it. A transport failure
+        // may still have been accepted, so its artifact stays for the registrar or the sweep.
+        if completion_was_refused(&error) {
+            discard_published(settings, &request_job.ref_mod_id);
+        }
+        return Err(error);
+    }
     Ok(())
+}
+
+/// Whether the API answered and refused a progress post (as opposed to an unknown outcome).
+fn completion_was_refused(error: &WorkerError) -> bool {
+    matches!(error, WorkerError::Api { status, .. } if status.is_client_error())
+}
+
+fn discard_published(settings: &Settings, ref_mod_id: &str) {
+    if let Err(error) = discard_refmod_artifact(&settings.data_dir, ref_mod_id) {
+        tracing::warn!(
+            event = "refmod_discard_failed",
+            ref_mod_id,
+            detail = %error,
+            "could not remove an unowned RefMod artifact; the startup sweep reclaims it"
+        );
+    }
 }
 
 #[cfg(test)]

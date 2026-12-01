@@ -3244,6 +3244,29 @@ fn video_preflight_refuses_a_clip_past_the_models_declared_hard_max_duration() {
 /// clip that ignored the reference (the epic-1788 class). The API gate covers what it enqueues; a
 /// job replayed from a pre-sc-17160 row, or produced by any future non-HTTP path, reaches the
 /// engine through here.
+/// SW-6056 B1: a RefMod selection reaches the worker typed and intact, and — until B2 maps it to
+/// engine conditioning — is refused before any load rather than silently rendered without.
+#[test]
+fn video_preflight_refuses_ref_mods_until_their_conditioning_is_wired() {
+    let with_ref_mods = request(json!({
+        "projectId": "p", "model": "minimax_h3_ref", "mode": "reference_to_video", "prompt": "p",
+        "refModIds": [{"id": "refmod_a", "strength": 0.5}],
+    }));
+    assert_eq!(with_ref_mods.ref_mod_ids.len(), 1);
+    assert_eq!(with_ref_mods.ref_mod_ids[0].id, "refmod_a");
+    assert!((with_ref_mods.ref_mod_ids[0].strength - 0.5).abs() < 1e-9);
+    let Err(WorkerError::InvalidPayload(message)) = video_preflight(&with_ref_mods) else {
+        panic!("RefMods must be refused, never ignored, until their conditioning is wired");
+    };
+    assert!(message.contains("cannot apply RefMods yet"), "{message}");
+    assert!(message.contains("minimax_h3_ref"), "{message}");
+    let without = request(json!({
+        "projectId": "p", "model": "minimax_h3_ref", "mode": "reference_to_video", "prompt": "p",
+        "referenceAssetIds": ["img"], "refModIds": [],
+    }));
+    assert!(refuse_unwired_ref_mods(&without).is_ok());
+}
+
 #[test]
 fn video_preflight_refuses_reference_media_past_what_the_model_declares() {
     // An already-shipped model declares none of the four keys, so it keeps 8 / 8 / 0 — and a

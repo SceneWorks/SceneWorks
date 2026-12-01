@@ -189,12 +189,25 @@ describe("Training Studio RefMod panel (SW-6056)", () => {
       payload: { recipe: { name: "Bo" } }, result: {},
     };
     const other = { id: "job_lora", type: "lora_train", status: "running", projectId: "project_1", payload: {} };
-    const context = baseContext({ jobs: [running, failed, other] });
+    const saved = {
+      id: "job_ok", type: "ref_mod_create", status: "completed", projectId: "project_1", progress: 1,
+      payload: { recipe: { name: "Saved" } }, result: { refModRegistered: true, refModId: "refmod_ok" },
+    };
+    const unregistered = {
+      id: "job_unreg", type: "ref_mod_create", status: "completed", projectId: "project_1", progress: 1,
+      payload: { recipe: { name: "Cy" } },
+      result: { refModRegistered: false, refModRegistrationError: "RefMod artifact /x is missing" },
+    };
+    const context = baseContext({ jobs: [running, failed, other, saved, unregistered] });
     await render(context);
     const jobs = container.querySelector('[aria-label="RefMod jobs"]');
     expect(jobs.textContent).toContain("Create RefMod — Ada");
     expect(jobs.textContent).toContain("Create RefMod — Bo");
     expect(jobs.textContent).not.toContain("job_lora");
+    // A registered completion lives in the catalog, not the job list; an unregistered one is shown.
+    expect(jobs.textContent).not.toContain("Create RefMod — Saved");
+    expect(jobs.textContent).toContain("Create RefMod — Cy");
+    expect(jobs.querySelector('[role="alert"]').textContent).toContain("RefMod artifact /x is missing");
 
     await click([...jobs.querySelectorAll("button")].find((b) => b.textContent === "Cancel"));
     expect(context.jobAction).toHaveBeenCalledWith(running, "cancel");

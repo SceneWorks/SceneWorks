@@ -22,8 +22,9 @@ pub use engine::{
     RefModExtractRequest, RefModExtractSource, RefModExtraction, RefModKind, RefModVaeIdentity,
 };
 pub use publish::{
-    discard_refmod_artifact, load_refmod_artifact, publish_refmod_artifact, LoadedRefModArtifact,
-    PublishedRefModArtifact, RefModPublishError,
+    discard_refmod_artifact, load_refmod_artifact, publish_refmod_artifact, purge_refmod_tombstone,
+    restore_refmod_tombstone, sweep_refmod_artifacts, tombstone_refmod_artifact,
+    LoadedRefModArtifact, PublishedRefModArtifact, RefModPublishError, RefModSweepReport,
 };
 /// The request-side rules (selection shape, strength range, `limits.maxRefMods`) are shared with
 /// the browser/MCP validation in `sceneworks-options`.

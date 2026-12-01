@@ -620,7 +620,24 @@ fn video_preflight(request: &VideoRequest) -> WorkerResult<()> {
     ) {
         return Err(WorkerError::InvalidPayload(message));
     }
-    Ok(())
+    refuse_unwired_ref_mods(request)
+}
+
+/// SW-6056 B1: saved RefMods reach the worker typed (`request.ref_mod_ids`) but no engine path maps
+/// them to RefMod latent conditioning yet — that mapping is SW-6056 B2. Fail closed rather than
+/// render without the conditioning the request asked for (an unconditioned render is invisible in
+/// the output). B2 replaces this refusal with the H3 conditioning mapping.
+pub(crate) fn refuse_unwired_ref_mods(request: &VideoRequest) -> WorkerResult<()> {
+    if request.ref_mod_ids.is_empty() {
+        return Ok(());
+    }
+    Err(WorkerError::InvalidPayload(format!(
+        "This worker cannot apply RefMods yet: {} RefMod(s) were requested for {}, but the \
+         MiniMax-H3 RefMod conditioning is not available in this build. Remove refModIds to \
+         render without them, or update SceneWorks to a build with RefMod support.",
+        request.ref_mod_ids.len(),
+        request.model
+    )))
 }
 
 /// Dispatch handler for `JobType::VideoGenerate`: generate, encode, and stream a

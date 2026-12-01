@@ -8,12 +8,13 @@
 
 use super::*;
 use sceneworks_core::refmod::{
-    asset_is_refmod_image, discard_refmod_artifact, load_refmod_artifact, new_refmod_id,
-    preview_refmod_tokens, refmod_artifact_file_name, refmod_artifact_path,
-    refmod_artifact_relative_path, refmod_vae_identity_from_manifest_entry, source_image_geometry,
-    validate_refmod_id, RefModEngine, RefModEngineError, RefModPublishError, RefModRecipe,
-    RefModSourceGeometry, RefModTokenPreview, REFMOD_MANIFEST_FIELD, REFMOD_MANIFEST_FILE,
-    REFMOD_MAX_SOURCE_ASSETS, REFMOD_MODEL_ID,
+    asset_is_refmod_image, load_refmod_artifact, new_refmod_id, preview_refmod_tokens,
+    purge_refmod_tombstone, refmod_artifact_file_name, refmod_artifact_path,
+    refmod_artifact_relative_path, refmod_vae_identity_from_manifest_entry,
+    restore_refmod_tombstone, source_image_geometry, tombstone_refmod_artifact, validate_refmod_id,
+    RefModEngine, RefModEngineError, RefModPublishError, RefModRecipe, RefModSourceGeometry,
+    RefModTokenPreview, REFMOD_MANIFEST_FIELD, REFMOD_MANIFEST_FILE, REFMOD_MAX_SOURCE_ASSETS,
+    REFMOD_MODEL_ID,
 };
 
 /// `POST /api/v1/projects/:project_id/ref-mods/jobs` body.
@@ -141,22 +142,123 @@ pub(crate) async fn delete_ref_mod(
     Path(ref_mod_id): Path<String>,
 ) -> Result<StatusCode, ApiError> {
     validate_refmod_id(&ref_mod_id).map_err(refmod_error)?;
+    // Files first, as a reversible step: move the directory to a tombstone, drop the catalog
+    // entry, then purge the tombstone. A failure before the entry is gone restores the directory;
+    // a failure after it leaves only a tombstone the sweep reclaims. Never an entry without a file.
+    let data_dir = state.settings.data_dir.clone();
+    let tombstone = blocking({
+        let data_dir = data_dir.clone();
+        let id = ref_mod_id.clone();
+        move || tombstone_refmod_artifact(&data_dir, &id)
+    })
+    .await?;
     let removed = crate::manifest::remove_catalog_manifest_entry(
         &state,
         &refmod_manifest_path(&state),
         REFMOD_MANIFEST_FIELD,
         &ref_mod_id,
     )
-    .await?;
-    if removed.is_none() {
-        return Err(not_found(format!("RefMod not found: {ref_mod_id}")));
+    .await;
+    let restore = |tombstone: Option<PathBuf>| {
+        let data_dir = data_dir.clone();
+        let id = ref_mod_id.clone();
+        async move {
+            if let Some(tombstone) = tombstone {
+                blocking(move || restore_refmod_tombstone(&data_dir, &id, &tombstone)).await?;
+            }
+            Ok::<(), ApiError>(())
+        }
+    };
+    match removed {
+        Err(error) => {
+            restore(tombstone).await?;
+            Err(error)
+        }
+        Ok(None) => {
+            restore(tombstone).await?;
+            Err(not_found(format!("RefMod not found: {ref_mod_id}")))
+        }
+        Ok(Some(_)) => {
+            if let Some(tombstone) = tombstone {
+                if let Err(error) = blocking(move || purge_refmod_tombstone(&tombstone)).await {
+                    // The entry is gone; a leftover tombstone is reclaimed by the startup sweep.
+                    tracing::warn!(
+                        event = "refmod_tombstone_purge_failed",
+                        detail = %error.detail,
+                        "deleted RefMod left a tombstone for the sweep"
+                    );
+                }
+            }
+            Ok(StatusCode::NO_CONTENT)
+        }
     }
-    let data_dir = state.settings.data_dir.clone();
-    tokio::task::spawn_blocking(move || discard_refmod_artifact(&data_dir, &ref_mod_id))
+}
+
+/// Run a RefMod filesystem step off the async executor, mapping its errors to API errors.
+async fn blocking<T: Send + 'static>(
+    step: impl FnOnce() -> Result<T, RefModPublishError> + Send + 'static,
+) -> Result<T, ApiError> {
+    tokio::task::spawn_blocking(step)
         .await
         .map_err(|error| ApiError::internal(error.to_string()))?
-        .map_err(|error| ApiError::internal(error.to_string()))?;
-    Ok(StatusCode::NO_CONTENT)
+        .map_err(|error| match error {
+            RefModPublishError::InvalidId(error) => refmod_error(error),
+            other => ApiError::internal(other.to_string()),
+        })
+}
+
+/// Refuse a RefMod submission when this build links no RefMod engine — before anything is queued.
+pub(crate) fn ensure_refmod_engine_available(state: &AppState) -> Result<(), ApiError> {
+    refmod_engine(state).ensure_available().map_err(|error| {
+        ApiError::service_unavailable("refmod_engine_unavailable", error.to_string())
+    })
+}
+
+/// Leftovers older than this are reclaimable; anything younger may belong to an in-flight publish.
+pub(crate) const REFMOD_SWEEP_MIN_AGE: std::time::Duration = std::time::Duration::from_secs(3600);
+
+/// Reclaim stale `.refmod-*.partial` temporaries, delete tombstones and published directories that
+/// no catalog entry and no queued/running/completed `ref_mod_create` job owns. Run once at
+/// startup; a failure is logged and never fatal.
+pub(crate) async fn sweep_refmod_artifacts_once(
+    state: &AppState,
+    min_age: std::time::Duration,
+) -> Result<sceneworks_core::refmod::RefModSweepReport, ApiError> {
+    let catalog_ids = refmod_catalog(state)
+        .await?
+        .iter()
+        .filter_map(|entry| entry.get("id").and_then(Value::as_str).map(str::to_owned))
+        .collect::<std::collections::HashSet<_>>();
+    let jobs = store_call(state.clone(), |store, _timeout| {
+        store.list_jobs(None, None, sceneworks_core::jobs_store::MAX_LISTED_JOBS)
+    })
+    .await?;
+    let owned_ids = jobs
+        .iter()
+        .filter(|job| matches!(job.job_type, JobType::RefModCreate))
+        .filter(|job| {
+            !matches!(
+                job.status,
+                JobStatus::Failed | JobStatus::Canceled | JobStatus::Interrupted
+            )
+        })
+        .filter_map(|job| {
+            job.payload
+                .get("refModId")
+                .and_then(Value::as_str)
+                .map(str::to_owned)
+        })
+        .collect::<std::collections::HashSet<_>>();
+    let data_dir = state.settings.data_dir.clone();
+    blocking(move || {
+        sceneworks_core::refmod::sweep_refmod_artifacts(
+            &data_dir,
+            &catalog_ids,
+            &owned_ids,
+            min_age,
+        )
+    })
+    .await
 }
 
 /// The ordered, validated source asset ids plus each image's geometry. Every asset must be a
@@ -243,6 +345,7 @@ pub(crate) async fn create_ref_mod_job(
     ApiJson(request): ApiJson<RefModJobRequest>,
 ) -> Result<(StatusCode, Json<JobSnapshot>), ApiError> {
     let recipe = request.recipe.normalized().map_err(refmod_error)?;
+    ensure_refmod_engine_available(&state)?;
     let (source_asset_ids, geometries) =
         resolve_refmod_sources(&state, &project_id, &request.source_asset_ids).await?;
     let preview = preview_refmod_tokens(&geometries, &recipe).map_err(refmod_error)?;

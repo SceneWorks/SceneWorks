@@ -1,6 +1,109 @@
 use super::*;
 use serde_json::json;
+use std::collections::HashSet;
 use std::sync::atomic::{AtomicBool, Ordering};
+use std::time::Duration;
+
+#[cfg(unix)]
+#[test]
+fn symlinked_refmod_directories_are_never_written_through() {
+    let data = tempfile::tempdir().unwrap();
+    let elsewhere = tempfile::tempdir().unwrap();
+    // A symlinked `<data>/refmods` root.
+    std::os::unix::fs::symlink(elsewhere.path(), data.path().join("refmods")).unwrap();
+    let error =
+        publish_refmod_artifact(&FakeEngine, data.path(), "refmod_link", b"RMOD", &|| false)
+            .unwrap_err();
+    assert!(
+        matches!(error, RefModPublishError::UnsafePath(_)),
+        "{error}"
+    );
+    assert!(error.to_string().contains("symbolic link"));
+    assert_eq!(std::fs::read_dir(elsewhere.path()).unwrap().count(), 0);
+    assert!(discard_refmod_artifact(data.path(), "refmod_link").is_err());
+
+    // A symlinked `<data>/refmods/<id>` directory.
+    let data = tempfile::tempdir().unwrap();
+    std::fs::create_dir_all(data.path().join("refmods")).unwrap();
+    std::os::unix::fs::symlink(elsewhere.path(), data.path().join("refmods/refmod_link")).unwrap();
+    assert!(matches!(
+        publish_refmod_artifact(&FakeEngine, data.path(), "refmod_link", b"RMOD", &|| false),
+        Err(RefModPublishError::UnsafePath(_))
+    ));
+    assert!(matches!(
+        tombstone_refmod_artifact(data.path(), "refmod_link"),
+        Err(RefModPublishError::UnsafePath(_))
+    ));
+    assert!(matches!(
+        load_refmod_artifact(&FakeEngine, data.path(), "refmod_link"),
+        Err(RefModPublishError::UnsafePath(_))
+    ));
+    assert_eq!(std::fs::read_dir(elsewhere.path()).unwrap().count(), 0);
+}
+
+#[test]
+fn a_tombstoned_delete_can_be_restored_or_purged() {
+    let data = tempfile::tempdir().unwrap();
+    let id = "refmod_tomb";
+    publish_refmod_artifact(&FakeEngine, data.path(), id, b"RMOD", &|| false).unwrap();
+    let tombstone = tombstone_refmod_artifact(data.path(), id).unwrap().unwrap();
+    assert!(!refmod_artifact_dir(data.path(), id).unwrap().exists());
+    restore_refmod_tombstone(data.path(), id, &tombstone).unwrap();
+    assert_eq!(
+        std::fs::read(refmod_artifact_path(data.path(), id).unwrap()).unwrap(),
+        b"RMOD"
+    );
+    let tombstone = tombstone_refmod_artifact(data.path(), id).unwrap().unwrap();
+    purge_refmod_tombstone(&tombstone).unwrap();
+    assert!(!tombstone.exists());
+    assert_eq!(tombstone_refmod_artifact(data.path(), id).unwrap(), None);
+}
+
+#[test]
+fn the_sweep_reclaims_only_unowned_stale_leftovers() {
+    let data = tempfile::tempdir().unwrap();
+    let root = data.path().join("refmods");
+    for id in ["refmod_catalogued", "refmod_owned", "refmod_orphan"] {
+        publish_refmod_artifact(&FakeEngine, data.path(), id, b"RMOD", &|| false).unwrap();
+    }
+    std::fs::write(root.join("refmod_catalogued/.refmod-abc.partial"), b"x").unwrap();
+    std::fs::create_dir_all(root.join(".deleting-refmod_gone-1")).unwrap();
+    std::fs::create_dir_all(root.join("not_a_refmod")).unwrap();
+    let catalog: HashSet<String> = ["refmod_catalogued".to_owned()].into();
+    let owned: HashSet<String> = ["refmod_owned".to_owned()].into();
+
+    // Fresh leftovers are left alone (an in-flight publish may own them).
+    let report =
+        sweep_refmod_artifacts(data.path(), &catalog, &owned, Duration::from_secs(3600)).unwrap();
+    assert_eq!(report, RefModSweepReport::default());
+
+    let report = sweep_refmod_artifacts(data.path(), &catalog, &owned, Duration::ZERO).unwrap();
+    assert_eq!(
+        report,
+        RefModSweepReport {
+            partial_files: 1,
+            tombstones: 1,
+            orphan_dirs: 1
+        }
+    );
+    assert!(root
+        .join("refmod_catalogued/refmod_catalogued.safetensors")
+        .exists());
+    assert!(!root.join("refmod_catalogued/.refmod-abc.partial").exists());
+    assert!(root.join("refmod_owned").exists());
+    assert!(!root.join("refmod_orphan").exists());
+    assert!(!root.join(".deleting-refmod_gone-1").exists());
+    assert!(
+        root.join("not_a_refmod").exists(),
+        "non-RefMod entries are never touched"
+    );
+    // An absent root is an empty sweep.
+    let empty = tempfile::tempdir().unwrap();
+    assert_eq!(
+        sweep_refmod_artifacts(empty.path(), &catalog, &owned, Duration::ZERO).unwrap(),
+        RefModSweepReport::default()
+    );
+}
 
 /// A fake engine standing in for the inference validator: accepts bytes starting with `RMOD`.
 struct FakeEngine;
@@ -19,6 +122,10 @@ fn fake_facts() -> RefModArtifactFacts {
 }
 
 impl RefModEngine for FakeEngine {
+    fn ensure_available(&self) -> Result<(), RefModEngineError> {
+        Ok(())
+    }
+
     fn validate_artifact(&self, bytes: &[u8]) -> Result<RefModArtifactFacts, RefModEngineError> {
         if bytes.starts_with(b"RMOD") {
             Ok(fake_facts())

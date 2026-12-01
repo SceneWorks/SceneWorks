@@ -21,6 +21,10 @@ fn png_16x8() -> Vec<u8> {
 struct FakeValidator;
 
 impl RefModEngine for FakeValidator {
+    fn ensure_available(&self) -> Result<(), RefModEngineError> {
+        Ok(())
+    }
+
     fn validate_artifact(&self, bytes: &[u8]) -> Result<RefModArtifactFacts, RefModEngineError> {
         if bytes.starts_with(b"RMOD") {
             Ok(RefModArtifactFacts {
@@ -69,6 +73,9 @@ async fn fixture() -> Fixture {
     )
     .expect("builtin manifests seed");
     let (app, state) = create_app_with_state(settings).expect("app creates");
+    // The fake validator stands in for the inference engine B2 links; tests that exercise the
+    // unlinked build clear it.
+    *state.test_hooks.refmod_engine_override.lock() = Some(Arc::new(FakeValidator));
     *state
         .test_hooks
         .model_size_estimate_disabled_override
@@ -312,12 +319,12 @@ async fn cancel_retry_and_duplicate_ride_the_shared_job_infrastructure() {
     assert_eq!(retried["status"], "queued");
     assert_eq!(retried["payload"]["refModId"], ref_mod_id.as_str());
 
-    // Duplicate builds a NEW RefMod, even if the caller names the old id.
+    // Duplicate builds a NEW RefMod (a server-minted id; caller changes are refused elsewhere).
     let (status, duplicate) = request(
         fixture.app.clone(),
         "POST",
         &format!("/api/v1/jobs/{job_id}/duplicate"),
-        json!({"payloadChanges": {"refModId": ref_mod_id}}),
+        json!({"payloadChanges": {}}),
     )
     .await;
     assert_eq!(status, StatusCode::CREATED, "{duplicate}");
@@ -504,7 +511,6 @@ async fn submit_video(fixture: &Fixture, model: &str, ref_mods: Value) -> (Statu
 #[tokio::test]
 async fn video_submission_carries_ref_mods_and_rejects_unknown_or_invalid_ones() {
     let fixture = fixture().await;
-    *fixture.state.test_hooks.refmod_engine_override.lock() = Some(Arc::new(FakeValidator));
     let good = registered_ref_mod(&fixture, b"RMOD-latent").await;
     let bad = registered_ref_mod(&fixture, b"garbage").await;
 
@@ -569,12 +575,8 @@ async fn video_submission_carries_ref_mods_and_rejects_unknown_or_invalid_ones()
 #[tokio::test]
 async fn without_a_linked_engine_ref_mod_submission_is_refused_before_execution() {
     let fixture = fixture().await;
-    let ref_mod_id = {
-        *fixture.state.test_hooks.refmod_engine_override.lock() = Some(Arc::new(FakeValidator));
-        let id = registered_ref_mod(&fixture, b"RMOD-latent").await;
-        *fixture.state.test_hooks.refmod_engine_override.lock() = None;
-        id
-    };
+    let ref_mod_id = registered_ref_mod(&fixture, b"RMOD-latent").await;
+    *fixture.state.test_hooks.refmod_engine_override.lock() = None;
     let (status, error) =
         submit_video(&fixture, "minimax_h3_ref", json!([{"id": ref_mod_id}])).await;
     assert_eq!(status, StatusCode::SERVICE_UNAVAILABLE, "{error}");
@@ -588,4 +590,234 @@ async fn without_a_linked_engine_ref_mod_submission_is_refused_before_execution(
             .any(|job| job["type"] == "video_generate"),
         "nothing was queued"
     );
+}
+
+#[tokio::test]
+async fn ref_mod_creation_is_refused_up_front_without_a_linked_engine() {
+    let fixture = fixture().await;
+    *fixture.state.test_hooks.refmod_engine_override.lock() = None;
+    let (status, error) = create_job(
+        &fixture,
+        json!({"sourceAssetIds": ["img_a"], "recipe": {"name": "Ada"}}),
+    )
+    .await;
+    assert_eq!(status, StatusCode::SERVICE_UNAVAILABLE, "{error}");
+    assert_eq!(error["code"], "refmod_engine_unavailable");
+    let (_, jobs) = request(fixture.app.clone(), "GET", "/api/v1/jobs", Value::Null).await;
+    assert!(!jobs.to_string().contains("ref_mod_create"));
+}
+
+#[tokio::test]
+async fn the_raw_queue_route_refuses_ref_mod_create() {
+    let fixture = fixture().await;
+    let (status, error) = request(
+        fixture.app.clone(),
+        "POST",
+        "/api/v1/jobs",
+        json!({
+            "type": "ref_mod_create",
+            "projectId": fixture.project_id,
+            "requestedGpu": "auto",
+            "payload": {"refModId": "refmod_existing", "sourceAssetIds": ["img_a"]}
+        }),
+    )
+    .await;
+    assert_eq!(status, StatusCode::BAD_REQUEST, "{error}");
+    assert!(error["detail"].as_str().unwrap().contains("/ref-mods/jobs"));
+}
+
+#[tokio::test]
+async fn ref_mod_create_replays_refuse_payload_changes_and_an_unlinked_engine() {
+    let fixture = fixture().await;
+    let (_, job) = create_job(
+        &fixture,
+        json!({"sourceAssetIds": ["img_a"], "recipe": {"name": "Ada"}}),
+    )
+    .await;
+    let job_id = job["id"].as_str().unwrap().to_owned();
+    request(
+        fixture.app.clone(),
+        "POST",
+        &format!("/api/v1/jobs/{job_id}/cancel"),
+        Value::Null,
+    )
+    .await;
+    for action in ["retry", "duplicate"] {
+        for changes in [
+            json!({"refModId": "refmod_victim"}),
+            json!({"sourceAssetIds": ["img_b"]}),
+            json!({"recipe": {"name": "Other"}}),
+        ] {
+            let (status, error) = request(
+                fixture.app.clone(),
+                "POST",
+                &format!("/api/v1/jobs/{job_id}/{action}"),
+                json!({"payloadChanges": changes}),
+            )
+            .await;
+            assert_eq!(
+                status,
+                StatusCode::BAD_REQUEST,
+                "{action} {changes}: {error}"
+            );
+            assert!(error["detail"]
+                .as_str()
+                .unwrap()
+                .contains("as it was queued"));
+        }
+    }
+    *fixture.state.test_hooks.refmod_engine_override.lock() = None;
+    for action in ["retry", "duplicate"] {
+        let (status, error) = request(
+            fixture.app.clone(),
+            "POST",
+            &format!("/api/v1/jobs/{job_id}/{action}"),
+            json!({"payloadChanges": {}}),
+        )
+        .await;
+        assert_eq!(status, StatusCode::SERVICE_UNAVAILABLE, "{action}: {error}");
+        assert_eq!(error["code"], "refmod_engine_unavailable");
+    }
+}
+
+#[tokio::test]
+async fn video_retry_and_duplicate_recheck_ref_mods_against_the_catalog_and_engine() {
+    let fixture = fixture().await;
+    let good = registered_ref_mod(&fixture, b"RMOD-latent").await;
+    let (status, job) = submit_video(
+        &fixture,
+        "minimax_h3_ref",
+        json!([{"id": good, "strength": 0.5}]),
+    )
+    .await;
+    assert_eq!(status, StatusCode::CREATED, "{job}");
+    let job_id = job["id"].as_str().unwrap().to_owned();
+    request(
+        fixture.app.clone(),
+        "POST",
+        &format!("/api/v1/jobs/{job_id}/cancel"),
+        Value::Null,
+    )
+    .await;
+
+    // An unknown RefMod named by a replay is refused like a fresh submission.
+    for action in ["retry", "duplicate"] {
+        let (status, error) = request(
+            fixture.app.clone(),
+            "POST",
+            &format!("/api/v1/jobs/{job_id}/{action}"),
+            json!({"payloadChanges": {"refModIds": [{"id": "refmod_anything"}]}}),
+        )
+        .await;
+        assert_eq!(status, StatusCode::BAD_REQUEST, "{action}: {error}");
+        assert!(
+            error["detail"].as_str().unwrap().contains("was not found"),
+            "{action}: {error}"
+        );
+    }
+    // A RefMod deleted since the job was queued is refused on replay too.
+    let (status, _) = request(
+        fixture.app.clone(),
+        "DELETE",
+        &format!("/api/v1/ref-mods/{good}"),
+        Value::Null,
+    )
+    .await;
+    assert_eq!(status, StatusCode::NO_CONTENT);
+    let (status, error) = request(
+        fixture.app.clone(),
+        "POST",
+        &format!("/api/v1/jobs/{job_id}/duplicate"),
+        json!({"payloadChanges": {}}),
+    )
+    .await;
+    assert_eq!(status, StatusCode::BAD_REQUEST, "{error}");
+
+    // While the engine is unlinked, a replay naming a catalogued RefMod is refused with 503.
+    let other = registered_ref_mod(&fixture, b"RMOD-other").await;
+    *fixture.state.test_hooks.refmod_engine_override.lock() = None;
+    for action in ["retry", "duplicate"] {
+        let (status, error) = request(
+            fixture.app.clone(),
+            "POST",
+            &format!("/api/v1/jobs/{job_id}/{action}"),
+            json!({"payloadChanges": {"refModIds": [{"id": other}]}}),
+        )
+        .await;
+        assert_eq!(status, StatusCode::SERVICE_UNAVAILABLE, "{action}: {error}");
+        assert_eq!(error["code"], "refmod_engine_unavailable");
+    }
+}
+
+#[tokio::test]
+async fn a_delete_that_finds_no_catalog_entry_keeps_the_files() {
+    let fixture = fixture().await;
+    // A published directory the catalog does not know (e.g. a creation whose registration is
+    // still pending): deleting the id is a 404 and the artifact stays where it was.
+    let path = refmod_artifact_path(&fixture.state.settings.data_dir, "refmod_unlisted").unwrap();
+    std::fs::create_dir_all(path.parent().unwrap()).unwrap();
+    std::fs::write(&path, b"RMOD").unwrap();
+    let (status, _) = request(
+        fixture.app.clone(),
+        "DELETE",
+        "/api/v1/ref-mods/refmod_unlisted",
+        Value::Null,
+    )
+    .await;
+    assert_eq!(status, StatusCode::NOT_FOUND);
+    assert_eq!(std::fs::read(&path).unwrap(), b"RMOD");
+    let leftovers: Vec<_> = std::fs::read_dir(path.parent().unwrap().parent().unwrap())
+        .unwrap()
+        .map(|entry| entry.unwrap().file_name().to_string_lossy().into_owned())
+        .collect();
+    assert_eq!(
+        leftovers,
+        vec!["refmod_unlisted".to_owned()],
+        "no tombstone left behind"
+    );
+}
+
+#[tokio::test]
+async fn the_startup_sweep_keeps_catalogued_and_owned_refmods() {
+    let fixture = fixture().await;
+    let catalogued = registered_ref_mod(&fixture, b"RMOD-latent").await;
+    let (_, queued) = create_job(
+        &fixture,
+        json!({"sourceAssetIds": ["img_a"], "recipe": {"name": "Queued"}}),
+    )
+    .await;
+    let owned = queued["payload"]["refModId"].as_str().unwrap().to_owned();
+    publish(&fixture, &owned, b"RMOD-owned");
+    publish(&fixture, "refmod_orphan", b"RMOD-orphan");
+    // Fresh directories are protected by the production age guard, so nothing is swept yet.
+    let report = crate::refmods::sweep_refmod_artifacts_once(
+        &fixture.state,
+        crate::refmods::REFMOD_SWEEP_MIN_AGE,
+    )
+    .await
+    .unwrap();
+    assert_eq!(
+        report,
+        sceneworks_core::refmod::RefModSweepReport::default()
+    );
+    let data_dir = fixture.state.settings.data_dir.clone();
+    for id in [catalogued.as_str(), owned.as_str(), "refmod_orphan"] {
+        assert!(
+            refmod_artifact_path(&data_dir, id).unwrap().exists(),
+            "{id}"
+        );
+    }
+    // Once stale, only the directory no catalog entry and no live job owns is reclaimed.
+    let report =
+        crate::refmods::sweep_refmod_artifacts_once(&fixture.state, std::time::Duration::ZERO)
+            .await
+            .unwrap();
+    assert_eq!(report.orphan_dirs, 1);
+    assert!(refmod_artifact_path(&data_dir, &catalogued)
+        .unwrap()
+        .exists());
+    assert!(refmod_artifact_path(&data_dir, &owned).unwrap().exists());
+    assert!(!refmod_artifact_path(&data_dir, "refmod_orphan")
+        .unwrap()
+        .exists());
 }

@@ -6,12 +6,24 @@
 //! removed on drop, and an artifact directory this call created is removed again). Publication is
 //! idempotent per id: a retried job re-publishes the same path, replacing the earlier bytes.
 //! Cataloguing is the API registrar's job, after the worker reports completion.
+//!
+//! Every write and delete refuses a symlinked `<data>/refmods` root or `<data>/refmods/<id>`
+//! directory, so a link planted there cannot redirect an artifact write or a recursive delete.
+//! What a crash leaves behind (a `.refmod-*.partial` temporary, a `.deleting-*` tombstone, or a
+//! published directory no catalog entry or live job owns) is reclaimed by [`sweep_refmod_artifacts`].
 
 use super::engine::{RefModArtifactFacts, RefModEngine, RefModEngineError};
-use super::{refmod_artifact_dir, refmod_artifact_path, RefModError};
+use super::REFMOD_DATA_DIR;
+use super::{refmod_artifact_dir, refmod_artifact_path, validate_refmod_id, RefModError};
+use std::collections::HashSet;
 use std::fmt;
 use std::io::Write;
 use std::path::{Path, PathBuf};
+use std::time::{Duration, SystemTime};
+
+const PARTIAL_PREFIX: &str = ".refmod-";
+const PARTIAL_SUFFIX: &str = ".partial";
+const TOMBSTONE_PREFIX: &str = ".deleting-";
 
 /// A published, validated artifact.
 #[derive(Debug, Clone, PartialEq)]
@@ -31,6 +43,8 @@ pub enum RefModPublishError {
     Invalid(RefModEngineError),
     /// The cancel checkpoint before the rename tripped.
     Canceled,
+    /// `<data>/refmods` or the RefMod's directory is a symlink; nothing is written through it.
+    UnsafePath(PathBuf),
     Io(std::io::Error),
 }
 
@@ -40,6 +54,12 @@ impl fmt::Display for RefModPublishError {
             Self::InvalidId(error) => write!(formatter, "{error}"),
             Self::Invalid(error) => write!(formatter, "RefMod artifact failed validation: {error}"),
             Self::Canceled => formatter.write_str("RefMod publication canceled"),
+            Self::UnsafePath(path) => write!(
+                formatter,
+                "{} is a symbolic link; RefMods are only written to a real directory. Replace \
+                 the link with a directory (or move the data directory) and try again.",
+                path.display()
+            ),
             Self::Io(error) => write!(formatter, "RefMod artifact write failed: {error}"),
         }
     }
@@ -53,6 +73,23 @@ impl From<std::io::Error> for RefModPublishError {
     }
 }
 
+fn refuse_symlink(path: &Path) -> Result<(), RefModPublishError> {
+    match std::fs::symlink_metadata(path) {
+        Ok(metadata) if metadata.file_type().is_symlink() => {
+            Err(RefModPublishError::UnsafePath(path.to_path_buf()))
+        }
+        _ => Ok(()),
+    }
+}
+
+/// `<data>/refmods/<id>/`, refusing a symlinked root or RefMod directory.
+fn checked_refmod_dir(data_dir: &Path, id: &str) -> Result<PathBuf, RefModPublishError> {
+    let dir = refmod_artifact_dir(data_dir, id).map_err(RefModPublishError::InvalidId)?;
+    refuse_symlink(&data_dir.join(REFMOD_DATA_DIR))?;
+    refuse_symlink(&dir)?;
+    Ok(dir)
+}
+
 /// Publish `artifact` as RefMod `id` under `data_dir`. See the module docs for the protocol.
 pub fn publish_refmod_artifact(
     engine: &dyn RefModEngine,
@@ -61,10 +98,13 @@ pub fn publish_refmod_artifact(
     artifact: &[u8],
     is_canceled: &dyn Fn() -> bool,
 ) -> Result<PublishedRefModArtifact, RefModPublishError> {
-    let dir = refmod_artifact_dir(data_dir, id).map_err(RefModPublishError::InvalidId)?;
+    let dir = checked_refmod_dir(data_dir, id)?;
     let final_path = refmod_artifact_path(data_dir, id).map_err(RefModPublishError::InvalidId)?;
     let created_dir = !dir.exists();
     std::fs::create_dir_all(&dir)?;
+    // Re-check after creation: a link swapped in between the check and `create_dir_all` (which
+    // follows links) must not receive the artifact either.
+    checked_refmod_dir(data_dir, id)?;
     let outcome = publish_into(engine, &dir, &final_path, artifact, is_canceled);
     if outcome.is_err() && created_dir {
         // Leave nothing behind for a RefMod that was never published. `remove_dir` refuses a
@@ -82,8 +122,8 @@ fn publish_into(
     is_canceled: &dyn Fn() -> bool,
 ) -> Result<PublishedRefModArtifact, RefModPublishError> {
     let mut temporary = tempfile::Builder::new()
-        .prefix(".refmod-")
-        .suffix(".partial")
+        .prefix(PARTIAL_PREFIX)
+        .suffix(PARTIAL_SUFFIX)
         .tempfile_in(dir)?;
     temporary.write_all(artifact)?;
     crate::fsutil::sync_file(temporary.as_file())?;
@@ -125,6 +165,7 @@ pub fn load_refmod_artifact(
     data_dir: &Path,
     id: &str,
 ) -> Result<LoadedRefModArtifact, RefModPublishError> {
+    checked_refmod_dir(data_dir, id)?;
     let path = refmod_artifact_path(data_dir, id).map_err(RefModPublishError::InvalidId)?;
     let bytes = std::fs::read(&path)?;
     let facts = engine
@@ -138,12 +179,123 @@ pub fn load_refmod_artifact(
     })
 }
 
-/// Remove RefMod `id`'s artifact directory (catalog delete). Missing is not an error.
+/// Remove RefMod `id`'s artifact directory. Missing is not an error.
 pub fn discard_refmod_artifact(data_dir: &Path, id: &str) -> Result<(), RefModPublishError> {
-    let dir = refmod_artifact_dir(data_dir, id).map_err(RefModPublishError::InvalidId)?;
+    let dir = checked_refmod_dir(data_dir, id)?;
     match std::fs::remove_dir_all(&dir) {
         Ok(()) => Ok(()),
         Err(error) if error.kind() == std::io::ErrorKind::NotFound => Ok(()),
         Err(error) => Err(RefModPublishError::Io(error)),
     }
+}
+
+/// The first step of a catalog delete: move RefMod `id`'s directory aside to a tombstone in the
+/// same root, so a later failure can [`restore_refmod_tombstone`] it and a crash leaves a tombstone
+/// the sweep reclaims — never a catalog entry without its file. `None` when there is no directory.
+pub fn tombstone_refmod_artifact(
+    data_dir: &Path,
+    id: &str,
+) -> Result<Option<PathBuf>, RefModPublishError> {
+    let dir = checked_refmod_dir(data_dir, id)?;
+    if !dir.exists() {
+        return Ok(None);
+    }
+    let tombstone = data_dir.join(REFMOD_DATA_DIR).join(format!(
+        "{TOMBSTONE_PREFIX}{id}-{}",
+        uuid::Uuid::new_v4().simple()
+    ));
+    std::fs::rename(&dir, &tombstone)?;
+    Ok(Some(tombstone))
+}
+
+/// Undo [`tombstone_refmod_artifact`] when the catalog delete did not happen.
+pub fn restore_refmod_tombstone(
+    data_dir: &Path,
+    id: &str,
+    tombstone: &Path,
+) -> Result<(), RefModPublishError> {
+    let dir = checked_refmod_dir(data_dir, id)?;
+    std::fs::rename(tombstone, dir)?;
+    Ok(())
+}
+
+/// The last step of a catalog delete: remove the tombstone. A failure leaves only a tombstone.
+pub fn purge_refmod_tombstone(tombstone: &Path) -> Result<(), RefModPublishError> {
+    match std::fs::remove_dir_all(tombstone) {
+        Ok(()) => Ok(()),
+        Err(error) if error.kind() == std::io::ErrorKind::NotFound => Ok(()),
+        Err(error) => Err(RefModPublishError::Io(error)),
+    }
+}
+
+/// What [`sweep_refmod_artifacts`] removed.
+#[derive(Debug, Default, Clone, PartialEq, Eq)]
+pub struct RefModSweepReport {
+    pub partial_files: usize,
+    pub tombstones: usize,
+    pub orphan_dirs: usize,
+}
+
+fn older_than(path: &Path, min_age: Duration) -> bool {
+    std::fs::symlink_metadata(path)
+        .and_then(|metadata| metadata.modified())
+        .ok()
+        .and_then(|modified| SystemTime::now().duration_since(modified).ok())
+        .is_some_and(|age| age >= min_age)
+}
+
+/// Reclaim what an interrupted publish or delete left under `<data>/refmods`: stale
+/// `.refmod-*.partial` temporaries, `.deleting-*` tombstones, and published RefMod directories
+/// that neither the catalog (`catalog_ids`) nor a live or completed creation job (`owned_ids`)
+/// owns. Only entries older than `min_age` are touched, so an in-flight publish is never raced. A
+/// symlinked root is left alone (and nothing under it is deleted).
+pub fn sweep_refmod_artifacts(
+    data_dir: &Path,
+    catalog_ids: &HashSet<String>,
+    owned_ids: &HashSet<String>,
+    min_age: Duration,
+) -> Result<RefModSweepReport, RefModPublishError> {
+    let root = data_dir.join(REFMOD_DATA_DIR);
+    refuse_symlink(&root)?;
+    let mut report = RefModSweepReport::default();
+    let entries = match std::fs::read_dir(&root) {
+        Ok(entries) => entries,
+        Err(error) if error.kind() == std::io::ErrorKind::NotFound => return Ok(report),
+        Err(error) => return Err(error.into()),
+    };
+    for entry in entries {
+        let entry = entry?;
+        let name = entry.file_name().to_string_lossy().into_owned();
+        let path = entry.path();
+        let file_type = entry.file_type()?;
+        if file_type.is_symlink() || !older_than(&path, min_age) {
+            continue;
+        }
+        if name.starts_with(TOMBSTONE_PREFIX) && file_type.is_dir() {
+            std::fs::remove_dir_all(&path)?;
+            report.tombstones += 1;
+            continue;
+        }
+        if !file_type.is_dir() || validate_refmod_id(&name).is_err() {
+            continue;
+        }
+        if !catalog_ids.contains(&name) && !owned_ids.contains(&name) {
+            std::fs::remove_dir_all(&path)?;
+            report.orphan_dirs += 1;
+            continue;
+        }
+        for inner in std::fs::read_dir(&path)? {
+            let inner = inner?;
+            let inner_name = inner.file_name().to_string_lossy().into_owned();
+            if inner_name.starts_with(PARTIAL_PREFIX)
+                && inner_name.ends_with(PARTIAL_SUFFIX)
+                && inner.file_type()?.is_file()
+                && older_than(&inner.path(), min_age)
+            {
+                std::fs::remove_file(inner.path())?;
+                report.partial_files += 1;
+            }
+        }
+    }
+    Ok(report)
 }

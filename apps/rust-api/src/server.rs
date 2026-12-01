@@ -863,6 +863,31 @@ pub async fn run() -> Result<(), Box<dyn std::error::Error>> {
     );
     let progress_side_effect_recovery =
         crate::jobs::spawn_terminal_progress_side_effect_recovery(state.clone());
+    // SW-6056: reclaim RefMod leftovers from an interrupted publish or delete (background, non-fatal).
+    tokio::spawn({
+        let state = state.clone();
+        async move {
+            match crate::refmods::sweep_refmod_artifacts_once(
+                &state,
+                crate::refmods::REFMOD_SWEEP_MIN_AGE,
+            )
+            .await
+            {
+                Ok(report) => tracing::info!(
+                    event = "refmod_artifact_sweep",
+                    partial_files = report.partial_files,
+                    tombstones = report.tombstones,
+                    orphan_dirs = report.orphan_dirs,
+                    "swept RefMod artifact leftovers"
+                ),
+                Err(error) => tracing::warn!(
+                    event = "refmod_artifact_sweep_failed",
+                    detail = %error.detail,
+                    "could not sweep RefMod artifact leftovers"
+                ),
+            }
+        }
+    });
     let jobs_wal_checkpoints = crate::spawn_jobs_wal_checkpoints(state.clone());
 
     // Conversion recovery is readiness-critical for the utility worker, not for

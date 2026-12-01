@@ -3672,13 +3672,6 @@ mod tests {
         }
     }
 
-    /// sc-17161: `steps` rides in `advanced`, the only place `requested_steps` reads it from.
-    ///
-    /// Without this the tool could submit nothing but the model's `defaults.steps` — 50 for
-    /// MiniMax-H3, measured in HOURS at its default canvas — so the cheap draft an agent would
-    /// reach for first was unreachable through MCP. A top-level `steps` key would be accepted by
-    /// the DTO's `deny_unknown_fields`-free serde and then silently ignored, which is worse than
-    /// a rejection.
     /// SW-6056: `refModIds` reaches the API as `{id, strength}` objects, a RefMod alone satisfies
     /// reference mode, and the key is absent when the caller names none.
     #[test]
@@ -3738,6 +3731,13 @@ mod tests {
         assert!(compact[0].get("source").is_none());
     }
 
+    /// sc-17161: `steps` rides in `advanced`, the only place `requested_steps` reads it from.
+    ///
+    /// Without this the tool could submit nothing but the model's `defaults.steps` — 50 for
+    /// MiniMax-H3, measured in HOURS at its default canvas — so the cheap draft an agent would
+    /// reach for first was unreachable through MCP. A top-level `steps` key would be accepted by
+    /// the DTO's `deny_unknown_fields`-free serde and then silently ignored, which is worse than
+    /// a rejection.
     #[test]
     fn video_job_body_puts_steps_in_advanced_and_omits_it_otherwise() {
         let args = video_args_from(json!({

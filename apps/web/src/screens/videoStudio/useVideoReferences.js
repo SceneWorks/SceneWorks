@@ -1,7 +1,7 @@
 import { VIDEO_PRESET_MODES } from "./videoTierHelpers.js";
 import { useEffect, useRef } from "react";
 import { pickClosestResolution } from "../../resolutionMatch.js";
-import { DEFAULT_REF_MOD_STRENGTH } from "../../videoModelLimits.js";
+import { DEFAULT_REF_MOD_STRENGTH, maxRefModsForModel } from "../../videoModelLimits.js";
 
 // Extracted from VideoStudio along its existing concern boundary.
 export function useVideoReferences({
@@ -26,6 +26,7 @@ export function useVideoReferences({
   setReferenceAssetIds,
   setSourceClipAssetIds,
   setRefModSelections,
+  videoModels = [],
   personTracks,
   setPersonTrackId,
   selectedModel,
@@ -118,8 +119,12 @@ export function useVideoReferences({
       if (launchRequest.model) {
         setModel(launchRequest.model);
       }
+      // Never past the launched model's declared `limits.maxRefMods`: a full selection keeps the
+      // RefMods the user already chose and adds nothing.
+      const launchModel = videoModels.find((item) => item.id === launchRequest.model);
+      const cap = launchModel ? maxRefModsForModel(launchModel) : Infinity;
       setRefModSelections?.((current) =>
-        current.some((entry) => entry.id === launchRequest.refModId)
+        current.some((entry) => entry.id === launchRequest.refModId) || current.length >= cap
           ? current
           : [...current, { id: launchRequest.refModId, strength: DEFAULT_REF_MOD_STRENGTH }],
       );

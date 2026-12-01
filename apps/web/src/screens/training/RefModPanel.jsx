@@ -101,7 +101,13 @@ export function RefModPanel() {
     [jobs, projectId],
   );
   const activeJobs = refModJobs.filter((job) => !terminalStatuses.has(job.status));
-  const finishedJobs = refModJobs.filter((job) => terminalStatuses.has(job.status) && job.status !== "completed");
+  // Failed/canceled runs, and completed runs whose RefMod could not be registered (the API records
+  // `refModRegistered: false` + `refModRegistrationError`) — a completion with nothing saved.
+  const finishedJobs = refModJobs.filter(
+    (job) =>
+      terminalStatuses.has(job.status) &&
+      (job.status !== "completed" || job.result?.refModRegistered === false),
+  );
   const refreshKey = completedRefModJobsKey(jobs);
   const { refMods, status: catalogStatus, error: catalogError, reload } = useRefModCatalog({ token, refreshKey });
   const [deleting, setDeleting] = useState(new Set());
@@ -265,6 +271,14 @@ export function RefModPanel() {
                 onCancel={jobAction ? (target) => jobAction(target, "cancel") : undefined}
                 onRetry={jobAction ? (target) => jobAction(target, "retry", { body: {} }) : undefined}
                 onThumbnailClick={setPreviewAsset ? (asset) => setPreviewAsset(asset) : undefined}
+                extraActions={
+                  job.result?.refModRegistered === false ? (
+                    <p className="inline-warning" role="alert">
+                      The RefMod was created but could not be saved to the catalog:{" "}
+                      {job.result.refModRegistrationError || "unknown error"}
+                    </p>
+                  ) : null
+                }
               />
             ))}
           </div>

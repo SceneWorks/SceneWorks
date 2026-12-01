@@ -313,6 +313,8 @@ pub fn platform_worker_capabilities(backend: &str) -> &'static [&'static str] {
             "person_track",
             "pose_detect",
             "prompt_refine",
+            // SW-6056: advertised with the linked minimax_h3 video provider.
+            "ref_mod_create",
             "training_caption",
             "vector_image_to_svg",
             "video_bridge",
@@ -349,6 +351,8 @@ pub fn platform_worker_capabilities(backend: &str) -> &'static [&'static str] {
             "person_track",
             "pose_detect",
             "prompt_refine",
+            // SW-6056: advertised with the linked minimax_h3 video provider.
+            "ref_mod_create",
             "training_caption",
             "vector_image_to_svg",
             "video_bridge",

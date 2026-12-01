@@ -205,6 +205,40 @@ describe("RefMods in the Video Studio (SW-6056)", () => {
     expect(request.refModIds).toEqual([{ id: "refmod_bo", strength: 1 }]);
   });
 
+  it("refuses more RefMods than the model declares instead of truncating them", async () => {
+    const over = Array.from({ length: MINIMAX_REF.limits.maxRefMods + 1 }, (_, index) => ({
+      id: `refmod_${index}`,
+      strength: 1,
+    }));
+    window.localStorage.setItem(
+      "sceneworks-studio-video-project_1",
+      JSON.stringify({ mode: "reference_to_video", model: MINIMAX_REF.id, prompt: "A cellist", refModIds: over }),
+    );
+    const context = baseContext();
+    await render(context);
+    expect(generate().disabled).toBe(true);
+    expect(container.textContent).toContain(`takes up to ${MINIMAX_REF.limits.maxRefMods} RefMods — remove 1`);
+  });
+
+  it("adds nothing from a launch when the selection is already at the model's cap", async () => {
+    const full = Array.from({ length: MINIMAX_REF.limits.maxRefMods }, (_, index) => ({
+      id: `refmod_${index}`,
+      strength: 1,
+    }));
+    window.localStorage.setItem(
+      "sceneworks-studio-video-project_1",
+      JSON.stringify({ mode: "reference_to_video", model: MINIMAX_REF.id, prompt: "A cellist", refModIds: full }),
+    );
+    const context = baseContext({
+      studioLaunch: { id: "launch-full", view: "Video", refModId: "refmod_bo", model: "minimax_h3_ref", mode: "reference_to_video" },
+    });
+    await render(context);
+    await click(generate());
+    const sent = context.createVideoJob.mock.calls.at(-1)[0].refModIds;
+    expect(sent).toHaveLength(MINIMAX_REF.limits.maxRefMods);
+    expect(sent.some((entry) => entry.id === "refmod_bo")).toBe(false);
+  });
+
   it("restores a recipe's RefMods and strengths on replay", async () => {
     const context = baseContext({
       studioLaunch: {
