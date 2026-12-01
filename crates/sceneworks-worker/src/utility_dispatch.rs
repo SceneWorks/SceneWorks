@@ -640,6 +640,11 @@ async fn dispatch_utility_job(
         JobType::LoraImport => run_lora_import_job(api, settings, http_client, job)
             .await
             .map_err(|error| ("LoRA import failed.", error)),
+        // SW-6058: download-import portable RefMods (explicit HF files or a URL) into the job's
+        // RefMod library; the API registrar catalogs them on completion.
+        JobType::RefModImport => run_ref_mod_import_job(api, settings, http_client, job)
+            .await
+            .map_err(|error| ("RefMod import failed.", error)),
         JobType::LoraDownload => run_lora_download_job(api, settings, http_client, job)
             .await
             .map_err(|error| ("LoRA download failed.", error)),

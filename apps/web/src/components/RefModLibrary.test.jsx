@@ -4,7 +4,7 @@
 
 import React, { act } from "react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-import { click, mountRoot, setInput, unmountRoot } from "../testUtils/dom.js";
+import { click, mountRoot, setInput, setSelect, unmountRoot } from "../testUtils/dom.js";
 
 const apiCalls = vi.hoisted(() => []);
 const responses = vi.hoisted(() => ({ import: null, importError: null, relinkError: null }));
@@ -218,6 +218,57 @@ describe("RefMod library (SW-6058)", () => {
     ]);
     expect(exports.every((entry) => entry.options.responseType === "blob")).toBe(true);
     expect(saved.map((f) => f.name)).toEqual(["adele.safetensors", "adele.safetensors", "adele.json"]);
+  });
+
+  it("imports into this project's library and downloads explicit Hugging Face files or a URL", async () => {
+    await render({ projectId: "project_1" });
+    await act(async () => setSelect(container.querySelector('select[aria-label="Import into library"]'), "project"));
+    await chooseFiles(container.querySelector('input[aria-label="Import RefMod files"]'), [file("adele.safetensors")]);
+    const upload = apiCalls.find((entry) => entry.path === "/api/v1/ref-mods/import").options.body;
+    expect(upload.get("scope")).toBe("project");
+    expect(upload.get("projectId")).toBe("project_1");
+
+    // Hugging Face: owner/repo plus explicit files; refused locally without files.
+    responses.import = { imported: [], rejected: [], job: { id: "job_dl", type: "ref_mod_import" } };
+    const field = (label) => container.querySelector(`[aria-label="${label}"]`);
+    await act(async () => setInput(field("Hugging Face repo"), "someone/h3-refmods"));
+    const download = () => [...container.querySelectorAll("button")].find((b) => b.textContent === "Download and import");
+    await click(download());
+    expect(container.textContent).toContain("whole-repo downloads are not supported");
+    await act(async () => {
+      const textarea = field("Repo RefMod files");
+      Object.getOwnPropertyDescriptor(window.HTMLTextAreaElement.prototype, "value").set.call(
+        textarea,
+        "h3/adele.safetensors\nh3/vanellope.safetensors",
+      );
+      textarea.dispatchEvent(new Event("input", { bubbles: true }));
+    });
+    await click(download());
+    const hf = apiCalls.filter((entry) => entry.path === "/api/v1/ref-mods/import").at(-1);
+    expect(JSON.parse(hf.options.body)).toEqual({
+      sources: [{ repo: "someone/h3-refmods", files: ["h3/adele.safetensors", "h3/vanellope.safetensors"] }],
+      scope: "project",
+      projectId: "project_1",
+    });
+    expect(container.textContent).toContain("Queued a download import (job_dl)");
+
+    // URL.
+    await click([...container.querySelectorAll("button")].find((b) => b.textContent === "URL"));
+    await act(async () => setInput(field("RefMod URL"), "https://example.com/a_refmod.safetensors"));
+    await click(download());
+    const url = apiCalls.filter((entry) => entry.path === "/api/v1/ref-mods/import").at(-1);
+    expect(JSON.parse(url.options.body).sources).toEqual([{ sourceUrl: "https://example.com/a_refmod.safetensors" }]);
+  });
+
+  it("addresses a project RefMod through its project", async () => {
+    const projectRefMod = { ...SAVED[0], id: "refmod_p", scope: "project", projectId: "project_1" };
+    await render({ projectId: "project_1", refMods: [projectRefMod] });
+    expect(items()[0].textContent).toContain("This project");
+    await click(action(items()[0], "Details"));
+    await click(action(items()[0], "Export"));
+    const paths = apiCalls.map((entry) => entry.path);
+    expect(paths).toContain("/api/v1/ref-mods/refmod_p/inspect?projectId=project_1");
+    expect(paths).toContain("/api/v1/ref-mods/refmod_p/export?projectId=project_1&provenance=keep&format=safetensors");
   });
 
   it("renames and deletes", async () => {

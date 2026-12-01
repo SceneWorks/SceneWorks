@@ -15,6 +15,8 @@ import {
   refModAvailability,
   refModExportFileName,
   refModImportForm,
+  remoteImportBody,
+  remoteImportError,
   identityPresetRecipe,
   loadDraftError,
   previewBody,
@@ -279,5 +281,46 @@ describe("portable RefMod helpers (SW-6058)", () => {
     expect(JSON.parse(fetch.mock.calls[0][1].body)).toEqual({ sources: [{ path: "/x" }] });
     expect(fetch.mock.calls[4][1].method).toBe("PATCH");
     expect(fetch.mock.calls[5][1].method).toBe("POST");
+  });
+});
+
+describe("RefMod libraries and download imports (SW-6058)", () => {
+  it("targets the project library only with a project, and builds explicit download sources", () => {
+    const file = new File([new Uint8Array(4)], "a.safetensors");
+    const { form } = refModImportForm([file], { scope: "project", projectId: "p1" });
+    expect(form.get("scope")).toBe("project");
+    expect(form.get("projectId")).toBe("p1");
+    expect(refModImportForm([file], { scope: "project" }).form.get("scope")).toBeNull();
+    expect(
+      remoteImportBody({
+        kind: "hf",
+        repo: " a/b ",
+        revision: "v2",
+        files: "x.safetensors,\n y.safetensors\n",
+        scope: "project",
+        projectId: "p1",
+      }),
+    ).toEqual({
+      sources: [{ repo: "a/b", files: ["x.safetensors", "y.safetensors"], revision: "v2" }],
+      scope: "project",
+      projectId: "p1",
+    });
+    expect(remoteImportBody({ kind: "url", url: " https://h/a.safetensors " })).toEqual({
+      sources: [{ sourceUrl: "https://h/a.safetensors" }],
+    });
+    expect(remoteImportError({ kind: "hf", repo: "nope", files: "a.safetensors" })).toContain("owner/name");
+    expect(remoteImportError({ kind: "hf", repo: "a/b", files: "" })).toContain("whole-repo");
+    expect(remoteImportError({ kind: "hf", repo: "a/b", files: "a.json" })).toContain("not a .safetensors");
+    expect(remoteImportError({ kind: "hf", repo: "a/b", files: "a.safetensors" })).toBe("");
+    expect(remoteImportError({ kind: "url", url: "https://h/a.bin" })).toContain(".safetensors");
+    expect(remoteImportError({ kind: "url", url: "https://h/a.safetensors?download=1" })).toBe("");
+    // A completed download import refreshes the catalog like a completed creation.
+    expect(
+      completedRefModJobsKey([
+        { id: "j2", type: "ref_mod_import", status: "completed" },
+        { id: "j1", type: "ref_mod_create", status: "completed" },
+        { id: "j3", type: "ref_mod_import", status: "running" },
+      ]),
+    ).toBe("j1,j2");
   });
 });

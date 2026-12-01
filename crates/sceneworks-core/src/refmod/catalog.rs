@@ -15,7 +15,7 @@
 
 use super::engine::{RefModEngine, RefModEngineError};
 use super::publish::{checked_refmod_dir, LoadedRefModArtifact};
-use super::{refmod_artifact_path, REFMOD_MANIFEST_FIELD, REFMOD_MANIFEST_FILE};
+use super::{refmod_artifact_path, REFMOD_MANIFEST_FILE, REFMOD_PROJECT_MANIFEST_FILE};
 use serde::Serialize;
 use serde_json::Value;
 use std::collections::HashMap;
@@ -56,21 +56,55 @@ pub struct RefModArtifactState {
     pub actual_sha256: Option<String>,
 }
 
-/// `(len, modified)` → digest, per artifact path, so listing the catalog hashes each file once per
+/// What identifies one version of a file for the digest cache: length, modification time, and on
+/// Unix the device, inode and status-change time — so a file replaced by another of the same size
+/// and (restored) mtime, or rewritten in place, is hashed again.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+struct FileVersion {
+    len: u64,
+    modified: SystemTime,
+    dev: u64,
+    ino: u64,
+    ctime: (i64, i64),
+}
+
+impl FileVersion {
+    fn of(metadata: &std::fs::Metadata) -> std::io::Result<Self> {
+        #[cfg(unix)]
+        let (dev, ino, ctime) = {
+            use std::os::unix::fs::MetadataExt;
+            (
+                metadata.dev(),
+                metadata.ino(),
+                (metadata.ctime(), metadata.ctime_nsec()),
+            )
+        };
+        #[cfg(not(unix))]
+        let (dev, ino, ctime) = (0, 0, (0, 0));
+        Ok(Self {
+            len: metadata.len(),
+            modified: metadata.modified()?,
+            dev,
+            ino,
+            ctime,
+        })
+    }
+}
+
+/// File version → digest, per artifact path, so listing the catalog hashes each file once per
 /// change rather than on every read.
-type DigestCache = HashMap<PathBuf, (u64, SystemTime, String)>;
+type DigestCache = HashMap<PathBuf, (FileVersion, String)>;
 static DIGESTS: LazyLock<Mutex<DigestCache>> = LazyLock::new(|| Mutex::new(HashMap::new()));
 const DIGEST_CACHE_LIMIT: usize = 4096;
 
 fn cached_sha256(path: &Path) -> std::io::Result<String> {
-    let metadata = std::fs::metadata(path)?;
-    let key = (metadata.len(), metadata.modified()?);
-    if let Some((len, modified, sha)) = DIGESTS
+    let version = FileVersion::of(&std::fs::metadata(path)?)?;
+    if let Some((cached, sha)) = DIGESTS
         .lock()
         .unwrap_or_else(std::sync::PoisonError::into_inner)
         .get(path)
     {
-        if (*len, *modified) == key {
+        if *cached == version {
             return Ok(sha.clone());
         }
     }
@@ -81,11 +115,12 @@ fn cached_sha256(path: &Path) -> std::io::Result<String> {
     if cache.len() >= DIGEST_CACHE_LIMIT {
         cache.clear();
     }
-    cache.insert(path.to_path_buf(), (key.0, key.1, sha.clone()));
+    cache.insert(path.to_path_buf(), (version, sha.clone()));
     Ok(sha)
 }
 
-fn entry_label(entry: &Value, id: &str) -> String {
+/// How a catalog entry is named in a refusal: `“name” (id)`, or `'id'`.
+pub fn refmod_entry_label(entry: &Value, id: &str) -> String {
     match entry.get("name").and_then(Value::as_str).map(str::trim) {
         Some(name) if !name.is_empty() => format!("“{name}” ({id})"),
         _ => format!("'{id}'"),
@@ -111,7 +146,7 @@ fn missing_message(label: &str, id: &str, detail: &str) -> String {
 fn stale_message(label: &str, id: &str) -> String {
     format!(
         "RefMod {label} changed on disk since it was saved (its file no longer matches the \
-         catalog's digest), so it is not used. {}",
+         recorded digest), so it is not used. {}",
         remedy(id)
     )
 }
@@ -120,7 +155,7 @@ fn stale_message(label: &str, id: &str) -> String {
 /// digest (cached per change).
 pub fn refmod_artifact_state(data_dir: &Path, entry: &Value) -> RefModArtifactState {
     let id = entry.get("id").and_then(Value::as_str).unwrap_or_default();
-    let label = entry_label(entry, id);
+    let label = refmod_entry_label(entry, id);
     let missing = |detail: String| RefModArtifactState {
         status: RefModArtifactStatus::Missing,
         message: Some(missing_message(&label, id, &detail)),
@@ -153,33 +188,18 @@ pub fn refmod_artifact_state(data_dir: &Path, entry: &Value) -> RefModArtifactSt
     }
 }
 
-/// `<config>/manifests/user.refmods.jsonc`.
-pub fn refmod_manifest_path(config_dir: &Path) -> PathBuf {
+/// The user-global catalog, `<config>/manifests/user.refmods.jsonc` (artifacts under
+/// `<data>/refmods/`).
+pub fn refmod_global_manifest_path(config_dir: &Path) -> PathBuf {
     config_dir.join("manifests").join(REFMOD_MANIFEST_FILE)
 }
 
-/// The catalog entries as stored (no file probing). A missing manifest is an empty catalog.
-pub fn read_refmod_catalog(config_dir: &Path) -> std::io::Result<Vec<Value>> {
-    let path = refmod_manifest_path(config_dir);
-    let text = match std::fs::read_to_string(&path) {
-        Ok(text) => text,
-        Err(error) if error.kind() == std::io::ErrorKind::NotFound => return Ok(Vec::new()),
-        Err(error) => return Err(error),
-    };
-    let parsed: Value = serde_json::from_str(&sceneworks_options::jsonc::strip_jsonc_comments(
-        &text,
-    ))
-    .map_err(|error| {
-        std::io::Error::new(
-            std::io::ErrorKind::InvalidData,
-            format!("{}: {error}", path.display()),
-        )
-    })?;
-    Ok(parsed
-        .get(REFMOD_MANIFEST_FIELD)
-        .and_then(Value::as_array)
-        .cloned()
-        .unwrap_or_default())
+/// A project's catalog, `<project>/refmods/manifest.jsonc` (artifacts under `<project>/refmods/`,
+/// the same `<base>/refmods/<id>/<id>.safetensors` layout as the global library).
+pub fn refmod_project_manifest_path(project_root: &Path) -> PathBuf {
+    project_root
+        .join(super::REFMOD_DATA_DIR)
+        .join(REFMOD_PROJECT_MANIFEST_FILE)
 }
 
 /// The catalog entry with `id`, if any.
@@ -235,25 +255,25 @@ impl fmt::Display for RefModCatalogRefusal {
 
 impl std::error::Error for RefModCatalogRefusal {}
 
-/// Read RefMod `id` for use, refusing anything but an installed, valid artifact. `entry` is the
-/// catalog entry the caller resolved (`None`: not catalogued). The digest is checked before the
-/// engine validates, so a changed file is reported as changed rather than as whatever it now is.
+/// Read RefMod `id` from `<base>/refmods/<id>/<id>.safetensors` for use, refusing anything but an
+/// unchanged, valid artifact: a missing or unreachable file, a file whose digest differs from
+/// `expected_sha256` (the catalog's digest at the API, the digest the API pinned on the job at the
+/// worker), or one the engine refuses. The digest is checked before the engine validates, so a
+/// changed file is reported as changed rather than as whatever it now is. `label` names the
+/// RefMod in a refusal ([`refmod_entry_label`]).
 pub fn load_catalogued_refmod_artifact(
     engine: &dyn RefModEngine,
-    data_dir: &Path,
+    base_dir: &Path,
     id: &str,
-    entry: Option<&Value>,
+    label: &str,
+    expected_sha256: Option<&str>,
 ) -> Result<LoadedRefModArtifact, RefModCatalogRefusal> {
-    let Some(entry) = entry else {
-        return Err(RefModCatalogRefusal::NotCatalogued { id: id.to_owned() });
-    };
-    let label = entry_label(entry, id);
     let missing = |detail: String| RefModCatalogRefusal::Missing {
         id: id.to_owned(),
-        message: missing_message(&label, id, &detail),
+        message: missing_message(label, id, &detail),
     };
-    checked_refmod_dir(data_dir, id).map_err(|error| missing(error.to_string()))?;
-    let path = refmod_artifact_path(data_dir, id).map_err(|error| missing(error.message))?;
+    checked_refmod_dir(base_dir, id).map_err(|error| missing(error.to_string()))?;
+    let path = refmod_artifact_path(base_dir, id).map_err(|error| missing(error.message))?;
     let bytes = match std::fs::read(&path) {
         Ok(bytes) => bytes,
         Err(error) if error.kind() == std::io::ErrorKind::NotFound => {
@@ -266,11 +286,11 @@ pub fn load_catalogued_refmod_artifact(
             )))
         }
     };
-    if let Some(expected) = entry.get("artifactSha256").and_then(Value::as_str) {
+    if let Some(expected) = expected_sha256 {
         if !expected.eq_ignore_ascii_case(&crate::hashing::sha256_bytes(&bytes)) {
             return Err(RefModCatalogRefusal::Stale {
                 id: id.to_owned(),
-                message: stale_message(&label, id),
+                message: stale_message(label, id),
             });
         }
     }
@@ -284,7 +304,7 @@ pub fn load_catalogued_refmod_artifact(
                 id: id.to_owned(),
                 message: format!(
                     "RefMod {label} failed validation: {other}. Delete it and create or import it \
-                 again."
+                     again."
                 ),
             },
         })?;
@@ -294,23 +314,4 @@ pub fn load_catalogued_refmod_artifact(
         bytes,
         facts,
     })
-}
-
-/// [`load_catalogued_refmod_artifact`] for a process that reads the catalog from disk (the
-/// worker): the entry is looked up in `<config>/manifests/user.refmods.jsonc`.
-pub fn load_catalogued_refmod_artifact_from_config(
-    engine: &dyn RefModEngine,
-    config_dir: &Path,
-    data_dir: &Path,
-    id: &str,
-) -> Result<LoadedRefModArtifact, RefModCatalogRefusal> {
-    let entries =
-        read_refmod_catalog(config_dir).map_err(|error| RefModCatalogRefusal::Missing {
-            id: id.to_owned(),
-            message: format!(
-                "RefMod '{id}' cannot be checked: the RefMod catalog ({}) is unreadable ({error}).",
-                refmod_manifest_path(config_dir).display()
-            ),
-        })?;
-    load_catalogued_refmod_artifact(engine, data_dir, id, find_refmod_entry(&entries, id))
 }

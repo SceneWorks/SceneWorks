@@ -16,9 +16,11 @@ import { RefModLibrary } from "./RefModLibrary.jsx";
 // or Remove; the API and worker refuse it until then. "Manage RefMods" opens the shared library
 // (import, inspect, export, rename, delete, relink).
 export function RefModPicker({ selections, onChange, cap }) {
-  const { token, jobs = [], setActiveView } = useAppContext();
+  const { token, jobs = [], setActiveView, activeProject } = useAppContext();
+  const projectId = activeProject?.id ?? "";
   const refreshKey = completedRefModJobsKey(jobs);
-  const { refMods, status, error, reload } = useRefModCatalog({ token, refreshKey });
+  // The global library plus the active project's (SW-6058).
+  const { refMods, status, error, reload } = useRefModCatalog({ token, refreshKey, projectId });
   const [managing, setManaging] = useState(false);
   const [relinkError, setRelinkError] = useState("");
   const relinkInput = useRef(null);
@@ -55,7 +57,7 @@ export function RefModPicker({ selections, onChange, cap }) {
       return;
     }
     try {
-      await refModsApi.relink(id, form, token);
+      await refModsApi.relink(id, form, token, byId.get(id)?.projectId);
       setRelinkError("");
       reload();
     } catch (err) {
@@ -153,6 +155,7 @@ export function RefModPicker({ selections, onChange, cap }) {
         <RefModLibrary
           error={error}
           onUse={(refMod) => add(refMod.id)}
+          projectId={projectId}
           refMods={refMods}
           reload={reload}
           status={status}

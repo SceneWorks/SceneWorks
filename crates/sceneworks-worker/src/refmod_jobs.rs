@@ -454,6 +454,8 @@ async fn run_ref_mod_create_job_with(
     engine: Arc<dyn RefModEngine>,
     admit: bool,
 ) -> WorkerResult<()> {
+    // SW-6058: the library the RefMod is saved to (global `<data>`, or the job's project).
+    let base_dir = refmod_job_base_dir(settings, &job.payload)?;
     heartbeat(api, settings, WorkerStatus::Busy, Some(&job.id)).await?;
     update_job(
         api,
@@ -574,7 +576,7 @@ async fn run_ref_mod_create_job_with(
     let task = {
         let cancel = cancel.clone();
         let engine = engine.clone();
-        let data_dir = settings.data_dir.clone();
+        let data_dir = base_dir.clone();
         let ref_mod_id = request_job.ref_mod_id.clone();
         crate::load_progress::spawn_blocking(move || {
             let report = move |fraction: f32, message: &str| {
@@ -621,7 +623,6 @@ async fn run_ref_mod_create_job_with(
 
     report_published(
         api,
-        settings,
         &job.id,
         &request_job,
         provenance,
@@ -636,7 +637,6 @@ async fn run_ref_mod_create_job_with(
 /// refuses removes the artifact nothing will ever register.
 pub(crate) async fn report_published(
     api: &ApiClient,
-    settings: &Settings,
     job_id: &str,
     request_job: &RefModCreateJob,
     provenance: Value,
@@ -644,7 +644,7 @@ pub(crate) async fn report_published(
     canceled: bool,
 ) -> WorkerResult<()> {
     if canceled {
-        discard_published(settings, &request_job.ref_mod_id);
+        discard_published(&published_base_dir(published), &request_job.ref_mod_id);
         mark_job_canceled(api, job_id, CANCEL_MESSAGE).await?;
         return Err(WorkerError::Canceled(CANCEL_MESSAGE.to_owned()));
     }
@@ -668,11 +668,41 @@ pub(crate) async fn report_published(
         // will ever register this artifact: remove it rather than orphan it. A transport failure
         // may still have been accepted, so its artifact stays for the registrar or the sweep.
         if completion_was_refused(&error) {
-            discard_published(settings, &request_job.ref_mod_id);
+            discard_published(&published_base_dir(published), &request_job.ref_mod_id);
         }
         return Err(error);
     }
     Ok(())
+}
+
+/// The library base of a published artifact (`<base>/refmods/<id>/<id>.safetensors`).
+fn published_base_dir(published: &PublishedRefModArtifact) -> std::path::PathBuf {
+    published
+        .path
+        .ancestors()
+        .nth(3)
+        .map(Path::to_path_buf)
+        .unwrap_or_default()
+}
+
+/// The library a RefMod job publishes to (SW-6058): `<data>` for the global library (no `scope`, or
+/// `scope: "global"`), the job's project root for `scope: "project"` — resolved from the trusted
+/// project store, never from a payload path.
+pub(crate) fn refmod_job_base_dir(
+    settings: &Settings,
+    payload: &JsonObject,
+) -> WorkerResult<std::path::PathBuf> {
+    let scope =
+        sceneworks_core::refmod::RefModScope::parse(payload.get("scope").and_then(Value::as_str))
+            .map_err(|error| WorkerError::InvalidPayload(error.message))?;
+    match scope {
+        sceneworks_core::refmod::RefModScope::Global => Ok(settings.data_dir.clone()),
+        sceneworks_core::refmod::RefModScope::Project => {
+            crate::paths::project_path_for_payload(settings, payload)?.ok_or_else(|| {
+                WorkerError::InvalidPayload("a project RefMod job requires projectId".to_owned())
+            })
+        }
+    }
 }
 
 /// Whether the API answered and refused a progress post (as opposed to an unknown outcome).
@@ -680,8 +710,8 @@ fn completion_was_refused(error: &WorkerError) -> bool {
     matches!(error, WorkerError::Api { status, .. } if status.is_client_error())
 }
 
-fn discard_published(settings: &Settings, ref_mod_id: &str) {
-    if let Err(error) = discard_refmod_artifact(&settings.data_dir, ref_mod_id) {
+fn discard_published(base_dir: &Path, ref_mod_id: &str) {
+    if let Err(error) = discard_refmod_artifact(base_dir, ref_mod_id) {
         tracing::warn!(
             event = "refmod_discard_failed",
             ref_mod_id,

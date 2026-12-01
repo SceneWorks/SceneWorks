@@ -5,8 +5,7 @@
 
 use super::*;
 use crate::refmod::catalog::{
-    load_catalogued_refmod_artifact, read_refmod_catalog, refmod_artifact_state,
-    RefModArtifactStatus, RefModCatalogRefusal,
+    load_catalogued_refmod_artifact, refmod_artifact_state, RefModArtifactStatus,
 };
 use crate::refmod::fixtures::{
     community_refmod, reflora_bundle, small_meta, small_refmod, synthesize_safetensors,
@@ -380,6 +379,7 @@ fn untrusted_files_are_refused_with_typed_actionable_errors() {
         bytes: header_prefix,
         total_bytes: 150_176_144,
         sidecar: None,
+        origin: None,
     };
     let oversized_bundle = prepare_refmod_import(&full_size, NOW).unwrap_err();
     assert_eq!(oversized_bundle.code, "reflora_bundle");
@@ -397,6 +397,7 @@ fn untrusted_files_are_refused_with_typed_actionable_errors() {
         bytes: small(&meta, [1, 2, 4], "F16"),
         total_bytes: REFMOD_MAX_IMPORT_BYTES + 1,
         sidecar: None,
+        origin: None,
     };
     assert_eq!(
         prepare_refmod_import(&big, NOW).unwrap_err().code,
@@ -757,7 +758,7 @@ fn the_catalog_reports_installed_missing_and_stale_artifacts() {
 }
 
 #[test]
-fn the_catalogued_load_refuses_unknown_missing_stale_and_invalid_artifacts() {
+fn the_catalogued_load_refuses_missing_stale_and_invalid_artifacts_against_the_pin() {
     let engine = linked_refmod_engine();
     let data = tempfile::tempdir().unwrap();
     let bytes = import(
@@ -766,56 +767,343 @@ fn the_catalogued_load_refuses_unknown_missing_stale_and_invalid_artifacts() {
     )
     .bytes;
     let sha = publish_fixture(data.path(), "refmod_g", &bytes);
-    let entry = json!({"id": "refmod_g", "name": "Good", "artifactSha256": sha});
-    let loaded =
-        load_catalogued_refmod_artifact(engine.as_ref(), data.path(), "refmod_g", Some(&entry))
-            .unwrap();
+    let loaded = load_catalogued_refmod_artifact(
+        engine.as_ref(),
+        data.path(),
+        "refmod_g",
+        "“Good” (refmod_g)",
+        Some(&sha),
+    )
+    .unwrap();
     assert_eq!(loaded.bytes, bytes);
-    let refuse = |id: &str, entry: Option<&Value>| {
-        load_catalogued_refmod_artifact(engine.as_ref(), data.path(), id, entry).unwrap_err()
+    let refuse = |id: &str, label: &str, expected: Option<&str>| {
+        load_catalogued_refmod_artifact(engine.as_ref(), data.path(), id, label, expected)
+            .unwrap_err()
     };
-    assert!(matches!(
-        refuse("refmod_g", None),
-        RefModCatalogRefusal::NotCatalogued { .. }
-    ));
-    let gone = json!({"id": "refmod_gone", "name": "Gone", "artifactSha256": sha});
-    let missing = refuse("refmod_gone", Some(&gone));
+    let missing = refuse("refmod_gone", "“Gone” (refmod_gone)", Some(&sha));
     assert_eq!(missing.code(), "refmod_missing");
     assert!(missing.to_string().contains("“Gone”"), "{missing}");
-    let other = json!({"id": "refmod_g", "name": "Good", "artifactSha256": "0".repeat(64)});
-    let stale = refuse("refmod_g", Some(&other));
+    let stale = refuse("refmod_g", "'refmod_g'", Some(&"0".repeat(64)));
     assert_eq!(stale.code(), "refmod_stale");
     assert!(stale.to_string().contains("changed on disk"));
     let junk_sha = publish_fixture(data.path(), "refmod_j", b"junk");
-    let junk = json!({"id": "refmod_j", "artifactSha256": junk_sha});
-    let invalid = refuse("refmod_j", Some(&junk));
+    let invalid = refuse("refmod_j", "'refmod_j'", Some(&junk_sha));
     assert_eq!(invalid.code(), "refmod_invalid");
     assert!(invalid.to_string().contains("failed validation"));
+    // The label helper names a catalog entry the way every refusal does.
+    assert_eq!(
+        crate::refmod::refmod_entry_label(&json!({"name": "Ada"}), "refmod_a"),
+        "“Ada” (refmod_a)"
+    );
+    assert_eq!(
+        crate::refmod::refmod_entry_label(&json!({}), "refmod_a"),
+        "'refmod_a'"
+    );
 }
 
 #[test]
-fn the_catalog_manifest_is_read_with_comments_and_missing_is_empty() {
-    let config = tempfile::tempdir().unwrap();
-    assert!(read_refmod_catalog(config.path()).unwrap().is_empty());
-    let path = crate::refmod::refmod_manifest_path(config.path());
-    std::fs::create_dir_all(path.parent().unwrap()).unwrap();
-    std::fs::write(
-        &path,
-        "// user RefMods\n{\n  \"refmods\": [{\"id\": \"refmod_a\"}] // one\n}\n",
+fn global_and_project_libraries_share_the_artifact_layout() {
+    let config = std::path::Path::new("/cfg");
+    let project = std::path::Path::new("/projects/p1");
+    assert_eq!(
+        crate::refmod::refmod_global_manifest_path(config),
+        config.join("manifests").join("user.refmods.jsonc")
+    );
+    assert_eq!(
+        crate::refmod::refmod_project_manifest_path(project),
+        project.join("refmods").join("manifest.jsonc")
+    );
+    assert_eq!(
+        refmod_artifact_path(project, "refmod_a").unwrap(),
+        project.join("refmods/refmod_a/refmod_a.safetensors")
+    );
+    use crate::refmod::RefModScope;
+    assert_eq!(RefModScope::parse(None).unwrap(), RefModScope::Global);
+    assert_eq!(
+        RefModScope::parse(Some("global")).unwrap(),
+        RefModScope::Global
+    );
+    assert_eq!(
+        RefModScope::parse(Some("project")).unwrap(),
+        RefModScope::Project
+    );
+    assert!(RefModScope::parse(Some("team"))
+        .unwrap_err()
+        .message
+        .contains("global or project"));
+}
+
+/// The local `full`/`pooled` alias table must stay identical to the engine reader's
+/// normalization: for every spelling, the inspector's (mode, alias) agree with what
+/// `RefModArtifact` reads back.
+#[test]
+fn the_mode_alias_mirror_matches_the_engine_reader() {
+    for written in ["full", "pooled", "encode", "training", "something_else"] {
+        let mut meta = small_meta("m", "");
+        meta["mode"] = json!(written);
+        let bytes = small_refmod(Some(&meta), [1, 2, 4], "F16", 2);
+        let engine = gen_core::refmod::RefModArtifact::read_safetensors_bytes(&bytes, None, "m")
+            .unwrap()
+            .meta
+            .mode;
+        let inspection = inspect_refmod_artifact(&bytes).unwrap();
+        assert_eq!(inspection.mode, engine, "{written}");
+        assert_eq!(
+            inspection.mode_alias.as_deref(),
+            (engine != written).then_some(written),
+            "{written}"
+        );
+    }
+}
+
+#[test]
+fn a_header_length_past_the_end_of_the_file_is_named_precisely() {
+    let mut bytes = (1_000_000u64).to_le_bytes().to_vec();
+    bytes.extend_from_slice(b"{}");
+    let refused = refusal("x.safetensors", bytes);
+    assert_eq!(refused.code, "not_safetensors");
+    assert!(
+        refused.message.contains(
+            "its first 8 bytes declare a 1000000-byte header in a 10-byte file); it is corrupt"
+        ),
+        "{}",
+        refused.message
+    );
+    assert!(!refused.message.contains("  "), "{}", refused.message);
+}
+
+#[test]
+fn a_relink_to_the_original_file_keeps_the_entrys_provenance() {
+    let source = small_refmod(Some(&small_meta("r", "red coat")), [1, 2, 4], "F16", 5);
+    let prepared = import("r.safetensors", source.clone());
+    let entry = json!({
+        "id": "refmod_r", "name": "r",
+        "artifactSha256": "f".repeat(64),
+        "latentSha256": prepared.latent_sha256,
+        "provenance": {"jobId": "job_1", "recipe": {"mode": "encode"}, "source_fingerprints": ["a".repeat(64)]},
+    });
+    let relinked = prepare_refmod_relink(
+        &entry,
+        &RefModImportSource::new("r.safetensors", source),
+        NOW,
     )
     .unwrap();
-    let entries = read_refmod_catalog(config.path()).unwrap();
-    assert_eq!(entries, vec![json!({"id": "refmod_a"})]);
-    let data = tempfile::tempdir().unwrap();
-    let refusal = crate::refmod::load_catalogued_refmod_artifact_from_config(
-        linked_refmod_engine().as_ref(),
-        config.path(),
-        data.path(),
-        "refmod_b",
+    let provenance = header_meta(&relinked.bytes)["sceneworks"].clone();
+    assert_eq!(provenance["jobId"], "job_1");
+    assert_eq!(provenance["source_fingerprints"], json!(["a".repeat(64)]));
+    assert_eq!(provenance["imports"][0]["sourceFileName"], "r.safetensors");
+    assert_eq!(relinked.inspection.description, "red coat");
+    let fields = crate::refmod::refmod_catalog_metadata(&relinked.inspection);
+    assert_eq!(fields["description"], "red coat");
+    assert_eq!(fields["conceptType"], "identity");
+    assert_eq!(fields["latent"], json!({"t": 1, "h": 2, "w": 4}));
+    assert_eq!(fields["modeAlias"], Value::Null);
+}
+
+#[test]
+fn downloaded_imports_record_their_origin_and_are_reinspected_from_disk() {
+    let mut origin = serde_json::Map::new();
+    origin.insert("repo".to_owned(), json!("someone/refmods"));
+    origin.insert("file".to_owned(), json!("h3/a.safetensors"));
+    let source = RefModImportSource::new(
+        "a.safetensors",
+        small_refmod(Some(&small_meta("a", "")), [1, 2, 4], "F16", 3),
     )
-    .unwrap_err();
-    assert!(matches!(
-        refusal,
-        RefModCatalogRefusal::NotCatalogued { .. }
-    ));
+    .with_origin(Some(origin));
+    let prepared = prepare_refmod_import(&source, NOW).unwrap();
+    assert_eq!(prepared.import["repo"], "someone/refmods");
+    assert_eq!(
+        header_meta(&prepared.bytes)["sceneworks"]["imports"][0]["file"],
+        "h3/a.safetensors"
+    );
+    let again = crate::refmod::prepared_from_published(
+        prepared.bytes.clone(),
+        prepared.import.clone(),
+        prepared.embedded,
+    )
+    .unwrap();
+    assert_eq!(again.inspection, prepared.inspection);
+    assert_eq!(again.latent_sha256, prepared.latent_sha256);
+    assert_eq!(again.source_sha256, prepared.source_sha256);
+    assert_eq!(
+        crate::refmod::prepared_from_published(b"junk".to_vec(), Value::Null, false)
+            .unwrap_err()
+            .code,
+        "not_safetensors"
+    );
+}
+
+#[test]
+fn the_import_source_shape_rule_names_every_malformed_source() {
+    use crate::refmod::{refmod_import_source_shape_error as rule, RefModImportSourceShape as S};
+    let ok = [
+        S {
+            path: true,
+            ..S::default()
+        },
+        S {
+            content: true,
+            file_name: true,
+            sidecar: true,
+            name: true,
+            ..S::default()
+        },
+        S {
+            repo: true,
+            files: Some(2),
+            revision: true,
+            ..S::default()
+        },
+        S {
+            repo: true,
+            files: Some(1),
+            name: true,
+            ..S::default()
+        },
+        S {
+            source_url: true,
+            name: true,
+            ..S::default()
+        },
+    ];
+    for shape in ok {
+        assert_eq!(rule(shape), None, "{shape:?}");
+    }
+    for (shape, needle) in [
+        (S::default(), "exactly one of"),
+        (
+            S {
+                path: true,
+                repo: true,
+                files: Some(1),
+                ..S::default()
+            },
+            "exactly one of",
+        ),
+        (
+            S {
+                path: true,
+                file_name: true,
+                ..S::default()
+            },
+            "a path source",
+        ),
+        (
+            S {
+                content: true,
+                ..S::default()
+            },
+            "needs fileName",
+        ),
+        (
+            S {
+                content: true,
+                file_name: true,
+                files: Some(1),
+                ..S::default()
+            },
+            "belong to a repo",
+        ),
+        (
+            S {
+                repo: true,
+                ..S::default()
+            },
+            "explicitly",
+        ),
+        (
+            S {
+                repo: true,
+                files: Some(0),
+                ..S::default()
+            },
+            "explicitly",
+        ),
+        (
+            S {
+                repo: true,
+                files: Some(2),
+                name: true,
+                ..S::default()
+            },
+            "single file",
+        ),
+        (
+            S {
+                repo: true,
+                files: Some(1),
+                sidecar: true,
+                ..S::default()
+            },
+            "a repo source",
+        ),
+        (
+            S {
+                source_url: true,
+                revision: true,
+                ..S::default()
+            },
+            "a sourceUrl source",
+        ),
+    ] {
+        let message = rule(shape).unwrap_or_else(|| panic!("{shape:?} must be refused"));
+        assert!(message.contains(needle), "{shape:?}: {message}");
+    }
+    use crate::refmod::refmod_repo_file_error as file;
+    assert_eq!(file("h3/adele_refmod.safetensors"), None);
+    for bad in [
+        "",
+        "/abs.safetensors",
+        "../x.safetensors",
+        "a\\b.safetensors",
+        "*.safetensors",
+        "a//b.safetensors",
+        "notes.json",
+    ] {
+        assert!(file(bad).is_some(), "{bad}");
+    }
+}
+
+#[cfg(unix)]
+#[test]
+fn the_digest_cache_notices_a_same_size_same_mtime_replacement() {
+    let data = tempfile::tempdir().unwrap();
+    let a = import(
+        "a.safetensors",
+        small_refmod(Some(&small_meta("a", "")), [1, 2, 4], "F16", 1),
+    )
+    .bytes;
+    let b = import(
+        "a.safetensors",
+        small_refmod(Some(&small_meta("a", "")), [1, 2, 4], "F16", 2),
+    )
+    .bytes;
+    assert_eq!(a.len(), b.len());
+    let sha = publish_fixture(data.path(), "refmod_c", &a);
+    let entry = json!({"id": "refmod_c", "artifactSha256": sha});
+    assert_eq!(
+        refmod_artifact_state(data.path(), &entry).status,
+        RefModArtifactStatus::Installed
+    );
+    // Replace the file with same-length bytes and restore its mtime: a new inode (or ctime) still
+    // invalidates the cached digest.
+    let path = refmod_artifact_path(data.path(), "refmod_c").unwrap();
+    let modified = std::fs::metadata(&path).unwrap().modified().unwrap();
+    let staged = path.with_extension("tmp");
+    std::fs::write(&staged, &b).unwrap();
+    std::fs::rename(&staged, &path).unwrap();
+    std::fs::File::options()
+        .write(true)
+        .open(&path)
+        .unwrap()
+        .set_modified(modified)
+        .unwrap();
+    assert_eq!(
+        std::fs::metadata(&path).unwrap().modified().unwrap(),
+        modified
+    );
+    assert_eq!(
+        refmod_artifact_state(data.path(), &entry).status,
+        RefModArtifactStatus::Stale
+    );
 }

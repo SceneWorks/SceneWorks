@@ -3730,10 +3730,12 @@ mod tests {
             request.ref_mod_ids,
             vec![
                 RefModSelection {
+                    artifact_sha256: None,
                     id: "refmod_b".to_owned(),
                     strength: 0.25
                 },
                 RefModSelection {
+                    artifact_sha256: None,
                     id: "refmod_a".to_owned(),
                     strength: 1.0
                 },

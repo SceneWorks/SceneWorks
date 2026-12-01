@@ -217,10 +217,17 @@ async fn uploads_import_compatible_files_and_refuse_the_rest_before_any_write() 
     assert_eq!(legacy_entry["modeAlias"], "full");
     assert_eq!(legacy_entry["import"]["metadataSource"], "sidecar");
     assert_eq!(legacy_entry["promptHint"], "clothing: a red coat");
-    // The catalog persists across a reload of the manifest (a fresh read of the file).
-    let entries =
-        sceneworks_core::refmod::read_refmod_catalog(&fixture.state.settings.config_dir).unwrap();
+    // The catalog persists across a reload of the manifest (a fresh read of the file), every entry
+    // stamped global.
+    let manifest = std::fs::read_to_string(sceneworks_core::refmod::refmod_global_manifest_path(
+        &fixture.state.settings.config_dir,
+    ))
+    .unwrap();
+    let manifest: Value =
+        serde_json::from_str(&sceneworks_core::jsonc::strip_jsonc_comments(&manifest)).unwrap();
+    let entries = manifest["refmods"].as_array().unwrap();
     assert_eq!(entries.len(), 3);
+    assert!(entries.iter().all(|entry| entry["scope"] == "global"));
     assert_eq!(catalog(&fixture).await.len(), 3);
 
     // A single refused file is a 400 naming the file, the typed code and the remedy.
@@ -383,28 +390,44 @@ async fn local_files_and_folders_import_as_copies_inside_approved_folders_only()
     )
     .await;
     assert_eq!(status, StatusCode::CREATED, "{body}");
-    for (source, rule) in [
+    use sceneworks_core::refmod::RefModImportSourceShape as S;
+    for (source, shape) in [
         (
             json!({"contentBase64": encoded}),
-            (false, false, true, false),
+            S {
+                content: true,
+                ..S::default()
+            },
         ),
         (
             json!({"path": "/x", "contentBase64": encoded}),
-            (true, false, true, false),
+            S {
+                path: true,
+                content: true,
+                ..S::default()
+            },
         ),
         (
             json!({"path": "/x", "sidecarBase64": "e30="}),
-            (true, false, false, true),
+            S {
+                path: true,
+                sidecar: true,
+                ..S::default()
+            },
+        ),
+        (
+            json!({"repo": "someone/refmods"}),
+            S {
+                repo: true,
+                ..S::default()
+            },
         ),
     ] {
         let (status, error) = import_json(&fixture, json!([source])).await;
         assert_eq!(status, StatusCode::BAD_REQUEST);
         assert_eq!(
             error["detail"],
-            sceneworks_core::refmod::refmod_import_source_shape_error(
-                rule.0, rule.1, rule.2, rule.3
-            )
-            .unwrap()
+            sceneworks_core::refmod::refmod_import_source_shape_error(shape).unwrap()
         );
     }
 }
@@ -650,4 +673,443 @@ async fn missing_relocated_and_stale_artifacts_are_shown_refused_and_relinkable(
     )
     .await;
     assert_eq!(status, StatusCode::NOT_FOUND);
+}
+
+async fn upload_to(
+    fixture: &Fixture,
+    project_id: Option<&str>,
+    file: &str,
+    bytes: &[u8],
+) -> (StatusCode, Value) {
+    let mut parts: Vec<(&str, &str, &[u8])> = vec![("file", file, bytes)];
+    if let Some(project_id) = project_id {
+        parts.push(("scope", "", b"project"));
+        parts.push(("projectId", "", project_id.as_bytes()));
+    }
+    upload(fixture, "/api/v1/ref-mods/import", &parts).await
+}
+
+async fn list_ids(fixture: &Fixture, query: &str) -> Vec<String> {
+    let (_, list) = request(
+        fixture.app.clone(),
+        "GET",
+        &format!("/api/v1/ref-mods{query}"),
+        Value::Null,
+    )
+    .await;
+    let mut ids = list
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|entry| entry["id"].as_str().unwrap().to_owned())
+        .collect::<Vec<_>>();
+    ids.sort();
+    ids
+}
+
+#[tokio::test]
+async fn project_libraries_are_separate_and_resolve_with_the_global_one() {
+    let fixture = portable_fixture().await;
+    let project = fixture.project_id.clone();
+    let other = fixture
+        .state
+        .project_store
+        .create_project("Other")
+        .unwrap()
+        .id;
+    let (status, body) = upload_to(
+        &fixture,
+        Some(&project),
+        "adele.safetensors",
+        &community_refmod(ADELE),
+    )
+    .await;
+    assert_eq!(status, StatusCode::CREATED, "{body}");
+    let entry = &body["imported"][0];
+    let id = entry["id"].as_str().unwrap().to_owned();
+    assert_eq!(entry["scope"], "project");
+    assert_eq!(entry["projectId"], project);
+    // Stored in the project's library, never the global one.
+    let project_root = std::path::PathBuf::from(
+        fixture
+            .state
+            .project_store
+            .get_project(&project)
+            .unwrap()
+            .path,
+    );
+    assert!(refmod_artifact_path(&project_root, &id).unwrap().is_file());
+    assert!(!refmod_artifact_path(&fixture.state.settings.data_dir, &id)
+        .unwrap()
+        .exists());
+    assert!(sceneworks_core::refmod::refmod_project_manifest_path(&project_root).is_file());
+    let (_, body) = upload_to(
+        &fixture,
+        None,
+        "vanellope.safetensors",
+        &community_refmod(VANELLOPE),
+    )
+    .await;
+    let global_id = body["imported"][0]["id"].as_str().unwrap().to_owned();
+    assert_eq!(body["imported"][0]["scope"], "global");
+    // Listing: the global library alone, or a project's with the global one.
+    assert_eq!(list_ids(&fixture, "").await, vec![global_id.clone()]);
+    let mut expected = vec![global_id.clone(), id.clone()];
+    expected.sort();
+    assert_eq!(
+        list_ids(&fixture, &format!("?projectId={project}")).await,
+        expected
+    );
+    assert_eq!(
+        list_ids(&fixture, &format!("?projectId={other}")).await,
+        vec![global_id.clone()]
+    );
+    // Item routes resolve a project RefMod only with its project.
+    let route = |suffix: &str, project: Option<&str>| {
+        format!(
+            "/api/v1/ref-mods/{id}{suffix}{}",
+            project
+                .map(|p| format!("?projectId={p}"))
+                .unwrap_or_default()
+        )
+    };
+    let (status, _) = request(fixture.app.clone(), "GET", &route("", None), Value::Null).await;
+    assert_eq!(status, StatusCode::NOT_FOUND);
+    let (status, _) = request(
+        fixture.app.clone(),
+        "GET",
+        &route("", Some(&other)),
+        Value::Null,
+    )
+    .await;
+    assert_eq!(status, StatusCode::NOT_FOUND);
+    let (status, inspected) = request(
+        fixture.app.clone(),
+        "GET",
+        &route("/inspect", Some(&project)),
+        Value::Null,
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK, "{inspected}");
+    assert_eq!(inspected["refMod"]["scope"], "project");
+    let (status, _, exported) = export(
+        &fixture,
+        &id,
+        &format!("?projectId={project}&provenance=strip"),
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK);
+    assert!(header_meta(&exported).get("sceneworks").is_none());
+    let (status, renamed) = request(
+        fixture.app.clone(),
+        "PATCH",
+        &route("", Some(&project)),
+        json!({"name": "Adele (project)"}),
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK, "{renamed}");
+    // A video job in the project resolves the project RefMod and the global one and pins both,
+    // replacing any client-supplied digest with the verified one.
+    let (status, job) = submit_video(
+        &fixture,
+        "minimax_h3_ref",
+        json!([{"id": id}, {"id": global_id, "artifactSha256": "0".repeat(64)}]),
+    )
+    .await;
+    assert_eq!(status, StatusCode::CREATED, "{job}");
+    let pins = job["payload"]["refModIds"].as_array().unwrap();
+    let project_sha =
+        sceneworks_core::hashing::sha256_file(&refmod_artifact_path(&project_root, &id).unwrap())
+            .unwrap();
+    assert_eq!(pins[0]["artifactSha256"], project_sha);
+    let global_sha = sceneworks_core::hashing::sha256_file(
+        &refmod_artifact_path(&fixture.state.settings.data_dir, &global_id).unwrap(),
+    )
+    .unwrap();
+    assert_eq!(pins[1]["artifactSha256"], global_sha);
+    // Delete removes it from the project library only.
+    let (status, _) = request(
+        fixture.app.clone(),
+        "DELETE",
+        &route("", Some(&project)),
+        Value::Null,
+    )
+    .await;
+    assert_eq!(status, StatusCode::NO_CONTENT);
+    assert!(!refmod_artifact_path(&project_root, &id).unwrap().exists());
+    assert_eq!(
+        list_ids(&fixture, &format!("?projectId={project}")).await,
+        vec![global_id]
+    );
+    // A project import needs a project.
+    let (status, error) = upload(
+        &fixture,
+        "/api/v1/ref-mods/import",
+        &[
+            ("file", "a.safetensors", &exported),
+            ("scope", "", b"project"),
+        ],
+    )
+    .await;
+    assert_eq!(status, StatusCode::BAD_REQUEST, "{error}");
+    assert!(error["detail"].as_str().unwrap().contains("projectId"));
+}
+
+async fn import_json_with(fixture: &Fixture, body: Value) -> (StatusCode, Value) {
+    request(fixture.app.clone(), "POST", "/api/v1/ref-mods/import", body).await
+}
+
+#[tokio::test]
+async fn repo_and_url_sources_queue_one_download_import_that_registers_on_completion() {
+    let fixture = portable_fixture().await;
+    let (status, body) = import_json_with(
+        &fixture,
+        json!({
+            "scope": "project",
+            "projectId": fixture.project_id,
+            "sources": [
+                {"repo": "someone/h3-refmods", "files": ["h3/adele.safetensors", "h3/vanellope.safetensors"]},
+                {"sourceUrl": "https://example.com/refmods/legacy.safetensors", "name": "Legacy"},
+            ],
+        }),
+    )
+    .await;
+    assert_eq!(status, StatusCode::CREATED, "{body}");
+    assert_eq!(body["imported"], json!([]));
+    assert_eq!(body["job"]["type"], "ref_mod_import");
+    let job_id = body["job"]["id"].as_str().unwrap().to_owned();
+    let stored = fixture.state.jobs_store.get_job(&job_id).unwrap();
+    assert_eq!(stored.payload["scope"], "project");
+    assert_eq!(stored.payload["projectId"], fixture.project_id);
+    let items = stored.payload["items"].as_array().unwrap().clone();
+    assert_eq!(items.len(), 3);
+    assert_eq!(items[0]["repo"], "someone/h3-refmods");
+    assert_eq!(items[0]["revision"], "main");
+    assert_eq!(items[0]["file"], "h3/adele.safetensors");
+    assert_eq!(
+        items[2]["sourceUrl"],
+        "https://example.com/refmods/legacy.safetensors"
+    );
+    assert_eq!(items[2]["name"], "Legacy");
+    let ids: Vec<String> = items
+        .iter()
+        .map(|item| item["refModId"].as_str().unwrap().to_owned())
+        .collect();
+    // Stand in for the worker: publish each downloaded file through the shared preparation.
+    let project_root = std::path::PathBuf::from(
+        fixture
+            .state
+            .project_store
+            .get_project(&fixture.project_id)
+            .unwrap()
+            .path,
+    );
+    let mut result_items = Vec::new();
+    for (index, (id, bytes)) in ids
+        .iter()
+        .zip([
+            community_refmod(ADELE),
+            community_refmod(VANELLOPE),
+            community_refmod(ADELE),
+        ])
+        .enumerate()
+    {
+        if index == 1 {
+            result_items.push(json!({"index": 1, "refModId": id, "status": "rejected",
+                "code": "not_found", "error": "missing"}));
+            continue;
+        }
+        let prepared = sceneworks_core::refmod::prepare_refmod_import(
+            &sceneworks_core::refmod::RefModImportSource::new("x.safetensors", bytes),
+            "2026-12-01T00:00:00Z",
+        )
+        .unwrap();
+        let published = sceneworks_core::refmod::publish_refmod_artifact(
+            sceneworks_core::refmod::linked_refmod_engine().as_ref(),
+            &project_root,
+            id,
+            &prepared.bytes,
+            &|| false,
+        )
+        .unwrap();
+        result_items.push(json!({"index": index, "refModId": id, "status": "imported",
+            "artifactSha256": published.sha256, "embedded": prepared.embedded,
+            "import": prepared.import}));
+    }
+    let mut completed = stored.clone();
+    completed.status = JobStatus::Completed;
+    completed.result = json!({"items": result_items}).as_object().unwrap().clone();
+    let status = crate::refmods::register_completed_ref_mod(&fixture.state, &completed)
+        .await
+        .unwrap();
+    assert_eq!(status["refModRegistered"], true, "{status:?}");
+    assert_eq!(status["refModIds"], json!([ids[0], ids[2]]));
+    // A replayed completion is idempotent: no duplicate, names kept.
+    crate::refmods::register_completed_ref_mod(&fixture.state, &completed)
+        .await
+        .unwrap();
+    let (_, list) = request(
+        fixture.app.clone(),
+        "GET",
+        &format!("/api/v1/ref-mods?projectId={}", fixture.project_id),
+        Value::Null,
+    )
+    .await;
+    let list = list.as_array().unwrap().clone();
+    assert_eq!(list.len(), 2, "{list:?}");
+    let named = |id: &str| list.iter().find(|entry| entry["id"] == id).unwrap().clone();
+    assert_eq!(named(&ids[0])["name"], ADELE);
+    assert_eq!(named(&ids[2])["name"], "Legacy");
+    assert_eq!(named(&ids[0])["scope"], "project");
+    assert_eq!(named(&ids[0])["installState"], "installed");
+    // A tampered artifact registers nothing.
+    std::fs::write(
+        refmod_artifact_path(&project_root, &ids[0]).unwrap(),
+        b"tampered",
+    )
+    .unwrap();
+    let status = crate::refmods::register_completed_ref_mod(&fixture.state, &completed)
+        .await
+        .unwrap();
+    assert_eq!(status["refModRegistered"], false);
+    assert!(status["refModRegistrationErrors"][0]["error"]
+        .as_str()
+        .unwrap()
+        .contains("does not match"));
+    // The raw job route refuses the job type, and a replay cannot change its sources.
+    let (status, error) = request(
+        fixture.app.clone(),
+        "POST",
+        "/api/v1/jobs",
+        json!({"type": "ref_mod_import", "payload": stored.payload, "requestedGpu": "auto"}),
+    )
+    .await;
+    assert_eq!(status, StatusCode::BAD_REQUEST, "{error}");
+    let (status, error) = request(
+        fixture.app.clone(),
+        "POST",
+        &format!("/api/v1/jobs/{job_id}/duplicate"),
+        json!({"payloadChanges": {"items": []}}),
+    )
+    .await;
+    assert_eq!(status, StatusCode::BAD_REQUEST, "{error}");
+}
+
+#[tokio::test]
+async fn remote_sources_are_validated_before_anything_is_queued() {
+    let fixture = portable_fixture().await;
+    for (source, needle) in [
+        (
+            json!({"repo": "someone/refmods", "files": []}),
+            "explicitly",
+        ),
+        (
+            json!({"repo": "someone/refmods", "files": ["notes.json"]}),
+            ".safetensors",
+        ),
+        (
+            json!({"repo": "someone/refmods", "files": ["../x.safetensors"]}),
+            "plain repo-relative",
+        ),
+        (
+            json!({"repo": "someone/refmods", "files": ["*.safetensors"]}),
+            "plain repo-relative",
+        ),
+        (
+            json!({"repo": "not a repo", "files": ["a.safetensors"]}),
+            "repo",
+        ),
+        (
+            json!({"repo": "someone/refmods", "revision": "../main", "files": ["a.safetensors"]}),
+            "revision",
+        ),
+        (json!({"sourceUrl": "http://127.0.0.1/a.safetensors"}), ""),
+        (
+            json!({"sourceUrl": "https://example.com/a.bin"}),
+            ".safetensors",
+        ),
+    ] {
+        let (status, error) =
+            import_json_with(&fixture, json!({"sources": [source.clone()]})).await;
+        assert_eq!(status, StatusCode::BAD_REQUEST, "{source}: {error}");
+        assert!(
+            error["detail"].as_str().unwrap().contains(needle),
+            "{source}: {error}"
+        );
+    }
+    let jobs = fixture.state.jobs_store.list_jobs(None, None, 100).unwrap();
+    assert!(!jobs
+        .iter()
+        .any(|job| matches!(job.job_type, JobType::RefModImport)));
+}
+
+#[tokio::test]
+async fn json_bodies_and_folders_are_bounded_before_anything_is_read() {
+    let fixture = portable_fixture().await;
+    // A JSON body above its own small limit is refused whole.
+    let huge = "A".repeat(49 * 1024 * 1024);
+    let body =
+        format!(r#"{{"sources":[{{"fileName":"a.safetensors","contentBase64":"{huge}"}}]}}"#);
+    let (status, _, bytes) = request_raw(
+        fixture.app.clone(),
+        "POST",
+        "/api/v1/ref-mods/import",
+        body,
+        &[("content-type", "application/json")],
+    )
+    .await;
+    assert_eq!(
+        status,
+        StatusCode::PAYLOAD_TOO_LARGE,
+        "{}",
+        String::from_utf8_lossy(&bytes)
+    );
+    // A folder holding more RefMods than one import takes is refused by count.
+    let folder = fixture.state.settings.data_dir.join("refmods").join("many");
+    std::fs::create_dir_all(&folder).unwrap();
+    for index in 0..65 {
+        std::fs::write(folder.join(format!("m{index:02}.safetensors")), b"x").unwrap();
+    }
+    let (status, error) =
+        import_json(&fixture, json!([{"path": folder.display().to_string()}])).await;
+    assert_eq!(status, StatusCode::BAD_REQUEST, "{error}");
+    assert!(
+        error["detail"].as_str().unwrap().contains("holds 65"),
+        "{error}"
+    );
+}
+
+#[tokio::test]
+async fn relink_refreshes_the_metadata_the_file_declares() {
+    let fixture = portable_fixture().await;
+    let old = small_refmod(
+        Some(&small_meta("coat", "old description")),
+        [1, 2, 4],
+        "F16",
+        11,
+    );
+    let (_, body) = upload(
+        &fixture,
+        "/api/v1/ref-mods/import",
+        &[("file", "coat.safetensors", &old)],
+    )
+    .await;
+    let id = body["imported"][0]["id"].as_str().unwrap().to_owned();
+    // The same latent, re-described upstream.
+    let mut meta = small_meta("coat", "a red wool coat");
+    meta["concept_type"] = json!("clothing");
+    meta["mode"] = json!("full");
+    let new = small_refmod(Some(&meta), [1, 2, 4], "F16", 11);
+    let (status, relinked) = upload(
+        &fixture,
+        &format!("/api/v1/ref-mods/{id}/relink"),
+        &[("file", "coat.safetensors", &new)],
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK, "{relinked}");
+    assert_eq!(relinked["description"], "a red wool coat");
+    assert_eq!(relinked["conceptType"], "clothing");
+    assert_eq!(relinked["modeAlias"], "full");
+    assert_eq!(relinked["promptHint"], "clothing: a red wool coat");
+    assert_eq!(relinked["installState"], "installed");
 }

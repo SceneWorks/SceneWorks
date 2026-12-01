@@ -47,6 +47,8 @@ fn router(calls: Calls) -> Router {
                         "imported": [entry("refmod_a", "Ada (2)")],
                         "rejected": [{"fileName": "lora.safetensors", "code": "unrelated_safetensors",
                                       "error": "This file is not a usable RefMod — ..."}],
+                        "job": {"id": "job_dl", "type": "ref_mod_import", "status": "queued",
+                                "progress": 0.0, "stage": "queued", "message": "", "error": null},
                     })),
                 )
             }),
@@ -128,8 +130,10 @@ async fn ref_mod_tools_forward_the_api_shape_and_return_the_export() {
         "import_ref_mods",
         json!({"sources": [
             {"path": "/data/refmods/inbox"},
-            {"fileName": "ada.safetensors", "contentBase64": content, "sidecarBase64": "e30=", "name": "Ada"}
-        ]}),
+            {"fileName": "ada.safetensors", "contentBase64": content, "sidecarBase64": "e30=", "name": "Ada"},
+            {"repo": "someone/h3-refmods", "revision": "v1", "files": ["h3/adele.safetensors"]},
+            {"sourceUrl": "https://example.com/a.safetensors"}
+        ], "scope": "project", "projectId": "p1", "licenseAcknowledged": true}),
     )
     .await
     .expect("import succeeds");
@@ -145,33 +149,65 @@ async fn ref_mod_tools_forward_the_api_shape_and_return_the_export() {
             "import".to_owned(),
             json!({"sources": [
                 {"path": "/data/refmods/inbox"},
-                {"fileName": "ada.safetensors", "contentBase64": content, "sidecarBase64": "e30=", "name": "Ada"}
-            ]})
+                {"fileName": "ada.safetensors", "contentBase64": content, "sidecarBase64": "e30=", "name": "Ada"},
+                {"repo": "someone/h3-refmods", "revision": "v1", "files": ["h3/adele.safetensors"]},
+                {"sourceUrl": "https://example.com/a.safetensors"}
+            ], "scope": "project", "projectId": "p1", "licenseAcknowledged": true})
         )
     );
+    assert_eq!(summary["job"]["jobId"], "job_dl");
 
     // A malformed source is refused with the shared rule's message, before any request.
-    for (source, rule) in [
+    use sceneworks_core::refmod::RefModImportSourceShape as S;
+    for (source, shape) in [
         (
             json!({"contentBase64": content}),
-            (false, false, true, false),
+            S {
+                content: true,
+                ..S::default()
+            },
         ),
         (
             json!({"path": "/x", "fileName": "x.safetensors"}),
-            (true, true, false, false),
+            S {
+                path: true,
+                file_name: true,
+                ..S::default()
+            },
         ),
-        (json!({"name": "only a name"}), (false, false, false, false)),
+        (
+            json!({"name": "only a name"}),
+            S {
+                name: true,
+                ..S::default()
+            },
+        ),
+        (
+            json!({"repo": "someone/h3-refmods"}),
+            S {
+                repo: true,
+                ..S::default()
+            },
+        ),
     ] {
         let refused = call("import_ref_mods", json!({"sources": [source]}))
             .await
             .expect("tool-level error");
         assert_eq!(refused.is_error, Some(true));
-        let expected = sceneworks_core::refmod::refmod_import_source_shape_error(
-            rule.0, rule.1, rule.2, rule.3,
-        )
-        .unwrap();
+        let expected = sceneworks_core::refmod::refmod_import_source_shape_error(shape).unwrap();
         assert_eq!(error_text(&refused), expected);
     }
+    // A repo file is checked with the shared path rule, too.
+    let refused = call(
+        "import_ref_mods",
+        json!({"sources": [{"repo": "someone/h3-refmods", "files": ["../x.safetensors"]}]}),
+    )
+    .await
+    .unwrap();
+    assert_eq!(
+        error_text(&refused),
+        sceneworks_core::refmod::refmod_repo_file_error("../x.safetensors").unwrap()
+    );
     assert_eq!(calls.lock().unwrap().len(), 1, "nothing else was submitted");
 
     // Inspect.

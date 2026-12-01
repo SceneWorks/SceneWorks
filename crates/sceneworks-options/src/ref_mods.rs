@@ -26,12 +26,34 @@ fn default_strength() -> f64 {
 }
 
 /// One selected RefMod: a catalog id and a strength in `0..=1` (0 removes its contribution).
+///
+/// `artifactSha256` (SW-6058/SW-6059) is SERVER-PINNED: the API resolves the selection against the
+/// job's project and the global catalog, verifies the artifact (installed, unchanged, engine-valid)
+/// and records the verified digest here, so the worker reads exactly that file and never the
+/// catalog. A client-supplied value is replaced at submission.
 #[derive(Debug, Clone, PartialEq, Deserialize, Serialize)]
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
 pub struct RefModSelection {
     pub id: String,
     #[serde(default = "default_strength")]
     pub strength: f64,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub artifact_sha256: Option<String>,
+}
+
+impl RefModSelection {
+    pub fn new(id: impl Into<String>, strength: f64) -> Self {
+        Self {
+            id: id.into(),
+            strength,
+            artifact_sha256: None,
+        }
+    }
+}
+
+/// Whether `value` is a SHA-256 digest as the API pins it (64 lowercase or uppercase hex digits).
+pub fn is_artifact_sha256(value: &str) -> bool {
+    value.len() == 64 && value.bytes().all(|byte| byte.is_ascii_hexdigit())
 }
 
 /// The shared rule for a typed selection list: non-blank, untrimmed-free, unique ids; finite
@@ -54,6 +76,15 @@ pub fn ref_mod_selections_error(selections: &[RefModSelection]) -> Option<String
                 "refModIds lists RefMod '{}' more than once; select each RefMod once and set its \
                  strength",
                 selection.id
+            ));
+        }
+        if selection
+            .artifact_sha256
+            .as_deref()
+            .is_some_and(|sha| !is_artifact_sha256(sha))
+        {
+            return Some(format!(
+                "refModIds[{index}].artifactSha256 must be a 64-digit hex SHA-256 digest"
             ));
         }
         if !selection.strength.is_finite() || !(0.0..=1.0).contains(&selection.strength) {
@@ -154,6 +185,7 @@ mod tests {
 
     fn selection(id: &str, strength: f64) -> RefModSelection {
         RefModSelection {
+            artifact_sha256: None,
             id: id.to_owned(),
             strength,
         }

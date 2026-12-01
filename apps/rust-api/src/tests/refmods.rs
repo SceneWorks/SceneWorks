@@ -1069,9 +1069,12 @@ async fn video_submission_carries_ref_mods_and_rejects_unknown_or_invalid_ones()
     )
     .await;
     assert_eq!(status, StatusCode::CREATED, "{job}");
+    // The API pins the verified artifact digest onto the selection (SW-6058): the worker reads
+    // exactly that file and never the catalog.
+    let good_sha = sceneworks_core::hashing::sha256_bytes(b"RMOD-latent");
     assert_eq!(
         job["payload"]["refModIds"],
-        json!([{"id": good, "strength": 0.6}])
+        json!([{"id": good, "strength": 0.6, "artifactSha256": good_sha}])
     );
     let stored = fixture
         .state

@@ -108,6 +108,8 @@ export function RefModPanel() {
   const [submitting, setSubmitting] = useState(false);
   const [submitError, setSubmitError] = useState("");
   const [submitMessage, setSubmitMessage] = useState("");
+  // SW-6058: the library the created RefMod is saved to (global by default, or this project).
+  const [saveScope, setSaveScope] = useState("global");
   const [concepts, setConcepts] = useState(REFMOD_CONCEPT_TYPES);
   const [presets, setPresets] = useState([]);
   const [presetId, setPresetId] = useState("builtin_identity");
@@ -158,7 +160,10 @@ export function RefModPanel() {
   }, [loadPresets]);
 
   const draftError = recipeDraftError(draft) || loadDraftError(load);
-  const body = useMemo(() => creationBody({ inputs, mask, load, draft }), [inputs, mask, load, draft]);
+  const body = useMemo(
+    () => creationBody({ inputs, mask, load, draft, scope: saveScope }),
+    [inputs, mask, load, draft, saveScope],
+  );
   // The preview ignores name/description/tags (they cannot change the plan), so typing them does
   // not re-probe the sources; a preview counts only for the exact request it was computed for.
   const previewKey = JSON.stringify(previewBody({ inputs, mask, load, draft }));
@@ -204,7 +209,11 @@ export function RefModPanel() {
       (job.status !== "completed" || job.result?.refModRegistered === false),
   );
   const refreshKey = completedRefModJobsKey(jobs);
-  const { refMods, status: catalogStatus, error: catalogError, reload } = useRefModCatalog({ token, refreshKey });
+  const { refMods, status: catalogStatus, error: catalogError, reload } = useRefModCatalog({
+    token,
+    refreshKey,
+    projectId,
+  });
 
   const ready =
     Boolean(projectId) && inputs.length > 0 && draft.name.trim() && !draftError && previewFresh && !previewError;
@@ -632,6 +641,13 @@ export function RefModPanel() {
           {submitError ? <p className="inline-warning">{submitError}</p> : null}
           {submitMessage ? <p className="inline-success">{submitMessage}</p> : null}
           <div className="training-run-actions">
+            <label className="refmod-import-scope">
+              Save to
+              <select aria-label="Save RefMod to" onChange={(event) => setSaveScope(event.target.value)} value={saveScope}>
+                <option value="global">Global library (every project)</option>
+                <option value="project">This project only</option>
+              </select>
+            </label>
             <button className="primary-action" disabled={!ready || submitting} onClick={submit} type="button">
               {submitting ? "Queuing…" : "Create RefMod"}
             </button>
@@ -675,6 +691,7 @@ export function RefModPanel() {
             if (refMod.load) setLoad({ ...defaultLoadOptions(), ...refMod.load });
           }}
           onUse={sendRefModToVideo ? (refMod) => sendRefModToVideo(refMod) : undefined}
+          projectId={projectId ?? ""}
           refMods={refMods}
           reload={reload}
           status={catalogStatus}

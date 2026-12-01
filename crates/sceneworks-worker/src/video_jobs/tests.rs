@@ -24113,25 +24113,24 @@ fn video_workspace_pricing_borrows_multi_clip_conditioning_without_cloning_pixel
     );
 }
 
-/// Catalogue RefMod `id` with `bytes`' digest in `<data>/config/manifests/user.refmods.jsonc` (the
-/// tests' config dir), as the API registrar or import does.
+/// The selection the API pins for RefMod `id` stored under `base` (SW-6058): its id, the strength
+/// and the verified digest of its file.
 #[cfg(native_lane)]
-fn catalogue_test_ref_mod(data_dir: &Path, id: &str, bytes: &[u8]) {
-    let config = data_dir.join("config");
-    let mut entries = sceneworks_core::refmod::read_refmod_catalog(&config).unwrap();
-    entries.retain(|entry| entry["id"] != id);
-    entries.push(json!({
+fn pinned_ref_mod(base: &Path, id: &str, strength: Option<f64>) -> Value {
+    let path = sceneworks_core::refmod::refmod_artifact_path(base, id).unwrap();
+    let mut selection = json!({
         "id": id,
-        "name": id,
-        "artifactSha256": sceneworks_core::hashing::sha256_bytes(bytes),
-    }));
-    let path = sceneworks_core::refmod::refmod_manifest_path(&config);
-    std::fs::create_dir_all(path.parent().unwrap()).unwrap();
-    std::fs::write(&path, json!({ "refmods": entries }).to_string()).unwrap();
+        "artifactSha256": sceneworks_core::hashing::sha256_bytes(&std::fs::read(path).unwrap()),
+    });
+    if let Some(strength) = strength {
+        selection["strength"] = json!(strength);
+    }
+    selection
 }
 
-/// A real, catalogued RefMod file (written by the inference writer) at
-/// `<data>/refmods/<id>/<id>.safetensors`, returning the latent a reader gets back.
+/// A real RefMod file (written by the inference writer) at `<base>/refmods/<id>/<id>.safetensors`
+/// (`base` = the data dir for the global library, a project root for a project library),
+/// returning the latent a reader gets back.
 #[cfg(native_lane)]
 fn write_test_ref_mod(
     data_dir: &Path,
@@ -24159,7 +24158,6 @@ fn write_test_ref_mod(
     let path = sceneworks_core::refmod::refmod_artifact_path(data_dir, id).unwrap();
     std::fs::create_dir_all(path.parent().unwrap()).unwrap();
     std::fs::write(&path, artifact.to_safetensors_bytes()).unwrap();
-    catalogue_test_ref_mod(data_dir, id, &artifact.to_safetensors_bytes());
     sceneworks_core::refmod::read_refmod_artifact(&std::fs::read(&path).unwrap())
         .unwrap()
         .latent
@@ -24229,10 +24227,12 @@ fn zero_strength_ref_mods_are_not_references() {
     write_test_ref_mod(data.path(), "refmod_b", 0.5);
     let mixed = minimax_h3_request(
         "minimax_h3_ref",
-        json!({ "refModIds": [{ "id": "refmod_gone", "strength": 0 }, { "id": "refmod_b" }] }),
+        json!({ "refModIds": [
+            { "id": "refmod_gone", "strength": 0 },
+            pinned_ref_mod(data.path(), "refmod_b", None),
+        ] }),
     );
-    let conditioning =
-        load_minimax_h3_ref_mods(&data.path().join("config"), data.path(), &mixed).unwrap();
+    let conditioning = load_minimax_h3_ref_mods(data.path(), None, &mixed).unwrap();
     assert_eq!(conditioning.len(), 1);
     assert_eq!(minimax_h3_task(&conditioning), "ref2va");
     let Conditioning::RefModLatent { latent, .. } = &conditioning[0] else {
@@ -24256,17 +24256,21 @@ fn selected_ref_mods_reach_the_generation_request_as_stored_latents() {
         load_minimax_h3_ref_mods, minimax_h3_conditioning, minimax_h3_task,
     };
     let data = tempfile::tempdir().unwrap();
-    let stored_b = write_test_ref_mod(data.path(), "refmod_b", 0.5);
+    let project = tempfile::tempdir().unwrap();
+    // `refmod_b` lives in the job's project library, `refmod_a` in the global one.
+    let stored_b = write_test_ref_mod(project.path(), "refmod_b", 0.5);
     let stored_a = write_test_ref_mod(data.path(), "refmod_a", -0.5);
     let request = minimax_h3_request(
         "minimax_h3_ref",
         json!({
             "referenceAssetIds": ["r1"],
-            "refModIds": [{ "id": "refmod_b", "strength": 0.25 }, { "id": "refmod_a" }],
+            "refModIds": [
+                pinned_ref_mod(project.path(), "refmod_b", Some(0.25)),
+                pinned_ref_mod(data.path(), "refmod_a", None),
+            ],
         }),
     );
-    let ref_mods =
-        load_minimax_h3_ref_mods(&data.path().join("config"), data.path(), &request).unwrap();
+    let ref_mods = load_minimax_h3_ref_mods(data.path(), Some(project.path()), &request).unwrap();
     let reference = Image {
         width: 2,
         height: 2,
@@ -24314,17 +24318,16 @@ fn selected_ref_mods_reach_the_generation_request_as_stored_latents() {
     // A RefMod-only request is ref2va too.
     let only = minimax_h3_request(
         "minimax_h3_ref",
-        json!({ "refModIds": [{ "id": "refmod_a" }] }),
+        json!({ "refModIds": [pinned_ref_mod(data.path(), "refmod_a", None)] }),
     );
     assert_eq!(
-        minimax_h3_task(
-            &load_minimax_h3_ref_mods(&data.path().join("config"), data.path(), &only).unwrap()
-        ),
+        minimax_h3_task(&load_minimax_h3_ref_mods(data.path(), None, &only).unwrap()),
         "ref2va"
     );
 }
 
-/// SW-6056: a RefMod deleted or corrupted since submission is refused by id before any load.
+/// SW-6056/SW-6058: a RefMod deleted or corrupted since submission is refused by id before any
+/// load.
 #[cfg(native_lane)]
 #[test]
 fn a_missing_or_invalid_ref_mod_is_refused_by_id() {
@@ -24332,24 +24335,24 @@ fn a_missing_or_invalid_ref_mod_is_refused_by_id() {
     let data = tempfile::tempdir().unwrap();
     let missing = minimax_h3_request(
         "minimax_h3_ref",
-        json!({ "refModIds": [{ "id": "refmod_gone" }] }),
+        json!({ "refModIds": [{ "id": "refmod_gone", "artifactSha256": "0".repeat(64) }] }),
     );
     let Err(WorkerError::InvalidPayload(message)) =
-        load_minimax_h3_ref_mods(&data.path().join("config"), data.path(), &missing)
+        load_minimax_h3_ref_mods(data.path(), None, &missing)
     else {
         panic!("a missing RefMod file must be refused");
     };
     assert!(message.contains("RefMod refmod_gone"), "{message}");
+    assert!(message.contains("missing its file"), "{message}");
     let path = sceneworks_core::refmod::refmod_artifact_path(data.path(), "refmod_bad").unwrap();
     std::fs::create_dir_all(path.parent().unwrap()).unwrap();
     std::fs::write(&path, b"not a refmod").unwrap();
-    catalogue_test_ref_mod(data.path(), "refmod_bad", b"not a refmod");
     let corrupt = minimax_h3_request(
         "minimax_h3_ref",
-        json!({ "refModIds": [{ "id": "refmod_bad" }] }),
+        json!({ "refModIds": [pinned_ref_mod(data.path(), "refmod_bad", None)] }),
     );
     let Err(WorkerError::InvalidPayload(message)) =
-        load_minimax_h3_ref_mods(&data.path().join("config"), data.path(), &corrupt)
+        load_minimax_h3_ref_mods(data.path(), None, &corrupt)
     else {
         panic!("a corrupt RefMod file must be refused");
     };
@@ -24357,27 +24360,28 @@ fn a_missing_or_invalid_ref_mod_is_refused_by_id() {
     assert!(message.contains("not a usable RefMod"), "{message}");
 }
 
-/// SW-6058: the worker passes the same catalog gate as the API — a RefMod whose file changed since
-/// it was saved (stale), whose file was removed or moved (missing), or that is no longer in the
-/// catalog is refused by id before any model load, with the relink remedy.
+/// SW-6058: the worker never reads a RefMod catalog. It reads exactly the artifact the API pinned
+/// (id + `artifactSha256`): a file that changed since submission is refused as changed, a removed
+/// file as missing, and a selection without a pin (not submitted through the API) is refused —
+/// each by id, before any model load.
 #[cfg(native_lane)]
 #[test]
-fn a_stale_missing_or_uncatalogued_ref_mod_is_refused_by_id() {
+fn the_worker_reads_only_the_pinned_artifact() {
     use crate::video_jobs::minimax_h3::load_minimax_h3_ref_mods;
     let data = tempfile::tempdir().unwrap();
-    let config = data.path().join("config");
     write_test_ref_mod(data.path(), "refmod_s", 0.25);
-    let request =
-        |id: &str| minimax_h3_request("minimax_h3_ref", json!({ "refModIds": [{ "id": id }] }));
-    load_minimax_h3_ref_mods(&config, data.path(), &request("refmod_s")).unwrap();
-    // Replaced by a different (still valid) RefMod: stale, never silently used.
+    let pinned = pinned_ref_mod(data.path(), "refmod_s", None);
+    let request = minimax_h3_request("minimax_h3_ref", json!({ "refModIds": [pinned] }));
+    load_minimax_h3_ref_mods(data.path(), None, &request).unwrap();
+    // No catalog anywhere: the pin alone authorizes the read.
+    assert!(!data.path().join("config").exists());
+    // Replaced by a different (still valid) RefMod: refused as changed, never silently used.
     let path = sceneworks_core::refmod::refmod_artifact_path(data.path(), "refmod_s").unwrap();
-    let catalogued = std::fs::read(&path).unwrap();
     write_test_ref_mod(data.path(), "refmod_other", -0.75);
     let other = sceneworks_core::refmod::refmod_artifact_path(data.path(), "refmod_other").unwrap();
     std::fs::copy(&other, &path).unwrap();
     let Err(WorkerError::InvalidPayload(message)) =
-        load_minimax_h3_ref_mods(&config, data.path(), &request("refmod_s"))
+        load_minimax_h3_ref_mods(data.path(), None, &request)
     else {
         panic!("a changed RefMod file must be refused");
     };
@@ -24386,22 +24390,20 @@ fn a_stale_missing_or_uncatalogued_ref_mod_is_refused_by_id() {
     // Removed: missing.
     std::fs::remove_file(&path).unwrap();
     let Err(WorkerError::InvalidPayload(message)) =
-        load_minimax_h3_ref_mods(&config, data.path(), &request("refmod_s"))
+        load_minimax_h3_ref_mods(data.path(), None, &request)
     else {
         panic!("a removed RefMod file must be refused");
     };
     assert!(message.contains("missing its file"), "{message}");
-    // Restored but dropped from the catalog: not found.
-    std::fs::write(&path, &catalogued).unwrap();
-    std::fs::write(
-        sceneworks_core::refmod::refmod_manifest_path(&config),
-        json!({ "refmods": [] }).to_string(),
-    )
-    .unwrap();
+    // Unpinned: not submitted through the API.
+    let unpinned = minimax_h3_request(
+        "minimax_h3_ref",
+        json!({ "refModIds": [{ "id": "refmod_other" }] }),
+    );
     let Err(WorkerError::InvalidPayload(message)) =
-        load_minimax_h3_ref_mods(&config, data.path(), &request("refmod_s"))
+        load_minimax_h3_ref_mods(data.path(), None, &unpinned)
     else {
-        panic!("an uncatalogued RefMod must be refused");
+        panic!("an unpinned RefMod must be refused");
     };
-    assert!(message.contains("was not found"), "{message}");
+    assert!(message.contains("no verified artifact digest"), "{message}");
 }

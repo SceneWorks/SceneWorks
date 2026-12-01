@@ -41,6 +41,7 @@ export const NON_GPU_JOB_TYPES = new Set([
   "model_convert",
   "lora_import",
   "lora_download",
+  "ref_mod_import",
 ]);
 
 // Job types the Video Editor itself queues (timeline export + frame extraction).

@@ -459,6 +459,8 @@ pub fn mac_rust_supported(job: &JobSnapshot) -> Result<(), UnsupportedReason> {
         | JobType::ModelDownload
         | JobType::ModelImport
         | JobType::LoraImport
+        // SW-6058: ref_mod_import is a CPU utility download + validation job, like lora_import.
+        | JobType::RefModImport
         | JobType::LoraDownload
         | JobType::FrameExtract
         | JobType::TimelineExport
@@ -737,6 +739,8 @@ pub fn candle_supported(job: &JobSnapshot) -> Result<(), UnsupportedReason> {
         | JobType::ModelImport
         | JobType::ModelConvert
         | JobType::LoraImport
+        // SW-6058: ref_mod_import is a CPU utility download + validation job, like lora_import.
+        | JobType::RefModImport
         | JobType::LoraDownload
         | JobType::FrameExtract
         | JobType::TimelineExport

@@ -55,7 +55,7 @@ Routing is by **capability advertisement**, not by queue or static config:
    `sceneworks_core::jobs_store::NON_GPU_JOB_TYPES` by the documentation drift test.
 
    <!-- non-gpu-job-types:start -->
-   `model_download`, `model_import`, `model_convert`, `lora_import`, `lora_download`, `dataset_parquet_import`, `image_ai_analysis`
+   `model_download`, `model_import`, `model_convert`, `lora_import`, `lora_download`, `dataset_parquet_import`, `image_ai_analysis`, `ref_mod_import`
    <!-- non-gpu-job-types:end -->
 5. Route decisions are logged (`RouteDecision`:
    `deferred_to_mlx | claimed_by_mlx | claimed_by_candle | claimed_by_gpu | explicit_gpu`).
@@ -108,6 +108,7 @@ conditional/partial.
 | `model_import` | ✅ CPU utility | `run_utility_job` → `run_model_import_job`; `cpu_gpu` |
 | `model_convert` | ✅ CPU utility | `run_utility_job` → `run_model_convert_job`; `cpu_gpu` |
 | `lora_import` | ✅ CPU utility | `run_utility_job` → `run_lora_import_job`; `cpu_gpu` |
+| `ref_mod_import` | ✅ CPU utility: download explicit Hugging Face RefMod files or a URL through the shared LoRA/model downloader, validate each with the inference RefMod reader and publish it atomically into the job's global or project RefMod library; the API registrar catalogs them (SW-6058). No model loads. | `run_utility_job` → `run_ref_mod_import_job`; `cpu_gpu`; `mac_rust_supported`; `candle_supported` |
 | `lora_download` | ✅ CPU utility | `run_utility_job` → `run_lora_download_job`; `cpu_gpu` |
 | `lora_train` | ⚠️ MLX / candle, native trainable families only | `run_utility_job` → `run_lora_train_job`; `training_job_is_mlx_eligible`; `training_job_is_candle_eligible` |
 | `control_training` | ⚠️ candle ControlNet trainer only | `run_utility_job` → `run_control_training_job`; `required_capability`; `is_real_training_job`; `training_job_is_candle_eligible` |
@@ -134,7 +135,7 @@ conditional/partial.
 
 - **Utility family (CPU, any platform):** `placeholder`, `model_download`,
   `model_import`, `model_convert`, `lora_import`, `lora_download`,
-  `frame_extract`, `timeline_export` — served by the Rust CPU utility worker.
+  `ref_mod_import`, `frame_extract`, `timeline_export` — served by the Rust CPU utility worker.
 - **Platform-specific:** `image_segment` uses MLX SAM3 on Mac and Candle SAM3 off-Mac. `video_upscale` is
   SeedVR2 on both native GPU lanes: MLX on Mac and candle/CUDA off-Mac.
 - **Generation kinds:** each ⚠️ row serves the MLX/candle-eligible subset of its

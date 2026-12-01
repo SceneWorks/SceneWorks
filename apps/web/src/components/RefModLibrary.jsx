@@ -8,16 +8,32 @@ import {
   refModAvailability,
   refModExportFileName,
   refModImportForm,
+  remoteImportBody,
+  remoteImportError,
 } from "../refMods.js";
 
 // The saved MiniMax-H3 RefMod library (SW-6058), shared by Training Studio → RefMod and the Video
 // Studio RefMod picker: import portable files (upstream / community `.safetensors`, with legacy
-// `.json` sidecars) by upload or from a folder on the SceneWorks host, inspect every metadata field,
-// export an upstream-loadable file (with or without SceneWorks provenance) or its legacy sidecar,
-// rename, delete, and relink an entry whose file was removed, moved or changed. A missing or stale
-// RefMod is badged and cannot be used until it is relinked.
-export function RefModLibrary({ token, refMods, status, error, reload, onUse, useLabel = "Use in Video Studio", onReuseRecipe }) {
+// `.json` sidecars) by upload, from a folder on the SceneWorks host, from explicit files of a Hugging
+// Face repo or from a URL (those two download in a `ref_mod_import` job) into the global library or
+// the active project's; inspect every metadata field; export an upstream-loadable file (with or
+// without SceneWorks provenance) or its legacy sidecar; rename, delete, and relink an entry whose
+// file was removed, moved or changed. A missing or stale RefMod is badged and cannot be used until
+// it is relinked. `projectId` is the active project, whose library is listed with the global one.
+export function RefModLibrary({
+  token,
+  projectId = "",
+  refMods,
+  status,
+  error,
+  reload,
+  onUse,
+  useLabel = "Use in Video Studio",
+  onReuseRecipe,
+}) {
   const [importing, setImporting] = useState(false);
+  const [scope, setScope] = useState("global");
+  const [remote, setRemote] = useState({ kind: "hf", repo: "", revision: "", files: "", url: "" });
   const [notice, setNotice] = useState("");
   const [problems, setProblems] = useState([]);
   const [sourcePath, setSourcePath] = useState("");
@@ -50,7 +66,7 @@ export function RefModLibrary({ token, refMods, status, error, reload, onUse, us
     const files = [...(event.target.files ?? [])];
     event.target.value = "";
     if (!files.length) return;
-    const { form, accepted, refused } = refModImportForm(files);
+    const { form, accepted, refused } = refModImportForm(files, { scope, projectId });
     if (!accepted) {
       report({}, refused);
       return;
@@ -72,7 +88,9 @@ export function RefModLibrary({ token, refMods, status, error, reload, onUse, us
     if (!path) return;
     setImporting(true);
     try {
-      report(await refModsApi.importFiles({ sources: [{ path }] }, token));
+      const body = { sources: [{ path }] };
+      if (scope === "project" && projectId) Object.assign(body, { scope: "project", projectId });
+      report(await refModsApi.importFiles(body, token));
       setSourcePath("");
       reload?.();
     } catch (err) {
@@ -83,10 +101,33 @@ export function RefModLibrary({ token, refMods, status, error, reload, onUse, us
     }
   }
 
+  async function importRemote() {
+    const problem = remoteImportError(remote);
+    if (problem) {
+      setProblems([problem]);
+      return;
+    }
+    setImporting(true);
+    try {
+      const response = await refModsApi.importFiles(remoteImportBody({ ...remote, scope, projectId }), token);
+      report(response);
+      if (response?.job) {
+        setNotice(
+          `Queued a download import (${response.job.id}); the RefMods appear here once it completes.`,
+        );
+      }
+      setRemote((current) => ({ ...current, files: "", url: "" }));
+    } catch (err) {
+      setProblems([errorMessage(err, "Couldn't queue the download import.")]);
+    } finally {
+      setImporting(false);
+    }
+  }
+
   async function exportFile(refMod, options = {}) {
     await withBusy(refMod.id, async () => {
       try {
-        const blob = await refModsApi.exportFile(refMod.id, options, token);
+        const blob = await refModsApi.exportFile(refMod.id, { ...options, projectId: refMod.projectId }, token);
         const name = refModExportFileName(refMod, options);
         await saveExportFile(
           new File([blob], name, { type: options.sidecar ? "application/json" : "application/octet-stream" }),
@@ -102,7 +143,8 @@ export function RefModLibrary({ token, refMods, status, error, reload, onUse, us
     if (!id || !value.trim()) return;
     await withBusy(id, async () => {
       try {
-        await refModsApi.rename(id, value.trim(), token);
+        const refMod = refMods.find((entry) => entry.id === id);
+        await refModsApi.rename(id, value.trim(), token, refMod?.projectId);
         setRenaming(null);
         reload?.();
       } catch (err) {
@@ -115,7 +157,7 @@ export function RefModLibrary({ token, refMods, status, error, reload, onUse, us
     if (!window.confirm(`Delete RefMod “${refMod.name || refMod.id}”? Its saved file is removed.`)) return;
     await withBusy(refMod.id, async () => {
       try {
-        await refModsApi.item(refMod.id, token, { method: "DELETE" });
+        await refModsApi.item(refMod.id, token, { method: "DELETE" }, refMod.projectId);
         reload?.();
       } catch (err) {
         setProblems([errorMessage(err, "Couldn't delete the RefMod.")]);
@@ -140,7 +182,7 @@ export function RefModLibrary({ token, refMods, status, error, reload, onUse, us
     }
     await withBusy(refMod.id, async () => {
       try {
-        await refModsApi.relink(refMod.id, form, token);
+        await refModsApi.relink(refMod.id, form, token, refMod.projectId);
         setNotice(`Relinked “${refMod.name || refMod.id}”.`);
         setProblems([]);
         reload?.();
@@ -161,7 +203,7 @@ export function RefModLibrary({ token, refMods, status, error, reload, onUse, us
     }
     setInspected((current) => ({ ...current, [refMod.id]: { status: "loading" } }));
     try {
-      const data = await refModsApi.inspect(refMod.id, token);
+      const data = await refModsApi.inspect(refMod.id, token, {}, refMod.projectId);
       setInspected((current) => ({ ...current, [refMod.id]: { status: "ready", data } }));
     } catch (err) {
       setInspected((current) => ({
@@ -174,6 +216,20 @@ export function RefModLibrary({ token, refMods, status, error, reload, onUse, us
   return (
     <div className="refmod-library">
       <div className="refmod-import" aria-label="Import RefMods">
+        <label className="refmod-import-scope">
+          Import into
+          <select
+            aria-label="Import into library"
+            disabled={importing}
+            onChange={(event) => setScope(event.target.value)}
+            value={scope}
+          >
+            <option value="global">Global library (every project)</option>
+            <option disabled={!projectId} value="project">
+              This project only
+            </option>
+          </select>
+        </label>
         <label className="secondary-action file-picker-row">
           {importing ? "Importing…" : "Import RefMod files…"}
           <input
@@ -199,10 +255,67 @@ export function RefModLibrary({ token, refMods, status, error, reload, onUse, us
             Import from path
           </button>
         </span>
+        <fieldset className="refmod-import-remote" aria-label="Download RefMods">
+          <div className="segmented-control compact-segment">
+            {[
+              ["hf", "Hugging Face"],
+              ["url", "URL"],
+            ].map(([kind, label]) => (
+              <button
+                className={remote.kind === kind ? "active" : ""}
+                disabled={importing}
+                key={kind}
+                onClick={() => setRemote((current) => ({ ...current, kind }))}
+                type="button"
+              >
+                {label}
+              </button>
+            ))}
+          </div>
+          {remote.kind === "hf" ? (
+            <span className="refmod-import-path">
+              <input
+                aria-label="Hugging Face repo"
+                onChange={(event) => setRemote((current) => ({ ...current, repo: event.target.value }))}
+                placeholder="owner/repo"
+                type="text"
+                value={remote.repo}
+              />
+              <input
+                aria-label="Repo revision"
+                onChange={(event) => setRemote((current) => ({ ...current, revision: event.target.value }))}
+                placeholder="main"
+                type="text"
+                value={remote.revision}
+              />
+              <textarea
+                aria-label="Repo RefMod files"
+                onChange={(event) => setRemote((current) => ({ ...current, files: event.target.value }))}
+                placeholder="path/to/name_refmod.safetensors (one per line)"
+                rows={2}
+                value={remote.files}
+              />
+            </span>
+          ) : (
+            <span className="refmod-import-path">
+              <input
+                aria-label="RefMod URL"
+                onChange={(event) => setRemote((current) => ({ ...current, url: event.target.value }))}
+                placeholder="https://…/name_refmod.safetensors"
+                type="text"
+                value={remote.url}
+              />
+            </span>
+          )}
+          <button className="secondary-action" disabled={importing} onClick={importRemote} type="button">
+            Download and import
+          </button>
+        </fieldset>
         <p className="training-field-hint">
           Portable RefMods (upstream ComfyUI-MiniMaxH3Mod or community .safetensors files, with an optional legacy
           .json sidecar) are checked before anything is saved and copied in — the original file is never moved or
-          changed. Paths must be inside the RefMod data folder or a configured models folder.
+          changed. Paths must be inside the RefMod data folder or a configured models folder. Downloads list the
+          repo's RefMod files explicitly; RefLoRA bundles are not RefMods.
         </p>
         {notice ? <p className="muted" role="status">{notice}</p> : null}
         {problems.length ? (
@@ -251,6 +364,7 @@ export function RefModLibrary({ token, refMods, status, error, reload, onUse, us
                   )}
                   {availability.usable ? null : <span className="refmod-badge warning">{availability.label}</span>}
                   {refMod.origin === "import" ? <span className="refmod-badge">Imported</span> : null}
+                  {refMod.scope === "project" ? <span className="refmod-badge">This project</span> : null}
                   <span className="muted">
                     {" "}
                     {[refMod.conceptType, describeRefModMode(refMod), refMod.kind, describeRefModResult(refMod)]

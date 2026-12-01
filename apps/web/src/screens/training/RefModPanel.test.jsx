@@ -80,7 +80,8 @@ vi.mock("../../api.js", async (importOriginal) => {
     apiFetch: vi.fn(async (path, _token, options = {}) => {
       apiCalls.push({ path, options });
       if (path.endsWith("/ref-mods/preview")) return PREVIEW;
-      if (path === "/api/v1/ref-mods") return SAVED;
+      // SW-6058: the panel lists the global library with the active project's.
+      if (path === "/api/v1/ref-mods?projectId=project_1") return SAVED;
       if (path === "/api/v1/ref-mod-options") return OPTIONS;
       if (path === "/api/v1/ref-mod-presets" && !options.method) return PRESETS;
       if (path === "/api/v1/ref-mod-presets") return { id: "refmodpreset_new", builtin: false };
@@ -217,6 +218,11 @@ describe("Training Studio RefMod panel (SW-6056, SW-6057)", () => {
       recipe: { ...IDENTITY, name: "Ada", tags: ["face", "studio"] },
     });
     expect(container.textContent).toContain("refmod_new");
+
+    // SW-6058: the RefMod can be saved to this project's library instead of the global one.
+    await act(async () => setSelect(container.querySelector('select[aria-label="Save RefMod to"]'), "project"));
+    await click(button("Create RefMod"));
+    expect(context.createRefModJob).toHaveBeenLastCalledWith(expect.objectContaining({ scope: "project" }));
   });
 
   it("re-previews only plan changes and keeps Create disabled until the preview is fresh", async () => {

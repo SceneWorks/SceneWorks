@@ -1584,6 +1584,7 @@ pub fn model_free_job(
             | JobType::DatasetParquetImport
             | JobType::ModelImport
             | JobType::LoraImport
+            | JobType::RefModImport
             | JobType::ModelDownload
             | JobType::LoraDownload
     ) || matches!(job_type, JobType::LoraTrain | JobType::ControlTraining)

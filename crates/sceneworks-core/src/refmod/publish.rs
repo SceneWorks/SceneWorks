@@ -299,3 +299,45 @@ pub fn sweep_refmod_artifacts(
     }
     Ok(report)
 }
+
+/// Where a `ref_mod_import` job downloads its files (`<data>/cache/refmod-downloads/<job id>/`),
+/// relative to the data directory. A job owns its directory: partial downloads resume there on
+/// retry, and the job removes it once every file is registered or refused.
+pub const REFMOD_DOWNLOAD_CACHE_DIR: &str = "cache/refmod-downloads";
+
+/// Remove download-import work directories under `root` (`<data>/cache/refmod-downloads`) that no
+/// live `ref_mod_import` job (`live_job_ids`) owns and that are older than `min_age`. A symlinked
+/// root or entry is left alone. Returns how many were removed.
+pub fn sweep_refmod_download_dirs(
+    root: &Path,
+    live_job_ids: &HashSet<String>,
+    min_age: Duration,
+) -> std::io::Result<usize> {
+    if std::fs::symlink_metadata(root).is_ok_and(|metadata| metadata.file_type().is_symlink()) {
+        return Ok(0);
+    }
+    let entries = match std::fs::read_dir(root) {
+        Ok(entries) => entries,
+        Err(error) if error.kind() == std::io::ErrorKind::NotFound => return Ok(0),
+        Err(error) => return Err(error),
+    };
+    let mut removed = 0;
+    for entry in entries {
+        let entry = entry?;
+        let name = entry.file_name().to_string_lossy().into_owned();
+        let path = entry.path();
+        if entry.file_type()?.is_symlink()
+            || live_job_ids.contains(&name)
+            || !older_than(&path, min_age)
+        {
+            continue;
+        }
+        if entry.file_type()?.is_dir() {
+            std::fs::remove_dir_all(&path)?;
+        } else {
+            std::fs::remove_file(&path)?;
+        }
+        removed += 1;
+    }
+    Ok(removed)
+}

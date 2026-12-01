@@ -226,10 +226,12 @@ export function maskForApi(mask) {
 }
 
 // The creation body shared by preview and job submission.
-export function creationBody({ inputs, mask, load, draft }) {
+export function creationBody({ inputs, mask, load, draft, scope }) {
   const body = { inputs: inputs.map(inputForApi), load: loadForApi(load), recipe: recipeForApi(draft) };
   const apiMask = maskForApi(mask);
   if (apiMask) body.mask = apiMask;
+  // SW-6058: the library the RefMod is saved to; global (the default) is omitted.
+  if (scope === "project") body.scope = "project";
   return body;
 }
 
@@ -287,10 +289,11 @@ export function isRefModJob(job) {
   return job?.type === "ref_mod_create";
 }
 
-// Changes whenever a RefMod job completes, so catalog views refetch after registration.
+// Changes whenever a RefMod creation or download-import job completes, so catalog views refetch
+// after registration.
 export function completedRefModJobsKey(jobs) {
   return (jobs ?? [])
-    .filter((job) => isRefModJob(job) && job.status === "completed")
+    .filter((job) => (isRefModJob(job) || job?.type === "ref_mod_import") && job.status === "completed")
     .map((job) => job.id)
     .sort()
     .join(",");
@@ -309,7 +312,7 @@ const stemOf = (name) => String(name ?? "").replace(/\.[^.]*$/, "");
 // `file`, each legacy `<stem>.json` as the `sidecar` of its `<stem>.safetensors`. A file over the
 // RefMod bound (a ~150 MB RefLoRA bundle, a model) or an unpaired sidecar is refused here, before
 // uploading, with the server's reason; the server still validates everything it receives.
-export function refModImportForm(files, { name = "" } = {}) {
+export function refModImportForm(files, { name = "", scope = "", projectId = "" } = {}) {
   const list = [...(files ?? [])];
   const refused = [];
   const form = new FormData();
@@ -344,6 +347,10 @@ export function refModImportForm(files, { name = "" } = {}) {
     }
   }
   if (name.trim() && accepted === 1) form.append("name", name.trim());
+  if (scope === "project" && projectId) {
+    form.append("scope", "project");
+    form.append("projectId", projectId);
+  }
   return { form, accepted, refused };
 }
 
@@ -383,4 +390,40 @@ export function describeRefModMode(refMod) {
 export function refModExportFileName(refMod, { sidecar = false } = {}) {
   const base = refMod?.exportFileName ?? `${refMod?.name || refMod?.id || "refmod"}.safetensors`;
   return sidecar ? base.replace(/\.safetensors$/i, ".json") : base;
+}
+
+// The JSON import body for the download sources (SW-6058): explicit files of a Hugging Face repo
+// (one per line or comma — never a whole repo) or one URL, into the chosen library.
+export function remoteImportBody({ kind, repo = "", revision = "", files = "", url = "", scope = "", projectId = "" }) {
+  const source =
+    kind === "hf"
+      ? {
+          repo: repo.trim(),
+          files: files
+            .split(/[\n,]/)
+            .map((file) => file.trim())
+            .filter(Boolean),
+          ...(revision.trim() ? { revision: revision.trim() } : {}),
+        }
+      : { sourceUrl: url.trim() };
+  const body = { sources: [source] };
+  if (scope === "project" && projectId) {
+    body.scope = "project";
+    body.projectId = projectId;
+  }
+  return body;
+}
+
+// What is wrong with a download-import form before it is sent, or "".
+export function remoteImportError({ kind, repo = "", files = "", url = "" }) {
+  if (kind === "hf") {
+    if (!/^[^/\s]+\/[^/\s]+$/.test(repo.trim())) return "Enter a Hugging Face repo as owner/name.";
+    const list = files.split(/[\n,]/).map((file) => file.trim()).filter(Boolean);
+    if (!list.length) return "List the repo's .safetensors RefMod files (whole-repo downloads are not supported).";
+    const bad = list.find((file) => !file.toLowerCase().endsWith(".safetensors"));
+    if (bad) return `${bad} is not a .safetensors file; list RefMod files (sidecars are fetched automatically).`;
+    return "";
+  }
+  if (!/^https?:\/\/\S+\.safetensors(\?\S*)?$/i.test(url.trim())) return "Enter the URL of one .safetensors RefMod file.";
+  return "";
 }

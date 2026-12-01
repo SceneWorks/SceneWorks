@@ -142,6 +142,9 @@ pub struct RefModImportSource {
     pub bytes: Vec<u8>,
     pub total_bytes: u64,
     pub sidecar: Option<RefModSidecar>,
+    /// Where the file came from beyond its name (`sourceUrl`, or `repo`/`revision`/`file` for a
+    /// Hugging Face download), merged into the import record.
+    pub origin: Option<Map<String, Value>>,
 }
 
 impl RefModImportSource {
@@ -153,7 +156,13 @@ impl RefModImportSource {
             bytes,
             total_bytes,
             sidecar: None,
+            origin: None,
         }
+    }
+
+    pub fn with_origin(mut self, origin: Option<Map<String, Value>>) -> Self {
+        self.origin = origin;
+        self
     }
 
     pub fn with_sidecar(mut self, sidecar: Option<RefModSidecar>) -> Self {
@@ -167,26 +176,98 @@ impl RefModImportSource {
     }
 }
 
-/// The shape rule for one JSON import source (`{path}` or `{fileName, contentBase64,
-/// sidecarBase64?}`, each with an optional `name`), shared by the API route and the MCP tools so
-/// both refuse a malformed source with the same message. `None` when the shape is valid.
-pub fn refmod_import_source_shape_error(
-    has_path: bool,
-    has_file_name: bool,
-    has_content: bool,
-    has_sidecar: bool,
-) -> Option<&'static str> {
-    match (has_path, has_content) {
-        (true, false) if has_file_name || has_sidecar => Some(
-            "a path source reads its own file name and sidecar; drop fileName and sidecarBase64",
-        ),
-        (true, false) => None,
-        (false, true) if !has_file_name => {
-            Some("contentBase64 needs fileName (<name>.safetensors)")
-        }
-        (false, true) => None,
-        _ => Some("each source needs exactly one of path or contentBase64"),
+/// Which fields one JSON import source sets — the input of [`refmod_import_source_shape_error`].
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+pub struct RefModImportSourceShape {
+    pub path: bool,
+    pub file_name: bool,
+    pub content: bool,
+    pub sidecar: bool,
+    pub repo: bool,
+    pub revision: bool,
+    /// `Some(count)` when `files` is present.
+    pub files: Option<usize>,
+    pub source_url: bool,
+    pub name: bool,
+}
+
+/// The shape rule for one JSON import source, shared by the API route and the MCP tools so both
+/// refuse a malformed source with the same message. A source is exactly one of: `{path}` (a confined
+/// local file or folder), `{fileName, contentBase64, sidecarBase64?}`, `{repo, revision?, files}`
+/// (explicit `.safetensors` files of a Hugging Face repo — never a whole repo) or `{sourceUrl}`;
+/// each may carry a `name` when it names a single file. `None` when the shape is valid.
+pub fn refmod_import_source_shape_error(shape: RefModImportSourceShape) -> Option<&'static str> {
+    let kinds = [shape.path, shape.content, shape.repo, shape.source_url]
+        .iter()
+        .filter(|set| **set)
+        .count();
+    if kinds != 1 {
+        return Some(
+            "each source needs exactly one of path, contentBase64, repo (with files) or sourceUrl",
+        );
     }
+    let hf_fields = shape.revision || shape.files.is_some();
+    let inline_fields = shape.file_name || shape.sidecar;
+    if shape.path {
+        if inline_fields || hf_fields {
+            return Some(
+                "a path source reads its own file name and sidecar; drop fileName, sidecarBase64, \
+                 revision and files",
+            );
+        }
+    } else if shape.content {
+        if !shape.file_name {
+            return Some("contentBase64 needs fileName (<name>.safetensors)");
+        }
+        if hf_fields {
+            return Some("revision and files belong to a repo source");
+        }
+    } else if shape.repo {
+        if inline_fields {
+            return Some("a repo source downloads its files; drop fileName and sidecarBase64");
+        }
+        match shape.files {
+            None | Some(0) => return Some(
+                "a repo source must list its .safetensors files explicitly (files); whole-repo \
+                     downloads are not supported",
+            ),
+            Some(count) if count > 1 && shape.name => {
+                return Some("name applies to a single file; drop it or list one file")
+            }
+            _ => {}
+        }
+    } else if inline_fields || hf_fields {
+        return Some(
+            "a sourceUrl source downloads one file; drop fileName, sidecarBase64, revision and files",
+        );
+    }
+    None
+}
+
+/// Why a repo-relative RefMod file path cannot be downloaded, or `None`: a plain relative
+/// `.safetensors` path (no glob, traversal, backslash or control character).
+pub fn refmod_repo_file_error(file: &str) -> Option<String> {
+    let bad = file.is_empty()
+        || file.starts_with('/')
+        || file.contains('\\')
+        || file
+            .split('/')
+            .any(|segment| segment.is_empty() || segment == "." || segment == "..")
+        || file
+            .chars()
+            .any(|c| c.is_control() || matches!(c, '*' | '?' | '[' | ']' | '{' | '}'));
+    if bad {
+        return Some(format!(
+            "'{file}' is not a plain repo-relative file path (no globs, '..' or backslashes)"
+        ));
+    }
+    if !is_refmod_file_name(file) {
+        return Some(format!(
+            "'{file}' is not a .safetensors file; list RefMod files (their legacy .json sidecars \
+             are fetched automatically)"
+        ));
+    }
+    None
 }
 
 /// A legacy `<stem>.json` sidecar holding `refmod_meta` as plain JSON.
@@ -350,6 +431,17 @@ pub fn prepare_refmod_import(
     source: &RefModImportSource,
     imported_at: &str,
 ) -> Result<PreparedRefModImport, RefModImportRefusal> {
+    prepare_import(source, imported_at, None)
+}
+
+/// [`prepare_refmod_import`], seeding the embedded provenance from `base_provenance` (a catalog
+/// entry's provenance) when the file carries none of its own — so a relink to the original
+/// community file keeps the recipe and source fingerprints SceneWorks recorded.
+fn prepare_import(
+    source: &RefModImportSource,
+    imported_at: &str,
+    base_provenance: Option<&Value>,
+) -> Result<PreparedRefModImport, RefModImportRefusal> {
     if !is_refmod_file_name(&source.file_name) {
         return Err(RefModImportRefusal::new(
             "bad_file_name",
@@ -399,7 +491,8 @@ pub fn prepare_refmod_import(
             return Err(RefModImportRefusal::new(
                 "not_safetensors",
                 format!(
-                    "{NOT_A_REFMOD} it is not a safetensors file (its first 8 bytes declare a                      {declared}-byte header in a {}-byte file); it is corrupt or another format.",
+                    "{NOT_A_REFMOD} it is not a safetensors file (its first 8 bytes declare a \
+                     {declared}-byte header in a {}-byte file); it is corrupt or another format.",
                     source.bytes.len()
                 ),
             ));
@@ -423,6 +516,9 @@ pub fn prepare_refmod_import(
     let source_sha256 = crate::hashing::sha256_bytes(&source.bytes);
     let mut record = Map::new();
     record.insert("sourceFileName".to_owned(), json!(source.file_name));
+    for (key, value) in source.origin.iter().flatten() {
+        record.insert(key.clone(), value.clone());
+    }
     record.insert("sourceSha256".to_owned(), json!(source_sha256));
     record.insert("sourceBytes".to_owned(), json!(source.total_bytes));
     record.insert(
@@ -455,7 +551,10 @@ pub fn prepare_refmod_import(
         // recorded in the catalog only.
         (None, true) => false,
         (None, false) => {
-            let mut provenance = RefModProvenance::default();
+            let mut provenance = base_provenance
+                .filter(|base| base.is_object())
+                .and_then(|base| serde_json::from_value::<RefModProvenance>(base.clone()).ok())
+                .unwrap_or_default();
             push_import_record(&mut provenance, record.clone());
             artifact.meta.provenance = Some(provenance);
             true
@@ -478,6 +577,32 @@ pub fn prepare_refmod_import(
         import: record,
         embedded,
         latent_sha256: source_latent,
+        source_sha256,
+        bytes,
+    })
+}
+
+/// The [`PreparedRefModImport`] of bytes a worker already prepared and published (a download
+/// import): re-read and re-inspected here, so the catalog describes the file on disk rather than
+/// anything the worker reported. `import` is the worker's import record.
+pub fn prepared_from_published(
+    bytes: Vec<u8>,
+    import: Value,
+    embedded: bool,
+) -> Result<PreparedRefModImport, RefModImportRefusal> {
+    let artifact = RefModArtifact::read_safetensors_bytes(&bytes, None, "refmod")
+        .map_err(|error| classify_refmod_error(&error))?;
+    let source_sha256 = import
+        .get("sourceSha256")
+        .and_then(Value::as_str)
+        .unwrap_or_default()
+        .to_owned();
+    Ok(PreparedRefModImport {
+        facts: refmod_artifact_facts(&artifact),
+        inspection: inspect_artifact(&artifact, &bytes),
+        latent_sha256: refmod_latent_sha256(&artifact),
+        import,
+        embedded,
         source_sha256,
         bytes,
     })
@@ -814,25 +939,30 @@ pub fn refmod_import_catalog_entry(
     entry
 }
 
-/// A relink: the bytes to publish for an existing catalog entry, plus the facts it now has.
+/// A relink: the bytes to publish for an existing catalog entry, and what the file declares (the
+/// catalog refreshes its description, concept, tags, mode and geometry from it).
 #[derive(Debug, Clone, PartialEq)]
 pub struct PreparedRefModRelink {
     pub bytes: Vec<u8>,
     pub latent_sha256: String,
     /// Whether the file was the catalog's exact artifact (published verbatim).
     pub exact: bool,
+    /// The import record, for a file that is not the exact artifact.
     pub import: Option<Value>,
+    pub inspection: RefModInspection,
 }
 
 /// Re-attach catalog `entry` (whose file was removed, moved or changed) to `source`. Accepted only
 /// when `source` is the entry's exact artifact (`artifactSha256`) or carries the same latent
-/// (`latentSha256`); anything else is a different RefMod and is refused — import it instead.
+/// (`latentSha256`); anything else is a different RefMod and is refused — import it instead. A
+/// same-latent file without SceneWorks provenance of its own (the original community file) is
+/// stored with the entry's provenance, so the recipe and source fingerprints are not lost.
 pub fn prepare_refmod_relink(
     entry: &Value,
     source: &RefModImportSource,
     relinked_at: &str,
 ) -> Result<PreparedRefModRelink, RefModImportRefusal> {
-    let prepared = prepare_refmod_import(source, relinked_at)?;
+    let prepared = prepare_import(source, relinked_at, entry.get("provenance"))?;
     let label = entry
         .get("name")
         .and_then(Value::as_str)
@@ -840,11 +970,15 @@ pub fn prepare_refmod_relink(
         .unwrap_or("this RefMod");
     if entry.get("artifactSha256").and_then(Value::as_str) == Some(prepared.source_sha256.as_str())
     {
+        // The exact stored file: described by its own bytes (what `prepared` inspected was the
+        // rewritten copy, so inspect the original).
+        let inspection = inspect_refmod_artifact(&source.bytes)?;
         return Ok(PreparedRefModRelink {
             bytes: source.bytes.clone(),
             latent_sha256: prepared.latent_sha256,
             exact: true,
             import: None,
+            inspection,
         });
     }
     match entry.get("latentSha256").and_then(Value::as_str) {
@@ -853,6 +987,7 @@ pub fn prepare_refmod_relink(
             latent_sha256: prepared.latent_sha256,
             exact: false,
             import: Some(prepared.import),
+            inspection: prepared.inspection,
         }),
         Some(_) => Err(RefModImportRefusal::new(
             "relink_mismatch",
@@ -872,6 +1007,41 @@ pub fn prepare_refmod_relink(
             ),
         )),
     }
+}
+
+/// The catalog fields a file's metadata determines, refreshed on relink (the entry's name, id,
+/// scope and provenance stay the catalog's).
+pub fn refmod_catalog_metadata(inspection: &RefModInspection) -> Map<String, Value> {
+    let mut fields = Map::new();
+    fields.insert("description".to_owned(), json!(inspection.description));
+    fields.insert("conceptType".to_owned(), json!(inspection.concept_type));
+    fields.insert(
+        "conceptDescription".to_owned(),
+        inspection
+            .concept_description
+            .as_ref()
+            .map_or(Value::Null, |description| json!(description)),
+    );
+    fields.insert("tags".to_owned(), json!(inspection.tags));
+    fields.insert("mode".to_owned(), json!(inspection.mode));
+    fields.insert(
+        "modeAlias".to_owned(),
+        inspection
+            .mode_alias
+            .as_ref()
+            .map_or(Value::Null, |alias| json!(alias)),
+    );
+    fields.insert("kind".to_owned(), json!(inspection.kind));
+    fields.insert(
+        "latent".to_owned(),
+        json!({
+            "t": inspection.latent_shape[2],
+            "h": inspection.latent_shape[3],
+            "w": inspection.latent_shape[4],
+        }),
+    );
+    fields.insert("tokenCount".to_owned(), json!(inspection.token_count));
+    fields
 }
 
 #[cfg(test)]
