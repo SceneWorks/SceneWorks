@@ -350,11 +350,20 @@ In **Saved RefMods** (Training Studio) or **Manage RefMods** (Video Studio):
 - **Download and import → URL** takes the URL of one `.safetensors` file. Private
   and loopback hosts are refused.
 
-Downloads run as one `ref_mod_import` job; the RefMods appear when it completes. If a
-repo belongs to a licence-gated model in the catalog, the download is refused with
-`license_acknowledgment_required` until you accept that licence on the Models screen
-(through the API or MCP, `licenseAcknowledged: true` asserts that the user accepted
-it). A blocked component is refused even when acknowledged.
+Downloads run as one `ref_mod_import` job; the RefMods appear when it completes.
+
+**Licence-gated repositories.** Some repositories supply a licence-gated model's
+weights; MiniMax-H3's own repository is one. When the repo or URL you enter is one of
+them, the form shows that model's licence notice and a link to the licence, the same
+gate the Models screen shows before a download. **Download and import** stays
+disabled until you tick **I have read and accept this model's license**. Only then is
+the request sent with `licenseAcknowledged: true`. If you already accepted that
+licence on the Models screen, no checkbox appears. If the server refuses a source the
+form did not recognise as gated (`license_acknowledgment_required`), the form names
+the model and opens the same gate for that source: read the licence, tick the box and
+choose **Download and import** again, or accept the licence on the Models screen. A
+blocked component is refused even when acknowledged. Through the API or MCP,
+`licenseAcknowledged: true` asserts that the user accepted the licence.
 
 Files from upstream ComfyUI-MiniMaxH3Mod and community RefMods (`*_refmod.safetensors`)
 import as they are. Metadata is read from the header, or from the legacy sidecar when

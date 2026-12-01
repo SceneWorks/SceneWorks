@@ -5,6 +5,8 @@
 // bounds only so the form can show and pre-check them — the API is the authority and refuses
 // anything out of contract. GET /api/v1/ref-mod-options serves the same concepts and bounds.
 
+import { requiresLicenseAcknowledgment } from "./licenseAcknowledgment.js";
+
 // Upstream CONCEPT_TYPES, verbatim and in order, with upstream's own descriptions (the API serves
 // the same list from the engine; this copy renders before it loads).
 export const REFMOD_CONCEPT_TYPES = [
@@ -558,7 +560,17 @@ export function refModExportFileName(refMod, { sidecar = false } = {}) {
 
 // The JSON import body for the download sources (SW-6058): explicit files of a Hugging Face repo
 // (one per line or comma — never a whole repo) or one URL, into the chosen library.
-export function remoteImportBody({ kind, repo = "", revision = "", files = "", url = "", scope = "", projectId = "" }) {
+// `licenseAcknowledged` is sent only as `true`, and only when the user ticked the licence box.
+export function remoteImportBody({
+  kind,
+  repo = "",
+  revision = "",
+  files = "",
+  url = "",
+  scope = "",
+  projectId = "",
+  licenseAcknowledged = false,
+}) {
   const source =
     kind === "hf"
       ? {
@@ -575,7 +587,57 @@ export function remoteImportBody({ kind, repo = "", revision = "", files = "", u
     body.scope = "project";
     body.projectId = projectId;
   }
+  if (licenseAcknowledged === true) body.licenseAcknowledged = true;
   return body;
+}
+
+// The Hugging Face repo a download source names, as the API keys its licence gate
+// (`huggingface_repo_key` / `huggingface_repo_from_url`, apps/rust-api/src/models/license.rs):
+// lowercase, without a trailing `/` or `.git`. A URL counts only on huggingface.co / hf.co, and
+// only for a model repo (not `datasets/`, `spaces/` or `api/`). "" when it names none.
+function huggingFaceRepoKey(repo) {
+  const trimmed = String(repo ?? "").trim().replace(/\/+$/, "").replace(/\.git$/i, "").replace(/\/+$/, "").trim();
+  return trimmed.toLowerCase();
+}
+
+export function remoteImportRepoKey({ kind, repo = "", url = "" }) {
+  if (kind === "hf") return huggingFaceRepoKey(repo);
+  const match = /^https?:\/\/([^/]+)\/(.*)$/i.exec(String(url).trim());
+  if (!match) return "";
+  const host = match[1].split("@").pop().split(":")[0].toLowerCase();
+  if (!["huggingface.co", "www.huggingface.co", "hf.co"].includes(host)) return "";
+  const segments = match[2].replace(/^models\//, "").split("/").filter(Boolean);
+  if (segments.length < 2 || ["datasets", "spaces", "api"].includes(segments[0])) return "";
+  return huggingFaceRepoKey(`${segments[0]}/${segments[1]}`);
+}
+
+// The licence-gated catalog model whose weights a download source supplies — the model whose
+// licence notice the import form shows and asks the user to accept — or null. Mirrors the API's
+// repo index: every `downloads[].repo`, the MLX repo and every `conditionalComponents[].repo` of a
+// model that requires an acknowledgment. The API stays the authority (its index reads the
+// unfiltered manifest), so a refusal it returns is handled too (`licenseRefusalModel`).
+export function licenseGateModelFor(remote, models = []) {
+  const key = remoteImportRepoKey(remote);
+  if (!key) return null;
+  return (
+    (models ?? []).find((model) => {
+      if (!requiresLicenseAcknowledgment(model)) return false;
+      const repos = [
+        ...(model.downloads ?? []).map((entry) => entry?.repo),
+        model.mlx?.repo,
+        ...(model.conditionalComponents ?? []).map((entry) => entry?.repo),
+      ];
+      return repos.some((repo) => repo && huggingFaceRepoKey(repo) === key);
+    }) ?? null
+  );
+}
+
+// The catalog model a `license_acknowledgment_required` refusal names ("… supplies '<model>' …"),
+// or null when the client's catalog does not list it.
+export function licenseRefusalModel(error, models = []) {
+  const text = `${error?.message ?? ""} ${typeof error?.detail === "string" ? error.detail : ""}`;
+  const id = /supplies '([^']+)'/.exec(text)?.[1];
+  return id ? (models ?? []).find((model) => model.id === id) ?? null : null;
 }
 
 // What is wrong with a download-import form before it is sent, or "".

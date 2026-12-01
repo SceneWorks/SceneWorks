@@ -1,16 +1,22 @@
-import React, { useRef, useState } from "react";
+import React, { useEffect, useMemo, useRef, useState } from "react";
 import { refModsApi } from "../api/refModsResources.js";
+import { useAppContextOptional } from "../context/AppContext.js";
 import { errorMessage } from "../errorMessage.js";
+import { LICENSE_ACK_ERROR_CODE, licenseAcknowledgmentBlocked } from "../licenseAcknowledgment.js";
 import { saveExportFile } from "../saveExportFile.js";
 import {
   describeRefModMode,
   describeRefModResult,
+  licenseGateModelFor,
+  licenseRefusalModel,
   refModAvailability,
   refModExportFileName,
   refModImportForm,
   remoteImportBody,
   remoteImportError,
+  remoteImportRepoKey,
 } from "../refMods.js";
+import { LicenseGateNotice, gatedRepoUrl } from "./LicenseGateNotice.jsx";
 
 // The saved MiniMax-H3 RefMod library (SW-6058), shared by Training Studio → RefMod and the Video
 // Studio RefMod picker: import portable files (upstream / community `.safetensors`, with legacy
@@ -42,6 +48,37 @@ export function RefModLibrary({
   const [inspected, setInspected] = useState({}); // id → { status, data, error }
   const relinkInput = useRef(null);
   const relinkTarget = useRef(null);
+
+  // Licence gate for the download sources (the Models screen's pre-download gate): a repo or URL
+  // that supplies a licence-gated model's weights shows that model's licence notice and an explicit
+  // acknowledgment checkbox, and the download is sent with `licenseAcknowledged: true` only once it
+  // is ticked. A licence the user already accepted on the Models screen needs no checkbox. The API
+  // is the authority: if it refuses a source this catalog does not know as gated, the same gate
+  // opens for that source from the refusal.
+  const app = useAppContextOptional();
+  const models = app?.models;
+  const gateModel = useMemo(
+    () => licenseGateModelFor({ kind: remote.kind, repo: remote.repo, url: remote.url }, models ?? []),
+    [remote.kind, remote.repo, remote.url, models],
+  );
+  const sourceKey = `${remote.kind}:${remoteImportRepoKey(remote) || (remote.kind === "hf" ? remote.repo : remote.url).trim()}`;
+  const [acceptedLicenses, setAcceptedLicenses] = useState({}); // modelId → stored acknowledgment is current
+  const [licenseTick, setLicenseTick] = useState({ key: "", acknowledged: false });
+  const [licenseRefusal, setLicenseRefusal] = useState(null); // { key, model }
+  useEffect(() => {
+    if (!gateModel || gateModel.id in acceptedLicenses) return undefined;
+    let live = true;
+    licenseAcknowledgmentBlocked(gateModel, token)
+      .then((blocked) => live && setAcceptedLicenses((current) => ({ ...current, [gateModel.id]: !blocked })))
+      .catch(() => live && setAcceptedLicenses((current) => ({ ...current, [gateModel.id]: false })));
+    return () => {
+      live = false;
+    };
+  }, [gateModel, acceptedLicenses, token]);
+  const refusalHere = licenseRefusal?.key === sourceKey ? licenseRefusal : null;
+  const licenseModel = refusalHere ? refusalHere.model : gateModel;
+  const licenseGate = Boolean(refusalHere) || (gateModel !== null && acceptedLicenses[gateModel.id] !== true);
+  const licenseAcknowledged = licenseGate && licenseTick.key === sourceKey && licenseTick.acknowledged;
 
   function report({ imported = [], rejected = [] }, local = []) {
     const names = imported.map((entry) => `“${entry.name}”`).join(", ");
@@ -109,7 +146,10 @@ export function RefModLibrary({
     }
     setImporting(true);
     try {
-      const response = await refModsApi.importFiles(remoteImportBody({ ...remote, scope, projectId }), token);
+      const response = await refModsApi.importFiles(
+        remoteImportBody({ ...remote, scope, projectId, licenseAcknowledged }),
+        token,
+      );
       report(response);
       if (response?.job) {
         setNotice(
@@ -118,7 +158,18 @@ export function RefModLibrary({
       }
       setRemote((current) => ({ ...current, files: "", url: "" }));
     } catch (err) {
-      setProblems([errorMessage(err, "Couldn't queue the download import.")]);
+      if (err?.code === LICENSE_ACK_ERROR_CODE) {
+        const model = licenseRefusalModel(err, models) ?? gateModel;
+        const name = model?.name ?? model?.id ?? "This source";
+        setLicenseRefusal({ key: sourceKey, model });
+        setProblems([
+          `${name} requires accepting its license before these files are downloaded. Read the license below, tick ` +
+            "“I have read and accept this model’s license” and choose Download and import again — or accept it on " +
+            "the Models screen.",
+        ]);
+      } else {
+        setProblems([errorMessage(err, "Couldn't queue the download import.")]);
+      }
     } finally {
       setImporting(false);
     }
@@ -307,7 +358,31 @@ export function RefModLibrary({
               />
             </span>
           )}
-          <button className="secondary-action" disabled={importing} onClick={importRemote} type="button">
+          {licenseGate ? (
+            <div aria-label="RefMod download license" className="refmod-import-license">
+              {licenseModel ? (
+                <p className="training-field-hint">
+                  These files supply {licenseModel.name ?? licenseModel.id}&rsquo;s weights.
+                </p>
+              ) : null}
+              <LicenseGateNotice
+                acknowledged={licenseAcknowledged}
+                credentialRequired={licenseModel?.gated === true}
+                host={licenseModel?.credentialHost}
+                licenseNotice={licenseModel?.licenseNotice}
+                licenseUrl={licenseModel?.licenseUrl}
+                onAcknowledgeChange={(checked) => setLicenseTick({ key: sourceKey, acknowledged: checked })}
+                onOpenSettings={() => app?.setActiveView?.("Settings")}
+                repoUrl={licenseModel?.gated ? (gatedRepoUrl(licenseModel) ?? licenseModel.licenseUrl ?? null) : null}
+              />
+            </div>
+          ) : null}
+          <button
+            className="secondary-action"
+            disabled={importing || (licenseGate && !licenseAcknowledged)}
+            onClick={importRemote}
+            type="button"
+          >
             Download and import
           </button>
         </fieldset>
