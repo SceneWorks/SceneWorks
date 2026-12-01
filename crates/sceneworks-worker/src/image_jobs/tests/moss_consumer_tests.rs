@@ -321,7 +321,7 @@ fn turbo4_preparation_binds_the_selected_optional_transformer() {
     .unwrap();
     let spec = super::moss_bind_optional_components(
         LoadSpec::new(WeightsSource::Dir(temp.path().join("ordinary"))),
-        selected.as_object().unwrap(),
+        &selected,
         &Settings::for_test(temp.path().join("data")),
         &resolved_request(&payload),
     )
