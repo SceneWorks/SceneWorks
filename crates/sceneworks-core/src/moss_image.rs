@@ -140,6 +140,8 @@ pub fn scrub_reports(payload: &mut JsonObject) {
     payload.remove("moss_image_execution_report");
     payload.remove("pagExecutionReport");
     payload.remove("pag_execution_report");
+    payload.remove(sceneworks_options::nag::NAG_REPORT_KEY);
+    payload.remove(sceneworks_options::nag::NAG_REPORT_SNAKE_KEY);
     if let Some(advanced) = payload.get_mut("advanced").and_then(Value::as_object_mut) {
         advanced.remove("mossImageSampleIndex");
         advanced.remove(EDIT_REPORT_KEY);
@@ -148,6 +150,8 @@ pub fn scrub_reports(payload: &mut JsonObject) {
         advanced.remove("moss_image_execution_report");
         advanced.remove("pagExecutionReport");
         advanced.remove("pag_execution_report");
+        advanced.remove(sceneworks_options::nag::NAG_REPORT_KEY);
+        advanced.remove(sceneworks_options::nag::NAG_REPORT_SNAKE_KEY);
     }
 }
 

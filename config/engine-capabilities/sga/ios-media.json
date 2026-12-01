@@ -4381,6 +4381,19 @@
         "max_speakers": null,
         "max_temporal_upsample_rounds": 0,
         "min_size": 256,
+        "nag": {
+          "cfgOffGuidance": 0.0,
+          "defaultGuidance": 0.0,
+          "workspace": {
+            "activationElementBytes": 4,
+            "hiddenSize": 3840,
+            "imagePatchEdge": 16,
+            "intermediateSize": 10240,
+            "maxEditTextTokens": 512,
+            "maxTextTokens": 512,
+            "textEmbeddingWidth": 2560
+          }
+        },
         "pag": {
           "block_domain": "layers",
           "default_layers": [
@@ -4511,7 +4524,7 @@
           1024,
           1024
         ],
-        "guidance": 1.0,
+        "guidance": 0.0,
         "sampler": "euler",
         "schedule": "normal",
         "shift": 3.0,
@@ -4520,6 +4533,19 @@
       },
       "denoiser": {
         "kind": "family_model",
+        "nag": {
+          "cfgOffGuidance": 0.0,
+          "defaultGuidance": 0.0,
+          "workspace": {
+            "activationElementBytes": 4,
+            "hiddenSize": 3840,
+            "imagePatchEdge": 16,
+            "intermediateSize": 10240,
+            "maxEditTextTokens": 512,
+            "maxTextTokens": 512,
+            "textEmbeddingWidth": 2560
+          }
+        },
         "name": "z_image_dit",
         "pag": {
           "block_domain": "layers",
@@ -5364,6 +5390,19 @@
       ],
       "guidance": {
         "methods": [],
+        "nag": {
+          "cfgOffGuidance": 0.0,
+          "defaultGuidance": 0.0,
+          "workspace": {
+            "activationElementBytes": 4,
+            "hiddenSize": 3840,
+            "imagePatchEdge": 16,
+            "intermediateSize": 10240,
+            "maxEditTextTokens": 512,
+            "maxTextTokens": 512,
+            "textEmbeddingWidth": 2560
+          }
+        },
         "pag": {
           "block_domain": "layers",
           "default_layers": [
@@ -5681,7 +5720,7 @@
           1024,
           1024
         ],
-        "guidance": 1.0,
+        "guidance": 0.0,
         "sampler": "euler",
         "schedule": "normal",
         "shift": 3.0,

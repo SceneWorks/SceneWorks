@@ -44,6 +44,41 @@ describe("historical option carriers",()=>{
     expect(()=>upgradeCarrier({advanced:{schedulerShift:3,timestepShift:"4"}}))
       .toThrow(/different authored values/);
   });
+  it("restores and replays aliased NAG prompt text without forwarding the prior receipt", () => {
+    const receipt = { phi: 2, tau: 1.5, alpha: 0.5, activeSteps: 8 };
+    const nag = { negativePrompt: "glasses", phi: 2, tau: 1.5, alpha: 0.5 };
+    const recipe = {
+      model: "z_image_turbo", prompt: "portrait",
+      rawAdapterSettings: {
+        nag: { negative_prompt: "glasses", phi: 2, tau: 1.5, alpha: 0.5 },
+        nag_execution_report: receipt,
+      },
+    };
+    const restored = upgradeCarrier(recipe, "recipe");
+    expect(restored.rawAdapterSettings.nag).toEqual(nag);
+    expect(imageRecipeRequest({ recipe }).advanced).toEqual({ nag });
+    expect(recipe.rawAdapterSettings.nag.negative_prompt).toBe("glasses");
+
+    const draft = { nag: { enabled: true, negative_prompt: "glasses" } };
+    localStorage.setItem("sceneworks-studio-image-p", JSON.stringify(draft));
+    expect(loadStudioSettings("image", "p")).toEqual({ nag: { enabled: true, negativePrompt: "glasses" } });
+  });
+  it("canonicalizes equivalent nested values and refuses conflicting nested aliases", () => {
+    expect(upgradeCarrier({
+      advanced: {
+        nag: { negativePrompt: "glasses", negative_prompt: "glasses" },
+        pag: { adaptiveScale: 0.25, adaptive_scale: "0.25" },
+        unknown: { negative_prompt: "keep" },
+      },
+    }).advanced).toEqual({
+      nag: { negativePrompt: "glasses" },
+      pag: { adaptiveScale: 0.25 },
+      unknown: { negative_prompt: "keep" },
+    });
+    expect(() => upgradeCarrier({
+      advanced: { nag: { negativePrompt: "glasses", negative_prompt: "hats" } },
+    })).toThrow(expect.objectContaining({ code: "ConflictingAliases", field: "advanced.nag.negativePrompt" }));
+  });
   it("preserves interleave's independent scheduler and timestep controls",()=>{
     const request={model:"sensenova_u1_8b",prompt:"tree",advanced:{schedulerShift:9,timestepShift:1.5}};
     expect(upgradeCarrier(request,"interleaveRequest")).toEqual(request);

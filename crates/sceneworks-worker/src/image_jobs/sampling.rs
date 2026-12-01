@@ -338,6 +338,8 @@ pub(super) fn mlx_raw_settings_for_bundle(
     raw.remove(lane_controls::PREFIX_KV_CACHE_KEY);
     raw.remove(lane_controls::PAG_EXECUTION_REPORT_KEY);
     raw.remove(sceneworks_core::options::pag::PAG_REPORT_SNAKE_KEY);
+    raw.remove(sceneworks_core::options::nag::NAG_REPORT_KEY);
+    raw.remove(sceneworks_core::options::nag::NAG_REPORT_SNAKE_KEY);
     raw.remove(sceneworks_core::moss_image::EDIT_REPORT_KEY);
     raw.remove("moss_image_edit_execution_report");
     raw.remove(sceneworks_core::moss_image::REPORT_KEY);
@@ -579,6 +581,21 @@ pub(super) fn explicit_sampling_request(request: &ImageRequest) -> gen_core::Gen
         ..Default::default()
     };
     req.features.pag = request.resolved_pag().ok().flatten();
+    if let Some(bound) = request
+        .resolved_advanced
+        .as_ref()
+        .expect("image options must be resolved")
+        .nag
+        .as_ref()
+    {
+        // NagWireConfig validates authored f64 values during decoding; no route error is erased.
+        // The selected native descriptor still validates CFG/phases and capability before load.
+        let config = bound
+            .value
+            .to_policy_config()
+            .expect("bound NAG wire config is validated");
+        req.features.nag = config.is_active().then_some(config);
+    }
     req
 }
 

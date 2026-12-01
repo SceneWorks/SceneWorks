@@ -1,7 +1,7 @@
 {
   "_comment": "Current source inventory re-scanned for the combined cache/H3 update: 815 provenance candidates and 146 production-Rust crate prefixes. This combines the reviewed shared runtime-weight cache fix with the H3-only duration extension through 481 frames. The H3 delta changes temporal geometry, request validation, memory bounds, tests and comments; it introduces no new third-party material, include sites, dependency or crate classification. Existing runtime-cache, Iris, MOSS and FLUX.3 source classifications remain as reviewed on main. Unclassified source areas remain open items reported by check-license-coverage.",
-  "inferenceRevision": "0adee60706f006a0a4e8efd482071ec3d9d62529",
-  "auditDigest": "c8d6c618dc61b5a38f90547d56d83f2e9cbde4d1d5d2f001380162c3591685b4",
+  "inferenceRevision": "6c426a8f9329016f5292687dd085e25334c5d2cd",
+  "auditDigest": "2477bbf444df763ac6a18f400555f047190fcab52899963b8bb41076a18f607a",
   "artifacts": [
     {
       "id": "cmudict",
@@ -17,12 +17,12 @@
   "provenanceScan": {
     "scanner": "scripts/scan-inference-provenance.mjs",
     "candidateList": "config/inference-provenance-candidates.tsv",
-    "revision": "0adee60706f006a0a4e8efd482071ec3d9d62529",
+    "revision": "6c426a8f9329016f5292687dd085e25334c5d2cd",
     "pathFilter": "production .rs; exclude tests, testdata, benches, examples, and _vendor path segments",
     "markerRegex": "faithful ... port(s), ported from, port(s) of, vendor(s)/vendored, transcribed, copied ... verbatim, adapted from, mirror(s|ed|ing) ... <port-object>, derived from ... <port-object>, reimplemented/reimplementation from|of, translated/transliterated from, from the reference (not reference-), original implementation|repo(sitory), based on ... <port-object>, follow(s|ing) ... <port-object>, reimplements ... <port-object>, rewrite of ... <port-object>, model(l)ed after ... <port-object>, ported to ... from, 1:1 with ... <port-object>, line-for-line ... <port-object> (case-insensitive; <port-object> = reference(not followed by -)|upstream|python|pytorch|torch|diffusers|comfy(ui)|transformers|implementation). `original` is NOT a bare port-object and `followed` is excluded: both produced verified false positives on first-party prose (sc-15191 review).",
     "normalization": "matched marker text lowercased, internal whitespace collapsed, sorted, newline joined",
     "matchedFiles": 748,
-    "populationSha256": "b8b93810e9a42349e388b3a247e312924778a1d170bd806162725ea8b4cd3463"
+    "populationSha256": "76d0bf4e5aee23d85cad9716fb0a400846df1c2f64267df37facee7e961806a3"
   },
   "portedSourceAreas": [
     {
@@ -1055,10 +1055,10 @@
   "crateCoverage": {
     "scanner": "scripts/scan-inference-provenance.mjs",
     "crateList": "config/inference-crate-prefixes.txt",
-    "revision": "0adee60706f006a0a4e8efd482071ec3d9d62529",
+    "revision": "6c426a8f9329016f5292687dd085e25334c5d2cd",
     "rule": "Every production-Rust crate prefix in the pinned revision must be covered by a portedSourceAreas entry OR carry an explicit crateDispositions decision. Anything else FAILS check-license-coverage.mjs.",
-    "cratePrefixes": 140,
-    "cratePopulationSha256": "c0ba231bee11f2e0236518bb775cb34ac48605cd0524a3ee9cdacbaf477a4158"
+    "cratePrefixes": 141,
+    "cratePopulationSha256": "c23a17fa98fd969b186ceb3aec41bd1c20854893f4a7e1edffd166329334311f"
   },
   "crateDispositions": [
     {
@@ -1141,6 +1141,11 @@
       "disposition": "architecture-reimplementation-existing-terms",
       "component": "moss-image-sft",
       "evidence": "Inference SW-7157 (0514e07bc) extracted backend-neutral MOSS-Image option normalization and validation from the existing gen-core MOSS implementation. This is the same independently written architecture reimplementation under the existing MOSS Image Base/SFT model terms shown by the moss-image-sft About component; no upstream source is copied."
+    },
+    {
+      "prefix": "crates/contracts/gen-core-nag-policy",
+      "disposition": "first-party-original",
+      "evidence": "SceneWorks-authored serde-only NAG request policy introduced by SW-F388: authored-number validation and narrowing, defaults and bounds, CFG/PAG/route eligibility, execution receipts and saturating workspace accounting. No model implementation, tensor computation, embedded upstream material or copied upstream source. Source: inference ad6dc6ce5e3d8cbb092c639637e6ebca0e255688, crates/contracts/gen-core-nag-policy/src/lib.rs; package declares Apache-2.0."
     },
     {
       "prefix": "crates/contracts/gen-core-supra2-policy",

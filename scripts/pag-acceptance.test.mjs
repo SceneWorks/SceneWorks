@@ -1,8 +1,9 @@
 // SW-7182 (feature SW-F371): pure-function and static-contract tests for PAG acceptance driver.
 import test from "node:test";
 import assert from "node:assert/strict";
+import { readFile } from "node:fs/promises";
 import { deflateSync } from "node:zlib";
-import { decodePng, readCatalog, readPatternEvidence } from "./tier2-ab.mjs";
+import { decodePng, readCatalog, readPatternEvidence, validateAcceptancePlatform } from "./tier2-ab.mjs";
 import {
   ACCEPTANCE_THRESHOLDS,
   FAMILIES,
@@ -79,6 +80,32 @@ test("dispatchPagAcceptanceOptions validates inputs and defaults preflight_only=
   );
   assert.equal(cfg.routes.length, PAG_ROUTES.length);
   assert.ok(cfg.hubs.includes("/Users/runner/sceneworks-rw-weights/hub"));
+});
+
+test("MLX guidance follows the available provisioned role and stages pinned inputs on that runner", async () => {
+  const workflow = await readFile(new URL("../.github/workflows/pag-acceptance.yml", import.meta.url), "utf8");
+  const selector = workflow.match(/^    runs-on: .*fromJSON.*$/m)[0];
+  const roles = Array.from(selector.matchAll(/fromJSON\('([^']+)'\)/g), (match) => JSON.parse(match[1]));
+  assert.deepEqual(roles, [
+    ["self-hosted", "macOS", "ARM64", "rw-starvector"],
+    ["self-hosted", "macOS", "ARM64", "rw-mage"],
+  ]);
+  const actions = { GITHUB_ACTIONS: "true", RUNNER_NAME: "another-registered-listener" };
+  validateAcceptancePlatform("mlx", actions, "darwin", "arm64");
+  assert.throws(() => validateAcceptancePlatform("mlx", actions, "darwin", "x64"), /Apple-silicon/);
+  assert.throws(() => validateAcceptancePlatform("mlx", actions, "linux", "arm64"), /Apple-silicon/);
+  assert.throws(() => validateAcceptancePlatform("cuda", actions, "win32", "x64"), /real-weights CUDA listener/);
+
+  const dispatched = (options) => dispatchPagAcceptanceOptions({
+    profile: "tier2-ab", ref: SRC_SHA, backend: "mlx",
+    moss_options_json: JSON.stringify({ suite: "nag-acceptance", ...options }),
+  }, SRC_SHA);
+  assert.equal(dispatched({}).stage_missing, false);
+  assert.equal(dispatched({ preflight_only: false }).stage_missing, true);
+  assert.equal(dispatched({ preflight_only: false, stage_missing: false }).stage_missing, false);
+  assert.equal(pagDefaultHubs("mlx", "/Users/other", {})[0], "/Users/other/.cache/huggingface/hub");
+  assert.equal(pagDefaultHubs("mlx", "/Users/other", { HF_HOME: "/cache/huggingface" })[0], "/cache/huggingface/hub");
+  assert.equal(pagDefaultHubs("mlx", "/Users/other", { HF_HUB_CACHE: "/custom/hub", HF_HOME: "/cache" })[0], "/custom/hub");
 });
 
 test("syntheticReferencePng, readWorkflowShareFromPng, and synthetic LoRA safetensors are well-formed", () => {

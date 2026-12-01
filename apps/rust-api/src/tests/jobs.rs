@@ -14949,17 +14949,27 @@ async fn preset_image_job_skips_server_lora_merge_when_client_resolved() {
     );
 }
 
-#[tokio::test]
-async fn preset_pag_expands_headless_and_preserves_client_resolved_pag_off() {
-    std::env::set_var("SCENEWORKS_DISABLE_MODEL_SIZE_ESTIMATE", "1");
-    let temp_dir = tempfile::tempdir().expect("temp dir creates");
+fn model_preset_app(
+    temp_dir: &tempfile::TempDir,
+    model_id: &str,
+) -> (
+    axum::Router,
+    sceneworks_core::hf_home::test_support::CacheRootGuard,
+) {
+    let settings = test_settings(temp_dir);
+    // Enqueue uses the synthetic pinned download ledger. A host snapshot would cause the
+    // catalog to backfill a real install receipt with a different file set.
+    let cache_root = sceneworks_core::hf_home::test_support::CacheRootGuard::new(
+        settings.data_dir.clone(),
+        temp_dir.path().join("fixture-hub"),
+    );
     let config_dir = temp_dir.path().join("config/manifests");
     std::fs::create_dir_all(&config_dir).expect("manifest dir creates");
-    let z_entry = sceneworks_core::builtin_manifests::builtin_model_entry("z_image_turbo")
-        .expect("z_image_turbo builtin entry");
+    let entry = sceneworks_core::builtin_manifests::builtin_model_entry(model_id)
+        .expect("shipped model entry");
     std::fs::write(
         config_dir.join("builtin.models.jsonc"),
-        json!({ "schemaVersion": 1, "models": [z_entry] }).to_string(),
+        json!({ "schemaVersion": 1, "models": [entry] }).to_string(),
     )
     .expect("builtin models writes");
     std::fs::write(
@@ -14967,7 +14977,17 @@ async fn preset_pag_expands_headless_and_preserves_client_resolved_pag_off() {
         r#"{ "schemaVersion": 1, "models": [] }"#,
     )
     .expect("user models writes");
-    let app = pinned_jobs_fixture_app(test_settings(&temp_dir)).expect("app creates");
+    (
+        pinned_jobs_fixture_app(settings).expect("app creates"),
+        cache_root,
+    )
+}
+
+#[tokio::test]
+async fn preset_pag_expands_headless_and_preserves_client_resolved_pag_off() {
+    std::env::set_var("SCENEWORKS_DISABLE_MODEL_SIZE_ESTIMATE", "1");
+    let temp_dir = tempfile::tempdir().expect("temp dir creates");
+    let (app, _cache_root) = model_preset_app(&temp_dir, "z_image_turbo");
     let (_, project) =
         crate::tests::support::create_project(app.clone(), &"Preset PAG Project").await;
     let project_id = project["id"].as_str().expect("project id").to_owned();
@@ -15064,6 +15084,229 @@ async fn preset_pag_expands_headless_and_preserves_client_resolved_pag_off() {
     assert_eq!(
         headless_off_job["payload"]["advanced"]["pag"],
         json!({ "scale": 0 })
+    );
+}
+
+#[tokio::test]
+async fn nag_preset_raw_accelerator_saves_and_revalidates_on_adapter_change() {
+    let dir = tempfile::tempdir().unwrap();
+    let manifest_dir = dir.path().join("config/manifests");
+    std::fs::create_dir_all(&manifest_dir).unwrap();
+    let loras =
+        sceneworks_core::builtin_manifests::builtin_manifest("builtin.loras.jsonc").unwrap();
+    let data = dir.path().join("data");
+    std::fs::create_dir_all(data.join("loras")).unwrap();
+    let mut installed = Vec::new();
+    for id in ["krea2_turbo_accel", "krea2_identity_edit"] {
+        let mut row = loras["loras"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .find(|row| row["id"] == id)
+            .unwrap()
+            .clone();
+        let relative = format!("loras/{id}.safetensors");
+        write_test_safetensors(&data.join(&relative));
+        row["source"] = json!({"provider":"local","path":relative});
+        installed.push(row);
+    }
+    std::fs::write(
+        manifest_dir.join("builtin.loras.jsonc"),
+        json!({"schemaVersion":1,"loras":installed}).to_string(),
+    )
+    .unwrap();
+    let (app, _cache_root) = model_preset_app(&dir, "krea_2_raw");
+    let nag = json!({"negativePrompt":"eyeglasses"});
+    let (status,saved) = request(app.clone(),"POST","/api/v1/recipe-presets",json!({
+        "id":"accelerated_nag","name":"Accelerated NAG","model":"krea_2_raw","workflow":"text_to_image",
+        "loras":[{"id":"krea2_turbo_accel","weight":1.0}],"defaults":{"nag":nag}
+    })).await;
+    assert_eq!(status, StatusCode::CREATED, "{saved}");
+    assert!(saved["defaults"].get("guidanceScale").is_none());
+    let path = "/api/v1/recipe-presets/accelerated_nag";
+    let ordinary = json!([{"id":"krea2_identity_edit","weight":1.0,"role":"accelerator"}]);
+    let (status, rejected) = request(app.clone(), "PATCH", path, json!({"loras":ordinary})).await;
+    assert_eq!(status, StatusCode::BAD_REQUEST, "{rejected}");
+    assert!(
+        rejected["detail"].as_str().unwrap().contains("CFG"),
+        "{rejected}"
+    );
+    let (status, updated)=request(app,"PATCH",path,json!({
+        "loras":[{"id":"krea2_identity_edit","weight":1.0}],"defaults":{"nag":nag,"guidanceScale":0}
+    })).await;
+    assert_eq!(status, StatusCode::OK, "{updated}");
+    assert_eq!(updated["defaults"]["guidanceScale"], 0);
+}
+
+#[tokio::test]
+async fn nag_preset_roundtrip_honors_headless_inheritance_and_studio_off() {
+    let dir = tempfile::tempdir().unwrap();
+    let (app, _cache_root) = model_preset_app(&dir, "z_image_turbo");
+    let (_, project) = crate::tests::support::create_project(app.clone(), &"NAG preset").await;
+    let cfg = json!({"negativePrompt":"eyeglasses","phi":3.0,"tau":1.5,"alpha":0.5});
+    let (status,preset)=request(app.clone(),"POST","/api/v1/recipe-presets",json!({
+        "id":"nag_preset","name":"NAG Preset","workflow":"text_to_image","model":"z_image_turbo",
+        "defaults":{"count":1,"resolution":"1024x1024","negativePrompt":"stored ordinary CFG draft","nag":cfg}
+    })).await;
+    assert_eq!(status, StatusCode::CREATED, "{preset}");
+    let base = json!({"projectId":project["id"],"mode":"text_to_image","prompt":"a lighthouse","model":"z_image_turbo",
+        "count":1,"width":1024,"height":1024,"recipePresetId":"nag_preset"});
+    for (client, authored, expected) in [
+        (false, None, Some(cfg.clone())),
+        (true, None, None),
+        (false, Some(json!({"phi":0})), Some(json!({"phi":0}))),
+    ] {
+        let mut body = base.clone();
+        body["presetLorasResolvedClientSide"] = json!(client);
+        if let Some(value) = authored {
+            body["advanced"] = json!({"nag":value});
+        }
+        let (status, job) = request(app.clone(), "POST", "/api/v1/image/jobs", body).await;
+        assert_eq!(status, StatusCode::CREATED, "{job}");
+        assert_eq!(
+            job["payload"]["advanced"]
+                .get("nag")
+                .filter(|v| !v.is_null()),
+            expected.as_ref()
+        );
+        assert!(job["payload"]["negativePrompt"]
+            .as_str()
+            .is_none_or(str::is_empty));
+    }
+}
+
+#[tokio::test]
+async fn nag_raw_preset_inherits_saved_cfg_off_only_for_its_active_nag() {
+    let dir = tempfile::tempdir().unwrap();
+    let (app, _cache_root) = model_preset_app(&dir, "krea_2_raw");
+    let (status, project) = create_project(app.clone(), "Raw NAG preset").await;
+    assert_eq!(status, StatusCode::CREATED, "{project}");
+    let nag = json!({"negativePrompt":"eyeglasses","phi":3.0,"tau":1.5,"alpha":0.5});
+    let (status, saved) = request(
+        app.clone(),
+        "POST",
+        "/api/v1/recipe-presets",
+        json!({
+            "id":"raw_nag_preset","name":"Raw NAG Preset","workflow":"text_to_image","model":"krea_2_raw",
+            "defaults":{"guidanceScale":0,"nag":nag,"steps":31,"negativePrompt":"stored CFG draft"}
+        }),
+    )
+    .await;
+    assert_eq!(status, StatusCode::CREATED, "{saved}");
+    assert_eq!(saved["defaults"]["guidanceScale"], 0);
+    assert_eq!(saved["defaults"]["nag"], nag);
+
+    let base = json!({
+        "projectId":project["id"],"mode":"text_to_image","prompt":"a lighthouse","model":"krea_2_raw",
+        "count":1,"width":1024,"height":1024,"recipePresetId":"raw_nag_preset"
+    });
+    let custom_nag = json!({"negativePrompt":"sunglasses","phi":2.0,"tau":2.5,"alpha":0.25});
+    for (case, authored, studio, expected) in [
+        (
+            "omitted",
+            json!({}),
+            false,
+            json!({"nag":nag,"guidanceScale":0}),
+        ),
+        (
+            "explicit zero",
+            json!({"guidanceScale":0}),
+            false,
+            json!({"nag":nag,"guidanceScale":0}),
+        ),
+        (
+            "numeric string",
+            json!({"guidanceScale":"0"}),
+            false,
+            json!({"nag":nag,"guidanceScale":"0"}),
+        ),
+        (
+            "custom active NAG",
+            json!({"nag":custom_nag}),
+            false,
+            json!({"nag":custom_nag,"guidanceScale":0}),
+        ),
+        (
+            "explicit NAG off",
+            json!({"nag":{"phi":0}}),
+            false,
+            json!({"nag":{"phi":0}}),
+        ),
+        ("explicit null NAG", json!({"nag":null}), false, json!({})),
+        ("client-resolved off", json!({}), true, json!({})),
+        (
+            "explicit CFG with NAG off",
+            json!({"nag":{"phi":0},"guidanceScale":3.5}),
+            false,
+            json!({"nag":{"phi":0},"guidanceScale":3.5}),
+        ),
+    ] {
+        let mut body = base.clone();
+        body["advanced"] = authored;
+        body["presetLorasResolvedClientSide"] = json!(studio);
+        let (status, job) = request(app.clone(), "POST", "/api/v1/image/jobs", body).await;
+        assert_eq!(status, StatusCode::CREATED, "{case}: {job}");
+        let advanced = &job["payload"]["advanced"];
+        for key in ["nag", "guidanceScale"] {
+            assert_eq!(
+                advanced.get(key).filter(|v| !v.is_null()),
+                expected.get(key),
+                "{case}: {job}"
+            );
+        }
+        assert!(advanced.get("steps").is_none(), "{case}: {job}");
+        assert_eq!(job["payload"]["negativePrompt"], "", "{case}: {job}");
+        assert_eq!(job["payload"]["loras"], json!([]), "{case}: {job}");
+    }
+
+    for (case, authored) in [
+        ("active CFG", json!({"guidanceScale":3.5})),
+        ("explicit CFG default", json!({"guidanceScale":null})),
+        (
+            "active CFG with custom NAG",
+            json!({"nag":custom_nag,"guidanceScale":3.5}),
+        ),
+    ] {
+        let mut body = base.clone();
+        body["advanced"] = authored;
+        let (status, refusal) = request(app.clone(), "POST", "/api/v1/image/jobs", body).await;
+        assert_eq!(status, StatusCode::BAD_REQUEST, "{case}: {refusal}");
+        assert_eq!(refusal["field"], "advanced.nag", "{case}: {refusal}");
+        assert!(
+            refusal["detail"]
+                .as_str()
+                .unwrap()
+                .contains("NAG requires CFG off"),
+            "{case}: {refusal}"
+        );
+    }
+
+    let (status, updated) = request(
+        app.clone(),
+        "PATCH",
+        "/api/v1/recipe-presets/raw_nag_preset",
+        json!({"defaults":{"guidanceScale":0,"nag":{"phi":0}}}),
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK, "{updated}");
+    let (status, job) = request(app.clone(), "POST", "/api/v1/image/jobs", base.clone()).await;
+    assert_eq!(status, StatusCode::CREATED, "{job}");
+    assert_eq!(job["payload"]["advanced"]["nag"]["phi"], 0.0);
+    assert!(
+        job["payload"]["advanced"].get("guidanceScale").is_none(),
+        "{job}"
+    );
+
+    let mut body = base;
+    body["advanced"] = json!({"nag":custom_nag});
+    let (status, refusal) = request(app, "POST", "/api/v1/image/jobs", body).await;
+    assert_eq!(status, StatusCode::BAD_REQUEST, "{refusal}");
+    assert!(
+        refusal["detail"]
+            .as_str()
+            .unwrap()
+            .contains("NAG requires CFG off"),
+        "{refusal}"
     );
 }
 

@@ -1,20 +1,25 @@
 # SW-7182 (feature SW-F371): End-to-end real-weight Perturbed-Attention Guidance (PAG)
 # acceptance across all six flagship image and image-edit families over the production
-# API/worker path on MLX (nax-macos-2 via rw-mage) and Candle CUDA (cuda-windows GPU1).
+# API/worker path on MLX and Candle CUDA (cuda-windows GPU1).
 #
 # Called ONLY by memory-catalog-campaign.yml (workflow_dispatch, profile `tier2-ab`,
 # moss_options_json `{"suite":"pag-acceptance", ...}`). Has no push, pull_request,
 # schedule or merge trigger, so ordinary CI never invokes it.
-name: SW-F371 PAG real-weight acceptance
+name: Native guidance real-weight acceptance
 
 on:
   workflow_call:
     inputs:
+      suite:
+        description: "pag-acceptance or nag-acceptance (shared native guidance lifecycle)"
+        required: false
+        type: string
+        default: pag-acceptance
       source_sha:
         required: true
         type: string
       backend:
-        description: "mlx (nax-macos-2 via rw-mage) or cuda (Windows real-weights listener, physical GPU1)"
+        description: "mlx (provisioned Apple-silicon runner) or cuda (Windows real-weights listener, physical GPU1)"
         required: true
         type: string
       routes:
@@ -38,7 +43,7 @@ on:
         type: boolean
         default: false
       runner_target:
-        description: "secondary=rw-mage/nax-macos-2 (default), primary=rw-starvector/nax-macos"
+        description: "MLX role selector: secondary=rw-mage (default), primary=rw-starvector; either provisioned Mac can serve both roles"
         required: false
         type: string
         default: secondary
@@ -58,8 +63,8 @@ jobs:
       run:
         shell: bash
     env:
+      PAG_ACCEPTANCE_SUITE: ${{ inputs.suite }}
       PAG_ACCEPTANCE_BACKEND: mlx
-      PAG_ACCEPTANCE_RUNNER_TARGET: ${{ inputs.runner_target }}
       PAG_ACCEPTANCE_SOURCE_SHA: ${{ inputs.source_sha }}
       PAG_ACCEPTANCE_SOURCE_DIR: ${{ github.workspace }}/pag-acceptance-src
       PAG_ACCEPTANCE_ROUTES: ${{ inputs.routes }}
@@ -87,7 +92,7 @@ jobs:
           HF_HUB_OFFLINE: ""
           TRANSFORMERS_OFFLINE: ""
         run: node pag-acceptance-src/scripts/pag-acceptance.mjs --stage-missing
-      - name: Preflight (inputs, checkout, pin, disk headroom, 6-family hub presence; no build or model)
+      - name: Preflight (inputs, checkout, pin, disk headroom, required route inputs; no build or model)
         run: node pag-acceptance-src/scripts/pag-acceptance.mjs --preflight-only
       - uses: dtolnay/rust-toolchain@4be7066ada62dd38de10e7b70166bc74ed198c30 # stable branch
         if: ${{ !inputs.preflight_only }}
@@ -110,16 +115,16 @@ jobs:
       - name: Build release API/worker once
         if: ${{ !inputs.preflight_only }}
         run: node pag-acceptance-src/scripts/pag-acceptance.mjs --build-only
-      - name: Run 6-family PAG acceptance under shared Metal lock
+      - name: Run native guidance acceptance under shared Metal lock
         if: ${{ !inputs.preflight_only }}
         run: |
           source pag-acceptance-src/scripts/ci/metal_execution_entry.sh
           metal_execution_entry 18000 node pag-acceptance-src/scripts/pag-acceptance.mjs --run
-      - name: Retain PAG acceptance evidence and PNGs
+      - name: Retain native guidance evidence and PNGs
         if: ${{ always() }}
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
-          name: pag-acceptance-mlx-${{ github.run_id }}-${{ github.run_attempt }}
+          name: ${{ inputs.suite }}-mlx-${{ github.run_id }}-${{ github.run_attempt }}
           path: ${{ env.PAG_ACCEPTANCE_WORK }}/evidence/
           if-no-files-found: warn
           retention-days: 30
@@ -141,6 +146,7 @@ jobs:
       run:
         shell: powershell
     env:
+      PAG_ACCEPTANCE_SUITE: ${{ inputs.suite }}
       PAG_ACCEPTANCE_BACKEND: cuda
       PAG_ACCEPTANCE_SOURCE_SHA: ${{ inputs.source_sha }}
       PAG_ACCEPTANCE_SOURCE_DIR: ${{ github.workspace }}\pag-acceptance-src
@@ -151,6 +157,7 @@ jobs:
       CUDA_DEVICE_ORDER: PCI_BUS_ID
       CUDA_VISIBLE_DEVICES: "1"
       NVIDIA_VISIBLE_DEVICES: "1"
+      DEV_HOST_WORK_UPLOADS_COMPLETE: "false"
       SCENEWORKS_GPU_ID: "1"
       RUSTC_WRAPPER: ""
       CARGO_INCREMENTAL: "0"
@@ -169,6 +176,17 @@ jobs:
       - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
         with:
           node-version: 22
+      - name: Register managed NAG build and job storage
+        if: ${{ inputs.suite == 'nag-acceptance' }}
+        uses: ./pag-acceptance-src/.github/actions/cleanup-runner-storage
+        with:
+          dev-host: 'true'
+          cargo-slot: 'true'
+      - name: Select registered NAG work directory
+        if: ${{ inputs.suite == 'nag-acceptance' }}
+        run: |
+          if (-not $env:DEV_HOST_JOB_ROOT) { throw 'Missing managed NAG job storage' }
+          Add-Content -Path $env:GITHUB_ENV -Value "PAG_ACCEPTANCE_WORK=$env:DEV_HOST_JOB_ROOT\nag-acceptance"
       - name: Stage missing public manifest-pinned snapshots (when requested)
         if: ${{ !inputs.preflight_only && inputs.stage_missing }}
         env:
@@ -177,7 +195,7 @@ jobs:
         run: |
           node pag-acceptance-src/scripts/pag-acceptance.mjs --stage-missing
           if ($LASTEXITCODE -ne 0) { throw 'pag-acceptance stage-missing failed' }
-      - name: Preflight (inputs, checkout, pin, disk headroom, 6-family hub presence; no build or model)
+      - name: Preflight (inputs, checkout, pin, disk headroom, required route inputs; no build or model)
         run: |
           node pag-acceptance-src/scripts/pag-acceptance.mjs --preflight-only
           if ($LASTEXITCODE -ne 0) { throw 'pag-acceptance preflight failed' }
@@ -206,24 +224,38 @@ jobs:
           set NVCC_CCBIN=%VCToolsInstallDir%bin\Hostx64\x64
           node pag-acceptance-src\scripts\pag-acceptance.mjs --build-only
           if errorlevel 1 exit /b 1
-      - name: Run 6-family PAG acceptance under physical GPU1 lease
+      - name: Run native guidance acceptance under physical GPU1 lease
         if: ${{ !inputs.preflight_only }}
         working-directory: pag-acceptance-src
         run: |
+          if ($env:PAG_ACCEPTANCE_SUITE -eq 'nag-acceptance') {
+            # Put the lease receipt below the same managed artifact root as the render evidence.
+            $env:RUNNER_TEMP = Join-Path $env:PAG_ACCEPTANCE_WORK 'evidence'
+          }
           python -I scripts/ci/windows_cuda_execution.py --actor pag-acceptance-cuda --min-free-mib 75776 --budget-minutes 360 --cuda-ordinals 0 --require-physical-index 1 -- node scripts/pag-acceptance.mjs --run
           if ($LASTEXITCODE -ne 0) { throw 'pag-acceptance failed; see the evidence artifact' }
-      - name: Retain PAG acceptance evidence and PNGs
-        if: ${{ always() }}
+      - name: Retain native guidance evidence and PNGs
+        id: cuda-evidence
+        if: ${{ always() && (inputs.suite != 'nag-acceptance' || env.DEV_HOST_JOB_ROOT != '') }}
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
-          name: pag-acceptance-cuda-${{ github.run_id }}-${{ github.run_attempt }}
+          name: ${{ inputs.suite }}-cuda-${{ github.run_id }}-${{ github.run_attempt }}
           path: |
             ${{ env.PAG_ACCEPTANCE_WORK }}/evidence/
-            ${{ runner.temp }}/sceneworks-cuda-execution-${{ github.run_id }}-${{ github.run_attempt }}-pag-acceptance-cuda/
-          if-no-files-found: warn
+            ${{ inputs.suite != 'nag-acceptance' && format('{0}/sceneworks-cuda-execution-{1}-{2}-pag-acceptance-cuda/', runner.temp, github.run_id, github.run_attempt) || '' }}
+          if-no-files-found: ${{ inputs.suite == 'nag-acceptance' && 'error' || 'warn' }}
           retention-days: 30
+      - name: Confirm Windows NAG evidence before dev-host cleanup
+        if: ${{ always() && inputs.suite == 'nag-acceptance' && steps.cuda-evidence.outcome == 'success' }}
+        env:
+          ARTIFACT_ID: ${{ steps.cuda-evidence.outputs.artifact-id }}
+          ARTIFACT_DIGEST: ${{ steps.cuda-evidence.outputs.artifact-digest }}
+        run: |
+          if ($env:ARTIFACT_ID -notmatch '^[1-9][0-9]*$' -or $env:ARTIFACT_DIGEST -notmatch '^[a-f0-9]{64}$') { throw 'Missing Windows NAG artifact receipt' }
+          Add-Content -Path $env:GITHUB_ENV -Value 'DEV_HOST_WORK_UPLOADS_COMPLETE=true'
+      # Managed NAG work is cleaned by the post action, which still needs the source checkout.
       - name: Remove scratch directories
-        if: ${{ always() }}
+        if: ${{ always() && inputs.suite != 'nag-acceptance' }}
         run: |
           if (Test-Path -LiteralPath 'pag-acceptance-src\scripts\pag-acceptance.mjs') {
             node pag-acceptance-src\scripts\pag-acceptance.mjs --cleanup

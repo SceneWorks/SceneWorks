@@ -11,7 +11,7 @@ import { quantizeTier, sourcePrecisionLabel } from "../../quantTier.js";
 import { lossyAttentionFromRecipe } from "../../lossyAttention.js";
 import { finiteRecipeNumber, recipeImageDimensionIntent, recipeLoraSelection, recipeResolution } from "../../recipeFields.js";
 import { irisControlsFromRecord } from "../../irisRestore.js";
-import { h3ImageSamplerFromRecipe, lowResStartFromRecipe, pagFromRecipe } from "./samplingControls.js";
+import { h3ImageSamplerFromRecipe, lowResStartFromRecipe, nagFromRecipe, pagFromRecipe } from "./samplingControls.js";
 
 // Pure launch normalization: absence stays absent; repeated writes resolve in their
 // original order (ordinary MOSS settings intentionally override generic knobs).
@@ -169,6 +169,7 @@ export function recipeToStudioPatch(launchRequest, { model, models = [], recipeM
   // and normalizes API-authored nested `mossImage.pag` into the shared Studio controls.
   const nestedOrdinaryPag = rawSettings.mossOrdinarySettings?.options?.pag;
   values.pag = pagFromRecipe(rawSettings.pag ?? nestedMossPag ?? nestedOrdinaryPag);
+  values.nag = nagFromRecipe(rawSettings.nag);
   values.lowResStart = lowResStartFromRecipe(rawSettings.lowResStart);
   // sc-25681: an image of a native prompt batch reopens the whole batch.
   const batch = replayPromptBatch;
@@ -253,6 +254,11 @@ export function recipeToStudioPatch(launchRequest, { model, models = [], recipeM
   values.decoder = typeof rawSettings.decoder === "string" ? rawSettings.decoder : "native";
   values.faceRestore = rawSettings.faceRestore === true;
   values.img2imgStrength = replayNumber(rawSettings.strength, img2imgStrength);
+  // A text-mode reference is the img2img starting image. Clear a stale picker on text-only
+  // replay, and keep a portable workflow's replacement reference on the same sampling route.
+  if (nextMode === "text_to_image") {
+    values.img2imgReferenceAssetId = rawSettings.referenceAssetId ?? settings.referenceAssetId ?? launchRequest.referenceAssetId ?? "";
+  }
   values.textStyleGain = replayNumber(rawSettings.textStyleGain, textStyleGain);
   const replayPoses = workflowPoseRecords(rawSettings.poses, launchRequest.id);
   values.workflowPoses = replayPoses;

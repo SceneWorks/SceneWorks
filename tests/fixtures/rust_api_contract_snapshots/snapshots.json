@@ -2615,6 +2615,19 @@
             "quantize": 4,
             "standardTierLayout": true
           },
+          "nag": {
+            "cfgOffGuidance": 0.0,
+            "defaultGuidance": 0.0,
+            "workspace": {
+              "activationElementBytes": 4,
+              "hiddenSize": 3840,
+              "imagePatchEdge": 16,
+              "intermediateSize": 10240,
+              "maxEditTextTokens": 512,
+              "maxTextTokens": 512,
+              "textEmbeddingWidth": 2560
+            }
+          },
           "name": "Z-Image-Turbo",
           "pag": {
             "blockDomain": "layers",
@@ -3500,6 +3513,19 @@
         "localArtifact": null,
         "requirements": [],
         "schemaVersion": 1
+      },
+      "nag": {
+        "cfgOffGuidance": 0.0,
+        "defaultGuidance": 0.0,
+        "workspace": {
+          "activationElementBytes": 4,
+          "hiddenSize": 3840,
+          "imagePatchEdge": 16,
+          "intermediateSize": 10240,
+          "maxEditTextTokens": 512,
+          "maxTextTokens": 512,
+          "textEmbeddingWidth": 2560
+        }
       },
       "name": "Z-Image-Turbo",
       "optionRouteFacts": {

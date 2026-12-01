@@ -1002,6 +1002,9 @@ pub(super) async fn generate_krea_imported_control_stream(
     let PreparedFileDispatch { plan, sources } = dispatch;
     let request = &plan.request;
     request
+        .reject_active_nag("Krea pose control")
+        .map_err(WorkerError::InvalidPayload)?;
+    request
         .reject_active_pag("Krea pose control")
         .map_err(WorkerError::InvalidPayload)?;
     let PreparedKreaImportedControlSources {
@@ -1279,6 +1282,9 @@ pub(super) async fn generate_krea_imported_control_stream(
         backend,
     } = target;
     let request = &plan.request;
+    request
+        .reject_active_nag("Krea pose control")
+        .map_err(WorkerError::InvalidPayload)?;
     request
         .reject_active_pag("Krea pose control")
         .map_err(WorkerError::InvalidPayload)?;
@@ -1878,13 +1884,12 @@ pub(super) fn krea_imported_pass_request(
         ..Default::default()
     };
     req.features.pag = sampling.features.pag.clone();
+    req.features.nag = sampling.features.nag.clone();
     if let Some(gain) = text_style_gain {
         req.extensions.krea_mut().text_style_gain = Some(gain);
     }
     req
 }
-
-type KreaImportedOutput = (u32, u32, Vec<u8>, Option<gen_core::PagExecutionReport>);
 
 fn render_krea_imported_pass(
     generator: &dyn Generator,
@@ -1892,7 +1897,7 @@ fn render_krea_imported_pass(
     plan: Option<&gen_core::RenderPlan>,
     memory_context: Option<&gen_core::MemoryRunContext>,
     on_progress: &mut dyn FnMut(Progress),
-) -> WorkerResult<KreaImportedOutput> {
+) -> WorkerResult<super::render::GuidedPixels> {
     let report = match plan {
         Some(plan) => crate::memory_strategy::generate_with_scope_report_planned(
             generator,
@@ -1911,7 +1916,10 @@ fn render_krea_imported_pass(
     .map_err(|error| {
         crate::generation_error("Krea 2 imported checkpoint generation failed", error)
     })?;
-    let pag = report.pag;
+    let reports = super::render::GuidanceReports {
+        pag: report.pag,
+        nag: report.nag,
+    };
     match report.output {
         Some(GenerationOutput::Images(mut images)) => {
             if plan.is_some() && images.len() != 1 {
@@ -1923,7 +1931,7 @@ fn render_krea_imported_pass(
             let image = images.pop().ok_or_else(|| {
                 WorkerError::Engine("Krea 2 imported checkpoint produced no image".to_owned())
             })?;
-            Ok((image.width, image.height, image.pixels, pag))
+            Ok((image.width, image.height, image.pixels, reports))
         }
         _ => Err(WorkerError::Engine(
             "Krea 2 imported checkpoint returned non-image output".to_owned(),
@@ -2099,7 +2107,7 @@ impl PreparedKreaHires {
         preview: gen_core::PreviewSink,
         cancel: &CancelFlag,
         on_progress: &mut dyn FnMut(Progress),
-    ) -> WorkerResult<KreaImportedOutput> {
+    ) -> WorkerResult<super::render::GuidedPixels> {
         let (base, _) = self.passes();
         let base_context = derive_base_pass_memory_context(
             &evaluation.context,
@@ -2127,7 +2135,7 @@ impl PreparedKreaHires {
         preview: gen_core::PreviewSink,
         cancel: &CancelFlag,
         on_progress: &mut dyn FnMut(Progress),
-    ) -> WorkerResult<KreaImportedOutput> {
+    ) -> WorkerResult<super::render::GuidedPixels> {
         let Self {
             requests,
             plan,
@@ -2152,7 +2160,7 @@ impl PreparedKreaHires {
         let [first_context, refine_context] = contexts;
         let steps = first.steps.unwrap_or(0);
         let refine_steps = refine.steps.unwrap_or(0);
-        let (_, output) = drive_hires_passes(
+        let (base_nag, (width, height, pixels, mut reports)) = drive_hires_passes(
             steps,
             refine_steps,
             refine_plan.output_size(),
@@ -2160,7 +2168,7 @@ impl PreparedKreaHires {
             cancel,
             on_progress,
             |progress| {
-                let (width, height, pixels, _) = render_krea_imported_pass(
+                let (width, height, pixels, base_reports) = render_krea_imported_pass(
                     generator,
                     first,
                     Some(first_plan),
@@ -2173,7 +2181,7 @@ impl PreparedKreaHires {
                         height,
                         pixels,
                     },
-                    (),
+                    base_reports.nag,
                 ))
             },
             |reference, progress| {
@@ -2193,7 +2201,8 @@ impl PreparedKreaHires {
                 )
             },
         )?;
-        Ok(output)
+        reports.nag = super::render::combine_nag_pass_reports(base_nag, reports.nag);
+        Ok((width, height, pixels, reports))
     }
 }
 
@@ -2453,7 +2462,7 @@ fn krea_imported_generate_one(
     preview: gen_core::PreviewSink,
     cancel: &CancelFlag,
     on_progress: &mut dyn FnMut(Progress),
-) -> WorkerResult<KreaImportedOutput> {
+) -> WorkerResult<super::render::GuidedPixels> {
     let mut request = krea_imported_pass_request(
         prompt,
         width,
@@ -2575,7 +2584,7 @@ where
                     on_progress,
                 ),
             };
-            let (out_width, out_height, pixels, pag) = match generated {
+            let (out_width, out_height, pixels, reports) = match generated {
                 Ok(image) => image,
                 // A poisoned process keeps its fatal class even when cancellation raced it.
                 Err(error @ WorkerError::ProcessPoisoned(_)) => return Err(error),
@@ -2583,7 +2592,7 @@ where
                 Err(error) => return Err(error),
             };
             let mut facts = crate::JsonObject::new();
-            super::lane_controls::record_pag_execution_report(&mut facts, pag.as_ref());
+            reports.record(&mut facts);
             if !facts.is_empty() {
                 let _ = facts_tx.blocking_send(GenEvent::ImageFacts { index, facts });
             }
@@ -2698,6 +2707,11 @@ pub(super) async fn generate_krea_imported_stream(
         request,
         descriptor.capabilities.pag.as_ref(),
     )?;
+    let mut sampling = super::sampling::explicit_sampling_request(request);
+    sampling.features.pag = resolved_pag;
+    sampling.features.nag = request
+        .resolved_nag_with_capability(descriptor.capabilities.nag.as_ref(), sampling.guidance)
+        .map_err(WorkerError::InvalidPayload)?;
     let (quant, quant_bits) = imported_model_quant(request, &descriptor, "Imported Krea 2")?;
 
     // img2img reference-guided latent-init (sc-14071): the SAME generic seam the builtin Krea Turbo
@@ -2743,8 +2757,6 @@ pub(super) async fn generate_krea_imported_stream(
         || resolved_option_or_manifest_u32(request, "steps", KREA_IMPORTED_DEFAULT_STEPS, 1..=100),
         |specs| specs.iter().map(|phase| phase.steps).sum(),
     );
-    let mut sampling = super::sampling::explicit_sampling_request(request);
-    sampling.features.pag = resolved_pag;
     let hires_fix = krea_imported_hires_refinement(request, steps, &sampling);
     let text_style_gain = resolve_text_style_gain(request);
     let mut raw_settings =
@@ -2864,6 +2876,14 @@ pub(super) async fn generate_krea_imported_stream(
                 .collect();
             (work, None)
         };
+    let nag_workspace = crate::execution_planner::request_hires_nag_workspace_bytes(
+        request,
+        width,
+        height,
+        hires_fix.map(|h| (h.width(), h.height())),
+        1,
+    );
+    let phase_pag_workspace = phase_pag_workspace.map(|bytes| bytes.saturating_add(nag_workspace));
     let first_hires = work.iter().find_map(|(_, item)| match item {
         KreaImportedItem::Hires(render) => Some(render),
         _ => None,
@@ -2882,6 +2902,10 @@ pub(super) async fn generate_krea_imported_stream(
             )
         })
         .transpose()?;
+    let hires_memory = hires_memory.map(|mut memory| {
+        memory.pag_workspace_bytes = memory.pag_workspace_bytes.saturating_add(nag_workspace);
+        memory
+    });
     #[cfg(all(not(target_os = "macos"), feature = "backend-candle"))]
     let hires_workspace_bytes = if let Some(hires) = &hires_memory {
         if let Some(available) = crate::yue2_admission::host_available_bytes()
@@ -2934,7 +2958,7 @@ pub(super) async fn generate_krea_imported_stream(
         let floor = floor.with_pag_workspace(
             phase_pag_workspace
                 .or_else(|| hires_memory.as_ref().map(|hires| hires.pag_workspace_bytes))
-                .unwrap_or(0),
+                .unwrap_or(nag_workspace),
         );
         if let Some((cold_bytes, ..)) = hires_weights {
             floor.with_hires_workspace(cold_bytes, hires_workspace_bytes)
@@ -3031,7 +3055,7 @@ pub(super) async fn generate_krea_imported_stream(
                     &gpu_id,
                     adapter_phase_bound
                         .request_device_bytes
-                        .saturating_add(phase_pag_workspace.unwrap_or(0)),
+                        .saturating_add(phase_pag_workspace.unwrap_or(nag_workspace)),
                 ))?;
             }
             let facts_tx = tx.clone();
@@ -3131,7 +3155,7 @@ pub(super) async fn generate_krea_imported_stream(
                             on_progress,
                         ),
                     };
-                    let (out_width, out_height, pixels, pag) = match generated {
+                    let (out_width, out_height, pixels, reports) = match generated {
                         Ok(image) => image,
                         // A poisoned process keeps its fatal class even when cancellation raced it.
                         Err(error @ WorkerError::ProcessPoisoned(_)) => return Err(error),
@@ -3139,7 +3163,7 @@ pub(super) async fn generate_krea_imported_stream(
                         Err(error) => return Err(error),
                     };
                     let mut pag_facts = crate::JsonObject::new();
-                    super::lane_controls::record_pag_execution_report(&mut pag_facts, pag.as_ref());
+                    reports.record(&mut pag_facts);
                     if !pag_facts.is_empty() {
                         let _ = facts_tx.blocking_send(GenEvent::ImageFacts {
                             index,

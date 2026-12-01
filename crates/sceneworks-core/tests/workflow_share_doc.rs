@@ -178,7 +178,7 @@ fn backticked(text: &str) -> BTreeSet<String> {
 /// The document counts things in prose ("These six fields"), and a count written by hand is a
 /// count that goes stale the first time the list under it changes.
 const NUMBER_WORDS: &[&str] = &[
-    "zero", "one", "two", "three", "four", "five", "six", "seven", "eight", "nine", "ten",
+    "zero", "one", "two", "three", "four", "five", "six", "seven", "eight", "nine", "ten", "eleven",
 ];
 
 fn number_word(count: usize) -> &'static str {
@@ -974,6 +974,8 @@ fn envelope_with_paths_everywhere() -> (WorkflowShare, BTreeMap<String, String>)
         advanced.insert(key.to_owned(), json!([value]));
     }
     advanced.insert("structuredPrompt".to_owned(), Value::Object(structured));
+    let nag_prompt = seed(&mut seeded, &mut slot, "advanced.nag.negativePrompt");
+    advanced.insert("nag".to_owned(), json!({"negativePrompt": nag_prompt}));
     // A control input, so `inputs[].controlMode` is a real slot rather than an absent one.
     advanced.insert("controlImage".to_owned(), json!("asset_control"));
     payload.insert("advanced".to_owned(), Value::Object(advanced));

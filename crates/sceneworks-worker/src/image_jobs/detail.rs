@@ -604,6 +604,9 @@ pub(crate) async fn run_image_detail_job(
     request
         .reject_active_pag("SDXL detail enhancement")
         .map_err(WorkerError::InvalidPayload)?;
+    request
+        .reject_active_nag("SDXL detail enhancement")
+        .map_err(WorkerError::InvalidPayload)?;
     if request.project_id.trim().is_empty() {
         return Err(WorkerError::InvalidPayload(
             "Missing payload.projectId".to_owned(),

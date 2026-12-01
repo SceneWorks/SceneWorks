@@ -132,6 +132,21 @@ mod tests {
         .is_ok());
     }
 
+    #[test]
+    fn nag_refuses_active_requests_and_preserves_the_baseline_for_disabled_guidance() {
+        let input = |nag: Value| json!({"prompt": "a fox", "advanced": {"nag": nag}});
+        let baseline = validate(json!({"prompt": "a fox"})).unwrap().unwrap();
+        for inactive in [Value::Null, json!({"phi": 0}), json!({"alpha": 0})] {
+            assert_eq!(validate(input(inactive)).unwrap().unwrap(), baseline);
+        }
+        let refusal = validate(input(json!({"negativePrompt": "glasses"}))).unwrap_err();
+        assert!(
+            refusal.contains("advanced.nag ") && refusal.contains("unsupported"),
+            "{refusal}"
+        );
+        assert!(validate(input(json!({"phi": 0, "tau": -1}))).is_err());
+    }
+
     /// CFG <= 1 evaluates no unconditional context; CFG > 1 uses the bundle's stored conditioning
     /// when its manifest records one, else the empty-prompt fallback; no readable manifest ⇒ null.
     #[test]

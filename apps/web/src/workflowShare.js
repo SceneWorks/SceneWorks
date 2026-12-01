@@ -455,6 +455,12 @@ export const ADVANCED_PREFILL = {
   h3ImageSampler: { label: "Sampler (MiniMax-H3-Image)", prefill: PREFILL_CONTROL },
   // SW-7180 — Perturbed-Attention Guidance controls and provider execution receipt.
   pag: { label: "Perturbed-Attention Guidance", prefill: PREFILL_CONTROL },
+  nag: { label: "Normalized Attention Guidance", prefill: PREFILL_CONTROL },
+  nagExecutionReport: {
+    label: "NAG execution receipt",
+    prefill: PREFILL_NONE,
+    detail: "The receipt describes the exported image. A new generation computes its own receipt.",
+  },
   pagExecutionReport: {
     label: "PAG execution receipt",
     prefill: PREFILL_NONE,
@@ -633,6 +639,7 @@ function prefillDisposition(key, share, report = null, options = null) {
   }
   if ((key === "flux3_layout" || key === "flux3_reference_ids") &&
       (share.sceneworksWorkflow !== "image" || !/^flux3(?:_|$)/.test(share.model ?? ""))) return PREFILL_NONE;
+  if (key === "nag" && share.sceneworksWorkflow !== "image") return PREFILL_NONE;
   return key === "veda" && share.sceneworksWorkflow !== "video"
     ? PREFILL_NONE
     : (ADVANCED_PREFILL[key]?.prefill ?? PREFILL_NONE);
