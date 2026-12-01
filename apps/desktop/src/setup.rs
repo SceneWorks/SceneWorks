@@ -2512,6 +2512,10 @@ fn sidecar_pidfile() -> PathBuf {
     }
 }
 
+pub fn desktop_session_lock_path() -> PathBuf {
+    sidecar_pidfile().with_extension("lock")
+}
+
 /// Persist the current sidecar PIDs (best effort, atomic via temp+rename).
 fn write_sidecar_pidfile(pids: &SidecarPids) {
     let path = sidecar_pidfile();
@@ -2853,7 +2857,7 @@ fn kill_pid(pid: u32) {
 /// ones. Without this, a crash/force-quit (which skips `begin_shutdown`) leaves
 /// orphaned API processes that accumulate, hold ports, and contend on jobs.db.
 /// Each recorded PID is identity-checked so a recycled PID is never killed.
-pub fn reap_stale_sidecars() {
+pub fn reap_stale_sidecars(_session: &crate::desktop_session::DesktopSession) {
     let path = sidecar_pidfile();
     let Ok(bytes) = std::fs::read(&path) else {
         return;
@@ -2868,6 +2872,12 @@ pub fn reap_stale_sidecars() {
     .filter_map(|(pid, candle_tree)| pid.map(|pid| (pid, candle_tree)))
     {
         if is_our_sidecar(pid) {
+            tracing::warn!(
+                event = "stale_sidecar_reap",
+                desktop_pid = std::process::id(),
+                sidecar_pid = pid,
+                "Reaping a sidecar after acquiring exclusive desktop ownership"
+            );
             #[cfg(target_os = "linux")]
             if candle_tree {
                 terminate_linux_candle_tree(pid);
@@ -3005,10 +3015,18 @@ fn begin_teardown(app: &AppHandle, then: Teardown) -> bool {
         match then {
             Teardown::Exit => handle.exit(0),
             // Diverges: the process is replaced, so nothing after this runs.
-            Teardown::Relaunch => handle.restart(),
+            Teardown::Relaunch => restart_after_teardown(&handle),
         }
     });
     true
+}
+
+/// All app-owned relaunch paths stop sidecars first, then hand off desktop
+/// ownership before Tauri spawns the replacement process.
+pub fn restart_after_teardown(app: &AppHandle) -> ! {
+    app.state::<crate::desktop_session::DesktopSession>()
+        .release_for_restart();
+    app.restart()
 }
 
 /// NSIS can replace either sidecar only after every instance releases its image.

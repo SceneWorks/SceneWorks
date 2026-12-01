@@ -410,12 +410,13 @@ const EVENT_BUFFER_SIZE: usize = 100;
 const EVENT_TICKET_TTL_SECONDS: u64 = 30;
 // Reconnect context is bounded independently from the router-wide 10 MiB JSON
 // allowance. 1,024 active UUIDs preserves the tested 600-job reconnect case;
-// terminal IDs mirror the web client's 200-row retained-history cap.
+// terminal IDs mirror the web client's full queue-history page. Keep enough
+// aggregate/body space for both sets of normal UUID/job IDs at their count caps.
 const MAX_EVENT_TICKET_ACTIVE_JOB_IDS: usize = 1024;
-const MAX_EVENT_TICKET_TERMINAL_JOB_IDS: usize = 200;
+const MAX_EVENT_TICKET_TERMINAL_JOB_IDS: usize = MAX_LISTED_JOBS as usize;
 const MAX_EVENT_TICKET_JOB_ID_BYTES: usize = 128;
-const MAX_EVENT_TICKET_CONTEXT_BYTES: usize = 48 * 1024;
-const MAX_EVENT_TICKET_BODY_BYTES: usize = 64 * 1024;
+const MAX_EVENT_TICKET_CONTEXT_BYTES: usize = 96 * 1024;
+const MAX_EVENT_TICKET_BODY_BYTES: usize = 128 * 1024;
 const MAX_OUTSTANDING_EVENT_TICKETS: usize = 128;
 // Media tickets ride in <img>/<video>/<a download> URLs (headers impossible), so
 // they are multi-use; the web client re-arms the sliding ticket every TTL/3, and a
