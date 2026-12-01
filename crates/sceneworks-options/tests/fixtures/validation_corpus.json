@@ -4820,6 +4820,7 @@
           8
         ],
         "maxDimension": 4096,
+        "maxPixels": 4194304,
         "maxReferenceAssets": 4,
         "minDimension": 16,
         "requiresDimensionsMultipleOf": 16,
@@ -4827,7 +4828,13 @@
           "1024x1024",
           "1152x896",
           "896x1152",
-          "512x512"
+          "512x512",
+          "1536x1536",
+          "1536x1024",
+          "1024x1536",
+          "2048x2048",
+          "2560x1536",
+          "1536x2560"
         ]
       },
       "loraCompatibility": {
@@ -4975,12 +4982,33 @@
             "moss_dmd_full_fp32"
           ],
           "revision": "5ff314b4c1470876b114b810146085db8a181a6e"
+        },
+        {
+          "componentId": "moss-turbo4-transformer",
+          "estimatedSizeBytes": 20329321677,
+          "files": [
+            "transformer/config.json",
+            "transformer/diffusion_pytorch_model-00001-of-00003.safetensors",
+            "transformer/diffusion_pytorch_model-00002-of-00003.safetensors",
+            "transformer/diffusion_pytorch_model-00003-of-00003.safetensors",
+            "transformer/diffusion_pytorch_model.safetensors.index.json"
+          ],
+          "license": "Apache-2.0",
+          "licenseBasis": "Declared in the pinned 4-step model card metadata; no separate LICENSE file is published.",
+          "provider": "huggingface",
+          "repo": "akhaliq/MOSS-Image-SFT-4-steps",
+          "requiredFor": [
+            "moss_turbo4_fp32"
+          ],
+          "revision": "2ded95c37a029360245926fe72e475e30039bbfb"
         }
       ],
       "defaults": {
         "count": 1,
         "guidanceScale": 3,
         "resolution": "1024x1024",
+        "sampler": "euler",
+        "scheduler": "moss_training_grid",
         "schedulerShift": 5,
         "steps": 50
       },
@@ -5046,6 +5074,7 @@
           8
         ],
         "maxDimension": 4096,
+        "maxPixels": 4194304,
         "maxReferenceAssets": 4,
         "minDimension": 16,
         "requiresDimensionsMultipleOf": 16,
@@ -5053,7 +5082,24 @@
           "1024x1024",
           "1152x896",
           "896x1152",
-          "512x512"
+          "512x512",
+          "1536x1536",
+          "1536x1024",
+          "1024x1536",
+          "2048x2048",
+          "2560x1536",
+          "1536x2560"
+        ],
+        "samplers": [
+          "euler",
+          "er_sde"
+        ],
+        "schedulers": [
+          "moss_training_grid",
+          "simple",
+          "beta",
+          "normal",
+          "sgm_uniform"
         ]
       },
       "loraCompatibility": {
@@ -5071,7 +5117,7 @@
         "model": "${HF_CACHE}/OpenMOSS-Team/MOSS-Image-SFT"
       },
       "ui": {
-        "description": "Native text-to-image with multilingual prose, tags and JSON/layout prompts; BF16 transformer/text encoder and FP32 sampler/VAE. 50-step author Euler by default. SFT 8-step acceleration is explicitly enabled and downloaded separately.",
+        "description": "Native text-to-image up to 4MP with multilingual prose, tags and layout prompts. Euler/MOSS training grid remains the default; optional ER-SDE and Simple, Beta, Normal or SGM Uniform. Choose Off, 8-step DMD, or 4-step Euler acceleration with separate downloads.",
         "label": "MOSS-Image SFT",
         "multiReference": true,
         "promptGuide": {

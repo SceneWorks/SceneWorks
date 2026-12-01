@@ -106,7 +106,7 @@ fn main() {
     add(
         "image unsupported lowResStart route",
         "image",
-        json!({"projectId":"p","model":"qwen_image_2_1","prompt":"tree","advanced":{"lowResStart":{"version":1,"k":2,"scale":0.5}}}),
+        json!({"projectId":"p","model":"flux3_klein","prompt":"tree","advanced":{"lowResStart":{"version":1,"k":2,"scale":0.5}}}),
     );
     add("video model defaults", "video", video.clone());
     add(
