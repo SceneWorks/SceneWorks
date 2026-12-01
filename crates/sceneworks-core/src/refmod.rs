@@ -23,6 +23,7 @@
 //! * the catalog's view of each artifact (SW-6058, [`catalog`]): installed, missing or stale, and
 //!   the one gate every consumer passes before a RefMod is used.
 
+pub mod batch;
 pub mod catalog;
 pub mod engine;
 #[cfg(any(test, feature = "test-support"))]
@@ -37,6 +38,11 @@ pub mod sources;
 /// shares; re-exported so crates that do not link the engine name the same types.
 pub use gen_core::refmod as inference;
 
+pub use batch::{
+    parse_refmod_batch_items, refmod_extract_fingerprint, settle_batch_item_for_read,
+    unsettled_item_outcome, validate_refmod_batch_shape, RefModBatchItem, RefModBatchItemStatus,
+    REFMOD_BATCH_MAX_ITEMS,
+};
 pub use catalog::{
     find_refmod_entry, load_catalogued_refmod_artifact, refmod_artifact_state, refmod_entry_label,
     refmod_global_manifest_path, refmod_project_manifest_path, RefModArtifactState,
@@ -46,7 +52,8 @@ pub use engine::{
     extraction_provenance, finish_extraction, invalid_artifact, linked_refmod_engine,
     read_refmod_artifact, refmod_artifact_facts, RefModArtifactFacts, RefModDecodedMedia,
     RefModEngine, RefModEngineError, RefModExtractHooks, RefModExtractMask, RefModExtractMaskImage,
-    RefModExtractRequest, RefModExtractSource, RefModExtraction, RefModKind, RefModVaeIdentity,
+    RefModExtractRequest, RefModExtractSession, RefModExtractSource, RefModExtraction, RefModKind,
+    RefModSessionKey, RefModVaeIdentity,
 };
 pub use portable::{
     classify_refmod_error, export_refmod_artifact, file_stem, inspect_refmod_artifact,

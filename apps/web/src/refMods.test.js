@@ -3,7 +3,13 @@ import { API_BASE_URL } from "./api.js";
 import { refModsApi } from "./api/refModsResources.js";
 import {
   REFMOD_CONCEPT_TYPES,
+  batchBody,
+  batchItemCounts,
+  batchPreviewBody,
+  batchPreviewError,
   completedRefModJobsKey,
+  describeBatchItemStatus,
+  isRefModJob,
   creationBody,
   defaultLoadOptions,
   describePlan,
@@ -195,6 +201,54 @@ describe("RefMod recipe helpers (SW-6056, SW-6057)", () => {
     expect(completedRefModJobsKey(undefined)).toBe("");
   });
 
+  // SW-6061: a batch refreshes the catalog when it ends any way: a canceled or failed batch keeps
+  // the RefMods it finished.
+  it("keys catalog refreshes on every ended RefMod batch", () => {
+    const jobs = [
+      { id: "b1", type: "ref_mod_batch_create", status: "canceled" },
+      { id: "b2", type: "ref_mod_batch_create", status: "completed" },
+      { id: "b3", type: "ref_mod_batch_create", status: "running" },
+      { id: "b4", type: "ref_mod_batch_create", status: "interrupted" },
+    ];
+    expect(completedRefModJobsKey(jobs)).toBe("b1,b2,b4");
+    expect(isRefModJob(jobs[0])).toBe(true);
+  });
+
+  it("builds batch requests, refusals and item labels", () => {
+    const draft = { ...identityPresetRecipe("ignored"), tags: "face" };
+    const load = defaultLoadOptions();
+    const body = batchBody({
+      items: [{ datasetId: "ds_a", name: "  " }, { datasetId: "ds_b", name: " Bea " }],
+      mask: { kind: "perSource", assetIds: ["m"] },
+      load,
+      draft,
+      scope: "project",
+    });
+    expect(body.items).toEqual([{ datasetId: "ds_a" }, { datasetId: "ds_b", name: "Bea" }]);
+    expect(body.mask).toBeUndefined();
+    expect(body.recipe.name).toBe("");
+    expect(body.recipe.tags).toEqual(["face"]);
+    expect(body.scope).toBe("project");
+    const preview = batchPreviewBody({
+      items: [{ datasetId: "ds_b", name: "Bea" }],
+      mask: { kind: "datasetSubjectMasks" },
+      load,
+      draft,
+    });
+    expect(preview.items).toEqual([{ datasetId: "ds_b" }]);
+    expect(preview.mask).toEqual({ kind: "datasetSubjectMasks" });
+    expect(preview.recipe.tags).toEqual([]);
+    expect(preview.scope).toBeUndefined();
+    expect(batchPreviewError({ items: [{ status: "planned" }] })).toBe("");
+    expect(batchPreviewError({ items: [{ status: "refused" }, { status: "refused" }] })).toContain("2 datasets");
+    expect(describeBatchItemStatus({ status: "running", progress: 0.25 })).toBe("Running · 25%");
+    expect(describeBatchItemStatus({ status: "succeeded", reused: true })).toBe("Created (kept from an earlier attempt)");
+    expect(describeBatchItemStatus({ status: "interrupted" })).toBe("Interrupted");
+    expect(
+      batchItemCounts([{ status: "succeeded" }, { status: "failed" }, { status: "interrupted" }, { status: "pending" }]),
+    ).toEqual({ total: 4, succeeded: 1, failed: 1, running: 0, pending: 1, canceled: 1 });
+  });
+
   it("encodes identifiers in every RefMod route", async () => {
     const fetch = vi.fn(async () => new Response(JSON.stringify({ ok: true })));
     vi.stubGlobal("fetch", fetch);
@@ -202,6 +256,8 @@ describe("RefMod recipe helpers (SW-6056, SW-6057)", () => {
     await refModsApi.item("refmod_a/../x", "token", { method: "DELETE" });
     await refModsApi.preview("p 1", "token", { method: "POST", body: "{}" });
     await refModsApi.createJob("p 1", "token", { method: "POST", body: "{}" });
+    await refModsApi.batchPreview("p 1", "token", { method: "POST", body: "{}" });
+    await refModsApi.createBatchJob("p 1", "token", { method: "POST", body: "{}" });
     await refModsApi.options("token");
     await refModsApi.presets("token");
     await refModsApi.preset("refmodpreset_a/b", "token", { method: "PATCH", body: "{}" });
@@ -210,6 +266,8 @@ describe("RefMod recipe helpers (SW-6056, SW-6057)", () => {
       "/api/v1/ref-mods/refmod_a%2F..%2Fx",
       "/api/v1/projects/p%201/ref-mods/preview",
       "/api/v1/projects/p%201/ref-mods/jobs",
+      "/api/v1/projects/p%201/ref-mods/batch/preview",
+      "/api/v1/projects/p%201/ref-mods/batch/jobs",
       "/api/v1/ref-mod-options",
       "/api/v1/ref-mod-presets",
       "/api/v1/ref-mod-presets/refmodpreset_a%2Fb",

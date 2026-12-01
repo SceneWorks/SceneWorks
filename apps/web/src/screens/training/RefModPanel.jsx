@@ -9,7 +9,13 @@ import { WorkerProgressCard } from "../../components/WorkerProgressCard.jsx";
 import { useRefModCatalog } from "../../hooks/useRefModCatalog.js";
 import { RefModLibrary } from "../../components/RefModLibrary.jsx";
 import { terminalStatuses } from "../../jobTypes.js";
+import { RefModBatchItems } from "./RefModBatchItems.jsx";
 import {
+  REFMOD_BATCH_MAX_ITEMS,
+  batchBody,
+  batchPreviewBody,
+  batchPreviewError,
+  isRefModBatchJob,
   REFMOD_CANVAS,
   REFMOD_CONCEPT_TYPES,
   REFMOD_CROPS,
@@ -87,6 +93,7 @@ export function RefModPanel() {
     jobs = [],
     jobAction,
     createRefModJob,
+    createRefModBatchJob,
     sendRefModToVideo,
     setPreviewAsset,
     trainingDatasets = [],
@@ -116,12 +123,22 @@ export function RefModPanel() {
   const [presetName, setPresetName] = useState("");
   const [presetMessage, setPresetMessage] = useState("");
   const [presetError, setPresetError] = useState("");
+  // SW-6061: "single" builds one RefMod from ordered sources; "batch" builds one per selected
+  // training dataset with the shared recipe, each named after its dataset unless renamed.
+  const [mode, setMode] = useState("single");
+  const [batchItems, setBatchItems] = useState([]);
+  const [batchPreview, setBatchPreview] = useState(null);
+  const [batchPreviewFor, setBatchPreviewFor] = useState("");
+  const [batchPreviewErrorText, setBatchPreviewErrorText] = useState("");
+  const batching = mode === "batch";
 
   // A different workspace owns different sources: drop inputs that cannot belong to it.
   useEffect(() => {
     setInputs([]);
+    setBatchItems([]);
     setMask({ kind: "none", assetId: "", assetIds: [] });
     setPreview(null);
+    setBatchPreview(null);
   }, [projectId]);
 
   // Concept descriptions come from the engine through the API; the local copy renders until then.
@@ -170,7 +187,7 @@ export function RefModPanel() {
   const [previewFor, setPreviewFor] = useState("");
   const previewFresh = Boolean(preview) && previewFor === previewKey;
   useEffect(() => {
-    if (!projectId || !inputs.length || draftError) {
+    if (batching || !projectId || !inputs.length || draftError) {
       setPreview(null);
       setPreviewError("");
       return undefined;
@@ -194,7 +211,37 @@ export function RefModPanel() {
       clearTimeout(timer);
       controller.abort();
     };
-  }, [projectId, token, previewKey, inputs.length, draftError]);
+  }, [batching, projectId, token, previewKey, inputs.length, draftError]);
+
+  // The batch preview: every selected dataset's plan, or why it cannot be made into a RefMod.
+  const batchPreviewKey = JSON.stringify(batchPreviewBody({ items: batchItems, mask, load, draft }));
+  const batchPreviewFresh = Boolean(batchPreview) && batchPreviewFor === batchPreviewKey;
+  useEffect(() => {
+    if (!batching || !projectId || !batchItems.length || draftError) {
+      setBatchPreview(null);
+      setBatchPreviewErrorText("");
+      return undefined;
+    }
+    const controller = new AbortController();
+    const timer = setTimeout(() => {
+      refModsApi
+        .batchPreview(projectId, token, { method: "POST", body: batchPreviewKey, signal: controller.signal })
+        .then((result) => {
+          setBatchPreview(result);
+          setBatchPreviewFor(batchPreviewKey);
+          setBatchPreviewErrorText("");
+        })
+        .catch((err) => {
+          if (isAbortError(err)) return;
+          setBatchPreview(null);
+          setBatchPreviewErrorText(errorMessage(err, "Couldn't preview the batch."));
+        });
+    }, PREVIEW_DEBOUNCE_MS);
+    return () => {
+      clearTimeout(timer);
+      controller.abort();
+    };
+  }, [batching, projectId, token, batchPreviewKey, batchItems.length, draftError]);
 
   const refModJobs = useMemo(
     () => jobs.filter((job) => isRefModJob(job) && (!job.projectId || job.projectId === projectId)),
@@ -206,7 +253,7 @@ export function RefModPanel() {
   const finishedJobs = refModJobs.filter(
     (job) =>
       terminalStatuses.has(job.status) &&
-      (job.status !== "completed" || job.result?.refModRegistered === false),
+      (job.status !== "completed" || job.result?.refModRegistered === false || isRefModBatchJob(job)),
   );
   const refreshKey = completedRefModJobsKey(jobs);
   const { refMods, status: catalogStatus, error: catalogError, reload } = useRefModCatalog({
@@ -217,6 +264,40 @@ export function RefModPanel() {
 
   const ready =
     Boolean(projectId) && inputs.length > 0 && draft.name.trim() && !draftError && previewFresh && !previewError;
+  const batchRefusal = batchPreviewFresh ? batchPreviewError(batchPreview) : "";
+  const batchReady =
+    Boolean(projectId) &&
+    batchItems.length > 0 &&
+    !draftError &&
+    batchPreviewFresh &&
+    !batchRefusal &&
+    !batchPreviewErrorText;
+
+  function toggleBatchDataset(dataset, selected) {
+    setBatchItems((current) => {
+      if (!selected) return current.filter((item) => item.datasetId !== dataset.id);
+      if (current.some((item) => item.datasetId === dataset.id)) return current;
+      return [...current, { datasetId: dataset.id, name: "" }].slice(0, REFMOD_BATCH_MAX_ITEMS);
+    });
+  }
+  function renameBatchItem(datasetId, name) {
+    setBatchItems((current) => current.map((item) => (item.datasetId === datasetId ? { ...item, name } : item)));
+  }
+  async function submitBatch() {
+    if (!batchReady || submitting) return;
+    setSubmitting(true);
+    setSubmitError("");
+    setSubmitMessage("");
+    try {
+      const job = await createRefModBatchJob(batchBody({ items: batchItems, mask, load, draft, scope: saveScope }));
+      const count = job?.payload?.items?.length ?? batchItems.length;
+      setSubmitMessage(`Queued ${count} RefMod${count === 1 ? "" : "s"} in one batch.`);
+    } catch (err) {
+      setSubmitError(errorMessage(err, "Couldn't queue the RefMod batch."));
+    } finally {
+      setSubmitting(false);
+    }
+  }
 
   function update(field, value) {
     setDraft((current) => ({ ...current, [field]: value }));
@@ -342,6 +423,50 @@ export function RefModPanel() {
         hint="A RefMod saves your references as a MiniMax-H3 reference latent you can reuse in Video Studio (MiniMax-H3 References → Reference to Video). Add stills, videos, GIFs, datasets or folders in order, adjust the recipe, check the preview, then queue it."
       >
         <div className="training-config-form" aria-label="RefMod recipe">
+          <div className="training-run-actions" role="radiogroup" aria-label="RefMod creation mode">
+            <label>
+              <input checked={!batching} name="refmod-mode" onChange={() => setMode("single")} type="radio" />
+              One RefMod from ordered sources
+            </label>
+            <label>
+              <input checked={batching} name="refmod-mode" onChange={() => {
+                setMode("batch");
+                setMask((current) => (current.kind === "perSource" ? { ...current, kind: "none" } : current));
+              }} type="radio" />
+              Batch: one RefMod per training dataset
+            </label>
+          </div>
+          {batching ? (
+            <fieldset className="refmod-fieldset" aria-label="RefMod batch datasets">
+              <legend>Training datasets (one RefMod each)</legend>
+              {datasets.length ? (
+                <ul className="refmod-batch-datasets">
+                  {datasets.map((dataset) => {
+                    const item = batchItems.find((entry) => entry.datasetId === dataset.id);
+                    const label = dataset.name || dataset.id;
+                    return (
+                      <li key={dataset.id}>
+                        <label>
+                          <input checked={Boolean(item)} onChange={(event) => toggleBatchDataset(dataset, event.target.checked)} type="checkbox" />
+                          {label}
+                        </label>
+                        {item ? (
+                          <input aria-label={`RefMod name for ${label}`} onChange={(event) => renameBatchItem(dataset.id, event.target.value)}
+                            placeholder={label} value={item.name} />
+                        ) : null}
+                      </li>
+                    );
+                  })}
+                </ul>
+              ) : (
+                <p className="muted">This project has no training datasets yet.</p>
+              )}
+              <p className="training-field-hint">
+                {batchItems.length} of at most {REFMOD_BATCH_MAX_ITEMS} selected. Every RefMod shares the recipe below and is named
+                after its dataset unless you rename it.
+              </p>
+            </fieldset>
+          ) : (
           <fieldset className="refmod-fieldset" aria-label="RefMod sources">
             <legend>Sources (in order)</legend>
             <MediaSourcePickerField
@@ -419,6 +544,7 @@ export function RefModPanel() {
               <p className="muted">No sources yet.</p>
             )}
           </fieldset>
+          )}
 
           <fieldset className="refmod-fieldset" aria-label="RefMod mask">
             <legend>Subject mask</legend>
@@ -427,7 +553,7 @@ export function RefModPanel() {
               <select onChange={(event) => setMask((current) => ({ ...current, kind: event.target.value }))} value={mask.kind}>
                 <option value="none">No mask</option>
                 <option value="broadcast">One mask for every source</option>
-                <option value="perSource">One mask per source (in order)</option>
+                {batching ? null : <option value="perSource">One mask per source (in order)</option>}
                 <option value="datasetSubjectMasks">Each dataset item&apos;s subject mask</option>
               </select>
             </label>
@@ -473,10 +599,12 @@ export function RefModPanel() {
           <fieldset className="refmod-fieldset" aria-label="RefMod extraction">
             <legend>Recipe</legend>
             <div className="training-config-grid">
-              <label>
-                Name
-                <input onChange={(event) => update("name", event.target.value)} placeholder="e.g. Ada portraits" value={draft.name} />
-              </label>
+              {batching ? null : (
+                <label>
+                  Name
+                  <input onChange={(event) => update("name", event.target.value)} placeholder="e.g. Ada portraits" value={draft.name} />
+                </label>
+              )}
               <label>
                 Concept
                 <select onChange={(event) => update("conceptType", event.target.value)} value={draft.conceptType}>
@@ -588,6 +716,37 @@ export function RefModPanel() {
           </fieldset>
 
           {draftError ? <p className="inline-warning">{draftError}</p> : null}
+          {batching ? (
+            <section className="refmod-preview" aria-label="RefMod batch preview">
+              <p className="training-field-hint" role="status">
+                {batchPreviewFresh
+                  ? `${batchPreview.planned} of ${batchPreview.items.length} datasets planned.`
+                  : batchItems.length
+                    ? batchPreviewErrorText || "Planning the batch…"
+                    : "Select datasets to preview the batch."}
+              </p>
+              {batchRefusal ? <p className="inline-warning">{batchRefusal}</p> : null}
+              {batchPreviewFresh ? (
+                <ol className="refmod-plan-sources" aria-label="Planned RefMods">
+                  {batchPreview.items.map((item) => (
+                    <li key={item.datasetId} className={item.status === "refused" ? "muted" : undefined}>
+                      <strong>{item.name}</strong> <span className="muted">({item.datasetName})</span>{" "}
+                      {item.status === "refused" ? (
+                        <span className="inline-warning">cannot be created — {item.error}</span>
+                      ) : (
+                        <span>
+                          {describePlan(item.preview.plan, { exact: item.preview.exact })}
+                          {(item.preview.maskWarnings ?? []).length
+                            ? ` · ${item.preview.maskWarnings.length} source(s) unmasked`
+                            : ""}
+                        </span>
+                      )}
+                    </li>
+                  ))}
+                </ol>
+              ) : null}
+            </section>
+          ) : (
           <section className="refmod-preview" aria-label="RefMod preview">
             <p className="training-field-hint" aria-label="Expected token count" role="status">
               {plan
@@ -638,6 +797,7 @@ export function RefModPanel() {
               </>
             ) : null}
           </section>
+          )}
           {submitError ? <p className="inline-warning">{submitError}</p> : null}
           {submitMessage ? <p className="inline-success">{submitMessage}</p> : null}
           <div className="training-run-actions">
@@ -648,9 +808,17 @@ export function RefModPanel() {
                 <option value="project">This project only</option>
               </select>
             </label>
-            <button className="primary-action" disabled={!ready || submitting} onClick={submit} type="button">
-              {submitting ? "Queuing…" : "Create RefMod"}
-            </button>
+            {batching ? (
+              <button className="primary-action" disabled={!batchReady || submitting} onClick={submitBatch} type="button">
+                {submitting
+                  ? "Queuing…"
+                  : `Create ${batchItems.length} RefMod${batchItems.length === 1 ? "" : "s"}`}
+              </button>
+            ) : (
+              <button className="primary-action" disabled={!ready || submitting} onClick={submit} type="button">
+                {submitting ? "Queuing…" : "Create RefMod"}
+              </button>
+            )}
           </div>
         </div>
       </WorkPanel>
@@ -670,7 +838,15 @@ export function RefModPanel() {
                 onRetry={jobAction ? (target) => jobAction(target, "retry", { body: {} }) : undefined}
                 onThumbnailClick={setPreviewAsset ? (asset) => setPreviewAsset(asset) : undefined}
                 extraActions={
-                  job.result?.refModRegistered === false ? (
+                  isRefModBatchJob(job) ? (
+                    <RefModBatchItems
+                      job={job}
+                      onCreated={reload}
+                      onUse={sendRefModToVideo ? (refMod) => sendRefModToVideo(refMod) : undefined}
+                      refMods={refMods}
+                      token={token}
+                    />
+                  ) : job.result?.refModRegistered === false ? (
                     <p className="inline-warning" role="alert">
                       The RefMod was created but could not be saved to the catalog:{" "}
                       {job.result.refModRegistrationError || "unknown error"}

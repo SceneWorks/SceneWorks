@@ -359,6 +359,12 @@ string_enum! {
         // registrar catalogs it on completion. GPU-required; routed by the dedicated
         // `ref_mod_create` capability a worker advertises when its H3 video engine is linked.
         RefModCreate => "ref_mod_create",
+        // Batch RefMod creation (SW-6061): one RefMod per selected training dataset, with a shared
+        // recipe. Per-item states live in the job's per-item results and each item registers as
+        // it finishes, so a cancel or a lost worker keeps the finished items and a retry resumes
+        // the rest. Runs the same H3 video VAE extraction as `ref_mod_create` and routes by that
+        // capability (no capability of its own); GPU-required.
+        RefModBatchCreate => "ref_mod_batch_create",
         // Portable RefMod download import (SW-6058): fetch upstream/community RefMod files from a
         // Hugging Face repo (explicit files only) or a URL, validate each with the inference reader
         // and publish it atomically under `<data|project>/refmods/<id>/`; the API registrar catalogs

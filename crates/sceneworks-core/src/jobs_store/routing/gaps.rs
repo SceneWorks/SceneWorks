@@ -495,6 +495,8 @@ pub fn mac_rust_supported(job: &JobSnapshot) -> Result<(), UnsupportedReason> {
         // SW-6056: ref_mod_create runs the H3 video VAE encoder in the native worker and routes by
         // the `ref_mod_create` capability advertisement, so it queues rather than enforce-fails.
         | JobType::RefModCreate
+        // SW-6061: ref_mod_batch_create runs the same extraction and routes by that capability.
+        | JobType::RefModBatchCreate
         | JobType::VectorGenerate => Ok(()),
 
         // Forward-compat: an unrecognized job type isn't a known native-flow gap, so don't
@@ -778,6 +780,7 @@ pub fn candle_supported(job: &JobSnapshot) -> Result<(), UnsupportedReason> {
         | JobType::FaceLikenessCompare
         // SW-6056: ref_mod_create on the candle lane (candle H3 video VAE) routes by capability too.
         | JobType::RefModCreate
+        | JobType::RefModBatchCreate
         // sc-13404: pure audio synthesis (Kokoro TTS) runs on the runtime's candle audio lane off-Mac
         // too (audio is candle-native on every platform); it routes by the `audio_generate` capability
         // advertisement rather than enforce-failing here.

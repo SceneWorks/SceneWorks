@@ -295,6 +295,44 @@ pub struct CreateRefModArgs {
     pub recipe: Option<Value>,
 }
 
+/// One dataset of a RefMod batch (SW-6061).
+#[derive(Debug, serde::Deserialize, schemars::JsonSchema)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub struct RefModBatchItemArg {
+    #[schemars(
+        description = "Training dataset id (from the project's training datasets); each dataset makes one RefMod."
+    )]
+    pub dataset_id: String,
+    #[schemars(description = "RefMod name for this dataset; the dataset's name when omitted.")]
+    pub name: Option<String>,
+}
+
+/// `create_ref_mod_batch` / `preview_ref_mod_batch` arguments (SW-6061): the API's batch request.
+#[derive(Debug, serde::Deserialize, schemars::JsonSchema)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub struct CreateRefModBatchArgs {
+    #[schemars(description = "Project id (from list_projects) that owns the datasets.")]
+    pub project_id: String,
+    #[schemars(
+        description = "Datasets to turn into RefMods (1 to 64, each at most once): [{datasetId, name?}]."
+    )]
+    pub items: Vec<RefModBatchItemArg>,
+    #[schemars(
+        description = "Optional subject mask shared by every item: {\"kind\":\"datasetSubjectMasks\"} (each dataset item's own subject mask) or {\"kind\":\"broadcast\",\"assetId\"}. perSource is refused (each dataset has its own sources)."
+    )]
+    pub mask: Option<Value>,
+    #[schemars(description = "Optional load caps shared by every item (as create_ref_mod).")]
+    pub load: Option<Value>,
+    #[schemars(
+        description = "The extraction recipe every item shares (as create_ref_mod; its name is ignored — each item is named by its own name or its dataset's)."
+    )]
+    pub recipe: Option<Value>,
+    #[schemars(
+        description = "Library the created RefMods are saved to: \"global\" (default) or \"project\"."
+    )]
+    pub scope: Option<String>,
+}
+
 /// One RefMod file to import or relink (SW-6058): a local path on the SceneWorks host, inline base64
 /// content, explicit files of a Hugging Face repo, or a URL. The API's
 /// `POST /api/v1/ref-mods/import` source shape.
@@ -1171,6 +1209,90 @@ impl SceneWorksMcp {
                 json!(
                     "Poll get_job_status with this jobId; once status is \"completed\" the \
                      RefMod appears in list_ref_mods under refModId."
+                ),
+            );
+        }
+        json_result(snapshot)
+    }
+
+    #[tool(
+        description = "Preview a batch of MiniMax-H3 RefMods, one per training dataset (nothing is encoded, no model loads): each item's plan (the same preview preview_ref_mod returns for that dataset) or why it is refused. Same arguments as create_ref_mod_batch."
+    )]
+    async fn preview_ref_mod_batch(
+        &self,
+        Parameters(args): Parameters<CreateRefModBatchArgs>,
+    ) -> Result<CallToolResult, ErrorData> {
+        if !valid_project_id(&args.project_id) {
+            return tool_error("invalid projectId".into());
+        }
+        let body = match ref_mod_batch_request_body(&args) {
+            Ok(body) => body,
+            Err(message) => return tool_error(message),
+        };
+        json_result(
+            self.api
+                .post_json(
+                    &format!(
+                        "/api/v1/projects/{}/ref-mods/batch/preview",
+                        args.project_id
+                    ),
+                    &body,
+                )
+                .await
+                .map_err(api_error)?,
+        )
+    }
+
+    #[tool(
+        description = "Create MiniMax-H3 RefMods in one batch WITHOUT waiting: one RefMod per training dataset, with a shared recipe (identity preset by default) and per-item names. Every dataset must plan (see preview_ref_mod_batch) or nothing is queued. Returns the job id and each item's refModId; poll get_job_status — each finished RefMod appears in list_ref_mods as it completes, a failed item does not stop the others, and a cancel or retry keeps the finished ones (a retry re-creates only unfinished or changed items)."
+    )]
+    async fn create_ref_mod_batch(
+        &self,
+        Parameters(args): Parameters<CreateRefModBatchArgs>,
+    ) -> Result<CallToolResult, ErrorData> {
+        if !valid_project_id(&args.project_id) {
+            return tool_error("invalid projectId".into());
+        }
+        let body = match ref_mod_batch_request_body(&args) {
+            Ok(body) => body,
+            Err(message) => return tool_error(message),
+        };
+        let job = self
+            .api
+            .post_json(
+                &format!("/api/v1/projects/{}/ref-mods/batch/jobs", args.project_id),
+                &body,
+            )
+            .await
+            .map_err(api_error)?;
+        if job.get("id").and_then(Value::as_str).is_none() {
+            return Err(ErrorData::internal_error(
+                "RefMod batch submission returned no job id",
+                None,
+            ));
+        }
+        let mut snapshot = compact_job_status(&job);
+        if let Some(out) = snapshot.as_object_mut() {
+            let items: Vec<Value> = job
+                .pointer("/payload/items")
+                .and_then(Value::as_array)
+                .into_iter()
+                .flatten()
+                .map(|item| {
+                    json!({
+                        "refModId": item.get("refModId"),
+                        "datasetId": item.get("datasetId"),
+                        "name": item.pointer("/recipe/name"),
+                        "estimatedTokens": item.pointer("/plan/estimatedTokens"),
+                    })
+                })
+                .collect();
+            out.insert("items".to_owned(), Value::Array(items));
+            out.insert(
+                "next".to_owned(),
+                json!(
+                    "Poll get_job_status with this jobId; each item's RefMod appears in \
+                     list_ref_mods under its refModId as soon as it finishes."
                 ),
             );
         }
@@ -3056,6 +3178,66 @@ pub(crate) fn ref_mod_request_body(
     let spec: RefModSourcesSpec = serde_json::from_value(Value::Object(body.clone()))
         .map_err(|error| format!("inputs/mask/load: {error}"))?;
     spec.validate().map_err(|error| error.message)?;
+    body.insert("recipe".to_owned(), recipe);
+    if let Some(scope) = &args.scope {
+        sceneworks_core::refmod::RefModScope::parse(Some(scope)).map_err(|error| error.message)?;
+        body.insert("scope".to_owned(), json!(scope));
+    }
+    Ok(Value::Object(body))
+}
+
+/// The API body of a RefMod batch, refused here by the same shape rules the API applies (no
+/// datasets, more than 64, a repeated dataset, a perSource mask, an invalid recipe or scope).
+pub(crate) fn ref_mod_batch_request_body(args: &CreateRefModBatchArgs) -> Result<Value, String> {
+    use sceneworks_core::refmod::{
+        preview_recipe, recipe_from_value, validate_refmod_batch_shape, RefModMaskSpec,
+    };
+    let mask: Option<RefModMaskSpec> = match args.mask.as_ref().filter(|mask| !mask.is_null()) {
+        Some(mask) => {
+            Some(serde_json::from_value(mask.clone()).map_err(|error| format!("mask: {error}"))?)
+        }
+        None => None,
+    };
+    let dataset_ids: Vec<&str> = args
+        .items
+        .iter()
+        .map(|item| item.dataset_id.as_str())
+        .collect();
+    validate_refmod_batch_shape(&dataset_ids, mask.as_ref()).map_err(|error| error.message)?;
+    let recipe = match &args.recipe {
+        None | Some(Value::Null) => Value::Object(Map::new()),
+        Some(Value::Object(recipe)) => {
+            let mut recipe = recipe.clone();
+            recipe.remove("name");
+            Value::Object(recipe)
+        }
+        Some(_) => return Err("recipe must be an object of RefMod extraction settings".to_owned()),
+    };
+    preview_recipe(&recipe_from_value(Some(&recipe)).map_err(|error| error.message)?)
+        .map_err(|error| error.message)?;
+    let mut body = Map::new();
+    body.insert(
+        "items".to_owned(),
+        Value::Array(
+            args.items
+                .iter()
+                .map(|item| {
+                    let mut entry = json!({"datasetId": item.dataset_id});
+                    if let Some(name) = item.name.as_deref().filter(|name| !name.trim().is_empty())
+                    {
+                        entry["name"] = json!(name);
+                    }
+                    entry
+                })
+                .collect(),
+        ),
+    );
+    if let Some(mask) = args.mask.as_ref().filter(|mask| !mask.is_null()) {
+        body.insert("mask".to_owned(), mask.clone());
+    }
+    if let Some(load) = args.load.as_ref().filter(|load| !load.is_null()) {
+        body.insert("load".to_owned(), load.clone());
+    }
     body.insert("recipe".to_owned(), recipe);
     if let Some(scope) = &args.scope {
         sceneworks_core::refmod::RefModScope::parse(Some(scope)).map_err(|error| error.message)?;

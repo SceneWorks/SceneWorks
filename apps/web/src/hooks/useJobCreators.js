@@ -156,8 +156,21 @@ export function useJobCreators({
     },
     [token, activeProject?.id, requestedGpu, setJobs],
   );
+  // SW-6061: one `ref_mod_batch_create` job for several training datasets (one RefMod each).
+  const createRefModBatchJob = useCallback(
+    async (body) => {
+      const job = await refModsApi.createBatchJob(activeProject?.id, token, {
+        method: "POST",
+        body: JSON.stringify({ ...body, requestedGpu }),
+      });
+      setJobs((items) => upsertJobNewest(items, job));
+      return job;
+    },
+    [token, activeProject?.id, requestedGpu, setJobs],
+  );
   const context = useAppDomainValue({
     createRefModJob,
+    createRefModBatchJob,
     createVideoJob,
     createAudioJob,
     createPlaceholderJob,

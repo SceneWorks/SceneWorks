@@ -283,10 +283,11 @@ mod control_overlays;
 // MiniMax-H3 RefMods (SW-6056): own catalog, `ref_mod_create` job route and completion registrar.
 mod refmods;
 use refmods::{
-    create_ref_mod_job, create_ref_mod_preset, delete_ref_mod, delete_ref_mod_preset,
-    export_ref_mod, get_ref_mod, get_ref_mod_preset, import_ref_mods, inspect_ref_mod,
-    list_ref_mod_presets, list_ref_mods, preview_ref_mod, ref_mod_options, relink_ref_mod,
-    update_ref_mod, update_ref_mod_preset, MAX_REFMOD_IMPORT_BODY_BYTES,
+    create_ref_mod_batch_job, create_ref_mod_job, create_ref_mod_preset, delete_ref_mod,
+    delete_ref_mod_preset, export_ref_mod, get_ref_mod, get_ref_mod_preset, import_ref_mods,
+    inspect_ref_mod, list_ref_mod_presets, list_ref_mods, preview_ref_mod, preview_ref_mod_batch,
+    ref_mod_options, relink_ref_mod, update_ref_mod, update_ref_mod_preset,
+    MAX_REFMOD_IMPORT_BODY_BYTES,
 };
 mod external_base_models;
 mod external_loras;

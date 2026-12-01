@@ -107,6 +107,7 @@ const JOB_TYPE_CHIP = {
   person_replace: "Person Replace",
   lora_train: "Training Run",
   ref_mod_create: "Create RefMod",
+  ref_mod_batch_create: "Create RefMods",
   ref_mod_import: "Import RefMods",
   training_caption: "Dataset Captioning",
   model_download: "Model Import",
@@ -225,6 +226,11 @@ export function deriveJobTitle(job) {
       return `Training Run — ${payload.loraName ?? payload.outputName ?? payload.targetName ?? payload.plan?.output?.loraId ?? payload.loraId ?? "(unnamed LoRA)"}`;
     case "ref_mod_create":
       return `Create RefMod — ${payload.recipe?.name || "(unnamed RefMod)"}`;
+    case "ref_mod_batch_create": {
+      const items = Array.isArray(payload.items) ? payload.items : [];
+      const first = items[0]?.recipe?.name || "(unnamed RefMod)";
+      return items.length > 1 ? `Create RefMods — ${first} and ${items.length - 1} more` : `Create RefMods — ${first}`;
+    }
     case "ref_mod_import": {
       const items = Array.isArray(payload.items) ? payload.items : [];
       const first = items[0]?.file ?? items[0]?.sourceUrl?.split("/").pop() ?? "";

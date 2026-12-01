@@ -189,6 +189,59 @@ impl fmt::Display for RefModEngineError {
 
 impl std::error::Error for RefModEngineError {}
 
+/// What makes two extractions share one loaded extractor (SW-6061): the same admitted VAE snapshot
+/// (repository, revision and local root) on the same backend. Every extractor loads the VAE at the
+/// precision the worker's load spec names (one per build), so precision is not part of the key.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct RefModSessionKey {
+    pub vae: RefModVaeIdentity,
+    #[serde(skip)]
+    pub vae_snapshot_dir: Option<PathBuf>,
+    pub backend: String,
+}
+
+impl RefModSessionKey {
+    /// The key `request` runs under.
+    pub fn for_request(request: &RefModExtractRequest) -> Self {
+        Self {
+            vae: request.vae.clone(),
+            vae_snapshot_dir: request.vae_snapshot_dir.clone(),
+            backend: request.backend.clone(),
+        }
+    }
+}
+
+/// An opened extractor that serves several compatible extractions in turn (SW-6061: a batch keeps
+/// one open across its items). Dropping it releases everything it loaded. Not `Send`: an MLX
+/// extractor holds thread-bound arrays, so a session lives and dies on the thread that opened it.
+pub trait RefModExtractSession {
+    /// Extract one RefMod, exactly as [`RefModEngine::extract`] does for a single request.
+    fn extract(
+        &mut self,
+        request: &RefModExtractRequest,
+        media: RefModDecodedMedia,
+        hooks: &RefModExtractHooks<'_>,
+    ) -> Result<RefModExtraction, RefModEngineError>;
+}
+
+/// The session an engine without a loadable extractor offers: every extraction goes through
+/// [`RefModEngine::extract`], so nothing stays loaded between calls.
+struct PerCallSession<'a, E: ?Sized> {
+    engine: &'a E,
+}
+
+impl<E: RefModEngine + ?Sized> RefModExtractSession for PerCallSession<'_, E> {
+    fn extract(
+        &mut self,
+        request: &RefModExtractRequest,
+        media: RefModDecodedMedia,
+        hooks: &RefModExtractHooks<'_>,
+    ) -> Result<RefModExtraction, RefModEngineError> {
+        self.engine.extract(request, media, hooks)
+    }
+}
+
 /// The inference RefMod implementation, as SceneWorks consumes it.
 pub trait RefModEngine: Send + Sync {
     /// Whether this build can serve RefMods at all. Submission boundaries ask before queueing, so
@@ -207,6 +260,17 @@ pub trait RefModEngine: Send + Sync {
         media: RefModDecodedMedia,
         hooks: &RefModExtractHooks<'_>,
     ) -> Result<RefModExtraction, RefModEngineError>;
+
+    /// Open an extractor for every request under `key` (SW-6061). The default serves each request
+    /// through [`Self::extract`]; the worker engine loads the inference extractor once here and
+    /// keeps it until the session is dropped.
+    fn open_extract_session<'a>(
+        &'a self,
+        key: &RefModSessionKey,
+    ) -> Result<Box<dyn RefModExtractSession + 'a>, RefModEngineError> {
+        let _ = key;
+        Ok(Box::new(PerCallSession { engine: self }))
+    }
 }
 
 /// The RefMod engine linked into this build: the inference artifact reader/validator.

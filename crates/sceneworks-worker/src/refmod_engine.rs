@@ -13,7 +13,8 @@
 use gen_core::refmod::{RefModMediaKind, RefModPlannedSource};
 use sceneworks_core::refmod::{
     RefModArtifactFacts, RefModDecodedMedia, RefModEngine, RefModEngineError, RefModExtractHooks,
-    RefModExtractRequest, RefModExtraction,
+    RefModExtractRequest, RefModExtractSession, RefModExtraction, RefModSessionKey,
+    RefModVaeIdentity,
 };
 #[cfg(native_lane)]
 use std::path::Path;
@@ -56,13 +57,23 @@ impl RefModEngine for WorkerRefModEngine {
         media: RefModDecodedMedia,
         hooks: &RefModExtractHooks<'_>,
     ) -> Result<RefModExtraction, RefModEngineError> {
+        // A single extraction is a one-request session: the extractor loads here and is released
+        // when the session drops at the end of this call.
+        self.open_extract_session(&RefModSessionKey::for_request(request))?
+            .extract(request, media, hooks)
+    }
+
+    fn open_extract_session<'a>(
+        &'a self,
+        key: &RefModSessionKey,
+    ) -> Result<Box<dyn RefModExtractSession + 'a>, RefModEngineError> {
         #[cfg(native_lane)]
         {
-            extract_native(request, media, hooks)
+            Ok(Box::new(NativeExtractSession::open(key)?))
         }
         #[cfg(not(native_lane))]
         {
-            let _ = (request, media, hooks);
+            let _ = key;
             Err(no_tensor_backend())
         }
     }
@@ -82,14 +93,22 @@ fn no_tensor_backend() -> RefModEngineError {
 pub(crate) fn refmod_vae_root(
     request: &RefModExtractRequest,
 ) -> Result<PathBuf, RefModEngineError> {
+    refmod_vae_root_for(&request.vae, request.vae_snapshot_dir.as_deref())
+}
+
+/// [`refmod_vae_root`] for a VAE identity and its local snapshot root.
+pub(crate) fn refmod_vae_root_for(
+    vae: &RefModVaeIdentity,
+    snapshot_dir: Option<&std::path::Path>,
+) -> Result<PathBuf, RefModEngineError> {
     let missing = || {
         RefModEngineError::Extraction(format!(
             "The MiniMax-H3 video VAE ({}@{}) is not installed on this worker. Download MiniMax-H3 \
              References in the Model Manager, then retry.",
-            request.vae.repo, request.vae.revision
+            vae.repo, vae.revision
         ))
     };
-    let root = request.vae_snapshot_dir.clone().ok_or_else(missing)?;
+    let root = snapshot_dir.map(PathBuf::from).ok_or_else(missing)?;
     if !root.join("vae").join("config.json").is_file() {
         return Err(missing());
     }
@@ -155,35 +174,74 @@ pub(crate) fn planned_engine_request(
     Ok((engine_request, plan))
 }
 
+/// The inference extractor, loaded once for every compatible request (SW-6061): a single
+/// creation opens one for its one extraction, a batch keeps one open across its items. Dropping it
+/// releases the extractor and everything it holds on the device.
+///
+/// At the pinned inference revision the `minimax_h3_refmod` extractor maps the H3 video VAE's
+/// encode half inside each `extract` call and drops it before returning
+/// (`MiniMaxH3RefModExtractor::extract` on both backends), so the VAE weights themselves are
+/// re-mapped per request even while the session stays open; a session can only keep them resident
+/// once the extractor does.
 #[cfg(native_lane)]
-fn extract_native(
-    request: &RefModExtractRequest,
-    media: RefModDecodedMedia,
-    hooks: &RefModExtractHooks<'_>,
-) -> Result<RefModExtraction, RefModEngineError> {
-    let canceled = || hooks.cancel.is_cancelled();
-    if canceled() {
-        return Err(RefModEngineError::Canceled);
-    }
-    let root = refmod_vae_root(request)?;
-    let (engine_request, _plan) = planned_engine_request(request, media, hooks.cancel.clone())?;
-    let spec = gen_core::LoadSpec::new(gen_core::WeightsSource::Dir(root));
-    let extractor = crate::inference_runtime::load_refmod_extractor(REFMOD_EXTRACTOR_ID, &spec)
-        .map_err(extraction_error)?;
-    let sources = request.sources.len();
-    let artifact = extractor
-        .extract(&engine_request, &mut |progress| {
-            if let Some((fraction, message)) = progress_report(&progress, sources) {
-                (hooks.progress)(fraction, &message);
-            }
+struct NativeExtractSession {
+    key: RefModSessionKey,
+    extractor: Box<dyn gen_core::RefModExtractor>,
+}
+
+#[cfg(native_lane)]
+impl NativeExtractSession {
+    fn open(key: &RefModSessionKey) -> Result<Self, RefModEngineError> {
+        let root = refmod_vae_root_for(&key.vae, key.vae_snapshot_dir.as_deref())?;
+        let spec = gen_core::LoadSpec::new(gen_core::WeightsSource::Dir(root));
+        let extractor = crate::inference_runtime::load_refmod_extractor(REFMOD_EXTRACTOR_ID, &spec)
+            .map_err(extraction_error)?;
+        Ok(Self {
+            key: key.clone(),
+            extractor,
         })
-        .map_err(extraction_error)?;
-    drop(extractor);
-    drop(engine_request);
-    if canceled() {
-        return Err(RefModEngineError::Canceled);
     }
-    sceneworks_core::refmod::finish_extraction(request, artifact)
+}
+
+#[cfg(native_lane)]
+impl RefModExtractSession for NativeExtractSession {
+    fn extract(
+        &mut self,
+        request: &RefModExtractRequest,
+        media: RefModDecodedMedia,
+        hooks: &RefModExtractHooks<'_>,
+    ) -> Result<RefModExtraction, RefModEngineError> {
+        if RefModSessionKey::for_request(request) != self.key {
+            return Err(RefModEngineError::Extraction(format!(
+                "this RefMod extractor was opened for {}@{} on {}; a request for {}@{} on {} needs \
+                 its own",
+                self.key.vae.repo,
+                self.key.vae.revision,
+                self.key.backend,
+                request.vae.repo,
+                request.vae.revision,
+                request.backend
+            )));
+        }
+        if hooks.cancel.is_cancelled() {
+            return Err(RefModEngineError::Canceled);
+        }
+        let (engine_request, _plan) = planned_engine_request(request, media, hooks.cancel.clone())?;
+        let sources = request.sources.len();
+        let artifact = self
+            .extractor
+            .extract(&engine_request, &mut |progress| {
+                if let Some((fraction, message)) = progress_report(&progress, sources) {
+                    (hooks.progress)(fraction, &message);
+                }
+            })
+            .map_err(extraction_error)?;
+        drop(engine_request);
+        if hooks.cancel.is_cancelled() {
+            return Err(RefModEngineError::Canceled);
+        }
+        sceneworks_core::refmod::finish_extraction(request, artifact)
+    }
 }
 
 // ---- memory admission ---------------------------------------------------------------------------
@@ -237,12 +295,16 @@ const CLIP_ENVELOPE_PIXELS: u64 = 1_032_192;
 /// `quant_conv.*`), but inference exposes no encoder-only allocation, and splitting the header
 /// set here would restate the provider's readset in SceneWorks. Charging the decoder's weights too
 /// can only refuse an extraction that would have fit, never admit one that would not.
+///
+/// Returned as its two parts (SW-6061): the VAE's resident weights, held once however many
+/// extractions share the loaded VAE, and this request's own working set (the larger of the load
+/// cast temporary and the encode working set). The peak is their sum.
 #[cfg(native_lane)]
-pub(crate) fn extraction_peak_bytes(
+pub(crate) fn extraction_peak_parts(
     root: &Path,
     planned: &[PlannedEncode],
     unified_memory: bool,
-) -> Result<u64, String> {
+) -> Result<(u64, u64), String> {
     let vae = root.join("vae");
     let config = std::fs::read_to_string(vae.join("config.json"))
         .map_err(|error| format!("{}: {error}", vae.join("config.json").display()))?;
@@ -260,9 +322,10 @@ pub(crate) fn extraction_peak_bytes(
         ..facts
     };
     let encode = planned_encode_bytes(planned, &facts)?;
-    Ok(allocation
-        .resident_bytes
-        .saturating_add(allocation.load_extra_bytes.max(encode)))
+    Ok((
+        allocation.resident_bytes,
+        allocation.load_extra_bytes.max(encode),
+    ))
 }
 
 /// The encode-half facts from the snapshot's `vae/config.json`, read with the provider's own config
@@ -421,7 +484,6 @@ pub(crate) fn extraction_demand(peak: u64, host: u64, unified_memory: bool) -> (
 
 /// Refuse when the host-side bytes exceed the host RAM available right now (discrete-GPU hosts;
 /// unified memory prices them in the one pool instead).
-#[cfg(any(test, not(target_os = "macos")))]
 pub(crate) fn host_admission_decision(needed: u64, available: Option<u64>) -> Result<(), String> {
     const GIB: f64 = 1024.0 * 1024.0 * 1024.0;
     if needed == 0 {
@@ -583,6 +645,96 @@ pub(crate) fn planned_encodes(request: &RefModExtractRequest) -> Vec<PlannedEnco
         .collect()
 }
 
+/// What one extraction needs (SW-6061): the VAE's resident weights, its own device working set and
+/// the host bytes it decodes. Extractions that share one loaded VAE run one at a time, so a batch
+/// needs the resident weights once plus the largest single working set — never their sum.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) struct ExtractionPrice {
+    pub resident: u64,
+    pub working: u64,
+    pub host: u64,
+}
+
+/// The lane budget extractions are admitted against, read once before anything loads: the GPU
+/// budget in GB and, on a discrete-GPU host, the host RAM available.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub(crate) struct ExtractionBudget {
+    pub available_gb: Option<f64>,
+    pub host_available: Option<u64>,
+    pub unified_memory: bool,
+}
+
+/// Admit one priced extraction against `budget`: its peak (the resident VAE plus its own working
+/// set) on the device pool, its decoded sources on the host pool (or the one pool on unified
+/// memory).
+pub(crate) fn admit_price(
+    price: &ExtractionPrice,
+    budget: &ExtractionBudget,
+) -> Result<(), String> {
+    let (device, host) = extraction_demand(
+        price.resident.saturating_add(price.working),
+        price.host,
+        budget.unified_memory,
+    );
+    host_admission_decision(host, budget.host_available)?;
+    admission_decision(device, budget.available_gb)
+}
+
+/// Every item of a batch admitted against one budget read before the batch loads anything. The
+/// items share one loaded VAE and run one at a time, so each is admitted at the resident VAE plus
+/// its own working set; an item that cannot fit is refused alone (the others still run), and a
+/// batch whose items each fit is admitted however many it holds.
+pub(crate) fn admit_batch(
+    prices: &[ExtractionPrice],
+    budget: &ExtractionBudget,
+) -> Vec<Result<(), String>> {
+    prices
+        .iter()
+        .map(|price| admit_price(price, budget))
+        .collect()
+}
+
+/// Price one extraction from its plan and the VAE headers — no decode, no load.
+#[cfg(native_lane)]
+pub(crate) async fn price_extraction(
+    request: &RefModExtractRequest,
+) -> crate::WorkerResult<ExtractionPrice> {
+    let invalid = |message: String| crate::WorkerError::InvalidPayload(message);
+    let root = refmod_vae_root(request).map_err(|error| invalid(error.to_string()))?;
+    let planned = planned_encodes(request);
+    let unified = cfg!(target_os = "macos");
+    let host = extraction_host_bytes(request);
+    let (resident, working) = crate::load_progress::spawn_blocking(move || {
+        extraction_peak_parts(&root, &planned, unified)
+    })
+    .await
+    .map_err(|error| crate::task_join_error("refmod admission", error))?
+    .map_err(|detail| invalid(format!("RefMod extraction could not be priced: {detail}")))?;
+    Ok(ExtractionPrice {
+        resident,
+        working,
+        host,
+    })
+}
+
+/// Evict a resident generator or transform, then read the budget the extractions will run in.
+#[cfg(native_lane)]
+pub(crate) async fn read_extraction_budget(
+    settings: &crate::Settings,
+) -> crate::WorkerResult<ExtractionBudget> {
+    crate::generator_cache::evict_cached_generator().await?;
+    crate::transform_cache::evict_resident_transform().await?;
+    #[cfg(all(not(target_os = "macos"), feature = "backend-candle"))]
+    let host_available = crate::yue2_admission::host_available_bytes().await;
+    #[cfg(target_os = "macos")]
+    let host_available = None;
+    Ok(ExtractionBudget {
+        available_gb: crate::fit_gate::lane_available_gb(&settings.gpu_id).await,
+        host_available,
+        unified_memory: cfg!(target_os = "macos"),
+    })
+}
+
 /// Price the job and admit it against this worker's lane before anything is decoded or loaded.
 /// Evicts a resident generator or transform first, so the budget it reads is the one the
 /// extraction will run in.
@@ -591,27 +743,9 @@ pub(crate) async fn admit_extraction(
     settings: &crate::Settings,
     request: &RefModExtractRequest,
 ) -> crate::WorkerResult<()> {
-    let invalid = |message: String| crate::WorkerError::InvalidPayload(message);
-    let root = refmod_vae_root(request).map_err(|error| invalid(error.to_string()))?;
-    let planned = planned_encodes(request);
-    let unified = cfg!(target_os = "macos");
-    let host_bytes = extraction_host_bytes(request);
-    let peak = crate::load_progress::spawn_blocking(move || {
-        extraction_peak_bytes(&root, &planned, unified)
-    })
-    .await
-    .map_err(|error| crate::task_join_error("refmod admission", error))?
-    .map_err(|detail| invalid(format!("RefMod extraction could not be priced: {detail}")))?;
-    crate::generator_cache::evict_cached_generator().await?;
-    crate::transform_cache::evict_resident_transform().await?;
-    let (device, host) = extraction_demand(peak, host_bytes, unified);
-    #[cfg(all(not(target_os = "macos"), feature = "backend-candle"))]
-    host_admission_decision(host, crate::yue2_admission::host_available_bytes().await)
-        .map_err(invalid)?;
-    #[cfg(target_os = "macos")]
-    debug_assert_eq!(host, 0, "unified memory has one pool");
-    let available_gb = crate::fit_gate::lane_available_gb(&settings.gpu_id).await;
-    admission_decision(device, available_gb).map_err(invalid)
+    let price = price_extraction(request).await?;
+    let budget = read_extraction_budget(settings).await?;
+    admit_price(&price, &budget).map_err(crate::WorkerError::InvalidPayload)
 }
 
 #[cfg(test)]

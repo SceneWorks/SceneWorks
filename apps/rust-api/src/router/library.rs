@@ -57,6 +57,14 @@ pub(super) fn routes() -> Router<AppState> {
             "/api/v1/projects/:project_id/ref-mods/jobs",
             post(create_ref_mod_job),
         )
+        .route(
+            "/api/v1/projects/:project_id/ref-mods/batch/preview",
+            post(preview_ref_mod_batch),
+        )
+        .route(
+            "/api/v1/projects/:project_id/ref-mods/batch/jobs",
+            post(create_ref_mod_batch_job),
+        )
         .route("/api/v1/ref-mod-options", get(ref_mod_options))
         .route(
             "/api/v1/ref-mod-presets",

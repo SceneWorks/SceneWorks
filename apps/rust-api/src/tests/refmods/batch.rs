@@ -1,0 +1,390 @@
+//! SW-6061 — batch RefMod creation through the API: the per-dataset preview, the
+//! `ref_mod_batch_create` route (shape rules, per-item refusals, minted ids, shared recipe with
+//! per-item names), replay rules, and the result-items registrar that catalogs each finished item
+//! before its record is stored (digest-verified, idempotent) and reads unfinished items of a
+//! finished batch back as canceled.
+
+use super::*;
+
+async fn dataset(fixture: &Fixture, name: &str, asset_id: &str) -> String {
+    let (status, dataset) = request(
+        fixture.app.clone(),
+        "POST",
+        &format!("/api/v1/projects/{}/training/datasets", fixture.project_id),
+        json!({"name": name, "items": [{"assetId": asset_id}]}),
+    )
+    .await;
+    assert!(status.is_success(), "{status}: {dataset}");
+    dataset["id"].as_str().unwrap().to_owned()
+}
+
+async fn batch_preview(fixture: &Fixture, body: Value) -> (StatusCode, Value) {
+    request(
+        fixture.app.clone(),
+        "POST",
+        &format!(
+            "/api/v1/projects/{}/ref-mods/batch/preview",
+            fixture.project_id
+        ),
+        body,
+    )
+    .await
+}
+
+async fn batch_create(fixture: &Fixture, body: Value) -> (StatusCode, Value) {
+    request(
+        fixture.app.clone(),
+        "POST",
+        &format!(
+            "/api/v1/projects/{}/ref-mods/batch/jobs",
+            fixture.project_id
+        ),
+        body,
+    )
+    .await
+}
+
+#[tokio::test]
+async fn the_batch_preview_plans_each_dataset_and_names_each_refusal() {
+    let fixture = fixture().await;
+    let ada = dataset(&fixture, "Ada set", "img_a").await;
+    let bea = dataset(&fixture, "Bea set", "img_b").await;
+    let (status, body) = batch_preview(
+        &fixture,
+        json!({
+            "items": [{"datasetId": ada}, {"datasetId": bea, "name": "Bea"},
+                      {"datasetId": "dataset_gone"}],
+            "recipe": {"name": "ignored", "shortEdge": 512},
+        }),
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK, "{body}");
+    assert_eq!(body["planned"], 2);
+    assert_eq!(body["refused"], 1);
+    assert_eq!(body["maxItems"], 64);
+    let items = body["items"].as_array().unwrap();
+    assert_eq!(items[0]["status"], "planned");
+    assert_eq!(items[0]["name"], "Ada set", "a dataset's name by default");
+    assert_eq!(items[0]["datasetName"], "Ada set");
+    assert_eq!(
+        items[0]["preview"]["sources"][0]["origin"]["kind"],
+        "datasetItem"
+    );
+    assert_eq!(items[0]["preview"]["plan"]["stackedFrames"], 1);
+    assert_eq!(items[1]["name"], "Bea");
+    assert_eq!(items[2]["status"], "refused");
+    assert!(items[2]["error"]
+        .as_str()
+        .unwrap()
+        .contains("dataset_gone was not found"));
+
+    // Shape errors refuse the request.
+    for (body, expected) in [
+        (json!({"items": []}), "at least one training dataset"),
+        (
+            json!({"items": [{"datasetId": ada}, {"datasetId": ada}]}),
+            "more than once",
+        ),
+        (
+            json!({"items": [{"datasetId": ada}],
+                   "mask": {"kind": "perSource", "assetIds": ["mask_m"]}}),
+            "perSource",
+        ),
+        (
+            json!({"items": [{"datasetId": ada}], "recipe": {"shortEdge": 7}}),
+            "recipe",
+        ),
+    ] {
+        let (status, error) = batch_preview(&fixture, body).await;
+        assert_eq!(status, StatusCode::BAD_REQUEST, "{error}");
+        assert!(
+            error["detail"].as_str().unwrap().contains(expected),
+            "{expected}: {error}"
+        );
+    }
+    let (status, _) = batch_preview(
+        &fixture,
+        json!({"items": [{"datasetId": ada, "unknown": 1}]}),
+    )
+    .await;
+    assert!(status.is_client_error());
+}
+
+#[tokio::test]
+async fn submission_refuses_any_refused_item_and_queues_one_job_with_minted_ids() {
+    let fixture = fixture().await;
+    let ada = dataset(&fixture, "Ada set", "img_a").await;
+    let bea = dataset(&fixture, "Bea set", "img_b").await;
+    let (status, error) = batch_create(
+        &fixture,
+        json!({"items": [{"datasetId": ada}, {"datasetId": "dataset_gone"}]}),
+    )
+    .await;
+    assert_eq!(status, StatusCode::BAD_REQUEST, "{error}");
+    let detail = error["detail"].as_str().unwrap();
+    assert!(detail.contains("1 of 2 datasets"), "{detail}");
+    assert!(detail.contains("dataset_gone"), "{detail}");
+    assert!(fixture
+        .state
+        .jobs_store
+        .list_jobs(None, None, 10)
+        .unwrap()
+        .is_empty());
+
+    let (status, job) = batch_create(
+        &fixture,
+        json!({
+            "items": [{"datasetId": ada}, {"datasetId": bea, "name": "Bea"}],
+            "mask": {"kind": "broadcast", "assetId": "mask_m"},
+            "recipe": {"shortEdge": 512, "tags": ["face"]},
+            "scope": "project",
+        }),
+    )
+    .await;
+    assert_eq!(status, StatusCode::CREATED, "{job}");
+    assert_eq!(job["type"], "ref_mod_batch_create");
+    assert_eq!(job["status"], "queued");
+    let payload = &job["payload"];
+    assert_eq!(payload["scope"], "project");
+    assert_eq!(payload["model"], "minimax_h3_ref");
+    assert_eq!(payload["vae"]["repo"], "MiniMaxAI/MiniMax-H3");
+    assert_eq!(payload["mask"]["kind"], "broadcast");
+    let items = payload["items"].as_array().unwrap();
+    assert_eq!(items.len(), 2);
+    let ids: Vec<&str> = items
+        .iter()
+        .map(|item| item["refModId"].as_str().unwrap())
+        .collect();
+    assert!(ids.iter().all(|id| id.starts_with("refmod_")));
+    assert_ne!(ids[0], ids[1]);
+    assert_eq!(items[0]["recipe"]["name"], "Ada set");
+    assert_eq!(items[1]["recipe"]["name"], "Bea");
+    assert_eq!(items[1]["recipe"]["shortEdge"], 512);
+    assert_eq!(items[1]["recipe"]["tags"], json!(["face"]));
+    assert_eq!(items[0]["plan"]["sources"], 1);
+    assert!(job["title"]
+        .as_str()
+        .unwrap_or_default()
+        .contains("Ada set and 1 more"));
+
+    // Replays: a retry keeps the ids (and refuses changes); a duplicate mints fresh ones.
+    let job_id = job["id"].as_str().unwrap();
+    let (status, _) = request(
+        fixture.app.clone(),
+        "POST",
+        &format!("/api/v1/jobs/{job_id}/cancel"),
+        Value::Null,
+    )
+    .await;
+    assert!(status.is_success());
+    let (status, retried) = request(
+        fixture.app.clone(),
+        "POST",
+        &format!("/api/v1/jobs/{job_id}/retry"),
+        json!({}),
+    )
+    .await;
+    assert!(status.is_success(), "{retried}");
+    assert_eq!(retried["payload"]["items"], payload["items"]);
+    assert_eq!(retried["sourceJobId"], job_id);
+    let (status, refused) = request(
+        fixture.app.clone(),
+        "POST",
+        &format!("/api/v1/jobs/{job_id}/retry"),
+        json!({"payloadChanges": {"items": []}}),
+    )
+    .await;
+    assert_eq!(status, StatusCode::BAD_REQUEST, "{refused}");
+    let (status, duplicate) = request(
+        fixture.app.clone(),
+        "POST",
+        &format!("/api/v1/jobs/{job_id}/duplicate"),
+        json!({"payloadChanges": {}}),
+    )
+    .await;
+    assert_eq!(status, StatusCode::CREATED, "{duplicate}");
+    let fresh = duplicate["payload"]["items"].as_array().unwrap();
+    assert_ne!(fresh[0]["refModId"], items[0]["refModId"]);
+    assert_eq!(fresh[0]["recipe"]["name"], "Ada set");
+
+    // The raw queue route never creates one.
+    let (status, error) = request(
+        fixture.app.clone(),
+        "POST",
+        "/api/v1/jobs",
+        json!({"type": "ref_mod_batch_create", "projectId": fixture.project_id,
+               "requestedGpu": "auto", "payload": {"items": []}}),
+    )
+    .await;
+    assert_eq!(status, StatusCode::BAD_REQUEST, "{error}");
+    assert!(error["detail"]
+        .as_str()
+        .unwrap()
+        .contains("ref-mods/batch/jobs"));
+}
+
+/// The succeeded record a worker appends for item `index`: the completion result plus its state.
+fn succeeded(job: &Value, index: usize, sha: &str) -> Value {
+    let item = &job["payload"]["items"][index];
+    json!({
+        "position": index,
+        "item": {
+            "itemId": item["refModId"], "refModId": item["refModId"],
+            "datasetId": item["datasetId"], "name": item["recipe"]["name"],
+            "status": "succeeded", "progress": 1.0, "fingerprint": "f".repeat(64),
+            "artifactSha256": sha, "artifactBytes": 11,
+            "kind": "image", "latentT": 1, "latentH": 20, "latentW": 20, "tokenCount": 100,
+            "extraction": {"latentShape": [24, 1, 20, 20], "tokens": 100, "sources": 1,
+                           "stackedFrames": 1, "keptFrames": [0]},
+            "provenance": {"sources": [], "engineRevision": "e".repeat(40), "backend": "mlx"},
+        }
+    })
+}
+
+#[tokio::test]
+async fn each_finished_item_registers_as_it_is_recorded_and_survives_a_cancel() {
+    let fixture = fixture().await;
+    let ada = dataset(&fixture, "Ada set", "img_a").await;
+    let bea = dataset(&fixture, "Bea set", "img_b").await;
+    let cy = dataset(&fixture, "Cy set", "img_a").await;
+    let (_, job) = batch_create(
+        &fixture,
+        json!({"items": [{"datasetId": ada}, {"datasetId": bea}, {"datasetId": cy}]}),
+    )
+    .await;
+    let job_id = job["id"].as_str().unwrap().to_owned();
+    const WORKER: &str = "test-refmod-worker";
+    let route = if cfg!(target_os = "macos") {
+        TestPortableRoute::MlxMacos
+    } else {
+        TestPortableRoute::CandleLinux
+    };
+    let lane = if cfg!(target_os = "macos") {
+        "mlx"
+    } else {
+        "candle"
+    };
+    claim_job_as_worker_on_route(
+        &fixture.app,
+        &job_id,
+        WORKER,
+        &["gpu", "ref_mod_create", lane],
+        route,
+    )
+    .await;
+    let items_route = format!("/api/v1/jobs/{job_id}/result-items");
+    let ada_id = job["payload"]["items"][0]["refModId"]
+        .as_str()
+        .unwrap()
+        .to_owned();
+    let bea_id = job["payload"]["items"][1]["refModId"]
+        .as_str()
+        .unwrap()
+        .to_owned();
+    let ada_sha = publish(&fixture, &ada_id, b"RMOD-ada");
+    publish(&fixture, &bea_id, b"RMOD-bea");
+
+    // Another worker's record registers nothing (and is refused).
+    let (status, _) = request(
+        fixture.app.clone(),
+        "POST",
+        &items_route,
+        json!({"workerId": "someone-else", "items": [succeeded(&job, 0, &ada_sha)]}),
+    )
+    .await;
+    assert_eq!(status, StatusCode::CONFLICT);
+    let (_, list) = request(fixture.app.clone(), "GET", "/api/v1/ref-mods", Value::Null).await;
+    assert_eq!(list, json!([]));
+
+    // The owner's succeeded record is catalogued before it is stored; a replay upserts in place.
+    let (status, answer) = request(
+        fixture.app.clone(),
+        "POST",
+        &items_route,
+        json!({"workerId": WORKER, "items": [succeeded(&job, 0, &ada_sha)]}),
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK, "{answer}");
+    assert!(answer.get("registrationErrors").is_none(), "{answer}");
+    let (_, entry) = request(
+        fixture.app.clone(),
+        "GET",
+        &format!("/api/v1/ref-mods/{ada_id}"),
+        Value::Null,
+    )
+    .await;
+    assert_eq!(entry["name"], "Ada set");
+    assert_eq!(entry["installState"], "installed");
+    assert_eq!(entry["artifactSha256"], ada_sha.as_str());
+    assert_eq!(entry["provenance"]["jobId"], job_id.as_str());
+    let created_at = entry["createdAt"].clone();
+    request(
+        fixture.app.clone(),
+        "POST",
+        &items_route,
+        json!({"workerId": WORKER, "items": [succeeded(&job, 0, &ada_sha)]}),
+    )
+    .await;
+    let (_, list) = request(fixture.app.clone(), "GET", "/api/v1/ref-mods", Value::Null).await;
+    assert_eq!(list.as_array().unwrap().len(), 1, "one entry per RefMod id");
+    assert_eq!(list[0]["createdAt"], created_at);
+
+    // A record whose artifact does not match its digest is stored failed with the reason.
+    let (status, answer) = request(
+        fixture.app.clone(),
+        "POST",
+        &items_route,
+        json!({"workerId": WORKER, "items": [succeeded(&job, 1, &"0".repeat(64))]}),
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK, "{answer}");
+    assert!(answer["registrationErrors"][&bea_id]
+        .as_str()
+        .unwrap()
+        .contains("does not match the digest"));
+    // Cy is running when the batch is canceled.
+    let cy_item = &job["payload"]["items"][2];
+    request(
+        fixture.app.clone(),
+        "POST",
+        &items_route,
+        json!({"workerId": WORKER, "items": [{"position": 2, "item": {
+            "itemId": cy_item["refModId"], "status": "running", "progress": 0.4}}]}),
+    )
+    .await;
+    let (status, body) = request(
+        fixture.app.clone(),
+        "POST",
+        &format!("/api/v1/jobs/{job_id}/progress"),
+        json!({"workerId": WORKER, "status": "canceled", "stage": "canceled", "progress": 1.0,
+               "message": "RefMod batch canceled."}),
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK, "{body}");
+
+    let (status, page) = request(fixture.app.clone(), "GET", &items_route, Value::Null).await;
+    assert_eq!(status, StatusCode::OK, "{page}");
+    let statuses: Vec<&str> = page["items"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|item| item["status"].as_str().unwrap())
+        .collect();
+    assert_eq!(statuses, ["succeeded", "failed", "canceled"]);
+    assert_eq!(page["items"][0]["registered"], true);
+    assert_eq!(page["items"][1]["registered"], false);
+    // The finished RefMod outlives the canceled batch.
+    let (status, entry) = request(
+        fixture.app.clone(),
+        "GET",
+        &format!("/api/v1/ref-mods/{ada_id}"),
+        Value::Null,
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK, "{entry}");
+    assert!(
+        refmod_artifact_path(&fixture.state.settings.data_dir, &ada_id)
+            .unwrap()
+            .is_file()
+    );
+}

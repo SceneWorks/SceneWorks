@@ -665,6 +665,10 @@ use face_likeness_compare_jobs::*;
 // extract through the linked RefMod engine and publish the artifact atomically.
 mod refmod_jobs;
 use refmod_jobs::run_ref_mod_create_job;
+// SW-6061 — batch RefMod creation (`ref_mod_batch_create`): one RefMod per training dataset, with
+// per-item outcomes, recovery of finished items on retry and one extractor for compatible items.
+mod refmod_batch_jobs;
+use refmod_batch_jobs::run_ref_mod_batch_job;
 // SW-6058 — portable RefMod download import (`ref_mod_import`): fetch explicit HF files or a URL,
 // validate each with the inference reader and publish it into the job's library.
 mod refmod_import_jobs;

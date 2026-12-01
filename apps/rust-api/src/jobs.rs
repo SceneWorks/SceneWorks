@@ -123,7 +123,7 @@ pub(crate) async fn append_job_result_items(
     Path(job_id): Path<String>,
     ApiJson(payload): ApiJson<JobResultItemsAppend>,
 ) -> Result<Json<Value>, ApiError> {
-    let writes: Vec<JobResultItemWrite> = payload
+    let mut writes: Vec<JobResultItemWrite> = payload
         .items
         .into_iter()
         .map(|body| JobResultItemWrite {
@@ -131,11 +131,24 @@ pub(crate) async fn append_job_result_items(
             item: body.item,
         })
         .collect();
+    // SW-6061: a RefMod batch's finished item is registered in the catalog before its record is
+    // stored, so it is catalogued whatever happens to the rest of the batch.
+    let registration_errors = crate::refmods::register_batch_result_items(
+        &state,
+        &job_id,
+        payload.worker_id.as_deref(),
+        &mut writes,
+    )
+    .await?;
     let total = store_call(state, move |store, _timeout| {
         store.append_job_result_items(&job_id, payload.worker_id.as_deref(), &writes)
     })
     .await?;
-    Ok(Json(json!({ "total": total })))
+    let mut answer = json!({ "total": total });
+    if !registration_errors.is_empty() {
+        answer["registrationErrors"] = Value::Object(registration_errors);
+    }
+    Ok(Json(answer))
 }
 
 /// Read a page of a job's per-item results in order (SW-7082): `offset` (default 0) and `limit`
@@ -148,12 +161,14 @@ pub(crate) async fn list_job_result_items(
 ) -> Result<Json<JobResultItemsPage>, ApiError> {
     let offset = query.offset.unwrap_or(0);
     let limit = query.limit.unwrap_or(100);
-    Ok(Json(
-        store_call(state, move |store, _timeout| {
-            store.list_job_result_items(&job_id, offset, limit)
-        })
-        .await?,
-    ))
+    let (job, mut page) = store_call(state, move |store, _timeout| {
+        let page = store.list_job_result_items(&job_id, offset, limit)?;
+        Ok((store.get_job(&job_id)?, page))
+    })
+    .await?;
+    // SW-6061: a RefMod batch that is over shows its unfinished items canceled or interrupted.
+    crate::refmods::settle_batch_result_items(&job, &mut page);
+    Ok(Json(page))
 }
 
 /// Aggregate metrics feed powering the Generation Stats comparison charts
@@ -194,6 +209,12 @@ pub(crate) async fn create_job(
     if matches!(payload.job_type, JobType::RefModCreate) {
         return Err(ApiError::bad_request(
             "ref_mod_create jobs must be created through POST /api/v1/projects/:project_id/ref-mods/jobs",
+        ));
+    }
+    // SW-6061: the batch route plans every dataset and mints every item's RefMod id.
+    if matches!(payload.job_type, JobType::RefModBatchCreate) {
+        return Err(ApiError::bad_request(
+            "ref_mod_batch_create jobs must be created through POST /api/v1/projects/:project_id/ref-mods/batch/jobs",
         ));
     }
     // SW-6058: the import route validates the sources, applies the licence gate and mints every
@@ -1664,6 +1685,18 @@ async fn validate_and_canonicalize_merged_generation_payload(
             return Err(ApiError::bad_request(
                 "Retry or duplicate a RefMod creation as it was queued; to change its images or \
                  recipe, create a new RefMod in Training Studio → RefMod",
+            ));
+        }
+        crate::refmods::ensure_refmod_engine_available(state)?;
+    }
+    // SW-6061: a RefMod batch replays exactly as the batch route queued it: the same RefMod ids, so
+    // a retry keeps every item an earlier attempt finished with unchanged sources and recipe, and
+    // re-creates the rest in place.
+    if job.job_type == JobType::RefModBatchCreate {
+        if !payload_changes.is_empty() {
+            return Err(ApiError::bad_request(
+                "Retry or duplicate a RefMod batch as it was queued; to change its datasets or \
+                 recipe, start a new batch in Training Studio → RefMod",
             ));
         }
         crate::refmods::ensure_refmod_engine_available(state)?;

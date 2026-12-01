@@ -191,7 +191,7 @@ pub(crate) struct PreparedRefMod {
 /// The fully resolved extraction request: the API's resolve → probe → plan, with every video's
 /// frame count counted exactly (so the planned frame indices are the frames that are decoded), then
 /// fingerprints. The plan refuses an out-of-bound source before anything is decoded; a cancel
-/// request stops a running probe.
+/// request stops a running probe and returns [`WorkerError::Canceled`] without ending the job.
 pub(crate) async fn prepare_ref_mod_request(
     api: &ApiClient,
     settings: &Settings,
@@ -219,9 +219,10 @@ pub(crate) async fn prepare_ref_mod_request(
         Err(RefModProbeAbort::Refused(error)) => {
             return Err(WorkerError::InvalidPayload(error.message))
         }
+        // The caller settles a cancel (a single creation ends canceled at once; a batch first
+        // records its unfinished items).
         Err(RefModProbeAbort::Canceled) => {
-            mark_job_canceled(api, job_id, CANCEL_MESSAGE).await?;
-            return Err(WorkerError::Canceled(CANCEL_MESSAGE.to_owned()));
+            return Err(WorkerError::Canceled(CANCEL_MESSAGE.to_owned()))
         }
     };
     let (masks, mask_layout) = refmod_masks_for_plan(
@@ -287,7 +288,7 @@ pub(crate) fn decoded_plan(
         .map_err(|error| WorkerError::InvalidPayload(error.message))
 }
 
-fn engine_error(error: RefModEngineError) -> WorkerError {
+pub(crate) fn engine_error(error: RefModEngineError) -> WorkerError {
     match error {
         RefModEngineError::Canceled => WorkerError::Canceled(CANCEL_MESSAGE.to_owned()),
         other => WorkerError::Engine(other.to_string()),
@@ -305,9 +306,20 @@ pub(crate) fn extract_and_publish(
     cancel: &gen_core::CancelFlag,
     progress: &(dyn Fn(f32, &str) + Send + Sync),
 ) -> WorkerResult<PublishedRefModArtifact> {
-    let extraction = engine
-        .extract(request, media, &RefModExtractHooks { cancel, progress })
-        .map_err(engine_error)?;
+    let extraction = engine.extract(request, media, &RefModExtractHooks { cancel, progress });
+    publish_extraction(engine, data_dir, ref_mod_id, extraction, cancel, progress)
+}
+
+/// Publish a finished extraction atomically, unless it failed or the cancel flag tripped.
+pub(crate) fn publish_extraction(
+    engine: &dyn RefModEngine,
+    data_dir: &Path,
+    ref_mod_id: &str,
+    extraction: Result<sceneworks_core::refmod::RefModExtraction, RefModEngineError>,
+    cancel: &gen_core::CancelFlag,
+    progress: &(dyn Fn(f32, &str) + Send + Sync),
+) -> WorkerResult<PublishedRefModArtifact> {
+    let extraction = extraction.map_err(engine_error)?;
     if cancel.is_cancelled() {
         return Err(WorkerError::Canceled(CANCEL_MESSAGE.to_owned()));
     }
@@ -419,7 +431,7 @@ pub(crate) fn ref_mod_completion_result(
     result.as_object().cloned().unwrap_or_default()
 }
 
-fn worker_backend(settings: &Settings) -> &'static str {
+pub(crate) fn worker_backend(settings: &Settings) -> &'static str {
     if settings.backend_mlx_enabled {
         "mlx"
     } else if settings.backend_candle_enabled {
@@ -476,7 +488,13 @@ async fn run_ref_mod_create_job_with(
     let PreparedRefMod {
         request: mut extract_request,
         skipped,
-    } = prepare_ref_mod_request(api, settings, &job.id, &request_job, backend).await?;
+    } = match prepare_ref_mod_request(api, settings, &job.id, &request_job, backend).await {
+        Err(WorkerError::Canceled(message)) => {
+            mark_job_canceled(api, &job.id, &message).await?;
+            return Err(WorkerError::Canceled(message));
+        }
+        prepared => prepared?,
+    };
     // Memory admission for this VAE-only job, before anything is decoded or loaded: the H3 video
     // VAE encoder, the planned encode working set (one clip per video) and the decoded sources
     // against this lane's budget. Only the production engine is admitted; a test engine loads
@@ -676,7 +694,7 @@ pub(crate) async fn report_published(
 }
 
 /// The library base of a published artifact (`<base>/refmods/<id>/<id>.safetensors`).
-fn published_base_dir(published: &PublishedRefModArtifact) -> std::path::PathBuf {
+pub(crate) fn published_base_dir(published: &PublishedRefModArtifact) -> std::path::PathBuf {
     published
         .path
         .ancestors()
@@ -706,11 +724,11 @@ pub(crate) fn refmod_job_base_dir(
 }
 
 /// Whether the API answered and refused a progress post (as opposed to an unknown outcome).
-fn completion_was_refused(error: &WorkerError) -> bool {
+pub(crate) fn completion_was_refused(error: &WorkerError) -> bool {
     matches!(error, WorkerError::Api { status, .. } if status.is_client_error())
 }
 
-fn discard_published(base_dir: &Path, ref_mod_id: &str) {
+pub(crate) fn discard_published(base_dir: &Path, ref_mod_id: &str) {
     if let Err(error) = discard_refmod_artifact(base_dir, ref_mod_id) {
         tracing::warn!(
             event = "refmod_discard_failed",

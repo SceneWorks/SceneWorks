@@ -398,3 +398,44 @@ fn the_encode_tile_is_the_providers_and_matches_the_published_default() {
     assert_eq!(vae_tile(), (defaults.tile_edge, defaults.tile_overlap));
     assert_eq!(vae_tile(), (256, 64));
 }
+
+/// SW-6061: a batch is admitted against one budget at the resident VAE plus each item's own
+/// working set — the items share the VAE and run one at a time, so their sum is never charged —
+/// and an item that cannot fit is refused alone with a capacity error.
+#[test]
+fn a_batch_charges_the_resident_vae_once_and_refuses_only_the_item_that_cannot_fit() {
+    const GIB: u64 = 1 << 30;
+    let price = |working: u64, host: u64| ExtractionPrice {
+        resident: 10 * GIB,
+        working: working * GIB,
+        host: host * GIB,
+    };
+    // Unified memory (one pool): 30 GB. Three 4 GB items need 14 GB each (their sum would be 42).
+    let unified = ExtractionBudget {
+        available_gb: Some(30.0),
+        host_available: None,
+        unified_memory: true,
+    };
+    let prices = [price(4, 1), price(4, 1), price(25, 1), price(4, 1)];
+    let decisions = admit_batch(&prices, &unified);
+    assert!(decisions[0].is_ok() && decisions[1].is_ok() && decisions[3].is_ok());
+    let refused = decisions[2].as_ref().unwrap_err();
+    assert!(refused.contains("about 36.0 GB"), "{refused}");
+    assert!(refused.contains("30.0 GB is available"), "{refused}");
+    // A discrete GPU: the decoded sources are checked against host RAM, the VAE against VRAM.
+    let discrete = ExtractionBudget {
+        available_gb: Some(16.0),
+        host_available: Some(2 * GIB),
+        unified_memory: false,
+    };
+    let decisions = admit_batch(&[price(4, 1), price(4, 3)], &discrete);
+    assert!(decisions[0].is_ok());
+    assert!(decisions[1].as_ref().unwrap_err().contains("of host RAM"));
+    // An unreadable budget refuses every item rather than running unbounded.
+    let unknown = ExtractionBudget {
+        available_gb: None,
+        host_available: None,
+        unified_memory: true,
+    };
+    assert!(admit_batch(&[price(1, 0)], &unknown)[0].is_err());
+}

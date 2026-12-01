@@ -17,8 +17,13 @@
 //! `stale`, see `sceneworks_core::refmod::catalog`), and every consumer reads an artifact through
 //! the one catalog gate that refuses a missing, stale or invalid file.
 
+mod batch;
 mod library;
 mod portable;
+pub(crate) use batch::{
+    create_ref_mod_batch_job, preview_ref_mod_batch, register_batch_result_items,
+    settle_batch_result_items,
+};
 pub(crate) use library::{
     find_ref_mod, refmod_libraries, resolve_ref_mod, RefModLibrary, RefModProjectQuery,
 };
@@ -321,7 +326,8 @@ fn job_owned_ref_mod_ids(
                 .and_then(Value::as_str)
                 .map(|id| vec![id.to_owned()])
                 .unwrap_or_default(),
-            JobType::RefModImport => job
+            // SW-6061: a batch owns every item's RefMod id until it is over.
+            JobType::RefModImport | JobType::RefModBatchCreate => job
                 .payload
                 .get("items")
                 .and_then(Value::as_array)
@@ -893,8 +899,9 @@ pub(crate) async fn fresh_ref_mod_duplicate(
         JobType::RefModCreate => {
             changes.insert("refModId".to_owned(), json!(new_refmod_id()));
         }
-        // A duplicated download import imports the same files again under fresh ids.
-        JobType::RefModImport => {
+        // A duplicated download import imports the same files again under fresh ids, and a
+        // duplicated batch creates every dataset's RefMod again under fresh ids (SW-6061).
+        JobType::RefModImport | JobType::RefModBatchCreate => {
             let items = job
                 .payload
                 .get("items")
@@ -1000,14 +1007,37 @@ async fn register_ref_mod(state: &AppState, job: &JobSnapshot) -> Result<String,
         .and_then(Value::as_str)
         .ok_or_else(|| ApiError::internal("ref_mod_create job has no refModId"))?
         .to_owned();
+    let library = job_refmod_library(state, job).await?;
+    register_ref_mod_artifact(
+        state,
+        &library,
+        job,
+        &ref_mod_id,
+        payload.get("recipe"),
+        &job.result,
+    )
+    .await
+}
+
+/// Register the RefMod `ref_mod_id` a creation job (single or batch item, SW-6061) published in
+/// `library`: verify the artifact on disk against the digest in `result` (the worker's completion
+/// record), then upsert its catalog entry, keeping `createdAt` across re-registrations.
+pub(crate) async fn register_ref_mod_artifact(
+    state: &AppState,
+    library: &RefModLibrary,
+    job: &JobSnapshot,
+    ref_mod_id: &str,
+    recipe: Option<&Value>,
+    result: &JsonObject,
+) -> Result<String, ApiError> {
+    let payload = &job.payload;
+    let ref_mod_id = ref_mod_id.to_owned();
     validate_refmod_id(&ref_mod_id).map_err(refmod_error)?;
-    let reported_sha = job
-        .result
+    let reported_sha = result
         .get("artifactSha256")
         .and_then(Value::as_str)
-        .ok_or_else(|| ApiError::internal("ref_mod_create result has no artifactSha256"))?
+        .ok_or_else(|| ApiError::internal("RefMod creation result has no artifactSha256"))?
         .to_owned();
-    let library = job_refmod_library(state, job).await?;
     let path = refmod_artifact_path(&library.base_dir, &ref_mod_id).map_err(refmod_error)?;
     let (actual_sha, bytes) = tokio::task::spawn_blocking({
         let path = path.clone();
@@ -1032,9 +1062,8 @@ async fn register_ref_mod(state: &AppState, job: &JobSnapshot) -> Result<String,
     }
     // The recipe the job ran: the full engine recipe (a SW-6056 payload's identity-preset subset
     // reads back as that preset).
-    let recipe = recipe_from_value(payload.get("recipe"))
-        .map_err(|error| ApiError::internal(format!("ref_mod_create {}", error.message)))?;
-    let result = &job.result;
+    let recipe = recipe_from_value(recipe)
+        .map_err(|error| ApiError::internal(format!("RefMod creation {}", error.message)))?;
     let mut provenance = result
         .get("provenance")
         .and_then(Value::as_object)

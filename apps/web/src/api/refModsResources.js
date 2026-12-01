@@ -55,6 +55,11 @@ export const refModsApi = {
     apiFetch(`/api/v1/projects/${encodeURIComponent(projectId)}/ref-mods/preview`, token, options),
   createJob: (projectId, token, options = {}) =>
     apiFetch(`/api/v1/projects/${encodeURIComponent(projectId)}/ref-mods/jobs`, token, options),
+  // SW-6061: one RefMod per training dataset — per-item plans, and one batch job.
+  batchPreview: (projectId, token, options = {}) =>
+    apiFetch(`/api/v1/projects/${encodeURIComponent(projectId)}/ref-mods/batch/preview`, token, options),
+  createBatchJob: (projectId, token, options = {}) =>
+    apiFetch(`/api/v1/projects/${encodeURIComponent(projectId)}/ref-mods/batch/jobs`, token, options),
   options: (token, options = {}) => apiFetch(`/api/v1/ref-mod-options`, token, options),
   presets: (token, options = {}) => apiFetch(`/api/v1/ref-mod-presets`, token, options),
   preset: (presetId, token, options = {}) =>

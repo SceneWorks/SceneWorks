@@ -1,0 +1,1056 @@
+//! SW-6061 — `ref_mod_batch_create` end to end with a fake RefMod engine and a stub API.
+//!
+//! `run_ref_mod_batch_job_with` is the production body: payload contract, per-dataset resolve →
+//! probe → plan → fingerprint, decode, the extraction thread with its extractor session, atomic
+//! publication, per-item records and recovery from an earlier attempt all run for real. Only the
+//! engine (which counts the extractor sessions it opens and releases) and the API (which stores the
+//! records and keeps a catalog of what it registered) are stand-ins. No model runs.
+
+use super::*;
+use axum::extract::{Path as AxumPath, Query, State};
+use axum::response::{IntoResponse, Response};
+use axum::routing::{get, post};
+use axum::{Json, Router};
+use sceneworks_core::project_store::ProjectStore;
+use sceneworks_core::refmod::{
+    RefModArtifactFacts, RefModEngineError, RefModExtraction, RefModKind, RefModRecipe,
+};
+use std::collections::BTreeMap;
+use std::sync::Mutex;
+use std::time::{Duration, Instant};
+
+// ---- the fake engine ----------------------------------------------------------------------------
+
+/// What one extraction does.
+#[derive(Clone, Copy, PartialEq, Debug)]
+enum Behavior {
+    Succeed,
+    Fail,
+    Panic,
+    /// Spin until the cancel flag trips, then report `Canceled` (bounded by a timeout).
+    WaitForCancel,
+}
+
+#[derive(Default)]
+struct Lifecycle {
+    opened: AtomicUsize,
+    released: AtomicUsize,
+    extractions: AtomicUsize,
+}
+
+struct FakeEngine {
+    /// Behaviors by extraction order; past the end every extraction succeeds.
+    script: Mutex<Vec<Behavior>>,
+    lifecycle: Arc<Lifecycle>,
+    /// Every request extracted, in order.
+    seen: Mutex<Vec<RefModExtractRequest>>,
+}
+
+impl FakeEngine {
+    fn new(script: &[Behavior]) -> Arc<Self> {
+        Arc::new(Self {
+            script: Mutex::new(script.iter().rev().copied().collect()),
+            lifecycle: Arc::default(),
+            seen: Mutex::default(),
+        })
+    }
+
+    fn opened(&self) -> usize {
+        self.lifecycle.opened.load(Ordering::SeqCst)
+    }
+
+    fn released(&self) -> usize {
+        self.lifecycle.released.load(Ordering::SeqCst)
+    }
+
+    fn extractions(&self) -> usize {
+        self.lifecycle.extractions.load(Ordering::SeqCst)
+    }
+}
+
+fn facts() -> RefModArtifactFacts {
+    RefModArtifactFacts {
+        kind: RefModKind::Image,
+        latent_t: 1,
+        latent_h: 2,
+        latent_w: 2,
+        token_count: 1,
+        mode: "encode".to_owned(),
+        concept_type: "identity".to_owned(),
+        name: "fixture".to_owned(),
+        extraction: None,
+    }
+}
+
+/// A session that counts its release.
+struct FakeSession<'a> {
+    engine: &'a FakeEngine,
+}
+
+impl Drop for FakeSession<'_> {
+    fn drop(&mut self) {
+        self.engine
+            .lifecycle
+            .released
+            .fetch_add(1, Ordering::SeqCst);
+    }
+}
+
+impl RefModExtractSession for FakeSession<'_> {
+    fn extract(
+        &mut self,
+        request: &RefModExtractRequest,
+        _media: RefModDecodedMedia,
+        hooks: &RefModExtractHooks<'_>,
+    ) -> Result<RefModExtraction, RefModEngineError> {
+        self.engine
+            .lifecycle
+            .extractions
+            .fetch_add(1, Ordering::SeqCst);
+        self.engine.seen.lock().unwrap().push(request.clone());
+        (hooks.progress)(0.5, "Encoding");
+        let behavior = self
+            .engine
+            .script
+            .lock()
+            .unwrap()
+            .pop()
+            .unwrap_or(Behavior::Succeed);
+        match behavior {
+            Behavior::Succeed => Ok(RefModExtraction {
+                // Distinct bytes per RefMod, so digests tell the artifacts apart.
+                artifact: format!("RMOD-{}-{}", request.recipe.name, request.sources[0].sha256)
+                    .into_bytes(),
+                facts: facts(),
+            }),
+            Behavior::Fail => Err(RefModEngineError::Extraction(
+                "the device ran out of memory".to_owned(),
+            )),
+            Behavior::Panic => panic!("extractor bug"),
+            Behavior::WaitForCancel => {
+                let deadline = Instant::now() + Duration::from_secs(30);
+                while !hooks.cancel.is_cancelled() {
+                    assert!(Instant::now() < deadline, "cancel never reached the engine");
+                    std::thread::sleep(Duration::from_millis(10));
+                }
+                Err(RefModEngineError::Canceled)
+            }
+        }
+    }
+}
+
+impl RefModEngine for FakeEngine {
+    fn ensure_available(&self) -> Result<(), RefModEngineError> {
+        Ok(())
+    }
+
+    fn validate_artifact(&self, bytes: &[u8]) -> Result<RefModArtifactFacts, RefModEngineError> {
+        if bytes.starts_with(b"RMOD") {
+            Ok(facts())
+        } else {
+            Err(RefModEngineError::InvalidArtifact(
+                "not a RefMod".to_owned(),
+            ))
+        }
+    }
+
+    fn extract(
+        &self,
+        _request: &RefModExtractRequest,
+        _media: RefModDecodedMedia,
+        _hooks: &RefModExtractHooks<'_>,
+    ) -> Result<RefModExtraction, RefModEngineError> {
+        unreachable!("a batch extracts through its session")
+    }
+
+    fn open_extract_session<'a>(
+        &'a self,
+        _key: &RefModSessionKey,
+    ) -> Result<Box<dyn RefModExtractSession + 'a>, RefModEngineError> {
+        self.lifecycle.opened.fetch_add(1, Ordering::SeqCst);
+        Ok(Box::new(FakeSession { engine: self }))
+    }
+}
+
+// ---- the stub API -------------------------------------------------------------------------------
+
+/// A fault the stub injects into the first `succeeded` record of one item.
+#[derive(Clone, Debug, PartialEq)]
+enum Fault {
+    /// The API dies before it registers or stores the record (the worker sees a 500).
+    BeforeRegistrar,
+    /// The API registers the RefMod, then dies before it stores the record (a 500).
+    AfterRegistrar,
+    /// The API refuses the record: the batch was canceled meanwhile (a 409).
+    Refuse,
+}
+
+#[derive(Default)]
+struct Stub {
+    /// Job snapshots the stub serves by id (earlier attempts); the running job is synthesized.
+    jobs: HashMap<String, Value>,
+    cancel: bool,
+    /// Request a cancel once this many `succeeded` records arrived.
+    cancel_after_succeeded: Option<usize>,
+    succeeded_records: usize,
+    fault: Option<(String, Fault)>,
+    /// Per job: item id → (position, record).
+    records: HashMap<String, BTreeMap<String, (u64, Value)>>,
+    posts: Vec<Value>,
+    /// The catalog: RefMod id → (digest, how many times it was registered).
+    catalog: HashMap<String, (String, usize)>,
+}
+
+type Shared = Arc<Mutex<Stub>>;
+
+fn running_snapshot(job_id: &str, cancel: bool) -> Value {
+    let mut snapshot = crate::tests::job_snapshot_json(job_id, cancel);
+    snapshot["type"] = json!("ref_mod_batch_create");
+    snapshot
+}
+
+async fn job_route(State(stub): State<Shared>, AxumPath(job_id): AxumPath<String>) -> Response {
+    let stub = stub.lock().unwrap();
+    let snapshot = stub
+        .jobs
+        .get(&job_id)
+        .cloned()
+        .unwrap_or_else(|| running_snapshot(&job_id, stub.cancel));
+    Json(snapshot).into_response()
+}
+
+async fn progress_route(
+    State(stub): State<Shared>,
+    AxumPath(job_id): AxumPath<String>,
+    Json(body): Json<Value>,
+) -> Response {
+    let mut stub = stub.lock().unwrap();
+    stub.posts.push(body);
+    Json(running_snapshot(&job_id, stub.cancel)).into_response()
+}
+
+async fn append_route(
+    State(stub): State<Shared>,
+    AxumPath(job_id): AxumPath<String>,
+    Json(body): Json<Value>,
+) -> Response {
+    let mut stub = stub.lock().unwrap();
+    for write in body["items"].as_array().unwrap() {
+        let mut item = write["item"].clone();
+        let id = item["itemId"].as_str().unwrap().to_owned();
+        if item["status"] == "succeeded" {
+            let fault = match &stub.fault {
+                Some((target, fault)) if *target == id => Some(fault.clone()),
+                _ => None,
+            };
+            if fault.is_some() {
+                stub.fault = None;
+            }
+            if fault == Some(Fault::Refuse) {
+                return (
+                    axum::http::StatusCode::CONFLICT,
+                    Json(json!({"detail": "Job is already canceled"})),
+                )
+                    .into_response();
+            }
+            if fault == Some(Fault::BeforeRegistrar) {
+                return (
+                    axum::http::StatusCode::INTERNAL_SERVER_ERROR,
+                    Json(json!({"detail": "the API stopped"})),
+                )
+                    .into_response();
+            }
+            // The registrar: an idempotent upsert by RefMod id.
+            let sha = item["artifactSha256"].as_str().unwrap().to_owned();
+            let entry = stub.catalog.entry(id.clone()).or_insert((sha.clone(), 0));
+            entry.0 = sha;
+            entry.1 += 1;
+            if fault == Some(Fault::AfterRegistrar) {
+                return (
+                    axum::http::StatusCode::INTERNAL_SERVER_ERROR,
+                    Json(json!({"detail": "the API stopped"})),
+                )
+                    .into_response();
+            }
+            item["registered"] = json!(true);
+            stub.succeeded_records += 1;
+            if stub
+                .cancel_after_succeeded
+                .is_some_and(|count| stub.succeeded_records >= count)
+            {
+                stub.cancel = true;
+            }
+        }
+        let position = write["position"].as_u64().unwrap();
+        stub.records
+            .entry(job_id.clone())
+            .or_default()
+            .insert(id, (position, item));
+    }
+    let total = stub.records.get(&job_id).map_or(0, BTreeMap::len);
+    Json(json!({"total": total})).into_response()
+}
+
+async fn list_route(
+    State(stub): State<Shared>,
+    AxumPath(job_id): AxumPath<String>,
+    Query(_query): Query<HashMap<String, String>>,
+) -> Response {
+    let stub = stub.lock().unwrap();
+    let mut items: Vec<(u64, Value)> = stub
+        .records
+        .get(&job_id)
+        .map(|records| records.values().cloned().collect())
+        .unwrap_or_default();
+    items.sort_by_key(|(position, _)| *position);
+    let items: Vec<Value> = items.into_iter().map(|(_, item)| item).collect();
+    Json(json!({"items": items, "total": items.len(), "nextOffset": null})).into_response()
+}
+
+async fn heartbeat_route(AxumPath(worker_id): AxumPath<String>) -> Response {
+    Json(json!({
+        "id": worker_id, "gpuId": "cpu", "gpuName": null, "status": "busy",
+        "currentJobId": "job-batch", "capabilities": [], "loadedModels": [],
+        "registeredAt": "2026-12-01T00:00:00Z", "lastSeenAt": "2026-12-01T00:00:00Z"
+    }))
+    .into_response()
+}
+
+async fn spawn_stub(stub: Shared) -> String {
+    let app = Router::new()
+        .route("/api/v1/jobs/:job_id", get(job_route))
+        .route("/api/v1/jobs/:job_id/progress", post(progress_route))
+        .route(
+            "/api/v1/jobs/:job_id/result-items",
+            post(append_route).get(list_route),
+        )
+        .route(
+            "/api/v1/workers/:worker_id/heartbeat",
+            post(heartbeat_route),
+        )
+        .with_state(stub);
+    let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let address = listener.local_addr().unwrap();
+    tokio::spawn(async move {
+        axum::serve(listener, app).await.unwrap();
+    });
+    format!("http://{address}")
+}
+
+// ---- fixtures -----------------------------------------------------------------------------------
+
+struct Fixture {
+    data: tempfile::TempDir,
+    project_id: String,
+    /// `(dataset id, dataset name)` for Ada, Bea and Cy: one still each.
+    datasets: Vec<(String, String)>,
+}
+
+fn fixture() -> Fixture {
+    let data = tempfile::tempdir().unwrap();
+    let store = ProjectStore::new(data.path().to_path_buf(), "test");
+    let project = store.create_project("RefMod batch").unwrap();
+    let project_path = PathBuf::from(&project.path);
+    std::fs::create_dir_all(project_path.join("assets/images/batch")).unwrap();
+    let mut datasets = Vec::new();
+    for (index, name) in ["Ada", "Bea", "Cy"].into_iter().enumerate() {
+        let asset_id = format!("asset_{}", name.to_lowercase());
+        let rel = format!("assets/images/batch/{}.png", name.to_lowercase());
+        let shade = 40 * (index as u8 + 1);
+        image::RgbImage::from_pixel(8, 6, image::Rgb([shade, shade, shade]))
+            .save(project_path.join(&rel))
+            .unwrap();
+        store
+            .persist_generated_asset(
+                &project.id,
+                "job-src",
+                &asset_id,
+                &json!({
+                    "assetId": asset_id, "mediaPath": rel, "mimeType": "image/png",
+                    "width": 8, "height": 6, "displayName": format!("{name}.png"),
+                    "mode": "text_to_image", "createdAt": "2026-12-01T00:00:00Z",
+                    "model": "fixture", "adapter": "fixture", "prompt": "x", "loras": [],
+                }),
+            )
+            .unwrap();
+        let dataset = store
+            .create_training_dataset(
+                &project.id,
+                serde_json::from_value(json!({
+                    "name": format!("{name} set"),
+                    "items": [{"assetId": asset_id}],
+                }))
+                .unwrap(),
+            )
+            .unwrap();
+        datasets.push((dataset.id, name.to_owned()));
+    }
+    Fixture {
+        data,
+        project_id: project.id,
+        datasets,
+    }
+}
+
+fn ref_mod_id(name: &str) -> String {
+    format!("refmod_{}", name.to_lowercase())
+}
+
+/// A batch job over `datasets` (`(dataset id, RefMod name)`), optionally a retry of `source`.
+fn batch_job(
+    job_id: &str,
+    project_id: &str,
+    datasets: &[(String, String)],
+    source: Option<&str>,
+) -> JobSnapshot {
+    let mut snapshot = running_snapshot(job_id, false);
+    snapshot["sourceJobId"] = json!(source);
+    snapshot["projectId"] = json!(project_id);
+    let mut job: JobSnapshot = serde_json::from_value(snapshot).unwrap();
+    let items: Vec<Value> = datasets
+        .iter()
+        .map(|(dataset_id, name)| {
+            json!({
+                "refModId": ref_mod_id(name),
+                "datasetId": dataset_id,
+                "datasetName": format!("{name} set"),
+                "recipe": RefModRecipe::identity(name),
+            })
+        })
+        .collect();
+    job.payload = json!({
+        "projectId": project_id,
+        "scope": "global",
+        "model": "minimax_h3_ref",
+        "items": items,
+        "load": {},
+        "recipe": RefModRecipe::identity(""),
+        "vae": {"repo": "MiniMaxAI/MiniMax-H3", "revision": "939557dc319dd91227e30195a763f272ba7f8765"},
+    })
+    .as_object()
+    .unwrap()
+    .clone();
+    job
+}
+
+struct Run {
+    outcome: WorkerResult<()>,
+    stub: Shared,
+}
+
+impl Run {
+    fn records(&self, job_id: &str) -> Vec<Value> {
+        let stub = self.stub.lock().unwrap();
+        let mut records: Vec<(u64, Value)> = stub
+            .records
+            .get(job_id)
+            .map(|records| records.values().cloned().collect())
+            .unwrap_or_default();
+        records.sort_by_key(|(position, _)| *position);
+        records.into_iter().map(|(_, record)| record).collect()
+    }
+
+    fn statuses(&self, job_id: &str) -> Vec<String> {
+        self.records(job_id)
+            .iter()
+            .map(|record| record["status"].as_str().unwrap().to_owned())
+            .collect()
+    }
+
+    fn terminal(&self) -> Option<Value> {
+        self.stub
+            .lock()
+            .unwrap()
+            .posts
+            .iter()
+            .rev()
+            .find(|post| {
+                matches!(
+                    post["status"].as_str(),
+                    Some("completed" | "failed" | "canceled")
+                )
+            })
+            .cloned()
+    }
+
+    fn catalog(&self) -> HashMap<String, (String, usize)> {
+        self.stub.lock().unwrap().catalog.clone()
+    }
+}
+
+fn run_with(fixture: &Fixture, job: &JobSnapshot, engine: Arc<FakeEngine>, stub: Shared) -> Run {
+    let runtime = tokio::runtime::Builder::new_multi_thread()
+        .worker_threads(2)
+        .enable_all()
+        .build()
+        .unwrap();
+    let outcome = runtime.block_on(async {
+        let base_url = spawn_stub(stub.clone()).await;
+        let mut settings = crate::tests::test_settings("http://127.0.0.1:0".to_owned(), None);
+        settings.data_dir = fixture.data.path().to_path_buf();
+        settings.api_url = base_url;
+        let api = ApiClient::new(&settings);
+        run_ref_mod_batch_job_with(&api, &settings, job, engine, false).await
+    });
+    // Dropping the runtime waits for its blocking work: the batch's extraction thread (so the
+    // lifecycle counters are final) and any process-wide background inventory a heartbeat started,
+    // which must finish rather than be abandoned mid-scan.
+    drop(runtime);
+    Run { outcome, stub }
+}
+
+fn artifact(fixture: &Fixture, name: &str) -> PathBuf {
+    refmod_artifact_path(fixture.data.path(), &ref_mod_id(name)).unwrap()
+}
+
+/// The earlier attempt `job_id`, as the stub serves it to a retry: over (its status), with its
+/// records kept.
+fn finish_attempt(stub: &Shared, job: &JobSnapshot, status: &str) {
+    let mut snapshot = running_snapshot(&job.id, false);
+    snapshot["status"] = json!(status);
+    snapshot["sourceJobId"] = json!(job.source_job_id);
+    let mut stub = stub.lock().unwrap();
+    stub.jobs.insert(job.id.clone(), snapshot);
+    stub.cancel = false;
+    stub.cancel_after_succeeded = None;
+}
+
+// ---- AC1: one RefMod per dataset, per-item outcomes ---------------------------------------------
+
+#[test]
+fn a_batch_creates_one_registered_refmod_per_dataset_with_per_item_outcomes() {
+    let fixture = fixture();
+    // Ada and Cy succeed; Bea's extraction fails; a fourth item names a dataset that is gone.
+    let mut datasets = fixture.datasets.clone();
+    datasets.push(("dataset_missing".to_owned(), "Dee".to_owned()));
+    let job = batch_job("job-batch", &fixture.project_id, &datasets, None);
+    let engine = FakeEngine::new(&[Behavior::Succeed, Behavior::Fail, Behavior::Succeed]);
+    let run = run_with(&fixture, &job, engine.clone(), Shared::default());
+    run.outcome.as_ref().unwrap();
+
+    assert_eq!(
+        run.statuses("job-batch"),
+        ["succeeded", "failed", "succeeded", "failed"]
+    );
+    let records = run.records("job-batch");
+    // A succeeded item carries everything the registrar and the UI need.
+    let ada = &records[0];
+    assert_eq!(ada["refModId"], "refmod_ada");
+    assert_eq!(ada["datasetId"], fixture.datasets[0].0.as_str());
+    assert_eq!(ada["datasetName"], "Ada set");
+    assert_eq!(ada["name"], "Ada");
+    assert_eq!(ada["registered"], true);
+    assert_eq!(ada["progress"], 1.0);
+    assert_eq!(ada["recipe"]["name"], "Ada");
+    assert_eq!(ada["fingerprint"].as_str().unwrap().len(), 64);
+    assert_eq!(
+        ada["artifactSha256"],
+        sceneworks_core::hashing::sha256_file(&artifact(&fixture, "Ada")).unwrap()
+    );
+    assert_eq!(
+        ada["provenance"]["batchFingerprint"], ada["fingerprint"],
+        "the fingerprint rides the provenance"
+    );
+    assert_eq!(
+        ada["provenance"]["sources"][0]["origin"]["kind"],
+        "datasetItem"
+    );
+    // A failed item names why; the others still ran.
+    assert!(records[1]["error"]
+        .as_str()
+        .unwrap()
+        .contains("ran out of memory"));
+    assert!(records[3]["error"]
+        .as_str()
+        .unwrap()
+        .contains("dataset_missing"));
+    assert!(!artifact(&fixture, "Bea").exists());
+
+    // Each finished RefMod registered once, under its own id.
+    let catalog = run.catalog();
+    assert_eq!(catalog.len(), 2);
+    assert_eq!(catalog["refmod_ada"].1, 1);
+    assert_eq!(catalog["refmod_cy"].1, 1);
+
+    let terminal = run.terminal().expect("terminal post");
+    assert_eq!(terminal["status"], "completed");
+    assert_eq!(terminal["result"]["total"], 4);
+    assert_eq!(terminal["result"]["succeeded"], 2);
+    assert_eq!(terminal["result"]["failed"], 2);
+    assert_eq!(
+        terminal["result"]["refModIds"],
+        json!(["refmod_ada", "refmod_cy"])
+    );
+    assert_eq!(terminal["message"], "Created 2 RefMod(s); 2 failed.");
+}
+
+#[test]
+fn a_batch_where_every_item_fails_fails_with_each_reason() {
+    let fixture = fixture();
+    let job = batch_job(
+        "job-batch",
+        &fixture.project_id,
+        &fixture.datasets[..2],
+        None,
+    );
+    let engine = FakeEngine::new(&[Behavior::Fail, Behavior::Fail]);
+    let run = run_with(&fixture, &job, engine, Shared::default());
+    run.outcome.as_ref().unwrap();
+    assert_eq!(run.statuses("job-batch"), ["failed", "failed"]);
+    let terminal = run.terminal().unwrap();
+    assert_eq!(terminal["status"], "failed");
+    let error = terminal["error"].as_str().unwrap();
+    assert!(
+        error.contains("Ada: ") && error.contains("Bea: "),
+        "{error}"
+    );
+    assert!(run.catalog().is_empty());
+}
+
+// ---- AC3: one extractor for compatible items, released on every path ---------------------------
+
+#[test]
+fn compatible_items_share_one_extractor_and_completion_releases_it() {
+    let fixture = fixture();
+    let job = batch_job("job-batch", &fixture.project_id, &fixture.datasets, None);
+    let engine = FakeEngine::new(&[]);
+    let run = run_with(&fixture, &job, engine.clone(), Shared::default());
+    run.outcome.as_ref().unwrap();
+    assert_eq!(engine.extractions(), 3);
+    assert_eq!(engine.opened(), 1, "one load for three compatible items");
+    assert_eq!(engine.released(), 1, "completion releases it");
+    assert_eq!(
+        run.terminal().unwrap()["result"]["extractorSessions"],
+        json!({"opened": 1, "released": 1})
+    );
+}
+
+#[test]
+fn a_failed_or_panicked_item_releases_the_extractor_and_the_next_item_reloads() {
+    let fixture = fixture();
+    let job = batch_job("job-batch", &fixture.project_id, &fixture.datasets, None);
+    let engine = FakeEngine::new(&[Behavior::Fail, Behavior::Panic, Behavior::Succeed]);
+    let run = run_with(&fixture, &job, engine.clone(), Shared::default());
+    run.outcome.as_ref().unwrap();
+    assert_eq!(run.statuses("job-batch"), ["failed", "failed", "succeeded"]);
+    assert!(run.records("job-batch")[1]["error"]
+        .as_str()
+        .unwrap()
+        .contains("panicked"));
+    assert_eq!(engine.opened(), 3);
+    assert_eq!(engine.released(), 3);
+}
+
+#[test]
+fn an_incompatible_request_reopens_the_extractor() {
+    let fixture = fixture();
+    // Capture a real prepared request, then serve it under two backends.
+    let job = batch_job(
+        "job-batch",
+        &fixture.project_id,
+        &fixture.datasets[..1],
+        None,
+    );
+    let probe = FakeEngine::new(&[]);
+    run_with(&fixture, &job, probe.clone(), Shared::default())
+        .outcome
+        .unwrap();
+    let mlx = probe.seen.lock().unwrap()[0].clone();
+    let candle = RefModExtractRequest {
+        backend: "candle".to_owned(),
+        ..mlx.clone()
+    };
+    let engine = FakeEngine::new(&[]);
+    let runtime = tokio::runtime::Builder::new_multi_thread()
+        .worker_threads(2)
+        .enable_all()
+        .build()
+        .unwrap();
+    runtime.block_on(async {
+        let sessions = ExtractionSessions::start(engine.clone());
+        for (index, request) in [mlx.clone(), mlx.clone(), candle, mlx]
+            .into_iter()
+            .enumerate()
+        {
+            let published = sessions
+                .submit(
+                    request,
+                    RefModDecodedMedia {
+                        sources: Vec::new(),
+                        mask: None,
+                    },
+                    fixture.data.path().to_path_buf(),
+                    format!("refmod_session_{index}"),
+                    gen_core::CancelFlag::new(),
+                    Box::new(|_, _| {}),
+                )
+                .await
+                .unwrap();
+            published.unwrap();
+        }
+        let (opened, released) = sessions.finish().await;
+        assert_eq!((opened, released), (3, 3));
+    });
+    // mlx, mlx share one; candle needs its own; back to mlx needs another.
+    assert_eq!(engine.opened(), 3);
+    assert_eq!(engine.released(), 3);
+}
+
+// ---- AC2: cancellation keeps finished items ----------------------------------------------------
+
+#[test]
+fn a_cancel_between_items_keeps_finished_refmods_and_records_the_rest_canceled() {
+    let fixture = fixture();
+    let job = batch_job("job-batch", &fixture.project_id, &fixture.datasets, None);
+    let engine = FakeEngine::new(&[]);
+    let stub = Shared::default();
+    stub.lock().unwrap().cancel_after_succeeded = Some(1);
+    let run = run_with(&fixture, &job, engine.clone(), stub);
+    assert!(matches!(run.outcome, Err(WorkerError::Canceled(_))));
+    assert_eq!(
+        run.statuses("job-batch"),
+        ["succeeded", "canceled", "canceled"]
+    );
+    assert!(
+        artifact(&fixture, "Ada").is_file(),
+        "the finished RefMod stays"
+    );
+    assert!(!artifact(&fixture, "Bea").exists());
+    assert_eq!(run.catalog().len(), 1);
+    assert_eq!(run.terminal().unwrap()["status"], "canceled");
+    assert_eq!(
+        engine.opened(),
+        engine.released(),
+        "cancel releases the extractor"
+    );
+}
+
+#[test]
+fn a_cancel_during_an_extraction_stops_it_and_releases_the_extractor() {
+    let fixture = fixture();
+    let job = batch_job("job-batch", &fixture.project_id, &fixture.datasets, None);
+    let engine = FakeEngine::new(&[Behavior::Succeed, Behavior::WaitForCancel]);
+    let stub = Shared::default();
+    // The cancel arrives while Bea extracts, past the item-boundary check.
+    let canceler = {
+        let stub = stub.clone();
+        let engine = engine.clone();
+        std::thread::spawn(move || {
+            let deadline = Instant::now() + Duration::from_secs(30);
+            while engine.extractions() < 2 {
+                assert!(Instant::now() < deadline, "Bea never started");
+                std::thread::sleep(Duration::from_millis(10));
+            }
+            stub.lock().unwrap().cancel = true;
+        })
+    };
+    let run = run_with(&fixture, &job, engine.clone(), stub);
+    canceler.join().unwrap();
+    assert!(matches!(run.outcome, Err(WorkerError::Canceled(_))));
+    let statuses = run.statuses("job-batch");
+    assert_eq!(statuses[0], "succeeded");
+    // Bea and Cy never settled; the API reads them back canceled (`settle_batch_item_for_read`).
+    assert!(["running", "pending"].contains(&statuses[1].as_str()));
+    assert_eq!(statuses[2], "pending");
+    assert!(artifact(&fixture, "Ada").is_file());
+    assert!(!artifact(&fixture, "Bea").exists());
+    assert_eq!(run.terminal().unwrap()["status"], "canceled");
+    assert_eq!(engine.opened(), 1);
+    assert_eq!(
+        engine.released(),
+        1,
+        "a canceled batch releases the extractor"
+    );
+}
+
+// ---- AC2: retry and restart recovery ------------------------------------------------------------
+
+#[test]
+fn a_retry_keeps_finished_items_and_extracts_only_the_rest() {
+    let fixture = fixture();
+    let first = batch_job("job-batch", &fixture.project_id, &fixture.datasets, None);
+    let stub = Shared::default();
+    // Attempt 1: Ada and Bea finish, Cy fails.
+    let engine = FakeEngine::new(&[Behavior::Succeed, Behavior::Succeed, Behavior::Fail]);
+    let run = run_with(&fixture, &first, engine, stub.clone());
+    run.outcome.as_ref().unwrap();
+    let ada_sha = run.records("job-batch")[0]["artifactSha256"].clone();
+    finish_attempt(&stub, &first, "completed");
+
+    // Attempt 2 (the retry replays the payload): only Cy is extracted.
+    let retry = batch_job(
+        "job-batch-2",
+        &fixture.project_id,
+        &fixture.datasets,
+        Some("job-batch"),
+    );
+    let engine = FakeEngine::new(&[]);
+    let run = run_with(&fixture, &retry, engine.clone(), stub);
+    run.outcome.as_ref().unwrap();
+    assert_eq!(engine.extractions(), 1);
+    assert_eq!(engine.seen.lock().unwrap()[0].recipe.name, "Cy");
+    assert_eq!(
+        run.statuses("job-batch-2"),
+        ["succeeded", "succeeded", "succeeded"]
+    );
+    let records = run.records("job-batch-2");
+    assert_eq!(records[0]["reused"], true);
+    assert_eq!(records[0]["artifactSha256"], ada_sha);
+    assert_eq!(records[1]["reused"], true);
+    assert!(records[2].get("reused").is_none());
+    // Every RefMod is catalogued once by id; a kept item is re-registered in place.
+    let catalog = run.catalog();
+    assert_eq!(catalog.len(), 3);
+    assert_eq!(catalog["refmod_ada"].1, 2);
+    assert_eq!(catalog["refmod_cy"].1, 1);
+    assert_eq!(run.terminal().unwrap()["result"]["reused"], 2);
+}
+
+#[test]
+fn a_worker_lost_mid_batch_resumes_unfinished_items_on_retry() {
+    let fixture = fixture();
+    let first = batch_job("job-batch", &fixture.project_id, &fixture.datasets, None);
+    let stub = Shared::default();
+    // Attempt 1 stops mid-batch with Ada finished: the cancel stands in for the worker going away
+    // (the API reads unsettled items of an interrupted batch back as interrupted).
+    stub.lock().unwrap().cancel_after_succeeded = Some(1);
+    let run = run_with(&fixture, &first, FakeEngine::new(&[]), stub.clone());
+    assert!(run.outcome.is_err());
+    finish_attempt(&stub, &first, "interrupted");
+
+    let retry = batch_job(
+        "job-batch-2",
+        &fixture.project_id,
+        &fixture.datasets,
+        Some("job-batch"),
+    );
+    let engine = FakeEngine::new(&[]);
+    let run = run_with(&fixture, &retry, engine.clone(), stub);
+    run.outcome.as_ref().unwrap();
+    let names: Vec<String> = engine
+        .seen
+        .lock()
+        .unwrap()
+        .iter()
+        .map(|request| request.recipe.name.clone())
+        .collect();
+    assert_eq!(names, ["Bea", "Cy"], "only the unfinished items run");
+    assert_eq!(run.catalog().len(), 3);
+}
+
+#[test]
+fn a_changed_dataset_is_extracted_again_and_unchanged_ones_are_kept() {
+    let fixture = fixture();
+    let first = batch_job(
+        "job-batch",
+        &fixture.project_id,
+        &fixture.datasets[..2],
+        None,
+    );
+    let stub = Shared::default();
+    let run = run_with(&fixture, &first, FakeEngine::new(&[]), stub.clone());
+    run.outcome.as_ref().unwrap();
+    let before = run.records("job-batch");
+    finish_attempt(&stub, &first, "completed");
+
+    // Bea's dataset image is edited after the first attempt.
+    let store = ProjectStore::new(fixture.data.path().to_path_buf(), "test");
+    let files = store
+        .training_dataset_item_files(&fixture.project_id, &fixture.datasets[1].0)
+        .unwrap();
+    let path = files[0].path.clone().unwrap();
+    image::RgbImage::from_pixel(8, 6, image::Rgb([250, 10, 10]))
+        .save(&path)
+        .unwrap();
+
+    let retry = batch_job(
+        "job-batch-2",
+        &fixture.project_id,
+        &fixture.datasets[..2],
+        Some("job-batch"),
+    );
+    let engine = FakeEngine::new(&[]);
+    let run = run_with(&fixture, &retry, engine.clone(), stub);
+    run.outcome.as_ref().unwrap();
+    let after = run.records("job-batch-2");
+    assert_eq!(
+        engine.extractions(),
+        1,
+        "only the changed dataset is re-extracted"
+    );
+    assert_eq!(engine.seen.lock().unwrap()[0].recipe.name, "Bea");
+    assert_eq!(after[0]["reused"], true);
+    assert_eq!(after[0]["fingerprint"], before[0]["fingerprint"]);
+    assert!(after[1].get("reused").is_none());
+    assert_ne!(after[1]["fingerprint"], before[1]["fingerprint"]);
+    assert_ne!(after[1]["artifactSha256"], before[1]["artifactSha256"]);
+    // Republished in place under the same id.
+    assert_eq!(
+        after[1]["artifactSha256"],
+        sceneworks_core::hashing::sha256_file(&artifact(&fixture, "Bea")).unwrap()
+    );
+    assert_eq!(run.catalog().len(), 2);
+}
+
+#[test]
+fn a_tampered_artifact_is_not_kept() {
+    let fixture = fixture();
+    let first = batch_job(
+        "job-batch",
+        &fixture.project_id,
+        &fixture.datasets[..1],
+        None,
+    );
+    let stub = Shared::default();
+    run_with(&fixture, &first, FakeEngine::new(&[]), stub.clone())
+        .outcome
+        .unwrap();
+    finish_attempt(&stub, &first, "completed");
+    std::fs::write(artifact(&fixture, "Ada"), b"RMOD-tampered").unwrap();
+    let retry = batch_job(
+        "job-batch-2",
+        &fixture.project_id,
+        &fixture.datasets[..1],
+        Some("job-batch"),
+    );
+    let engine = FakeEngine::new(&[]);
+    let run = run_with(&fixture, &retry, engine.clone(), stub);
+    run.outcome.as_ref().unwrap();
+    assert_eq!(engine.extractions(), 1);
+    assert_ne!(
+        std::fs::read(artifact(&fixture, "Ada")).unwrap(),
+        b"RMOD-tampered"
+    );
+}
+
+// ---- AC2: duplicate-publication fault injection ------------------------------------------------
+
+fn faulted_then_retried(fault: Fault) -> (Fixture, Run, Arc<FakeEngine>) {
+    let fixture = fixture();
+    let first = batch_job(
+        "job-batch",
+        &fixture.project_id,
+        &fixture.datasets[..2],
+        None,
+    );
+    let stub = Shared::default();
+    stub.lock().unwrap().fault = Some(("refmod_bea".to_owned(), fault));
+    let run = run_with(&fixture, &first, FakeEngine::new(&[]), stub.clone());
+    assert!(run.outcome.is_err(), "the API failure stops the attempt");
+    finish_attempt(&stub, &first, "failed");
+    let retry = batch_job(
+        "job-batch-2",
+        &fixture.project_id,
+        &fixture.datasets[..2],
+        Some("job-batch"),
+    );
+    let engine = FakeEngine::new(&[]);
+    let run = run_with(&fixture, &retry, engine.clone(), stub);
+    run.outcome.as_ref().unwrap();
+    (fixture, run, engine)
+}
+
+#[test]
+fn a_crash_after_publish_before_the_registrar_republishes_without_a_duplicate() {
+    let (fixture, run, engine) = faulted_then_retried(Fault::BeforeRegistrar);
+    // Bea's artifact was published but never recorded: the retry extracts it again in place.
+    assert_eq!(engine.extractions(), 1);
+    let catalog = run.catalog();
+    assert_eq!(catalog.len(), 2);
+    assert_eq!(catalog["refmod_bea"].1, 1, "registered exactly once");
+    assert_eq!(
+        catalog["refmod_bea"].0,
+        sceneworks_core::hashing::sha256_file(&artifact(&fixture, "Bea")).unwrap()
+    );
+    assert_eq!(run.statuses("job-batch-2"), ["succeeded", "succeeded"]);
+}
+
+#[test]
+fn a_crash_after_the_registrar_before_the_record_re_registers_in_place() {
+    let (fixture, run, _engine) = faulted_then_retried(Fault::AfterRegistrar);
+    let catalog = run.catalog();
+    // Registered by the first attempt and again by the retry: one entry, upserted by id.
+    assert_eq!(catalog.len(), 2);
+    assert_eq!(catalog["refmod_bea"].1, 2);
+    assert_eq!(
+        catalog["refmod_bea"].0,
+        sceneworks_core::hashing::sha256_file(&artifact(&fixture, "Bea")).unwrap()
+    );
+}
+
+#[test]
+fn a_refused_record_removes_the_artifact_nothing_will_register() {
+    let fixture = fixture();
+    let job = batch_job(
+        "job-batch",
+        &fixture.project_id,
+        &fixture.datasets[..2],
+        None,
+    );
+    let stub = Shared::default();
+    stub.lock().unwrap().fault = Some(("refmod_bea".to_owned(), Fault::Refuse));
+    let engine = FakeEngine::new(&[]);
+    let run = run_with(&fixture, &job, engine.clone(), stub);
+    assert!(matches!(
+        run.outcome,
+        Err(WorkerError::Api { status, .. }) if status == axum::http::StatusCode::CONFLICT
+    ));
+    assert!(
+        artifact(&fixture, "Ada").is_file(),
+        "the registered RefMod stays"
+    );
+    assert!(
+        !artifact(&fixture, "Bea").exists(),
+        "the refused one is removed"
+    );
+    assert_eq!(
+        engine.opened(),
+        engine.released(),
+        "an early return releases the extractor"
+    );
+}
+
+// ---- payload contract ---------------------------------------------------------------------------
+
+#[test]
+fn a_malformed_batch_payload_is_refused_before_anything_runs() {
+    let fixture = fixture();
+    let mut job = batch_job(
+        "job-batch",
+        &fixture.project_id,
+        &fixture.datasets[..2],
+        None,
+    );
+    let mut repeated = job.payload["items"].clone();
+    repeated[1]["datasetId"] = repeated[0]["datasetId"].clone();
+    job.payload.insert("items".to_owned(), repeated);
+    let error = parse_ref_mod_batch_job(&job).unwrap_err();
+    assert!(error.to_string().contains("more than once"), "{error}");
+
+    let mut job = batch_job(
+        "job-batch",
+        &fixture.project_id,
+        &fixture.datasets[..1],
+        None,
+    );
+    job.payload.insert(
+        "mask".to_owned(),
+        json!({"kind": "perSource", "assetIds": ["asset_ada"]}),
+    );
+    assert!(parse_ref_mod_batch_job(&job)
+        .unwrap_err()
+        .to_string()
+        .contains("perSource"));
+
+    let mut job = batch_job(
+        "job-batch",
+        &fixture.project_id,
+        &fixture.datasets[..1],
+        None,
+    );
+    job.payload.remove("vae");
+    assert!(parse_ref_mod_batch_job(&job)
+        .unwrap_err()
+        .to_string()
+        .contains("vae"));
+}

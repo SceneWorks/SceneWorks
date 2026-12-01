@@ -1,0 +1,393 @@
+//! Batch RefMod creation (SW-6061): preview and queue one `ref_mod_batch_create` job that builds one
+//! RefMod per selected training dataset, and register each item as the worker records it.
+//!
+//! Every item is planned exactly as a single creation plans a one-dataset request
+//! ([`super::plan_ref_mod`]), under the shared recipe with the item's own name (the dataset's name
+//! unless one is given). Preview reports each item's plan or refusal; submission refuses the whole
+//! batch while any item is refused, so nothing is queued that a worker would reject. Each item's
+//! RefMod id is minted here and rides the payload, so a retry re-publishes the same RefMods.
+//!
+//! The worker records every item's state in the job's per-item results. A `succeeded` record is
+//! registered in the catalog *before* it is stored (the same digest-verified, idempotent upsert a
+//! single creation's completion runs), so a finished RefMod is catalogued the moment it is
+//! recorded and stays catalogued whatever happens to the rest of the batch.
+
+use super::*;
+use sceneworks_core::refmod::{
+    settle_batch_item_for_read, validate_refmod_batch_shape, RefModBatchItemStatus,
+    REFMOD_BATCH_MAX_ITEMS,
+};
+
+/// `POST /api/v1/projects/:project_id/ref-mods/batch/{preview,jobs}` body: the datasets (each with
+/// an optional RefMod name), and the mask, load caps, recipe, GPU and library every item shares.
+#[derive(Debug, Deserialize)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub(crate) struct RefModBatchBody {
+    pub items: Vec<RefModBatchItemBody>,
+    #[serde(default)]
+    pub mask: Option<RefModMaskSpec>,
+    #[serde(default)]
+    pub load: Option<RefModFolderOptions>,
+    /// The shared recipe; its `name` is ignored (each item is named on its own).
+    #[serde(default)]
+    pub recipe: Option<Value>,
+    #[serde(default = "default_requested_gpu")]
+    pub requested_gpu: String,
+    #[serde(default)]
+    pub scope: Option<String>,
+}
+
+#[derive(Debug, Deserialize)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub(crate) struct RefModBatchItemBody {
+    pub dataset_id: String,
+    /// The RefMod's name; the dataset's name when omitted or blank.
+    #[serde(default)]
+    pub name: Option<String>,
+}
+
+/// One planned item: its dataset, its effective recipe and its plan or refusal.
+struct PlannedItem {
+    dataset_id: String,
+    dataset_name: String,
+    recipe: RefModRecipe,
+    outcome: Result<RefModPreview, ApiError>,
+}
+
+impl PlannedItem {
+    fn to_wire(&self) -> Value {
+        let mut item = json!({
+            "datasetId": self.dataset_id,
+            "datasetName": self.dataset_name,
+            "name": self.recipe.name,
+        });
+        match &self.outcome {
+            Ok(preview) => {
+                item["status"] = json!("planned");
+                item["preview"] = json!(preview);
+            }
+            Err(error) => {
+                item["status"] = json!("refused");
+                item["error"] = json!(error.detail);
+            }
+        }
+        item
+    }
+}
+
+/// The shared recipe with the item's name, checked as a creation (`named`) or a preview checks it.
+fn item_recipe(shared: &RefModRecipe, name: &str, named: bool) -> Result<RefModRecipe, ApiError> {
+    let recipe = RefModRecipe {
+        name: name.to_owned(),
+        ..shared.clone()
+    };
+    if named {
+        normalize_recipe(&recipe).map_err(refmod_error)
+    } else {
+        preview_recipe(&recipe).map_err(refmod_error)
+    }
+}
+
+/// Plan every item of a batch. Shape errors (no datasets, too many, a repeated dataset, a
+/// per-source mask, an invalid shared recipe) refuse the request; an item's own problem (an
+/// unknown dataset, an unreadable or out-of-bound source, a missing subject mask, a bad name) is
+/// that item's refusal.
+async fn plan_batch(
+    state: &AppState,
+    project_id: &str,
+    body: &RefModBatchBody,
+    named: bool,
+) -> Result<Vec<PlannedItem>, ApiError> {
+    let dataset_ids: Vec<&str> = body
+        .items
+        .iter()
+        .map(|item| item.dataset_id.as_str())
+        .collect();
+    validate_refmod_batch_shape(&dataset_ids, body.mask.as_ref()).map_err(refmod_error)?;
+    let shared = recipe_from_value(body.recipe.as_ref())
+        .and_then(|recipe| {
+            preview_recipe(&RefModRecipe {
+                name: String::new(),
+                ..recipe
+            })
+        })
+        .map_err(refmod_error)?;
+    let load = body.load.unwrap_or_default();
+    let mut planned = Vec::with_capacity(body.items.len());
+    for item in &body.items {
+        let dataset = project_call(state.clone(), {
+            let project_id = project_id.to_owned();
+            let dataset_id = item.dataset_id.clone();
+            move |store| store.get_training_dataset(&project_id, &dataset_id)
+        })
+        .await;
+        let dataset_name = match &dataset {
+            Ok(dataset) => dataset.name.clone(),
+            Err(_) => item.dataset_id.clone(),
+        };
+        let name = item
+            .name
+            .as_deref()
+            .map(str::trim)
+            .filter(|name| !name.is_empty())
+            .unwrap_or(&dataset_name)
+            .to_owned();
+        let mut recipe = RefModRecipe {
+            name: name.clone(),
+            ..shared.clone()
+        };
+        let outcome = async {
+            dataset.map_err(|_| {
+                not_found(format!(
+                    "Training dataset {} was not found in this project",
+                    item.dataset_id
+                ))
+            })?;
+            recipe = item_recipe(&shared, &name, named)?;
+            let spec = RefModSourcesSpec {
+                inputs: vec![RefModInput::Dataset {
+                    dataset_id: item.dataset_id.clone(),
+                }],
+                mask: body.mask.clone(),
+                load,
+            };
+            // A preview without a name plans under a placeholder, as the single preview does.
+            let planned_recipe = RefModRecipe {
+                name: if recipe.name.is_empty() {
+                    "preview".to_owned()
+                } else {
+                    recipe.name.clone()
+                },
+                ..recipe.clone()
+            };
+            plan_ref_mod(state, project_id, &spec, &planned_recipe).await
+        }
+        .await;
+        planned.push(PlannedItem {
+            dataset_id: item.dataset_id.clone(),
+            dataset_name,
+            recipe,
+            outcome,
+        });
+    }
+    Ok(planned)
+}
+
+/// `POST /api/v1/projects/:project_id/ref-mods/batch/preview`: each dataset's plan (the same
+/// preview a single creation shows) or its refusal. Nothing is encoded and no model loads.
+pub(crate) async fn preview_ref_mod_batch(
+    State(state): State<AppState>,
+    Path(project_id): Path<String>,
+    ApiJson(request): ApiJson<RefModBatchBody>,
+) -> Result<Json<Value>, ApiError> {
+    let planned = plan_batch(&state, &project_id, &request, false).await?;
+    let refused = planned.iter().filter(|item| item.outcome.is_err()).count();
+    Ok(Json(json!({
+        "items": planned.iter().map(PlannedItem::to_wire).collect::<Vec<_>>(),
+        "planned": planned.len() - refused,
+        "refused": refused,
+        "maxItems": REFMOD_BATCH_MAX_ITEMS,
+    })))
+}
+
+/// `POST /api/v1/projects/:project_id/ref-mods/batch/jobs`: queue one `ref_mod_batch_create` job.
+/// Every item must plan; a refused item refuses the batch (naming each dataset and why), so a
+/// worker never receives an item the preview would refuse.
+pub(crate) async fn create_ref_mod_batch_job(
+    State(state): State<AppState>,
+    Path(project_id): Path<String>,
+    ApiJson(request): ApiJson<RefModBatchBody>,
+) -> Result<(StatusCode, Json<JobSnapshot>), ApiError> {
+    ensure_refmod_engine_available(&state)?;
+    let planned = plan_batch(&state, &project_id, &request, true).await?;
+    let refusals: Vec<String> = planned
+        .iter()
+        .filter_map(|item| {
+            item.outcome
+                .as_ref()
+                .err()
+                .map(|error| format!("{}: {}", item.dataset_name, error.detail))
+        })
+        .collect();
+    if !refusals.is_empty() {
+        return Err(ApiError::bad_request(format!(
+            "{} of {} datasets cannot be made into a RefMod — {}",
+            refusals.len(),
+            planned.len(),
+            refusals.join("; ")
+        )));
+    }
+    let model_entry = crate::models::resolve_model_manifest_entry(&state, REFMOD_MODEL_ID).await?;
+    let vae = refmod_vae_identity_from_manifest_entry(&model_entry).ok_or_else(|| {
+        ApiError::service_unavailable(
+            "refmod_vae_unavailable",
+            format!(
+                "The MiniMax-H3 video VAE is not declared in the model catalog ({REFMOD_MODEL_ID}); \
+                 RefMods cannot be created on this install"
+            ),
+        )
+    })?;
+    let library =
+        RefModLibrary::for_scope(&state, request.scope.as_deref(), Some(&project_id)).await?;
+    let shared = recipe_from_value(request.recipe.as_ref())
+        .and_then(|recipe| {
+            preview_recipe(&RefModRecipe {
+                name: String::new(),
+                ..recipe
+            })
+        })
+        .map_err(refmod_error)?;
+    let items: Vec<Value> = planned
+        .iter()
+        .map(|item| {
+            let preview = item.outcome.as_ref().ok();
+            json!({
+                "refModId": new_refmod_id(),
+                "datasetId": item.dataset_id,
+                "datasetName": item.dataset_name,
+                "recipe": item.recipe,
+                "plan": preview.map(|preview| json!({
+                    "estimatedTokens": preview.plan.estimated_tokens,
+                    "latentShape": preview.plan.latent_shape,
+                    "exact": preview.exact,
+                    "sources": preview.plan.sources.len(),
+                    "excluded": preview.plan.excluded,
+                    "skipped": preview.skipped,
+                    "warnings": preview.plan.warnings,
+                })),
+            })
+        })
+        .collect();
+    let mut payload = JsonObject::new();
+    payload.insert("projectId".to_owned(), json!(project_id));
+    payload.insert("scope".to_owned(), json!(library.scope.as_str()));
+    payload.insert("model".to_owned(), json!(REFMOD_MODEL_ID));
+    payload.insert("items".to_owned(), Value::Array(items));
+    if let Some(mask) = &request.mask {
+        payload.insert("mask".to_owned(), json!(mask));
+    }
+    payload.insert("load".to_owned(), json!(request.load.unwrap_or_default()));
+    payload.insert("recipe".to_owned(), json!(shared));
+    payload.insert("vae".to_owned(), json!(vae));
+    let job = create_generation_job(
+        state,
+        JobType::RefModBatchCreate,
+        Some(project_id),
+        None,
+        payload,
+        request.requested_gpu,
+    )
+    .await?;
+    Ok((StatusCode::CREATED, Json(public_job_snapshot(job))))
+}
+
+/// Result-items hook (`POST /api/v1/jobs/:job_id/result-items`): register every `succeeded` record
+/// a batch's owning worker appends, before it is stored. A record whose artifact does not verify
+/// is stored `failed` with the reason instead, and the reason is returned by RefMod id so the
+/// worker records it too. Records of any other job, or from a worker that does not own the batch
+/// (which the store refuses next), register nothing.
+pub(crate) async fn register_batch_result_items(
+    state: &AppState,
+    job_id: &str,
+    worker_id: Option<&str>,
+    writes: &mut [JobResultItemWrite],
+) -> Result<JsonObject, ApiError> {
+    let mut errors = JsonObject::new();
+    let job = match store_call(state.clone(), {
+        let job_id = job_id.to_owned();
+        move |store, _timeout| store.get_job(&job_id)
+    })
+    .await
+    {
+        Ok(job) => job,
+        // The store's own append reports a missing job.
+        Err(_) => return Ok(errors),
+    };
+    let owned = job.worker_id.is_some() && job.worker_id.as_deref() == worker_id;
+    if job.job_type != JobType::RefModBatchCreate
+        || !owned
+        || matches!(
+            job.status,
+            JobStatus::Completed | JobStatus::Failed | JobStatus::Canceled | JobStatus::Interrupted
+        )
+    {
+        return Ok(errors);
+    }
+    let library = job_refmod_library(state, &job).await?;
+    let items = job
+        .payload
+        .get("items")
+        .and_then(Value::as_array)
+        .cloned()
+        .unwrap_or_default();
+    for write in writes.iter_mut() {
+        if write.item.get("status").and_then(Value::as_str)
+            != Some(RefModBatchItemStatus::Succeeded.as_str())
+        {
+            continue;
+        }
+        let ref_mod_id = write
+            .item
+            .get("itemId")
+            .and_then(Value::as_str)
+            .unwrap_or_default()
+            .to_owned();
+        let queued = items
+            .iter()
+            .find(|item| item.get("refModId").and_then(Value::as_str) == Some(ref_mod_id.as_str()));
+        let registered = match queued {
+            None => Err(ApiError::bad_request(format!(
+                "{ref_mod_id} is not an item of this batch"
+            ))),
+            Some(queued) => {
+                register_ref_mod_artifact(
+                    state,
+                    &library,
+                    &job,
+                    &ref_mod_id,
+                    queued.get("recipe"),
+                    &write.item,
+                )
+                .await
+            }
+        };
+        match registered {
+            Ok(_) => {
+                write.item.insert("registered".to_owned(), json!(true));
+            }
+            Err(error) => {
+                tracing::error!(
+                    event = "refmod_batch_registration_failed",
+                    jobId = %job.id,
+                    refModId = %ref_mod_id,
+                    detail = %error.detail,
+                    "failed to register a RefMod of a batch"
+                );
+                let message = format!(
+                    "The RefMod was saved but could not be registered: {}",
+                    error.detail
+                );
+                write.item.insert(
+                    "status".to_owned(),
+                    json!(RefModBatchItemStatus::Failed.as_str()),
+                );
+                write.item.insert("registered".to_owned(), json!(false));
+                write.item.insert("error".to_owned(), json!(message));
+                errors.insert(ref_mod_id, json!(message));
+            }
+        }
+    }
+    Ok(errors)
+}
+
+/// Present a page of a batch's records for reading: an item that never settled in a batch that is
+/// over reads as canceled or interrupted (see `settle_batch_item_for_read`). Every other job's page
+/// is returned as stored.
+pub(crate) fn settle_batch_result_items(job: &JobSnapshot, page: &mut JobResultItemsPage) {
+    if job.job_type != JobType::RefModBatchCreate {
+        return;
+    }
+    for item in &mut page.items {
+        settle_batch_item_for_read(item, &job.status);
+    }
+}

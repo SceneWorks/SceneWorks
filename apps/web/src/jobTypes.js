@@ -30,6 +30,7 @@ export const GPU_REQUIRED_JOB_TYPES = new Set([
   "dataset_subject_mask",
   "face_likeness_compare",
   "ref_mod_create",
+  "ref_mod_batch_create",
 ]);
 
 // Utility job types that run on any worker (no GPU required).

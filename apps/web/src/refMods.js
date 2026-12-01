@@ -286,17 +286,97 @@ export function describeRefModResult(refMod) {
 }
 
 export function isRefModJob(job) {
-  return job?.type === "ref_mod_create";
+  return job?.type === "ref_mod_create" || job?.type === "ref_mod_batch_create";
 }
 
-// Changes whenever a RefMod creation or download-import job completes, so catalog views refetch
-// after registration.
+export function isRefModBatchJob(job) {
+  return job?.type === "ref_mod_batch_create";
+}
+
+// Changes whenever a RefMod creation or download-import job completes — or a batch ends any way
+// (a canceled or failed batch keeps the RefMods it finished) — so catalog views refetch after
+// registration.
 export function completedRefModJobsKey(jobs) {
   return (jobs ?? [])
-    .filter((job) => (isRefModJob(job) || job?.type === "ref_mod_import") && job.status === "completed")
+    .filter(
+      (job) =>
+        ((isRefModJob(job) || job?.type === "ref_mod_import") && job.status === "completed") ||
+        (isRefModBatchJob(job) && ["failed", "canceled", "interrupted"].includes(job.status)),
+    )
     .map((job) => job.id)
     .sort()
     .join(",");
+}
+
+// ---- batch creation (SW-6061) -----------------------------------------------------------------
+
+export const REFMOD_BATCH_MAX_ITEMS = 64;
+
+// The batch request shared by preview and submission: the selected datasets (each with its own
+// name, the dataset's when blank), and the mask, load caps, recipe and library every item shares.
+// A per-source mask cannot apply across datasets, so it is never sent.
+export function batchBody({ items, mask, load, draft, scope }) {
+  const body = {
+    items: (items ?? []).map(({ datasetId, name }) => {
+      const item = { datasetId };
+      if (name?.trim()) item.name = name.trim();
+      return item;
+    }),
+    load: loadForApi(load),
+    recipe: { ...recipeForApi(draft), name: "" },
+  };
+  const apiMask = mask?.kind === "perSource" ? undefined : maskForApi(mask);
+  if (apiMask) body.mask = apiMask;
+  if (scope === "project") body.scope = "project";
+  return body;
+}
+
+// The batch preview request: names, description and tags cannot change a plan.
+export function batchPreviewBody({ items, mask, load, draft }) {
+  return batchBody({
+    items: (items ?? []).map(({ datasetId }) => ({ datasetId })),
+    mask,
+    load,
+    draft: { ...draft, description: "", tags: "" },
+  });
+}
+
+// What a batch can run: every item must plan.
+export function batchPreviewError(preview) {
+  const refused = (preview?.items ?? []).filter((item) => item.status === "refused");
+  if (!refused.length) return "";
+  return `${refused.length} dataset${refused.length === 1 ? "" : "s"} cannot be made into a RefMod — remove ${
+    refused.length === 1 ? "it" : "them"
+  } to continue.`;
+}
+
+const BATCH_ITEM_LABELS = {
+  pending: "Waiting",
+  running: "Running",
+  succeeded: "Created",
+  failed: "Failed",
+  canceled: "Canceled",
+  interrupted: "Interrupted",
+};
+
+export function describeBatchItemStatus(item) {
+  const label = BATCH_ITEM_LABELS[item?.status] ?? item?.status ?? "Waiting";
+  if (item?.status === "running" && Number.isFinite(item.progress)) {
+    return `${label} · ${Math.round(item.progress * 100)}%`;
+  }
+  if (item?.status === "succeeded" && item.reused) return `${label} (kept from an earlier attempt)`;
+  return label;
+}
+
+// The counts a batch's item list shows in its header.
+export function batchItemCounts(items) {
+  const counts = { total: 0, succeeded: 0, failed: 0, running: 0, pending: 0, canceled: 0 };
+  for (const item of items ?? []) {
+    counts.total += 1;
+    if (item.status === "interrupted") counts.canceled += 1;
+    else if (item.status in counts) counts[item.status] += 1;
+  }
+  return counts;
 }
 
 // ---- portable RefMods (SW-6058) ---------------------------------------------------------------

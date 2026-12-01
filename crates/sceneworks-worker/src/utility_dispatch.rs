@@ -634,6 +634,11 @@ async fn dispatch_utility_job(
         JobType::RefModCreate => run_ref_mod_create_job(api, settings, job)
             .await
             .map_err(|error| ("RefMod creation failed.", error)),
+        // SW-6061: batch RefMod creation, one RefMod per training dataset; routed by the same
+        // `ref_mod_create` capability.
+        JobType::RefModBatchCreate => run_ref_mod_batch_job(api, settings, job)
+            .await
+            .map_err(|error| ("RefMod batch creation failed.", error)),
         JobType::ModelDownload => run_model_download_job(api, settings, http_client, job)
             .await
             .map_err(|error| ("Model download failed.", error)),

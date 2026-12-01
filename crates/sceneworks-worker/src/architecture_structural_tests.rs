@@ -273,6 +273,8 @@ fn capability_errors(contracts: &str, jobs_store: &str) -> Vec<String> {
         ("ControlTraining", "LoraTrain"),
         ("DatasetSubjectMask", "ImageSegment"),
         ("DatasetBatchDescribe", "PromptRefine"),
+        // SW-6061: a RefMod batch runs the `ref_mod_create` extraction per dataset.
+        ("RefModBatchCreate", "RefModCreate"),
     ] {
         let arm = matched.arms.iter().find(|arm| {
             let mut variants = BTreeSet::new();
@@ -303,6 +305,7 @@ fn capability_errors(contracts: &str, jobs_store: &str) -> Vec<String> {
             "ControlTraining",
             "DatasetSubjectMask",
             "DatasetBatchDescribe",
+            "RefModBatchCreate",
             "VectorGenerate",
         ]
         .contains(&job.as_str())
