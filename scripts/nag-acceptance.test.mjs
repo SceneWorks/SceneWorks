@@ -1,4 +1,5 @@
 import assert from "node:assert/strict";
+import { readFile } from "node:fs/promises";
 import test from "node:test";
 import { NAG_ROUTES, dispatchPagAcceptanceOptions, pagExitCode, resolvePagConfig } from "./pag-acceptance.mjs";
 import {
@@ -25,6 +26,19 @@ test("NAG suite selects all required distinct production routes without changing
   const cfg = resolvePagConfig({ PAG_ACCEPTANCE_SUITE: "nag-acceptance", PAG_ACCEPTANCE_BACKEND: "mlx", PAG_ACCEPTANCE_SOURCE_SHA: SHA, PAG_ACCEPTANCE_SOURCE_DIR: "/source", PAG_ACCEPTANCE_WORK: "/work" }, { platform: "darwin", home: "/home/test" });
   assert.equal(cfg.routes.length, 10);
   assert.equal(cfg.suite, "nag-acceptance");
+});
+
+test("Managed Windows NAG has a build log directory and a single confirmed evidence root", async () => {
+  const driver = await readFile(new URL("./pag-acceptance.mjs", import.meta.url), "utf8");
+  const build = driver.slice(driver.indexOf("async function buildRelease"), driver.indexOf("async function teardownChildren"));
+  assert.match(build, /CARGO_TARGET_DIR[\s\S]*await mkdir\(scratch, \{ recursive: true \}\);[\s\S]*runLogged\("cargo"/);
+
+  const workflow = await readFile(new URL("../.github/workflows/pag-acceptance.yml", import.meta.url), "utf8");
+  const cuda = workflow.split(/^  cuda:\r?$/m)[1];
+  assert.match(cuda, /\$env:RUNNER_TEMP = Join-Path \$env:PAG_ACCEPTANCE_WORK 'evidence'[\s\S]*windows_cuda_execution\.py/);
+  assert.match(cuda, /path: \|[\s\S]*env\.PAG_ACCEPTANCE_WORK \}\}\/evidence\/[\s\S]*inputs\.suite != 'nag-acceptance' && format\(/);
+  assert.match(cuda, /steps\.cuda-evidence\.outcome == 'success'[\s\S]*ARTIFACT_ID[\s\S]*ARTIFACT_DIGEST[\s\S]*DEV_HOST_WORK_UPLOADS_COMPLETE=true/);
+  assert.match(cuda, /name: Remove scratch directories\s+if: \$\{\{ always\(\) && inputs\.suite != 'nag-acceptance' \}\}/);
 });
 
 test("NAG completeness refuses a skipped promised route even when its family passed elsewhere", () => {

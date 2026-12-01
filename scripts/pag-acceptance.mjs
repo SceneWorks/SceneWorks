@@ -1110,6 +1110,7 @@ async function tailText(file, bytes = 64_000) {
 
 async function buildRelease(env, cfg, report) {
   const scratch = path.join(cfg.work, "scratch"), target = cfg.suite === "nag-acceptance" && env.CARGO_TARGET_DIR ? path.resolve(env.CARGO_TARGET_DIR) : path.join(scratch, "target"), evidence = path.join(cfg.work, "evidence");
+  await mkdir(scratch, { recursive: true });
   await mkdir(target, { recursive: true }); await mkdir(evidence, { recursive: true });
   const exe = process.platform === "win32" ? "sceneworks-rust-api.exe" : "sceneworks-rust-api";
   const args = [
