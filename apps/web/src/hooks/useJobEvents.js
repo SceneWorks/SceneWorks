@@ -84,8 +84,8 @@ export function useJobEvents({
     const appliedTerminalRevisionByJob = new Map();
     // Clear tombstones protect against a job publication delayed past its clear
     // event. Bound them to the reconnect's complete active set plus the same
-    // 200-row tail as visible terminal history instead of accumulating for the
-    // connection lifetime. Map insertion order is oldest -> newest, with the
+    // terminal-history cap as the visible queue instead of accumulating for
+    // the connection lifetime. Map insertion order is oldest -> newest, with the
     // clear event revision used to preserve post-snapshot-barrier clears during
     // authoritative replacement.
     const clearedJobRevisionById = new Map();

@@ -4,6 +4,7 @@
 // On-demand OS-credential bridge for the API sidecar on every desktop platform
 // and the MLX worker on macOS (sc-5891, sc-23730).
 mod cred_ipc;
+mod desktop_session;
 // First-run CUDA/onnxruntime redist downloader (Windows candle build): the heavy GPU
 // runtime DLLs are no longer bundled (NSIS ~2 GB limit) — they're fetched on first
 // run into %APPDATA%\SceneWorks\gpu-runtime and resolved from there.
@@ -70,9 +71,37 @@ fn main() {
     }
     sceneworks_core::observability::init_logging_with_file(&desktop_log_path);
 
+    // Acquire before orphan recovery: a second launch must never treat the
+    // first desktop's API and in-flight training workers as stale sidecars.
+    let desktop_session =
+        match desktop_session::DesktopSession::try_acquire(&setup::desktop_session_lock_path()) {
+            Ok(Some(session)) => session,
+            Ok(None) => {
+                tracing::info!(
+                    event = "desktop_already_running",
+                    desktop_pid = std::process::id(),
+                    "SceneWorks is already running; leaving its API and workers untouched"
+                );
+                return;
+            }
+            Err(error) => {
+                tracing::error!(
+                    event = "desktop_session_lock_failed",
+                    %error,
+                    "Cannot establish exclusive desktop ownership; refusing sidecar recovery"
+                );
+                return;
+            }
+        };
+    tracing::info!(
+        event = "desktop_session_started",
+        desktop_pid = std::process::id(),
+        "Acquired exclusive desktop runtime ownership"
+    );
+
     // Kill any sidecars orphaned by a prior crash/force-quit before spawning
     // fresh ones, so API processes don't accumulate and contend on jobs.db.
-    setup::reap_stale_sidecars();
+    setup::reap_stale_sidecars(&desktop_session);
 
     let app = tauri::Builder::default()
         .plugin(tauri_plugin_shell::init())
@@ -85,6 +114,7 @@ fn main() {
             Ok(())
         })
         .manage(setup::Managed::default())
+        .manage(desktop_session)
         .manage(update::UpdateState::default())
         .invoke_handler(tauri::generate_handler![
             update::get_update_status,
