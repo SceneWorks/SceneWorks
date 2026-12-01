@@ -1,0 +1,247 @@
+name: H3 RefMod terminal campaign (SW-6062)
+
+# Feature SW-F281's ONE terminal real-weight campaign: the app-level acceptance of MiniMax-H3
+# RefMods (AT1-AT4) on one backend per call, driven through the production API by
+# scripts/h3-refmod-terminal.mjs over the case plan in scripts/h3-refmod-terminal-plan.mjs.
+# No pull_request/push/schedule trigger: real models never belong to ordinary CI.
+#
+# Called from the already registered server-candle-linux.yml dispatcher at the SAME caller ref
+# (operations h3-refmod-mlx, h3-refmod-cuda, h3-refmod-comfy), so this file need not exist on main.
+#
+# PERSONAL MEDIA. The identity images are the operator's personal photos and this repository is
+# PUBLIC. Their location is NOT an input: each runner that may take a lane carries a private config
+# file (`asset_config`, default MLX `~/.sceneworks/refmod-acceptance.json`, Windows
+# `C:\sw-work\refmod-acceptance.json`: `{"asset_root", "selection"}`), read on the runner and
+# masked. The person keys are pseudonymized to subject_a/subject_b, every image is SHA-256 verified
+# against the selection manifest, and nothing derived from the images leaves the run directory. The
+# uploaded artifact is the JSON evidence directory only; the driver refuses to finish if any media,
+# tensor, real person key or the asset location is in it.
+on:
+  workflow_call:
+    inputs:
+      sceneworks_sha:
+        description: Exact SceneWorks commit (the permanent-pin commit; must equal the caller ref)
+        required: true
+        type: string
+      inference_sha:
+        description: Exact inference commit every pin in that checkout resolves
+        required: true
+        type: string
+      backend:
+        description: mlx | cuda
+        required: true
+        type: string
+      expected_runner:
+        description: 'MLX: any (either Mac, recorded) or nax-macos (pinned by its unique signing label); CUDA: the listener name'
+        required: true
+        type: string
+      asset_config:
+        description: Runner-local private asset config path (default per OS); never the asset location itself
+        required: false
+        type: string
+        default: ''
+      request:
+        description: 'Case-plan options JSON: {render, lora, turbo, community_license_acknowledged (default false), cuda_uuid (CUDA, required), preexisting_baseline, thresholds, comfy}'
+        required: false
+        type: string
+        default: '{}'
+      model_library:
+        description: The Hugging Face home holding MiniMaxAI/MiniMax-H3 (read only)
+        required: false
+        type: string
+        default: ''
+      work_root:
+        description: Runner-local work root (app state, media, renders, exports; never uploaded)
+        required: false
+        type: string
+        default: ''
+      phase:
+        description: preflight (metadata only) | campaign | comfy-reference
+        required: false
+        type: string
+        default: campaign
+      campaign_run_dir:
+        description: comfy-reference only - the campaign's run directory on this runner (receipt-campaign.json, captures.json, exchange/)
+        required: false
+        type: string
+        default: ''
+permissions:
+  contents: read
+concurrency:
+  group: h3-refmod-terminal-${{ github.run_id }}-${{ github.run_attempt }}
+  cancel-in-progress: false
+jobs:
+  terminal:
+    if: ${{ github.event_name == 'workflow_dispatch' && (inputs.backend == 'mlx' || inputs.backend == 'cuda') && (inputs.phase == 'preflight' || inputs.phase == 'campaign' || (inputs.phase == 'comfy-reference' && inputs.backend == 'cuda')) }}
+    # MLX: both Macs carry every rw-* label, so an `any` request takes either and records which ran;
+    # `nax-macos` adds that Mac's unique `signing` label. CUDA: each approved listener carries its
+    # own name as a label. The driver asserts RUNNER_NAME only where a unique label pinned it.
+    runs-on: ${{ inputs.backend == 'mlx' && fromJSON(inputs.expected_runner == 'nax-macos' && '["self-hosted","macOS","ARM64","real-weights","rw-mage","signing"]' || '["self-hosted","macOS","ARM64","real-weights","rw-mage"]') || fromJSON(format('["self-hosted","windows","cuda","real-weights","{0}"]', inputs.expected_runner)) }}
+    concurrency:
+      group: ${{ inputs.backend == 'cuda' && 'windows-candle-gpu-real-weights' || format('h3-refmod-mlx-{0}', inputs.expected_runner) }}
+      cancel-in-progress: false
+    timeout-minutes: 2880
+    env:
+      H3RM_BACKEND: ${{ inputs.backend }}
+      H3RM_SCENEWORKS_SHA: ${{ inputs.sceneworks_sha }}
+      H3RM_INFERENCE_SHA: ${{ inputs.inference_sha }}
+      H3RM_EXPECTED_RUNNER: ${{ inputs.expected_runner }}
+      H3RM_REQUEST: ${{ inputs.request }}
+      H3RM_PHASE_INPUT: ${{ inputs.phase }}
+      CUDA_COMPUTE_CAP: ${{ inputs.backend == 'cuda' && '120' || '' }}
+      CARGO_PROFILE_RELEASE_STRIP: none
+    defaults:
+      run:
+        shell: bash
+    steps:
+      - name: Select Git Bash
+        if: ${{ inputs.backend == 'cuda' }}
+        shell: cmd
+        run: |
+          if not exist "C:\Program Files\Git\bin\bash.exe" exit /b 1
+          echo C:\Program Files\Git\bin>>"%GITHUB_PATH%"
+      - name: Activate the MSVC host compiler for nvcc
+        if: ${{ inputs.backend == 'cuda' && inputs.phase != 'preflight' }}
+        shell: cmd
+        run: |
+          call "C:\Program Files (x86)\Microsoft Visual Studio\2022\BuildTools\VC\Auxiliary\Build\vcvars64.bat" || exit /b 1
+          set "NVCC_CCBIN=%VCToolsInstallDir%bin\Hostx64\x64"
+          if not exist "%NVCC_CCBIN%\cl.exe" exit /b 1
+          set "CARGO_TARGET_X86_64_PC_WINDOWS_MSVC_LINKER=%NVCC_CCBIN%\link.exe"
+          powershell -NoProfile -Command "foreach ($n in 'PATH','INCLUDE','LIB','LIBPATH','VCToolsInstallDir','VCINSTALLDIR','VCToolsVersion','WindowsSdkDir','WindowsSDKVersion','WindowsSdkBinPath','UCRTVersion','UniversalCRTSdkDir','VSCMD_ARG_TGT_ARCH','VSCMD_ARG_HOST_ARCH','NVCC_CCBIN','CARGO_TARGET_X86_64_PC_WINDOWS_MSVC_LINKER') { $v = [Environment]::GetEnvironmentVariable($n); if ($v) { ($n + '=' + $v) | Out-File -FilePath $env:GITHUB_ENV -Encoding utf8 -Append } }" || exit /b 1
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v5
+        with:
+          ref: ${{ inputs.sceneworks_sha }}
+          path: sceneworks
+          persist-credentials: false
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v5
+        with:
+          repository: SceneWorks/inference
+          ref: ${{ inputs.inference_sha }}
+          path: inference
+          sparse-checkout: |
+            scripts/ci/refmod_upstream_exchange.py
+          persist-credentials: false
+      - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
+        with:
+          node-version: "22"
+      - name: Resolve the runner-local roots and mask the private asset location
+        working-directory: sceneworks
+        env:
+          ASSET_CONFIG_INPUT: ${{ inputs.asset_config }}
+          WORK_INPUT: ${{ inputs.work_root }}
+          LIBRARY_INPUT: ${{ inputs.model_library }}
+          CAMPAIGN_DIR_INPUT: ${{ inputs.campaign_run_dir }}
+        run: |
+          set -euo pipefail
+          node --input-type=module <<'NODE'
+          import assert from "node:assert/strict";
+          import {appendFile, mkdir, stat} from "node:fs/promises";
+          import path from "node:path";
+          import {readAssetConfig} from "./scripts/h3-refmod-terminal.mjs";
+          const env = process.env, win = process.platform === "win32";
+          assert.equal(env.GITHUB_SHA, env.H3RM_SCENEWORKS_SHA, "dispatch the caller at the exact sceneworks_sha");
+          const home = (p) => p.startsWith("~/") ? path.join(env.HOME || env.USERPROFILE, p.slice(2)) : p;
+          const config = env.ASSET_CONFIG_INPUT || (win ? "C:\\sw-work\\refmod-acceptance.json" : "~/.sceneworks/refmod-acceptance.json");
+          // Fails clearly on a runner without the operator's private copy; prints no location.
+          const {assetRoot, selectionPath} = await readAssetConfig(config);
+          for (const value of [assetRoot, selectionPath]) console.log(`::add-mask::${value}`);
+          await stat(assetRoot).catch(() => { throw new Error(`the private asset root named by the config is missing on ${env.RUNNER_NAME}`); });
+          const library = home(env.LIBRARY_INPUT || (win ? "E:\\huggingface" : "/Volumes/Models/huggingface"));
+          const work = home(env.WORK_INPUT || (win ? "C:\\sw-work\\sw6062-refmod-run" : "~/sw6062-refmod-campaign"));
+          if (win) assert.ok(!/^e:/i.test(path.resolve(work)), "work_root must not be on the weights volume E:");
+          assert.ok(!path.resolve(work).startsWith(path.resolve(library)), "work_root must not be inside the model library");
+          const run = env.H3RM_PHASE_INPUT === "comfy-reference" ? home(env.CAMPAIGN_DIR_INPUT || "") : path.join(work, `${env.GITHUB_RUN_ID}-${env.GITHUB_RUN_ATTEMPT}`);
+          assert.ok(run, "comfy-reference needs campaign_run_dir");
+          if (env.H3RM_PHASE_INPUT === "comfy-reference") await stat(path.join(run, "captures.json")).catch(() => { throw new Error("campaign_run_dir holds no captures.json from a campaign on this runner"); });
+          else await mkdir(run, {recursive: true});
+          const evidence = path.join(env.RUNNER_TEMP, `h3-refmod-evidence-${env.GITHUB_RUN_ID}-${env.GITHUB_RUN_ATTEMPT}`);
+          await mkdir(evidence, {recursive: true});
+          await appendFile(env.GITHUB_ENV, `H3RM_ASSET_CONFIG=${config}\nH3RM_MODEL_LIBRARY=${library}\nH3RM_WORK=${run}\nH3RM_CAMPAIGN_DIR=${run}\nH3RM_EVIDENCE=${evidence}\nH3RM_INFERENCE_CHECKOUT=${path.join(env.GITHUB_WORKSPACE, "inference")}\n`);
+          console.log(JSON.stringify({runner: env.RUNNER_NAME, private_assets: "found (masked)"}));
+          NODE
+      # CUDA: bind the card by UUID (request.cuda_uuid), never by index, so the card in use for
+      # training is never taken. The product then sees exactly one device, `0`.
+      - name: Select the campaign CUDA card by UUID
+        if: ${{ inputs.backend == 'cuda' && inputs.phase != 'preflight' }}
+        run: |
+          set -euo pipefail
+          node --input-type=module <<'NODE'
+          import assert from "node:assert/strict";
+          import {execFileSync} from "node:child_process";
+          import {appendFile, writeFile} from "node:fs/promises";
+          import path from "node:path";
+          const env = process.env, uuid = JSON.parse(env.H3RM_REQUEST || "{}").cuda_uuid ?? "";
+          assert.match(uuid, /^GPU-[0-9a-fA-F]{8}(?:-[0-9a-fA-F]{4}){3}-[0-9a-fA-F]{12}$/, "request.cuda_uuid must name the campaign card");
+          const smi = path.join(env.SystemRoot || "C:\\Windows", "System32", "nvidia-smi.exe");
+          const rows = execFileSync(smi, ["--query-gpu=index,uuid,pci.bus_id,name,memory.total,memory.used", "--format=csv,noheader,nounits"], {encoding: "utf8"}).trim().split(/\r?\n/).map((l) => l.split(",").map((v) => v.trim()));
+          const card = rows.filter((r) => r[1] === uuid);
+          assert.equal(card.length, 1, "exactly one card must carry request.cuda_uuid");
+          await writeFile(path.join(env.H3RM_EVIDENCE, "cuda-selected-device.json"), JSON.stringify({index: card[0][0], uuid, pci_bus_id: card[0][2], name: card[0][3], memory_total_mib: card[0][4], memory_used_mib: card[0][5]}, null, 2));
+          await appendFile(env.GITHUB_ENV, `CUDA_DEVICE_ORDER=PCI_BUS_ID\nCUDA_VISIBLE_DEVICES=${uuid}\n`);
+          NODE
+      - name: Metadata-only preflight (identity, runner, pins, asset hashes, case plan, receipt schema)
+        working-directory: sceneworks
+        run: node scripts/h3-refmod-terminal.mjs preflight
+      # AT2's upstream leg re-saves the campaign's exports (derived from personal images, so they
+      # never leave the runner) through upstream core.py in a private CPU-only venv. TEST TOOLING
+      # ONLY: torch/safetensors come from a hash lock installed into RUNNER_TEMP, never a product dependency.
+      - name: Prepare the private CPU-only upstream exchange venv
+        if: ${{ inputs.phase == 'campaign' }}
+        working-directory: sceneworks
+        run: |
+          set -euo pipefail
+          if [ "$RUNNER_OS" = "macOS" ]; then base="$(node scripts/select-starvector-macos-python.mjs select /opt/homebrew/bin/python3.12 /usr/local/bin/python3.12)"; else base="$(command -v py) -3.12"; fi
+          $base -I -B -c "import sys; assert sys.version_info[:2] == (3, 12), sys.version"
+          venv="$RUNNER_TEMP/h3-refmod-upstream-$GITHUB_RUN_ID-$GITHUB_RUN_ATTEMPT"
+          $base -I -B -m venv "$venv"
+          py="$venv/bin/python"; [ -x "$py" ] || py="$venv/Scripts/python.exe"
+          "$py" -I -B -m pip install --isolated --no-cache-dir --only-binary=:all: --require-hashes -r scripts/ci/requirements/h3-refmod-upstream-py312.txt
+          "$py" -I -B -c "import torch, safetensors; assert not torch.cuda.is_available(), 'CPU-only torch required'; print(torch.__version__, safetensors.__version__)"
+          echo "H3RM_UPSTREAM_PYTHON=$py" >> "$GITHUB_ENV"
+      - name: Read the checked-out root Rust pin
+        if: ${{ inputs.phase != 'preflight' }}
+        working-directory: sceneworks
+        run: |
+          set -euo pipefail
+          pin="$(sed -nE 's/^channel *= *"([0-9]+\.[0-9]+\.[0-9]+)" *$/\1/p' rust-toolchain.toml)"
+          [ -n "$pin" ]
+          echo "RUSTUP_TOOLCHAIN=$pin" >> "$GITHUB_ENV"
+          rustup toolchain install "$pin" --profile minimal --no-self-update
+      - name: Fetch Release libmlx or use its source build
+        if: ${{ inputs.backend == 'mlx' && inputs.phase != 'preflight' }}
+        working-directory: sceneworks
+        run: |
+          set +e
+          scripts/fetch-prebuilt-mlx.sh --build-type Release --github-env
+          rc=$?
+          set -e
+          if [ "$rc" = 1 ]; then
+            echo "PMETAL_MLX_PREBUILT_DIR=" >> "$GITHUB_ENV"
+            echo "PMETAL_METALLIB_PATH=" >> "$GITHUB_ENV"
+          elif [ "$rc" != 0 ]; then
+            exit "$rc"
+          fi
+      - name: Run the campaign through the production API
+        if: ${{ inputs.phase != 'preflight' }}
+        working-directory: sceneworks
+        run: |
+          set -euo pipefail
+          # The MLX lane is a MacBook Pro: hold a no-sleep assertion for exactly this step.
+          if [ "${RUNNER_OS:-}" = "macOS" ]; then caffeinate -dimsu -w "$$" </dev/null >/dev/null 2>&1 & fi
+          node scripts/h3-refmod-terminal.mjs "$H3RM_PHASE_INPUT"
+      - name: Write the job summary
+        if: always()
+        run: |
+          f="$H3RM_EVIDENCE/summary.json"; [ -f "$f" ] || f="$H3RM_EVIDENCE/preflight.json"
+          { echo "### H3 RefMod terminal ($H3RM_BACKEND, $H3RM_PHASE_INPUT)"; echo '```json'; head -c 60000 "$f" 2>/dev/null || echo '{}'; echo; echo '```'; } >> "$GITHUB_STEP_SUMMARY"
+      # JSON evidence ONLY (pseudonymized ids, hashes, settings, gate verdicts, scores). The driver
+      # has already refused media, tensors, real person keys and the asset location in it.
+      - name: Retain the JSON evidence
+        if: always()
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: h3-refmod-${{ inputs.backend }}-${{ inputs.phase }}-${{ github.run_id }}-${{ github.run_attempt }}
+          path: ${{ runner.temp }}/h3-refmod-evidence-${{ github.run_id }}-${{ github.run_attempt }}/*.json
+          if-no-files-found: error
+          retention-days: 90
