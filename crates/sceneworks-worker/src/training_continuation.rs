@@ -391,11 +391,21 @@ mod tests {
             continued.output_dir = destination;
             continued.config.steps = total_steps;
             continued.config.resume = true;
-            recovery::validate_resume_request(&continued, "fixture-parent").unwrap();
+            // Native trainers supply a host budget; this fixture must not probe the CI host.
+            let resume_plan =
+                recovery::DataPlan::from_request_budget(&continued, 1024 * 1024 * 1024).unwrap();
+            recovery::validate_resume_plan(&continued, "fixture-parent", &resume_plan).unwrap();
             let mut changed = continued.clone();
             changed.items[0].caption.push_str(" changed");
-            assert!(recovery::validate_resume_request(&changed, "fixture-parent").is_err());
-            assert!(recovery::validate_resume_request(&continued, "different-parent").is_err());
+            let changed_plan =
+                recovery::DataPlan::from_request_budget(&changed, 1024 * 1024 * 1024).unwrap();
+            assert!(
+                recovery::validate_resume_plan(&changed, "fixture-parent", &changed_plan).is_err()
+            );
+            assert!(
+                recovery::validate_resume_plan(&continued, "different-parent", &resume_plan)
+                    .is_err()
+            );
             let copied_bundle =
                 recovery::resume_bundle_path(&continued.output_dir, &continued.file_name, 6)
                     .unwrap();

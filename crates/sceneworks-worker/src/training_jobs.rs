@@ -9104,7 +9104,10 @@ mod tests {
                         request.config.train_dtype, dtype,
                         "compute choice was demoted"
                     );
-                    assert_eq!(request.config.timestep_type, "moss_stage3_v1");
+                    assert_eq!(
+                        json!(request.config.timestep_type),
+                        target.defaults.advanced["timestepType"]
+                    );
                     assert_eq!(request.config.trigger_word.as_deref(), Some("sksmoss"));
                     assert_eq!(
                         request.config.network_type,
@@ -9122,8 +9125,8 @@ mod tests {
                         Some(&json!("posterior_mean_v1"))
                     );
                     assert_eq!(
-                        request.config.model_options.len(),
-                        1,
+                        json!(request.config.model_options),
+                        target.defaults.advanced["modelOptions"],
                         "common controls leaked into strict MOSS options"
                     );
                     assert_eq!(
