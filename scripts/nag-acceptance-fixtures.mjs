@@ -2,7 +2,7 @@
 import assert from "node:assert/strict";
 
 export const NAG_DEFAULTS = Object.freeze({ phi: 4, tau: 2.5, alpha: 0.25 });
-export const NAG_CUSTOM = Object.freeze({ phi: 2, tau: 1.5, alpha: 0.5 });
+export const NAG_CUSTOM = Object.freeze({ phi: 8, tau: 2.5, alpha: 1 });
 const PROMPT = "A studio photograph of a person wearing eyeglasses, clearly visible face, neutral pale background, natural skin texture, realistic photography.";
 const NEGATIVE = "eyeglasses";
 const ACCELERATOR = Object.freeze({ repo: "Comfy-Org/Krea-2", revision: "952f49d49653cb42e7d6cf7cbfad74738073ec7d", files: ["loras/krea2_turbo_lora_rank_64_bf16.safetensors"], componentId: "lora:krea2_turbo_accel", provider: "huggingface", coRequisite: true });
