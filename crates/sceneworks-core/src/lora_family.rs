@@ -781,15 +781,222 @@ pub const MOSS_IMAGE_TRAINER_NETWORK_MODULE: &str = "maltrainer.models.moss_imag
 /// Metadata flag that makes the trainer's intentional trunk-only export explicit.
 pub const MINIMAX_H3_TOKEN_REFINER_METADATA_KEY: &str = "ss_h3_lora_token_refiner";
 
-/// Header-only receipt for one validated MiniMax-H3 trainer adapter.
+/// Header-only receipt for one validated flattened (`lora_unet_`) MiniMax-H3 adapter.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct MiniMaxH3TrainerHeaderReceipt {
     /// Source modules before the fused QKV target expands to three runtime linears.
     pub source_targets: usize,
     /// Distinct factor ranks in stable order.
     pub ranks: Vec<usize>,
-    /// The explicit metadata says that the absent token-refiner branch is intentional.
+    /// The file carries no token-refiner targets. For the stamped trainer export the metadata
+    /// declares this explicitly; for a generic kohya file it is read from the keys.
     pub trunk_only: bool,
+    /// `true` for the exact stamped trainer export (complete 50 × 4 census); `false` for a generic
+    /// kohya file, which may train any non-empty subset of targets.
+    pub trainer_stamped: bool,
+}
+
+/// Which tensor of one generic kohya MiniMax-H3 target a key names.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
+enum KohyaRole {
+    Down,
+    Up,
+    Alpha,
+}
+
+/// Resolve one generic kohya `lora_unet_` key on the MiniMax-H3 DiT surface to its dotted target
+/// and role, or `None` when it names no known module or role.
+///
+/// This mirrors inference `weightsmeta::minimax_h3_kohya_key_to_dotted` (SW-7096): both backends'
+/// installs rewrite an unstamped `lora_unet_` file through that table, so a key that resolves here
+/// binds at the engine and one that does not is refused there. kohya flattens module paths with
+/// `_`, which is lossy (`qkv_proj`, `to_out`, `refiner_blocks`), so the path is matched against the
+/// known containers and leaves rather than split on `_`. The block index is not range checked
+/// here; the selected model decides whether block `i` exists.
+fn minimax_h3_kohya_target(key: &str) -> Option<(String, KohyaRole)> {
+    let rest = key.strip_prefix("lora_unet_")?;
+    let (stem, role) = [
+        (".lora_down.weight", KohyaRole::Down),
+        (".lora_up.weight", KohyaRole::Up),
+        (".alpha", KohyaRole::Alpha),
+    ]
+    .into_iter()
+    .find_map(|(suffix, role)| rest.strip_suffix(suffix).map(|stem| (stem, role)))?;
+    let top = match stem {
+        "proj_in" | "context_embedder" | "condition_proj" | "video_patch_proj" => {
+            Some(stem.to_owned())
+        }
+        "time_embedder_linear_1" => Some("time_embedder.linear_1".to_owned()),
+        "time_embedder_linear_2" => Some("time_embedder.linear_2".to_owned()),
+        "norm_out_linear" => Some("norm_out.linear".to_owned()),
+        "time_embedder_proj_in" => Some("time_embedder.proj_in".to_owned()),
+        "time_embedder_proj_out" => Some("time_embedder.proj_out".to_owned()),
+        "final_layer_adaln_proj_linear" => Some("final_layer.adaln_proj.linear".to_owned()),
+        "final_layer_video_out" => Some("final_layer.video_out".to_owned()),
+        _ => stem
+            .strip_prefix("pdd_proj_out_")
+            .filter(|n| !n.is_empty() && n.bytes().all(|b| b.is_ascii_digit()))
+            .map(|n| format!("pdd_proj_out.{n}")),
+    };
+    if let Some(top) = top {
+        return Some((top, role));
+    }
+    let (container, tail) = [
+        (
+            "token_refiner_refiner_blocks_",
+            "token_refiner.refiner_blocks.",
+        ),
+        ("token_refiner_blocks_", "token_refiner.blocks."),
+        ("transformer_blocks_", "transformer_blocks."),
+        ("blocks_", "blocks."),
+    ]
+    .into_iter()
+    .find_map(|(flat, dotted)| {
+        let after = stem.strip_prefix(flat)?;
+        let digits = after.bytes().take_while(u8::is_ascii_digit).count();
+        if digits == 0 || after.as_bytes().get(digits) != Some(&b'_') {
+            return None;
+        }
+        Some((
+            format!("{dotted}{}", &after[..digits]),
+            &after[digits + 1..],
+        ))
+    })?;
+    let leaf = match tail {
+        "attn_to_q" => "attn.to_q",
+        "attn_to_k" => "attn.to_k",
+        "attn_to_v" => "attn.to_v",
+        "attn_to_out_0" => "attn.to_out.0",
+        "ff_net_0_proj" => "ff.net.0.proj",
+        "ff_net_2" => "ff.net.2",
+        "attn_qkv_proj" => "attn.qkv_proj",
+        "attn_out_proj" => "attn.out_proj",
+        "mlp_fc1" => "mlp.fc1",
+        "mlp_fc2" => "mlp.fc2",
+        "adaln_proj_linear" => "adaln_proj.linear",
+        _ => return None,
+    };
+    Some((format!("{container}.{leaf}"), role))
+}
+
+/// `true` when a `ss_network_module` value claims a MiniMax-H3 trainer namespace without being the
+/// exact [`MINIMAX_H3_TRAINER_NETWORK_MODULE`]. Generic trainer modules (`networks.lora`, …) are
+/// not a claim and take the generic kohya route; an inexact H3 claim is refused, because the stamp
+/// is a code namespace and a lookalike must not silently lose the trainer census.
+fn is_lookalike_minimax_h3_module(module: &str) -> bool {
+    let lower = module.to_ascii_lowercase();
+    module != MINIMAX_H3_TRAINER_NETWORK_MODULE
+        && (lower.contains("minimax") || lower.contains("h3"))
+}
+
+/// Validate a generic (unstamped) kohya MiniMax-H3 file without reading tensor data, as inference's
+/// SW-7096 kohya route will install it: every key must resolve to a known module and role, every
+/// present target needs `lora_down` and `lora_up` with composing rank, and an `alpha` (optional;
+/// the engine falls back to its default alpha) must be scalar. Missing targets apply nothing.
+///
+/// `h3_expected` adds the MiniMax-H3 video DiT geometry for the four raw trunk leaves (50 blocks,
+/// fused QKV, fused SwiGLU FC1); other leaves and the H3-Image surface are checked for rank only,
+/// since the engine binds them against the selected model's real module shapes.
+fn validate_minimax_h3_kohya_header(
+    object: &Map<String, Value>,
+    tensor_keys: &[&String],
+    h3_expected: bool,
+) -> Result<MiniMaxH3TrainerHeaderReceipt, String> {
+    let mut groups: BTreeMap<String, BTreeMap<KohyaRole, Vec<usize>>> = BTreeMap::new();
+    let mut unresolved = Vec::new();
+    for key in tensor_keys {
+        let Some((target, role)) = minimax_h3_kohya_target(key) else {
+            unresolved.push(key.as_str());
+            continue;
+        };
+        let shape = safetensors_header_shape(&object[key.as_str()]).ok_or_else(|| {
+            format!("MiniMax-H3 kohya tensor {key:?} has no valid safetensors shape")
+        })?;
+        if groups
+            .entry(target)
+            .or_default()
+            .insert(role, shape)
+            .is_some()
+        {
+            return Err(format!("duplicate MiniMax-H3 kohya tensor role in {key:?}"));
+        }
+    }
+    if !unresolved.is_empty() {
+        unresolved.sort_unstable();
+        return Err(format!(
+            "unsupported MiniMax-H3 adapter namespace: {} lora_unet key(s) name no MiniMax-H3 module or role: {unresolved:?}",
+            unresolved.len()
+        ));
+    }
+    if groups.is_empty() {
+        return Err("MiniMax-H3 adapter has no LoRA targets".to_owned());
+    }
+    let mut ranks = BTreeSet::new();
+    for (target, roles) in &groups {
+        let down = roles.get(&KohyaRole::Down).ok_or_else(|| {
+            format!("partial MiniMax-H3 kohya target {target}: missing lora_down.weight")
+        })?;
+        let up = roles.get(&KohyaRole::Up).ok_or_else(|| {
+            format!("partial MiniMax-H3 kohya target {target}: missing lora_up.weight")
+        })?;
+        if down.len() != 2 || down[0] == 0 || down[1] == 0 {
+            return Err(format!(
+                "malformed MiniMax-H3 kohya tensor {target}.lora_down.weight: expected [rank, in], got {down:?}"
+            ));
+        }
+        let rank = down[0];
+        if up.len() != 2 || up[0] == 0 || up[1] != rank {
+            return Err(format!(
+                "malformed MiniMax-H3 kohya tensor {target}.lora_up.weight: expected [out, {rank}], got {up:?}"
+            ));
+        }
+        if let Some(alpha) = roles.get(&KohyaRole::Alpha) {
+            if !(alpha.is_empty() || alpha.as_slice() == [1]) {
+                return Err(format!(
+                    "malformed MiniMax-H3 kohya tensor {target}.alpha: expected scalar [] or [1], got {alpha:?}"
+                ));
+            }
+        }
+        if h3_expected {
+            if let Some((block, leaf)) = minimax_h3_raw_trunk_target(target) {
+                if block >= 50 {
+                    return Err(format!(
+                        "MiniMax-H3 kohya target {target} names block {block}; the H3 DiT has blocks 0..49"
+                    ));
+                }
+                let (in_dim, out_dim) = leaf.geometry();
+                if down[1] != in_dim || up[0] != out_dim {
+                    return Err(format!(
+                        "malformed MiniMax-H3 kohya target {target}: expected lora_down [rank, {in_dim}] and lora_up [{out_dim}, rank], got {down:?} and {up:?}"
+                    ));
+                }
+            }
+        }
+        ranks.insert(rank);
+    }
+    Ok(MiniMaxH3TrainerHeaderReceipt {
+        source_targets: groups.len(),
+        ranks: ranks.into_iter().collect(),
+        trunk_only: !groups
+            .keys()
+            .any(|target| target.starts_with("token_refiner.")),
+        trainer_stamped: false,
+    })
+}
+
+/// The `(block, leaf)` of a dotted `blocks.{i}.{attn.qkv_proj|attn.out_proj|mlp.fc1|mlp.fc2}`
+/// target — the four raw trunk leaves whose H3 geometry is fixed.
+fn minimax_h3_raw_trunk_target(target: &str) -> Option<(usize, MiniMaxH3TrainerLeaf)> {
+    let (block, leaf) = target.strip_prefix("blocks.")?.split_once('.')?;
+    let block = block.parse::<usize>().ok()?;
+    let leaf = match leaf {
+        "attn.qkv_proj" => MiniMaxH3TrainerLeaf::AttnQkvProj,
+        "attn.out_proj" => MiniMaxH3TrainerLeaf::AttnOutProj,
+        "mlp.fc1" => MiniMaxH3TrainerLeaf::MlpFc1,
+        "mlp.fc2" => MiniMaxH3TrainerLeaf::MlpFc2,
+        _ => return None,
+    };
+    Some((block, leaf))
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
@@ -874,13 +1081,20 @@ fn safetensors_header_shape(value: &Value) -> Option<Vec<usize>> {
 }
 
 /// Validate the exact 50-block × four-leaf MiniMax-H3 trainer namespace without reading tensor
-/// data. `h3_expected` tightens preflight for a selected H3 model: an unknown `lora_unet_*`
-/// namespace is rejected actionably instead of reaching the engine as an unsupported key.
+/// data, routing it the way inference's installs do (SW-7096). `h3_expected` tightens preflight
+/// for a selected H3 model: an unknown `lora_unet_*` key is rejected actionably instead of
+/// reaching the engine as an unsupported key.
 ///
 /// Existing Diffusers/PEFT and ComfyUI key spaces return `Ok(None)` and keep their established
-/// handling. The trainer namespace is deliberately strict: every target needs down/up/alpha,
-/// factor geometry must compose, unknown or partial keys fail, and trunk-only adapters must say
-/// `ss_h3_lora_token_refiner=False` explicitly.
+/// handling. A flattened file stamped with [`MINIMAX_H3_TRAINER_NETWORK_MODULE`] is the exact
+/// trainer export and is deliberately strict: every target needs down/up/alpha, factor geometry
+/// must compose, unknown or partial keys fail, and trunk-only adapters must say
+/// `ss_h3_lora_token_refiner=False` explicitly. Any other flattened H3 file (no stamp, or a generic
+/// kohya module such as `networks.lora`) is a generic kohya adapter: community trainers train any
+/// non-empty subset of targets, and the engine applies the same fused QKV split and SwiGLU half
+/// swap on that route, so it is checked per present target instead (see
+/// `validate_minimax_h3_kohya_header`). An inexact H3 stamp and any LoKr mixing are refused.
+/// The function name is kept for its callers; it validates every flattened H3 layout.
 pub fn validate_minimax_h3_trainer_header(
     header: &Value,
     h3_expected: bool,
@@ -908,30 +1122,33 @@ pub fn validate_minimax_h3_trainer_header(
             .iter()
             .any(|leaf| key.contains(leaf))
     });
+    let flattened = tensor_keys.iter().any(|key| key.starts_with("lora_unet_"));
     // Converted ComfyUI/PEFT exports retain the trainer's metadata. Only apply the
     // trainer census to flattened tensors; the stamp still identifies their family.
-    let declares_trainer = network_module == Some(MINIMAX_H3_TRAINER_NETWORK_MODULE)
-        && tensor_keys.iter().any(|key| key.starts_with("lora_unet_"));
-    if !declares_trainer && !has_trainer_prefix {
-        if h3_expected && tensor_keys.iter().any(|key| key.starts_with("lora_unet_")) {
-            return Err(format!(
-                "unsupported MiniMax-H3 adapter namespace; expected Diffusers/PEFT, ComfyUI, or the exact trainer namespace lora_unet_blocks_{{0..49}}_* with __metadata__[\"ss_network_module\"] = {MINIMAX_H3_TRAINER_NETWORK_MODULE:?}"
-            ));
-        }
+    let declares_trainer = network_module == Some(MINIMAX_H3_TRAINER_NETWORK_MODULE) && flattened;
+    if !flattened || (!declares_trainer && !has_trainer_prefix && !h3_expected) {
         return Ok(None);
     }
-    match network_module {
-        Some(MINIMAX_H3_TRAINER_NETWORK_MODULE) => {}
-        Some(other) => {
+    // Inference refuses the H3 flattened namespace mixed with LoKr before any routing.
+    let lokr = metadata
+        .and_then(|metadata| metadata.get("networkType"))
+        .and_then(Value::as_str)
+        .is_some_and(|value| value.trim().eq_ignore_ascii_case("lokr"))
+        || tensor_keys.iter().any(|key| key.contains(".lokr_w"));
+    if lokr {
+        return Err(
+            "the flattened MiniMax-H3 lora_unet namespace cannot be mixed with LoKr metadata or factors"
+                .to_owned(),
+        );
+    }
+    if !declares_trainer {
+        if let Some(other) = network_module.filter(|module| is_lookalike_minimax_h3_module(module))
+        {
             return Err(format!(
-                "unsupported MiniMax-H3 trainer namespace {other:?}; expected __metadata__[\"ss_network_module\"] = {MINIMAX_H3_TRAINER_NETWORK_MODULE:?}"
+                "unsupported MiniMax-H3 trainer namespace {other:?}; expected __metadata__[\"ss_network_module\"] = {MINIMAX_H3_TRAINER_NETWORK_MODULE:?} or a generic kohya module"
             ));
         }
-        None => {
-            return Err(format!(
-                "MiniMax-H3 trainer keys require __metadata__[\"ss_network_module\"] = {MINIMAX_H3_TRAINER_NETWORK_MODULE:?}"
-            ));
-        }
+        return validate_minimax_h3_kohya_header(object, &tensor_keys, h3_expected).map(Some);
     }
     let token_refiner = metadata
         .and_then(|metadata| metadata.get(MINIMAX_H3_TOKEN_REFINER_METADATA_KEY))
@@ -1013,6 +1230,7 @@ pub fn validate_minimax_h3_trainer_header(
         source_targets: groups.len(),
         ranks: ranks.into_iter().collect(),
         trunk_only: true,
+        trainer_stamped: true,
     }))
 }
 
@@ -4819,6 +5037,7 @@ mod tests {
                 source_targets: 200,
                 ranks: vec![16],
                 trunk_only: true,
+                trainer_stamped: true,
             })
         );
         assert!(header
@@ -4899,7 +5118,7 @@ mod tests {
         assert!(error.contains(MINIMAX_H3_TRAINER_NETWORK_MODULE), "{error}");
 
         let unsupported =
-            header_from_keys(&["lora_unet_transformer_blocks_0_attn_to_q.lora_down.weight"]);
+            header_from_keys(&["lora_unet_transformer_blocks_0_attn_bogus.lora_down.weight"]);
         let error = validate_minimax_h3_trainer_header(&unsupported, true)
             .expect_err("an unknown H3 lora_unet namespace must fail before generation");
         assert!(
@@ -4915,6 +5134,205 @@ mod tests {
             validate_minimax_h3_trainer_header(&unrelated, false).unwrap(),
             None,
             "an unstamped non-H3 lora_unet_blocks namespace keeps its existing import path"
+        );
+    }
+
+    /// A community MiniMax-H3 LoRA in the flattened key space without the trainer stamps: the
+    /// MLP-only blocks 30..40 subset of `MMH3-CelShadingStyle-V1` (F32, rank 16, fused FC1).
+    fn unstamped_partial_minimax_h3_header() -> Value {
+        let mut header = Map::new();
+        header.insert(
+            "__metadata__".to_owned(),
+            json!({ "comment": "filler metadata with no trainer stamps" }),
+        );
+        for block in 30..=40 {
+            for (leaf, input, output) in [("mlp_fc1", 5_376, 28_672), ("mlp_fc2", 14_336, 5_376)] {
+                let target = format!("lora_unet_blocks_{block}_{leaf}");
+                header.insert(
+                    format!("{target}.lora_down.weight"),
+                    json!({ "dtype": "F32", "shape": [16, input], "data_offsets": [0, 0] }),
+                );
+                header.insert(
+                    format!("{target}.lora_up.weight"),
+                    json!({ "dtype": "F32", "shape": [output, 16], "data_offsets": [0, 0] }),
+                );
+                header.insert(
+                    format!("{target}.alpha"),
+                    json!({ "dtype": "F32", "shape": [], "data_offsets": [0, 0] }),
+                );
+            }
+        }
+        Value::Object(header)
+    }
+
+    #[test]
+    fn unstamped_partial_minimax_h3_kohya_subset_is_accepted_per_target() {
+        let expected = MiniMaxH3TrainerHeaderReceipt {
+            source_targets: 22,
+            ranks: vec![16],
+            trunk_only: true,
+            trainer_stamped: false,
+        };
+        let header = unstamped_partial_minimax_h3_header();
+        assert_eq!(header.as_object().unwrap().len() - 1, 66);
+        for h3_expected in [true, false] {
+            assert_eq!(
+                validate_minimax_h3_trainer_header(&header, h3_expected).unwrap(),
+                Some(expected.clone()),
+                "h3_expected={h3_expected}"
+            );
+        }
+        // A generic kohya module is not an H3 claim, and an alpha-less target takes the engine's
+        // default alpha, exactly as inference's kohya route installs it.
+        let mut generic = unstamped_partial_minimax_h3_header();
+        generic["__metadata__"]["ss_network_module"] = json!("networks.lora");
+        generic
+            .as_object_mut()
+            .unwrap()
+            .remove("lora_unet_blocks_30_mlp_fc1.alpha");
+        assert_eq!(
+            validate_minimax_h3_trainer_header(&generic, true).unwrap(),
+            Some(expected.clone())
+        );
+        // One attention target alone is a valid subset too.
+        let qkv_only = json!({
+            "lora_unet_blocks_0_attn_qkv_proj.lora_down.weight": { "shape": [4, 5376] },
+            "lora_unet_blocks_0_attn_qkv_proj.lora_up.weight": { "shape": [21504, 4] },
+        });
+        assert_eq!(
+            validate_minimax_h3_trainer_header(&qkv_only, true).unwrap(),
+            Some(MiniMaxH3TrainerHeaderReceipt {
+                source_targets: 1,
+                ranks: vec![4],
+                trunk_only: true,
+                trainer_stamped: false,
+            })
+        );
+    }
+
+    #[test]
+    fn unstamped_minimax_h3_kohya_header_refuses_malformed_and_mixed_files() {
+        fn refused(mutate: impl FnOnce(&mut Map<String, Value>), h3_expected: bool) -> String {
+            let mut header = unstamped_partial_minimax_h3_header();
+            mutate(header.as_object_mut().unwrap());
+            validate_minimax_h3_trainer_header(&header, h3_expected)
+                .expect_err("mutated header must be refused")
+        }
+        let error = refused(
+            |h| {
+                h.remove("lora_unet_blocks_35_mlp_fc2.lora_up.weight");
+            },
+            false,
+        );
+        assert!(error.contains("missing lora_up.weight"), "{error}");
+        let error = refused(
+            |h| {
+                h.remove("lora_unet_blocks_35_mlp_fc2.lora_down.weight");
+            },
+            false,
+        );
+        assert!(error.contains("missing lora_down.weight"), "{error}");
+        let error = refused(
+            |h| {
+                h["lora_unet_blocks_31_mlp_fc1.lora_up.weight"]["shape"] = json!([28672, 8]);
+            },
+            false,
+        );
+        assert!(error.contains("expected [out, 16]"), "{error}");
+        let error = refused(
+            |h| {
+                h["lora_unet_blocks_31_mlp_fc1.lora_up.weight"]["shape"] = json!([14336, 16]);
+            },
+            true,
+        );
+        assert!(error.contains("lora_up [28672, rank]"), "{error}");
+        let error = refused(
+            |h| {
+                h["lora_unet_blocks_31_mlp_fc1.alpha"]["shape"] = json!([16]);
+            },
+            false,
+        );
+        assert!(error.contains("expected scalar"), "{error}");
+        let error = refused(
+            |h| {
+                h.insert(
+                    "lora_unet_blocks_50_mlp_fc1.lora_down.weight".to_owned(),
+                    json!({ "shape": [16, 5376] }),
+                );
+                h.insert(
+                    "lora_unet_blocks_50_mlp_fc1.lora_up.weight".to_owned(),
+                    json!({ "shape": [28672, 16] }),
+                );
+            },
+            true,
+        );
+        assert!(error.contains("blocks 0..49"), "{error}");
+        let error = refused(
+            |h| {
+                h.insert(
+                    "lora_unet_blocks_30_mlp_fc3.lora_down.weight".to_owned(),
+                    json!({ "shape": [16, 5376] }),
+                );
+            },
+            false,
+        );
+        assert!(
+            error.contains("unsupported MiniMax-H3 adapter namespace"),
+            "{error}"
+        );
+        // Mixed with a dotted PEFT key: refused rather than half applied.
+        let error = refused(
+            |h| {
+                h.insert(
+                    "diffusion_model.blocks.0.attn.qkv_proj.lora_A.weight".to_owned(),
+                    json!({ "shape": [16, 5376] }),
+                );
+            },
+            false,
+        );
+        assert!(
+            error.contains("unsupported MiniMax-H3 adapter namespace"),
+            "{error}"
+        );
+        // Mixed with LoKr, by metadata or by factor.
+        let error = refused(
+            |h| {
+                h["__metadata__"]["networkType"] = json!("lokr");
+            },
+            false,
+        );
+        assert!(error.contains("LoKr"), "{error}");
+        let error = refused(
+            |h| {
+                h.insert(
+                    "lora_unet_blocks_30_mlp_fc1.lokr_w1".to_owned(),
+                    json!({ "shape": [4, 4] }),
+                );
+            },
+            false,
+        );
+        assert!(error.contains("LoKr"), "{error}");
+        // An inexact H3 trainer stamp is still refused.
+        let error = refused(
+            |h| {
+                h["__metadata__"]["ss_network_module"] = json!("networks.lora_h3_guess");
+            },
+            false,
+        );
+        assert!(error.contains(MINIMAX_H3_TRAINER_NETWORK_MODULE), "{error}");
+        // The exact stamp keeps the complete census: the same partial subset is refused.
+        let error = refused(
+            |h| {
+                h["__metadata__"] = json!({
+                    "ss_network_module": MINIMAX_H3_TRAINER_NETWORK_MODULE,
+                    "ss_h3_lora_token_refiner": "False",
+                });
+            },
+            false,
+        );
+        assert!(
+            error.contains("partial MiniMax-H3 trainer adapter"),
+            "{error}"
         );
     }
 
