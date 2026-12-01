@@ -573,6 +573,7 @@ impl VideoRequest {
             clips: self.source_clip_asset_ids.len(),
             audio: self.reference_audio_asset_ids.len(),
             ref_mods: crate::refmod::contributing_ref_mod_count(&self.ref_mod_ids),
+            ref_mod_entries: self.ref_mod_ids.len(),
             anchor_frames: options
                 .motion_anchor_frames
                 .as_ref()

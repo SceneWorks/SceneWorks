@@ -124,6 +124,8 @@ pub struct MinimaxH3Composition {
     pub audio: usize,
     /// RefMods that contribute (strength > 0); zero-strength selections inject nothing.
     pub ref_mods: usize,
+    /// Every RefMod selection, zero-strength included.
+    pub ref_mod_entries: usize,
     /// `advanced.motionAnchorFrames` as authored (`None` = default).
     pub anchor_frames: Option<Value>,
     /// `advanced.trimOverlap` as authored (`None` = default on).
@@ -179,6 +181,7 @@ impl MinimaxH3Composition {
             clips: list_len(payload, "sourceClipAssetIds"),
             audio: list_len(payload, "referenceAudioAssetIds"),
             ref_mods: contributing_ref_mod_count(&ref_mods),
+            ref_mod_entries: ref_mods.len(),
             anchor_frames: advanced.and_then(|a| a.get("motionAnchorFrames")).cloned(),
             trim_overlap: advanced.and_then(|a| a.get("trimOverlap")).cloned(),
             frames,
@@ -348,6 +351,77 @@ pub fn minimax_h3_composition_error(c: &MinimaxH3Composition) -> Option<String> 
     None
 }
 
+/// How far a continuation's source aspect ratio may differ from the render canvas, relatively,
+/// before the engine's cover-crop of the guide would visibly reframe the seam. Wide enough for a
+/// 16:9 source on the 1344x768 (1.75:1) bucket (1.6%), tight enough to refuse a portrait clip on a
+/// landscape canvas.
+pub const MINIMAX_H3_GUIDE_ASPECT_TOLERANCE: f64 = 0.03;
+
+/// The refusal for a continuation whose source clip (`source_width` x `source_height`) does not
+/// match the render canvas's aspect ratio within [`MINIMAX_H3_GUIDE_ASPECT_TOLERANCE`], or `None`.
+/// The engine cover-crops a guide onto the canvas, so a mismatch would silently crop the source
+/// frames and reframe the shot at the seam. Shared by the API (from the asset's recorded size) and
+/// the worker (from the decoded guide frames).
+pub fn minimax_h3_guide_aspect_error(
+    model: &str,
+    source_width: u32,
+    source_height: u32,
+    canvas_width: u32,
+    canvas_height: u32,
+) -> Option<String> {
+    if source_width == 0 || source_height == 0 || canvas_width == 0 || canvas_height == 0 {
+        return None;
+    }
+    let source = f64::from(source_width) / f64::from(source_height);
+    let canvas = f64::from(canvas_width) / f64::from(canvas_height);
+    ((source / canvas - 1.0).abs() > MINIMAX_H3_GUIDE_ASPECT_TOLERANCE).then(|| {
+        format!(
+            "{model}: the clip being continued is {source_width}x{source_height} ({source:.3}:1) \
+             but the render is {canvas_width}x{canvas_height} ({canvas:.3}:1); its frames would \
+             be cropped and the shot would reframe at the seam. Render at the resolution closest \
+             to the clip's aspect ratio."
+        )
+    })
+}
+
+/// The refusal for an IMPORTED H3 checkpoint bound to `c.model`'s partition (SW-6060 review), or
+/// `None`. An imported checkpoint serves only the audited pre-SW-6060 shapes of its declared
+/// partition: the catalog rule first, then
+///
+/// * the reference partition: `reference_to_video` with at least one CONTRIBUTING reference — a
+///   native one or a RefMod with strength > 0 — and no keyframe or continuation, because a
+///   text-only or zero-strength-only request is not part of its declared task;
+/// * the base partition: no RefMods and no continuation.
+pub fn minimax_h3_imported_composition_error(c: &MinimaxH3Composition) -> Option<String> {
+    if let Some(error) = minimax_h3_composition_error(c) {
+        return Some(error);
+    }
+    if c.model == MINIMAX_H3_REFERENCE_MODEL {
+        if c.mode != "reference_to_video" || c.first_frame || c.last_frame || c.continuation_clip {
+            return Some(
+                "an imported Ref2VA checkpoint serves reference_to_video with references only — \
+                 no keyframes and no clip continuation."
+                    .to_owned(),
+            );
+        }
+        if c.native_references() + c.ref_mods == 0 {
+            return Some(
+                "an imported Ref2VA checkpoint needs at least one reference: an image, a video \
+                 clip, or a RefMod with strength above 0. A text-only or zero-strength-only \
+                 request is not part of its declared task."
+                    .to_owned(),
+            );
+        }
+    } else if c.mode == "extend_clip" || c.ref_mod_entries > 0 {
+        return Some(
+            "an imported base-partition checkpoint serves text, image and first/last-frame \
+             renders only — no RefMods and no clip continuation."
+                .to_owned(),
+        );
+    }
+    None
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -400,6 +474,48 @@ mod tests {
             assert!(minimax_h3_continuation(Some(&bad), None).is_err(), "{bad}");
         }
         assert!(minimax_h3_continuation(None, Some(&json!("yes"))).is_err());
+    }
+
+    #[test]
+    fn guide_aspect_tolerates_a_bucket_and_refuses_a_reframe() {
+        assert_eq!(
+            minimax_h3_guide_aspect_error("minimax_h3", 1920, 1080, 1344, 768),
+            None
+        );
+        assert_eq!(
+            minimax_h3_guide_aspect_error("minimax_h3", 1344, 768, 1344, 768),
+            None
+        );
+        let message = minimax_h3_guide_aspect_error("minimax_h3", 768, 1344, 1344, 768).unwrap();
+        assert!(message.contains("reframe"), "{message}");
+        assert!(minimax_h3_guide_aspect_error("minimax_h3", 1024, 768, 1344, 768).is_some());
+        assert_eq!(
+            minimax_h3_guide_aspect_error("minimax_h3", 0, 0, 1344, 768),
+            None
+        );
+    }
+
+    #[test]
+    fn imported_partitions_keep_their_audited_shapes() {
+        let imported = |payload: Value| {
+            minimax_h3_imported_composition_error(&composition(payload, Some(124)))
+        };
+        assert!(imported(
+            json!({"model":"minimax_h3_ref","mode":"reference_to_video","referenceAssetIds":["i"]})
+        )
+        .is_none());
+        assert!(imported(json!({"model":"minimax_h3_ref","mode":"reference_to_video","refModIds":[{"id":"a","strength":0.5}]})).is_none());
+        for refused in [
+            json!({"model":"minimax_h3_ref","mode":"reference_to_video"}),
+            json!({"model":"minimax_h3_ref","mode":"reference_to_video","refModIds":[{"id":"a","strength":0}]}),
+            json!({"model":"minimax_h3_ref","mode":"reference_to_video","referenceAssetIds":["i"],"sourceAssetId":"k"}),
+            json!({"model":"minimax_h3_ref","mode":"extend_clip","sourceClipAssetId":"c","referenceAssetIds":["i"]}),
+            json!({"model":"minimax_h3","mode":"text_to_video","refModIds":[{"id":"a","strength":0}]}),
+            json!({"model":"minimax_h3","mode":"extend_clip","sourceClipAssetId":"c"}),
+        ] {
+            assert!(imported(refused.clone()).is_some(), "{refused}");
+        }
+        assert!(imported(json!({"model":"minimax_h3","mode":"first_last_frame","sourceAssetId":"a","lastFrameAssetId":"b"})).is_none());
     }
 
     #[test]

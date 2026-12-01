@@ -177,6 +177,7 @@ export function VideoSourcePanel({
                   />
                   Trim the overlap from the result (video and audio)
                 </label>
+                {h3Continuation.notice ? <p className="field-hint">{h3Continuation.notice}</p> : null}
               </div>
             ) : null}
 

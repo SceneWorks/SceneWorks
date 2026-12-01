@@ -431,13 +431,22 @@ fn h3_imported_reference_shape(payload: &JsonObject) -> bool {
         .any(|key| nonempty_array(payload, key))
 }
 
-/// The audited shape an IMPORTED H3 checkpoint bound to `route`'s partition may serve.
+/// The audited shape an IMPORTED H3 checkpoint bound to `route`'s partition may serve: the
+/// structural slot checks plus the shared imported composition rule, which counts only
+/// CONTRIBUTING RefMods (a zero-strength-only set is no reference).
 pub fn h3_imported_partition_shape(route: &str, payload: &JsonObject) -> bool {
-    if route == crate::h3_composition::MINIMAX_H3_REFERENCE_MODEL {
+    let structural = if route == crate::h3_composition::MINIMAX_H3_REFERENCE_MODEL {
         h3_imported_reference_shape(payload)
     } else {
         h3_base_shape(payload)
-    }
+    };
+    let mut composed = payload.clone();
+    composed.insert("model".into(), Value::String(route.to_owned()));
+    structural
+        && crate::h3_composition::minimax_h3_imported_composition_error(
+            &crate::h3_composition::MinimaxH3Composition::from_payload(&composed, None),
+        )
+        .is_none()
 }
 
 /// Whether a catalog MiniMax-H3 entry can claim this payload under `mode` (SW-6060): the shared

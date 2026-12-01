@@ -14,14 +14,21 @@ export const MINIMAX_H3_REFERENCE_MODEL = "minimax_h3_ref";
 
 // The guide frames a continuation keeps when the request names none (one 17k + 5 clip).
 export const MINIMAX_H3_CONTINUATION_DEFAULT_ANCHOR_FRAMES = 22;
-// The guide lengths the engine keeps whole: one frame, or a 17k + 5 clip.
-export const MINIMAX_H3_GUIDE_LENGTHS = [1, 5, 22, 39, 56, 73, 90];
-
 const MINIMAX_H3_FPS = 24;
 const MINIMAX_H3_LEGAL_FRAME_COUNTS = [
   124, 141, 158, 175, 192, 209, 226, 243, 260, 277, 294, 311, 328, 345, 362, 379, 396, 413, 430,
   447, 464, 481,
 ];
+
+// Every guide length the engine keeps whole — one frame, or a 17k + 5 clip — that still leaves a
+// frame to generate in the longest supported clip, so the menu offers exactly what the API, MCP
+// and worker accept (the per-duration bound is the composition rule below).
+export const MINIMAX_H3_GUIDE_LENGTHS = (() => {
+  const longest = MINIMAX_H3_LEGAL_FRAME_COUNTS.at(-1);
+  const lengths = [1];
+  for (let frames = 5; frames < longest; frames += 17) lengths.push(frames);
+  return lengths;
+})();
 
 const CATALOG_MODES = {
   [MINIMAX_H3_BASE_MODEL]: ["text_to_video", "image_to_video", "first_last_frame", "extend_clip"],
@@ -130,6 +137,19 @@ export function minimaxH3CompositionError(payload, frames = null, guide = payloa
     return `${model}: the continuation guide keeps ${anchor} source frames, which leaves nothing to generate in a ${frames}-frame clip. Lower the guide length or choose a longer duration.`;
   }
   return null;
+}
+
+// How far a continuation's source aspect may differ from the render canvas (relative) before the
+// engine's cover-crop would reframe the seam — `MINIMAX_H3_GUIDE_ASPECT_TOLERANCE` in the Rust rule.
+export const MINIMAX_H3_GUIDE_ASPECT_TOLERANCE = 0.03;
+
+// The refusal for a continuation whose source clip aspect does not match the canvas, or null.
+export function minimaxH3GuideAspectError(model, sourceWidth, sourceHeight, canvasWidth, canvasHeight) {
+  if (![sourceWidth, sourceHeight, canvasWidth, canvasHeight].every((value) => Number(value) > 0)) return null;
+  const source = sourceWidth / sourceHeight;
+  const canvas = canvasWidth / canvasHeight;
+  if (Math.abs(source / canvas - 1) <= MINIMAX_H3_GUIDE_ASPECT_TOLERANCE) return null;
+  return `${model}: the clip being continued is ${sourceWidth}x${sourceHeight} (${source.toFixed(3)}:1) but the render is ${canvasWidth}x${canvasHeight} (${canvas.toFixed(3)}:1); its frames would be cropped and the shot would reframe at the seam. Render at the resolution closest to the clip's aspect ratio.`;
 }
 
 // Whether a library video asset was rendered by a catalog H3 entry, so "Continue clip" can carry

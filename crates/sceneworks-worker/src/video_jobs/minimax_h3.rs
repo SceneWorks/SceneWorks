@@ -179,8 +179,10 @@ pub(super) const MINIMAX_H3_TIER_DIR_ENV: &str = "SCENEWORKS_MLX_MINIMAX_H3_TIER
 pub(super) const MINIMAX_H3_BASE_DIR_ENV: &str = "SCENEWORKS_MLX_MINIMAX_H3_BASE_DIR";
 
 /// The explicit engine checkpoint for a catalog MiniMax-H3 entry (SW-6060): `minimax_h3` is the
-/// base `transformer/`, `minimax_h3_ref` the reference `transformer_ref/`. Anything else (an
-/// imported checkpoint) stays `None`, so the engine derives it from the conditioning as before.
+/// base `transformer/`, `minimax_h3_ref` the reference `transformer_ref/`. The arms call it with
+/// the request's SEMANTIC model, which for an imported checkpoint is its declared partition's
+/// catalog id (`imported_minimax_h3_partition_request`), so an imported Ref2VA request is stated
+/// `Reference` too. Any other id stays `None`.
 #[cfg(native_lane)]
 pub(super) fn minimax_h3_catalog_checkpoint(model: &str) -> Option<gen_core::H3Checkpoint> {
     match model {
@@ -462,6 +464,24 @@ pub(super) fn minimax_h3_validate_partition(request: &VideoRequest) -> WorkerRes
         &request.minimax_h3_composition(),
     ) {
         Some(message) => Err(WorkerError::InvalidPayload(message)),
+        None => Ok(()),
+    }
+}
+
+/// An IMPORTED checkpoint's request (its declared partition's catalog id in `semantics`) is held
+/// to the audited shapes of that partition — the same rule its scheduler claim runs
+/// (`sceneworks_options::h3_composition::minimax_h3_imported_composition_error`). In particular a
+/// reference partition needs a CONTRIBUTING reference, so a zero-strength-only RefMod set is
+/// refused before any load instead of rendering a text-only request on the imported weights.
+#[cfg(native_lane)]
+pub(super) fn minimax_h3_validate_imported_partition(semantics: &VideoRequest) -> WorkerResult<()> {
+    match sceneworks_core::options::h3_composition::minimax_h3_imported_composition_error(
+        &semantics.minimax_h3_composition(),
+    ) {
+        Some(message) => Err(WorkerError::InvalidPayload(format!(
+            "[checkpoint-plan:unsupported-operation] {}: {message}",
+            semantics.model
+        ))),
         None => Ok(()),
     }
 }
@@ -1403,9 +1423,9 @@ pub(super) fn minimax_h3_guide_clip(
 }
 
 /// Decode `request.source_clip_asset_id`'s tail into the continuation guide clip, or `None` when
-/// the request is not a continuation. One ffmpeg pass for the picture (seeking to the clip's end),
-/// plus one for the soundtrack ONLY when that pass's stderr says the source carries audio — the
-/// same lifecycle-owning runners and scratch-dir discipline as a reference clip.
+/// the request is not a continuation. See [`minimax_h3_decode_guide_clip`] for the passes; all of
+/// them go through the shared lifecycle-owning ffmpeg runners (heartbeat, cancellation, deadline)
+/// and one scratch directory that is removed on every exit, refusals included.
 #[cfg(native_lane)]
 pub(super) async fn resolve_minimax_h3_continuation(
     api: &ApiClient,
@@ -1439,7 +1459,7 @@ pub(super) async fn resolve_minimax_h3_continuation(
         api,
         settings,
         job,
-        request,
+        &request.model,
         asset_id,
         &clip_path,
         &work_dir,
@@ -1447,36 +1467,166 @@ pub(super) async fn resolve_minimax_h3_continuation(
     )
     .await;
     let _ = tokio::fs::remove_dir_all(&work_dir).await;
-    decoded.map(Some)
+    let guide = decoded?;
+    // SW-6060 review: the engine cover-crops a guide onto the canvas, so a source whose aspect
+    // differs from the render would silently reframe at the seam. Refused here, from the decoded
+    // frames, before any weight is read.
+    if let Conditioning::GuideClip { frames, .. } = &guide {
+        if let Some(first) = frames.first() {
+            if let Some(message) =
+                sceneworks_core::options::h3_composition::minimax_h3_guide_aspect_error(
+                    &request.model,
+                    first.width,
+                    first.height,
+                    request.width,
+                    request.height,
+                )
+            {
+                return Err(WorkerError::InvalidPayload(message));
+            }
+        }
+    }
+    Ok(Some(guide))
 }
 
+/// The end of a clip's VIDEO stream, in seconds on the input's own timeline (the one `-ss` seeks
+/// on), from a stream-copied `framecrc` listing of its packets: `max(pts + duration)` across
+/// packets, in the listing's `#tb` time base. A packet with no duration is given the median
+/// spacing of the packet timestamps. `None` when no packet carries a usable timestamp.
+///
+/// Read from the video stream itself, never from the container's duration: a container written
+/// without one (a streamed Matroska/WebM) has none to seek from, and one whose AUDIO outlasts its
+/// video reports the audio's end, which would put the guide in a stretch with no picture.
+#[cfg(native_lane)]
+pub(super) fn minimax_h3_video_end_seconds(framecrc: &str) -> Option<f64> {
+    let mut time_base: Option<(f64, f64)> = None;
+    let mut packets: Vec<(i64, i64)> = Vec::new();
+    for line in framecrc.lines() {
+        let line = line.trim();
+        if let Some(rest) = line.strip_prefix("#tb ") {
+            // `#tb 0: 1/12800`
+            let fraction = rest.split(':').nth(1)?.trim();
+            let (num, den) = fraction.split_once('/')?;
+            time_base = Some((num.trim().parse().ok()?, den.trim().parse().ok()?));
+            continue;
+        }
+        if line.is_empty() || line.starts_with('#') {
+            continue;
+        }
+        let fields: Vec<&str> = line.split(',').map(str::trim).collect();
+        if fields.len() < 4 {
+            continue;
+        }
+        let (Ok(pts), Ok(duration)) = (fields[2].parse::<i64>(), fields[3].parse::<i64>()) else {
+            continue;
+        };
+        if pts == i64::MIN {
+            continue;
+        }
+        packets.push((pts, duration));
+    }
+    let (num, den) = time_base?;
+    if den == 0.0 || packets.is_empty() {
+        return None;
+    }
+    let mut stamps: Vec<i64> = packets.iter().map(|(pts, _)| *pts).collect();
+    stamps.sort_unstable();
+    stamps.dedup();
+    let mut gaps: Vec<i64> = stamps
+        .windows(2)
+        .map(|w| w[1] - w[0])
+        .filter(|g| *g > 0)
+        .collect();
+    gaps.sort_unstable();
+    let median_gap = gaps.get(gaps.len() / 2).copied();
+    let end = packets
+        .iter()
+        .filter_map(|(pts, duration)| {
+            let duration = if *duration > 0 {
+                Some(*duration)
+            } else {
+                median_gap
+            }?;
+            pts.checked_add(duration)
+        })
+        .max()?;
+    let seconds = end as f64 * num / den;
+    (seconds.is_finite() && seconds > 0.0).then_some(seconds)
+}
+
+/// Decode a continuation's guide: the last `anchor_frames` frames of the source clip at H3's 24 fps
+/// and the soundtrack over EXACTLY the time those frames cover.
+///
+/// 1. **Where the picture ends** — a stream-copy `framecrc` pass over the video packets (no
+///    decode, so a long clip costs only its packet listing): [`minimax_h3_video_end_seconds`].
+///    Refused with an actionable error when no video timestamp can be read.
+/// 2. **The picture tail** — an input seek to one second before the guide span, then the
+///    reference-clip filter (`fps=24`, the canvas-bounded scale). Only that stretch is decoded and
+///    written; the last `anchor_frames` frames are kept, so the guide ends on the clip's last frame
+///    whatever the source rate (CFR, NTSC 30000/1001, VFR).
+/// 3. **The soundtrack**, only when the source has an audio stream — the SAME time range the guide
+///    frames cover, `[video_end - anchor/24, video_end)`, seeked on the input timeline, resampled
+///    to the audio VAE's 32 kHz stereo, padded at the start (`first_pts=0`, an audio stream that
+///    begins late) and at the end (`apad`, audio that stops early) and cut to the span, so every
+///    guide has exactly `anchor/24 · 32000` samples per channel aligned to its pictures. Audio
+///    that outlasts the video is never reached.
 #[cfg(native_lane)]
 #[allow(clippy::too_many_arguments)]
-async fn minimax_h3_decode_guide_clip(
+pub(super) async fn minimax_h3_decode_guide_clip(
     api: &ApiClient,
     settings: &Settings,
     job: &JobSnapshot,
-    request: &VideoRequest,
+    model: &str,
     asset_id: &str,
     clip_path: &Path,
     work_dir: &Path,
     continuation: sceneworks_core::options::h3_composition::MinimaxH3Continuation,
 ) -> WorkerResult<Conditioning> {
-    let span_seconds =
-        f64::from(continuation.anchor_frames) / f64::from(MINIMAX_H3_REFERENCE_CLIP_FPS);
-    let pattern = work_dir.join("guide_%05d.png");
+    let fps = f64::from(MINIMAX_H3_REFERENCE_CLIP_FPS);
+    let span_seconds = f64::from(continuation.anchor_frames) / fps;
+    let clip = clip_path.display().to_string();
+
+    let packets = work_dir.join("video_packets.crc");
     let ctx = FfmpegContext::new(api, settings, &job.id, CANCEL_MESSAGE);
-    // Seek one second further back than the span so the 24 fps resample always has the whole
-    // tail to choose from; the last `anchor_frames` decoded frames are kept.
+    run_ffmpeg(
+        vec![
+            "ffmpeg".to_owned(),
+            "-nostdin".to_owned(),
+            "-y".to_owned(),
+            "-i".to_owned(),
+            clip.clone(),
+            "-map".to_owned(),
+            "0:v:0".to_owned(),
+            "-c".to_owned(),
+            "copy".to_owned(),
+            "-f".to_owned(),
+            "framecrc".to_owned(),
+            packets.display().to_string(),
+        ],
+        Some(ctx),
+    )
+    .await?;
+    let listing = tokio::fs::read_to_string(&packets).await?;
+    let video_end = minimax_h3_video_end_seconds(&listing).ok_or_else(|| {
+        WorkerError::InvalidPayload(format!(
+            "{model}: cannot tell where the picture of source clip {asset_id} ends (its video \
+             stream carries no readable timestamps), so its last frames cannot be found. Re-export \
+             or remux the clip (for example to MP4) and continue that."
+        ))
+    })?;
+
+    let pattern = work_dir.join("guide_%05d.png");
+    let seek = (video_end - span_seconds - 1.0).max(0.0);
+    let ctx = FfmpegContext::new(api, settings, &job.id, CANCEL_MESSAGE);
     let capture = crate::media_jobs::run_ffmpeg_with_stderr(
         vec![
             "ffmpeg".to_owned(),
             "-nostdin".to_owned(),
             "-y".to_owned(),
-            "-sseof".to_owned(),
-            format!("-{:.4}", span_seconds + 1.0),
+            "-ss".to_owned(),
+            format!("{seek:.6}"),
             "-i".to_owned(),
-            clip_path.display().to_string(),
+            clip.clone(),
             "-map".to_owned(),
             "0:v:0".to_owned(),
             "-vf".to_owned(),
@@ -1500,32 +1650,33 @@ async fn minimax_h3_decode_guide_clip(
     )
     .await?;
     let frames = minimax_h3_load_reference_frames(work_dir.to_path_buf()).await?;
+
     let audio = if capture.data.audio {
         let wav = work_dir.join("guide_audio.wav");
+        let audio_start = (video_end - span_seconds).max(0.0);
         let ctx = FfmpegContext::new(api, settings, &job.id, CANCEL_MESSAGE);
         run_ffmpeg(
             vec![
                 "ffmpeg".to_owned(),
                 "-nostdin".to_owned(),
                 "-y".to_owned(),
-                "-sseof".to_owned(),
-                format!("-{span_seconds:.4}"),
+                "-ss".to_owned(),
+                format!("{audio_start:.6}"),
                 "-i".to_owned(),
-                clip_path.display().to_string(),
+                clip,
                 "-map".to_owned(),
                 "0:a:0".to_owned(),
                 "-vn".to_owned(),
-                "-ar".to_owned(),
-                MINIMAX_H3_AUDIO_SAMPLE_RATE.to_string(),
+                "-af".to_owned(),
+                format!(
+                    "aresample={MINIMAX_H3_AUDIO_SAMPLE_RATE}:first_pts=0,apad,\
+                     atrim=end_sample={}",
+                    minimax_h3_guide_audio_samples(continuation.anchor_frames)
+                ),
                 "-ac".to_owned(),
                 MINIMAX_H3_REFERENCE_AUDIO_CHANNELS.to_string(),
                 "-c:a".to_owned(),
                 "pcm_s16le".to_owned(),
-                "-t".to_owned(),
-                picture_bound_seconds(
-                    usize::try_from(continuation.anchor_frames).unwrap_or(usize::MAX),
-                    MINIMAX_H3_REFERENCE_CLIP_FPS,
-                ),
                 wav.display().to_string(),
             ],
             Some(ctx),
@@ -1535,7 +1686,16 @@ async fn minimax_h3_decode_guide_clip(
     } else {
         None
     };
-    minimax_h3_guide_clip(&request.model, asset_id, frames, audio, continuation)
+    minimax_h3_guide_clip(model, asset_id, frames, audio, continuation)
+}
+
+/// The samples per channel a guide's soundtrack carries: exactly the time its frames cover at the
+/// audio VAE's rate (`anchor / 24 · 32000`, rounded).
+#[cfg(native_lane)]
+pub(super) fn minimax_h3_guide_audio_samples(anchor_frames: u32) -> u64 {
+    (u64::from(anchor_frames) * u64::from(MINIMAX_H3_AUDIO_SAMPLE_RATE)
+        + u64::from(MINIMAX_H3_REFERENCE_CLIP_FPS) / 2)
+        / u64::from(MINIMAX_H3_REFERENCE_CLIP_FPS)
 }
 
 /// Build the MiniMax-H3 conditioning from the (already loaded) media — the PURE shape decision.
@@ -1889,6 +2049,9 @@ pub(super) async fn generate_minimax_h3_using(
     // Shape before media: a request aimed at the wrong DiT partition must be refused before it
     // costs an asset decode, and long before it costs a 53 GB text-encoder load.
     minimax_h3_validate_partition(semantics)?;
+    if imported.is_some() {
+        minimax_h3_validate_imported_partition(semantics)?;
+    }
     let (steps, scheduler_shift, turbo) = minimax_h3_sampling(semantics)?;
     let veda = requested_h3_veda(semantics, steps)?;
     // Resolved ONCE and passed to both the conditioning resolve and the engine input: a reference
@@ -1909,7 +2072,10 @@ pub(super) async fn generate_minimax_h3_using(
     };
     // SW-6060: the task and checkpoint the engine will resolve, from the conditioning and the
     // entry's explicit checkpoint — refused here, before any weight is read, if the engine would.
-    let resolution = minimax_h3_task(&conditioning, minimax_h3_catalog_checkpoint(&request.model))?;
+    let resolution = minimax_h3_task(
+        &conditioning,
+        minimax_h3_catalog_checkpoint(&semantics.model),
+    )?;
     let task = minimax_h3_task_name(resolution.task);
     let continuation = minimax_h3_continuation_record(semantics, &conditioning, frames)?;
     // The turbo recipe (sc-18726) is resolved BEFORE the adapters so a contradictory pair of
@@ -1985,7 +2151,7 @@ pub(super) async fn generate_minimax_h3_using(
         seed: resolve_video_seed(request) as u64,
         reference_image_short_edge,
         reference_image_resize_mode,
-        h3_checkpoint: minimax_h3_catalog_checkpoint(&request.model),
+        h3_checkpoint: minimax_h3_catalog_checkpoint(&semantics.model),
         ..VideoGenInput::default()
     };
     let decoded = generate_video_using(
@@ -2150,6 +2316,9 @@ pub(super) async fn generate_candle_minimax_h3_using(
         .transpose()?;
     let semantics = partition.as_ref().unwrap_or(request);
     minimax_h3_validate_partition(semantics)?;
+    if imported.is_some() {
+        minimax_h3_validate_imported_partition(semantics)?;
+    }
     let (steps, scheduler_shift, turbo) = minimax_h3_sampling(semantics)?;
     let veda = requested_h3_veda(semantics, steps)?;
     let frames = video_frame_count(&semantics.model, semantics.raw_frame_count());
@@ -2178,7 +2347,10 @@ pub(super) async fn generate_candle_minimax_h3_using(
     // The historical 124-frame catalog peak cannot price a different request or streamed plan.
     // SW-6060: the task and checkpoint the engine will resolve, from the conditioning and the
     // entry's explicit checkpoint — refused here, before any weight is read, if the engine would.
-    let resolution = minimax_h3_task(&conditioning, minimax_h3_catalog_checkpoint(&request.model))?;
+    let resolution = minimax_h3_task(
+        &conditioning,
+        minimax_h3_catalog_checkpoint(&semantics.model),
+    )?;
     let task = minimax_h3_task_name(resolution.task);
     let continuation = minimax_h3_continuation_record(semantics, &conditioning, frames)?;
     let mut raw_settings = minimax_h3_raw_settings(
@@ -2228,7 +2400,7 @@ pub(super) async fn generate_candle_minimax_h3_using(
         seed: resolve_video_seed(request) as u64,
         reference_image_short_edge,
         reference_image_resize_mode,
-        h3_checkpoint: minimax_h3_catalog_checkpoint(&request.model),
+        h3_checkpoint: minimax_h3_catalog_checkpoint(&semantics.model),
         offload_policy: OffloadPolicy::Sequential,
         ..VideoGenInput::default()
     };

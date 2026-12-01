@@ -36,6 +36,24 @@ describe("MiniMax-H3 composition (SW-6060)", () => {
     for (const length of MINIMAX_H3_GUIDE_LENGTHS) {
       expect(minimaxH3GuideKeptFrames(length)).toBe(length);
     }
+    // The menu runs to the longest guide the longest clip can take, and the rule agrees: every
+    // offered length fits a 481-frame continuation, and nothing past it is offered.
+    expect(MINIMAX_H3_GUIDE_LENGTHS.at(-1)).toBe(464);
+    expect(MINIMAX_H3_GUIDE_LENGTHS).toContain(107);
+    for (const length of MINIMAX_H3_GUIDE_LENGTHS) {
+      expect(
+        minimaxH3CompositionError(
+          { model: "minimax_h3", mode: "extend_clip", sourceClipAssetId: "clip", advanced: { motionAnchorFrames: length } },
+          481,
+        ),
+      ).toBeNull();
+    }
+    expect(
+      minimaxH3CompositionError(
+        { model: "minimax_h3", mode: "extend_clip", sourceClipAssetId: "clip", advanced: { motionAnchorFrames: 481 } },
+        481,
+      ),
+    ).not.toBeNull();
     expect(minimaxH3FramesForDuration(5.1667)).toBe(124);
     expect(minimaxH3FramesForDuration(5.5)).toBe(141);
     expect(minimaxH3FramesForDuration(30)).toBe(481);

@@ -59,3 +59,23 @@ fn both_claim_predicates_agree_with_the_rule() {
         );
     }
 }
+
+/// SW-6060 review: an imported Ref2VA checkpoint is claimable only with a CONTRIBUTING reference;
+/// a zero-strength-only RefMod set (no reference at all) is not part of its declared task.
+#[test]
+fn imported_ref2va_claim_counts_only_contributing_ref_mods() {
+    let entry = json!({"id":"import_ref","family":"minimax-h3","baseModel":"minimax_h3_ref","minimaxH3Partition":"ref2va","importSourceShape":"transformer_directory","importPlan":{"checkpointId":"sha","assembly":{"schemaVersion":1,"partition":"ref2va"}}});
+    let claim = |ref_mods: Value| {
+        let payload = json!({
+            "model": "import_ref", "mode": "reference_to_video", "refModIds": ref_mods,
+            "modelManifestEntry": entry
+        });
+        let payload = payload.as_object().unwrap().clone();
+        (
+            mlx_eligible(VideoJobKind::Generate, &payload, VideoRouteFacts::default()),
+            candle_eligible(VideoJobKind::Generate, &payload, VideoRouteFacts::default()),
+        )
+    };
+    assert_eq!(claim(json!([{"id": "a", "strength": 0.5}])), (true, true));
+    assert_eq!(claim(json!([{"id": "a", "strength": 0}])), (false, false));
+}

@@ -967,3 +967,59 @@ async fn h3_ref_mod_caps_and_guide_lengths_are_judged_at_the_api() {
     assert_eq!(status, StatusCode::CREATED, "{job}");
     assert_eq!(job["payload"]["advanced"]["motionAnchorFrames"], 124);
 }
+
+/// SW-6060 review: a MiniMax-H3 continuation is refused when the source clip's recorded size does
+/// not match the render canvas's aspect ratio (the engine would cover-crop the guide and reframe
+/// the shot), and admitted at the matching geometry.
+#[tokio::test]
+async fn h3_continuation_refuses_a_clip_whose_aspect_does_not_match_the_canvas() {
+    let fixture = fixture().await;
+    let project = fixture
+        .state
+        .project_store
+        .get_project(&fixture.project_id)
+        .unwrap();
+    let root = std::path::PathBuf::from(&project.path);
+    let rel = "assets/videos/tall.mp4";
+    std::fs::create_dir_all(root.join("assets/videos")).unwrap();
+    std::fs::write(root.join(rel), b"not decoded by the API").unwrap();
+    fixture
+        .state
+        .project_store
+        .persist_generated_asset(
+            &fixture.project_id,
+            "job",
+            "set",
+            &json!({
+                "type": "video", "assetId": "clip_tall", "mediaPath": rel,
+                "mimeType": "video/mp4", "width": 720, "height": 1280,
+                "displayName": "tall.mp4", "createdAt": "2026-12-01T00:00:00Z",
+                "mode": "text_to_video", "model": "minimax_h3", "adapter": "fixture",
+                "prompt": "fixture"
+            }),
+        )
+        .unwrap();
+    let continuation = |width: u32, height: u32| {
+        json!({
+            "projectId": fixture.project_id, "model": "minimax_h3", "mode": "extend_clip",
+            "prompt": "x", "sourceClipAssetId": "clip_tall", "width": width, "height": height
+        })
+    };
+    let (status, error) = request(
+        fixture.app.clone(),
+        "POST",
+        "/api/v1/video/jobs",
+        continuation(1344, 768),
+    )
+    .await;
+    assert_eq!(status, StatusCode::BAD_REQUEST, "{error}");
+    assert!(error.to_string().contains("reframe at the seam"), "{error}");
+    let (status, job) = request(
+        fixture.app.clone(),
+        "POST",
+        "/api/v1/video/jobs",
+        continuation(768, 1344),
+    )
+    .await;
+    assert_eq!(status, StatusCode::CREATED, "{job}");
+}

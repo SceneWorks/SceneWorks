@@ -65,7 +65,9 @@ import {
   minimaxH3CompositionError,
   minimaxH3ContinuationModel,
   minimaxH3FramesForDuration,
+  minimaxH3GuideAspectError,
 } from "../minimaxH3Composition.js";
+import { pickClosestResolution } from "../resolutionMatch.js";
 
 import { restoreVedaSettings, vedaControlError } from "../vedaControls.js";
 import { lossyAttentionDefaults, resolveLossyAttention } from "../lossyAttention.js";
@@ -395,6 +397,9 @@ export function VideoStudio() {
       : MINIMAX_H3_CONTINUATION_DEFAULT_ANCHOR_FRAMES,
   );
   const [h3TrimOverlap, setH3TrimOverlap] = useState(saved.h3TrimOverlap !== false);
+  // SW-6060 review: the geometry "Continue clip" picked to match the source clip, shown beside the
+  // continuation controls so the change is the user's to see (and to override).
+  const [h3ContinuationNotice, setH3ContinuationNotice] = useState("");
   const [characterId, setCharacterId] = useState(saved.characterId ?? "");
   const [characterLookId, setCharacterLookId] = useState(saved.characterLookId ?? "");
   const [personTrackId, setPersonTrackId] = useState(saved.personTrackId ?? "");
@@ -1004,8 +1009,15 @@ export function VideoStudio() {
   // SW-6060: the shared MiniMax-H3 composition rule, at the frame count this request renders —
   // the same rule the API, the scheduler, the MCP tool and the worker run, so Generate is never
   // enabled for a request they would refuse.
+  // The source clip's recorded size, judged against the canvas by the same aspect rule the API and
+  // the worker apply (the engine cover-crops the guide, so a mismatch would reframe at the seam).
+  const continuedClip = h3Continuing ? assets.find((item) => item.id === sourceClipAssetId) : null;
+  const [canvasWidth, canvasHeight] = String(resolution ?? "").split("x").map(Number);
+  const h3AspectMessage = continuedClip
+    ? minimaxH3GuideAspectError(model, continuedClip.file?.width, continuedClip.file?.height, canvasWidth, canvasHeight)
+    : null;
   const h3CompositionMessage = h3Catalog
-    ? minimaxH3CompositionError(
+    ? h3AspectMessage ?? minimaxH3CompositionError(
         {
           model,
           mode,
@@ -1035,7 +1047,18 @@ export function VideoStudio() {
     setUserModel(continuationModel);
     setMode("extend_clip");
     setSourceClipAssetId(asset.id);
-  }, [setUserModel]);
+    // Render at the supported geometry closest to the clip's own, so the guide is not cropped.
+    const target = videoModels.find((item) => item.id === continuationModel);
+    const match = pickClosestResolution(asset.file?.width, asset.file?.height, target?.limits?.resolutions);
+    if (match) {
+      setResolution(match);
+      setH3ContinuationNotice(
+        `Resolution set to ${match} to match the clip (${asset.file.width}x${asset.file.height}).`,
+      );
+    } else {
+      setH3ContinuationNotice("");
+    }
+  }, [setUserModel, videoModels]);
   const hasInputs =
     mode === "text_to_video" ||
     (mode === "image_to_video" && (sourceAssetId || (acceptsLastOnly && lastFrameAssetId))) ||
@@ -1464,6 +1487,7 @@ export function VideoStudio() {
                     trimOverlap: h3TrimOverlap,
                     setTrimOverlap: setH3TrimOverlap,
                     options: MINIMAX_H3_GUIDE_LENGTHS,
+                    notice: h3ContinuationNotice,
                   }
                 : null
             }

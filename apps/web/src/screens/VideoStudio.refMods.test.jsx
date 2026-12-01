@@ -364,7 +364,7 @@ describe("RefMods in the Video Studio (SW-6056)", () => {
           model: MINIMAX.id,
           prompt: "x",
           sourceClipAssetId: "clip_1",
-          h3MotionAnchorFrames: 124,
+          h3MotionAnchorFrames: 23,
         }),
       );
       const context = baseContext({ videoModels: [MINIMAX] });
@@ -421,6 +421,45 @@ describe("RefMods in the Video Studio (SW-6056)", () => {
         sourceClipAssetId: "h3_clip",
         advanced: expect.objectContaining({ motionAnchorFrames: 22, trimOverlap: true }),
       });
+    });
+
+    it("continues a portrait clip at the matching portrait geometry, and says so", async () => {
+      const portrait = { ...videoAsset("tall_clip", "minimax_h3"), file: { width: 720, height: 1280, durationSeconds: 5.1667 } };
+      const context = baseContext({
+        videoModels: [MINIMAX, MINIMAX_REF],
+        assets: [portrait],
+        recentVideoAssets: [portrait],
+      });
+      await render(context);
+      const button = [...container.querySelectorAll("button")].find((b) => b.textContent === "Continue clip");
+      await click(button);
+      expect(container.textContent).toContain("Resolution set to 768x1344 to match the clip (720x1280).");
+      await click(generate());
+      expect(context.createVideoJob.mock.calls.at(-1)[0]).toMatchObject({
+        model: "minimax_h3",
+        mode: "extend_clip",
+        sourceClipAssetId: "tall_clip",
+        width: 768,
+        height: 1344,
+      });
+    });
+
+    it("blocks a continuation whose clip aspect does not match the render, with the shared reason", async () => {
+      const portrait = { ...videoAsset("tall_clip", "minimax_h3"), file: { width: 720, height: 1280 } };
+      window.localStorage.setItem(
+        "sceneworks-studio-video-project_1",
+        JSON.stringify({
+          mode: "extend_clip",
+          model: MINIMAX.id,
+          prompt: "x",
+          sourceClipAssetId: "tall_clip",
+          resolution: "1344x768",
+        }),
+      );
+      const context = baseContext({ videoModels: [MINIMAX], assets: [portrait] });
+      await render(context);
+      expect(generate().disabled).toBe(true);
+      expect(container.textContent).toContain("would reframe at the seam");
     });
 
     it("restores a continuation's guide settings from a recipe", async () => {

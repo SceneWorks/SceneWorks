@@ -24581,3 +24581,424 @@ fn minimax_h3_guides_are_checked_with_the_engine_arithmetic() {
         .unwrap()
         .is_none());
 }
+
+/// SW-6060 review: the stream-copy `framecrc` reader finds where the PICTURE ends from packet
+/// timestamps (B-frame order, missing durations), and refuses a listing with no usable timestamp.
+#[cfg(native_lane)]
+#[test]
+fn minimax_h3_video_end_is_read_from_the_video_packets() {
+    use crate::video_jobs::minimax_h3::minimax_h3_video_end_seconds;
+    let listing = "#format: frame checksums\n#version: 2\n#tb 0: 1/24\n#media_type 0: video\n\
+                   0, 0, 0, 1, 10, 0x1\n0, 1, 2, 1, 10, 0x2\n0, 2, 1, 1, 10, 0x3\n";
+    assert!((minimax_h3_video_end_seconds(listing).unwrap() - 3.0 / 24.0).abs() < 1e-9);
+    // Matroska writes no packet durations: the median timestamp spacing stands in.
+    let no_durations =
+        "#tb 0: 1/1000\n0, 0, 0, 0, 1, 0x1\n0, 40, 40, 0, 1, 0x1\n0, 80, 80, 0, 1, 0x1\n";
+    assert!((minimax_h3_video_end_seconds(no_durations).unwrap() - 0.12).abs() < 1e-9);
+    assert_eq!(minimax_h3_video_end_seconds("#tb 0: 1/24\n"), None);
+    assert_eq!(minimax_h3_video_end_seconds("0, 0, 0, 1, 1, 0x1\n"), None);
+}
+
+/// Build a test clip with ffmpeg: video frame `n` carries luma `16 + 2n` (lossless FFV1, so the
+/// decoded grey level IS the source frame index) and the optional soundtrack is a PCM ramp whose
+/// value is `t / 20` (so a decoded sample IS the source time it came from).
+#[cfg(native_lane)]
+fn write_indexed_clip(
+    path: &Path,
+    rate: &str,
+    frames: u32,
+    setpts: Option<&str>,
+    audio_seconds: Option<&str>,
+    streamed: bool,
+) {
+    // `trim` rather than `-frames:v`: the frame limit ends the WHOLE output, cutting the
+    // soundtrack short of the picture.
+    let mut filter = format!("trim=end_frame={frames},geq=lum='16+2*N':cb=128:cr=128");
+    if let Some(setpts) = setpts {
+        filter.push_str(&format!(",setpts='{setpts}'"));
+    }
+    let mut args: Vec<String> = vec![
+        "-nostdin".into(),
+        "-y".into(),
+        "-v".into(),
+        "error".into(),
+        "-f".into(),
+        "lavfi".into(),
+        "-i".into(),
+        format!("nullsrc=s=64x48:r={rate}"),
+    ];
+    if let Some(seconds) = audio_seconds {
+        args.extend([
+            "-f".into(),
+            "lavfi".into(),
+            "-i".into(),
+            format!("aevalsrc=t/20|t/20:s=32000:d={seconds}"),
+        ]);
+    }
+    args.extend([
+        "-map".into(),
+        "0:v:0".into(),
+        "-vf".into(),
+        filter,
+        "-c:v".into(),
+        "ffv1".into(),
+    ]);
+    if setpts.is_some() {
+        args.extend(["-fps_mode".into(), "passthrough".into()]);
+    }
+    if audio_seconds.is_some() {
+        args.extend([
+            "-map".into(),
+            "1:a:0".into(),
+            "-c:a".into(),
+            "pcm_s16le".into(),
+        ]);
+    }
+    let mut command = std::process::Command::new("ffmpeg");
+    if streamed {
+        // Written to a pipe: the Matroska muxer cannot seek back, so the file has no Duration
+        // element and no Cues — the "imported container without a duration" shape.
+        args.extend(["-f".into(), "matroska".into(), "pipe:1".into()]);
+        command.stdout(std::fs::File::create(path).expect("clip file"));
+    } else {
+        args.push(path.display().to_string());
+    }
+    let status = command.args(&args).status().expect("ffmpeg runs");
+    assert!(
+        status.success(),
+        "ffmpeg could not build {}: {args:?}",
+        path.display()
+    );
+}
+
+/// The source frame index a decoded guide frame shows (see [`write_indexed_clip`]).
+#[cfg(native_lane)]
+fn indexed_frame(image: &Image) -> i64 {
+    // Limited-range luma `16 + 2n` decodes to full-range RGB `2n · 255/219`.
+    (f64::from(image.pixels[0]) / (2.0 * 255.0 / 219.0)).round() as i64
+}
+
+/// SW-6060 review (real ffmpeg): the continuation guide is the clip's LAST `anchor` frames in order
+/// and exactly `anchor / 24 · 32000` samples per channel of 32 kHz stereo audio covering the same
+/// time as those frames — for 24 fps CFR, NTSC 30000/1001, VFR, a clip of exactly `anchor` frames,
+/// a streamed Matroska with no duration, and a clip whose audio outlasts its video; a clip shorter
+/// than the guide is refused. Skips without ffmpeg unless `SCENEWORKS_REQUIRE_FFMPEG` is set.
+#[cfg(native_lane)]
+#[tokio::test]
+async fn minimax_h3_continuation_guide_is_the_clip_tail_with_its_aligned_soundtrack() {
+    use crate::video_jobs::minimax_h3::{
+        minimax_h3_decode_guide_clip, minimax_h3_guide_audio_samples,
+    };
+    use sceneworks_core::options::h3_composition::MinimaxH3Continuation;
+    if !ffmpeg_reachable() {
+        eprintln!(
+            "skipping minimax_h3_continuation_guide_is_the_clip_tail_with_its_aligned_soundtrack: \
+             ffmpeg not found"
+        );
+        return;
+    }
+    let data_dir = tempfile::tempdir().expect("temp dir creates");
+    let mut settings = Settings::for_test(data_dir.path().to_path_buf());
+    settings.api_url = crate::tests::spawn_no_user_cancel_capture_stub().await.0;
+    let api = ApiClient::new(&settings);
+    let job = reference_audio_job_snapshot("job-sw6060-guide");
+    let clips = tempfile::tempdir().expect("clip dir");
+
+    const ANCHOR: u32 = 22;
+    let continuation = MinimaxH3Continuation {
+        anchor_frames: ANCHOR,
+        trim_overlap: true,
+    };
+    struct Case {
+        name: &'static str,
+        rate: &'static str,
+        frames: u32,
+        setpts: Option<&'static str>,
+        audio_seconds: &'static str,
+        streamed: bool,
+        frame_time: fn(i64) -> f64,
+        video_end: f64,
+        // How exactly the end of the picture is known: one 1/12 s frame for VFR, whose last frame
+        // has no recorded length.
+        tolerance: f64,
+        exact_tail: Option<std::ops::Range<i64>>,
+    }
+    let cases = [
+        Case {
+            name: "24 fps CFR",
+            rate: "24",
+            frames: 72,
+            setpts: None,
+            audio_seconds: "3",
+            streamed: false,
+            frame_time: |n| n as f64 / 24.0,
+            video_end: 3.0,
+            tolerance: 0.01,
+            exact_tail: Some(50..72),
+        },
+        Case {
+            name: "NTSC 30000/1001",
+            rate: "30000/1001",
+            frames: 90,
+            setpts: None,
+            audio_seconds: "3.1",
+            streamed: false,
+            frame_time: |n| n as f64 * 1001.0 / 30000.0,
+            video_end: 90.0 * 1001.0 / 30000.0,
+            tolerance: 0.01,
+            exact_tail: None,
+        },
+        Case {
+            name: "VFR (40 frames at 24 fps, then 20 at 12 fps)",
+            rate: "24",
+            frames: 60,
+            setpts: Some("(if(lt(N,40),N/24,40/24+(N-40)/12))/TB"),
+            audio_seconds: "4",
+            streamed: false,
+            frame_time: |n| {
+                if n < 40 {
+                    n as f64 / 24.0
+                } else {
+                    40.0 / 24.0 + (n - 40) as f64 / 12.0
+                }
+            },
+            video_end: 40.0 / 24.0 + 20.0 / 12.0,
+            tolerance: 1.0 / 12.0,
+            exact_tail: None,
+        },
+        Case {
+            name: "exactly the guide's frames",
+            rate: "24",
+            frames: 22,
+            setpts: None,
+            audio_seconds: "0.92",
+            streamed: false,
+            frame_time: |n| n as f64 / 24.0,
+            video_end: 22.0 / 24.0,
+            tolerance: 0.01,
+            exact_tail: Some(0..22),
+        },
+        Case {
+            name: "streamed Matroska without a duration",
+            rate: "24",
+            frames: 72,
+            setpts: None,
+            audio_seconds: "3",
+            streamed: true,
+            frame_time: |n| n as f64 / 24.0,
+            video_end: 3.0,
+            tolerance: 0.01,
+            exact_tail: Some(50..72),
+        },
+        Case {
+            name: "audio outlasts video",
+            rate: "24",
+            frames: 48,
+            setpts: None,
+            audio_seconds: "5",
+            streamed: false,
+            frame_time: |n| n as f64 / 24.0,
+            video_end: 2.0,
+            tolerance: 0.01,
+            exact_tail: Some(26..48),
+        },
+    ];
+    for (index, case) in cases.iter().enumerate() {
+        let path = clips.path().join(format!("case-{index}.mkv"));
+        write_indexed_clip(
+            &path,
+            case.rate,
+            case.frames,
+            case.setpts,
+            Some(case.audio_seconds),
+            case.streamed,
+        );
+        let work = tempfile::tempdir().expect("work dir");
+        let guide = minimax_h3_decode_guide_clip(
+            &api,
+            &settings,
+            &job,
+            "minimax_h3",
+            "clip",
+            &path,
+            work.path(),
+            continuation,
+        )
+        .await
+        .unwrap_or_else(|error| panic!("{}: {error}", case.name));
+        let Conditioning::GuideClip {
+            frames,
+            audio,
+            frame_idx,
+            trim_overlap,
+        } = guide
+        else {
+            panic!("{}: expected a guide clip", case.name);
+        };
+        assert_eq!((frame_idx, trim_overlap), (0, true), "{}", case.name);
+        assert_eq!(frames.len(), ANCHOR as usize, "{}", case.name);
+        let indices: Vec<i64> = frames.iter().map(indexed_frame).collect();
+        assert!(
+            indices.windows(2).all(|w| w[0] <= w[1]),
+            "{}: guide frames must keep source order: {indices:?}",
+            case.name
+        );
+        assert_eq!(
+            *indices.last().unwrap(),
+            i64::from(case.frames) - 1,
+            "{}: the guide must end on the clip's last frame: {indices:?}",
+            case.name
+        );
+        if let Some(tail) = case.exact_tail.clone() {
+            assert_eq!(indices, tail.collect::<Vec<i64>>(), "{}", case.name);
+        }
+        let audio =
+            audio.unwrap_or_else(|| panic!("{}: the soundtrack must ride along", case.name));
+        assert_eq!(
+            (audio.sample_rate, audio.channels),
+            (32_000, 2),
+            "{}",
+            case.name
+        );
+        assert_eq!(
+            (audio.samples.len() / 2) as u64,
+            minimax_h3_guide_audio_samples(ANCHOR),
+            "{}: exactly the guide's span at 32 kHz",
+            case.name
+        );
+        // A ramp sample IS the source time it came from: the soundtrack must start where the
+        // guide's picture starts and end where the clip's picture ends — never in audio that
+        // outlasts the video.
+        let audio_start = f64::from(audio.samples[0]) * 20.0;
+        let expected_start = case.video_end - f64::from(ANCHOR) / 24.0;
+        assert!(
+            (audio_start - expected_start).abs() <= case.tolerance,
+            "{}: soundtrack starts at {audio_start}, the guide's picture at {expected_start}",
+            case.name
+        );
+        let first_frame_time = (case.frame_time)(indices[0]);
+        assert!(
+            (audio_start - first_frame_time).abs() <= 1.0 / 24.0 + case.tolerance,
+            "{}: soundtrack at {audio_start} vs the first guide frame at {first_frame_time}",
+            case.name
+        );
+        let audio_end = f64::from(audio.samples[audio.samples.len() - 1]) * 20.0;
+        assert!(
+            (audio_end - case.video_end).abs() <= case.tolerance,
+            "{}: soundtrack ends at {audio_end}, the picture at {}",
+            case.name,
+            case.video_end
+        );
+    }
+
+    // Shorter than the guide: refused, never cropped to a shorter guide.
+    let short = clips.path().join("short.mkv");
+    write_indexed_clip(&short, "24", 12, None, None, false);
+    let work = tempfile::tempdir().expect("work dir");
+    let error = minimax_h3_decode_guide_clip(
+        &api,
+        &settings,
+        &job,
+        "minimax_h3",
+        "short_clip",
+        &short,
+        work.path(),
+        continuation,
+    )
+    .await
+    .expect_err("a clip shorter than the guide is refused");
+    assert!(error.to_string().contains("fewer than the 22"), "{error}");
+}
+
+/// SW-6060 review: a continuation resolved from a project clip is refused when the clip's aspect
+/// does not match the render canvas (the engine would cover-crop the guide and reframe the seam),
+/// and resolved when it does. Real ffmpeg; skips without it unless `SCENEWORKS_REQUIRE_FFMPEG`.
+#[cfg(native_lane)]
+#[tokio::test]
+async fn minimax_h3_continuation_refuses_a_clip_whose_aspect_does_not_match_the_canvas() {
+    use crate::video_jobs::minimax_h3::resolve_minimax_h3_continuation;
+    if !ffmpeg_reachable() {
+        eprintln!(
+            "skipping minimax_h3_continuation_refuses_a_clip_whose_aspect_does_not_match_the_canvas: \
+             ffmpeg not found"
+        );
+        return;
+    }
+    let data_dir = tempfile::tempdir().expect("temp dir creates");
+    let mut settings = Settings::for_test(data_dir.path().to_path_buf());
+    settings.api_url = crate::tests::spawn_no_user_cancel_capture_stub().await.0;
+    let api = ApiClient::new(&settings);
+    let job = reference_audio_job_snapshot("job-sw6060-aspect");
+    let store = ProjectStore::new(settings.data_dir.clone(), "worker");
+    let project = store.create_project("sw6060").expect("project creates");
+    let project_path = PathBuf::from(&project.path);
+    let media_rel = "assets/videos/source.mkv";
+    std::fs::create_dir_all(project_path.join("assets/videos")).expect("video dir");
+    // 64x48: a 4:3 clip.
+    write_indexed_clip(
+        &project_path.join(media_rel),
+        "24",
+        48,
+        None,
+        Some("2"),
+        false,
+    );
+    store
+        .persist_generated_asset(
+            &project.id,
+            "job-sw6060-aspect",
+            "genset-sw6060",
+            &json!({
+                "type": "video", "assetId": "source_clip", "mediaPath": media_rel,
+                "mimeType": "video/x-matroska", "displayName": "source.mkv",
+                "createdAt": "2026-12-01T00:00:00Z",
+            }),
+        )
+        .expect("clip asset persists");
+    let continuation = |width: u32, height: u32| {
+        request(json!({
+            "projectId": project.id, "model": "minimax_h3", "mode": "extend_clip",
+            "prompt": "onward", "sourceClipAssetId": "source_clip",
+            "width": width, "height": height, "duration": 5.1667, "fps": 24
+        }))
+    };
+    let landscape = continuation(1344, 768);
+    let error = resolve_minimax_h3_continuation(&api, &settings, &job, &landscape, &project_path)
+        .await
+        .expect_err("a 4:3 clip on a 1.75:1 canvas is refused");
+    assert!(error.to_string().contains("reframe at the seam"), "{error}");
+    let four_three = continuation(1024, 768);
+    let guide = resolve_minimax_h3_continuation(&api, &settings, &job, &four_three, &project_path)
+        .await
+        .expect("a 4:3 clip on a 4:3 canvas resolves")
+        .expect("a continuation carries a guide");
+    assert!(matches!(guide, Conditioning::GuideClip { ref frames, .. } if frames.len() == 22));
+}
+
+/// SW-6060 review: an IMPORTED Ref2VA checkpoint needs a contributing reference — a
+/// zero-strength-only RefMod set is refused before any load — and an imported base checkpoint
+/// takes no RefMods or continuation.
+#[cfg(native_lane)]
+#[test]
+fn imported_minimax_h3_partitions_keep_their_audited_compositions() {
+    use crate::video_jobs::minimax_h3::minimax_h3_validate_imported_partition;
+    let zero_only = minimax_h3_request(
+        "minimax_h3_ref",
+        json!({ "refModIds": [{ "id": "refmod_a", "strength": 0 }] }),
+    );
+    let message = minimax_h3_validate_imported_partition(&zero_only)
+        .expect_err("a zero-strength-only set is no reference for an imported Ref2VA checkpoint")
+        .to_string();
+    assert!(
+        message.contains("needs at least one reference"),
+        "{message}"
+    );
+    minimax_h3_validate_imported_partition(&minimax_h3_request(
+        "minimax_h3_ref",
+        json!({ "refModIds": [{ "id": "refmod_a", "strength": 0.5 }] }),
+    ))
+    .expect("a contributing RefMod is a reference");
+    let base_ref_mods =
+        minimax_h3_request("minimax_h3", json!({ "refModIds": [{ "id": "refmod_a" }] }));
+    assert!(minimax_h3_validate_imported_partition(&base_ref_mods).is_err());
+}
