@@ -3603,6 +3603,13 @@ pub(super) async fn generate_video_using(
                             conditioning: &request.conditioning,
                             reference_image_short_edge: input.reference_image_short_edge,
                             reference_image_resize_mode: input.reference_image_resize_mode,
+                            // SW-6056: RefMod rows are priced from `conditioning`; the composition
+                            // (copies, axes) is what decides the block set the engine packs.
+                            refmods: request
+                                .extensions
+                                .h3
+                                .as_ref()
+                                .and_then(|ext| ext.refmods.as_ref()),
                         },
                         evaluations: input.steps,
                     });

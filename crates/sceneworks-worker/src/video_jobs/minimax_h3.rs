@@ -7,7 +7,7 @@ use runtime_cuda as platform_runtime;
 #[cfg(target_os = "macos")]
 use runtime_macos as platform_runtime;
 #[cfg(native_lane)]
-use sceneworks_core::video_request::{classify_reference_set, ReferenceSetVerdict};
+use sceneworks_core::video_request::{classify_reference_set_with_ref_mods, ReferenceSetVerdict};
 
 /// Catalog-only optional component staging shared by both native H3 routes. Never fetches.
 #[cfg(native_lane)]
@@ -446,8 +446,10 @@ pub(super) fn resolve_minimax_h3_load(
 /// * An audio-only reference set is refused: an audio reference never reaches the reference
 ///   conditioner (upstream `before_encoder.py` raises on `set(kinds) == {"audio"}`), so it would
 ///   leave the visual stream unconditioned. sc-19574 lifted that rule into
-///   [`classify_reference_set`] so the API and the MCP tool refuse the identical shape — this is no
-///   longer the only layer holding the opinion, it is the last one.
+///   [`classify_reference_set_with_ref_mods`] so the API and the MCP tool refuse the identical
+///   shape — this is no longer the only layer holding the opinion, it is the last one.
+/// * A saved RefMod (SW-6056) is a visual reference: it selects the reference partition, and a
+///   RefMod-only set is conditionable (text-to-video on the ref2va checkpoint).
 ///
 /// Not a duplicate of the API's `reference_limit_error` (sc-17160): that bounds HOW MANY references
 /// each entry accepts (the base entry declares 0/0/0). This bounds the SHAPE, and it is the layer a
@@ -458,7 +460,11 @@ pub(super) fn minimax_h3_validate_partition(request: &VideoRequest) -> WorkerRes
     let image_refs = request.reference_asset_ids.len();
     let clip_refs = request.source_clip_asset_ids.len();
     let audio_refs = request.reference_audio_asset_ids.len();
-    let has_references = image_refs + clip_refs + audio_refs > 0;
+    // SW-6056: a saved RefMod is a visual reference (a stored Ref2VA reference latent), so it
+    // selects the reference partition exactly like a reference image, and a RefMod alone is a
+    // conditionable reference set (`classify_reference_set_with_ref_mods`).
+    let ref_mods = request.ref_mod_ids.len();
+    let has_references = image_refs + clip_refs + audio_refs + ref_mods > 0;
 
     if has_keyframes && has_references {
         return Err(WorkerError::InvalidPayload(format!(
@@ -476,14 +482,14 @@ pub(super) fn minimax_h3_validate_partition(request: &VideoRequest) -> WorkerRes
         // `validate_video_job` and the MCP tool's `reference` arm also read, so the three layers
         // cannot drift back into disagreeing about which sets are legal. Only the wording is the
         // worker's — an engine-side reason names the checkpoint, which a user-facing 400 should not.
-        match classify_reference_set(image_refs, clip_refs, audio_refs) {
+        match classify_reference_set_with_ref_mods(image_refs, clip_refs, audio_refs, ref_mods) {
             ReferenceSetVerdict::Conditionable => {}
             ReferenceSetVerdict::Empty => {
                 return Err(WorkerError::InvalidPayload(format!(
                     "{}: reference-to-video requires at least one reference (referenceAssetIds, \
-                     sourceClipAssetIds or referenceAudioAssetIds). A request with none would \
-                     denoise on the base MiniMax-H3 checkpoint, which is not the one this model \
-                     loads.",
+                     sourceClipAssetIds, refModIds or referenceAudioAssetIds). A request with none \
+                     would denoise on the base MiniMax-H3 checkpoint, which is not the one this \
+                     model loads.",
                     request.model
                 )));
             }
@@ -1321,6 +1327,9 @@ pub(super) fn minimax_h3_task(conditioning: &[Conditioning]) -> &'static str {
             Conditioning::Reference { .. }
                 | Conditioning::ReferenceVideo { .. }
                 | Conditioning::ReferenceAudio { .. }
+                // SW-6056: a RefMod is a stored reference latent; the engine resolves a request
+                // carrying one to the ref2va task, so a RefMod-only render records `ref2va`.
+                | Conditioning::RefModLatent { .. }
         )
     });
     match (has_keyframes, has_references) {
@@ -1397,6 +1406,56 @@ pub(super) fn minimax_h3_conditioning(
     conditioning
 }
 
+/// The selected RefMods as MiniMax-H3 conditioning (SW-6056), in request order — the PURE half of
+/// [`load_minimax_h3_ref_mods`].
+///
+/// Each becomes one `Conditioning::RefModLatent` carrying the stored latent and the selection's
+/// strength. The engine packs RefMod rows after every native reference in list order, so appending
+/// these after [`minimax_h3_conditioning`]'s output matches what it packs. `options` stays the
+/// identity row (one copy, no axis, no frame curve) and the request-level composition stays unset:
+/// those controls are SW-6059's.
+#[cfg(native_lane)]
+pub(super) fn minimax_h3_ref_mod_conditioning(
+    ref_mods: Vec<(gen_core::refmod::RefModLatentTensor, f64)>,
+) -> Vec<Conditioning> {
+    ref_mods
+        .into_iter()
+        .map(|(latent, strength)| Conditioning::RefModLatent {
+            latent,
+            strength: strength as f32,
+            options: gen_core::refmod::RefModEntryOptions::default(),
+        })
+        .collect()
+}
+
+/// Load and validate every selected RefMod from `<data>/refmods/<id>/<id>.safetensors` through the
+/// shared reader (the one the API validated it with at submission), then build its conditioning.
+/// A RefMod deleted or corrupted since submission is refused by id before any model load.
+#[cfg(native_lane)]
+pub(super) fn load_minimax_h3_ref_mods(
+    data_dir: &Path,
+    request: &VideoRequest,
+) -> WorkerResult<Vec<Conditioning>> {
+    let engine = sceneworks_core::refmod::linked_refmod_engine();
+    let mut ref_mods = Vec::with_capacity(request.ref_mod_ids.len());
+    for selection in &request.ref_mod_ids {
+        let refuse = |detail: String| {
+            WorkerError::InvalidPayload(format!(
+                "RefMod {}: {detail} Remove it from refModIds or re-create it in the Training \
+                 Studio.",
+                selection.id
+            ))
+        };
+        let loaded =
+            sceneworks_core::refmod::load_refmod_artifact(engine.as_ref(), data_dir, &selection.id)
+                .map_err(|error| refuse(format!("{error}.")))?;
+        let artifact = sceneworks_core::refmod::read_refmod_artifact(&loaded.bytes)
+            .map_err(|error| refuse(format!("{error}.")))?;
+        ref_mods.push((artifact.latent, selection.strength));
+    }
+    Ok(minimax_h3_ref_mod_conditioning(ref_mods))
+}
+
 /// The explicit index of the LAST output frame for a `frames`-long render — see
 /// [`minimax_h3_conditioning`] for why this is never `-1`. Saturates rather than wrapping: a
 /// zero/oversized count is refused by the engine's own geometry check, and must not turn into an
@@ -1468,6 +1527,9 @@ pub(super) async fn resolve_minimax_h3_conditioning(
     for asset_id in &request.reference_asset_ids {
         reference_images.push(load(asset_id)?);
     }
+    // SW-6056: saved RefMods are local reads and validation only, so a missing or corrupt one is
+    // refused before any clip or soundtrack is decoded.
+    let ref_mods = load_minimax_h3_ref_mods(&settings.data_dir, request)?;
     // The still references are cheap, local reads and the audio references are one short ffmpeg
     // transcode each; a clip is a whole PNG sequence. So the clips are resolved LAST — a payload
     // that names a missing reference image or an undecodable soundtrack is refused before a single
@@ -1478,7 +1540,7 @@ pub(super) async fn resolve_minimax_h3_conditioning(
     let reference_clips =
         resolve_minimax_h3_clip_conditioning(api, settings, job, request, project_path, frames)
             .await?;
-    let conditioning = minimax_h3_conditioning(
+    let mut conditioning = minimax_h3_conditioning(
         frames,
         first_frame,
         last_frame,
@@ -1486,6 +1548,8 @@ pub(super) async fn resolve_minimax_h3_conditioning(
         reference_clips,
         reference_audio,
     );
+    // SW-6056: saved RefMods follow every native reference, as the engine packs them.
+    conditioning.extend(ref_mods);
     validate_minimax_h3_keyframes(&conditioning, frames).map_err(WorkerError::InvalidPayload)?;
     Ok(conditioning)
 }

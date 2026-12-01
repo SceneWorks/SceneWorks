@@ -3232,6 +3232,43 @@ fn video_preflight_refuses_a_clip_past_the_models_declared_hard_max_duration() {
     ));
 }
 
+/// SW-6056: a RefMod selection reaches the worker typed and intact; the Ref2VA entry admits it up
+/// to its declared `limits.maxRefMods`, and every other model refuses it before any load rather
+/// than rendering without it (an unconditioned render is invisible in the output).
+#[test]
+fn video_preflight_admits_ref_mods_only_up_to_the_models_declared_cap() {
+    let ref2va = json!({ "limits": { "maxRefMods": 1 } });
+    let admitted = request(json!({
+        "projectId": "p", "model": "minimax_h3_ref", "mode": "reference_to_video", "prompt": "p",
+        "refModIds": [{"id": "refmod_a", "strength": 0.5}],
+        "modelManifestEntry": ref2va,
+    }));
+    assert_eq!(admitted.ref_mod_ids.len(), 1);
+    assert_eq!(admitted.ref_mod_ids[0].id, "refmod_a");
+    assert!((admitted.ref_mod_ids[0].strength - 0.5).abs() < 1e-9);
+    ref_mod_preflight(&admitted).expect("the Ref2VA entry admits its declared RefMod count");
+
+    let over_cap = request(json!({
+        "projectId": "p", "model": "minimax_h3_ref", "mode": "reference_to_video", "prompt": "p",
+        "refModIds": [{"id": "refmod_a"}, {"id": "refmod_b"}],
+        "modelManifestEntry": ref2va,
+    }));
+    let Err(WorkerError::InvalidPayload(message)) = video_preflight(&over_cap) else {
+        panic!("a RefMod count past limits.maxRefMods must be refused at the funnel");
+    };
+    assert!(message.contains("up to 1 RefMods"), "{message}");
+
+    let undeclared = request(json!({
+        "projectId": "p", "model": "wan_2_2", "mode": "text_to_video", "prompt": "p",
+        "refModIds": [{"id": "refmod_a"}],
+        "modelManifestEntry": { "limits": {} },
+    }));
+    let Err(WorkerError::InvalidPayload(message)) = video_preflight(&undeclared) else {
+        panic!("a model without limits.maxRefMods must refuse RefMods, never ignore them");
+    };
+    assert!(message.contains("takes no RefMods"), "{message}");
+}
+
 /// sc-17160: the worker's backstop refuses reference media past what the model declares, BEFORE
 /// any weights load — pinned at the seam `run_video_generate_job` actually calls.
 ///
@@ -3244,29 +3281,6 @@ fn video_preflight_refuses_a_clip_past_the_models_declared_hard_max_duration() {
 /// clip that ignored the reference (the epic-1788 class). The API gate covers what it enqueues; a
 /// job replayed from a pre-sc-17160 row, or produced by any future non-HTTP path, reaches the
 /// engine through here.
-/// SW-6056 B1: a RefMod selection reaches the worker typed and intact, and — until B2 maps it to
-/// engine conditioning — is refused before any load rather than silently rendered without.
-#[test]
-fn video_preflight_refuses_ref_mods_until_their_conditioning_is_wired() {
-    let with_ref_mods = request(json!({
-        "projectId": "p", "model": "minimax_h3_ref", "mode": "reference_to_video", "prompt": "p",
-        "refModIds": [{"id": "refmod_a", "strength": 0.5}],
-    }));
-    assert_eq!(with_ref_mods.ref_mod_ids.len(), 1);
-    assert_eq!(with_ref_mods.ref_mod_ids[0].id, "refmod_a");
-    assert!((with_ref_mods.ref_mod_ids[0].strength - 0.5).abs() < 1e-9);
-    let Err(WorkerError::InvalidPayload(message)) = video_preflight(&with_ref_mods) else {
-        panic!("RefMods must be refused, never ignored, until their conditioning is wired");
-    };
-    assert!(message.contains("cannot apply RefMods yet"), "{message}");
-    assert!(message.contains("minimax_h3_ref"), "{message}");
-    let without = request(json!({
-        "projectId": "p", "model": "minimax_h3_ref", "mode": "reference_to_video", "prompt": "p",
-        "referenceAssetIds": ["img"], "refModIds": [],
-    }));
-    assert!(refuse_unwired_ref_mods(&without).is_ok());
-}
-
 #[test]
 fn video_preflight_refuses_reference_media_past_what_the_model_declares() {
     // An already-shipped model declares none of the four keys, so it keeps 8 / 8 / 0 — and a
@@ -24097,4 +24111,177 @@ fn video_workspace_pricing_borrows_multi_clip_conditioning_without_cloning_pixel
         (640, 360, Some(17), 2),
         "scalar geometry fields must be restored after workspace query"
     );
+}
+
+/// A real RefMod file (written by the inference writer) at `<data>/refmods/<id>/<id>.safetensors`,
+/// returning the latent a reader gets back.
+#[cfg(native_lane)]
+fn write_test_ref_mod(
+    data_dir: &Path,
+    id: &str,
+    fill: f32,
+) -> gen_core::refmod::RefModLatentTensor {
+    const SHAPE: [usize; 4] = [24, 1, 2, 4];
+    let latent = gen_core::refmod::RefModLatentTensor::new(
+        SHAPE,
+        (0..SHAPE.iter().product::<usize>())
+            .map(|i| fill + i as f32 / 256.0)
+            .collect(),
+        gen_core::refmod::RefModSourceDtype::F16,
+    )
+    .unwrap();
+    let meta = gen_core::refmod::RefModMeta::from_json_object(
+        json!({"name": id, "kind": "image", "mode": "encode"})
+            .as_object()
+            .unwrap(),
+        id,
+        [SHAPE[1], SHAPE[2], SHAPE[3]],
+    )
+    .unwrap();
+    let artifact = gen_core::refmod::RefModArtifact::new(latent, meta).unwrap();
+    let path = sceneworks_core::refmod::refmod_artifact_path(data_dir, id).unwrap();
+    std::fs::create_dir_all(path.parent().unwrap()).unwrap();
+    std::fs::write(&path, artifact.to_safetensors_bytes()).unwrap();
+    sceneworks_core::refmod::read_refmod_artifact(&std::fs::read(&path).unwrap())
+        .unwrap()
+        .latent
+}
+
+/// SW-6056: a RefMod is a visual reference. A RefMod-only request belongs to the Ref2VA entry
+/// (text-to-video on the reference checkpoint), is refused on the base entry, and never rides with
+/// keyframes.
+#[cfg(native_lane)]
+#[test]
+fn ref_mod_only_requests_route_to_the_reference_partition() {
+    use crate::video_jobs::minimax_h3::minimax_h3_validate_partition;
+    let ref_mods = json!([{ "id": "refmod_a" }]);
+    let only = minimax_h3_request("minimax_h3_ref", json!({ "refModIds": ref_mods }));
+    minimax_h3_validate_partition(&only).expect("a RefMod alone is a conditionable reference set");
+    let with_audio = minimax_h3_request(
+        "minimax_h3_ref",
+        json!({ "refModIds": ref_mods, "referenceAudioAssetIds": ["a1"] }),
+    );
+    minimax_h3_validate_partition(&with_audio)
+        .expect("audio beside a RefMod is paired with a visual reference");
+    let base = minimax_h3_request("minimax_h3", json!({ "refModIds": ref_mods }));
+    let message = minimax_h3_validate_partition(&base)
+        .expect_err("a RefMod on the base entry would denoise on the reference checkpoint")
+        .to_string();
+    assert!(message.contains("minimax_h3_ref"), "{message}");
+    let keyframed = minimax_h3_request(
+        "minimax_h3_ref",
+        json!({ "refModIds": ref_mods, "sourceAssetId": "a" }),
+    );
+    let message = minimax_h3_validate_partition(&keyframed)
+        .expect_err("keyframes and RefMods are different tasks")
+        .to_string();
+    assert!(
+        message.contains("both keyframes and references"),
+        "{message}"
+    );
+}
+
+/// SW-6056: the selected RefMods reach the engine request as `Conditioning::RefModLatent`, in
+/// request order, carrying the stored latent and the selection's strength — after every native
+/// reference — and the recorded task is `ref2va`. No provider runs.
+#[cfg(native_lane)]
+#[test]
+fn selected_ref_mods_reach_the_generation_request_as_stored_latents() {
+    use crate::video_jobs::minimax_h3::{
+        load_minimax_h3_ref_mods, minimax_h3_conditioning, minimax_h3_task,
+    };
+    let data = tempfile::tempdir().unwrap();
+    let stored_b = write_test_ref_mod(data.path(), "refmod_b", 0.5);
+    let stored_a = write_test_ref_mod(data.path(), "refmod_a", -0.5);
+    let request = minimax_h3_request(
+        "minimax_h3_ref",
+        json!({
+            "referenceAssetIds": ["r1"],
+            "refModIds": [{ "id": "refmod_b", "strength": 0.25 }, { "id": "refmod_a" }],
+        }),
+    );
+    let ref_mods = load_minimax_h3_ref_mods(data.path(), &request).unwrap();
+    let reference = Image {
+        width: 2,
+        height: 2,
+        pixels: vec![7; 12],
+    };
+    let mut conditioning =
+        minimax_h3_conditioning(121, None, None, vec![reference], Vec::new(), Vec::new());
+    conditioning.extend(ref_mods);
+    assert_eq!(minimax_h3_task(&conditioning), "ref2va");
+    let mut input = VideoGenInput {
+        engine_id: "minimax_h3",
+        width: 1344,
+        height: 768,
+        frames: 121,
+        fps: 24,
+        conditioning,
+        ..Default::default()
+    };
+    let generation = take_video_request(&mut input, &CancelFlag::new());
+    assert!(matches!(
+        generation.conditioning[0],
+        Conditioning::Reference { .. }
+    ));
+    let carried: Vec<_> = generation.conditioning[1..]
+        .iter()
+        .map(|c| match c {
+            Conditioning::RefModLatent {
+                latent,
+                strength,
+                options,
+            } => {
+                assert_eq!(*options, gen_core::refmod::RefModEntryOptions::default());
+                (latent.clone(), *strength)
+            }
+            other => panic!("expected RefMod conditioning, got {:?}", other.kind()),
+        })
+        .collect();
+    assert_eq!(carried, vec![(stored_b, 0.25), (stored_a, 1.0)]);
+    // The request-level composition stays the identity (SW-6059 owns that control).
+    assert!(generation
+        .extensions
+        .h3
+        .as_ref()
+        .is_none_or(|h3| h3.refmods.is_none()));
+    // A RefMod-only request is ref2va too.
+    let only = minimax_h3_request(
+        "minimax_h3_ref",
+        json!({ "refModIds": [{ "id": "refmod_a" }] }),
+    );
+    assert_eq!(
+        minimax_h3_task(&load_minimax_h3_ref_mods(data.path(), &only).unwrap()),
+        "ref2va"
+    );
+}
+
+/// SW-6056: a RefMod deleted or corrupted since submission is refused by id before any load.
+#[cfg(native_lane)]
+#[test]
+fn a_missing_or_invalid_ref_mod_is_refused_by_id() {
+    use crate::video_jobs::minimax_h3::load_minimax_h3_ref_mods;
+    let data = tempfile::tempdir().unwrap();
+    let missing = minimax_h3_request(
+        "minimax_h3_ref",
+        json!({ "refModIds": [{ "id": "refmod_gone" }] }),
+    );
+    let Err(WorkerError::InvalidPayload(message)) = load_minimax_h3_ref_mods(data.path(), &missing)
+    else {
+        panic!("a missing RefMod file must be refused");
+    };
+    assert!(message.contains("RefMod refmod_gone"), "{message}");
+    let path = sceneworks_core::refmod::refmod_artifact_path(data.path(), "refmod_bad").unwrap();
+    std::fs::create_dir_all(path.parent().unwrap()).unwrap();
+    std::fs::write(&path, b"not a refmod").unwrap();
+    let corrupt = minimax_h3_request(
+        "minimax_h3_ref",
+        json!({ "refModIds": [{ "id": "refmod_bad" }] }),
+    );
+    let Err(WorkerError::InvalidPayload(message)) = load_minimax_h3_ref_mods(data.path(), &corrupt)
+    else {
+        panic!("a corrupt RefMod file must be refused");
+    };
+    assert!(message.contains("RefMod refmod_bad"), "{message}");
+    assert!(message.contains("not a usable RefMod"), "{message}");
 }

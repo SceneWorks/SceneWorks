@@ -31,7 +31,8 @@ enum Behavior {
     Fail,
     /// Spin until the cancel flag trips, then report `Canceled` (bounded by a timeout).
     WaitForCancel,
-    /// The production placeholder: no engine linked.
+    /// Delegate to the process-wide validator engine, which refuses to extract (extraction is the
+    /// worker engine's).
     Unavailable,
 }
 
@@ -239,7 +240,8 @@ fn run(fixture: &Fixture, job: JobSnapshot, behavior: Behavior, cancel_requested
         settings.data_dir = fixture.data.path().to_path_buf();
         settings.api_url = base_url;
         let api = ApiClient::new(&settings);
-        let outcome = run_ref_mod_create_job_with(&api, &settings, &job, engine.clone()).await;
+        let outcome =
+            run_ref_mod_create_job_with(&api, &settings, &job, engine.clone(), false).await;
         let posts = posts.lock().unwrap().clone();
         (outcome, posts)
     });
@@ -372,7 +374,7 @@ fn a_cancel_during_extraction_ends_canceled_and_publishes_nothing() {
 }
 
 #[test]
-fn without_a_linked_engine_the_job_fails_with_the_typed_unavailable_message() {
+fn an_engine_that_cannot_extract_fails_the_job_with_its_typed_message() {
     let fixture = fixture();
     let run = run(
         &fixture,
@@ -384,7 +386,7 @@ fn without_a_linked_engine_the_job_fails_with_the_typed_unavailable_message() {
     assert!(
         error
             .to_string()
-            .contains("RefMod support is not available in this build"),
+            .contains("RefMod extraction runs only in a SceneWorks worker"),
         "{error}"
     );
     assert!(!artifact(&fixture).parent().unwrap().exists());

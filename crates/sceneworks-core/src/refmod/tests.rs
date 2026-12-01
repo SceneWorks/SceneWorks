@@ -419,15 +419,285 @@ fn vae_identity_reads_the_video_vae_corequisite_row() {
     assert_eq!(refmod_vae_identity_from_manifest_entry(&json!({})), None);
 }
 
+// ---- the linked inference engine (SW-6056 B2) -------------------------------------------------
+
+const LATENT_SHAPE: [usize; 4] = [24, 1, 2, 4];
+
+fn engine_meta(name: &str) -> gen_core::refmod::RefModMeta {
+    let object = json!({
+        "name": name,
+        "kind": "image",
+        "mode": "encode",
+        "concept_type": "identity",
+        "description": "fixture",
+    });
+    gen_core::refmod::RefModMeta::from_json_object(
+        object.as_object().unwrap(),
+        "fixture",
+        [LATENT_SHAPE[1], LATENT_SHAPE[2], LATENT_SHAPE[3]],
+    )
+    .unwrap()
+}
+
+fn engine_artifact(name: &str) -> gen_core::refmod::RefModArtifact {
+    let elements = LATENT_SHAPE.iter().product::<usize>();
+    let latent = gen_core::refmod::RefModLatentTensor::new(
+        LATENT_SHAPE,
+        (0..elements).map(|i| i as f32 / 64.0 - 1.0).collect(),
+        gen_core::refmod::RefModSourceDtype::F16,
+    )
+    .unwrap();
+    gen_core::refmod::RefModArtifact::new(latent, engine_meta(name)).unwrap()
+}
+
+/// A hand-built safetensors file: one tensor `name` with `dtype`/`shape` over `payload`, plus an
+/// optional `refmod_meta` header string.
+fn raw_safetensors(
+    name: &str,
+    dtype: &str,
+    shape: &[usize],
+    payload: &[u8],
+    meta: Option<String>,
+) -> Vec<u8> {
+    let mut header = serde_json::Map::new();
+    if let Some(meta) = meta {
+        header.insert("__metadata__".into(), json!({ "refmod_meta": meta }));
+    }
+    header.insert(
+        name.into(),
+        json!({ "dtype": dtype, "shape": shape, "data_offsets": [0, payload.len()] }),
+    );
+    let mut header = serde_json::to_vec(&header).unwrap();
+    while !header.len().is_multiple_of(8) {
+        header.push(b' ');
+    }
+    let mut out = (header.len() as u64).to_le_bytes().to_vec();
+    out.extend_from_slice(&header);
+    out.extend_from_slice(payload);
+    out
+}
+
+fn meta_json() -> String {
+    json!({"name": "fixture", "kind": "image", "latent_t": 1, "latent_h": 2, "latent_w": 4})
+        .to_string()
+}
+
+fn invalid_message(bytes: &[u8]) -> String {
+    match linked_refmod_engine().validate_artifact(bytes) {
+        Err(RefModEngineError::InvalidArtifact(message)) => message,
+        other => panic!("expected an InvalidArtifact refusal, got {other:?}"),
+    }
+}
+
 #[test]
-fn linked_engine_reports_a_typed_unavailable_error_until_inference_lands() {
+fn the_linked_engine_is_available_and_reads_facts_from_a_real_artifact() {
+    let engine = linked_refmod_engine();
+    engine.ensure_available().unwrap();
+    let bytes = engine_artifact("Ada").to_safetensors_bytes();
+    let facts = engine.validate_artifact(&bytes).unwrap();
+    assert_eq!(
+        facts,
+        RefModArtifactFacts {
+            kind: RefModKind::Image,
+            latent_t: 1,
+            latent_h: 2,
+            latent_w: 4,
+            token_count: 2,
+            mode: "encode".to_owned(),
+            concept_type: "identity".to_owned(),
+            name: "Ada".to_owned(),
+        }
+    );
+    // The stored latent comes back exactly as the conditioning carries it.
+    let read = read_refmod_artifact(&bytes).unwrap();
+    assert_eq!(read.latent.shape(), LATENT_SHAPE);
+    assert_eq!(
+        read.latent,
+        engine_artifact("Ada")
+            .latent
+            .rounded_to(gen_core::refmod::RefModSourceDtype::F16)
+            .unwrap()
+    );
+}
+
+#[test]
+fn the_linked_engine_refuses_untrusted_files_with_actionable_errors() {
+    // Not a safetensors file at all.
+    assert!(invalid_message(b"RMOD").contains("not a usable RefMod"));
+    // A safetensors file that is something else (a LoRA-like tensor, no `latent`).
+    let unrelated = raw_safetensors("lora_up.weight", "F16", &[2, 2], &[0; 8], None);
+    let message = invalid_message(&unrelated);
+    assert!(message.contains("no `latent` tensor"), "{message}");
+    // A `latent` in an unsupported dtype.
+    let ints = raw_safetensors("latent", "I32", &[1, 24, 1, 2, 4], &[0; 4 * 192], None);
+    let message = invalid_message(&ints);
+    assert!(message.contains("only F16, BF16 and F32"), "{message}");
+    // The wrong channel count for the H3 video VAE.
+    let channels = raw_safetensors(
+        "latent",
+        "F32",
+        &[1, 23, 1, 2, 4],
+        &[0; 4 * 184],
+        Some(meta_json()),
+    );
+    let message = invalid_message(&channels);
+    assert!(message.contains("[1, 24, T, H, W]"), "{message}");
+    // A non-finite value.
+    let mut payload = vec![0u8; 4 * 192];
+    payload[..4].copy_from_slice(&f32::NAN.to_le_bytes());
+    let nan = raw_safetensors(
+        "latent",
+        "F32",
+        &[1, 24, 1, 2, 4],
+        &payload,
+        Some(meta_json()),
+    );
+    let message = invalid_message(&nan);
+    assert!(message.contains("must be finite"), "{message}");
+    // A valid latent without RefMod metadata.
+    let bare = raw_safetensors("latent", "F32", &[1, 24, 1, 2, 4], &[0; 4 * 192], None);
+    let message = invalid_message(&bare);
+    assert!(message.contains("no RefMod metadata"), "{message}");
+}
+
+#[test]
+fn the_linked_engine_does_not_extract_outside_a_worker() {
+    let request = extract_request();
+    let cancel = gen_core::CancelFlag::default();
     let error = linked_refmod_engine()
-        .validate_artifact(b"RMOD")
+        .extract(
+            &request,
+            &RefModExtractHooks {
+                cancel: &cancel,
+                progress: &|_, _| {},
+            },
+        )
         .unwrap_err();
     assert!(matches!(error, RefModEngineError::EngineUnavailable(_)));
-    assert!(error
-        .to_string()
-        .contains("RefMod support is not available"));
+    assert!(error.to_string().contains("only in a SceneWorks worker"));
+}
+
+#[test]
+fn the_sceneworks_recipe_maps_one_to_one_onto_the_engine_recipe() {
+    let recipe = RefModRecipe {
+        mode: "encode".to_owned(),
+        short_edge: 768,
+        max_tokens: 4096,
+        name: "Ada".to_owned(),
+        description: "the captain".to_owned(),
+        concept_type: "clothing".to_owned(),
+        tags: vec!["coat".to_owned()],
+    };
+    let engine = engine_recipe(&recipe).unwrap();
+    assert_eq!(engine.mode, gen_core::refmod::RefModMode::Encode);
+    assert_eq!(engine.short_edge, 768);
+    assert_eq!(engine.max_tokens, 4096);
+    assert_eq!(engine.name, "Ada");
+    assert_eq!(engine.description, "the captain");
+    assert_eq!(
+        engine.concept_type,
+        gen_core::refmod::RefModConcept::Clothing
+    );
+    assert_eq!(engine.tags, vec!["coat".to_owned()]);
+    // Every control SceneWorks does not store yet keeps the inference identity preset.
+    let preset = gen_core::refmod::RefModRecipe::identity("Ada");
+    assert_eq!(engine.canvas, preset.canvas);
+    assert_eq!(engine.crop, preset.crop);
+    assert_eq!(engine.refine_steps, preset.refine_steps);
+    assert_eq!(engine.multiplier, preset.multiplier);
+    assert_eq!(engine.dedup_threshold, preset.dedup_threshold);
+    // The SceneWorks identity preset is the engine identity preset.
+    let identity = engine_recipe(&RefModRecipe {
+        name: "Ada".to_owned(),
+        ..RefModRecipe::identity_preset()
+    })
+    .unwrap();
+    assert_eq!(identity, preset);
+    // The engine recipe round-trips through its stable wire form (what provenance stores).
+    let wire = serde_json::to_value(&engine).unwrap();
+    assert_eq!(wire["shortEdge"], 768);
+    assert_eq!(wire["conceptType"], "clothing");
+    let back: gen_core::refmod::RefModRecipe = serde_json::from_value(wire).unwrap();
+    assert_eq!(back, engine);
+    // A value the engine does not know is refused, never defaulted.
+    let unknown = RefModRecipe {
+        concept_type: "mood".to_owned(),
+        ..recipe
+    };
+    assert!(matches!(
+        engine_recipe(&unknown),
+        Err(RefModEngineError::Extraction(_))
+    ));
+}
+
+fn extract_request() -> RefModExtractRequest {
+    RefModExtractRequest {
+        sources: vec![RefModExtractSource {
+            asset_id: "asset_a".to_owned(),
+            path: std::path::PathBuf::from("/data/a.png"),
+            sha256: "a".repeat(64),
+            width: 64,
+            height: 32,
+        }],
+        recipe: RefModRecipe {
+            name: "Ada".to_owned(),
+            ..RefModRecipe::identity_preset()
+        },
+        vae: RefModVaeIdentity {
+            repo: "MiniMaxAI/MiniMax-H3".to_owned(),
+            revision: "939557dc".to_owned(),
+        },
+        vae_snapshot_dir: None,
+        backend: "mlx".to_owned(),
+        provenance: json!({
+            "sourceProjectId": "project_1",
+            "sourceAssets": [{"assetId": "asset_a"}],
+            "backend": "ignored-duplicate",
+        }),
+    }
+}
+
+#[test]
+fn finished_extractions_carry_sceneworks_provenance_and_validate() {
+    let request = extract_request();
+    let recipe = engine_recipe(&request.recipe).unwrap();
+    let mut artifact = engine_artifact("Ada");
+    let record = gen_core::refmod::RefModExtractionRecord {
+        latent_shape: LATENT_SHAPE.to_vec(),
+        tokens: 2,
+        sources: 1,
+        stacked_frames: 1,
+        kept_frames: vec![0],
+    };
+    artifact.meta.provenance = Some(gen_core::refmod::RefModProvenance {
+        backend: Some("mlx".to_owned()),
+        extraction: Some(record.clone()),
+        ..Default::default()
+    });
+    let finished = finish_extraction(&request, &recipe, artifact).unwrap();
+    assert_eq!(finished.facts.token_count, 2);
+    let read = read_refmod_artifact(&finished.artifact).unwrap();
+    let provenance = read.meta.provenance.expect("provenance is stamped");
+    assert_eq!(provenance.source_fingerprints, vec!["a".repeat(64)]);
+    assert_eq!(
+        provenance.vae,
+        Some(gen_core::refmod::RefModVaeIdentity {
+            repo: "MiniMaxAI/MiniMax-H3".to_owned(),
+            revision: "939557dc".to_owned(),
+        })
+    );
+    assert_eq!(
+        provenance.engine_revision.as_deref(),
+        Some(crate::inference_provenance::INFERENCE_REVISION)
+    );
+    assert_eq!(provenance.backend.as_deref(), Some("mlx"));
+    assert_eq!(provenance.extraction, Some(record));
+    assert_eq!(
+        provenance.recipe,
+        Some(serde_json::to_value(&recipe).unwrap())
+    );
+    assert_eq!(provenance.extra["sourceProjectId"], "project_1");
+    assert!(!provenance.extra.contains_key("backend"));
 }
 
 #[test]

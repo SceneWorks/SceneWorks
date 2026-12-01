@@ -53,6 +53,34 @@ impl RefModEngine for FakeValidator {
     }
 }
 
+/// An engine that reports itself unavailable — the shape a build without the inference RefMod
+/// engine presents. The linked production engine is available, so the 503 path is driven with this.
+struct UnavailableEngine;
+
+impl RefModEngine for UnavailableEngine {
+    fn ensure_available(&self) -> Result<(), RefModEngineError> {
+        Err(RefModEngineError::EngineUnavailable(
+            "RefMod support is not available in this build".to_owned(),
+        ))
+    }
+
+    fn validate_artifact(&self, _bytes: &[u8]) -> Result<RefModArtifactFacts, RefModEngineError> {
+        self.ensure_available().map(|()| unreachable!())
+    }
+
+    fn extract(
+        &self,
+        _request: &RefModExtractRequest,
+        _hooks: &RefModExtractHooks<'_>,
+    ) -> Result<RefModExtraction, RefModEngineError> {
+        unreachable!("the API never extracts")
+    }
+}
+
+fn unavailable_engine() -> Option<Arc<dyn RefModEngine>> {
+    Some(Arc::new(UnavailableEngine))
+}
+
 struct Fixture {
     _temp: tempfile::TempDir,
     _hf: HfCacheEnvGuard,
@@ -73,8 +101,8 @@ async fn fixture() -> Fixture {
     )
     .expect("builtin manifests seed");
     let (app, state) = create_app_with_state(settings).expect("app creates");
-    // The fake validator stands in for the inference engine B2 links; tests that exercise the
-    // unlinked build clear it.
+    // The fake validator accepts `RMOD…` bytes so catalog tests need no real latent; tests of an
+    // unavailable engine swap in `UnavailableEngine`.
     *state.test_hooks.refmod_engine_override.lock() = Some(Arc::new(FakeValidator));
     *state
         .test_hooks
@@ -576,7 +604,7 @@ async fn video_submission_carries_ref_mods_and_rejects_unknown_or_invalid_ones()
 async fn without_a_linked_engine_ref_mod_submission_is_refused_before_execution() {
     let fixture = fixture().await;
     let ref_mod_id = registered_ref_mod(&fixture, b"RMOD-latent").await;
-    *fixture.state.test_hooks.refmod_engine_override.lock() = None;
+    *fixture.state.test_hooks.refmod_engine_override.lock() = unavailable_engine();
     let (status, error) =
         submit_video(&fixture, "minimax_h3_ref", json!([{"id": ref_mod_id}])).await;
     assert_eq!(status, StatusCode::SERVICE_UNAVAILABLE, "{error}");
@@ -595,7 +623,7 @@ async fn without_a_linked_engine_ref_mod_submission_is_refused_before_execution(
 #[tokio::test]
 async fn ref_mod_creation_is_refused_up_front_without_a_linked_engine() {
     let fixture = fixture().await;
-    *fixture.state.test_hooks.refmod_engine_override.lock() = None;
+    *fixture.state.test_hooks.refmod_engine_override.lock() = unavailable_engine();
     let (status, error) = create_job(
         &fixture,
         json!({"sourceAssetIds": ["img_a"], "recipe": {"name": "Ada"}}),
@@ -666,7 +694,7 @@ async fn ref_mod_create_replays_refuse_payload_changes_and_an_unlinked_engine() 
                 .contains("as it was queued"));
         }
     }
-    *fixture.state.test_hooks.refmod_engine_override.lock() = None;
+    *fixture.state.test_hooks.refmod_engine_override.lock() = unavailable_engine();
     for action in ["retry", "duplicate"] {
         let (status, error) = request(
             fixture.app.clone(),
@@ -735,7 +763,7 @@ async fn video_retry_and_duplicate_recheck_ref_mods_against_the_catalog_and_engi
 
     // While the engine is unlinked, a replay naming a catalogued RefMod is refused with 503.
     let other = registered_ref_mod(&fixture, b"RMOD-other").await;
-    *fixture.state.test_hooks.refmod_engine_override.lock() = None;
+    *fixture.state.test_hooks.refmod_engine_override.lock() = unavailable_engine();
     for action in ["retry", "duplicate"] {
         let (status, error) = request(
             fixture.app.clone(),

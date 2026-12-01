@@ -620,24 +620,27 @@ fn video_preflight(request: &VideoRequest) -> WorkerResult<()> {
     ) {
         return Err(WorkerError::InvalidPayload(message));
     }
-    refuse_unwired_ref_mods(request)
+    ref_mod_preflight(request)
 }
 
-/// SW-6056 B1: saved RefMods reach the worker typed (`request.ref_mod_ids`) but no engine path maps
-/// them to RefMod latent conditioning yet — that mapping is SW-6056 B2. Fail closed rather than
-/// render without the conditioning the request asked for (an unconditioned render is invisible in
-/// the output). B2 replaces this refusal with the H3 conditioning mapping.
-pub(crate) fn refuse_unwired_ref_mods(request: &VideoRequest) -> WorkerResult<()> {
-    if request.ref_mod_ids.is_empty() {
-        return Ok(());
+/// SW-6056: the selected RefMods' request-side rules, re-checked at the worker funnel like the
+/// reference caps above (a replayed or non-HTTP job never passed the API gate): the selection shape
+/// (unique non-blank ids, strengths in `0..=1`) and the model's `limits.maxRefMods`, which is 0 for
+/// every model but the MiniMax-H3 Ref2VA entry. The artifacts themselves are loaded and validated
+/// where they are consumed (`minimax_h3::load_minimax_h3_ref_mods`).
+pub(crate) fn ref_mod_preflight(request: &VideoRequest) -> WorkerResult<()> {
+    if let Some(message) = sceneworks_core::refmod::ref_mod_selections_error(&request.ref_mod_ids)
+        .or_else(|| {
+            sceneworks_core::refmod::ref_mod_limit_error(
+                &request.model,
+                request.ref_mod_ids.len(),
+                &request.model_manifest_entry,
+            )
+        })
+    {
+        return Err(WorkerError::InvalidPayload(message));
     }
-    Err(WorkerError::InvalidPayload(format!(
-        "This worker cannot apply RefMods yet: {} RefMod(s) were requested for {}, but the \
-         MiniMax-H3 RefMod conditioning is not available in this build. Remove refModIds to \
-         render without them, or update SceneWorks to a build with RefMod support.",
-        request.ref_mod_ids.len(),
-        request.model
-    )))
+    Ok(())
 }
 
 /// Dispatch handler for `JobType::VideoGenerate`: generate, encode, and stream a

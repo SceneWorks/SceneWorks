@@ -1,8 +1,9 @@
 //! `ref_mod_create` (SW-F281 / SW-6056): build a MiniMax-H3 RefMod from ordered project images.
 //!
 //! The handler resolves and fingerprints the source images, hands a fully resolved
-//! [`RefModExtractRequest`] to the linked [`RefModEngine`] (the inference VAE-only extractor), and
-//! publishes the returned artifact through the shared atomic protocol
+//! [`RefModExtractRequest`] to the worker's [`RefModEngine`] (`crate::refmod_engine`: the inference
+//! VAE-only extractor, after a memory admission), and publishes the returned artifact through the
+//! shared atomic protocol
 //! ([`sceneworks_core::refmod::publish_refmod_artifact`]: temp → fsync → validate → rename). A
 //! cancel or failure before the rename publishes nothing; the API registrar catalogs the artifact
 //! only after this handler reports `completed`. The RefMod id is minted by the API and carried in
@@ -228,16 +229,20 @@ pub(crate) async fn run_ref_mod_create_job(
         api,
         settings,
         job,
-        sceneworks_core::refmod::linked_refmod_engine(),
+        crate::refmod_engine::worker_refmod_engine(),
+        true,
     )
     .await
 }
 
+/// The production body. `admit` runs the extraction's memory admission (the production engine);
+/// tests pass a fake engine that loads nothing and skip it.
 async fn run_ref_mod_create_job_with(
     api: &ApiClient,
     settings: &Settings,
     job: &JobSnapshot,
     engine: Arc<dyn RefModEngine>,
+    admit: bool,
 ) -> WorkerResult<()> {
     heartbeat(api, settings, WorkerStatus::Busy, Some(&job.id)).await?;
     update_job(
@@ -277,6 +282,15 @@ async fn run_ref_mod_create_job_with(
         backend: backend.to_owned(),
         provenance: provenance.clone(),
     };
+    // Memory admission for this VAE-only job, before anything loads: the H3 video VAE encoder and
+    // the planned encode working set against this lane's budget. Only the production engine is
+    // admitted; a test engine loads nothing.
+    #[cfg(native_lane)]
+    if admit {
+        crate::refmod_engine::admit_extraction(settings, &extract_request).await?;
+    }
+    #[cfg(not(native_lane))]
+    let _ = admit;
     update_job(
         api,
         &job.id,

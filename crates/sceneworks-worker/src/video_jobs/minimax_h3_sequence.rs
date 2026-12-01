@@ -115,6 +115,9 @@ pub(super) fn minimax_h3_packed_rows(
         conditioning: request.conditioning,
         reference_image_short_edge: request.reference_image_short_edge,
         reference_image_resize_mode: request.reference_image_resize_mode,
+        // SceneWorks never sends a RefMod composition (SW-6059 owns that control), so RefMod rows
+        // in `conditioning` resolve to the identity composition: one block per selected RefMod.
+        refmods: None,
     })
     .ok()
     .map(|(packed, _)| packed)

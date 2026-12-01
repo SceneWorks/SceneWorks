@@ -4,8 +4,8 @@
 //! is published or consumed, and run the VAE-only extraction for a creation job. Both go through
 //! [`RefModEngine`]. Every SceneWorks caller — the API (catalog + video submission validation), the
 //! publication protocol and the worker's `ref_mod_create` handler — obtains the engine from
-//! [`linked_refmod_engine`], so replacing the one implementation there wires the whole product to
-//! the inference artifact module and extractor provider.
+//! [`linked_refmod_engine`] (the inference artifact reader/validator); the worker wraps it with the
+//! inference VAE-only extractor provider for `ref_mod_create`.
 
 use super::RefModRecipe;
 use serde::{Deserialize, Serialize};
@@ -146,30 +146,166 @@ pub trait RefModEngine: Send + Sync {
     ) -> Result<RefModExtraction, RefModEngineError>;
 }
 
-/// The RefMod engine linked into this build.
+/// The RefMod engine linked into this build: the inference artifact reader/validator.
+///
+/// Every process (API, worker, tests) validates through it. Extraction is a worker-only capability
+/// — it loads the H3 video VAE through the worker's provider registry — so this engine refuses
+/// [`RefModEngine::extract`]; the worker wraps it with its extractor (`sceneworks-worker`
+/// `refmod_engine`).
 pub fn linked_refmod_engine() -> Arc<dyn RefModEngine> {
-    Arc::new(PendingInferenceRefModEngine)
+    Arc::new(InferenceRefModValidator)
 }
 
-// SW-6056 B1 seam: the inference artifact reader/validator and VAE-only extractor provider land in
-// the paired inference change; SW-6056 B2 replaces this implementation with calls into them.
-const ENGINE_UNAVAILABLE: &str = "RefMod support is not available in this build yet: the \
-     inference RefMod engine (artifact validator and VAE extractor) is not linked. Update \
-     SceneWorks to a build that includes MiniMax-H3 RefMod support.";
+/// What `name` defaults to when an artifact's `refmod_meta` omits it.
+const ARTIFACT_STEM: &str = "refmod";
 
-struct PendingInferenceRefModEngine;
+/// Read and validate a complete RefMod file with the inference reader. Only a self-contained file
+/// is accepted: SceneWorks writes `refmod_meta` into the header, so the legacy sidecar is never
+/// consulted.
+pub fn read_refmod_artifact(
+    bytes: &[u8],
+) -> Result<gen_core::refmod::RefModArtifact, RefModEngineError> {
+    gen_core::refmod::RefModArtifact::read_safetensors_bytes(bytes, None, ARTIFACT_STEM)
+        .map_err(invalid_artifact)
+}
 
-impl RefModEngine for PendingInferenceRefModEngine {
+/// The inference reader's typed failure as an actionable SceneWorks error. The inference message
+/// already names the defect and the remedy; the prefix says which kind of file failed.
+pub fn invalid_artifact(error: gen_core::refmod::RefModError) -> RefModEngineError {
+    RefModEngineError::InvalidArtifact(format!("This file is not a usable RefMod — {error}"))
+}
+
+/// The facts SceneWorks catalogs, read from a validated artifact.
+pub fn refmod_artifact_facts(artifact: &gen_core::refmod::RefModArtifact) -> RefModArtifactFacts {
+    let latent = &artifact.latent;
+    let kind = match artifact.meta.kind {
+        gen_core::refmod::RefModKind::Image => RefModKind::Image,
+        gen_core::refmod::RefModKind::Video => RefModKind::Video,
+    };
+    let concept_type = match artifact.meta.concept_type.trim() {
+        "" => "generic".to_owned(),
+        concept => concept.to_owned(),
+    };
+    RefModArtifactFacts {
+        kind,
+        latent_t: dimension(latent.frames()),
+        latent_h: dimension(latent.height()),
+        latent_w: dimension(latent.width()),
+        token_count: latent.token_count() as u64,
+        mode: artifact.meta.mode.clone(),
+        concept_type,
+        name: artifact.meta.name.clone(),
+    }
+}
+
+fn dimension(value: usize) -> u32 {
+    // The reader bounds every axis by the 65,536-token limit, so this never saturates.
+    u32::try_from(value).unwrap_or(u32::MAX)
+}
+
+/// The SceneWorks recipe as the inference extraction recipe. SW-6056 stores the identity-preset
+/// fields; every other control keeps the inference identity preset's value, so the mapping is that
+/// preset with these fields replaced.
+pub fn engine_recipe(
+    recipe: &RefModRecipe,
+) -> Result<gen_core::refmod::RefModRecipe, RefModEngineError> {
+    let invalid = |message: String| RefModEngineError::Extraction(message);
+    let mode = recipe
+        .mode
+        .parse::<gen_core::refmod::RefModMode>()
+        .map_err(|error| invalid(error.to_string()))?;
+    let concept_type = recipe
+        .concept_type
+        .parse::<gen_core::refmod::RefModConcept>()
+        .map_err(|error| invalid(error.to_string()))?;
+    let engine = gen_core::refmod::RefModRecipe {
+        description: recipe.description.clone(),
+        concept_type,
+        tags: recipe.tags.clone(),
+        mode,
+        short_edge: recipe.short_edge,
+        max_tokens: recipe.max_tokens,
+        ..gen_core::refmod::RefModRecipe::identity(recipe.name.clone())
+    };
+    engine
+        .validate()
+        .map_err(|error| invalid(error.to_string()))?;
+    Ok(engine)
+}
+
+/// The provenance stamped into an extracted artifact: source fingerprints, the effective engine
+/// recipe, the VAE, the pinned inference revision and the backend, plus the SceneWorks-only facts
+/// (`sourceProjectId`, `sourceAssets`, the SceneWorks recipe) from `request.provenance`. The
+/// extractor's own record of what it produced is kept.
+pub fn extraction_provenance(
+    request: &RefModExtractRequest,
+    engine_recipe: &gen_core::refmod::RefModRecipe,
+    extraction: Option<gen_core::refmod::RefModExtractionRecord>,
+) -> gen_core::refmod::RefModProvenance {
+    let mut extra = std::collections::BTreeMap::new();
+    if let Some(object) = request.provenance.as_object() {
+        for (key, value) in object {
+            if !matches!(
+                key.as_str(),
+                "vae" | "engineRevision" | "backend" | "artifactSha256"
+            ) {
+                extra.insert(key.clone(), value.clone());
+            }
+        }
+    }
+    gen_core::refmod::RefModProvenance {
+        source_fingerprints: request
+            .sources
+            .iter()
+            .map(|source| source.sha256.clone())
+            .collect(),
+        recipe: serde_json::to_value(engine_recipe).ok(),
+        vae: Some(gen_core::refmod::RefModVaeIdentity {
+            repo: request.vae.repo.clone(),
+            revision: request.vae.revision.clone(),
+        }),
+        engine_revision: Some(crate::inference_provenance::INFERENCE_REVISION.to_owned()),
+        backend: Some(request.backend.clone()),
+        extraction,
+        extra,
+    }
+}
+
+/// The extracted artifact as published bytes plus its facts: SceneWorks provenance applied, then
+/// written by the inference writer and read back through the same validator every consumer uses,
+/// so the facts describe exactly the bytes that will be published.
+pub fn finish_extraction(
+    request: &RefModExtractRequest,
+    engine_recipe: &gen_core::refmod::RefModRecipe,
+    mut artifact: gen_core::refmod::RefModArtifact,
+) -> Result<RefModExtraction, RefModEngineError> {
+    let extraction = artifact
+        .meta
+        .provenance
+        .take()
+        .and_then(|provenance| provenance.extraction);
+    artifact.meta.provenance = Some(extraction_provenance(request, engine_recipe, extraction));
+    let bytes = artifact.to_safetensors_bytes();
+    let facts = refmod_artifact_facts(&read_refmod_artifact(&bytes)?);
+    Ok(RefModExtraction {
+        artifact: bytes,
+        facts,
+    })
+}
+
+const EXTRACT_IN_WORKER: &str = "RefMod extraction runs only in a SceneWorks worker: it loads the \
+     MiniMax-H3 video VAE through the worker's provider registry. Submit a ref_mod_create job.";
+
+/// The process-wide validator: the inference reader, without an extractor.
+struct InferenceRefModValidator;
+
+impl RefModEngine for InferenceRefModValidator {
     fn ensure_available(&self) -> Result<(), RefModEngineError> {
-        Err(RefModEngineError::EngineUnavailable(
-            ENGINE_UNAVAILABLE.to_owned(),
-        ))
+        Ok(())
     }
 
-    fn validate_artifact(&self, _bytes: &[u8]) -> Result<RefModArtifactFacts, RefModEngineError> {
-        Err(RefModEngineError::EngineUnavailable(
-            ENGINE_UNAVAILABLE.to_owned(),
-        ))
+    fn validate_artifact(&self, bytes: &[u8]) -> Result<RefModArtifactFacts, RefModEngineError> {
+        read_refmod_artifact(bytes).map(|artifact| refmod_artifact_facts(&artifact))
     }
 
     fn extract(
@@ -178,7 +314,7 @@ impl RefModEngine for PendingInferenceRefModEngine {
         _hooks: &RefModExtractHooks<'_>,
     ) -> Result<RefModExtraction, RefModEngineError> {
         Err(RefModEngineError::EngineUnavailable(
-            ENGINE_UNAVAILABLE.to_owned(),
+            EXTRACT_IN_WORKER.to_owned(),
         ))
     }
 }

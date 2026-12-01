@@ -18,8 +18,10 @@ pub mod engine;
 pub mod publish;
 
 pub use engine::{
-    linked_refmod_engine, RefModArtifactFacts, RefModEngine, RefModEngineError, RefModExtractHooks,
-    RefModExtractRequest, RefModExtractSource, RefModExtraction, RefModKind, RefModVaeIdentity,
+    engine_recipe, extraction_provenance, finish_extraction, invalid_artifact,
+    linked_refmod_engine, read_refmod_artifact, refmod_artifact_facts, RefModArtifactFacts,
+    RefModEngine, RefModEngineError, RefModExtractHooks, RefModExtractRequest, RefModExtractSource,
+    RefModExtraction, RefModKind, RefModVaeIdentity,
 };
 pub use publish::{
     discard_refmod_artifact, load_refmod_artifact, publish_refmod_artifact, purge_refmod_tombstone,

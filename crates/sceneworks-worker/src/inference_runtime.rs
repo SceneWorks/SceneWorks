@@ -549,6 +549,17 @@ pub(crate) fn load_image_embedder(
     media().load_image_embedder(id, spec)
 }
 
+/// SW-6056: the VAE-only MiniMax-H3 RefMod extractor (`minimax_h3_refmod`) from this platform's
+/// catalog.
+#[cfg(native_lane)]
+pub(crate) fn load_refmod_extractor(
+    id: &str,
+    spec: &LoadSpec,
+) -> gen_core::Result<Box<dyn gen_core::RefModExtractor>> {
+    refuse_unverified_portable_sources(spec)?;
+    media().load_refmod_extractor(id, spec)
+}
+
 #[cfg(native_lane)]
 pub(crate) fn load_text_embedder(
     id: &str,
