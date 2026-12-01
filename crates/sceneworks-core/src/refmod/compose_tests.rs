@@ -220,7 +220,7 @@ fn the_preview_reports_hints_curves_and_totals() {
         preview_composition(&selections, &geometries, &sources, None, Some(1024)).unwrap();
     // Two copies of A (4 tokens each) and B (18); C is zero strength.
     assert_eq!(preview.ref_mod_tokens, 26);
-    assert_eq!(preview.total_reference_tokens, 26 + 1024);
+    assert_eq!(preview.total_tokens, 26 + 1024);
     // Upstream's hint: active rows with a description, in stack order — never C (inactive) and
     // never B (no description).
     assert_eq!(preview.prompt_hint, "character: a red-haired cellist");
@@ -322,6 +322,12 @@ fn curve_presets_round_trip_through_json_png_and_legacy_names() {
         .unwrap();
     assert!(import_curve_preset(&plain).unwrap_err().contains("graph"));
     assert!(import_curve_preset(br#"{"direction": "increase", "shape": "linear"}"#).is_err());
+    // A PNG of thousands of empty chunks is refused before the engine gathers them.
+    let mut flood = plain[..33].to_vec();
+    for _ in 0..=MAX_CURVE_PRESET_PNG_CHUNKS {
+        flood.extend_from_slice(&[0, 0, 0, 0, b't', b'E', b'X', b't', 0, 0, 0, 0]);
+    }
+    assert!(import_curve_preset(&flood).unwrap_err().contains("chunks"));
     assert!(export_curve_preset_json(&RefModCurveEnvelope {
         value: 2.0,
         ..curve
@@ -334,7 +340,7 @@ fn curve_presets_round_trip_through_json_png_and_legacy_names() {
 /// 32-pixel lattice → 32x32 = 1024 tokens; a 1280x720 clip on a 124-frame render packs
 /// 37 latent frames x 25 x 44 (the clip canvas rule) = 40 700 tokens.
 #[test]
-fn native_reference_tokens_come_from_the_engine_layout() {
+fn native_condition_tokens_come_from_the_engine_layout() {
     let canvas = ReferenceCanvas {
         width: 768,
         height: 1344,
@@ -342,14 +348,14 @@ fn native_reference_tokens_come_from_the_engine_layout() {
         reference_image_short_edge: None,
         reference_image_resize_mode: None,
     };
-    let tokens = native_reference_tokens(
+    let tokens = native_condition_tokens(
         canvas,
         &[
-            NativeReference::Image {
+            NativeCondition::Image {
                 width: 1024,
                 height: 1024,
             },
-            NativeReference::Clip {
+            NativeCondition::Clip {
                 width: 1280,
                 height: 720,
             },
@@ -357,11 +363,22 @@ fn native_reference_tokens_come_from_the_engine_layout() {
     )
     .unwrap();
     assert_eq!(tokens, vec![1024, 40_700]);
-    assert!(native_reference_tokens(canvas, &[]).unwrap().is_empty());
-    // A reference the engine refuses (aspect beyond 4:1) is refused here too.
-    assert!(native_reference_tokens(
+    assert!(native_condition_tokens(canvas, &[]).unwrap().is_empty());
+    // A first/last keyframe packs one latent frame of the 768x1344 canvas: 1 x 42 x 24 = 1008. A
+    // 22-frame continuation guide keeps 22 frames = 7 latent frames: 7 x 42 x 24 = 7056.
+    let conditions = native_condition_tokens(
         canvas,
-        &[NativeReference::Image {
+        &[
+            NativeCondition::Keyframe,
+            NativeCondition::GuideClip { frames: 22 },
+        ],
+    )
+    .unwrap();
+    assert_eq!(conditions, vec![1008, 7056]);
+    // A reference the engine refuses (aspect beyond 4:1) is refused here too.
+    assert!(native_condition_tokens(
+        canvas,
+        &[NativeCondition::Image {
             width: 5000,
             height: 100
         }]

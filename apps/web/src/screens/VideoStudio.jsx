@@ -60,6 +60,9 @@ import { minStepsForModel, normalizeRefModSelections, referenceCaps } from "../v
 import { applyPromptHint, normalizeRefModComposition } from "../refModComposition.js";
 import { RefModCompositionPanel } from "../components/RefModCompositionPanel.jsx";
 import { useRefModCompositionPreview } from "../hooks/useRefModCompositionPreview.js";
+import { useRefModCatalog } from "../hooks/useRefModCatalog.js";
+import { completedRefModJobsKey } from "../refMods.js";
+import { isMinimaxH3Entry } from "../minimaxH3ReferenceResize.js";
 import {
   isMinimaxH3CatalogModel,
   MINIMAX_H3_CONTINUATION_DEFAULT_ANCHOR_FRAMES,
@@ -398,6 +401,27 @@ export function VideoStudio() {
   const [refModComposition, setRefModComposition] = useState(() =>
     normalizeRefModComposition(saved.refModComposition),
   );
+  // SW-6059: the RefMod catalog the composition panel and preset restore read, and the notice a
+  // restored preset leaves when it named RefMods the catalog no longer lists.
+  const refModCatalog = useRefModCatalog({ token, refreshKey: completedRefModJobsKey(jobs) });
+  const [refModPresetNotice, setRefModPresetNotice] = useState("");
+  const [refModCatalogCheck, setRefModCatalogCheck] = useState(0);
+  const requestRefModCatalogCheck = useCallback(() => setRefModCatalogCheck((n) => n + 1), []);
+  // A restored preset keeps only RefMods the catalog lists, once the catalog has loaded.
+  useEffect(() => {
+    if (!refModCatalogCheck || refModCatalog.status !== "ready") return;
+    const listed = new Set(refModCatalog.refMods.map((refMod) => refMod.id));
+    setRefModSelections((current) => {
+      const dropped = current.filter((entry) => !listed.has(entry.id)).map((entry) => entry.id);
+      setRefModPresetNotice(
+        dropped.length
+          ? `This preset names RefMods that are not in your catalog, so they were left out: ${dropped.join(", ")}.`
+          : "",
+      );
+      return dropped.length ? current.filter((entry) => listed.has(entry.id)) : current;
+    });
+    setRefModCatalogCheck(0);
+  }, [refModCatalogCheck, refModCatalog.status, refModCatalog.refMods]);
   // SW-6060: a MiniMax-H3 continuation's guide length (`advanced.motionAnchorFrames`) and whether
   // its overlap is trimmed from the output (`advanced.trimOverlap`). Persisted and replayed.
   const [h3AnchorFrames, setH3AnchorFrames] = useState(
@@ -863,6 +887,10 @@ export function VideoStudio() {
   refModComposition,
   setRefModComposition,
   showRefMods: referenceCaps(selectedModel).refMods > 0,
+  refModCap: referenceCaps(selectedModel).refMods,
+  requestRefModCatalogCheck,
+  h3ReferenceResize: isMinimaxH3Entry(selectedModel) ? replayReferenceResize : null,
+  setReplayReferenceResize,
   h3AnchorFrames,
   h3TrimOverlap,
   sourceClipAssetIds,
@@ -1050,38 +1078,14 @@ export function VideoStudio() {
         h3ContinuationAdvanced ?? {},
       )
     : null;
-  // SW-6059: the engine-resolved preview of the draft composition (blocks, token totals, curve
-  // samples, prompt hint). The draft carries the canvas and native references so the total
-  // includes them; the API prices everything with the engine.
-  // Not memoized: the preview hook keys on the draft's JSON, so a fresh object with the same
-  // content never re-resolves.
-  const refModCompositionDraft = outgoingRefModIds.length
-    ? {
-        projectId: activeProject?.id,
-        model,
-        mode,
-        width: canvasWidth,
-        height: canvasHeight,
-        duration,
-        fps,
-        referenceAssetIds: outgoingReferenceAssetIds,
-        sourceClipAssetIds: showReferenceClips ? sourceClipAssetIds : [],
-        refModIds: outgoingRefModIds,
-        ...(outgoingRefModComposition ? { refModComposition: outgoingRefModComposition } : {}),
-      }
-    : null;
-  const refModCompositionPreview = useRefModCompositionPreview({
-    token,
-    draft: refModCompositionDraft,
-    enabled: showRefMods,
-  });
+  // SW-6059: the engine refusal of the draft composition, if any — set from the preview below
+  // (which resolves the exact request a submit would send).
+  const [refModPreviewError, setRefModPreviewError] = useState("");
   const refModBlockMessage =
     outgoingRefModIds.length > refCaps.refMods
       ? `${selectedModel?.name ?? "This model"} takes up to ${refCaps.refMods} RefMods — remove ${outgoingRefModIds.length - refCaps.refMods}.`
       : h3CompositionMessage ??
-        (showRefMods && refModCompositionPreview.status === "error"
-          ? `RefMod composition: ${refModCompositionPreview.error}`
-          : null);
+        (showRefMods && refModPreviewError ? `RefMod composition: ${refModPreviewError}` : null);
   const applyRefModPromptHint = useCallback(
     (hint) => setPrompt((current) => applyPromptHint(current, hint)),
     [],
@@ -1370,6 +1374,23 @@ export function VideoStudio() {
   onLocalJobCreated
   });
 
+  // SW-6059: the engine-resolved preview (blocks, token totals, curve samples, prompt hint) of
+  // the EXACT request a submit would send — its keyframes, continuation guide, native references
+  // and `advanced` reference sizing included — so the total matches the render. The prompt is
+  // left out (it changes nothing the resolver reports), so typing never re-resolves.
+  const { prompt: _previewPrompt, negativePrompt: _previewNegative, ...refModPreviewRequest } = portableDraft;
+  const refModCompositionPreview = useRefModCompositionPreview({
+    token,
+    draft:
+      showRefMods && outgoingRefModIds.length
+        ? { ...refModPreviewRequest, projectId: activeProject?.id }
+        : null,
+    enabled: showRefMods,
+  });
+  useEffect(() => {
+    setRefModPreviewError(refModCompositionPreview.status === "error" ? refModCompositionPreview.error : "");
+  }, [refModCompositionPreview.status, refModCompositionPreview.error]);
+
   // The request has already been built; form readiness must not hide an option refusal.
   const portableFeedback = usePortableFeedback("video", portableDraft, selectedModel);
   const portableRefusal = portableFeedback?.state === "invalid" ? portableFeedback.refusal : null;
@@ -1549,6 +1570,8 @@ export function VideoStudio() {
                 onApplyPromptHint={applyRefModPromptHint}
                 onCompositionChange={setRefModComposition}
                 onSelectionsChange={setRefModSelections}
+                catalog={refModCatalog}
+                notice={refModPresetNotice}
                 preview={refModCompositionPreview}
                 selections={refModSelections}
               />

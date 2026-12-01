@@ -10,7 +10,7 @@ import { fileURLToPath } from "node:url";
 
 import React, { act } from "react";
 import JSON5 from "json5";
-import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { afterEach, beforeEach, describe, expect, it, onTestFinished, vi } from "vitest";
 import { click, mountRoot, setInput, unmountRoot } from "../testUtils/dom.js";
 
 const SHA = "ab".repeat(32);
@@ -29,8 +29,8 @@ const PREVIEW = {
   expandedEntries: 2,
   scrambled: false,
   refModTokens: 8192,
-  nativeReferenceTokens: 0,
-  totalReferenceTokens: 8192,
+  nativeConditionTokens: 0,
+  totalTokens: 8192,
   frameCurves: [],
   stepCurve: [
     { x: 0, y: 1 },
@@ -318,6 +318,8 @@ describe("RefMod composition in the Video Studio (SW-6059)", () => {
 
   it("blocks Render with the engine's refusal when the composition cannot resolve", async () => {
     const { apiFetch } = await import("../api.js");
+    const original = apiFetch.getMockImplementation();
+    onTestFinished(() => apiFetch.mockImplementation(original));
     apiFetch.mockImplementation(async (path) => {
       const url = String(path);
       if (url === "/api/v1/video/ref-mods/compose") {
@@ -359,5 +361,107 @@ describe("RefMod composition in the Video Studio (SW-6059)", () => {
     const payload = context.createPreset.mock.calls.at(-1)[0];
     expect(payload.defaults.refModIds).toEqual([{ id: "refmod_ada", strength: 0.5, options: { copies: 2 } }]);
     expect(payload.defaults.refModComposition).toEqual({ retention: 0.7, axes: [{ id: "mood", value: -0.5 }] });
+  });
+});
+
+describe("RefMod composition presets in Reference → Video (SW-6059)", () => {
+  let container;
+  let root;
+
+  beforeEach(() => {
+    global.IS_REACT_ACT_ENVIRONMENT = true;
+    window.localStorage.clear();
+    calls.length = 0;
+    ({ container, root } = mountRoot());
+  });
+
+  afterEach(async () => {
+    await unmountRoot(root, container);
+    vi.clearAllMocks();
+  });
+
+  async function render(context) {
+    await act(async () => {
+      root.render(
+        <AppContext.Provider value={context}>
+          <VideoStudio />
+        </AppContext.Provider>,
+      );
+    });
+    await act(async () => {
+      await new Promise((resolveTimer) => setTimeout(resolveTimer, 300));
+    });
+  }
+  const panelLabel = (label) => container.querySelector(`[aria-label="RefMod composition"] [aria-label="${label}"]`);
+
+  it("saves the composition, RefMods (unpinned) and H3 reference sizing — never reference media", async () => {
+    const recipe = {
+      model: "minimax_h3_ref",
+      mode: "reference_to_video",
+      prompt: "A cellist",
+      rawAdapterSettings: { minimaxH3Tier: "q4", referenceImageResizeMode: "max", referenceImageShortEdge: 1536 },
+      normalizedSettings: {
+        referenceAssetIds: ["img_project_only"],
+        refModIds: [{ id: "refmod_ada", strength: 0.7, artifactSha256: SHA, options: { copies: 3 } }],
+        refModComposition: { retention: 0.4, scrambleSeed: 9 },
+      },
+    };
+    const context = baseContext({ studioLaunch: { id: "replay-preset", view: "Video", recipe } });
+    await render(context);
+    // The compose draft prices the replayed reference sizing exactly as the submission sends it.
+    const draft = calls.filter((call) => call.url === "/api/v1/video/ref-mods/compose").at(-1).body;
+    expect(draft.advanced).toMatchObject({ referenceImageResizeMode: "max", referenceImageShortEdge: 1536 });
+    const tab = [...container.querySelectorAll('.studio-settings-tablist [role="tab"]')].find((node) =>
+      node.textContent.includes("Style"),
+    );
+    if (tab && tab.getAttribute("aria-selected") !== "true") await click(tab);
+    await act(async () => setInput(container.querySelector('input[aria-label="Preset name"]'), "Cellist mix"));
+    await click([...container.querySelectorAll("button")].find((b) => b.textContent.includes("Save as preset")));
+    await click(
+      [...container.querySelectorAll(".save-preset-scope-picker .compact-selector-item")].find((b) =>
+        b.textContent.includes("This project"),
+      ),
+    );
+    const payload = context.createPreset.mock.calls.at(-1)[0];
+    expect(payload).toMatchObject({ workflow: "reference_to_video", model: "minimax_h3_ref" });
+    expect(payload.defaults.refModIds).toEqual([{ id: "refmod_ada", strength: 0.7, options: { copies: 3 } }]);
+    expect(payload.defaults.refModComposition).toEqual({ retention: 0.4, scrambleSeed: 9 });
+    expect(payload.defaults.referenceImageResizeMode).toBe("max");
+    expect(payload.defaults.referenceImageShortEdge).toBe(1536);
+    expect(JSON.stringify(payload.defaults)).not.toContain("img_project_only");
+    expect(JSON.stringify(payload.defaults)).not.toContain(SHA);
+  });
+
+  it("restores a Reference → Video preset, leaving out RefMods the catalog no longer lists", async () => {
+    const preset = {
+      id: "cellist_mix",
+      name: "Cellist mix",
+      scope: "global",
+      workflow: "reference_to_video",
+      model: "minimax_h3_ref",
+      modes: ["reference_to_video"],
+      defaults: {
+        mode: "reference_to_video",
+        refModIds: [
+          { id: "refmod_ada", strength: 0.7, options: { copies: 3 } },
+          { id: "refmod_gone", strength: 1 },
+        ],
+        refModComposition: { retention: 0.4, axes: [{ id: "mood", value: -0.5 }] },
+        referenceImageResizeMode: "diffusers",
+      },
+    };
+    const context = baseContext({
+      presets: [preset],
+      studioLaunch: { id: "preset-launch", view: "Video", presetId: preset.id, presetModel: preset.model, presetMode: "reference_to_video" },
+    });
+    await render(context);
+    expect(panelLabel("Copies of Ada").value).toBe("3");
+    expect(panelLabel("Master retention").value).toBe("0.4");
+    expect(container.textContent).toContain("not in your catalog, so they were left out: refmod_gone");
+    await click([...container.querySelectorAll("button")].find((b) => b.textContent.includes("Render clip")));
+    const request = context.createVideoJob.mock.calls.at(-1)[0];
+    expect(request.refModIds).toEqual([{ id: "refmod_ada", strength: 0.7, options: { copies: 3 } }]);
+    expect(request.refModComposition).toEqual({ retention: 0.4, axes: [{ id: "mood", value: -0.5 }] });
+    expect(request.advanced.referenceImageResizeMode).toBe("diffusers");
   });
 });

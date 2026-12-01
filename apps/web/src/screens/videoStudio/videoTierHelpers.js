@@ -117,4 +117,5 @@ export function unavailableRecipeTierMessage(model, backend, tier) {
 
 // Video sub-modes that map onto a recipe workflow. extend_clip / replace_person
 // aren't recipe workflows, so "Save as Preset" is gated to these.
-export const VIDEO_PRESET_MODES = ["image_to_video", "text_to_video", "first_last_frame"];
+// SW-6059: Reference → Video presets carry a RefMod composition (and the H3 reference sizing).
+export const VIDEO_PRESET_MODES = ["image_to_video", "text_to_video", "first_last_frame", "reference_to_video"];

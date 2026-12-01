@@ -15,7 +15,7 @@
 //!   ([`import_curve_preset`], [`export_curve_preset_png`]) and prompt hints
 //!   ([`gen_core::refmod::prompt_hint`]) are the engine's functions over SceneWorks' data;
 //! * the native reference tokens a preview adds to the total come from the engine's own H3 layout
-//!   pricer ([`native_reference_tokens`]).
+//!   pricer ([`native_condition_tokens`]).
 //!
 //! The worker keeps no composition state: each job parses its own payload into these types and
 //! hands them to the engine unchanged ([`request_entry_options`], [`request_composition`]).
@@ -279,9 +279,9 @@ pub struct RefModCompositionPreview {
     pub ref_mod_tokens: usize,
     /// Tokens the request's native reference images and clips pack (engine H3 layout pricer), or
     /// `None` when their geometry is not known yet.
-    pub native_reference_tokens: Option<u64>,
-    /// `refModTokens + nativeReferenceTokens` (RefMods alone while the native part is unknown).
-    pub total_reference_tokens: u64,
+    pub native_condition_tokens: Option<u64>,
+    /// `refModTokens + nativeConditionTokens` (RefMods alone while the native part is unknown).
+    pub total_tokens: u64,
     pub frame_curves: Vec<RefModFrameCurvePreview>,
     /// The denoising-step curve sampled over denoise progress, when the composition sets one.
     pub step_curve: Option<Vec<RefModCurvePoint>>,
@@ -292,14 +292,14 @@ pub struct RefModCompositionPreview {
 }
 
 /// Resolve a draft composition into a [`RefModCompositionPreview`]. `sources` is indexed like
-/// `selections`; `native_reference_tokens` comes from [`native_reference_tokens`] when the caller
+/// `selections`; `native_condition_tokens` comes from [`native_condition_tokens`] when the caller
 /// knows the request's reference geometry.
 pub fn preview_composition(
     selections: &[RefModSelection],
     geometries: &[RefModGeometry],
     sources: &[RefModHintSource],
     composition: Option<&JsonObject>,
-    native_reference_tokens: Option<u64>,
+    native_condition_tokens: Option<u64>,
 ) -> Result<RefModCompositionPreview, String> {
     let resolved = resolve_ref_mods(selections, geometries, composition)?;
     let id = |entry: usize| {
@@ -379,9 +379,8 @@ pub fn preview_composition(
         expanded_entries: resolved.resolution.expanded_entries,
         scrambled: resolved.resolution.scrambled,
         ref_mod_tokens,
-        native_reference_tokens,
-        total_reference_tokens: (ref_mod_tokens as u64)
-            .saturating_add(native_reference_tokens.unwrap_or(0)),
+        native_condition_tokens,
+        total_tokens: (ref_mod_tokens as u64).saturating_add(native_condition_tokens.unwrap_or(0)),
         frame_curves,
         step_curve,
         prompt_hint,
@@ -389,13 +388,17 @@ pub fn preview_composition(
     })
 }
 
-/// A native (non-RefMod) visual reference's pixel geometry, for token pricing.
+/// A packed condition other than a RefMod, by the geometry its token count depends on.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub enum NativeReference {
-    /// A reference still, `width x height`.
+pub enum NativeCondition {
+    /// A native reference still, `width x height`.
     Image { width: u32, height: u32 },
-    /// A reference clip whose frames are `width x height`.
+    /// A native reference clip whose frames are `width x height`.
     Clip { width: u32, height: u32 },
+    /// A first/last keyframe (packed on the target canvas whatever its own size).
+    Keyframe,
+    /// A continuation guide clip of `frames` source frames (packed on the target canvas).
+    GuideClip { frames: u32 },
 }
 
 /// The render geometry native references are priced against.
@@ -446,9 +449,9 @@ impl ReferenceCanvas {
 /// The DiT tokens each native visual reference packs, priced by the engine's own H3 layout
 /// envelope (`gen_core_h3::veda::workspace::h3_visual_grids`) — the function admission prices the
 /// render with. Only geometry is read, so the stand-in media carry no pixels.
-pub fn native_reference_tokens(
+pub fn native_condition_tokens(
     canvas: ReferenceCanvas,
-    references: &[NativeReference],
+    references: &[NativeCondition],
 ) -> Result<Vec<u64>, String> {
     if references.is_empty() {
         return Ok(Vec::new());
@@ -461,14 +464,28 @@ pub fn native_reference_tokens(
     let conditioning: Vec<gen_core::Conditioning> = references
         .iter()
         .map(|reference| match *reference {
-            NativeReference::Image { width, height } => gen_core::Conditioning::Reference {
+            NativeCondition::Image { width, height } => gen_core::Conditioning::Reference {
                 image: stand_in(width, height),
                 strength: None,
             },
-            NativeReference::Clip { width, height } => gen_core::Conditioning::ReferenceVideo {
+            NativeCondition::Clip { width, height } => gen_core::Conditioning::ReferenceVideo {
                 frames: vec![stand_in(width, height)],
                 fps: 24.0,
                 audio: None,
+            },
+            NativeCondition::Keyframe => gen_core::Conditioning::Keyframe {
+                image: stand_in(canvas.width, canvas.height),
+                frame_idx: 0,
+                strength: 1.0,
+            },
+            // The layout reads only how many frames the guide carries.
+            NativeCondition::GuideClip { frames } => gen_core::Conditioning::GuideClip {
+                frames: (0..frames)
+                    .map(|_| stand_in(canvas.width, canvas.height))
+                    .collect(),
+                audio: None,
+                frame_idx: 0,
+                trim_overlap: true,
             },
         })
         .collect();
@@ -510,6 +527,7 @@ pub fn import_curve_preset(
     bytes: &[u8],
 ) -> Result<(RefModCurveEnvelope, CurvePresetSource), String> {
     let source = if bytes.starts_with(b"\x89PNG\r\n\x1a\n") {
+        png_chunk_count_within(bytes, MAX_CURVE_PRESET_PNG_CHUNKS)?;
         CurvePresetSource::Png
     } else {
         CurvePresetSource::Json
@@ -517,6 +535,34 @@ pub fn import_curve_preset(
     engine::import_graph_preset(bytes)
         .map(|curve| (curve, source))
         .map_err(|error| error.to_string())
+}
+
+/// The most chunks a curve-preset PNG may carry. A rendered graph has a handful; the engine's
+/// reader gathers every chunk before it looks for `graph`, so a file of millions of empty chunks
+/// is refused here first, by walking the length fields alone (nothing is collected).
+pub const MAX_CURVE_PRESET_PNG_CHUNKS: usize = 4096;
+
+fn png_chunk_count_within(bytes: &[u8], max: usize) -> Result<(), String> {
+    let mut at = 8usize;
+    let mut count = 0usize;
+    while at + 12 <= bytes.len() {
+        count += 1;
+        if count > max {
+            return Err(format!(
+                "refmod preset: the PNG has more than {max} chunks; a curve graph has a handful"
+            ));
+        }
+        let len = u32::from_be_bytes([bytes[at], bytes[at + 1], bytes[at + 2], bytes[at + 3]]);
+        let kind = &bytes[at + 4..at + 8];
+        at = match at.checked_add(12).and_then(|n| n.checked_add(len as usize)) {
+            Some(next) => next,
+            None => break,
+        };
+        if kind == b"IEND" {
+            break;
+        }
+    }
+    Ok(())
 }
 
 /// Import a legacy single-name curve.

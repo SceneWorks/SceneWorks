@@ -1,8 +1,6 @@
 import React, { useMemo, useRef, useState } from "react";
 import { useAppContext } from "../context/AppContext.js";
-import { useRefModCatalog } from "../hooks/useRefModCatalog.js";
 import { refModCompositionApi } from "../api/refModCompositionResources.js";
-import { completedRefModJobsKey } from "../refMods.js";
 import { errorMessage } from "../errorMessage.js";
 import {
   CURVE_DIRECTIONS,
@@ -359,10 +357,11 @@ export function RefModCompositionPanel({
   onCompositionChange,
   preview,
   onApplyPromptHint,
+  catalog,
+  notice = "",
 }) {
-  const { token, jobs = [] } = useAppContext();
-  const refreshKey = completedRefModJobsKey(jobs);
-  const { refMods, status } = useRefModCatalog({ token, refreshKey });
+  const { token } = useAppContext();
+  const { refMods, status } = catalog;
   const byId = useMemo(() => new Map(refMods.map((refMod) => [refMod.id, refMod])), [refMods]);
   const current = composition ?? {};
   const axes = current.axes ?? [];
@@ -401,9 +400,10 @@ export function RefModCompositionPanel({
   const retentionPreset = RETENTION_PRESETS.find(([name, , value]) => current.retention === name || current.retention === value);
   const stepCurve = current.stepCurve;
 
-  if (!selections.length) return null;
+  if (!selections.length) return notice ? <p className="inline-warning refmod-preset-notice">{notice}</p> : null;
   return (
     <section aria-label="RefMod composition" className="refmod-composition">
+      {notice ? <p className="inline-warning refmod-preset-notice">{notice}</p> : null}
       <h4>RefMod composition</h4>
       <ul className="refmod-composition-rows">
         {selections.map((entry, index) => (
@@ -559,13 +559,13 @@ export function RefModCompositionPanel({
         {preview.status === "error" ? <p className="inline-warning">{preview.error}</p> : null}
         {Array.isArray(resolved?.blocks) ? (
           <p>
-            <strong>{Number(resolved.totalReferenceTokens).toLocaleString()} reference tokens</strong>
+            <strong>{Number(resolved.totalTokens).toLocaleString()} reference tokens</strong>
             {" — "}
             RefMods {Number(resolved.refModTokens).toLocaleString()} ({resolved.blocks.length} block
             {resolved.blocks.length === 1 ? "" : "s"}, copies included)
-            {resolved.nativeReferenceTokens === null || resolved.nativeReferenceTokens === undefined
-              ? "; reference images and clips are counted once their size is known"
-              : `, reference images and clips ${Number(resolved.nativeReferenceTokens).toLocaleString()}`}
+            {resolved.nativeConditionTokens === null || resolved.nativeConditionTokens === undefined
+              ? "; keyframes, guide clip and reference media are counted once their size is known"
+              : `, keyframes, guide clip and reference media ${Number(resolved.nativeConditionTokens).toLocaleString()}`}
             {resolved.scrambled ? "; scrambled" : ""}
           </p>
         ) : preview.status === "loading" ? (

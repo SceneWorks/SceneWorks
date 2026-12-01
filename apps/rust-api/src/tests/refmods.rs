@@ -1738,8 +1738,8 @@ async fn compose_reports_totals_curves_and_the_prompt_hint() {
     assert_eq!(status, StatusCode::OK, "{preview}");
     // 2 x 4 (copies of Ada) + 18 (Rain).
     assert_eq!(preview["refModTokens"], 26);
-    assert_eq!(preview["nativeReferenceTokens"], 1024);
-    assert_eq!(preview["totalReferenceTokens"], 1050);
+    assert_eq!(preview["nativeConditionTokens"], 1024);
+    assert_eq!(preview["totalTokens"], 1050);
     let hint = preview["promptHint"].as_str().unwrap();
     assert!(hint.ends_with(": a red-haired cellist"), "{hint}");
     assert_eq!(preview["promptHintRows"].as_array().unwrap().len(), 1);
@@ -1762,8 +1762,8 @@ async fn compose_reports_totals_curves_and_the_prompt_hint() {
     )
     .await;
     assert_eq!(status, StatusCode::OK, "{preview}");
-    assert_eq!(preview["nativeReferenceTokens"], Value::Null);
-    assert_eq!(preview["totalReferenceTokens"], 4);
+    assert_eq!(preview["nativeConditionTokens"], Value::Null);
+    assert_eq!(preview["totalTokens"], 4);
 }
 
 /// Submission pins every selection to the file it resolved to and resolves the composition with
@@ -1962,4 +1962,198 @@ async fn curve_presets_import_and_export_current_and_legacy_forms() {
     )
     .await;
     assert_eq!(status, StatusCode::BAD_REQUEST);
+}
+
+/// The draft total includes MiniMax-H3 keyframes and a continuation's guide clip, priced by the
+/// engine layout: on a 768x1344 canvas a keyframe packs 1 x 42 x 24 = 1008 tokens and a 22-frame
+/// guide 7 x 42 x 24 = 7056 (hand-derived from the H3 lattice).
+#[tokio::test]
+async fn compose_prices_keyframes_and_the_continuation_guide() {
+    let fixture = fixture().await;
+    let ada = registered_ref_mod_shaped(&fixture, b"RMOD-ada", [1, 4, 4], "").await;
+    let base = json!({
+        "projectId": fixture.project_id, "width": 768, "height": 1344, "duration": 5, "fps": 24,
+        "refModIds": [{"id": ada}],
+    });
+    let with = |extra: Value| {
+        let mut body = base.clone();
+        for (key, value) in extra.as_object().unwrap() {
+            body[key] = value.clone();
+        }
+        body
+    };
+    let (status, preview) = compose(
+        &fixture,
+        with(json!({"model": "minimax_h3", "mode": "first_last_frame",
+                    "sourceAssetId": "img_a", "lastFrameAssetId": "img_b"})),
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK, "{preview}");
+    assert_eq!(preview["nativeConditionTokens"], 2016);
+    assert_eq!(preview["totalTokens"], 2020);
+    let (status, preview) = compose(
+        &fixture,
+        with(
+            json!({"model": "minimax_h3", "mode": "extend_clip", "sourceClipAssetId": "clip_walk",
+                    "advanced": {"motionAnchorFrames": 22}}),
+        ),
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK, "{preview}");
+    assert_eq!(preview["nativeConditionTokens"], 7056);
+}
+
+/// Pins are stamped by id, and a payload entry that is not one of the checked selections is
+/// refused rather than left unpinned.
+#[test]
+fn artifact_pins_are_stamped_by_id() {
+    let selections: Vec<sceneworks_core::refmod::RefModSelection> =
+        serde_json::from_value(json!([{"id": "refmod_b"}, {"id": "refmod_a"}])).unwrap();
+    let pins = vec!["b".repeat(64), "a".repeat(64)];
+    let mut payload =
+        json!({"refModIds": [{"id": "refmod_a"}, {"id": "refmod_b", "strength": 0.5}]})
+            .as_object()
+            .cloned()
+            .unwrap();
+    crate::refmods::stamp_ref_mod_pins(&mut payload, &selections, &pins).unwrap();
+    assert_eq!(
+        payload["refModIds"][0]["artifactSha256"],
+        json!("a".repeat(64))
+    );
+    assert_eq!(
+        payload["refModIds"][1]["artifactSha256"],
+        json!("b".repeat(64))
+    );
+    let mut extra = json!({"refModIds": [{"id": "refmod_a"}, {"id": "refmod_b"}, "junk"]})
+        .as_object()
+        .cloned()
+        .unwrap();
+    assert!(
+        crate::refmods::stamp_ref_mod_pins(&mut extra, &selections, &pins)
+            .unwrap_err()
+            .detail
+            .contains("well-formed")
+    );
+    let mut unknown = json!({"refModIds": [{"id": "refmod_a"}, {"id": "refmod_c"}]})
+        .as_object()
+        .cloned()
+        .unwrap();
+    assert!(crate::refmods::stamp_ref_mod_pins(&mut unknown, &selections, &pins).is_err());
+}
+
+/// SW-6059 E4: a Reference -> Video composition preset saves on the reference entry, keeps the
+/// RefMods by id (pins stripped), the composition and the H3 reference sizing, and refuses bad
+/// sizing.
+#[tokio::test]
+async fn reference_to_video_composition_presets_save_on_the_reference_entry() {
+    let fixture = fixture().await;
+    let (status, created) = request(
+        fixture.app.clone(),
+        "POST",
+        "/api/v1/recipe-presets",
+        json!({
+            "name": "Cellist mix", "model": "minimax_h3_ref", "workflow": "reference_to_video",
+            "defaults": {
+                "mode": "reference_to_video",
+                "refModIds": [{"id": "refmod_a", "strength": 0.5, "artifactSha256": "ab".repeat(32),
+                               "options": {"copies": 2}}],
+                "refModComposition": {"retention": 0.7},
+                "referenceImageShortEdge": 1536, "referenceImageResizeMode": "max"
+            }
+        }),
+    )
+    .await;
+    assert_eq!(status, StatusCode::CREATED, "{created}");
+    assert_eq!(created["workflow"], "reference_to_video");
+    assert_eq!(created["modes"], json!(["reference_to_video"]));
+    assert_eq!(
+        created["defaults"]["refModIds"],
+        json!([{"id": "refmod_a", "strength": 0.5, "options": {"copies": 2}}])
+    );
+    assert_eq!(
+        created["defaults"]["refModComposition"],
+        json!({"retention": 0.7})
+    );
+    assert_eq!(created["defaults"]["referenceImageShortEdge"], 1536);
+    assert_eq!(created["defaults"]["referenceImageResizeMode"], "max");
+    for (defaults, needle) in [
+        (
+            json!({"referenceImageShortEdge": 9000}),
+            "referenceImageShortEdge",
+        ),
+        (
+            json!({"referenceImageResizeMode": "stretch"}),
+            "referenceImageResizeMode",
+        ),
+    ] {
+        let (status, error) = request(
+            fixture.app.clone(),
+            "POST",
+            "/api/v1/recipe-presets",
+            json!({"name": "Bad sizing", "model": "minimax_h3_ref", "workflow": "reference_to_video",
+                   "defaults": defaults}),
+        )
+        .await;
+        assert_eq!(status, StatusCode::BAD_REQUEST, "{error}");
+        assert!(error.to_string().contains(needle), "{error}");
+    }
+}
+
+/// The studio previews with the exact request a submit would send (minus the prompt): a full
+/// Video Studio payload resolves, and its replayed `advanced` reference sizing prices the
+/// references (a 1024² still under `max` at short edge 1536 keeps 1024² → 1024 tokens; under the
+/// `match` default on a 576x320 canvas it shrinks to 416² → 13 x 13 = 169).
+#[tokio::test]
+async fn compose_accepts_the_studio_request_and_prices_its_reference_sizing() {
+    let fixture = fixture().await;
+    let ada = registered_ref_mod_shaped(&fixture, b"RMOD-ada", [1, 4, 4], "").await;
+    let project = fixture
+        .state
+        .project_store
+        .get_project(&fixture.project_id)
+        .unwrap();
+    std::fs::write(
+        std::path::PathBuf::from(&project.path).join("assets/images/still.png"),
+        png(1024, 1024),
+    )
+    .unwrap();
+    fixture
+        .state
+        .project_store
+        .persist_generated_asset(
+            &fixture.project_id,
+            "job",
+            "set",
+            &json!({
+                "assetId": "img_still", "mediaPath": "assets/images/still.png",
+                "mimeType": "image/png", "displayName": "still.png", "width": 1024, "height": 1024,
+                "createdAt": "2026-11-30T00:00:00Z", "mode": "text_to_image", "model": "fixture",
+                "adapter": "fixture", "prompt": "fixture"
+            }),
+        )
+        .unwrap();
+    let request = |advanced: Value| {
+        json!({
+            "projectId": fixture.project_id, "mode": "reference_to_video", "model": "minimax_h3_ref",
+            "negativePrompt": "", "duration": 5.17, "fps": 24, "width": 576, "height": 320,
+            "quality": "balanced", "seed": null, "recipePresetId": null, "loras": [],
+            "sourceAssetId": null, "lastFrameAssetId": null, "sourceClipAssetId": null,
+            "sourceClipAssetIds": [], "referenceAssetIds": ["img_still"],
+            "referenceAudioAssetIds": [], "refModIds": [{"id": ada}],
+            "advanced": advanced,
+        })
+    };
+    let (status, preview) = compose(
+        &fixture,
+        request(
+            json!({"motion": "static", "referenceImageResizeMode": "max",
+                       "referenceImageShortEdge": 1536}),
+        ),
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK, "{preview}");
+    assert_eq!(preview["nativeConditionTokens"], 1024);
+    let (status, preview) = compose(&fixture, request(json!({"motion": "static"}))).await;
+    assert_eq!(status, StatusCode::OK, "{preview}");
+    assert_eq!(preview["nativeConditionTokens"], 169);
 }

@@ -18,7 +18,7 @@
 use super::*;
 use base64::Engine as _;
 use sceneworks_core::refmod::compose::{
-    self, CurvePresetSource, NativeReference, RefModCompositionPreview, RefModCurveEnvelope,
+    self, CurvePresetSource, NativeCondition, RefModCompositionPreview, RefModCurveEnvelope,
     RefModGeometry, RefModHintSource, ReferenceCanvas,
 };
 use sceneworks_core::refmod::{
@@ -44,59 +44,87 @@ fn selections_of(payload: &JsonObject) -> Result<Vec<RefModSelection>, ApiError>
     Ok(selections)
 }
 
-/// The native reference geometry and render canvas of a draft, when every piece is known: a
-/// project, a canvas, H3 frame count and each reference asset's recorded pixel size. `Ok(None)`
-/// when the draft does not pin them down yet (the preview then shows RefMod tokens alone).
-async fn native_reference_tokens(
+/// The tokens a draft's other packed conditions add — native reference images and clips (by
+/// each asset's recorded size), MiniMax-H3 first/last keyframes and a continuation's guide clip —
+/// priced by the engine's own H3 layout, so the total matches what the render packs. `Ok(None)`
+/// while the draft does not pin them down yet (no canvas, or a reference without a project or a
+/// recorded size): the preview then shows RefMod tokens alone rather than a guess.
+async fn native_condition_tokens(
     state: &AppState,
     payload: &JsonObject,
 ) -> Result<Option<u64>, ApiError> {
     let images: Vec<String> = string_list(payload, "referenceAssetIds");
     let clips: Vec<String> = string_list(payload, "sourceClipAssetIds");
-    if images.is_empty() && clips.is_empty() {
+    // The keyframes and continuation guide a catalog H3 request packs, by the shared composition
+    // reading of the payload (the one the API, the scheduler and the worker judge).
+    let h3 =
+        sceneworks_core::options::h3_composition::MinimaxH3Composition::from_payload(payload, None);
+    let h3_catalog =
+        sceneworks_core::options::h3_composition::is_minimax_h3_catalog_model(&h3.model);
+    let mut conditions = Vec::new();
+    if h3_catalog {
+        conditions.extend(
+            [h3.first_frame, h3.last_frame]
+                .into_iter()
+                .filter(|present| *present)
+                .map(|_| NativeCondition::Keyframe),
+        );
+        if h3.mode == "extend_clip" && h3.continuation_clip {
+            let guide = sceneworks_core::options::h3_composition::minimax_h3_continuation(
+                h3.anchor_frames.as_ref(),
+                h3.trim_overlap.as_ref(),
+            )
+            .map_err(ApiError::bad_request)?;
+            conditions.push(NativeCondition::GuideClip {
+                frames: guide.anchor_frames,
+            });
+        }
+    }
+    if images.is_empty() && clips.is_empty() && conditions.is_empty() {
         return Ok(Some(0));
     }
-    let Some(project_id) = payload
-        .get("projectId")
-        .and_then(Value::as_str)
-        .filter(|id| !id.trim().is_empty())
-        .map(str::to_owned)
-    else {
-        return Ok(None);
-    };
     let Some(canvas) = ReferenceCanvas::from_payload(payload).map_err(ApiError::bad_request)?
     else {
         return Ok(None);
     };
-    let ids: Vec<(String, bool)> = images
-        .into_iter()
-        .map(|id| (id, false))
-        .chain(clips.into_iter().map(|id| (id, true)))
-        .collect();
-    let assets = project_call(state.clone(), move |store| {
-        ids.into_iter()
-            .map(|(id, clip)| store.get_asset(&project_id, &id).map(|asset| (asset, clip)))
-            .collect::<Result<Vec<_>, _>>()
-    })
-    .await?;
-    let mut references = Vec::with_capacity(assets.len());
-    for (asset, clip) in assets {
-        let size = |key: &str| {
-            asset
-                .pointer(&format!("/file/{key}"))
-                .and_then(Value::as_u64)
-                .and_then(|value| u32::try_from(value).ok())
-        };
-        let (Some(width), Some(height)) = (size("width"), size("height")) else {
+    if !images.is_empty() || !clips.is_empty() {
+        let Some(project_id) = payload
+            .get("projectId")
+            .and_then(Value::as_str)
+            .filter(|id| !id.trim().is_empty())
+            .map(str::to_owned)
+        else {
             return Ok(None);
         };
-        references.push(if clip {
-            NativeReference::Clip { width, height }
-        } else {
-            NativeReference::Image { width, height }
-        });
+        let ids: Vec<(String, bool)> = images
+            .into_iter()
+            .map(|id| (id, false))
+            .chain(clips.into_iter().map(|id| (id, true)))
+            .collect();
+        let assets = project_call(state.clone(), move |store| {
+            ids.into_iter()
+                .map(|(id, clip)| store.get_asset(&project_id, &id).map(|asset| (asset, clip)))
+                .collect::<Result<Vec<_>, _>>()
+        })
+        .await?;
+        for (asset, clip) in assets {
+            let size = |key: &str| {
+                asset
+                    .pointer(&format!("/file/{key}"))
+                    .and_then(Value::as_u64)
+                    .and_then(|value| u32::try_from(value).ok())
+            };
+            let (Some(width), Some(height)) = (size("width"), size("height")) else {
+                return Ok(None);
+            };
+            conditions.push(if clip {
+                NativeCondition::Clip { width, height }
+            } else {
+                NativeCondition::Image { width, height }
+            });
+        }
     }
-    compose::native_reference_tokens(canvas, &references)
+    compose::native_condition_tokens(canvas, &conditions)
         .map(|tokens| Some(tokens.iter().sum()))
         .map_err(ApiError::bad_request)
 }
@@ -131,19 +159,11 @@ pub(crate) async fn compose_ref_mods(
             value.as_object().cloned()
         }
     };
-    let catalog = crate::refmods::refmod_catalog(&state).await?;
+    let project_id = payload.get("projectId").and_then(Value::as_str);
+    let entries = crate::refmods::resolve_ref_mod_entries(&state, project_id, &selections).await?;
     let mut geometries = Vec::with_capacity(selections.len());
     let mut sources = Vec::with_capacity(selections.len());
-    for selection in &selections {
-        let entry = catalog
-            .iter()
-            .find(|entry| entry.get("id").and_then(Value::as_str) == Some(selection.id.as_str()))
-            .ok_or_else(|| {
-                ApiError::bad_request(format!(
-                    "RefMod '{}' was not found. Choose a saved RefMod (GET /api/v1/ref-mods).",
-                    selection.id
-                ))
-            })?;
+    for (selection, entry) in selections.iter().zip(&entries) {
         geometries.push(RefModGeometry::from_catalog_entry(entry).ok_or_else(|| {
             ApiError::bad_request(format!(
                 "RefMod '{}' records no latent geometry, so its tokens cannot be previewed. \\
@@ -153,7 +173,7 @@ pub(crate) async fn compose_ref_mods(
         })?);
         sources.push(RefModHintSource::from_catalog_entry(entry));
     }
-    let native = native_reference_tokens(&state, &payload).await?;
+    let native = native_condition_tokens(&state, &payload).await?;
     compose::preview_composition(
         &selections,
         &geometries,
@@ -192,14 +212,17 @@ pub(crate) async fn import_ref_mod_curve(
     ApiJson(body): ApiJson<CurveImportBody>,
 ) -> Result<Json<CurveImport>, ApiError> {
     let (curve, source) = match (body.data, body.legacy_name) {
-        (Some(data), None) => {
+        // Up to ~43 MB of base64 to decode and a PNG to scan: off the async runtime.
+        (Some(data), None) => tokio::task::spawn_blocking(move || {
             let bytes = base64::engine::general_purpose::STANDARD
                 .decode(data.trim())
                 .map_err(|error| {
                     ApiError::bad_request(format!("data must be base64 file bytes: {error}"))
                 })?;
-            compose::import_curve_preset(&bytes).map_err(ApiError::bad_request)?
-        }
+            compose::import_curve_preset(&bytes).map_err(ApiError::bad_request)
+        })
+        .await
+        .map_err(|error| ApiError::internal(error.to_string()))??,
         (None, Some(name)) => (
             compose::import_legacy_curve(&name).map_err(ApiError::bad_request)?,
             CurvePresetSource::LegacyName,

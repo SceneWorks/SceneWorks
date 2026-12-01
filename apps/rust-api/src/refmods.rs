@@ -954,23 +954,12 @@ pub(crate) async fn validate_video_ref_mods(
     }
     sceneworks_core::refmod::compose::request_entry_options(&selections)
         .map_err(ApiError::bad_request)?;
-    let catalog = refmod_catalog(state).await?;
-    let mut ids = Vec::with_capacity(selections.len());
-    for selection in &selections {
-        validate_refmod_id(&selection.id)
-            .map_err(|error| ApiError::bad_request(format!("refModIds: {}", error.message)))?;
-        if !catalog
-            .iter()
-            .any(|entry| entry.get("id").and_then(Value::as_str) == Some(selection.id.as_str()))
-        {
-            return Err(ApiError::bad_request(format!(
-                "RefMod '{}' was not found. Choose a saved RefMod (GET /api/v1/ref-mods) or create \
-                 one in Training Studio → RefMod.",
-                selection.id
-            )));
-        }
-        ids.push(selection.id.clone());
-    }
+    let project_id = payload.get("projectId").and_then(Value::as_str);
+    resolve_ref_mod_entries(state, project_id, &selections).await?;
+    let ids: Vec<String> = selections
+        .iter()
+        .map(|selection| selection.id.clone())
+        .collect();
     let engine = refmod_engine(state);
     let data_dir = state.settings.data_dir.clone();
     let checked = selections.clone();
@@ -1019,14 +1008,77 @@ pub(crate) async fn validate_video_ref_mods(
     })
     .await
     .map_err(|error| ApiError::internal(error.to_string()))??;
-    // Pin each selection to the artifact it resolved to, in place: the enqueued payload (and so
-    // the job record, sidecar, history and every replay) names the exact file this request ran.
-    if let Some(Value::Array(entries)) = payload.get_mut("refModIds") {
-        for (entry, pin) in entries.iter_mut().zip(pins) {
-            if let Some(entry) = entry.as_object_mut() {
-                entry.insert("artifactSha256".to_owned(), Value::String(pin));
-            }
-        }
+    stamp_ref_mod_pins(payload, &selections, &pins)
+}
+
+/// Pin each selection to the artifact it resolved to, in place, matching payload entries by id:
+/// the enqueued payload (and so the job record, sidecar, history and every replay) names the exact
+/// file this request ran. Every payload entry must be one of the checked selections — an entry the
+/// tolerant typed parse dropped is refused rather than left unpinned.
+pub(crate) fn stamp_ref_mod_pins(
+    payload: &mut JsonObject,
+    selections: &[sceneworks_core::refmod::RefModSelection],
+    pins: &[String],
+) -> Result<(), ApiError> {
+    let Some(Value::Array(entries)) = payload.get_mut("refModIds") else {
+        return Ok(());
+    };
+    if entries.len() != selections.len() {
+        return Err(ApiError::bad_request(format!(
+            "refModIds has {} entries but only {} are well-formed {{ id, strength?, options?, \
+             artifactSha256? }} selections",
+            entries.len(),
+            selections.len()
+        )));
+    }
+    for entry in entries.iter_mut() {
+        let object = entry.as_object_mut().ok_or_else(|| {
+            ApiError::bad_request("refModIds entries must be { id, strength } objects")
+        })?;
+        let id = object.get("id").and_then(Value::as_str).unwrap_or_default();
+        let pin = selections
+            .iter()
+            .position(|selection| selection.id == id)
+            .and_then(|index| pins.get(index))
+            .ok_or_else(|| {
+                ApiError::bad_request(format!("refModIds entry '{id}' was not resolved"))
+            })?;
+        object.insert("artifactSha256".to_owned(), Value::String(pin.clone()));
     }
     Ok(())
+}
+
+/// THE catalog lookup for a request's RefMods (SW-6059; the single call site the project + global
+/// catalog resolver of SW-6058 replaces): every selection's catalog entry, in order, for the job's
+/// project. Today the catalog is global, so `project_id` is not consulted yet. Unknown or invalid
+/// ids are refused by name.
+pub(crate) async fn resolve_ref_mod_entries(
+    state: &AppState,
+    _project_id: Option<&str>,
+    selections: &[sceneworks_core::refmod::RefModSelection],
+) -> Result<Vec<Value>, ApiError> {
+    if selections.is_empty() {
+        return Ok(Vec::new());
+    }
+    let catalog = refmod_catalog(state).await?;
+    selections
+        .iter()
+        .map(|selection| {
+            validate_refmod_id(&selection.id)
+                .map_err(|error| ApiError::bad_request(format!("refModIds: {}", error.message)))?;
+            catalog
+                .iter()
+                .find(|entry| {
+                    entry.get("id").and_then(Value::as_str) == Some(selection.id.as_str())
+                })
+                .cloned()
+                .ok_or_else(|| {
+                    ApiError::bad_request(format!(
+                        "RefMod '{}' was not found. Choose a saved RefMod (GET /api/v1/ref-mods) \
+                         or create one in Training Studio → RefMod.",
+                        selection.id
+                    ))
+                })
+        })
+        .collect()
 }

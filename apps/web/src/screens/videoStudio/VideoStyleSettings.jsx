@@ -72,7 +72,7 @@ export function VideoStyleSettings({
               setPresetScope={setPresetScope}
               activeProject={activeProject}
               saveDisabled={!VIDEO_PRESET_MODES.includes(mode)}
-              saveTitle={VIDEO_PRESET_MODES.includes(mode) ? undefined : "Presets are available in Image→Video, Text→Video, or First/Last mode."}
+              saveTitle={VIDEO_PRESET_MODES.includes(mode) ? undefined : "Presets are available in Image→Video, Text→Video, First/Last or Reference→Video mode."}
             />
           )}
         />
