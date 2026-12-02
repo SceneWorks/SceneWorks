@@ -172,3 +172,30 @@ fn hires_fix_respects_checkpoint_opt_out_for_parent_and_children() {
         }
     }
 }
+
+/// Every control an Image Studio builder can send must reach the saved recipe. The typed provider
+/// wire carries the engine options; the rest must be marked `recorded` or the recipe loses them.
+#[test]
+fn every_image_studio_key_is_recorded_on_the_image_recipe() {
+    use sceneworks_core::workflow_share::AdvancedKeySource::*;
+    // The worker records these from what it ran, never from the authored copy.
+    const WORKER_RECORDED: [&str; 2] = ["h3ImageSampler", "promptBatch"];
+    let provider_keys: std::collections::BTreeSet<_> = include_str!("../src/image_request.rs")
+        .lines()
+        .filter_map(|line| line.trim().strip_prefix("put!(")?.split('"').nth(1))
+        .collect();
+    assert!(provider_keys.contains("steps") && provider_keys.contains("mossImage"));
+    for rule in ADVANCED_KEY_RULES {
+        if !matches!(rule.source, StudioBuilder | MossEditBuilder) {
+            continue;
+        }
+        let key = rule.key;
+        assert!(
+            provider_keys.contains(key)
+                || WORKER_RECORDED.contains(&key)
+                || by_wire("advanced", key).unwrap().recorded,
+            "{key} never reaches rawAdapterSettings, so \"Use this recipe\" loses it: mark its \
+             declaration in sceneworks-options/src/advanced.rs `.recorded()`"
+        );
+    }
+}
