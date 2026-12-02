@@ -109,6 +109,47 @@ test("every construction shape present at the pinned revision is read, individua
   for (const [name, source, expected] of SHAPES) {
     assert.deepEqual(spell(additionalPrerequisiteEdges(source, name)), expected, name);
   }
+  assert.deepEqual(
+    spell(additionalPrerequisiteEdges("additional_prerequisites: &[],", "empty route slice")),
+    [],
+  );
+  assert.deepEqual(
+    spell(
+      additionalPrerequisiteEdges(
+        `additional_prerequisites: &[gen_core::RoutePrerequisiteEdge {
+            strategy: MemoryStrategy::BoundedTransformerResidency,
+            prerequisite: MemoryStrategy::StagedResidency,
+            scope: MemoryPrerequisiteScope::EngagedInSameRequest,
+            emission: RoutePrerequisiteEmission::WhenStrategyImplemented,
+        }],`,
+        "inline conditional route slice",
+      ),
+    ),
+    ["BoundedTransformerResidency?"],
+  );
+  assert.deepEqual(
+    spell(
+      additionalPrerequisiteEdges(
+        `const PREREQS: &[RoutePrerequisiteEdge] = &[RoutePrerequisiteEdge {
+            strategy: MemoryStrategy::BoundedTransformerResidency,
+            prerequisite: MemoryStrategy::StagedResidency,
+            scope: MemoryPrerequisiteScope::EngagedInSameRequest,
+            emission: RoutePrerequisiteEmission::Always,
+        }];
+        fn spec() -> RouteMemoryContractSpec { RouteMemoryContractSpec { additional_prerequisites: PREREQS } }`,
+        "const route slice",
+      ),
+    ),
+    ["BoundedTransformerResidency"],
+  );
+  assert.equal(
+    stagedResidencySupport("staged_residency: RouteStagedResidencyMode::StructurallyNotApplicable(\"fused\"),"),
+    "structurally_not_applicable",
+  );
+  assert.equal(
+    stagedResidencySupport("staged_residency: RouteStagedResidencyMode::FromResidencySurface,"),
+    null,
+  );
 });
 
 test("an unrecognised construction or edge fails closed rather than reading as no edges", () => {

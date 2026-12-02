@@ -83,6 +83,7 @@ import { spawn } from "node:child_process";
 import { readFile, writeFile, mkdir, cp, rm, realpath, stat, readdir, open } from "node:fs/promises";
 
 import { stripJsoncComments } from "./lib/jsonc.mjs";
+import { stripTestOnlyItems } from "./rung4-contract-prerequisites.mjs";
 import { projectBuiltinMemoryEvidence, readBuiltinMemoryEvidence } from "./lib/builtin-memory-evidence.mjs";
 import { FLUX3_CHECKPOINTS, flux3Conversion as nativeFlux3Conversion, bindResourceCaseInputs } from "./lib/flux3-resource-contract.mjs";
 import { hashArtifactInventory, listCachedArtifactFiles } from "./hash-artifact-inventory.mjs";
@@ -879,10 +880,389 @@ function readableRuntimeCondition(condition) {
   });
 }
 
+function stripContractQualifiers(text) {
+  return text.replace(/(?:crate::)?(?:mlx_gen|candle_gen|gen_core)::/g, "");
+}
+
+function runtimeSupport(reason) {
+  return { runtime: true, reason };
+}
+
+function structFieldMap(fieldsText, sourcePath, kind, resolveBase = null) {
+  const fields = new Map();
+  let baseExpr = null;
+  for (const entry of rustValues(fieldsText)) {
+    const colon = entry.indexOf(":");
+    if (colon === -1) {
+      if (entry.startsWith("..")) {
+        if (!resolveBase) {
+          return unreadable(sourcePath, `${kind} uses functional update syntax "..base"`);
+        }
+        baseExpr = entry.slice(2).trim();
+        continue;
+      }
+      fields.set(entry.trim(), entry.trim());
+      continue;
+    }
+    fields.set(entry.slice(0, colon).trim(), entry.slice(colon + 1).trim());
+  }
+  if (baseExpr !== null) {
+    const baseFields = resolveBase(baseExpr);
+    for (const [k, v] of baseFields.entries()) {
+      if (!fields.has(k)) fields.set(k, v);
+    }
+  }
+  return fields;
+}
+
+function routeEnumSupport(expr, prefix, mapping, runtimeVariants, sourcePath, fieldName) {
+  const cleaned = stripContractQualifiers(expr).trim();
+  const variantMatch = new RegExp(`^${prefix}::(\\w+)([\\s\\S]*)$`).exec(cleaned);
+  if (!variantMatch) return null;
+  const variant = variantMatch[1];
+  const tail = variantMatch[2].trim();
+  if (Object.hasOwn(mapping, variant)) return mapping[variant];
+  if (runtimeVariants.has(variant)) return runtimeSupport(`${fieldName} mode ${variant}`);
+  return unreadable(sourcePath, `unrecognised ${prefix}::${variant}`);
+}
+
+function parseIfElseRuntimeBranch(expr, prefix, knownVariants, sourcePath, fieldName) {
+  let depth = 0;
+  let condEnd = -1;
+  for (let i = 2; i < expr.length; i += 1) {
+    const ch = expr[i];
+    if (ch === "(" || ch === "[") depth += 1;
+    else if (ch === ")" || ch === "]") depth -= 1;
+    else if (ch === "{" && depth === 0) {
+      condEnd = i;
+      break;
+    }
+  }
+  if (condEnd === -1) return unreadable(sourcePath, `${fieldName}: if with no block`);
+  const condition = expr.slice(2, condEnd).trim();
+  const thenBody = braceBody(expr, condEnd);
+  if (thenBody === null) return unreadable(sourcePath, `${fieldName}: unbalanced then-block`);
+  const afterThen = expr.slice(condEnd + 1 + thenBody.length + 1);
+  if (!/^\s*else\s*\{/.test(afterThen)) {
+    return unreadable(sourcePath, `${fieldName}: if has no plain else block`);
+  }
+  const elseBody = braceBody(afterThen, 0);
+  if (elseBody === null) return unreadable(sourcePath, `${fieldName}: unbalanced else-block`);
+  if (!readableRuntimeCondition(condition)) {
+    return unreadable(sourcePath, `${fieldName}: unsupported runtime condition "${condition}"`);
+  }
+  for (const branch of [thenBody, elseBody]) {
+    const cleaned = stripContractQualifiers(branch).trim();
+    const m = new RegExp(`^${prefix}::(\\w+)`).exec(cleaned);
+    if (!m || !knownVariants.has(m[1])) {
+      return unreadable(sourcePath, `${fieldName}: unrecognised branch "${cleaned.slice(0, 60)}"`);
+    }
+  }
+  return runtimeSupport(`${fieldName} gated on runtime condition ${condition}`);
+}
+
+function isStructLiteralOpen(text, matchIndex) {
+  const before = text.slice(Math.max(0, matchIndex - 64), matchIndex).replace(/(?:[A-Za-z_]\w*::)+\s*$/, "").trimEnd();
+  if (before.endsWith("->") || /\bstruct$/.test(before) || /\bimpl(?:\s*<[^>]*>)?$/.test(before)) {
+    return false;
+  }
+  return true;
+}
+
+function parseRouteMemoryContractSpecs(rawSource, sourcePath) {
+  const production = stripRustComments(stripTestOnlyItems(rawSource));
+  const specMatcher = /\bRouteMemoryContractSpec\s*\{/g;
+  const specs = [];
+  const mutatesStagedResidency = /\.staged_residency\s*=/.test(production);
+  const overridesStreamable = /\bstreamable_override\s*:/.test(production);
+
+  const resolveSpecBase = (baseExpr, seen = new Set()) => {
+    const fnCall = /^(\w+)\s*\(\s*\)$/.exec(baseExpr);
+    if (!fnCall) {
+      return unreadable(sourcePath, `RouteMemoryContractSpec base "..${baseExpr}" is not a zero-arg file-local helper`);
+    }
+    const name = fnCall[1];
+    if (seen.has(name)) return unreadable(sourcePath, `cyclic RouteMemoryContractSpec helper ${name}`);
+    const helper = new RegExp(`\\bfn\\s+${name}\\s*\\(\\s*\\)\\s*->[^{]*RouteMemoryContractSpec\\s*\\{`).exec(production);
+    if (!helper) {
+      return unreadable(sourcePath, `RouteMemoryContractSpec base "..${name}()" not defined in ${sourcePath}`);
+    }
+    const helperBody = braceBody(production, helper.index);
+    if (helperBody === null) return unreadable(sourcePath, `fn ${name} has unbalanced body`);
+    const baseMatch = /\bRouteMemoryContractSpec\s*\{/.exec(helperBody);
+    if (!baseMatch) return unreadable(sourcePath, `fn ${name} body has no RouteMemoryContractSpec literal`);
+    const baseFieldsText = braceBody(helperBody, baseMatch.index);
+    if (baseFieldsText === null) return unreadable(sourcePath, `fn ${name} has unbalanced RouteMemoryContractSpec literal`);
+    const next = new Set(seen).add(name);
+    return structFieldMap(baseFieldsText, sourcePath, "RouteMemoryContractSpec", (expr) => resolveSpecBase(expr, next));
+  };
+
+  const resolveLocalBinding = (expr, beforeText) => {
+    if (!/^[a-z_]\w*$/.test(expr)) return expr;
+    const fnMatches = [...beforeText.matchAll(/\bfn\s+\w+[^{]*\{/g)];
+    const fnScope = fnMatches.length ? beforeText.slice(fnMatches[fnMatches.length - 1].index) : beforeText;
+    const decl = new RegExp(`\\blet\\s+${expr}\\s*(?::[^=]+)?=\\s*`).exec(fnScope);
+    if (!decl) return expr;
+    const initStart = decl.index + decl[0].length;
+    const init = scanTo(fnScope, initStart, ";");
+    return init ? init.trim() : expr;
+  };
+
+  for (let match = specMatcher.exec(production); match; match = specMatcher.exec(production)) {
+    if (!isStructLiteralOpen(production, match.index)) continue;
+    const fieldsBody = braceBody(production, match.index);
+    if (fieldsBody === null) {
+      return unreadable(sourcePath, "unbalanced RouteMemoryContractSpec { … }");
+    }
+    const prefixBeforeSpec = production.slice(0, match.index);
+    const fields = structFieldMap(fieldsBody, sourcePath, "RouteMemoryContractSpec", resolveSpecBase);
+    for (const fieldName of ["staged_residency", "codec", "attention", "block_stack"]) {
+      const val = fields.get(fieldName);
+      if (val) fields.set(fieldName, resolveLocalBinding(val, prefixBeforeSpec));
+    }
+    const residentOnlyRaw = fields.get("resident_only");
+    if (residentOnlyRaw !== "true" && residentOnlyRaw !== "false") {
+      return unreadable(
+        sourcePath,
+        `RouteMemoryContractSpec resident_only=${JSON.stringify(residentOnlyRaw)} is neither true nor false`,
+      );
+    }
+    const residentOnly = residentOnlyRaw === "true";
+
+    const resolveStaged = () => {
+      if (residentOnly) return "Missing";
+      if (mutatesStagedResidency) return runtimeSupport("runtime .staged_residency override");
+      const raw = fields.get("staged_residency");
+      if (!raw) return unreadable(sourcePath, "RouteMemoryContractSpec omits staged_residency");
+      const cleaned = stripContractQualifiers(raw).trim();
+      const staticOrRuntime = routeEnumSupport(
+        cleaned,
+        "RouteStagedResidencyMode",
+        {
+          Unconditional: "Implemented",
+          Unsupported: "Missing",
+          StructurallyNotApplicable: "StructurallyNotApplicable",
+        },
+        new Set([
+          "FromResidencySurface",
+          "FromResidencySurfaceUnlessAdapters",
+          "UnconditionalUnlessAdapters",
+          "WhenSpecLoadShape",
+          "WhenSequentialAndEagerWithControl",
+        ]),
+        sourcePath,
+        "staged_residency",
+      );
+      if (staticOrRuntime) return staticOrRuntime;
+      if (/^if\b/.test(cleaned)) {
+        return parseIfElseRuntimeBranch(
+          cleaned,
+          "RouteStagedResidencyMode",
+          new Set([
+            "Unconditional",
+            "Unsupported",
+            "StructurallyNotApplicable",
+            "FromResidencySurface",
+            "FromResidencySurfaceUnlessAdapters",
+            "UnconditionalUnlessAdapters",
+            "WhenSpecLoadShape",
+            "WhenSequentialAndEagerWithControl",
+          ]),
+          sourcePath,
+          "staged_residency",
+        );
+      }
+      return unreadable(sourcePath, `unreadable staged_residency "${raw.slice(0, 60)}"`);
+    };
+
+    const stagedOutcome = resolveStaged();
+
+    const resolveCodec = () => {
+      if (residentOnly) return "Missing";
+      const raw = fields.get("codec");
+      if (!raw) return unreadable(sourcePath, "RouteMemoryContractSpec omits codec");
+      const cleaned = stripContractQualifiers(raw).trim();
+      if (/^if\b/.test(cleaned)) {
+        return parseIfElseRuntimeBranch(
+          cleaned,
+          "RouteCodecMemorySpec",
+          new Set(["Missing", "DecodeGeometryPolicyOnly", "StructurallyNotApplicable", "TilingSupported"]),
+          sourcePath,
+          "codec",
+        );
+      }
+      if (/^RouteCodecMemorySpec::TilingSupported\s*\{/.test(cleaned)) {
+        const inner = braceBody(cleaned, 0);
+        if (inner === null) return unreadable(sourcePath, "unbalanced RouteCodecMemorySpec::TilingSupported");
+        const codecFields = structFieldMap(inner, sourcePath, "RouteCodecMemorySpec::TilingSupported");
+        const cleanBaseOnly = codecFields.get("clean_base_only");
+        const requiresStaged = codecFields.get("requires_staged_residency");
+        const absentWhen = codecFields.get("absent_when_component");
+        if (
+          cleanBaseOnly !== "false" ||
+          (requiresStaged !== "false" && stagedOutcome !== "Implemented") ||
+          absentWhen !== "None"
+        ) {
+          return runtimeSupport("codec tiling depends on spec overlays, stage gating, or components");
+        }
+        return "Implemented";
+      }
+      const simple = routeEnumSupport(
+        cleaned,
+        "RouteCodecMemorySpec",
+        {
+          Missing: "Missing",
+          DecodeGeometryPolicyOnly: "Missing",
+          StructurallyNotApplicable: "StructurallyNotApplicable",
+        },
+        new Set(),
+        sourcePath,
+        "codec",
+      );
+      if (typeof simple === "string") return simple;
+      return unreadable(sourcePath, `unreadable codec "${raw.slice(0, 60)}"`);
+    };
+
+    const resolveAttention = () => {
+      if (residentOnly) return "Missing";
+      const raw = fields.get("attention");
+      if (!raw) return unreadable(sourcePath, "RouteMemoryContractSpec omits attention");
+      const cleaned = stripContractQualifiers(raw).trim();
+      if (/^if\b/.test(cleaned)) {
+        return parseIfElseRuntimeBranch(
+          cleaned,
+          "RouteAttentionMemorySpec",
+          new Set(["Missing", "StructurallyNotApplicable", "Chunked"]),
+          sourcePath,
+          "attention",
+        );
+      }
+      if (/^RouteAttentionMemorySpec::Chunked\s*\{/.test(cleaned)) {
+        const inner = braceBody(cleaned, 0);
+        if (inner === null) return unreadable(sourcePath, "unbalanced RouteAttentionMemorySpec::Chunked");
+        const attnFields = structFieldMap(inner, sourcePath, "RouteAttentionMemorySpec::Chunked");
+        const cleanBaseOnly = attnFields.get("clean_base_only");
+        const requiresStaged = attnFields.get("requires_staged_residency");
+        if (
+          cleanBaseOnly !== "false" ||
+          (requiresStaged !== "false" && stagedOutcome !== "Implemented")
+        ) {
+          return runtimeSupport("attention chunking depends on spec overlays or staged residency");
+        }
+        return "Implemented";
+      }
+      const simple = routeEnumSupport(
+        cleaned,
+        "RouteAttentionMemorySpec",
+        {
+          Missing: "Missing",
+          StructurallyNotApplicable: "StructurallyNotApplicable",
+        },
+        new Set(),
+        sourcePath,
+        "attention",
+      );
+      if (typeof simple === "string") return simple;
+      return unreadable(sourcePath, `unreadable attention "${raw.slice(0, 60)}"`);
+    };
+
+    const resolveBlockStack = () => {
+      if (residentOnly) return "Missing";
+      const raw = fields.get("block_stack");
+      if (!raw) return unreadable(sourcePath, "RouteMemoryContractSpec omits block_stack");
+      const cleaned = stripContractQualifiers(raw).trim();
+      if (/^if\b/.test(cleaned)) {
+        return parseIfElseRuntimeBranch(
+          cleaned,
+          "RouteBlockStackMemorySpec",
+          new Set(["Unsupported", "EagerOnly", "StructurallyNotApplicable", "Streamable", "StreamableWhenMarkerFile"]),
+          sourcePath,
+          "block_stack",
+        );
+      }
+      const streamableVariant = /^RouteBlockStackMemorySpec::(Streamable|StreamableWhenMarkerFile)\s*\{/.exec(cleaned);
+      if (streamableVariant) {
+        const inner = braceBody(cleaned, 0);
+        if (inner === null) {
+          return unreadable(sourcePath, `unbalanced RouteBlockStackMemorySpec::${streamableVariant[1]}`);
+        }
+        const blkFields = structFieldMap(inner, sourcePath, `RouteBlockStackMemorySpec::${streamableVariant[1]}`);
+        const withheld = blkFields.get("withheld_reason");
+        if (streamableVariant[1] === "Streamable" && withheld && withheld !== "None") {
+          if (/^Some\s*\(/.test(withheld)) return "Missing";
+          return runtimeSupport(`block_stack withheld_reason=${withheld}`);
+        }
+        const reqDeferred = blkFields.get("requires_deferred_materialization");
+        const reqSeq = stripContractQualifiers(blkFields.get("requires_sequential_offload") ?? "").trim();
+        const overlayPolicy = stripContractQualifiers(blkFields.get("overlay_policy") ?? "").trim();
+        const denseOnly = blkFields.get("dense_only");
+        if (
+          streamableVariant[1] === "StreamableWhenMarkerFile" ||
+          overridesStreamable ||
+          reqDeferred !== "false" ||
+          reqSeq !== "RouteWindowSequentialOffload::None" ||
+          overlayPolicy !== "RouteWindowOverlayPolicy::AllowAny" ||
+          denseOnly !== "false"
+        ) {
+          return runtimeSupport("block_stack streamability depends on load_shape, policy, overlays, tier, or runtime facts");
+        }
+        return "Implemented";
+      }
+      const simple = routeEnumSupport(
+        cleaned,
+        "RouteBlockStackMemorySpec",
+        {
+          Unsupported: "Missing",
+          EagerOnly: "Missing",
+          StructurallyNotApplicable: "StructurallyNotApplicable",
+        },
+        new Set(),
+        sourcePath,
+        "block_stack",
+      );
+      if (typeof simple === "string") return simple;
+      return unreadable(sourcePath, `unreadable block_stack "${raw.slice(0, 60)}"`);
+    };
+
+    specs.push({
+      resident: "Implemented",
+      staged_residency: stagedOutcome,
+      bounded_decode: resolveCodec(),
+      bounded_attention: resolveAttention(),
+      bounded_transformer_residency: resolveBlockStack(),
+    });
+  }
+
+  if (specs.length === 0) return null;
+  return (rung) => {
+    const outcomes = specs.map((spec) => spec[rung]);
+    const runtime = outcomes.find((o) => typeof o === "object" && o?.runtime);
+    if (runtime) {
+      throw new RuntimeDependentStrategySupport(
+        `${sourcePath} declares ${rung} behind a runtime condition (${runtime.reason}) that depends on selector/runtime facts, `
+          + "so its support is not a static source constant.",
+      );
+    }
+    const distinct = new Set(outcomes);
+    if (distinct.size !== 1) {
+      throw new RuntimeDependentStrategySupport(
+        `${sourcePath} declares multiple routes whose ${rung} support differs across route specs (${[...distinct].join(", ")}), `
+          + "so its support is behind a runtime condition over route selection.",
+      );
+    }
+    return [...distinct][0];
+  };
+}
+
 export function parseDeclaredStrategySupport(rawSource, sourcePath) {
   const source = stripRustComments(rawSource);
   const field = /\bstrategies:/.exec(source);
-  if (!field) return null;
+  if (!field) {
+    if (/\bRouteMemoryContractSpec\s*\{/.test(source)) {
+      return parseRouteMemoryContractSpecs(rawSource, sourcePath);
+    }
+    return null;
+  }
   const valueStart = field.index + field[0].length;
   const value = scanTo(source, valueStart, ",}") ?? source.slice(valueStart);
   const { body, bindings } = declaredStrategyBody(source, value, sourcePath);
@@ -976,7 +1356,25 @@ export async function readDeclaredStrategySupport(
     if (error.code === "ENOENT" || error.code === "ENOTDIR") return null;
     throw error;
   }
-  return parseDeclaredStrategySupport(source, entry);
+  const parsed = parseDeclaredStrategySupport(source, entry);
+  if (parsed !== null) return parsed;
+  const cleaned = stripRustComments(stripTestOnlyItems(source));
+  if (entry.endsWith("/memory_strategy.rs") && /\bmod\s+contract\s*;/.test(cleaned)) {
+    const contractEntry = entry.replace(/\.rs$/, "/contract.rs");
+    try {
+      const contractSource = await readFile(path.join(inferenceRepo, contractEntry), "utf8");
+      const contractParsed = parseDeclaredStrategySupport(contractSource, contractEntry);
+      if (contractParsed !== null) return contractParsed;
+    } catch (error) {
+      if (error.code !== "ENOENT" && error.code !== "ENOTDIR") throw error;
+    }
+  }
+  if (/\bcandle_gen_flux::memory_strategy::reference_backbone_contract_spec\s*\(/.test(cleaned)) {
+    const fluxEntry = "crates/media/candle-gen/candle-gen-flux/src/memory_strategy.rs";
+    const fluxSource = await readFile(path.join(inferenceRepo, fluxEntry), "utf8");
+    return parseDeclaredStrategySupport(fluxSource, fluxEntry);
+  }
+  return null;
 }
 
 /**

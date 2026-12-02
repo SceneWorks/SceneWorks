@@ -1,7 +1,7 @@
 {
   "schemaVersion": 11,
   "generatedFrom": {
-    "sceneWorksRevision": "source-tree:8ee0666a3ac6ac16fd26b067d31c70d4d2939749244ac7cd20c2ee5f187bd52d",
+    "sceneWorksRevision": "source-tree:b03b70ca0b2c182ca1ebd8caf7c1661cc617d67f7065c6c4247ddac174a8df18",
     "sources": {
       "manifest": {
         "path": "config/manifests/builtin.models.jsonc",
@@ -17,7 +17,7 @@
       },
       "registrySpecs": {
         "path": "config/manifests/registry/specs.json",
-        "sha256": "5e07afd2b8e064eae02e90f23bb7e7fce47a060374b2090e5fd39fbc0394a56d"
+        "sha256": "6712c951a03055a189a49a48421c63727bc96b9c8212e5d9ea63766974d2aafe"
       },
       "routingCatalog": {
         "path": "crates/sceneworks-core/src/jobs_store/routing/catalog.rs",
@@ -41,7 +41,7 @@
       },
       "videoRouteWan": {
         "path": "crates/sceneworks-worker/src/video_jobs/wan.rs",
-        "sha256": "94e19c4c896e7593d85091341327e8fbc81b9962773798cfaece49818df42e56"
+        "sha256": "3149b2a99c5ce36b0f120262c02c29fbf6ae7150db17e653b823f105e52066c8"
       },
       "videoRouteLtx": {
         "path": "crates/sceneworks-worker/src/video_jobs/ltx.rs",
@@ -69,11 +69,11 @@
       },
       "mlxFitGate": {
         "path": "crates/sceneworks-worker/src/mlx_fit_gate.rs",
-        "sha256": "0e5c19810f4f4cef48c256b6277479af85c40d4dcc37f32f382d462328b98668"
+        "sha256": "95b233deb094f7bf9d497e2f01d8372f2ee83eac6eec35d1a60940201cae8bd4"
       },
       "memoryRouteRegistry": {
         "path": "crates/sceneworks-worker/src/memory_route_registry.rs",
-        "sha256": "7a9256199d9a336de5eac08d84882bcf9f1c5f9e3b51a02741d78c0a545eb925"
+        "sha256": "e486388929c132d8e7f2695345972b68ecff65a6a6668aea1880642d95755bf4"
       },
       "memoryRoutePolicy": {
         "path": "config/manifests/registry/memory-route-policy.json",
@@ -89,7 +89,7 @@
       },
       "anchorLoaderClosures": {
         "path": "config/anchor-loader-closures.json",
-        "sha256": "9460b1bc827c005ce08fb9fa8bcb9ea1af85890c8e2591198b60e084c76f7f1a"
+        "sha256": "b187c1306e98ab8c1c710cbe1ca08fd2eb392fb35fc38c1d7884995da2837c29"
       },
       "anchorDerivation": {
         "path": "crates/sceneworks-core/src/memory_anchor.rs",
