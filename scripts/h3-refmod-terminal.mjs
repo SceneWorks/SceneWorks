@@ -48,6 +48,11 @@ const PORT = 17962;
 // Job types that route by another type's capability (crates/sceneworks-core/src/jobs_store.rs
 // `required_capability`); every other job routes by the capability named like its type.
 const CLAIM_CAPABILITY = Object.freeze({ ref_mod_batch_create: "ref_mod_create", control_training: "lora_train", dataset_subject_mask: "image_segment" });
+/** A wait's fatal error for a job that ended in a state the wait was not for. */
+export function jobEndedError(label, job) {
+  const detail = job.error ?? job.message ?? "";
+  return Object.assign(new Error(`${label}: job ${job.id} reached ${job.status} instead${detail ? `: ${stripPaths(String(detail))}` : ""}`), { fatal: true });
+}
 // contracts.rs JobStatus: the states a job never leaves (`interrupted` included: retry makes a new job).
 export const TERMINAL_JOB_STATUSES = Object.freeze(["completed", "failed", "canceled", "interrupted"]);
 const MEDIA_EXT = /\.(png|jpe?g|gif|webp|mp4|mov|webm|wav|mp3|safetensors)$/i;
@@ -546,6 +551,19 @@ export class OwnedApp {
     const dead = this.exitedServices()[0];
     if (dead) throw new Error(`${label}: ${await this.deathReport(dead)}`);
     throw new Error(`${label} timed out after ${seconds} s`);
+  }
+  /**
+   * Wait until job `id` satisfies `wanted`. Reaching a terminal state that `wanted` does not accept
+   * (failed, canceled, interrupted, or completed while waiting for `running`) fails at once with the
+   * job's status and path-stripped error, instead of polling a finished job until the timeout.
+   */
+  async waitForJobState(id, wanted, seconds, label) {
+    return this.waitFor(async () => {
+      const job = await this.must("GET", `/api/v1/jobs/${encodeURIComponent(id)}`);
+      if (wanted(job)) return job;
+      if (TERMINAL_JOB_STATUSES.includes(job.status)) throw jobEndedError(label, job);
+      return false;
+    }, seconds, label);
   }
   async terminal(id, seconds = 6 * 3600) {
     let queuedSince = null;
@@ -1205,7 +1223,12 @@ export async function runCase(c, ctx) {
       const firstDone = await app.waitFor(async () => {
         const items = await app.resultItems(job.id);
         const ok = items.filter((i) => i.status === "succeeded");
-        return ok.length >= 1 && ok.length < items.length && ok[0];
+        if (ok.length >= 1 && ok.length < items.length) return ok[0];
+        // A batch that ended (failed, canceled, or finished every item before the kill window) can
+        // never reach the state this case kills the worker in.
+        const current = await app.must("GET", `/api/v1/jobs/${encodeURIComponent(job.id)}`);
+        if (TERMINAL_JOB_STATUSES.includes(current.status)) throw jobEndedError("first batch item", current);
+        return false;
       }, 4 * 3600, "first batch item");
       const keptFile = projectFile(captures.project.path, path.join("refmods", firstDone.refModId, `${firstDone.refModId}.safetensors`));
       const keptMtime = (await stat(keptFile)).mtimeMs;
@@ -1235,7 +1258,7 @@ export async function runCase(c, ctx) {
       const listing = async () => (await listRefMods(app, projectId)).map((e) => e.id).sort();
       const [beforeIds, beforeFiles] = [await listing(), await treeOf(storage)];
       const job = await app.must("POST", `/api/v1/projects/${projectId}/ref-mods/jobs`, resolveCaptures(cs.request, captures));
-      await app.waitFor(async () => (await app.must("GET", `/api/v1/jobs/${job.id}`)).status === "running", 1800, "creation start");
+      await app.waitForJobState(job.id, (j) => j.status === "running", 1800, "creation start");
       await app.must("POST", `/api/v1/jobs/${job.id}/cancel`, {});
       const done = await app.waitJob(job.id, { accept: ["canceled"], seconds: 1800 });
       const [afterIds, afterFiles] = [await listing(), await treeOf(storage)];
@@ -1491,7 +1514,12 @@ export async function runCase(c, ctx) {
     const comfy = ctx.inputs.request.comfy.url.replace(/\/$/, "");
     const queued = await (await fetch(`${comfy}/prompt`, { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify({ prompt: workflow }) })).json();
     assert.ok(queued.prompt_id, `ComfyUI refused the workflow: ${JSON.stringify(queued).slice(0, 1000)}`);
-    const history = await app.waitFor(async () => { const h = await (await fetch(`${comfy}/history/${queued.prompt_id}`)).json(); return h[queued.prompt_id]?.outputs && h[queued.prompt_id]; }, 4 * 3600, "ComfyUI render");
+    const history = await app.waitFor(async () => {
+      const entry = (await (await fetch(`${comfy}/history/${queued.prompt_id}`)).json())[queued.prompt_id];
+      // ComfyUI records a failed prompt in its history too; stop on it instead of waiting 4 h.
+      if (entry?.status?.status_str === "error") throw Object.assign(new Error(`ComfyUI render: prompt ${queued.prompt_id} failed`), { fatal: true });
+      return entry?.outputs && entry;
+    }, 4 * 3600, "ComfyUI render");
     const media = Object.values(history.outputs).flatMap((o) => [...(o.gifs ?? []), ...(o.videos ?? []), ...(o.images ?? [])]).find((m) => /\.(mp4|webm|mov)$/i.test(m.filename));
     assert.ok(media, "the ComfyUI workflow produced no video output");
     const bytes = Buffer.from(await (await fetch(`${comfy}/view?${new URLSearchParams({ filename: media.filename, subfolder: media.subfolder ?? "", type: media.type ?? "output" })}`)).arrayBuffer());

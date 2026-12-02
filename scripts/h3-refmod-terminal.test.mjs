@@ -6,6 +6,7 @@ import { mkdir, mkdtemp, readFile, readdir, rm, writeFile } from "node:fs/promis
 import { tmpdir } from "node:os";
 import path from "node:path";
 import test from "node:test";
+import { runCase } from "./h3-refmod-terminal.mjs";
 import { BASELINE_RENDERS, EVIDENCE_REFUSED, OwnedApp, SUBMIT_TIMEOUT_MS, isSubmitRoute, stripPaths, assertEvidenceIsPrivate, baseline, baselineCheckout as baselineCheckoutOf, campaign, lockedInferenceRev, clipDelta, enforceEvidencePrivacy, judgePreexisting, privateValues, fillComfyWorkflow, installAdapters, latentDistance, legacyFixtures, malformedFixtures, preflight, projectFile, readAssetConfig, readLatent, readLoraFile, safetensorsBytes, summarize, treeOf } from "./h3-refmod-terminal.mjs";
 import { ACCEPTANCE_TESTS, BACKENDS, DEFAULT_THRESHOLDS, PREEXISTING_CASE_ID, caseDependencies, assertPins, preexistingRefLoraRequest, requestDigest, buildCasePlan, buildComfyPlan, faceVerdict, normalizeOptions, parseSelection, resolveCaptures, validateDispatch, validatePlan, verdict } from "./h3-refmod-terminal-plan.mjs";
 import { sha256 } from "./lib/file-sha256.mjs";
@@ -1177,4 +1178,60 @@ test("case dependencies: captures, refmod lists, comparisons and the exchange ch
   assert.equal(new Set(batch).size, batch.length, `each dataset once: ${batch}`);
   assert.deepEqual(batch, ["dataset.subject_a", "dataset.subject_b", "dataset.subject_a_alt"]);
   await rm(root, { recursive: true });
+});
+
+// ── a wait for one job state stops when the job ends in another ───────────────────────────────
+/** An OwnedApp whose API answers from `routes(method, route)`; the real waitFor and job waits run. */
+function scriptedApp(routes) {
+  const app = new OwnedApp({ backend: "cuda", work: tmpdir(), modelLibrary: tmpdir(), env: {} });
+  app.call = async (method, route, body) => routes(method, route, body) ?? { status: 404, value: { detail: `no route ${method} ${route}` } };
+  return app;
+}
+
+test("cancel-before-publication fails at once when the creation job ends before it runs", async () => {
+  const { manifest, root } = await assetRoot();
+  const project = await mkdtemp(path.join(tmpdir(), "sw6062-proj-"));
+  const plan = buildCasePlan("cuda", parseSelection(manifest), options({}, "cuda"));
+  const cs = plan.cases.find((c) => c.id === "at4.cancel-before-publication");
+  let cancels = 0;
+  const app = scriptedApp((method, route) => {
+    if (route.startsWith("/api/v1/ref-mods?")) return { status: 200, value: { refMods: [] } };
+    if (method === "POST" && route === "/api/v1/projects/p1/ref-mods/jobs") return { status: 201, value: { id: "job_c" } };
+    if (route === "/api/v1/jobs/job_c") return { status: 200, value: { id: "job_c", type: "ref_mod_create", status: "failed", error: `portable model binding: training plan has no target (${project}${path.sep}refmods)` } };
+    if (route.endsWith("/cancel")) { cancels += 1; return { status: 200, value: {} }; }
+  });
+  const captures = { project: { id: "p1", path: project }, env: { requestedGpu: "0" }, dataset: { subject_a: "ds_a", subject_b: "ds_b" } };
+  const started = Date.now();
+  const error = await runCase(cs, { app, captures, inputs: { options: options({}, "cuda"), selection: parseSelection(manifest), backend: "cuda" }, work: project, env: {}, receipt: { cases: [] }, plan }).catch((e) => e);
+  assert.equal(error.message, "creation start: job job_c reached failed instead: portable model binding: training plan has no target (<path>)");
+  assert.ok(Date.now() - started < 1000, "no 1800 s wait on a finished job");
+  assert.equal(cancels, 0, "nothing to cancel");
+  await Promise.all([rm(project, { recursive: true }), rm(root, { recursive: true })]);
+});
+
+test("every job-state wait stops on a different terminal state; the wanted state still returns", async () => {
+  for (const [status, wanted] of [["completed", "running"], ["canceled", "running"], ["interrupted", "running"]]) {
+    const app = scriptedApp((method, route) => route === "/api/v1/jobs/j" ? { status: 200, value: { id: "j", status, message: "worker stopped" } } : undefined);
+    const error = await app.waitForJobState("j", (job) => job.status === wanted, 1800, "creation start").catch((e) => e);
+    assert.equal(error.message, `creation start: job j reached ${status} instead: worker stopped`);
+  }
+  let polls = 0;
+  const app = scriptedApp((method, route) => route === "/api/v1/jobs/j" ? { status: 200, value: { id: "j", status: ++polls < 2 ? "queued" : "running" } } : undefined);
+  assert.equal((await app.waitForJobState("j", (job) => job.status === "running", 60, "creation start")).status, "running");
+  // The batch's kill window: a batch that ends before one item succeeds (or after all do) stops the wait.
+  const { manifest, root } = await assetRoot();
+  const project = await mkdtemp(path.join(tmpdir(), "sw6062-proj-"));
+  const plan = buildCasePlan("cuda", parseSelection(manifest), options({}, "cuda"));
+  const batchApp = scriptedApp((method, route) => {
+    if (route.startsWith("/api/v1/ref-mods?")) return { status: 200, value: { refMods: [] } };
+    if (method === "POST" && route === "/api/v1/projects/p1/ref-mods/batch/jobs") return { status: 201, value: { id: "job_b" } };
+    if (route.startsWith("/api/v1/jobs/job_b/result-items")) return { status: 200, value: { items: [{ index: 0, status: "failed" }, { index: 1, status: "failed" }, { index: 2, status: "failed" }] } };
+    if (route === "/api/v1/jobs/job_b") return { status: 200, value: { id: "job_b", status: "failed", error: "every item failed" } };
+  });
+  const captures = { project: { id: "p1", path: project }, env: { requestedGpu: "0" }, dataset: { subject_a: "a", subject_b: "b", subject_a_alt: "c" } };
+  const started = Date.now();
+  const batchError = await runCase(plan.cases.find((c) => c.id === "at4.batch-recovery"), { app: batchApp, captures, inputs: { options: options({}, "cuda") }, work: project, env: {}, receipt: { cases: [] }, plan }).catch((e) => e);
+  assert.equal(batchError.message, "first batch item: job job_b reached failed instead: every item failed");
+  assert.ok(Date.now() - started < 1000, "no 4 h wait on a finished batch");
+  await Promise.all([rm(project, { recursive: true }), rm(root, { recursive: true })]);
 });
