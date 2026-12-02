@@ -1555,14 +1555,15 @@ export async function runCase(c, ctx) {
     const stored = (await app.must("GET", `/api/v1/recipe-presets?scope=project&projectId=${projectId}`)).find?.((p) => p.id === preset.id) ?? preset;
     assert.deepEqual(pinned(stored.defaults ?? {}), presetRefModSettings(pinned(original.final_settings)), "the saved preset changed the RefMod settings");
     const reapplied = await submitAndRender(cs, { ...resolveCaptures(ctx.plan.cases.find((x) => x.id === cs.of).request, captures), ...pinned(stored.defaults) });
-    const duplicate = await app.must("POST", `/api/v1/jobs/${original.job_id}/duplicate`, {});
+    const duplicate = await app.must("POST", `/api/v1/jobs/${original.job_id}/duplicate`, { payloadChanges: {} });
     const replayed = await app.waitJob(duplicate.id);
     const replayOutput = await outputOf(app, replayed, captures);
     for (const [label, payload] of [["preset", reapplied.done.payload], ["replay", replayed.payload]]) {
       assert.deepEqual(pinned(payload), pinned(original.final_settings), `${label}: resolved RefMod settings or pinned digests differ from the original`);
     }
     const originalFile = captures.renders[cs.of].file;
-    const deltas = { preset: await clipDelta(reapplied.output.file, originalFile), replay: await clipDelta(replayOutput.file, originalFile) };
+    const measure = ctx.clipDeltaImpl ?? clipDelta;
+    const deltas = { preset: await measure(reapplied.output.file, originalFile), replay: await measure(replayOutput.file, originalFile) };
     for (const [label, delta] of Object.entries(deltas)) assert.ok(delta <= thresholds.sameMax, `${label}: render differs from the original by ${delta.toFixed(3)}`);
     return { preset_id: preset.id, preset_job_id: reapplied.done.id, replay_job_id: replayed.id, settings_identical: true, mean_abs_delta: deltas };
   }
