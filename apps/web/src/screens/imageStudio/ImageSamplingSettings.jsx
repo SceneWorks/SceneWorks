@@ -157,6 +157,7 @@ export function ImageSamplingSettings({
           />
         </label>
       ) : null}
+      {supportsGuidance && moss && !mossDmd && guidanceOverride !== "" && Number(guidanceOverride) === 0 ? <p className="field-hint">Guidance 0 ignores the prompt and follows only the negative prompt. Use 1 to turn guidance off, or clear it for the default ({samplingGuidanceDefault}).</p> : null}
       {showSchedulerShift ? (
         <label>
           Schedule shift
