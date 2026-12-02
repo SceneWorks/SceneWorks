@@ -521,20 +521,23 @@ mod imported_policy_tests {
             2048
         )
         .is_some());
-        for scheduler in [
-            "moss_training_grid",
-            "simple",
-            "beta",
-            "normal",
-            "sgm_uniform",
-        ] {
-            let payload =
-                json!({"model":"moss_image_sft", "prompt":"a sign", "width":2048, "height":2048,
-                "advanced":{"sampler":"er_sde", "scheduler":scheduler}})
-                .as_object()
-                .unwrap()
-                .clone();
-            assert!(native_request(&payload, &entry).is_ok());
+        for mode in ["off", "turbo4_fp32"] {
+            for sampler in ["euler", "er_sde"] {
+                for scheduler in [
+                    "moss_training_grid",
+                    "simple",
+                    "beta",
+                    "normal",
+                    "sgm_uniform",
+                ] {
+                    let payload = json!({"model":"moss_image_sft", "prompt":"a sign", "width":2048, "height":2048,
+                        "advanced":{"sampler":sampler,"scheduler":scheduler,"mossImage":{"acceleration":mode}}})
+                        .as_object().unwrap().clone();
+                    let request = native_request(&payload, &entry).unwrap().unwrap();
+                    assert_eq!(request.sampler.as_deref(), Some(sampler));
+                    assert_eq!(request.scheduler.as_deref(), Some(scheduler));
+                }
+            }
         }
         let payload = json!({"model":"moss_image_sft", "prompt":"a sign", "advanced":{"mossImage":{"acceleration":"turbo4_fp32"}}}).as_object().unwrap().clone();
         let mut effective = payload.clone();

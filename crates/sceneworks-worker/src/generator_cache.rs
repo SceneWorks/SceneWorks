@@ -64,8 +64,13 @@ fn capture_backend_committed_bytes() -> WorkerResult<u64> {
 
 #[cfg(all(not(target_os = "macos"), feature = "backend-candle", not(test)))]
 fn capture_backend_committed_bytes() -> WorkerResult<u64> {
+    candle_memory_snapshot().map(|(free, total)| total.saturating_sub(free))
+}
+
+#[cfg(all(not(target_os = "macos"), feature = "backend-candle", not(test)))]
+fn candle_memory_snapshot() -> WorkerResult<(u64, u64)> {
     runtime_cuda::media::candle_core::cuda::cudarc::driver::result::mem_get_info()
-        .map(|(free, total)| (total as u64).saturating_sub(free as u64))
+        .map(|(free, total)| (free as u64, total as u64))
         .map_err(|error| {
             crate::WorkerError::Engine(format!(
                 "CUDA VRAM snapshot around generator load failed: {error}"
@@ -84,6 +89,39 @@ fn capture_backend_committed_bytes() -> WorkerResult<u64> {
 #[cfg(not(any(test, native_lane)))]
 fn capture_backend_committed_bytes() -> WorkerResult<u64> {
     Ok(0)
+}
+
+#[cfg(all(not(target_os = "macos"), feature = "backend-candle", not(test)))]
+fn adapter_reconfiguration_budget(_engine_id: &str) -> WorkerResult<gen_core::MemoryBudget> {
+    let (free, total) = candle_memory_snapshot()?;
+    let gib = 1024.0 * 1024.0 * 1024.0;
+    let raw = crate::vram_gate::VramBudget {
+        free_gb: free as f64 / gib,
+        total_gb: total as f64 / gib,
+    };
+    let capped = crate::vram_gate::apply_vram_cap(Some(raw), crate::vram_gate::cuda_vram_cap_gb())
+        .expect("a live budget stays present");
+    Ok(gen_core::MemoryBudget {
+        total_bytes: (capped.total_gb * gib) as u64,
+        committed_bytes: ((capped.total_gb - capped.free_gb).max(0.0) * gib) as u64,
+        reclaimable_bytes: 0,
+        reserved_headroom_bytes: (crate::vram_gate::HEADROOM_GB * gib) as u64,
+    })
+}
+
+#[cfg(all(target_os = "macos", not(test)))]
+fn adapter_reconfiguration_budget(engine_id: &str) -> WorkerResult<gen_core::MemoryBudget> {
+    crate::mlx_fit_gate::live_request_budget(engine_id)
+}
+
+#[cfg(any(test, not(native_lane)))]
+fn adapter_reconfiguration_budget(_engine_id: &str) -> WorkerResult<gen_core::MemoryBudget> {
+    Ok(gen_core::MemoryBudget {
+        total_bytes: u64::MAX,
+        committed_bytes: 0,
+        reclaimable_bytes: 0,
+        reserved_headroom_bytes: 0,
+    })
 }
 
 static GENERATOR_WORKER: OnceLock<mpsc::Sender<GeneratorJob>> = OnceLock::new();
@@ -357,6 +395,23 @@ impl LoadIdentity {
         field!(released_resident);
         field!(sdxl_cuda_offload_policy);
         changed
+    }
+
+    /// Adapter composition can change without changing immutable model ownership. Keep every
+    /// base source identity intact; only adapter-only prepared receipts may be disregarded.
+    fn same_base_as(&self, other: &Self) -> bool {
+        let base = |identity: &Self| {
+            let mut result = identity.clone();
+            result.prepared_files.retain(|pin| {
+                !identity
+                    .adapters
+                    .iter()
+                    .any(|adapter| adapter.path == pin.loader_path())
+            });
+            result.adapters.clear();
+            result
+        };
+        base(self) == base(other)
     }
 
     /// The named components (`LoadSpec::components` ids, e.g. Iris's `text_encoder`) this identity
@@ -1715,6 +1770,7 @@ where
     let requested_policy = ExecutionPolicy::from_load_spec(&spec);
     let load_error_context = load_error_context.into();
     let admission_spec = spec.clone();
+    let reuse_spec = spec.clone();
     let run_spec = spec.clone();
     // The loader owns the generator-specific cold-load policy. Pre-load unified-memory fit-gate +
     // residency selection (epic 10834; sc-10835 Phase 0, sc-10839 Phase 1): BEFORE crate::inference_runtime::load
@@ -1772,6 +1828,14 @@ where
         run_spec.validate_prepared_file_pins().map_err(|error| {
             crate::classify_engine_error("Generator run source validation failed", error)
         })?;
+        if access == CacheAccess::Warm {
+            tracing::info!(
+                event = "generator_cache_hit",
+                engine = engine_id,
+                adapter_count = run_spec.adapters.len(),
+                "Reusing the resident generator"
+            );
+        }
         let cache_state = match access {
             CacheAccess::Cold => MemoryCacheState::Cold,
             CacheAccess::Warm => MemoryCacheState::Warm,
@@ -1789,10 +1853,45 @@ where
         )
     };
     let incoming_key = key.clone();
+    let reuse_key = key.clone();
     cache_thread::run_cached_with_access_after_cold_admission_prepared(
         worker,
         key,
         prepare,
+        move |resident_key, cached| {
+            if !cached.generator.supports_adapter_reconfiguration()
+                || cached.loaded_policy != requested_policy
+                || !resident_key.same_base_as(&reuse_key)
+            {
+                return Ok(false);
+            }
+            reuse_spec.validate_prepared_file_pins().map_err(|e| {
+                crate::classify_engine_error("Adapter reconfiguration source validation failed", e)
+            })?;
+            let _context = bind_backend_load_context()?;
+            let budget = adapter_reconfiguration_budget(engine_id)?;
+            if !cached
+                .generator
+                .try_reconfigure_adapters(&reuse_spec, budget)
+                .map_err(|e| crate::classify_engine_error("Adapter reconfiguration failed", e))?
+            {
+                return Ok(false);
+            }
+            // The cold-load allocation delta no longer describes this composition. Let request
+            // admission use the provider's actual retained-weight census rather than crediting a
+            // stale adapter allocation. Lazy materialization can also have occurred since load.
+            cached.provider_resident_bytes = 0;
+            cached.reclaimable_weight_bytes = match cached.loaded_policy.offload_policy {
+                OffloadPolicy::Resident => incoming_reclaimable_weight_bytes,
+                OffloadPolicy::Sequential => 0,
+            };
+            tracing::info!(
+                event = "generator_cache_adapters_reconfigured",
+                engine = engine_id,
+                "Retained base model and replaced only its adapter stack"
+            );
+            Ok(true)
+        },
         move |resident| {
             log_generator_cache_miss(resident.map(|(key, _)| key), &incoming_key);
             let resident = resident.map(|(_, cached)| cached);
@@ -2357,6 +2456,47 @@ mod tests {
             LoadIdentity::from_load_spec("z_image_turbo", &with_adapter),
             LoadIdentity::from_load_spec("z_image_turbo", &different_scale)
         );
+    }
+
+    #[test]
+    fn adapter_reuse_identity_preserves_base_source_route_and_precision_boundaries() {
+        let dir = tempfile::tempdir().unwrap();
+        let base_path = dir.path().join("base.safetensors");
+        let adapter_path = dir.path().join("adapter.safetensors");
+        std::fs::write(&base_path, b"immutable base").unwrap();
+        std::fs::write(&adapter_path, b"adapter").unwrap();
+        let prepared = |scale: Option<f32>| {
+            let mut spec = LoadSpec::new(WeightsSource::File(base_path.clone()))
+                .with_resolved_route("moss_image_sft:Off:edit=false");
+            let mut pins = vec![gen_core::PinnedWeightsFile::pin(&base_path).unwrap()];
+            if let Some(scale) = scale {
+                spec.adapters.push(AdapterSpec::new(
+                    adapter_path.clone(),
+                    scale,
+                    AdapterKind::Lora,
+                ));
+                pins.push(gen_core::PinnedWeightsFile::pin(&adapter_path).unwrap());
+            }
+            spec.prepare_with_file_pins(pins).unwrap();
+            spec
+        };
+        let key =
+            |spec: &LoadSpec| LoadIdentity::try_from_load_spec("moss_image_sft", spec).unwrap();
+        let plain = key(&prepared(None));
+        let first = key(&prepared(Some(0.5)));
+        assert_ne!(plain, first);
+        assert!(plain.same_base_as(&first));
+        assert!(first.same_base_as(&key(&prepared(Some(1.0)))));
+        std::fs::write(&adapter_path, b"new adapter bytes").unwrap();
+        assert!(first.same_base_as(&key(&prepared(Some(0.7)))));
+        let mut other_route = prepared(Some(0.7));
+        other_route.resolved_route = Some("another checkpoint".into());
+        assert!(!first.same_base_as(&key(&other_route)));
+        let mut other_precision = prepared(Some(0.7));
+        other_precision.precision = gen_core::Precision::Fp32;
+        assert!(!first.same_base_as(&key(&other_precision)));
+        std::fs::write(&base_path, b"changed base model bytes").unwrap();
+        assert!(!first.same_base_as(&key(&prepared(Some(0.7)))));
     }
 
     #[test]

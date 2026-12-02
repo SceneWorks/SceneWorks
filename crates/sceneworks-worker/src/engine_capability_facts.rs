@@ -622,6 +622,8 @@ fn conditioning_label(kind: gen_core::ConditioningKind) -> &'static str {
         // sc-24111's alpha-carrying reference, spelled the same way gen-core serializes it
         // (`conditioning.reference_rgba.strength`).
         gen_core::ConditioningKind::ReferenceRgba => "reference_rgba",
+        gen_core::ConditioningKind::RefModLatent => "ref_mod_latent",
+        gen_core::ConditioningKind::GuideClip => "guide_clip",
     }
 }
 

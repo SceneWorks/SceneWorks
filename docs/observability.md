@@ -170,6 +170,16 @@ shared code) when it drops its resident generator after the idle timeout: `engin
 level. It correlates with the worker releasing cached GPU allocations (Metal/MLX or
 CUDA) before the next generation cold-loads weights again.
 
+### Generator cache reuse — `generator_cache_hit` and `generator_cache_adapters_reconfigured`
+
+`generator_cache_hit` records a warm request with `engine` and `adapter_count`; it does not
+imply that prompt encoding or request workspace preparation was skipped.
+`generator_cache_adapters_reconfigured` records that an adapter change retained the base
+model through the shared provider interface. Both events run on the serialized cache owner.
+A changed immutable base source or unsupported/nonfitting composition still follows the
+ordinary miss/admission path. File seals are checked on reuse without rehashing unchanged
+model payloads.
+
 ### Generator cache miss — `generator_cache_miss` (Rust worker, sc-27985)
 
 Emitted at info level each time a request cold-loads instead of reusing the resident

@@ -144,8 +144,12 @@ describe("MOSS Image Studio", () => {
   await act(async () => setSelect(acceleration, "turbo4_fp32"));
   expect((await f("Steps")).value).toBe("4");
   expect((await f("Guidance")).value).toBe("1");
+  expect((await f("Sampler")).disabled).toBe(false);
+  expect((await f("Scheduler")).disabled).toBe(false);
+  await act(async () => setSelect(await f("Sampler"), "er_sde"));
+  await act(async () => setSelect(await f("Scheduler"), "beta"));
   await click(generateButton());
-  expect(ctx.createImageJob.mock.calls[0][0].advanced).toMatchObject({ steps: 4, mossImage: { acceleration: "turbo4_fp32" } });
+  expect(ctx.createImageJob.mock.calls[0][0].advanced).toMatchObject({ steps: 4, sampler: "er_sde", scheduler: "beta", mossImage: { acceleration: "turbo4_fp32" } });
   const restored = await f("Acceleration");
   await act(async () => setSelect(restored, "off"));
   expect((await f("Guidance")).disabled).toBe(false);

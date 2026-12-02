@@ -8545,6 +8545,50 @@
       }
     },
     {
+      "name": "MOSS SFT four-step experimental ER-SDE Beta at 4MP",
+      "kind": "image",
+      "model": "moss_image_sft",
+      "payload": {
+        "projectId": "p",
+        "model": "moss_image_sft",
+        "prompt": "a sign",
+        "width": 2048,
+        "height": 2048,
+        "advanced": {
+          "steps": 8,
+          "sampler": "er_sde",
+          "scheduler": "beta",
+          "mossImage": {
+            "acceleration": "turbo4_fp32"
+          }
+        }
+      },
+      "expected": {
+        "ok": true,
+        "resolved": {
+          "projectId": "p",
+          "model": "moss_image_sft",
+          "prompt": "a sign",
+          "width": 2048,
+          "height": 2048,
+          "advanced": {
+            "steps": 8,
+            "sampler": "er_sde",
+            "scheduler": "beta",
+            "mossImage": {
+              "acceleration": "turbo4_fp32",
+              "max_sequence_length": 4096,
+              "uncond_skip_layers": null,
+              "slg": null,
+              "training_shift": null
+            },
+            "guidanceScale": 1.0
+          },
+          "count": 1
+        }
+      }
+    },
+    {
       "name": "MOSS Base four-step refusal",
       "kind": "image",
       "model": "moss_image_base",
