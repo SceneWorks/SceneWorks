@@ -140,6 +140,23 @@ pub(crate) fn begin_source_guard_before_fetch_cancelable(
     }
 }
 
+/// The job and settings a handler receives once the source guard has admitted `job`: the guard's
+/// private dispatch payload, and the typed paths of its verified, immutable attempt snapshot (plan
+/// layers and pinned revision primaries). The guard must outlive the dispatch, since it holds the
+/// snapshot's lease. `run_utility_job` and the RefMod test seam share this one construction.
+pub(crate) fn guarded_dispatch(
+    job: &JobSnapshot,
+    settings: &Settings,
+    source_guard: &external_library_runtime::RuntimeSourceGuard,
+) -> (JobSnapshot, Settings) {
+    let mut dispatch_job = job.clone();
+    dispatch_job.payload = source_guard.dispatch_payload().clone();
+    let mut dispatch_settings = settings.clone();
+    dispatch_settings.verified_plan_layers = source_guard.plan_layers();
+    dispatch_settings.verified_revision_sources = source_guard.verified_revision_sources();
+    (dispatch_job, dispatch_settings)
+}
+
 /// Dispatch one claimed job to its handler and reconcile the terminal state.
 ///
 /// `shutdown` (sc-8845, F-043) is the process-shutdown [`CancelFlag`] tripped by
@@ -407,13 +424,8 @@ async fn run_utility_job_inner(
                 .map_err(|error| ("Model source unavailable.", error))?
             }
         };
-        let mut dispatch_job = job.clone();
-        dispatch_job.payload = source_guard.dispatch_payload().clone();
-        let mut dispatch_settings = settings.clone();
-        // The typed paths belong to the source guard's verified, immutable attempt snapshot.
         // The guard below outlives this dispatch, retaining its exclusive lease through load.
-        dispatch_settings.verified_plan_layers = source_guard.plan_layers();
-        dispatch_settings.verified_revision_sources = source_guard.verified_revision_sources();
+        let (dispatch_job, dispatch_settings) = guarded_dispatch(&job, settings, &source_guard);
         let quantization_cache = saved_quantizations(&source_guard, &dispatch_settings);
         // SW-7276: the shared candle FlashAttention-2 toggle is process-wide. Open one scope per
         // candle generation job: it resets the toggle to its default (on) and the path counters,
