@@ -146,6 +146,7 @@
               "pending",
               "passed",
               "failed",
+              "blocked",
               "not_run"
             ]
           },

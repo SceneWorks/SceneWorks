@@ -7,7 +7,7 @@ import { tmpdir } from "node:os";
 import path from "node:path";
 import test from "node:test";
 import { BASELINE_RENDERS, EVIDENCE_REFUSED, OwnedApp, SUBMIT_TIMEOUT_MS, isSubmitRoute, stripPaths, assertEvidenceIsPrivate, baseline, baselineCheckout as baselineCheckoutOf, campaign, lockedInferenceRev, clipDelta, enforceEvidencePrivacy, judgePreexisting, privateValues, fillComfyWorkflow, installAdapters, latentDistance, legacyFixtures, malformedFixtures, preflight, projectFile, readAssetConfig, readLatent, readLoraFile, safetensorsBytes, summarize, treeOf } from "./h3-refmod-terminal.mjs";
-import { ACCEPTANCE_TESTS, BACKENDS, DEFAULT_THRESHOLDS, PREEXISTING_CASE_ID, assertPins, preexistingRefLoraRequest, requestDigest, buildCasePlan, buildComfyPlan, faceVerdict, normalizeOptions, parseSelection, resolveCaptures, validateDispatch, validatePlan, verdict } from "./h3-refmod-terminal-plan.mjs";
+import { ACCEPTANCE_TESTS, BACKENDS, DEFAULT_THRESHOLDS, PREEXISTING_CASE_ID, caseDependencies, assertPins, preexistingRefLoraRequest, requestDigest, buildCasePlan, buildComfyPlan, faceVerdict, normalizeOptions, parseSelection, resolveCaptures, validateDispatch, validatePlan, verdict } from "./h3-refmod-terminal-plan.mjs";
 import { sha256 } from "./lib/file-sha256.mjs";
 
 const SHA = "a".repeat(40), PIN = "b".repeat(40), UUID = "GPU-e4b79931-7be6-f216-460a-f5405cfafffe";
@@ -748,15 +748,22 @@ test("a privacy violation deletes the offending files and writes the refusal mar
 
 test("every phase refuses its evidence on a leak: campaign and baseline", async () => {
   const s = await loraSetup();
-  // A product error that echoes a private location lands in the receipt; the driver must refuse it.
-  const echo = { status: 400, value: { detail: `cannot read ${s.root}` } };
+  // A product error that echoes a real person key lands in the receipt (path stripping cannot know a
+  // key is private); the driver must refuse it, and the job summary must still say what happened.
+  const echo = { status: 400, value: { detail: `no dataset for ${REAL_KEYS[0]}` } };
   const evidence = await mkdtemp(path.join(tmpdir(), "sw6062-evidence-"));
   const work = await mkdtemp(path.join(tmpdir(), "sw6062-work-"));
-  const env = { H3RM_BACKEND: "mlx", H3RM_SCENEWORKS_SHA: SHA, H3RM_INFERENCE_SHA: PIN, H3RM_EXPECTED_RUNNER: "any", H3RM_ASSET_CONFIG: s.config, H3RM_EVIDENCE: evidence, H3RM_WORK: work, H3RM_MODEL_LIBRARY: work, H3RM_SKIP_PIN_CHECK: "1", H3RM_PHASE: "campaign", H3RM_INFERENCE_CHECKOUT: "x", H3RM_UPSTREAM_PYTHON: "x", H3RM_REQUEST: JSON.stringify({ lora: { file_key: LORA_KEY } }) };
+  const summaryFile = path.join(work, "step-summary.md");
+  const env = { H3RM_BACKEND: "mlx", H3RM_SCENEWORKS_SHA: SHA, H3RM_INFERENCE_SHA: PIN, H3RM_EXPECTED_RUNNER: "any", H3RM_ASSET_CONFIG: s.config, H3RM_EVIDENCE: evidence, H3RM_WORK: work, H3RM_MODEL_LIBRARY: work, H3RM_SKIP_PIN_CHECK: "1", H3RM_PHASE: "campaign", H3RM_INFERENCE_CHECKOUT: "x", H3RM_UPSTREAM_PYTHON: "x", H3RM_REQUEST: JSON.stringify({ lora: { file_key: LORA_KEY } }), GITHUB_STEP_SUMMARY: summaryFile };
   const Leaky = class extends FakeApp { constructor() { super({ importReply: echo }); } };
   await assert.rejects(campaign(env, { App: Leaky, ...tools }), /receipt.json(, summary.json)? carries a private value/);
   const left = await readdir(evidence);
   assert.ok(left.includes(EVIDENCE_REFUSED) && !left.includes("receipt.json"), `campaign: ${left}`);
+  const summary = await readFile(summaryFile, "utf8");
+  assert.match(summary, /evidence withheld by the privacy check/);
+  assert.match(summary, /\| at1\.setup \| pending \|/, "every case is listed with its status");
+  assert.match(summary, /\| \(run\) \| failed \| \(withheld: still carried a private value\) \|/, "an error that still carries a private value is withheld");
+  for (const secret of [...REAL_KEYS, s.root, s.dir, work]) assert.ok(!summary.includes(secret), "the summary itself passes the privacy check");
   const b = await baselineEnv(s);
   const LeakyRender = class extends FakeRenderApp { constructor() { super({ importReply: echo }); } };
   await assert.rejects(baseline(b.env, { App: LeakyRender, ...atBase }), /baseline.json carries a private value/);
@@ -956,7 +963,7 @@ test("a worker that exits right after spawning fails the registration wait at on
   const started = Date.now();
   const error = await f.app.start().catch((e) => e);
   assert.ok(error instanceof Error, "start() rejects");
-  assert.match(error.message, /^worker registration: the worker process exited \(code 0\); last log lines:\nINFO worker registered\nINFO reading <path>[\\/]app-state[\\/]config\nINFO offline heartbeat sent$/);
+  assert.match(error.message, /^worker registration: the worker process exited \(code 0\); last log lines:\nINFO worker registered\nINFO reading <path>\nINFO offline heartbeat sent$/);
   assert.ok(!error.message.includes(f.work), "the log tail carries no runner path");
   assert.ok(Date.now() - started < 1500, `failed at once, not after the 300 s timeout (${Date.now() - started} ms)`);
   await f.cleanup();
@@ -1120,4 +1127,54 @@ test("the baseline records its two submissions' durations", async () => {
   assert.deepEqual(out.submits, [{ route: "/api/v1/video/jobs", status: 201, duration_ms: 1234 }, { route: "/api/v1/video/jobs", status: 201, duration_ms: 1234 }]);
   assert.deepEqual(JSON.parse(await readFile(path.join(b.evidence, "baseline.json"), "utf8")).submits.length, 2);
   await Promise.all([b.cleanup(), s.cleanup()]);
+});
+
+// ── one place records case errors (paths stripped); dependents of a failed case are blocked ──
+test("an fs error with a private path inside a case reaches the evidence as <path>, the gate holds, and dependents are blocked", async () => {
+  const s = await loraSetup();
+  const evidence = await mkdtemp(path.join(tmpdir(), "sw6062-evidence-"));
+  const work = await mkdtemp(path.join(tmpdir(), "sw6062-work-"));
+  const project = await mkdtemp(path.join(tmpdir(), "sw6062-proj-"));
+  const missing = path.join(s.root, s.manifest.persons[REAL_KEYS[0]].creation[0].file);
+  const env = { H3RM_BACKEND: "mlx", H3RM_SCENEWORKS_SHA: SHA, H3RM_INFERENCE_SHA: PIN, H3RM_EXPECTED_RUNNER: "any", H3RM_ASSET_CONFIG: s.config, H3RM_EVIDENCE: evidence, H3RM_WORK: work, H3RM_MODEL_LIBRARY: work, H3RM_SKIP_PIN_CHECK: "1", H3RM_PHASE: "campaign", H3RM_INFERENCE_CHECKOUT: "x", H3RM_UPSTREAM_PYTHON: "x", H3RM_REQUEST: "{}" };
+  const Vanishing = class extends FakeApp {
+    // The image disappears after preflight verified it: setup's upload throws Node's raw ENOENT,
+    // whose message carries the full private path (asset root + person-key folder).
+    async start() { await rm(missing); }
+    async call(method, route, body) {
+      if (method === "POST" && route === "/api/v1/projects") return { status: 201, value: { id: "p1", path: project } };
+      return super.call(method, route, body);
+    }
+  };
+  const receipt = await campaign(env, { App: Vanishing, ...tools });
+  const setup = receipt.cases.find((c) => c.id === "at1.setup");
+  assert.equal(setup.status, "failed");
+  assert.match(setup.error, /^ENOENT: no such file or directory, open '<path>'$/);
+  assert.ok(!(await readdir(evidence)).includes(EVIDENCE_REFUSED), "the privacy gate does not trip");
+  const text = await readFile(path.join(evidence, "receipt.json"), "utf8");
+  for (const secret of [s.root, ...REAL_KEYS, "IMG_0"]) assert.ok(!text.includes(secret), "no private value in the receipt");
+  const blocked = receipt.cases.filter((c) => c.status === "blocked");
+  assert.ok(blocked.length > 40, `the cases that need setup are blocked, not crashed (${blocked.length})`);
+  assert.ok(blocked.every((c) => c.blocked_by.includes("at1.setup") && c.error.startsWith("blocked by ")), "each names its dependency");
+  assert.ok(!receipt.cases.some((c) => /TypeError|Cannot read properties|is not iterable/.test(c.error ?? "")), "no cascading TypeError");
+  assert.equal(receipt.verdict.status, "failed");
+  assert.ok(receipt.verdict.failed.some((f) => f.startsWith("at2.reimport: blocked (blocked by at1.setup, at2.export, at2.upstream-resave)")));
+  await Promise.all([rm(evidence, { recursive: true }), rm(work, { recursive: true }), rm(project, { recursive: true }), s.cleanup()]);
+});
+
+test("case dependencies: captures, refmod lists, comparisons and the exchange chain; the batch lists distinct datasets", async () => {
+  const { manifest, root } = await assetRoot();
+  const plan = buildCasePlan("mlx", parseSelection(manifest), options());
+  const ids = new Set(plan.cases.map((c) => c.id));
+  const deps = (id) => caseDependencies(plan.cases.find((c) => c.id === id), ids);
+  assert.deepEqual(deps("at1.setup"), []);
+  assert.deepEqual(deps("at2.upstream-resave"), ["at1.setup", "at2.export"]);
+  assert.deepEqual(deps("at2.reimport"), ["at1.setup", "at2.export", "at2.upstream-resave"]);
+  assert.deepEqual(deps("at3.curves.presets"), ["at1.mixed.refined", "at1.setup"]);
+  assert.deepEqual(deps("at3.settings.preset-and-replay"), ["at1.setup", "at3.control.retention"]);
+  assert.deepEqual(deps("at3.determinism.repeat"), ["at1.identity.subject_a", "at1.setup", "at3.base.text-only", "at3.base.text-refmod"]);
+  const batch = plan.cases.find((c) => c.id === "at4.batch-recovery").request.items.map((i) => i.datasetId.$cap);
+  assert.equal(new Set(batch).size, batch.length, `each dataset once: ${batch}`);
+  assert.deepEqual(batch, ["dataset.subject_a", "dataset.subject_b", "dataset.subject_a_alt"]);
+  await rm(root, { recursive: true });
 });

@@ -245,8 +245,8 @@ export function buildCasePlan(backend, selection, options) {
   // derived from personal images and never leave it), re-import; legacy fixtures; community files.
   const exported = [`at1.identity.${a}`, `at1.identity.${b}`, "at1.mixed.refined", "at2.numeric.identity", "at2.numeric.pooled", "at2.numeric.refined"];
   add({ id: "at2.export", at: "AT2", kind: "exchange", op: "export", refmods: exported });
-  add({ id: "at2.upstream-resave", at: "AT2", kind: "exchange", op: "upstream-resave" });
-  add({ id: "at2.reimport", at: "AT2", kind: "exchange", op: "reimport" });
+  add({ id: "at2.upstream-resave", at: "AT2", kind: "exchange", op: "upstream-resave", needs: ["at2.export"] });
+  add({ id: "at2.reimport", at: "AT2", kind: "exchange", op: "reimport", needs: ["at2.export", "at2.upstream-resave"] });
   add({ id: "at2.legacy", at: "AT2", kind: "import", op: "legacy-fixtures" });
   const community = { id: "at2.community", at: "AT2", kind: "import", op: "community",
     request: { sources: [{ repo: COMMUNITY.repo, revision: COMMUNITY.revision, files: [...COMMUNITY.refmods, ...COMMUNITY.refused] }], scope: "project", projectId: cap("project.id"), licenseAcknowledged: true },
@@ -291,7 +291,9 @@ export function buildCasePlan(backend, selection, options) {
 
   // AT4 — recovery, cancellation, refusals, conditioning isolation, the unchanged pre-existing case.
   add({ id: "at4.batch-recovery", at: "AT4", kind: "lifecycle", op: "batch-kill-worker",
-    request: { items: [{ datasetId: cap(`dataset.${a}`), name: "sw6062 batch 1" }, { datasetId: cap(`dataset.${b}`), name: "sw6062 batch 2" }, { datasetId: cap(`dataset.${a}`), name: "sw6062 batch 3" }], recipe: recipe("sw6062 batch", "identity"), requestedGpu: cap("env.requestedGpu"), scope: "project" } });
+    // Three DISTINCT datasets (the API refuses a dataset listed twice: each dataset makes one RefMod);
+    // the third is subject_a's second-half creation set, so two items still share one identity.
+    request: { items: [{ datasetId: cap(`dataset.${a}`), name: "sw6062 batch 1" }, { datasetId: cap(`dataset.${b}`), name: "sw6062 batch 2" }, { datasetId: cap(`dataset.${a}_alt`), name: "sw6062 batch 3" }], recipe: recipe("sw6062 batch", "identity"), requestedGpu: cap("env.requestedGpu"), scope: "project" } });
   add({ id: "at4.cancel-before-publication", at: "AT4", kind: "lifecycle", op: "cancel-create",
     request: { inputs: [{ kind: "dataset", datasetId: cap(`dataset.${b}`) }], recipe: recipe("sw6062 cancel", "refined"), requestedGpu: cap("env.requestedGpu"), scope: "project" } });
   add({ id: "at4.malformed", at: "AT4", kind: "refusal", op: "malformed-imports" });
@@ -324,6 +326,38 @@ export function buildComfyPlan(backend, selection, options) {
       refmodFiles: c.request.refModIds.map((r) => `app_${r.id.$cap.replace(/\.refModId$/, "").replace(/[^a-z0-9]/gi, "_")}_strip.safetensors`) });
   }
   return { ...plan, cases };
+}
+
+// Capture heads the setup case produces; `env` and `adapters` exist before any case runs, and
+// `curve` / `oversized` are produced inside the case that uses them.
+const SETUP_HEADS = new Set(["project", "dataset", "asset"]);
+
+/**
+ * The earlier cases `c` cannot run without: the setup case for project/dataset/asset captures,
+ * every case a capture, `refmods` list, `refmod`, `needs`, `of`, `sameAs`, `contrastWith`,
+ * `baseline` or `perFrameOf` names, limited to `ids` (the cases in this receipt). A case whose
+ * dependency did not pass is reported `blocked` with that id instead of failing on its absence.
+ */
+export function caseDependencies(c, ids) {
+  const deps = new Set();
+  const byCapture = (ref) => {
+    const head = ref.split(".")[0];
+    if (SETUP_HEADS.has(head)) return deps.add("at1.setup");
+    const owner = [...ids].filter((id) => ref.startsWith(`${id}.`)).sort((x, y) => y.length - x.length)[0];
+    if (owner) deps.add(owner);
+  };
+  const walk = (value) => {
+    if (Array.isArray(value)) return value.forEach(walk);
+    if (!value || typeof value !== "object") return;
+    if ("$cap" in value) return byCapture(value.$cap);
+    Object.values(value).forEach(walk);
+  };
+  if (c.kind !== "setup") deps.add("at1.setup");
+  walk(c.request);
+  if (typeof c.refmod === "string") byCapture(c.refmod);
+  for (const id of [...(c.refmods ?? []), ...(c.needs ?? []), c.of, c.sameAs, c.contrastWith, c.baseline, c.perFrameOf]) if (id) deps.add(id);
+  deps.delete(c.id);
+  return [...deps].filter((id) => ids.has(id)).sort();
 }
 
 /** Structural checks the preflight runs on a built plan. */

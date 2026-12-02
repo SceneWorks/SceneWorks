@@ -34,7 +34,7 @@ import path from "node:path";
 import { fileURLToPath } from "node:url";
 import { promisify } from "node:util";
 import {
-  BACKENDS, COMMUNITY, FILE_KEY, PREEXISTING_CASE_ID, assertPins, preexistingRefLoraRequest, requestDigest, buildCasePlan, buildComfyPlan, faceVerdict, normalizeOptions, parseSelection,
+  BACKENDS, COMMUNITY, FILE_KEY, PREEXISTING_CASE_ID, caseDependencies, assertPins, preexistingRefLoraRequest, requestDigest, buildCasePlan, buildComfyPlan, faceVerdict, normalizeOptions, parseSelection,
   receiptSkeleton, resolveCaptures, validateDispatch, validatePlan, validateSchema, verdict, verifySelection,
 } from "./h3-refmod-terminal-plan.mjs";
 import { enterMacMetalExecution, metalChildOptions } from "./lib/apple-metal-execution-lock.mjs";
@@ -284,6 +284,25 @@ export async function assertEvidenceIsPrivate(dir, secrets = []) {
   assert.deepEqual(media, [], `evidence directory must hold no media or tensors: ${media.join(", ")}`);
   const leaked = violations.filter((v) => v.reason === "private value").map((v) => v.file);
   assert.equal(leaked.length, 0, `${leaked.join(", ")} carries a private value (a real person key, the asset location, a LoRA file or runner location)`);
+}
+
+/**
+ * When the privacy gate withholds the evidence, a long run still says what happened: the case ids,
+ * statuses and path-stripped errors go to the job summary (GITHUB_STEP_SUMMARY), and nothing else.
+ * The text is checked against the same private values; an error that still carries one is withheld.
+ */
+export async function writeRefusalSummary(env, cases, secrets, strip) {
+  if (!env.GITHUB_STEP_SUMMARY) return null;
+  const leaks = (text) => secrets.some((s) => privateSpellings(s).some((spelling) => text.includes(spelling)));
+  const cell = (text) => String(text ?? "").replace(/[|\r\n]+/g, " ").slice(0, 300);
+  const rows = cases.map((c) => {
+    const error = c.error ? cell(strip(c.error)) : "";
+    return `| ${cell(c.id)} | ${cell(c.status)} | ${error && !leaks(error) ? error : error ? "(withheld: still carried a private value)" : ""} |`;
+  });
+  const text = ["### H3 RefMod terminal: evidence withheld by the privacy check", "", "Nothing was uploaded. Case outcomes:", "", "| case | status | error |", "| --- | --- | --- |", ...rows, ""].join("\n");
+  if (leaks(text)) return null;
+  await writeFile(env.GITHUB_STEP_SUMMARY, text, { flag: "a" });
+  return text;
 }
 
 /**
@@ -677,7 +696,10 @@ async function ensureCatalogLora(app, id, label, record) {
  */
 export function stripPaths(line, known = []) {
   let out = line;
-  for (const dir of known.filter(Boolean).sort((a, b) => b.length - a.length)) for (const spelling of privateSpellings(path.resolve(dir))) out = out.split(spelling).join("<path>");
+  // A known directory takes the rest of its path with it: a relative tail can name private things
+  // (a person key folder under the asset root).
+  const escape = (text) => text.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
+  for (const dir of known.filter(Boolean).sort((a, b) => b.length - a.length)) for (const spelling of privateSpellings(path.resolve(dir))) out = out.replace(new RegExp(`${escape(spelling)}[^\\s"'\`,;:)\\]]*`, "g"), "<path>");
   return out.replace(/(?:\b[A-Za-z]:[\\/]|\\\\|(?<![\w.])\/(?:Users|home|Volumes|private|var|tmp|opt|mnt|srv|root|etc)\/)[^\s"'`,;:)\]]*/g, "<path>");
 }
 
@@ -824,6 +846,12 @@ export async function campaign(env, deps = {}) {
     : { env: { requestedGpu: BACKENDS[inputs.backend].requestedGpu }, dataset: {}, asset: {}, curve: {}, renders: {}, scores: {} };
   const campaignReceipt = comfy ? JSON.parse(await readFile(path.join(work, "receipt-campaign.json"), "utf8")) : null;
   const record = (id) => receipt.cases.find((c) => c.id === id);
+  // Every error recorded in the evidence goes through here: a thrown fs or child-process error
+  // (ENOENT, "Command failed: …") carries the full path it touched, and a path in the receipt makes
+  // the privacy gate withhold the whole run.
+  const runnerPaths = [work, evidence, env.H3RM_MODEL_LIBRARY, inputs.assetRoot, inputs.selectionPath, inputs.baselineDir, ROOT, ...Object.values(inputs.loraFiles ?? {})];
+  const recordError = (error) => stripPaths(String(error?.message ?? error), runnerPaths).slice(0, 4000);
+  const caseIds = new Set(receipt.cases.map((c) => c.id));
   try {
     receipt.build = await app.build();
     await app.start();
@@ -841,6 +869,14 @@ export async function campaign(env, deps = {}) {
     for (const c of plan.cases) {
       const r = record(c.id);
       if (c.required === false) continue;
+      // A case whose dependency did not pass is blocked by it, once, instead of failing on the
+      // missing capture with a TypeError that hides the real cause.
+      const blockedBy = caseDependencies(c, caseIds).filter((id) => record(id)?.status !== "passed");
+      if (blockedBy.length) {
+        Object.assign(r, { status: "blocked", blocked_by: blockedBy, error: `blocked by ${blockedBy.join(", ")}` });
+        await save();
+        continue;
+      }
       r.started_at = new Date().toISOString();
       const submitsBefore = app.submits?.length ?? 0;
       try {
@@ -848,7 +884,7 @@ export async function campaign(env, deps = {}) {
         r.status = r.gate_passed === false ? "failed" : "passed";
         if (r.gate_passed === false) r.error = `gate ${r.face?.gate ?? ""} failed`;
       } catch (error) {
-        r.status = "failed"; r.error = String(error.message ?? error).slice(0, 4000);
+        r.status = "failed"; r.error = recordError(error);
       }
       // Each submission's wall time (the first one per model set carries the cold model-file hash).
       if (app.submits && app.submits.length > submitsBefore) r.submits = app.submits.slice(submitsBefore);
@@ -859,13 +895,13 @@ export async function campaign(env, deps = {}) {
     receipt.verdict = verdict(receipt);
     receipt.status = receipt.verdict.status;
   } catch (error) {
-    receipt.status = "failed"; receipt.error = String(error.message ?? error);
+    receipt.status = "failed"; receipt.error = recordError(error);
   } finally {
-    await app.stop().catch((error) => { receipt.cleanup_error = error.message; });
+    await app.stop().catch((error) => { receipt.cleanup_error = recordError(error); });
     receipt.finished_at = new Date().toISOString();
     await save();
     await saveJson(path.join(evidence, "summary.json"), summarize(receipt));
-    await enforceEvidencePrivacy(evidence, secrets);
+    await enforceEvidencePrivacy(evidence, secrets).catch(async (error) => { await writeRefusalSummary(env, [...receipt.cases, ...(receipt.error ? [{ id: "(run)", status: receipt.status, error: receipt.error }] : [])], secrets, recordError); throw error; });
   }
   return receipt;
 }
@@ -914,6 +950,7 @@ export async function baseline(env, deps = {}) {
     driver_sceneworks_sha: inputs.dispatch.sceneworksSha, backend: inputs.backend, runner: env.RUNNER_NAME ?? null, expected_runner: inputs.dispatch.expectedRunner,
     request_sha256: requestDigest(request), inputs: publicInputs, render: inputs.options.render, subject, started_at: new Date().toISOString(),
   };
+  const baselinePaths = [work, evidence, env.H3RM_MODEL_LIBRARY, inputs.assetRoot, inputs.selectionPath, root, ROOT, ...Object.values(inputs.loraFiles ?? {})];
   const app = deps.App ? new deps.App({ root, work }) : new OwnedApp({ backend: inputs.backend, work, modelLibrary: env.H3RM_MODEL_LIBRARY, env, root });
   try {
     out.build = await app.build();
@@ -945,16 +982,17 @@ export async function baseline(env, deps = {}) {
     out.output_sha256 = out.outputs[0].sha256;
     out.status = "passed";
   } catch (error) {
-    out.status = "failed"; out.error = String(error.message ?? error).slice(0, 4000);
+    out.status = "failed"; out.error = stripPaths(String(error.message ?? error), baselinePaths).slice(0, 4000);
   } finally {
     out.submits = app.submits ?? [];
-    await app.stop().catch((error) => { out.cleanup_error = error.message; });
+    await app.stop().catch((error) => { out.cleanup_error = stripPaths(String(error.message ?? error), baselinePaths); });
     out.finished_at = new Date().toISOString();
     await saveJson(path.join(evidence, BASELINE_RECORD), out);
     // The runner-local copy the campaign reads through baseline_run (beside the two renders), with
     // the reference image's digest the uploaded copy leaves out.
     await saveJson(path.join(work, BASELINE_RECORD), { ...out, inputs: { ...out.inputs, reference_image_sha256: referenceSha } });
-    await enforceEvidencePrivacy(evidence, privateValues(inputs, [work, root]));
+    const secrets = privateValues(inputs, [work, root]);
+    await enforceEvidencePrivacy(evidence, secrets).catch(async (error) => { await writeRefusalSummary(env, [{ id: out.case_id, status: out.status, error: out.error }], secrets, (e) => stripPaths(String(e), baselinePaths)); throw error; });
   }
   return out;
 }
@@ -1097,6 +1135,11 @@ export async function runCase(c, ctx) {
         const items = captures.asset[subject].creation.map((assetId) => ({ assetId, caption: { text: `a photo of ${subject}` } }));
         captures.dataset[subject] = (await app.must("POST", `/api/v1/projects/${captures.project.id}/training/datasets`, { name: `sw6062 ${subject}`, items })).id;
       }
+      // A second, distinct dataset of subject_a (its second-half creation images) for AT4's batch,
+      // which may not list one dataset twice.
+      const [first] = inputs.selection.subjects;
+      const half = captures.asset[first].creation.slice(Math.floor(captures.asset[first].creation.length / 2));
+      captures.dataset[`${first}_alt`] = (await app.must("POST", `/api/v1/projects/${captures.project.id}/training/datasets`, { name: `sw6062 ${first} alt`, items: half.map((assetId) => ({ assetId, caption: { text: `a photo of ${first}` } })) })).id;
       const media = await makeSyntheticMedia(path.join(work, "media"));
       captures.media = media;
       captures.asset.media = {};
