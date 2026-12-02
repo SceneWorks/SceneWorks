@@ -5,6 +5,10 @@
 //   node scripts/h3-refmod-terminal.mjs campaign         build the owned API + worker, run the plan
 //   node scripts/h3-refmod-terminal.mjs comfy-reference  the optional ComfyUI reference lane, run on
 //                                                        the campaign's own run directory
+//   node scripts/h3-refmod-terminal.mjs baseline         AT4's pre-feature digest: build the app from
+//                                                        H3RM_BASELINE_ROOT (a checkout WITHOUT
+//                                                        RefMods), render only at4.preexisting-ref-lora
+//                                                        and write baseline.json
 //
 // Inputs (the reusable workflow sets them; none of them is a personal value):
 //   H3RM_BACKEND (mlx|cuda), H3RM_SCENEWORKS_SHA, H3RM_INFERENCE_SHA, H3RM_EXPECTED_RUNNER,
@@ -22,13 +26,14 @@
 // if a media or tensor file, a real person key or the asset location appears in it.
 import assert from "node:assert/strict";
 import { execFile as execFileCallback, spawn, spawnSync } from "node:child_process";
-import { mkdir, open, readFile, readdir, rename, stat, writeFile } from "node:fs/promises";
+import { copyFile, mkdir, open, readFile, readdir, rename, rm, stat, writeFile } from "node:fs/promises";
+import net from "node:net";
 import os from "node:os";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
 import { promisify } from "node:util";
 import {
-  BACKENDS, COMMUNITY, FILE_KEY, assertPins, buildCasePlan, buildComfyPlan, faceVerdict, normalizeOptions, parseSelection,
+  BACKENDS, COMMUNITY, FILE_KEY, PREEXISTING_CASE_ID, assertPins, preexistingRefLoraRequest, requestDigest, buildCasePlan, buildComfyPlan, faceVerdict, normalizeOptions, parseSelection,
   receiptSkeleton, resolveCaptures, validateDispatch, validatePlan, validateSchema, verdict, verifySelection,
 } from "./h3-refmod-terminal-plan.mjs";
 import { enterMacMetalExecution, metalChildOptions } from "./lib/apple-metal-execution-lock.mjs";
@@ -82,7 +87,89 @@ export async function loadInputs(env, { readFileImpl = readFile, platform = proc
   const request = JSON.parse(env.H3RM_REQUEST || "{}");
   const options = normalizeOptions(request, backend);
   const loraFile = options.lora?.file_key ? await readLoraFile(options.lora.file_key, loraFiles, { readFileImpl }) : null;
-  return { dispatch, pinned, backend, assetRoot, selectionPath, selectionRaw: raw, selection, verified, options, request, loraFiles, loraFile };
+  const baselineDir = env.H3RM_PHASE !== "baseline" ? baselineRunDir(env) : null;
+  const baselineRun = baselineDir ? await readBaselineRun(baselineDir, env, { options, backend, loraFile, selection }, { readFileImpl }) : null;
+  return { dispatch, pinned, backend, assetRoot, selectionPath, selectionRaw: raw, selection, verified, options, request, loraFiles, loraFile, baselineRun, baselineDir };
+}
+
+// The baseline phase's runner-local record and its first render, inside its run directory.
+export const BASELINE_RECORD = "baseline.json";
+export const BASELINE_RENDERS = ["at4-baseline-0.mp4", "at4-baseline-1.mp4"];
+
+/**
+ * The baseline run directory a campaign compares AT4 with. The workflow passes only the baseline's
+ * run id (`baseline_run`: "<run id>-<attempt>"); the directory is derived on the runner, beside this
+ * run's own directory under work_root, exactly as the baseline phase named it. H3RM_BASELINE_RUN_DIR
+ * is a local-only override (never set by the workflow).
+ */
+export function baselineRunDir(env) {
+  if (env.H3RM_BASELINE_RUN) {
+    assert.match(env.H3RM_BASELINE_RUN, /^[0-9]+-[0-9]+$/, "baseline_run must be the baseline's \"<run id>-<attempt>\"");
+    assert.ok(env.H3RM_WORK, "baseline_run needs H3RM_WORK to find work_root");
+    return path.join(path.dirname(path.resolve(env.H3RM_WORK)), `${env.H3RM_BASELINE_RUN}-baseline`);
+  }
+  return env.H3RM_BASELINE_RUN_DIR || null;
+}
+
+/** The inputs AT4 renders from: the LoRA file's digest and the reference image's (selection manifest). */
+export function preexistingInputs({ options, loraFile, selection }) {
+  const [subject] = selection.subjects;
+  return { lora_file_sha256: options.lora?.file_key ? loraFile.sha256 : null, lora_id: options.lora?.file_key ? null : options.lora?.id ?? null, reference_image: `${subject} held_out[0]`, reference_image_sha256: selection.persons[subject].heldOut[0].sha256 };
+}
+
+/**
+ * Read a baseline run directory (runner-local) for AT4. It must come from a passed baseline of this
+ * backend on THIS runner, rendered from the same LoRA file and reference image, and its first render
+ * must still be there with its recorded digest. Its first render's digest and request digest become
+ * `preexisting_baseline` (an explicit request value must agree), so the plan enables AT4 and the
+ * campaign refuses a different request. Errors name the input, never a path.
+ */
+export async function readBaselineRun(dir, env, { options, backend, loraFile, selection }, { readFileImpl = readFile } = {}) {
+  let record;
+  try { record = JSON.parse(await readFileImpl(path.join(dir, BASELINE_RECORD), "utf8")); } catch (error) { throw new Error(`the baseline run directory holds no ${BASELINE_RECORD} from a baseline run on this runner (${error.code ?? "unreadable"})`); }
+  assert.equal(record.case_id, PREEXISTING_CASE_ID, `the baseline run's ${BASELINE_RECORD} is not an AT4 baseline`);
+  assert.equal(record.status, "passed", `the baseline run did not pass (${record.status})`);
+  assert.equal(record.backend, backend, `the baseline ran on the ${record.backend} lane, not ${backend}`);
+  assert.equal(env.RUNNER_NAME ?? null, record.runner ?? null, `the campaign must run on the baseline's runner (${record.runner ?? "unrecorded"}), not ${env.RUNNER_NAME ?? "an unnamed runner"}`);
+  const ours = preexistingInputs({ options, loraFile, selection });
+  const theirs = record.inputs ?? {};
+  if (ours.lora_file_sha256 !== null || theirs.lora_file_sha256) assert.equal(theirs.lora_file_sha256 ?? null, ours.lora_file_sha256, `the baseline rendered a different LoRA file (lora_files.${options.lora?.file_key ?? "?"} sha256 ${ours.lora_file_sha256} vs the baseline's ${theirs.lora_file_sha256 ?? "none"})`);
+  assert.equal(theirs.reference_image_sha256 ?? null, ours.reference_image_sha256, `the baseline rendered a different reference image (${ours.reference_image} in the selection manifest differs from the baseline's)`);
+  const [first] = record.outputs ?? [];
+  assert.ok(first?.sha256 && record.baseline_repeat, "the baseline record carries no first render or repeat measurement");
+  const file = path.join(dir, BASELINE_RENDERS[0]);
+  let digest;
+  try { digest = await fileSha256(file); } catch (error) { throw new Error(`the baseline run's first render ${BASELINE_RENDERS[0]} is missing (${error.code ?? "unreadable"})`); }
+  assert.equal(digest, first.sha256, `the baseline run's first render ${BASELINE_RENDERS[0]} was altered: sha256 ${digest}, recorded ${first.sha256}`);
+  const given = options.preexistingBaseline;
+  if (given?.sha256) assert.equal(given.sha256, first.sha256, "request.preexisting_baseline.sha256 disagrees with the baseline run's first render");
+  if (given?.request_sha256) assert.equal(given.request_sha256, record.request_sha256, "request.preexisting_baseline.request_sha256 disagrees with the baseline run");
+  options.preexistingBaseline = { ...(given ?? {}), sha256: first.sha256, request_sha256: record.request_sha256 };
+  return { dir, file, sha256: first.sha256, request_sha256: record.request_sha256, repeat: record.baseline_repeat, inputs: theirs, baseline_sceneworks_sha: record.baseline_sceneworks_sha, inference_sha: record.inference_sha, runner: record.runner ?? null };
+}
+
+/**
+ * AT4's verdict, by the campaign's own determinism standard (`at3.determinism.repeat`): the same
+ * request (request_sha256), and either the baseline's bytes or a mean |Δ| (clipDelta, every frame
+ * at 64x36) to the baseline's FIRST render within thresholds.sameMax. A baseline whose own repeat
+ * already exceeds that threshold is non-reproducible, and the case fails. Throws with the numbers.
+ */
+export async function judgePreexisting(cs, output, { baselineRun, thresholds, clipDeltaImpl = clipDelta }) {
+  const threshold = thresholds.sameMax;
+  const record = {
+    expected_sha256: cs.baselineSha256, actual_sha256: output.sha256, byte_equal: cs.baselineSha256 === output.sha256,
+    request_sha256: requestDigest(cs.request), expected_request_sha256: cs.baselineRequestSha256 ?? null,
+    threshold, threshold_source: "thresholds.sameMax (the at3.determinism.repeat standard)",
+    baseline_repeat: baselineRun?.repeat ?? null, mean_abs_delta: null, passed: false,
+  };
+  const fail = (why) => Object.assign(new Error(`${cs.id}: ${why}`), { record });
+  if (cs.baselineRequestSha256 && record.request_sha256 !== cs.baselineRequestSha256) throw fail(`this request differs from the one the baseline rendered (request_sha256 ${record.request_sha256} vs ${cs.baselineRequestSha256})`);
+  if (baselineRun && !(baselineRun.repeat.mean_abs_delta <= threshold)) throw fail(`the baseline is not reproducible: its own repeat differs by ${baselineRun.repeat.mean_abs_delta} > ${threshold}`);
+  if (record.byte_equal) return Object.assign(record, { passed: true, mean_abs_delta: 0 });
+  if (!baselineRun) throw fail(`the render's sha256 ${output.sha256} differs from the baseline's ${cs.baselineSha256}, and without baseline_run the pixel difference cannot be measured`);
+  record.mean_abs_delta = await clipDeltaImpl(output.file, baselineRun.file);
+  if (!(record.mean_abs_delta <= threshold)) throw fail(`differs from the baseline's first render by ${record.mean_abs_delta.toFixed(3)} > ${threshold} (baseline repeat ${baselineRun.repeat.mean_abs_delta}, byte_equal false)`);
+  return Object.assign(record, { passed: true });
 }
 
 /**
@@ -107,9 +194,11 @@ function safetensorsTensorCount(buf) {
 }
 
 /** Values that must never reach the evidence: the asset location and the manifest's real keys. */
-export function privateValues(inputs) {
+export function privateValues(inputs, runnerPaths = []) {
   const keys = Object.keys(JSON.parse(inputs.selectionRaw).persons ?? {});
-  return [inputs.assetRoot, inputs.selectionPath, ...keys, ...Object.values(inputs.loraFiles ?? {})].filter((v) => typeof v === "string" && v.length >= 3);
+  // Runner-local directories (run dirs, the baseline run dir and checkout) are not personal, but they
+  // name the runner's home: no uploaded file needs them, so a leak is refused like the others.
+  return [inputs.assetRoot, inputs.selectionPath, ...keys, ...Object.values(inputs.loraFiles ?? {}), inputs.baselineDir, ...runnerPaths.map((p) => p && path.resolve(p))].filter((v) => typeof v === "string" && v.length >= 3);
 }
 
 export async function preflight(env, deps = {}) {
@@ -135,6 +224,12 @@ export async function preflight(env, deps = {}) {
     assert.ok(tools[tool], `${tool} is required on PATH (frame extraction and synthetic non-personal media)`);
   }
   if (env.H3RM_PHASE === "campaign") assert.ok(env.H3RM_INFERENCE_CHECKOUT && env.H3RM_UPSTREAM_PYTHON, "AT2's upstream re-save needs H3RM_INFERENCE_CHECKOUT and H3RM_UPSTREAM_PYTHON");
+  if (env.H3RM_PHASE === "baseline") {
+    assert.ok(env.H3RM_BASELINE_ROOT, "the baseline phase needs H3RM_BASELINE_ROOT: a checkout of baseline_sceneworks_sha");
+    assert.match(env.H3RM_BASELINE_SCENEWORKS_SHA ?? "", /^[0-9a-f]{40}$/, "baseline_sceneworks_sha must be a 40-hex SceneWorks commit without RefMods");
+    assert.notEqual(env.H3RM_BASELINE_SCENEWORKS_SHA, inputs.dispatch.sceneworksSha, "baseline_sceneworks_sha must not be the feature commit");
+    assert.ok(inputs.options.lora, `the baseline renders ${PREEXISTING_CASE_ID}, which needs request.lora (id or file_key)`);
+  }
   if (env.H3RM_PHASE === "comfy-reference") {
     assert.ok(env.H3RM_CAMPAIGN_DIR, "comfy-reference needs campaign_run_dir: the campaign's run directory on this runner");
     for (const key of ["url", "workflow", "python", "node_dir", "vae"]) assert.ok(inputs.request.comfy?.[key], `comfy-reference needs request.comfy.${key}`);
@@ -146,11 +241,12 @@ export async function preflight(env, deps = {}) {
     plan: planCheck, options: { ...inputs.options, cudaUuid: inputs.options.cudaUuid ? "set" : null }, tools,
     pin_check: env.H3RM_SKIP_PIN_CHECK === "1" ? "skipped (local preflight)" : "passed",
     // The operator's LoRA file by key and digest; its path and file name stay on the runner.
+    baseline_run: inputs.baselineRun ? { lora_file_matches: true, reference_image_matches: true, request_sha256: inputs.baselineRun.request_sha256, first_render_sha256: inputs.baselineRun.sha256, repeat: inputs.baselineRun.repeat, baseline_sceneworks_sha: inputs.baselineRun.baseline_sceneworks_sha, inference_sha: inputs.baselineRun.inference_sha, runner: inputs.baselineRun.runner } : null,
     lora_file: inputs.loraFile ? { file_key: inputs.loraFile.key, sha256: inputs.loraFile.sha256, bytes: inputs.loraFile.bytes, tensors: inputs.loraFile.tensors } : null,
     model_execution: false,
   };
   await saveJson(path.join(evidence, "preflight.json"), receipt);
-  await assertEvidenceIsPrivate(evidence, privateValues(inputs));
+  await enforceEvidencePrivacy(evidence, privateValues(inputs));
   return { receipt, plan, inputs };
 }
 
@@ -166,22 +262,56 @@ async function saveJson(file, value) {
  */
 export const privateSpellings = (secret) => [...new Set([secret, JSON.stringify(secret).slice(1, -1)])];
 
+/** Every evidence file that may not be uploaded: media/tensors, or text carrying a private value. */
+export async function findPrivacyViolations(dir, secrets = []) {
+  const files = (await readdir(dir, { withFileTypes: true })).filter((e) => e.isFile() && e.name !== EVIDENCE_REFUSED).map((e) => e.name);
+  const violations = files.filter((f) => MEDIA_EXT.test(f)).map((file) => ({ file, reason: "media" }));
+  for (const file of files.filter((f) => !MEDIA_EXT.test(f))) {
+    const text = await readFile(path.join(dir, file), "utf8");
+    if (secrets.some((s) => privateSpellings(s).some((spelling) => text.includes(spelling)))) violations.push({ file, reason: "private value" });
+  }
+  return violations;
+}
+
 /** Refuse media/tensors, real person keys and the private asset location in the uploaded evidence. */
 export async function assertEvidenceIsPrivate(dir, secrets = []) {
-  const files = (await readdir(dir, { withFileTypes: true })).filter((e) => e.isFile()).map((e) => path.join(dir, e.name));
-  const media = files.filter((f) => MEDIA_EXT.test(f));
-  assert.deepEqual(media, [], `evidence directory must hold no media or tensors: ${media.map((f) => path.basename(f)).join(", ")}`);
-  for (const file of files) {
-    const text = await readFile(file, "utf8");
-    const leaked = secrets.filter((s) => privateSpellings(s).some((spelling) => text.includes(spelling)));
-    assert.equal(leaked.length, 0, `${path.basename(file)} carries a private value (a real person key, the asset location or a LoRA file location)`);
+  const violations = await findPrivacyViolations(dir, secrets);
+  const media = violations.filter((v) => v.reason === "media").map((v) => v.file);
+  assert.deepEqual(media, [], `evidence directory must hold no media or tensors: ${media.join(", ")}`);
+  const leaked = violations.filter((v) => v.reason === "private value").map((v) => v.file);
+  assert.equal(leaked.length, 0, `${leaked.join(", ")} carries a private value (a real person key, the asset location, a LoRA file or runner location)`);
+}
+
+/**
+ * The marker that withholds the WHOLE evidence directory from upload. The workflow's upload step is
+ * skipped when it exists, so a privacy failure uploads nothing, while an ordinary failure (a failed
+ * case) still uploads its JSON evidence.
+ */
+export const EVIDENCE_REFUSED = "evidence-refused";
+
+/**
+ * The privacy check every phase ends with. On a violation (or when the check itself cannot run) it
+ * deletes the offending files, writes the refusal marker, and rethrows: nothing from this directory
+ * is uploaded.
+ */
+export async function enforceEvidencePrivacy(dir, secrets = []) {
+  try {
+    await assertEvidenceIsPrivate(dir, secrets);
+  } catch (error) {
+    const violations = await findPrivacyViolations(dir, secrets).catch(() => []);
+    for (const { file } of violations) await rm(path.join(dir, file), { force: true });
+    await writeFile(path.join(dir, EVIDENCE_REFUSED), `evidence refused by the privacy check; ${violations.length} file(s) removed; nothing in this directory may be uploaded\n`);
+    throw error;
   }
 }
 
 // ── the owned app ────────────────────────────────────────────────────────────────────────────
 export class OwnedApp {
-  constructor({ backend, work, modelLibrary, env, gpuId }) {
-    Object.assign(this, { backend, work, modelLibrary, env, gpuId: gpuId ?? BACKENDS[backend].requestedGpu, url: `http://127.0.0.1:${PORT}`, epoch: 0, api: null, worker: null });
+  // `root` is the SceneWorks checkout the app is built and run from: this one for the campaign, the
+  // baseline checkout for the `baseline` phase.
+  // `spawnImpl` / `execFileImpl` / `portInUse` are seams for tests; the defaults are Node's own.
+  constructor({ backend, work, modelLibrary, env, gpuId, root = ROOT, spawnImpl = spawn, execFileImpl = execFile, portInUse = isPortInUse }) {
+    Object.assign(this, { spawnImpl, execFileImpl, portInUse, backend, work, modelLibrary, env, root, gpuId: gpuId ?? BACKENDS[backend].requestedGpu, url: `http://127.0.0.1:${PORT}`, epoch: 0, api: null, worker: null });
     this.state = path.join(work, "app-state");
     this.workerId = `sw6062-${backend}-${env.GITHUB_RUN_ID ?? "local"}`;
   }
@@ -211,7 +341,7 @@ export class OwnedApp {
     const built = { command: ["cargo", ...args], binary_sha256: await fileSha256(this.binary) };
     if (this.backend === "mlx") {
       // The release binary carries no compiled-in metallib: bind this build's own mlx-sys output.
-      const native = await bindMetallib({ messages: path.join(this.work, "build.log"), lockFile: path.join(ROOT, "Cargo.lock"), targetRoot: target, temporaryRoot: this.work, consumer: "app", explicitOverride: this.env.PMETAL_METALLIB_PATH ?? "", explicitNativeDirectory: this.env.PMETAL_MLX_PREBUILT_DIR ?? "" });
+      const native = await bindMetallib({ messages: path.join(this.work, "build.log"), lockFile: path.join(this.root, "Cargo.lock"), targetRoot: target, temporaryRoot: this.work, consumer: "app", explicitOverride: this.env.PMETAL_METALLIB_PATH ?? "", explicitNativeDirectory: this.env.PMETAL_MLX_PREBUILT_DIR ?? "" });
       this.metallib = native.path;
       built.metallib_bound = true;
     }
@@ -220,15 +350,15 @@ export class OwnedApp {
   async run(command, args, env, name) {
     const log = await open(path.join(this.work, `${name}.log`), "a");
     try {
-      const child = spawn(command, args, { cwd: ROOT, env, stdio: ["ignore", log.fd, log.fd] });
+      const child = this.spawnImpl(command, args, { cwd: this.root, env, stdio: ["ignore", log.fd, log.fd] });
       const code = await new Promise((resolve, reject) => { child.once("error", reject); child.once("exit", resolve); });
       assert.equal(code, 0, `${name} failed (exit ${code}); see ${name}.log in the runner's run directory`);
     } finally { await log.close(); }
   }
   async spawnService(name, extraEnv) {
     const log = await open(path.join(this.work, `${name}-${this.epoch}.log`), "a");
-    const options = { cwd: ROOT, env: { ...this.childEnv(), ...extraEnv }, stdio: ["ignore", log.fd, log.fd], detached: process.platform !== "win32" };
-    const child = spawn(this.binary, [], this.backend === "mlx" ? metalChildOptions(options) : options);
+    const options = { cwd: this.root, env: { ...this.childEnv(), ...extraEnv }, stdio: ["ignore", log.fd, log.fd], detached: process.platform !== "win32" };
+    const child = this.spawnImpl(this.binary, [], this.backend === "mlx" ? metalChildOptions(options) : options);
     child.logHandle = log;
     child.done = new Promise((resolve) => child.once("exit", (code, signal) => resolve({ code, signal })));
     return child;
@@ -238,9 +368,12 @@ export class OwnedApp {
     await mkdir(path.join(this.state, "data", "cache"), { recursive: true });
     await mkdir(path.join(this.state, "credentials"), { recursive: true });
     const config = path.join(this.state, "config");
-    if (!(await stat(config).catch(() => null))) await execFile(process.execPath, ["-e", `require('fs').cpSync(${JSON.stringify(path.join(ROOT, "config"))}, ${JSON.stringify(config)}, {recursive: true})`]);
+    if (!(await stat(config).catch(() => null))) await this.execFileImpl(process.execPath, ["-e", `require('fs').cpSync(${JSON.stringify(path.join(this.root, "config"))}, ${JSON.stringify(config)}, {recursive: true})`]);
+    // A stale API left on the fixed port would answer the readiness probe in place of this build's.
+    assert.ok(!(await this.portInUse(PORT)), `port ${PORT} is already in use: stop the process holding it before the run`);
     this.api = await this.spawnService("api", {});
     await this.waitFor(async () => (await this.call("GET", "/api/v1/health")).value?.readiness?.status === "ready", 300, "API readiness");
+    assert.ok(this.api.exitCode === null && this.api.signalCode === null, `the spawned API exited (${this.api.exitCode ?? this.api.signalCode}) although port ${PORT} answered: another process owns it`);
     await this.startWorker();
     if (this.epoch === 1) {
       const relocation = await this.must("POST", "/api/v1/model-library/relocate", { path: this.modelLibrary });
@@ -418,6 +551,17 @@ async function ensureCatalogLora(app, id, label, record) {
   return record;
 }
 
+/** Whether something already accepts connections on 127.0.0.1:`port`. */
+export function isPortInUse(port, host = "127.0.0.1") {
+  return new Promise((resolve) => {
+    const socket = net.createConnection({ port, host });
+    socket.setTimeout(2000);
+    socket.once("connect", () => { socket.destroy(); resolve(true); });
+    socket.once("timeout", () => { socket.destroy(); resolve(false); });
+    socket.once("error", () => resolve(false));
+  });
+}
+
 // ── non-personal synthetic media (masks, a short clip, a GIF, a voice-free audio bed) ─────────
 export async function makeSyntheticMedia(dir, run = (cmd, args) => execFile(cmd, args, { maxBuffer: 1 << 24 })) {
   await mkdir(dir, { recursive: true });
@@ -506,9 +650,10 @@ export async function campaign(env, deps = {}) {
   const work = comfy ? env.H3RM_CAMPAIGN_DIR : env.H3RM_WORK, evidence = env.H3RM_EVIDENCE;
   assert.ok(work && path.resolve(work) !== path.resolve(evidence), "the run directory must be runner-local and separate from the uploaded evidence");
   assert.ok(env.H3RM_MODEL_LIBRARY, "H3RM_MODEL_LIBRARY (the runner's Hugging Face home) is required");
+  if (inputs.baselineDir) assert.notEqual(path.resolve(inputs.baselineDir), path.resolve(work), "baseline_run must name the baseline's own run, not this one");
   await mkdir(work, { recursive: true });
   receipt.phase = phase; receipt.status = "running";
-  const secrets = privateValues(inputs);
+  const secrets = privateValues(inputs, [work]);
   const save = async () => { await saveJson(path.join(evidence, "receipt.json"), receipt); await saveJson(path.join(work, `receipt-${phase}.json`), receipt); };
   const app = deps.App ? new deps.App() : new OwnedApp({ backend: inputs.backend, work, modelLibrary: env.H3RM_MODEL_LIBRARY, env });
   // The comfy lane reuses the campaign's captures (project, asset ids, RefMod ids): no re-upload.
@@ -534,7 +679,7 @@ export async function campaign(env, deps = {}) {
       if (c.required === false) continue;
       r.started_at = new Date().toISOString();
       try {
-        Object.assign(r, await runCase(c, { app, captures, inputs, work, receipt, env, plan, campaignReceipt }));
+        Object.assign(r, await runCase(c, { app, captures, inputs, work, receipt, env, plan, campaignReceipt, clipDeltaImpl: deps.clipDelta }));
         r.status = r.gate_passed === false ? "failed" : "passed";
         if (r.gate_passed === false) r.error = `gate ${r.face?.gate ?? ""} failed`;
       } catch (error) {
@@ -553,9 +698,101 @@ export async function campaign(env, deps = {}) {
     receipt.finished_at = new Date().toISOString();
     await save();
     await saveJson(path.join(evidence, "summary.json"), summarize(receipt));
-    await assertEvidenceIsPrivate(evidence, secrets);
+    await enforceEvidencePrivacy(evidence, secrets);
   }
   return receipt;
+}
+
+/** The inference commit a checkout pins: exactly one across its Cargo.lock. */
+export function lockedInferenceRev(lock) {
+  const revs = [...new Set([...lock.matchAll(/git\+https:\/\/github\.com\/SceneWorks\/inference\?rev=([0-9a-f]{40})/g)].map((m) => m[1]))];
+  assert.equal(revs.length, 1, `the baseline checkout must pin exactly one inference commit, found ${revs.length}`);
+  return revs[0];
+}
+
+/**
+ * The `baseline` phase: AT4's pre-feature digest. Builds a FRESH app from H3RM_BASELINE_ROOT (a
+ * SceneWorks commit without RefMods) in its own run directory, installs the LoRA through the same
+ * `lora_files` / `file_key` import, renders only `at4.preexisting-ref-lora` (built by the same
+ * function the campaign uses, same seed and settings), and writes evidence/baseline.json. Its
+ * `output_sha256` is what the campaign's `request.preexisting_baseline.sha256` takes, and its
+ * `request_sha256` what `request.preexisting_baseline.request_sha256` takes.
+ */
+export async function baseline(env, deps = {}) {
+  const { inputs } = await preflight({ ...env, H3RM_PHASE: "baseline" }, deps);
+  const read = deps.readFileImpl ?? readFile;
+  // The workflow checks the baseline out beside this checkout; H3RM_BASELINE_ROOT is a local override.
+  const root = path.resolve(env.H3RM_BASELINE_ROOT || path.join(ROOT, "..", "baseline")), work = env.H3RM_WORK, evidence = env.H3RM_EVIDENCE;
+  assert.notEqual(root, ROOT, "H3RM_BASELINE_ROOT must be a separate checkout, not the feature's");
+  assert.ok(work && path.resolve(work) !== path.resolve(evidence), "the run directory must be runner-local and separate from the uploaded evidence");
+  assert.ok(env.H3RM_MODEL_LIBRARY, "H3RM_MODEL_LIBRARY (the runner's Hugging Face home) is required");
+  // Never the feature's app state or run directory: a fresh directory, holding no app and no campaign.
+  for (const name of ["app-state", "captures.json", "receipt-campaign.json"]) {
+    assert.ok(!(await stat(path.join(work, name)).catch(() => null)), `the baseline needs a fresh run directory; ${name} is already there`);
+  }
+  assert.ok(!(await stat(path.join(root, "apps", "rust-api", "src", "refmods.rs")).catch(() => null)), "baseline_sceneworks_sha already contains RefMods: name a commit from before the feature");
+  const inferenceSha = lockedInferenceRev(await read(path.join(root, "Cargo.lock"), "utf8"));
+  const head = String(await (deps.gitHead ?? gitHead)(root)).trim();
+  assert.equal(head, env.H3RM_BASELINE_SCENEWORKS_SHA, `the baseline checkout is at ${head || "no commit"}, not baseline_sceneworks_sha`);
+  await mkdir(work, { recursive: true });
+  const [subject] = inputs.selection.subjects;
+  const request = preexistingRefLoraRequest(inputs.options, subject);
+  // The reference image's own digest is derived from a personal photo: it stays in the runner-local
+  // record only. The uploaded record says that the image matched the selection manifest, and names
+  // the manifest by its whole-file hash, as the preflight receipt does.
+  const { reference_image_sha256: referenceSha, ...shared } = preexistingInputs(inputs);
+  // `true` because the preflight refused any selection file whose sha256 differs from the manifest.
+  const publicInputs = { ...shared, reference_image_matches: true, selection_manifest_sha256: sha256(Buffer.from(inputs.selectionRaw)) };
+  const out = {
+    kind: "h3_refmod_at4_baseline", schema_version: 1, case_id: PREEXISTING_CASE_ID, status: "running",
+    baseline_sceneworks_sha: env.H3RM_BASELINE_SCENEWORKS_SHA, inference_sha: inferenceSha,
+    driver_sceneworks_sha: inputs.dispatch.sceneworksSha, backend: inputs.backend, runner: env.RUNNER_NAME ?? null, expected_runner: inputs.dispatch.expectedRunner,
+    request_sha256: requestDigest(request), inputs: publicInputs, render: inputs.options.render, subject, started_at: new Date().toISOString(),
+  };
+  const app = deps.App ? new deps.App({ root, work }) : new OwnedApp({ backend: inputs.backend, work, modelLibrary: env.H3RM_MODEL_LIBRARY, env, root });
+  try {
+    out.build = await app.build();
+    await app.start();
+    out.worker = app.workerId;
+    out.adapters = {};
+    await installAdapters(app, { ...inputs, options: { ...inputs.options, turbo: null } }, out.adapters, deps);
+    const captures = { env: { requestedGpu: BACKENDS[inputs.backend].requestedGpu }, adapters: { lora: { id: out.adapters.lora.id } }, asset: { [subject]: { heldOut: [] } } };
+    const project = await app.must("POST", "/api/v1/projects", { name: `SW-6062 RefMod AT4 baseline ${inputs.backend}` });
+    captures.project = { id: project.id, path: project.path ?? (await app.must("GET", `/api/v1/projects/${project.id}`)).path };
+    assert.ok(captures.project.path, "the project records no directory");
+    // Only the one image the case uses, under the campaign's own neutral name.
+    captures.asset[subject].heldOut.push(await upload(app, captures.project.id, path.join(inputs.assetRoot, inputs.selection.persons[subject].heldOut[0].file), `${subject}-heldOut-0`));
+    // The same request twice in this one app run: the baseline's own repeat is the reproducibility
+    // the campaign's AT4 comparison is held to. Both renders stay in the runner-local run directory.
+    out.outputs = [];
+    for (const [n, name] of BASELINE_RENDERS.entries()) {
+      const job = await app.must("POST", "/api/v1/video/jobs", resolveCaptures(request, captures));
+      const done = await app.waitJob(job.id);
+      const output = await outputOf(app, done, captures);
+      try { await copyFile(output.file, path.join(work, name)); } catch (error) { throw new Error(`could not keep render ${n} as ${name} in the run directory (${error.code ?? "failed"})`); }
+      out.outputs.push({ render: n, job_id: done.id, job_backend: done.backend ?? null, model: done.payload?.model ?? null, mode: done.payload?.mode ?? null, sha256: output.sha256, bytes: output.bytes });
+    }
+    const threshold = inputs.options.thresholds.sameMax;
+    const delta = await (deps.clipDelta ?? clipDelta)(path.join(work, BASELINE_RENDERS[0]), path.join(work, BASELINE_RENDERS[1]));
+    out.baseline_repeat = { byte_equal: out.outputs[0].sha256 === out.outputs[1].sha256, mean_abs_delta: delta, threshold, threshold_source: "thresholds.sameMax (the at3.determinism.repeat standard)", reproducible: delta <= threshold, measure: "clipDelta: mean |Δ| (0..255) over every frame decoded at 64x36 RGB" };
+    out.output_sha256 = out.outputs[0].sha256;
+    out.status = "passed";
+  } catch (error) {
+    out.status = "failed"; out.error = String(error.message ?? error).slice(0, 4000);
+  } finally {
+    await app.stop().catch((error) => { out.cleanup_error = error.message; });
+    out.finished_at = new Date().toISOString();
+    await saveJson(path.join(evidence, BASELINE_RECORD), out);
+    // The runner-local copy the campaign reads through baseline_run (beside the two renders), with
+    // the reference image's digest the uploaded copy leaves out.
+    await saveJson(path.join(work, BASELINE_RECORD), { ...out, inputs: { ...out.inputs, reference_image_sha256: referenceSha } });
+    await enforceEvidencePrivacy(evidence, privateValues(inputs, [work, root]));
+  }
+  return out;
+}
+
+async function gitHead(root) {
+  try { return (await execFile("git", ["-C", root, "rev-parse", "HEAD"])).stdout; } catch (error) { throw new Error(`the baseline checkout has no readable git HEAD (${error.code ?? "failed"})`); }
 }
 
 export function summarize(receipt) {
@@ -613,7 +850,10 @@ async function outputOf(app, job, captures) {
 
 /** Mean |Δ| (0..255) between two clips, decoded at 64x36 RGB for every frame. */
 export async function clipDelta(a, b, run = (cmd, args) => execFile(cmd, args, { encoding: "buffer", maxBuffer: 1 << 28 })) {
-  const decode = async (file) => (await run("ffmpeg", ["-v", "error", "-i", file, "-an", "-vf", "scale=64:36:flags=area", "-pix_fmt", "rgb24", "-f", "rawvideo", "pipe:1"])).stdout;
+  // Errors name the file, never its directory (execFile's message carries the full command line).
+  const decode = async (file) => {
+    try { return (await run("ffmpeg", ["-v", "error", "-i", file, "-an", "-vf", "scale=64:36:flags=area", "-pix_fmt", "rgb24", "-f", "rawvideo", "pipe:1"])).stdout; } catch (error) { throw new Error(`ffmpeg could not decode ${path.basename(file)} (${error.code ?? "failed"})`); }
+  };
   const [x, y] = await Promise.all([decode(a), decode(b)]);
   assert.equal(x.length, y.length, "the two clips differ in frame count or size");
   let sum = 0; for (let i = 0; i < x.length; i += 1) sum += Math.abs(x[i] - y[i]);
@@ -819,8 +1059,7 @@ export async function runCase(c, ctx) {
       else assert.ok(delta > thresholds.contrastMin, `${cs.id}: moved only ${delta.toFixed(3)} from ${cs[key]} (needs > ${thresholds.contrastMin})`);
     }
     if (cs.baselineSha256) {
-      out.preexisting_baseline = { expected_sha256: cs.baselineSha256, actual_sha256: output.sha256, matches: cs.baselineSha256 === output.sha256 };
-      assert.ok(out.preexisting_baseline.matches, `${cs.id}: the pre-existing reference + LoRA render changed from its recorded baseline`);
+      try { out.preexisting_baseline = await judgePreexisting(cs, output, { baselineRun: inputs.baselineRun, thresholds, clipDeltaImpl: ctx.clipDeltaImpl }); } catch (error) { ctx.receipt.cases.find((r) => r.id === cs.id).preexisting_baseline = error.record ?? null; throw error; }
     }
     out.scores = await faceScores(app, cs, output, { captures, work });
     captures.scores[cs.id] = out.scores;
@@ -1054,7 +1293,7 @@ export function fillComfyWorkflow(template, values) {
 
 async function main() {
   const phase = process.argv[2];
-  assert.ok(["preflight", "campaign", "comfy-reference"].includes(phase), "usage: h3-refmod-terminal.mjs preflight|campaign|comfy-reference");
+  assert.ok(["preflight", "campaign", "comfy-reference", "baseline"].includes(phase), "usage: h3-refmod-terminal.mjs preflight|campaign|comfy-reference|baseline");
   const env = { ...process.env, H3RM_PHASE: phase };
   if (phase === "preflight") {
     const { receipt } = await preflight(env);
@@ -1063,6 +1302,12 @@ async function main() {
   }
   // One Metal model job per Mac at a time (the shared host lock); a re-exec holds it for the run.
   if (env.H3RM_BACKEND === "mlx" && process.platform === "darwin" && await enterMacMetalExecution(24 * 3600)) return;
+  if (phase === "baseline") {
+    const result = await baseline(env);
+    console.log(JSON.stringify({ case_id: result.case_id, status: result.status, output_sha256: result.output_sha256 ?? null, request_sha256: result.request_sha256, baseline_repeat: result.baseline_repeat ?? null, error: result.error ?? null }));
+    if (result.status !== "passed") process.exitCode = 1;
+    return;
+  }
   const receipt = await campaign(env);
   console.log(JSON.stringify(summarize(receipt)));
   if (receipt.status !== "passed") process.exitCode = 1;

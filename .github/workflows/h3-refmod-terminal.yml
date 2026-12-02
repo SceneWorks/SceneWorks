@@ -8,6 +8,17 @@ name: H3 RefMod terminal campaign (SW-6062)
 # Called from the already registered server-candle-linux.yml dispatcher at the SAME caller ref
 # (operations h3-refmod-mlx, h3-refmod-cuda, h3-refmod-comfy), so this file need not exist on main.
 #
+# phase `baseline` produces AT4's pre-feature digest: it checks out `baseline_sceneworks_sha` (a
+# SceneWorks commit WITHOUT RefMods) beside this one, builds that commit's app in a fresh run
+# directory, renders only at4.preexisting-ref-lora through it (the same request builder, seed and
+# settings as the campaign) and uploads baseline.json. Its output_sha256 / request_sha256 feed the
+# campaign's request.preexisting_baseline.{sha256, request_sha256}. It renders the AT4 request twice
+# and records its own repeat difference; both renders stay in its run directory. A campaign given that
+# run's id as `baseline_run` ("<run id>-<attempt>", on the SAME runner; the driver derives the
+# directory under work_root, so no runner path is an input) judges AT4 by the at3.determinism.repeat
+# standard: the baseline's bytes, or a mean pixel difference to its first render within
+# thresholds.sameMax.
+#
 # PERSONAL MEDIA. The identity images are the operator's personal photos and this repository is
 # PUBLIC. Their location is NOT an input: each runner that may take a lane carries a private config
 # file (`asset_config`, default MLX `~/.sceneworks/refmod-acceptance.json`, Windows
@@ -59,10 +70,20 @@ on:
         type: string
         default: ''
       phase:
-        description: preflight (metadata only) | campaign | comfy-reference
+        description: preflight (metadata only) | campaign | comfy-reference | baseline (AT4 pre-feature digest)
         required: false
         type: string
         default: campaign
+      baseline_sceneworks_sha:
+        description: baseline only - the exact SceneWorks commit WITHOUT RefMods whose app renders AT4's pre-existing case
+        required: false
+        type: string
+        default: ''
+      baseline_run:
+        description: 'campaign only - the baseline run on THIS runner as "<run id>-<attempt>" (its directory is derived under work_root); enables AT4'
+        required: false
+        type: string
+        default: ''
       campaign_run_dir:
         description: comfy-reference only - the campaign's run directory on this runner (receipt-campaign.json, captures.json, exchange/)
         required: false
@@ -75,7 +96,7 @@ concurrency:
   cancel-in-progress: false
 jobs:
   terminal:
-    if: ${{ github.event_name == 'workflow_dispatch' && (inputs.backend == 'mlx' || inputs.backend == 'cuda') && (inputs.phase == 'preflight' || inputs.phase == 'campaign' || (inputs.phase == 'comfy-reference' && inputs.backend == 'cuda')) }}
+    if: ${{ github.event_name == 'workflow_dispatch' && (inputs.backend == 'mlx' || inputs.backend == 'cuda') && (inputs.phase == 'preflight' || inputs.phase == 'campaign' || inputs.phase == 'baseline' || (inputs.phase == 'comfy-reference' && inputs.backend == 'cuda')) }}
     # MLX: both Macs carry every rw-* label, so an `any` request takes either and records which ran;
     # `nax-macos` adds that Mac's unique `signing` label. CUDA: each approved listener carries its
     # own name as a label. The driver asserts RUNNER_NAME only where a unique label pinned it.
@@ -91,6 +112,8 @@ jobs:
       H3RM_EXPECTED_RUNNER: ${{ inputs.expected_runner }}
       H3RM_REQUEST: ${{ inputs.request }}
       H3RM_PHASE_INPUT: ${{ inputs.phase }}
+      H3RM_BASELINE_SCENEWORKS_SHA: ${{ inputs.baseline_sceneworks_sha }}
+      H3RM_BASELINE_RUN: ${{ inputs.baseline_run }}
       CUDA_COMPUTE_CAP: ${{ inputs.backend == 'cuda' && '120' || '' }}
       CARGO_PROFILE_RELEASE_STRIP: none
     defaults:
@@ -116,6 +139,13 @@ jobs:
         with:
           ref: ${{ inputs.sceneworks_sha }}
           path: sceneworks
+          persist-credentials: false
+      - name: Check out the baseline commit (without RefMods) beside the feature
+        if: ${{ inputs.phase == 'baseline' }}
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v5
+        with:
+          ref: ${{ inputs.baseline_sceneworks_sha }}
+          path: baseline
           persist-credentials: false
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v5
         with:
@@ -154,10 +184,18 @@ jobs:
           const work = home(env.WORK_INPUT || (win ? "C:\\sw-work\\sw6062-refmod-run" : "~/sw6062-refmod-campaign"));
           if (win) assert.ok(!/^e:/i.test(path.resolve(work)), "work_root must not be on the weights volume E:");
           assert.ok(!path.resolve(work).startsWith(path.resolve(library)), "work_root must not be inside the model library");
-          const run = env.H3RM_PHASE_INPUT === "comfy-reference" ? home(env.CAMPAIGN_DIR_INPUT || "") : path.join(work, `${env.GITHUB_RUN_ID}-${env.GITHUB_RUN_ATTEMPT}`);
+          // A fresh run directory per run; a baseline never shares the campaign's app state or work dir.
+          const run = env.H3RM_PHASE_INPUT === "comfy-reference" ? home(env.CAMPAIGN_DIR_INPUT || "") : path.join(work, `${env.GITHUB_RUN_ID}-${env.GITHUB_RUN_ATTEMPT}${env.H3RM_PHASE_INPUT === "baseline" ? "-baseline" : ""}`);
           assert.ok(run, "comfy-reference needs campaign_run_dir");
           if (env.H3RM_PHASE_INPUT === "comfy-reference") await stat(path.join(run, "captures.json")).catch(() => { throw new Error("campaign_run_dir holds no captures.json from a campaign on this runner"); });
           else await mkdir(run, {recursive: true});
+          // The baseline run is named by id only; its directory is derived here exactly as the driver
+          // derives it, and every runner directory is masked before anything can echo it.
+          if (env.H3RM_BASELINE_RUN) assert.match(env.H3RM_BASELINE_RUN, /^[0-9]+-[0-9]+$/, 'baseline_run must be "<run id>-<attempt>"');
+          const baselineRun = env.H3RM_PHASE_INPUT !== "baseline" && env.H3RM_BASELINE_RUN ? path.join(work, `${env.H3RM_BASELINE_RUN}-baseline`) : "";
+          const baselineRoot = env.H3RM_PHASE_INPUT === "baseline" ? path.join(env.GITHUB_WORKSPACE, "baseline") : "";
+          for (const value of [run, baselineRun, baselineRoot].filter(Boolean)) for (const spelling of new Set([value, JSON.stringify(value).slice(1, -1)])) console.log(`::add-mask::${spelling}`);
+          if (baselineRun) await stat(path.join(baselineRun, "baseline.json")).catch(() => { throw new Error(`baseline_run ${env.H3RM_BASELINE_RUN} left no baseline.json under work_root on this runner`); });
           const evidence = path.join(env.RUNNER_TEMP, `h3-refmod-evidence-${env.GITHUB_RUN_ID}-${env.GITHUB_RUN_ATTEMPT}`);
           await mkdir(evidence, {recursive: true});
           await appendFile(env.GITHUB_ENV, `H3RM_ASSET_CONFIG=${config}\nH3RM_MODEL_LIBRARY=${library}\nH3RM_WORK=${run}\nH3RM_CAMPAIGN_DIR=${run}\nH3RM_EVIDENCE=${evidence}\nH3RM_INFERENCE_CHECKOUT=${path.join(env.GITHUB_WORKSPACE, "inference")}\n`);
@@ -204,7 +242,8 @@ jobs:
           echo "H3RM_UPSTREAM_PYTHON=$py" >> "$GITHUB_ENV"
       - name: Read the checked-out root Rust pin
         if: ${{ inputs.phase != 'preflight' }}
-        working-directory: sceneworks
+        # The baseline builds its own checkout, with that commit's toolchain.
+        working-directory: ${{ inputs.phase == 'baseline' && 'baseline' || 'sceneworks' }}
         run: |
           set -euo pipefail
           pin="$(sed -nE 's/^channel *= *"([0-9]+\.[0-9]+\.[0-9]+)" *$/\1/p' rust-toolchain.toml)"
@@ -213,7 +252,7 @@ jobs:
           rustup toolchain install "$pin" --profile minimal --no-self-update
       - name: Fetch Release libmlx or use its source build
         if: ${{ inputs.backend == 'mlx' && inputs.phase != 'preflight' }}
-        working-directory: sceneworks
+        working-directory: ${{ inputs.phase == 'baseline' && 'baseline' || 'sceneworks' }}
         run: |
           set +e
           scripts/fetch-prebuilt-mlx.sh --build-type Release --github-env
@@ -233,15 +272,27 @@ jobs:
           # The MLX lane is a MacBook Pro: hold a no-sleep assertion for exactly this step.
           if [ "${RUNNER_OS:-}" = "macOS" ]; then caffeinate -dimsu -w "$$" </dev/null >/dev/null 2>&1 & fi
           node scripts/h3-refmod-terminal.mjs "$H3RM_PHASE_INPUT"
-      - name: Write the job summary
+      # A privacy refusal (the driver's `evidence-refused` marker) withholds the WHOLE evidence
+      # directory: no summary, no artifact. Any other failure still uploads its JSON evidence.
+      - name: Check whether the driver refused the evidence
+        id: evidence_gate
         if: always()
         run: |
-          f="$H3RM_EVIDENCE/summary.json"; [ -f "$f" ] || f="$H3RM_EVIDENCE/preflight.json"
+          if [ -n "${H3RM_EVIDENCE:-}" ] && [ -e "$H3RM_EVIDENCE/evidence-refused" ]; then
+            echo "refused=true" >> "$GITHUB_OUTPUT"
+            echo "::error::the privacy check refused the evidence; nothing is uploaded"
+          else
+            echo "refused=false" >> "$GITHUB_OUTPUT"
+          fi
+      - name: Write the job summary
+        if: ${{ always() && steps.evidence_gate.outputs.refused != 'true' }}
+        run: |
+          f="$H3RM_EVIDENCE/summary.json"; [ -f "$f" ] || f="$H3RM_EVIDENCE/baseline.json"; [ -f "$f" ] || f="$H3RM_EVIDENCE/preflight.json"
           { echo "### H3 RefMod terminal ($H3RM_BACKEND, $H3RM_PHASE_INPUT)"; echo '```json'; head -c 60000 "$f" 2>/dev/null || echo '{}'; echo; echo '```'; } >> "$GITHUB_STEP_SUMMARY"
       # JSON evidence ONLY (pseudonymized ids, hashes, settings, gate verdicts, scores). The driver
       # has already refused media, tensors, real person keys and the asset location in it.
       - name: Retain the JSON evidence
-        if: always()
+        if: ${{ always() && steps.evidence_gate.outputs.refused != 'true' }}
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: h3-refmod-${{ inputs.backend }}-${{ inputs.phase }}-${{ github.run_id }}-${{ github.run_attempt }}
