@@ -14,8 +14,10 @@ name: H3 RefMod terminal campaign (SW-6062)
 # settings as the campaign) and uploads baseline.json. Its output_sha256 / request_sha256 feed the
 # campaign's request.preexisting_baseline.{sha256, request_sha256}. It renders the AT4 request twice
 # and records its own repeat difference; both renders stay in its run directory. A campaign given that
-# directory as `baseline_run_dir` (on the SAME runner) judges AT4 by the at3.determinism.repeat standard:
-# the baseline's bytes, or a mean pixel difference to its first render within thresholds.sameMax.
+# run's id as `baseline_run` ("<run id>-<attempt>", on the SAME runner; the driver derives the
+# directory under work_root, so no runner path is an input) judges AT4 by the at3.determinism.repeat
+# standard: the baseline's bytes, or a mean pixel difference to its first render within
+# thresholds.sameMax.
 #
 # PERSONAL MEDIA. The identity images are the operator's personal photos and this repository is
 # PUBLIC. Their location is NOT an input: each runner that may take a lane carries a private config
@@ -77,8 +79,8 @@ on:
         required: false
         type: string
         default: ''
-      baseline_run_dir:
-        description: campaign only - a baseline run's directory on THIS runner (baseline.json + its two AT4 renders); enables AT4
+      baseline_run:
+        description: 'campaign only - the baseline run on THIS runner as "<run id>-<attempt>" (its directory is derived under work_root); enables AT4'
         required: false
         type: string
         default: ''
@@ -111,6 +113,7 @@ jobs:
       H3RM_REQUEST: ${{ inputs.request }}
       H3RM_PHASE_INPUT: ${{ inputs.phase }}
       H3RM_BASELINE_SCENEWORKS_SHA: ${{ inputs.baseline_sceneworks_sha }}
+      H3RM_BASELINE_RUN: ${{ inputs.baseline_run }}
       CUDA_COMPUTE_CAP: ${{ inputs.backend == 'cuda' && '120' || '' }}
       CARGO_PROFILE_RELEASE_STRIP: none
     defaults:
@@ -162,7 +165,6 @@ jobs:
           WORK_INPUT: ${{ inputs.work_root }}
           LIBRARY_INPUT: ${{ inputs.model_library }}
           CAMPAIGN_DIR_INPUT: ${{ inputs.campaign_run_dir }}
-          BASELINE_RUN_DIR_INPUT: ${{ inputs.baseline_run_dir }}
         run: |
           set -euo pipefail
           node --input-type=module <<'NODE'
@@ -187,11 +189,16 @@ jobs:
           assert.ok(run, "comfy-reference needs campaign_run_dir");
           if (env.H3RM_PHASE_INPUT === "comfy-reference") await stat(path.join(run, "captures.json")).catch(() => { throw new Error("campaign_run_dir holds no captures.json from a campaign on this runner"); });
           else await mkdir(run, {recursive: true});
-          const baselineRun = env.H3RM_PHASE_INPUT === "campaign" && env.BASELINE_RUN_DIR_INPUT ? home(env.BASELINE_RUN_DIR_INPUT) : "";
-          if (baselineRun) await stat(path.join(baselineRun, "baseline.json")).catch(() => { throw new Error("baseline_run_dir holds no baseline.json from a baseline run on this runner"); });
+          // The baseline run is named by id only; its directory is derived here exactly as the driver
+          // derives it, and every runner directory is masked before anything can echo it.
+          if (env.H3RM_BASELINE_RUN) assert.match(env.H3RM_BASELINE_RUN, /^[0-9]+-[0-9]+$/, 'baseline_run must be "<run id>-<attempt>"');
+          const baselineRun = env.H3RM_PHASE_INPUT !== "baseline" && env.H3RM_BASELINE_RUN ? path.join(work, `${env.H3RM_BASELINE_RUN}-baseline`) : "";
+          const baselineRoot = env.H3RM_PHASE_INPUT === "baseline" ? path.join(env.GITHUB_WORKSPACE, "baseline") : "";
+          for (const value of [run, baselineRun, baselineRoot].filter(Boolean)) for (const spelling of new Set([value, JSON.stringify(value).slice(1, -1)])) console.log(`::add-mask::${spelling}`);
+          if (baselineRun) await stat(path.join(baselineRun, "baseline.json")).catch(() => { throw new Error(`baseline_run ${env.H3RM_BASELINE_RUN} left no baseline.json under work_root on this runner`); });
           const evidence = path.join(env.RUNNER_TEMP, `h3-refmod-evidence-${env.GITHUB_RUN_ID}-${env.GITHUB_RUN_ATTEMPT}`);
           await mkdir(evidence, {recursive: true});
-          await appendFile(env.GITHUB_ENV, `H3RM_ASSET_CONFIG=${config}\nH3RM_MODEL_LIBRARY=${library}\nH3RM_WORK=${run}\nH3RM_CAMPAIGN_DIR=${run}\nH3RM_EVIDENCE=${evidence}\nH3RM_INFERENCE_CHECKOUT=${path.join(env.GITHUB_WORKSPACE, "inference")}\nH3RM_BASELINE_RUN_DIR=${baselineRun}\nH3RM_BASELINE_ROOT=${env.H3RM_PHASE_INPUT === "baseline" ? path.join(env.GITHUB_WORKSPACE, "baseline") : ""}\n`);
+          await appendFile(env.GITHUB_ENV, `H3RM_ASSET_CONFIG=${config}\nH3RM_MODEL_LIBRARY=${library}\nH3RM_WORK=${run}\nH3RM_CAMPAIGN_DIR=${run}\nH3RM_EVIDENCE=${evidence}\nH3RM_INFERENCE_CHECKOUT=${path.join(env.GITHUB_WORKSPACE, "inference")}\n`);
           console.log(JSON.stringify({runner: env.RUNNER_NAME, private_assets: "found (masked)"}));
           NODE
       # CUDA: bind the card by UUID (request.cuda_uuid), never by index, so the card in use for

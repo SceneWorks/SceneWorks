@@ -27,6 +27,7 @@
 import assert from "node:assert/strict";
 import { execFile as execFileCallback, spawn, spawnSync } from "node:child_process";
 import { copyFile, mkdir, open, readFile, readdir, rename, stat, writeFile } from "node:fs/promises";
+import net from "node:net";
 import os from "node:os";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
@@ -86,8 +87,9 @@ export async function loadInputs(env, { readFileImpl = readFile, platform = proc
   const request = JSON.parse(env.H3RM_REQUEST || "{}");
   const options = normalizeOptions(request, backend);
   const loraFile = options.lora?.file_key ? await readLoraFile(options.lora.file_key, loraFiles, { readFileImpl }) : null;
-  const baselineRun = env.H3RM_BASELINE_RUN_DIR && env.H3RM_PHASE !== "baseline" ? await readBaselineRun(env, options, backend, { readFileImpl }) : null;
-  return { dispatch, pinned, backend, assetRoot, selectionPath, selectionRaw: raw, selection, verified, options, request, loraFiles, loraFile, baselineRun };
+  const baselineDir = env.H3RM_PHASE !== "baseline" ? baselineRunDir(env) : null;
+  const baselineRun = baselineDir ? await readBaselineRun(baselineDir, env, { options, backend, loraFile, selection }, { readFileImpl }) : null;
+  return { dispatch, pinned, backend, assetRoot, selectionPath, selectionRaw: raw, selection, verified, options, request, loraFiles, loraFile, baselineRun, baselineDir };
 }
 
 // The baseline phase's runner-local record and its first render, inside its run directory.
@@ -95,26 +97,55 @@ export const BASELINE_RECORD = "baseline.json";
 export const BASELINE_RENDERS = ["at4-baseline-0.mp4", "at4-baseline-1.mp4"];
 
 /**
- * Read a baseline run directory (`baseline_run_dir`, runner-local) for AT4. It must come from a
- * passed baseline of this backend on THIS runner. Its first render's digest and its request digest
- * become `preexisting_baseline` (an explicit request value must agree with them), so the plan enables
- * AT4 and the campaign refuses a different request.
+ * The baseline run directory a campaign compares AT4 with. The workflow passes only the baseline's
+ * run id (`baseline_run`: "<run id>-<attempt>"); the directory is derived on the runner, beside this
+ * run's own directory under work_root, exactly as the baseline phase named it. H3RM_BASELINE_RUN_DIR
+ * is a local-only override (never set by the workflow).
  */
-export async function readBaselineRun(env, options, backend, { readFileImpl = readFile } = {}) {
-  const dir = env.H3RM_BASELINE_RUN_DIR;
+export function baselineRunDir(env) {
+  if (env.H3RM_BASELINE_RUN) {
+    assert.match(env.H3RM_BASELINE_RUN, /^[0-9]+-[0-9]+$/, "baseline_run must be the baseline's \"<run id>-<attempt>\"");
+    assert.ok(env.H3RM_WORK, "baseline_run needs H3RM_WORK to find work_root");
+    return path.join(path.dirname(path.resolve(env.H3RM_WORK)), `${env.H3RM_BASELINE_RUN}-baseline`);
+  }
+  return env.H3RM_BASELINE_RUN_DIR || null;
+}
+
+/** The inputs AT4 renders from: the LoRA file's digest and the reference image's (selection manifest). */
+export function preexistingInputs({ options, loraFile, selection }) {
+  const [subject] = selection.subjects;
+  return { lora_file_sha256: options.lora?.file_key ? loraFile.sha256 : null, lora_id: options.lora?.file_key ? null : options.lora?.id ?? null, reference_image: `${subject} held_out[0]`, reference_image_sha256: selection.persons[subject].heldOut[0].sha256 };
+}
+
+/**
+ * Read a baseline run directory (runner-local) for AT4. It must come from a passed baseline of this
+ * backend on THIS runner, rendered from the same LoRA file and reference image, and its first render
+ * must still be there with its recorded digest. Its first render's digest and request digest become
+ * `preexisting_baseline` (an explicit request value must agree), so the plan enables AT4 and the
+ * campaign refuses a different request. Errors name the input, never a path.
+ */
+export async function readBaselineRun(dir, env, { options, backend, loraFile, selection }, { readFileImpl = readFile } = {}) {
   let record;
-  try { record = JSON.parse(await readFileImpl(path.join(dir, BASELINE_RECORD), "utf8")); } catch (error) { throw new Error(`baseline_run_dir holds no ${BASELINE_RECORD} from a baseline run on this runner (${error.code ?? error.message})`); }
-  assert.equal(record.case_id, PREEXISTING_CASE_ID, `baseline_run_dir's ${BASELINE_RECORD} is not an AT4 baseline`);
-  assert.equal(record.status, "passed", `the baseline in baseline_run_dir did not pass (${record.status}): ${record.error ?? ""}`);
+  try { record = JSON.parse(await readFileImpl(path.join(dir, BASELINE_RECORD), "utf8")); } catch (error) { throw new Error(`the baseline run directory holds no ${BASELINE_RECORD} from a baseline run on this runner (${error.code ?? "unreadable"})`); }
+  assert.equal(record.case_id, PREEXISTING_CASE_ID, `the baseline run's ${BASELINE_RECORD} is not an AT4 baseline`);
+  assert.equal(record.status, "passed", `the baseline run did not pass (${record.status})`);
   assert.equal(record.backend, backend, `the baseline ran on the ${record.backend} lane, not ${backend}`);
   assert.equal(env.RUNNER_NAME ?? null, record.runner ?? null, `the campaign must run on the baseline's runner (${record.runner ?? "unrecorded"}), not ${env.RUNNER_NAME ?? "an unnamed runner"}`);
+  const ours = preexistingInputs({ options, loraFile, selection });
+  const theirs = record.inputs ?? {};
+  if (ours.lora_file_sha256 !== null || theirs.lora_file_sha256) assert.equal(theirs.lora_file_sha256 ?? null, ours.lora_file_sha256, `the baseline rendered a different LoRA file (lora_files.${options.lora?.file_key ?? "?"} sha256 ${ours.lora_file_sha256} vs the baseline's ${theirs.lora_file_sha256 ?? "none"})`);
+  assert.equal(theirs.reference_image_sha256 ?? null, ours.reference_image_sha256, `the baseline rendered a different reference image (${ours.reference_image} in the selection manifest differs from the baseline's)`);
   const [first] = record.outputs ?? [];
   assert.ok(first?.sha256 && record.baseline_repeat, "the baseline record carries no first render or repeat measurement");
+  const file = path.join(dir, BASELINE_RENDERS[0]);
+  let digest;
+  try { digest = await fileSha256(file); } catch (error) { throw new Error(`the baseline run's first render ${BASELINE_RENDERS[0]} is missing (${error.code ?? "unreadable"})`); }
+  assert.equal(digest, first.sha256, `the baseline run's first render ${BASELINE_RENDERS[0]} was altered: sha256 ${digest}, recorded ${first.sha256}`);
   const given = options.preexistingBaseline;
   if (given?.sha256) assert.equal(given.sha256, first.sha256, "request.preexisting_baseline.sha256 disagrees with the baseline run's first render");
   if (given?.request_sha256) assert.equal(given.request_sha256, record.request_sha256, "request.preexisting_baseline.request_sha256 disagrees with the baseline run");
   options.preexistingBaseline = { ...(given ?? {}), sha256: first.sha256, request_sha256: record.request_sha256 };
-  return { dir, file: path.join(dir, BASELINE_RENDERS[0]), sha256: first.sha256, request_sha256: record.request_sha256, repeat: record.baseline_repeat, baseline_sceneworks_sha: record.baseline_sceneworks_sha, inference_sha: record.inference_sha, runner: record.runner ?? null };
+  return { dir, file, sha256: first.sha256, request_sha256: record.request_sha256, repeat: record.baseline_repeat, inputs: theirs, baseline_sceneworks_sha: record.baseline_sceneworks_sha, inference_sha: record.inference_sha, runner: record.runner ?? null };
 }
 
 /**
@@ -135,7 +166,7 @@ export async function judgePreexisting(cs, output, { baselineRun, thresholds, cl
   if (cs.baselineRequestSha256 && record.request_sha256 !== cs.baselineRequestSha256) throw fail(`this request differs from the one the baseline rendered (request_sha256 ${record.request_sha256} vs ${cs.baselineRequestSha256})`);
   if (baselineRun && !(baselineRun.repeat.mean_abs_delta <= threshold)) throw fail(`the baseline is not reproducible: its own repeat differs by ${baselineRun.repeat.mean_abs_delta} > ${threshold}`);
   if (record.byte_equal) return Object.assign(record, { passed: true, mean_abs_delta: 0 });
-  if (!baselineRun) throw fail(`the render's sha256 ${output.sha256} differs from the baseline's ${cs.baselineSha256}, and without baseline_run_dir the pixel difference cannot be measured`);
+  if (!baselineRun) throw fail(`the render's sha256 ${output.sha256} differs from the baseline's ${cs.baselineSha256}, and without baseline_run the pixel difference cannot be measured`);
   record.mean_abs_delta = await clipDeltaImpl(output.file, baselineRun.file);
   if (!(record.mean_abs_delta <= threshold)) throw fail(`differs from the baseline's first render by ${record.mean_abs_delta.toFixed(3)} > ${threshold} (baseline repeat ${baselineRun.repeat.mean_abs_delta}, byte_equal false)`);
   return Object.assign(record, { passed: true });
@@ -163,9 +194,11 @@ function safetensorsTensorCount(buf) {
 }
 
 /** Values that must never reach the evidence: the asset location and the manifest's real keys. */
-export function privateValues(inputs) {
+export function privateValues(inputs, runnerPaths = []) {
   const keys = Object.keys(JSON.parse(inputs.selectionRaw).persons ?? {});
-  return [inputs.assetRoot, inputs.selectionPath, ...keys, ...Object.values(inputs.loraFiles ?? {})].filter((v) => typeof v === "string" && v.length >= 3);
+  // Runner-local directories (run dirs, the baseline run dir and checkout) are not personal, but they
+  // name the runner's home: no uploaded file needs them, so a leak is refused like the others.
+  return [inputs.assetRoot, inputs.selectionPath, ...keys, ...Object.values(inputs.loraFiles ?? {}), inputs.baselineDir, ...runnerPaths.map((p) => p && path.resolve(p))].filter((v) => typeof v === "string" && v.length >= 3);
 }
 
 export async function preflight(env, deps = {}) {
@@ -245,8 +278,9 @@ export async function assertEvidenceIsPrivate(dir, secrets = []) {
 export class OwnedApp {
   // `root` is the SceneWorks checkout the app is built and run from: this one for the campaign, the
   // baseline checkout for the `baseline` phase.
-  constructor({ backend, work, modelLibrary, env, gpuId, root = ROOT }) {
-    Object.assign(this, { backend, work, modelLibrary, env, root, gpuId: gpuId ?? BACKENDS[backend].requestedGpu, url: `http://127.0.0.1:${PORT}`, epoch: 0, api: null, worker: null });
+  // `spawnImpl` / `execFileImpl` / `portInUse` are seams for tests; the defaults are Node's own.
+  constructor({ backend, work, modelLibrary, env, gpuId, root = ROOT, spawnImpl = spawn, execFileImpl = execFile, portInUse = isPortInUse }) {
+    Object.assign(this, { spawnImpl, execFileImpl, portInUse, backend, work, modelLibrary, env, root, gpuId: gpuId ?? BACKENDS[backend].requestedGpu, url: `http://127.0.0.1:${PORT}`, epoch: 0, api: null, worker: null });
     this.state = path.join(work, "app-state");
     this.workerId = `sw6062-${backend}-${env.GITHUB_RUN_ID ?? "local"}`;
   }
@@ -285,7 +319,7 @@ export class OwnedApp {
   async run(command, args, env, name) {
     const log = await open(path.join(this.work, `${name}.log`), "a");
     try {
-      const child = spawn(command, args, { cwd: this.root, env, stdio: ["ignore", log.fd, log.fd] });
+      const child = this.spawnImpl(command, args, { cwd: this.root, env, stdio: ["ignore", log.fd, log.fd] });
       const code = await new Promise((resolve, reject) => { child.once("error", reject); child.once("exit", resolve); });
       assert.equal(code, 0, `${name} failed (exit ${code}); see ${name}.log in the runner's run directory`);
     } finally { await log.close(); }
@@ -293,7 +327,7 @@ export class OwnedApp {
   async spawnService(name, extraEnv) {
     const log = await open(path.join(this.work, `${name}-${this.epoch}.log`), "a");
     const options = { cwd: this.root, env: { ...this.childEnv(), ...extraEnv }, stdio: ["ignore", log.fd, log.fd], detached: process.platform !== "win32" };
-    const child = spawn(this.binary, [], this.backend === "mlx" ? metalChildOptions(options) : options);
+    const child = this.spawnImpl(this.binary, [], this.backend === "mlx" ? metalChildOptions(options) : options);
     child.logHandle = log;
     child.done = new Promise((resolve) => child.once("exit", (code, signal) => resolve({ code, signal })));
     return child;
@@ -303,9 +337,12 @@ export class OwnedApp {
     await mkdir(path.join(this.state, "data", "cache"), { recursive: true });
     await mkdir(path.join(this.state, "credentials"), { recursive: true });
     const config = path.join(this.state, "config");
-    if (!(await stat(config).catch(() => null))) await execFile(process.execPath, ["-e", `require('fs').cpSync(${JSON.stringify(path.join(this.root, "config"))}, ${JSON.stringify(config)}, {recursive: true})`]);
+    if (!(await stat(config).catch(() => null))) await this.execFileImpl(process.execPath, ["-e", `require('fs').cpSync(${JSON.stringify(path.join(this.root, "config"))}, ${JSON.stringify(config)}, {recursive: true})`]);
+    // A stale API left on the fixed port would answer the readiness probe in place of this build's.
+    assert.ok(!(await this.portInUse(PORT)), `port ${PORT} is already in use: stop the process holding it before the run`);
     this.api = await this.spawnService("api", {});
     await this.waitFor(async () => (await this.call("GET", "/api/v1/health")).value?.readiness?.status === "ready", 300, "API readiness");
+    assert.ok(this.api.exitCode === null && this.api.signalCode === null, `the spawned API exited (${this.api.exitCode ?? this.api.signalCode}) although port ${PORT} answered: another process owns it`);
     await this.startWorker();
     if (this.epoch === 1) {
       const relocation = await this.must("POST", "/api/v1/model-library/relocate", { path: this.modelLibrary });
@@ -483,6 +520,17 @@ async function ensureCatalogLora(app, id, label, record) {
   return record;
 }
 
+/** Whether something already accepts connections on 127.0.0.1:`port`. */
+export function isPortInUse(port, host = "127.0.0.1") {
+  return new Promise((resolve) => {
+    const socket = net.createConnection({ port, host });
+    socket.setTimeout(2000);
+    socket.once("connect", () => { socket.destroy(); resolve(true); });
+    socket.once("timeout", () => { socket.destroy(); resolve(false); });
+    socket.once("error", () => resolve(false));
+  });
+}
+
 // ── non-personal synthetic media (masks, a short clip, a GIF, a voice-free audio bed) ─────────
 export async function makeSyntheticMedia(dir, run = (cmd, args) => execFile(cmd, args, { maxBuffer: 1 << 24 })) {
   await mkdir(dir, { recursive: true });
@@ -571,10 +619,10 @@ export async function campaign(env, deps = {}) {
   const work = comfy ? env.H3RM_CAMPAIGN_DIR : env.H3RM_WORK, evidence = env.H3RM_EVIDENCE;
   assert.ok(work && path.resolve(work) !== path.resolve(evidence), "the run directory must be runner-local and separate from the uploaded evidence");
   assert.ok(env.H3RM_MODEL_LIBRARY, "H3RM_MODEL_LIBRARY (the runner's Hugging Face home) is required");
-  if (env.H3RM_BASELINE_RUN_DIR) assert.notEqual(path.resolve(env.H3RM_BASELINE_RUN_DIR), path.resolve(work), "baseline_run_dir must be the baseline's own run directory, not this run's");
+  if (inputs.baselineDir) assert.notEqual(path.resolve(inputs.baselineDir), path.resolve(work), "baseline_run must name the baseline's own run, not this one");
   await mkdir(work, { recursive: true });
   receipt.phase = phase; receipt.status = "running";
-  const secrets = privateValues(inputs);
+  const secrets = privateValues(inputs, [work]);
   const save = async () => { await saveJson(path.join(evidence, "receipt.json"), receipt); await saveJson(path.join(work, `receipt-${phase}.json`), receipt); };
   const app = deps.App ? new deps.App() : new OwnedApp({ backend: inputs.backend, work, modelLibrary: env.H3RM_MODEL_LIBRARY, env });
   // The comfy lane reuses the campaign's captures (project, asset ids, RefMod ids): no re-upload.
@@ -642,7 +690,8 @@ export function lockedInferenceRev(lock) {
 export async function baseline(env, deps = {}) {
   const { inputs } = await preflight({ ...env, H3RM_PHASE: "baseline" }, deps);
   const read = deps.readFileImpl ?? readFile;
-  const root = path.resolve(env.H3RM_BASELINE_ROOT), work = env.H3RM_WORK, evidence = env.H3RM_EVIDENCE;
+  // The workflow checks the baseline out beside this checkout; H3RM_BASELINE_ROOT is a local override.
+  const root = path.resolve(env.H3RM_BASELINE_ROOT || path.join(ROOT, "..", "baseline")), work = env.H3RM_WORK, evidence = env.H3RM_EVIDENCE;
   assert.notEqual(root, ROOT, "H3RM_BASELINE_ROOT must be a separate checkout, not the feature's");
   assert.ok(work && path.resolve(work) !== path.resolve(evidence), "the run directory must be runner-local and separate from the uploaded evidence");
   assert.ok(env.H3RM_MODEL_LIBRARY, "H3RM_MODEL_LIBRARY (the runner's Hugging Face home) is required");
@@ -652,6 +701,8 @@ export async function baseline(env, deps = {}) {
   }
   assert.ok(!(await stat(path.join(root, "apps", "rust-api", "src", "refmods.rs")).catch(() => null)), "baseline_sceneworks_sha already contains RefMods: name a commit from before the feature");
   const inferenceSha = lockedInferenceRev(await read(path.join(root, "Cargo.lock"), "utf8"));
+  const head = String(await (deps.gitHead ?? gitHead)(root)).trim();
+  assert.equal(head, env.H3RM_BASELINE_SCENEWORKS_SHA, `the baseline checkout is at ${head || "no commit"}, not baseline_sceneworks_sha`);
   await mkdir(work, { recursive: true });
   const [subject] = inputs.selection.subjects;
   const request = preexistingRefLoraRequest(inputs.options, subject);
@@ -659,7 +710,7 @@ export async function baseline(env, deps = {}) {
     kind: "h3_refmod_at4_baseline", schema_version: 1, case_id: PREEXISTING_CASE_ID, status: "running",
     baseline_sceneworks_sha: env.H3RM_BASELINE_SCENEWORKS_SHA, inference_sha: inferenceSha,
     driver_sceneworks_sha: inputs.dispatch.sceneworksSha, backend: inputs.backend, runner: env.RUNNER_NAME ?? null, expected_runner: inputs.dispatch.expectedRunner,
-    request_sha256: requestDigest(request), render: inputs.options.render, subject, started_at: new Date().toISOString(),
+    request_sha256: requestDigest(request), inputs: preexistingInputs(inputs), render: inputs.options.render, subject, started_at: new Date().toISOString(),
   };
   const app = deps.App ? new deps.App({ root, work }) : new OwnedApp({ backend: inputs.backend, work, modelLibrary: env.H3RM_MODEL_LIBRARY, env, root });
   try {
@@ -681,7 +732,7 @@ export async function baseline(env, deps = {}) {
       const job = await app.must("POST", "/api/v1/video/jobs", resolveCaptures(request, captures));
       const done = await app.waitJob(job.id);
       const output = await outputOf(app, done, captures);
-      await copyFile(output.file, path.join(work, name));
+      try { await copyFile(output.file, path.join(work, name)); } catch (error) { throw new Error(`could not keep render ${n} as ${name} in the run directory (${error.code ?? "failed"})`); }
       out.outputs.push({ render: n, job_id: done.id, job_backend: done.backend ?? null, model: done.payload?.model ?? null, mode: done.payload?.mode ?? null, sha256: output.sha256, bytes: output.bytes });
     }
     const threshold = inputs.options.thresholds.sameMax;
@@ -695,11 +746,15 @@ export async function baseline(env, deps = {}) {
     await app.stop().catch((error) => { out.cleanup_error = error.message; });
     out.finished_at = new Date().toISOString();
     await saveJson(path.join(evidence, BASELINE_RECORD), out);
-    // The runner-local copy the campaign reads through baseline_run_dir (beside the two renders).
+    // The runner-local copy the campaign reads through baseline_run (beside the two renders).
     await saveJson(path.join(work, BASELINE_RECORD), out);
-    await assertEvidenceIsPrivate(evidence, privateValues(inputs));
+    await assertEvidenceIsPrivate(evidence, privateValues(inputs, [work, root]));
   }
   return out;
+}
+
+async function gitHead(root) {
+  try { return (await execFile("git", ["-C", root, "rev-parse", "HEAD"])).stdout; } catch (error) { throw new Error(`the baseline checkout has no readable git HEAD (${error.code ?? "failed"})`); }
 }
 
 export function summarize(receipt) {
@@ -757,7 +812,10 @@ async function outputOf(app, job, captures) {
 
 /** Mean |Δ| (0..255) between two clips, decoded at 64x36 RGB for every frame. */
 export async function clipDelta(a, b, run = (cmd, args) => execFile(cmd, args, { encoding: "buffer", maxBuffer: 1 << 28 })) {
-  const decode = async (file) => (await run("ffmpeg", ["-v", "error", "-i", file, "-an", "-vf", "scale=64:36:flags=area", "-pix_fmt", "rgb24", "-f", "rawvideo", "pipe:1"])).stdout;
+  // Errors name the file, never its directory (execFile's message carries the full command line).
+  const decode = async (file) => {
+    try { return (await run("ffmpeg", ["-v", "error", "-i", file, "-an", "-vf", "scale=64:36:flags=area", "-pix_fmt", "rgb24", "-f", "rawvideo", "pipe:1"])).stdout; } catch (error) { throw new Error(`ffmpeg could not decode ${path.basename(file)} (${error.code ?? "failed"})`); }
+  };
   const [x, y] = await Promise.all([decode(a), decode(b)]);
   assert.equal(x.length, y.length, "the two clips differ in frame count or size");
   let sum = 0; for (let i = 0; i < x.length; i += 1) sum += Math.abs(x[i] - y[i]);
