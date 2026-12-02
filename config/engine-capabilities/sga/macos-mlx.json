@@ -22464,6 +22464,52 @@
     }
   },
   "platform": "macos",
+  "refmod_extractors": {
+    "minimax_h3_refmod": {
+      "backend": "mlx",
+      "family": "minimax_h3",
+      "id": "minimax_h3_refmod",
+      "inputs": {
+        "gif_frames": [
+          "first",
+          "all"
+        ],
+        "image_extensions": [
+          ".png",
+          ".jpg",
+          ".jpeg",
+          ".webp",
+          ".bmp",
+          ".gif"
+        ],
+        "mask_layouts": [
+          "none",
+          "broadcast",
+          "perSource"
+        ],
+        "max_video_frames": 4800,
+        "source_kinds": [
+          "image",
+          "video"
+        ],
+        "video_extensions": [
+          ".mp4",
+          ".webm",
+          ".mov",
+          ".mkv",
+          ".avi",
+          ".m4v"
+        ]
+      },
+      "latent_channels": 24,
+      "mac_only": true,
+      "max_sources": 256,
+      "modes": [
+        "encode",
+        "training"
+      ]
+    }
+  },
   "rejected_quants": {
     "nvfp4": "NVFP4 is a Blackwell/CUDA-only FP4 tier (E2M1 elements + FP8 block scales) with no MLX quantizer; MLX would otherwise int4-affine quantize it, which is a different tier's numerics"
   },
@@ -52711,7 +52757,9 @@
           "keyframe",
           "reference",
           "referenceVideo",
-          "referenceAudio"
+          "referenceAudio",
+          "refModLatent",
+          "guideClip"
         ],
         "execution": {
           "cfg_batching": {
@@ -52747,7 +52795,8 @@
         },
         "supported_family_extensions": [
           "h3_veda",
-          "h3_reference"
+          "h3_reference",
+          "h3_ref_mods"
         ],
         "supported_guidance_methods": [],
         "supported_quants": [
@@ -52801,7 +52850,9 @@
           "keyframe",
           "reference",
           "referenceVideo",
-          "referenceAudio"
+          "referenceAudio",
+          "refModLatent",
+          "guideClip"
         ],
         "low_res_start_forbids_reference_conditioning": false,
         "modules": [],
@@ -53498,6 +53549,7 @@
       "modes": [
         "text_to_video",
         "image_to_video",
+        "video_to_video",
         "audio_to_video"
       ],
       "preview": "unsupported",
@@ -56203,10 +56255,15 @@
         "request_memory_strategies": [],
         "requires_sigma_shift": false,
         "samplers": [
-          "euler"
+          "euler",
+          "er_sde"
         ],
         "schedulers": [
-          "moss_training_grid"
+          "moss_training_grid",
+          "simple",
+          "beta",
+          "normal",
+          "sgm_uniform"
         ],
         "size_floor": {
           "kind": "range_checked_on_grid",
@@ -56986,7 +57043,11 @@
       },
       "route_id": "moss_image_sft",
       "schedules": [
-        "moss_training_grid"
+        "moss_training_grid",
+        "simple",
+        "beta",
+        "normal",
+        "sgm_uniform"
       ],
       "seed_and_batch": {
         "image_index_seed_relation": "base_seed_plus_index",
@@ -56995,7 +57056,8 @@
         "supports_prompt_batch": true
       },
       "solvers": [
-        "euler"
+        "euler",
+        "er_sde"
       ],
       "weight_plan": {
         "has_encoder_contract": false,
