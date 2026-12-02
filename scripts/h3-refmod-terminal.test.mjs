@@ -685,7 +685,8 @@ test("OwnedApp builds, copies config and spawns from its root, and refuses a bus
     async call(method, route) {
       if (route === "/api/v1/health") return { status: 200, value: { readiness: { status: "ready" } } };
       if (route === "/api/v1/workers") return { status: 200, value: [{ id: this.workerId, status: "idle" }] };
-      if (route === "/api/v1/model-library/relocate") return { status: 200, value: { hfHome: this.modelLibrary } };
+      if (route === "/api/v1/model-library") return { status: 200, value: { configuredLibraryPath: path.join(this.modelLibrary, "hub"), expectedLibrary: null, probeStatus: "available", available: true } };
+      if (route === "/api/v1/model-library/relocate") throw new Error("the driver must never relocate the library");
       return { status: 404, value: null };
     }
   }
@@ -885,11 +886,12 @@ function fakeChild({ piped, onStdinEnd } = {}) {
   if (piped) child.stdin = { ended: false, endedAt: null, on() {}, end() { this.ended = true; this.endedAt = Date.now(); onStdinEnd?.(child); } };
   return child;
 }
-async function appFixture({ worker = {}, registers = true } = {}) {
+async function appFixture({ worker = {}, registers = true, library } = {}) {
   const work = await mkdtemp(path.join(tmpdir(), "sw6062-proc-"));
   await mkdir(path.join(work, "app-state", "config"), { recursive: true });
   const spawned = [];
   const signals = [];
+  const libraryCalls = [];
   const spawnImpl = (command, args, options) => {
     const isWorker = options.env.SCENEWORKS_WORKER_ONLY === "1";
     // A Windows worker child stops gracefully on stdin EOF, as the product's worker does.
@@ -903,13 +905,14 @@ async function appFixture({ worker = {}, registers = true } = {}) {
     async call(method, route) {
       if (route === "/api/v1/health") return { status: 200, value: { readiness: { status: "ready" } } };
       if (route === "/api/v1/workers") return { status: 200, value: registers ? [{ id: this.workerId, status: "idle" }] : [] };
-      if (route === "/api/v1/model-library/relocate") return { status: 200, value: { hfHome: this.modelLibrary } };
+      if (route === "/api/v1/model-library") { libraryCalls.push(method); return { status: 200, value: library ? library(this.modelLibrary) : { configuredLibraryPath: path.join(this.modelLibrary, "hub"), expectedLibrary: null, probeStatus: "available", available: true } }; }
+      if (route === "/api/v1/model-library/relocate") throw new Error("the driver must never relocate the library");
       return { status: 404, value: null };
     }
   }
   const app = new App({ backend: "cuda", work, modelLibrary: work, env: {}, root: ROOT_DIR, spawnImpl, portInUse: async () => false, platform: "win32" });
   app.binary = path.join(work, "sceneworks-rust-api.exe");
-  return { app, work, spawned, signals, cleanup: () => rm(work, { recursive: true }) };
+  return { app, work, spawned, signals, libraryCalls, cleanup: () => rm(work, { recursive: true }) };
 }
 const ROOT_DIR = path.resolve(new URL("..", import.meta.url).pathname);
 
@@ -961,4 +964,50 @@ test("stripPaths removes runner directories and absolute paths from log lines", 
   assert.equal(stripPaths("read /Users/someone/x.mp4: ENOENT", []), "read <path>: ENOENT");
   assert.equal(stripPaths("job abc at 12:30 via http://127.0.0.1:17962/api/v1/jobs", []), "job abc at 12:30 via http://127.0.0.1:17962/api/v1/jobs");
   assert.equal(stripPaths("cwd=relative/dir state=/opt/run/x", []), "cwd=relative/dir state=<path>");
+});
+
+// ── the model library binds through HF_HOME at spawn, as the desktop shell does ──────────────
+test("the library is bound by HF_HOME at spawn and read back write-free; relocate is never called", async () => {
+  const f = await appFixture();
+  await f.app.start();
+  assert.deepEqual(f.libraryCalls, ["GET"], "one write-free probe, no relocate");
+  for (const s of f.spawned) {
+    assert.equal(s.env.HF_HOME, f.work, `${s.name}: HF_HOME names the model library`);
+    assert.equal(s.env.HF_HUB_CACHE, path.join(f.work, "hub"), `${s.name}: the hub cache follows it`);
+  }
+  assert.deepEqual(f.app.library, { mechanism: "spawn_env_hf_home", configured_library_matches: true, available: true, probe_status: "available", identity_bound: false });
+  await f.app.stop();
+  // A restart re-spawns with the same env and does not probe again.
+  await f.app.start();
+  assert.deepEqual(f.libraryCalls, ["GET"]);
+  await f.app.stop();
+  await f.cleanup();
+});
+
+test("a product that reads another library, or cannot read this one, is refused without printing a path", async () => {
+  const elsewhere = await appFixture({ library: () => ({ configuredLibraryPath: "/Users/someone/.cache/huggingface/hub", expectedLibrary: null, probeStatus: "available", available: true }) });
+  const error = await elsewhere.app.start().catch((e) => e);
+  assert.match(error.message, /^the product does not read the runner's model library: HF_HOME at spawn did not reach it$/);
+  await elsewhere.app.stop(); await elsewhere.cleanup();
+  const absent = await appFixture({ library: (lib) => ({ configuredLibraryPath: path.join(lib, "hub"), expectedLibrary: null, probeStatus: "unavailable", available: false }) });
+  const unavailable = await absent.app.start().catch((e) => e);
+  assert.equal(unavailable.message, "the runner's model library is not available to the product (unavailable)");
+  await absent.app.stop(); await absent.cleanup();
+});
+
+test("the campaign and baseline receipts record which library mechanism the run used", async () => {
+  const s = await loraSetup();
+  const b = await baselineEnv(s);
+  const Bound = class extends FakeRenderApp { async start() { this.library = { mechanism: "spawn_env_hf_home", configured_library_matches: true, available: true, probe_status: "available", identity_bound: false }; } };
+  const out = await baseline(b.env, { App: Bound, clipDelta: realisticDelta(), ...atBase });
+  assert.equal(out.status, "passed", out.error);
+  assert.equal(out.model_library.mechanism, "spawn_env_hf_home");
+  assert.equal(JSON.parse(await readFile(path.join(b.evidence, "baseline.json"), "utf8")).model_library.mechanism, "spawn_env_hf_home");
+  const evidence = await mkdtemp(path.join(tmpdir(), "sw6062-evidence-"));
+  const work = await mkdtemp(path.join(tmpdir(), "sw6062-work-"));
+  const env = { H3RM_BACKEND: "mlx", H3RM_SCENEWORKS_SHA: SHA, H3RM_INFERENCE_SHA: PIN, H3RM_EXPECTED_RUNNER: "any", H3RM_ASSET_CONFIG: s.config, H3RM_EVIDENCE: evidence, H3RM_WORK: work, H3RM_MODEL_LIBRARY: work, H3RM_SKIP_PIN_CHECK: "1", H3RM_PHASE: "campaign", H3RM_INFERENCE_CHECKOUT: "x", H3RM_UPSTREAM_PYTHON: "x", H3RM_REQUEST: JSON.stringify({ lora: { file_key: LORA_KEY } }) };
+  const Campaign = class extends FakeApp { constructor() { super({ importReply: { status: 400, value: { detail: "stop" } } }); } async start() { this.library = { mechanism: "spawn_env_hf_home" }; } };
+  const receipt = await campaign(env, { App: Campaign, ...tools });
+  assert.equal(receipt.model_library.mechanism, "spawn_env_hf_home");
+  await Promise.all([rm(evidence, { recursive: true }), rm(work, { recursive: true }), b.cleanup(), s.cleanup()]);
 });

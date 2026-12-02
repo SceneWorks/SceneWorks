@@ -393,10 +393,23 @@ export class OwnedApp {
     await this.waitFor(async () => (await this.call("GET", "/api/v1/health")).value?.readiness?.status === "ready", 300, "API readiness");
     assert.ok(this.api.exitCode === null && this.api.signalCode === null, `the spawned API exited (${this.api.exitCode ?? this.api.signalCode}) although port ${PORT} answered: another process owns it`);
     await this.startWorker();
-    if (this.epoch === 1) {
-      const relocation = await this.must("POST", "/api/v1/model-library/relocate", { path: this.modelLibrary });
-      assert.equal(relocation.hfHome, this.modelLibrary, "the product must bind the runner's model library");
-    }
+    if (this.epoch === 1) this.library = await this.verifyModelLibrary();
+  }
+  /**
+   * The model library binds the way the product's desktop shell binds it: the API and the worker
+   * are SPAWNED with HF_HOME (and the hub cache vars) naming it (childEnv; apps/desktop/src/setup.rs
+   * `select_huggingface_home` / `huggingface_cache_env`), whether it is a local disk or a network
+   * share. `POST /api/v1/model-library/relocate` is the UI's "move the library" action: it must prove
+   * the volume's physical identity and refuses one it cannot identify (an SMB share on macOS), so the
+   * driver never calls it. This only reads back, write-free, that the product reads that library.
+   */
+  async verifyModelLibrary() {
+    const status = await this.must("GET", "/api/v1/model-library");
+    const expected = path.resolve(this.modelLibrary, "hub");
+    // assert.ok, not assert.equal: equal's diff would print both runner paths into the receipt.
+    assert.ok(path.resolve(String(status?.configuredLibraryPath ?? "")) === expected, "the product does not read the runner's model library: HF_HOME at spawn did not reach it");
+    assert.ok(status.available === true, `the runner's model library is not available to the product (${status.probeStatus ?? "unknown"})`);
+    return { mechanism: "spawn_env_hf_home", configured_library_matches: true, available: true, probe_status: status.probeStatus ?? null, identity_bound: Boolean(status.expectedLibrary) };
   }
   async startWorker() {
     this.worker = await this.spawnService("worker", { SCENEWORKS_WORKER_ONLY: "1", SCENEWORKS_WORKER_CHILD: "1" }, { stdin: "pipe" });
@@ -715,6 +728,7 @@ export async function campaign(env, deps = {}) {
   try {
     receipt.build = await app.build();
     await app.start();
+    receipt.model_library = app.library ?? null;
     receipt.worker = app.workerId;
     receipt.identity.runner_name = env.RUNNER_NAME ?? null;
     await save();
@@ -801,6 +815,7 @@ export async function baseline(env, deps = {}) {
   try {
     out.build = await app.build();
     await app.start();
+    out.model_library = app.library ?? null;
     out.worker = app.workerId;
     out.adapters = {};
     await installAdapters(app, { ...inputs, options: { ...inputs.options, turbo: null } }, out.adapters, deps);
