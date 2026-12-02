@@ -188,6 +188,83 @@ pub(crate) struct PreparedRefMod {
     pub skipped: Vec<sceneworks_core::refmod::RefModSkippedEntry>,
 }
 
+/// The snapshot root holding the job's H3 video VAE. A job claimed with a portable binding opens
+/// exactly the VAE its guard verified, and refuses one whose VAE identity differs from it. Only a
+/// job dispatched without a binding reads the pinned snapshot from the model library.
+fn refmod_vae_snapshot_dir(
+    settings: &Settings,
+    vae: &sceneworks_core::refmod::RefModVaeIdentity,
+) -> WorkerResult<Option<std::path::PathBuf>> {
+    let model_id = sceneworks_core::refmod::REFMOD_MODEL_ID;
+    if let Some(path) = settings.verified_revision_source(model_id, &vae.repo, &vae.revision) {
+        return Ok(Some(path.to_path_buf()));
+    }
+    if settings
+        .verified_revision_sources
+        .iter()
+        .any(|source| source.model_id == model_id)
+    {
+        return Err(WorkerError::InvalidPayload(format!(
+            "The RefMod's H3 video VAE ({}@{}) is not the VAE this job's model binding verified.",
+            vae.repo, vae.revision
+        )));
+    }
+    Ok(crate::model_jobs::huggingface_pinned_snapshot_dir(
+        &settings.data_dir,
+        &vae.repo,
+        &vae.revision,
+    ))
+}
+
+/// The H3 video VAE root a claimed RefMod creation (single or batch) opens: this worker's route of
+/// the job's portable `binding`, judged by the pre-loader source guard `run_utility_job` runs before
+/// dispatch, then resolved exactly as [`prepare_ref_mod_request`] resolves it. No model is loaded.
+#[cfg(all(feature = "test-support", native_lane))]
+pub(crate) fn guarded_ref_mod_vae_root(
+    settings: &Settings,
+    job: &JobSnapshot,
+    binding: &sceneworks_core::model_artifacts::portable_binding::PortableJobBinding,
+) -> WorkerResult<std::path::PathBuf> {
+    let invalid = |detail: String| WorkerError::InvalidPayload(detail);
+    let key = format!(
+        "{}:{}",
+        crate::portable_runtime_backend(settings),
+        std::env::consts::OS
+    );
+    let route = binding
+        .routes
+        .get(&key)
+        .ok_or_else(|| invalid(format!("the job's binding has no {key} route")))?;
+    let guard = match crate::utility_dispatch::begin_source_guard_before_fetch_cancelable(
+        &job.job_type,
+        &job.payload,
+        settings,
+        Some(route),
+        None,
+    )? {
+        crate::utility_dispatch::SourceGuardBeforeFetch::Ready(guard) => guard,
+        crate::utility_dispatch::SourceGuardBeforeFetch::Missing(missing) => {
+            return Err(invalid(format!(
+                "the guard found frozen sources missing: {:?}",
+                missing.keys().collect::<Vec<_>>()
+            )));
+        }
+    };
+    let mut dispatch_settings = settings.clone();
+    dispatch_settings.verified_revision_sources = guard.verified_revision_sources();
+    let vae: RefModVaeIdentity = serde_json::from_value(
+        guard
+            .dispatch_payload()
+            .get("vae")
+            .cloned()
+            .unwrap_or(Value::Null),
+    )
+    .map_err(|_| invalid("RefMod creation needs the H3 video VAE identity (vae)".to_owned()))?;
+    let snapshot = refmod_vae_snapshot_dir(&dispatch_settings, &vae)?;
+    crate::refmod_engine::refmod_vae_root_for(&vae, snapshot.as_deref())
+        .map_err(|error| invalid(error.to_string()))
+}
+
 /// The fully resolved extraction request: the API's resolve → probe → plan, with every video's
 /// frame count counted exactly (so the planned frame indices are the frames that are decoded), then
 /// fingerprints. The plan refuses an out-of-bound source before anything is decoded; a cancel
@@ -255,11 +332,7 @@ pub(crate) async fn prepare_ref_mod_request(
             recipe: request_job.recipe.clone(),
             plan,
             vae: request_job.vae.clone(),
-            vae_snapshot_dir: crate::model_jobs::huggingface_pinned_snapshot_dir(
-                &settings.data_dir,
-                &request_job.vae.repo,
-                &request_job.vae.revision,
-            ),
+            vae_snapshot_dir: refmod_vae_snapshot_dir(settings, &request_job.vae)?,
             backend: backend.to_owned(),
             // Stamped once the media is decoded (`ref_mod_provenance`).
             provenance: Value::Null,

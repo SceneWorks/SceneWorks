@@ -105,7 +105,7 @@ fn lost_guard_heartbeat_cancels_blocking_overlay_wait() {
     drop(first);
 }
 
-fn begin_source_guard_before_fetch_cancelable(
+pub(crate) fn begin_source_guard_before_fetch_cancelable(
     job_type: &JobType,
     payload: &JsonObject,
     settings: &Settings,

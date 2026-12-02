@@ -1394,6 +1394,7 @@ async fn the_startup_sweep_keeps_catalogued_and_owned_refmods() {
 }
 
 mod batch;
+mod binding;
 mod portable;
 /// SW-6060: the API accepts and refuses exactly the MiniMax-H3 compositions the shared table does
 /// — the table the scheduler's claim predicates, the MCP tool, the worker and the Video Studio also

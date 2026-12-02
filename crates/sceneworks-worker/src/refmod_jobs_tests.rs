@@ -1188,3 +1188,43 @@ fn a_cancel_stops_the_fingerprinted_copy_mid_stream() {
     assert!(!copy.exists(), "the partial copy is removed");
     assert_eq!(checks.load(std::sync::atomic::Ordering::SeqCst), 2);
 }
+
+/// SW-6062: a bound job opens the VAE its source guard verified, and refuses a payload VAE that
+/// differs from it; only an unbound job reads the pinned snapshot from the model library.
+#[test]
+fn a_bound_job_opens_exactly_the_vae_its_guard_verified() {
+    let _env = crate::test_env::isolate_hf_cache();
+    let data = tempfile::tempdir().unwrap();
+    let mut settings = crate::tests::test_settings("http://127.0.0.1:0".to_owned(), None);
+    settings.data_dir = data.path().to_path_buf();
+    let vae = RefModVaeIdentity {
+        repo: "MiniMaxAI/MiniMax-H3".to_owned(),
+        revision: "939557dc319dd91227e30195a763f272ba7f8765".to_owned(),
+    };
+    // Unbound: the library has no snapshot, so there is no VAE root.
+    assert_eq!(refmod_vae_snapshot_dir(&settings, &vae).unwrap(), None);
+    let verified = data.path().join("verified-vae-snapshot");
+    settings.verified_revision_sources.push(
+        crate::external_library_runtime::VerifiedRevisionSource {
+            model_id: sceneworks_core::refmod::REFMOD_MODEL_ID.to_owned(),
+            repository: vae.repo.clone(),
+            revision: vae.revision.clone(),
+            path: verified.clone(),
+        },
+    );
+    assert_eq!(
+        refmod_vae_snapshot_dir(&settings, &vae).unwrap(),
+        Some(verified)
+    );
+    let other = RefModVaeIdentity {
+        revision: "0".repeat(40),
+        ..vae
+    };
+    let error = refmod_vae_snapshot_dir(&settings, &other).unwrap_err();
+    assert!(
+        error
+            .to_string()
+            .contains("not the VAE this job's model binding verified"),
+        "{error}"
+    );
+}

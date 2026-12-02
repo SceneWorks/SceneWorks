@@ -73,6 +73,9 @@ use tracing::Level;
 struct SourceOptionFacts {
     authored: RouteOptionFacts,
     effective: RouteOptionFacts,
+    /// The job type, which can narrow a carrier to the one component it opens
+    /// (`job_component_scope`). `None` only for syntax-only test facts.
+    job_type: Option<JobType>,
 }
 
 impl SourceOptionFacts {
@@ -83,6 +86,7 @@ impl SourceOptionFacts {
             return Ok(Self {
                 effective: authored.clone(),
                 authored,
+                job_type: Some(job_type.clone()),
             });
         };
         let facts = sceneworks_core::request_validation::facts_for_job(job_type, payload);
@@ -100,6 +104,16 @@ impl SourceOptionFacts {
         Ok(Self {
             authored,
             effective: RouteOptionFacts::from_payload_syntax(effective.as_payload()),
+            job_type: Some(job_type.clone()),
+        })
+    }
+
+    /// Only a training job's `plan` is a training plan whose `target` mirrors its base model's
+    /// path. Another job's `plan` is its own (RefMod creation's is the extraction summary) and is
+    /// never rewritten. Syntax-only test facts, which name no job, keep the training reading.
+    fn carries_training_plan(&self) -> bool {
+        self.job_type.as_ref().is_none_or(|job_type| {
+            matches!(job_type, JobType::LoraTrain | JobType::ControlTraining)
         })
     }
 
@@ -109,6 +123,7 @@ impl SourceOptionFacts {
         Self {
             effective: authored.clone(),
             authored,
+            job_type: None,
         }
     }
 
@@ -117,9 +132,14 @@ impl SourceOptionFacts {
         model_id: Option<&str>,
     ) -> WorkerResult<sceneworks_core::model_artifacts::artifact_selection::PortableArtifactOptions>
     {
-        self.effective
+        let options = self
+            .effective
             .artifact_selection(&self.authored, model_id)
-            .map_err(invalid_binding)
+            .map_err(invalid_binding)?;
+        Ok(match &self.job_type {
+            Some(job_type) => options.for_job(job_type, model_id),
+            None => options,
+        })
     }
 }
 
@@ -2930,7 +2950,9 @@ fn rewrite_loader_locator(
     if !changed {
         return Err(invalid_binding("bound loader locator cannot be rewritten"));
     }
-    rewrite_matching_plan_path(payload, model_slot, &path)?;
+    if options.carries_training_plan() {
+        rewrite_matching_plan_path(payload, model_slot, &path)?;
+    }
     Ok(())
 }
 

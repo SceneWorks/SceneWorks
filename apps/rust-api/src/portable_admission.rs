@@ -2446,7 +2446,8 @@ async fn capture_model_slot(
     );
     let artifact_options = route_options
         .artifact_selection(authored_options, Some(model_id))
-        .map_err(incomplete)?;
+        .map_err(incomplete)?
+        .for_job(job_type, Some(model_id));
     let selected = selected_portable_model_artifact_closure_resolved(
         entry,
         backend,
