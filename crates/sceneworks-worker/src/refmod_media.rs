@@ -177,13 +177,31 @@ fn rgb_image(rgb: image::RgbImage) -> gen_core::Image {
     }
 }
 
-/// Resize to the planned decode size when it differs (Lanczos, upstream's still resampler).
-fn to_decode_size(rgb: image::RgbImage, width: u32, height: u32) -> image::RgbImage {
+/// Resize to the planned decode size when it differs, with upstream's own still resampler: PIL's
+/// Lanczos, bit for bit. The H3 video VAE turns another Lanczos's one-level pixel differences into
+/// a 4% latent difference (SW-6062).
+pub(crate) fn to_decode_size(
+    source: &RefModExtractSource,
+    rgb: image::RgbImage,
+) -> WorkerResult<gen_core::Image> {
+    let (width, height) = (source.probe.decode_width, source.probe.decode_height);
     if (rgb.width(), rgb.height()) == (width, height) {
-        rgb
-    } else {
-        image::imageops::resize(&rgb, width, height, image::imageops::FilterType::Lanczos3)
+        return Ok(rgb_image(rgb));
     }
+    let pixels = gen_core::imageops::resize_lanczos_u8(
+        rgb.as_raw(),
+        rgb.height() as usize,
+        rgb.width() as usize,
+        height as usize,
+        width as usize,
+    )
+    .map_err(|error| decode_failure(source, error))?;
+    Ok(gen_core::Image {
+        width,
+        height,
+        // Integer-valued in 0..=255 by construction.
+        pixels: pixels.into_iter().map(|value| value as u8).collect(),
+    })
 }
 
 /// A still, or an animated GIF's planned frames.
@@ -207,8 +225,8 @@ pub(crate) fn decode_image_source(source: &RefModExtractSource) -> WorkerResult<
             ),
         ));
     }
-    let rgb = to_decode_size(decoded.to_rgb8(), probe.decode_width, probe.decode_height);
-    Ok(RefModSource::image(&source.label, rgb_image(rgb)))
+    let image = to_decode_size(source, decoded.to_rgb8())?;
+    Ok(RefModSource::image(&source.label, image))
 }
 
 fn decode_gif_frames(source: &RefModExtractSource, bytes: Vec<u8>) -> WorkerResult<RefModSource> {
@@ -229,11 +247,7 @@ fn decode_gif_frames(source: &RefModExtractSource, bytes: Vec<u8>) -> WorkerResu
         wanted.next();
         // Upstream `convert("RGB")`: the alpha channel is dropped.
         let rgb = image::DynamicImage::ImageRgba8(frame.into_buffer()).to_rgb8();
-        frames.push(rgb_image(to_decode_size(
-            rgb,
-            probe.decode_width,
-            probe.decode_height,
-        )));
+        frames.push(to_decode_size(source, rgb)?);
     }
     if frames.is_empty() {
         return Err(decode_failure(source, "the GIF produced no frames"));
@@ -255,6 +269,10 @@ fn decode_gif_frames(source: &RefModExtractSource, bytes: Vec<u8>) -> WorkerResu
 /// half-even rounding is spelled out: at an exact `.5`, `floor(v) + mod(floor(v), 2)` is the even
 /// neighbour. `step` is written in Rust's shortest round-trip form, so ffmpeg multiplies the same
 /// double the plan did. `-frames:v` caps the output at the planned count.
+///
+/// The scale is a deliberate difference from upstream, whose OpenCV bilinear samples two pixels and
+/// aliases when it shrinks: ffmpeg's bilinear widens its filter, so a downscaled clip is smoother
+/// than upstream's. A clip already within `maxEdge` is decoded unscaled and is the same either way.
 pub(crate) fn video_decode_filter(total: usize, kept: usize, width: u32, height: u32) -> String {
     let scale = format!("scale={width}:{height}:flags=bilinear,format=rgb24");
     if kept >= total || kept < 2 {

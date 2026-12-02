@@ -536,6 +536,56 @@ fn an_engine_that_cannot_extract_fails_the_job_with_its_typed_message() {
     assert!(!artifact(&fixture).parent().unwrap().exists());
 }
 
+/// SW-6062: a still is shrunk to its planned decode size with Pillow's exact Lanczos, so a RefMod
+/// encodes the pixels the reference implementation encodes.
+#[test]
+fn a_still_is_resized_with_pillows_pixels() {
+    use sha2::{Digest as _, Sha256};
+    let fixture = fixture();
+    let job = job_with(
+        &fixture.project_id,
+        json!([{"kind": "asset", "assetId": "asset_a"}]),
+        json!({}),
+    );
+    let request_job = parse_ref_mod_create_job(&job).unwrap();
+    let (resolution, masks) = resolve_ref_mod_job(fixture.data.path(), &request_job).unwrap();
+    let probes = tokio::runtime::Builder::new_current_thread()
+        .enable_all()
+        .build()
+        .unwrap()
+        .block_on(sceneworks_core::refmod::probe_refmod_entries(
+            &resolution,
+            &request_job.spec.load,
+            &sceneworks_core::refmod::RefModProbeOptions::preview("ffmpeg"),
+        ))
+        .unwrap_or_else(|_| panic!("the still probes from its header"));
+    let (mut sources, _) = fingerprint_ref_mod_sources(&resolution, &probes, &masks).unwrap();
+    let source = &mut sources[0];
+    (source.probe.decode_width, source.probe.decode_height) = (128, 64);
+    let detailed = image::RgbImage::from_fn(200, 120, |x, y| {
+        let blue = if (x / 3 + y / 5) % 2 == 1 {
+            255
+        } else {
+            x * 11 % 40
+        };
+        image::Rgb(
+            [
+                (x * 37 + y * 91 + x * y % 53) % 256,
+                (x * x + y * 7) % 256,
+                blue,
+            ]
+            .map(|v| v as u8),
+        )
+    });
+    let out = crate::refmod_media::to_decode_size(source, detailed).unwrap();
+    assert_eq!((out.width, out.height), (128, 64));
+    // Pillow 13.0.0: `Image.fromarray(src).resize((128, 64), Image.LANCZOS).tobytes()`.
+    assert_eq!(
+        sceneworks_core::hashing::hex(&Sha256::digest(&out.pixels)),
+        "d8d833ca6a609b85201b653e25a5f87b5c836ae4e143305f2dbfa0da5feb6c99"
+    );
+}
+
 /// SW-6062: the decode reads the very bytes the job fingerprinted. A source or mask file that
 /// changed between the fingerprint and the decode is refused, so the provenance digest always
 /// describes the encoded content; an unchanged file decodes as before.

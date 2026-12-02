@@ -53,10 +53,14 @@ export const DEFAULT_THRESHOLDS = Object.freeze({
   sameMax: 1.0,
   // Mean |Δ| a conditioning change must move a render by.
   contrastMin: 2.0,
-  // Extraction parity against upstream extract_mod.py (ComfyUI's VAE): peak-relative max |Δ| per mode.
-  // encode/pooled compare one VAE implementation against another at bf16 (house value 2e-2);
+  // Extraction parity against upstream extract_mod.py (ComfyUI's VAE, fp16).
+  // encode: the worst latent frame's relative L2. A single worst value says little here: upstream
+  // against itself on the campaign's inputs differs by 9% of the peak at fp16 vs fp32 and 14% at
+  // bf16, where its worst frame's relative L2 is 0.8% and 2.8%. The bound is that 2.8% spread; the
+  // non-PIL resize this comparison found measured 4.3% and fails it.
+  // pooled: peak-relative max |Δ| (pooling averages the single values out).
   // refined adds 500 Adam steps on top, so its bound is a looser relative L2.
-  latentEncodePeakRel: 0.02,
+  latentEncodeFrameRelL2: 0.03,
   latentPooledPeakRel: 0.02,
   latentRefinedRelL2: 0.1,
 });

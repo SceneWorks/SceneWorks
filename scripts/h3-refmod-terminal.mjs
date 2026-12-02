@@ -881,7 +881,15 @@ export function latentDistance(a, b) {
     const d = a.values[i] - b.values[i];
     peak = Math.max(peak, Math.abs(b.values[i])); maxDiff = Math.max(maxDiff, Math.abs(d)); diff2 += d * d; ref2 += b.values[i] ** 2;
   }
-  return { peakRelative: maxDiff / (peak || 1), relativeL2: Math.sqrt(diff2 / (ref2 || 1)) };
+  // Per latent frame for [1, C, T, H, W]: one bad still must not hide behind accurate video frames.
+  const [, channels = 1, frames = 1, height = 1, width = 1] = a.shape.length === 5 ? a.shape : [1, 1, 1, 1, a.values.length];
+  let worstFrame = 0;
+  for (let t = 0; t < frames; t += 1) {
+    let fd = 0, fr = 0;
+    for (let c = 0; c < channels; c += 1) for (let i = (c * frames + t) * height * width, end = i + height * width; i < end; i += 1) { fd += (a.values[i] - b.values[i]) ** 2; fr += b.values[i] ** 2; }
+    worstFrame = Math.max(worstFrame, Math.sqrt(fd / (fr || 1)));
+  }
+  return { peakRelative: maxDiff / (peak || 1), relativeL2: Math.sqrt(diff2 / (ref2 || 1)), worstFrameRelativeL2: worstFrame };
 }
 
 // ── the campaign ─────────────────────────────────────────────────────────────────────────────
@@ -1591,7 +1599,7 @@ export async function runCase(c, ctx) {
     assert.equal(run.status, 0, `upstream extract_mod.py failed (exit ${run.status})`);
     const theirs = readLatent(await readFile(out));
     const distance = latentDistance(ours, theirs);
-    const bound = cs.mode === "identity" ? { metric: "peakRelative", max: thresholds.latentEncodePeakRel } : cs.mode === "pooled" ? { metric: "peakRelative", max: thresholds.latentPooledPeakRel } : { metric: "relativeL2", max: thresholds.latentRefinedRelL2 };
+    const bound = cs.mode === "identity" ? { metric: "worstFrameRelativeL2", max: thresholds.latentEncodeFrameRelL2 } : cs.mode === "pooled" ? { metric: "peakRelative", max: thresholds.latentPooledPeakRel } : { metric: "relativeL2", max: thresholds.latentRefinedRelL2 };
     assert.ok(distance[bound.metric] <= bound.max, `${cs.id}: ${bound.metric} ${distance[bound.metric].toExponential(3)} exceeds ${bound.max}`);
     return { of: cs.of, shape: ours.shape, distance, bound, cpu_independent_math: "crates/sceneworks-core refmod test_vectors (upstream pure-math vectors, CPU)" };
   }
