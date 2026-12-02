@@ -1,6 +1,6 @@
 import { useConsentRequestOwner } from "../../hooks/useConsentRequestOwner.js";
 import { mossAdvancedDefaults } from "../../mossImageAdvanced.js";
-import { isMossImage, isMossEdit, mossEditDefaults, mossDefaults, mossAccelerated, mossComponentState } from "../../mossImage.js";
+import { isMossImage, isMossEdit, mossEditDefaults, mossDefaults, mossAccelerated, mossEightStep, mossComponentState } from "../../mossImage.js";
 import { useEffect, useRef, useState } from "react";
 
 // Extracted from ImageStudio along its existing concern boundary.
@@ -49,7 +49,9 @@ export function useMossImageState({
 
   const setMossField = (key, value) => {
     if (key === "acceleration" && value !== mossImage.acceleration && value !== "off") {
-      setMossDmdSteps(value === "turbo4_fp32" ? 4 : 8);
+      if (!(mossEightStep(mossImage) && mossEightStep({ acceleration: value }))) {
+        setMossDmdSteps(value === "turbo4_fp32" ? 4 : 8);
+      }
     }
     setMossImage((current) => ({ ...current, [key]: value }));
   };

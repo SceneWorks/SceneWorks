@@ -7,6 +7,13 @@ export const mossEditDefaults = () => ({ reference_max_edge: 512, use_kv_cache: 
 export const mossEditGenerationDefaults = () => ({ width: 512, height: 512, steps: 30, guidanceScale: 4, schedulerShift: 5 });
 
 
+export const mossLegacyDmd = (options) => ["unmerged_bf16", "full_fp32"].includes(options?.acceleration);
+export const mossEightStepFlow = (options) => ["turbo8_bf16", "turbo8_fp32"].includes(options?.acceleration);
+export const mossEightStep = (options) => mossLegacyDmd(options) || mossEightStepFlow(options);
+export function mossEightStepAcceleration(options, flow) {
+  const full = ["full_fp32", "turbo8_fp32"].includes(options?.acceleration);
+  return flow ? full ? "turbo8_fp32" : "turbo8_bf16" : full ? "full_fp32" : "unmerged_bf16";
+}
 export const mossAccelerated = (options) => Boolean(options?.acceleration && options.acceleration !== "off");
 export function mossWireOptions(options) {
   const value = { ...mossDefaults(), ...options };
@@ -32,6 +39,7 @@ export function mossPresetWithOrdinarySettings(preset) {
 export function mossComponentPurpose(options, mode) {
   if (mode === "edit_image") return "moss_image_edit";
   if (options?.acceleration === "turbo4_fp32") return "moss_turbo4_fp32";
+  if (mossEightStepFlow(options)) return `moss_${options.acceleration}`;
   return mossAccelerated(options) ? `moss_dmd_${options.acceleration}` : null;
 }
 // The default precision selected by the studio's 8-step option.

@@ -1986,6 +1986,8 @@ fn each_mode_prepares_exactly_its_frozen_execution_assets_and_selected_corruptio
         for mode in [
             MossImageAcceleration::Off,
             MossImageAcceleration::Turbo4Fp32,
+            MossImageAcceleration::Turbo8Bf16,
+            MossImageAcceleration::Turbo8Fp32,
             MossImageAcceleration::Dmd(MossDmdPrecision::UnmergedBf16),
             MossImageAcceleration::Dmd(MossDmdPrecision::FullFp32),
         ] {
@@ -2027,7 +2029,8 @@ fn each_mode_prepares_exactly_its_frozen_execution_assets_and_selected_corruptio
                     }
                     if a.repository == SFT_REPO {
                         return !a.relative_path.starts_with("transformer/")
-                            || (variant == MossImageVariant::Sft && !mode.is_full_fp32());
+                            || (variant == MossImageVariant::Sft
+                                && !mode.uses_replacement_transformer());
                     }
                     if a.repository == TURBO4_REPO {
                         return mode == MossImageAcceleration::Turbo4Fp32;
@@ -2035,6 +2038,10 @@ fn each_mode_prepares_exactly_its_frozen_execution_assets_and_selected_corruptio
                     if a.repository == DMD_REPO {
                         return match mode {
                             MossImageAcceleration::Off | MossImageAcceleration::Turbo4Fp32 => false,
+                            MossImageAcceleration::Turbo8Bf16
+                            | MossImageAcceleration::Turbo8Fp32 => {
+                                a.relative_path == "lora.safetensors"
+                            }
                             MossImageAcceleration::Dmd(MossDmdPrecision::UnmergedBf16) => [
                                 "lora.safetensors",
                                 "time_embedding.safetensors",

@@ -41,7 +41,7 @@ const installed = (id) => ({
   ...(id.startsWith("moss_image_") ? { capabilities: ["text_to_image", "edit_image"] } : {}),
 });
 
-const TURBO = { ...installed("moss_image_sft"), conditionalPurposes: { moss_dmd_unmerged_bf16: { installState: "installed" }, moss_dmd_full_fp32: { installState: "missing" }, moss_turbo4_fp32: { installState: "installed" } } };
+const TURBO = { ...installed("moss_image_sft"), conditionalPurposes: { moss_dmd_unmerged_bf16: { installState: "installed" }, moss_dmd_full_fp32: { installState: "missing" }, moss_turbo4_fp32: { installState: "installed" }, moss_turbo8_bf16: { installState: "installed" }, moss_turbo8_fp32: { installState: "installed" } } };
 const BASE = installed("moss_image_base");
 const REWRITE_T2I = installed("qwen_image_2_1_pe_t2i");
 const REWRITE_I2I = installed("qwen_image_2_1_pe_i2i");
@@ -153,6 +153,46 @@ describe("MOSS Image Studio", () => {
   const restored = await f("Acceleration");
   await act(async () => setSelect(restored, "off"));
   expect((await f("Guidance")).disabled).toBe(false);
+ });
+ it("keeps eight-step selectors enabled and submits their choices at both precisions", async () => {
+  const ctx = await render();
+  await toggleAcceleration();
+  expect((await f("Sampler")).disabled).toBe(false);
+  expect((await f("Scheduler")).disabled).toBe(false);
+  expect((await f("Sampler")).value).toBe("default");
+  await click(generateButton());
+  expect(ctx.createImageJob.mock.calls.at(-1)[0].advanced).toMatchObject({steps:8,mossImage:{acceleration:"unmerged_bf16"}});
+  expect(ctx.createImageJob.mock.calls.at(-1)[0].advanced.sampler).toBeUndefined();
+  await act(async () => setSelect(await f("Sampler"), "er_sde"));
+  await act(async () => setSelect(await f("Scheduler"), "beta"));
+  expect((await f("Acceleration")).value).toBe("unmerged_bf16");
+  expect((await f("Guidance")).value).toBe("1");
+  await click(generateButton());
+  expect(ctx.createImageJob.mock.calls.at(-1)[0].advanced).toMatchObject({steps:8,sampler:"er_sde",scheduler:"beta",mossImage:{acceleration:"turbo8_bf16"}});
+  await act(async () => setInput(await f("Steps"), "6"));
+  await act(async () => setSelect(await f("Acceleration precision"), "full_fp32"));
+  expect((await f("Steps")).value).toBe("6");
+  expect((await f("Sampler")).disabled).toBe(false);
+  expect((await f("Scheduler")).value).toBe("beta");
+  await click(generateButton());
+  expect(ctx.createImageJob.mock.calls.at(-1)[0].advanced).toMatchObject({steps:6,sampler:"er_sde",scheduler:"beta",mossImage:{acceleration:"turbo8_fp32"}});
+  await act(async () => setSelect(await f("Sampler"), "default"));
+  expect((await f("Sampler")).value).toBe("default");
+  expect((await f("Steps")).value).toBe("6");
+ });
+ it("replays eight-step flow recipes and lets scheduler selection opt into Euler", async () => {
+  const recipe={mode:"text_to_image",model:TURBO.id,prompt:"a sign",loras:[],normalizedSettings:{count:1},rawAdapterSettings:{steps:7,sampler:"er_sde",scheduler:"normal",mossImage:{acceleration:"turbo8_bf16"}}};
+  const ctx=await render(baseContext({studioLaunch:{id:"eight-flow",view:"Image",recipe}}));
+  expect((await f("Sampler")).value).toBe("er_sde");
+  expect((await f("Scheduler")).value).toBe("normal");
+  expect((await f("Steps")).value).toBe("7");
+  await click(generateButton());
+  expect(ctx.createImageJob.mock.calls.at(-1)[0].advanced).toMatchObject({steps:7,sampler:"er_sde",scheduler:"normal",mossImage:{acceleration:"turbo8_bf16"}});
+  await act(async () => setSelect(await f("Sampler"), "default"));
+  await act(async () => setSelect(await f("Scheduler"), "simple"));
+  expect((await f("Sampler")).value).toBe("euler");
+  await click(generateButton());
+  expect(ctx.createImageJob.mock.calls.at(-1)[0].advanced).toMatchObject({steps:7,sampler:"euler",scheduler:"simple",mossImage:{acceleration:"turbo8_bf16"}});
  });
  it("keeps edit guidance and PAG editable and submitted after four-step turbo", async () => {
   const editable = {...TURBO, conditionalPurposes: {...TURBO.conditionalPurposes, moss_image_edit: {installState: "installed"}}};

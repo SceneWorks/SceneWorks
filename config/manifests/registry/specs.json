@@ -46425,7 +46425,9 @@
           "provider": "huggingface",
           "repo": "lodestones/MOSS-Image-SFT-8-steps-dmd",
           "requiredFor": [
-            "moss_dmd_unmerged_bf16"
+            "moss_dmd_unmerged_bf16",
+            "moss_turbo8_bf16",
+            "moss_turbo8_fp32"
           ],
           "revision": "5ff314b4c1470876b114b810146085db8a181a6e"
         },

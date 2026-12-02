@@ -4928,7 +4928,9 @@
           "provider": "huggingface",
           "repo": "lodestones/MOSS-Image-SFT-8-steps-dmd",
           "requiredFor": [
-            "moss_dmd_unmerged_bf16"
+            "moss_dmd_unmerged_bf16",
+            "moss_turbo8_bf16",
+            "moss_turbo8_fp32"
           ],
           "revision": "5ff314b4c1470876b114b810146085db8a181a6e"
         },
@@ -8589,6 +8591,90 @@
       }
     },
     {
+      "name": "MOSS SFT eight-step ER-SDE Beta at 4MP",
+      "kind": "image",
+      "model": "moss_image_sft",
+      "payload": {
+        "projectId": "p",
+        "model": "moss_image_sft",
+        "prompt": "a sign",
+        "advanced": {
+          "mossImage": {
+            "acceleration": "turbo8_bf16"
+          },
+          "sampler": "er_sde",
+          "scheduler": "beta"
+        },
+        "width": 2048,
+        "height": 2048
+      },
+      "expected": {
+        "ok": true,
+        "resolved": {
+          "projectId": "p",
+          "model": "moss_image_sft",
+          "prompt": "a sign",
+          "width": 2048,
+          "height": 2048,
+          "advanced": {
+            "sampler": "er_sde",
+            "scheduler": "beta",
+            "mossImage": {
+              "acceleration": "turbo8_bf16",
+              "max_sequence_length": 4096,
+              "uncond_skip_layers": null,
+              "slg": null,
+              "training_shift": null
+            },
+            "steps": 8,
+            "guidanceScale": 1.0
+          },
+          "count": 1
+        }
+      }
+    },
+    {
+      "name": "MOSS SFT eight-step FP32 Euler Simple",
+      "kind": "image",
+      "model": "moss_image_sft",
+      "payload": {
+        "projectId": "p",
+        "model": "moss_image_sft",
+        "prompt": "a sign",
+        "advanced": {
+          "sampler": "euler",
+          "scheduler": "simple",
+          "mossImage": {
+            "acceleration": "turbo8_fp32"
+          }
+        }
+      },
+      "expected": {
+        "ok": true,
+        "resolved": {
+          "projectId": "p",
+          "model": "moss_image_sft",
+          "prompt": "a sign",
+          "width": 1024,
+          "height": 1024,
+          "advanced": {
+            "sampler": "euler",
+            "scheduler": "simple",
+            "steps": 8,
+            "guidanceScale": 1.0,
+            "mossImage": {
+              "acceleration": "turbo8_fp32",
+              "max_sequence_length": 4096,
+              "uncond_skip_layers": null,
+              "slg": null,
+              "training_shift": null
+            }
+          },
+          "count": 1
+        }
+      }
+    },
+    {
       "name": "MOSS Base four-step refusal",
       "kind": "image",
       "model": "moss_image_base",
@@ -8606,13 +8692,13 @@
         "ok": false,
         "refusal": {
           "code": "invalid_generation_option",
-          "field": "request",
-          "detail": "MOSS-Image: 4-step turbo requires the exact SFT parent",
+          "field": "sampling",
+          "detail": "MOSS-Image: turbo flow sampling requires the exact SFT parent",
           "context": {
             "kind": "image",
             "model": "moss_image_base",
             "mode": "text_to_image",
-            "field": "request"
+            "field": "sampling"
           }
         }
       }

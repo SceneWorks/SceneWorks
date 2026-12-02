@@ -135,6 +135,8 @@ pub fn options_schema() -> Value {
         MossImageAcceleration::Dmd(MossDmdPrecision::UnmergedBf16),
         MossImageAcceleration::Dmd(MossDmdPrecision::FullFp32),
         MossImageAcceleration::Turbo4Fp32,
+        MossImageAcceleration::Turbo8Bf16,
+        MossImageAcceleration::Turbo8Fp32,
     ]
     .into_iter()
     .map(|acceleration| {
@@ -168,6 +170,8 @@ pub fn purpose(options: &MossImageOptions) -> Option<&'static str> {
     match options.acceleration {
         MossImageAcceleration::Off => None,
         MossImageAcceleration::Turbo4Fp32 => Some("moss_turbo4_fp32"),
+        MossImageAcceleration::Turbo8Bf16 => Some("moss_turbo8_bf16"),
+        MossImageAcceleration::Turbo8Fp32 => Some("moss_turbo8_fp32"),
         MossImageAcceleration::Dmd(MossDmdPrecision::UnmergedBf16) => {
             Some("moss_dmd_unmerged_bf16")
         }
@@ -521,7 +525,7 @@ mod imported_policy_tests {
             2048
         )
         .is_some());
-        for mode in ["off", "turbo4_fp32"] {
+        for mode in ["off", "turbo4_fp32", "turbo8_bf16", "turbo8_fp32"] {
             for sampler in ["euler", "er_sde"] {
                 for scheduler in [
                     "moss_training_grid",
