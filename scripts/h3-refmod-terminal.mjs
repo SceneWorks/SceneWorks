@@ -18,7 +18,8 @@
 //   state, media, renders, exports, captures — NEVER uploaded), H3RM_EVIDENCE (the uploaded JSON
 //   evidence directory), H3RM_MODEL_LIBRARY, H3RM_INFERENCE_CHECKOUT, H3RM_UPSTREAM_PYTHON,
 //   and for comfy-reference: H3RM_CAMPAIGN_DIR (the campaign's run directory) plus request.comfy =
-//   {url, workflow, python, node_dir, vae} (the operator-provisioned ComfyUI install on the runner).
+//   {url, python, node_dir, vae, refmods_dir} (the operator-provisioned ComfyUI install on the runner;
+//   the workflow it renders is tests/fixtures/h3-refmod-acceptance/comfy-reference-workflow.json).
 //
 // Personal media policy: person keys become subject_a/subject_b (plan module); the asset location is
 // read from a runner-local config and masked by the workflow; images, RefMods, renders, frames and
@@ -34,8 +35,8 @@ import path from "node:path";
 import { fileURLToPath } from "node:url";
 import { promisify } from "node:util";
 import {
-  BACKENDS, COMMUNITY, FILE_KEY, PREEXISTING_CASE_ID, captureProducer, caseDependencies, h3AdmittedSize, assertPins, preexistingRefLoraRequest, requestDigest, buildCasePlan, buildComfyPlan, faceVerdict, normalizeOptions, parseSelection,
-  receiptSkeleton, resolveCaptures, validateDispatch, validatePlan, validateSchema, verdict, verifySelection,
+  BACKENDS, COMMUNITY, FILE_KEY, PREEXISTING_CASE_ID, captureProducer, caseDependencies, h3AdmittedSize, assertPins, preexistingRefLoraRequest, requestDigest, buildCasePlan, buildComfyPlan, assertSameCampaign, comfyVerdict, faceVerdict, normalizeOptions, parseSelection,
+  receiptSkeleton, resolveCaptures, validateDispatch, validatePlan, validateSchema, verdict, verifySelection, h3FrameCount,
 } from "./h3-refmod-terminal-plan.mjs";
 import { enterMacMetalExecution, metalChildOptions } from "./lib/apple-metal-execution-lock.mjs";
 import { bindMetallib } from "./ci/memory-catalog/bind-metallib.mjs";
@@ -277,7 +278,7 @@ export async function preflight(env, deps = {}) {
   }
   if (env.H3RM_PHASE === "comfy-reference") {
     assert.ok(env.H3RM_CAMPAIGN_DIR, "comfy-reference needs campaign_run_dir: the campaign's run directory on this runner");
-    for (const key of ["url", "workflow", "python", "node_dir", "vae"]) assert.ok(inputs.request.comfy?.[key], `comfy-reference needs request.comfy.${key}`);
+    for (const key of ["url", "python", "node_dir", "vae", "refmods_dir"]) assert.ok(inputs.request.comfy?.[key], `comfy-reference needs request.comfy.${key}`);
   }
   receipt.status = "passed";
   receipt.preflight = {
@@ -902,6 +903,7 @@ export async function campaign(env, deps = {}) {
     ? JSON.parse(await readFile(path.join(work, "captures.json"), "utf8").catch(() => { throw new Error("H3RM_CAMPAIGN_DIR holds no captures.json: run the campaign on this runner first"); }))
     : { env: { requestedGpu: BACKENDS[inputs.backend].requestedGpu }, dataset: {}, asset: {}, curve: {}, renders: {}, scores: {} };
   const campaignReceipt = comfy ? JSON.parse(await readFile(path.join(work, "receipt-campaign.json"), "utf8")) : null;
+  if (comfy) assertSameCampaign(campaignReceipt, { backend: inputs.backend, selectionSha256: sha256(Buffer.from(inputs.selectionRaw)), inferenceSha: inputs.dispatch.inferenceSha, options: inputs.options });
   const record = (id) => receipt.cases.find((c) => c.id === id);
   // Every error recorded in the evidence goes through here: a thrown fs or child-process error
   // (ENOENT, "Command failed: …") carries the full path it touched, and a path in the receipt makes
@@ -1574,11 +1576,18 @@ export async function runCase(c, ctx) {
     const ours = readLatent(await readFile(path.join(work, "exchange", "sceneworks_export", `app_${cs.of.replace(/[^a-z0-9]/gi, "_")}_strip.safetensors`)));
     const [a] = inputs.selection.subjects;
     const images = inputs.selection.persons[a].creation.slice(0, 2).map((e) => path.join(inputs.assetRoot, e.file));
-    const out = path.join(work, "comfy", `${cs.id}.safetensors`);
-    await mkdir(path.dirname(out), { recursive: true });
+    // extract_mod.py's --output is a directory; it writes `<output>/<name>.safetensors`.
+    const outDir = path.join(work, "comfy"), out = path.join(outDir, `${cs.id}.safetensors`);
+    await mkdir(outDir, { recursive: true });
+    await rm(out, { force: true });
     const mode = cs.mode === "identity" ? ["--mode", "encode", "--resolution", "1024", "--max-tokens", "8192", "--concept-type", "identity"] : ["--mode", "training", "--identity", cs.mode === "refined" ? "500" : "0", "--pool", "16", "--latent-frames", "16", "--max-tokens", "5120"];
-    const args = [path.join(ctx.inputs.request.comfy.node_dir, "extract_mod.py"), ...images.flatMap((i) => ["--image", i]), "--video", captures.media.video, "--vae", ctx.inputs.request.comfy.vae, "--name", cs.id, "--output", out, ...mode];
-    const run = spawnSync(ctx.inputs.request.comfy.python, args, { encoding: "utf8", maxBuffer: 1 << 24 });
+    // The app's load-time caps are the upstream node's (240 video frames, no still shrink before the
+    // resize); the standalone extractor defaults to 60 frames and shrinks long edges over 2048.
+    const args = [path.join(ctx.inputs.request.comfy.node_dir, "extract_mod.py"), ...images.flatMap((i) => ["--image", i]), "--video", captures.media.video, "--vae", ctx.inputs.request.comfy.vae, "--name", cs.id, "--output", outDir, "--max-frames", "240", "--max-edge", "16384", ...mode];
+    // The same card as the campaign; the extractor's output names the images, so it stays in the run directory.
+    const gpu = inputs.options.cudaUuid ? { CUDA_VISIBLE_DEVICES: inputs.options.cudaUuid } : {};
+    const run = (ctx.spawnImpl ?? spawnSync)(ctx.inputs.request.comfy.python, args, { encoding: "utf8", maxBuffer: 1 << 24, env: { ...process.env, ...gpu } });
+    await writeFile(path.join(outDir, `${cs.id}.log`), `${run.stdout ?? ""}\n${run.stderr ?? ""}`);
     assert.equal(run.status, 0, `upstream extract_mod.py failed (exit ${run.status})`);
     const theirs = readLatent(await readFile(out));
     const distance = latentDistance(ours, theirs);
@@ -1594,12 +1603,21 @@ export async function runCase(c, ctx) {
     const refmods = cs.refmodFiles.map((name) => path.join(exportDir, name));
     for (const file of refmods) await stat(file).catch(() => { throw new Error(`${path.basename(file)} is missing from the campaign run directory (AT2 exports)`); });
     const body = resolveCaptures(cs.request, captures);
-    const template = JSON.parse(await readFile(ctx.inputs.request.comfy.workflow, "utf8"));
-    const frames = Math.round(body.duration * body.fps);
-    const workflow = fillComfyWorkflow(template, { REFMOD_PATH: refmods[0], REFMOD_PATHS: refmods.join(","), PROMPT: body.prompt, SEED: body.seed, STEPS: body.advanced.steps, WIDTH: body.width, HEIGHT: body.height, FRAMES: frames });
+    const template = JSON.parse(await readFile(path.join(FIXTURES, "comfy-reference-workflow.json"), "utf8"));
+    // The reference node picks RefMods by file name from its own folder, in up to eight slots.
+    // The node caches a loaded RefMod by name for the server's lifetime, so the name carries the digest.
+    const names = [];
+    for (const file of refmods) names.push(`${path.basename(file, ".safetensors")}_${(await fileSha256(file)).slice(0, 12)}`);
+    await mkdir(ctx.inputs.request.comfy.refmods_dir, { recursive: true });
+    for (const [i, file] of refmods.entries()) await copyFile(file, path.join(ctx.inputs.request.comfy.refmods_dir, `${names[i]}.safetensors`));
+    const slots = Object.fromEntries(Array.from({ length: 8 }, (_, i) => [`REFMOD_${i + 1}`, names[i] ?? "(none)"]));
+    const size = h3AdmittedSize(body), frames = h3FrameCount(body);
+    const workflow = fillComfyWorkflow(template, { ...slots, PROMPT: body.prompt, SEED: body.seed, STEPS: body.advanced.steps, WIDTH: size.width, HEIGHT: size.height, FRAMES: frames });
     const comfy = ctx.inputs.request.comfy.url.replace(/\/$/, "");
     const queued = await (await fetch(`${comfy}/prompt`, { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify({ prompt: workflow }) })).json();
-    assert.ok(queued.prompt_id, `ComfyUI refused the workflow: ${JSON.stringify(queued).slice(0, 1000)}`);
+    // ComfyUI's refusal lists every installed model and RefMod name: keep only which node failed and how.
+    const refusal = [queued.error?.type, ...Object.entries(queued.node_errors ?? {}).map(([id, n]) => `${id} ${n.class_type}: ${(n.errors ?? []).map((e) => `${e.type} ${e.extra_info?.input_name ?? ""}`.trim()).join(", ")}`)].filter(Boolean).join("; ");
+    assert.ok(queued.prompt_id, `ComfyUI refused the workflow: ${refusal.slice(0, 1000)}`);
     const history = await app.waitFor(async () => {
       const entry = (await (await fetch(`${comfy}/history/${queued.prompt_id}`)).json())[queued.prompt_id];
       // ComfyUI records a failed prompt in its history too; stop on it instead of waiting 4 h.
@@ -1615,13 +1633,12 @@ export async function runCase(c, ctx) {
     const scores = await faceScores(app, cs, { file }, { captures, work });
     const ours = campaignReceipt.cases.find((r) => r.id === cs.of)?.scores ?? captures.scores[cs.of];
     assert.ok(ours, `${cs.of} has no campaign scores to compare`);
-    const comparison = Object.fromEntries(cs.score.map((s) => [s, { sceneworks: ours[s]?.mean ?? null, reference: scores[s]?.mean ?? null }]));
-    const within = Object.values(comparison).every((v) => v.sceneworks !== null && v.reference !== null && Math.abs(v.sceneworks - v.reference) <= thresholds.comfyScoreTolerance);
-    return { of: cs.of, prompt_id: queued.prompt_id, settings: { prompt: body.prompt, seed: body.seed, steps: body.advanced.steps, width: body.width, height: body.height, frames }, output: { sha256: sha256(bytes), bytes: bytes.length }, scores, comparison, tolerance: thresholds.comfyScoreTolerance, face: { gate: "comfy", passed: within }, gate_passed: within };
+    const verdictOf = comfyVerdict(cs, ours, scores, captures.scores["at3.base.text-only"], thresholds);
+    return { of: cs.of, prompt_id: queued.prompt_id, settings: { prompt: body.prompt, seed: body.seed, steps: body.advanced.steps, ...size, frames, workflow_sha256: sha256(Buffer.from(JSON.stringify(template))) }, output: { sha256: sha256(bytes), bytes: bytes.length }, scores, face: verdictOf, gate_passed: verdictOf.passed };
   }
 }
 
-/** Fill `{{KEY}}` placeholders in an API-format ComfyUI workflow; refuse leftovers. */
+/** Fill `{{KEY}}` placeholders in an API-format ComfyUI workflow; refuse leftovers. Numbers stay strings: ComfyUI converts them. */
 export function fillComfyWorkflow(template, values) {
   let text = JSON.stringify(template);
   for (const [key, value] of Object.entries(values)) text = text.split(`{{${key}}}`).join(String(value).replace(/\\/g, "\\\\").replace(/"/g, '\\"'));
