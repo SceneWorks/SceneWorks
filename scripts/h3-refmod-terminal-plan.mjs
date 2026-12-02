@@ -143,7 +143,11 @@ export function normalizeOptions(request = {}, backend = "mlx") {
   assert.ok(request.community_license_acknowledged === undefined || typeof request.community_license_acknowledged === "boolean", "community_license_acknowledged must be a boolean");
   if (backend === "cuda") assert.match(String(request.cuda_uuid ?? ""), UUID, "request.cuda_uuid must name the card this campaign may use (nvidia-smi --query-gpu=uuid) — never the card in use for training");
   const baseline = request.preexisting_baseline ?? null;
-  if (baseline !== null) assert.match(String(baseline.sha256 ?? ""), HEX64, "request.preexisting_baseline.sha256 must be the output digest the pre-feature build produced");
+  if (baseline !== null) {
+    assert.match(String(baseline.sha256 ?? ""), HEX64, "request.preexisting_baseline.sha256 must be the output digest the pre-feature build produced");
+    // Optional: the baseline phase's request_sha256, so the campaign proves it rendered the same request.
+    if (baseline.request_sha256 !== undefined) assert.match(String(baseline.request_sha256), HEX64, "request.preexisting_baseline.request_sha256 must be the baseline.json request_sha256");
+  }
   return {
     render, lora, turbo, cudaUuid: request.cuda_uuid ?? null,
     communityLicenseAcknowledged: request.community_license_acknowledged === true,
@@ -165,6 +169,23 @@ const recipe = (name, mode) => ({
   pooled: { name, mode: "training", refineSteps: 0, conceptType: "identity" },
   refined: { name, mode: "training", refineSteps: 500, conceptType: "identity" },
 }[mode]);
+
+/**
+ * AT4's pre-existing case: the Reference checkpoint with a native held-out reference and the LoRA,
+ * no RefMods. The ONE builder for both the campaign (feature build) and the `baseline` phase (a
+ * build without RefMods), so the two render the same request with the same seed and settings.
+ */
+export const PREEXISTING_CASE_ID = "at4.preexisting-ref-lora";
+export function preexistingRefLoraRequest(opts, subject) {
+  assert.ok(opts.lora, "the pre-existing reference + LoRA case needs request.lora");
+  return video(opts, { model: REFERENCE_MODEL, mode: "reference_to_video", referenceAssetIds: [cap(`asset.${subject}.heldOut.0`)], loras: [loraRow(opts)] });
+}
+
+/** Canonical JSON (sorted keys) of an UNRESOLVED plan request: equal across builds and app instances. */
+export function requestDigest(request) {
+  const canonical = (v) => (Array.isArray(v) ? v.map(canonical) : v && typeof v === "object" ? Object.fromEntries(Object.keys(v).sort().map((k) => [k, canonical(v[k])])) : v);
+  return sha256(Buffer.from(JSON.stringify(canonical(request))));
+}
 
 /**
  * The ordered case plan for one backend. Kinds: `setup`, `create`, `lifecycle`, `render`
@@ -279,9 +300,9 @@ export function buildCasePlan(backend, selection, options) {
   add({ id: "at4.token-overflow", at: "AT4", kind: "refusal", op: "token-overflow", request: video(opts, { model: BASE_MODEL, mode: "text_to_video", refModIds: [{ id: cap("oversized.refModId"), strength: 1, options: { copies: 7 } }] }) });
   base("at4.sequential.with", { refModIds: [refmod(A)] }, { at: "AT4" });
   base("at4.sequential.without", {}, { at: "AT4", sameAs: "at3.base.text-only", face: "record" });
-  const preexisting = { id: "at4.preexisting-ref-lora", at: "AT4", kind: "render", score: [a], face: "record",
-    request: opts.lora ? video(opts, { model: REFERENCE_MODEL, mode: "reference_to_video", referenceAssetIds: [cap(`asset.${a}.heldOut.0`)], loras: [loraRow(opts)] }) : undefined,
-    baselineSha256: opts.preexistingBaseline?.sha256 };
+  const preexisting = { id: PREEXISTING_CASE_ID, at: "AT4", kind: "render", score: [a], face: "record",
+    request: opts.lora ? preexistingRefLoraRequest(opts, a) : undefined,
+    baselineSha256: opts.preexistingBaseline?.sha256, baselineRequestSha256: opts.preexistingBaseline?.request_sha256 };
   if (opts.lora && opts.preexistingBaseline) add(preexisting);
   else notRun(preexisting, opts.lora ? "request.preexisting_baseline" : "request.lora", opts.lora ? "no pre-feature output digest was given to compare against (request.preexisting_baseline)" : "no MiniMax-H3 LoRA was named (request.lora: id or file_key)");
 

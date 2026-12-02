@@ -4,8 +4,8 @@ import { mkdir, mkdtemp, readFile, readdir, rm, writeFile } from "node:fs/promis
 import { tmpdir } from "node:os";
 import path from "node:path";
 import test from "node:test";
-import { OwnedApp, assertEvidenceIsPrivate, campaign, fillComfyWorkflow, installAdapters, latentDistance, legacyFixtures, malformedFixtures, preflight, projectFile, readAssetConfig, readLatent, readLoraFile, safetensorsBytes, summarize, treeOf } from "./h3-refmod-terminal.mjs";
-import { ACCEPTANCE_TESTS, BACKENDS, DEFAULT_THRESHOLDS, assertPins, buildCasePlan, buildComfyPlan, faceVerdict, normalizeOptions, parseSelection, resolveCaptures, validateDispatch, validatePlan, verdict } from "./h3-refmod-terminal-plan.mjs";
+import { OwnedApp, assertEvidenceIsPrivate, baseline, campaign, fillComfyWorkflow, installAdapters, latentDistance, legacyFixtures, malformedFixtures, preflight, projectFile, readAssetConfig, readLatent, readLoraFile, safetensorsBytes, summarize, treeOf } from "./h3-refmod-terminal.mjs";
+import { ACCEPTANCE_TESTS, BACKENDS, DEFAULT_THRESHOLDS, PREEXISTING_CASE_ID, assertPins, preexistingRefLoraRequest, requestDigest, buildCasePlan, buildComfyPlan, faceVerdict, normalizeOptions, parseSelection, resolveCaptures, validateDispatch, validatePlan, verdict } from "./h3-refmod-terminal-plan.mjs";
 import { sha256 } from "./lib/file-sha256.mjs";
 
 const SHA = "a".repeat(40), PIN = "b".repeat(40), UUID = "GPU-e4b79931-7be6-f216-460a-f5405cfafffe";
@@ -451,4 +451,115 @@ test("a catalog adapter of another family is refused before any download or rend
   }
   const spelled = await installAdapters(new FakeApp({ catalog: [turboRow("installed", "MiniMax_H3")] }), inputs);
   assert.equal(spelled.turbo.status, "installed", "family spellings canonicalize as the product's do");
+});
+
+// ── the `baseline` phase: AT4's pre-feature digest from a build without RefMods ──────────────────
+const BASE_SHA = "c".repeat(40), BASE_PIN = "9335f21caba7139c63600a9f0fba8e69ec62c90b";
+/** A fake baseline checkout: a Cargo.lock pinning one inference commit, and no RefMod sources. */
+async function baselineCheckout({ revs = [BASE_PIN], refmods = false } = {}) {
+  const root = await mkdtemp(path.join(tmpdir(), "sw6062-baseline-src-"));
+  await writeFile(path.join(root, "Cargo.lock"), revs.map((r, i) => `[[package]]\nname = "c${i}"\nsource = "git+https://github.com/SceneWorks/inference?rev=${r}#${r}"\n`).join("\n"));
+  if (refmods) { await mkdir(path.join(root, "apps", "rust-api", "src"), { recursive: true }); await writeFile(path.join(root, "apps", "rust-api", "src", "refmods.rs"), ""); }
+  return root;
+}
+/** The fake App plus the project, upload and video routes a render takes; the clip lands in the project. */
+class FakeRenderApp extends FakeApp {
+  constructor(opts = {}) { super({ catalog: [turboRow("missing")], ...opts }); this.project = null; this.clip = Buffer.from("fake mp4 bytes"); }
+  async call(method, route, body) {
+    if (method === "POST" && route === "/api/v1/projects") {
+      this.calls.push({ method, route, body });
+      this.project = await mkdtemp(path.join(tmpdir(), "sw6062-baseline-project-"));
+      return { status: 201, value: { id: "p1", path: this.project } };
+    }
+    if (method === "POST" && route === "/api/v1/projects/p1/assets") { this.calls.push({ method, route, body }); return { status: 201, value: { id: "asset-1" } }; }
+    if (method === "GET" && route === "/api/v1/projects/p1/assets") { this.calls.push({ method, route }); return { status: 200, value: [{ id: "out-1", file: { path: "assets/out.mp4" } }] }; }
+    if (method === "POST" && route === "/api/v1/video/jobs") {
+      this.calls.push({ method, route, body });
+      const reply = this.queue("vid", structuredClone(body), ["running", "completed"], () => { this.jobs.vid.snapshot.result = { assetIds: ["out-1"] }; this.jobs.vid.snapshot.backend = "mlx"; this.written = mkdir(path.join(this.project, "assets"), { recursive: true }).then(() => writeFile(path.join(this.project, "assets", "out.mp4"), this.clip)); });
+      return reply;
+    }
+    return super.call(method, route, body);
+  }
+  async waitJob(id, options) { const job = await OwnedApp.prototype.waitJob.call(this, id, options); await this.written; return job; }
+}
+async function baselineEnv(s, over = {}) {
+  const evidence = await mkdtemp(path.join(tmpdir(), "sw6062-evidence-"));
+  const work = await mkdtemp(path.join(tmpdir(), "sw6062-baseline-work-"));
+  const root = await baselineCheckout(over.checkout);
+  const request = { lora: { file_key: LORA_KEY, strength: 0.8 }, turbo: { id: TURBO, steps: 4 }, ...(over.request ?? {}) };
+  const env = { H3RM_BACKEND: "mlx", H3RM_SCENEWORKS_SHA: SHA, H3RM_INFERENCE_SHA: PIN, H3RM_EXPECTED_RUNNER: "any", H3RM_ASSET_CONFIG: s.config, H3RM_EVIDENCE: evidence, H3RM_WORK: work, H3RM_MODEL_LIBRARY: work, H3RM_SKIP_PIN_CHECK: "1", H3RM_BASELINE_ROOT: root, H3RM_BASELINE_SCENEWORKS_SHA: BASE_SHA, H3RM_REQUEST: JSON.stringify(request), ...(over.env ?? {}) };
+  return { env, evidence, work, root, request, cleanup: () => Promise.all([evidence, work, root].map((d) => rm(d, { recursive: true, force: true }))) };
+}
+const tools = { spawnSync: () => ({ status: 0, stdout: "ffmpeg version test\n" }) };
+
+test("baseline: builds the baseline checkout, imports the LoRA, renders only AT4's request and records its digest", async () => {
+  const s = await loraSetup();
+  const b = await baselineEnv(s);
+  let app, constructedWith;
+  const App = class extends FakeRenderApp { constructor(args) { super(); app = this; constructedWith = args; } };
+  const out = await baseline({ ...b.env, RUNNER_NAME: undefined }, { App, ...tools });
+  assert.equal(out.status, "passed", out.error);
+  assert.equal(constructedWith.root, path.resolve(b.root), "the app is built from the baseline checkout, not the feature's");
+  assert.equal(constructedWith.work, b.work);
+  const opts = normalizeOptions(b.request, "mlx");
+  const planned = buildCasePlan("mlx", parseSelection(JSON.parse(await readFile(path.join(s.root, "selection.json"), "utf8"))), opts).cases.find((c) => c.id === PREEXISTING_CASE_ID);
+  assert.deepEqual(planned.request, preexistingRefLoraRequest(opts, "subject_a"), "the campaign's AT4 request comes from the same builder");
+  assert.deepEqual({ case_id: out.case_id, baseline_sceneworks_sha: out.baseline_sceneworks_sha, inference_sha: out.inference_sha, backend: out.backend, request_sha256: out.request_sha256, output_sha256: out.output_sha256 },
+    { case_id: PREEXISTING_CASE_ID, baseline_sceneworks_sha: BASE_SHA, inference_sha: BASE_PIN, backend: "mlx", request_sha256: requestDigest(planned.request), output_sha256: sha256(app.clip) });
+  const video = app.calls.filter((c) => c.route === "/api/v1/video/jobs");
+  assert.equal(video.length, 1, "exactly one render: AT4's");
+  assert.deepEqual({ model: video[0].body.model, mode: video[0].body.mode, seed: video[0].body.seed, steps: video[0].body.advanced.steps, refs: video[0].body.referenceAssetIds, loras: video[0].body.loras, refModIds: video[0].body.refModIds },
+    { model: "minimax_h3_ref", mode: "reference_to_video", seed: 6062, steps: 30, refs: ["asset-1"], loras: [{ id: "minimax_h3_sw6062_celshading", strength: 0.8 }], refModIds: undefined });
+  assert.equal(app.calls.filter((c) => c.route === "/api/v1/projects/p1/assets" && c.method === "POST").length, 1, "only the one held-out image is uploaded");
+  assert.ok(!app.calls.some((c) => c.route.endsWith("/download")), "the turbo adapter is not part of the baseline");
+  assert.deepEqual((await readdir(b.evidence)).sort(), ["baseline.json", "preflight.json"]);
+  const text = await readFile(path.join(b.evidence, "baseline.json"), "utf8");
+  for (const secret of [s.file, s.dir, s.root, ...REAL_KEYS, b.root]) assert.ok(!text.includes(secret), "baseline.json carries no private value or checkout location");
+  // The operator feeds both digests to the campaign; the plan carries them to the AT4 render.
+  const fed = buildCasePlan("mlx", parseSelection(JSON.parse(await readFile(path.join(s.root, "selection.json"), "utf8"))), normalizeOptions({ ...b.request, preexisting_baseline: { sha256: out.output_sha256, request_sha256: out.request_sha256 } }, "mlx")).cases.find((c) => c.id === PREEXISTING_CASE_ID);
+  assert.deepEqual({ required: fed.required, baselineSha256: fed.baselineSha256, baselineRequestSha256: fed.baselineRequestSha256, digest: requestDigest(fed.request) }, { required: true, baselineSha256: out.output_sha256, baselineRequestSha256: out.request_sha256, digest: out.request_sha256 });
+  await rm(app.project, { recursive: true });
+  await Promise.all([b.cleanup(), s.cleanup()]);
+});
+
+test("baseline refuses a checkout with RefMods, an ambiguous pin, reused state, a missing LoRA or the feature commit", async () => {
+  const s = await loraSetup();
+  const cases = [
+    [{ checkout: { refmods: true } }, /already contains RefMods/],
+    [{ checkout: { revs: [BASE_PIN, PIN] } }, /pin exactly one inference commit, found 2/],
+    [{ request: { lora: null } }, /needs request.lora/],
+    [{ env: { H3RM_BASELINE_SCENEWORKS_SHA: SHA } }, /must not be the feature commit/],
+    [{ env: { H3RM_BASELINE_SCENEWORKS_SHA: "main" } }, /40-hex SceneWorks commit without RefMods/],
+  ];
+  for (const [over, expected] of cases) {
+    const b = await baselineEnv(s, over);
+    let built = false;
+    const App = class extends FakeRenderApp { async build() { built = true; return {}; } };
+    await assert.rejects(baseline(b.env, { App, ...tools }), expected);
+    assert.equal(built, false, `${expected}: refused before any build`);
+    await b.cleanup();
+  }
+  const b = await baselineEnv(s);
+  await mkdir(path.join(b.work, "app-state"));
+  await assert.rejects(baseline(b.env, { App: FakeRenderApp, ...tools }), /fresh run directory; app-state is already there/);
+  await b.cleanup();
+  const failing = await baselineEnv(s);
+  const Refused = class extends FakeRenderApp { constructor() { super({ importReply: { status: 400, value: { detail: "Unsupported MiniMax-H3 adapter namespace or layout" } } }); } };
+  const out = await baseline(failing.env, { App: Refused, ...tools });
+  assert.equal(out.status, "failed");
+  assert.match(out.error, /refused the import as a minimax-h3 LoRA/);
+  assert.equal(out.output_sha256, undefined, "no digest without a render");
+  assert.ok(JSON.parse(await readFile(path.join(failing.evidence, "baseline.json"), "utf8")).error, "the failure is in the evidence");
+  await Promise.all([failing.cleanup(), s.cleanup()]);
+});
+
+test("the AT4 request digest ignores key order and app-local ids, and changes with any setting", () => {
+  const opts = normalizeOptions({ lora: { file_key: LORA_KEY } }, "mlx");
+  const request = preexistingRefLoraRequest(opts, "subject_a");
+  const reordered = Object.fromEntries(Object.entries(request).reverse());
+  assert.equal(requestDigest(reordered), requestDigest(request));
+  assert.notEqual(requestDigest(preexistingRefLoraRequest(normalizeOptions({ lora: { file_key: LORA_KEY }, render: { seed: 7 } }, "mlx"), "subject_a")), requestDigest(request));
+  assert.notEqual(requestDigest(preexistingRefLoraRequest(normalizeOptions({ lora: { file_key: LORA_KEY, strength: 0.5 } }, "mlx"), "subject_a")), requestDigest(request));
+  assert.deepEqual(request.loras, [{ id: { $cap: "adapters.lora.id" }, strength: 1 }], "the LoRA is a capture, so the digest never holds an app's id");
+  assert.throws(() => normalizeOptions({ preexisting_baseline: { sha256: "c".repeat(64), request_sha256: "nope" } }), /request_sha256 must be the baseline.json request_sha256/);
 });
