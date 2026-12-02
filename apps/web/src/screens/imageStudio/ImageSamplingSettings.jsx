@@ -158,7 +158,7 @@ export function ImageSamplingSettings({
         schedulerOptions={schedulerOptions}
         onSamplerChange={setSampler}
         onSchedulerChange={setScheduler}
-        disabled={mossDmd || mossEdit}
+        disabled={(mossDmd && mossImage.acceleration !== "turbo4_fp32") || mossEdit}
       />
       <label>
         Width override
