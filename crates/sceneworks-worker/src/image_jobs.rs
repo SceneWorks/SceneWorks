@@ -2917,6 +2917,10 @@ pub(crate) fn write_image_asset(
 ) -> WorkerResult<JsonObject> {
     let seed = seed.into();
     let request = &plan.request;
+    // The lanes build `raw_settings` from the resolved provider options, which carry no Studio-only
+    // key. Add the authored context here, at the one funnel every lane passes through, so a replay
+    // restores the style, the pre-style prompt and the inactive MOSS controls.
+    sceneworks_core::options::record_authored_context(&request.advanced, &mut raw_settings);
     // The three checkpoint facts (sc-21484, epic 11037), stamped here because EVERY generated image
     // asset funnels through this one function — so the source codec a checkpoint stores, the host's
     // native-execution capability, and what the load actually materialized reach the receipt from

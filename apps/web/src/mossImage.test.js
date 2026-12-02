@@ -1,6 +1,7 @@
 import { describe, expect, it } from "vitest";
 import { buildImageJobRequest } from "./imageJobRequest.js";
 import { mossAccelerationAvailable, mossDefaults, mossWireOptions, mossComponentState, mossSeededRecipeReplay } from "./mossImage.js";
+import { recipeToStudioPatch } from "./screens/imageStudio/recipeToStudioPatch.js";
 import candidate from "./testUtils/catalogBaseline/candidate-catalog.json";
 const state = (more = {}) => ({ model: "moss_image_sft", mode: "text_to_image", promptToSend: '日本語 <tag> {"items": [{"yxyx": [0,0,1,1]}]}', resolution: "1024x1024", width: 1024, height: 1024, count: 2, seed: "42", posePayload: [], referenceAssetIds: [], loras: [], sampler: "default", scheduler: "default", schedulerShift: 5, supportsSchedulerShift: true, guidanceOverride: 3, stepsOverride: 50, guidanceMethod: "cfg", negativePrompt: "", flashAttn: true, ...more });
 // SW-7032: the 8-step control is offered by the served catalog fact (the package the checkbox selects
@@ -56,6 +57,18 @@ describe("MOSS product transport", () => {
   expect(replay).toMatchObject({replaySeed:102,recipe:{prompt:"dog",normalizedSettings:{count:1},rawAdapterSettings:{}}});
   expect(recipe.rawAdapterSettings.promptBatch).toEqual(["cat","dog"]);
   expect(mossSeededRecipeReplay({recipe},recipe,null)).toEqual({recipe,replaySeed:null});
+ });
+ it("replays only a later image of an appearance-composed batch when its base seed was not saved", () => {
+  const rawAdapterSettings={promptBatch:["cat, noir","dog, noir"],styleId:"paint",stylePrompt:"cat",appearance:{looks:["noir"]},
+   appearancePrompt:"cat",appearanceNegativePrompt:"blur",appearancePromptBatch:["cat","dog"]};
+  const recipe={model:"moss_image_sft",mode:"text_to_image",prompt:"dog, noir",negativePrompt:"blur, color",seed:102,normalizedSettings:{count:2},rawAdapterSettings};
+  const before=structuredClone(recipe);
+  const replay=mossSeededRecipeReplay({recipe},recipe,102);
+  const {values,flags}=recipeToStudioPatch({id:"launch",view:"Image",...replay},{model:"moss_image_sft",recipeMode:(item)=>item.mode});
+  expect(values).toMatchObject({prompt:"dog, noir",negativePrompt:"blur, color",seed:"102",count:1,batchMode:false,styleId:null});
+  expect(values).not.toHaveProperty("batchPromptsText");
+  expect(flags.clearGeneralStack).toBe(true);
+  expect(recipe).toEqual(before);
  });
  it("keeps the batch base seed for a finetune using its selected base policy", () => {
   const recipe={model:"serenity",prompt:"second row",seed:10,normalizedSettings:{count:2},rawAdapterSettings:{promptBatch:["first row","second row"]}};
