@@ -43,6 +43,20 @@ pub(crate) struct RefModCreateJob {
     pub spec: RefModSourcesSpec,
     pub recipe: RefModRecipe,
     pub vae: RefModVaeIdentity,
+    /// Whether the job's model sources were frozen and verified by its portable binding
+    /// ([`portable_sources_frozen`]).
+    pub frozen_sources: bool,
+}
+
+/// Whether the source guard bound this dispatch payload's model sources: it stamps
+/// `advanced.__portableFrozenSources` on a bound job's private payload only, after stripping any
+/// submitted copy, so a payload that never passed a binding cannot claim it.
+pub(crate) fn portable_sources_frozen(payload: &JsonObject) -> bool {
+    payload
+        .get("advanced")
+        .and_then(|advanced| advanced.get("__portableFrozenSources"))
+        .and_then(Value::as_bool)
+        == Some(true)
 }
 
 pub(crate) fn parse_ref_mod_create_job(job: &JobSnapshot) -> WorkerResult<RefModCreateJob> {
@@ -86,6 +100,7 @@ pub(crate) fn parse_ref_mod_create_job(job: &JobSnapshot) -> WorkerResult<RefMod
         spec,
         recipe,
         vae,
+        frozen_sources: portable_sources_frozen(payload),
     })
 }
 
@@ -188,6 +203,87 @@ pub(crate) struct PreparedRefMod {
     pub skipped: Vec<sceneworks_core::refmod::RefModSkippedEntry>,
 }
 
+/// The snapshot root holding the job's H3 video VAE. A bound job opens exactly the VAE its source
+/// guard verified, and is refused when the guard verified none for this identity — whether the
+/// payload names another VAE or the binding froze the VAE in a form that hands off no verified
+/// revision path. Only a job dispatched without a binding reads the pinned library snapshot.
+fn refmod_vae_snapshot_dir(
+    settings: &Settings,
+    request_job: &RefModCreateJob,
+) -> WorkerResult<Option<std::path::PathBuf>> {
+    let vae = &request_job.vae;
+    if let Some(path) = settings.verified_revision_source(
+        sceneworks_core::refmod::REFMOD_MODEL_ID,
+        &vae.repo,
+        &vae.revision,
+    ) {
+        return Ok(Some(path.to_path_buf()));
+    }
+    if request_job.frozen_sources {
+        return Err(WorkerError::InvalidPayload(format!(
+            "The RefMod's H3 video VAE ({}@{}) is not a source this job's model binding verified.",
+            vae.repo, vae.revision
+        )));
+    }
+    Ok(crate::model_jobs::huggingface_pinned_snapshot_dir(
+        &settings.data_dir,
+        &vae.repo,
+        &vae.revision,
+    ))
+}
+
+/// The H3 video VAE root a claimed RefMod creation (single or batch) opens: this worker's route of
+/// the job's portable `binding`, judged by the pre-loader source guard `run_utility_job` runs before
+/// dispatch, then resolved exactly as [`prepare_ref_mod_request`] resolves it. No model is loaded.
+#[cfg(all(feature = "test-support", native_lane))]
+pub(crate) fn guarded_ref_mod_vae_root(
+    settings: &Settings,
+    job: &JobSnapshot,
+    binding: &sceneworks_core::model_artifacts::portable_binding::PortableJobBinding,
+) -> WorkerResult<std::path::PathBuf> {
+    let invalid = |detail: String| WorkerError::InvalidPayload(detail);
+    let key = format!(
+        "{}:{}",
+        crate::portable_runtime_backend(settings),
+        std::env::consts::OS
+    );
+    let route = binding
+        .routes
+        .get(&key)
+        .ok_or_else(|| invalid(format!("the job's binding has no {key} route")))?;
+    let guard = match crate::utility_dispatch::begin_source_guard_before_fetch_cancelable(
+        &job.job_type,
+        &job.payload,
+        settings,
+        Some(route),
+        None,
+    )? {
+        crate::utility_dispatch::SourceGuardBeforeFetch::Ready(guard) => guard,
+        crate::utility_dispatch::SourceGuardBeforeFetch::Missing(missing) => {
+            return Err(invalid(format!(
+                "the guard found frozen sources missing: {:?}",
+                missing.keys().collect::<Vec<_>>()
+            )));
+        }
+    };
+    let (dispatch_job, dispatch_settings) =
+        crate::utility_dispatch::guarded_dispatch(job, settings, &guard);
+    let request_job = match dispatch_job.job_type {
+        sceneworks_core::contracts::JobType::RefModBatchCreate => {
+            let batch = crate::refmod_batch_jobs::parse_ref_mod_batch_job(&dispatch_job)?;
+            let item = batch
+                .items
+                .first()
+                .ok_or_else(|| invalid("the RefMod batch has no item".to_owned()))?;
+            batch.item_job(item)
+        }
+        _ => parse_ref_mod_create_job(&dispatch_job)?,
+    };
+    let snapshot = refmod_vae_snapshot_dir(&dispatch_settings, &request_job)?;
+    crate::refmod_engine::refmod_vae_root_for(&request_job.vae, snapshot.as_deref())
+        .map_err(|error| invalid(error.to_string()))
+}
+
 /// The fully resolved extraction request: the API's resolve → probe → plan, with every video's
 /// frame count counted exactly (so the planned frame indices are the frames that are decoded), then
 /// fingerprints. The plan refuses an out-of-bound source before anything is decoded; a cancel
@@ -255,11 +351,7 @@ pub(crate) async fn prepare_ref_mod_request(
             recipe: request_job.recipe.clone(),
             plan,
             vae: request_job.vae.clone(),
-            vae_snapshot_dir: crate::model_jobs::huggingface_pinned_snapshot_dir(
-                &settings.data_dir,
-                &request_job.vae.repo,
-                &request_job.vae.revision,
-            ),
+            vae_snapshot_dir: refmod_vae_snapshot_dir(settings, request_job)?,
             backend: backend.to_owned(),
             // Stamped once the media is decoded (`ref_mod_provenance`).
             provenance: Value::Null,

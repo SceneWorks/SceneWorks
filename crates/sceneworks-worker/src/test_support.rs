@@ -29,6 +29,17 @@ pub fn minimax_h3_ref_mod_engine_parts(
     let request = sceneworks_core::video_request::VideoRequest::from_payload(payload);
     crate::video_jobs::minimax_h3_ref_mod_engine_parts(data_dir, project_path, &request)
 }
+/// SW-6062: the H3 video VAE root a claimed `ref_mod_create` / `ref_mod_batch_create` job opens
+/// after this worker's pre-loader source guard has judged its route of the job's portable binding —
+/// the guard `run_utility_job` runs before dispatch. Lets API tests prove that what admission froze
+/// for a RefMod creation is what the worker accepts and loads, with no model and no claim loop.
+pub fn ref_mod_guarded_vae_root(
+    settings: &Settings,
+    job: &JobSnapshot,
+    binding: &sceneworks_core::model_artifacts::portable_binding::PortableJobBinding,
+) -> WorkerResult<std::path::PathBuf> {
+    crate::refmod_jobs::guarded_ref_mod_vae_root(settings, job, binding)
+}
 pub use gen_core_moss_image;
 pub use gen_core_telemetry::host_process_rss_bytes;
 pub use gen_core_testkit::moss_training_probe::{EvaluationManifest, TrainingProbe};

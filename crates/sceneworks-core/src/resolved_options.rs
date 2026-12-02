@@ -522,6 +522,7 @@ impl RouteOptionFacts {
             crate::model_artifacts::artifact_selection::PortableArtifactOptions {
                 conv_rot: self.conv_rot_selected(),
                 yue2_decoder,
+                component: None,
             },
         )
     }

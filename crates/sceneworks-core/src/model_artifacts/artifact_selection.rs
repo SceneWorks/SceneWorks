@@ -813,6 +813,7 @@ pub fn selected_portable_model_artifact_closure(
         } else {
             None
         },
+        component: None,
     };
     selected_portable_model_artifact_closure_resolved(
         model,
@@ -830,6 +831,67 @@ pub fn selected_portable_model_artifact_closure(
 pub struct PortableArtifactOptions {
     pub conv_rot: bool,
     pub yue2_decoder: Option<String>,
+    /// The one catalog component (`componentId`) the job opens from this carrier, set by
+    /// [`Self::for_job`]. `None` selects the carrier's runtime tier closure.
+    pub component: Option<String>,
+}
+
+impl PortableArtifactOptions {
+    /// Narrow the selection to the component `job_type` opens from catalog model `model_id`
+    /// ([`job_component_scope`]). The API's admission and the worker's guard both apply it, so
+    /// they freeze and verify the same closure.
+    pub fn for_job(mut self, job_type: &crate::contracts::JobType, model_id: Option<&str>) -> Self {
+        self.component = model_id
+            .and_then(|model_id| job_component_scope(job_type, model_id))
+            .map(str::to_owned);
+        self
+    }
+}
+
+/// The one catalog component a job opens from its model carrier, when that is not the carrier's
+/// runtime tier. RefMod creation (single or batch) encodes with the MiniMax-H3 video VAE alone: it
+/// loads neither the DiT nor the text encoder (SW-6062 E2), so it binds only that component.
+pub fn job_component_scope(
+    job_type: &crate::contracts::JobType,
+    model_id: &str,
+) -> Option<&'static str> {
+    use crate::contracts::JobType;
+    (matches!(job_type, JobType::RefModCreate | JobType::RefModBatchCreate)
+        && model_id == crate::refmod::REFMOD_MODEL_ID)
+        .then_some(crate::refmod::REFMOD_VAE_COMPONENT_ID)
+}
+
+/// The closure of a job that opens one component of a carrier ([`job_component_scope`]): that
+/// component's row for `platform`, alone and as the closure's primary. Its pinned repository,
+/// revision and file selectors are the catalog's own; only its role changes, because it is the
+/// only source the job loads.
+fn component_artifact_closure(
+    model: &Value,
+    platform: &str,
+    component: &str,
+) -> Result<Value, String> {
+    let mut selected = model.clone();
+    retain_downloads_for_os(&mut selected, platform);
+    let mut rows = selected
+        .get("downloads")
+        .and_then(Value::as_array)
+        .into_iter()
+        .flatten()
+        .filter(|row| row.get("componentId").and_then(Value::as_str) == Some(component))
+        .filter(|row| is_supported_model_download(row))
+        .cloned();
+    let (Some(mut row), None) = (rows.next(), rows.next()) else {
+        return Err(format!(
+            "the catalog declares no single {component} component for {platform}"
+        ));
+    };
+    if let Some(fields) = row.as_object_mut() {
+        fields.remove("coRequisite");
+    }
+    if let Some(object) = selected.as_object_mut() {
+        object.insert("downloads".to_owned(), Value::Array(vec![row]));
+    }
+    Ok(selected)
 }
 
 /// A Krea 2 Turbo transformer-only tier (INT8-ConvRot, W4A8) together with the pinned dense
@@ -890,6 +952,9 @@ pub fn selected_portable_model_artifact_closure_resolved(
     payload: &Map<String, Value>,
     options: &PortableArtifactOptions,
 ) -> Result<Value, String> {
+    if let Some(component) = options.component.as_deref() {
+        return component_artifact_closure(model, platform, component);
+    }
     let model_id = model.get("id").and_then(Value::as_str);
     if model_id == payload.get("model").and_then(Value::as_str)
         && crate::portable_sources::krea_convrot_requested_resolved(
@@ -2551,6 +2616,65 @@ mod tests {
             invalid.as_object().unwrap(),
         )
         .is_err());
+    }
+
+    /// SW-6062: RefMod creation (single and batch) opens the H3 video VAE alone, so on every
+    /// platform its closure is that one catalog row, as the primary; other jobs keep the tier.
+    #[test]
+    fn ref_mod_creation_selects_the_h3_video_vae_alone() {
+        use crate::contracts::JobType;
+        let manifest = crate::builtin_manifests::builtin_manifest("builtin.models.jsonc").unwrap();
+        let entry = manifest["models"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .find(|model| model["id"] == crate::refmod::REFMOD_MODEL_ID)
+            .unwrap();
+        let vae = crate::refmod::refmod_vae_identity_from_manifest_entry(entry).unwrap();
+        let payload = json!({"model": crate::refmod::REFMOD_MODEL_ID});
+        for job_type in [JobType::RefModCreate, JobType::RefModBatchCreate] {
+            for (backend, platform) in
+                [("mlx", "macos"), ("candle", "linux"), ("candle", "windows")]
+            {
+                let options = PortableArtifactOptions::default()
+                    .for_job(&job_type, Some(crate::refmod::REFMOD_MODEL_ID));
+                let selected = selected_portable_model_artifact_closure_resolved(
+                    entry,
+                    backend,
+                    platform,
+                    Some("q4"),
+                    payload.as_object().unwrap(),
+                    &options,
+                )
+                .unwrap();
+                let rows = selected["downloads"].as_array().unwrap();
+                assert_eq!(rows.len(), 1, "{platform}: {rows:?}");
+                assert_eq!(rows[0]["componentId"], "video_vae", "{platform}");
+                assert_eq!(rows[0]["repo"], vae.repo.as_str(), "{platform}");
+                assert_eq!(rows[0]["revision"], vae.revision.as_str(), "{platform}");
+                assert_eq!(rows[0]["files"], json!(["vae/*"]), "{platform}");
+                assert!(
+                    !is_co_requisite_download(&rows[0]),
+                    "{platform}: the primary"
+                );
+            }
+        }
+        // Another job on the same entry keeps its runtime tier closure.
+        let options = PortableArtifactOptions::default().for_job(
+            &JobType::VideoGenerate,
+            Some(crate::refmod::REFMOD_MODEL_ID),
+        );
+        assert_eq!(options.component, None);
+        let selected = selected_portable_model_artifact_closure_resolved(
+            entry,
+            "candle",
+            "linux",
+            Some("q4"),
+            payload.as_object().unwrap(),
+            &options,
+        )
+        .unwrap();
+        assert!(selected["downloads"].as_array().unwrap().len() > 1);
     }
 
     #[test]

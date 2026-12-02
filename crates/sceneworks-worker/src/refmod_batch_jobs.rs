@@ -66,11 +66,13 @@ pub(crate) struct RefModBatchJob {
     pub mask: Option<RefModMaskSpec>,
     pub load: RefModFolderOptions,
     pub vae: RefModVaeIdentity,
+    /// Whether the job's model sources were frozen by its portable binding.
+    pub frozen_sources: bool,
 }
 
 impl RefModBatchJob {
     /// The single-creation request one item runs.
-    fn item_job(&self, item: &RefModBatchItem) -> RefModCreateJob {
+    pub(crate) fn item_job(&self, item: &RefModBatchItem) -> RefModCreateJob {
         RefModCreateJob {
             project_id: self.project_id.clone(),
             ref_mod_id: item.ref_mod_id.clone(),
@@ -83,6 +85,7 @@ impl RefModBatchJob {
             },
             recipe: item.recipe.clone(),
             vae: self.vae.clone(),
+            frozen_sources: self.frozen_sources,
         }
     }
 }
@@ -122,6 +125,7 @@ pub(crate) fn parse_ref_mod_batch_job(job: &JobSnapshot) -> WorkerResult<RefModB
         mask,
         load,
         vae,
+        frozen_sources: crate::refmod_jobs::portable_sources_frozen(payload),
     })
 }
 
