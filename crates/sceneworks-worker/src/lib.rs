@@ -1240,7 +1240,53 @@ fn latch_shutdown(latch: &tokio::sync::watch::Sender<bool>) {
 /// its whole shutdown grace for loops that were never told to stop. The embedding process calls
 /// this the moment its own shutdown begins. Idempotent.
 pub fn request_shutdown() {
-    latch_shutdown(shutdown_latch());
+    record_shutdown_source(shutdown_latch(), ShutdownSource::InProcessRequest);
+}
+
+/// What asked this process's worker loops to stop. Logged once, at info level, before the loops
+/// wind down and send their `offline` heartbeat — a worker that stopped on, say, an unexpected
+/// stdin EOF used to exit 0 with no line saying why.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum ShutdownSource {
+    /// Ctrl-C (SIGINT on unix, the console control handler on Windows).
+    CtrlC,
+    /// SIGTERM (unix).
+    Terminate,
+    /// A supervised Windows child's stdin reached EOF: its parent closed (or never held) the pipe.
+    #[cfg_attr(unix, allow(dead_code))]
+    ParentStdinClosed,
+    /// The embedding process called [`request_shutdown`].
+    InProcessRequest,
+}
+
+impl ShutdownSource {
+    fn as_str(self) -> &'static str {
+        match self {
+            Self::CtrlC => "ctrl_c",
+            Self::Terminate => "sigterm",
+            Self::ParentStdinClosed => "parent_stdin_closed",
+            Self::InProcessRequest => "in_process_request",
+        }
+    }
+}
+
+/// Latch shutdown on behalf of `source`, logging the source the first time the latch is set.
+/// Returns whether this call was the one that latched it.
+fn record_shutdown_source(
+    latch: &tokio::sync::watch::Sender<bool>,
+    source: ShutdownSource,
+) -> bool {
+    let first = !*latch.borrow();
+    if first {
+        tracing::info!(
+            event = "worker_shutdown_requested",
+            source = source.as_str(),
+            "SceneWorks worker: shutdown requested ({}); stopping worker loops",
+            source.as_str()
+        );
+    }
+    latch_shutdown(latch);
+    first
 }
 
 /// Whether [`request_shutdown`] (or a process shutdown signal) has latched shutdown.
@@ -1253,8 +1299,8 @@ async fn shutdown_signal() {
     WATCHER.get_or_init(|| {
         let latch = shutdown_latch().clone();
         crate::load_progress::spawn(async move {
-            wait_for_process_shutdown_source().await;
-            latch_shutdown(&latch);
+            let source = wait_for_process_shutdown_source().await;
+            record_shutdown_source(&latch, source);
         });
     });
     let mut receiver = shutdown_latch().subscribe();
@@ -1272,18 +1318,19 @@ async fn wait_for_shutdown_latch(receiver: &mut tokio::sync::watch::Receiver<boo
     }
 }
 
-async fn wait_for_process_shutdown_source() {
+async fn wait_for_process_shutdown_source() -> ShutdownSource {
     #[cfg(unix)]
     {
         match tokio::signal::unix::signal(tokio::signal::unix::SignalKind::terminate()) {
             Ok(mut term) => {
                 tokio::select! {
-                    _ = tokio::signal::ctrl_c() => {}
-                    _ = term.recv() => {}
+                    _ = tokio::signal::ctrl_c() => ShutdownSource::CtrlC,
+                    _ = term.recv() => ShutdownSource::Terminate,
                 }
             }
             Err(_) => {
                 let _ = tokio::signal::ctrl_c().await;
+                ShutdownSource::CtrlC
             }
         }
     }
@@ -1300,11 +1347,12 @@ async fn wait_for_process_shutdown_source() {
         // workers via the `SCENEWORKS_WORKER_CHILD` marker the supervisor sets.
         if sceneworks_core::env_util::env_flag("SCENEWORKS_WORKER_CHILD", false) {
             tokio::select! {
-                _ = tokio::signal::ctrl_c() => {}
-                _ = wait_for_parent_stdin_close() => {}
+                _ = tokio::signal::ctrl_c() => ShutdownSource::CtrlC,
+                _ = wait_for_parent_stdin_close() => ShutdownSource::ParentStdinClosed,
             }
         } else {
             let _ = tokio::signal::ctrl_c().await;
+            ShutdownSource::CtrlC
         }
     }
 }

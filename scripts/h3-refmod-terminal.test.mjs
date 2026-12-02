@@ -1,10 +1,11 @@
 // SW-6062: the H3 RefMod terminal harness without a model, an app or personal images.
 import assert from "node:assert/strict";
+import { EventEmitter } from "node:events";
 import { mkdir, mkdtemp, readFile, readdir, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import path from "node:path";
 import test from "node:test";
-import { BASELINE_RENDERS, EVIDENCE_REFUSED, OwnedApp, assertEvidenceIsPrivate, baseline, baselineCheckout as baselineCheckoutOf, campaign, lockedInferenceRev, clipDelta, enforceEvidencePrivacy, judgePreexisting, privateValues, fillComfyWorkflow, installAdapters, latentDistance, legacyFixtures, malformedFixtures, preflight, projectFile, readAssetConfig, readLatent, readLoraFile, safetensorsBytes, summarize, treeOf } from "./h3-refmod-terminal.mjs";
+import { BASELINE_RENDERS, EVIDENCE_REFUSED, OwnedApp, stripPaths, assertEvidenceIsPrivate, baseline, baselineCheckout as baselineCheckoutOf, campaign, lockedInferenceRev, clipDelta, enforceEvidencePrivacy, judgePreexisting, privateValues, fillComfyWorkflow, installAdapters, latentDistance, legacyFixtures, malformedFixtures, preflight, projectFile, readAssetConfig, readLatent, readLoraFile, safetensorsBytes, summarize, treeOf } from "./h3-refmod-terminal.mjs";
 import { ACCEPTANCE_TESTS, BACKENDS, DEFAULT_THRESHOLDS, PREEXISTING_CASE_ID, assertPins, preexistingRefLoraRequest, requestDigest, buildCasePlan, buildComfyPlan, faceVerdict, normalizeOptions, parseSelection, resolveCaptures, validateDispatch, validatePlan, verdict } from "./h3-refmod-terminal-plan.mjs";
 import { sha256 } from "./lib/file-sha256.mjs";
 
@@ -699,7 +700,8 @@ test("OwnedApp builds, copies config and spawns from its root, and refuses a bus
   dead = true; spawned.length = 1;
   const stale = new Probed({ backend: "cuda", work, modelLibrary: work, env: {}, root, spawnImpl, portInUse: async () => false });
   stale.binary = binary;
-  await assert.rejects(stale.start(), /the spawned API exited \(1\) although port 17962 answered: another process owns it/);
+  // The API died while a stale listener answered: the readiness wait (or the post-readiness check) says so.
+  await assert.rejects(stale.start(), /API readiness: the api process exited \(code 1\)|the spawned API exited \(1\) although port 17962 answered/);
   await Promise.all([rm(root, { recursive: true }), rm(work, { recursive: true })]);
 });
 
@@ -873,4 +875,90 @@ test("the baseline checkout is found beside the driver's checkout without any en
   const defaulted = await baselineCheckoutOf({}, {}).catch((e) => e);
   assert.ok(defaulted instanceof Error ? /\.\.\/baseline/.test(defaulted.message) : defaulted === path.resolve(new URL("..", import.meta.url).pathname, "..", "baseline"), "the default is ../baseline beside this checkout");
   await rm(checkout, { recursive: true });
+});
+
+// ── the owned app's processes: the worker's held stdin, and waits that see a dead process ────
+/** A spawned child as Node gives it: exit code/signal, an `exit` event, and (when piped) a stdin. */
+function fakeChild({ piped, onStdinEnd } = {}) {
+  const child = new EventEmitter();
+  Object.assign(child, { pid: 4242, exitCode: null, signalCode: null, exit(code) { if (child.exitCode !== null) return; child.exitCode = code; child.emit("exit", code, null); } });
+  if (piped) child.stdin = { ended: false, endedAt: null, on() {}, end() { this.ended = true; this.endedAt = Date.now(); onStdinEnd?.(child); } };
+  return child;
+}
+async function appFixture({ worker = {}, registers = true } = {}) {
+  const work = await mkdtemp(path.join(tmpdir(), "sw6062-proc-"));
+  await mkdir(path.join(work, "app-state", "config"), { recursive: true });
+  const spawned = [];
+  const signals = [];
+  const spawnImpl = (command, args, options) => {
+    const isWorker = options.env.SCENEWORKS_WORKER_ONLY === "1";
+    // A Windows worker child stops gracefully on stdin EOF, as the product's worker does.
+    const child = fakeChild({ piped: options.stdio[0] === "pipe", onStdinEnd: (c) => setImmediate(() => c.exit(0)) });
+    spawned.push({ name: isWorker ? "worker" : "api", stdin: options.stdio[0], env: options.env, child });
+    if (isWorker) worker.onSpawn?.(child, work);
+    return child;
+  };
+  class App extends OwnedApp {
+    signal(child, force) { signals.push({ name: child.serviceName, force, at: Date.now() }); setImmediate(() => child.exit(1)); }
+    async call(method, route) {
+      if (route === "/api/v1/health") return { status: 200, value: { readiness: { status: "ready" } } };
+      if (route === "/api/v1/workers") return { status: 200, value: registers ? [{ id: this.workerId, status: "idle" }] : [] };
+      if (route === "/api/v1/model-library/relocate") return { status: 200, value: { hfHome: this.modelLibrary } };
+      return { status: 404, value: null };
+    }
+  }
+  const app = new App({ backend: "cuda", work, modelLibrary: work, env: {}, root: ROOT_DIR, spawnImpl, portInUse: async () => false, platform: "win32" });
+  app.binary = path.join(work, "sceneworks-rust-api.exe");
+  return { app, work, spawned, signals, cleanup: () => rm(work, { recursive: true }) };
+}
+const ROOT_DIR = path.resolve(new URL("..", import.meta.url).pathname);
+
+test("the worker gets a piped stdin that stays open until stop(), which closes it before any signal", async () => {
+  const f = await appFixture();
+  await f.app.start();
+  const worker = f.spawned.find((s) => s.name === "worker"), api = f.spawned.find((s) => s.name === "api");
+  assert.equal(worker.stdin, "pipe", "the worker's stdin is a pipe the driver holds");
+  assert.equal(worker.env.SCENEWORKS_WORKER_CHILD, "1", "the worker stays a supervised child");
+  assert.equal(api.stdin, "ignore", "the API has no stdin shutdown contract (it stops on Ctrl-C / SIGTERM / parent PID)");
+  assert.equal(worker.child.stdin.ended, false, "still open after start");
+  await new Promise((resolve) => setTimeout(resolve, 50));
+  assert.equal(worker.child.exitCode, null, "and the worker keeps running");
+  await f.app.stop();
+  assert.equal(worker.child.stdin.ended, true, "stop() closes the worker's stdin");
+  assert.equal(worker.child.exitCode, 0, "the worker stopped gracefully on EOF");
+  assert.deepEqual(f.signals.map((s) => s.name), ["api"], "no taskkill for a worker that stopped on EOF; the API is signalled");
+  await f.cleanup();
+});
+
+test("stop() falls back to a signal when the worker ignores its closed stdin, after a bounded wait", async () => {
+  const f = await appFixture({ worker: { onSpawn: (child) => { child.stdin.end = function () { this.ended = true; this.endedAt = Date.now(); }; } } });
+  await f.app.start();
+  const worker = f.spawned.find((s) => s.name === "worker");
+  await f.app.kill(worker.child, { force: false, graceMs: 50 });
+  assert.ok(worker.child.stdin.ended, "stdin closed first");
+  const signal = f.signals.find((s) => s.name === "worker");
+  assert.ok(signal && signal.at >= worker.child.stdin.endedAt + 40, "the signal comes only after the grace period");
+  assert.equal(worker.child.exitCode, 1);
+  await f.cleanup();
+});
+
+test("a worker that exits right after spawning fails the registration wait at once, with its code and log tail", async () => {
+  const f = await appFixture({ registers: false, worker: { onSpawn: (child, work) => setTimeout(async () => {
+    await writeFile(path.join(work, "worker-1.log"), `INFO worker registered\nINFO reading ${work}${path.sep}app-state${path.sep}config\nINFO offline heartbeat sent\n`);
+    child.exit(0);
+  }, 20) } });
+  const started = Date.now();
+  const error = await f.app.start().catch((e) => e);
+  assert.ok(error instanceof Error, "start() rejects");
+  assert.match(error.message, /^worker registration: the worker process exited \(code 0\); last log lines:\nINFO worker registered\nINFO reading <path>[\\/]app-state[\\/]config\nINFO offline heartbeat sent$/);
+  assert.ok(!error.message.includes(f.work), "the log tail carries no runner path");
+  assert.ok(Date.now() - started < 1500, `failed at once, not after the 300 s timeout (${Date.now() - started} ms)`);
+  await f.cleanup();
+});
+
+test("stripPaths removes runner directories and absolute paths from log lines", () => {
+  assert.equal(stripPaths("opened C:\\sw-work\\run\\api-1.log for append", []), "opened <path> for append");
+  assert.equal(stripPaths("read /Users/someone/x.mp4: ENOENT", []), "read <path>: ENOENT");
+  assert.equal(stripPaths("job abc at 12:30 via http://127.0.0.1:17962/api/v1/jobs", []), "job abc at 12:30 via http://127.0.0.1:17962/api/v1/jobs");
+  assert.equal(stripPaths("cwd=relative/dir state=/opt/run/x", []), "cwd=relative/dir state=<path>");
 });

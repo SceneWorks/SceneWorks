@@ -309,9 +309,10 @@ export async function enforceEvidencePrivacy(dir, secrets = []) {
 export class OwnedApp {
   // `root` is the SceneWorks checkout the app is built and run from: this one for the campaign, the
   // baseline checkout for the `baseline` phase.
-  // `spawnImpl` / `execFileImpl` / `portInUse` are seams for tests; the defaults are Node's own.
-  constructor({ backend, work, modelLibrary, env, gpuId, root = ROOT, spawnImpl = spawn, execFileImpl = execFile, portInUse = isPortInUse }) {
-    Object.assign(this, { spawnImpl, execFileImpl, portInUse, backend, work, modelLibrary, env, root, gpuId: gpuId ?? BACKENDS[backend].requestedGpu, url: `http://127.0.0.1:${PORT}`, epoch: 0, api: null, worker: null });
+  // `spawnImpl` / `execFileImpl` / `portInUse` / `platform` are seams for tests; the defaults are
+  // Node's own.
+  constructor({ backend, work, modelLibrary, env, gpuId, root = ROOT, spawnImpl = spawn, execFileImpl = execFile, portInUse = isPortInUse, platform = process.platform }) {
+    Object.assign(this, { spawnImpl, execFileImpl, portInUse, platform, backend, work, modelLibrary, env, root, gpuId: gpuId ?? BACKENDS[backend].requestedGpu, url: `http://127.0.0.1:${PORT}`, epoch: 0, api: null, worker: null });
     this.state = path.join(work, "app-state");
     this.workerId = `sw6062-${backend}-${env.GITHUB_RUN_ID ?? "local"}`;
   }
@@ -355,13 +356,30 @@ export class OwnedApp {
       assert.equal(code, 0, `${name} failed (exit ${code}); see ${name}.log in the runner's run directory`);
     } finally { await log.close(); }
   }
-  async spawnService(name, extraEnv) {
-    const log = await open(path.join(this.work, `${name}-${this.epoch}.log`), "a");
-    const options = { cwd: this.root, env: { ...this.childEnv(), ...extraEnv }, stdio: ["ignore", log.fd, log.fd], detached: process.platform !== "win32" };
+  // `stdin: "pipe"` hands the child a stdin this driver holds open until `kill`: a supervised worker
+  // child (SCENEWORKS_WORKER_CHILD=1) on Windows treats stdin EOF as its graceful-shutdown request
+  // (crates/sceneworks-worker/src/lib.rs `wait_for_parent_stdin_close`, as the product supervisor
+  // holds it), so an "ignore"d stdin made it exit about a second after registering.
+  async spawnService(name, extraEnv, { stdin = "ignore" } = {}) {
+    const logFile = path.join(this.work, `${name}-${this.epoch}.log`);
+    const log = await open(logFile, "a");
+    const options = { cwd: this.root, env: { ...this.childEnv(), ...extraEnv }, stdio: [stdin, log.fd, log.fd], detached: this.platform !== "win32" };
     const child = this.spawnImpl(this.binary, [], this.backend === "mlx" ? metalChildOptions(options) : options);
-    child.logHandle = log;
+    Object.assign(child, { logHandle: log, logFile, serviceName: name });
+    // The pipe closes on the child's side when it exits; never let that EPIPE crash the driver.
+    child.stdin?.on?.("error", () => {});
     child.done = new Promise((resolve) => child.once("exit", (code, signal) => resolve({ code, signal })));
     return child;
+  }
+  /** The tracked API/worker processes that have exited (a deliberately killed worker is untracked). */
+  exitedServices() {
+    return [this.api, this.worker].filter((c) => c && (c.exitCode !== null || c.signalCode !== null));
+  }
+  /** Why a tracked process died: its exit code or signal and its log's last lines, paths stripped. */
+  async deathReport(child) {
+    const text = await readFile(child.logFile, "utf8").catch(() => "");
+    const tail = text.split(/\r?\n/).filter(Boolean).slice(-20).map((line) => stripPaths(line, [this.work, this.root, this.modelLibrary]));
+    return `the ${child.serviceName} process exited (${child.exitCode !== null ? `code ${child.exitCode}` : `signal ${child.signalCode}`}); last log lines:\n${tail.join("\n") || "(none)"}`;
   }
   async start() {
     this.epoch += 1;
@@ -381,27 +399,43 @@ export class OwnedApp {
     }
   }
   async startWorker() {
-    this.worker = await this.spawnService("worker", { SCENEWORKS_WORKER_ONLY: "1", SCENEWORKS_WORKER_CHILD: "1" });
+    this.worker = await this.spawnService("worker", { SCENEWORKS_WORKER_ONLY: "1", SCENEWORKS_WORKER_CHILD: "1" }, { stdin: "pipe" });
     return this.waitFor(async () => {
       const workers = (await this.call("GET", "/api/v1/workers")).value;
       return Array.isArray(workers) && workers.find((w) => w.id === this.workerId && w.status === "idle");
     }, 300, "worker registration");
   }
-  async kill(child, { force }) {
-    if (!child || child.exitCode !== null || child.signalCode !== null) return;
-    if (process.platform === "win32") spawnSync("taskkill", ["/PID", String(child.pid), "/T", ...(force ? ["/F"] : [])]);
+  /** Deliver a stop to the child's process tree: taskkill on Windows, SIGTERM/SIGKILL to the group elsewhere. */
+  signal(child, force) {
+    if (this.platform === "win32") spawnSync("taskkill", ["/PID", String(child.pid), "/T", ...(force ? ["/F"] : [])]);
     else process.kill(-child.pid, force ? "SIGKILL" : "SIGTERM");
-    const timeout = new Promise((resolve) => setTimeout(resolve, 30_000, "timeout"));
-    if ((await Promise.race([child.done, timeout])) === "timeout") {
-      if (process.platform === "win32") spawnSync("taskkill", ["/PID", String(child.pid), "/T", "/F"]); else process.kill(-child.pid, "SIGKILL");
-      await child.done;
+  }
+  async kill(child, { force, graceMs = 30_000 }) {
+    const exited = () => child.exitCode !== null || child.signalCode !== null;
+    const within = (ms) => Promise.race([child.done.then(() => true), new Promise((resolve) => setTimeout(resolve, ms, false))]);
+    if (child && !exited()) {
+      // Graceful first: close the held stdin (a Windows worker child's shutdown request) and give it
+      // a bounded wait; Unix workers take SIGTERM, so they go straight to the signal below.
+      if (!force && child.stdin) {
+        child.stdin.end();
+        if (this.platform === "win32") await within(graceMs);
+      }
+      if (!exited()) {
+        this.signal(child, force);
+        if (!(await within(graceMs))) { this.signal(child, true); await child.done; }
+      }
     }
-    await child.logHandle.close().catch(() => {});
+    await child?.logHandle?.close().catch(() => {});
   }
   // The worker crash case: SIGKILL the worker tree. On MLX this can interrupt a command buffer; it
   // is the one deliberate kill in the campaign (AT4 batch recovery) and happens between extractions.
-  async killWorker() { await this.kill(this.worker, { force: true }); this.worker = null; }
-  async stop() { await this.kill(this.worker, { force: false }); await this.kill(this.api, { force: false }); this.worker = this.api = null; }
+  async killWorker() { const worker = this.worker; this.worker = null; if (worker) await this.kill(worker, { force: true }); }
+  async stop() {
+    const { worker, api } = this;
+    this.worker = this.api = null;
+    if (worker) await this.kill(worker, { force: false });
+    if (api) await this.kill(api, { force: false });
+  }
   async restart() { await this.stop(); await this.start(); }
   async call(method, route, body) {
     try {
@@ -422,13 +456,19 @@ export class OwnedApp {
     assert.ok(response.ok, `API GET ${route} refused (${response.status})`);
     return Buffer.from(await response.arrayBuffer());
   }
+  // Every wait fails at once when the API or worker exits: a dead process never burns the timeout.
   async waitFor(fn, seconds, label) {
     const end = Date.now() + seconds * 1000;
     while (Date.now() < end) {
+      const dead = this.exitedServices()[0];
+      if (dead) throw new Error(`${label}: ${await this.deathReport(dead)}`);
       const value = await fn().catch(() => false);
       if (value) return value;
-      await new Promise((resolve) => setTimeout(resolve, 2000));
+      const deaths = [this.api, this.worker].filter(Boolean).map((c) => c.done);
+      await Promise.race([new Promise((resolve) => setTimeout(resolve, 2000)), ...deaths]);
     }
+    const dead = this.exitedServices()[0];
+    if (dead) throw new Error(`${label}: ${await this.deathReport(dead)}`);
     throw new Error(`${label} timed out after ${seconds} s`);
   }
   async terminal(id, seconds = 6 * 3600) {
@@ -549,6 +589,16 @@ async function ensureCatalogLora(app, id, label, record) {
   assert.equal(row?.installState, "installed", `${label} "${id}" is ${row?.installState ?? "absent"} after the product's download`);
   record.status = "installed";
   return record;
+}
+
+/**
+ * A log line with every filesystem path replaced by `<path>`: the given runner directories first,
+ * then any absolute Windows or Unix path. Log tails go into errors, and errors into the evidence.
+ */
+export function stripPaths(line, known = []) {
+  let out = line;
+  for (const dir of known.filter(Boolean).sort((a, b) => b.length - a.length)) for (const spelling of privateSpellings(path.resolve(dir))) out = out.split(spelling).join("<path>");
+  return out.replace(/(?:\b[A-Za-z]:[\\/]|\\\\|(?<![\w.])\/(?:Users|home|Volumes|private|var|tmp|opt|mnt|srv|root|etc)\/)[^\s"'`,;:)\]]*/g, "<path>");
 }
 
 /** Whether something already accepts connections on 127.0.0.1:`port`. */
