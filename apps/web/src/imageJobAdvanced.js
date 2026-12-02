@@ -1,4 +1,4 @@
-import { isMossImage, isMossEdit, mossWireOptions, mossAccelerated, mossEightStepFlow, buildMossEditJobAdvanced } from "./mossImage.js";
+import { isMossImage, isMossEdit, mossWireOptions, mossAccelerated, mossFlowSampling, buildMossEditJobAdvanced } from "./mossImage.js";
 import { buildStructuredPromptRecipe } from "./ideogramCaption.js";
 import { tierQuantize, isConvRotTier, isNvfp4Tier, isFp8rTier, isW4a8Tier, sourcePrecisionLabel } from "./quantTier.js";
 import { modelSupportsAlphaOutput } from "./qwenAlpha.js";
@@ -129,7 +129,7 @@ export function buildImageJobAdvanced(state) {
   const editAdvanced = mossEdit ? buildMossEditJobAdvanced(state) : null;
   const dmd = moss && !mossEdit && mossAccelerated(state.mossImage);
   const turbo4 = dmd && state.mossImage?.acceleration === "turbo4_fp32";
-  const flowTurbo = turbo4 || (dmd && mossEightStepFlow(state.mossImage));
+  const flowTurbo = dmd && mossFlowSampling(state.mossImage);
   const effectiveSteps = dmd ? state.mossDmdSteps ?? (turbo4 ? 4 : 8) : stepsOverride;
   return {
     ...(appearance ? { appearance, appearancePrompt: appearanceUserPrompt ?? "", appearanceNegativePrompt: appearanceUserNegative ?? "", ...(appearanceUserPromptBatch?.length ? { appearancePromptBatch: appearanceUserPromptBatch } : {}) } : {}),

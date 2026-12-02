@@ -194,6 +194,30 @@ describe("MOSS Image Studio", () => {
   await click(generateButton());
   expect(ctx.createImageJob.mock.calls.at(-1)[0].advanced).toMatchObject({steps:7,sampler:"euler",scheduler:"simple",mossImage:{acceleration:"turbo8_bf16"}});
  });
+ it.each([["unmerged_bf16", "turbo8_bf16"], ["full_fp32", "turbo8_fp32"]])("suppresses inactive PAG validation in %s flow and preserves its settings", async (precision, acceleration) => {
+  const available = {...TURBO, conditionalPurposes:{...TURBO.conditionalPurposes,moss_dmd_full_fp32:{installState:"installed"}}};
+  const ctx = await render(baseContext({imageModels:[available],models:[available]}));
+  await toggleAcceleration();
+  const precisionPicker = await f("Acceleration precision");
+  await act(async () => setSelect(precisionPicker, precision));
+  await act(async () => setInput(field(container, "PAG scale"), "-1"));
+  await click(generateButton());
+  expect(ctx.createImageJob).not.toHaveBeenCalled();
+  await act(async () => setSelect(await f("Sampler"), "er_sde"));
+  await act(async () => setSelect(await f("Scheduler"), "beta"));
+  expect(field(container, "PAG scale")).toBeUndefined();
+  await click(generateButton());
+  expect(ctx.createImageJob).toHaveBeenCalledTimes(1);
+  expect(ctx.createImageJob.mock.calls[0][0].advanced).toMatchObject({sampler:"er_sde",scheduler:"beta",mossImage:{acceleration}});
+  expect(ctx.createImageJob.mock.calls[0][0].advanced).not.toHaveProperty("pag");
+  await act(async () => setSelect(await f("Sampler"), "default"));
+  expect(field(container, "PAG scale").value).toBe("-1");
+  await click(generateButton());
+  expect(ctx.createImageJob).toHaveBeenCalledTimes(1);
+  await act(async () => setInput(field(container, "PAG scale"), "1.5"));
+  await click(generateButton());
+  expect(ctx.createImageJob.mock.calls.at(-1)[0].advanced).toMatchObject({pag:{scale:1.5},mossImage:{acceleration:precision}});
+ });
  it("keeps edit guidance and PAG editable and submitted after four-step turbo", async () => {
   const editable = {...TURBO, conditionalPurposes: {...TURBO.conditionalPurposes, moss_image_edit: {installState: "installed"}}};
   const ctx = await render(baseContext({imageModels:[editable],models:[editable]}));

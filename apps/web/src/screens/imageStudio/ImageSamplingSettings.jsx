@@ -1,4 +1,4 @@
-import { mossLegacyDmd, mossEightStep, mossEightStepFlow, mossEightStepAcceleration } from "../../mossImage.js";
+import { mossLegacyDmd, mossEightStep, mossEightStepFlow, mossFlowSampling, mossEightStepAcceleration } from "../../mossImage.js";
 import React from "react";
 import { SamplerSchedulerFields, SamplingSeedField, SamplingStepsField } from "../../components/SamplerSchedulerFields.jsx";
 import { StudioSettingsGroup } from "../../components/StudioSettingsTabs.jsx";
@@ -101,7 +101,7 @@ export function ImageSamplingSettings({
 }) {
   const legacyEight = mossDmd && mossLegacyDmd(mossImage);
   const eightStep = mossDmd && mossEightStep(mossImage);
-  const flowTurbo = mossDmd && (mossImage.acceleration === "turbo4_fp32" || mossEightStepFlow(mossImage));
+  const flowTurbo = mossDmd && mossFlowSampling(mossImage);
   const selectSampler = (value) => {
     if (eightStep) {
       if (value === "default") { setMossField("acceleration", mossEightStepAcceleration(mossImage, false)); return; }

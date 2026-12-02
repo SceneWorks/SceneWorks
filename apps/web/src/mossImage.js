@@ -9,6 +9,7 @@ export const mossEditGenerationDefaults = () => ({ width: 512, height: 512, step
 
 export const mossLegacyDmd = (options) => ["unmerged_bf16", "full_fp32"].includes(options?.acceleration);
 export const mossEightStepFlow = (options) => ["turbo8_bf16", "turbo8_fp32"].includes(options?.acceleration);
+export const mossFlowSampling = (options) => options?.acceleration === "turbo4_fp32" || mossEightStepFlow(options);
 export const mossEightStep = (options) => mossLegacyDmd(options) || mossEightStepFlow(options);
 export function mossEightStepAcceleration(options, flow) {
   const full = ["full_fp32", "turbo8_fp32"].includes(options?.acceleration);

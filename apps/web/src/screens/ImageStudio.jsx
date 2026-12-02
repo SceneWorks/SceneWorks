@@ -27,7 +27,7 @@ import { useImageRecipeReplay } from "./imageStudio/useImageRecipeReplay.js";
 import { useImageBatchRun } from "./imageStudio/useImageBatchRun.js";
 
 import { mossAdvancedIssue, mossPositivePromptIssue } from "../mossImageAdvancedValidation.js";
-import { isMossImage, mossDefaults, mossWireOptions, mossPresetWithOrdinarySettings, mossEditWireOptions, mossEditReferenceIds, mossEditControlsError } from "../mossImage.js";
+import { isMossImage, mossDefaults, mossFlowSampling, mossWireOptions, mossPresetWithOrdinarySettings, mossEditWireOptions, mossEditReferenceIds, mossEditControlsError } from "../mossImage.js";
 import { MossImageEditControls } from "../components/MossImageEditControls.jsx";
 import { MossReferencePicker } from "../components/MossReferencePicker.jsx";
 import React, { useCallback, useEffect, useMemo, useRef, useState } from "react";
@@ -1625,7 +1625,7 @@ export function ImageStudio() {
     model: selectedModel,
     options: lossyAttention,
   });
-  const pagCapability = supportsPag(selectedModel) && !(mossDmd && mossImage.acceleration === "turbo4_fp32") ? selectedModel.pag : null;
+  const pagCapability = supportsPag(selectedModel) && !(mossDmd && mossFlowSampling(mossImage)) ? selectedModel.pag : null;
   const { block: outgoingPag, error: pagError } = resolvePag({
     model: pagCapability ? selectedModel : null,
     options: pag,
