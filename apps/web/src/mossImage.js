@@ -9,7 +9,8 @@ export const mossEditGenerationDefaults = () => ({ width: 512, height: 512, step
 
 export const mossLegacyDmd = (options) => ["unmerged_bf16", "full_fp32"].includes(options?.acceleration);
 export const mossEightStepFlow = (options) => ["turbo8_bf16", "turbo8_fp32"].includes(options?.acceleration);
-export const mossFlowSampling = (options) => options?.acceleration === "turbo4_fp32" || mossEightStepFlow(options);
+export const mossFourStep = (options) => ["turbo4_bf16", "turbo4_fp32"].includes(options?.acceleration);
+export const mossFlowSampling = (options) => mossFourStep(options) || mossEightStepFlow(options);
 export const mossEightStep = (options) => mossLegacyDmd(options) || mossEightStepFlow(options);
 export function mossEightStepAcceleration(options, flow) {
   const full = ["full_fp32", "turbo8_fp32"].includes(options?.acceleration);
@@ -39,12 +40,12 @@ export function mossPresetWithOrdinarySettings(preset) {
 }
 export function mossComponentPurpose(options, mode) {
   if (mode === "edit_image") return "moss_image_edit";
-  if (options?.acceleration === "turbo4_fp32") return "moss_turbo4_fp32";
-  if (mossEightStepFlow(options)) return `moss_${options.acceleration}`;
+  if (mossFlowSampling(options)) return `moss_${options.acceleration}`;
   return mossAccelerated(options) ? `moss_dmd_${options.acceleration}` : null;
 }
-// The default precision selected by the studio's 8-step option.
+// The default precision selected by the studio's 8-step and 4-step options.
 export const mossAccelerationMode = "unmerged_bf16";
+export const mossFourStepMode = "turbo4_bf16";
 // Whether the checkpoint declares the optional 8-step package the acceleration control selects: the
 // catalog's `conditionalPurposes` (projected from the manifest's `conditionalComponents[].requiredFor`)
 // carries that purpose. Only MOSS-Image SFT ships it; Base declares none, so the control is absent.

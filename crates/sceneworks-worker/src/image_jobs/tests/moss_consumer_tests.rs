@@ -263,6 +263,7 @@ fn prepared_preload_requires_exact_frozen_snapshot_for_each_admissible_mode() {
         (MossImageVariant::Sft, "off"),
         (MossImageVariant::Sft, "unmerged_bf16"),
         (MossImageVariant::Sft, "full_fp32"),
+        (MossImageVariant::Sft, "turbo4_bf16"),
         (MossImageVariant::Sft, "turbo4_fp32"),
     ] {
         // An unrelated empty revision must not become a fallback. No model
@@ -331,6 +332,52 @@ fn turbo4_preparation_binds_the_selected_optional_transformer() {
     );
     assert!(!spec.components.contains_key(DMD_TRANSFORMER_COMPONENT));
     assert!(!spec.components.contains_key(DMD_DATASPACE_COMPONENT));
+}
+
+#[test]
+fn turbo4_bf16_preparation_binds_only_the_four_step_lora_file() {
+    let temp = tempfile::tempdir().unwrap();
+    let hub = temp.path().join("hub");
+    let _env = crate::test_env::EnvVars::set(&[
+        ("HF_HUB_CACHE", hub.to_str().unwrap()),
+        ("HF_HOME", ""),
+        ("HUGGINGFACE_HUB_CACHE", ""),
+    ]);
+    let turbo = hub
+        .join(format!("models--{}", TURBO4_REPO.replace('/', "--")))
+        .join("snapshots")
+        .join(TURBO4_REVISION);
+    std::fs::create_dir_all(&turbo).unwrap();
+    std::fs::write(turbo.join(TURBO4_LORA_FILE), b"lora").unwrap();
+    let payload = preload_payload_for_pure_test(MossImageVariant::Sft, "turbo4_bf16");
+    let selected = sceneworks_core::moss_image::selected_components(
+        payload["modelManifestEntry"].as_object().unwrap(),
+        &MossImageOptions {
+            acceleration: MossImageAcceleration::Turbo4Bf16,
+            ..Default::default()
+        },
+    )
+    .unwrap();
+    let spec = super::moss_bind_optional_components(
+        LoadSpec::new(WeightsSource::Dir(temp.path().join("ordinary"))),
+        &selected,
+        &Settings::for_test(temp.path().join("data")),
+        &resolved_request(&payload),
+    )
+    .unwrap();
+    let source = spec.components.get(TURBO4_LORA_COMPONENT);
+    assert!(
+        matches!(source, Some(WeightsSource::File(path)) if path == &turbo.join(TURBO4_LORA_FILE)),
+        "{source:?}"
+    );
+    for other in [
+        TURBO4_TRANSFORMER_COMPONENT,
+        DMD_LORA_COMPONENT,
+        DMD_TIME_COMPONENT,
+        DMD_DATASPACE_COMPONENT,
+    ] {
+        assert!(!spec.components.contains_key(other), "{other}");
+    }
 }
 
 #[test]
@@ -1985,6 +2032,7 @@ fn each_mode_prepares_exactly_its_frozen_execution_assets_and_selected_corruptio
     for variant in [MossImageVariant::Base, MossImageVariant::Sft] {
         for mode in [
             MossImageAcceleration::Off,
+            MossImageAcceleration::Turbo4Bf16,
             MossImageAcceleration::Turbo4Fp32,
             MossImageAcceleration::Turbo8Bf16,
             MossImageAcceleration::Turbo8Fp32,
@@ -2033,11 +2081,21 @@ fn each_mode_prepares_exactly_its_frozen_execution_assets_and_selected_corruptio
                                 && !mode.uses_replacement_transformer());
                     }
                     if a.repository == TURBO4_REPO {
-                        return mode == MossImageAcceleration::Turbo4Fp32;
+                        return match mode {
+                            MossImageAcceleration::Turbo4Bf16 => {
+                                a.relative_path == TURBO4_LORA_FILE
+                            }
+                            MossImageAcceleration::Turbo4Fp32 => {
+                                a.relative_path.starts_with("transformer/")
+                            }
+                            _ => false,
+                        };
                     }
                     if a.repository == DMD_REPO {
                         return match mode {
-                            MossImageAcceleration::Off | MossImageAcceleration::Turbo4Fp32 => false,
+                            MossImageAcceleration::Off
+                            | MossImageAcceleration::Turbo4Bf16
+                            | MossImageAcceleration::Turbo4Fp32 => false,
                             MossImageAcceleration::Turbo8Bf16
                             | MossImageAcceleration::Turbo8Fp32 => {
                                 a.relative_path == "lora.safetensors"

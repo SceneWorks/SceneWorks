@@ -10,4 +10,4 @@ Neither model supports reference images, edits, masks, poses, character conditio
 
 Ordinary SFT also offers ER-SDE alongside Euler, with Simple, Beta, Normal and SGM Uniform schedules. Euler with the MOSS training grid remains the default. Choose an output preset up to 2048x2048 (4MP).
 
-SFT acceleration offers Off, 8-step DMD, or 4-step Euler turbo. The 4-step mode uses a separately downloaded FP32 transformer with CFG 1 and the release Euler schedule. Start with four steps at 1024 square; use six around 1536 wide or eight at 2048 square, as recommended by the distilled model author. Switching Off restores ordinary sampling choices.
+SFT acceleration offers Off, 8-step DMD, or 4-step Euler turbo. The 4-step mode uses CFG 1 and the release Euler schedule. **Acceleration precision** chooses its download: Standard adds a 1.2 GB LoRA to the installed SFT transformer, and Full replaces the transformer with a 20 GB FP32 one that needs more memory and takes longer per step. Start with four steps at 1024 square; use six around 1536 wide or eight at 2048 square, as recommended by the distilled model author. Switching Off restores ordinary sampling choices.

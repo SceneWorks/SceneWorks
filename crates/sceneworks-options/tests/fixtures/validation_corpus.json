@@ -4986,6 +4986,21 @@
           "revision": "5ff314b4c1470876b114b810146085db8a181a6e"
         },
         {
+          "componentId": "moss-turbo4-lora",
+          "estimatedSizeBytes": 1189176752,
+          "files": [
+            "moss_image_sft_4step_v2.0.safetensors"
+          ],
+          "license": "Apache-2.0",
+          "licenseBasis": "Declared in the pinned 4-step model card metadata; no separate LICENSE file is published.",
+          "provider": "huggingface",
+          "repo": "akhaliq/MOSS-Image-SFT-4-steps",
+          "requiredFor": [
+            "moss_turbo4_bf16"
+          ],
+          "revision": "2ded95c37a029360245926fe72e475e30039bbfb"
+        },
+        {
           "componentId": "moss-turbo4-transformer",
           "estimatedSizeBytes": 20329321677,
           "files": [
@@ -8492,6 +8507,43 @@
           "advanced": {
             "mossImage": {
               "acceleration": "turbo4_fp32",
+              "max_sequence_length": 4096,
+              "uncond_skip_layers": null,
+              "slg": null,
+              "training_shift": null
+            },
+            "steps": 4,
+            "guidanceScale": 1.0
+          },
+          "width": 1024,
+          "height": 1024,
+          "count": 1
+        }
+      }
+    },
+    {
+      "name": "MOSS SFT four-step unmerged BF16 defaults",
+      "kind": "image",
+      "model": "moss_image_sft",
+      "payload": {
+        "projectId": "p",
+        "model": "moss_image_sft",
+        "prompt": "a sign",
+        "advanced": {
+          "mossImage": {
+            "acceleration": "turbo4_bf16"
+          }
+        }
+      },
+      "expected": {
+        "ok": true,
+        "resolved": {
+          "projectId": "p",
+          "model": "moss_image_sft",
+          "prompt": "a sign",
+          "advanced": {
+            "mossImage": {
+              "acceleration": "turbo4_bf16",
               "max_sequence_length": 4096,
               "uncond_skip_layers": null,
               "slg": null,

@@ -1,4 +1,4 @@
-import { mossLegacyDmd, mossEightStep, mossEightStepFlow, mossFlowSampling, mossEightStepAcceleration } from "../../mossImage.js";
+import { mossFourStep, mossLegacyDmd, mossEightStep, mossEightStepFlow, mossFlowSampling, mossEightStepAcceleration } from "../../mossImage.js";
 import React from "react";
 import { SamplerSchedulerFields, SamplingSeedField, SamplingStepsField } from "../../components/SamplerSchedulerFields.jsx";
 import { StudioSettingsGroup } from "../../components/StudioSettingsTabs.jsx";
@@ -101,6 +101,7 @@ export function ImageSamplingSettings({
 }) {
   const legacyEight = mossDmd && mossLegacyDmd(mossImage);
   const eightStep = mossDmd && mossEightStep(mossImage);
+  const fourStep = mossDmd && mossFourStep(mossImage);
   const flowTurbo = mossDmd && mossFlowSampling(mossImage);
   const selectSampler = (value) => {
     if (eightStep) {
@@ -136,13 +137,13 @@ export function ImageSamplingSettings({
         value={mossDmd ? mossDmdSteps : stepsOverride}
         onChange={(value) => mossDmd ? setMossDmdSteps(value) : setStepsOverride(value)}
         inputProps={{
-          min: String(mossDmd ? mossImage.acceleration === "turbo4_fp32" ? 4 : 1 : minStepsForModel(selectedModel)),
+          min: String(mossDmd ? fourStep ? 4 : 1 : minStepsForModel(selectedModel)),
           max: mossDmd ? "8" : moss ? undefined : String(maxStepsForModel(selectedModel)),
-          placeholder: String(mossDmd ? mossImage.acceleration === "turbo4_fp32" ? 4 : 8 : stepsDefaultFromModel(selectedModel) ?? ""),
+          placeholder: String(mossDmd ? fourStep ? 4 : 8 : stepsDefaultFromModel(selectedModel) ?? ""),
           type: "number"
         }}
       /> : null}
-      {mossDmd && mossImage.acceleration === "turbo4_fp32" ? <p className="field-hint">Use 4 steps around 1MP, 6 around 1536 wide, or 8 at 2048 square.</p> : null}
+      {fourStep ? <p className="field-hint">Use 4 steps around 1MP, 6 around 1536 wide, or 8 at 2048 square.</p> : null}
       {supportsGuidance ? (
         <label>
           Guidance
@@ -426,7 +427,11 @@ export function ImageSamplingSettings({
         <StudioSettingsGroup label="For this model">
           {moss ? (
             <>
-              {mossDmd && mossImage.acceleration !== "turbo4_fp32" ? <>
+              {fourStep ? <label>Acceleration precision<select value={mossImage.acceleration} onChange={(event) => setMossField("acceleration", event.target.value)}>
+                <option value="turbo4_bf16">Standard precision · less memory</option>
+                <option value="turbo4_fp32">Full precision · more memory</option>
+              </select></label> : null}
+              {eightStep ? <>
                 <label>Acceleration precision<select value={mossEightStepAcceleration(mossImage, false)} onChange={(event) => setMossField("acceleration", mossEightStepFlow(mossImage) ? mossEightStepAcceleration({ acceleration: event.target.value }, true) : event.target.value)}>
                   <option value="unmerged_bf16">Standard precision · less memory</option>
                   <option value="full_fp32">Full precision · more memory</option>

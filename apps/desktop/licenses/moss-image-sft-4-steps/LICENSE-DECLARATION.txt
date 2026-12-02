@@ -8,7 +8,7 @@ The model card metadata declares license: apache-2.0. No separate LICENSE file
 is published. SceneWorks displays the declared Apache License 2.0 standard text
 alongside this declaration, without claiming a publisher-supplied license file.
 
-SceneWorks uses the published merged FP32 transformer as an optional acceleration
-component. The OpenMOSS text encoder, tokenizer, VAE and shared scheduler remain
+SceneWorks uses the published FP32 LoRA and the merged FP32 transformer as optional
+acceleration components. The OpenMOSS text encoder, tokenizer, VAE and shared scheduler remain
 covered by their existing source and license records. No upstream Python code
 is executed or bundled as a production dependency.

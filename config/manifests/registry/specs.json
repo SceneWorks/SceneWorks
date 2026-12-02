@@ -46483,6 +46483,21 @@
           "revision": "5ff314b4c1470876b114b810146085db8a181a6e"
         },
         {
+          "componentId": "moss-turbo4-lora",
+          "estimatedSizeBytes": 1189176752,
+          "files": [
+            "moss_image_sft_4step_v2.0.safetensors"
+          ],
+          "license": "Apache-2.0",
+          "licenseBasis": "Declared in the pinned 4-step model card metadata; no separate LICENSE file is published.",
+          "provider": "huggingface",
+          "repo": "akhaliq/MOSS-Image-SFT-4-steps",
+          "requiredFor": [
+            "moss_turbo4_bf16"
+          ],
+          "revision": "2ded95c37a029360245926fe72e475e30039bbfb"
+        },
+        {
           "componentId": "moss-turbo4-transformer",
           "estimatedSizeBytes": 20329321677,
           "files": [
