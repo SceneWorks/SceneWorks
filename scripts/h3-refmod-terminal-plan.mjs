@@ -272,7 +272,7 @@ export function buildCasePlan(backend, selection, options) {
   // product refuses a continued clip whose aspect differs from the render's by more than 3%). Only
   // this case: AT4's pre-existing request, pinned by request_sha256, keeps the default render.
   const admitted = h3AdmittedSize(opts.render);
-  base("at3.base.continuation-trim-refmod", { mode: "extend_clip", width: admitted.width, height: admitted.height, sourceClipAssetId: cap("asset.media.continuation"), advanced: { steps: opts.render.steps, motionAnchorFrames: 22, trimOverlap: true }, refModIds: [refmod(A)] });
+  base("at3.base.continuation-trim-refmod", { mode: "extend_clip", width: admitted.width, height: admitted.height, sourceClipAssetId: cap("asset.media.continuation"), advanced: { steps: opts.render.steps, motionAnchorFrames: 22, trimOverlap: true }, refModIds: [refmod(A)] }, { expectFrames: Math.round(opts.render.duration * opts.render.fps) - 22 });
   if (opts.lora) base("at3.base.lora-refmod", { loras: [loraRow(opts)], refModIds: [refmod(A)] });
   else notRun({ id: "at3.base.lora-refmod", at: "AT3", kind: "render" }, "request.lora", "no MiniMax-H3 LoRA was named (request.lora: id or file_key)");
   ref("at3.reference.refmods-alone", { refModIds: [refmod(A), refmod(mixed, 0.5)] });

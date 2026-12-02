@@ -1140,6 +1140,22 @@ export async function clipDelta(a, b, run = (cmd, args) => execFile(cmd, args, {
   return sum / x.length;
 }
 
+/** The frames a clip really holds; a continuation that trims its overlap is shorter than its request. */
+export async function clipFrames(file, run = (cmd, args) => execFile(cmd, args)) {
+  let stdout;
+  try { ({ stdout } = await run("ffprobe", ["-v", "error", "-select_streams", "v:0", "-count_frames", "-show_entries", "stream=nb_read_frames", "-of", "csv=p=0", file])); } catch (error) { throw new Error(`ffprobe could not read ${path.basename(file)} (${error.code ?? "failed"})`); }
+  const count = Number.parseInt(String(stdout), 10);
+  assert.ok(count > 0, `${path.basename(file)} holds no readable frames`);
+  return count;
+}
+
+/** The first, middle and last frame indices of a clip of `count` frames. */
+export const scoredFrames = (count) => [["first", 0], ["middle", Math.floor(count / 2)], ["last", count - 1]];
+
+/** What a saved preset keeps of a job's RefMod settings: everything but the file pins, which the API
+ *  drops on save and resolves again at submit (`strip_recipe_preset_ref_mod_pins`). */
+export const presetRefModSettings = ({ refModIds, refModComposition }) => ({ refModIds: refModIds.map(({ artifactSha256: _pin, ...entry }) => entry), refModComposition });
+
 /** Face-likeness scores of first/middle/last frames against each subject's held_out[1] (never an input). */
 async function faceScores(app, c, output, { captures, work }) {
   if (!c.score?.length) return null;
@@ -1153,7 +1169,9 @@ async function faceScores(app, c, output, { captures, work }) {
   };
   const scores = {};
   const picks = [];
-  for (const [label, n] of [["first", 0], ["middle", 62], ["last", 123]]) {
+  const points = scoredFrames(output.frames ?? await clipFrames(output.file));
+  const middle = points[1][1];
+  for (const [label, n] of points) {
     const file = path.join(frames, `${label}.png`);
     await execFile("ffmpeg", ["-v", "error", "-i", output.file, "-vf", `select=eq(n\\,${n})`, "-frames:v", "1", "-y", file]);
     picks.push({ label, file, assetId: await upload(app, projectId, file, `frame-${label}`) });
@@ -1169,7 +1187,7 @@ async function faceScores(app, c, output, { captures, work }) {
     scores.regions = {};
     for (const [side, crop] of [["left", "crop=iw/2:ih:0:0"], ["right", "crop=iw/2:ih:iw/2:0"]]) {
       const file = path.join(frames, `middle-${side}.png`);
-      await execFile("ffmpeg", ["-v", "error", "-i", output.file, "-vf", `select=eq(n\\,62),${crop}`, "-frames:v", "1", "-y", file]);
+      await execFile("ffmpeg", ["-v", "error", "-i", output.file, "-vf", `select=eq(n\\,${middle}),${crop}`, "-frames:v", "1", "-y", file]);
       const assetId = await upload(app, projectId, file, `frame-middle-${side}`);
       scores.regions[side] = {};
       for (const subject of c.score) scores.regions[side][subject] = (await compare(subject, assetId)).score;
@@ -1340,12 +1358,14 @@ export async function runCase(c, ctx) {
     }
     const body = resolveCaptures(cs.request, captures);
     const { composed, done, output } = await submitAndRender(cs, body);
+    output.frames = await clipFrames(output.file);
+    if (cs.expectFrames) assert.equal(output.frames, cs.expectFrames, `${cs.id}: the clip's frame count is wrong`);
     captures.renders[cs.id] = { file: output.file, sha256: output.sha256, job_id: done.id };
     const out = {
       job_id: done.id, backend: done.backend, worker: done.workerId, model: done.payload?.model, mode: done.payload?.mode,
       final_settings: done.payload, // the resolved request, incl. the server-pinned artifactSha256 per RefMod
       task: done.result?.task ?? done.result?.h3Task ?? null, checkpoint: done.result?.checkpoint ?? done.result?.h3Checkpoint ?? null,
-      composition: composed?.value ?? null, output: { asset_id: output.assetId, sha256: output.sha256, bytes: output.bytes },
+      composition: composed?.value ?? null, output: { asset_id: output.assetId, sha256: output.sha256, bytes: output.bytes, frames: output.frames },
     };
     for (const [key, cmp] of [["sameAs", "le"], ["contrastWith", "gt"]]) {
       if (!cs[key]) continue;
@@ -1522,8 +1542,8 @@ export async function runCase(c, ctx) {
     return { presets: rows, preview_points: samples.envelope.length, previews_agree: true };
   }
 
-  // Settings survive a saved preset (re-applied to a new submission) and replay of the finished job:
-  // both carry the same RefMod rows, pinned artifact digests and composition, and render the same.
+  // Settings survive a saved preset (re-applied to a new submission) and replay of the finished job.
+  // The preset stores no file pins by design; once submitted, both carry the same RefMod rows, pinned artifact digests and composition, and render the same.
   async function settings(cs) {
     const original = ctx.receipt.cases.find((r) => r.id === cs.of);
     assert.equal(original?.status, "passed", `${cs.id}: ${cs.of} did not pass`);
@@ -1533,7 +1553,7 @@ export async function runCase(c, ctx) {
       defaults: { prompt: original.final_settings.prompt, ...pinned(original.final_settings) },
     });
     const stored = (await app.must("GET", `/api/v1/recipe-presets?scope=project&projectId=${projectId}`)).find?.((p) => p.id === preset.id) ?? preset;
-    assert.deepEqual(pinned(stored.defaults ?? {}), pinned(original.final_settings), "the saved preset changed the RefMod settings");
+    assert.deepEqual(pinned(stored.defaults ?? {}), presetRefModSettings(pinned(original.final_settings)), "the saved preset changed the RefMod settings");
     const reapplied = await submitAndRender(cs, { ...resolveCaptures(ctx.plan.cases.find((x) => x.id === cs.of).request, captures), ...pinned(stored.defaults) });
     const duplicate = await app.must("POST", `/api/v1/jobs/${original.job_id}/duplicate`, {});
     const replayed = await app.waitJob(duplicate.id);

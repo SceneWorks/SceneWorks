@@ -6,7 +6,7 @@ import { mkdir, mkdtemp, readFile, readdir, rm, writeFile } from "node:fs/promis
 import { tmpdir } from "node:os";
 import path from "node:path";
 import test from "node:test";
-import { UPSTREAM_HARNESS_SHIM, makeSyntheticMedia, runCase, uniqueNameForm } from "./h3-refmod-terminal.mjs";
+import { UPSTREAM_HARNESS_SHIM, clipFrames, makeSyntheticMedia, presetRefModSettings, scoredFrames, runCase, uniqueNameForm } from "./h3-refmod-terminal.mjs";
 import { captureProducer, h3AdmittedSize, lookupCapture } from "./h3-refmod-terminal-plan.mjs";
 import { spawnSync } from "node:child_process";
 import { BASELINE_RENDERS, EVIDENCE_REFUSED, OwnedApp, SUBMIT_TIMEOUT_MS, isSubmitRoute, stripPaths, assertEvidenceIsPrivate, baseline, baselineCheckout as baselineCheckoutOf, campaign, lockedInferenceRev, clipDelta, enforceEvidencePrivacy, judgePreexisting, privateValues, fillComfyWorkflow, installAdapters, latentDistance, legacyFixtures, malformedFixtures, preflight, projectFile, readAssetConfig, readLatent, readLoraFile, safetensorsBytes, summarize, treeOf } from "./h3-refmod-terminal.mjs";
@@ -1381,4 +1381,24 @@ test("the re-import accepts only the product's uniqueness form of the name; ever
   await assert.rejects(run({ ...meta, name: "something else" }), /re-imported name "something else" is neither "sw6062 identity subject_a" nor its uniqueness form/);
   await assert.rejects(run({ ...meta, name: "sw6062 identity subject_a (2)", mode: "training" }), /metadata changed across the round trip: mode/);
   await rm(work, { recursive: true });
+});
+
+test("a trimmed continuation is scored on frames it really holds, and its trimmed length is checked", async () => {
+  const { manifest } = await assetRoot();
+  const plan = buildCasePlan("cuda", parseSelection(manifest), options({ lora: { file_key: LORA_KEY } }));
+  const cs = plan.cases.find((c) => c.id === "at3.base.continuation-trim-refmod");
+  const requested = Math.round(cs.request.duration * cs.request.fps);
+  assert.equal(cs.expectFrames, requested - cs.request.advanced.motionAnchorFrames);
+  assert.deepEqual(scoredFrames(124), [["first", 0], ["middle", 62], ["last", 123]], "an untrimmed clip keeps its sampled frames");
+  assert.ok(scoredFrames(cs.expectFrames).every(([, n]) => n < cs.expectFrames));
+  assert.equal(await clipFrames("/run/a.mp4", async () => ({ stdout: "102\n" })), 102);
+  const error = await clipFrames("/private/run/a.mp4", async () => { throw Object.assign(new Error("Command failed: ffprobe /private/run/a.mp4"), { code: 1 }); }).catch((e) => e);
+  assert.match(error.message, /a\.mp4/);
+  assert.doesNotMatch(error.message, /private/);
+});
+
+test("a saved preset is compared without the file pins the API drops on save", () => {
+  const job = { refModIds: [{ id: "refmod_a", strength: 1, options: { retention: 0.5 }, artifactSha256: "a".repeat(64) }], refModComposition: { retention: 0.4 } };
+  assert.deepEqual(presetRefModSettings(job), { refModIds: [{ id: "refmod_a", strength: 1, options: { retention: 0.5 } }], refModComposition: { retention: 0.4 } });
+  assert.ok(job.refModIds[0].artifactSha256, "the job's own pin is untouched, so the submitted preset is still compared with it");
 });
