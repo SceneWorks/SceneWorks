@@ -1495,9 +1495,19 @@ fn reference_video_admission_classifies_ordered_native_references() {
         video_admission_reference_shape("minimax_h3_ref", "reference_to_video", &conditioning),
         "image+reference_video"
     );
+    // The admission identity H3 actually uses is the engine's count: the clip rides on the frame
+    // axis and is not a reference (SW-6062).
     assert_eq!(
-        video_admission_reference_count("minimax_h3_ref", "reference_to_video", &conditioning),
-        4
+        video_admission_references(
+            "minimax_h3",
+            "minimax_h3_ref",
+            "reference_to_video",
+            &GenerationRequest {
+                conditioning: conditioning.clone(),
+                ..Default::default()
+            },
+        ),
+        (3, "image+reference_video")
     );
     assert_eq!(
         video_admission_reference_shape("minimax_h3_ref", "reference_to_video", &[]),
@@ -1506,6 +1516,147 @@ fn reference_video_admission_classifies_ordered_native_references() {
     assert_eq!(
         video_admission_reference_shape("minimax_h3_ref", "text_to_video", &conditioning),
         "none"
+    );
+}
+
+/// SW-6062: the H3 RefMod renders of the real-weight CUDA campaign (run 46840665333) failed two
+/// ways, both from the worker's private reference count. A RefMod counted as a reference while its
+/// shape stayed `none`, so admission abstained on the incoherent identity and native CUDA refused
+/// before loading ("could not establish a supported device-memory strategy"); and beside a
+/// keyframe the admitted count exceeded the engine's own `memory_reference_count`, which the
+/// provider request scope enforces ("request geometry … references=1 does not fit admitted …
+/// references=2"). Every request shape the campaign rendered must admit a coherent identity whose
+/// count IS the engine's count.
+#[cfg(native_lane)]
+#[test]
+fn h3_admission_reference_identity_is_the_engine_count_for_every_refmod_composition() {
+    let image = || Image {
+        width: 32,
+        height: 32,
+        pixels: vec![0; 32 * 32 * 3],
+    };
+    let refmod = |strength: f32| Conditioning::RefModLatent {
+        latent: gen_core::refmod::RefModLatentTensor::new(
+            [24, 1, 2, 2],
+            vec![0.0; 96],
+            gen_core::refmod::RefModSourceDtype::F16,
+        )
+        .unwrap(),
+        strength,
+        options: gen_core::refmod::RefModEntryOptions::default(),
+    };
+    let reference = || Conditioning::Reference {
+        image: image(),
+        strength: None,
+    };
+    let keyframe = |frame_idx: i32| Conditioning::Keyframe {
+        image: image(),
+        frame_idx,
+        strength: 1.0,
+    };
+    let audio = || Conditioning::ReferenceAudio {
+        audio: gen_core::AudioTrack {
+            samples: vec![0.0; 64],
+            sample_rate: 32_000,
+            channels: 1,
+            stems: Vec::new(),
+        },
+        strength: None,
+    };
+    let clip = || Conditioning::ReferenceVideo {
+        frames: vec![image()],
+        fps: 24.0,
+        audio: None,
+    };
+    // (model, mode, conditioning, engine count, shape)
+    let cases: Vec<(&str, &str, Vec<Conditioning>, u32, &str)> = vec![
+        ("minimax_h3", "text_to_video", vec![refmod(1.0)], 0, "none"),
+        (
+            "minimax_h3",
+            "text_to_video",
+            vec![refmod(1.0), refmod(0.6)],
+            0,
+            "none",
+        ),
+        (
+            "minimax_h3",
+            "image_to_video",
+            vec![keyframe(0), refmod(1.0)],
+            1,
+            "image",
+        ),
+        (
+            "minimax_h3",
+            "first_last_frame",
+            vec![keyframe(0), keyframe(123), refmod(1.0)],
+            2,
+            "keyframe",
+        ),
+        (
+            "minimax_h3_ref",
+            "reference_to_video",
+            vec![refmod(1.0), refmod(0.6)],
+            0,
+            "none",
+        ),
+        (
+            "minimax_h3_ref",
+            "reference_to_video",
+            vec![reference(), refmod(1.0)],
+            1,
+            "image",
+        ),
+        (
+            "minimax_h3_ref",
+            "reference_to_video",
+            vec![audio(), refmod(1.0)],
+            0,
+            "none",
+        ),
+        (
+            "minimax_h3_ref",
+            "reference_to_video",
+            vec![reference(), clip(), audio(), refmod(1.0)],
+            1,
+            "image+reference_video+audio",
+        ),
+        // An imported checkpoint routes through the same engine.
+        (
+            "community_h3_reference",
+            "reference_to_video",
+            vec![reference(), reference(), refmod(1.0)],
+            2,
+            "multi_image",
+        ),
+    ];
+    for (model, mode, conditioning, count, shape) in cases {
+        let request = GenerationRequest {
+            conditioning,
+            video_mode: Some(gen_core::VideoMode::from(mode)),
+            ..Default::default()
+        };
+        let label = format!("{model} {mode} {} entries", request.conditioning.len());
+        let identity = video_admission_references("minimax_h3", model, mode, &request);
+        assert_eq!(identity, (count, shape), "{label}");
+        assert_eq!(
+            identity.0,
+            request.memory_reference_count(),
+            "{label}: the provider request scope refuses any other admitted count"
+        );
+        assert!(
+            crate::video_admission::reference_identity_is_coherent(identity.1, identity.0),
+            "{label}: an incoherent identity makes admission abstain and native CUDA refuse"
+        );
+    }
+    // Other engines keep their measured-evidence identity: Wan still counts a carrier per entry.
+    let wan = GenerationRequest {
+        conditioning: vec![reference()],
+        video_mode: Some(gen_core::VideoMode::from("image_to_video")),
+        ..Default::default()
+    };
+    assert_eq!(
+        video_admission_references("wan_2_2", "wan_2_2", "image_to_video", &wan),
+        (1, "image")
     );
 }
 

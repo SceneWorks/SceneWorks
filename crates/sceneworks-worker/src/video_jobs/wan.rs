@@ -2310,16 +2310,24 @@ pub(super) fn video_admission_reference_shape(
     // memory strategy, which native CUDA correctly refuses before loading tensors.
     if mode == "reference_to_video" {
         let mut kinds = 0;
+        let mut images = 0_usize;
         for entry in conditioning {
             kinds |= match entry {
-                Conditioning::Reference { .. } => 1,
+                Conditioning::Reference { .. } => {
+                    images += 1;
+                    1
+                }
                 Conditioning::ReferenceVideo { .. } => 2,
                 Conditioning::ReferenceAudio { .. } => 4,
+                // SW-6062: a RefMod is a stored latent packed after the native references; it is
+                // not a reference carrier (it encodes nothing and `memory_reference_count` counts
+                // it 0), so it neither names nor hides the native carrier set.
+                Conditioning::RefModLatent { .. } => 0,
                 _ => return "none",
             };
         }
         return match kinds {
-            1 if conditioning.len() == 1 => "image",
+            1 if images == 1 => "image",
             1 => "multi_image",
             2 => "reference_video",
             3 => "image+reference_video",
@@ -2337,6 +2345,42 @@ pub(super) fn video_admission_reference_shape(
         // an absent reference surface and cannot be confused with a measured carrier.
         _ => "none",
     }
+}
+
+/// The admission reference identity `(reference_count, reference_shape)` for one video request.
+///
+/// MiniMax-H3 (`engine_id == "minimax_h3"`: both checkpoints and every imported one) admits with
+/// the engine's own [`GenerationRequest::memory_reference_count`]: the provider's request scope
+/// refuses any request whose count differs from the admitted `MemoryGeometry::reference_count`,
+/// so a private worker count is a guaranteed failure whenever the two disagree (SW-6062). That
+/// count includes native reference images and keyframes, and excludes RefMods (stored latents,
+/// priced as packed rows from the conditioning by the native allocation estimate), reference
+/// clips, reference audio and guide clips. The shape follows it: `none` exactly when nothing
+/// counts, because admission abstains on a shape/count disagreement and native CUDA turns that
+/// abstention into a refusal before any tensor loads.
+///
+/// Every other engine keeps its measured-evidence identity.
+#[cfg(native_lane)]
+pub(super) fn video_admission_references(
+    engine_id: &str,
+    model_id: &str,
+    mode: &str,
+    request: &GenerationRequest,
+) -> (u32, &'static str) {
+    let conditioning = &request.conditioning;
+    if engine_id != "minimax_h3" {
+        return (
+            video_admission_reference_count(model_id, mode, conditioning),
+            video_admission_reference_shape(model_id, mode, conditioning),
+        );
+    }
+    let count = request.memory_reference_count();
+    let shape = if count == 0 {
+        "none"
+    } else {
+        video_admission_reference_shape(model_id, mode, conditioning)
+    };
+    (count, shape)
 }
 
 #[cfg(native_lane)]
@@ -3572,25 +3616,19 @@ pub(super) async fn generate_video_using(
                 let spec_headroom_bytes =
                     crate::mlx_fit_gate::spec_headroom_bytes(engine_id, &admission_spec);
                 let geometry = planned.map(|planned| planned.reservation.plan.geometry());
-                let reference_count = geometry.map_or_else(
-                    || {
-                        video_admission_reference_count(
-                            &admission_model_id,
-                            &admission_mode,
-                            &request.conditioning,
-                        )
-                    },
-                    |geometry| geometry.reference_count,
-                );
-                // This is the provider-facing carrier, not a synonym for the user-visible mode:
-                // Wan turns clip extension/bridging into pinned keyframes, while I2V reaches the
-                // reference-image encoder. A future measured row must name that real residency
+                // The shape is the provider-facing carrier, not a synonym for the user-visible
+                // mode: Wan turns clip extension/bridging into pinned keyframes, while I2V reaches
+                // the reference-image encoder. A future measured row must name that real residency
                 // surface before request-scoped selection can use it.
-                let admission_reference_shape = video_admission_reference_shape(
-                    &admission_model_id,
-                    &admission_mode,
-                    &request.conditioning,
-                );
+                let (request_reference_count, admission_reference_shape) =
+                    video_admission_references(
+                        engine_id,
+                        &admission_model_id,
+                        &admission_mode,
+                        &request,
+                    );
+                let reference_count =
+                    geometry.map_or(request_reference_count, |geometry| geometry.reference_count);
                 let unplanned_overlay;
                 let admission_overlay = if let Some(reservation) = &plan {
                     reservation.overlay.as_deref()

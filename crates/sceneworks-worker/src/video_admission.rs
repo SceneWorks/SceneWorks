@@ -2103,6 +2103,14 @@ fn engine_declines_advisory_context(
     }
 }
 
+/// Whether a request's reference identity is usable: a named carrier, `none` exactly when nothing
+/// counts. Admission abstains on anything else — and on native H3 CUDA that abstention is a refusal
+/// before any tensor loads — so every caller building [`VideoAdmissionInputs`] must produce a
+/// coherent pair (SW-6062).
+pub(crate) fn reference_identity_is_coherent(shape: &str, count: u32) -> bool {
+    !shape.trim().is_empty() && (shape == "none") == (count == 0)
+}
+
 /// Whether a request has sealed packaged evidence before the worker pays for a live-memory probe.
 /// This is deliberately independent of the post-load budget: an unsupported mode/shape/rate must
 /// preserve direct generation even when that platform's budget probe would itself fail.
@@ -2110,9 +2118,7 @@ pub(crate) fn packaged_video_evidence_covers_request(
     generator: &dyn gen_core::Generator,
     request: &VideoAdmissionInputs<'_>,
 ) -> bool {
-    if request.reference_shape.trim().is_empty()
-        || (request.reference_shape == "none") != (request.reference_count == 0)
-    {
+    if !reference_identity_is_coherent(request.reference_shape, request.reference_count) {
         return false;
     }
     let Some(contract) = generator.memory_strategy_contract() else {
@@ -2369,9 +2375,7 @@ fn admit_video_generation_with_curves_and_profiles(
     encode_profile: VideoEncodeProfileResolver,
     require_request_evidence: bool,
 ) -> VideoAdmissionOutcome {
-    if request.reference_shape.trim().is_empty()
-        || (request.reference_shape == "none") != (request.reference_count == 0)
-    {
+    if !reference_identity_is_coherent(request.reference_shape, request.reference_count) {
         return VideoAdmissionOutcome::default();
     }
     let contract = generator.memory_strategy_contract();
