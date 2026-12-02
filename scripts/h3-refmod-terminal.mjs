@@ -26,7 +26,7 @@
 // if a media or tensor file, a real person key or the asset location appears in it.
 import assert from "node:assert/strict";
 import { execFile as execFileCallback, spawn, spawnSync } from "node:child_process";
-import { copyFile, mkdir, open, readFile, readdir, rename, stat, writeFile } from "node:fs/promises";
+import { copyFile, mkdir, open, readFile, readdir, rename, rm, stat, writeFile } from "node:fs/promises";
 import net from "node:net";
 import os from "node:os";
 import path from "node:path";
@@ -241,12 +241,12 @@ export async function preflight(env, deps = {}) {
     plan: planCheck, options: { ...inputs.options, cudaUuid: inputs.options.cudaUuid ? "set" : null }, tools,
     pin_check: env.H3RM_SKIP_PIN_CHECK === "1" ? "skipped (local preflight)" : "passed",
     // The operator's LoRA file by key and digest; its path and file name stay on the runner.
-    baseline_run: inputs.baselineRun ? { request_sha256: inputs.baselineRun.request_sha256, first_render_sha256: inputs.baselineRun.sha256, repeat: inputs.baselineRun.repeat, baseline_sceneworks_sha: inputs.baselineRun.baseline_sceneworks_sha, inference_sha: inputs.baselineRun.inference_sha, runner: inputs.baselineRun.runner } : null,
+    baseline_run: inputs.baselineRun ? { lora_file_matches: true, reference_image_matches: true, request_sha256: inputs.baselineRun.request_sha256, first_render_sha256: inputs.baselineRun.sha256, repeat: inputs.baselineRun.repeat, baseline_sceneworks_sha: inputs.baselineRun.baseline_sceneworks_sha, inference_sha: inputs.baselineRun.inference_sha, runner: inputs.baselineRun.runner } : null,
     lora_file: inputs.loraFile ? { file_key: inputs.loraFile.key, sha256: inputs.loraFile.sha256, bytes: inputs.loraFile.bytes, tensors: inputs.loraFile.tensors } : null,
     model_execution: false,
   };
   await saveJson(path.join(evidence, "preflight.json"), receipt);
-  await assertEvidenceIsPrivate(evidence, privateValues(inputs));
+  await enforceEvidencePrivacy(evidence, privateValues(inputs));
   return { receipt, plan, inputs };
 }
 
@@ -262,15 +262,46 @@ async function saveJson(file, value) {
  */
 export const privateSpellings = (secret) => [...new Set([secret, JSON.stringify(secret).slice(1, -1)])];
 
+/** Every evidence file that may not be uploaded: media/tensors, or text carrying a private value. */
+export async function findPrivacyViolations(dir, secrets = []) {
+  const files = (await readdir(dir, { withFileTypes: true })).filter((e) => e.isFile() && e.name !== EVIDENCE_REFUSED).map((e) => e.name);
+  const violations = files.filter((f) => MEDIA_EXT.test(f)).map((file) => ({ file, reason: "media" }));
+  for (const file of files.filter((f) => !MEDIA_EXT.test(f))) {
+    const text = await readFile(path.join(dir, file), "utf8");
+    if (secrets.some((s) => privateSpellings(s).some((spelling) => text.includes(spelling)))) violations.push({ file, reason: "private value" });
+  }
+  return violations;
+}
+
 /** Refuse media/tensors, real person keys and the private asset location in the uploaded evidence. */
 export async function assertEvidenceIsPrivate(dir, secrets = []) {
-  const files = (await readdir(dir, { withFileTypes: true })).filter((e) => e.isFile()).map((e) => path.join(dir, e.name));
-  const media = files.filter((f) => MEDIA_EXT.test(f));
-  assert.deepEqual(media, [], `evidence directory must hold no media or tensors: ${media.map((f) => path.basename(f)).join(", ")}`);
-  for (const file of files) {
-    const text = await readFile(file, "utf8");
-    const leaked = secrets.filter((s) => privateSpellings(s).some((spelling) => text.includes(spelling)));
-    assert.equal(leaked.length, 0, `${path.basename(file)} carries a private value (a real person key, the asset location or a LoRA file location)`);
+  const violations = await findPrivacyViolations(dir, secrets);
+  const media = violations.filter((v) => v.reason === "media").map((v) => v.file);
+  assert.deepEqual(media, [], `evidence directory must hold no media or tensors: ${media.join(", ")}`);
+  const leaked = violations.filter((v) => v.reason === "private value").map((v) => v.file);
+  assert.equal(leaked.length, 0, `${leaked.join(", ")} carries a private value (a real person key, the asset location, a LoRA file or runner location)`);
+}
+
+/**
+ * The marker that withholds the WHOLE evidence directory from upload. The workflow's upload step is
+ * skipped when it exists, so a privacy failure uploads nothing, while an ordinary failure (a failed
+ * case) still uploads its JSON evidence.
+ */
+export const EVIDENCE_REFUSED = "evidence-refused";
+
+/**
+ * The privacy check every phase ends with. On a violation (or when the check itself cannot run) it
+ * deletes the offending files, writes the refusal marker, and rethrows: nothing from this directory
+ * is uploaded.
+ */
+export async function enforceEvidencePrivacy(dir, secrets = []) {
+  try {
+    await assertEvidenceIsPrivate(dir, secrets);
+  } catch (error) {
+    const violations = await findPrivacyViolations(dir, secrets).catch(() => []);
+    for (const { file } of violations) await rm(path.join(dir, file), { force: true });
+    await writeFile(path.join(dir, EVIDENCE_REFUSED), `evidence refused by the privacy check; ${violations.length} file(s) removed; nothing in this directory may be uploaded\n`);
+    throw error;
   }
 }
 
@@ -667,7 +698,7 @@ export async function campaign(env, deps = {}) {
     receipt.finished_at = new Date().toISOString();
     await save();
     await saveJson(path.join(evidence, "summary.json"), summarize(receipt));
-    await assertEvidenceIsPrivate(evidence, secrets);
+    await enforceEvidencePrivacy(evidence, secrets);
   }
   return receipt;
 }
@@ -706,11 +737,17 @@ export async function baseline(env, deps = {}) {
   await mkdir(work, { recursive: true });
   const [subject] = inputs.selection.subjects;
   const request = preexistingRefLoraRequest(inputs.options, subject);
+  // The reference image's own digest is derived from a personal photo: it stays in the runner-local
+  // record only. The uploaded record says that the image matched the selection manifest, and names
+  // the manifest by its whole-file hash, as the preflight receipt does.
+  const { reference_image_sha256: referenceSha, ...shared } = preexistingInputs(inputs);
+  // `true` because the preflight refused any selection file whose sha256 differs from the manifest.
+  const publicInputs = { ...shared, reference_image_matches: true, selection_manifest_sha256: sha256(Buffer.from(inputs.selectionRaw)) };
   const out = {
     kind: "h3_refmod_at4_baseline", schema_version: 1, case_id: PREEXISTING_CASE_ID, status: "running",
     baseline_sceneworks_sha: env.H3RM_BASELINE_SCENEWORKS_SHA, inference_sha: inferenceSha,
     driver_sceneworks_sha: inputs.dispatch.sceneworksSha, backend: inputs.backend, runner: env.RUNNER_NAME ?? null, expected_runner: inputs.dispatch.expectedRunner,
-    request_sha256: requestDigest(request), inputs: preexistingInputs(inputs), render: inputs.options.render, subject, started_at: new Date().toISOString(),
+    request_sha256: requestDigest(request), inputs: publicInputs, render: inputs.options.render, subject, started_at: new Date().toISOString(),
   };
   const app = deps.App ? new deps.App({ root, work }) : new OwnedApp({ backend: inputs.backend, work, modelLibrary: env.H3RM_MODEL_LIBRARY, env, root });
   try {
@@ -746,9 +783,10 @@ export async function baseline(env, deps = {}) {
     await app.stop().catch((error) => { out.cleanup_error = error.message; });
     out.finished_at = new Date().toISOString();
     await saveJson(path.join(evidence, BASELINE_RECORD), out);
-    // The runner-local copy the campaign reads through baseline_run (beside the two renders).
-    await saveJson(path.join(work, BASELINE_RECORD), out);
-    await assertEvidenceIsPrivate(evidence, privateValues(inputs, [work, root]));
+    // The runner-local copy the campaign reads through baseline_run (beside the two renders), with
+    // the reference image's digest the uploaded copy leaves out.
+    await saveJson(path.join(work, BASELINE_RECORD), { ...out, inputs: { ...out.inputs, reference_image_sha256: referenceSha } });
+    await enforceEvidencePrivacy(evidence, privateValues(inputs, [work, root]));
   }
   return out;
 }

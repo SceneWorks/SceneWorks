@@ -4,7 +4,7 @@ import { mkdir, mkdtemp, readFile, readdir, rm, writeFile } from "node:fs/promis
 import { tmpdir } from "node:os";
 import path from "node:path";
 import test from "node:test";
-import { BASELINE_RENDERS, OwnedApp, assertEvidenceIsPrivate, baseline, campaign, clipDelta, judgePreexisting, privateValues, fillComfyWorkflow, installAdapters, latentDistance, legacyFixtures, malformedFixtures, preflight, projectFile, readAssetConfig, readLatent, readLoraFile, safetensorsBytes, summarize, treeOf } from "./h3-refmod-terminal.mjs";
+import { BASELINE_RENDERS, EVIDENCE_REFUSED, OwnedApp, assertEvidenceIsPrivate, baseline, campaign, clipDelta, enforceEvidencePrivacy, judgePreexisting, privateValues, fillComfyWorkflow, installAdapters, latentDistance, legacyFixtures, malformedFixtures, preflight, projectFile, readAssetConfig, readLatent, readLoraFile, safetensorsBytes, summarize, treeOf } from "./h3-refmod-terminal.mjs";
 import { ACCEPTANCE_TESTS, BACKENDS, DEFAULT_THRESHOLDS, PREEXISTING_CASE_ID, assertPins, preexistingRefLoraRequest, requestDigest, buildCasePlan, buildComfyPlan, faceVerdict, normalizeOptions, parseSelection, resolveCaptures, validateDispatch, validatePlan, verdict } from "./h3-refmod-terminal-plan.mjs";
 import { sha256 } from "./lib/file-sha256.mjs";
 
@@ -523,7 +523,14 @@ test("baseline: builds the baseline checkout, imports the LoRA, renders only AT4
   assert.deepEqual(out.outputs.map((o) => [o.render, o.job_id, o.sha256]), [[0, "vid-0", sha256(app.clips[0])], [1, "vid-1", sha256(app.clips[1])]]);
   assert.deepEqual(measured, [BASELINE_RENDERS], "the repeat difference is measured between the two renders kept in the run directory");
   assert.deepEqual({ byte_equal: out.baseline_repeat.byte_equal, mean_abs_delta: out.baseline_repeat.mean_abs_delta, threshold: out.baseline_repeat.threshold, reproducible: out.baseline_repeat.reproducible }, { byte_equal: true, mean_abs_delta: 0, threshold: 1, reproducible: true });
-  assert.deepEqual(out.inputs, { lora_file_sha256: sha256(loraBytes()), lora_id: null, reference_image: "subject_a held_out[0]", reference_image_sha256: sha256(Buffer.from(`${REAL_KEYS[0]}-8`)) }, "the LoRA file and reference image the render used");
+  const referenceSha = sha256(Buffer.from(`${REAL_KEYS[0]}-8`));
+  const manifestSha = sha256(await readFile(path.join(s.root, "selection.json")));
+  assert.deepEqual(out.inputs, { lora_file_sha256: sha256(loraBytes()), lora_id: null, reference_image: "subject_a held_out[0]", reference_image_matches: true, selection_manifest_sha256: manifestSha }, "the uploaded record: the LoRA file's digest, and only that the reference image matched the manifest");
+  const uploaded = await readFile(path.join(b.evidence, "baseline.json"), "utf8");
+  assert.ok(!uploaded.includes(referenceSha), "no per-photo digest leaves the run directory");
+  for (const digest of Object.values(JSON.parse(await readFile(path.join(s.root, "selection.json"), "utf8")).sha256)) assert.ok(!uploaded.includes(digest), "no selection image's digest is uploaded");
+  const local = JSON.parse(await readFile(path.join(b.work, "baseline.json"), "utf8"));
+  assert.equal(local.inputs.reference_image_sha256, referenceSha, "the runner-local record keeps it for the campaign's comparison");
   assert.deepEqual((await readdir(b.work)).filter((f) => !f.startsWith(".")).sort(), ["at4-baseline-0.mp4", "at4-baseline-1.mp4", "baseline.json"], "the renders and the record stay in the runner-local run directory");
   assert.deepEqual(await readFile(path.join(b.work, "at4-baseline-0.mp4")), app.clips[0]);
   assert.deepEqual({ model: video[0].body.model, mode: video[0].body.mode, seed: video[0].body.seed, steps: video[0].body.advanced.steps, refs: video[0].body.referenceAssetIds, loras: video[0].body.loras, refModIds: video[0].body.refModIds },
@@ -720,4 +727,55 @@ test("AT4 judgement: bytes, else the repeat standard against the baseline's firs
   await assert.rejects(judgePreexisting(cs, { sha256: "d".repeat(64), file: "x" }, { baselineRun: null, thresholds }), /without baseline_run the pixel difference cannot be measured/);
   assert.ok((await judgePreexisting(cs, { sha256: run.firstSha, file: "x" }, { baselineRun: null, thresholds })).passed, "a digest-only baseline still passes on equal bytes");
   await rm(run.dir, { recursive: true });
+});
+
+// ── a privacy refusal withholds the whole evidence directory ─────────────────────────────────
+test("a privacy violation deletes the offending files and writes the refusal marker; a clean directory gets none", async () => {
+  const dir = await mkdtemp(path.join(tmpdir(), "sw6062-ev-"));
+  await writeFile(path.join(dir, "receipt.json"), JSON.stringify({ status: "failed", cases: [] }));
+  await enforceEvidencePrivacy(dir, REAL_KEYS);
+  assert.deepEqual(await readdir(dir), ["receipt.json"], "a failed but private run keeps its evidence for upload");
+  await writeFile(path.join(dir, "leak.json"), JSON.stringify({ error: `could not read ${REAL_KEYS[0]}` }));
+  await writeFile(path.join(dir, "frame.png"), "x");
+  await assert.rejects(enforceEvidencePrivacy(dir, REAL_KEYS), /no media or tensors: frame.png/);
+  assert.deepEqual((await readdir(dir)).sort(), [EVIDENCE_REFUSED, "receipt.json"].sort(), "the offending files are gone and the marker withholds the rest");
+  await rm(dir, { recursive: true });
+});
+
+test("every phase refuses its evidence on a leak: campaign and baseline", async () => {
+  const s = await loraSetup();
+  // A product error that echoes a private location lands in the receipt; the driver must refuse it.
+  const echo = { status: 400, value: { detail: `cannot read ${s.root}` } };
+  const evidence = await mkdtemp(path.join(tmpdir(), "sw6062-evidence-"));
+  const work = await mkdtemp(path.join(tmpdir(), "sw6062-work-"));
+  const env = { H3RM_BACKEND: "mlx", H3RM_SCENEWORKS_SHA: SHA, H3RM_INFERENCE_SHA: PIN, H3RM_EXPECTED_RUNNER: "any", H3RM_ASSET_CONFIG: s.config, H3RM_EVIDENCE: evidence, H3RM_WORK: work, H3RM_MODEL_LIBRARY: work, H3RM_SKIP_PIN_CHECK: "1", H3RM_PHASE: "campaign", H3RM_INFERENCE_CHECKOUT: "x", H3RM_UPSTREAM_PYTHON: "x", H3RM_REQUEST: JSON.stringify({ lora: { file_key: LORA_KEY } }) };
+  const Leaky = class extends FakeApp { constructor() { super({ importReply: echo }); } };
+  await assert.rejects(campaign(env, { App: Leaky, ...tools }), /receipt.json(, summary.json)? carries a private value/);
+  const left = await readdir(evidence);
+  assert.ok(left.includes(EVIDENCE_REFUSED) && !left.includes("receipt.json"), `campaign: ${left}`);
+  const b = await baselineEnv(s);
+  const LeakyRender = class extends FakeRenderApp { constructor() { super({ importReply: echo }); } };
+  await assert.rejects(baseline(b.env, { App: LeakyRender, ...atBase }), /baseline.json carries a private value/);
+  const baselineLeft = await readdir(b.evidence);
+  assert.ok(baselineLeft.includes(EVIDENCE_REFUSED) && !baselineLeft.includes("baseline.json"), `baseline: ${baselineLeft}`);
+  await Promise.all([rm(evidence, { recursive: true }), rm(work, { recursive: true }), b.cleanup(), s.cleanup()]);
+});
+
+test("workflow: the refusal marker skips the summary and the upload; any other failure still uploads", async () => {
+  const workflow = await readFile(new URL("../.github/workflows/h3-refmod-terminal.yml", import.meta.url), "utf8");
+  const step = (name) => {
+    const start = workflow.indexOf(`- name: ${name}`);
+    assert.ok(start >= 0, name);
+    const next = workflow.indexOf("\n      - ", start + 1);
+    return workflow.slice(start, next < 0 ? undefined : next);
+  };
+  const gate = step("Check whether the driver refused the evidence");
+  assert.match(gate, /id: evidence_gate/);
+  assert.match(gate, /if: always\(\)/);
+  assert.ok(gate.includes(`$H3RM_EVIDENCE/${EVIDENCE_REFUSED}`), "the gate reads the driver's own marker name");
+  assert.match(gate, /refused=true/);
+  for (const name of ["Write the job summary", "Retain the JSON evidence"]) {
+    assert.match(step(name), /if: \$\{\{ always\(\) && steps\.evidence_gate\.outputs\.refused != 'true' \}\}/, `${name}: skipped on refusal, kept on any other failure`);
+  }
+  assert.ok(workflow.indexOf("- name: Check whether the driver refused the evidence") < workflow.indexOf("- name: Write the job summary"), "the gate runs before the steps it gates");
 });

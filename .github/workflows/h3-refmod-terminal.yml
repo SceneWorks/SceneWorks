@@ -272,15 +272,27 @@ jobs:
           # The MLX lane is a MacBook Pro: hold a no-sleep assertion for exactly this step.
           if [ "${RUNNER_OS:-}" = "macOS" ]; then caffeinate -dimsu -w "$$" </dev/null >/dev/null 2>&1 & fi
           node scripts/h3-refmod-terminal.mjs "$H3RM_PHASE_INPUT"
-      - name: Write the job summary
+      # A privacy refusal (the driver's `evidence-refused` marker) withholds the WHOLE evidence
+      # directory: no summary, no artifact. Any other failure still uploads its JSON evidence.
+      - name: Check whether the driver refused the evidence
+        id: evidence_gate
         if: always()
+        run: |
+          if [ -n "${H3RM_EVIDENCE:-}" ] && [ -e "$H3RM_EVIDENCE/evidence-refused" ]; then
+            echo "refused=true" >> "$GITHUB_OUTPUT"
+            echo "::error::the privacy check refused the evidence; nothing is uploaded"
+          else
+            echo "refused=false" >> "$GITHUB_OUTPUT"
+          fi
+      - name: Write the job summary
+        if: ${{ always() && steps.evidence_gate.outputs.refused != 'true' }}
         run: |
           f="$H3RM_EVIDENCE/summary.json"; [ -f "$f" ] || f="$H3RM_EVIDENCE/baseline.json"; [ -f "$f" ] || f="$H3RM_EVIDENCE/preflight.json"
           { echo "### H3 RefMod terminal ($H3RM_BACKEND, $H3RM_PHASE_INPUT)"; echo '```json'; head -c 60000 "$f" 2>/dev/null || echo '{}'; echo; echo '```'; } >> "$GITHUB_STEP_SUMMARY"
       # JSON evidence ONLY (pseudonymized ids, hashes, settings, gate verdicts, scores). The driver
       # has already refused media, tensors, real person keys and the asset location in it.
       - name: Retain the JSON evidence
-        if: always()
+        if: ${{ always() && steps.evidence_gate.outputs.refused != 'true' }}
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: h3-refmod-${{ inputs.backend }}-${{ inputs.phase }}-${{ github.run_id }}-${{ github.run_attempt }}
