@@ -152,8 +152,11 @@ jobs:
           repository: SceneWorks/inference
           ref: ${{ inputs.inference_sha }}
           path: inference
+          # The sparse set is ONE FILE, not a directory: cone mode accepts directories only, and
+          # git >= 2.54 refuses a file there ("is not a directory"). Non-cone patterns take it as is.
           sparse-checkout: |
             scripts/ci/refmod_upstream_exchange.py
+          sparse-checkout-cone-mode: false
           persist-credentials: false
       - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
         with:
