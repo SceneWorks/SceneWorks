@@ -12,7 +12,10 @@ name: H3 RefMod terminal campaign (SW-6062)
 # SceneWorks commit WITHOUT RefMods) beside this one, builds that commit's app in a fresh run
 # directory, renders only at4.preexisting-ref-lora through it (the same request builder, seed and
 # settings as the campaign) and uploads baseline.json. Its output_sha256 / request_sha256 feed the
-# campaign's request.preexisting_baseline.{sha256, request_sha256}.
+# campaign's request.preexisting_baseline.{sha256, request_sha256}. It renders the AT4 request twice
+# and records its own repeat difference; both renders stay in its run directory. A campaign given that
+# directory as `baseline_run_dir` (on the SAME runner) judges AT4 by the at3.determinism.repeat standard:
+# the baseline's bytes, or a mean pixel difference to its first render within thresholds.sameMax.
 #
 # PERSONAL MEDIA. The identity images are the operator's personal photos and this repository is
 # PUBLIC. Their location is NOT an input: each runner that may take a lane carries a private config
@@ -71,6 +74,11 @@ on:
         default: campaign
       baseline_sceneworks_sha:
         description: baseline only - the exact SceneWorks commit WITHOUT RefMods whose app renders AT4's pre-existing case
+        required: false
+        type: string
+        default: ''
+      baseline_run_dir:
+        description: campaign only - a baseline run's directory on THIS runner (baseline.json + its two AT4 renders); enables AT4
         required: false
         type: string
         default: ''
@@ -154,6 +162,7 @@ jobs:
           WORK_INPUT: ${{ inputs.work_root }}
           LIBRARY_INPUT: ${{ inputs.model_library }}
           CAMPAIGN_DIR_INPUT: ${{ inputs.campaign_run_dir }}
+          BASELINE_RUN_DIR_INPUT: ${{ inputs.baseline_run_dir }}
         run: |
           set -euo pipefail
           node --input-type=module <<'NODE'
@@ -178,9 +187,11 @@ jobs:
           assert.ok(run, "comfy-reference needs campaign_run_dir");
           if (env.H3RM_PHASE_INPUT === "comfy-reference") await stat(path.join(run, "captures.json")).catch(() => { throw new Error("campaign_run_dir holds no captures.json from a campaign on this runner"); });
           else await mkdir(run, {recursive: true});
+          const baselineRun = env.H3RM_PHASE_INPUT === "campaign" && env.BASELINE_RUN_DIR_INPUT ? home(env.BASELINE_RUN_DIR_INPUT) : "";
+          if (baselineRun) await stat(path.join(baselineRun, "baseline.json")).catch(() => { throw new Error("baseline_run_dir holds no baseline.json from a baseline run on this runner"); });
           const evidence = path.join(env.RUNNER_TEMP, `h3-refmod-evidence-${env.GITHUB_RUN_ID}-${env.GITHUB_RUN_ATTEMPT}`);
           await mkdir(evidence, {recursive: true});
-          await appendFile(env.GITHUB_ENV, `H3RM_ASSET_CONFIG=${config}\nH3RM_MODEL_LIBRARY=${library}\nH3RM_WORK=${run}\nH3RM_CAMPAIGN_DIR=${run}\nH3RM_EVIDENCE=${evidence}\nH3RM_INFERENCE_CHECKOUT=${path.join(env.GITHUB_WORKSPACE, "inference")}\nH3RM_BASELINE_ROOT=${env.H3RM_PHASE_INPUT === "baseline" ? path.join(env.GITHUB_WORKSPACE, "baseline") : ""}\n`);
+          await appendFile(env.GITHUB_ENV, `H3RM_ASSET_CONFIG=${config}\nH3RM_MODEL_LIBRARY=${library}\nH3RM_WORK=${run}\nH3RM_CAMPAIGN_DIR=${run}\nH3RM_EVIDENCE=${evidence}\nH3RM_INFERENCE_CHECKOUT=${path.join(env.GITHUB_WORKSPACE, "inference")}\nH3RM_BASELINE_RUN_DIR=${baselineRun}\nH3RM_BASELINE_ROOT=${env.H3RM_PHASE_INPUT === "baseline" ? path.join(env.GITHUB_WORKSPACE, "baseline") : ""}\n`);
           console.log(JSON.stringify({runner: env.RUNNER_NAME, private_assets: "found (masked)"}));
           NODE
       # CUDA: bind the card by UUID (request.cuda_uuid), never by index, so the card in use for

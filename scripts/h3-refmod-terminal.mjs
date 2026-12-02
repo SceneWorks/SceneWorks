@@ -26,7 +26,7 @@
 // if a media or tensor file, a real person key or the asset location appears in it.
 import assert from "node:assert/strict";
 import { execFile as execFileCallback, spawn, spawnSync } from "node:child_process";
-import { mkdir, open, readFile, readdir, rename, stat, writeFile } from "node:fs/promises";
+import { copyFile, mkdir, open, readFile, readdir, rename, stat, writeFile } from "node:fs/promises";
 import os from "node:os";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
@@ -86,7 +86,59 @@ export async function loadInputs(env, { readFileImpl = readFile, platform = proc
   const request = JSON.parse(env.H3RM_REQUEST || "{}");
   const options = normalizeOptions(request, backend);
   const loraFile = options.lora?.file_key ? await readLoraFile(options.lora.file_key, loraFiles, { readFileImpl }) : null;
-  return { dispatch, pinned, backend, assetRoot, selectionPath, selectionRaw: raw, selection, verified, options, request, loraFiles, loraFile };
+  const baselineRun = env.H3RM_BASELINE_RUN_DIR && env.H3RM_PHASE !== "baseline" ? await readBaselineRun(env, options, backend, { readFileImpl }) : null;
+  return { dispatch, pinned, backend, assetRoot, selectionPath, selectionRaw: raw, selection, verified, options, request, loraFiles, loraFile, baselineRun };
+}
+
+// The baseline phase's runner-local record and its first render, inside its run directory.
+export const BASELINE_RECORD = "baseline.json";
+export const BASELINE_RENDERS = ["at4-baseline-0.mp4", "at4-baseline-1.mp4"];
+
+/**
+ * Read a baseline run directory (`baseline_run_dir`, runner-local) for AT4. It must come from a
+ * passed baseline of this backend on THIS runner. Its first render's digest and its request digest
+ * become `preexisting_baseline` (an explicit request value must agree with them), so the plan enables
+ * AT4 and the campaign refuses a different request.
+ */
+export async function readBaselineRun(env, options, backend, { readFileImpl = readFile } = {}) {
+  const dir = env.H3RM_BASELINE_RUN_DIR;
+  let record;
+  try { record = JSON.parse(await readFileImpl(path.join(dir, BASELINE_RECORD), "utf8")); } catch (error) { throw new Error(`baseline_run_dir holds no ${BASELINE_RECORD} from a baseline run on this runner (${error.code ?? error.message})`); }
+  assert.equal(record.case_id, PREEXISTING_CASE_ID, `baseline_run_dir's ${BASELINE_RECORD} is not an AT4 baseline`);
+  assert.equal(record.status, "passed", `the baseline in baseline_run_dir did not pass (${record.status}): ${record.error ?? ""}`);
+  assert.equal(record.backend, backend, `the baseline ran on the ${record.backend} lane, not ${backend}`);
+  assert.equal(env.RUNNER_NAME ?? null, record.runner ?? null, `the campaign must run on the baseline's runner (${record.runner ?? "unrecorded"}), not ${env.RUNNER_NAME ?? "an unnamed runner"}`);
+  const [first] = record.outputs ?? [];
+  assert.ok(first?.sha256 && record.baseline_repeat, "the baseline record carries no first render or repeat measurement");
+  const given = options.preexistingBaseline;
+  if (given?.sha256) assert.equal(given.sha256, first.sha256, "request.preexisting_baseline.sha256 disagrees with the baseline run's first render");
+  if (given?.request_sha256) assert.equal(given.request_sha256, record.request_sha256, "request.preexisting_baseline.request_sha256 disagrees with the baseline run");
+  options.preexistingBaseline = { ...(given ?? {}), sha256: first.sha256, request_sha256: record.request_sha256 };
+  return { dir, file: path.join(dir, BASELINE_RENDERS[0]), sha256: first.sha256, request_sha256: record.request_sha256, repeat: record.baseline_repeat, baseline_sceneworks_sha: record.baseline_sceneworks_sha, inference_sha: record.inference_sha, runner: record.runner ?? null };
+}
+
+/**
+ * AT4's verdict, by the campaign's own determinism standard (`at3.determinism.repeat`): the same
+ * request (request_sha256), and either the baseline's bytes or a mean |Δ| (clipDelta, every frame
+ * at 64x36) to the baseline's FIRST render within thresholds.sameMax. A baseline whose own repeat
+ * already exceeds that threshold is non-reproducible, and the case fails. Throws with the numbers.
+ */
+export async function judgePreexisting(cs, output, { baselineRun, thresholds, clipDeltaImpl = clipDelta }) {
+  const threshold = thresholds.sameMax;
+  const record = {
+    expected_sha256: cs.baselineSha256, actual_sha256: output.sha256, byte_equal: cs.baselineSha256 === output.sha256,
+    request_sha256: requestDigest(cs.request), expected_request_sha256: cs.baselineRequestSha256 ?? null,
+    threshold, threshold_source: "thresholds.sameMax (the at3.determinism.repeat standard)",
+    baseline_repeat: baselineRun?.repeat ?? null, mean_abs_delta: null, passed: false,
+  };
+  const fail = (why) => Object.assign(new Error(`${cs.id}: ${why}`), { record });
+  if (cs.baselineRequestSha256 && record.request_sha256 !== cs.baselineRequestSha256) throw fail(`this request differs from the one the baseline rendered (request_sha256 ${record.request_sha256} vs ${cs.baselineRequestSha256})`);
+  if (baselineRun && !(baselineRun.repeat.mean_abs_delta <= threshold)) throw fail(`the baseline is not reproducible: its own repeat differs by ${baselineRun.repeat.mean_abs_delta} > ${threshold}`);
+  if (record.byte_equal) return Object.assign(record, { passed: true, mean_abs_delta: 0 });
+  if (!baselineRun) throw fail(`the render's sha256 ${output.sha256} differs from the baseline's ${cs.baselineSha256}, and without baseline_run_dir the pixel difference cannot be measured`);
+  record.mean_abs_delta = await clipDeltaImpl(output.file, baselineRun.file);
+  if (!(record.mean_abs_delta <= threshold)) throw fail(`differs from the baseline's first render by ${record.mean_abs_delta.toFixed(3)} > ${threshold} (baseline repeat ${baselineRun.repeat.mean_abs_delta}, byte_equal false)`);
+  return Object.assign(record, { passed: true });
 }
 
 /**
@@ -156,6 +208,7 @@ export async function preflight(env, deps = {}) {
     plan: planCheck, options: { ...inputs.options, cudaUuid: inputs.options.cudaUuid ? "set" : null }, tools,
     pin_check: env.H3RM_SKIP_PIN_CHECK === "1" ? "skipped (local preflight)" : "passed",
     // The operator's LoRA file by key and digest; its path and file name stay on the runner.
+    baseline_run: inputs.baselineRun ? { request_sha256: inputs.baselineRun.request_sha256, first_render_sha256: inputs.baselineRun.sha256, repeat: inputs.baselineRun.repeat, baseline_sceneworks_sha: inputs.baselineRun.baseline_sceneworks_sha, inference_sha: inputs.baselineRun.inference_sha, runner: inputs.baselineRun.runner } : null,
     lora_file: inputs.loraFile ? { file_key: inputs.loraFile.key, sha256: inputs.loraFile.sha256, bytes: inputs.loraFile.bytes, tensors: inputs.loraFile.tensors } : null,
     model_execution: false,
   };
@@ -518,6 +571,7 @@ export async function campaign(env, deps = {}) {
   const work = comfy ? env.H3RM_CAMPAIGN_DIR : env.H3RM_WORK, evidence = env.H3RM_EVIDENCE;
   assert.ok(work && path.resolve(work) !== path.resolve(evidence), "the run directory must be runner-local and separate from the uploaded evidence");
   assert.ok(env.H3RM_MODEL_LIBRARY, "H3RM_MODEL_LIBRARY (the runner's Hugging Face home) is required");
+  if (env.H3RM_BASELINE_RUN_DIR) assert.notEqual(path.resolve(env.H3RM_BASELINE_RUN_DIR), path.resolve(work), "baseline_run_dir must be the baseline's own run directory, not this run's");
   await mkdir(work, { recursive: true });
   receipt.phase = phase; receipt.status = "running";
   const secrets = privateValues(inputs);
@@ -546,7 +600,7 @@ export async function campaign(env, deps = {}) {
       if (c.required === false) continue;
       r.started_at = new Date().toISOString();
       try {
-        Object.assign(r, await runCase(c, { app, captures, inputs, work, receipt, env, plan, campaignReceipt }));
+        Object.assign(r, await runCase(c, { app, captures, inputs, work, receipt, env, plan, campaignReceipt, clipDeltaImpl: deps.clipDelta }));
         r.status = r.gate_passed === false ? "failed" : "passed";
         if (r.gate_passed === false) r.error = `gate ${r.face?.gate ?? ""} failed`;
       } catch (error) {
@@ -620,16 +674,29 @@ export async function baseline(env, deps = {}) {
     assert.ok(captures.project.path, "the project records no directory");
     // Only the one image the case uses, under the campaign's own neutral name.
     captures.asset[subject].heldOut.push(await upload(app, captures.project.id, path.join(inputs.assetRoot, inputs.selection.persons[subject].heldOut[0].file), `${subject}-heldOut-0`));
-    const job = await app.must("POST", "/api/v1/video/jobs", resolveCaptures(request, captures));
-    const done = await app.waitJob(job.id);
-    const output = await outputOf(app, done, captures);
-    Object.assign(out, { job_id: done.id, job_backend: done.backend ?? null, model: done.payload?.model ?? null, mode: done.payload?.mode ?? null, output_sha256: output.sha256, output_bytes: output.bytes, status: "passed" });
+    // The same request twice in this one app run: the baseline's own repeat is the reproducibility
+    // the campaign's AT4 comparison is held to. Both renders stay in the runner-local run directory.
+    out.outputs = [];
+    for (const [n, name] of BASELINE_RENDERS.entries()) {
+      const job = await app.must("POST", "/api/v1/video/jobs", resolveCaptures(request, captures));
+      const done = await app.waitJob(job.id);
+      const output = await outputOf(app, done, captures);
+      await copyFile(output.file, path.join(work, name));
+      out.outputs.push({ render: n, job_id: done.id, job_backend: done.backend ?? null, model: done.payload?.model ?? null, mode: done.payload?.mode ?? null, sha256: output.sha256, bytes: output.bytes });
+    }
+    const threshold = inputs.options.thresholds.sameMax;
+    const delta = await (deps.clipDelta ?? clipDelta)(path.join(work, BASELINE_RENDERS[0]), path.join(work, BASELINE_RENDERS[1]));
+    out.baseline_repeat = { byte_equal: out.outputs[0].sha256 === out.outputs[1].sha256, mean_abs_delta: delta, threshold, threshold_source: "thresholds.sameMax (the at3.determinism.repeat standard)", reproducible: delta <= threshold, measure: "clipDelta: mean |Δ| (0..255) over every frame decoded at 64x36 RGB" };
+    out.output_sha256 = out.outputs[0].sha256;
+    out.status = "passed";
   } catch (error) {
     out.status = "failed"; out.error = String(error.message ?? error).slice(0, 4000);
   } finally {
     await app.stop().catch((error) => { out.cleanup_error = error.message; });
     out.finished_at = new Date().toISOString();
-    await saveJson(path.join(evidence, "baseline.json"), out);
+    await saveJson(path.join(evidence, BASELINE_RECORD), out);
+    // The runner-local copy the campaign reads through baseline_run_dir (beside the two renders).
+    await saveJson(path.join(work, BASELINE_RECORD), out);
     await assertEvidenceIsPrivate(evidence, privateValues(inputs));
   }
   return out;
@@ -896,9 +963,7 @@ export async function runCase(c, ctx) {
       else assert.ok(delta > thresholds.contrastMin, `${cs.id}: moved only ${delta.toFixed(3)} from ${cs[key]} (needs > ${thresholds.contrastMin})`);
     }
     if (cs.baselineSha256) {
-      out.preexisting_baseline = { expected_sha256: cs.baselineSha256, actual_sha256: output.sha256, matches: cs.baselineSha256 === output.sha256, request_sha256: requestDigest(cs.request), expected_request_sha256: cs.baselineRequestSha256 ?? null };
-      if (cs.baselineRequestSha256) assert.equal(out.preexisting_baseline.request_sha256, cs.baselineRequestSha256, `${cs.id}: this request differs from the one the baseline rendered (request_sha256)`);
-      assert.ok(out.preexisting_baseline.matches, `${cs.id}: the pre-existing reference + LoRA render changed from its recorded baseline`);
+      try { out.preexisting_baseline = await judgePreexisting(cs, output, { baselineRun: inputs.baselineRun, thresholds, clipDeltaImpl: ctx.clipDeltaImpl }); } catch (error) { ctx.receipt.cases.find((r) => r.id === cs.id).preexisting_baseline = error.record ?? null; throw error; }
     }
     out.scores = await faceScores(app, cs, output, { captures, work });
     captures.scores[cs.id] = out.scores;
@@ -1143,7 +1208,7 @@ async function main() {
   if (env.H3RM_BACKEND === "mlx" && process.platform === "darwin" && await enterMacMetalExecution(24 * 3600)) return;
   if (phase === "baseline") {
     const result = await baseline(env);
-    console.log(JSON.stringify({ case_id: result.case_id, status: result.status, output_sha256: result.output_sha256 ?? null, request_sha256: result.request_sha256, error: result.error ?? null }));
+    console.log(JSON.stringify({ case_id: result.case_id, status: result.status, output_sha256: result.output_sha256 ?? null, request_sha256: result.request_sha256, baseline_repeat: result.baseline_repeat ?? null, error: result.error ?? null }));
     if (result.status !== "passed") process.exitCode = 1;
     return;
   }

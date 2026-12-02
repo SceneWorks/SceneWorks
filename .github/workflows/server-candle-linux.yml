@@ -728,7 +728,7 @@ jobs:
   # SW-6062: the SW-F281 RefMod terminal campaign. Same bridge as h3-terminal: the reusable file
   # resolves at THIS caller commit, so it need not exist on main. campaign_run_id carries the
   # request JSON {sceneworks_sha, inference_sha, expected_runner, phase?, request?, asset_config?,
-  # model_library?, work_root?, campaign_run_dir?, baseline_sceneworks_sha? (phase baseline)}. No personal value travels here: the identity
+  # model_library?, work_root?, campaign_run_dir?, baseline_sceneworks_sha? (phase baseline), baseline_run_dir? (campaign, AT4)}. No personal value travels here: the identity
   # images' location is a runner-local private config file (asset_config names only that file).
   h3-refmod:
     if: ${{ github.event_name == 'workflow_dispatch' && (inputs.starvector_terminal_operation == 'h3-refmod-mlx' || inputs.starvector_terminal_operation == 'h3-refmod-cuda' || inputs.starvector_terminal_operation == 'h3-refmod-comfy') }}
@@ -745,6 +745,7 @@ jobs:
       phase: ${{ inputs.starvector_terminal_operation == 'h3-refmod-comfy' && 'comfy-reference' || fromJSON(inputs.campaign_run_id).phase || 'campaign' }}
       campaign_run_dir: ${{ fromJSON(inputs.campaign_run_id).campaign_run_dir || '' }}
       baseline_sceneworks_sha: ${{ fromJSON(inputs.campaign_run_id).baseline_sceneworks_sha || '' }}
+      baseline_run_dir: ${{ fromJSON(inputs.campaign_run_id).baseline_run_dir || '' }}
 
   # GitHub exposes workflow_dispatch only for files that already exist on the
   # default branch. This standing manual workflow is therefore the narrow

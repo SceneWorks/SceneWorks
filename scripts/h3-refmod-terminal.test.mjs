@@ -4,7 +4,7 @@ import { mkdir, mkdtemp, readFile, readdir, rm, writeFile } from "node:fs/promis
 import { tmpdir } from "node:os";
 import path from "node:path";
 import test from "node:test";
-import { OwnedApp, assertEvidenceIsPrivate, baseline, campaign, fillComfyWorkflow, installAdapters, latentDistance, legacyFixtures, malformedFixtures, preflight, projectFile, readAssetConfig, readLatent, readLoraFile, safetensorsBytes, summarize, treeOf } from "./h3-refmod-terminal.mjs";
+import { BASELINE_RENDERS, OwnedApp, assertEvidenceIsPrivate, baseline, campaign, judgePreexisting, fillComfyWorkflow, installAdapters, latentDistance, legacyFixtures, malformedFixtures, preflight, projectFile, readAssetConfig, readLatent, readLoraFile, safetensorsBytes, summarize, treeOf } from "./h3-refmod-terminal.mjs";
 import { ACCEPTANCE_TESTS, BACKENDS, DEFAULT_THRESHOLDS, PREEXISTING_CASE_ID, assertPins, preexistingRefLoraRequest, requestDigest, buildCasePlan, buildComfyPlan, faceVerdict, normalizeOptions, parseSelection, resolveCaptures, validateDispatch, validatePlan, verdict } from "./h3-refmod-terminal-plan.mjs";
 import { sha256 } from "./lib/file-sha256.mjs";
 
@@ -462,9 +462,12 @@ async function baselineCheckout({ revs = [BASE_PIN], refmods = false } = {}) {
   if (refmods) { await mkdir(path.join(root, "apps", "rust-api", "src"), { recursive: true }); await writeFile(path.join(root, "apps", "rust-api", "src", "refmods.rs"), ""); }
   return root;
 }
-/** The fake App plus the project, upload and video routes a render takes; the clip lands in the project. */
+/**
+ * The fake App plus the project, upload and video routes a render takes. Each render is its own job
+ * (`vid-<n>`) whose clip lands in the project as `assets/out-<n>.mp4`, with bytes `clips[n]`.
+ */
 class FakeRenderApp extends FakeApp {
-  constructor(opts = {}) { super({ catalog: [turboRow("missing")], ...opts }); this.project = null; this.clip = Buffer.from("fake mp4 bytes"); }
+  constructor(opts = {}) { const { clips = [Buffer.from("fake mp4 bytes"), Buffer.from("fake mp4 bytes")], ...rest } = opts; super({ catalog: [turboRow("missing")], ...rest }); Object.assign(this, { project: null, clips, renders_: 0, written: [] }); }
   async call(method, route, body) {
     if (method === "POST" && route === "/api/v1/projects") {
       this.calls.push({ method, route, body });
@@ -472,15 +475,18 @@ class FakeRenderApp extends FakeApp {
       return { status: 201, value: { id: "p1", path: this.project } };
     }
     if (method === "POST" && route === "/api/v1/projects/p1/assets") { this.calls.push({ method, route, body }); return { status: 201, value: { id: "asset-1" } }; }
-    if (method === "GET" && route === "/api/v1/projects/p1/assets") { this.calls.push({ method, route }); return { status: 200, value: [{ id: "out-1", file: { path: "assets/out.mp4" } }] }; }
+    if (method === "GET" && route === "/api/v1/projects/p1/assets") { this.calls.push({ method, route }); return { status: 200, value: Array.from({ length: this.renders_ }, (_, n) => ({ id: `out-${n}`, file: { path: `assets/out-${n}.mp4` } })) }; }
     if (method === "POST" && route === "/api/v1/video/jobs") {
       this.calls.push({ method, route, body });
-      const reply = this.queue("vid", structuredClone(body), ["running", "completed"], () => { this.jobs.vid.snapshot.result = { assetIds: ["out-1"] }; this.jobs.vid.snapshot.backend = "mlx"; this.written = mkdir(path.join(this.project, "assets"), { recursive: true }).then(() => writeFile(path.join(this.project, "assets", "out.mp4"), this.clip)); });
-      return reply;
+      const n = this.renders_++, id = `vid-${n}`;
+      return this.queue(id, structuredClone(body), ["running", "completed"], () => {
+        Object.assign(this.jobs[id].snapshot, { result: { assetIds: [`out-${n}`] }, backend: "mlx" });
+        this.written.push(mkdir(path.join(this.project, "assets"), { recursive: true }).then(() => writeFile(path.join(this.project, "assets", `out-${n}.mp4`), this.clips[n])));
+      });
     }
     return super.call(method, route, body);
   }
-  async waitJob(id, options) { const job = await OwnedApp.prototype.waitJob.call(this, id, options); await this.written; return job; }
+  async waitJob(id, options) { const job = await OwnedApp.prototype.waitJob.call(this, id, options); await Promise.all(this.written); return job; }
 }
 async function baselineEnv(s, over = {}) {
   const evidence = await mkdtemp(path.join(tmpdir(), "sw6062-evidence-"));
@@ -497,7 +503,9 @@ test("baseline: builds the baseline checkout, imports the LoRA, renders only AT4
   const b = await baselineEnv(s);
   let app, constructedWith;
   const App = class extends FakeRenderApp { constructor(args) { super(); app = this; constructedWith = args; } };
-  const out = await baseline({ ...b.env, RUNNER_NAME: undefined }, { App, ...tools });
+  const measured = [];
+  const clipDelta = async (x, y) => { measured.push([path.basename(x), path.basename(y)]); return 0.42; };
+  const out = await baseline({ ...b.env, RUNNER_NAME: undefined }, { App, clipDelta, ...tools });
   assert.equal(out.status, "passed", out.error);
   assert.equal(constructedWith.root, path.resolve(b.root), "the app is built from the baseline checkout, not the feature's");
   assert.equal(constructedWith.work, b.work);
@@ -505,9 +513,15 @@ test("baseline: builds the baseline checkout, imports the LoRA, renders only AT4
   const planned = buildCasePlan("mlx", parseSelection(JSON.parse(await readFile(path.join(s.root, "selection.json"), "utf8"))), opts).cases.find((c) => c.id === PREEXISTING_CASE_ID);
   assert.deepEqual(planned.request, preexistingRefLoraRequest(opts, "subject_a"), "the campaign's AT4 request comes from the same builder");
   assert.deepEqual({ case_id: out.case_id, baseline_sceneworks_sha: out.baseline_sceneworks_sha, inference_sha: out.inference_sha, backend: out.backend, request_sha256: out.request_sha256, output_sha256: out.output_sha256 },
-    { case_id: PREEXISTING_CASE_ID, baseline_sceneworks_sha: BASE_SHA, inference_sha: BASE_PIN, backend: "mlx", request_sha256: requestDigest(planned.request), output_sha256: sha256(app.clip) });
+    { case_id: PREEXISTING_CASE_ID, baseline_sceneworks_sha: BASE_SHA, inference_sha: BASE_PIN, backend: "mlx", request_sha256: requestDigest(planned.request), output_sha256: sha256(app.clips[0]) });
   const video = app.calls.filter((c) => c.route === "/api/v1/video/jobs");
-  assert.equal(video.length, 1, "exactly one render: AT4's");
+  assert.equal(video.length, 2, "AT4's request, rendered twice");
+  assert.deepEqual(video[1].body, video[0].body, "the repeat is the identical request");
+  assert.deepEqual(out.outputs.map((o) => [o.render, o.job_id, o.sha256]), [[0, "vid-0", sha256(app.clips[0])], [1, "vid-1", sha256(app.clips[1])]]);
+  assert.deepEqual(measured, [BASELINE_RENDERS], "the repeat difference is measured between the two renders kept in the run directory");
+  assert.deepEqual({ byte_equal: out.baseline_repeat.byte_equal, mean_abs_delta: out.baseline_repeat.mean_abs_delta, threshold: out.baseline_repeat.threshold, reproducible: out.baseline_repeat.reproducible }, { byte_equal: true, mean_abs_delta: 0.42, threshold: 1, reproducible: true });
+  assert.deepEqual((await readdir(b.work)).filter((f) => !f.startsWith(".")).sort(), ["at4-baseline-0.mp4", "at4-baseline-1.mp4", "baseline.json"], "the renders and the record stay in the runner-local run directory");
+  assert.deepEqual(await readFile(path.join(b.work, "at4-baseline-0.mp4")), app.clips[0]);
   assert.deepEqual({ model: video[0].body.model, mode: video[0].body.mode, seed: video[0].body.seed, steps: video[0].body.advanced.steps, refs: video[0].body.referenceAssetIds, loras: video[0].body.loras, refModIds: video[0].body.refModIds },
     { model: "minimax_h3_ref", mode: "reference_to_video", seed: 6062, steps: 30, refs: ["asset-1"], loras: [{ id: "minimax_h3_sw6062_celshading", strength: 0.8 }], refModIds: undefined });
   assert.equal(app.calls.filter((c) => c.route === "/api/v1/projects/p1/assets" && c.method === "POST").length, 1, "only the one held-out image is uploaded");
@@ -562,4 +576,61 @@ test("the AT4 request digest ignores key order and app-local ids, and changes wi
   assert.notEqual(requestDigest(preexistingRefLoraRequest(normalizeOptions({ lora: { file_key: LORA_KEY, strength: 0.5 } }, "mlx"), "subject_a")), requestDigest(request));
   assert.deepEqual(request.loras, [{ id: { $cap: "adapters.lora.id" }, strength: 1 }], "the LoRA is a capture, so the digest never holds an app's id");
   assert.throws(() => normalizeOptions({ preexisting_baseline: { sha256: "c".repeat(64), request_sha256: "nope" } }), /request_sha256 must be the baseline.json request_sha256/);
+});
+
+// ── the campaign's AT4 judgement against a baseline run directory ─────────────────────────────
+/** A baseline run directory as the baseline phase leaves it: its record and its two renders. */
+async function baselineRunDir({ runner = "nax-macos", backend = "mlx", repeat = 0.3, status = "passed", requestSha = null } = {}) {
+  const dir = await mkdtemp(path.join(tmpdir(), "sw6062-baseline-run-"));
+  const first = Buffer.from("baseline render 0");
+  await writeFile(path.join(dir, BASELINE_RENDERS[0]), first);
+  await writeFile(path.join(dir, BASELINE_RENDERS[1]), Buffer.from("baseline render 1"));
+  const request = requestSha ?? requestDigest(preexistingRefLoraRequest(normalizeOptions({ lora: { file_key: LORA_KEY } }, backend), "subject_a"));
+  await writeFile(path.join(dir, "baseline.json"), JSON.stringify({ case_id: PREEXISTING_CASE_ID, status, backend, runner, baseline_sceneworks_sha: BASE_SHA, inference_sha: BASE_PIN, request_sha256: request, outputs: [{ render: 0, sha256: sha256(first) }, { render: 1, sha256: "e".repeat(64) }], baseline_repeat: { byte_equal: false, mean_abs_delta: repeat, threshold: 1 } }));
+  return { dir, firstSha: sha256(first), request };
+}
+
+test("campaign: a baseline run directory from this runner enables AT4 with its digests; another runner's is refused", async () => {
+  const s = await loraSetup();
+  const run = await baselineRunDir();
+  const evidence = await mkdtemp(path.join(tmpdir(), "sw6062-evidence-"));
+  const env = { H3RM_BACKEND: "mlx", H3RM_SCENEWORKS_SHA: SHA, H3RM_INFERENCE_SHA: PIN, H3RM_EXPECTED_RUNNER: "nax-macos", RUNNER_NAME: "nax-macos", H3RM_ASSET_CONFIG: s.config, H3RM_EVIDENCE: evidence, H3RM_SKIP_PIN_CHECK: "1", H3RM_PHASE: "preflight", H3RM_BASELINE_RUN_DIR: run.dir, H3RM_REQUEST: JSON.stringify({ lora: { file_key: LORA_KEY } }) };
+  const { plan, receipt } = await preflight(env, { ...tools, platform: "darwin" });
+  const at4 = plan.cases.find((c) => c.id === PREEXISTING_CASE_ID);
+  assert.deepEqual({ required: at4.required, baselineSha256: at4.baselineSha256, baselineRequestSha256: at4.baselineRequestSha256 }, { required: true, baselineSha256: run.firstSha, baselineRequestSha256: run.request });
+  assert.equal(receipt.preflight.baseline_run.runner, "nax-macos");
+  assert.ok(!(await readFile(path.join(evidence, "preflight.json"), "utf8")).includes(run.dir), "the run directory's location is not in the evidence");
+  await assert.rejects(preflight({ ...env, RUNNER_NAME: "nax-macos-2", H3RM_EXPECTED_RUNNER: "any" }, { ...tools, platform: "darwin" }), /must run on the baseline's runner \(nax-macos\), not nax-macos-2/);
+  await assert.rejects(preflight({ ...env, H3RM_REQUEST: JSON.stringify({ lora: { file_key: LORA_KEY }, preexisting_baseline: { sha256: "f".repeat(64) } }) }, { ...tools, platform: "darwin" }), /disagrees with the baseline run's first render/);
+  const failed = await baselineRunDir({ status: "failed" });
+  await assert.rejects(preflight({ ...env, H3RM_BASELINE_RUN_DIR: failed.dir }, { ...tools, platform: "darwin" }), /did not pass/);
+  await assert.rejects(preflight({ ...env, H3RM_BASELINE_RUN_DIR: s.dir }, { ...tools, platform: "darwin" }), /holds no baseline.json/);
+  await Promise.all([run.dir, failed.dir, evidence].map((d) => rm(d, { recursive: true })));
+  await s.cleanup();
+});
+
+test("AT4 judgement: bytes, else the repeat standard against the baseline's first render; a non-reproducible baseline fails", async () => {
+  const run = await baselineRunDir();
+  const opts = normalizeOptions({ lora: { file_key: LORA_KEY }, preexisting_baseline: { sha256: run.firstSha, request_sha256: run.request } }, "mlx");
+  const cs = buildCasePlan("mlx", { subjects: ["subject_a", "subject_b"], persons: {} }, opts).cases.find((c) => c.id === PREEXISTING_CASE_ID);
+  const baselineRun = { file: path.join(run.dir, BASELINE_RENDERS[0]), repeat: { mean_abs_delta: 0.3 } };
+  const thresholds = DEFAULT_THRESHOLDS;
+  const calls = [];
+  const delta = (d) => async (a, b) => { calls.push([a, b]); return d; };
+  const same = await judgePreexisting(cs, { sha256: run.firstSha, file: "/run/at4.mp4" }, { baselineRun, thresholds, clipDeltaImpl: delta(9) });
+  assert.deepEqual({ passed: same.passed, byte_equal: same.byte_equal, mean_abs_delta: same.mean_abs_delta, threshold: same.threshold }, { passed: true, byte_equal: true, mean_abs_delta: 0, threshold: 1 });
+  assert.equal(calls.length, 0, "equal bytes need no pixel measurement");
+  const near = await judgePreexisting(cs, { sha256: "d".repeat(64), file: "/run/at4.mp4" }, { baselineRun, thresholds, clipDeltaImpl: delta(0.8) });
+  assert.deepEqual({ passed: near.passed, byte_equal: near.byte_equal, mean_abs_delta: near.mean_abs_delta, baseline_repeat: near.baseline_repeat }, { passed: true, byte_equal: false, mean_abs_delta: 0.8, baseline_repeat: { mean_abs_delta: 0.3 } });
+  assert.deepEqual(calls.at(-1), ["/run/at4.mp4", baselineRun.file], "measured against the baseline's FIRST render");
+  const far = await judgePreexisting(cs, { sha256: "d".repeat(64), file: "/run/at4.mp4" }, { baselineRun, thresholds, clipDeltaImpl: delta(1.7) }).catch((e) => e);
+  assert.match(far.message, /differs from the baseline's first render by 1\.700 > 1 \(baseline repeat 0\.3, byte_equal false\)/);
+  assert.deepEqual({ passed: far.record.passed, mean_abs_delta: far.record.mean_abs_delta }, { passed: false, mean_abs_delta: 1.7 }, "the failure keeps its numbers for the receipt");
+  const noisy = await judgePreexisting(cs, { sha256: run.firstSha, file: "/run/at4.mp4" }, { baselineRun: { ...baselineRun, repeat: { mean_abs_delta: 1.2 } }, thresholds, clipDeltaImpl: delta(0) }).catch((e) => e);
+  assert.match(noisy.message, /the baseline is not reproducible: its own repeat differs by 1\.2 > 1/, "never widened, even when the bytes match");
+  const other = { ...cs, request: { ...cs.request, seed: 1 } };
+  await assert.rejects(judgePreexisting(other, { sha256: run.firstSha, file: "x" }, { baselineRun, thresholds }), /this request differs from the one the baseline rendered/);
+  await assert.rejects(judgePreexisting(cs, { sha256: "d".repeat(64), file: "x" }, { baselineRun: null, thresholds }), /without baseline_run_dir the pixel difference cannot be measured/);
+  assert.ok((await judgePreexisting(cs, { sha256: run.firstSha, file: "x" }, { baselineRun: null, thresholds })).passed, "a digest-only baseline still passes on equal bytes");
+  await rm(run.dir, { recursive: true });
 });
