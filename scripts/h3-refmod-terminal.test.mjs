@@ -3,6 +3,7 @@ import assert from "node:assert/strict";
 import { EventEmitter } from "node:events";
 import http from "node:http";
 import { mkdir, mkdtemp, readFile, readdir, rm, writeFile } from "node:fs/promises";
+import { writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import path from "node:path";
 import test from "node:test";
@@ -1433,4 +1434,52 @@ test("preset-and-replay runs to the end against the API's contracts: pins droppe
   assert.deepEqual([out.preset_job_id, out.replay_job_id, out.settings_identical, out.mean_abs_delta], ["job_preset", "job_replay", true, { preset: 0, replay: 0 }]);
   replayPayload = { ...payload, refModIds: [{ ...payload.refModIds[0], artifactSha256: "b".repeat(64) }] };
   await assert.rejects(runCase(cs, ctx), /replay: resolved RefMod settings/);
+});
+
+test("the ComfyUI extraction reads the file extract_mod.py writes under its output directory", async () => {
+  const { manifest, root } = await assetRoot();
+  const work = await mkdtemp(path.join(tmpdir(), "sw6062-comfy-"));
+  const selection = parseSelection(manifest), opts = options({}, "cuda");
+  const cs = buildComfyPlan("cuda", selection, opts).cases.find((c) => c.id === "comfy.extract.identity");
+  const bytes = safetensorsBytes({ meta: { name: "x" } });
+  await mkdir(path.join(work, "exchange", "sceneworks_export"), { recursive: true });
+  await writeFile(path.join(work, "exchange", "sceneworks_export", "app_at2_numeric_identity_strip.safetensors"), bytes);
+  let env = null;
+  const spawnImpl = (python, args, o) => {
+    env = o.env;
+    const flag = (name) => args[args.indexOf(name) + 1];
+    writeFileSync(path.join(flag("--output"), `${flag("--name")}.safetensors`), bytes); // as extract_mod.py main() saves it
+    return { status: 0, stdout: "", stderr: "" };
+  };
+  const ctx = { app: scriptedApp(() => undefined), captures: { project: { id: "p1", path: work }, media: { video: "clip.mp4" } }, inputs: { options: opts, selection, assetRoot: root, backend: "cuda", request: { comfy: { python: "py", node_dir: "node", vae: "vae" } } }, work, env: {}, receipt: { cases: [] }, plan: {}, spawnImpl };
+  const out = await runCase(cs, ctx);
+  assert.equal(out.distance.peakRelative, 0);
+  assert.equal(env.CUDA_VISIBLE_DEVICES, opts.cudaUuid, "the extractor uses the campaign's card");
+});
+
+test("the ComfyUI render queues the reference workflow with RefMod names, an H3 canvas and no placeholder left", async () => {
+  const { manifest } = await assetRoot();
+  const work = await mkdtemp(path.join(tmpdir(), "sw6062-comfy-"));
+  const selection = parseSelection(manifest), opts = options({}, "cuda");
+  const cs = buildComfyPlan("cuda", selection, opts).cases.find((c) => c.id === "comfy.at3.two-character");
+  const exported = path.join(work, "exchange", "sceneworks_export"), refmodsDir = path.join(work, "refmods");
+  await mkdir(exported, { recursive: true });
+  for (const name of cs.refmodFiles) await writeFile(path.join(exported, name), name);
+  let prompt = null;
+  const server = http.createServer((req, res) => {
+    let raw = ""; req.on("data", (d) => { raw += d; }); req.on("end", () => { prompt = JSON.parse(raw).prompt; res.end(JSON.stringify({ error: "stop here" })); });
+  });
+  await new Promise((resolve) => server.listen(0, "127.0.0.1", resolve));
+  const captures = { project: { id: "p1", path: work }, env: { requestedGpu: "1" }, "at1.identity.subject_a": { refModId: "a" }, "at1.identity.subject_b": { refModId: "b" } };
+  const ctx = { app: scriptedApp(() => undefined), captures, inputs: { options: opts, selection, backend: "cuda", request: { comfy: { url: `http://127.0.0.1:${server.address().port}`, refmods_dir: refmodsDir } } }, work, env: {}, receipt: { cases: [] }, campaignReceipt: { cases: [] }, plan: {} };
+  await assert.rejects(runCase(cs, ctx), /ComfyUI refused the workflow/);
+  server.closeAllConnections?.(); server.close();
+  const node = (type) => Object.values(prompt).find((n) => n.class_type === type).inputs;
+  const loader = node("MiniMaxH3RefModsLoader"), names = cs.refmodFiles.map((f) => f.replace(/\.safetensors$/, ""));
+  assert.deepEqual([loader.mod_1, loader.mod_2, loader.mod_3, loader.mod_8], [...names, "(none)", "(none)"]);
+  assert.deepEqual((await readdir(refmodsDir)).sort(), [...cs.refmodFiles].sort(), "the loader lists them by file name");
+  const image = node("MiniMaxH3ImageToVideo");
+  assert.deepEqual([image.width, image.height, image.length].map(Number), [768, 416, 124]);
+  assert.equal(Number(node("BasicScheduler").steps), opts.render.steps);
+  assert.equal(node("KSamplerSelect").sampler_name, "euler", "the engine's own solver (h3_video_euler_v1)");
 });
