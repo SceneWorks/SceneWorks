@@ -2048,6 +2048,38 @@
           "key": "moss-image-provenance"
         }
       ]
+    },
+    {
+      "id": "moss-image-sft-4-steps",
+      "models": [],
+      "appliesToModels": [
+        "moss_image_sft"
+      ],
+      "name": "MOSS-Image SFT optional 4-step Euler turbo",
+      "version": "2ded95c37a029360245926fe72e475e30039bbfb",
+      "publisher": "akhaliq / OpenMOSS-Team (base model)",
+      "license": "Apache-2.0 (model-card declaration)",
+      "homepage": "https://huggingface.co/akhaliq/MOSS-Image-SFT-4-steps",
+      "platforms": [
+        "macos",
+        "windows",
+        "linux"
+      ],
+      "usage": "Optional, separately downloaded FP32 distillation LoRA or merged distilled transformer. Uses the release Euler schedule with guidance 1; defaults to four steps, with 4-8 steps available for higher resolutions. The pinned model card declares Apache-2.0; no standalone LICENSE is published.",
+      "documents": [
+        {
+          "label": "Published license declaration and source",
+          "key": "moss-image-turbo4-declaration"
+        },
+        {
+          "label": "Apache License 2.0 (declared standard)",
+          "key": "moss-image-sft-apache"
+        },
+        {
+          "label": "Model and native source provenance",
+          "key": "moss-image-provenance"
+        }
+      ]
     }
   ]
 }

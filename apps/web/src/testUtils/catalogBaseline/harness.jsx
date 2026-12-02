@@ -124,11 +124,8 @@ export async function change(node, value) {
   await settleServerFeedback();
 }
 async function settleServerFeedback() {
-  // Load the same validator modules the hook loads — `usePortableFeedback` imports
-  // `portableValidation.js`, which in turn imports `portableValidationServer.js` — so neither
-  // dynamic import is still pending, then let act flush the fixture response and the state
-  // updates it schedules. A studio keeps its submit disabled while feedback is pending, so an
-  // unsettled observe would read a transient `disabled` and never click.
+  // Wait for both lazy validator modules so act can flush the immediate fixture
+  // response before a click. Routine validation has no visible pending status.
   await act(async () => {
     await import("../../portableValidation.js");
     await import("../../portableValidationServer.js");

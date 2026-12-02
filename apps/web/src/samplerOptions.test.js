@@ -21,6 +21,15 @@ import {
   promptTokenLimitHint,
 } from "./samplerOptions.js";
 import { fallbackModels } from "./testSupport/builtinModels.js";
+import candidateCatalog from "./testUtils/catalogBaseline/candidate-catalog.json";
+
+it.each(["candle", "mlx"])("projects MOSS SFT sampling menus and author defaults for %s", backend => {
+  const model = candidateCatalog.models.find(model => model.id === "moss_image_sft");
+  expect(samplerOptionsFromModel(model, backend)).toEqual(expect.arrayContaining(["euler", "er_sde"]));
+  expect(schedulerOptionsFromModel(model, backend).sort()).toEqual(["beta", "moss_training_grid", "normal", "sgm_uniform", "simple"]);
+  expect(samplerDefaultFromModel(model)).toBe("euler");
+  expect(schedulerDefaultFromModel(model)).toBe("moss_training_grid");
+});
 
 describe("samplerOptions", () => {
   it("falls back to default-only when limits are missing", () => {

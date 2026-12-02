@@ -521,3 +521,61 @@ fn lossy_attention_is_validated_for_video_models() {
     let bound = request.options().lossy_attention.as_ref().expect("bound");
     assert_eq!(bound.value.sol.unwrap().topk_ratio, Some(0.25));
 }
+
+#[test]
+fn moss_modes_and_sampling_choices_resolve_through_the_full_public_gate() {
+    let entry = facts("moss_image_sft", "text_to_image");
+    for (mode, steps, guidance) in [
+        ("off", 50, 3.0),
+        ("unmerged_bf16", 8, 0.0),
+        ("full_fp32", 8, 0.0),
+        ("turbo4_bf16", 4, 1.0),
+        ("turbo4_fp32", 4, 1.0),
+    ] {
+        let payload = json!({"projectId":"p","model":"moss_image_sft","prompt":"a sign","advanced":{"mossImage":{"acceleration":mode}}});
+        let resolved = options::request_validation::resolve(
+            "image",
+            payload.as_object().unwrap(),
+            entry.as_object().unwrap(),
+        )
+        .unwrap();
+        assert_eq!(resolved["advanced"]["steps"], steps, "{mode}");
+        assert_eq!(resolved["advanced"]["guidanceScale"], guidance, "{mode}");
+        sceneworks_core::moss_image::native_request(&resolved, entry.as_object().unwrap()).unwrap();
+    }
+    for sampler in ["euler", "er_sde"] {
+        for scheduler in [
+            "moss_training_grid",
+            "simple",
+            "beta",
+            "normal",
+            "sgm_uniform",
+        ] {
+            let payload = json!({"projectId":"p","model":"moss_image_sft","prompt":"a sign","width":2048,"height":2048,"advanced":{"sampler":sampler,"scheduler":scheduler}});
+            options::request_validation::resolve(
+                "image",
+                payload.as_object().unwrap(),
+                entry.as_object().unwrap(),
+            )
+            .unwrap();
+        }
+    }
+    for scheduler in ["karras", "exponential"] {
+        let payload = json!({"projectId":"p","model":"moss_image_sft","prompt":"a sign","advanced":{"scheduler":scheduler}});
+        assert!(options::request_validation::resolve(
+            "image",
+            payload.as_object().unwrap(),
+            entry.as_object().unwrap()
+        )
+        .is_err());
+    }
+    let payload = json!({"projectId":"p","model":"moss_image_base","prompt":"a sign","advanced":{"mossImage":{"acceleration":"turbo4_fp32"}}});
+    assert!(options::request_validation::resolve(
+        "image",
+        payload.as_object().unwrap(),
+        facts("moss_image_base", "text_to_image")
+            .as_object()
+            .unwrap()
+    )
+    .is_err());
+}

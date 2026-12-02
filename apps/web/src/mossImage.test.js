@@ -21,6 +21,12 @@ describe("MOSS 8-step acceleration availability", () => {
 describe("MOSS product transport", () => {
  it("preserves exact multilingual/tag/JSON prompt and explicit OFF for normal/batch", () => { const input=state(), normal=buildImageJobRequest(input); expect(buildImageJobRequest({...input})).toEqual(normal); expect(normal.prompt).toBe(input.promptToSend); expect(normal.advanced.mossImage).toEqual(mossDefaults()); expect(normal.advanced.steps).toBe(50); });
  it.each(["unmerged_bf16", "full_fp32"])("transports %s without incompatible hidden controls", (acceleration) => { const result=buildImageJobRequest(state({mossImage:{acceleration,uncond_skip_layers:[],training_shift:1,slg:{layers:[22],scale:1,start:0,stop:1}},mossDmdSteps:6})); expect(result.advanced.mossImage).toEqual({acceleration,max_sequence_length:4096}); expect(result.advanced.steps).toBe(6); for(const key of ["sampler","scheduler","guidanceScale","schedulerShift","guidanceMethod"]) expect(result.advanced).not.toHaveProperty(key); });
+ it.each(["turbo4_bf16", "turbo4_fp32", "turbo8_bf16", "turbo8_fp32"].flatMap(acceleration => ["euler", "er_sde"].flatMap(sampler => ["moss_training_grid", "simple", "beta", "normal", "sgm_uniform"].map(scheduler => [acceleration, sampler, scheduler]))))("transports experimental %s %s/%s choices", (acceleration, sampler, scheduler) => {
+  const steps = acceleration.startsWith("turbo4_") ? 4 : 8;
+  const result = buildImageJobRequest(state({ mossImage: { acceleration }, mossDmdSteps: steps, sampler, scheduler }));
+  expect(result.advanced).toMatchObject({ steps, sampler, scheduler, mossImage: { acceleration } });
+  for (const key of ["guidanceScale", "schedulerShift", "guidanceMethod"]) expect(result.advanced).not.toHaveProperty(key);
+ });
  it("preserves [] versus null and never derives acceleration from installed assets", () => { expect(mossWireOptions({uncond_skip_layers:[]}).uncond_skip_layers).toEqual([]); expect(mossWireOptions({uncond_skip_layers:null}).uncond_skip_layers).toBeNull(); expect(mossComponentState({}, {acceleration:"off"}).ready).toBe(true); expect(mossComponentState({}, {acceleration:"full_fp32"}).ready).toBe(false); });
  it("keeps CFG0 negative and exact empty/null layer selections in normal and batch payloads", () => {
   for(const layers of [[],null]) { const input=state({guidanceOverride:0,negativePrompt:"unconditional 日本語",mossImage:{acceleration:"off",uncond_skip_layers:layers,slg:{layers:[],scale:0.5,start:0,stop:1}}});

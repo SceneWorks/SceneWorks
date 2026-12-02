@@ -6,7 +6,7 @@ import { GpuSelect } from "../../components/StudioFields.jsx";
 import { FlashAttentionToggle } from "../../components/FlashAttentionToggle.jsx";
 import { LossyAttentionControl } from "../../components/LossyAttentionControl.jsx";
 import { tierLabel } from "../../quantTier.js";
-import { mossAccelerationAvailable, mossAccelerationMode } from "../../mossImage.js";
+import { mossAccelerationAvailable, mossAccelerationMode, mossFourStep, mossFourStepMode } from "../../mossImage.js";
 import { AspectResolutionPicker } from "./AspectResolutionPicker.jsx";
 import { InfoTip } from "../../components/InfoTip.jsx";
 
@@ -24,6 +24,7 @@ export function ImageModelSettings({
   createModelDownloadJob,
   mossEdit,
   mossDmd,
+  mossImage = {},
   setMossField,
   mossComponents,
   mossDownload,
@@ -147,13 +148,18 @@ export function ImageModelSettings({
           ) : null}
         />
       ) : null}
-      {mossAccelerationAvailable(selectedModel) && !mossEdit ? <label className="checkline">
-        <input type="checkbox" checked={Boolean(mossDmd)} onChange={(event) => setMossField("acceleration", event.target.checked ? mossAccelerationMode : "off")} />
-        8-step acceleration
+      {mossAccelerationAvailable(selectedModel) && !mossEdit ? <label>
+        Acceleration
+        <select value={mossFourStep(mossImage) ? mossFourStepMode : mossDmd ? mossAccelerationMode : "off"}
+          onChange={(event) => setMossField("acceleration", event.target.value)}>
+          <option value="off">Off</option>
+          <option value={mossAccelerationMode}>8-step</option>
+          {selectedModel?.conditionalPurposes?.moss_turbo4_bf16 ? <option value={mossFourStepMode}>4-step</option> : null}
+        </select>
       </label> : null}
       {mossDmd && !mossComponents.ready ? <div className="span-full moss-acceleration-download" role="status">
-        <p>8-step package: {mossDownload.busy ? "queueing" : mossComponents.state}. {mossDownloadProgress || "Install the selected acceleration components before generating."}</p>
-        <button type="button" disabled={mossDownload.busy} onClick={downloadMossAcceleration}>Download 8-step components</button>
+        <p>{mossFourStep(mossImage) ? "4-step" : "8-step"} package: {mossDownload.busy ? "queueing" : mossComponents.state}. {mossDownloadProgress || "Install the selected acceleration components before generating."}</p>
+        <button type="button" disabled={mossDownload.busy} onClick={downloadMossAcceleration}>Download acceleration components</button>
       </div> : null}
       {mossDownload.error ? <p role="alert">{mossDownload.error}</p> : null}
       <GpuSelect options={gpuOptions} value={requestedGpu} onChange={setRequestedGpu} />

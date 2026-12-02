@@ -3664,31 +3664,13 @@ pub(super) async fn generate_video_using(
                     .and_then(|phase| phase.native_quant.as_ref())
                     .map(|_| crate::video_admission::NativeQuantRequest {
                         shape: gen_core_h3::veda::workspace::Request {
-                            veda: request
-                                .extensions
-                                .h3
-                                .as_ref()
-                                .and_then(|ext| ext.veda.as_ref()),
                             width: input.width,
                             height: input.height,
                             frames: input.frames,
                             count: 1,
-                            prompt: &request.prompt,
-                            conditioning: &request.conditioning,
                             reference_image_short_edge: input.reference_image_short_edge,
                             reference_image_resize_mode: input.reference_image_resize_mode,
-                            // SW-6056: RefMod rows are priced from `conditioning`; the composition
-                            // (copies, axes) is what decides the block set the engine packs.
-                            refmods: request
-                                .extensions
-                                .h3
-                                .as_ref()
-                                .and_then(|ext| ext.refmods.as_ref()),
-                            checkpoint: request
-                                .extensions
-                                .h3
-                                .as_ref()
-                                .and_then(|ext| ext.checkpoint),
+                            ..gen_core_h3::veda::workspace::Request::from(&request)
                         },
                         evaluations: input.steps,
                     });
@@ -3769,31 +3751,13 @@ pub(super) async fn generate_video_using(
                         runtime_cuda::memory_helpers::minimax_h3::memory_strategy::host_peak_bytes(
                             &admission_spec,
                             gen_core_h3::veda::workspace::Request {
-                                veda: request
-                                    .extensions
-                                    .h3
-                                    .as_ref()
-                                    .and_then(|h3| h3.veda.as_ref()),
                                 width: input.width,
                                 height: input.height,
                                 frames: input.frames,
                                 count: 1,
-                                prompt: &request.prompt,
-                                conditioning: &request.conditioning,
                                 reference_image_short_edge: input.reference_image_short_edge,
                                 reference_image_resize_mode: input.reference_image_resize_mode,
-                                // SW-6056: RefMod rows price from `conditioning` under this
-                                // composition, exactly as the CUDA engine packs them.
-                                refmods: request
-                                    .extensions
-                                    .h3
-                                    .as_ref()
-                                    .and_then(|h3| h3.refmods.as_ref()),
-                                checkpoint: request
-                                    .extensions
-                                    .h3
-                                    .as_ref()
-                                    .and_then(|h3| h3.checkpoint),
+                                ..gen_core_h3::veda::workspace::Request::from(&request)
                             },
                             outcome
                                 .memory

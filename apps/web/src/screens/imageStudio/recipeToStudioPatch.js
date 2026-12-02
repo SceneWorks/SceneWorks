@@ -1,6 +1,6 @@
 import { emptyAppearance, normalizeAppearance } from "../../data/appearanceCatalog.js";
 import { mossAdvancedDefaults } from "../../mossImageAdvanced.js";
-import { isMossEdit, mossEditDefaults, mossDefaults } from "../../mossImage.js";
+import { isMossEdit, mossAccelerated, mossEditDefaults, mossDefaults } from "../../mossImage.js";
 import { deserializePhases } from "../../imageMultiPhase.js";
 import { reconcileLayoutReferences, recordedLayoutReferences } from "../../flux3Layout.js";
 import { isFlux3ImageModel } from "../../modelEligibility.js";
@@ -156,7 +156,10 @@ export function recipeToStudioPatch(launchRequest, { model, models = [], recipeM
   values.mossPromptBatch = replayMossEdit && rawSettings.mossImageAdvanced ? replayPromptBatch ?? [] : [];
   values.mossDmdSteps = rawSettings.mossImage?.acceleration && rawSettings.mossImage.acceleration !== "off" ? rawSettings.steps ?? 8 : 8;
   values.stepsOverride = replayMossEdit ? rawSettings.steps ?? 30 : rawSettings.mossImage?.acceleration && rawSettings.mossImage.acceleration !== "off" ? "" : rawSettings.steps ?? rawSettings.numInferenceSteps ?? "";
-  values.guidanceOverride = rawSettings.guidanceScale ?? (replayMossEdit ? 4 : "");
+  // The worker records the guidance an accelerated MOSS render resolved to (0 for 8-step DMD, 1 for
+  // the turbo flows). That is not an ordinary CFG choice: carried into the ordinary control, turning
+  // acceleration off samples the unconditional branch alone and ignores the prompt.
+  values.guidanceOverride = mossAccelerated(rawSettings.mossImage) ? "" : rawSettings.guidanceScale ?? (replayMossEdit ? 4 : "");
   values.sampler = rawSettings.sampler ?? "default";
   values.scheduler = rawSettings.scheduler ?? "default";
   values.schedulerShift = rawSettings.schedulerShift ?? rawSettings.timestepShift ?? (replayMossEdit ? 5 : null);

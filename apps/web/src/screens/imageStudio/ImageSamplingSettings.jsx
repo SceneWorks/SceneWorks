@@ -1,3 +1,4 @@
+import { mossFourStep, mossLegacyDmd, mossEightStep, mossEightStepFlow, mossFlowSampling, mossEightStepAcceleration } from "../../mossImage.js";
 import React from "react";
 import { SamplerSchedulerFields, SamplingSeedField, SamplingStepsField } from "../../components/SamplerSchedulerFields.jsx";
 import { StudioSettingsGroup } from "../../components/StudioSettingsTabs.jsx";
@@ -35,7 +36,7 @@ export function ImageSamplingSettings({
   heightOverride,
   moss,
   mossDmd,
-  mossImage,
+  mossImage = {},
   setMossField,
   setSampler,
   sampler,
@@ -98,6 +99,26 @@ export function ImageSamplingSettings({
   multiPhasePhases,
   selectedLoras,
 }) {
+  const legacyEight = mossDmd && mossLegacyDmd(mossImage);
+  const eightStep = mossDmd && mossEightStep(mossImage);
+  const fourStep = mossDmd && mossFourStep(mossImage);
+  const flowTurbo = mossDmd && mossFlowSampling(mossImage);
+  const selectSampler = (value) => {
+    if (eightStep) {
+      if (value === "default") { setMossField("acceleration", mossEightStepAcceleration(mossImage, false)); return; }
+      if (legacyEight) setScheduler("moss_training_grid");
+      setMossField("acceleration", mossEightStepAcceleration(mossImage, true));
+    }
+    setSampler(value);
+  };
+  const selectScheduler = (value) => {
+    if (eightStep) {
+      if (legacyEight && value === "default") return;
+      if (legacyEight) setSampler("euler");
+      setMossField("acceleration", mossEightStepAcceleration(mossImage, true));
+    }
+    setScheduler(eightStep && value === "default" ? "moss_training_grid" : value);
+  };
   const modelSpecific = Boolean(moss || showH3ImageSampler || pagCapability || multiPhaseAvailable);
   return (
     <div className="studio-grid image-sampling-settings">
@@ -116,12 +137,13 @@ export function ImageSamplingSettings({
         value={mossDmd ? mossDmdSteps : stepsOverride}
         onChange={(value) => mossDmd ? setMossDmdSteps(value) : setStepsOverride(value)}
         inputProps={{
-          min: String(mossDmd ? 1 : minStepsForModel(selectedModel)),
+          min: String(mossDmd ? fourStep ? 4 : 1 : minStepsForModel(selectedModel)),
           max: mossDmd ? "8" : moss ? undefined : String(maxStepsForModel(selectedModel)),
-          placeholder: String(mossDmd ? 8 : stepsDefaultFromModel(selectedModel) ?? ""),
+          placeholder: String(mossDmd ? fourStep ? 4 : 8 : stepsDefaultFromModel(selectedModel) ?? ""),
           type: "number"
         }}
       /> : null}
+      {fourStep ? <p className="field-hint">Use 4 steps around 1MP, 6 around 1536 wide, or 8 at 2048 square.</p> : null}
       {supportsGuidance ? (
         <label>
           Guidance
@@ -131,10 +153,11 @@ export function ImageSamplingSettings({
             placeholder={samplingGuidanceDefault == null ? "" : String(samplingGuidanceDefault)}
             step="any"
             type="number"
-            value={guidanceOverride}
+            value={flowTurbo ? 1 : guidanceOverride}
           />
         </label>
       ) : null}
+      {supportsGuidance && moss && !mossDmd && guidanceOverride !== "" && Number(guidanceOverride) === 0 ? <p className="field-hint">Guidance 0 ignores the prompt and follows only the negative prompt. Use 1 to turn guidance off, or clear it for the default ({samplingGuidanceDefault}).</p> : null}
       {showSchedulerShift ? (
         <label>
           Schedule shift
@@ -151,13 +174,13 @@ export function ImageSamplingSettings({
         </label>
       ) : null}
       <SamplerSchedulerFields
-        sampler={sampler}
-        scheduler={scheduler}
-        samplerOptions={samplerOptions}
-        schedulerOptions={schedulerOptions}
-        onSamplerChange={setSampler}
-        onSchedulerChange={setScheduler}
-        disabled={mossDmd}
+        sampler={mossEdit ? "euler" : legacyEight ? "default" : sampler}
+        scheduler={mossEdit ? "moss_training_grid" : legacyEight ? "default" : scheduler}
+        samplerOptions={eightStep ? ["default", ...samplerOptions.filter(value => value !== "default")] : samplerOptions}
+        schedulerOptions={eightStep ? ["default", ...schedulerOptions.filter(value => value !== "default")] : schedulerOptions}
+        onSamplerChange={selectSampler}
+        onSchedulerChange={selectScheduler}
+        disabled={mossEdit}
       />
       <label>
         Width override
@@ -405,8 +428,12 @@ export function ImageSamplingSettings({
         <StudioSettingsGroup label="For this model">
           {moss ? (
             <>
-              {mossDmd ? <>
-                <label>Acceleration precision<select value={mossImage.acceleration} onChange={(event) => setMossField("acceleration", event.target.value)}>
+              {fourStep ? <label>Acceleration precision<select value={mossImage.acceleration} onChange={(event) => setMossField("acceleration", event.target.value)}>
+                <option value="turbo4_bf16">Standard precision · less memory</option>
+                <option value="turbo4_fp32">Full precision · more memory</option>
+              </select></label> : null}
+              {eightStep ? <>
+                <label>Acceleration precision<select value={mossEightStepAcceleration(mossImage, false)} onChange={(event) => setMossField("acceleration", mossEightStepFlow(mossImage) ? mossEightStepAcceleration({ acceleration: event.target.value }, true) : event.target.value)}>
                   <option value="unmerged_bf16">Standard precision · less memory</option>
                   <option value="full_fp32">Full precision · more memory</option>
                 </select></label>
