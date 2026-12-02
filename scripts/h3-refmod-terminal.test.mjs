@@ -197,6 +197,9 @@ test("latents decode from F16/BF16/F32 and distances are peak-relative and relat
   assert.equal(readLatent(safetensorsBytes({ meta: { name: "b" }, dtype: "BF16", payload: bf })).values[0], 1);
   const d = latentDistance({ shape: [2], values: Float32Array.from([1, 2]) }, { shape: [2], values: Float32Array.from([1, 2.2]) });
   assert.ok(Math.abs(d.peakRelative - 0.2 / 2.2) < 1e-6);
+  // [1, C=2, T=2, 1, 1]: frame 1 alone is off, and the other frame does not dilute it.
+  const frames = latentDistance({ shape: [1, 2, 2, 1, 1], values: [1, 1.1, 1, 1.1] }, { shape: [1, 2, 2, 1, 1], values: [1, 1, 1, 1] });
+  assert.ok(Math.abs(frames.worstFrameRelativeL2 - 0.1) < 1e-9 && frames.relativeL2 < 0.08);
   assert.throws(() => latentDistance({ shape: [1], values: [0] }, { shape: [2], values: [0, 0] }), /shapes differ/);
 });
 
