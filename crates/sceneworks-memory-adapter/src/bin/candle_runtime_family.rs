@@ -869,7 +869,7 @@ fn planned_transformer_window_component(
 
 /// Admit one planned context through the provider EXACTLY as the worker does
 /// (`sceneworks_worker::memory_strategy::generate_with_scope`): the provider's own
-/// `memory_strategy_safety_check` first, `begin_memory_strategy_request` only on `Accept`, and an
+/// `memory_strategy_safety_check` first, `prepare_memory_execution` only on `Accept`, and an
 /// optimized selection that opened no scope refused by name.
 ///
 /// The safety check is not advisory on this lane. `candle-gen-chroma`, `candle-gen-flux2` and
@@ -1323,7 +1323,7 @@ pub(super) fn run_pulid_flux_capture(request: &Value) -> Result<Value, String> {
     let mut conditioning_peak_gb = None;
     let mut denoise_peak_gb = None;
     let mut decode_peak_gb = None;
-    // No `MemoryRequestScope` exists on this route — the provider admits at load rather than
+    // No `MemoryRunHandle` exists on this route — the provider admits at load rather than
     // opening a per-request scope — so the phase boundaries are driven by the progress stream
     // alone, exactly as the MLX image arms drive theirs.
     let result = model.generate_with_memory_context_planned(

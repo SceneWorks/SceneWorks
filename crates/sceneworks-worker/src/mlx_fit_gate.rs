@@ -209,6 +209,42 @@ pub(crate) struct MlxRequestPlan {
     load_shape_declaration_result: LoadShapeDeclarationResult,
 }
 
+#[cfg(test)]
+impl MlxRequestPlan {
+    pub(crate) fn new_for_test(
+        engine_id: &'static str,
+        model_id: &str,
+        tier: MemoryNumericTier,
+        asset_bytes: u64,
+        activation_headroom_bytes: u64,
+        fixed_reserve_bytes: u64,
+        load_shape_declaration_result: LoadShapeDeclarationResult,
+    ) -> Self {
+        Self {
+            engine_id,
+            model_id: model_id.to_owned(),
+            tier,
+            asset_bytes,
+            folded_control_bytes: 0,
+            folded_adapter_bytes: 0,
+            request_workspace_bytes: 0,
+            activation_headroom_bytes,
+            fixed_reserve_bytes,
+            calibration: MlxCalibrationConfig::Absent,
+            load_shape_declaration_result,
+        }
+    }
+
+    pub(crate) fn test_engine_id(&self) -> &'static str {
+        self.engine_id
+    }
+
+    pub(crate) fn with_extra_asset_bytes_for_test(mut self, extra_bytes: u64) -> Self {
+        self.asset_bytes = self.asset_bytes.saturating_add(extra_bytes);
+        self
+    }
+}
+
 #[derive(Clone, Debug)]
 #[cfg_attr(not(target_os = "macos"), allow(dead_code))]
 struct MlxCalibrationBinding {
@@ -399,7 +435,7 @@ pub(crate) struct MlxRequestInputs {
 /// A live pricing context, not a cached request cost: every tier probe binds its actual spec.
 #[derive(Clone, Copy)]
 #[cfg_attr(not(target_os = "macos"), allow(dead_code))]
-struct ReferencePricing<'a> {
+pub(crate) struct ReferencePricing<'a> {
     spec: &'a LoadSpec,
     registry: &'a gen_core::ProviderRegistry,
 }
@@ -514,7 +550,7 @@ pub(crate) enum ImageFloorActivationTerm {
 
 #[derive(Clone, Copy, PartialEq, Eq)]
 #[cfg_attr(not(target_os = "macos"), allow(dead_code))]
-enum MlxAdmissionPhase {
+pub(crate) enum MlxAdmissionPhase {
     TierProbe,
     Generation,
 }
