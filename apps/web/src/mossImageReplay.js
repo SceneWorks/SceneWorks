@@ -21,8 +21,11 @@ export function mossSeededRecipeReplay(asset, recipe, replaySeed, selectedModel 
   if (baseSeed != null && baseSeed !== "") return { recipe, replaySeed: baseSeed };
   // Older/random-seed sets may lack the original base. Replay the selected
   // image alone, whose persisted prompt is already styled, instead of shifting a batch.
+  // The appearance keys hold the batch's pre-composition text, so they would reopen it.
   const rawAdapterSettings = { ...recipe.rawAdapterSettings };
-  for (const key of ["promptBatch", "styleId", "stylePrompt"]) delete rawAdapterSettings[key];
-  return { replaySeed, recipe: { ...recipe, prompt: asset?.recipe?.prompt ?? recipe.prompt,
+  const composedAppearance = Boolean(rawAdapterSettings.appearance);
+  for (const key of ["promptBatch", "styleId", "stylePrompt", "appearance", "appearancePrompt",
+    "appearanceNegativePrompt", "appearancePromptBatch"]) delete rawAdapterSettings[key];
+  return { replaySeed, recipe: { ...recipe, ...(composedAppearance ? { uiPreserveComposedPrompt: true } : {}), prompt: asset?.recipe?.prompt ?? recipe.prompt,
     normalizedSettings: { ...recipe.normalizedSettings, count: 1 }, rawAdapterSettings } };
 }
