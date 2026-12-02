@@ -6,8 +6,8 @@ import { mkdir, mkdtemp, readFile, readdir, rm, writeFile } from "node:fs/promis
 import { tmpdir } from "node:os";
 import path from "node:path";
 import test from "node:test";
-import { UPSTREAM_HARNESS_SHIM, makeSyntheticMedia, runCase, uniqueNameForm } from "./h3-refmod-terminal.mjs";
-import { captureProducer, h3AdmittedSize, lookupCapture } from "./h3-refmod-terminal-plan.mjs";
+import { UPSTREAM_HARNESS_SHIM, clipFrames, makeSyntheticMedia, presetRefModSettings, scoredFrames, runCase, uniqueNameForm } from "./h3-refmod-terminal.mjs";
+import { captureProducer, h3AdmittedSize, h3FrameCount, lookupCapture } from "./h3-refmod-terminal-plan.mjs";
 import { spawnSync } from "node:child_process";
 import { BASELINE_RENDERS, EVIDENCE_REFUSED, OwnedApp, SUBMIT_TIMEOUT_MS, isSubmitRoute, stripPaths, assertEvidenceIsPrivate, baseline, baselineCheckout as baselineCheckoutOf, campaign, lockedInferenceRev, clipDelta, enforceEvidencePrivacy, judgePreexisting, privateValues, fillComfyWorkflow, installAdapters, latentDistance, legacyFixtures, malformedFixtures, preflight, projectFile, readAssetConfig, readLatent, readLoraFile, safetensorsBytes, summarize, treeOf } from "./h3-refmod-terminal.mjs";
 import { ACCEPTANCE_TESTS, BACKENDS, DEFAULT_THRESHOLDS, PREEXISTING_CASE_ID, caseDependencies, assertPins, preexistingRefLoraRequest, requestDigest, buildCasePlan, buildComfyPlan, faceVerdict, normalizeOptions, parseSelection, resolveCaptures, validateDispatch, validatePlan, verdict } from "./h3-refmod-terminal-plan.mjs";
@@ -1098,7 +1098,7 @@ test("job submissions get the long timeout and a recorded duration; every other 
   const api = await slowApi({ "/api/v1/video/jobs": { delayMs: 300, status: 201, body: { id: "job_1" } }, "/api/v1/jobs/job_1/duplicate": { delayMs: 300, status: 201, body: { id: "job_2" } }, "/api/v1/workers": { delayMs: 300, body: [] } });
   const app = apiApp(api.url, { requestTimeoutMs: 100, submitTimeoutMs: 2000 });
   assert.deepEqual(await app.must("POST", "/api/v1/video/jobs", { model: "minimax_h3_ref" }), { id: "job_1" }, "a slow submit outlasts the ordinary request timeout");
-  assert.deepEqual(await app.must("POST", "/api/v1/jobs/job_1/duplicate", {}), { id: "job_2" });
+  assert.deepEqual(await app.must("POST", "/api/v1/jobs/job_1/duplicate", { payloadChanges: {} }), { id: "job_2" });
   assert.equal((await app.call("GET", "/api/v1/workers")).status, 0, "an ordinary request still times out at the short bound");
   assert.deepEqual(app.submits.map((s) => [s.route, s.status]), [["/api/v1/video/jobs", 201], ["/api/v1/jobs/:id/duplicate", 201]]);
   assert.ok(app.submits.every((s) => s.duration_ms >= 280 && s.duration_ms < 2000), JSON.stringify(app.submits));
@@ -1381,4 +1381,56 @@ test("the re-import accepts only the product's uniqueness form of the name; ever
   await assert.rejects(run({ ...meta, name: "something else" }), /re-imported name "something else" is neither "sw6062 identity subject_a" nor its uniqueness form/);
   await assert.rejects(run({ ...meta, name: "sw6062 identity subject_a (2)", mode: "training" }), /metadata changed across the round trip: mode/);
   await rm(work, { recursive: true });
+});
+
+test("a trimmed continuation is scored on frames it really holds, and its trimmed length is checked", async () => {
+  const { manifest } = await assetRoot();
+  const plan = buildCasePlan("cuda", parseSelection(manifest), options({ lora: { file_key: LORA_KEY } }));
+  const cs = plan.cases.find((c) => c.id === "at3.base.continuation-trim-refmod");
+  const requested = h3FrameCount(cs.request);
+  assert.deepEqual([124 / 24, 5, 125 / 24, 158 / 24].map((duration) => h3FrameCount({ duration, fps: 24 })), [124, 124, 141, 158]);
+  assert.equal(cs.expectFrames, requested - cs.request.advanced.motionAnchorFrames);
+  assert.deepEqual(scoredFrames(124), [["first", 0], ["middle", 62], ["last", 123]], "an untrimmed clip keeps its sampled frames");
+  assert.ok(scoredFrames(cs.expectFrames).every(([, n]) => n < cs.expectFrames));
+  assert.equal(await clipFrames("/run/a.mp4", async () => ({ stdout: "102\n" })), 102);
+  const error = await clipFrames("/private/run/a.mp4", async () => { throw Object.assign(new Error("Command failed: ffprobe /private/run/a.mp4"), { code: 1 }); }).catch((e) => e);
+  assert.match(error.message, /a\.mp4/);
+  assert.doesNotMatch(error.message, /private/);
+});
+
+test("a saved preset is compared without the file pins the API drops on save", () => {
+  const job = { refModIds: [{ id: "refmod_a", strength: 1, options: { retention: 0.5 }, artifactSha256: "a".repeat(64) }], refModComposition: { retention: 0.4 } };
+  assert.deepEqual(presetRefModSettings(job), { refModIds: [{ id: "refmod_a", strength: 1, options: { retention: 0.5 } }], refModComposition: { retention: 0.4 } });
+  assert.ok(job.refModIds[0].artifactSha256, "the job's own pin is untouched, so the submitted preset is still compared with it");
+});
+
+test("preset-and-replay runs to the end against the API's contracts: pins dropped on save, payloadChanges required", async () => {
+  const { manifest } = await assetRoot();
+  const project = await mkdtemp(path.join(tmpdir(), "sw6062-proj-"));
+  await writeFile(path.join(project, "clip.mp4"), "clip");
+  const plan = buildCasePlan("cuda", parseSelection(manifest), options({}, "cuda"));
+  const cs = plan.cases.find((c) => c.id === "at3.settings.preset-and-replay");
+  const pin = { artifactSha256: "a".repeat(64) };
+  const payload = { model: "minimax_h3", mode: "text_to_video", prompt: "p", refModIds: [{ id: "rm_1", strength: 1, ...pin }], refModComposition: { retention: 0.4 } };
+  const jobs = new Map();
+  let preset = null, replayPayload = payload;
+  const finish = (id, body) => { jobs.set(id, { id, status: "completed", payload: body, result: { assetIds: ["out"] } }); return { status: 201, value: { id } }; };
+  const app = scriptedApp((method, route, body) => {
+    if (route.startsWith("/api/v1/recipe-presets")) {
+      if (method === "GET") return { status: 200, value: [preset] };
+      preset = { ...body, id: "preset_1", defaults: { ...body.defaults, refModIds: body.defaults.refModIds.map(({ artifactSha256: _pin, ...entry }) => entry) } };
+      return { status: 201, value: preset };
+    }
+    if (route === "/api/v1/video/ref-mods/compose") return { status: 200, value: {} };
+    if (route === "/api/v1/video/jobs") return finish("job_preset", { ...body, refModIds: body.refModIds.map((entry) => ({ ...entry, ...pin })) });
+    if (route === "/api/v1/jobs/job_1/duplicate") return body?.payloadChanges ? finish("job_replay", replayPayload) : { status: 422, value: { detail: "missing field `payloadChanges`" } };
+    if (route.startsWith("/api/v1/jobs/")) return { status: 200, value: jobs.get(route.split("/").at(-1)) };
+    if (route === "/api/v1/projects/p1/assets") return { status: 200, value: [{ id: "out", file: { path: "clip.mp4" } }] };
+  });
+  const captures = { project: { id: "p1", path: project }, env: { requestedGpu: "0" }, renders: { [cs.of]: { file: path.join(project, "clip.mp4") } }, "at1.identity.subject_a": { refModId: "rm_1" } };
+  const ctx = { app, captures, inputs: { options: options({}, "cuda"), selection: parseSelection(manifest), backend: "cuda" }, work: project, env: {}, plan, clipDeltaImpl: async () => 0, receipt: { cases: [{ id: cs.of, status: "passed", job_id: "job_1", final_settings: payload }] } };
+  const out = await runCase(cs, ctx);
+  assert.deepEqual([out.preset_job_id, out.replay_job_id, out.settings_identical, out.mean_abs_delta], ["job_preset", "job_replay", true, { preset: 0, replay: 0 }]);
+  replayPayload = { ...payload, refModIds: [{ ...payload.refModIds[0], artifactSha256: "b".repeat(64) }] };
+  await assert.rejects(runCase(cs, ctx), /replay: resolved RefMod settings/);
 });

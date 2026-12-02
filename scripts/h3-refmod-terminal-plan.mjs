@@ -166,6 +166,9 @@ export function h3AdmittedSize(render) {
   return { width: edge(render.width), height: edge(render.height) };
 }
 
+/** Frames H3 renders for a request: aligned up to 17k + 5, at least 124 (video_request.rs `minimax_h3_frame_count`). */
+export const h3FrameCount = (render) => Math.max(124, Math.ceil((Math.round(render.duration * render.fps) - 5) / 17) * 17 + 5);
+
 const video = (opts, body) => ({
   projectId: cap("project.id"), requestedGpu: cap("env.requestedGpu"), prompt: PROMPTS.single, seed: opts.render.seed,
   width: opts.render.width, height: opts.render.height, fps: opts.render.fps, duration: opts.render.duration,
@@ -272,7 +275,7 @@ export function buildCasePlan(backend, selection, options) {
   // product refuses a continued clip whose aspect differs from the render's by more than 3%). Only
   // this case: AT4's pre-existing request, pinned by request_sha256, keeps the default render.
   const admitted = h3AdmittedSize(opts.render);
-  base("at3.base.continuation-trim-refmod", { mode: "extend_clip", width: admitted.width, height: admitted.height, sourceClipAssetId: cap("asset.media.continuation"), advanced: { steps: opts.render.steps, motionAnchorFrames: 22, trimOverlap: true }, refModIds: [refmod(A)] });
+  base("at3.base.continuation-trim-refmod", { mode: "extend_clip", width: admitted.width, height: admitted.height, sourceClipAssetId: cap("asset.media.continuation"), advanced: { steps: opts.render.steps, motionAnchorFrames: 22, trimOverlap: true }, refModIds: [refmod(A)] }, { expectFrames: h3FrameCount(opts.render) - 22 });
   if (opts.lora) base("at3.base.lora-refmod", { loras: [loraRow(opts)], refModIds: [refmod(A)] });
   else notRun({ id: "at3.base.lora-refmod", at: "AT3", kind: "render" }, "request.lora", "no MiniMax-H3 LoRA was named (request.lora: id or file_key)");
   ref("at3.reference.refmods-alone", { refModIds: [refmod(A), refmod(mixed, 0.5)] });
