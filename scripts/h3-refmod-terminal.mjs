@@ -44,6 +44,9 @@ const execFile = promisify(execFileCallback);
 const ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "..");
 export const FIXTURES = path.join(ROOT, "tests", "fixtures", "h3-refmod-acceptance");
 const PORT = 17962;
+// Job types that route by another type's capability (crates/sceneworks-core/src/jobs_store.rs
+// `required_capability`); every other job routes by the capability named like its type.
+const CLAIM_CAPABILITY = Object.freeze({ ref_mod_batch_create: "ref_mod_create", control_training: "lora_train", dataset_subject_mask: "image_segment" });
 // contracts.rs JobStatus: the states a job never leaves (`interrupted` included: retry makes a new job).
 export const TERMINAL_JOB_STATUSES = Object.freeze(["completed", "failed", "canceled", "interrupted"]);
 const MEDIA_EXT = /\.(png|jpe?g|gif|webp|mp4|mov|webm|wav|mp3|safetensors)$/i;
@@ -311,11 +314,13 @@ export class OwnedApp {
   // baseline checkout for the `baseline` phase.
   // `spawnImpl` / `execFileImpl` / `portInUse` / `platform` are seams for tests; the defaults are
   // Node's own.
-  constructor({ backend, work, modelLibrary, env, gpuId, root = ROOT, spawnImpl = spawn, execFileImpl = execFile, portInUse = isPortInUse, platform = process.platform }) {
-    Object.assign(this, { spawnImpl, execFileImpl, portInUse, platform, backend, work, modelLibrary, env, root, gpuId: gpuId ?? BACKENDS[backend].requestedGpu, url: `http://127.0.0.1:${PORT}`, epoch: 0, api: null, worker: null });
+  constructor({ backend, work, modelLibrary, env, gpuId, root = ROOT, spawnImpl = spawn, execFileImpl = execFile, portInUse = isPortInUse, platform = process.platform, queuedStallSeconds = 120, now = Date.now }) {
+    Object.assign(this, { spawnImpl, execFileImpl, portInUse, platform, queuedStallSeconds, now, backend, work, modelLibrary, env, root, gpuId: gpuId ?? BACKENDS[backend].requestedGpu, url: `http://127.0.0.1:${PORT}`, epoch: 0, api: null, worker: null });
     this.state = path.join(work, "app-state");
     this.workerId = `sw6062-${backend}-${env.GITHUB_RUN_ID ?? "local"}`;
   }
+  // The environment both processes share. Role-specific values are in apiEnv / workerEnv, mirroring
+  // the desktop shell's two spawns (apps/desktop/src/setup.rs: the API sidecar and the GPU worker).
   childEnv() {
     const env = { ...this.env };
     for (const key of Object.keys(env)) if (key.startsWith("SCENEWORKS_") || key.startsWith("H3RM_") || /TOKEN|SECRET|PASSWORD|CREDENTIAL|API_KEY/i.test(key)) delete env[key];
@@ -324,8 +329,7 @@ export class OwnedApp {
       SCENEWORKS_DATA_DIR: path.join(this.state, "data"), SCENEWORKS_CONFIG_DIR: path.join(this.state, "config"),
       SCENEWORKS_JOBS_DB_PATH: path.join(this.state, "data", "cache", "jobs.db"), SCENEWORKS_CREDENTIALS_DIR: path.join(this.state, "credentials"),
       SCENEWORKS_API_HOST: "127.0.0.1", SCENEWORKS_API_PORT: String(PORT), SCENEWORKS_API_URL: this.url,
-      SCENEWORKS_WORKER_ID: this.workerId, SCENEWORKS_POLL_SECONDS: "1", SCENEWORKS_HEARTBEAT_SECONDS: "2",
-      SCENEWORKS_GPU_ID: this.gpuId,
+      SCENEWORKS_POLL_SECONDS: "1", SCENEWORKS_HEARTBEAT_SECONDS: "2",
       SCENEWORKS_BACKEND_MLX_ENABLED: this.backend === "mlx" ? "1" : "0", SCENEWORKS_BACKEND_CANDLE_ENABLED: this.backend === "cuda" ? "1" : "0",
       ...(this.backend === "mlx" ? { SCENEWORKS_MLX_REQUIRED: "1", SCENEWORKS_MLX_UNSUPPORTED_MODE: "enforce" } : { SCENEWORKS_CANDLE_REQUIRED: "1", SCENEWORKS_CANDLE_UNSUPPORTED_MODE: "enforce" }),
       HF_HOME: this.modelLibrary, HF_HUB_CACHE: hub, HUGGINGFACE_HUB_CACHE: hub,
@@ -389,7 +393,7 @@ export class OwnedApp {
     if (!(await stat(config).catch(() => null))) await this.execFileImpl(process.execPath, ["-e", `require('fs').cpSync(${JSON.stringify(path.join(this.root, "config"))}, ${JSON.stringify(config)}, {recursive: true})`]);
     // A stale API left on the fixed port would answer the readiness probe in place of this build's.
     assert.ok(!(await this.portInUse(PORT)), `port ${PORT} is already in use: stop the process holding it before the run`);
-    this.api = await this.spawnService("api", {});
+    this.api = await this.spawnService("api", this.apiEnv());
     await this.waitFor(async () => (await this.call("GET", "/api/v1/health")).value?.readiness?.status === "ready", 300, "API readiness");
     assert.ok(this.api.exitCode === null && this.api.signalCode === null, `the spawned API exited (${this.api.exitCode ?? this.api.signalCode}) although port ${PORT} answered: another process owns it`);
     await this.startWorker();
@@ -412,11 +416,33 @@ export class OwnedApp {
     return { mechanism: "spawn_env_hf_home", configured_library_matches: true, available: true, probe_status: status.probeStatus ?? null, identity_bound: Boolean(status.expectedLibrary) };
   }
   async startWorker() {
-    this.worker = await this.spawnService("worker", { SCENEWORKS_WORKER_ONLY: "1", SCENEWORKS_WORKER_CHILD: "1" }, { stdin: "pipe" });
-    return this.waitFor(async () => {
+    this.worker = await this.spawnService("worker", this.workerEnv(), { stdin: "pipe" });
+    await this.waitFor(async () => {
       const workers = (await this.call("GET", "/api/v1/workers")).value;
       return Array.isArray(workers) && workers.find((w) => w.id === this.workerId && w.status === "idle");
     }, 300, "worker registration");
+    // The API's in-process CPU utility loops claim lora_import / lora_download / ref_mod_import and
+    // the other utility jobs; wait until one is registered, as the desktop app's API always has them.
+    this.utilityWorkers = await this.waitFor(async () => {
+      const workers = (await this.call("GET", "/api/v1/workers")).value;
+      const utility = Array.isArray(workers) ? workers.filter((w) => w.id !== this.workerId && (w.capabilities ?? []).includes("lora_import")) : [];
+      return utility.length > 0 && utility.map((w) => w.id).sort();
+    }, 120, "utility worker registration");
+  }
+  /**
+   * The API sidecar's role env, as the desktop shell spawns it (apps/desktop/src/setup.rs, the API
+   * command): the in-process CPU utility worker loops ON (`SCENEWORKS_RUN_UTILITY_INPROCESS`,
+   * read at apps/rust-api/src/server.rs `run_utility_inprocess`, started by
+   * apps/rust-api/src/lib.rs `spawn_inprocess_utility_worker`) and loopback trusted. No worker id
+   * or GPU id: the utility loops take their own (`rust-utility-worker`, gpu `cpu`), and giving the
+   * API the GPU worker's id would register both under one id.
+   */
+  apiEnv() {
+    return { SCENEWORKS_RUN_UTILITY_INPROCESS: "true", SCENEWORKS_TRUST_LOOPBACK: "true" };
+  }
+  /** The GPU worker's role env: worker-only mode, a supervised child, its own id and GPU. */
+  workerEnv() {
+    return { SCENEWORKS_WORKER_ONLY: "1", SCENEWORKS_WORKER_CHILD: "1", SCENEWORKS_WORKER_ID: this.workerId, SCENEWORKS_GPU_ID: this.gpuId };
   }
   /** Deliver a stop to the child's process tree: taskkill on Windows, SIGTERM/SIGKILL to the group elsewhere. */
   signal(child, force) {
@@ -475,7 +501,7 @@ export class OwnedApp {
     while (Date.now() < end) {
       const dead = this.exitedServices()[0];
       if (dead) throw new Error(`${label}: ${await this.deathReport(dead)}`);
-      const value = await fn().catch(() => false);
+      const value = await fn().catch((error) => { if (error?.fatal) throw error; return false; });
       if (value) return value;
       const deaths = [this.api, this.worker].filter(Boolean).map((c) => c.done);
       await Promise.race([new Promise((resolve) => setTimeout(resolve, 2000)), ...deaths]);
@@ -485,7 +511,30 @@ export class OwnedApp {
     throw new Error(`${label} timed out after ${seconds} s`);
   }
   async terminal(id, seconds = 6 * 3600) {
-    return this.waitFor(async () => { const job = await this.must("GET", `/api/v1/jobs/${encodeURIComponent(id)}`); return TERMINAL_JOB_STATUSES.includes(job.status) && job; }, seconds, `job ${id}`);
+    let queuedSince = null;
+    return this.waitFor(async () => {
+      const job = await this.must("GET", `/api/v1/jobs/${encodeURIComponent(id)}`);
+      if (TERMINAL_JOB_STATUSES.includes(job.status)) return job;
+      if (job.status !== "queued") { queuedSince = null; return false; }
+      queuedSince ??= this.now();
+      if (this.now() - queuedSince >= this.queuedStallSeconds * 1000) await this.assertClaimable(job);
+      return false;
+    }, seconds, `job ${id}`);
+  }
+  /**
+   * A job queued past the stall bound fails at once when no worker can take it: no live worker
+   * advertises the capability it routes by, or one that does sits idle without claiming it. A
+   * capable worker that is busy keeps the wait going.
+   */
+  async assertClaimable(job) {
+    const workers = (await this.call("GET", "/api/v1/workers")).value;
+    const list = Array.isArray(workers) ? workers : [];
+    const need = CLAIM_CAPABILITY[job.type] ?? job.type;
+    const capable = list.filter((w) => (w.capabilities ?? []).includes(need));
+    const idle = list.filter((w) => w.status === "idle");
+    if (!idle.length || (capable.length && !capable.some((w) => w.status === "idle"))) return;
+    const workerList = list.map((w) => `${w.id} (${w.status}): ${(w.capabilities ?? []).join(", ") || "no capabilities"}`).join("; ") || "none";
+    throw Object.assign(new Error(`job ${job.id} (${job.type}) stayed queued for ${this.queuedStallSeconds} s with no worker claiming it: ${capable.length ? `an idle worker advertises ${need} but does not claim it` : `no live worker advertises ${need}`}; queue message: ${stripPaths(String(job.message ?? ""))}; workers: ${workerList}`), { fatal: true });
   }
   async waitJob(id, { seconds = 6 * 3600, accept = ["completed"] } = {}) {
     const job = await this.terminal(id, seconds);
@@ -729,6 +778,7 @@ export async function campaign(env, deps = {}) {
     receipt.build = await app.build();
     await app.start();
     receipt.model_library = app.library ?? null;
+    receipt.utility_workers = app.utilityWorkers ?? null;
     receipt.worker = app.workerId;
     receipt.identity.runner_name = env.RUNNER_NAME ?? null;
     await save();
@@ -816,6 +866,7 @@ export async function baseline(env, deps = {}) {
     out.build = await app.build();
     await app.start();
     out.model_library = app.library ?? null;
+    out.utility_workers = app.utilityWorkers ?? null;
     out.worker = app.workerId;
     out.adapters = {};
     await installAdapters(app, { ...inputs, options: { ...inputs.options, turbo: null } }, out.adapters, deps);

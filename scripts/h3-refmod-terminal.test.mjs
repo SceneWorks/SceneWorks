@@ -684,7 +684,7 @@ test("OwnedApp builds, copies config and spawns from its root, and refuses a bus
   class Probed extends OwnedApp {
     async call(method, route) {
       if (route === "/api/v1/health") return { status: 200, value: { readiness: { status: "ready" } } };
-      if (route === "/api/v1/workers") return { status: 200, value: [{ id: this.workerId, status: "idle" }] };
+      if (route === "/api/v1/workers") return { status: 200, value: [{ id: this.workerId, status: "idle" }, UTILITY_WORKER] };
       if (route === "/api/v1/model-library") return { status: 200, value: { configuredLibraryPath: path.join(this.modelLibrary, "hub"), expectedLibrary: null, probeStatus: "available", available: true } };
       if (route === "/api/v1/model-library/relocate") throw new Error("the driver must never relocate the library");
       return { status: 404, value: null };
@@ -886,7 +886,9 @@ function fakeChild({ piped, onStdinEnd } = {}) {
   if (piped) child.stdin = { ended: false, endedAt: null, on() {}, end() { this.ended = true; this.endedAt = Date.now(); onStdinEnd?.(child); } };
   return child;
 }
-async function appFixture({ worker = {}, registers = true, library } = {}) {
+/** The API's in-process CPU utility loop as /api/v1/workers lists it (abridged capabilities). */
+const UTILITY_WORKER = Object.freeze({ id: "rust-utility-worker", gpuId: "cpu", status: "idle", capabilities: ["cpu", "lora_download", "lora_import", "model_download", "ref_mod_import"] });
+async function appFixture({ worker = {}, registers = true, library, utility = true, ...appOptions } = {}) {
   const work = await mkdtemp(path.join(tmpdir(), "sw6062-proc-"));
   await mkdir(path.join(work, "app-state", "config"), { recursive: true });
   const spawned = [];
@@ -904,13 +906,13 @@ async function appFixture({ worker = {}, registers = true, library } = {}) {
     signal(child, force) { signals.push({ name: child.serviceName, force, at: Date.now() }); setImmediate(() => child.exit(1)); }
     async call(method, route) {
       if (route === "/api/v1/health") return { status: 200, value: { readiness: { status: "ready" } } };
-      if (route === "/api/v1/workers") return { status: 200, value: registers ? [{ id: this.workerId, status: "idle" }] : [] };
+      if (route === "/api/v1/workers") return { status: 200, value: registers ? [{ id: this.workerId, status: "idle", capabilities: ["mlx"] }, ...(utility ? [UTILITY_WORKER] : [])] : [] };
       if (route === "/api/v1/model-library") { libraryCalls.push(method); return { status: 200, value: library ? library(this.modelLibrary) : { configuredLibraryPath: path.join(this.modelLibrary, "hub"), expectedLibrary: null, probeStatus: "available", available: true } }; }
       if (route === "/api/v1/model-library/relocate") throw new Error("the driver must never relocate the library");
       return { status: 404, value: null };
     }
   }
-  const app = new App({ backend: "cuda", work, modelLibrary: work, env: {}, root: ROOT_DIR, spawnImpl, portInUse: async () => false, platform: "win32" });
+  const app = new App({ backend: "cuda", work, modelLibrary: work, env: {}, root: ROOT_DIR, spawnImpl, portInUse: async () => false, platform: "win32", ...appOptions });
   app.binary = path.join(work, "sceneworks-rust-api.exe");
   return { app, work, spawned, signals, libraryCalls, cleanup: () => rm(work, { recursive: true }) };
 }
@@ -1010,4 +1012,56 @@ test("the campaign and baseline receipts record which library mechanism the run 
   const receipt = await campaign(env, { App: Campaign, ...tools });
   assert.equal(receipt.model_library.mechanism, "spawn_env_hf_home");
   await Promise.all([rm(evidence, { recursive: true }), rm(work, { recursive: true }), b.cleanup(), s.cleanup()]);
+});
+
+// ── the API runs the desktop's in-process utility loops; a job nobody can claim fails fast ────
+test("the API is spawned with the desktop's utility loops on and no worker identity; the GPU worker keeps its own", async () => {
+  const f = await appFixture();
+  await f.app.start();
+  const api = f.spawned.find((s) => s.name === "api").env, worker = f.spawned.find((s) => s.name === "worker").env;
+  assert.equal(api.SCENEWORKS_RUN_UTILITY_INPROCESS, "true", "lora_import / lora_download / ref_mod_import are claimed by the API's in-process utility loops");
+  assert.equal(api.SCENEWORKS_TRUST_LOOPBACK, "true");
+  assert.equal(api.SCENEWORKS_WORKER_ID, undefined, "the utility loops must not register under the GPU worker's id");
+  assert.equal(api.SCENEWORKS_GPU_ID, undefined);
+  assert.deepEqual({ only: worker.SCENEWORKS_WORKER_ONLY, child: worker.SCENEWORKS_WORKER_CHILD, id: worker.SCENEWORKS_WORKER_ID, gpu: worker.SCENEWORKS_GPU_ID, utility: worker.SCENEWORKS_RUN_UTILITY_INPROCESS }, { only: "1", child: "1", id: f.app.workerId, gpu: "0", utility: undefined });
+  assert.deepEqual(f.app.utilityWorkers, ["rust-utility-worker"], "start() waits for a registered utility worker");
+  await f.app.stop();
+  await f.cleanup();
+});
+
+/** An app whose job stays queued; the clock jumps 70 s per reading so the stall bound passes on the second poll. */
+async function stalledApp({ type = "lora_import", workers }) {
+  const f = await appFixture();
+  let t = 0;
+  f.app.now = () => (t += 70_000);
+  f.app.call = async (method, route) => {
+    if (route.startsWith("/api/v1/jobs/")) return { status: 200, value: { id: "job_1", type, status: "queued", message: `Waiting for an available worker. (${f.work})` } };
+    if (route === "/api/v1/workers") return { status: 200, value: workers };
+    return { status: 404, value: null };
+  };
+  return f;
+}
+
+test("a job queued past the stall bound with no worker advertising its capability fails at once, naming type, workers and message", async () => {
+  const f = await stalledApp({ workers: [{ id: "sw6062-cuda-1", status: "idle", capabilities: ["candle", "video_generate"] }] });
+  const started = Date.now();
+  const error = await f.app.terminal("job_1", 3600).catch((e) => e);
+  assert.ok(error instanceof Error);
+  assert.match(error.message, /^job job_1 \(lora_import\) stayed queued for 120 s with no worker claiming it: no live worker advertises lora_import; queue message: Waiting for an available worker\. \(<path>\); workers: sw6062-cuda-1 \(idle\): candle, video_generate$/);
+  assert.ok(!error.message.includes(f.work), "the queue message is path-stripped");
+  assert.ok(Date.now() - started < 10_000, "fails on the stall bound, not the job timeout");
+  await f.cleanup();
+});
+
+test("the stall check routes by the job's claim capability and keeps waiting while a capable worker is busy", async () => {
+  const idleCapable = await stalledApp({ type: "ref_mod_batch_create", workers: [{ id: "gpu", status: "idle", capabilities: ["ref_mod_create"] }] });
+  await assert.rejects(idleCapable.app.terminal("job_1", 3600), /\(ref_mod_batch_create\) stayed queued .*an idle worker advertises ref_mod_create but does not claim it/);
+  await idleCapable.cleanup();
+  const f = await appFixture();
+  const job = { id: "job_2", type: "lora_import", status: "queued", message: "Waiting" };
+  f.app.call = async () => ({ status: 200, value: [{ id: "u", status: "busy", capabilities: ["lora_import"] }, { id: "gpu", status: "idle", capabilities: ["candle"] }] });
+  await f.app.assertClaimable(job);
+  f.app.call = async () => ({ status: 200, value: [{ id: "u", status: "busy", capabilities: ["lora_import"] }] });
+  await f.app.assertClaimable(job);
+  await f.cleanup();
 });
