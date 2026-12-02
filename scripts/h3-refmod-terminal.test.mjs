@@ -6,8 +6,8 @@ import { mkdir, mkdtemp, readFile, readdir, rm, writeFile } from "node:fs/promis
 import { tmpdir } from "node:os";
 import path from "node:path";
 import test from "node:test";
-import { UPSTREAM_HARNESS_SHIM, runCase } from "./h3-refmod-terminal.mjs";
-import { captureProducer, lookupCapture } from "./h3-refmod-terminal-plan.mjs";
+import { UPSTREAM_HARNESS_SHIM, makeSyntheticMedia, runCase, uniqueNameForm } from "./h3-refmod-terminal.mjs";
+import { captureProducer, h3AdmittedSize, lookupCapture } from "./h3-refmod-terminal-plan.mjs";
 import { spawnSync } from "node:child_process";
 import { BASELINE_RENDERS, EVIDENCE_REFUSED, OwnedApp, SUBMIT_TIMEOUT_MS, isSubmitRoute, stripPaths, assertEvidenceIsPrivate, baseline, baselineCheckout as baselineCheckoutOf, campaign, lockedInferenceRev, clipDelta, enforceEvidencePrivacy, judgePreexisting, privateValues, fillComfyWorkflow, installAdapters, latentDistance, legacyFixtures, malformedFixtures, preflight, projectFile, readAssetConfig, readLatent, readLoraFile, safetensorsBytes, summarize, treeOf } from "./h3-refmod-terminal.mjs";
 import { ACCEPTANCE_TESTS, BACKENDS, DEFAULT_THRESHOLDS, PREEXISTING_CASE_ID, caseDependencies, assertPins, preexistingRefLoraRequest, requestDigest, buildCasePlan, buildComfyPlan, faceVerdict, normalizeOptions, parseSelection, resolveCaptures, validateDispatch, validatePlan, verdict } from "./h3-refmod-terminal-plan.mjs";
@@ -1331,4 +1331,54 @@ test("the upstream re-save shim registers core.py before executing it; the bare 
   assert.equal(shimmed.status, 0, shimmed.stderr);
   assert.deepEqual(JSON.parse(await readFile(path.join(dir, "work", "upstream_resave.json"), "utf8")), { status: "passed", name: "x" });
   await rm(dir, { recursive: true });
+});
+
+// ── continuation geometry, and the re-import's documented naming rule ─────────────────────────
+test("the continuation renders at the H3-admitted canvas and extends a clip made at that size; no other request changes", async () => {
+  assert.deepEqual(h3AdmittedSize({ width: 768, height: 432 }), { width: 768, height: 416 });
+  assert.deepEqual(h3AdmittedSize({ width: 1024, height: 576 }), { width: 1024, height: 576 });
+  const { manifest, root } = await assetRoot();
+  const opts = options({ lora: { file_key: LORA_KEY } });
+  const plan = buildCasePlan("mlx", parseSelection(manifest), opts);
+  const continuation = plan.cases.find((c) => c.id === "at3.base.continuation-trim-refmod").request;
+  assert.deepEqual({ width: continuation.width, height: continuation.height, clip: continuation.sourceClipAssetId.$cap }, { width: 768, height: 416, clip: "asset.media.continuation" });
+  for (const c of plan.cases.filter((x) => x.kind === "render" && x.request && x.id !== "at3.base.continuation-trim-refmod")) assert.deepEqual([c.request.width, c.request.height], [768, 432], `${c.id} keeps the default render`);
+  assert.deepEqual(plan.cases.find((c) => c.id === PREEXISTING_CASE_ID).request, preexistingRefLoraRequest(opts, "subject_a"), "AT4's pinned request is untouched");
+  const calls = [];
+  const media = await makeSyntheticMedia(root, async (cmd, args) => { calls.push(args.join(" ")); }, { continuation: h3AdmittedSize(opts.render) });
+  assert.ok(media.continuation.endsWith("continuation.mp4"));
+  assert.ok(calls.some((a) => a.includes("testsrc2=size=768x416:rate=24") && a.endsWith("continuation.mp4")), "the continued clip is made at the admitted canvas");
+  await rm(root, { recursive: true });
+});
+
+test("the re-import accepts only the product's uniqueness form of the name; every other key must match exactly", async () => {
+  assert.equal(uniqueNameForm("sw6062 identity subject_a", "sw6062 identity subject_a"), "same");
+  assert.equal(uniqueNameForm("sw6062 identity subject_a (2)", "sw6062 identity subject_a"), "suffix 2");
+  assert.equal(uniqueNameForm("sw6062 identity subject_a (1)", "sw6062 identity subject_a"), null, "the rule starts at (2)");
+  assert.equal(uniqueNameForm("renamed", "sw6062 identity subject_a"), null);
+  const long = "y".repeat(120);
+  assert.equal(uniqueNameForm(`${"y".repeat(116)} (2)`, long), "suffix 2", "the stem is cut to keep 120 characters");
+  assert.equal(uniqueNameForm(`${long} (2)`, long), null);
+
+  const work = await mkdtemp(path.join(tmpdir(), "sw6062-reimport-"));
+  const dir = path.join(work, "exchange");
+  await mkdir(path.join(dir, "upstream_resaved"), { recursive: true });
+  await mkdir(path.join(dir, "sceneworks_export"), { recursive: true });
+  const meta = { name: "sw6062 identity subject_a", kind: "image", latent_h: 4, latent_w: 4, latent_t: 1, mode: "encode", tags: [], description: "", concept_type: "identity", _format_version: 5 };
+  const original = safetensorsBytes({ meta });
+  await writeFile(path.join(dir, "sceneworks_export", "app_at1_identity_subject_a_strip.safetensors"), original);
+  await writeFile(path.join(dir, "upstream_resaved", "app_at1_identity_subject_a_keep.safetensors"), original);
+  const plan = buildCasePlan("mlx", { subjects: ["subject_a", "subject_b"], persons: {} }, options());
+  const reimport = plan.cases.find((c) => c.id === "at2.reimport");
+  const run = async (backMeta) => {
+    const app = scriptedApp((method, route) => method === "POST" && route === "/api/v1/ref-mods/import" ? { status: 200, value: { imported: [{ id: "rm_9", name: backMeta.name }] } } : undefined);
+    app.bytes = async () => safetensorsBytes({ meta: backMeta });
+    const captures = { project: { id: "p1", path: work }, exports: [{ stem: "app_at1_identity_subject_a_keep" }] };
+    return runCase(reimport, { app, captures, inputs: { options: options() }, work, env: {}, receipt: { cases: [] }, plan });
+  };
+  const ok = await run({ ...meta, name: "sw6062 identity subject_a (2)" });
+  assert.deepEqual(ok.rows[0].name, { original: "sw6062 identity subject_a", reimported: "sw6062 identity subject_a (2)", rule: "suffix 2" });
+  await assert.rejects(run({ ...meta, name: "something else" }), /re-imported name "something else" is neither "sw6062 identity subject_a" nor its uniqueness form/);
+  await assert.rejects(run({ ...meta, name: "sw6062 identity subject_a (2)", mode: "training" }), /metadata changed across the round trip: mode/);
+  await rm(work, { recursive: true });
 });

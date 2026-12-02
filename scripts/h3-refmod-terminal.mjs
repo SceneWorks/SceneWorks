@@ -34,7 +34,7 @@ import path from "node:path";
 import { fileURLToPath } from "node:url";
 import { promisify } from "node:util";
 import {
-  BACKENDS, COMMUNITY, FILE_KEY, PREEXISTING_CASE_ID, captureProducer, caseDependencies, assertPins, preexistingRefLoraRequest, requestDigest, buildCasePlan, buildComfyPlan, faceVerdict, normalizeOptions, parseSelection,
+  BACKENDS, COMMUNITY, FILE_KEY, PREEXISTING_CASE_ID, captureProducer, caseDependencies, h3AdmittedSize, assertPins, preexistingRefLoraRequest, requestDigest, buildCasePlan, buildComfyPlan, faceVerdict, normalizeOptions, parseSelection,
   receiptSkeleton, resolveCaptures, validateDispatch, validatePlan, validateSchema, verdict, verifySelection,
 } from "./h3-refmod-terminal-plan.mjs";
 import { enterMacMetalExecution, metalChildOptions } from "./lib/apple-metal-execution-lock.mjs";
@@ -66,6 +66,21 @@ export const UPSTREAM_HARNESS_SHIM = [
   "h.load_upstream_core = load_upstream_core",
   "sys.exit(h.main(sys.argv[2:]))",
 ].join("\n");
+// crates/sceneworks-core/src/refmod/portable.rs REFMOD_MAX_NAME_CHARS.
+const REFMOD_MAX_NAME_CHARS = 120;
+/**
+ * How `actual` relates to `base` under the product's `unique_refmod_name`: "same" when equal,
+ * "suffix N" when it is the rule's candidate `<stem truncated to fit> (N)` for some N >= 2, else null.
+ */
+export function uniqueNameForm(actual, base) {
+  if (typeof actual !== "string" || typeof base !== "string") return null;
+  if (actual === base) return "same";
+  const match = actual.match(/ \((\d+)\)$/);
+  if (!match || Number(match[1]) < 2) return null;
+  const suffix = ` (${match[1]})`;
+  const stem = [...base].slice(0, REFMOD_MAX_NAME_CHARS - [...suffix].length).join("").trimEnd();
+  return actual === `${stem}${suffix}` ? `suffix ${match[1]}` : null;
+}
 // Job types that route by another type's capability (crates/sceneworks-core/src/jobs_store.rs
 // `required_capability`); every other job routes by the capability named like its type.
 const CLAIM_CAPABILITY = Object.freeze({ ref_mod_batch_create: "ref_mod_create", control_training: "lora_train", dataset_subject_mask: "image_segment" });
@@ -786,11 +801,14 @@ export function isPortInUse(port, host = "127.0.0.1") {
 }
 
 // ── non-personal synthetic media (masks, a short clip, a GIF, a voice-free audio bed) ─────────
-export async function makeSyntheticMedia(dir, run = (cmd, args) => execFile(cmd, args, { maxBuffer: 1 << 24 })) {
+export async function makeSyntheticMedia(dir, run = (cmd, args) => execFile(cmd, args, { maxBuffer: 1 << 24 }), { continuation = null } = {}) {
   await mkdir(dir, { recursive: true });
   const f = (name) => path.join(dir, name);
   const jobs = [
     ["video", "clip.mp4", ["-f", "lavfi", "-i", "testsrc2=size=768x432:rate=24:duration=2.6", "-pix_fmt", "yuv420p", "-c:v", "libx264", "-y"]],
+    // The clip a continuation extends, at exactly the canvas the H3 render is admitted at, so the
+    // product's guide-aspect rule (the continued clip must match the render's aspect) holds.
+    ...(continuation ? [["continuation", "continuation.mp4", ["-f", "lavfi", "-i", `testsrc2=size=${continuation.width}x${continuation.height}:rate=24:duration=2.6`, "-pix_fmt", "yuv420p", "-c:v", "libx264", "-y"]]] : []),
     ["gif", "loop.gif", ["-f", "lavfi", "-i", "testsrc2=size=384x216:rate=10:duration=1", "-y"]],
     ["audio", "tone.wav", ["-f", "lavfi", "-i", "sine=frequency=220:duration=5", "-ac", "2", "-ar", "32000", "-y"]],
     ["mask_image", "mask_image.png", ["-f", "lavfi", "-i", "color=black:size=1024x1024,drawbox=x=256:y=128:w=512:h=768:color=white:t=fill", "-frames:v", "1", "-y"]],
@@ -1182,7 +1200,7 @@ export async function runCase(c, ctx) {
       const [first] = inputs.selection.subjects;
       const half = captures.asset[first].creation.slice(Math.floor(captures.asset[first].creation.length / 2));
       captures.dataset[`${first}_alt`] = (await app.must("POST", `/api/v1/projects/${captures.project.id}/training/datasets`, { name: `sw6062 ${first} alt`, items: half.map((assetId) => ({ assetId, caption: { text: `a photo of ${first}` } })) })).id;
-      const media = await makeSyntheticMedia(path.join(work, "media"));
+      const media = await makeSyntheticMedia(path.join(work, "media"), undefined, { continuation: h3AdmittedSize(inputs.options.render) });
       captures.media = media;
       captures.asset.media = {};
       for (const [key, file] of Object.entries(media)) captures.asset.media[key] = await upload(app, captures.project.id, file, `synthetic-${key}`);
@@ -1394,10 +1412,17 @@ export async function runCase(c, ctx) {
         const back = await app.bytes(`/api/v1/ref-mods/${entry.id}/export?provenance=strip&format=safetensors&projectId=${projectId}`);
         const original = await readFile(path.join(dir, "sceneworks_export", `${file.stem.replace(/_keep$/, "_strip")}.safetensors`));
         const a = metaOf(original), b = metaOf(back);
-        const differing = metaKeys.filter((k) => JSON.stringify(a[k]) !== JSON.stringify(b[k]));
+        // The name is the library's: an import never shadows an existing RefMod, so re-importing a
+        // file whose name the original still holds is named by the documented uniqueness rule
+        // (crates/sceneworks-core/src/refmod/portable.rs `unique_refmod_name`: "base (2)", "(3)"…,
+        // within 120 characters), and the export writes the entry's name. Every other key must match.
+        const differing = metaKeys.filter((k) => k !== "name" && JSON.stringify(a[k]) !== JSON.stringify(b[k]));
         assert.equal(tensorOf(back), tensorOf(original), `${file.stem}: the tensor changed across the round trip`);
         assert.deepEqual(differing, [], `${file.stem}: metadata changed across the round trip: ${differing.join(", ")}`);
-        rows.push({ stem: file.stem, refModId: entry.id, tensor_bit_exact: true, metadata_key_for_key: true });
+        const nameRule = uniqueNameForm(b.name, a.name);
+        assert.ok(nameRule, `${file.stem}: the re-imported name ${JSON.stringify(b.name)} is neither ${JSON.stringify(a.name)} nor its uniqueness form`);
+        assert.equal(entry.name ?? b.name, b.name, `${file.stem}: the exported name differs from the catalog entry's`);
+        rows.push({ stem: file.stem, refModId: entry.id, tensor_bit_exact: true, metadata_key_for_key: true, name: { original: a.name, reimported: b.name, rule: nameRule } });
       }
       return { rows };
     }

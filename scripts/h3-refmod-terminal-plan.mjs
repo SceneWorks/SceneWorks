@@ -156,6 +156,16 @@ export function normalizeOptions(request = {}, backend = "mlx") {
   };
 }
 
+/**
+ * The canvas MiniMax-H3 renders `render` at: each edge clamped to 256..1920 and floored to the
+ * model's dimension multiple, 32 by default (crates/sceneworks-core/src/video_request.rs
+ * `normalized_dimensions`; the H3 catalog entries declare no override), e.g. 768x432 -> 768x416.
+ */
+export function h3AdmittedSize(render) {
+  const edge = (value) => Math.floor(Math.min(1920, Math.max(256, value)) / 32) * 32;
+  return { width: edge(render.width), height: edge(render.height) };
+}
+
 const video = (opts, body) => ({
   projectId: cap("project.id"), requestedGpu: cap("env.requestedGpu"), prompt: PROMPTS.single, seed: opts.render.seed,
   width: opts.render.width, height: opts.render.height, fps: opts.render.fps, duration: opts.render.duration,
@@ -258,7 +268,11 @@ export function buildCasePlan(backend, selection, options) {
   base("at3.base.text-refmod", { refModIds: [refmod(A)] }, { contrastWith: "at3.base.text-only" });
   base("at3.base.image-to-video-refmod", { mode: "image_to_video", sourceAssetId: cap(`asset.${a}.heldOut.0`), refModIds: [refmod(A)] });
   base("at3.base.keyframes-refmod", { mode: "first_last_frame", sourceAssetId: cap(`asset.${a}.heldOut.0`), lastFrameAssetId: cap(`asset.${a}.heldOut.1`), refModIds: [refmod(A)] }, { face: "record" });
-  base("at3.base.continuation-trim-refmod", { mode: "extend_clip", sourceClipAssetId: cap("asset.media.video"), advanced: { steps: opts.render.steps, motionAnchorFrames: 22, trimOverlap: true }, refModIds: [refmod(A)] });
+  // A continuation renders at the H3-admitted canvas and extends a clip made at that same size (the
+  // product refuses a continued clip whose aspect differs from the render's by more than 3%). Only
+  // this case: AT4's pre-existing request, pinned by request_sha256, keeps the default render.
+  const admitted = h3AdmittedSize(opts.render);
+  base("at3.base.continuation-trim-refmod", { mode: "extend_clip", width: admitted.width, height: admitted.height, sourceClipAssetId: cap("asset.media.continuation"), advanced: { steps: opts.render.steps, motionAnchorFrames: 22, trimOverlap: true }, refModIds: [refmod(A)] });
   if (opts.lora) base("at3.base.lora-refmod", { loras: [loraRow(opts)], refModIds: [refmod(A)] });
   else notRun({ id: "at3.base.lora-refmod", at: "AT3", kind: "render" }, "request.lora", "no MiniMax-H3 LoRA was named (request.lora: id or file_key)");
   ref("at3.reference.refmods-alone", { refModIds: [refmod(A), refmod(mixed, 0.5)] });
