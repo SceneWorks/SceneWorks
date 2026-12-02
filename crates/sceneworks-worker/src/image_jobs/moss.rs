@@ -140,7 +140,7 @@ fn moss_execution_asset_selected(
     repo: &str,
     path: &str,
 ) -> bool {
-    !(mode.is_full_fp32()
+    !(mode.uses_replacement_transformer()
         && repo == gen_core::moss_image::SFT_REPO
         && path.starts_with("transformer/"))
 }

@@ -319,7 +319,9 @@
           "licenseBasis": "Declared in the frozen DMD README metadata; no separate LICENSE file is published.",
           "componentId": "moss-dmd-lora",
           "requiredFor": [
-            "moss_dmd_unmerged_bf16"
+            "moss_dmd_unmerged_bf16",
+            "moss_turbo8_bf16",
+            "moss_turbo8_fp32"
           ]
         },
         {
