@@ -456,7 +456,7 @@ export function ImageSamplingSettings({
               ) : null}
             </>
           ) : null}
-          {pagCapability && mossImage.acceleration !== "turbo4_fp32" ? (
+          {pagCapability ? (
             <div className="pag-controls span-full">
               <label>
                 <span className="field-label">

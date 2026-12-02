@@ -8468,6 +8468,182 @@
       }
     },
     {
+      "name": "MOSS SFT four-step defaults",
+      "kind": "image",
+      "model": "moss_image_sft",
+      "payload": {
+        "projectId": "p",
+        "model": "moss_image_sft",
+        "prompt": "a sign",
+        "advanced": {
+          "mossImage": {
+            "acceleration": "turbo4_fp32"
+          }
+        }
+      },
+      "expected": {
+        "ok": true,
+        "resolved": {
+          "projectId": "p",
+          "model": "moss_image_sft",
+          "prompt": "a sign",
+          "advanced": {
+            "mossImage": {
+              "acceleration": "turbo4_fp32",
+              "max_sequence_length": 4096,
+              "uncond_skip_layers": null,
+              "slg": null,
+              "training_shift": null
+            },
+            "steps": 4,
+            "guidanceScale": 1.0
+          },
+          "width": 1024,
+          "height": 1024,
+          "count": 1
+        }
+      }
+    },
+    {
+      "name": "MOSS SFT four-step at 4MP",
+      "kind": "image",
+      "model": "moss_image_sft",
+      "payload": {
+        "projectId": "p",
+        "model": "moss_image_sft",
+        "prompt": "a sign",
+        "width": 2048,
+        "height": 2048,
+        "advanced": {
+          "steps": 8,
+          "mossImage": {
+            "acceleration": "turbo4_fp32"
+          }
+        }
+      },
+      "expected": {
+        "ok": true,
+        "resolved": {
+          "projectId": "p",
+          "model": "moss_image_sft",
+          "prompt": "a sign",
+          "width": 2048,
+          "height": 2048,
+          "advanced": {
+            "steps": 8,
+            "mossImage": {
+              "acceleration": "turbo4_fp32",
+              "max_sequence_length": 4096,
+              "uncond_skip_layers": null,
+              "slg": null,
+              "training_shift": null
+            },
+            "guidanceScale": 1.0
+          },
+          "count": 1
+        }
+      }
+    },
+    {
+      "name": "MOSS Base four-step refusal",
+      "kind": "image",
+      "model": "moss_image_base",
+      "payload": {
+        "projectId": "p",
+        "model": "moss_image_base",
+        "prompt": "a sign",
+        "advanced": {
+          "mossImage": {
+            "acceleration": "turbo4_fp32"
+          }
+        }
+      },
+      "expected": {
+        "ok": false,
+        "refusal": {
+          "code": "invalid_generation_option",
+          "field": "request",
+          "detail": "MOSS-Image: 4-step turbo requires the exact SFT parent",
+          "context": {
+            "kind": "image",
+            "model": "moss_image_base",
+            "mode": "text_to_image",
+            "field": "request"
+          }
+        }
+      }
+    },
+    {
+      "name": "MOSS SFT ER-SDE Simple at 4MP",
+      "kind": "image",
+      "model": "moss_image_sft",
+      "payload": {
+        "projectId": "p",
+        "model": "moss_image_sft",
+        "prompt": "a sign",
+        "width": 2048,
+        "height": 2048,
+        "advanced": {
+          "sampler": "er_sde",
+          "scheduler": "simple"
+        }
+      },
+      "expected": {
+        "ok": true,
+        "resolved": {
+          "projectId": "p",
+          "model": "moss_image_sft",
+          "prompt": "a sign",
+          "width": 2048,
+          "height": 2048,
+          "advanced": {
+            "sampler": "er_sde",
+            "scheduler": "simple",
+            "steps": 50,
+            "guidanceScale": 3.0,
+            "schedulerShift": 5.0,
+            "mossImage": {
+              "acceleration": "off",
+              "max_sequence_length": 4096,
+              "uncond_skip_layers": [
+                22
+              ],
+              "slg": null,
+              "training_shift": 1.0
+            }
+          },
+          "count": 1
+        }
+      }
+    },
+    {
+      "name": "MOSS SFT exponential refusal",
+      "kind": "image",
+      "model": "moss_image_sft",
+      "payload": {
+        "projectId": "p",
+        "model": "moss_image_sft",
+        "prompt": "a sign",
+        "advanced": {
+          "scheduler": "exponential"
+        }
+      },
+      "expected": {
+        "ok": false,
+        "refusal": {
+          "code": "invalid_generation_option",
+          "field": "scheduler",
+          "detail": "MOSS-Image: unsupported MOSS scheduler",
+          "context": {
+            "kind": "image",
+            "model": "moss_image_sft",
+            "mode": "text_to_image",
+            "field": "scheduler"
+          }
+        }
+      }
+    },
+    {
       "name": "MOSS Base DMD refusal",
       "kind": "image",
       "model": "moss_image_base",

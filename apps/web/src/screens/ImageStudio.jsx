@@ -1625,7 +1625,7 @@ export function ImageStudio() {
     model: selectedModel,
     options: lossyAttention,
   });
-  const pagCapability = supportsPag(selectedModel) && mossImage.acceleration !== "turbo4_fp32" ? selectedModel.pag : null;
+  const pagCapability = supportsPag(selectedModel) && !(mossDmd && mossImage.acceleration === "turbo4_fp32") ? selectedModel.pag : null;
   const { block: outgoingPag, error: pagError } = resolvePag({
     model: pagCapability ? selectedModel : null,
     options: pag,

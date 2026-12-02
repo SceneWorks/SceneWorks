@@ -150,17 +150,20 @@ describe("MOSS Image Studio", () => {
   await act(async () => setSelect(restored, "off"));
   expect((await f("Guidance")).disabled).toBe(false);
  });
- it("keeps edit guidance visible, editable and submitted after four-step turbo", async () => {
+ it("keeps edit guidance and PAG editable and submitted after four-step turbo", async () => {
   const editable = {...TURBO, conditionalPurposes: {...TURBO.conditionalPurposes, moss_image_edit: {installState: "installed"}}};
   const ctx = await render(baseContext({imageModels:[editable],models:[editable]}));
   await act(async () => setSelect(await f("Acceleration"), "turbo4_fp32"));
   expect((await f("Guidance")).value).toBe("1");
+  expect(field(container, "PAG scale")).toBeUndefined();
   await openSettingsTab("Model");
   await click([...container.querySelectorAll(".mode-tabs button")].find(button => button.textContent === "Edit"));
   expect((await f("Guidance")).disabled).toBe(false);
   expect((await f("Guidance")).value).toBe("4");
   await act(async () => setInput(field(container, "Guidance"), "4.5"));
   expect(field(container, "Guidance").value).toBe("4.5");
+  expect(field(container, "PAG scale")).toBeTruthy();
+  await act(async () => setInput(field(container, "PAG scale"), "1.5"));
   await click(buttonWithText("Add reference image"));
   await click(buttonWithText("Select image"));
   const dialog = document.body.querySelector('[role="dialog"]');
@@ -168,7 +171,7 @@ describe("MOSS Image Studio", () => {
   await click([...dialog.querySelectorAll("button")].find(button => button.textContent === "Use Selection"));
   expect((await f("Guidance")).value).toBe("4.5");
   await click(generateButton());
-  expect(ctx.createImageJob.mock.calls.at(-1)[0].advanced.guidanceScale).toBe(4.5);
+  expect(ctx.createImageJob.mock.calls.at(-1)[0].advanced).toMatchObject({guidanceScale:4.5,pag:{scale:1.5}});
  });
  it("disables incompatible controls and restores ordinary settings on OFF",async()=>{
   await render(); await advanced(); await openSettingsTab(TAB["Guidance"]);await act(async()=>setInput(field(container,"Guidance"),"4.5"));

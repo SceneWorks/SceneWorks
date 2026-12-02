@@ -192,6 +192,26 @@ fn main() {
             json!({"projectId":"p","model":"moss_image_sft","prompt":"tree","advanced":{"mossImage":{"acceleration":"unmerged_bf16"}}}),
         ),
         (
+            "MOSS SFT four-step defaults",
+            json!({"projectId":"p","model":"moss_image_sft","prompt":"a sign","advanced":{"mossImage":{"acceleration":"turbo4_fp32"}}}),
+        ),
+        (
+            "MOSS SFT four-step at 4MP",
+            json!({"projectId":"p","model":"moss_image_sft","prompt":"a sign","width":2048,"height":2048,"advanced":{"steps":8,"mossImage":{"acceleration":"turbo4_fp32"}}}),
+        ),
+        (
+            "MOSS Base four-step refusal",
+            json!({"projectId":"p","model":"moss_image_base","prompt":"a sign","advanced":{"mossImage":{"acceleration":"turbo4_fp32"}}}),
+        ),
+        (
+            "MOSS SFT ER-SDE Simple at 4MP",
+            json!({"projectId":"p","model":"moss_image_sft","prompt":"a sign","width":2048,"height":2048,"advanced":{"sampler":"er_sde","scheduler":"simple"}}),
+        ),
+        (
+            "MOSS SFT exponential refusal",
+            json!({"projectId":"p","model":"moss_image_sft","prompt":"a sign","advanced":{"scheduler":"exponential"}}),
+        ),
+        (
             "MOSS Base DMD refusal",
             json!({"projectId":"p","model":"moss_image_base","prompt":"tree","advanced":{"mossImage":{"acceleration":"unmerged_bf16"}}}),
         ),

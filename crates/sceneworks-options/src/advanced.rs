@@ -86,7 +86,7 @@ pub(crate) const SPECS: &[OptionSpec] = &[
     nested!("lowResStart", "k", Integer, Required, Feature("low_res_start"), WhatToMake, "completed low-res steps").limits(&["1 <= k < executed steps"]),
     nested!("lowResStart", "scale", Number, Required, Feature("low_res_start"), WhatToMake, "spatial scale").limits(&["0.25..=0.9"]),
 
-    nested!("mossImage", "acceleration", OneOf("off | unmerged_bf16 | full_fp32"), Literal("\"off\""), MOSS, WhatToMake, "MossImageOptions.acceleration")
+    nested!("mossImage", "acceleration", OneOf("off | unmerged_bf16 | full_fp32 | turbo4_fp32"), Literal("\"off\""), MOSS, WhatToMake, "MossImageOptions.acceleration")
         .effects(&[effect("DMD", "exclude", "advanced.sampler"),effect("DMD", "exclude", "advanced.scheduler"),effect("DMD", "exclude", "advanced.schedulerShift"),effect("DMD", "exclude", "advanced.mossImage.training_shift"),effect("DMD", "exclude", "image.negativePrompt"),effect("DMD", "override", "advanced.steps"),effect("DMD", "override", "advanced.guidanceScale")])
         .limits(&["MossImageResolved::resolve"]),
     nested!("mossImage", "max_sequence_length", Integer, Literal("4096"), MOSS, WhatToMake, "MossImageOptions.max_sequence_length").limits(&["1..=4096"]),
