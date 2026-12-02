@@ -254,10 +254,24 @@ pub(super) fn run(request: &Value) -> Result<Value, String> {
         .load(KREA_ID, &spec)
         .map_err(|error| format!("load real {KREA_ID} {tier} generator: {error}"))?;
     vram.end_load(load_sample);
-    let mut scope = generator
-        .begin_memory_strategy_request(&context)
+    let mut generation = GenerationRequest {
+        prompt: "a photorealistic red apple on a wooden table, studio lighting".to_owned(),
+        width,
+        height,
+        count: 1,
+        seed: Some(42),
+        steps: Some(8),
+        ..Default::default()
+    };
+    let handle = generator
+        .prepare_memory_execution(&generation, &context, None)
         .map_err(|error| format!("begin real Krea memory-strategy scope: {error}"))?
         .ok_or_else(|| "optimized Krea selection did not create a provider scope".to_owned())?;
+    let mut scope = CaptureScope {
+        label: KREA_ID.to_owned(),
+        handle: Some(handle),
+        active_phase: None,
+    };
     scope
         .configure_decode(edge, overlap, context.geometry)
         .map_err(|error| format!("configure Krea decode tuple: {error}"))?;
@@ -268,15 +282,6 @@ pub(super) fn run(request: &Value) -> Result<Value, String> {
         .materialize_transformer_window(0, window)
         .map_err(|error| format!("configure Krea transformer tuple: {error}"))?;
 
-    let mut generation = GenerationRequest {
-        prompt: "a photorealistic red apple on a wooden table, studio lighting".to_owned(),
-        width,
-        height,
-        count: 1,
-        seed: Some(42),
-        steps: Some(8),
-        ..Default::default()
-    };
     scope
         .configure_request(&mut generation)
         .map_err(|error| format!("apply Krea request-scoped strategy: {error}"))?;

@@ -1662,52 +1662,6 @@ struct HiresProbeGenerator {
 }
 
 #[cfg(native_lane)]
-struct ProbeMemoryRequestScope<'a> {
-    outcomes: &'a std::sync::Mutex<Vec<gen_core::MemoryRunOutcome>>,
-}
-
-#[cfg(native_lane)]
-impl gen_core::MemoryRequestScope for ProbeMemoryRequestScope<'_> {
-    fn configure_request(&mut self, _request: &mut GenerationRequest) -> gen_core::Result<()> {
-        Ok(())
-    }
-
-    fn enter_phase(&mut self, _phase: gen_core::MemoryPhase) -> gen_core::Result<()> {
-        Ok(())
-    }
-
-    fn leave_phase(&mut self, _phase: gen_core::MemoryPhase) -> gen_core::Result<()> {
-        Ok(())
-    }
-
-    fn configure_decode(
-        &mut self,
-        _tile_edge: u32,
-        _overlap: u32,
-        _geometry: gen_core::MemoryGeometry,
-    ) -> gen_core::Result<()> {
-        Ok(())
-    }
-
-    fn configure_attention(&mut self, _chunk_size: u32) -> gen_core::Result<()> {
-        Ok(())
-    }
-
-    fn materialize_transformer_window(
-        &mut self,
-        _first_block: u32,
-        _block_count: u32,
-    ) -> gen_core::Result<()> {
-        Ok(())
-    }
-
-    fn finish(&mut self, outcome: gen_core::MemoryRunOutcome) -> gen_core::Result<()> {
-        self.outcomes.lock().unwrap().push(outcome);
-        Ok(())
-    }
-}
-
-#[cfg(native_lane)]
 impl HiresProbeGenerator {
     fn new() -> Self {
         Self {
@@ -1764,14 +1718,91 @@ impl Generator for HiresProbeGenerator {
         gen_core::MemorySafetyDecision::Accept
     }
 
-    fn begin_memory_strategy_request(
+    fn prepare_memory_execution(
         &self,
+        request: &GenerationRequest,
         context: &gen_core::MemoryRunContext,
-    ) -> gen_core::Result<Option<Box<dyn gen_core::MemoryRequestScope + '_>>> {
+        _plan: Option<&gen_core::RenderPlan>,
+    ) -> gen_core::Result<Option<gen_core::MemoryRunHandle<'_>>> {
         self.contexts.lock().unwrap().push(context.clone());
-        Ok(Some(Box::new(ProbeMemoryRequestScope {
-            outcomes: &self.scope_outcomes,
-        })))
+        let mut contract = gen_core::MemoryProviderContract::compatibility_default(
+            self.descriptor.id,
+            gen_core::MemoryBackendRealization::CandleCuda {
+                device_residency: true,
+                host_backed_weights: false,
+                host_to_device_block_materialization: false,
+                block_materialization: gen_core::MemoryWindowMaterialization::DeviceFormatTransfer,
+            },
+        );
+        contract.resident_request_memory = gen_core::ResidentRequestMemory::ExplicitResident;
+        contract.architecture_facts.transformer_blocks = Some(8);
+        contract.load_shape = if context.selection.strategy
+            == gen_core::MemoryStrategy::BoundedTransformerResidency
+        {
+            gen_core::LoadShape::DeferredMaterialization
+        } else {
+            context.load_shape
+        };
+        let decode_implemented = context.selection.strategy
+            == gen_core::MemoryStrategy::BoundedDecode
+            || context.selection.parameters.decode_tile_edge.is_some();
+        let attention_implemented = context.selection.strategy
+            == gen_core::MemoryStrategy::BoundedAttention
+            || context.selection.parameters.attention_chunk_size.is_some();
+        contract.lifecycle.phases = vec![
+            gen_core::MemoryPhase::Conditioning,
+            gen_core::MemoryPhase::Denoise,
+            gen_core::MemoryPhase::Decode,
+        ];
+        contract.lifecycle.synchronized_phase_release = true;
+        contract.lifecycle.decode_tiling = decode_implemented;
+        contract.lifecycle.attention_chunking = attention_implemented;
+        contract.lifecycle.transformer_window_materialization = true;
+        for cap in &mut contract.strategies {
+            match cap.strategy {
+                gen_core::MemoryStrategy::Resident | gen_core::MemoryStrategy::StagedResidency => {
+                    cap.support = gen_core::MemoryStrategySupport::Implemented;
+                }
+                gen_core::MemoryStrategy::BoundedDecode => {
+                    if decode_implemented {
+                        cap.support = gen_core::MemoryStrategySupport::Implemented;
+                        cap.parameters.decode_tile_edges = vec![256, 512];
+                        cap.parameters.decode_overlaps = vec![32, 64];
+                    }
+                }
+                gen_core::MemoryStrategy::BoundedAttention => {
+                    if attention_implemented {
+                        cap.support = gen_core::MemoryStrategySupport::Implemented;
+                        cap.parameters.attention_chunk_sizes = vec![1024, 2048, 4096];
+                        if let Some(chunk) = context.selection.parameters.attention_chunk_size {
+                            if !cap.parameters.attention_chunk_sizes.contains(&chunk) {
+                                cap.parameters.attention_chunk_sizes.push(chunk);
+                            }
+                        }
+                    }
+                }
+                gen_core::MemoryStrategy::BoundedTransformerResidency => {
+                    cap.support = gen_core::MemoryStrategySupport::Implemented;
+                    cap.parameters.transformer_window_sizes = vec![1, 2, 4, 8];
+                    cap.parameters.transformer_window_components = vec![
+                        gen_core::TransformerComponent::Dit,
+                        gen_core::TransformerComponent::TextEncoder,
+                        gen_core::TransformerComponent::Both,
+                    ];
+                }
+            }
+        }
+        let mut execution = gen_core::PreparedMemoryExecution::from_contract(&contract, context)?;
+        if context.selection.strategy == gen_core::MemoryStrategy::Resident
+            && request.memory.is_some()
+        {
+            execution.memory = request.memory;
+        }
+        let guard = gen_core::FnExecutionGuard::new(self.descriptor.id, |outcome| {
+            self.scope_outcomes.lock().unwrap().push(outcome);
+            Ok(())
+        });
+        Ok(Some(gen_core::MemoryRunHandle::new(execution, guard)))
     }
 
     fn generate(
@@ -1802,16 +1833,17 @@ impl Generator for HiresProbeGenerator {
         }]))
     }
 
-    fn generate_planned(
+    fn generate_planned_with_memory_execution(
         &self,
         request: &GenerationRequest,
         plan: &gen_core::RenderPlan,
-        scope: Option<&mut dyn gen_core::MemoryRequestScope>,
+        execution: Option<&gen_core::PreparedMemoryExecution>,
+        _observer: Option<&mut dyn gen_core::PhaseObserver>,
         progress: &mut dyn FnMut(Progress),
     ) -> gen_core::Result<gen_core::GenerationReport> {
         assert!(
-            scope.is_some(),
-            "the same admitted scope must reach the runner"
+            execution.is_some(),
+            "the same admitted execution must reach the runner"
         );
         plan.check_request(self.descriptor(), request)?;
         self.planned_seeds.lock().unwrap().push(plan.base_seed());
@@ -1823,9 +1855,9 @@ impl Generator for HiresProbeGenerator {
     }
 }
 
-/// A provider-facing Krea fixture that rejects any attempt to open an optimized request scope.
+/// A provider-facing Krea fixture that rejects any attempt to open an optimized execution handle.
 /// Hires must stay on the established fallback because candle-gen-krea does not support the
-/// img2img refinement request under its memory-strategy scope.
+/// img2img refinement request under its memory-strategy execution handle.
 #[cfg(native_lane)]
 struct StrictKreaHiresFallbackGenerator {
     probe: HiresProbeGenerator,
@@ -1859,14 +1891,16 @@ impl Generator for StrictKreaHiresFallbackGenerator {
         gen_core::MemorySafetyDecision::Accept
     }
 
-    fn begin_memory_strategy_request(
+    fn prepare_memory_execution(
         &self,
+        _request: &GenerationRequest,
         _context: &gen_core::MemoryRunContext,
-    ) -> gen_core::Result<Option<Box<dyn gen_core::MemoryRequestScope + '_>>> {
+        _plan: Option<&gen_core::RenderPlan>,
+    ) -> gen_core::Result<Option<gen_core::MemoryRunHandle<'_>>> {
         self.memory_scope_attempts
             .fetch_add(1, std::sync::atomic::Ordering::Relaxed);
         Err(gen_core::Error::Unsupported(
-            "Krea hires fallback must not open a memory-strategy request scope".to_owned(),
+            "Krea hires fallback must not prepare a memory-strategy execution handle".to_owned(),
         ))
     }
 
@@ -2199,7 +2233,7 @@ fn krea_hires_fallback_completes_both_passes_without_an_unsupported_request_scop
             .memory_scope_attempts
             .load(std::sync::atomic::Ordering::Relaxed),
         0,
-        "neither fallback pass may call begin_memory_strategy_request"
+        "neither fallback pass may call prepare_memory_execution"
     );
 }
 
@@ -12547,10 +12581,12 @@ impl Generator for CancelAwareEditProbe {
         gen_core::MemorySafetyDecision::Accept
     }
 
-    fn begin_memory_strategy_request(
+    fn prepare_memory_execution(
         &self,
+        _request: &GenerationRequest,
         _context: &gen_core::MemoryRunContext,
-    ) -> gen_core::Result<Option<Box<dyn gen_core::MemoryRequestScope + '_>>> {
+        _plan: Option<&gen_core::RenderPlan>,
+    ) -> gen_core::Result<Option<gen_core::MemoryRunHandle<'_>>> {
         Ok(None)
     }
 

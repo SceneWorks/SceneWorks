@@ -1690,32 +1690,6 @@ struct ReferenceRenderRecord {
     finished: Vec<gen_core::MemoryRunOutcome>,
 }
 
-struct ReferenceRenderScope(std::sync::Arc<std::sync::Mutex<ReferenceRenderRecord>>);
-impl gen_core::MemoryRequestScope for ReferenceRenderScope {
-    fn configure_request(&mut self, _: &mut gen_core::GenerationRequest) -> gen_core::Result<()> {
-        Ok(())
-    }
-    fn enter_phase(&mut self, _: gen_core::MemoryPhase) -> gen_core::Result<()> {
-        Ok(())
-    }
-    fn leave_phase(&mut self, _: gen_core::MemoryPhase) -> gen_core::Result<()> {
-        Ok(())
-    }
-    fn configure_decode(&mut self, _: u32, _: u32, _: MemoryGeometry) -> gen_core::Result<()> {
-        Ok(())
-    }
-    fn configure_attention(&mut self, _: u32) -> gen_core::Result<()> {
-        Ok(())
-    }
-    fn materialize_transformer_window(&mut self, _: u32, _: u32) -> gen_core::Result<()> {
-        Ok(())
-    }
-    fn finish(&mut self, outcome: gen_core::MemoryRunOutcome) -> gen_core::Result<()> {
-        self.0.lock().unwrap().finished.push(outcome);
-        Ok(())
-    }
-}
-
 struct ReferenceRenderGenerator {
     descriptor: gen_core::ModelDescriptor,
     record: std::sync::Arc<std::sync::Mutex<ReferenceRenderRecord>>,
@@ -1734,14 +1708,32 @@ impl gen_core::Generator for ReferenceRenderGenerator {
         self.record.lock().unwrap().safety.push(context.clone());
         gen_core::MemorySafetyDecision::Accept
     }
-    fn begin_memory_strategy_request(
+    fn prepare_memory_execution(
         &self,
+        _request: &gen_core::GenerationRequest,
         context: &gen_core::MemoryRunContext,
-    ) -> gen_core::Result<Option<Box<dyn gen_core::MemoryRequestScope + '_>>> {
+        _plan: Option<&gen_core::RenderPlan>,
+    ) -> gen_core::Result<Option<gen_core::MemoryRunHandle<'_>>> {
         self.record.lock().unwrap().scopes.push(context.clone());
-        Ok(Some(Box::new(ReferenceRenderScope(std::sync::Arc::clone(
-            &self.record,
-        )))))
+        let mut contract = MemoryProviderContract::compatibility_default(
+            self.descriptor.id,
+            MemoryBackendRealization::MlxMetal {
+                bounded_wired_residency: true,
+                lazy_or_mmap_materialization: true,
+                explicit_evaluation_and_synchronization: true,
+                cache_eviction: true,
+            },
+        );
+        for capability in &mut contract.strategies {
+            capability.support = gen_core::MemoryStrategySupport::Implemented;
+        }
+        let execution = gen_core::PreparedMemoryExecution::from_contract(&contract, context)?;
+        let record = std::sync::Arc::clone(&self.record);
+        let guard = gen_core::FnExecutionGuard::new(self.descriptor.id, move |outcome| {
+            record.lock().unwrap().finished.push(outcome);
+            Ok(())
+        });
+        Ok(Some(gen_core::MemoryRunHandle::new(execution, guard)))
     }
     fn generate(
         &self,
@@ -4285,14 +4277,9 @@ fn flux2_klein_refused_low_rank_routes_remain_executable_through_real_provider_s
             .memory_strategy_registrations()
             .find(|registration| registration.provider_id == provider)
             .unwrap_or_else(|| panic!("{provider} memory registration"));
-        let fixture = registry
-            .memory_contract_fixture_registrations()
-            .find(|fixture| fixture.provider_id == provider)
-            .unwrap_or_else(|| panic!("{provider} weights-free contract fixture"));
-        let behavior = registry
-            .memory_behavior_registrations()
-            .find(|behavior| behavior.provider_id == provider)
-            .unwrap_or_else(|| panic!("{provider} behavior registration"));
+        let execution = registry
+            .memory_execution_registration(provider)
+            .unwrap_or_else(|| panic!("{provider} memory execution registration"));
 
         for (label, kind, external_text_encoder, expected_overlay) in [
             ("lora", Some(gen_core::AdapterKind::Lora), false, "adapters"),
@@ -4325,8 +4312,10 @@ fn flux2_klein_refused_low_rank_routes_remain_executable_through_real_provider_s
                     weights.path().join("external-text-encoder"),
                 ));
             }
-            let contract = (fixture.contract)(&spec)
-                .unwrap_or_else(|error| panic!("{provider} weights-free contract: {error}"));
+            let contract = registry
+                .weights_free_memory_contract(provider, &spec)
+                .unwrap_or_else(|error| panic!("{provider} weights-free contract: {error}"))
+                .unwrap_or_else(|| panic!("{provider} weights-free RouteRecord"));
             let mut generator = fixture_generator();
             generator.descriptor.id = provider;
             generator.contract = Some(contract.clone());
@@ -4386,10 +4375,12 @@ fn flux2_klein_refused_low_rank_routes_remain_executable_through_real_provider_s
                 "{provider} {label} must pass the real pinned provider safety seam"
             );
             assert!(
-                (behavior.begin_request)(&spec, &contract, &evaluation.context)
-                    .unwrap_or_else(|error| { panic!("{provider} {label} begin_request: {error}") })
+                (execution.prepare_execution)(&spec, &contract, &evaluation.context)
+                    .unwrap_or_else(|error| {
+                        panic!("{provider} {label} prepare_execution: {error}")
+                    })
                     .is_some(),
-                "{provider} {label} must reach a real request scope"
+                "{provider} {label} must reach a real execution handle"
             );
             assert_eq!(
                 plan.load_shape_declaration_result,
@@ -11076,16 +11067,16 @@ fn installed_sensenova_infographic_request_is_admitted_and_renders() {
     }
     let generator = crate::inference_runtime::load(engine, &spec).unwrap();
     for index in 0..2 {
-        let mut scope = generator
-            .begin_memory_strategy_request(&evaluation.context)
-            .unwrap()
-            .unwrap();
         let mut request = gen_core::GenerationRequest {
                 prompt: "A simple infographic explaining the water cycle with clouds, rain, a lake and clear arrows".into(),
                 width: 2048, height: 2048, count: 1, seed: Some(1234 + index),
                 steps: Some(2), memory: Some(evaluation.memory), ..Default::default()
             };
-        scope.configure_request(&mut request).unwrap();
+        let mut handle = generator
+            .prepare_memory_execution(&request, &evaluation.context, None)
+            .unwrap()
+            .unwrap();
+        handle.apply_to_request(&mut request).unwrap();
         let output = generator
             .generate(&request, &mut |event| {
                 if matches!(
@@ -11096,6 +11087,7 @@ fn installed_sensenova_infographic_request_is_admitted_and_renders() {
                 }
             })
             .unwrap();
+        handle.finish(gen_core::MemoryRunOutcome::Complete).unwrap();
         let gen_core::GenerationOutput::Images(images) = output else {
             panic!("expected images")
         };
@@ -14170,10 +14162,6 @@ fn reported_q4_requests_credit_the_implemented_memory_ladder() {
                 mlx_rs::memory::reset_peak_memory();
                 let generator = crate::inference_runtime::load(id, &spec).unwrap();
                 for index in 0..count {
-                    let mut scope = generator
-                        .begin_memory_strategy_request(&evaluation.context)
-                        .unwrap()
-                        .unwrap();
                     let mut request = gen_core::GenerationRequest {
                         prompt: prompt.clone(),
                         negative_prompt: (!negative_prompt.is_empty())
@@ -14186,8 +14174,13 @@ fn reported_q4_requests_credit_the_implemented_memory_ladder() {
                         memory: Some(evaluation.memory),
                         ..Default::default()
                     };
-                    scope.configure_request(&mut request).unwrap();
+                    let mut handle = generator
+                        .prepare_memory_execution(&request, &evaluation.context, None)
+                        .unwrap()
+                        .unwrap();
+                    handle.apply_to_request(&mut request).unwrap();
                     let output = generator.generate(&request, &mut |_| {}).unwrap();
+                    handle.finish(gen_core::MemoryRunOutcome::Complete).unwrap();
                     let gen_core::GenerationOutput::Images(images) = output else {
                         panic!("expected images")
                     };

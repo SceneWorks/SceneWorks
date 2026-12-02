@@ -63,40 +63,10 @@ fn context(strategy: MemoryStrategy) -> MemoryRunContext {
     }
 }
 
-/// A request scope that accepts every lifecycle call.
-struct AcceptingScope;
+/// An execution guard that accepts every lifecycle call.
+struct AcceptingGuard;
 
-impl MemoryRequestScope for AcceptingScope {
-    fn configure_request(
-        &mut self,
-        _: &mut GenerationRequest,
-    ) -> runtime_cuda::gen_core::Result<()> {
-        Ok(())
-    }
-    fn enter_phase(&mut self, _: MemoryPhase) -> runtime_cuda::gen_core::Result<()> {
-        Ok(())
-    }
-    fn leave_phase(&mut self, _: MemoryPhase) -> runtime_cuda::gen_core::Result<()> {
-        Ok(())
-    }
-    fn configure_decode(
-        &mut self,
-        _: u32,
-        _: u32,
-        _: MemoryGeometry,
-    ) -> runtime_cuda::gen_core::Result<()> {
-        Ok(())
-    }
-    fn configure_attention(&mut self, _: u32) -> runtime_cuda::gen_core::Result<()> {
-        Ok(())
-    }
-    fn materialize_transformer_window(
-        &mut self,
-        _: u32,
-        _: u32,
-    ) -> runtime_cuda::gen_core::Result<()> {
-        Ok(())
-    }
+impl runtime_cuda::gen_core::RequestExecutionGuard for AcceptingGuard {
     fn finish(&mut self, _: MemoryRunOutcome) -> runtime_cuda::gen_core::Result<()> {
         Ok(())
     }
@@ -104,12 +74,12 @@ impl MemoryRequestScope for AcceptingScope {
 
 /// The engine-side admission registry in miniature: `candle-gen-chroma`, `-flux2` and `-mage`
 /// each take an approval INSIDE `memory_strategy_safety_check` and consume it in
-/// `begin_memory_strategy_request`, refusing a `begin` with none on file by the exact sentence
+/// `prepare_memory_execution`, refusing a prepare with none on file by the exact sentence
 /// the campaign logged.
 struct HandshakeStub {
     descriptor: ModelDescriptor,
     approved: Cell<bool>,
-    /// `false` models `candle-gen-minimax-h3`: no override of either seam, so `begin` yields
+    /// `false` models `candle-gen-minimax-h3`: no override of either seam, so prepare yields
     /// `Ok(None)` for its resident-only contract.
     opens_scope: bool,
     /// `Some` models a provider that loaded WITHOUT a contract and carries the reason
@@ -158,23 +128,45 @@ impl Generator for HandshakeStub {
         MemorySafetyDecision::Accept
     }
 
-    fn begin_memory_strategy_request(
+    fn prepare_memory_execution(
         &self,
-        _: &MemoryRunContext,
-    ) -> runtime_cuda::gen_core::Result<Option<Box<dyn MemoryRequestScope + '_>>> {
+        _: &GenerationRequest,
+        context: &MemoryRunContext,
+        _: Option<&runtime_cuda::gen_core::RenderPlan>,
+    ) -> runtime_cuda::gen_core::Result<Option<MemoryRunHandle<'_>>> {
         if !self.approved.replace(false) {
             return Err(Error::Unsupported(
                 "sc22738-stub: memory request skipped the safety handshake".to_owned(),
             ));
         }
-        Ok(self
-            .opens_scope
-            .then(|| Box::new(AcceptingScope) as Box<dyn MemoryRequestScope>))
+        if !self.opens_scope {
+            return Ok(None);
+        }
+        let mut contract = runtime_cuda::gen_core::MemoryProviderContract::compatibility_default(
+            self.descriptor.id,
+            runtime_cuda::gen_core::MemoryBackendRealization::CandleCuda {
+                device_residency: true,
+                host_backed_weights: false,
+                host_to_device_block_materialization: false,
+                block_materialization:
+                    runtime_cuda::gen_core::MemoryWindowMaterialization::DeviceFormatTransfer,
+            },
+        );
+        for capability in &mut contract.strategies {
+            capability.support = runtime_cuda::gen_core::MemoryStrategySupport::Implemented;
+        }
+        contract.calibration = Some(runtime_cuda::gen_core::MemoryCalibrationIdentity::new(
+            context.calibration_fingerprint.clone(),
+            context.load_shape,
+        ));
+        let execution =
+            runtime_cuda::gen_core::PreparedMemoryExecution::from_contract(&contract, context)?;
+        Ok(Some(MemoryRunHandle::new(execution, AcceptingGuard)))
     }
 }
 
 /// Class 1 (chroma1_*, flux2_*): the arm performs the provider's safety handshake before
-/// `begin`, so a registry-guarded provider opens its scope instead of refusing.
+/// `prepare`, so a registry-guarded provider opens its handle instead of refusing.
 #[test]
 fn the_capture_admits_through_the_safety_check_before_begin() {
     let stub = HandshakeStub::new(true);
@@ -183,21 +175,25 @@ fn the_capture_admits_through_the_safety_check_before_begin() {
         &context(MemoryStrategy::StagedResidency),
         "sc22738 stub",
     )
-    .expect("an approved begin opens the scope");
+    .expect("an approved prepare opens the scope");
     assert_eq!(
         stub.safety_checks.get(),
         1,
         "the handshake ran exactly once"
     );
     assert!(
-        scope.scope.is_some(),
-        "the provider's scope is the one the capture drives"
+        scope.handle.is_some(),
+        "the provider's handle is the one the capture drives"
     );
     scope.finish(MemoryRunOutcome::Complete).unwrap();
-    // Direct proof that the stub's guard is real: a bare `begin` on the same provider — the
+    // Direct proof that the stub's guard is real: a bare prepare on the same provider — the
     // sequence the arm ran before this fix — is refused by the campaign's exact sentence.
     let error = stub
-        .begin_memory_strategy_request(&context(MemoryStrategy::StagedResidency))
+        .prepare_memory_execution(
+            &GenerationRequest::default(),
+            &context(MemoryStrategy::StagedResidency),
+            None,
+        )
         .err()
         .expect("no approval on file");
     assert!(
@@ -206,7 +202,7 @@ fn the_capture_admits_through_the_safety_check_before_begin() {
     );
 }
 
-/// A provider that refuses the context is refused by ITS reason, before any `begin`.
+/// A provider that refuses the context is refused by ITS reason, before any prepare.
 #[test]
 fn a_rejected_safety_check_names_the_providers_reason() {
     let mut stub = HandshakeStub::new(true);
@@ -214,7 +210,7 @@ fn a_rejected_safety_check_names_the_providers_reason() {
     let error =
         open_memory_request_scope(&stub, &context(MemoryStrategy::Resident), "sc22738 stub")
             .err()
-            .expect("a rejected context never reaches begin");
+            .expect("a rejected context never reaches prepare");
     assert!(error.contains("no sealed memory receipt"), "{error}");
 }
 
@@ -230,7 +226,7 @@ fn a_resident_selection_without_a_provider_scope_is_rendered_scopeless() {
         "minimax_h3 capture",
     )
     .expect("a resident selection needs no scope");
-    assert!(scope.scope.is_none());
+    assert!(scope.handle.is_none());
     let mut generation = GenerationRequest::default();
     scope.configure_request(&mut generation).unwrap();
     scope.enter_phase(MemoryPhase::Conditioning).unwrap();

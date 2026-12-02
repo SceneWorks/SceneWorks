@@ -1441,11 +1441,12 @@ mod process_fault_tests {
             panic!("planned render must not fall back to legacy generation")
         }
 
-        fn generate_planned(
+        fn generate_planned_with_memory_execution(
             &self,
             _request: &gen_core::GenerationRequest,
             _plan: &gen_core::RenderPlan,
-            _scope: Option<&mut dyn gen_core::MemoryRequestScope>,
+            _execution: Option<&gen_core::PreparedMemoryExecution>,
+            _observer: Option<&mut dyn gen_core::PhaseObserver>,
             _on_progress: &mut dyn FnMut(Progress),
         ) -> gen_core::Result<gen_core::GenerationReport> {
             if self.poisoned {
@@ -1557,11 +1558,12 @@ mod process_fault_tests {
             panic!("planned render must not take the unplanned report entry")
         }
 
-        fn generate_planned_with_execution_report(
+        fn generate_planned_with_execution(
             &self,
             request: &gen_core::GenerationRequest,
             _plan: &gen_core::RenderPlan,
-            _scope: Option<&mut dyn gen_core::MemoryRequestScope>,
+            _execution: Option<&gen_core::PreparedMemoryExecution>,
+            _observer: Option<&mut dyn gen_core::PhaseObserver>,
             _on_progress: &mut dyn FnMut(Progress),
         ) -> gen_core::Result<gen_core::generator::CompletedGeneration> {
             gen_core::generator::CompletedGeneration::new(
@@ -3179,11 +3181,12 @@ mod hires_report_tests {
             ) -> gen_core::Result<CompletedGeneration> {
                 self.execute_pass(req, None, on_progress)
             }
-            fn generate_planned_with_execution_report(
+            fn generate_planned_with_execution(
                 &self,
                 req: &gen_core::GenerationRequest,
                 plan: &gen_core::RenderPlan,
-                _scope: Option<&mut dyn gen_core::MemoryRequestScope>,
+                _execution: Option<&gen_core::PreparedMemoryExecution>,
+                _observer: Option<&mut dyn gen_core::PhaseObserver>,
                 on_progress: &mut dyn FnMut(Progress),
             ) -> gen_core::Result<CompletedGeneration> {
                 self.execute_pass(req, Some(plan), on_progress)
@@ -3362,7 +3365,7 @@ mod hires_report_tests {
         assert_eq!(
             *probe.seen_plan_indices.lock().unwrap(),
             vec![Some(0), Some(1)],
-            "both passes must execute through generate_planned_with_execution_report"
+            "both passes must execute through generate_planned_with_execution"
         );
 
         let requests = probe.seen_requests.lock().unwrap().clone();

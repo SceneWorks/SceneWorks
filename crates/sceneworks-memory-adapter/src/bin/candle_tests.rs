@@ -16,8 +16,11 @@ fn bernini_reference_probe_passes_the_provider_scope_and_binds_its_image() {
             arm.model_id,
         )
         .unwrap();
-        let contract =
-            bernini::weights_free_memory_strategy_contract(arm.engine_id, &spec).unwrap();
+        let contract = runtime_cuda::memory_contract_surface_registry()
+            .unwrap()
+            .weights_free_memory_contract(arm.engine_id, &spec)
+            .unwrap()
+            .expect("the pinned Bernini route-derived contract");
         let target = Sc22737VideoTarget {
             tier: tier.to_owned(),
             width: 848,
@@ -53,15 +56,15 @@ fn bernini_reference_probe_passes_the_provider_scope_and_binds_its_image() {
             bernini::registered_safety_check(&spec, &contract, &context),
             runtime_cuda::gen_core::MemorySafetyDecision::Accept
         ));
-        let mut scope =
-            bernini::registered_begin_request(arm.engine_id, &spec, &contract, &context)
+        let mut handle =
+            bernini::registered_prepare_execution(arm.engine_id, &spec, &contract, &context)
                 .unwrap()
                 .unwrap();
-        scope.configure_request(&mut generation).unwrap();
+        handle.apply_to_request(&mut generation).unwrap();
         if let Conditioning::MultiReference { images } = &mut generation.conditioning[0] {
             images[0].pixels[0] ^= 1;
         }
-        assert!(scope.configure_request(&mut generation).is_err());
+        assert!(handle.validate_admitted_request(&generation).is_err());
         context.geometry.frames = 49;
         assert!(matches!(
             bernini::registered_safety_check(&spec, &contract, &context),

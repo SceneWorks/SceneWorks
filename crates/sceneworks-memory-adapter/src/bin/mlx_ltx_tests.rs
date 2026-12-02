@@ -218,11 +218,10 @@ fn the_recovery_measurements_name_both_faults_both_references_and_all_three_metr
 
 fn ltx_fixture_contract(quant: Option<Quant>) -> runtime_macos::gen_core::MemoryProviderContract {
     let registry = runtime_macos::memory_contract_surface_registry().unwrap();
-    let fixture = registry
-        .memory_contract_fixture_registrations()
-        .find(|fixture| fixture.provider_id == LTX_PROVIDER)
-        .expect("the provider-owned LTX contract fixture");
-    (fixture.contract)(&flux2_tests::weights_free_spec(quant)).unwrap()
+    registry
+        .weights_free_memory_contract(LTX_PROVIDER, &flux2_tests::weights_free_spec(quant))
+        .unwrap()
+        .expect("the provider-owned LTX route-derived contract")
 }
 
 #[test]

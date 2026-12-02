@@ -1759,15 +1759,20 @@ pub(super) async fn generate_instantid_stream(
                         scheduler: scheduler.clone(),
                         cancel: cancel.clone(),
                     };
-                    // ONE request scope per generated item, held across BOTH engine calls for that
+                    // ONE execution handle per generated item, held across BOTH engine calls for that
                     // item. The admitted identity carries `face_restore` as `has_phases`, i.e. the
                     // context that was admitted already describes the restore pass — so the restore
-                    // re-render belongs INSIDE this scope, not in a second one it was never admitted
-                    // for. `begin_memory_request` re-checks the route/composition and the request's
-                    // own geometry + PiD route against the admitted context, so a request that
-                    // crossed its admission fails here rather than allocating.
+                    // re-render belongs INSIDE this handle, not in a second one it was never admitted
+                    // for. `prepare_memory_execution` re-checks the route/composition and the
+                    // request's own geometry + PiD route against the admitted context, so a request
+                    // that crossed its admission fails here rather than allocating.
                     let scope = model
-                        .begin_memory_request(&memory_context, &memory_identity, &req, memory_route)
+                        .prepare_memory_execution(
+                            &memory_context,
+                            &memory_identity,
+                            &req,
+                            memory_route,
+                        )
                         .map_err(|error| {
                             crate::provider_error(error, |error| {
                                 WorkerError::InvalidPayload(format!(

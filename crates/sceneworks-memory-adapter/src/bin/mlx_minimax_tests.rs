@@ -47,11 +47,10 @@ fn fixture_contract(
     load_shape: LoadShape,
 ) -> runtime_macos::gen_core::MemoryProviderContract {
     let registry = runtime_macos::memory_contract_surface_registry().unwrap();
-    let fixture = registry
-        .memory_contract_fixture_registrations()
-        .find(|fixture| fixture.provider_id == MINIMAX_PROVIDER)
-        .expect("the provider-owned MiniMax-H3 contract fixture");
-    (fixture.contract)(&weights_free_spec(quant, load_shape)).unwrap()
+    registry
+        .weights_free_memory_contract(MINIMAX_PROVIDER, &weights_free_spec(quant, load_shape))
+        .unwrap()
+        .expect("the provider-owned MiniMax-H3 route-derived contract")
 }
 
 /// The capture harness must probe under the SAME evidence key the shipped runtime queries.

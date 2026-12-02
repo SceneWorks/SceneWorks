@@ -102,10 +102,14 @@ fn sdxl_endpoint_idle_wait_rejects_invalid_telemetry_and_times_out_with_samples(
 #[test]
 fn kolors_capture_revision_passes_real_provider_admission() {
     use runtime_cuda::calibration::kolors::memory_strategy as kolors;
+    let registry = runtime_cuda::memory_contract_surface_registry().unwrap();
     for quant in [None, Some(Quant::Q4), Some(Quant::Q8)] {
         let mut spec = LoadSpec::new(WeightsSource::Dir("/__unused_kolors_fixture__".into()));
         spec.quantize = quant;
-        let contract = kolors::weights_free_contract(&spec).unwrap();
+        let contract = registry
+            .weights_free_memory_contract(KOLORS_ID, &spec)
+            .unwrap()
+            .expect("the pinned Kolors route-derived contract");
         let fixtures =
             kolors::registered_valid_fixtures(&spec, &contract, MemoryStrategy::StagedResidency)
                 .unwrap();
@@ -129,12 +133,16 @@ fn kolors_capture_revision_passes_real_provider_admission() {
 #[test]
 fn sd3_capture_revision_passes_real_provider_admission() {
     use runtime_cuda::calibration::sd3::memory_strategy as sd3;
+    let registry = runtime_cuda::memory_contract_surface_registry().unwrap();
 
     for provider in [SD3_5_LARGE_ID, SD3_5_LARGE_TURBO_ID, SD3_5_MEDIUM_ID] {
         for quant in [None, Some(Quant::Q4), Some(Quant::Q8)] {
             let mut spec = LoadSpec::new(WeightsSource::Dir("/__unused_sd3_fixture__".into()));
             spec.quantize = quant;
-            let contract = sd3::weights_free_contract(provider, &spec).unwrap();
+            let contract = registry
+                .weights_free_memory_contract(provider, &spec)
+                .unwrap()
+                .expect("the pinned SD3.5 route-derived contract");
             let fixtures =
                 sd3::registered_valid_fixture(&spec, &contract, MemoryStrategy::StagedResidency)
                     .unwrap();

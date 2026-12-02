@@ -21,8 +21,8 @@
 //!    memory budget: the lane's admission prices it ([`prefix_kv_cache_surcharge_bytes`]) and adds
 //!    it rung-for-rung ([`plan_prefix_kv_cache`]): the shed admission picks the rung exactly as it
 //!    did before the cache existed, and the cache is taken only when that SAME rung also fits with
-//!    it, so the cache never changes which rung a request runs on. The selection is re-applied
-//!    after the provider's request scope ([`ExecutionDomainSelection::reapply_after_request_scope`]).
+//!    it, so the cache never changes which rung a request runs on. `PreparedMemoryExecution::apply_to_request`
+//!    merges ladder settings non-destructively while preserving the execution-domain selection.
 //!
 //! ## Why the warm decision is shaped by memory monotonicity rather than by a cost model
 //!
@@ -733,36 +733,6 @@ impl ExecutionDomainSelection {
             memory.prefix_kv_cache = Some(mode);
         }
     }
-
-    /// Re-apply the selection AFTER a memory request scope's `configure_request`.
-    ///
-    /// `MemoryRequestScope::configure_request` REPLACES `GenerationRequest::memory` with the block
-    /// for the admitted ladder selection — `None` on a `Resident` selection — so every value
-    /// [`plan_request_execution_domains`] wrote before it is gone by the time the provider reads
-    /// the request. For the prefix KV cache that is the documented trap: the render silently runs
-    /// prefill (gen-core `PrefixKvCacheMode`, "Write the selection after the request scope has
-    /// configured the request"). For the other three domains it was the same silent loss on every
-    /// scoped route (sc-25907 found it while wiring the fourth).
-    ///
-    /// The three numeric/batching domains keep [`plan_request_execution_domains`]'s rule — a no-op
-    /// on an absent block, which already means "provider default". The prefix cache creates the
-    /// block when the scope left none, because an admitted `Cached` selection has nowhere else to
-    /// live and dropping it would run the slower path the admission paid to avoid.
-    pub(crate) fn reapply_after_request_scope(self, request: &mut gen_core::GenerationRequest) {
-        let numeric = Self {
-            prefix_kv_cache: None,
-            ..self
-        };
-        if let Some(memory) = request.memory.as_mut() {
-            numeric.apply(memory);
-        }
-        if let Some(mode) = self.prefix_kv_cache {
-            request
-                .memory
-                .get_or_insert_with(GenerationMemory::default)
-                .prefix_kv_cache = Some(mode);
-        }
-    }
 }
 
 /// The single legal value of a numeric domain, or `None` when the domain is unsupported or leaves a
@@ -826,11 +796,11 @@ pub(crate) fn select_execution_domains(surface: &ExecutionSurface) -> ExecutionD
 ///
 /// The prefix-KV-cache field is READ here rather than chosen: the memory admission writes
 /// `Some(Cached)` onto the block it hands the lane only when it admitted the cached demand
-/// ([`plan_prefix_kv_cache`]). It is carried into the returned selection so
-/// [`ExecutionDomainSelection::reapply_after_request_scope`] can restore it after the scope
-/// replaces the block. A value the provider's declaration does not accept is DROPPED (the request
-/// runs prefill, which holds less than the admitted cached demand) rather than forwarded into the
-/// provider's refusal — the same fail-closed-to-default rule as every other domain here.
+/// ([`plan_prefix_kv_cache`]), and `PreparedMemoryExecution::apply_to_request` merges ladder controls
+/// non-destructively so caller execution domains stay intact. A value the provider's declaration
+/// does not accept is DROPPED (the request runs prefill, which holds less than the admitted cached
+/// demand) rather than forwarded into the provider's refusal — the same fail-closed-to-default rule
+/// as every other domain here.
 pub(crate) fn plan_request_execution_domains(
     generator: &dyn gen_core::Generator,
     request: &mut gen_core::GenerationRequest,
@@ -2974,45 +2944,105 @@ mod tests {
         assert_eq!((result, plan), (None, None));
     }
 
-    /// The re-application after a request scope: an admitted `Cached` survives a scope that
-    /// replaced the block with `None` (the block is created to hold it), while the three numeric
-    /// domains keep their no-op-on-absent rule and never manufacture a block.
+    /// Non-destructive `PreparedMemoryExecution::apply_to_request`: an admitted `Cached` selection
+    /// survives a Resident execution (`execution.memory = None`) while `execution_domains` stay
+    /// intact on existing `Some` blocks and absent numeric blocks remain `None`.
     #[test]
-    fn reapply_after_request_scope_restores_the_cache_without_manufacturing_other_domains() {
-        let selection = ExecutionDomainSelection {
-            cfg_batching: Some(CfgBatching::Batched),
-            prefix_kv_cache: Some(PrefixKvCacheMode::Cached),
-            ..ExecutionDomainSelection::default()
+    fn prepared_memory_execution_apply_to_request_preserves_cache_without_manufacturing_other_domains(
+    ) {
+        let mut execution = gen_core::PreparedMemoryExecution::from_contract(
+            &gen_core::MemoryProviderContract::compatibility_default(
+                "test_provider",
+                gen_core::MemoryBackendRealization::MlxMetal {
+                    bounded_wired_residency: false,
+                    lazy_or_mmap_materialization: true,
+                    explicit_evaluation_and_synchronization: true,
+                    cache_eviction: true,
+                },
+            ),
+            &gen_core::MemoryRunContext {
+                selection: gen_core::MemorySelection {
+                    strategy: gen_core::MemoryStrategy::Resident,
+                    parameters: Default::default(),
+                    tier: gen_core::MemoryNumericTier {
+                        precision: gen_core::Precision::Bf16,
+                        quant: None,
+                        component_precision_floors: &[],
+                    },
+                },
+                optimization_authority: gen_core::MemoryOptimizationAuthority::Resident,
+                calibration_abi: gen_core::MEMORY_CALIBRATION_ABI,
+                calibration_fingerprint: String::new(),
+                load_shape: gen_core::LoadShape::EagerMaterialization,
+                mode: gen_core::MemoryMode::TextToImage,
+                has_reference: false,
+                use_pid: false,
+                has_phases: false,
+                geometry: gen_core::MemoryGeometry {
+                    width: 1024,
+                    height: 1024,
+                    batch: 1,
+                    frames: 1,
+                    reference_count: 0,
+                },
+                reference_resources: None,
+                overlay: None,
+                budget: gen_core::MemoryBudget {
+                    total_bytes: 16,
+                    committed_bytes: 0,
+                    reclaimable_bytes: 0,
+                    reserved_headroom_bytes: 0,
+                },
+                predicted_peak_bytes: 8,
+                cache_state: gen_core::MemoryCacheState::Cold,
+                evidence_revision: "test".into(),
+                low_res_start: None,
+            },
+        )
+        .expect("resident execution prepares");
+        execution.memory = None;
+
+        let mut request = gen_core::GenerationRequest {
+            memory: Some(GenerationMemory {
+                prefix_kv_cache: Some(PrefixKvCacheMode::Cached),
+                ..Default::default()
+            }),
+            ..Default::default()
         };
-        let mut request = gen_core::GenerationRequest::default();
-        selection.reapply_after_request_scope(&mut request);
+        execution.apply_to_request(&mut request);
         let memory = request.memory.expect("the cached selection needs a block");
         assert_eq!(memory.prefix_kv_cache, Some(PrefixKvCacheMode::Cached));
         assert_eq!(
             memory.cfg_batching, None,
-            "a numeric domain is not applied to a block the scope left absent"
+            "a numeric domain is not invented onto a resident block"
         );
 
-        let numeric_only = ExecutionDomainSelection {
-            cfg_batching: Some(CfgBatching::Batched),
-            ..ExecutionDomainSelection::default()
-        };
         let mut request = gen_core::GenerationRequest::default();
-        numeric_only.reapply_after_request_scope(&mut request);
+        execution.apply_to_request(&mut request);
         assert!(
             request.memory.is_none(),
-            "no block is manufactured for a numeric domain"
+            "no block is manufactured when neither ladder nor caller set one"
         );
+
+        execution.memory = Some(GenerationMemory {
+            stage_residency: true,
+            ..Default::default()
+        });
         let mut request = gen_core::GenerationRequest {
-            memory: Some(GenerationMemory::default()),
+            memory: Some(GenerationMemory {
+                cfg_batching: Some(CfgBatching::Batched),
+                prefix_kv_cache: Some(PrefixKvCacheMode::Cached),
+                ..Default::default()
+            }),
             ..Default::default()
         };
-        numeric_only.reapply_after_request_scope(&mut request);
-        assert_eq!(
-            request.memory.and_then(|memory| memory.cfg_batching),
-            Some(CfgBatching::Batched),
-            "a scope that kept a block gets the selection back (sc-25907 FIXED_EXTRA)"
-        );
+        execution.apply_to_request(&mut request);
+        let merged = request
+            .memory
+            .expect("staged execution preserves caller domains");
+        assert!(merged.stage_residency);
+        assert_eq!(merged.cfg_batching, Some(CfgBatching::Batched));
+        assert_eq!(merged.prefix_kv_cache, Some(PrefixKvCacheMode::Cached));
     }
 
     /// The negative-branch input the cache pricing doubles on: a non-empty negative prompt AND a
@@ -3554,8 +3584,8 @@ mod corpus_replay_tests {
             AdmissionAdjustmentCandidate, EquivalentAdmissionRefusal, EvidencePeakBasis,
             FeatureClass, LowResStartSpec, LowResTransitionAdmissionRefusal,
             LowResTransitionPricingPosture, LowResTransitionSixBufferCeiling, MemoryBudget,
-            MemoryGeometry, MemoryPhase, MemoryRequestScope, MemoryRunOutcome, MemoryStrategy,
-            RecordedScopeLifecycleEvent, CANDLE_FLUX1_DEV_Q4_1024_CONDITIONAL_LOW_RES_PEAK_BYTES,
+            MemoryPhase, MemoryStrategy, NoopPhaseObserver, RecordedPhaseLifecycleEvent,
+            CANDLE_FLUX1_DEV_Q4_1024_CONDITIONAL_LOW_RES_PEAK_BYTES,
             CANDLE_FLUX1_DEV_Q4_1024_ORDINARY_PEAK_BYTES,
             FLUX1_LOW_RES_1024_SIX_BUFFER_CEILING_BYTES,
         };
@@ -3826,41 +3856,7 @@ mod corpus_replay_tests {
             .is_err());
         }
 
-        // 5. MEM-5 per-phase `RenderPhaseIdentity` scope transitions:
-        #[derive(Default)]
-        struct NoopScope;
-        impl MemoryRequestScope for NoopScope {
-            fn configure_request(
-                &mut self,
-                _: &mut gen_core::GenerationRequest,
-            ) -> gen_core::Result<()> {
-                Ok(())
-            }
-            fn enter_phase(&mut self, _: MemoryPhase) -> gen_core::Result<()> {
-                Ok(())
-            }
-            fn leave_phase(&mut self, _: MemoryPhase) -> gen_core::Result<()> {
-                Ok(())
-            }
-            fn configure_decode(
-                &mut self,
-                _: u32,
-                _: u32,
-                _: MemoryGeometry,
-            ) -> gen_core::Result<()> {
-                Ok(())
-            }
-            fn configure_attention(&mut self, _: u32) -> gen_core::Result<()> {
-                Ok(())
-            }
-            fn materialize_transformer_window(&mut self, _: u32, _: u32) -> gen_core::Result<()> {
-                Ok(())
-            }
-            fn finish(&mut self, _: MemoryRunOutcome) -> gen_core::Result<()> {
-                Ok(())
-            }
-        }
-
+        // 5. MEM-5 per-phase `RenderPhaseIdentity` observer transitions:
         let descriptor = gen_core::ModelDescriptor {
             id: "flux1_dev",
             family: "flux1",
@@ -3899,11 +3895,11 @@ mod corpus_replay_tests {
             },
         )
         .unwrap();
-        let mut scope = NoopScope;
-        let events = gen_core::trace_planned_low_res_scope_lifecycle(
+        let mut observer = NoopPhaseObserver;
+        let events = gen_core::trace_planned_low_res_phase_lifecycle(
             &plan,
             &gen_core::CancelFlag::new(),
-            &mut scope,
+            &mut observer,
             Some(4096),
             Some((0, 1)),
             Some((512, 128)),
@@ -3912,7 +3908,7 @@ mod corpus_replay_tests {
         let entered_phases: Vec<_> = events
             .iter()
             .filter_map(|event| match event {
-                RecordedScopeLifecycleEvent::EnterRenderPhase {
+                RecordedPhaseLifecycleEvent::EnterRenderPhase {
                     phase,
                     pass_index,
                     phase_index,

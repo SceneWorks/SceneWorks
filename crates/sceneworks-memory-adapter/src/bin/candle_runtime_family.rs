@@ -261,20 +261,6 @@ pub(super) fn execute_lifecycle_request(
     fault_phase: Option<MemoryPhase>,
     cancel_phase: Option<MemoryPhase>,
 ) -> Result<Option<runtime_cuda::gen_core::Image>, String> {
-    let mut scope = generator
-        .begin_memory_strategy_request(context)
-        .map_err(|error| format!("begin lifecycle Krea scope: {error}"))?
-        .ok_or_else(|| "lifecycle Krea selection did not create a provider scope".to_owned())?;
-    scope
-        .configure_decode(edge, overlap, context.geometry)
-        .map_err(|error| format!("configure lifecycle decode tuple: {error}"))?;
-    scope
-        .configure_attention(attention)
-        .map_err(|error| format!("configure lifecycle attention tuple: {error}"))?;
-    scope
-        .materialize_transformer_window(0, window)
-        .map_err(|error| format!("configure lifecycle transformer tuple: {error}"))?;
-
     let mut generation = GenerationRequest {
         prompt: "a photorealistic red apple on a wooden table, studio lighting".to_owned(),
         width: context.geometry.width,
@@ -284,6 +270,24 @@ pub(super) fn execute_lifecycle_request(
         steps: Some(8),
         ..Default::default()
     };
+    let handle = generator
+        .prepare_memory_execution(&generation, context, None)
+        .map_err(|error| format!("begin lifecycle Krea scope: {error}"))?
+        .ok_or_else(|| "lifecycle Krea selection did not create a provider scope".to_owned())?;
+    let mut scope = CaptureScope {
+        label: "lifecycle Krea".to_owned(),
+        handle: Some(handle),
+        active_phase: None,
+    };
+    scope
+        .configure_decode(edge, overlap, context.geometry)
+        .map_err(|error| format!("configure lifecycle decode tuple: {error}"))?;
+    scope
+        .configure_attention(attention)
+        .map_err(|error| format!("configure lifecycle attention tuple: {error}"))?;
+    scope
+        .materialize_transformer_window(0, window)
+        .map_err(|error| format!("configure lifecycle transformer tuple: {error}"))?;
     scope
         .configure_request(&mut generation)
         .map_err(|error| format!("apply lifecycle request strategy: {error}"))?;
@@ -377,10 +381,24 @@ pub(super) fn execute_parity_request(
     let mut context = baseline_context.clone();
     context.selection.strategy = strategy;
     context.selection.parameters = parameters;
-    let mut scope = generator
-        .begin_memory_strategy_request(&context)
+    let mut generation = GenerationRequest {
+        prompt: "a photorealistic red apple on a wooden table, studio lighting".to_owned(),
+        width: context.geometry.width,
+        height: context.geometry.height,
+        count: 1,
+        seed: Some(42),
+        steps: Some(8),
+        ..Default::default()
+    };
+    let handle = generator
+        .prepare_memory_execution(&generation, &context, None)
         .map_err(|error| format!("begin parity Krea scope for {strategy:?}: {error}"))?
         .ok_or_else(|| format!("parity Krea strategy {strategy:?} did not create a scope"))?;
+    let mut scope = CaptureScope {
+        label: format!("parity Krea {strategy:?}"),
+        handle: Some(handle),
+        active_phase: None,
+    };
     if strategy.is_optimized() {
         let edge = parameters
             .decode_tile_edge
@@ -405,15 +423,6 @@ pub(super) fn execute_parity_request(
             .map_err(|error| format!("configure parity transformer tuple: {error}"))?;
     }
 
-    let mut generation = GenerationRequest {
-        prompt: "a photorealistic red apple on a wooden table, studio lighting".to_owned(),
-        width: context.geometry.width,
-        height: context.geometry.height,
-        count: 1,
-        seed: Some(42),
-        steps: Some(8),
-        ..Default::default()
-    };
     scope
         .configure_request(&mut generation)
         .map_err(|error| format!("apply parity request strategy: {error}"))?;
@@ -881,10 +890,10 @@ pub(super) fn open_memory_request_scope<'a>(
             "{label}: the loaded provider refused the planned memory context: {reason}"
         ));
     }
-    let scope = generator
-        .begin_memory_strategy_request(context)
+    let handle = generator
+        .prepare_memory_execution(&GenerationRequest::default(), context, None)
         .map_err(|error| format!("begin {label} scope: {error}"))?;
-    if context.selection.strategy.is_optimized() && scope.is_none() {
+    if context.selection.strategy.is_optimized() && handle.is_none() {
         return Err(format!(
             "{label}: the provider accepted an optimized memory-strategy selection without opening \
              a request scope"
@@ -892,7 +901,8 @@ pub(super) fn open_memory_request_scope<'a>(
     }
     Ok(CaptureScope {
         label: label.to_owned(),
-        scope,
+        handle,
+        active_phase: None,
     })
 }
 

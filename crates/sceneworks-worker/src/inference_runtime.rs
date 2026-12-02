@@ -763,33 +763,22 @@ pub(crate) fn every_planned_lane_row_resolves_a_weights_free_contract_implementi
                      the shipped runtime registry"
                 )
             });
-        // sc-22736: a provider publishes its weights-free contract on exactly ONE of two seams,
-        // and the registry builder refuses both at once ("has both a contract-surface fixture and
-        // a resident-only witness"). A route with no optimized surface — SCAIL-2 on both lanes —
-        // publishes the typed RESIDENT-ONLY WITNESS instead of a fixture, and it is the same
-        // weights-free builder; reading only the fixture seam skipped it and fell through to the
-        // normal registration, whose builder opens the artifact and fails with the snapshot's own
-        // io error.
-        let weights_free = registry
-            .memory_contract_fixture_registrations()
-            .find(|fixture| fixture.provider_id == provider)
-            .map(|fixture| fixture.contract)
-            .or_else(|| {
-                registry
-                    .resident_only_memory_contract_registrations()
-                    .find(|witness| witness.provider_id == provider)
-                    .map(|witness| witness.contract)
-            });
-        let contract = match weights_free {
-            Some(build) => build(&spec),
-            None => (registration.contract)(&spec),
-        }
-        .unwrap_or_else(|error| {
-            panic!(
-                "planned {lane} lane {provider}/{mode} cannot build a weights-free memory \
-                 contract: {error}"
-            )
-        });
+        // SW-7013 / ENG-13: derive weights-free contracts straight from RouteRecord metadata
+        // (`structure.memory_contract`), keeping a production registration check when absent.
+        let contract = registry
+            .weights_free_memory_contract(provider, &spec)
+            .unwrap_or_else(|error| {
+                panic!(
+                    "planned {lane} lane {provider}/{mode} failed weights-free contract derivation: \
+                     {error}"
+                )
+            })
+            .unwrap_or_else(|| (registration.contract)(&spec).unwrap_or_else(|error| {
+                panic!(
+                    "planned {lane} lane {provider}/{mode} cannot build a weights-free memory \
+                     contract: {error}"
+                )
+            }));
 
         assert_eq!(
             contract.provider_id, provider,

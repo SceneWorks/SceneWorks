@@ -3603,6 +3603,16 @@ pub(super) async fn generate_video_using(
                             conditioning: &request.conditioning,
                             reference_image_short_edge: input.reference_image_short_edge,
                             reference_image_resize_mode: input.reference_image_resize_mode,
+                            refmods: request
+                                .extensions
+                                .h3
+                                .as_ref()
+                                .and_then(|ext| ext.refmods.as_ref()),
+                            checkpoint: request
+                                .extensions
+                                .h3
+                                .as_ref()
+                                .and_then(|ext| ext.checkpoint),
                         },
                         evaluations: input.steps,
                     });
@@ -3696,6 +3706,16 @@ pub(super) async fn generate_video_using(
                                 conditioning: &request.conditioning,
                                 reference_image_short_edge: input.reference_image_short_edge,
                                 reference_image_resize_mode: input.reference_image_resize_mode,
+                                refmods: request
+                                    .extensions
+                                    .h3
+                                    .as_ref()
+                                    .and_then(|h3| h3.refmods.as_ref()),
+                                checkpoint: request
+                                    .extensions
+                                    .h3
+                                    .as_ref()
+                                    .and_then(|h3| h3.checkpoint),
                             },
                             outcome
                                 .memory

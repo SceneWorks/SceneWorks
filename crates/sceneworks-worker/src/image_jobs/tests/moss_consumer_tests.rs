@@ -2004,6 +2004,7 @@ fn each_mode_prepares_exactly_its_frozen_execution_assets_and_selected_corruptio
                                 a.relative_path.starts_with("transformer/")
                                     || a.relative_path == "dataspace.safetensors"
                             }
+                            MossImageAcceleration::Turbo4Fp32 => false,
                         };
                     }
                     false

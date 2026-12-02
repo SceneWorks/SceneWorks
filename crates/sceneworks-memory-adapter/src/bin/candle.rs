@@ -72,10 +72,10 @@ use runtime_cuda::gen_core::{
     adapter_stack_identity, AdapterKind, AdapterSpec, ComponentPrecisionFloor, Conditioning,
     GenerationMemory, GenerationOutput, GenerationRequest, Generator, Image, LoadShape, LoadSpec,
     MemoryBudget, MemoryCacheState, MemoryGeometry, MemoryMode, MemoryNumericTier,
-    MemoryOptimizationAuthority, MemoryPhase, MemoryRequestScope, MemoryRunContext,
-    MemoryRunOutcome, MemorySafetyDecision, MemorySelection, MemoryStrategy,
-    MemoryStrategyParameters, ModelDescriptor, OffloadPolicy, Precision, Progress, Quant,
-    TransformerComponent, VideoMode, WeightsSource,
+    MemoryOptimizationAuthority, MemoryPhase, MemoryRunContext, MemoryRunHandle, MemoryRunOutcome,
+    MemorySafetyDecision, MemorySelection, MemoryStrategy, MemoryStrategyParameters,
+    ModelDescriptor, OffloadPolicy, Precision, Progress, Quant, TransformerComponent, VideoMode,
+    WeightsSource,
 };
 use runtime_cuda::media::testkit::{StableIdleConfig, VramProbe};
 use sceneworks_memory_adapter as protocol;
@@ -731,18 +731,19 @@ const QWEN_IMAGE_2_1_CANDLE_FINGERPRINT: &str = "qwen-image-2-1-candle-derived-2
 const QWEN_IMAGE_2_1_TURBO_CANDLE_FINGERPRINT: &str =
     "qwen-image-2-1-turbo-candle-derived-2026-10-13-v1";
 
-/// The request scope one capture renders under, opened exactly the way the worker opens one.
+/// The prepared memory execution handle one capture renders under, opened the way the worker opens one.
 ///
-/// `scope` is `None` when the provider opened none: `Generator::begin_memory_strategy_request`
+/// `handle` is `None` when the provider opened none: `Generator::prepare_memory_execution`
 /// returns `Ok(None)` for a contract that implements no optimized rung (`candle-gen-minimax-h3`
 /// declares `Resident` alone and overrides neither seam), and the worker's `generate_with_scope`
-/// renders such a request without a scope. The capture then measures its phases off the progress
+/// renders such a request without a handle. The capture then measures its phases off the progress
 /// boundaries alone: the lifecycle calls are no-ops, while a selected parameter that has no scope
 /// to receive it is refused rather than dropped (sc-22738: "minimax_h3 selection did not create a
 /// provider scope" was this arm demanding a scope the production path never asks for).
 struct CaptureScope<'a> {
     label: String,
-    scope: Option<Box<dyn MemoryRequestScope + 'a>>,
+    handle: Option<MemoryRunHandle<'a>>,
+    active_phase: Option<MemoryPhase>,
 }
 
 impl CaptureScope<'_> {
@@ -758,59 +759,86 @@ impl CaptureScope<'_> {
         &mut self,
         request: &mut GenerationRequest,
     ) -> runtime_cuda::gen_core::Result<()> {
-        match self.scope.as_mut() {
-            Some(scope) => scope.configure_request(request),
+        match self.handle.as_mut() {
+            Some(handle) => handle.apply_to_request(request),
             None => Ok(()),
         }
     }
 
     fn enter_phase(&mut self, phase: MemoryPhase) -> runtime_cuda::gen_core::Result<()> {
-        match self.scope.as_mut() {
-            Some(scope) => scope.enter_phase(phase),
-            None => Ok(()),
+        let Some(handle) = self.handle.as_ref() else {
+            return Ok(());
+        };
+        if let Some(active) = self.active_phase {
+            return Err(runtime_cuda::gen_core::Error::Unsupported(format!(
+                "{}: cannot enter phase {phase:?} while {active:?} is still active",
+                handle.execution().provider_id
+            )));
         }
+        handle
+            .execution()
+            .validate_phase_geometry(phase, handle.execution().geometry)?;
+        self.active_phase = Some(phase);
+        Ok(())
     }
 
     fn leave_phase(&mut self, phase: MemoryPhase) -> runtime_cuda::gen_core::Result<()> {
-        match self.scope.as_mut() {
-            Some(scope) => scope.leave_phase(phase),
-            None => Ok(()),
+        let Some(handle) = self.handle.as_ref() else {
+            return Ok(());
+        };
+        match self.active_phase {
+            Some(active) if active == phase => {
+                self.active_phase = None;
+                Ok(())
+            }
+            Some(active) => Err(runtime_cuda::gen_core::Error::Unsupported(format!(
+                "{}: cannot leave phase {phase:?} while {active:?} is active",
+                handle.execution().provider_id
+            ))),
+            None => Err(runtime_cuda::gen_core::Error::Unsupported(format!(
+                "{}: cannot leave phase {phase:?} when no phase is active",
+                handle.execution().provider_id
+            ))),
         }
     }
 
     fn configure_decode(
-        &mut self,
+        &self,
         tile_edge: u32,
         overlap: u32,
         geometry: MemoryGeometry,
     ) -> runtime_cuda::gen_core::Result<()> {
-        match self.scope.as_mut() {
-            Some(scope) => scope.configure_decode(tile_edge, overlap, geometry),
+        match self.handle.as_ref() {
+            Some(handle) => handle
+                .execution()
+                .validate_decode(tile_edge, overlap, geometry),
             None => Err(self.unsupported("a decode tile")),
         }
     }
 
-    fn configure_attention(&mut self, chunk_size: u32) -> runtime_cuda::gen_core::Result<()> {
-        match self.scope.as_mut() {
-            Some(scope) => scope.configure_attention(chunk_size),
+    fn configure_attention(&self, chunk_size: u32) -> runtime_cuda::gen_core::Result<()> {
+        match self.handle.as_ref() {
+            Some(handle) => handle.execution().validate_attention(chunk_size),
             None => Err(self.unsupported("an attention chunk")),
         }
     }
 
     fn materialize_transformer_window(
-        &mut self,
+        &self,
         first_block: u32,
         block_count: u32,
     ) -> runtime_cuda::gen_core::Result<()> {
-        match self.scope.as_mut() {
-            Some(scope) => scope.materialize_transformer_window(first_block, block_count),
+        match self.handle.as_ref() {
+            Some(handle) => handle
+                .execution()
+                .validate_transformer_window(first_block, block_count),
             None => Err(self.unsupported("a transformer window")),
         }
     }
 
     fn finish(&mut self, outcome: MemoryRunOutcome) -> runtime_cuda::gen_core::Result<()> {
-        match self.scope.as_mut() {
-            Some(scope) => scope.finish(outcome),
+        match self.handle.as_mut() {
+            Some(handle) => handle.finish(outcome),
             None => Ok(()),
         }
     }
