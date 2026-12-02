@@ -32281,6 +32281,52 @@
     }
   },
   "platform": "cpu",
+  "refmod_extractors": {
+    "minimax_h3_refmod": {
+      "backend": "candle",
+      "family": "minimax_h3",
+      "id": "minimax_h3_refmod",
+      "inputs": {
+        "gif_frames": [
+          "first",
+          "all"
+        ],
+        "image_extensions": [
+          ".png",
+          ".jpg",
+          ".jpeg",
+          ".webp",
+          ".bmp",
+          ".gif"
+        ],
+        "mask_layouts": [
+          "none",
+          "broadcast",
+          "perSource"
+        ],
+        "max_video_frames": 4800,
+        "source_kinds": [
+          "image",
+          "video"
+        ],
+        "video_extensions": [
+          ".mp4",
+          ".webm",
+          ".mov",
+          ".mkv",
+          ".avi",
+          ".m4v"
+        ]
+      },
+      "latent_channels": 24,
+      "mac_only": false,
+      "max_sources": 256,
+      "modes": [
+        "encode",
+        "training"
+      ]
+    }
+  },
   "rejected_quants": {},
   "routes": {
     "anima_aesthetic": {
@@ -67196,7 +67242,9 @@
           "keyframe",
           "reference",
           "referenceVideo",
-          "referenceAudio"
+          "referenceAudio",
+          "refModLatent",
+          "guideClip"
         ],
         "execution": {
           "cfg_batching": {
@@ -67233,7 +67281,8 @@
         },
         "supported_family_extensions": [
           "h3_veda",
-          "h3_reference"
+          "h3_reference",
+          "h3_ref_mods"
         ],
         "supported_guidance_methods": [],
         "supported_quants": [
@@ -67287,7 +67336,9 @@
           "keyframe",
           "reference",
           "referenceVideo",
-          "referenceAudio"
+          "referenceAudio",
+          "refModLatent",
+          "guideClip"
         ],
         "low_res_start_forbids_reference_conditioning": false,
         "modules": [],
@@ -67985,6 +68036,7 @@
       "modes": [
         "text_to_video",
         "image_to_video",
+        "video_to_video",
         "audio_to_video"
       ],
       "preview": "unsupported",
