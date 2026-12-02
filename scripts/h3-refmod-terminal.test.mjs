@@ -4,7 +4,7 @@ import { mkdir, mkdtemp, readFile, readdir, rm, writeFile } from "node:fs/promis
 import { tmpdir } from "node:os";
 import path from "node:path";
 import test from "node:test";
-import { BASELINE_RENDERS, EVIDENCE_REFUSED, OwnedApp, assertEvidenceIsPrivate, baseline, campaign, clipDelta, enforceEvidencePrivacy, judgePreexisting, privateValues, fillComfyWorkflow, installAdapters, latentDistance, legacyFixtures, malformedFixtures, preflight, projectFile, readAssetConfig, readLatent, readLoraFile, safetensorsBytes, summarize, treeOf } from "./h3-refmod-terminal.mjs";
+import { BASELINE_RENDERS, EVIDENCE_REFUSED, OwnedApp, assertEvidenceIsPrivate, baseline, baselineCheckout as baselineCheckoutOf, campaign, lockedInferenceRev, clipDelta, enforceEvidencePrivacy, judgePreexisting, privateValues, fillComfyWorkflow, installAdapters, latentDistance, legacyFixtures, malformedFixtures, preflight, projectFile, readAssetConfig, readLatent, readLoraFile, safetensorsBytes, summarize, treeOf } from "./h3-refmod-terminal.mjs";
 import { ACCEPTANCE_TESTS, BACKENDS, DEFAULT_THRESHOLDS, PREEXISTING_CASE_ID, assertPins, preexistingRefLoraRequest, requestDigest, buildCasePlan, buildComfyPlan, faceVerdict, normalizeOptions, parseSelection, resolveCaptures, validateDispatch, validatePlan, verdict } from "./h3-refmod-terminal-plan.mjs";
 import { sha256 } from "./lib/file-sha256.mjs";
 
@@ -778,4 +778,99 @@ test("workflow: the refusal marker skips the summary and the upload; any other f
     assert.match(step(name), /if: \$\{\{ always\(\) && steps\.evidence_gate\.outputs\.refused != 'true' \}\}/, `${name}: skipped on refusal, kept on any other failure`);
   }
   assert.ok(workflow.indexOf("- name: Check whether the driver refused the evidence") < workflow.indexOf("- name: Write the job summary"), "the gate runs before the steps it gates");
+});
+
+// ── each phase runs with ONLY the env the workflow sets (derived from the YAML) ──────────────
+/**
+ * The H3RM_* names the workflow sets for one dispatch: the job's `env:` block plus every name a step
+ * that runs for this phase/backend appends to GITHUB_ENV. Step conditions are evaluated on
+ * `inputs.phase` / `inputs.backend` (`always()` is true); a condition on anything else counts as true.
+ */
+function workflowH3rmEnv(yaml, { phase, backend }) {
+  const names = new Set();
+  const job = yaml.match(/\n {4}env:\n((?: {6}[A-Z0-9_]+: .*\n)+)/);
+  assert.ok(job, "the job has an env block");
+  for (const [, name] of job[1].matchAll(/^ {6}([A-Z0-9_]+):/gm)) if (name.startsWith("H3RM_")) names.add(name);
+  const steps = yaml.slice(yaml.indexOf("\n    steps:\n")).split(/\n {6}- /).slice(1);
+  assert.ok(steps.length > 5, "the workflow's steps were found");
+  const runs = (condition) => {
+    if (!condition) return true;
+    let expr = condition.trim().replace(/^\$\{\{\s*/, "").replace(/\s*\}\}$/, "");
+    if (/steps\.|github\.|hashFiles|fromJSON|format\(/.test(expr)) return true;
+    expr = expr.replace(/always\(\)/g, "true").replace(/inputs\.phase/g, JSON.stringify(phase)).replace(/inputs\.backend/g, JSON.stringify(backend)).replace(/==/g, "===").replace(/!===/g, "!==");
+    assert.match(expr, /^[\s"'a-z0-9\-=!&|()]*$/i, `an unexpected step condition: ${condition}`);
+    return Function(`return (${expr});`)();
+  };
+  for (const step of steps) {
+    if (!runs(step.match(/^ {8}if: (.+)$/m)?.[1])) continue;
+    for (const line of step.split("\n").filter((l) => l.includes("GITHUB_ENV"))) for (const [, name] of line.matchAll(/(H3RM_[A-Z0-9_]+)=/g)) names.add(name);
+  }
+  return names;
+}
+
+test("every H3RM_* the driver reads in production is one the workflow sets; the rest are named local overrides", async () => {
+  const yaml = await readFile(new URL("../.github/workflows/h3-refmod-terminal.yml", import.meta.url), "utf8");
+  const driver = await readFile(new URL("./h3-refmod-terminal.mjs", import.meta.url), "utf8");
+  const read = new Set([...driver.matchAll(/env\.(H3RM_[A-Z0-9_]+)/g)].map((m) => m[1]));
+  const set = new Set(["preflight", "campaign", "baseline", "comfy-reference"].flatMap((phase) => ["mlx", "cuda"].flatMap((backend) => [...workflowH3rmEnv(yaml, { phase, backend })])));
+  const localOnly = { H3RM_PHASE: "set by the driver's main() from argv", H3RM_SKIP_PIN_CHECK: "local preflight only", H3RM_BASELINE_ROOT: "test/local override of ../baseline", H3RM_BASELINE_RUN_DIR: "test/local override of the derived baseline run dir" };
+  assert.deepEqual([...read].filter((n) => !set.has(n) && !localOnly[n]).sort(), [], "the driver reads a name the workflow never sets");
+  for (const name of Object.keys(localOnly)) assert.ok(!set.has(name), `${name} is local-only: the workflow must not set it`);
+  assert.ok(workflowH3rmEnv(yaml, { phase: "campaign", backend: "mlx" }).has("H3RM_UPSTREAM_PYTHON"));
+  assert.ok(!workflowH3rmEnv(yaml, { phase: "baseline", backend: "cuda" }).has("H3RM_UPSTREAM_PYTHON"), "the venv step is campaign-only");
+});
+
+test("preflight, baseline and campaign each run with only the workflow's env, chained like the real dispatches", async () => {
+  const yaml = await readFile(new URL("../.github/workflows/h3-refmod-terminal.yml", import.meta.url), "utf8");
+  const s = await loraSetup();
+  const workRoot = await mkdtemp(path.join(tmpdir(), "sw6062-work-root-"));
+  const checkout = await baselineCheckout();
+  const pin = lockedInferenceRev(await readFile(new URL("../Cargo.lock", import.meta.url), "utf8"));
+  const request = JSON.stringify({ lora: { file_key: LORA_KEY } });
+  // What each workflow-set name holds on a runner (the resolve step's derivations); a name the YAML
+  // starts setting without a value here fails the test, so this list cannot drift silently.
+  const values = (run, phase) => {
+    const dir = path.join(workRoot, `${run}${phase === "baseline" ? "-baseline" : ""}`);
+    return {
+      H3RM_BACKEND: "mlx", H3RM_SCENEWORKS_SHA: SHA, H3RM_INFERENCE_SHA: pin, H3RM_EXPECTED_RUNNER: "nax-macos", H3RM_REQUEST: request,
+      H3RM_PHASE_INPUT: phase, H3RM_BASELINE_SCENEWORKS_SHA: phase === "baseline" ? BASE_SHA : "", H3RM_BASELINE_RUN: phase === "campaign" ? "77-1" : "",
+      H3RM_ASSET_CONFIG: s.config, H3RM_MODEL_LIBRARY: workRoot, H3RM_WORK: dir, H3RM_CAMPAIGN_DIR: dir, H3RM_EVIDENCE: path.join(workRoot, `evidence-${run}-${phase}`),
+      H3RM_INFERENCE_CHECKOUT: path.join(workRoot, "inference"), H3RM_UPSTREAM_PYTHON: path.join(workRoot, "venv", "python"),
+    };
+  };
+  const envFor = (run, phase, argvPhase) => {
+    const names = workflowH3rmEnv(yaml, { phase, backend: "mlx" });
+    const all = values(run, phase);
+    const env = { RUNNER_NAME: "nax-macos", GITHUB_RUN_ID: run.split("-")[0], GITHUB_RUN_ATTEMPT: "1", H3RM_PHASE: argvPhase };
+    for (const name of names) { assert.ok(name in all, `the workflow now sets ${name}: give it a runner value here`); env[name] = all[name]; }
+    return env;
+  };
+  const deps = { ...tools, platform: "darwin", baselineRoot: checkout, gitHead: async () => BASE_SHA };
+  for (const [run, phase] of [["77-1", "baseline"], ["88-1", "campaign"]]) {
+    await mkdir(values(run, phase).H3RM_WORK, { recursive: true });
+    await mkdir(values(run, phase).H3RM_EVIDENCE, { recursive: true });
+  }
+  // The metadata preflight step of the baseline dispatch, then its baseline step.
+  assert.equal((await preflight(envFor("77-1", "baseline", "preflight"), deps)).receipt.status, "passed");
+  const base = await baseline(envFor("77-1", "baseline", "baseline"), { ...deps, App: FakeRenderApp, clipDelta: realisticDelta() });
+  assert.equal(base.status, "passed", base.error);
+  // The campaign dispatch on the same runner, naming the baseline by run id only.
+  const pre = await preflight(envFor("88-1", "campaign", "preflight"), deps);
+  assert.equal(pre.plan.cases.find((c) => c.id === PREEXISTING_CASE_ID).required, true, "AT4 is enabled from the derived baseline run directory");
+  const receipt = await campaign(envFor("88-1", "campaign", "campaign"), { ...deps, App: class extends FakeApp { constructor() { super({ importReply: { status: 400, value: { detail: "stop here" } } }); } } });
+  assert.match(receipt.error, /stop here/, "the campaign got past every env check to the app");
+  assert.ok(!(await readdir(values("88-1", "campaign").H3RM_EVIDENCE)).includes(EVIDENCE_REFUSED), "an ordinary failure writes no refusal marker");
+  await Promise.all([rm(workRoot, { recursive: true }), rm(checkout, { recursive: true }), s.cleanup()]);
+});
+
+test("the baseline checkout is found beside the driver's checkout without any env value, or refused without its path", async () => {
+  const checkout = await baselineCheckout();
+  assert.equal(await baselineCheckoutOf({}, { baselineRoot: checkout }), path.resolve(checkout));
+  const missing = path.join(checkout, "absent");
+  const error = await baselineCheckoutOf({}, { baselineRoot: missing }).catch((e) => e);
+  assert.match(error.message, /no baseline checkout beside this one \(\.\.\/baseline\)/);
+  assert.ok(!error.message.includes(checkout), "the error names no path");
+  const defaulted = await baselineCheckoutOf({}, {}).catch((e) => e);
+  assert.ok(defaulted instanceof Error ? /\.\.\/baseline/.test(defaulted.message) : defaulted === path.resolve(new URL("..", import.meta.url).pathname, "..", "baseline"), "the default is ../baseline beside this checkout");
+  await rm(checkout, { recursive: true });
 });
