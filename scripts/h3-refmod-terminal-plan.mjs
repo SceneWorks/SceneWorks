@@ -47,7 +47,7 @@ export const DEFAULT_THRESHOLDS = Object.freeze({
   // Two-character scene: each half's score for its own subject must exceed the other subject's by
   // at least this much (a cross-subject leakage bound).
   leakageMargin: 0.02,
-  // ComfyUI reference lane: |SceneWorks identity mean − reference identity mean| at most this.
+  // ComfyUI reference lane: how far SceneWorks' identity or own-minus-other margin may fall below the reference's.
   comfyScoreTolerance: 0.15,
   // Mean |Δ| (0..255, 64x36 decode) two renders may differ by and still count as the same render.
   sameMax: 1.0,
@@ -468,7 +468,7 @@ export function receiptSkeleton({ phase, backend, sceneworksSha, inferenceSha, e
       identity: "face detected in >= 2 of first/middle/last frames AND mean identity score − the no-RefMod baseline render's (same prompt/seed) >= thresholds.identityMargin",
       leakage: "two-character scene: left half scores subject_a above subject_b and right half subject_b above subject_a, each by >= thresholds.leakageMargin",
       dominant: "the named subject's mean score exceeds the other's",
-      comfy: "|SceneWorks identity mean − ComfyUI reference identity mean| <= thresholds.comfyScoreTolerance",
+      comfy: "identity: SceneWorks and the ComfyUI reference both pass the identity gate over the no-RefMod baseline and the SceneWorks mean is at most thresholds.comfyScoreTolerance below the reference's; two-character: each half's own-minus-other margin is at most comfyScoreTolerance below the reference's (both sides scored)",
       threshold_source: "initial campaign values (DEFAULT_THRESHOLDS in scripts/h3-refmod-terminal-plan.mjs) or the dispatch request's thresholds; measured values are recorded beside them",
       thresholds: plan.options.thresholds,
     },
@@ -530,6 +530,37 @@ export function faceVerdict(c, scores, baselineScores, thresholds) {
     return { gate: c.face, passed, detail: { [winner]: mean(winner), [loser]: mean(loser) } };
   }
   throw new Error(`${c.id}: unknown face gate ${c.face}`);
+}
+
+/**
+ * AT3's comparison with the reference workflow. Better than the reference is never a failure.
+ * Identity: both renders must show the RefMod at work (the ordinary identity gate over the same
+ * no-RefMod baseline) and SceneWorks must not retain less than the reference, within tolerance.
+ * Two characters: face scoring sees only the largest face of a frame, so only the half-frame
+ * regions separate the subjects; neither half may leak more than the reference, within tolerance.
+ */
+export function comfyVerdict(cs, ours, reference, baselineScores, thresholds) {
+  const tolerance = thresholds.comfyScoreTolerance;
+  if (cs.regions) {
+    const [a, b] = cs.score;
+    const complete = [ours, reference].every((s) => ["left", "right"].every((side) => [a, b].every((x) => typeof s?.regions?.[side]?.[x] === "number")));
+    const sceneworks = faceVerdict({ ...cs, face: "leakage" }, ours, null, thresholds).detail, theirs = faceVerdict({ ...cs, face: "leakage" }, reference, null, thresholds).detail;
+    const passed = complete && sceneworks.own_minus_other.every((d, i) => d >= theirs.own_minus_other[i] - tolerance);
+    return { gate: "comfy-leakage", passed, detail: { sceneworks, reference: theirs, every_region_scored: complete, tolerance } };
+  }
+  const judge = (s) => faceVerdict({ ...cs, face: "identity" }, s, baselineScores, thresholds);
+  const sceneworks = judge(ours), theirs = judge(reference);
+  const passed = sceneworks.passed && theirs.passed && sceneworks.detail.score >= theirs.detail.score - tolerance;
+  return { gate: "comfy-identity", passed, detail: { sceneworks, reference: theirs, tolerance } };
+}
+
+/** The comparison is only meaningful against the campaign it reuses: same backend, people, commit of the engine and settings. */
+export function assertSameCampaign(receipt, { backend, selectionSha256, inferenceSha, options }) {
+  assert.equal(receipt.status, "passed", "the campaign in campaign_run_dir did not pass");
+  assert.equal(receipt.identity?.backend, backend, "campaign_run_dir holds another backend's campaign");
+  assert.equal(receipt.identity?.inference_sha, inferenceSha, "campaign_run_dir ran another inference commit");
+  assert.equal(receipt.preflight?.selection?.manifest_sha256, selectionSha256, "campaign_run_dir used another selection manifest");
+  assert.deepEqual(receipt.preflight?.options?.render, options.render, "campaign_run_dir rendered with other settings");
 }
 
 /** The final verdict: every required case passed; optional cases are reported, never counted. */

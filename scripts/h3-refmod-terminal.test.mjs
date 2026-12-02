@@ -8,7 +8,7 @@ import { tmpdir } from "node:os";
 import path from "node:path";
 import test from "node:test";
 import { UPSTREAM_HARNESS_SHIM, clipFrames, makeSyntheticMedia, presetRefModSettings, scoredFrames, runCase, uniqueNameForm } from "./h3-refmod-terminal.mjs";
-import { captureProducer, h3AdmittedSize, h3FrameCount, lookupCapture } from "./h3-refmod-terminal-plan.mjs";
+import { assertSameCampaign, captureProducer, comfyVerdict, h3AdmittedSize, h3FrameCount, lookupCapture } from "./h3-refmod-terminal-plan.mjs";
 import { spawnSync } from "node:child_process";
 import { BASELINE_RENDERS, EVIDENCE_REFUSED, OwnedApp, SUBMIT_TIMEOUT_MS, isSubmitRoute, stripPaths, assertEvidenceIsPrivate, baseline, baselineCheckout as baselineCheckoutOf, campaign, lockedInferenceRev, clipDelta, enforceEvidencePrivacy, judgePreexisting, privateValues, fillComfyWorkflow, installAdapters, latentDistance, legacyFixtures, malformedFixtures, preflight, projectFile, readAssetConfig, readLatent, readLoraFile, safetensorsBytes, summarize, treeOf } from "./h3-refmod-terminal.mjs";
 import { ACCEPTANCE_TESTS, BACKENDS, DEFAULT_THRESHOLDS, PREEXISTING_CASE_ID, caseDependencies, assertPins, preexistingRefLoraRequest, requestDigest, buildCasePlan, buildComfyPlan, faceVerdict, normalizeOptions, parseSelection, resolveCaptures, validateDispatch, validatePlan, verdict } from "./h3-refmod-terminal-plan.mjs";
@@ -1444,9 +1444,9 @@ test("the ComfyUI extraction reads the file extract_mod.py writes under its outp
   const bytes = safetensorsBytes({ meta: { name: "x" } });
   await mkdir(path.join(work, "exchange", "sceneworks_export"), { recursive: true });
   await writeFile(path.join(work, "exchange", "sceneworks_export", "app_at2_numeric_identity_strip.safetensors"), bytes);
-  let env = null;
+  let env = null, argv = null;
   const spawnImpl = (python, args, o) => {
-    env = o.env;
+    env = o.env; argv = args;
     const flag = (name) => args[args.indexOf(name) + 1];
     writeFileSync(path.join(flag("--output"), `${flag("--name")}.safetensors`), bytes); // as extract_mod.py main() saves it
     return { status: 0, stdout: "", stderr: "" };
@@ -1454,6 +1454,7 @@ test("the ComfyUI extraction reads the file extract_mod.py writes under its outp
   const ctx = { app: scriptedApp(() => undefined), captures: { project: { id: "p1", path: work }, media: { video: "clip.mp4" } }, inputs: { options: opts, selection, assetRoot: root, backend: "cuda", request: { comfy: { python: "py", node_dir: "node", vae: "vae" } } }, work, env: {}, receipt: { cases: [] }, plan: {}, spawnImpl };
   const out = await runCase(cs, ctx);
   assert.equal(out.distance.peakRelative, 0);
+  assert.deepEqual([argv[argv.indexOf("--max-frames") + 1], argv[argv.indexOf("--max-edge") + 1]], ["240", "16384"], "the app's load-time caps");
   assert.equal(env.CUDA_VISIBLE_DEVICES, opts.cudaUuid, "the extractor uses the campaign's card");
 });
 
@@ -1467,19 +1468,46 @@ test("the ComfyUI render queues the reference workflow with RefMod names, an H3 
   for (const name of cs.refmodFiles) await writeFile(path.join(exported, name), name);
   let prompt = null;
   const server = http.createServer((req, res) => {
-    let raw = ""; req.on("data", (d) => { raw += d; }); req.on("end", () => { prompt = JSON.parse(raw).prompt; res.end(JSON.stringify({ error: "stop here" })); });
+    let raw = ""; req.on("data", (d) => { raw += d; }); req.on("end", () => { prompt = JSON.parse(raw).prompt; res.end(JSON.stringify({ error: { type: "prompt_outputs_failed_validation", message: "installed: private_name" }, node_errors: { 30: { class_type: "MiniMaxH3RefModsLoader", errors: [{ type: "value_not_in_list", details: "private_name", extra_info: { input_name: "mod_1" } }] } } })); });
   });
   await new Promise((resolve) => server.listen(0, "127.0.0.1", resolve));
   const captures = { project: { id: "p1", path: work }, env: { requestedGpu: "1" }, "at1.identity.subject_a": { refModId: "a" }, "at1.identity.subject_b": { refModId: "b" } };
   const ctx = { app: scriptedApp(() => undefined), captures, inputs: { options: opts, selection, backend: "cuda", request: { comfy: { url: `http://127.0.0.1:${server.address().port}`, refmods_dir: refmodsDir } } }, work, env: {}, receipt: { cases: [] }, campaignReceipt: { cases: [] }, plan: {} };
-  await assert.rejects(runCase(cs, ctx), /ComfyUI refused the workflow/);
+  const refused = await runCase(cs, ctx).catch((e) => e);
+  assert.equal(refused.message, "ComfyUI refused the workflow: prompt_outputs_failed_validation; 30 MiniMaxH3RefModsLoader: value_not_in_list mod_1", "and names nothing installed");
   server.closeAllConnections?.(); server.close();
   const node = (type) => Object.values(prompt).find((n) => n.class_type === type).inputs;
-  const loader = node("MiniMaxH3RefModsLoader"), names = cs.refmodFiles.map((f) => f.replace(/\.safetensors$/, ""));
+  const loader = node("MiniMaxH3RefModsLoader"), names = cs.refmodFiles.map((f) => `${f.replace(/\.safetensors$/, "")}_${sha256(Buffer.from(f)).slice(0, 12)}`);
   assert.deepEqual([loader.mod_1, loader.mod_2, loader.mod_3, loader.mod_8], [...names, "(none)", "(none)"]);
-  assert.deepEqual((await readdir(refmodsDir)).sort(), [...cs.refmodFiles].sort(), "the loader lists them by file name");
+  assert.deepEqual((await readdir(refmodsDir)).sort(), names.map((n) => `${n}.safetensors`).sort(), "the loader lists them by file name, and a name carries the digest the node caches by");
   const image = node("MiniMaxH3ImageToVideo");
   assert.deepEqual([image.width, image.height, image.length].map(Number), [768, 416, 124]);
   assert.equal(Number(node("BasicScheduler").steps), opts.render.steps);
   assert.equal(node("KSamplerSelect").sampler_name, "euler", "the engine's own solver (h3_video_euler_v1)");
+});
+
+test("the reference comparison needs the RefMod at work in both renders and judges leakage on the half-frame regions", () => {
+  const t = DEFAULT_THRESHOLDS;
+  const seen = (mean, detected = 3) => ({ a: { mean, frames: { first: { detected: detected > 0 }, middle: { detected: detected > 1 }, last: { detected: detected > 2 } } } });
+  const one = { score: ["a"] }, base = seen(0);
+  const identity = (ours, theirs) => comfyVerdict(one, ours, theirs, base, t).passed;
+  assert.equal(identity(seen(0.7), seen(0.75)), true);
+  assert.equal(identity(seen(0.9), seen(0.4)), true, "retaining more than the reference passes");
+  assert.equal(identity(seen(0.4), seen(0.75)), false, "retaining much less fails");
+  assert.equal(identity(seen(0.01), seen(0.02)), false, "two renders that ignore the RefMod agree but prove nothing");
+  assert.equal(identity(seen(0.7), seen(0.75, 1)), false, "one detected frame is not a reference");
+  const two = { score: ["a", "b"], regions: true };
+  const halves = (la, lb, ra, rb) => ({ a: { mean: 0 }, b: { mean: 0 }, regions: { left: { a: la, b: lb }, right: { a: ra, b: rb } } });
+  const leakage = (ours, theirs) => comfyVerdict(two, ours, theirs, null, t).passed;
+  assert.equal(leakage(halves(0.5, 0, 0, 0.3), halves(0.5, 0, 0, 0.4)), true);
+  assert.equal(leakage(halves(0.5, 0, 0.4, 0.3), halves(0.5, 0, 0, 0.4)), false, "the right half leaks more than the reference");
+  assert.equal(leakage(halves(0.5, 0, 0, null), halves(0.5, 0, 0, 0.4)), false);
+  assert.equal(leakage(halves(0.5, 0, 0, 0.3), halves(null, 0, 0, 0.4)), false, "an unscored reference half is not a comparison");
+});
+
+test("the ComfyUI lane refuses a campaign directory it cannot be compared with", () => {
+  const now = { backend: "cuda", selectionSha256: "s", inferenceSha: "i", options: { render: { steps: 30 } } };
+  const receipt = (over = {}) => ({ status: "passed", identity: { backend: "cuda", inference_sha: "i" }, preflight: { selection: { manifest_sha256: "s" }, options: { render: { steps: 30 } } }, ...over });
+  assertSameCampaign(receipt(), now);
+  for (const over of [{ status: "failed" }, { identity: { backend: "mlx", inference_sha: "i" } }, { identity: { backend: "cuda", inference_sha: "old" } }, { preflight: { selection: { manifest_sha256: "x" }, options: { render: { steps: 30 } } } }, { preflight: { selection: { manifest_sha256: "s" }, options: { render: { steps: 4 } } } }]) assert.throws(() => assertSameCampaign(receipt(over), now));
 });
