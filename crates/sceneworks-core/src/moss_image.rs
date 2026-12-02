@@ -471,7 +471,13 @@ mod tests {
             assert_eq!(entry["license"], "Apache-2.0");
             assert_eq!(entry["defaults"]["steps"], 50);
             assert_eq!(entry["capabilities"], json!(["text_to_image"]));
-            for mode in ["off", "unmerged_bf16", "full_fp32", "turbo4_fp32"] {
+            for mode in [
+                "off",
+                "unmerged_bf16",
+                "full_fp32",
+                "turbo4_bf16",
+                "turbo4_fp32",
+            ] {
                 if variant == MossImageVariant::Base && mode != "off" {
                     continue;
                 }
@@ -501,6 +507,7 @@ mod tests {
                 let expected = match mode {
                     "off" => vec![],
                     "unmerged_bf16" => vec!["moss-dmd-dataspace", "moss-dmd-lora", "moss-dmd-time"],
+                    "turbo4_bf16" => vec!["moss-turbo4-lora"],
                     "turbo4_fp32" => vec!["moss-turbo4-transformer"],
                     _ => vec!["moss-dmd-dataspace", "moss-dmd-transformer"],
                 };

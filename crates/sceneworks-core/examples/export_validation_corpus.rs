@@ -196,6 +196,10 @@ fn main() {
             json!({"projectId":"p","model":"moss_image_sft","prompt":"a sign","advanced":{"mossImage":{"acceleration":"turbo4_fp32"}}}),
         ),
         (
+            "MOSS SFT four-step unmerged BF16 defaults",
+            json!({"projectId":"p","model":"moss_image_sft","prompt":"a sign","advanced":{"mossImage":{"acceleration":"turbo4_bf16"}}}),
+        ),
+        (
             "MOSS SFT four-step at 4MP",
             json!({"projectId":"p","model":"moss_image_sft","prompt":"a sign","width":2048,"height":2048,"advanced":{"steps":8,"mossImage":{"acceleration":"turbo4_fp32"}}}),
         ),

@@ -529,6 +529,7 @@ fn moss_modes_and_sampling_choices_resolve_through_the_full_public_gate() {
         ("off", 50, 3.0),
         ("unmerged_bf16", 8, 0.0),
         ("full_fp32", 8, 0.0),
+        ("turbo4_bf16", 4, 1.0),
         ("turbo4_fp32", 4, 1.0),
     ] {
         let payload = json!({"projectId":"p","model":"moss_image_sft","prompt":"a sign","advanced":{"mossImage":{"acceleration":mode}}});

@@ -21,8 +21,8 @@ describe("MOSS 8-step acceleration availability", () => {
 describe("MOSS product transport", () => {
  it("preserves exact multilingual/tag/JSON prompt and explicit OFF for normal/batch", () => { const input=state(), normal=buildImageJobRequest(input); expect(buildImageJobRequest({...input})).toEqual(normal); expect(normal.prompt).toBe(input.promptToSend); expect(normal.advanced.mossImage).toEqual(mossDefaults()); expect(normal.advanced.steps).toBe(50); });
  it.each(["unmerged_bf16", "full_fp32"])("transports %s without incompatible hidden controls", (acceleration) => { const result=buildImageJobRequest(state({mossImage:{acceleration,uncond_skip_layers:[],training_shift:1,slg:{layers:[22],scale:1,start:0,stop:1}},mossDmdSteps:6})); expect(result.advanced.mossImage).toEqual({acceleration,max_sequence_length:4096}); expect(result.advanced.steps).toBe(6); for(const key of ["sampler","scheduler","guidanceScale","schedulerShift","guidanceMethod"]) expect(result.advanced).not.toHaveProperty(key); });
- it.each(["turbo4_fp32", "turbo8_bf16", "turbo8_fp32"].flatMap(acceleration => ["euler", "er_sde"].flatMap(sampler => ["moss_training_grid", "simple", "beta", "normal", "sgm_uniform"].map(scheduler => [acceleration, sampler, scheduler]))))("transports experimental %s %s/%s choices", (acceleration, sampler, scheduler) => {
-  const steps = acceleration === "turbo4_fp32" ? 4 : 8;
+ it.each(["turbo4_bf16", "turbo4_fp32", "turbo8_bf16", "turbo8_fp32"].flatMap(acceleration => ["euler", "er_sde"].flatMap(sampler => ["moss_training_grid", "simple", "beta", "normal", "sgm_uniform"].map(scheduler => [acceleration, sampler, scheduler]))))("transports experimental %s %s/%s choices", (acceleration, sampler, scheduler) => {
+  const steps = acceleration.startsWith("turbo4_") ? 4 : 8;
   const result = buildImageJobRequest(state({ mossImage: { acceleration }, mossDmdSteps: steps, sampler, scheduler }));
   expect(result.advanced).toMatchObject({ steps, sampler, scheduler, mossImage: { acceleration } });
   for (const key of ["guidanceScale", "schedulerShift", "guidanceMethod"]) expect(result.advanced).not.toHaveProperty(key);

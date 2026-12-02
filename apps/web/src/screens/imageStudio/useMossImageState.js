@@ -1,6 +1,6 @@
 import { useConsentRequestOwner } from "../../hooks/useConsentRequestOwner.js";
 import { mossAdvancedDefaults } from "../../mossImageAdvanced.js";
-import { isMossImage, isMossEdit, mossEditDefaults, mossDefaults, mossAccelerated, mossEightStep, mossComponentState } from "../../mossImage.js";
+import { isMossImage, isMossEdit, mossEditDefaults, mossDefaults, mossAccelerated, mossEightStep, mossFourStep, mossComponentState } from "../../mossImage.js";
 import { useEffect, useRef, useState } from "react";
 
 // Extracted from ImageStudio along its existing concern boundary.
@@ -49,8 +49,10 @@ export function useMossImageState({
 
   const setMossField = (key, value) => {
     if (key === "acceleration" && value !== mossImage.acceleration && value !== "off") {
-      if (!(mossEightStep(mossImage) && mossEightStep({ acceleration: value }))) {
-        setMossDmdSteps(value === "turbo4_fp32" ? 4 : 8);
+      // Changing precision or sampling within one distillation keeps its step count.
+      const next = { acceleration: value };
+      if (![mossEightStep, mossFourStep].some((same) => same(mossImage) && same(next))) {
+        setMossDmdSteps(mossFourStep(next) ? 4 : 8);
       }
     }
     setMossImage((current) => ({ ...current, [key]: value }));

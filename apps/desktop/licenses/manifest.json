@@ -2065,7 +2065,7 @@
         "windows",
         "linux"
       ],
-      "usage": "Optional, separately downloaded FP32 distilled transformer. Uses the release Euler schedule with guidance 1; defaults to four steps, with 4-8 steps available for higher resolutions. The pinned model card declares Apache-2.0; no standalone LICENSE is published.",
+      "usage": "Optional, separately downloaded FP32 distillation LoRA or merged distilled transformer. Uses the release Euler schedule with guidance 1; defaults to four steps, with 4-8 steps available for higher resolutions. The pinned model card declares Apache-2.0; no standalone LICENSE is published.",
       "documents": [
         {
           "label": "Published license declaration and source",

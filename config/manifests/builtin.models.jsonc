@@ -376,6 +376,22 @@
           ]
         },
         {
+          "provider": "huggingface",
+          "repo": "akhaliq/MOSS-Image-SFT-4-steps",
+          "revision": "2ded95c37a029360245926fe72e475e30039bbfb",
+          // The frozen release name. `lora.safetensors` is the same bytes here but moves upstream.
+          "files": [
+            "moss_image_sft_4step_v2.0.safetensors"
+          ],
+          "estimatedSizeBytes": 1189176752,
+          "license": "Apache-2.0",
+          "licenseBasis": "Declared in the pinned 4-step model card metadata; no separate LICENSE file is published.",
+          "componentId": "moss-turbo4-lora",
+          "requiredFor": [
+            "moss_turbo4_bf16"
+          ]
+        },
+        {
           "componentId": "moss-turbo4-transformer",
           "estimatedSizeBytes": 20329321677,
           "files": [
