@@ -2310,24 +2310,16 @@ pub(super) fn video_admission_reference_shape(
     // memory strategy, which native CUDA correctly refuses before loading tensors.
     if mode == "reference_to_video" {
         let mut kinds = 0;
-        let mut images = 0_usize;
         for entry in conditioning {
             kinds |= match entry {
-                Conditioning::Reference { .. } => {
-                    images += 1;
-                    1
-                }
+                Conditioning::Reference { .. } => 1,
                 Conditioning::ReferenceVideo { .. } => 2,
                 Conditioning::ReferenceAudio { .. } => 4,
-                // SW-6062: a RefMod is a stored latent packed after the native references; it is
-                // not a reference carrier (it encodes nothing and `memory_reference_count` counts
-                // it 0), so it neither names nor hides the native carrier set.
-                Conditioning::RefModLatent { .. } => 0,
                 _ => return "none",
             };
         }
         return match kinds {
-            1 if images == 1 => "image",
+            1 if conditioning.len() == 1 => "image",
             1 => "multi_image",
             2 => "reference_video",
             3 => "image+reference_video",
@@ -2355,9 +2347,10 @@ pub(super) fn video_admission_reference_shape(
 /// so a private worker count is a guaranteed failure whenever the two disagree (SW-6062). That
 /// count includes native reference images and keyframes, and excludes RefMods (stored latents,
 /// priced as packed rows from the conditioning by the native allocation estimate), reference
-/// clips, reference audio and guide clips. The shape follows it: `none` exactly when nothing
-/// counts, because admission abstains on a shape/count disagreement and native CUDA turns that
-/// abstention into a refusal before any tensor loads.
+/// clips, reference audio and guide clips. The shape is named by [`h3_admission_reference_shape`]
+/// from those same counted carriers, so the pair cannot disagree for any H3 composition: admission
+/// abstains on a shape/count disagreement, and native CUDA turns that abstention into a refusal
+/// before any tensor loads.
 ///
 /// Every other engine keeps its measured-evidence identity.
 #[cfg(native_lane)]
@@ -2375,12 +2368,36 @@ pub(super) fn video_admission_references(
         );
     }
     let count = request.memory_reference_count();
-    let shape = if count == 0 {
-        "none"
-    } else {
-        video_admission_reference_shape(model_id, mode, conditioning)
-    };
-    (count, shape)
+    (count, h3_admission_reference_shape(count, conditioning))
+}
+
+/// The H3 reference shape, named from exactly the carriers `memory_reference_count` counts on an H3
+/// request — keyframes and native reference images — and from nothing it does not count (RefMods,
+/// reference clips, reference audio, guide clips), whatever the mode. `none` exactly when `count`
+/// is zero, and a named carrier otherwise, so the identity is always coherent. No stored H3 video
+/// evidence is keyed on a shape, so these names bind nothing yet; they describe the carrier.
+#[cfg(native_lane)]
+fn h3_admission_reference_shape(count: u32, conditioning: &[Conditioning]) -> &'static str {
+    if count == 0 {
+        return "none";
+    }
+    let keyframes = conditioning
+        .iter()
+        .any(|entry| matches!(entry, Conditioning::Keyframe { .. }));
+    let images = conditioning
+        .iter()
+        .filter(|entry| matches!(entry, Conditioning::Reference { .. }))
+        .count();
+    match (keyframes, images) {
+        (true, 0) => "keyframe",
+        (true, 1) => "keyframe+image",
+        (true, _) => "keyframe+multi_image",
+        (false, 1) => "image",
+        (false, 2..) => "multi_image",
+        // A counted image input H3 does not accept today (control, depth, mask, ...): still named,
+        // never `none`, because the engine counts it.
+        (false, 0) => "image_input",
+    }
 }
 
 #[cfg(native_lane)]
