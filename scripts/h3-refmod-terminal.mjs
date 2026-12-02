@@ -34,7 +34,7 @@ import path from "node:path";
 import { fileURLToPath } from "node:url";
 import { promisify } from "node:util";
 import {
-  BACKENDS, COMMUNITY, FILE_KEY, PREEXISTING_CASE_ID, caseDependencies, assertPins, preexistingRefLoraRequest, requestDigest, buildCasePlan, buildComfyPlan, faceVerdict, normalizeOptions, parseSelection,
+  BACKENDS, COMMUNITY, FILE_KEY, PREEXISTING_CASE_ID, captureProducer, caseDependencies, assertPins, preexistingRefLoraRequest, requestDigest, buildCasePlan, buildComfyPlan, faceVerdict, normalizeOptions, parseSelection,
   receiptSkeleton, resolveCaptures, validateDispatch, validatePlan, validateSchema, verdict, verifySelection,
 } from "./h3-refmod-terminal-plan.mjs";
 import { enterMacMetalExecution, metalChildOptions } from "./lib/apple-metal-execution-lock.mjs";
@@ -45,6 +45,27 @@ const execFile = promisify(execFileCallback);
 const ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "..");
 export const FIXTURES = path.join(ROOT, "tests", "fixtures", "h3-refmod-acceptance");
 const PORT = 17962;
+/**
+ * Runs the inference repo's refmod_upstream_exchange.py with its `load_upstream_core` replaced by
+ * one that registers core.py in sys.modules before executing it (same sha256 check). Without that,
+ * Python 3.12's dataclass processing of core.py (postponed annotations) looks the module up in
+ * sys.modules, finds None and raises, so the harness exits before writing upstream_resave.json.
+ * argv: <harness> <phase> --work <dir>.
+ */
+export const UPSTREAM_HARNESS_SHIM = [
+  "import importlib.util, sys",
+  "spec = importlib.util.spec_from_file_location('refmod_upstream_exchange', sys.argv[1])",
+  "h = importlib.util.module_from_spec(spec); sys.modules[spec.name] = h; spec.loader.exec_module(h)",
+  "def load_upstream_core(work):",
+  "    core = work / 'upstream' / 'core.py'",
+  "    if h.sha256_file(core) != h.UPSTREAM_CORE_SHA256:",
+  "        raise h.ExchangeError('upstream core.py does not match the frozen commit')",
+  "    s = importlib.util.spec_from_file_location('h3refmod_upstream_core', core)",
+  "    m = importlib.util.module_from_spec(s); sys.modules[s.name] = m; s.loader.exec_module(m)",
+  "    return m",
+  "h.load_upstream_core = load_upstream_core",
+  "sys.exit(h.main(sys.argv[2:]))",
+].join("\n");
 // Job types that route by another type's capability (crates/sceneworks-core/src/jobs_store.rs
 // `required_capability`); every other job routes by the capability named like its type.
 const CLAIM_CAPABILITY = Object.freeze({ ref_mod_batch_create: "ref_mod_create", control_training: "lora_train", dataset_subject_mask: "image_segment" });
@@ -902,7 +923,10 @@ export async function campaign(env, deps = {}) {
         r.status = r.gate_passed === false ? "failed" : "passed";
         if (r.gate_passed === false) r.error = `gate ${r.face?.gate ?? ""} failed`;
       } catch (error) {
-        r.status = "failed"; r.error = recordError(error);
+        // A capture a passed dependency never recorded: blocked by the case that should have.
+        const producer = error?.capture ? captureProducer(error.capture, caseIds) : null;
+        if (producer) Object.assign(r, { status: "blocked", blocked_by: [producer], error: `blocked by ${producer}: it recorded no ${error.capture}` });
+        else { r.status = "failed"; r.error = recordError(error); }
       }
       // Each submission's wall time (the first one per model set carries the cold model-file hash).
       if (app.submits && app.submits.length > submitsBefore) r.submits = app.submits.slice(submitsBefore);
@@ -1174,7 +1198,13 @@ export async function runCase(c, ctx) {
       const entry = await refModEntry(app, id, projectId);
       assert.equal(entry.installState, "installed", `${c.id}: ${id} is ${entry.installState}`);
       if (c.expect?.mode) assert.equal(entry.recipe?.mode ?? entry.mode, c.expect.mode, `${c.id}: mode`);
-      const out = { job_id: done.id, refModId: id, artifact_sha256: entry.artifactSha256 ?? null, recipe: entry.recipe ?? body.recipe, preview_plan: preview.plan ?? null, tokens: entry.tokens ?? entry.tokenCount ?? null, latent_shape: entry.latentShape ?? entry.latent?.shape ?? null, worker: done.workerId, backend: done.backend };
+      // The catalog entry as the API registers a created RefMod (apps/rust-api/src/refmods.rs, the
+      // `origin: "created"` entry): `latent: {t, h, w}`, `tokenCount`, `artifactSha256`, and the
+      // extractor's record in `extraction.latentShape`.
+      const out = { job_id: done.id, refModId: id, artifact_sha256: entry.artifactSha256 ?? null, recipe: entry.recipe ?? body.recipe, preview_plan: preview.plan ?? null, tokens: entry.tokenCount ?? null, latent: entry.latent ?? null, latent_shape: entry.extraction?.latentShape ?? null, worker: done.workerId, backend: done.backend };
+      // The captures later cases read: a creation that cannot record them does not pass.
+      const missing = [["refModId", typeof out.refModId === "string" && out.refModId], ["artifact_sha256", /^[0-9a-f]{64}$/.test(String(out.artifact_sha256))], ["latent.t", Number.isInteger(out.latent?.t) && out.latent.t > 0], ["latent.h", Number.isInteger(out.latent?.h)], ["latent.w", Number.isInteger(out.latent?.w)], ["tokens", Number.isInteger(out.tokens)]].filter(([, ok]) => !ok).map(([name]) => name);
+      assert.deepEqual(missing, [], `${c.id}: ${id} completed but its catalog entry lacks the captures later cases need: ${missing.join(", ")}`);
       captures[c.id] = out;
       return out;
     }
@@ -1284,7 +1314,9 @@ export async function runCase(c, ctx) {
       captures.curve.fade_in = { type: "envelope", ...imported.curve };
     }
     if (cs.perFrameOf) {
-      const frames = captures[cs.perFrameOf].latent_shape?.[1] ?? (await refModEntry(app, captures[cs.perFrameOf].refModId, projectId)).latentShape?.[1];
+      // A per-frame curve has one value per RefMod latent frame (gen-core refmod compose
+      // `frame_strengths(e.frames)`), i.e. the entry's `latent.t`.
+      const frames = captures[cs.perFrameOf].latent?.t ?? (await refModEntry(app, captures[cs.perFrameOf].refModId, projectId)).latent?.t;
       assert.ok(Number.isInteger(frames) && frames > 1, `${cs.id}: ${cs.perFrameOf} has no multi-frame latent shape`);
       captures.curve.perFrame = { type: "perFrame", values: Array.from({ length: frames }, (_, i) => Number((0.2 + (0.8 * i) / (frames - 1)).toFixed(4))) };
     }
@@ -1336,8 +1368,16 @@ export async function runCase(c, ctx) {
     if (cs.op === "upstream-resave") {
       const harness = path.join(env.H3RM_INFERENCE_CHECKOUT, "scripts", "ci", "refmod_upstream_exchange.py");
       await execFile(env.H3RM_UPSTREAM_PYTHON, ["-I", harness, "fetch", "--work", dir], { maxBuffer: 1 << 24 });
-      const result = spawnSync(env.H3RM_UPSTREAM_PYTHON, ["-I", harness, "upstream-resave", "--work", dir], { encoding: "utf8", maxBuffer: 1 << 24 });
-      const report = JSON.parse(await readFile(path.join(dir, "upstream_resave.json"), "utf8"));
+      // Run the harness through UPSTREAM_HARNESS_SHIM: its `load_upstream_core` executes core.py
+      // without registering it in sys.modules, and core.py's dataclasses (with postponed
+      // annotations) then fail on Python 3.12 before anything is written.
+      const result = spawnSync(env.H3RM_UPSTREAM_PYTHON, ["-I", "-c", UPSTREAM_HARNESS_SHIM, harness, "upstream-resave", "--work", dir], { encoding: "utf8", maxBuffer: 1 << 24 });
+      const reportFile = path.join(dir, "upstream_resave.json");
+      if (!(await stat(reportFile).catch(() => null))) {
+        const tail = String(result.stderr ?? "").trim().split(/\r?\n/).slice(-6).join(" | ");
+        throw new Error(`the upstream re-save wrote no report (exit ${result.status ?? result.signal}): ${tail || "no output"}`);
+      }
+      const report = JSON.parse(await readFile(reportFile, "utf8"));
       assert.equal(result.status, 0, `upstream re-save differs: ${JSON.stringify(report.rows.filter((r) => !r.ok).map((r) => ({ stem: r.stem, problems: r.problems })))}`);
       return { status: report.status, torch: report.torch, upstream_commit: report.upstream_commit, rows: report.rows.map((r) => ({ stem: r.stem, ok: r.ok, problems: r.problems, latent_sha256: r.object.latent_sha256 })) };
     }

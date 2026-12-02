@@ -1,6 +1,8 @@
 # SW-6062: hash lock for the H3 RefMod terminal campaign's private upstream-exchange venv (CPython
 # 3.12 on the macOS arm64 and Windows x64 real-weight runners). TEST TOOLING ONLY, never a product
-# dependency: upstream ComfyUI-MiniMaxH3Mod core.py imports only torch and safetensors. Windows
+# dependency: upstream ComfyUI-MiniMaxH3Mod core.py imports only torch and safetensors, and
+# safetensors' `save_file` converts tensors through numpy, so numpy is locked too (without it the
+# re-save fails in `_to_ndarray`: "No module named 'numpy'"). Windows
 # takes the CPU-only torch wheel from the official PyTorch CPU index; macOS takes PyPI's arm64
 # wheel (no CUDA there). Install with:
 #   python -I -B -m pip install --isolated --no-cache-dir --only-binary=:all: --require-hashes -r <this file>
@@ -32,3 +34,7 @@ markupsafe==3.0.4 \
     --hash=sha256:11935df9bf455ed0c04eb87bcd720f02b1fe5e02128a9430f23aed6f93336fc7
 fsspec==2026.9.0 \
     --hash=sha256:8dd6e646e99ea382bd85f97a45e6b526a442d79423a7dc673f1e2756d05fcb5f
+numpy==2.5.5 \
+    --hash=sha256:b96e9ee49ccbdb5676359f852a4497f7a9c5df6c377d8877f5330d6fd3ff42e4 \
+    --hash=sha256:a3856a97e48ed8371c680fb04120b99fbcc29f2076ebe6dc3deb34f77947c5ca \
+    --hash=sha256:919eb420662b0b4ba34889df503f3d5329775b0c1d5f7e5f5af4fba8315b1e30

@@ -6,7 +6,9 @@ import { mkdir, mkdtemp, readFile, readdir, rm, writeFile } from "node:fs/promis
 import { tmpdir } from "node:os";
 import path from "node:path";
 import test from "node:test";
-import { runCase } from "./h3-refmod-terminal.mjs";
+import { UPSTREAM_HARNESS_SHIM, runCase } from "./h3-refmod-terminal.mjs";
+import { captureProducer, lookupCapture } from "./h3-refmod-terminal-plan.mjs";
+import { spawnSync } from "node:child_process";
 import { BASELINE_RENDERS, EVIDENCE_REFUSED, OwnedApp, SUBMIT_TIMEOUT_MS, isSubmitRoute, stripPaths, assertEvidenceIsPrivate, baseline, baselineCheckout as baselineCheckoutOf, campaign, lockedInferenceRev, clipDelta, enforceEvidencePrivacy, judgePreexisting, privateValues, fillComfyWorkflow, installAdapters, latentDistance, legacyFixtures, malformedFixtures, preflight, projectFile, readAssetConfig, readLatent, readLoraFile, safetensorsBytes, summarize, treeOf } from "./h3-refmod-terminal.mjs";
 import { ACCEPTANCE_TESTS, BACKENDS, DEFAULT_THRESHOLDS, PREEXISTING_CASE_ID, caseDependencies, assertPins, preexistingRefLoraRequest, requestDigest, buildCasePlan, buildComfyPlan, faceVerdict, normalizeOptions, parseSelection, resolveCaptures, validateDispatch, validatePlan, verdict } from "./h3-refmod-terminal-plan.mjs";
 import { sha256 } from "./lib/file-sha256.mjs";
@@ -1234,4 +1236,99 @@ test("every job-state wait stops on a different terminal state; the wanted state
   assert.equal(batchError.message, "first batch item: job job_b reached failed instead: every item failed");
   assert.ok(Date.now() - started < 1000, "no 4 h wait on a finished batch");
   await Promise.all([rm(project, { recursive: true }), rm(root, { recursive: true })]);
+});
+
+// ── creation captures, read back exactly as the API registers a created RefMod ───────────────
+/**
+ * The API's real shapes for a completed `ref_mod_create`: the job result
+ * (crates/sceneworks-worker/src/refmod_jobs.rs `ref_mod_completion_result`) and the catalog entry
+ * (apps/rust-api/src/refmods.rs, `origin: "created"`, plus `installState` from the catalog read).
+ */
+function createdRefModApi({ latentT = 1, entryOverrides = {} } = {}) {
+  const created = new Map();
+  let n = 0;
+  return (method, route, body) => {
+    if (method === "POST" && route === "/api/v1/projects/p1/ref-mods/preview") return { status: 200, value: { plan: { latentShape: [24, latentT, 32, 32], estimatedTokens: 256 * latentT }, exact: true } };
+    if (method === "POST" && route === "/api/v1/projects/p1/ref-mods/jobs") {
+      const id = `rm_${++n}`, sha = String(n).repeat(64).slice(0, 64);
+      created.set(id, { sha, recipe: body.recipe });
+      return { status: 201, value: { id: `job_${id}`, type: "ref_mod_create", status: "queued", payload: { refModId: id } } };
+    }
+    const job = route.match(/^\/api\/v1\/jobs\/job_(rm_\d+)$/);
+    if (job) {
+      const { sha } = created.get(job[1]);
+      return { status: 200, value: { id: `job_${job[1]}`, type: "ref_mod_create", status: "completed", workerId: "sw6062-cuda-1", backend: "candle", payload: { refModId: job[1] },
+        result: { refModId: job[1], artifactSha256: sha, artifactBytes: 4096, kind: latentT > 1 ? "video" : "image", latentT, latentH: 32, latentW: 32, tokenCount: 256 * latentT, extraction: { latentShape: [24, latentT, 32, 32], tokens: 256 * latentT, sources: 3, stackedFrames: latentT, keptFrames: latentT } } } };
+    }
+    const entry = route.match(/^\/api\/v1\/ref-mods\/(rm_\d+)\?projectId=p1$/);
+    if (entry) {
+      const { sha, recipe } = created.get(entry[1]);
+      return { status: 200, value: { id: entry[1], name: recipe.name, mode: recipe.mode ?? "encode", recipe: { ...recipe, mode: recipe.mode ?? "encode" }, kind: latentT > 1 ? "video" : "image",
+        latent: { t: latentT, h: 32, w: 32 }, tokenCount: 256 * latentT, extraction: { latentShape: [24, latentT, 32, 32], tokens: 256 * latentT }, artifactSha256: sha, artifactBytes: 4096, origin: "created", installState: "installed", ...entryOverrides } };
+    }
+  };
+}
+
+test("a created RefMod's captures resolve for its dependents (dotted case ids), including the per-frame curve length", async () => {
+  const { manifest, root } = await assetRoot();
+  const selection = parseSelection(manifest);
+  const plan = buildCasePlan("cuda", selection, options({}, "cuda"));
+  const captures = { project: { id: "p1", path: root }, env: { requestedGpu: "0" }, dataset: { subject_a: "ds_a", subject_b: "ds_b" }, asset: { subject_a: { creation: ["a0", "a1"], heldOut: ["h0", "h1"] }, media: { video: "v", gif: "g", mask_image: "m1", mask_video: "m2", mask_gif: "m3" } }, curve: {}, renders: {}, scores: {} };
+  const ctx = (app) => ({ app, captures, inputs: { options: options({}, "cuda"), selection, backend: "cuda" }, work: root, env: {}, receipt: { cases: [] }, plan });
+  const out = await runCase(plan.cases.find((c) => c.id === "at1.identity.subject_a"), ctx(scriptedApp(createdRefModApi())));
+  assert.deepEqual({ refModId: out.refModId, latent: out.latent, tokens: out.tokens, latent_shape: out.latent_shape }, { refModId: "rm_1", latent: { t: 1, h: 32, w: 32 }, tokens: 256, latent_shape: [24, 1, 32, 32] });
+  const render = resolveCaptures(plan.cases.find((c) => c.id === "at1.render.identity").request, captures);
+  assert.equal(render.refModIds[0].id, "rm_1", "the render resolves at1.identity.subject_a.refModId");
+  await runCase(plan.cases.find((c) => c.id === "at1.mixed.refined"), ctx(scriptedApp(createdRefModApi({ latentT: 16 }))));
+  assert.equal(captures["at1.mixed.refined"].latent.t, 16);
+  // The per-frame render computes its curve from latent.t, then stops at the (unrouted) submit.
+  const perFrame = await runCase(plan.cases.find((c) => c.id === "at3.control.frame-curve-per-frame"), ctx(scriptedApp(() => undefined))).catch((e) => e);
+  assert.ok(perFrame instanceof Error && !/multi-frame latent shape/.test(perFrame.message), perFrame.message);
+  assert.equal(captures.curve.perFrame.values.length, 16, "one value per RefMod latent frame");
+  await rm(root, { recursive: true });
+});
+
+test("a creation whose entry lacks the captures dependents need fails, naming them; an unrecorded capture names its producer", async () => {
+  const { manifest, root } = await assetRoot();
+  const selection = parseSelection(manifest);
+  const plan = buildCasePlan("cuda", selection, options({}, "cuda"));
+  const captures = { project: { id: "p1", path: root }, env: { requestedGpu: "0" }, dataset: { subject_a: "ds_a" } };
+  const error = await runCase(plan.cases.find((c) => c.id === "at1.identity.subject_a"), { app: scriptedApp(createdRefModApi({ entryOverrides: { latent: null, tokenCount: null } })), captures, inputs: { options: options({}, "cuda"), selection }, work: root, env: {}, receipt: { cases: [] }, plan }).catch((e) => e);
+  assert.match(error.message, /at1\.identity\.subject_a: rm_1 completed but its catalog entry lacks the captures later cases need: latent\.t, latent\.h, latent\.w, tokens/);
+  assert.equal(captures["at1.identity.subject_a"], undefined, "nothing recorded for dependents to read");
+  const ids = new Set(plan.cases.map((c) => c.id));
+  const miss = (() => { try { resolveCaptures({ $cap: "at1.identity.subject_a.refModId" }, captures); } catch (e) { return e; } })();
+  assert.equal(miss.capture, "at1.identity.subject_a.refModId");
+  assert.equal(captureProducer(miss.capture, ids), "at1.identity.subject_a");
+  assert.equal(captureProducer("dataset.subject_a_alt", ids), "at1.setup");
+  assert.equal(lookupCapture({ "at1.mixed.refined": { refModId: "x" }, "at1.mixed": { refined: "wrong" } }, "at1.mixed.refined.refModId"), "x", "the longest key wins");
+  await rm(root, { recursive: true });
+});
+
+test("the upstream re-save shim registers core.py before executing it; the bare harness load fails without it", { skip: spawnSync("python3", ["--version"]).status !== 0 && "python3 unavailable" }, async () => {
+  const dir = await mkdtemp(path.join(tmpdir(), "sw6062-shim-"));
+  const core = "from __future__ import annotations\nfrom dataclasses import dataclass\n@dataclass\nclass H3RefMod:\n    name: str\n";
+  await mkdir(path.join(dir, "work", "upstream"), { recursive: true });
+  await writeFile(path.join(dir, "work", "upstream", "core.py"), core);
+  const harness = [
+    "import hashlib, importlib.util, json, sys", "from pathlib import Path",
+    `UPSTREAM_CORE_SHA256 = '${sha256(Buffer.from(core))}'`,
+    "class ExchangeError(Exception): pass",
+    "def sha256_file(p): return hashlib.sha256(Path(p).read_bytes()).hexdigest()",
+    "def load_upstream_core(work):",
+    "    spec = importlib.util.spec_from_file_location('h3refmod_upstream_core', work / 'upstream' / 'core.py')",
+    "    m = importlib.util.module_from_spec(spec); spec.loader.exec_module(m); return m",
+    "def main(argv):",
+    "    work = Path(argv[argv.index('--work') + 1]); core = load_upstream_core(work)",
+    "    (work / 'upstream_resave.json').write_text(json.dumps({'status': 'passed', 'name': core.H3RefMod('x').name})); return 0",
+    "if __name__ == '__main__': sys.exit(main(sys.argv[1:]))",
+  ].join("\n");
+  await writeFile(path.join(dir, "harness.py"), harness);
+  const bare = spawnSync("python3", ["-I", path.join(dir, "harness.py"), "upstream-resave", "--work", path.join(dir, "work")], { encoding: "utf8" });
+  assert.notEqual(bare.status, 0, "the harness as published fails on core.py's dataclasses");
+  assert.match(bare.stderr, /NoneType/);
+  const shimmed = spawnSync("python3", ["-I", "-c", UPSTREAM_HARNESS_SHIM, path.join(dir, "harness.py"), "upstream-resave", "--work", path.join(dir, "work")], { encoding: "utf8" });
+  assert.equal(shimmed.status, 0, shimmed.stderr);
+  assert.deepEqual(JSON.parse(await readFile(path.join(dir, "work", "upstream_resave.json"), "utf8")), { status: "passed", name: "x" });
+  await rm(dir, { recursive: true });
 });

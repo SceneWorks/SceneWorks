@@ -459,13 +459,30 @@ export function receiptSkeleton({ phase, backend, sceneworksSha, inferenceSha, e
   };
 }
 
+/**
+ * Look up a capture path. Case ids contain dots (`at1.identity.subject_a`), so the head is the
+ * LONGEST captures key the path starts with, then the rest is walked by `.`.
+ */
+export function lookupCapture(captures, ref) {
+  const key = Object.keys(captures ?? {}).filter((k) => ref === k || ref.startsWith(`${k}.`)).sort((a, b) => b.length - a.length)[0];
+  if (key === undefined) return undefined;
+  const rest = ref.slice(key.length + 1);
+  return (rest ? rest.split(".") : []).reduce((node, part) => (node == null ? undefined : node[part]), captures[key]);
+}
+
+/** The case that produces capture `ref`: the setup case for its heads, else the longest case-id prefix. */
+export function captureProducer(ref, ids) {
+  if (SETUP_HEADS.has(ref.split(".")[0])) return ids.has("at1.setup") ? "at1.setup" : null;
+  return [...ids].filter((id) => ref.startsWith(`${id}.`)).sort((a, b) => b.length - a.length)[0] ?? null;
+}
+
 /** Resolve `{"$cap": "a.b.c"}` references against the captures map; refuse any that is unresolved. */
 export function resolveCaptures(value, captures) {
   if (Array.isArray(value)) return value.map((v) => resolveCaptures(v, captures));
   if (!value || typeof value !== "object") return value;
   if ("$cap" in value) {
-    const found = value.$cap.split(".").reduce((node, key) => (node == null ? undefined : node[key]), captures);
-    assert.ok(found !== undefined, `unresolved capture ${value.$cap}`);
+    const found = lookupCapture(captures, value.$cap);
+    if (found === undefined) throw Object.assign(new Error(`unresolved capture ${value.$cap}`), { capture: value.$cap });
     return found;
   }
   return Object.fromEntries(Object.entries(value).map(([k, v]) => [k, resolveCaptures(v, captures)]));
