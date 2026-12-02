@@ -1495,9 +1495,19 @@ fn reference_video_admission_classifies_ordered_native_references() {
         video_admission_reference_shape("minimax_h3_ref", "reference_to_video", &conditioning),
         "image+reference_video"
     );
+    // The admission identity H3 actually uses is the engine's count: the clip rides on the frame
+    // axis and is not a reference (SW-6062).
     assert_eq!(
-        video_admission_reference_count("minimax_h3_ref", "reference_to_video", &conditioning),
-        4
+        video_admission_references(
+            "minimax_h3",
+            "minimax_h3_ref",
+            "reference_to_video",
+            &GenerationRequest {
+                conditioning: conditioning.clone(),
+                ..Default::default()
+            },
+        ),
+        (3, "multi_image")
     );
     assert_eq!(
         video_admission_reference_shape("minimax_h3_ref", "reference_to_video", &[]),
@@ -1506,6 +1516,150 @@ fn reference_video_admission_classifies_ordered_native_references() {
     assert_eq!(
         video_admission_reference_shape("minimax_h3_ref", "text_to_video", &conditioning),
         "none"
+    );
+}
+
+/// SW-6062: the H3 RefMod renders of the real-weight CUDA campaign (run 46840665333) failed two
+/// ways, both from the worker's private reference count. A RefMod counted as a reference while its
+/// shape stayed `none`, so admission abstained on the incoherent identity and native CUDA refused
+/// before loading ("could not establish a supported device-memory strategy"); and beside a
+/// keyframe the admitted count exceeded the engine's own `memory_reference_count`, which the
+/// provider request scope enforces ("request geometry … references=1 does not fit admitted …
+/// references=2"). Every request shape the campaign rendered must admit a coherent identity whose
+/// count IS the engine's count.
+#[cfg(native_lane)]
+#[test]
+fn h3_admission_reference_identity_is_the_engine_count_for_every_refmod_composition() {
+    let image = || Image {
+        width: 32,
+        height: 32,
+        pixels: vec![0; 32 * 32 * 3],
+    };
+    let refmod = |strength: f32| Conditioning::RefModLatent {
+        latent: gen_core::refmod::RefModLatentTensor::new(
+            [24, 1, 2, 2],
+            vec![0.0; 96],
+            gen_core::refmod::RefModSourceDtype::F16,
+        )
+        .unwrap(),
+        strength,
+        options: gen_core::refmod::RefModEntryOptions::default(),
+    };
+    let reference = || Conditioning::Reference {
+        image: image(),
+        strength: None,
+    };
+    let keyframe = |frame_idx: i32| Conditioning::Keyframe {
+        image: image(),
+        frame_idx,
+        strength: 1.0,
+    };
+    let audio = || Conditioning::ReferenceAudio {
+        audio: gen_core::AudioTrack {
+            samples: vec![0.0; 64],
+            sample_rate: 32_000,
+            channels: 1,
+            stems: Vec::new(),
+        },
+        strength: None,
+    };
+    let clip = || Conditioning::ReferenceVideo {
+        frames: vec![image()],
+        fps: 24.0,
+        audio: None,
+    };
+    // (model, mode, conditioning, engine count, shape)
+    let cases: Vec<(&str, &str, Vec<Conditioning>, u32, &str)> = vec![
+        ("minimax_h3", "text_to_video", vec![refmod(1.0)], 0, "none"),
+        (
+            "minimax_h3",
+            "text_to_video",
+            vec![refmod(1.0), refmod(0.6)],
+            0,
+            "none",
+        ),
+        (
+            "minimax_h3",
+            "image_to_video",
+            vec![keyframe(0), refmod(1.0)],
+            1,
+            "keyframe",
+        ),
+        (
+            "minimax_h3",
+            "first_last_frame",
+            vec![keyframe(0), keyframe(123), refmod(1.0)],
+            2,
+            "keyframe",
+        ),
+        (
+            "minimax_h3_ref",
+            "reference_to_video",
+            vec![refmod(1.0), refmod(0.6)],
+            0,
+            "none",
+        ),
+        (
+            "minimax_h3_ref",
+            "reference_to_video",
+            vec![reference(), refmod(1.0)],
+            1,
+            "image",
+        ),
+        (
+            "minimax_h3_ref",
+            "reference_to_video",
+            vec![audio(), refmod(1.0)],
+            0,
+            "none",
+        ),
+        (
+            "minimax_h3_ref",
+            "reference_to_video",
+            vec![reference(), clip(), audio(), refmod(1.0)],
+            1,
+            "image",
+        ),
+        // Keyframes on the reference checkpoint count, beside a native image and a RefMod.
+        (
+            "minimax_h3_ref",
+            "reference_to_video",
+            vec![keyframe(0), keyframe(123), reference(), refmod(1.0)],
+            3,
+            "keyframe+image",
+        ),
+        // An imported checkpoint routes through the same engine.
+        (
+            "community_h3_reference",
+            "reference_to_video",
+            vec![reference(), reference(), refmod(1.0)],
+            2,
+            "multi_image",
+        ),
+    ];
+    for (model, mode, conditioning, count, shape) in cases {
+        let request = GenerationRequest {
+            conditioning,
+            video_mode: Some(gen_core::VideoMode::from(mode)),
+            ..Default::default()
+        };
+        let label = format!("{model} {mode} {} entries", request.conditioning.len());
+        let identity = video_admission_references("minimax_h3", model, mode, &request);
+        assert_eq!(identity, (count, shape), "{label}");
+        assert!(
+            crate::video_admission::reference_identity_is_coherent(identity.1, identity.0),
+            "{label}: an incoherent identity makes admission abstain and native CUDA refuse"
+        );
+    }
+    // Other engines keep their measured-evidence identity: Wan still counts a carrier per entry.
+    let wan = GenerationRequest {
+        conditioning: vec![reference()],
+        video_mode: Some(gen_core::VideoMode::from("image_to_video")),
+        ..Default::default()
+    };
+    assert_eq!(
+        video_admission_references("wan_2_2", "wan_2_2", "image_to_video", &wan),
+        (1, "image")
     );
 }
 
@@ -20277,13 +20431,23 @@ fn minimax_h3_engine_id_is_one_id_for_both_partitions() {
 /// `gen_core_h3::h3_task` with the entry's explicit checkpoint to the task and checkpoint the table
 /// names (so a request can never move to the other checkpoint), and every refused row is refused
 /// before any media is decoded. No model runs.
+/// One row of the shared MiniMax-H3 composition table (SW-6060): the case, and — for an accepted
+/// row — the parsed job and the conditioning the arm assembles for it from synthetic media.
 #[cfg(native_lane)]
-#[test]
-fn minimax_h3_composition_follows_the_shared_table_and_the_engine_resolver() {
+struct H3TableRow {
+    name: String,
+    case: Value,
+    accepted: Option<(VideoRequest, Vec<Conditioning>)>,
+}
+
+/// Every row of `h3_composition_cases.json`, parsed and partition-checked exactly as a job is, with
+/// each accepted row assembled through the arm's own conditioning builders (`minimax_h3_conditioning`
+/// and `compose_minimax_h3_conditioning`). A row's accept/refuse verdict is asserted here, so every
+/// caller reads a table the worker agrees with.
+#[cfg(native_lane)]
+fn h3_composition_table() -> Vec<H3TableRow> {
     use crate::video_jobs::minimax_h3::{
-        compose_minimax_h3_conditioning, minimax_h3_catalog_checkpoint, minimax_h3_checkpoint_name,
-        minimax_h3_conditioning, minimax_h3_task, minimax_h3_task_name,
-        minimax_h3_validate_partition, validate_minimax_h3_guides,
+        compose_minimax_h3_conditioning, minimax_h3_conditioning, minimax_h3_validate_partition,
     };
     let table: Value = serde_json::from_str(include_str!(
         "../../../sceneworks-options/tests/fixtures/h3_composition_cases.json"
@@ -20300,8 +20464,9 @@ fn minimax_h3_composition_follows_the_shared_table_and_the_engine_resolver() {
         channels: 2,
         stems: Vec::new(),
     };
+    let mut rows = Vec::new();
     for case in table["cases"].as_array().unwrap() {
-        let name = case["name"].as_str().unwrap();
+        let name = case["name"].as_str().unwrap().to_owned();
         let frames = case["frames"].as_u64().unwrap() as u32;
         let mut payload = case["payload"].as_object().unwrap().clone();
         payload.insert("projectId".into(), json!("p"));
@@ -20316,6 +20481,11 @@ fn minimax_h3_composition_follows_the_shared_table_and_the_engine_resolver() {
                 !case["accept"].as_bool().unwrap(),
                 "{name}: refused at parse"
             );
+            rows.push(H3TableRow {
+                name,
+                case: case.clone(),
+                accepted: None,
+            });
             continue;
         };
         assert_eq!(request.frame_count(), frames, "{name}");
@@ -20326,6 +20496,11 @@ fn minimax_h3_composition_follows_the_shared_table_and_the_engine_resolver() {
             "{name}: {verdict:?}"
         );
         if verdict.is_err() {
+            rows.push(H3TableRow {
+                name,
+                case: case.clone(),
+                accepted: None,
+            });
             continue;
         }
         // The conditioning the arm assembles for this composition, from synthetic media.
@@ -20376,6 +20551,34 @@ fn minimax_h3_composition_follows_the_shared_table_and_the_engine_resolver() {
             })
             .collect();
         compose_minimax_h3_conditioning(&mut conditioning, guide, ref_mods);
+        rows.push(H3TableRow {
+            name,
+            case: case.clone(),
+            accepted: Some((request, conditioning)),
+        });
+    }
+    rows
+}
+
+/// The worker's composition check and the engine's own task resolver agree with the SHARED
+/// MiniMax-H3 composition table (SW-6060) — the fixture the portable validator, both claim
+/// predicates, the MCP tool and the Video Studio also read. Every accepted row is resolved by
+/// `gen_core_h3::h3_task` with the entry's explicit checkpoint to the task and checkpoint the table
+/// names (so a request can never move to the other checkpoint), and every refused row is refused
+/// before any media is decoded. No model runs.
+#[cfg(native_lane)]
+#[test]
+fn minimax_h3_composition_follows_the_shared_table_and_the_engine_resolver() {
+    use crate::video_jobs::minimax_h3::{
+        minimax_h3_catalog_checkpoint, minimax_h3_checkpoint_name, minimax_h3_task,
+        minimax_h3_task_name, validate_minimax_h3_guides,
+    };
+    for row in h3_composition_table() {
+        let Some((request, conditioning)) = row.accepted else {
+            continue;
+        };
+        let (name, case) = (&row.name, &row.case);
+        let frames = case["frames"].as_u64().unwrap() as u32;
         validate_minimax_h3_guides(&conditioning, frames)
             .unwrap_or_else(|error| panic!("{name}: {error}"));
         let resolution = minimax_h3_task(
@@ -20399,6 +20602,49 @@ fn minimax_h3_composition_follows_the_shared_table_and_the_engine_resolver() {
             "{name}"
         );
     }
+}
+
+/// SW-6062: every composition the shared table accepts admits a COHERENT reference identity whose
+/// count is the engine's rule. The expected count is derived independently from the payload: one
+/// per first/last keyframe and one per native reference image; RefMods (any strength), reference
+/// clips, reference audio and continuation guide clips count nothing. An incoherent identity makes
+/// admission abstain, which native CUDA turns into "could not establish a supported device-memory
+/// strategy"; a count other than the engine's is refused by the provider request scope.
+#[cfg(native_lane)]
+#[test]
+fn every_accepted_h3_composition_admits_a_coherent_engine_count() {
+    let mut accepted = 0;
+    for row in h3_composition_table() {
+        let Some((request, conditioning)) = row.accepted else {
+            continue;
+        };
+        accepted += 1;
+        let name = &row.name;
+        let payload = &row.case["payload"];
+        let present = |key: &str| u32::from(payload.get(key).is_some_and(|v| !v.is_null()));
+        let images = payload
+            .get("referenceAssetIds")
+            .and_then(Value::as_array)
+            .map_or(0, Vec::len);
+        let expected =
+            present("sourceAssetId") + present("lastFrameAssetId") + u32::try_from(images).unwrap();
+        let generation = GenerationRequest {
+            conditioning,
+            video_mode: Some(gen_core::VideoMode::from(request.mode.as_str())),
+            ..Default::default()
+        };
+        let (count, shape) =
+            video_admission_references("minimax_h3", &request.model, &request.mode, &generation);
+        assert_eq!(count, expected, "{name}: shape {shape}");
+        assert!(
+            crate::video_admission::reference_identity_is_coherent(shape, count),
+            "{name}: ({count}, {shape}) is incoherent; admission would abstain"
+        );
+    }
+    assert!(
+        accepted > 0,
+        "the shared table must accept some composition"
+    );
 }
 
 /// SW-6060: the explicit engine checkpoint is the catalog entry's — `minimax_h3` is the base
