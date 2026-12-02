@@ -252,6 +252,24 @@ describe("MOSS Image Studio", () => {
   await toggleAcceleration();expect((await f("Guidance")).value).toBe("4.5");expect((await f("Steps")).value).toBe("70");
   await render({...ctx,studioLaunch:{id:"old-recipe",view:"Image",recipe:{...recipe,rawAdapterSettings:{}}}});expect((await f("Acceleration")).value).toBe("off");
  });
+ // The recipe an accelerated render really records: the engine's resolved guidance, and no
+ // `mossOrdinarySettings` (the worker's typed wire does not carry that Studio-only object).
+ it.each([["unmerged_bf16",0,8],["full_fp32",0,8],["turbo4_fp32",1,4]])("does not turn the resolved %s guidance (%s) into an ordinary choice",async(acceleration,guidanceScale,steps)=>{
+  const recipe={mode:"text_to_image",model:TURBO.id,prompt:"a red apple",negativePrompt:"",loras:[],normalizedSettings:{width:1024,height:1024,count:1},rawAdapterSettings:{steps,numInferenceSteps:steps,guidanceScale,mossImage:{acceleration,max_sequence_length:4096,slg:null,training_shift:null,uncond_skip_layers:null}}};
+  const ctx=baseContext({studioLaunch:{id:`recorded-${acceleration}`,view:"Image",recipe}});await render(ctx);
+  expect((await f("Acceleration")).value).not.toBe("off");
+  await act(async()=>setSelect(await f("Acceleration"),"off"));
+  expect((await f("Guidance")).value).toBe("");
+  await click(generateButton());
+  const sent=ctx.createImageJob.mock.calls.at(-1)[0].advanced;
+  expect(sent.mossImage.acceleration).toBe("off");expect(sent).not.toHaveProperty("guidanceScale");
+ });
+ it("warns that ordinary guidance 0 ignores the prompt",async()=>{
+  await render();const warned=()=>container.textContent.includes("Guidance 0 ignores the prompt");
+  await f("Guidance");expect(warned()).toBe(false);
+  await act(async()=>setInput(field(container,"Guidance"),"0"));expect(warned()).toBe(true);
+  await act(async()=>setInput(field(container,"Guidance"),"1"));expect(warned()).toBe(false);
+ });
  it("retains CFG0 negative input and transports empty layer lists through Generate and saved presets",async()=>{
   const ctx=await render(baseContext({studioLaunch:{id:"ordinary",view:"Image",recipe:{mode:"text_to_image",model:TURBO.id,prompt:"a red apple",loras:[],normalizedSettings:{},rawAdapterSettings:{}}}}));await advanced();await openSettingsTab(TAB["Guidance"]);await act(async()=>setInput(field(container,"Guidance"),"0"));
   const negative=(await f("Negative prompt"));expect(negative.disabled).toBe(false);
