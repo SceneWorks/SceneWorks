@@ -6,9 +6,9 @@
 //   node scripts/h3-refmod-terminal.mjs comfy-reference  the optional ComfyUI reference lane, run on
 //                                                        the campaign's own run directory
 //   node scripts/h3-refmod-terminal.mjs baseline         AT4's pre-feature digest: build the app from
-//                                                        H3RM_BASELINE_ROOT (a checkout WITHOUT
-//                                                        RefMods), render only at4.preexisting-ref-lora
-//                                                        and write baseline.json
+//                                                        the baseline checkout beside this one
+//                                                        (../baseline, WITHOUT RefMods), render only
+//                                                        at4.preexisting-ref-lora, write baseline.json
 //
 // Inputs (the reusable workflow sets them; none of them is a personal value):
 //   H3RM_BACKEND (mlx|cuda), H3RM_SCENEWORKS_SHA, H3RM_INFERENCE_SHA, H3RM_EXPECTED_RUNNER,
@@ -225,7 +225,7 @@ export async function preflight(env, deps = {}) {
   }
   if (env.H3RM_PHASE === "campaign") assert.ok(env.H3RM_INFERENCE_CHECKOUT && env.H3RM_UPSTREAM_PYTHON, "AT2's upstream re-save needs H3RM_INFERENCE_CHECKOUT and H3RM_UPSTREAM_PYTHON");
   if (env.H3RM_PHASE === "baseline") {
-    assert.ok(env.H3RM_BASELINE_ROOT, "the baseline phase needs H3RM_BASELINE_ROOT: a checkout of baseline_sceneworks_sha");
+    await baselineCheckout(env, deps);
     assert.match(env.H3RM_BASELINE_SCENEWORKS_SHA ?? "", /^[0-9a-f]{40}$/, "baseline_sceneworks_sha must be a 40-hex SceneWorks commit without RefMods");
     assert.notEqual(env.H3RM_BASELINE_SCENEWORKS_SHA, inputs.dispatch.sceneworksSha, "baseline_sceneworks_sha must not be the feature commit");
     assert.ok(inputs.options.lora, `the baseline renders ${PREEXISTING_CASE_ID}, which needs request.lora (id or file_key)`);
@@ -711,7 +711,7 @@ export function lockedInferenceRev(lock) {
 }
 
 /**
- * The `baseline` phase: AT4's pre-feature digest. Builds a FRESH app from H3RM_BASELINE_ROOT (a
+ * The `baseline` phase: AT4's pre-feature digest. Builds a FRESH app from the baseline checkout (a
  * SceneWorks commit without RefMods) in its own run directory, installs the LoRA through the same
  * `lora_files` / `file_key` import, renders only `at4.preexisting-ref-lora` (built by the same
  * function the campaign uses, same seed and settings), and writes evidence/baseline.json. Its
@@ -721,9 +721,7 @@ export function lockedInferenceRev(lock) {
 export async function baseline(env, deps = {}) {
   const { inputs } = await preflight({ ...env, H3RM_PHASE: "baseline" }, deps);
   const read = deps.readFileImpl ?? readFile;
-  // The workflow checks the baseline out beside this checkout; H3RM_BASELINE_ROOT is a local override.
-  const root = path.resolve(env.H3RM_BASELINE_ROOT || path.join(ROOT, "..", "baseline")), work = env.H3RM_WORK, evidence = env.H3RM_EVIDENCE;
-  assert.notEqual(root, ROOT, "H3RM_BASELINE_ROOT must be a separate checkout, not the feature's");
+  const root = await baselineCheckout(env, deps), work = env.H3RM_WORK, evidence = env.H3RM_EVIDENCE;
   assert.ok(work && path.resolve(work) !== path.resolve(evidence), "the run directory must be runner-local and separate from the uploaded evidence");
   assert.ok(env.H3RM_MODEL_LIBRARY, "H3RM_MODEL_LIBRARY (the runner's Hugging Face home) is required");
   // Never the feature's app state or run directory: a fresh directory, holding no app and no campaign.
@@ -789,6 +787,20 @@ export async function baseline(env, deps = {}) {
     await enforceEvidencePrivacy(evidence, privateValues(inputs, [work, root]));
   }
   return out;
+}
+
+/**
+ * The baseline checkout: `../baseline` beside the checkout this driver runs from (the workflow checks
+ * baseline_sceneworks_sha out there), resolved from the driver's own location, so no public env value
+ * carries it. `deps.baselineRoot` and H3RM_BASELINE_ROOT are local/test overrides the workflow never
+ * sets. Errors never print the path.
+ */
+export async function baselineCheckout(env, deps = {}) {
+  const root = path.resolve(deps.baselineRoot || env.H3RM_BASELINE_ROOT || path.join(ROOT, "..", "baseline"));
+  assert.notEqual(root, ROOT, "the baseline checkout must be separate from the feature's");
+  const found = await stat(root).catch(() => null);
+  assert.ok(found?.isDirectory(), "no baseline checkout beside this one (../baseline): the workflow checks baseline_sceneworks_sha out there before the baseline phase");
+  return root;
 }
 
 async function gitHead(root) {
