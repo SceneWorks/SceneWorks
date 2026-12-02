@@ -86,7 +86,7 @@ pub fn selected_components(
 pub const EDIT_COMPONENT: &str = gen_core::moss_image_edit::EDIT_COMPONENT;
 
 pub fn is_runtime_optional_component_id(id: &str) -> bool {
-    id.starts_with("moss-dmd-") || id == EDIT_COMPONENT
+    id.starts_with("moss-dmd-") || id.starts_with("moss-turbo4-") || id == EDIT_COMPONENT
 }
 
 pub fn selected_components_for_purpose(
@@ -102,7 +102,7 @@ pub fn selected_components_for_purpose(
     downloads.retain(|v| {
         !v.get("componentId")
             .and_then(Value::as_str)
-            .is_some_and(|id| id.starts_with("moss-dmd-") || id == "moss-image-edit")
+            .is_some_and(is_runtime_optional_component_id)
     });
     if let Some(purpose) = purpose {
         let mut components = crate::model_usage_policy::conditional_component_downloads(
@@ -471,7 +471,7 @@ mod tests {
             assert_eq!(entry["license"], "Apache-2.0");
             assert_eq!(entry["defaults"]["steps"], 50);
             assert_eq!(entry["capabilities"], json!(["text_to_image"]));
-            for mode in ["off", "unmerged_bf16", "full_fp32"] {
+            for mode in ["off", "unmerged_bf16", "full_fp32", "turbo4_fp32"] {
                 if variant == MossImageVariant::Base && mode != "off" {
                     continue;
                 }
@@ -491,7 +491,7 @@ mod tests {
                     assert_eq!(row["estimatedSizeBytes"].as_u64(), Some(size));
                     if let Some(id) = row["componentId"]
                         .as_str()
-                        .filter(|id| id.starts_with("moss-dmd-"))
+                        .filter(|id| is_runtime_optional_component_id(id))
                     {
                         components.push(id.to_owned());
                         assert!(row.get("licenseBasis").is_some());
@@ -501,6 +501,7 @@ mod tests {
                 let expected = match mode {
                     "off" => vec![],
                     "unmerged_bf16" => vec!["moss-dmd-dataspace", "moss-dmd-lora", "moss-dmd-time"],
+                    "turbo4_fp32" => vec!["moss-turbo4-transformer"],
                     _ => vec!["moss-dmd-dataspace", "moss-dmd-transformer"],
                 };
                 assert_eq!(components, expected);

@@ -47,7 +47,12 @@ export function useMossImageState({
 
   const mossDownloadProgress = mossDownloadJobs.map((job) => `${job.payload?.files?.join(", ") ?? "component"}: ${job.status ?? "queued"}${Number.isFinite(job.progress) ? ` ${Math.round(job.progress * 100)}%` : ""}`).join("; ");
 
-  const setMossField = (key, value) => setMossImage((current) => ({ ...current, [key]: value }));
+  const setMossField = (key, value) => {
+    if (key === "acceleration" && value !== mossImage.acceleration && value !== "off") {
+      setMossDmdSteps(value === "turbo4_fp32" ? 4 : 8);
+    }
+    setMossImage((current) => ({ ...current, [key]: value }));
+  };
 
   async function downloadMossAcceleration() {
     const ownsRequest = captureMossDownloadOwner(token);

@@ -31,9 +31,10 @@ export function mossPresetWithOrdinarySettings(preset) {
 }
 export function mossComponentPurpose(options, mode) {
   if (mode === "edit_image") return "moss_image_edit";
+  if (options?.acceleration === "turbo4_fp32") return "moss_turbo4_fp32";
   return mossAccelerated(options) ? `moss_dmd_${options.acceleration}` : null;
 }
-// The acceleration the studio's 8-step checkbox selects.
+// The default precision selected by the studio's 8-step option.
 export const mossAccelerationMode = "unmerged_bf16";
 // Whether the checkpoint declares the optional 8-step package the acceleration control selects: the
 // catalog's `conditionalPurposes` (projected from the manifest's `conditionalComponents[].requiredFor`)

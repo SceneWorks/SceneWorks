@@ -1,0 +1,14 @@
+MOSS-Image-SFT-4-steps license declaration
+
+Publisher: akhaliq; derived from OpenMOSS-Team/MOSS-Image-SFT.
+Source: https://huggingface.co/akhaliq/MOSS-Image-SFT-4-steps/blob/2ded95c37a029360245926fe72e475e30039bbfb/README.md
+Revision: 2ded95c37a029360245926fe72e475e30039bbfb
+
+The model card metadata declares license: apache-2.0. No separate LICENSE file
+is published. SceneWorks displays the declared Apache License 2.0 standard text
+alongside this declaration, without claiming a publisher-supplied license file.
+
+SceneWorks uses the published merged FP32 transformer as an optional acceleration
+component. The OpenMOSS text encoder, tokenizer, VAE and shared scheduler remain
+covered by their existing source and license records. No upstream Python code
+is executed or bundled as a production dependency.

@@ -24,6 +24,7 @@ export function ImageModelSettings({
   createModelDownloadJob,
   mossEdit,
   mossDmd,
+  mossImage = {},
   setMossField,
   mossComponents,
   mossDownload,
@@ -147,13 +148,18 @@ export function ImageModelSettings({
           ) : null}
         />
       ) : null}
-      {mossAccelerationAvailable(selectedModel) && !mossEdit ? <label className="checkline">
-        <input type="checkbox" checked={Boolean(mossDmd)} onChange={(event) => setMossField("acceleration", event.target.checked ? mossAccelerationMode : "off")} />
-        8-step acceleration
+      {mossAccelerationAvailable(selectedModel) && !mossEdit ? <label>
+        Acceleration
+        <select value={mossImage.acceleration === "turbo4_fp32" ? "turbo4_fp32" : mossDmd ? mossAccelerationMode : "off"}
+          onChange={(event) => setMossField("acceleration", event.target.value)}>
+          <option value="off">Off</option>
+          <option value={mossAccelerationMode}>8-step</option>
+          {selectedModel?.conditionalPurposes?.moss_turbo4_fp32 ? <option value="turbo4_fp32">4-step (full precision)</option> : null}
+        </select>
       </label> : null}
       {mossDmd && !mossComponents.ready ? <div className="span-full moss-acceleration-download" role="status">
-        <p>8-step package: {mossDownload.busy ? "queueing" : mossComponents.state}. {mossDownloadProgress || "Install the selected acceleration components before generating."}</p>
-        <button type="button" disabled={mossDownload.busy} onClick={downloadMossAcceleration}>Download 8-step components</button>
+        <p>{mossImage.acceleration === "turbo4_fp32" ? "4-step" : "8-step"} package: {mossDownload.busy ? "queueing" : mossComponents.state}. {mossDownloadProgress || "Install the selected acceleration components before generating."}</p>
+        <button type="button" disabled={mossDownload.busy} onClick={downloadMossAcceleration}>Download acceleration components</button>
       </div> : null}
       {mossDownload.error ? <p role="alert">{mossDownload.error}</p> : null}
       <GpuSelect options={gpuOptions} value={requestedGpu} onChange={setRequestedGpu} />

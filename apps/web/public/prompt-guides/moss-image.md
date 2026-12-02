@@ -7,3 +7,7 @@ Ordinary defaults are 50 requested steps, CFG 3, schedule shift 5, training shif
 SFT alone offers **8-step acceleration**, initially OFF. Enable it deliberately and download its selected package. BF16 + FP32 residuals uses the unmerged author adapter and replacement time weights. Full FP32 uses the already distilled published transformer, without applying a second adapter. Steps 1–8 choose trained prefixes; this is fixed-noise sampling rather than Euler. CFG, negative prompts, skip layers, SLG and schedule controls are disabled while accelerated. Switching OFF restores ordinary controls.
 
 Neither model supports reference images, edits, masks, poses, character conditioning or general style LoRAs. Install and memory errors identify the selected components; the worker never silently substitutes ordinary SFT for an acceleration request.
+
+Ordinary SFT also offers ER-SDE alongside Euler, with Simple, Beta, Normal and SGM Uniform schedules. Euler with the MOSS training grid remains the default. Choose an output preset up to 2048x2048 (4MP).
+
+SFT acceleration offers Off, 8-step DMD, or 4-step Euler turbo. The 4-step mode uses a separately downloaded FP32 transformer with CFG 1 and the release Euler schedule. Start with four steps at 1024 square; use six around 1536 wide or eight at 2048 square, as recommended by the distilled model author. Switching Off restores ordinary sampling choices.
