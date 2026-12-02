@@ -1,11 +1,12 @@
 // SW-6062: the H3 RefMod terminal harness without a model, an app or personal images.
 import assert from "node:assert/strict";
 import { EventEmitter } from "node:events";
+import http from "node:http";
 import { mkdir, mkdtemp, readFile, readdir, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import path from "node:path";
 import test from "node:test";
-import { BASELINE_RENDERS, EVIDENCE_REFUSED, OwnedApp, stripPaths, assertEvidenceIsPrivate, baseline, baselineCheckout as baselineCheckoutOf, campaign, lockedInferenceRev, clipDelta, enforceEvidencePrivacy, judgePreexisting, privateValues, fillComfyWorkflow, installAdapters, latentDistance, legacyFixtures, malformedFixtures, preflight, projectFile, readAssetConfig, readLatent, readLoraFile, safetensorsBytes, summarize, treeOf } from "./h3-refmod-terminal.mjs";
+import { BASELINE_RENDERS, EVIDENCE_REFUSED, OwnedApp, SUBMIT_TIMEOUT_MS, isSubmitRoute, stripPaths, assertEvidenceIsPrivate, baseline, baselineCheckout as baselineCheckoutOf, campaign, lockedInferenceRev, clipDelta, enforceEvidencePrivacy, judgePreexisting, privateValues, fillComfyWorkflow, installAdapters, latentDistance, legacyFixtures, malformedFixtures, preflight, projectFile, readAssetConfig, readLatent, readLoraFile, safetensorsBytes, summarize, treeOf } from "./h3-refmod-terminal.mjs";
 import { ACCEPTANCE_TESTS, BACKENDS, DEFAULT_THRESHOLDS, PREEXISTING_CASE_ID, assertPins, preexistingRefLoraRequest, requestDigest, buildCasePlan, buildComfyPlan, faceVerdict, normalizeOptions, parseSelection, resolveCaptures, validateDispatch, validatePlan, verdict } from "./h3-refmod-terminal-plan.mjs";
 import { sha256 } from "./lib/file-sha256.mjs";
 
@@ -1064,4 +1065,59 @@ test("the stall check routes by the job's claim capability and keeps waiting whi
   f.app.call = async () => ({ status: 200, value: [{ id: "u", status: "busy", capabilities: ["lora_import"] }] });
   await f.app.assertClaimable(job);
   await f.cleanup();
+});
+
+// ── submissions wait past the API's own model-file capture cap, once, and are timed ──────────
+/** A local API stand-in: `routes[path]` = { delayMs, status, body }; counts every request. */
+async function slowApi(routes) {
+  const hits = [];
+  const server = http.createServer((request, response) => {
+    hits.push(`${request.method} ${request.url}`);
+    const r = routes[request.url] ?? { status: 404, body: { detail: "no route" } };
+    setTimeout(() => { response.writeHead(r.status ?? 200, { "content-type": "application/json" }); response.end(JSON.stringify(r.body ?? {})); }, r.delayMs ?? 0);
+  });
+  await new Promise((resolve) => server.listen(0, "127.0.0.1", resolve));
+  return { url: `http://127.0.0.1:${server.address().port}`, hits, close: () => new Promise((resolve) => { server.closeAllConnections?.(); server.close(resolve); }) };
+}
+const apiApp = (url, over = {}) => Object.assign(new OwnedApp({ backend: "cuda", work: tmpdir(), modelLibrary: tmpdir(), env: {}, ...over }), { url });
+
+test("job submissions get the long timeout and a recorded duration; every other request keeps the short one", async () => {
+  assert.equal(SUBMIT_TIMEOUT_MS, 360_000, "above the API's 300 s SOURCE_CAPTURE_TIMEOUT");
+  for (const route of ["/api/v1/video/jobs", "/api/v1/image/jobs", "/api/v1/jobs/job_1/retry", "/api/v1/jobs/job_1/duplicate"]) assert.ok(isSubmitRoute(route), route);
+  for (const route of ["/api/v1/jobs/job_1", "/api/v1/video/ref-mods/compose", "/api/v1/projects/p/ref-mods/jobs", "/api/v1/loras/import"]) assert.ok(!isSubmitRoute(route), route);
+  const api = await slowApi({ "/api/v1/video/jobs": { delayMs: 300, status: 201, body: { id: "job_1" } }, "/api/v1/jobs/job_1/duplicate": { delayMs: 300, status: 201, body: { id: "job_2" } }, "/api/v1/workers": { delayMs: 300, body: [] } });
+  const app = apiApp(api.url, { requestTimeoutMs: 100, submitTimeoutMs: 2000 });
+  assert.deepEqual(await app.must("POST", "/api/v1/video/jobs", { model: "minimax_h3_ref" }), { id: "job_1" }, "a slow submit outlasts the ordinary request timeout");
+  assert.deepEqual(await app.must("POST", "/api/v1/jobs/job_1/duplicate", {}), { id: "job_2" });
+  assert.equal((await app.call("GET", "/api/v1/workers")).status, 0, "an ordinary request still times out at the short bound");
+  assert.deepEqual(app.submits.map((s) => [s.route, s.status]), [["/api/v1/video/jobs", 201], ["/api/v1/jobs/:id/duplicate", 201]]);
+  assert.ok(app.submits.every((s) => s.duration_ms >= 280 && s.duration_ms < 2000), JSON.stringify(app.submits));
+  await api.close();
+});
+
+test("the API's own model-file verification timeout is reported as is, and a silent API fails after one attempt", async () => {
+  const detail = "Model-file verification timed out. Check that the model library is reachable, then retry Generate.";
+  const api = await slowApi({ "/api/v1/video/jobs": { status: 409, body: { detail, code: "portable_admission_incomplete" } }, "/api/v1/image/jobs": { delayMs: 1000, status: 201, body: {} } });
+  const app = apiApp(api.url, { requestTimeoutMs: 100, submitTimeoutMs: 200 });
+  const refused = await app.must("POST", "/api/v1/video/jobs", {}).catch((e) => e);
+  assert.equal(refused.message, `API POST /api/v1/video/jobs: ${detail}`);
+  const silent = await app.must("POST", "/api/v1/image/jobs", {}).catch((e) => e);
+  assert.match(silent.message, /^API POST \/api\/v1\/image\/jobs gave no answer within 0\.2 s \(no answer within 0\.2 s\)$/);
+  assert.deepEqual(api.hits, ["POST /api/v1/video/jobs", "POST /api/v1/image/jobs"], "one attempt each, no retry");
+  assert.deepEqual(app.submits.map((s) => s.status), [409, 0], "a refused or silent submit is still timed");
+  await api.close();
+});
+
+test("the baseline records its two submissions' durations", async () => {
+  const s = await loraSetup();
+  const b = await baselineEnv(s);
+  const Timed = class extends FakeRenderApp {
+    constructor() { super(); this.submits = []; }
+    async call(method, route, body) { const r = await super.call(method, route, body); if (route === "/api/v1/video/jobs") this.submits.push({ route, status: r.status, duration_ms: 1234 }); return r; }
+  };
+  const out = await baseline(b.env, { App: Timed, clipDelta: realisticDelta(), ...atBase });
+  assert.equal(out.status, "passed", out.error);
+  assert.deepEqual(out.submits, [{ route: "/api/v1/video/jobs", status: 201, duration_ms: 1234 }, { route: "/api/v1/video/jobs", status: 201, duration_ms: 1234 }]);
+  assert.deepEqual(JSON.parse(await readFile(path.join(b.evidence, "baseline.json"), "utf8")).submits.length, 2);
+  await Promise.all([b.cleanup(), s.cleanup()]);
 });

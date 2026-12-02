@@ -27,6 +27,7 @@
 import assert from "node:assert/strict";
 import { execFile as execFileCallback, spawn, spawnSync } from "node:child_process";
 import { copyFile, mkdir, open, readFile, readdir, rename, rm, stat, writeFile } from "node:fs/promises";
+import http from "node:http";
 import net from "node:net";
 import os from "node:os";
 import path from "node:path";
@@ -314,8 +315,8 @@ export class OwnedApp {
   // baseline checkout for the `baseline` phase.
   // `spawnImpl` / `execFileImpl` / `portInUse` / `platform` are seams for tests; the defaults are
   // Node's own.
-  constructor({ backend, work, modelLibrary, env, gpuId, root = ROOT, spawnImpl = spawn, execFileImpl = execFile, portInUse = isPortInUse, platform = process.platform, queuedStallSeconds = 120, now = Date.now }) {
-    Object.assign(this, { spawnImpl, execFileImpl, portInUse, platform, queuedStallSeconds, now, backend, work, modelLibrary, env, root, gpuId: gpuId ?? BACKENDS[backend].requestedGpu, url: `http://127.0.0.1:${PORT}`, epoch: 0, api: null, worker: null });
+  constructor({ backend, work, modelLibrary, env, gpuId, root = ROOT, spawnImpl = spawn, execFileImpl = execFile, portInUse = isPortInUse, platform = process.platform, queuedStallSeconds = 120, now = Date.now, requestTimeoutMs = 120_000, submitTimeoutMs = SUBMIT_TIMEOUT_MS }) {
+    Object.assign(this, { spawnImpl, execFileImpl, portInUse, platform, queuedStallSeconds, now, requestTimeoutMs, submitTimeoutMs, submits: [], backend, work, modelLibrary, env, root, gpuId: gpuId ?? BACKENDS[backend].requestedGpu, url: `http://127.0.0.1:${PORT}`, epoch: 0, api: null, worker: null });
     this.state = path.join(work, "app-state");
     this.workerId = `sw6062-${backend}-${env.GITHUB_RUN_ID ?? "local"}`;
   }
@@ -477,16 +478,33 @@ export class OwnedApp {
   }
   async restart() { await this.stop(); await this.start(); }
   async call(method, route, body) {
+    if (method === "POST" && isSubmitRoute(route)) return this.submit(route, body);
     try {
       const isForm = body instanceof FormData;
-      const response = await fetch(this.url + route, { method, signal: AbortSignal.timeout(120_000), headers: isForm || body === undefined ? {} : { "content-type": "application/json" }, body: body === undefined ? undefined : isForm ? body : JSON.stringify(body) });
+      const response = await fetch(this.url + route, { method, signal: AbortSignal.timeout(this.requestTimeoutMs), headers: isForm || body === undefined ? {} : { "content-type": "application/json" }, body: body === undefined ? undefined : isForm ? body : JSON.stringify(body) });
       const text = await response.text();
       let value; try { value = text ? JSON.parse(text) : null; } catch { value = text; }
       return { status: response.status, value };
     } catch (error) { return { status: 0, value: { error: error.message } }; }
   }
+  /**
+   * A job submission. The API binds the job's model files inside the request: the first submit for
+   * a model set SHA-256s every receipted file (apps/rust-api/src/portable_admission.rs, under its
+   * own 300 s `SOURCE_CAPTURE_TIMEOUT`), 145-190 s cold on a network library. So a submit waits
+   * past that cap (node:http, since fetch's own 300 s header timeout would cut it first), and each
+   * one's duration is recorded. One attempt; never retried.
+   */
+  async submit(route, body) {
+    const started = Date.now();
+    const response = await jsonRequest(this.url + route, { method: "POST", body, timeoutMs: this.submitTimeoutMs });
+    this.submits.push({ route: route.replace(/\/jobs\/[^/]+\//, "/jobs/:id/"), status: response.status, duration_ms: Date.now() - started });
+    return response;
+  }
   async must(method, route, body) {
     const response = await this.call(method, route, body);
+    const detail = response.value?.detail ?? response.value?.error;
+    if (typeof detail === "string" && detail.startsWith("Model-file verification timed out")) throw new Error(`API ${method} ${route}: ${detail}`);
+    if (response.status === 0 && isSubmitRoute(route)) throw new Error(`API ${method} ${route} gave no answer within ${this.submitTimeoutMs / 1000} s (${detail ?? "no detail"})`);
     assert.ok(response.status >= 200 && response.status < 300, `API ${method} ${route} refused (${response.status}): ${JSON.stringify(response.value).slice(0, 2000)}`);
     return response.value;
   }
@@ -663,6 +681,38 @@ export function stripPaths(line, known = []) {
   return out.replace(/(?:\b[A-Za-z]:[\\/]|\\\\|(?<![\w.])\/(?:Users|home|Volumes|private|var|tmp|opt|mnt|srv|root|etc)\/)[^\s"'`,;:)\]]*/g, "<path>");
 }
 
+// Above the API's own 300 s model-file capture cap (portable_admission.rs SOURCE_CAPTURE_TIMEOUT).
+export const SUBMIT_TIMEOUT_MS = 360_000;
+/**
+ * The submissions that bind model files in the request: video/image job creation, and job retry /
+ * duplicate (both re-bind a generation payload: apps/rust-api/src/jobs.rs retry_job, duplicate_job).
+ */
+export function isSubmitRoute(route) {
+  return /^\/api\/v1\/(?:video|image)\/jobs(?:\?|$)|^\/api\/v1\/jobs\/[^/]+\/(?:retry|duplicate)(?:\?|$)/.test(route);
+}
+
+/** One JSON request over node:http with a single overall timeout (no fetch header/body caps). */
+export function jsonRequest(url, { method, body, timeoutMs }) {
+  return new Promise((resolve) => {
+    const payload = body === undefined ? undefined : Buffer.from(JSON.stringify(body));
+    const request = http.request(url, { method, headers: payload ? { "content-type": "application/json", "content-length": payload.length } : {} }, (response) => {
+      const chunks = [];
+      response.on("data", (chunk) => chunks.push(chunk));
+      response.on("end", () => {
+        clearTimeout(timer);
+        const text = Buffer.concat(chunks).toString("utf8");
+        let value; try { value = text ? JSON.parse(text) : null; } catch { value = text; }
+        resolve({ status: response.statusCode, value });
+      });
+      response.on("error", (error) => { clearTimeout(timer); resolve({ status: 0, value: { error: error.message } }); });
+    });
+    const timer = setTimeout(() => request.destroy(new Error(`no answer within ${timeoutMs / 1000} s`)), timeoutMs);
+    request.on("error", (error) => { clearTimeout(timer); resolve({ status: 0, value: { error: error.message } }); });
+    if (payload) request.write(payload);
+    request.end();
+  });
+}
+
 /** Whether something already accepts connections on 127.0.0.1:`port`. */
 export function isPortInUse(port, host = "127.0.0.1") {
   return new Promise((resolve) => {
@@ -792,6 +842,7 @@ export async function campaign(env, deps = {}) {
       const r = record(c.id);
       if (c.required === false) continue;
       r.started_at = new Date().toISOString();
+      const submitsBefore = app.submits?.length ?? 0;
       try {
         Object.assign(r, await runCase(c, { app, captures, inputs, work, receipt, env, plan, campaignReceipt, clipDeltaImpl: deps.clipDelta }));
         r.status = r.gate_passed === false ? "failed" : "passed";
@@ -799,6 +850,8 @@ export async function campaign(env, deps = {}) {
       } catch (error) {
         r.status = "failed"; r.error = String(error.message ?? error).slice(0, 4000);
       }
+      // Each submission's wall time (the first one per model set carries the cold model-file hash).
+      if (app.submits && app.submits.length > submitsBefore) r.submits = app.submits.slice(submitsBefore);
       r.finished_at = new Date().toISOString();
       await writeFile(path.join(work, "captures.json"), JSON.stringify(captures, null, 2));
       await save();
@@ -894,6 +947,7 @@ export async function baseline(env, deps = {}) {
   } catch (error) {
     out.status = "failed"; out.error = String(error.message ?? error).slice(0, 4000);
   } finally {
+    out.submits = app.submits ?? [];
     await app.stop().catch((error) => { out.cleanup_error = error.message; });
     out.finished_at = new Date().toISOString();
     await saveJson(path.join(evidence, BASELINE_RECORD), out);
