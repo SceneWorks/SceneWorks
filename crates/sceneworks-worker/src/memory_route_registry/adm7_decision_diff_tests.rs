@@ -3161,9 +3161,9 @@ fn adm7_candle_evaluate_shared_image_dispatch_decision_diff_across_routes_tiers_
         ("flux1_dev", "flux_dev"),
         ("z_image_turbo", "z_image_turbo"),
         ("qwen_image", "qwen_image"),
-        ("krea_2_raw", "krea_2_raw"),
+        ("flux2_dev", "flux2_dev"),
         ("flux2_klein_9b", "flux2_klein_9b"),
-        ("qwen_image_2_1", "qwen_image_2_1"),
+        ("sdxl", "sdxl"),
     ] {
         let manifest = models_by_id[model_id];
         let sga_route = sga_route_for(MemoryRouteBackend::Candle, engine_id)
