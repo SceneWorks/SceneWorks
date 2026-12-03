@@ -23,6 +23,9 @@ pub(super) struct RefineRequest {
     /// SW-7102: the engine-built MiniMax-H3-Image expansion request and what its reply is checked
     /// against. `None` for every other task.
     pub(super) h3_expand: Option<H3Expand>,
+    /// The installed block draft a refine, describe or film plan on the Qwen3.8 27B describer
+    /// loads with, at its tier's precision. An expansion carries its own in `h3_expand`.
+    pub(super) describer_block_draft: Option<crate::qwen38_block_draft::BlockDraftChoice>,
 }
 
 /// A MiniMax-H3-Image expansion: the request `core_llm::minimax_h3_image_pe` assembled from the
@@ -275,6 +278,7 @@ pub(super) async fn parse_refine_request(
     } else {
         None
     };
+    let mut describer_block_draft = None;
     let weights_dir = match &expander_dirs {
         Some(dirs) => dirs.weights.clone(),
         // The film planner, refiner and image describer share the Qwen3.8 27B checkpoint. Its tiers are
@@ -308,6 +312,11 @@ pub(super) async fn parse_refine_request(
             let tier = describe::resolve_describe_tier(Some(&model), requested)
                 .map_err(WorkerError::InvalidPayload)?
                 .unwrap_or(describe::QWEN38_27B_DESCRIBER_DEFAULT_TIER);
+            describer_block_draft = crate::qwen38_block_draft::installed_block_draft(
+                &settings.data_dir,
+                describe::QWEN38_27B_DESCRIBER_MODEL_ID,
+                Some(tier),
+            );
             crate::batch_describe_jobs::qwen38_describer_weights_dir(settings, tier)?
         }
         None if model == sceneworks_core::loop_utility::MODEL_REPO => {
@@ -491,5 +500,6 @@ pub(super) async fn parse_refine_request(
         system,
         user_message,
         h3_expand,
+        describer_block_draft,
     })
 }

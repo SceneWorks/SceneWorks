@@ -962,6 +962,7 @@ pub(crate) async fn run_prompt_refine_job(
         user_message,
         prompt_exclusions,
         h3_expand,
+        describer_block_draft,
     } = parse_refine_request(settings, job).await?;
     // SW-7102: an expansion runs the request the engine assembled; only its reply contract travels
     // on to the completion.
@@ -971,7 +972,7 @@ pub(crate) async fn run_prompt_refine_job(
             reply,
             block_draft,
         }) => (Some(request), Some(reply), block_draft),
-        None => (None, None, None),
+        None => (None, None, describer_block_draft),
     };
     // Attribute the run to the active backend (MLX on macOS, candle off-Mac) on the streamed progress
     // + UI architecture pill (mirrors the image/video paths), not the gpu-id device label.
@@ -1022,8 +1023,9 @@ pub(crate) async fn run_prompt_refine_job(
             // existing behaviour; every other load option keeps its default as well.
             ..Default::default()
         },
-        // SW-7204: an expansion's load names the installed Qwen3.8-27B block draft; the engine
-        // prices it beside the target and loads the target alone when it does not fit.
+        // SW-7204: a Qwen3.8-27B load (an expansion, or a refine/describe/plan on the describer)
+        // names the installed block draft; the engine prices it beside the target and loads the
+        // target alone when it does not fit.
         block_draft.as_ref(),
     );
     let refine_spec = if model == sceneworks_core::loop_utility::MODEL_REPO {
@@ -1240,11 +1242,9 @@ pub(crate) async fn run_prompt_refine_job(
                     ));
                     request
                 };
-                if engine_label == sceneworks_core::loop_utility::MODEL_REPO {
+                if let Some(speculative) = refine_speculation(&engine_label) {
                     (request.speculative, request.speculative_verify) =
-                        crate::qwen38_block_draft::request_speculation(Some(
-                            gen_core::core_llm::Speculative::Auto,
-                        ));
+                        crate::qwen38_block_draft::request_speculation(Some(speculative));
                 }
                 emit_event(
                     "prompt_refine_load_complete",
@@ -1497,6 +1497,17 @@ fn refine_text_request(
     }
 }
 
+/// The speculative option a refine request on `model` carries. The two utility models with an MTP
+/// head (Qwen3.8 27B and SenseNova-Loop-9B) ask for `auto`, as the dataset describer does. An unset
+/// option is the backend default, which is plain decoding on every backend: one token per target
+/// pass, the whole cost of a reasoning image description on the 27B.
+#[cfg(any(test, native_lane))]
+fn refine_speculation(model: &str) -> Option<gen_core::core_llm::Speculative> {
+    (model == sceneworks_core::loop_utility::MODEL_REPO
+        || sceneworks_core::dataset_batch_describe::is_qwen38_27b_describer(Some(model)))
+    .then_some(gen_core::core_llm::Speculative::Auto)
+}
+
 /// An engine-built request (SW-7102, the MiniMax-H3-Image expansion) as this job runs it: it gains
 /// the job's cancel flag, progress observer and KV opt-in, and keeps everything the engine set —
 /// messages, sampling recipe, budget, reasoning knobs AND its decode constraint.
@@ -1655,6 +1666,12 @@ fn generate_refined(
             "jobId": job_id, "thinkingMode": format!("{:?}", request.thinking),
             "maxNewTokens": request.max_new_tokens, "finishReason": finish_reason_name(output.finish_reason),
             "promptTokens": output.usage.prompt_tokens, "generatedTokens": output.usage.generated_tokens,
+            "prefillSeconds": output.timings.as_ref().map(|t| t.prefill.as_secs_f64()),
+            "decodeSeconds": output.timings.as_ref().map(|t| t.decode.as_secs_f64()),
+            "proposer": output.decode.as_ref().map(|d| d.proposer.label()),
+            "proposedTokens": output.decode.as_ref().map(|d| d.proposed_tokens),
+            "acceptedTokens": output.decode.as_ref().map(|d| d.accepted_tokens),
+            "speculativeDemotedAt": output.decode.as_ref().and_then(|d| d.speculative_demoted_at),
         }),
     );
     Ok((output, record.block().clone()))

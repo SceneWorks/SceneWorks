@@ -405,6 +405,30 @@ fn the_refine_request_carries_the_job_kv_policy() {
     }
 }
 
+/// Both utility models with an MTP head ask for `auto` on every refine task; an unset option is
+/// plain decoding, which made a "Prompt from image" on the 27B outlive the UI's deadline.
+#[test]
+fn the_models_with_an_mtp_head_ask_for_speculative_auto() {
+    use gen_core::core_llm::Speculative;
+
+    for model in [
+        sceneworks_core::dataset_batch_describe::QWEN38_27B_DESCRIBER_REPO,
+        sceneworks_core::loop_utility::MODEL_REPO,
+    ] {
+        assert_eq!(
+            refine_speculation(model),
+            Some(Speculative::Auto),
+            "{model}"
+        );
+    }
+    for model in [
+        sceneworks_core::dataset_batch_describe::VISION_CAPTIONER_REPO,
+        "TheDrummer/Anubis-Mini-8B-v1",
+    ] {
+        assert_eq!(refine_speculation(model), None, "{model}");
+    }
+}
+
 #[test]
 fn empty_length_result_preserves_reasoning_usage_and_actionable_failure() {
     use gen_core::core_llm::{FinishReason, Usage};
