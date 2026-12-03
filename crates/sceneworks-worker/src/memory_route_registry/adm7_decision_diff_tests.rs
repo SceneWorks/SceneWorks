@@ -2979,8 +2979,12 @@ fn adm7_candle_evaluate_shared_image_dispatch_decision_diff_across_routes_tiers_
     let mut mutation_catches = 0_usize;
 
     // 1. Direct production `evaluate_shared_image_dispatch` path (weights-free contract resolution
-    //    from live runtime registry -> declared load-shape/request-strategy -> ladder selection).
+    //    from live runtime registry -> declared load-shape/request-strategy -> ladder selection),
+    //    compared apples-to-apples against the SGA-derived DeferredMaterialization contract on the
+    //    same `derived_spec` so both arms consult the exact same packaged Deferred anchors.
     let z_manifest = models_by_id["z_image_turbo"];
+    let z_sga_route = sga_route_for(MemoryRouteBackend::Candle, "z_image_turbo")
+        .expect("missing SGA Candle route z_image_turbo");
     let reserve_for = |free_gb: f64| {
         ladder_reserve_gb(VramBudget {
             free_gb,
@@ -2988,18 +2992,16 @@ fn adm7_candle_evaluate_shared_image_dispatch_decision_diff_across_routes_tiers_
         })
     };
     for tier_key in ["q4", "q8", "bf16"] {
-        let Some(weight_gb) = manifest_tier_weights_bytes(z_manifest, "candle", tier_key)
-            .map(|b| b as f64 / GIB as f64)
-        else {
+        let Some(weight_bytes) = manifest_tier_weights_bytes(z_manifest, "candle", tier_key) else {
             continue;
         };
-        // Use an unoptimized resident peak above the real measured Candle BTR anchors (~11.7–16.5
-        // GiB + margin) so Eager legacy admission is strictly higher than measured Deferred BTR.
+        let weight_gb = weight_bytes as f64 / GIB as f64;
+        // Unoptimized resident peak strictly above the real measured Candle BTR anchors
+        // (~11.7–16.5 GiB + margin) so dropping optimized rungs triggers a discriminating refusal.
         let resident_gb = weight_gb.max(24.0) + 6.0;
         // Candle Z-Image loads pre-quantized tier snapshots with `spec.quantize = None` (on-the-fly
         // quantization is refused by `candle-gen-z-image::memory_strategy::ordinary_streamable`).
         let base_spec = spec_for_tier_key("bf16", LoadShape::EagerMaterialization, "z_image_turbo");
-        let legacy_spec = base_spec.clone();
         let derived_spec = evaluate_declared_candle_load_shape(
             "z_image_turbo",
             Some(tier_key),
@@ -3013,6 +3015,17 @@ fn adm7_candle_evaluate_shared_image_dispatch_decision_diff_across_routes_tiers_
             LoadShapeDeclarationResult::Applied,
             "z_image_turbo/{tier_key} must apply DeferredMaterialization"
         );
+        let sga_deferred_contract = hydrate_contract_facts(
+            sga_derived_contract(
+                z_sga_route,
+                MemoryBackend::Candle,
+                LoadShape::DeferredMaterialization,
+            )
+            .expect("SGA Candle z_image_turbo Deferred contract"),
+            weight_bytes.max(6 * GIB),
+            1,
+            5,
+        );
 
         for (width, height) in geometries {
             let geom = MemoryGeometry {
@@ -3022,6 +3035,44 @@ fn adm7_candle_evaluate_shared_image_dispatch_decision_diff_across_routes_tiers_
                 frames: 1,
                 reference_count: 0,
             };
+            let run_sga_baseline =
+                |contract: MemoryProviderContract, free_bytes: u64, peak_gb: f64| {
+                    let free_gb = free_bytes as f64 / GIB as f64;
+                    evaluate_shared_image_inner_priced_with_resources(
+                        "z_image_turbo",
+                        "z_image_turbo",
+                        &derived_spec,
+                        true,
+                        z_manifest,
+                        tier_key,
+                        "text_to_image",
+                        None,
+                        None,
+                        geom,
+                        false,
+                        false,
+                        false,
+                        false,
+                        Some(VramBudget {
+                            free_gb,
+                            total_gb: 128.0,
+                        }),
+                        reserve_for(free_gb),
+                        Some(peak_gb),
+                        0,
+                        MemoryCacheState::Cold,
+                        None,
+                        Some(contract),
+                        None,
+                        None,
+                        None,
+                        None,
+                        0,
+                        0,
+                        None,
+                    )
+                    .expect("evaluate_shared_image_inner_priced_with_resources must not fail")
+                };
             let run_dispatch = |spec: &LoadSpec, free_bytes: u64, peak_gb: f64| {
                 let free_gb = free_bytes as f64 / GIB as f64;
                 evaluate_shared_image_dispatch(
@@ -3054,27 +3105,27 @@ fn adm7_candle_evaluate_shared_image_dispatch_decision_diff_across_routes_tiers_
                 )
                 .expect("evaluate_shared_image_dispatch must not fail")
             };
-            let legacy_threshold = find_exact_budget_threshold(GIB, 96 * GIB, |bytes| {
-                run_dispatch(&legacy_spec, bytes, resident_gb).is_some()
+            let baseline_threshold = find_exact_budget_threshold(GIB, 96 * GIB, |bytes| {
+                run_sga_baseline(sga_deferred_contract.clone(), bytes, resident_gb).is_some()
             });
             let derived_threshold = find_exact_budget_threshold(GIB, 96 * GIB, |bytes| {
                 run_dispatch(&derived_spec, bytes, resident_gb).is_some()
             });
             assert!(
-                derived_threshold <= legacy_threshold,
+                derived_threshold <= baseline_threshold,
                 "z_image_turbo/{tier_key}/{width}x{height} dispatch threshold regressed: \
-                 {derived_threshold} > {legacy_threshold}"
+                 {derived_threshold} > {baseline_threshold}"
             );
-            let mid = derived_threshold + (legacy_threshold - derived_threshold) / 2;
+            let mid = derived_threshold + (baseline_threshold - derived_threshold) / 2;
             for (label, bytes) in [
-                ("above_peak", legacy_threshold + 4 * GIB),
-                ("legacy_exact", legacy_threshold),
+                ("above_peak", baseline_threshold + 4 * GIB),
+                ("baseline_exact", baseline_threshold),
                 ("ladder_transition", mid),
                 ("derived_exact", derived_threshold),
                 ("one_byte_under", derived_threshold - 1),
             ] {
                 dispatch_cells += 1;
-                let pre = run_dispatch(&legacy_spec, bytes, resident_gb);
+                let pre = run_sga_baseline(sga_deferred_contract.clone(), bytes, resident_gb);
                 let post = run_dispatch(&derived_spec, bytes, resident_gb);
                 if pre.is_some() && post.is_none() {
                     newly_refused.push(format!(
@@ -3088,12 +3139,17 @@ fn adm7_candle_evaluate_shared_image_dispatch_decision_diff_across_routes_tiers_
                 }
             }
             if (width, height) == (1024, 1024) {
-                let caught = (derived_threshold < legacy_threshold
-                    && run_dispatch(&legacy_spec, derived_threshold, resident_gb).is_none())
+                let mut dropped = sga_deferred_contract.clone();
+                for cap in &mut dropped.strategies {
+                    if cap.strategy.is_optimized() {
+                        cap.support = MemoryStrategySupport::Missing;
+                    }
+                }
+                let caught = run_sga_baseline(dropped, derived_threshold, resident_gb).is_none()
                     || run_dispatch(&derived_spec, derived_threshold, resident_gb + 4.0).is_none();
                 assert!(
                     caught,
-                    "dispatch mutation check ({tier_key}): dropping BTR or inflating peak must trigger refusal"
+                    "dispatch mutation check ({tier_key}): dropping optimized rungs or inflating peak must trigger refusal"
                 );
                 mutation_catches += 1;
             }
