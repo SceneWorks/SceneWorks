@@ -1251,6 +1251,7 @@ enum ShutdownSource {
     /// Ctrl-C (SIGINT on unix, the console control handler on Windows).
     CtrlC,
     /// SIGTERM (unix).
+    #[cfg_attr(not(unix), allow(dead_code))]
     Terminate,
     /// A supervised Windows child's stdin reached EOF: its parent closed (or never held) the pipe.
     #[cfg_attr(unix, allow(dead_code))]
