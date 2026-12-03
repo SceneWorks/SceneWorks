@@ -161,8 +161,12 @@ where
     // The loader owns the refine-specific error-context wrapping; evict-before-load happens in the
     // generic `CacheThread::with_model` before this runs (see `REFINE_EVICT_BEFORE_LOAD`).
     let load = move || {
-        crate::inference_runtime::load_for_model_with(&spec, &reqs)
-            .map_err(|error| WorkerError::Engine(format!("{load_error_context}: {error}")))
+        crate::inference_runtime::load_for_model_with(&spec, &reqs).map_err(|error| match error {
+            gen_core::core_llm::Error::Canceled => {
+                WorkerError::Canceled(format!("{load_error_context}: {error}"))
+            }
+            other => WorkerError::Engine(format!("{load_error_context}: {other}")),
+        })
     };
     // Adapt the user's `&dyn TextLlm` run closure to the generic cache's resident `Box<dyn TextLlm>`.
     // The `&Box<_>` param is inherent to the seam (the cache stores the boxed trait object), so

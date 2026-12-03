@@ -38,10 +38,9 @@ pub(crate) const CANCEL_JOIN_ABANDON: std::time::Duration = std::time::Duration:
 /// [`Self::into_handle`] to reclaim the raw handle and `.await` it normally — the guard is then
 /// inert (its `Drop` is a no-op), so a clean completion never aborts anything.
 ///
-/// A cooperative cancel flag the guard can trip on drop. Implemented for BOTH cancel-flag types the
-/// worker threads through its blocking tasks — `gen_core::CancelFlag` (image/video/training/analysis)
-/// and `gen_core::core_llm::CancelFlag` (prompt-refine LLM), which are distinct types with the same
-/// `cancel()` surface — so one guard covers every streaming consumer regardless of which flag it holds.
+/// A cooperative cancel flag the guard can trip on drop. `gen_core::CancelFlag` and
+/// `gen_core::core_llm::CancelFlag` are the same unified type, so one trait impl covers every
+/// streaming consumer (image/video/training/analysis/LLM) without duplicate wrappers.
 #[cfg_attr(not(native_lane), allow(dead_code))]
 pub(crate) trait CancelHandle {
     fn cancel(&self);
@@ -50,17 +49,6 @@ pub(crate) trait CancelHandle {
 impl CancelHandle for gen_core::CancelFlag {
     fn cancel(&self) {
         gen_core::CancelFlag::cancel(self)
-    }
-}
-
-// `gen_core::core_llm::CancelFlag` is a DIFFERENT type from `gen_core::CancelFlag` (the LLM stack's
-// own flag, re-exported through core_llm); it exposes the same `cancel()`. Implemented separately so
-// the prompt-refine consumer can use the same guard. On the plain-Linux parity build core_llm may
-// not link, but the guard is unused there anyway; guard the impl behind the same gate as the callers.
-#[cfg(native_lane)]
-impl CancelHandle for gen_core::core_llm::CancelFlag {
-    fn cancel(&self) {
-        gen_core::core_llm::CancelFlag::cancel(self)
     }
 }
 

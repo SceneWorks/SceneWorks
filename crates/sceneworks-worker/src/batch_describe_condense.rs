@@ -507,7 +507,7 @@ pub(crate) async fn condense_fields(
         if let Some(fatal) = crate::process_fault(&reply) {
             return Err(fatal);
         }
-        if was_canceled {
+        if was_canceled || matches!(&reply, Err(WorkerError::Canceled(_))) {
             return Ok(None);
         }
         let reply = match reply? {

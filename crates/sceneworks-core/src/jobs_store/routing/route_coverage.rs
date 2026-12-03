@@ -1695,4 +1695,156 @@ mod tests {
     fn unowned_job_fails_closed() {
         assert!(lifecycle(JobType::Unknown("new-job".into())).is_err());
     }
+
+    #[test]
+    fn eng14_audio_routes_and_ios_surface_reconcile_across_sga_and_product() {
+        const EXPECTED_AUDIO_RUNNER_ROUTES: [&str; 10] = [
+            "acestep_v15_turbo",
+            "mmaudio_large_44k",
+            "mmaudio_small_16k",
+            "moss_sfx_v2",
+            "stable_audio_3_medium",
+            "stable_audio_3_medium_base",
+            "stable_audio_3_small_music",
+            "stable_audio_3_small_music_base",
+            "stable_audio_3_small_sfx",
+            "stable_audio_3_small_sfx_base",
+        ];
+        const EXPECTED_AUDIO_AR_ROUTES: [&str; 11] = [
+            "chatterbox_tts",
+            "kokoro_82m",
+            "moss_tts_realtime",
+            "moss_ttsd_v05",
+            "yue2",
+            "yue_en_cot",
+            "yue_en_icl",
+            "yue_jp_kr_cot",
+            "yue_jp_kr_icl",
+            "yue_zh_cot",
+            "yue_zh_icl",
+        ];
+
+        for export in [
+            crate::sga_capabilities::macos_mlx(),
+            crate::sga_capabilities::candle_cuda(),
+            crate::sga_capabilities::candle_cpu(),
+        ] {
+            assert_eq!(export.audio_routes.len(), 21, "{}", export.feature_set);
+            assert_eq!(
+                export.audio_chain_candidate_route_ids(),
+                EXPECTED_AUDIO_RUNNER_ROUTES,
+                "{}: runner-backed diffusion/flow audio routes",
+                export.feature_set
+            );
+            assert_eq!(
+                export.non_diffusion_audio_route_ids(),
+                EXPECTED_AUDIO_AR_ROUTES,
+                "{}: non-diffusion/AR audio routes",
+                export.feature_set
+            );
+
+            for id in EXPECTED_AUDIO_RUNNER_ROUTES {
+                let route = &export.audio_routes[id];
+                assert!(route.memory.has_render_plan, "{}/{id}", export.feature_set);
+                assert_eq!(
+                    route.memory.render_plan_scope.as_deref(),
+                    Some("single_and_multi_pass"),
+                    "{}/{id}",
+                    export.feature_set
+                );
+                assert!(
+                    !route.solvers.is_empty(),
+                    "{}/{id} solvers",
+                    export.feature_set
+                );
+                assert!(
+                    route.features.iter().all(|feature| feature
+                        .reasons
+                        .iter()
+                        .all(|reason| reason.code != "missing_render_plan")),
+                    "{}/{id} must not report stale missing_render_plan",
+                    export.feature_set
+                );
+                if id.starts_with("stable_audio_3_") {
+                    assert!(
+                        !route.adapters.supports_per_phase,
+                        "{}/{id} supports_per_phase must stay false",
+                        export.feature_set
+                    );
+                }
+            }
+
+            let yue2 = &export.audio_routes["yue2"];
+            assert!(!yue2.memory.has_render_plan);
+            assert!(yue2.memory.has_memory_contract);
+            assert!(yue2.memory.has_memory_fixture);
+            assert!(yue2.memory.supports_sequential_offload);
+            assert_eq!(
+                yue2.memory.request_memory_strategies,
+                ["staged_residency", "bounded_decode", "bounded_attention"]
+            );
+            assert_eq!(yue2.memory.residency_phases.len(), 2);
+        }
+
+        // Reconcile every exported audio route against product/registry/dispatch coverage.
+        let report = generation_route_coverage().unwrap();
+        assert!(report.missing.is_empty(), "{:#?}", report.missing);
+        let audio_job = report
+            .jobs
+            .iter()
+            .find(|job| job.job_type == "audio_generate")
+            .expect("audio_generate lifecycle");
+        assert_eq!(audio_job.owner, "ENG-14/APP-6");
+        assert_eq!(audio_job.advertised_by, vec!["macos", "cuda"]);
+
+        let registry_audio_ids: BTreeSet<&str> = report
+            .registries
+            .iter()
+            .filter(|entry| entry.surface == "audio_generator_ids")
+            .map(|entry| entry.provider.as_str())
+            .collect();
+        for id in EXPECTED_AUDIO_RUNNER_ROUTES
+            .into_iter()
+            .chain(EXPECTED_AUDIO_AR_ROUTES)
+        {
+            assert!(
+                registry_audio_ids.contains(id),
+                "audio route {id} missing from reconciled audio_generator_ids"
+            );
+            if id.starts_with("stable_audio_3_") {
+                assert!(
+                    crate::registry::builtin_model_spec(id).is_none(),
+                    "engine-only route {id} unexpectedly in product specs"
+                );
+            } else {
+                let spec = crate::registry::builtin_model_spec(id)
+                    .unwrap_or_else(|| panic!("missing builtin_model_spec for audio route {id}"));
+                let candle_provider = spec.provider_routes["candle"]
+                    .iter()
+                    .find(|provider| provider.kind == "audio_generator" && provider.id == id)
+                    .unwrap_or_else(|| {
+                        panic!("missing candle audio_generator provider route for {id}")
+                    });
+                let candle_route = candle_provider.generator.as_ref().unwrap_or_else(|| {
+                    panic!("missing compiled generator descriptor for audio route {id}")
+                });
+                assert_eq!(
+                    candle_route.samplers,
+                    crate::sga_capabilities::candle_cuda().audio_routes[id].solvers,
+                    "product spec samplers for {id} must match sga.capabilities/2"
+                );
+            }
+        }
+
+        // XL-3: iOS bundles keep zero audio routes and identical LLM surface across both profiles.
+        let ios_media = crate::sga_capabilities::ios_media();
+        let ios_llm_only = crate::sga_capabilities::ios_llm_only();
+        assert!(ios_media.audio_routes.is_empty());
+        assert!(ios_llm_only.audio_routes.is_empty());
+        assert!(!ios_media.llm_models.is_empty());
+        assert_eq!(
+            ios_media.llm_models.keys().collect::<Vec<_>>(),
+            ios_llm_only.llm_models.keys().collect::<Vec<_>>()
+        );
+    }
 }

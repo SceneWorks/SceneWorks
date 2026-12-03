@@ -1306,7 +1306,8 @@ impl BatchDescriber for VisionCaptionerDescriber {
         cancel: CancelFlag,
     ) -> DescribeFuture {
         use gen_core::core_llm::StreamEvent;
-        let (spec, requirements) = self.load_key();
+        let (mut spec, requirements) = self.load_key();
+        spec.cancel = Some(cancel.clone());
         let system = prompt.system();
         let user = prompt.user();
         let exclusions = prompt.exclusions.clone();
@@ -1406,7 +1407,8 @@ impl BatchDescriber for VisionCaptionerDescriber {
         exclusions: Vec<sceneworks_core::options::prompt_content::PromptExclusion>,
     ) -> CondenseFuture {
         use gen_core::core_llm::{FinishReason, StreamEvent};
-        let (spec, requirements) = self.load_key();
+        let (mut spec, requirements) = self.load_key();
+        spec.cancel = Some(cancel.clone());
         let job_id = self.job_id.clone();
         let kv_compression = crate::llm_kv_cache::worker_default_policy();
         let name = self.model.display_name();
@@ -1554,12 +1556,6 @@ fn joycaption_thread(
             return;
         };
         let rgb = call.image.to_rgb8();
-        // The job's cancel is a `core_llm::CancelFlag`; the captioner polls its own gen-core flag.
-        // Bridge them before the call and on every progress event the captioner emits.
-        let caption_cancel = gen_core::CancelFlag::new();
-        if call.cancel.is_cancelled() {
-            caption_cancel.cancel();
-        }
         let request = CaptionRequest {
             image: Image {
                 width: rgb.width(),
@@ -1579,16 +1575,13 @@ fn joycaption_thread(
                 max_new_tokens: JOYCAPTION_MAX_NEW_TOKENS,
                 ..CaptionSampling::default()
             },
-            cancel: caption_cancel.clone(),
+            cancel: call.cancel,
             ..Default::default()
         };
         // sc-24029: bound MLX's process-global freed-buffer cache across the decode.
         let mut cache_bound = crate::mlx_decode_cache::DecodeCacheBound::mlx();
         let mut on_progress = |_: Progress| {
             cache_bound.note_event();
-            if call.cancel.is_cancelled() {
-                caption_cancel.cancel();
-            }
         };
         let reply = match model.caption(&request, &mut on_progress) {
             Ok(output) => Ok(output.text),
@@ -2476,7 +2469,7 @@ async fn describe_with_retries(
         if let Some(fatal) = crate::process_fault(&reply) {
             return Err(fatal);
         }
-        if was_canceled {
+        if was_canceled || matches!(&reply, Err(WorkerError::Canceled(_))) {
             return Ok(None);
         }
         let raw = match reply? {
