@@ -1,5 +1,5 @@
 {
-  "_comment": "Current source inventory re-scanned for the combined cache/H3 update: 815 provenance candidates and 146 production-Rust crate prefixes. This combines the reviewed shared runtime-weight cache fix with the H3-only duration extension through 481 frames. The H3 delta changes temporal geometry, request validation, memory bounds, tests and comments; it introduces no new third-party material, include sites, dependency or crate classification. Existing runtime-cache, Iris, MOSS and FLUX.3 source classifications remain as reviewed on main. Unclassified source areas remain open items reported by check-license-coverage.",
+  "_comment": "Current source inventory re-scanned at inference pin 89c06f33: 716 provenance candidates and 141 production-Rust crate prefixes. This bump integrates SW-F346 ENG-14 audio + LLM adoption (unified CancelFlag, TextLoadSpec source pins, and audio/LLM contract alignment). Existing source classifications remain as reviewed on main; unclassified source areas remain open items reported by check-license-coverage.",
   "inferenceRevision": "89c06f33a51d72ae7104db7cf2eacd80273e93a4",
   "auditDigest": "02c7acb2492037809c5a0045ba6a52b2a29d2b8133d440f04cee58c247f023a0",
   "artifacts": [

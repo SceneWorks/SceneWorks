@@ -1298,6 +1298,137 @@ pub(crate) fn condense_request(
 }
 
 #[cfg(native_lane)]
+fn map_text_generation_error(error: gen_core::core_llm::Error, cancel: &CancelFlag) -> WorkerError {
+    if matches!(error, gen_core::core_llm::Error::Canceled) || cancel.is_cancelled() {
+        WorkerError::Canceled(CANCEL_MESSAGE.to_owned())
+    } else {
+        WorkerError::Engine(error.to_string())
+    }
+}
+
+#[cfg(native_lane)]
+fn map_checked_generation_result<T, U>(
+    name: &str,
+    result: WorkerResult<T>,
+    map_ok: impl FnOnce(T) -> U,
+) -> WorkerResult<Result<U, String>> {
+    match result {
+        Ok(value) => Ok(Ok(map_ok(value))),
+        Err(WorkerError::Canceled(message)) => Err(WorkerError::Canceled(message)),
+        Err(error) => Ok(Err(format!("{name} generation failed: {error}"))),
+    }
+}
+
+#[cfg(native_lane)]
+struct VisionGenerationTelemetry<'a> {
+    job_id: &'a str,
+    phase: &'a str,
+    decode_phase: crate::qwen38_block_draft::DecodePhase,
+    tally: &'a crate::qwen38_block_draft::SharedDecodeTally,
+    block_draft: Option<&'a crate::qwen38_block_draft::BlockDraftChoice>,
+}
+
+#[cfg(native_lane)]
+fn run_vision_text_generation<F: FnMut()>(
+    model: &dyn gen_core::core_llm::TextLlm,
+    request: &gen_core::core_llm::TextLlmRequest,
+    telemetry: &VisionGenerationTelemetry<'_>,
+    cache_bound: &mut crate::mlx_decode_cache::DecodeCacheBound<F>,
+) -> WorkerResult<gen_core::core_llm::TextLlmOutput> {
+    use gen_core::core_llm::StreamEvent;
+    let generation = crate::load_progress::generate_text(model, request, &mut |event| {
+        if matches!(event, StreamEvent::Token { .. }) {
+            cache_bound.note_event();
+        }
+    });
+    crate::llm_kv_cache::KvCacheRecord::of(
+        crate::llm_kv_cache::NATIVE_LLM_ENGINE,
+        request.kv_compression,
+        &generation,
+        |output| output.kv_cache.as_ref(),
+    )
+    .emit(telemetry.job_id);
+    if let Ok(output) = &generation {
+        emit_generation_stats(telemetry.job_id, telemetry.phase, output);
+        note_decode(
+            telemetry.tally,
+            telemetry.decode_phase,
+            model,
+            output,
+            telemetry.block_draft,
+        );
+    }
+    generation.map_err(|error| map_text_generation_error(error, &request.cancel))
+}
+
+#[cfg(native_lane)]
+#[allow(clippy::too_many_arguments)]
+pub(crate) fn run_vision_describe_on_model(
+    model: &dyn gen_core::core_llm::TextLlm,
+    name: &str,
+    job_id: &str,
+    request: &mut gen_core::core_llm::TextLlmRequest,
+    exclusions: &[sceneworks_core::options::prompt_content::PromptExclusion],
+    review_pose: bool,
+    tally: &crate::qwen38_block_draft::SharedDecodeTally,
+    block_draft: Option<&crate::qwen38_block_draft::BlockDraftChoice>,
+) -> WorkerResult<Result<String, String>> {
+    // sc-24029: bound MLX's process-global freed-buffer cache across the decode.
+    let mut cache_bound = crate::mlx_decode_cache::DecodeCacheBound::mlx();
+    let telemetry = VisionGenerationTelemetry {
+        job_id,
+        phase: "describe",
+        decode_phase: crate::qwen38_block_draft::DecodePhase::Describe,
+        tally,
+        block_draft,
+    };
+    let checked = crate::prompt_content_guard::generate_checked(
+        request,
+        exclusions,
+        job_id,
+        review_pose,
+        |request| run_vision_text_generation(model, request, &telemetry, &mut cache_bound),
+    );
+    map_checked_generation_result(name, checked, |output| output.text)
+}
+
+#[cfg(native_lane)]
+#[allow(clippy::too_many_arguments)]
+pub(crate) fn run_vision_condense_on_model(
+    model: &dyn gen_core::core_llm::TextLlm,
+    name: &str,
+    job_id: &str,
+    request: &mut gen_core::core_llm::TextLlmRequest,
+    exclusions: &[sceneworks_core::options::prompt_content::PromptExclusion],
+    source: &str,
+    tally: &crate::qwen38_block_draft::SharedDecodeTally,
+    block_draft: Option<&crate::qwen38_block_draft::BlockDraftChoice>,
+) -> WorkerResult<Result<CondenseReply, String>> {
+    use gen_core::core_llm::FinishReason;
+    let mut cache_bound = crate::mlx_decode_cache::DecodeCacheBound::mlx();
+    let telemetry = VisionGenerationTelemetry {
+        job_id,
+        phase: "condense",
+        decode_phase: crate::qwen38_block_draft::DecodePhase::Condense,
+        tally,
+        block_draft,
+    };
+    let generation = crate::prompt_content_guard::generate_checked_with_source(
+        request,
+        exclusions,
+        job_id,
+        false,
+        Some(source),
+        |request| run_vision_text_generation(model, request, &telemetry, &mut cache_bound),
+    );
+    map_checked_generation_result(name, generation, |output| CondenseReply {
+        generated_tokens: output.usage.generated_tokens as usize,
+        cut_off: output.finish_reason == Some(FinishReason::Length),
+        text: output.text,
+    })
+}
+
+#[cfg(native_lane)]
 impl BatchDescriber for VisionCaptionerDescriber {
     fn describe(
         &self,
@@ -1305,7 +1436,6 @@ impl BatchDescriber for VisionCaptionerDescriber {
         prompt: &DescribePrompt,
         cancel: CancelFlag,
     ) -> DescribeFuture {
-        use gen_core::core_llm::StreamEvent;
         let (mut spec, requirements) = self.load_key();
         spec.cancel = Some(cancel.clone());
         let system = prompt.system();
@@ -1340,43 +1470,16 @@ impl BatchDescriber for VisionCaptionerDescriber {
                     cancel,
                     kv_compression,
                 );
-                // sc-24029: bound MLX's process-global freed-buffer cache across the decode.
-                let mut cache_bound = crate::mlx_decode_cache::DecodeCacheBound::mlx();
-                let checked = crate::prompt_content_guard::generate_checked(
+                run_vision_describe_on_model(
+                    model,
+                    name,
+                    &job_id,
                     &mut request,
                     &exclusions,
-                    &job_id,
                     review_pose,
-                    |request| {
-                        let generation =
-                            crate::load_progress::generate_text(model, request, &mut |event| {
-                                if matches!(event, StreamEvent::Token { .. }) {
-                                    cache_bound.note_event();
-                                }
-                            });
-                        crate::llm_kv_cache::KvCacheRecord::of(
-                            crate::llm_kv_cache::NATIVE_LLM_ENGINE,
-                            request.kv_compression,
-                            &generation,
-                            |output| output.kv_cache.as_ref(),
-                        )
-                        .emit(&job_id);
-                        if let Ok(output) = &generation {
-                            emit_generation_stats(&job_id, "describe", output);
-                            note_decode(
-                                &tally,
-                                crate::qwen38_block_draft::DecodePhase::Describe,
-                                model,
-                                output,
-                                block_draft.as_ref(),
-                            );
-                        }
-                        generation.map_err(|error| WorkerError::Engine(error.to_string()))
-                    },
-                );
-                Ok(checked
-                    .map(|output| output.text)
-                    .map_err(|error| format!("{name} generation failed: {error}")))
+                    &tally,
+                    block_draft.as_ref(),
+                )
             },
         ))
     }
@@ -1406,7 +1509,6 @@ impl BatchDescriber for VisionCaptionerDescriber {
         cancel: CancelFlag,
         exclusions: Vec<sceneworks_core::options::prompt_content::PromptExclusion>,
     ) -> CondenseFuture {
-        use gen_core::core_llm::{FinishReason, StreamEvent};
         let (mut spec, requirements) = self.load_key();
         spec.cancel = Some(cancel.clone());
         let job_id = self.job_id.clone();
@@ -1422,47 +1524,16 @@ impl BatchDescriber for VisionCaptionerDescriber {
             move |model| -> WorkerResult<Result<CondenseReply, String>> {
                 let mut request =
                     condense_request(product_speculative, system, user, cancel, kv_compression);
-                let mut cache_bound = crate::mlx_decode_cache::DecodeCacheBound::mlx();
-                let generation = crate::prompt_content_guard::generate_checked_with_source(
+                run_vision_condense_on_model(
+                    model,
+                    name,
+                    &job_id,
                     &mut request,
                     &exclusions,
-                    &job_id,
-                    false,
-                    Some(&source),
-                    |request| {
-                        let generation =
-                            crate::load_progress::generate_text(model, request, &mut |event| {
-                                if matches!(event, StreamEvent::Token { .. }) {
-                                    cache_bound.note_event();
-                                }
-                            });
-                        crate::llm_kv_cache::KvCacheRecord::of(
-                            crate::llm_kv_cache::NATIVE_LLM_ENGINE,
-                            request.kv_compression,
-                            &generation,
-                            |output| output.kv_cache.as_ref(),
-                        )
-                        .emit(&job_id);
-                        if let Ok(output) = &generation {
-                            emit_generation_stats(&job_id, "condense", output);
-                            note_decode(
-                                &tally,
-                                crate::qwen38_block_draft::DecodePhase::Condense,
-                                model,
-                                output,
-                                block_draft.as_ref(),
-                            );
-                        }
-                        generation.map_err(|error| WorkerError::Engine(error.to_string()))
-                    },
-                );
-                Ok(generation
-                    .map(|output| CondenseReply {
-                        generated_tokens: output.usage.generated_tokens as usize,
-                        cut_off: output.finish_reason == Some(FinishReason::Length),
-                        text: output.text,
-                    })
-                    .map_err(|error| format!("{name} generation failed: {error}")))
+                    &source,
+                    &tally,
+                    block_draft.as_ref(),
+                )
             },
         ))
     }

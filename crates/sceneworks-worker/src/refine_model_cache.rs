@@ -22,7 +22,9 @@ use std::sync::{mpsc, OnceLock};
 use std::thread;
 use std::time::Duration;
 
-use gen_core::core_llm::{Constraint, LoadSpec, ModelRequirements, Quantize, TextLlm};
+use gen_core::core_llm::{
+    Constraint, LlmAdapterSpec, LoadSpec, ModelRequirements, Quantize, TextLlm, WeightsSource,
+};
 
 use crate::cache_thread::{self, CacheJob, CacheThread, Fingerprint, SeamMessages};
 use crate::{WorkerError, WorkerResult};
@@ -59,24 +61,34 @@ static REFINE_WORKER: OnceLock<mpsc::Sender<RefineJob>> = OnceLock::new();
 pub(crate) struct RefineModelCacheKey {
     source: PathBuf,
     fingerprint: Fingerprint,
+    weights_source: Option<WeightsSource>,
+    projector_source: Option<(String, Fingerprint)>,
     quantize: Option<Quantize>,
     /// The block draft the load names and its precision (SW-7204): a model loaded without the
     /// draft is not the model a load naming it asks for.
     draft_source: Option<String>,
     draft_quantize: Option<Quantize>,
     mtp_head: Option<(String, Fingerprint)>,
+    adapter: Option<(LlmAdapterSpec, Fingerprint)>,
     vision: bool,
     video: bool,
+    audio: bool,
+    lora_adapter: bool,
     constraints: Vec<Constraint>,
 }
 
 impl RefineModelCacheKey {
     pub(crate) fn new(spec: &LoadSpec, reqs: &ModelRequirements) -> Self {
-        let source = PathBuf::from(&spec.source);
+        let source = spec.source_path().to_path_buf();
         let fingerprint = Fingerprint::of(&source);
         Self {
             source,
             fingerprint,
+            weights_source: spec.weights_source.clone(),
+            projector_source: spec
+                .projector_source
+                .as_ref()
+                .map(|source| (source.clone(), Fingerprint::of(Path::new(source)))),
             quantize: spec.quantize,
             draft_source: spec.draft_source.clone(),
             draft_quantize: spec.draft_quantize,
@@ -84,8 +96,14 @@ impl RefineModelCacheKey {
                 .mtp_head_source
                 .as_ref()
                 .map(|source| (source.clone(), Fingerprint::of(Path::new(source)))),
+            adapter: spec
+                .adapter
+                .as_ref()
+                .map(|adapter| (adapter.clone(), Fingerprint::of(Path::new(&adapter.source)))),
             vision: reqs.vision,
             video: reqs.video,
+            audio: reqs.audio,
+            lora_adapter: reqs.lora_adapter,
             constraints: reqs.constraints.clone(),
         }
     }
@@ -138,6 +156,25 @@ const REFINE_SEAM_MESSAGES: SeamMessages = SeamMessages {
     worker_dropped: "Refine model cache worker dropped the job result",
 };
 
+fn map_llm_load_error(load_error_context: &str, error: gen_core::core_llm::Error) -> WorkerError {
+    match error {
+        gen_core::core_llm::Error::Canceled => {
+            WorkerError::Canceled(format!("{load_error_context}: {error}"))
+        }
+        other => WorkerError::Engine(format!("{load_error_context}: {other}")),
+    }
+}
+
+fn validate_refiner_spec(spec: &LoadSpec, load_error_context: &str) -> WorkerResult<()> {
+    spec.check_canceled()
+        .map_err(|error| map_llm_load_error(load_error_context, error))?;
+    crate::inference_runtime::refuse_unverified_portable_text_sources(spec)
+        .map_err(|error| map_llm_load_error(load_error_context, error))?;
+    spec.verify_source_pins()
+        .map_err(|error| map_llm_load_error(load_error_context, error))?;
+    Ok(())
+}
+
 /// Run `run` against the cached (or freshly loaded) refine model for `spec`/`reqs`. Mirrors
 /// [`crate::generator_cache::with_cached_generator`]: the model lives on the dedicated cache thread,
 /// `run` executes there (so it may hold a `!Send` reference to the model), and only the `R` result
@@ -156,24 +193,68 @@ pub(crate) async fn with_cached_refiner<R>(
 where
     R: Send + 'static,
 {
-    let key = RefineModelCacheKey::new(&spec, &reqs);
+    with_cached_refiner_on(
+        refine_worker(),
+        spec,
+        reqs,
+        load_error_context,
+        crate::inference_runtime::load_for_model_with,
+        run,
+    )
+    .await
+}
+
+async fn with_cached_refiner_on<R>(
+    worker: &mpsc::Sender<RefineJob>,
+    spec: LoadSpec,
+    reqs: ModelRequirements,
+    load_error_context: impl Into<String>,
+    load_model: impl FnOnce(&LoadSpec, &ModelRequirements) -> gen_core::core_llm::Result<Box<dyn TextLlm>>
+        + Send
+        + 'static,
+    run: impl FnOnce(&dyn TextLlm) -> WorkerResult<R> + Send + 'static,
+) -> WorkerResult<R>
+where
+    R: Send + 'static,
+{
     let load_error_context = load_error_context.into();
+    // Fail closed before queuing so pre-canceled, unverified portable, or mismatched-pin requests
+    // never wait behind queued work or touch a resident entry.
+    validate_refiner_spec(&spec, &load_error_context)?;
+    let key = RefineModelCacheKey::new(&spec, &reqs);
+    let prepare_spec = spec.clone();
+    let prepare_context = load_error_context.clone();
+    let run_spec = spec.clone();
+    let run_context = load_error_context.clone();
     // The loader owns the refine-specific error-context wrapping; evict-before-load happens in the
-    // generic `CacheThread::with_model` before this runs (see `REFINE_EVICT_BEFORE_LOAD`).
+    // generic `CacheThread::with_model_access_after_cold_admission` before this runs (see
+    // `REFINE_EVICT_BEFORE_LOAD`).
     let load = move || {
-        crate::inference_runtime::load_for_model_with(&spec, &reqs).map_err(|error| match error {
-            gen_core::core_llm::Error::Canceled => {
-                WorkerError::Canceled(format!("{load_error_context}: {error}"))
-            }
-            other => WorkerError::Engine(format!("{load_error_context}: {other}")),
-        })
+        load_model(&spec, &reqs).map_err(|error| map_llm_load_error(&load_error_context, error))
     };
     // Adapt the user's `&dyn TextLlm` run closure to the generic cache's resident `Box<dyn TextLlm>`.
     // The `&Box<_>` param is inherent to the seam (the cache stores the boxed trait object), so
     // silence the borrowed-box lint here rather than boxing/unboxing again.
     #[allow(clippy::borrowed_box)]
-    let run = move |model: &Box<dyn TextLlm>| run(&**model);
-    cache_thread::run_cached(refine_worker(), key, load, run, REFINE_SEAM_MESSAGES).await
+    let run = move |model: &Box<dyn TextLlm>, access: cache_thread::CacheAccess, ()| {
+        if access == cache_thread::CacheAccess::Cold {
+            validate_refiner_spec(&run_spec, &run_context)?;
+        }
+        run(&**model)
+    };
+    cache_thread::run_cached_with_access_after_cold_admission_prepared(
+        worker,
+        key,
+        // Re-validate on the cache thread before lookup/load so queue-time cancellation, portable
+        // scope changes, or seal tampering fail closed on warm hits too.
+        move || validate_refiner_spec(&prepare_spec, &prepare_context),
+        |_, _| Ok(false),
+        |_| Ok(()),
+        load,
+        run,
+        REFINE_SEAM_MESSAGES,
+    )
+    .await
 }
 
 /// Drop the resident refine model now and release its backend allocation (SW-7102). Returns
@@ -650,5 +731,332 @@ pub(crate) mod tests {
         let miss_key =
             RefineModelCacheKey::new(&spec("/models/other"), &ModelRequirements::default());
         assert_ne!(seeded_key, miss_key);
+    }
+
+    #[test]
+    fn cache_key_distinguishes_weights_source_projector_adapter_audio_and_lora() {
+        let base_spec = spec("/models/gemma");
+        let base_reqs = ModelRequirements::default();
+        let base = RefineModelCacheKey::new(&base_spec, &base_reqs);
+
+        let mut with_dir = base_spec.clone();
+        with_dir.weights_source = Some(WeightsSource::Dir(PathBuf::from("/models/gemma")));
+        let mut with_file = base_spec.clone();
+        with_file.weights_source = Some(WeightsSource::File(PathBuf::from("/models/gemma")));
+        assert_ne!(base, RefineModelCacheKey::new(&with_dir, &base_reqs));
+        assert_ne!(
+            RefineModelCacheKey::new(&with_dir, &base_reqs),
+            RefineModelCacheKey::new(&with_file, &base_reqs)
+        );
+        // Non-UTF-8 / empty-`source` `WeightsSource` derives its path and fingerprint from
+        // `weights_source` rather than collapsing onto an empty path.
+        let mut only_weights_source = spec("");
+        only_weights_source.weights_source =
+            Some(WeightsSource::Dir(PathBuf::from("/models/gemma")));
+        let mut other_weights_source = spec("");
+        other_weights_source.weights_source =
+            Some(WeightsSource::Dir(PathBuf::from("/models/other")));
+        assert_ne!(
+            RefineModelCacheKey::new(&only_weights_source, &base_reqs),
+            RefineModelCacheKey::new(&other_weights_source, &base_reqs)
+        );
+
+        let with_proj = base_spec.clone().with_projector("/models/mmproj.gguf");
+        let with_other_proj = base_spec.clone().with_projector("/models/mmproj-v2.gguf");
+        assert_ne!(base, RefineModelCacheKey::new(&with_proj, &base_reqs));
+        assert_ne!(
+            RefineModelCacheKey::new(&with_proj, &base_reqs),
+            RefineModelCacheKey::new(&with_other_proj, &base_reqs)
+        );
+
+        let with_adapter = base_spec.clone().with_adapter("/models/lora");
+        let with_digest_adapter = base_spec.clone().with_adapter_spec(
+            LlmAdapterSpec::from_source("/models/lora").with_expected_digest("abc"),
+        );
+        assert_ne!(base, RefineModelCacheKey::new(&with_adapter, &base_reqs));
+        assert_ne!(
+            RefineModelCacheKey::new(&with_adapter, &base_reqs),
+            RefineModelCacheKey::new(&with_digest_adapter, &base_reqs)
+        );
+
+        assert_ne!(
+            base,
+            RefineModelCacheKey::new(&base_spec, &ModelRequirements::default().with_audio())
+        );
+        assert_ne!(
+            base,
+            RefineModelCacheKey::new(
+                &base_spec,
+                &ModelRequirements::default().with_lora_adapter()
+            )
+        );
+    }
+
+    #[tokio::test]
+    async fn warm_cache_hit_enforces_portable_pins_source_seal_and_cancel() {
+        use gen_core::core_llm::{CancelFlag, SourceSeal};
+        use sceneworks_core::model_artifacts::local_preference::{
+            prefer_portable_snapshots, LocalArtifactOverlayEntry,
+        };
+        use std::sync::atomic::{AtomicUsize, Ordering};
+        use std::sync::Arc;
+
+        let dir = tempfile::tempdir().expect("tempdir");
+        let snapshot = dir.path().join(
+            "hub/models--eng14-test--refine-warm-boundary/snapshots/1111111111111111111111111111111111111111",
+        );
+        let verified_dir = snapshot.join("q8");
+        let unverified_dir = snapshot.join("q4");
+        let outside_dir = dir.path().join("outside");
+        std::fs::create_dir_all(&verified_dir).expect("create verified dir");
+        std::fs::create_dir_all(&unverified_dir).expect("create unverified dir");
+        std::fs::create_dir_all(&outside_dir).expect("create outside dir");
+        let verified_file = verified_dir.join("model.safetensors");
+        let unverified_file = unverified_dir.join("model.safetensors");
+        let outside_file = outside_dir.join("model.safetensors");
+        std::fs::write(&verified_file, b"verified-weights").expect("write verified");
+        std::fs::write(&unverified_file, b"unverified-weights").expect("write unverified");
+        std::fs::write(&outside_file, b"outside-weights").expect("write outside");
+
+        let (tx, rx) = mpsc::channel::<RefineJob>();
+        let worker = thread::spawn(move || run_refine_cache_worker(rx, None));
+        let reqs = ModelRequirements::default();
+        let loads = Arc::new(AtomicUsize::new(0));
+        let runs = Arc::new(AtomicUsize::new(0));
+
+        // 1. Cold-seed the unverified path BEFORE any portable scope is active so the exact cache
+        // key is resident when the portable overlay later forbids that path.
+        let unverified_spec = LoadSpec::from_weights_source(WeightsSource::File(unverified_file));
+        let cold_loads = Arc::clone(&loads);
+        let cold_runs = Arc::clone(&runs);
+        with_cached_refiner_on(
+            &tx,
+            unverified_spec.clone(),
+            reqs.clone(),
+            "warm test load",
+            move |_, _| {
+                cold_loads.fetch_add(1, Ordering::SeqCst);
+                Ok(Box::new(StubLlm))
+            },
+            move |_| {
+                cold_runs.fetch_add(1, Ordering::SeqCst);
+                Ok(())
+            },
+        )
+        .await
+        .expect("initial unverified non-portable cold load succeeds");
+        assert_eq!(loads.load(Ordering::SeqCst), 1);
+        assert_eq!(runs.load(Ordering::SeqCst), 1);
+
+        // Install a portable overlay covering only `q8/model.safetensors`. The previously cached
+        // `q4/model.safetensors` key is still resident, yet a warm hit must fail closed.
+        let _portable = prefer_portable_snapshots(vec![LocalArtifactOverlayEntry {
+            repository: "eng14-test/refine-warm-boundary".to_owned(),
+            revision: "1111111111111111111111111111111111111111".to_owned(),
+            snapshot_root: snapshot,
+            files: vec!["q8/model.safetensors".into()],
+        }])
+        .expect("install portable overlay");
+
+        let unverified_runs = Arc::clone(&runs);
+        let portable_err = with_cached_refiner_on(
+            &tx,
+            unverified_spec,
+            reqs.clone(),
+            "warm test load",
+            |_, _| panic!("unverified portable path must fail before load"),
+            move |_| {
+                unverified_runs.fetch_add(1, Ordering::SeqCst);
+                Ok(())
+            },
+        )
+        .await
+        .expect_err("resident unverified portable path must be rejected on warm hit");
+        assert!(
+            matches!(
+                portable_err,
+                WorkerError::Engine(ref msg)
+                    if msg.contains("is not among the files this route verified")
+            ),
+            "expected portable refusal, got {portable_err:?}"
+        );
+        assert_eq!(runs.load(Ordering::SeqCst), 1);
+
+        // 2. Cold-load the verified file, then confirm a normal warm hit reuses it without calling
+        // `load_model`.
+        let verified_spec =
+            LoadSpec::from_weights_source(WeightsSource::File(verified_file.clone()));
+        let cold_loads = Arc::clone(&loads);
+        let cold_runs = Arc::clone(&runs);
+        with_cached_refiner_on(
+            &tx,
+            verified_spec.clone(),
+            reqs.clone(),
+            "warm test load",
+            move |_, _| {
+                cold_loads.fetch_add(1, Ordering::SeqCst);
+                Ok(Box::new(StubLlm))
+            },
+            move |_| {
+                cold_runs.fetch_add(1, Ordering::SeqCst);
+                Ok(())
+            },
+        )
+        .await
+        .expect("verified cold load succeeds");
+        assert_eq!(loads.load(Ordering::SeqCst), 2);
+        assert_eq!(runs.load(Ordering::SeqCst), 2);
+
+        let warm_runs = Arc::clone(&runs);
+        with_cached_refiner_on(
+            &tx,
+            verified_spec.clone(),
+            reqs.clone(),
+            "warm test load",
+            |_, _| panic!("warm hit must reuse resident model"),
+            move |_| {
+                warm_runs.fetch_add(1, Ordering::SeqCst);
+                Ok(())
+            },
+        )
+        .await
+        .expect("verified warm hit succeeds");
+        assert_eq!(loads.load(Ordering::SeqCst), 2);
+        assert_eq!(runs.load(Ordering::SeqCst), 3);
+
+        // 3a. Warm hit with mismatched SourceSeal fails closed.
+        let mismatched_seal =
+            SourceSeal::pin(&outside_file).expect("seal unrelated file for mismatch check");
+        let mismatch_runs = Arc::clone(&runs);
+        let mismatch_err = with_cached_refiner_on(
+            &tx,
+            verified_spec.clone().with_source_seal(mismatched_seal),
+            reqs.clone(),
+            "warm test load",
+            |_, _| panic!("warm hit with mismatched SourceSeal must not reload"),
+            move |_| {
+                mismatch_runs.fetch_add(1, Ordering::SeqCst);
+                Ok(())
+            },
+        )
+        .await
+        .expect_err("warm hit with mismatched SourceSeal must fail closed");
+        assert!(
+            matches!(
+                mismatch_err,
+                WorkerError::Engine(ref msg) if msg.contains("source_seal path mismatch")
+            ),
+            "expected source_seal path mismatch, got {mismatch_err:?}"
+        );
+        assert_eq!(runs.load(Ordering::SeqCst), 3);
+
+        // 3b. Warm hit with pre-canceled `spec.cancel` fails closed with `WorkerError::Canceled`.
+        let precanceled = CancelFlag::new();
+        precanceled.cancel();
+        let cancel_runs = Arc::clone(&runs);
+        let cancel_err = with_cached_refiner_on(
+            &tx,
+            verified_spec.clone().with_cancel(precanceled),
+            reqs.clone(),
+            "warm test load",
+            |_, _| panic!("canceled warm hit must not reload"),
+            move |_| {
+                cancel_runs.fetch_add(1, Ordering::SeqCst);
+                Ok(())
+            },
+        )
+        .await
+        .expect_err("warm hit with canceled spec must fail closed");
+        assert!(
+            matches!(cancel_err, WorkerError::Canceled(_)),
+            "expected WorkerError::Canceled, got {cancel_err:?}"
+        );
+        assert_eq!(runs.load(Ordering::SeqCst), 3);
+
+        // 4. Queue-time cancellation & seal tampering on the cache thread (`prepare` hook):
+        // block the worker with a gate job so valid requests queue, mutate state before releasing
+        // the gate, and assert both warm hits fail closed inside `prepare` without touching `run`.
+        let (entered_tx, entered_rx) = tokio::sync::oneshot::channel();
+        let (release_tx, release_rx) = mpsc::channel();
+        tx.send(Box::new(move |_cache: &mut RefineModelCache| {
+            entered_tx.send(()).expect("signal gate entered");
+            release_rx.recv().expect("release gate");
+        }))
+        .expect("send gate job");
+        entered_rx.await.expect("gate job entered worker thread");
+
+        let valid_seal = SourceSeal::pin(&verified_file).expect("pin verified file");
+        let queued_cancel = CancelFlag::new();
+        let queued_cancel_tx = tx.clone();
+        let queued_cancel_spec = verified_spec
+            .clone()
+            .with_cancel(queued_cancel.clone())
+            .with_source_seal(valid_seal.clone());
+        let queued_cancel_reqs = reqs.clone();
+        let queued_cancel_runs = Arc::clone(&runs);
+        let queued_cancel_fut = tokio::spawn(async move {
+            with_cached_refiner_on(
+                &queued_cancel_tx,
+                queued_cancel_spec,
+                queued_cancel_reqs,
+                "warm test load",
+                |_, _| panic!("queued warm hit must not reload"),
+                move |_| {
+                    queued_cancel_runs.fetch_add(1, Ordering::SeqCst);
+                    Ok(())
+                },
+            )
+            .await
+        });
+
+        let queued_tamper_tx = tx.clone();
+        let queued_tamper_spec = verified_spec.with_source_seal(valid_seal);
+        let queued_tamper_runs = Arc::clone(&runs);
+        let queued_tamper_fut = tokio::spawn(async move {
+            with_cached_refiner_on(
+                &queued_tamper_tx,
+                queued_tamper_spec,
+                reqs,
+                "warm test load",
+                |_, _| panic!("queued warm hit must not reload"),
+                move |_| {
+                    queued_tamper_runs.fetch_add(1, Ordering::SeqCst);
+                    Ok(())
+                },
+            )
+            .await
+        });
+
+        // Give both spawned tasks a yield so their jobs are enqueued behind the gate before
+        // tripping cancellation and tampering with the sealed file.
+        tokio::task::yield_now().await;
+        queued_cancel.cancel();
+        std::fs::write(&verified_file, b"tampered-weights-bytes").expect("tamper verified file");
+        release_tx.send(()).expect("release gate");
+
+        let queued_cancel_err = queued_cancel_fut
+            .await
+            .expect("join queued cancel task")
+            .expect_err("queue-time cancel must fail warm hit in prepare");
+        assert!(
+            matches!(queued_cancel_err, WorkerError::Canceled(_)),
+            "expected queue-time WorkerError::Canceled, got {queued_cancel_err:?}"
+        );
+
+        let queued_tamper_err = queued_tamper_fut
+            .await
+            .expect("join queued tamper task")
+            .expect_err("queue-time file tampering must fail warm hit in prepare");
+        assert!(
+            matches!(
+                queued_tamper_err,
+                WorkerError::Engine(ref msg) if msg.contains("artifact seal mismatch")
+            ),
+            "expected queue-time artifact seal mismatch, got {queued_tamper_err:?}"
+        );
+        assert_eq!(runs.load(Ordering::SeqCst), 3);
+
+        drop(tx);
+        worker.join().expect("cache worker exits");
     }
 }

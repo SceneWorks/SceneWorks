@@ -388,8 +388,8 @@ pub(crate) fn refuse_unverified_portable_sources(spec: &LoadSpec) -> gen_core::R
 
 /// The load-boundary check for portable LLM routes: every configured path on a [`TextLoadSpec`]
 /// (`source`, `weights_source`, `projector_source`, `mtp_head_source`, `draft_source`, `adapter`,
-/// and `source_seal`) that lies inside a snapshot a portable scope serves in place must be covered
-/// by that route's verified files.
+/// `source_seal`, and `prepared_pins`) that lies inside a snapshot a portable scope serves in place
+/// must be covered by that route's verified files.
 pub(crate) fn refuse_unverified_portable_text_sources(
     spec: &TextLoadSpec,
 ) -> gen_core::core_llm::Result<()> {
@@ -410,7 +410,11 @@ pub(crate) fn refuse_unverified_portable_text_sources(
     ]
     .into_iter()
     .flatten()
-    {
+    .chain(
+        spec.prepared_pins
+            .iter()
+            .flat_map(|pins| pins.keys().map(std::path::PathBuf::as_path)),
+    ) {
         check_portable_source_path(path).map_err(gen_core::core_llm::Error::Msg)?;
     }
     Ok(())
@@ -1170,7 +1174,8 @@ mod tests {
     #[test]
     fn text_load_spec_enforces_load_cancel_and_portable_source_pins() {
         use gen_core::core_llm::{
-            CancelFlag, LoadSpec as TextLoadSpec, ModelRequirements, SourceSeal, WeightsSource,
+            CancelFlag, LoadSpec as TextLoadSpec, ModelRequirements, PreparedSourcePins,
+            SourceSeal, WeightsSource,
         };
         use sceneworks_core::model_artifacts::local_preference::{
             prefer_portable_snapshots, LocalArtifactOverlayEntry,
@@ -1226,6 +1231,15 @@ mod tests {
         let ok_spec = TextLoadSpec::from_weights_source(WeightsSource::Dir(verified_dir.clone()));
         assert!(super::refuse_unverified_portable_text_sources(&ok_spec).is_ok());
 
+        let mut unverified_pins = PreparedSourcePins::prepared();
+        unverified_pins
+            .insert(SourceSeal::pin(&verified_file).expect("seal verified file"))
+            .expect("insert verified seal");
+        unverified_pins
+            .insert(SourceSeal::pin(&unverified_file).expect("seal unverified file"))
+            .expect("insert unverified seal");
+        unverified_pins.finalize();
+
         for bad_spec in [
             TextLoadSpec::from_weights_source(WeightsSource::Dir(unverified_dir.clone())),
             TextLoadSpec::dense(verified_dir.to_string_lossy().into_owned())
@@ -1236,6 +1250,8 @@ mod tests {
                 .with_projector(unverified_file.to_string_lossy().into_owned()),
             TextLoadSpec::dense(verified_dir.to_string_lossy().into_owned())
                 .with_adapter(unverified_file.to_string_lossy().into_owned()),
+            TextLoadSpec::from_weights_source(WeightsSource::File(verified_file.clone()))
+                .with_prepared_pins(unverified_pins),
         ] {
             let refusal = super::load_for_model_with(&bad_spec, &ModelRequirements::default())
                 .err()
@@ -1253,9 +1269,18 @@ mod tests {
             SourceSeal::pin(&outside_file).expect("seal unrelated file for mismatch check");
         let mismatch_spec = TextLoadSpec::from_weights_source(WeightsSource::File(verified_file))
             .with_source_seal(mismatched_seal);
+        let err = super::load_for_model_with(&mismatch_spec, &ModelRequirements::default())
+            .err()
+            .expect(
+                "mismatched SourceSeal on TextLoadSpec must fail verify_source_pins before load",
+            );
         assert!(
-            super::load_for_model_with(&mismatch_spec, &ModelRequirements::default()).is_err(),
-            "mismatched SourceSeal on TextLoadSpec must fail verify_source_pins before load"
+            matches!(
+                err,
+                gen_core::core_llm::Error::Unsupported(ref msg)
+                    if msg.contains("source_seal path mismatch")
+            ),
+            "expected source_seal path mismatch error, got {err:?}"
         );
     }
 }

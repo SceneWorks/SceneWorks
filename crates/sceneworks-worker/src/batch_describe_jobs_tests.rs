@@ -3969,3 +3969,172 @@ async fn a_measure_only_job_runs_without_the_describer_or_the_targets_tokenizer(
         "nothing was downloaded"
     );
 }
+
+#[test]
+fn vision_describe_and_condense_propagate_cancellation_instead_of_coercing_to_item_error() {
+    use gen_core::core_llm::{
+        Error as LlmError, StreamEvent, TextLlm, TextLlmCapabilities, TextLlmDescriptor,
+        TextLlmOutput, TextLlmRequest,
+    };
+    use sceneworks_core::options::prompt_content::PromptExclusion;
+    use std::sync::OnceLock;
+
+    enum StubOutcome {
+        Canceled,
+        EngineBoom,
+    }
+
+    struct StubTextLlm(StubOutcome);
+
+    impl TextLlm for StubTextLlm {
+        fn descriptor(&self) -> &TextLlmDescriptor {
+            static DESC: OnceLock<TextLlmDescriptor> = OnceLock::new();
+            DESC.get_or_init(|| TextLlmDescriptor {
+                id: "stub".to_owned(),
+                family: "stub".to_owned(),
+                backend: "stub".to_owned(),
+                capabilities: TextLlmCapabilities::default(),
+            })
+        }
+
+        fn validate(&self, _req: &TextLlmRequest) -> gen_core::core_llm::Result<()> {
+            Ok(())
+        }
+
+        fn generate(
+            &self,
+            _req: &TextLlmRequest,
+            _on_event: &mut dyn FnMut(StreamEvent),
+        ) -> gen_core::core_llm::Result<TextLlmOutput> {
+            match self.0 {
+                StubOutcome::Canceled => Err(LlmError::Canceled),
+                StubOutcome::EngineBoom => Err(LlmError::Msg("boom".to_owned())),
+            }
+        }
+    }
+
+    let tally = crate::qwen38_block_draft::SharedDecodeTally::default();
+    let image = gen_core::core_llm::ImageRef {
+        width: 2,
+        height: 2,
+        pixels: vec![0; 2 * 2 * 3],
+    };
+
+    // 1. Direct `core_llm::Error::Canceled` from `generate_text` propagates as `WorkerError::Canceled`
+    // in both `describe` and `condense` (even with `exclusions` empty AND non-empty).
+    for exclusions in [vec![], vec![PromptExclusion::Style]] {
+        let mut req = describe_request(
+            None,
+            "sys".to_owned(),
+            "usr".to_owned(),
+            image.clone(),
+            false,
+            DescribeReviewMode::Fast,
+            CancelFlag::new(),
+            Default::default(),
+        );
+        let err = run_vision_describe_on_model(
+            &StubTextLlm(StubOutcome::Canceled),
+            "Vision Captioner",
+            "describe-job",
+            &mut req,
+            &exclusions,
+            false,
+            &tally,
+            None,
+        )
+        .expect_err("describe must propagate WorkerError::Canceled");
+        assert!(matches!(err, WorkerError::Canceled(_)), "{err:?}");
+
+        let mut condense_req = condense_request(
+            None,
+            "sys".to_owned(),
+            "usr".to_owned(),
+            CancelFlag::new(),
+            Default::default(),
+        );
+        let err = run_vision_condense_on_model(
+            &StubTextLlm(StubOutcome::Canceled),
+            "Vision Captioner",
+            "describe-job",
+            &mut condense_req,
+            &exclusions,
+            "Description: scene",
+            &tally,
+            None,
+        )
+        .expect_err("condense must propagate WorkerError::Canceled");
+        assert!(matches!(err, WorkerError::Canceled(_)), "{err:?}");
+    }
+
+    // 2. Pre-tripped `CancelFlag` caught inside `generate_checked` / `generate_checked_with_source`
+    // (when exclusions are active) also propagates as `WorkerError::Canceled`.
+    let canceled = CancelFlag::new();
+    canceled.cancel();
+    let mut req = describe_request(
+        None,
+        "sys".to_owned(),
+        "usr".to_owned(),
+        image,
+        false,
+        DescribeReviewMode::Fast,
+        canceled.clone(),
+        Default::default(),
+    );
+    let err = run_vision_describe_on_model(
+        &StubTextLlm(StubOutcome::EngineBoom),
+        "Vision Captioner",
+        "describe-job",
+        &mut req,
+        &[PromptExclusion::Style],
+        false,
+        &tally,
+        None,
+    )
+    .expect_err("generate_checked pre-cancel must propagate WorkerError::Canceled");
+    assert!(matches!(err, WorkerError::Canceled(_)), "{err:?}");
+
+    let mut condense_req = condense_request(
+        None,
+        "sys".to_owned(),
+        "usr".to_owned(),
+        canceled,
+        Default::default(),
+    );
+    let err = run_vision_condense_on_model(
+        &StubTextLlm(StubOutcome::EngineBoom),
+        "Vision Captioner",
+        "describe-job",
+        &mut condense_req,
+        &[PromptExclusion::Style],
+        "Description: scene",
+        &tally,
+        None,
+    )
+    .expect_err("generate_checked_with_source pre-cancel must propagate WorkerError::Canceled");
+    assert!(matches!(err, WorkerError::Canceled(_)), "{err:?}");
+
+    // 3. An ordinary non-cancel engine error still returns `Ok(Err("<name> generation failed: ..."))`.
+    let mut condense_req = condense_request(
+        None,
+        "sys".to_owned(),
+        "usr".to_owned(),
+        CancelFlag::new(),
+        Default::default(),
+    );
+    let outcome = run_vision_condense_on_model(
+        &StubTextLlm(StubOutcome::EngineBoom),
+        "Vision Captioner",
+        "describe-job",
+        &mut condense_req,
+        &[],
+        "Description: scene",
+        &tally,
+        None,
+    )
+    .expect("non-cancel error returns Ok(Err(...))");
+    assert_eq!(
+        outcome.expect_err("item error"),
+        "Vision Captioner generation failed: boom"
+    );
+}
