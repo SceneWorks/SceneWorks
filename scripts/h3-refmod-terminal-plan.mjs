@@ -18,9 +18,9 @@ import { sha256 } from "./lib/file-sha256.mjs";
 
 export const PLAN_ID = "sw-f281-refmod-terminal-v2";
 export const BACKENDS = Object.freeze({
-  // Both Macs carry every rw-* label; `signing` is unique to nax-macos, so pinning that Mac adds it.
+  // Both Macs carry every rw-* label; `signing` is unique to nax-macos and `cv-validation` to nax-macos-2, so pinning a Mac adds its label.
   // Any other MLX request accepts either Mac and records which one ran.
-  mlx: { labels: ["self-hosted", "macOS", "ARM64", "real-weights", "rw-mage"], pinLabels: { "nax-macos": "signing" }, requestedGpu: "mlx" },
+  mlx: { labels: ["self-hosted", "macOS", "ARM64", "real-weights", "rw-mage"], pinLabels: { "nax-macos": "signing", "nax-macos-2": "cv-validation" }, requestedGpu: "mlx" },
   // Each approved CUDA listener carries its own name as a label; the card is bound by UUID, so the
   // product sees exactly one device, `0`.
   cuda: { labels: ["self-hosted", "windows", "cuda", "real-weights"], requestedGpu: "0" },
@@ -153,9 +153,12 @@ export function normalizeOptions(request = {}, backend = "mlx") {
     if (baseline.request_sha256 !== undefined) assert.match(String(baseline.request_sha256), HEX64, "request.preexisting_baseline.request_sha256 must be the baseline.json request_sha256");
   }
   const scope = request.scope ?? "full";
-  assert.ok(["full", "creation"].includes(scope), 'request.scope must be "full" (default) or "creation"');
+  assert.ok(["full", "creation", "cases"].includes(scope), 'request.scope must be "full" (default), "creation" or "cases"');
+  const cases = request.cases ?? null;
+  assert.equal(cases !== null, scope === "cases", 'request.cases goes with request.scope "cases"');
+  if (cases !== null) assert.ok(Array.isArray(cases) && cases.length > 0 && cases.every((id) => typeof id === "string"), "request.cases must be a non-empty list of case ids");
   return {
-    scope, render, lora, turbo, cudaUuid: request.cuda_uuid ?? null,
+    scope, cases, render, lora, turbo, cudaUuid: request.cuda_uuid ?? null,
     communityLicenseAcknowledged: request.community_license_acknowledged === true,
     preexistingBaseline: baseline,
     thresholds: { ...DEFAULT_THRESHOLDS, ...(request.thresholds ?? {}) },
@@ -324,7 +327,7 @@ export function buildCasePlan(backend, selection, options) {
   // synthetic [24, 16, 128, 128] RefMod (65,536 tokens) at 7 copies is 458,752 tokens.
   add({ id: "at4.token-overflow", at: "AT4", kind: "refusal", op: "token-overflow", request: video(opts, { model: BASE_MODEL, mode: "text_to_video", refModIds: [{ id: cap("oversized.refModId"), strength: 1, options: { copies: 7 } }] }) });
   base("at4.sequential.with", { refModIds: [refmod(A)] }, { at: "AT4" });
-  base("at4.sequential.without", {}, { at: "AT4", sameAs: "at3.base.text-only", face: "record" });
+  base("at4.sequential.without", {}, { at: "AT4", sameAs: "at3.base.text-only", needs: ["at4.sequential.with"], face: "record" });
   const preexisting = { id: PREEXISTING_CASE_ID, at: "AT4", kind: "render", score: [a], face: "record",
     request: opts.lora ? preexistingRefLoraRequest(opts, a) : undefined,
     baselineSha256: opts.preexistingBaseline?.sha256, baselineRequestSha256: opts.preexistingBaseline?.request_sha256 };
@@ -338,13 +341,25 @@ export function buildCasePlan(backend, selection, options) {
  * `request.scope: "creation"` re-checks RefMod extraction alone, after a change that only touches
  * it: the export the ComfyUI extraction compares, and what that export needs. Every other case is
  * recorded as not run, so the receipt cannot pass for a full campaign.
+ *
+ * `request.scope: "cases"` re-runs the cases `request.cases` names, with what they depend on, after
+ * a campaign that left only those open. The rest is recorded as not run in the same way.
  */
 export function applyScope(plan) {
-  if (plan.options.scope !== "creation") return plan;
+  const { scope } = plan.options;
+  if (scope === "full") return plan;
   const ids = new Set(plan.cases.map((c) => c.id)), keep = new Set();
   const visit = (id) => { if (!keep.has(id)) { keep.add(id); caseDependencies(plan.cases.find((c) => c.id === id), ids).forEach(visit); } };
-  plan.cases.filter((c) => c.kind === "comfy-extract" || c.id === "at2.export").forEach((c) => visit(c.id));
-  return { ...plan, cases: plan.cases.map((c) => keep.has(c.id) ? c : { ...c, required: false, gate: "request.scope", skipReason: 'request.scope "creation" runs RefMod extraction only' }) };
+  if (scope === "cases") {
+    for (const id of plan.options.cases) {
+      const c = plan.cases.find((x) => x.id === id);
+      assert.ok(c, `request.cases: no case ${id} in this plan`);
+      assert.ok(c.required !== false, `request.cases: ${id} needs ${c.gate}`);
+      visit(id);
+    }
+  } else plan.cases.filter((c) => c.kind === "comfy-extract" || c.id === "at2.export").forEach((c) => visit(c.id));
+  const reason = scope === "cases" ? 'request.scope "cases" runs the named cases and their dependencies only' : 'request.scope "creation" runs RefMod extraction only';
+  return { ...plan, cases: plan.cases.map((c) => keep.has(c.id) ? c : { ...c, required: false, gate: "request.scope", skipReason: reason }) };
 }
 
 /**

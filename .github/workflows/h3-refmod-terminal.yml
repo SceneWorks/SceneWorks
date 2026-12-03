@@ -98,9 +98,10 @@ jobs:
   terminal:
     if: ${{ github.event_name == 'workflow_dispatch' && (inputs.backend == 'mlx' || inputs.backend == 'cuda') && (inputs.phase == 'preflight' || inputs.phase == 'campaign' || inputs.phase == 'baseline' || (inputs.phase == 'comfy-reference' && inputs.backend == 'cuda')) }}
     # MLX: both Macs carry every rw-* label, so an `any` request takes either and records which ran;
-    # `nax-macos` adds that Mac's unique `signing` label. CUDA: each approved listener carries its
-    # own name as a label. The driver asserts RUNNER_NAME only where a unique label pinned it.
-    runs-on: ${{ inputs.backend == 'mlx' && fromJSON(inputs.expected_runner == 'nax-macos' && '["self-hosted","macOS","ARM64","real-weights","rw-mage","signing"]' || '["self-hosted","macOS","ARM64","real-weights","rw-mage"]') || fromJSON(format('["self-hosted","windows","cuda","real-weights","{0}"]', inputs.expected_runner)) }}
+    # `nax-macos` adds that Mac's unique `signing` label, `nax-macos-2` its unique `cv-validation`.
+    # CUDA: each approved listener carries its own name as a label. The driver asserts RUNNER_NAME
+    # only where a unique label pinned it.
+    runs-on: ${{ inputs.backend == 'mlx' && fromJSON(inputs.expected_runner == 'nax-macos' && '["self-hosted","macOS","ARM64","real-weights","rw-mage","signing"]' || inputs.expected_runner == 'nax-macos-2' && '["self-hosted","macOS","ARM64","real-weights","rw-mage","cv-validation"]' || '["self-hosted","macOS","ARM64","real-weights","rw-mage"]') || fromJSON(format('["self-hosted","windows","cuda","real-weights","{0}"]', inputs.expected_runner)) }}
     concurrency:
       group: ${{ inputs.backend == 'cuda' && 'windows-candle-gpu-real-weights' || format('h3-refmod-mlx-{0}', inputs.expected_runner) }}
       cancel-in-progress: false

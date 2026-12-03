@@ -12,7 +12,7 @@ import { createMetalExecutionEntry, metalExecutionWaitSeconds, METAL_LOCK_FD, ME
 
 const helper = fileURLToPath(new URL("./ci/metal_execution_lock.py", import.meta.url));
 const python = process.env.PYTHON3_12 ?? "python3.12";
-const sourceHash = "9e1803828a6b1af1c67f96bb644b612e81d44079501e795cfeed3708d3d74334";
+const sourceHash = "385fcfa09362c433520408bf31fd94eb190275931d91f41f7ae5d397fdf6ca0b";
 const inode = 9007199254740993n;
 const info = (ino = inode) => ({ dev: 7n, ino, nlink: 1n, isFile: () => true });
 const record = `METAL_EXECUTION_LEASE {"protocol":"${METAL_LOCK_PROTOCOL}","path":"${METAL_LOCK_PATH}","borrowed":true,"device":7,"inode":${inode}}\n`;

@@ -7,6 +7,7 @@ import sys
 import tempfile
 import time
 import unittest
+from unittest import mock
 
 SOURCE = Path(__file__).resolve().parents[1] / 'ci/metal_execution_lock.py'
 metal = None
@@ -124,6 +125,29 @@ class MetalLease(unittest.TestCase):
             self.assertEqual(status, 0)
             self.assertGreaterEqual(time.monotonic() - started, 0.2)
             self.assertEqual(marker.read_text(), 'completed')
+
+    def test_a_reused_pid_of_a_dead_child_does_not_hold_the_lease(self):
+        with tempfile.TemporaryDirectory() as temporary:
+            polls = []
+
+            class Root:
+                def __init__(self, *_args, **_kwargs):
+                    self.pid = 100
+
+                def poll(self):
+                    return 0 if len(polls) >= 2 else None
+
+            def census():
+                polls.append(1)
+                # 1: our child 101 runs. 2: it is gone. 3+: an unrelated process has its number.
+                tables = [{100: (1, 100, 'S'), 101: (100, 100, 'S')}, {100: (1, 100, 'S')}]
+                return tables[len(polls) - 1] if len(polls) <= 2 else {101: (1, 101, 'S'), 102: (101, 102, 'S')}
+
+            with metal._acquire(Path(temporary).resolve() / 'metal.lock', 1) as lease, \
+                    mock.patch.object(metal.subprocess, 'Popen', Root), \
+                    mock.patch.object(metal, '_processes', census), \
+                    mock.patch.object(metal.time, 'sleep', lambda _s: self.assertLess(len(polls), 10, 'never released')):
+                self.assertEqual(metal.run_owned(['x'], lease), 0)
 
 
 if __name__ == '__main__':

@@ -145,6 +145,9 @@ def run_owned(argv: list[str], lease: Lease) -> int:
                 # Never release the lease while ownership is unknown, or kill a model to recover it.
                 time.sleep(0.1)
                 continue
+            # A dead pid is no longer ours: the OS reuses numbers, and over a long run an unrelated
+            # process (and everything it starts) would otherwise count as owned and hold the lease.
+            known &= table.keys()
             changed = True
             while changed:
                 changed = False

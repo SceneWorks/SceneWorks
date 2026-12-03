@@ -110,10 +110,12 @@ test("runner routing: either Mac unless a unique label pins one; CUDA listeners 
   assert.deepEqual(validateDispatch({ sceneworksSha: SHA, inferenceSha: PIN, backend: "mlx", expectedRunner: "any", runnerName: "nax-macos-2" }), { pinned: false });
   assert.deepEqual(validateDispatch({ sceneworksSha: SHA, inferenceSha: PIN, backend: "mlx", expectedRunner: "nax-macos", runnerName: "nax-macos" }), { pinned: true });
   assert.throws(() => validateDispatch({ sceneworksSha: SHA, inferenceSha: PIN, backend: "mlx", expectedRunner: "nax-macos", runnerName: "nax-macos-2" }), /other than expected_runner/);
-  assert.throws(() => validateDispatch({ sceneworksSha: SHA, inferenceSha: PIN, backend: "mlx", expectedRunner: "nax-macos-2" }), /unique label/);
+  assert.throws(() => validateDispatch({ sceneworksSha: SHA, inferenceSha: PIN, backend: "mlx", expectedRunner: "nax-macos-3" }), /unique label/);
   assert.throws(() => validateDispatch({ sceneworksSha: "main", inferenceSha: PIN, backend: "mlx", expectedRunner: "any" }), /40-hex/);
   assert.throws(() => validateDispatch({ sceneworksSha: SHA, inferenceSha: PIN, backend: "cuda", expectedRunner: "michael-trx50", runnerName: "other" }), /other than expected_runner/);
   assert.equal(BACKENDS.mlx.pinLabels["nax-macos"], "signing");
+  assert.deepEqual(validateDispatch({ sceneworksSha: SHA, inferenceSha: PIN, backend: "mlx", expectedRunner: "nax-macos-2", runnerName: "nax-macos-2" }), { pinned: true });
+  assert.throws(() => validateDispatch({ sceneworksSha: SHA, inferenceSha: PIN, backend: "mlx", expectedRunner: "nax-macos-2", runnerName: "nax-macos" }), /other than expected_runner/);
 });
 
 test("pins must all resolve the dispatched inference SHA", () => {
@@ -1536,4 +1538,18 @@ test("the creation scope runs RefMod extraction only and cannot stand in for a f
   const now = { backend: "cuda", selectionSha256: "s", inferenceSha: "i" };
   assertSameCampaign(receipt, { ...now, options: opts });
   assert.throws(() => assertSameCampaign(receipt, { ...now, options: full.options }), /another scope/);
+});
+
+test("the cases scope runs the named cases and their dependencies, and nothing else", async () => {
+  const { manifest, root } = await assetRoot();
+  await rm(root, { recursive: true, force: true });
+  const selection = parseSelection(manifest), named = ["at3.reference.turbo-refmod", "at4.sequential.without", PREEXISTING_CASE_ID];
+  const plan = applyScope(buildCasePlan("mlx", selection, options({ scope: "cases", cases: named })));
+  assert.deepEqual(plan.cases.filter((c) => c.required !== false).map((c) => c.id),
+    ["at1.setup", "at1.identity.subject_a", "at3.base.text-only", "at3.reference.text-only", "at3.reference.turbo-refmod", "at4.sequential.with", "at4.sequential.without", PREEXISTING_CASE_ID]);
+  assert.ok(plan.cases.filter((c) => c.required === false).every((c) => c.gate && c.skipReason));
+  assert.throws(() => applyScope(buildCasePlan("mlx", selection, options({ scope: "cases", cases: ["at9.none"] }))), /no case at9\.none/);
+  assert.throws(() => applyScope(buildCasePlan("mlx", selection, options({ scope: "cases", cases: named, turbo: null }))), /needs request\.turbo/);
+  assert.throws(() => options({ scope: "cases" }), /request\.cases/);
+  assert.throws(() => options({ cases: named }), /request\.cases/);
 });
