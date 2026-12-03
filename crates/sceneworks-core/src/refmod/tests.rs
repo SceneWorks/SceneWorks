@@ -1066,6 +1066,11 @@ fn extract_request() -> RefModExtractRequest {
             repo: "MiniMaxAI/MiniMax-H3".to_owned(),
             revision: "939557dc".to_owned(),
         },
+        encoder: RefModEncoder {
+            model: REFMOD_MODEL_ID.to_owned(),
+            repo: "MiniMaxAI/MiniMax-H3".to_owned(),
+            revision: "939557dc".to_owned(),
+        },
         vae_snapshot_dir: None,
         backend: "mlx".to_owned(),
         provenance: json!({

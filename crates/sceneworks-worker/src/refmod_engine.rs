@@ -12,9 +12,9 @@
 
 use gen_core::refmod::{RefModMediaKind, RefModPlannedSource};
 use sceneworks_core::refmod::{
-    RefModArtifactFacts, RefModDecodedMedia, RefModEngine, RefModEngineError, RefModExtractHooks,
-    RefModExtractRequest, RefModExtractSession, RefModExtractSource, RefModExtraction,
-    RefModSessionKey, RefModSourceFormat, RefModVaeIdentity,
+    RefModArtifactFacts, RefModDecodedMedia, RefModEncoder, RefModEngine, RefModEngineError,
+    RefModExtractHooks, RefModExtractRequest, RefModExtractSession, RefModExtractSource,
+    RefModExtraction, RefModSessionKey, RefModSourceFormat,
 };
 #[cfg(native_lane)]
 use std::path::Path;
@@ -105,19 +105,19 @@ fn refmod_vae_folder(root: &std::path::Path) -> Option<PathBuf> {
 pub(crate) fn refmod_vae_root(
     request: &RefModExtractRequest,
 ) -> Result<PathBuf, RefModEngineError> {
-    refmod_vae_root_for(&request.vae, request.vae_snapshot_dir.as_deref())
+    refmod_vae_root_for(&request.encoder, request.vae_snapshot_dir.as_deref())
 }
 
-/// [`refmod_vae_root`] for a VAE identity and its local snapshot root.
+/// [`refmod_vae_root`] for an encoder and its local snapshot root.
 pub(crate) fn refmod_vae_root_for(
-    vae: &RefModVaeIdentity,
+    encoder: &RefModEncoder,
     snapshot_dir: Option<&std::path::Path>,
 ) -> Result<PathBuf, RefModEngineError> {
     let missing = || {
         RefModEngineError::Extraction(format!(
             "The MiniMax-H3 VAE encoder ({}@{}) is not installed on this worker. Download \
              MiniMax-H3 References or MiniMax-H3-Image in the Model Manager, then retry.",
-            vae.repo, vae.revision
+            encoder.repo, encoder.revision
         ))
     };
     let root = snapshot_dir.map(PathBuf::from).ok_or_else(missing)?;
@@ -212,7 +212,7 @@ struct NativeExtractSession {
 #[cfg(native_lane)]
 impl NativeExtractSession {
     fn open(key: &RefModSessionKey) -> Result<Self, RefModEngineError> {
-        let root = refmod_vae_root_for(&key.vae, key.vae_snapshot_dir.as_deref())?;
+        let root = refmod_vae_root_for(&key.encoder, key.vae_snapshot_dir.as_deref())?;
         let spec = gen_core::LoadSpec::new(gen_core::WeightsSource::Dir(root));
         let extractor = crate::inference_runtime::load_refmod_extractor(REFMOD_EXTRACTOR_ID, &spec)
             .map_err(extraction_error)?;
@@ -235,11 +235,11 @@ impl RefModExtractSession for NativeExtractSession {
             return Err(RefModEngineError::Extraction(format!(
                 "this RefMod extractor was opened for {}@{} on {}; a request for {}@{} on {} needs \
                  its own",
-                self.key.vae.repo,
-                self.key.vae.revision,
+                self.key.encoder.repo,
+                self.key.encoder.revision,
                 self.key.backend,
-                request.vae.repo,
-                request.vae.revision,
+                request.encoder.repo,
+                request.encoder.revision,
                 request.backend
             )));
         }
@@ -281,8 +281,8 @@ type ResidentKey = (Option<PathBuf>, String, String, String);
 fn resident_key(key: &RefModSessionKey) -> ResidentKey {
     (
         key.vae_snapshot_dir.clone(),
-        key.vae.repo.clone(),
-        key.vae.revision.clone(),
+        key.encoder.repo.clone(),
+        key.encoder.revision.clone(),
         key.backend.clone(),
     )
 }

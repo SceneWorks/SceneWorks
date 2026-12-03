@@ -57,6 +57,7 @@ export function gatedRepoUrl(model) {
 export function LicenseGateNotice({
   variant = "card",
   credentialRequired,
+  downloadOnOffer = true,
   host,
   repoUrl,
   licenseUrl,
@@ -87,7 +88,7 @@ export function LicenseGateNotice({
     <div className={classNames.join(" ")}>
       <p className={ready ? "inline-success" : "inline-warning"}>
         {!credentialRequired
-          ? "License acknowledgment required. These weights carry a license that binds you directly — read it and accept before downloading."
+          ? `License acknowledgment required. These weights carry a license that binds you directly — read it and accept before ${downloadOnOffer ? "downloading" : "using them"}.`
           : onboarding
             ? `Gated download. It also needs a ${hostLabel} token with access granted on the model page (add one in Settings after setup). Accept the license below to download.`
             : present

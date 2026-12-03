@@ -35,7 +35,14 @@ fn catalog_entry(model_id: &str) -> Value {
         .clone()
 }
 
-/// Stage the VAE's files in the host's Hugging Face cache and return the snapshot root with the
+/// The weights of MiniMax-H3's published `vae/`; MiniMax-H3-Image publishes one unsharded file.
+const VIDEO_SHARDS: [&str; 3] = [
+    "diffusion_pytorch_model-00001-of-00003.safetensors",
+    "diffusion_pytorch_model-00002-of-00003.safetensors",
+    "diffusion_pytorch_model-00003-of-00003.safetensors",
+];
+
+/// Stage the VAE's published file layout in the host's Hugging Face cache and return the snapshot root with the
 /// frozen file identities (sorted by path) of those bytes.
 fn stage_vae(
     data_dir: &std::path::Path,
@@ -48,12 +55,29 @@ fn stage_vae(
         .join(format!("models--{safe}"))
         .join("snapshots")
         .join(&vae.revision);
-    let files: [(&str, &[u8]); 2] = [
-        ("config.json", b"{\"_class_name\": \"fixture\"}"),
-        ("diffusion_pytorch_model.safetensors", b"vae weights"),
-    ];
+    let files: &[(&str, &[u8])] = if folder == VIDEO.2 {
+        &[
+            ("config.json", b"{\"_class_name\": \"fixture\"}"),
+            (VIDEO_SHARDS[0], b"vae weights 1"),
+            (VIDEO_SHARDS[1], b"vae weights 2"),
+            (VIDEO_SHARDS[2], b"vae weights 3"),
+            (
+                "diffusion_pytorch_model.safetensors.index.json",
+                br#"{"weight_map": {
+                    "a": "diffusion_pytorch_model-00001-of-00003.safetensors",
+                    "b": "diffusion_pytorch_model-00002-of-00003.safetensors",
+                    "c": "diffusion_pytorch_model-00003-of-00003.safetensors"
+                }}"#,
+            ),
+        ]
+    } else {
+        &[
+            ("config.json", b"{\"_class_name\": \"fixture\"}"),
+            ("diffusion_pytorch_model.safetensors", b"vae weights"),
+        ]
+    };
     let mut frozen = Vec::new();
-    for (name, bytes) in files {
+    for &(name, bytes) in files {
         let relative = format!("{folder}/{name}");
         let path = snapshot.join(&relative);
         std::fs::create_dir_all(path.parent().unwrap()).unwrap();
@@ -152,14 +176,11 @@ fn assert_worker_opens_the_verified_vae(
             "the extraction opens the VAE snapshot the guard verified"
         );
         if tamper {
-            let folder = if snapshot.join("vae").is_dir() {
-                "vae"
+            let weights = if snapshot.join("vae").is_dir() {
+                snapshot.join("vae").join(VIDEO_SHARDS[1])
             } else {
-                "vae_diffusers"
+                snapshot.join("vae_diffusers/diffusion_pytorch_model.safetensors")
             };
-            let weights = snapshot
-                .join(folder)
-                .join("diffusion_pytorch_model.safetensors");
             let original = std::fs::read(&weights).unwrap();
             std::fs::write(&weights, b"tampered!!!").unwrap();
             assert!(
@@ -323,6 +344,17 @@ async fn create_batch(fixture: &Fixture) -> (JobSnapshot, PortableJobBinding) {
 /// The `encoder` block of the creation options: the model a creation loads from, whether it is
 /// installed, and each source's own state.
 async fn encoder_options(fixture: &Fixture) -> Value {
+    let encoder = encoder_wire(fixture).await;
+    json!([
+        encoder["model"],
+        encoder["installed"],
+        encoder["options"][0]["installed"],
+        encoder["options"][1]["installed"]
+    ])
+}
+
+/// The `encoder` block itself. MiniMax-H3 References never waits for a license.
+async fn encoder_wire(fixture: &Fixture) -> Value {
     let (status, options) = request(
         fixture.app.clone(),
         "GET",
@@ -334,12 +366,8 @@ async fn encoder_options(fixture: &Fixture) -> Value {
     let encoder = options["encoder"].clone();
     assert_eq!(encoder["options"][0]["name"], "MiniMax-H3 References");
     assert_eq!(encoder["options"][1]["name"], "MiniMax-H3-Image");
-    json!([
-        encoder["model"],
-        encoder["installed"],
-        encoder["options"][0]["installed"],
-        encoder["options"][1]["installed"]
-    ])
+    assert_eq!(encoder["options"][0]["licenseRequired"], false);
+    encoder
 }
 
 /// SW-7370: with only MiniMax-H3-Image installed, every creation mode — encode, pooled, refined and
@@ -357,7 +385,15 @@ async fn with_only_h3_image_installed_creation_binds_its_vae_and_records_the_vid
     let (status, refused) = create_job(&fixture, body()).await;
     assert_eq!(status, StatusCode::FORBIDDEN, "{refused}");
     assert_eq!(refused["code"], "license_acknowledgment_required");
+    // The options say so before Create is refused, and stop once the license is accepted.
+    let before = encoder_wire(&fixture).await;
+    assert_eq!(before["model"], IMAGE.0);
+    assert_eq!(before["options"][1]["licenseRequired"], true);
     accept_image_license(&fixture);
+    assert_eq!(
+        encoder_wire(&fixture).await["options"][1]["licenseRequired"],
+        false
+    );
     assert_eq!(
         encoder_options(&fixture).await,
         json!([IMAGE.0, true, false, true])
@@ -431,10 +467,26 @@ async fn the_video_vae_is_preferred_when_both_or_neither_model_is_installed() {
     assert_eq!(job.payload["model"], VIDEO.0);
     assert!(job.payload.get("encoder").is_none());
 
-    // An unfinished video VAE does not hide a complete image one.
-    std::fs::remove_file(snapshot.join("vae/diffusion_pytorch_model.safetensors")).unwrap();
-    let job = created(&fixture, create_job(&fixture, body()).await);
-    assert_eq!(job.payload["model"], IMAGE.0);
+    // An unfinished video VAE does not hide a complete image one: one shard of three with the index
+    // that names them all, then the same shard before the index arrived.
+    let vae = snapshot.join("vae");
+    for shard in &VIDEO_SHARDS[1..] {
+        std::fs::remove_file(vae.join(shard)).unwrap();
+    }
+    for index_present in [true, false] {
+        if !index_present {
+            std::fs::remove_file(vae.join("diffusion_pytorch_model.safetensors.index.json"))
+                .unwrap();
+        }
+        assert!(vae.join(VIDEO_SHARDS[0]).is_file());
+        assert_eq!(
+            encoder_options(&fixture).await,
+            json!([IMAGE.0, true, false, true]),
+            "index present: {index_present}"
+        );
+        let job = created(&fixture, create_job(&fixture, body()).await);
+        assert_eq!(job.payload["model"], IMAGE.0);
+    }
 
     std::fs::remove_file(image.join("vae_diffusers/diffusion_pytorch_model.safetensors")).unwrap();
     let job = created(&fixture, create_job(&fixture, body()).await);

@@ -92,10 +92,22 @@ const HELP = {
 
 // SW-7370: which model the job loads the H3 VAE encoder from. MiniMax-H3 References and
 // MiniMax-H3-Image install the same one, so creation needs either; with neither, the job downloads
-// the one the API chose before it encodes.
+// the one the API chose before it encodes. The API refuses a job while the license of the model it
+// loads from is not accepted.
 function EncoderSource({ encoder, onOpenModels }) {
   const chosen = encoder?.options?.find((option) => option.model === encoder.model);
   if (!chosen) return null;
+  if (chosen.installed && chosen.licenseRequired) {
+    return (
+      <div className="inline-warning" aria-label="RefMod encoder" role="status">
+        <p>
+          {chosen.name} is installed and supplies the VAE, but its license is not accepted yet. Accept it in the Model Manager
+          before creating RefMods.
+        </p>
+        <button className="secondary-action" onClick={onOpenModels} type="button">Open Models</button>
+      </div>
+    );
+  }
   if (chosen.installed) {
     return (
       <p className="training-field-hint" aria-label="RefMod encoder">

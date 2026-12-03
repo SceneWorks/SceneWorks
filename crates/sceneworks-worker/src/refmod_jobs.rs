@@ -280,7 +280,7 @@ pub(crate) fn guarded_ref_mod_vae_root(
         _ => parse_ref_mod_create_job(&dispatch_job, frozen_sources)?,
     };
     let snapshot = refmod_vae_snapshot_dir(&dispatch_settings, &request_job)?;
-    crate::refmod_engine::refmod_vae_root_for(&request_job.vae, snapshot.as_deref())
+    crate::refmod_engine::refmod_vae_root_for(&request_job.encoder, snapshot.as_deref())
         .map_err(|error| invalid(error.to_string()))
 }
 
@@ -351,6 +351,7 @@ pub(crate) async fn prepare_ref_mod_request(
             recipe: request_job.recipe.clone(),
             plan,
             vae: request_job.vae.clone(),
+            encoder: request_job.encoder.clone(),
             vae_snapshot_dir: refmod_vae_snapshot_dir(settings, request_job)?,
             backend: backend.to_owned(),
             // Stamped once the media is decoded (`ref_mod_provenance`).

@@ -490,6 +490,44 @@ pub(super) fn component_missing_shards_in(dir: &FsPath, entries: &[PathBuf]) -> 
     missing
 }
 
+/// Whether `folder` of one snapshot holds a loadable component: its `config.json`, weights, every
+/// shard its index names and, with or without that index, all N files of a `…-0000i-of-0000N` set.
+/// A `<folder>/*` row is satisfied by any one file, and an index may land after the first shard, so
+/// neither alone tells an interrupted sharded download from an install (SW-7370). Names and stats
+/// only: no tensor is read.
+pub(crate) fn component_folder_is_complete(snapshot: &FsPath, folder: &str) -> bool {
+    let dir = snapshot.join(folder);
+    let entries = diffusers_component_entries(snapshot, folder);
+    let weights = entries
+        .iter()
+        .filter_map(|path| path.file_name()?.to_str())
+        .filter(|name| name.ends_with(".safetensors"))
+        .collect::<std::collections::BTreeSet<_>>();
+    path_is_valid_json_object(&dir.join("config.json"))
+        && !weights.is_empty()
+        && component_missing_shards_in(&dir, &entries).is_empty()
+        && weights.iter().all(|name| {
+            let Some((base, index, total)) = numbered_shard(name) else {
+                return true;
+            };
+            let width = index.len();
+            total.parse::<u32>().is_ok_and(|count| {
+                (1..=count).all(|shard| {
+                    weights
+                        .contains(format!("{base}-{shard:0width$}-of-{total}.safetensors").as_str())
+                })
+            })
+        })
+}
+
+/// `model-00001-of-00003.safetensors` as `("model", "00001", "00003")`; `None` for an unsharded name.
+fn numbered_shard(name: &str) -> Option<(&str, &str, &str)> {
+    let (left, total) = name.strip_suffix(".safetensors")?.rsplit_once("-of-")?;
+    let (base, index) = left.rsplit_once('-')?;
+    let number = |text: &str| !text.is_empty() && text.bytes().all(|byte| byte.is_ascii_digit());
+    (number(index) && number(total)).then_some((base, index, total))
+}
+
 /// Whether every `*.safetensors.index.json` NAMED IN `files` (snapshot-relative paths, as a receipt's
 /// `resolvedFiles` or a backfill's resolved set records them) has all of its shards on disk.
 ///

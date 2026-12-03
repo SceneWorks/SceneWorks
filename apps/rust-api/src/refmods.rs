@@ -719,6 +719,8 @@ pub(crate) struct RefModEncoderOption {
     name: String,
     size_bytes: Option<u64>,
     installed: bool,
+    /// The model's license must still be accepted before a job may use it.
+    license_required: bool,
 }
 
 /// Where a creation loads the H3 VAE encoder from: the VAE identity every RefMod records and the
@@ -762,31 +764,11 @@ impl RefModEncoders {
                     "name": option.name,
                     "sizeBytes": option.size_bytes,
                     "installed": option.installed,
+                    "licenseRequired": option.license_required,
                 }))
                 .collect::<Vec<_>>(),
         })
     }
-}
-
-/// `row` with each whole-folder selector (`vae/*`) split into the files the encoder is loaded from.
-/// Any one file satisfies `vae/*`, so a download that stopped after `config.json` would count as
-/// installed, win over a complete MiniMax-H3-Image, and download the rest.
-fn encoder_files_row(mut row: Value) -> Value {
-    if let Some(files) = row["files"].as_array_mut() {
-        *files = files
-            .iter()
-            .flat_map(
-                |file| match file.as_str().and_then(|file| file.strip_suffix("/*")) {
-                    Some(folder) => vec![
-                        json!(format!("{folder}/config.json")),
-                        json!(format!("{folder}/*.safetensors")),
-                    ],
-                    None => vec![file.clone()],
-                },
-            )
-            .collect();
-    }
-    row
 }
 
 /// Read the encoder sources from the model catalog and look for each one's pinned files on this
@@ -820,24 +802,39 @@ pub(crate) async fn refmod_encoders(state: &AppState) -> Result<RefModEncoders, 
             .cloned()
             .unwrap_or_default();
         let name = entry["name"].as_str().unwrap_or(source.model_id).to_owned();
-        rows.push((source.model_id, name, identity, encoder_files_row(row)));
+        // The gate every job of this model passes at admission.
+        let license_required = match entry.as_object() {
+            Some(model) => match crate::models::ensure_run_license_acknowledged(state, model).await
+            {
+                Ok(()) => false,
+                Err(error)
+                    if error.code == Some(crate::models::LICENSE_ACKNOWLEDGMENT_REQUIRED_CODE) =>
+                {
+                    true
+                }
+                Err(error) => return Err(error),
+            },
+            None => false,
+        };
+        rows.push((source.model_id, name, identity, row, license_required));
     }
     let vae = rows[0].2.clone();
     let data_dir = state.settings.data_dir.clone();
     let options = tokio::task::spawn_blocking(move || {
-        use sceneworks_core::model_artifacts::artifact_selection::CoRequisitePresence;
         rows.into_iter()
-            .map(|(model, name, identity, row)| RefModEncoderOption {
-                installed: crate::models::pinned_component_presence(&data_dir, &row)
-                    == CoRequisitePresence::Installed,
-                size_bytes: row["estimatedSizeBytes"].as_u64(),
-                name,
-                encoder: RefModEncoder {
-                    model: model.to_owned(),
-                    repo: identity.repo,
-                    revision: identity.revision,
+            .map(
+                |(model, name, identity, row, license_required)| RefModEncoderOption {
+                    installed: crate::models::pinned_component_folders_complete(&data_dir, &row),
+                    license_required,
+                    size_bytes: row["estimatedSizeBytes"].as_u64(),
+                    name,
+                    encoder: RefModEncoder {
+                        model: model.to_owned(),
+                        repo: identity.repo,
+                        revision: identity.revision,
+                    },
                 },
-            })
+            )
             .collect()
     })
     .await

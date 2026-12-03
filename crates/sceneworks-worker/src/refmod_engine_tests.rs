@@ -72,6 +72,11 @@ fn request_with(
             repo: "MiniMaxAI/MiniMax-H3".to_owned(),
             revision: "939557dc".to_owned(),
         },
+        encoder: RefModEncoder {
+            model: sceneworks_core::refmod::REFMOD_MODEL_ID.to_owned(),
+            repo: "MiniMaxAI/MiniMax-H3".to_owned(),
+            revision: "939557dc".to_owned(),
+        },
         vae_snapshot_dir,
         backend: "mlx".to_owned(),
         provenance: json!({}),
@@ -124,8 +129,19 @@ fn the_vae_root_is_the_admitted_revision_with_a_vae_config() {
     // SW-7370: a MiniMax-H3-Image snapshot holds the encoder in `vae_diffusers/`.
     let image = tempfile::tempdir().unwrap();
     std::fs::create_dir_all(image.path().join("vae_diffusers")).unwrap();
-    let request = request(&[("a", 64, 64)], Some(image.path().to_path_buf()));
-    assert!(refmod_vae_root(&request).is_err());
+    let mut request = request(&[("a", 64, 64)], Some(image.path().to_path_buf()));
+    request.encoder = RefModEncoder {
+        model: "minimax_h3_image".to_owned(),
+        repo: "MiniMaxAI/MiniMax-H3-Image".to_owned(),
+        revision: "492fd8c4".to_owned(),
+    };
+    // The error names the encoder the job loads, not the video VAE the RefMod records.
+    let message = refmod_vae_root(&request).unwrap_err().to_string();
+    assert!(
+        message.contains("MiniMaxAI/MiniMax-H3-Image@492fd8c4"),
+        "{message}"
+    );
+    assert!(!message.contains("939557dc"), "{message}");
     std::fs::write(image.path().join("vae_diffusers/config.json"), b"{}").unwrap();
     assert_eq!(refmod_vae_root(&request).unwrap(), image.path());
     assert_eq!(
@@ -594,7 +610,8 @@ fn a_batch_charges_the_resident_vae_once_and_refuses_only_the_item_that_cannot_f
 #[test]
 fn admission_charges_the_measured_resident_vae_once_one_was_reported() {
     let key = |backend: &str| sceneworks_core::refmod::RefModSessionKey {
-        vae: sceneworks_core::refmod::RefModVaeIdentity {
+        encoder: RefModEncoder {
+            model: sceneworks_core::refmod::REFMOD_MODEL_ID.to_owned(),
             repo: "MiniMaxAI/MiniMax-H3".to_owned(),
             revision: "sw6062-measured-fixture".to_owned(),
         },

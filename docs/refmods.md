@@ -94,8 +94,10 @@ MiniMax-H3 later.
 SceneWorks uses the video VAE when both are installed. When neither is, the form says
 so, and the job downloads the video VAE before it encodes. To download the smaller
 one, install MiniMax-H3-Image in the Model Manager first; its license must be accepted
-there before any job can use it. A queued job, and any retry of it, keeps the model it
-was queued with.
+there before any job can use it. The form says so when that model supplies the encoder
+and its license is not accepted. A model counts as installed only when every file of its
+VAE is there, so an interrupted download of one does not hide the other. A queued job,
+and any retry of it, keeps the model it was queued with.
 
 ### Sources and their order
 
