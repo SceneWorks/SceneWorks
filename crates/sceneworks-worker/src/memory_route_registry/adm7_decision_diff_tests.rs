@@ -3015,17 +3015,15 @@ fn adm7_candle_evaluate_shared_image_dispatch_decision_diff_across_routes_tiers_
             LoadShapeDeclarationResult::Applied,
             "z_image_turbo/{tier_key} must apply DeferredMaterialization"
         );
-        let sga_deferred_contract = hydrate_contract_facts(
-            sga_derived_contract(
-                z_sga_route,
-                MemoryBackend::Candle,
-                LoadShape::DeferredMaterialization,
-            )
-            .expect("SGA Candle z_image_turbo Deferred contract"),
-            weight_bytes.max(6 * GIB),
-            1,
-            5,
-        );
+        // Keep `sga_deferred_contract` weights-free (`asset_facts = default()`, `architecture_facts
+        // = default()`), matching the weights-free contract `evaluate_shared_image_dispatch`
+        // resolves for the synthetic `"fixture"` directory.
+        let sga_deferred_contract = sga_derived_contract(
+            z_sga_route,
+            MemoryBackend::Candle,
+            LoadShape::DeferredMaterialization,
+        )
+        .expect("SGA Candle z_image_turbo Deferred contract");
 
         for (width, height) in geometries {
             let geom = MemoryGeometry {
@@ -3212,13 +3210,14 @@ fn adm7_candle_evaluate_shared_image_dispatch_decision_diff_across_routes_tiers_
                     .any(|s| s.contract.provider_id == engine_id),
                 "Candle surface inventory missing {engine_id}"
             );
-            let sga_contract = hydrate_contract_facts(
+            let mut sga_contract = hydrate_contract_facts(
                 sga_derived_contract(sga_route, MemoryBackend::Candle, live_wf.load_shape)
                     .expect("SGA Candle contract"),
                 weight_bytes.max(6 * GIB),
                 1,
                 5,
             );
+            sga_contract.architecture_facts = live_wf.architecture_facts;
             for strategy in [
                 MemoryStrategy::Resident,
                 MemoryStrategy::StagedResidency,
