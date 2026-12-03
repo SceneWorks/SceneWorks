@@ -125,46 +125,6 @@ fn flux_single_control_or_ip_overlay_keeps_deferred_materialization() {
     );
 }
 
-struct ResidentOverwriteScope;
-
-impl gen_core::MemoryRequestScope for ResidentOverwriteScope {
-    fn configure_request(
-        &mut self,
-        request: &mut gen_core::GenerationRequest,
-    ) -> gen_core::Result<()> {
-        request.memory = Some(gen_core::GenerationMemory::default());
-        Ok(())
-    }
-
-    fn enter_phase(&mut self, _phase: gen_core::MemoryPhase) -> gen_core::Result<()> {
-        Ok(())
-    }
-    fn leave_phase(&mut self, _phase: gen_core::MemoryPhase) -> gen_core::Result<()> {
-        Ok(())
-    }
-    fn configure_decode(
-        &mut self,
-        _tile_edge: u32,
-        _overlap: u32,
-        _geometry: gen_core::MemoryGeometry,
-    ) -> gen_core::Result<()> {
-        Ok(())
-    }
-    fn configure_attention(&mut self, _chunk_size: u32) -> gen_core::Result<()> {
-        Ok(())
-    }
-    fn materialize_transformer_window(
-        &mut self,
-        _first_block: u32,
-        _block_count: u32,
-    ) -> gen_core::Result<()> {
-        Ok(())
-    }
-    fn finish(&mut self, _outcome: gen_core::MemoryRunOutcome) -> gen_core::Result<()> {
-        Ok(())
-    }
-}
-
 struct LegacyFallbackGenerator {
     observed_stage_residency: Arc<Mutex<Option<bool>>>,
     descriptor: gen_core::ModelDescriptor,
@@ -194,11 +154,27 @@ impl gen_core::Generator for LegacyFallbackGenerator {
         &self.descriptor
     }
 
-    fn begin_memory_strategy_request(
+    fn prepare_memory_execution(
         &self,
-        _context: &gen_core::MemoryRunContext,
-    ) -> gen_core::Result<Option<Box<dyn gen_core::MemoryRequestScope + '_>>> {
-        Ok(Some(Box::new(ResidentOverwriteScope)))
+        _request: &gen_core::GenerationRequest,
+        context: &gen_core::MemoryRunContext,
+        _plan: Option<&gen_core::RenderPlan>,
+    ) -> gen_core::Result<Option<gen_core::MemoryRunHandle<'_>>> {
+        let mut execution = gen_core::PreparedMemoryExecution::from_contract(
+            &gen_core::MemoryProviderContract::compatibility_default(
+                self.descriptor.id,
+                gen_core::MemoryBackendRealization::CandleCuda {
+                    device_residency: true,
+                    host_backed_weights: false,
+                    host_to_device_block_materialization: false,
+                    block_materialization:
+                        gen_core::MemoryWindowMaterialization::DeviceFormatTransfer,
+                },
+            ),
+            context,
+        )?;
+        execution.memory = Some(gen_core::GenerationMemory::default());
+        Ok(Some(gen_core::MemoryRunHandle::noop(execution)))
     }
 
     fn validate(&self, _request: &gen_core::GenerationRequest) -> gen_core::Result<()> {

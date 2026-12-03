@@ -556,7 +556,7 @@ impl MlxRequestPlan {
     /// fixed OS/app reserve separately, so even an anchor larger than the generic fallback (Lens
     /// dense) keeps its whole measured value in the area term.
     #[cfg_attr(not(target_os = "macos"), allow(dead_code))]
-    pub(super) fn generic_total_peak_bytes(&self, geometry: MemoryGeometry) -> u64 {
+    pub(crate) fn generic_total_peak_bytes(&self, geometry: MemoryGeometry) -> u64 {
         self.asset_bytes
             .saturating_add(self.generic_headroom_bytes(geometry))
     }

@@ -1,7 +1,7 @@
 {
   "schemaVersion": 11,
   "generatedFrom": {
-    "sceneWorksRevision": "source-tree:8617383a2eb447ab4e8f3dc113d6a804f241cef3e7232ba585a3709ce7351664",
+    "sceneWorksRevision": "source-tree:a167201cbf24ae4ad55cbd16f68c122422b1bb8127f6b0ea94107112d34ed1ad",
     "sources": {
       "manifest": {
         "path": "config/manifests/builtin.models.jsonc",
@@ -69,11 +69,11 @@
       },
       "mlxFitGate": {
         "path": "crates/sceneworks-worker/src/mlx_fit_gate.rs",
-        "sha256": "0e5c19810f4f4cef48c256b6277479af85c40d4dcc37f32f382d462328b98668"
+        "sha256": "51f919cbed2cb1425e51cf0e47d9aaa07f4c023dbc8becf54b39410bf605a13b"
       },
       "memoryRouteRegistry": {
         "path": "crates/sceneworks-worker/src/memory_route_registry.rs",
-        "sha256": "7a9256199d9a336de5eac08d84882bcf9f1c5f9e3b51a02741d78c0a545eb925"
+        "sha256": "e486388929c132d8e7f2695345972b68ecff65a6a6668aea1880642d95755bf4"
       },
       "memoryRoutePolicy": {
         "path": "config/manifests/registry/memory-route-policy.json",
@@ -89,7 +89,7 @@
       },
       "anchorLoaderClosures": {
         "path": "config/anchor-loader-closures.json",
-        "sha256": "9de1504417f6612577dbe5c791dba4be38333df48bf42b3c5649a317e028424f"
+        "sha256": "838abc429265ef66bb2d41375ddd6a6aeea3a0afc9772c1140eab7661d892344"
       },
       "anchorDerivation": {
         "path": "crates/sceneworks-core/src/memory_anchor.rs",
@@ -105,7 +105,7 @@
       },
       "anchorAdmissionImageCandle": {
         "path": "crates/sceneworks-worker/src/candle_memory_strategy.rs",
-        "sha256": "3c788e8d72cfd74a36bb0824fdf6963251ebdec70776d6e905544070333c8fa6"
+        "sha256": "a999ee27e41f1e5d96aba90d1d2663047e0f7281ff4b95e37efb1af7060b8bf6"
       },
       "anchorExtractor": {
         "path": "scripts/extract-memory-anchors.mjs",

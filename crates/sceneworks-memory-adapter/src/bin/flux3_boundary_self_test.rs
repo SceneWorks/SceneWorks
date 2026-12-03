@@ -131,27 +131,9 @@ impl CountingGenerator {
     }
 }
 
-struct CountingScope;
+struct CountingGuard;
 
-impl core::MemoryRequestScope for CountingScope {
-    fn configure_request(&mut self, _: &mut GenerationRequest) -> core::Result<()> {
-        Ok(())
-    }
-    fn enter_phase(&mut self, _: MemoryPhase) -> core::Result<()> {
-        Ok(())
-    }
-    fn leave_phase(&mut self, _: MemoryPhase) -> core::Result<()> {
-        Ok(())
-    }
-    fn configure_decode(&mut self, _: u32, _: u32, _: MemoryGeometry) -> core::Result<()> {
-        Ok(())
-    }
-    fn configure_attention(&mut self, _: u32) -> core::Result<()> {
-        Ok(())
-    }
-    fn materialize_transformer_window(&mut self, _: u32, _: u32) -> core::Result<()> {
-        Ok(())
-    }
+impl core::RequestExecutionGuard for CountingGuard {
     fn finish(&mut self, _: MemoryRunOutcome) -> core::Result<()> {
         Ok(())
     }
@@ -164,11 +146,30 @@ impl Generator for CountingGenerator {
     fn validate(&self, _: &GenerationRequest) -> core::Result<()> {
         Ok(())
     }
-    fn begin_memory_strategy_request(
+    fn prepare_memory_execution(
         &self,
-        _: &MemoryRunContext,
-    ) -> core::Result<Option<Box<dyn core::MemoryRequestScope + '_>>> {
-        Ok(Some(Box::new(CountingScope)))
+        _: &GenerationRequest,
+        context: &MemoryRunContext,
+        _: Option<&core::RenderPlan>,
+    ) -> core::Result<Option<core::MemoryRunHandle<'_>>> {
+        let mut contract = core::MemoryProviderContract::compatibility_default(
+            self.descriptor.id,
+            core::MemoryBackendRealization::MlxMetal {
+                bounded_wired_residency: true,
+                lazy_or_mmap_materialization: true,
+                explicit_evaluation_and_synchronization: true,
+                cache_eviction: true,
+            },
+        );
+        for capability in &mut contract.strategies {
+            capability.support = core::MemoryStrategySupport::Implemented;
+        }
+        contract.calibration = Some(core::MemoryCalibrationIdentity::new(
+            context.calibration_fingerprint.clone(),
+            context.load_shape,
+        ));
+        let execution = core::PreparedMemoryExecution::from_contract(&contract, context)?;
+        Ok(Some(core::MemoryRunHandle::new(execution, CountingGuard)))
     }
     fn generate(
         &self,

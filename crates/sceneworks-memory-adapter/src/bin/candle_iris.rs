@@ -832,12 +832,13 @@ mod tests {
         let catalog = runtime_cuda::catalog().expect("CUDA catalog");
         let registry = catalog.media();
         for route in [GENERATION, DEPTH, RESTORE] {
-            let fixture = registry
-                .memory_contract_fixture_registrations()
-                .find(|fixture| fixture.provider_id == route.provider)
+            let contract = registry
+                .weights_free_memory_contract(
+                    route.provider,
+                    &LoadSpec::new(WeightsSource::Dir("iris".into())),
+                )
+                .expect("weights-free contract resolution")
                 .unwrap_or_else(|| panic!("{} publishes a weights-free contract", route.provider));
-            let contract = (fixture.contract)(&LoadSpec::new(WeightsSource::Dir("iris".into())))
-                .expect("weights-free contract");
             let staged_implemented = matches!(
                 contract
                     .capability(MemoryStrategy::StagedResidency)

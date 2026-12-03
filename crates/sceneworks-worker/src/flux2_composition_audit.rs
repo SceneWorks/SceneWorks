@@ -197,17 +197,17 @@ fn the_bundle_keeps_flux2_devs_memory_strategy_route_intact() {
         "'{FLUX2_DEV}' admits loads through a safety check the calibration never measured"
     );
 
-    // The behaviour fixture rides the same route and is how conformance replays it weights-free.
+    // The execution fixture rides the same route and is how conformance replays it weights-free.
     // `build()` already rejects a duplicate provider id, so the count is 0 or 1 and pinning it at 1
     // is the whole assertion — a pairwise comparison against `provider_only` could not fail
     // independently of it.
     assert_eq!(
         bundle
-            .memory_behavior_registrations()
+            .memory_execution_registrations()
             .filter(|registration| registration.provider_id == FLUX2_DEV)
             .count(),
         1,
-        "flux2_dev's memory-behavior fixture is what replays the measured route without weights"
+        "flux2_dev's memory-execution fixture is what replays the measured route without weights"
     );
 }
 

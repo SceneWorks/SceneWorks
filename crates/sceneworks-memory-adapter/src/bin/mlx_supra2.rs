@@ -546,13 +546,14 @@ mod tests {
             "one Supra2 cell on this lane"
         );
         let catalog = runtime_macos::catalog().expect("MLX catalog");
-        let fixture = catalog
+        let contract = catalog
             .media()
-            .memory_contract_fixture_registrations()
-            .find(|fixture| fixture.provider_id == protocol::SUPRA2_IMG_PROVIDER)
+            .weights_free_memory_contract(
+                protocol::SUPRA2_IMG_PROVIDER,
+                &load_spec("b".into(), "t".into(), "v".into()),
+            )
+            .expect("weights-free contract resolution")
             .expect("supra2_img publishes a weights-free contract");
-        let contract = (fixture.contract)(&load_spec("b".into(), "t".into(), "v".into()))
-            .expect("weights-free contract");
         assert!(matches!(
             contract
                 .capability(MemoryStrategy::Resident)

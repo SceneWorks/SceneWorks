@@ -13,11 +13,11 @@ function SamplingField({ label, variant, children }) {
 
 export function SamplerSchedulerFields({
   sampler, scheduler, samplerOptions = [], schedulerOptions = [], onSamplerChange, onSchedulerChange,
-  hidden = false, disabled = false, variant, emptyLabel, rawLabels = false,
+  hidden = false, disabled = false, variant, emptyLabel, rawLabels = false, samplerLabels = SAMPLER_LABELS,
 }) {
   if (hidden) return null;
   const fields = [
-    ["Sampler", sampler, samplerOptions, onSamplerChange, SAMPLER_LABELS],
+    ["Sampler", sampler, samplerOptions, onSamplerChange, samplerLabels],
     ["Scheduler", scheduler, schedulerOptions, onSchedulerChange, SCHEDULER_LABELS],
   ];
   return fields.map(([label, value, options, onChange, labels]) => options.length > 0 ? (

@@ -406,58 +406,26 @@ mod tests {
         UnderAdmits,
     }
 
-    /// The request scope the stub engine opens: the Iris engines' own rule and nothing else. Both
-    /// `candle-gen-iris` and `mlx-gen-iris` bound a request's images (`prompts × count`) by the
-    /// admitted `MemoryGeometry::batch` in `configure_request`, because a prompt batch denoises its
-    /// rows together.
-    struct ProbeScope {
-        admitted_images: u32,
-    }
-
-    impl gen_core::MemoryRequestScope for ProbeScope {
-        fn configure_request(&mut self, request: &mut GenerationRequest) -> gen_core::Result<()> {
-            let images = request.prompt_batch.len().max(1) as u64 * u64::from(request.count);
-            if images > u64::from(self.admitted_images) {
-                return Err(gen_core::Error::Unsupported(format!(
-                    "iris_3b: the request renders {images} images but was admitted for {}",
-                    self.admitted_images
-                )));
+    fn probe_compatibility_contract(provider_id: &str) -> gen_core::MemoryProviderContract {
+        let mut contract = gen_core::MemoryProviderContract::compatibility_default(
+            provider_id,
+            gen_core::MemoryBackendRealization::CandleCuda {
+                device_residency: true,
+                host_backed_weights: false,
+                host_to_device_block_materialization: false,
+                block_materialization: gen_core::MemoryWindowMaterialization::DeviceFormatTransfer,
+            },
+        );
+        for cap in &mut contract.strategies {
+            if matches!(
+                cap.strategy,
+                gen_core::MemoryStrategy::StagedResidency
+                    | gen_core::MemoryStrategy::BoundedAttention
+            ) {
+                cap.support = gen_core::MemoryStrategySupport::Implemented;
             }
-            Ok(())
         }
-
-        fn enter_phase(&mut self, _phase: gen_core::MemoryPhase) -> gen_core::Result<()> {
-            Ok(())
-        }
-
-        fn leave_phase(&mut self, _phase: gen_core::MemoryPhase) -> gen_core::Result<()> {
-            Ok(())
-        }
-
-        fn configure_decode(
-            &mut self,
-            _edge: u32,
-            _overlap: u32,
-            _geometry: gen_core::MemoryGeometry,
-        ) -> gen_core::Result<()> {
-            Ok(())
-        }
-
-        fn configure_attention(&mut self, _chunk_size: u32) -> gen_core::Result<()> {
-            Ok(())
-        }
-
-        fn materialize_transformer_window(
-            &mut self,
-            _first_block: u32,
-            _block_count: u32,
-        ) -> gen_core::Result<()> {
-            Ok(())
-        }
-
-        fn finish(&mut self, _outcome: gen_core::MemoryRunOutcome) -> gen_core::Result<()> {
-            Ok(())
-        }
+        contract
     }
 
     /// What the engine was handed: every request field the Iris controls map onto.
@@ -539,16 +507,41 @@ mod tests {
             gen_core::MemorySafetyDecision::Accept
         }
 
-        fn begin_memory_strategy_request(
+        fn prepare_memory_execution(
             &self,
+            _request: &GenerationRequest,
             context: &gen_core::MemoryRunContext,
-        ) -> gen_core::Result<Option<Box<dyn gen_core::MemoryRequestScope + '_>>> {
+            _plan: Option<&gen_core::RenderPlan>,
+        ) -> gen_core::Result<Option<gen_core::MemoryRunHandle<'_>>> {
             self.contexts.lock().unwrap().push(context.clone());
             let admitted_images = match self.behavior {
                 ArmBehavior::UnderAdmits => context.geometry.batch.saturating_sub(1),
                 _ => context.geometry.batch,
             };
-            Ok(Some(Box::new(ProbeScope { admitted_images })))
+            #[cfg(target_os = "macos")]
+            let contract = self
+                .contract
+                .clone()
+                .unwrap_or_else(|| probe_compatibility_contract(self.descriptor.id));
+            #[cfg(not(target_os = "macos"))]
+            let contract = probe_compatibility_contract(self.descriptor.id);
+            let execution = gen_core::PreparedMemoryExecution::from_contract(&contract, context)?;
+            let guard = gen_core::FnExecutionGuard::with_hooks(
+                self.descriptor.id,
+                move |_execution, request| {
+                    let images =
+                        request.prompt_batch.len().max(1) as u64 * u64::from(request.count);
+                    if images > u64::from(admitted_images) {
+                        return Err(gen_core::Error::Unsupported(format!(
+                            "iris_3b: the request renders {images} images but was admitted for \
+                             {admitted_images}"
+                        )));
+                    }
+                    Ok(())
+                },
+                |_outcome| Ok(()),
+            );
+            Ok(Some(gen_core::MemoryRunHandle::new(execution, guard)))
         }
 
         fn validate(&self, _req: &GenerationRequest) -> gen_core::Result<()> {
@@ -1962,11 +1955,10 @@ mod tests {
             gen_core_iris::DEPTH_MODEL_ID,
             crate::iris_restore::IRIS_RESTORE_MODEL_ID,
         ] {
-            let fixture = registry
-                .memory_contract_fixture_registrations()
-                .find(|fixture| fixture.provider_id == id)
+            let contract = registry
+                .weights_free_memory_contract(id, &spec)
+                .expect("weights-free contract derivation")
                 .unwrap_or_else(|| panic!("{id} publishes a weights-free memory contract"));
-            let contract = (fixture.contract)(&spec).expect("weights-free contract");
             assert_eq!(contract.provider_id, id);
             assert_eq!(
                 contract.load_shape,

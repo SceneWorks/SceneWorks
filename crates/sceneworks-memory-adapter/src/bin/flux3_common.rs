@@ -692,19 +692,44 @@ fn render_guarded(
     health: &mut dyn FnMut() -> Result<(), String>,
     reserve: &mut dyn FnMut(&Plan, &GenerationRequest) -> Result<Value, String>,
 ) -> Result<Value, String> {
+    render_guarded_observed(plan, generator, context, observed, health, reserve, None)
+}
+
+fn render_guarded_observed(
+    plan: &Plan,
+    generator: &dyn Generator,
+    context: &MemoryRunContext,
+    observed: &mut dyn FnMut(protocol::ReferencePhase) -> Result<(), String>,
+    health: &mut dyn FnMut() -> Result<(), String>,
+    reserve: &mut dyn FnMut(&Plan, &GenerationRequest) -> Result<Value, String>,
+    extra_observer: Option<&mut dyn core::PhaseObserver>,
+) -> Result<Value, String> {
+    use core::PhaseObserver as _;
+
     let mut request = generation_request(plan);
-    let mut scope = generator
-        .begin_memory_strategy_request(context)
-        .map_err(|error| format!("begin FLUX3 memory request: {error}"))?
-        .ok_or_else(|| "FLUX3 provider did not open its native memory request scope".to_owned())?;
-    // Every post-open exit finishes the scope, including configure/enter errors.
+    let mut handle = generator
+        .prepare_memory_execution(&request, context, None)
+        .map_err(|error| format!("prepare FLUX3 memory execution: {error}"))?
+        .ok_or_else(|| "FLUX3 provider did not prepare a native memory execution".to_owned())?;
+    // Every post-open exit finishes the execution guard, including apply/enter errors.
     let mut canceled = false;
+    let apply_result = handle
+        .apply_to_request(&mut request)
+        .map_err(|error| error.to_string());
+    let (execution, mut guard) = handle.into_parts();
     let result = (|| {
-        scope
-            .configure_request(&mut request)
-            .map_err(|error| error.to_string())?;
-        scope
-            .enter_phase(MemoryPhase::Conditioning)
+        apply_result?;
+        let phase_identity = core::render::RenderPhaseIdentity {
+            pass: 0,
+            phase: 0,
+            geometry: execution.geometry,
+        };
+        let mut observer = execution.observer();
+        if let Some(extra) = extra_observer {
+            observer = observer.with_inner_observer(extra);
+        }
+        observer
+            .on_enter_phase(MemoryPhase::Conditioning, &phase_identity)
             .map_err(|error| error.to_string())?;
         let mut phase = protocol::ReferencePhase::Conditioning;
         let mut phase_error = None;
@@ -729,20 +754,31 @@ fn render_guarded(
                 if pup_pending {
                     pup_pending = false;
                     pup_complete = true;
-                    // Observation only: keep the native scope's complete conditioning envelope.
+                    // Observation only: keep the native execution's complete conditioning envelope.
                     if let Err(error) = observed(protocol::ReferencePhase::Conditioning) {
                         phase_error = Some(error);
                         cancel.cancel();
                     }
                 } else if !pup_complete {
-                    phase_error = Some("unexpected_phase_boundary: PUP bypass emitted completion".to_owned());
+                    phase_error =
+                        Some("unexpected_phase_boundary: PUP bypass emitted completion".to_owned());
                     cancel.cancel();
                 }
                 return;
             }
-            if pup_pending && matches!(progress, Progress::Loading(core::LoadPhase::TextEncoder)
-                | Progress::ConditioningComplete | Progress::Step { .. } | Progress::Decoding) {
-                phase_error = Some("missing_phase_boundary: PromptUpsamplingComplete required before text conditioning".to_owned());
+            if pup_pending
+                && matches!(
+                    progress,
+                    Progress::Loading(core::LoadPhase::TextEncoder)
+                        | Progress::ConditioningComplete
+                        | Progress::Step { .. }
+                        | Progress::Decoding
+                )
+            {
+                phase_error = Some(
+                    "missing_phase_boundary: PromptUpsamplingComplete required before text conditioning"
+                        .to_owned(),
+                );
                 cancel.cancel();
                 return;
             }
@@ -768,9 +804,9 @@ fn render_guarded(
                     _ => return,
                 };
                 if phase_error.is_none() {
-                    if let Err(error) = scope
-                        .leave_phase(before)
-                        .and_then(|_| scope.enter_phase(after))
+                    if let Err(error) = observer
+                        .on_leave_phase(before)
+                        .and_then(|_| observer.on_enter_phase(after, &phase_identity))
                     {
                         phase_error = Some(error.to_string());
                     }
@@ -785,8 +821,8 @@ fn render_guarded(
         if phase != protocol::ReferencePhase::Decode {
             return Err("FLUX3 generation omitted a measured phase boundary".to_owned());
         }
-        scope
-            .leave_phase(MemoryPhase::Decode)
+        observer
+            .on_leave_phase(MemoryPhase::Decode)
             .map_err(|error| error.to_string())?;
         let mut receipt = output_receipt(&output, request.width, request.height)?;
         receipt["reservation"] = reservation;
@@ -803,7 +839,7 @@ fn render_guarded(
             message: message.clone(),
         },
     };
-    let finished = scope
+    let finished = guard
         .finish(outcome)
         .map_err(|error| format!("finish FLUX3 memory scope: {error}"));
     match (result, finished) {
@@ -1179,38 +1215,42 @@ mod tests {
         }
     }
 
-    struct ScriptedScope<'a>(&'a ScriptedGenerator);
+    struct ScriptedGuard<'a>(&'a ScriptedGenerator);
 
-    impl core::MemoryRequestScope for ScriptedScope<'_> {
-        fn configure_request(&mut self, _: &mut GenerationRequest) -> core::Result<()> {
+    impl core::RequestExecutionGuard for ScriptedGuard<'_> {
+        fn finish(&mut self, outcome: MemoryRunOutcome) -> core::Result<()> {
+            self.0.outcomes.borrow_mut().push(outcome);
             Ok(())
         }
-        fn enter_phase(&mut self, phase: MemoryPhase) -> core::Result<()> {
+    }
+
+    struct ScriptedObserver<'a>(&'a ScriptedGenerator);
+
+    impl core::PhaseObserver for ScriptedObserver<'_> {
+        fn on_enter_phase(
+            &mut self,
+            phase: MemoryPhase,
+            _: &core::render::RenderPhaseIdentity,
+        ) -> core::Result<()> {
             self.0
                 .lifecycle
                 .borrow_mut()
                 .push(format!("enter:{phase:?}"));
             Ok(())
         }
-        fn leave_phase(&mut self, phase: MemoryPhase) -> core::Result<()> {
+
+        fn on_leave_phase(&mut self, phase: MemoryPhase) -> core::Result<()> {
             self.0
                 .lifecycle
                 .borrow_mut()
                 .push(format!("leave:{phase:?}"));
             Ok(())
         }
-        fn configure_decode(&mut self, _: u32, _: u32, _: MemoryGeometry) -> core::Result<()> {
-            Ok(())
-        }
-        fn configure_attention(&mut self, _: u32) -> core::Result<()> {
-            Ok(())
-        }
-        fn materialize_transformer_window(&mut self, _: u32, _: u32) -> core::Result<()> {
-            Ok(())
-        }
-        fn finish(&mut self, outcome: MemoryRunOutcome) -> core::Result<()> {
-            self.0.outcomes.borrow_mut().push(outcome);
-            Ok(())
+    }
+
+    impl ScriptedGenerator {
+        fn phase_observer(&self) -> ScriptedObserver<'_> {
+            ScriptedObserver(self)
         }
     }
 
@@ -1221,11 +1261,33 @@ mod tests {
         fn validate(&self, _: &GenerationRequest) -> core::Result<()> {
             Ok(())
         }
-        fn begin_memory_strategy_request(
+        fn prepare_memory_execution(
             &self,
-            _: &MemoryRunContext,
-        ) -> core::Result<Option<Box<dyn core::MemoryRequestScope + '_>>> {
-            Ok(Some(Box::new(ScriptedScope(self))))
+            _: &GenerationRequest,
+            context: &MemoryRunContext,
+            _: Option<&core::RenderPlan>,
+        ) -> core::Result<Option<core::MemoryRunHandle<'_>>> {
+            let mut contract = core::MemoryProviderContract::compatibility_default(
+                self.descriptor.id,
+                core::MemoryBackendRealization::MlxMetal {
+                    bounded_wired_residency: true,
+                    lazy_or_mmap_materialization: true,
+                    explicit_evaluation_and_synchronization: true,
+                    cache_eviction: true,
+                },
+            );
+            for capability in &mut contract.strategies {
+                capability.support = core::MemoryStrategySupport::Implemented;
+            }
+            contract.calibration = Some(core::MemoryCalibrationIdentity::new(
+                context.calibration_fingerprint.clone(),
+                context.load_shape,
+            ));
+            let execution = core::PreparedMemoryExecution::from_contract(&contract, context)?;
+            Ok(Some(core::MemoryRunHandle::new(
+                execution,
+                ScriptedGuard(self),
+            )))
         }
         fn generate(
             &self,
@@ -1676,11 +1738,18 @@ mod tests {
             ]);
             let generator = ScriptedGenerator::new(events, false);
             let mut observed = Vec::new();
-            render(
+            let mut observer = generator.phase_observer();
+            render_guarded_observed(
                 &plan,
                 &generator,
                 &context(&plan, 1, 1 << 34),
-                &mut |phase| observed.push(phase),
+                &mut |phase| {
+                    observed.push(phase);
+                    Ok(())
+                },
+                &mut || Ok(()),
+                &mut |_, _| Ok(json!({"fixtureOnly": true})),
+                Some(&mut observer),
             )
             .unwrap();
             assert_eq!(
@@ -1726,11 +1795,18 @@ mod tests {
                 false,
             );
             let mut observed = Vec::new();
-            let error = render(
+            let mut observer = generator.phase_observer();
+            let error = render_guarded_observed(
                 &plan,
                 &generator,
                 &context(&plan, 1, 1 << 34),
-                &mut |phase| observed.push(phase),
+                &mut |phase| {
+                    observed.push(phase);
+                    Ok(())
+                },
+                &mut || Ok(()),
+                &mut |_, _| Ok(json!({"fixtureOnly": true})),
+                Some(&mut observer),
             )
             .unwrap_err();
             let expected = if current == 0 {
@@ -1762,11 +1838,18 @@ mod tests {
             };
             let generator = ScriptedGenerator::new(events, true);
             let mut observed = Vec::new();
-            let error = render(
+            let mut observer = generator.phase_observer();
+            let error = render_guarded_observed(
                 &plan,
                 &generator,
                 &context(&plan, 1, 1 << 34),
-                &mut |phase| observed.push(phase),
+                &mut |phase| {
+                    observed.push(phase);
+                    Ok(())
+                },
+                &mut || Ok(()),
+                &mut |_, _| Ok(json!({"fixtureOnly": true})),
+                Some(&mut observer),
             )
             .unwrap_err();
             assert_eq!(error, "native FLUX3 generation failed: cancelled");

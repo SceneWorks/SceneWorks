@@ -272,23 +272,25 @@ pub(super) fn scoped_generate_observed_after_configuration(
     on_progress: &mut dyn FnMut(Progress),
     after_configuration: Option<AfterConfigurationHook>,
 ) -> Result<GenerationOutput, String> {
+    use runtime_macos::gen_core::PhaseObserver as _;
+
     if let MemorySafetyDecision::Reject { reason } = generator.memory_strategy_safety_check(context)
     {
         return Err(format!(
             "provider safety check rejected calibrated request: {reason}"
         ));
     }
-    let mut scope = generator
-        .begin_memory_strategy_request(context)
+    let mut handle = generator
+        .prepare_memory_execution(&request, context, None)
         .map_err(|error| format!("begin calibrated request: {error}"))?
-        .ok_or_else(|| "optimized request did not open a provider memory scope".to_owned())?;
-    scope
-        .configure_request(&mut request)
+        .ok_or_else(|| "optimized request did not prepare a memory execution".to_owned())?;
+    handle
+        .apply_to_request(&mut request)
         .map_err(|error| format!("configure calibrated request: {error}"))?;
     if let Some(after_configuration) = after_configuration {
         if let Err(error) = after_configuration(&mut request) {
             *observed_failure = Some(ScopedGenerationFailureKind::Error);
-            let finish = scope.finish(MemoryRunOutcome::Error {
+            let finish = handle.finish(MemoryRunOutcome::Error {
                 message: error.clone(),
             });
             return match finish {
@@ -309,8 +311,15 @@ pub(super) fn scoped_generate_observed_after_configuration(
             .get_or_insert_with(Default::default)
             .authorize_calibration_fault(phase);
     }
-    scope
-        .enter_phase(MemoryPhase::Conditioning)
+    let (execution, mut guard) = handle.into_parts();
+    let phase_identity = runtime_macos::gen_core::render::RenderPhaseIdentity {
+        pass: 0,
+        phase: 0,
+        geometry: execution.geometry,
+    };
+    let mut phase_observer = execution.observer();
+    phase_observer
+        .on_enter_phase(MemoryPhase::Conditioning, &phase_identity)
         .map_err(|error| format!("enter conditioning phase: {error}"))?;
     let mut current_phase = Some(MemoryPhase::Conditioning);
     let mut phase_error = None;
@@ -325,12 +334,12 @@ pub(super) fn scoped_generate_observed_after_configuration(
             if let Some(next) = next {
                 if current_phase != Some(next) {
                     if let Some(current) = current_phase {
-                        if let Err(error) = scope.leave_phase(current) {
+                        if let Err(error) = phase_observer.on_leave_phase(current) {
                             phase_error = Some(format!("leave {current:?} phase: {error}"));
                         }
                     }
                     if phase_error.is_none() {
-                        if let Err(error) = scope.enter_phase(next) {
+                        if let Err(error) = phase_observer.on_enter_phase(next, &phase_identity) {
                             phase_error = Some(format!("enter {next:?} phase: {error}"));
                         } else {
                             current_phase = Some(next);
@@ -344,7 +353,7 @@ pub(super) fn scoped_generate_observed_after_configuration(
     report_gpu_view_retries(coherence_before);
     if phase_error.is_none() {
         if let Some(current) = current_phase {
-            if let Err(error) = scope.leave_phase(current) {
+            if let Err(error) = phase_observer.on_leave_phase(current) {
                 phase_error = Some(format!("leave {current:?} phase: {error}"));
             }
         }
@@ -362,7 +371,7 @@ pub(super) fn scoped_generate_observed_after_configuration(
             }
         }
     };
-    let finish = scope.finish(outcome);
+    let finish = guard.finish(outcome);
     if let Some(error) = phase_error {
         return match finish {
             Ok(()) => {

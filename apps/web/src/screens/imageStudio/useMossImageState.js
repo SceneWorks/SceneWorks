@@ -24,6 +24,9 @@ export function useMossImageState({
 
   const [mossDmdSteps, setMossDmdSteps] = useState(saved.mossDmdSteps ?? 8);
 
+  // The sampler and scheduler in use before 8-step was selected, put back on leaving it.
+  const [mossOrdinarySampling, setMossOrdinarySampling] = useState(saved.mossOrdinarySampling ?? null);
+
   const [mossDownload, setMossDownload] = useState({ busy: false, error: "", jobs: [] });
 
   const selectedModel = imageModels.find((item) => item.id === model) ?? model;
@@ -73,5 +76,5 @@ export function useMossImageState({
   }
 
   const mossEditTransition = useRef({ active: mossEdit, ordinary: null, replay: false });
-  return { mossImage, setMossImage, mossImageEdit, setMossImageEdit, mossImageAdvanced, setMossImageAdvanced, mossPromptBatch, setMossPromptBatch, mossDmdSteps, setMossDmdSteps, mossDownload, moss, mossEdit, mossDmd, mossComponents, mossDownloadProgress, setMossField, downloadMossAcceleration, mossEditTransition };
+  return { mossImage, setMossImage, mossImageEdit, setMossImageEdit, mossImageAdvanced, setMossImageAdvanced, mossPromptBatch, setMossPromptBatch, mossDmdSteps, setMossDmdSteps, mossOrdinarySampling, setMossOrdinarySampling, mossDownload, moss, mossEdit, mossDmd, mossComponents, mossDownloadProgress, setMossField, downloadMossAcceleration, mossEditTransition };
 }

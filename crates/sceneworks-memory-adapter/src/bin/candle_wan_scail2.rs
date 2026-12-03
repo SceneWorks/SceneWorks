@@ -781,10 +781,11 @@ pub(super) fn run(request: &Value) -> Result<Value, String> {
         hardware_bytes,
         1,
     );
-    let mut scope = generator
-        .begin_memory_strategy_request(&run_context)
+    let handle = generator
+        .prepare_memory_execution(&generation, &run_context, None)
         .map_err(|error| format!("begin {} capture scope: {error}", arm.provider))?
         .ok_or_else(|| format!("{} selection did not create a provider scope", arm.provider))?;
+    let mut scope = CaptureScope::new(arm.provider, Some(handle));
     scope
         .configure_request(&mut generation)
         .map_err(|error| format!("apply {} capture strategy: {error}", arm.provider))?;
@@ -1135,19 +1136,19 @@ mod tests {
                     wan::safety_check(&prepared, &crossed),
                     MemorySafetyDecision::Reject { .. }
                 ));
-                let mut scope = wan::begin_request(
+                let mut handle = wan::prepare_execution(
                     &prepared,
                     runtime_cuda::media::candle_core::Device::Cpu,
                     &context,
                 )
                 .unwrap()
                 .unwrap();
-                scope.configure_request(&mut request).unwrap();
+                handle.apply_to_request(&mut request).unwrap();
                 wan::validate_active_request(&prepared, &request).unwrap();
                 let mut crossed = request.clone();
                 crossed.prompt.push_str(" changed after admission");
                 assert!(wan::validate_active_request(&prepared, &crossed).is_err());
-                drop(scope);
+                drop(handle);
                 assert!(wan::validate_active_request(&prepared, &request).is_err());
             }
         }
@@ -1179,21 +1180,20 @@ mod tests {
     fn ti2v_capture_request_enters_the_provider_scope_at_every_tier() {
         let catalog = runtime_cuda::catalog().unwrap();
         let registry = catalog.media();
-        let fixture = registry
-            .memory_contract_fixture_registrations()
-            .find(|entry| entry.provider_id == TI2V_5B.provider)
-            .unwrap();
-        let behavior = registry
-            .memory_behavior_registrations()
+        let execution = registry
+            .memory_execution_registrations()
             .find(|entry| entry.provider_id == TI2V_5B.provider)
             .unwrap();
         for tier in ["bf16", "q4", "q8"] {
             let mut spec = LoadSpec::new(WeightsSource::Dir(PathBuf::from("absent-ti2v-fixture")))
                 .with_offload_policy(TI2V_5B.offload_policy);
             spec.quantize = numeric_tier(tier).unwrap().quant;
-            let contract = (fixture.contract)(&spec).unwrap();
+            let contract = registry
+                .weights_free_memory_contract(TI2V_5B.provider, &spec)
+                .unwrap()
+                .unwrap();
             let fixtures =
-                (behavior.valid_fixtures)(&spec, &contract, MemoryStrategy::StagedResidency)
+                (execution.valid_fixtures)(&spec, &contract, MemoryStrategy::StagedResidency)
                     .unwrap();
             assert!(!fixtures.is_empty());
             for fixture in fixtures {
@@ -1204,14 +1204,14 @@ mod tests {
                     height: context.geometry.height,
                     frames: context.geometry.frames,
                 };
-                let mut scope = (behavior.begin_request)(&spec, &contract, &context)
+                let mut handle = (execution.prepare_execution)(&spec, &contract, &context)
                     .unwrap()
                     .unwrap();
                 let mut request = generation_request(TI2V_5B, geometry);
-                scope.configure_request(&mut request).unwrap();
+                handle.apply_to_request(&mut request).unwrap();
                 request.video_mode = Some(VideoMode::from_name(TI2V_5B.mode));
-                assert!(scope
-                    .configure_request(&mut request)
+                assert!(handle
+                    .apply_to_request(&mut request)
                     .unwrap_err()
                     .to_string()
                     .contains("video_mode"));

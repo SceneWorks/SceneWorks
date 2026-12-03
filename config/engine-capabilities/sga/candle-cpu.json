@@ -52569,7 +52569,7 @@
             "components": [
               "flux3_dit"
             ],
-            "droppable_after_phase": false,
+            "droppable_after_phase": true,
             "phase": "denoise"
           },
           {
@@ -53450,7 +53450,7 @@
             "components": [
               "flux3_dit"
             ],
-            "droppable_after_phase": false,
+            "droppable_after_phase": true,
             "phase": "denoise"
           },
           {

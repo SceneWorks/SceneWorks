@@ -16,7 +16,7 @@ describe("MOSS 8-step acceleration availability", () => {
     expect(mossAccelerationAvailable({ id: "moss_image_sft", conditionalPurposes: purposes("moss_image_sft") })).toBe(true);
     expect(mossAccelerationAvailable({ id: "moss_image_base", conditionalPurposes: purposes("moss_image_base") })).toBe(false);
     expect(mossAccelerationAvailable({ id: "moss_image_sft" })).toBe(false);
-    expect(mossAccelerationAvailable({ id: "imported_moss", conditionalPurposes: { moss_dmd_unmerged_bf16: {} } })).toBe(true);
+    expect(mossAccelerationAvailable({ id: "imported_moss", conditionalPurposes: { moss_turbo8_bf16: {} } })).toBe(true);
   });
 });
 describe("MOSS product transport", () => {

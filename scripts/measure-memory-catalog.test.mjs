@@ -4480,7 +4480,49 @@ test("pinned Candle H3 modular declaration retains its own default support table
   assert.equal(support("staged_residency"), "Implemented");
   assert.equal(support("bounded_decode"), "Implemented");
   assert.equal(support("bounded_attention"), "Implemented");
-  assert.equal(support("bounded_transformer_residency"), "Missing", "the metadata-only default delegates with streamable=false");
+  assert.throws(
+    () => support("bounded_transformer_residency"),
+    (error) =>
+      error instanceof RuntimeDependentStrategySupport && /runtime condition/.test(error.message),
+    "SW-7013 routes rung 4 through load_shape + runtime streamable_override rather than strategies_for(false)",
+  );
+});
+
+test("declarative RouteMemoryContractSpec shapes parse per rung and fail closed on unknown syntax", () => {
+  const spec = `
+fn memory_contract_spec() -> RouteMemoryContractSpec {
+    RouteMemoryContractSpec {
+        resident_only: false,
+        staged_residency: RouteStagedResidencyMode::Unconditional,
+        codec: RouteCodecMemorySpec::TilingSupported {
+            tile_edges: &[256],
+            overlaps: &[64],
+            clean_base_only: false,
+            requires_staged_residency: false,
+            decode_geometry_policy_authoritative: false,
+            decode_geometry_policy_family: None,
+            absent_when_component: None,
+        },
+        attention: RouteAttentionMemorySpec::StructurallyNotApplicable("streamed"),
+        block_stack: RouteBlockStackMemorySpec::EagerOnly,
+    }
+}
+`;
+  const parsed = parseDeclaredStrategySupport(spec, "spec.rs");
+  assert.equal(parsed("resident"), "Implemented");
+  assert.equal(parsed("staged_residency"), "Implemented");
+  assert.equal(parsed("bounded_decode"), "Implemented");
+  assert.equal(parsed("bounded_attention"), "StructurallyNotApplicable");
+  assert.equal(parsed("bounded_transformer_residency"), "Missing");
+
+  assert.throws(
+    () =>
+      parseDeclaredStrategySupport(
+        spec.replace("RouteBlockStackMemorySpec::EagerOnly", "RouteBlockStackMemorySpec::CustomFutureMode"),
+        "bad-spec.rs",
+      )("bounded_transformer_residency"),
+    /cannot\s+read/,
+  );
 });
 
 // The fixtures above are shapes; this is the pin. EVERY memory-strategy entry point the anchor

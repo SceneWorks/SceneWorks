@@ -347,7 +347,7 @@ pub(crate) fn evaluate_shared_image(
 }
 
 #[allow(clippy::too_many_arguments)]
-pub(super) fn evaluate_shared_image_dispatch(
+pub(crate) fn evaluate_shared_image_dispatch(
     engine_id: &'static str,
     model_id: &str,
     spec: &LoadSpec,
@@ -795,7 +795,7 @@ pub(super) fn evaluate_shared_image_inner_priced(
 }
 
 #[allow(clippy::too_many_arguments)]
-pub(super) fn evaluate_shared_image_inner_priced_with_resources(
+pub(crate) fn evaluate_shared_image_inner_priced_with_resources(
     engine_id: &'static str,
     model_id: &str,
     spec: &LoadSpec,

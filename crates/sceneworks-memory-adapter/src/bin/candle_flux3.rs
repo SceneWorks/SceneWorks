@@ -189,8 +189,11 @@ mod tests {
             PathBuf::from("unused"),
         )
         .unwrap();
-        let contract =
-            engine::weights_free_memory_strategy_contract(common::BASE_PROVIDER, &spec).unwrap();
+        let contract = runtime_cuda::memory_contract_surface_registry()
+            .unwrap()
+            .weights_free_memory_contract(common::BASE_PROVIDER, &spec)
+            .unwrap()
+            .expect("the pinned flux3_klein_base route-derived contract");
         assert_eq!(contract.provider_id, common::BASE_PROVIDER);
         let base = contract.calibration.unwrap().fingerprint;
         for tier in ["bf16", "q4", "q8", "fp8r", "nvfp4"] {

@@ -193,10 +193,29 @@ pub(super) fn run_ltx25_capture(request: &Value) -> Result<Value, String> {
         cache_state: MemoryCacheState::Cold,
         evidence_revision: format!("sc-18783-adapter@{}", protocol::INFERENCE_PIN),
     };
-    let mut scope = generator
-        .begin_memory_strategy_request(&context)
+    let mut generation = GenerationRequest {
+        prompt: "a slow dolly through a sunlit pine forest, drifting motes of pollen, cinematic"
+            .to_owned(),
+        width: target.width,
+        height: target.height,
+        count: 1,
+        seed: Some(target.seed),
+        steps: Some(target.transformer_variant.steps()),
+        // The dev provider owns its fixed multimodal guider parameters; neither packed variant
+        // advertises the generic request-level guidance axis.
+        guidance: None,
+        frames: Some(target.frames),
+        fps: Some(target.fps),
+        // The production default A/V T2V path leaves this unset. `Some("no_audio")` is the only
+        // LTX T2V override; the evidence mode belongs in `MemoryRunContext`, not this provider knob.
+        video_mode: None,
+        ..Default::default()
+    };
+    let handle = generator
+        .prepare_memory_execution(&generation, &context, None)
         .map_err(|error| format!("begin {LTX25_ID} capture scope: {error}"))?
         .ok_or_else(|| format!("{LTX25_ID} selection did not create a provider scope"))?;
+    let mut scope = CaptureScope::new(LTX25_ID, Some(handle));
     let parameters = context.selection.parameters;
     match (parameters.decode_tile_edge, parameters.decode_overlap) {
         (Some(edge), Some(overlap)) => scope
@@ -219,24 +238,6 @@ pub(super) fn run_ltx25_capture(request: &Value) -> Result<Value, String> {
             .materialize_transformer_window(0, window)
             .map_err(|error| format!("configure {LTX25_ID} transformer window: {error}"))?;
     }
-    let mut generation = GenerationRequest {
-        prompt: "a slow dolly through a sunlit pine forest, drifting motes of pollen, cinematic"
-            .to_owned(),
-        width: target.width,
-        height: target.height,
-        count: 1,
-        seed: Some(target.seed),
-        steps: Some(target.transformer_variant.steps()),
-        // The dev provider owns its fixed multimodal guider parameters; neither packed variant
-        // advertises the generic request-level guidance axis.
-        guidance: None,
-        frames: Some(target.frames),
-        fps: Some(target.fps),
-        // The production default A/V T2V path leaves this unset. `Some("no_audio")` is the only
-        // LTX T2V override; the evidence mode belongs in `MemoryRunContext`, not this provider knob.
-        video_mode: None,
-        ..Default::default()
-    };
     scope
         .configure_request(&mut generation)
         .map_err(|error| format!("apply {LTX25_ID} capture strategy: {error}"))?;

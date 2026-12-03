@@ -124,29 +124,29 @@ fn generate_scoped(
             "minimax_h3_image: the loaded provider refused the planned memory context: {reason}"
         ));
     }
-    let mut scope = generator
-        .begin_memory_strategy_request(scoped)
-        .map_err(|error| format!("begin the minimax_h3_image request scope: {error}"))?
+    let mut request = request.clone();
+    let mut handle = generator
+        .prepare_memory_execution(&request, scoped, None)
+        .map_err(|error| format!("prepare the minimax_h3_image memory execution: {error}"))?
         .ok_or_else(|| {
-            "minimax_h3_image accepted an optimized memory-strategy selection without opening a \
-             request scope"
+            "minimax_h3_image accepted an optimized memory-strategy selection without preparing a \
+             memory execution"
                 .to_owned()
         })?;
-    let mut request = request.clone();
-    scope
-        .configure_request(&mut request)
-        .map_err(|error| format!("configure the minimax_h3_image request scope: {error}"))?;
+    handle
+        .apply_to_request(&mut request)
+        .map_err(|error| format!("apply the minimax_h3_image memory execution: {error}"))?;
     match generator.generate(&request, on_progress) {
         Ok(output) => {
             on_return();
-            scope
-                .finish(MemoryRunOutcome::Complete)
-                .map_err(|error| format!("finish the minimax_h3_image request scope: {error}"))?;
+            handle.finish(MemoryRunOutcome::Complete).map_err(|error| {
+                format!("finish the minimax_h3_image memory execution: {error}")
+            })?;
             Ok(output)
         }
         Err(error) => {
             let message = error.to_string();
-            let _ = scope.finish(MemoryRunOutcome::Error {
+            let _ = handle.finish(MemoryRunOutcome::Error {
                 message: message.clone(),
             });
             Err(format!("generate minimax_h3_image: {message}"))
@@ -574,11 +574,7 @@ mod tests {
             .filter(|(key, _)| key.starts_with("minimax_h3_image:") && key.contains(":mlx"))
             .collect();
         let catalog = runtime_macos::catalog().expect("MLX catalog");
-        let fixture = catalog
-            .media()
-            .memory_contract_fixture_registrations()
-            .find(|fixture| fixture.provider_id == protocol::MINIMAX_H3_IMAGE_PROVIDER)
-            .expect("minimax_h3_image publishes a weights-free contract");
+        let media = catalog.media();
         let mut regimes = Vec::new();
         for (key, entry) in &rows {
             let parts: Vec<&str> = key.split(':').collect();
@@ -629,7 +625,10 @@ mod tests {
                     AdapterKind::Lora,
                 )]);
             }
-            let contract = (fixture.contract)(&spec).expect("weights-free contract");
+            let contract = media
+                .weights_free_memory_contract(protocol::MINIMAX_H3_IMAGE_PROVIDER, &spec)
+                .expect("weights-free contract resolution")
+                .expect("minimax_h3_image publishes a weights-free contract");
             let selection = planned_selection(&request).unwrap();
             contract
                 .validate_selection(&selection)
