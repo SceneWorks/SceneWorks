@@ -807,6 +807,7 @@ fn scail_animation_reservation_preserves_ordered_characters_and_decoder_padding(
     // A calibrated one-character contract reaches the ordinary ladder. The fixture substitutes
     // only the loaded provider's source evidence and completion, so no weights are opened.
     request.conditioning.drain(2..12);
+    request.frames = Some(45);
     let reservation = reserve(&request).unwrap().unwrap();
     let plan = &reservation.plan;
     let geometry = plan.geometry();
@@ -896,7 +897,7 @@ fn scail_animation_reservation_preserves_ordered_characters_and_decoder_padding(
             calls.generate_calls,
             calls.finishes.len()
         ),
-        (3, 3, 1, 3)
+        (3, 2, 1, 3)
     );
 }
 
@@ -1894,72 +1895,30 @@ struct VideoLifecycleRecord {
 }
 
 #[cfg(native_lane)]
-struct VideoLifecycleScope {
-    record: std::sync::Arc<std::sync::Mutex<VideoLifecycleRecord>>,
-    configure_error: bool,
-}
-
-#[cfg(native_lane)]
-impl gen_core::MemoryRequestScope for VideoLifecycleScope {
-    fn configure_request(&mut self, request: &mut GenerationRequest) -> gen_core::Result<()> {
-        let mut record = self.record.lock().unwrap();
-        record.configure_calls += 1;
-        record.generated_memory.push(request.memory);
-        if self.configure_error {
-            Err(gen_core::Error::Unsupported(
-                "fixture configure failure".to_owned(),
-            ))
-        } else {
-            Ok(())
+fn video_lifecycle_fallback_contract(provider_id: &str) -> gen_core::MemoryProviderContract {
+    let mut contract = gen_core::MemoryProviderContract::compatibility_default(
+        provider_id,
+        gen_core::MemoryBackendRealization::MlxMetal {
+            bounded_wired_residency: true,
+            lazy_or_mmap_materialization: true,
+            explicit_evaluation_and_synchronization: true,
+            cache_eviction: true,
+        },
+    );
+    for capability in &mut contract.strategies {
+        match capability.strategy {
+            gen_core::MemoryStrategy::StagedResidency => {
+                capability.support = gen_core::MemoryStrategySupport::Implemented;
+            }
+            gen_core::MemoryStrategy::BoundedDecode => {
+                capability.support = gen_core::MemoryStrategySupport::Implemented;
+                capability.parameters.decode_tile_edges = vec![256];
+                capability.parameters.decode_overlaps = vec![32];
+            }
+            _ => {}
         }
     }
-
-    fn enter_video_phase(
-        &mut self,
-        identity: &gen_core::render::RenderPhaseIdentity,
-        latent_frames: u32,
-    ) -> gen_core::Result<()> {
-        self.record
-            .lock()
-            .unwrap()
-            .phase_geometries
-            .push((identity.geometry, latent_frames));
-        Ok(())
-    }
-
-    fn enter_phase(&mut self, _phase: gen_core::MemoryPhase) -> gen_core::Result<()> {
-        Ok(())
-    }
-
-    fn leave_phase(&mut self, _phase: gen_core::MemoryPhase) -> gen_core::Result<()> {
-        Ok(())
-    }
-
-    fn configure_decode(
-        &mut self,
-        _tile_edge: u32,
-        _overlap: u32,
-        _geometry: gen_core::MemoryGeometry,
-    ) -> gen_core::Result<()> {
-        Ok(())
-    }
-
-    fn configure_attention(&mut self, _chunk_size: u32) -> gen_core::Result<()> {
-        Ok(())
-    }
-
-    fn materialize_transformer_window(
-        &mut self,
-        _first_block: u32,
-        _block_count: u32,
-    ) -> gen_core::Result<()> {
-        Ok(())
-    }
-
-    fn finish(&mut self, outcome: gen_core::MemoryRunOutcome) -> gen_core::Result<()> {
-        self.record.lock().unwrap().finishes.push(outcome);
-        Ok(())
-    }
+    contract
 }
 
 #[cfg(native_lane)]
@@ -2042,29 +2001,70 @@ impl Generator for VideoLifecycleGenerator {
         }
     }
 
-    fn begin_memory_strategy_request(
+    fn prepare_memory_execution(
         &self,
-        _context: &gen_core::MemoryRunContext,
-    ) -> gen_core::Result<Option<Box<dyn gen_core::MemoryRequestScope + '_>>> {
+        _request: &GenerationRequest,
+        context: &gen_core::MemoryRunContext,
+        _plan: Option<&gen_core::RenderPlan>,
+    ) -> gen_core::Result<Option<gen_core::MemoryRunHandle<'_>>> {
         self.record.lock().unwrap().begin_calls += 1;
-        Ok(Some(Box::new(VideoLifecycleScope {
-            record: self.record.clone(),
-            configure_error: self.behavior == VideoLifecycleBehavior::ConfigureError,
-        })))
+        let contract = self
+            .contract
+            .clone()
+            .unwrap_or_else(|| video_lifecycle_fallback_contract(self.descriptor.id));
+        let execution = gen_core::PreparedMemoryExecution::from_contract(&contract, context)?
+            .with_default_frames(context.geometry.frames);
+        let apply_record = self.record.clone();
+        let finish_record = self.record.clone();
+        let configure_error = self.behavior == VideoLifecycleBehavior::ConfigureError;
+        let guard = gen_core::FnExecutionGuard::with_hooks(
+            self.descriptor.id,
+            move |_execution, request| {
+                let mut record = apply_record.lock().unwrap();
+                record.configure_calls += 1;
+                record.generated_memory.push(request.memory);
+                if configure_error {
+                    Err(gen_core::Error::Unsupported(
+                        "fixture configure failure".to_owned(),
+                    ))
+                } else {
+                    Ok(())
+                }
+            },
+            move |outcome| {
+                finish_record.lock().unwrap().finishes.push(outcome);
+                Ok(())
+            },
+        );
+        Ok(Some(gen_core::MemoryRunHandle::new(execution, guard)))
     }
 
-    fn generate_video_planned_with_execution_report(
+    fn generate_video_planned_with_execution(
         &self,
         request: &GenerationRequest,
         plan: &gen_core::VideoRenderPlan,
-        scope: Option<&mut dyn gen_core::MemoryRequestScope>,
+        execution: Option<&gen_core::PreparedMemoryExecution>,
+        observer: Option<&mut dyn gen_core::PhaseObserver>,
         progress: &mut dyn FnMut(Progress),
     ) -> gen_core::Result<gen_core::generator::CompletedGeneration> {
-        let scope =
-            scope.expect("the worker forwards the configured scope to the planned provider");
+        let execution = execution
+            .expect("the worker forwards the configured execution to the planned provider");
+        let mut default_observer;
+        let observer: &mut dyn gen_core::PhaseObserver = match observer {
+            Some(observer) => observer,
+            None => {
+                default_observer = execution.observer();
+                &mut default_observer
+            }
+        };
         for phase in &plan.layout().phases {
-            scope.enter_video_phase(&phase.identity, phase.latent_frames)?;
-            scope.leave_phase(gen_core::MemoryPhase::Denoise)?;
+            observer.on_enter_video_phase(&phase.identity, phase.latent_frames)?;
+            self.record
+                .lock()
+                .unwrap()
+                .phase_geometries
+                .push((phase.identity.geometry, phase.latent_frames));
+            observer.on_leave_phase(gen_core::MemoryPhase::Denoise)?;
         }
         self.generate_with_execution_report(request, progress)
     }
@@ -5568,14 +5568,15 @@ impl Generator for H3ContractProbe {
     ) -> gen_core::MemorySafetyDecision {
         gen_core::default_memory_strategy_safety_check(&self.contract, context)
     }
-    fn begin_memory_strategy_request(
+    fn prepare_memory_execution(
         &self,
-        _: &gen_core::MemoryRunContext,
-    ) -> gen_core::Result<Option<Box<dyn gen_core::MemoryRequestScope>>> {
-        Ok(Some(Box::new(VideoLifecycleScope {
-            record: Default::default(),
-            configure_error: false,
-        })))
+        _request: &GenerationRequest,
+        context: &gen_core::MemoryRunContext,
+        _plan: Option<&gen_core::RenderPlan>,
+    ) -> gen_core::Result<Option<gen_core::MemoryRunHandle<'_>>> {
+        let execution = gen_core::PreparedMemoryExecution::from_contract(&self.contract, context)?
+            .with_default_frames(context.geometry.frames);
+        Ok(Some(gen_core::MemoryRunHandle::noop(execution)))
     }
     fn generate_with_report(
         &self,
@@ -5613,15 +5614,16 @@ impl Generator for ProbeGenerator {
         Ok(report)
     }
 
-    fn generate_video_planned_with_execution_report(
+    fn generate_video_planned_with_execution(
         &self,
         request: &GenerationRequest,
         _plan: &gen_core::VideoRenderPlan,
-        scope: Option<&mut dyn gen_core::MemoryRequestScope>,
+        execution: Option<&gen_core::PreparedMemoryExecution>,
+        _observer: Option<&mut dyn gen_core::PhaseObserver>,
         progress: &mut dyn FnMut(Progress),
     ) -> gen_core::Result<gen_core::generator::CompletedGeneration> {
         assert!(
-            scope.is_none(),
+            execution.is_none(),
             "this recording factory has no memory contract"
         );
         self.generate_with_execution_report(request, progress)

@@ -2683,6 +2683,8 @@ pub fn declared_candle_request_strategy_route_witnesses(
 }
 
 #[cfg(test)]
+mod adm7_decision_diff_tests;
+#[cfg(test)]
 mod tests;
 
 /// Provider families with worker gate semantics. This closed registry owns all family policy;

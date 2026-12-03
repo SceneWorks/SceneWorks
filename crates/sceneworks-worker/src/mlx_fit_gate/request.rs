@@ -175,7 +175,7 @@ pub(super) fn request_batch(inputs: &MlxRequestInputs) -> u32 {
 
 /// The provider-facing geometry of one forward pass. See [`request_batch`] for the `batch` rule.
 #[cfg_attr(not(target_os = "macos"), allow(dead_code))]
-pub(super) fn request_geometry(inputs: &MlxRequestInputs) -> MemoryGeometry {
+pub(crate) fn request_geometry(inputs: &MlxRequestInputs) -> MemoryGeometry {
     MemoryGeometry {
         width: inputs.width,
         height: inputs.height,
@@ -646,7 +646,7 @@ pub(super) fn mlx_prefix_kv_cache_shed_transient_bytes(
 
 impl MlxRequestAdmission {
     #[cfg_attr(not(target_os = "macos"), allow(dead_code))]
-    pub(super) fn into_evaluation(self) -> WorkerResult<MlxRequestEvaluation> {
+    pub(crate) fn into_evaluation(self) -> WorkerResult<MlxRequestEvaluation> {
         match self {
             Self::Admitted(evaluation) => Ok(*evaluation),
             Self::Rejected(error) => Err(error),
@@ -656,7 +656,7 @@ impl MlxRequestAdmission {
 
 #[allow(clippy::too_many_arguments)]
 #[cfg_attr(not(target_os = "macos"), allow(dead_code))]
-pub(super) fn select_request_with_budget_using_bundle(
+pub(crate) fn select_request_with_budget_using_bundle(
     phase: MlxAdmissionPhase,
     declared_floors: &'static [gen_core::ComponentPrecisionFloor],
     declared_contract: Option<&MemoryProviderContract>,

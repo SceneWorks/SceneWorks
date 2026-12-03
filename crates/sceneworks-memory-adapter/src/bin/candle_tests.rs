@@ -16,8 +16,11 @@ fn bernini_reference_probe_passes_the_provider_scope_and_binds_its_image() {
             arm.model_id,
         )
         .unwrap();
-        let contract =
-            bernini::weights_free_memory_strategy_contract(arm.engine_id, &spec).unwrap();
+        let contract = runtime_cuda::memory_contract_surface_registry()
+            .unwrap()
+            .weights_free_memory_contract(arm.engine_id, &spec)
+            .unwrap()
+            .expect("the pinned Bernini route-derived contract");
         let target = Sc22737VideoTarget {
             tier: tier.to_owned(),
             width: 848,
@@ -53,15 +56,15 @@ fn bernini_reference_probe_passes_the_provider_scope_and_binds_its_image() {
             bernini::registered_safety_check(&spec, &contract, &context),
             runtime_cuda::gen_core::MemorySafetyDecision::Accept
         ));
-        let mut scope =
-            bernini::registered_begin_request(arm.engine_id, &spec, &contract, &context)
+        let mut handle =
+            bernini::registered_prepare_execution(arm.engine_id, &spec, &contract, &context)
                 .unwrap()
                 .unwrap();
-        scope.configure_request(&mut generation).unwrap();
+        handle.apply_to_request(&mut generation).unwrap();
         if let Conditioning::MultiReference { images } = &mut generation.conditioning[0] {
             images[0].pixels[0] ^= 1;
         }
-        assert!(scope.configure_request(&mut generation).is_err());
+        assert!(handle.validate_admitted_request(&generation).is_err());
         context.geometry.frames = 49;
         assert!(matches!(
             bernini::registered_safety_check(&spec, &contract, &context),
@@ -2540,4 +2543,77 @@ fn a_krea_staged_rung_sweep_excludes_stage_residency_without_an_sdxl_endpoint() 
     assert!(five_rung_reference_sweep(&bad)
         .unwrap_err()
         .contains("decodeTileEdge"));
+}
+
+#[test]
+fn capture_scope_delegates_phase_transitions_to_shared_observer() {
+    use runtime_cuda::calibration::bernini::memory_strategy as bernini;
+    use runtime_cuda::gen_core::{MemoryBehaviorRoute, MemoryNumericTier};
+    let arm = BERNINI_CANDLE_VIDEO_ARM;
+    let spec = bernini_candle_load_spec(
+        LoadSpec::new(WeightsSource::Dir(PathBuf::from("unused"))),
+        "bf16",
+        arm.model_id,
+    )
+    .unwrap();
+    let contract = runtime_cuda::memory_contract_surface_registry()
+        .unwrap()
+        .weights_free_memory_contract(arm.engine_id, &spec)
+        .unwrap()
+        .expect("the pinned Bernini route-derived contract");
+    let target = Sc22737VideoTarget {
+        tier: "bf16".to_owned(),
+        width: 848,
+        height: 480,
+        frames: 45,
+        fps: 16,
+        seed: SC22737_CANDLE_SEED,
+    };
+    let generation = sc22737_generation_request(arm, &target);
+    let overlay = sc22737_conditioning_overlay(arm, &generation, &contract).unwrap();
+    let mut context = runtime_cuda::gen_core::standard_memory_behavior_context(
+        &contract,
+        MemoryStrategy::Resident,
+        MemoryNumericTier {
+            precision: Precision::Bf16,
+            quant: None,
+            component_precision_floors: &[],
+        },
+        MemoryBehaviorRoute {
+            mode: MemoryMode::Other(arm.mode.to_owned()),
+            reference_count: 1,
+            use_pid: false,
+            has_phases: false,
+            overlay,
+        },
+    )
+    .unwrap();
+    context.geometry.width = target.width;
+    context.geometry.height = target.height;
+    context.geometry.frames = target.frames;
+    let handle = bernini::registered_prepare_execution(arm.engine_id, &spec, &contract, &context)
+        .unwrap()
+        .unwrap();
+    let mut scope = CaptureScope::new(arm.engine_id, Some(handle));
+
+    assert!(scope
+        .leave_phase(MemoryPhase::Conditioning)
+        .unwrap_err()
+        .to_string()
+        .contains("when no phase is active"));
+    scope.enter_phase(MemoryPhase::Conditioning).unwrap();
+    assert!(scope
+        .enter_phase(MemoryPhase::Denoise)
+        .unwrap_err()
+        .to_string()
+        .contains("while Conditioning is still active"));
+    assert!(scope
+        .leave_phase(MemoryPhase::Decode)
+        .unwrap_err()
+        .to_string()
+        .contains("while Conditioning is active"));
+    scope.leave_phase(MemoryPhase::Conditioning).unwrap();
+    scope.enter_phase(MemoryPhase::Denoise).unwrap();
+    scope.leave_phase(MemoryPhase::Denoise).unwrap();
+    scope.finish(MemoryRunOutcome::Complete).unwrap();
 }

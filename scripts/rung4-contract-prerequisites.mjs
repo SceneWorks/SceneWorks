@@ -134,6 +134,93 @@ function canonicalWithOffsets(scan) {
   return { text: text.join(""), index };
 }
 
+/** Index just past the `]` matching the `[` at `open`. Throws rather than running off the end. */
+function matchBracket(scan, open) {
+  let depth = 0;
+  for (let at = open; at < scan.length; at += 1) {
+    if (scan[at] === "[") depth += 1;
+    else if (scan[at] === "]") {
+      depth -= 1;
+      if (depth === 0) return at + 1;
+    }
+  }
+  throw new Error("unbalanced brackets — the extractor cannot bound the slice");
+}
+
+/**
+ * Parse a `RoutePrerequisiteEdge { ... }` struct literal (with qualifiers and whitespace stripped).
+ * Fails closed on any unrecognised prerequisite, scope, emission, or missing field.
+ */
+function parseRoutePrerequisiteEdgeLiteral(denseLiteral, where) {
+  const inner = /^RoutePrerequisiteEdge\{([\s\S]*)\}$/.exec(denseLiteral);
+  if (!inner) {
+    throw new Error(`${where}: unrecognised RoutePrerequisiteEdge literal ${JSON.stringify(denseLiteral)}`);
+  }
+  const fields = inner[1];
+  const strategy = /(?:^|,)strategy:MemoryStrategy::(\w+)(?:,|$)/.exec(fields)?.[1];
+  const prerequisite = /(?:^|,)prerequisite:MemoryStrategy::(\w+)(?:,|$)/.exec(fields)?.[1];
+  const scope = /(?:^|,)scope:MemoryPrerequisiteScope::(\w+)(?:,|$)/.exec(fields)?.[1];
+  const emission = /(?:^|,)emission:RoutePrerequisiteEmission::(\w+)(?:,|$)/.exec(fields)?.[1];
+  if (!strategy || !prerequisite || !scope || !emission) {
+    throw new Error(`${where}: incomplete RoutePrerequisiteEdge literal ${JSON.stringify(denseLiteral)}`);
+  }
+  if (prerequisite !== "StagedResidency" || scope !== "EngagedInSameRequest") {
+    throw new Error(
+      `${where}: unrecognised prerequisite edge ${JSON.stringify(denseLiteral)} — this module records the ` +
+        "StagedResidency/EngagedInSameRequest edge and knows no other variant, so a new one must be " +
+        "taught here rather than dropped (sc-19542)",
+    );
+  }
+  let conditional;
+  if (emission === "Always") conditional = false;
+  else if (emission === "WhenStrategyImplemented") conditional = true;
+  else {
+    throw new Error(`${where}: unrecognised RoutePrerequisiteEmission::${emission}`);
+  }
+  return { strategy, conditional };
+}
+
+/**
+ * Parse the contents inside `&[ RoutePrerequisiteEdge { ... }, ... ]` (after literal blanking).
+ */
+function parseRoutePrerequisiteEdgeSlice(sliceBody, where, baseConditional = false) {
+  const dense = eraseCrateQualifiers(sliceBody).replace(/\s+/g, "");
+  if (dense === "") return [];
+  const edges = [];
+  let i = 0;
+  while (i < dense.length) {
+    if (dense[i] === ",") {
+      i += 1;
+      continue;
+    }
+    if (!dense.startsWith("RoutePrerequisiteEdge{", i)) {
+      throw new Error(
+        `${where}: unrecognised entry in RoutePrerequisiteEdge slice at ${JSON.stringify(dense.slice(i, i + 80))}`,
+      );
+    }
+    const end = matchBrace(dense, dense.indexOf("{", i));
+    const parsed = parseRoutePrerequisiteEdgeLiteral(dense.slice(i, end), where);
+    edges.push({ strategy: parsed.strategy, conditional: parsed.conditional || baseConditional });
+    i = end;
+  }
+  return edges;
+}
+
+/** Collect `const NAME: &[...RoutePrerequisiteEdge] = &[ ... ];` definitions in `scan`. */
+function collectEdgeConstants(scan, conditionalRanges, where) {
+  const constants = new Map();
+  const decl = /\bconst\s+([A-Z_][A-Z0-9_]*)\s*:\s*&\s*\[\s*(?:(?:crate|mlx_gen|candle_gen|gen_core)::)*RoutePrerequisiteEdge\s*\]\s*=\s*&\[/g;
+  for (let found = decl.exec(scan); found; found = decl.exec(scan)) {
+    const open = found.index + found[0].length - 1;
+    const end = matchBracket(scan, open);
+    const body = scan.slice(open + 1, end - 1);
+    const gated = conditionalRanges.some(([from, to]) => found.index >= from && found.index < to);
+    constants.set(found[1], parseRoutePrerequisiteEdgeSlice(body, where, gated));
+    decl.lastIndex = end;
+  }
+  return constants;
+}
+
 /** Index just past the `}` matching the `{` at `open`. Throws rather than running off the end. */
 function matchBrace(scan, open) {
   let depth = 0;
@@ -579,6 +666,7 @@ export function additionalPrerequisiteEdges(source, where) {
     );
   }
   const scopes = functionExtents(scan);
+  const edgeConstants = collectEdgeConstants(scan, conditionalRanges, where);
   const { text, index } = canonicalWithOffsets(scan);
 
   // Per enclosing function (or the file, for a construction outside every function), in source
@@ -616,6 +704,35 @@ export function additionalPrerequisiteEdges(source, where) {
     if (vecNew) {
       // `= Vec::new()` empties the vector; `: Vec::new()` initialises it empty. Both leave nothing.
       add([], { conditional: false, resets: vecNew[1] === "=" });
+      continue;
+    }
+
+    const emptySlice = /^([:=])&\[\]/.exec(rest);
+    if (emptySlice) {
+      add([], { conditional: false, resets: emptySlice[1] === "=" });
+      continue;
+    }
+
+    const literalSlice = /^([:=])&\[/.exec(rest);
+    if (literalSlice) {
+      const bracketOpen = literalSlice[0].length - 1;
+      const bracketEnd = matchBracket(rest, bracketOpen);
+      const parsed = parseRoutePrerequisiteEdgeSlice(
+        rest.slice(bracketOpen + 1, bracketEnd - 1),
+        where,
+        gated,
+      );
+      if (literalSlice[1] === "=") bucket.length = 0;
+      for (const edge of parsed) bucket.push(edge);
+      continue;
+    }
+
+    const constSlice = /^([:=])([A-Z_][A-Z0-9_]*)(?=[,};])/.exec(rest);
+    if (constSlice && edgeConstants.has(constSlice[2])) {
+      if (constSlice[1] === "=") bucket.length = 0;
+      for (const edge of edgeConstants.get(constSlice[2])) {
+        bucket.push({ strategy: edge.strategy, conditional: edge.conditional || gated });
+      }
       continue;
     }
 
@@ -713,40 +830,67 @@ export function additionalPrerequisiteEdges(source, where) {
   return [...perScope.values()].flat();
 }
 
+const ROUTE_STAGED_MODES = Object.freeze({
+  Implemented: "implemented",
+  Missing: "missing",
+  StructurallyNotApplicable: "structurally_not_applicable",
+  Unconditional: "implemented",
+  Unsupported: "missing",
+});
+
 /**
  * `MemoryProviderContract::support(MemoryStrategy::StagedResidency)` as this crate declares it, or
  * `null` when the extractor cannot read it unambiguously.
  *
- * gen-core's `validate_selection` has TWO accepting arms for a `Rung { .. EngagedInSameRequest }`
- * edge, not one — `crates/contracts/gen-core/src/memory_strategy.rs:2059-2070` at the pinned
- * `28f0563baa03640ade1635356d2d54fe8a477f1a`. The first is `engages`; the second is that the prerequisite rung is declared
- * `StructurallyNotApplicable`, which satisfies the edge VACUOUSLY ("the architecture has no such
- * component to shed"). The gate needs this to implement the second arm.
- *
- * `null` is the fail-CLOSED answer, and the asymmetry is deliberate: the N/A arm ADMITS, so a wrong
- * positive would admit a cell the contract refuses, while a wrong `null` merely falls back to the
- * `engages` term. So this reports `structurally_not_applicable` only when every unguarded match arm
- * assigning `StagedResidency` a support in the crate agrees on it, and `null` on disagreement, on a
- * guarded arm (`MemoryStrategy::StagedResidency if streamable =>`), or on an arm body the extractor
- * cannot read down to a variant.
+ * Recognises both pre-SW-7013 `MemoryStrategy::StagedResidency => MemoryStrategySupport::*` match
+ * arms and SW-7013 declarative `staged_residency[: =] RouteStagedResidencyMode::*` specifications.
+ * Policy/spec-dependent modes (`FromResidencySurface`, `*UnlessAdapters`, `When*`) yield `null`
+ * rather than guessing a single support across policies or overlay states.
  */
 export function stagedResidencySupport(source) {
-  const arms =
-    /MemoryStrategy::StagedResidency((?:\|MemoryStrategy::\w+)*)( if [^=]*?)?=>\s*\{?\s*(?:MemoryStrategySupport::)?(\w+)/g;
   const normalized = eraseCrateQualifiers(blankLiterals(source))
     .replace(/\s+/g, " ")
     .replace(/\s*::\s*/g, "::")
     .replace(/\s*=>\s*/g, "=>")
-    .replace(/\s*\|\s*/g, "|");
+    .replace(/\s*\|\s*/g, "|")
+    .replace(/\s*([:=])\s*/g, "$1");
+  const arms =
+    /MemoryStrategy::StagedResidency((?:\|MemoryStrategy::\w+)*)( if [^=]*?)?=>\{?\s*(?:MemoryStrategySupport::)?(\w+)/g;
   const declared = new Set();
   for (let found = arms.exec(normalized); found; found = arms.exec(normalized)) {
     // A guarded arm is one of several, so it does not decide the provider's declaration on its own.
     if (found[2]) return null;
     declared.add(found[3]);
   }
+  const routeModes = /\bstaged_residency[:=]RouteStagedResidencyMode::(\w+)/g;
+  for (let found = routeModes.exec(normalized); found; found = routeModes.exec(normalized)) {
+    const mode = found[1];
+    if (Object.hasOwn(ROUTE_STAGED_MODES, mode)) declared.add(mode);
+    else return null;
+  }
   if (declared.size !== 1) return null;
   const [only] = [...declared];
-  return SUPPORT_SPELLINGS[only] ?? null;
+  return ROUTE_STAGED_MODES[only] ?? SUPPORT_SPELLINGS[only] ?? null;
+}
+
+/**
+ * Attribute cross-crate `reference_backbone_contract_spec(...)` delegation in `candle-gen-pulid`
+ * back to `candle-gen-flux` by reading the builder's own non-test source at `revision`.
+ */
+function delegatedBuilderRecords(repo, revision, source, production) {
+  const edges = [];
+  const supports = [];
+  if (!/\bcandle_gen_flux::memory_strategy::reference_backbone_contract_spec\s*\(/.test(blankLiterals(production))) {
+    return { edges, supports };
+  }
+  const fluxPath = "crates/media/candle-gen/candle-gen-flux/src/memory_strategy.rs";
+  const fluxProd = stripTestOnlyItems(git(repo, ["show", `${revision}:${fluxPath}`]));
+  for (const edge of additionalPrerequisiteEdges(fluxProd, `${source} -> ${fluxPath}`)) {
+    if (edge.strategy === RUNG4) edges.push(edge);
+  }
+  const support = stagedResidencySupport(fluxProd);
+  if (support) supports.push(support);
+  return { edges, supports };
 }
 
 /** gen-core's `MemoryStrategySupport` variants, in this module's snake-case record spelling. */
@@ -815,6 +959,7 @@ export function deriveCrateRecord(repo, revision, cratePath) {
   }
   const additionalPrerequisites = [];
   const supports = new Set();
+  let hasUnresolvedStaged = false;
   for (const source of sources) {
     const body = git(repo, ["show", `${revision}:${source}`]);
     // Test-only items build contracts to assert about them; those are not the provider's
@@ -830,12 +975,29 @@ export function deriveCrateRecord(repo, revision, cratePath) {
     }
     const support = stagedResidencySupport(production);
     if (support) supports.add(support);
+    else if (
+      /\bstaged_residency\s*[:=]\s*(?:(?:crate|mlx_gen|candle_gen|gen_core)::)*RouteStagedResidencyMode::/.test(
+        blankLiterals(production),
+      ) ||
+      /MemoryStrategy::StagedResidency[\s\S]{0,60}=>[\s\S]{0,60}MemoryStrategySupport/.test(blankLiterals(production))
+    ) {
+      hasUnresolvedStaged = true;
+    }
+    const delegated = delegatedBuilderRecords(repo, revision, source, production);
+    for (const edge of delegated.edges) {
+      additionalPrerequisites.push({
+        ...STAGED_RESIDENCY_ENGAGED_IN_SAME_REQUEST,
+        source,
+        conditional: edge.conditional,
+      });
+    }
+    for (const s of delegated.supports) supports.add(s);
   }
   // One crate, one declaration. Two files disagreeing is exactly the ambiguity the N/A arm must not
   // resolve on its own, so it becomes `null` and the gate falls back to the `engages` term.
   return {
     additionalPrerequisites,
-    stagedResidencySupport: supports.size === 1 ? [...supports][0] : null,
+    stagedResidencySupport: !hasUnresolvedStaged && supports.size === 1 ? [...supports][0] : null,
   };
 }
 

@@ -5110,7 +5110,7 @@ test("the LTX real-weight safety canary cannot relax or masquerade as campaign e
     "ordinary production generation must not gain the canary-only post-configure override");
   const configuredScope = rustFunctionSource(adapter, "scoped_generate_observed_after_configuration");
   assert.ok(
-    configuredScope.indexOf(".configure_request(&mut request)")
+    configuredScope.indexOf(".apply_to_request(&mut request)")
       < configuredScope.indexOf("after_configuration(&mut request)"),
     "the canary restores no_audio only after ordinary provider configuration",
   );
@@ -5119,7 +5119,7 @@ test("the LTX real-weight safety canary cannot relax or masquerade as campaign e
       < configuredScope.indexOf("generator.generate(&request"),
     "the exact no_audio override must be restored before generation",
   );
-  for (const lifecycle of ["enter_phase", "leave_phase", "scope.finish", "settle_scoped_generation"]) {
+  for (const lifecycle of ["on_enter_phase", "on_leave_phase", "guard.finish", "settle_scoped_generation"]) {
     assert.ok(configuredScope.includes(lifecycle), `canary scope must retain ${lifecycle}`);
   }
   const diagnosticRun = rustFunctionSource(adapter, "run_ltx_canary_for");

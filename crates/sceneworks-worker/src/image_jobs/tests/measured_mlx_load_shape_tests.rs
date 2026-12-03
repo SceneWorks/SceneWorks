@@ -53,11 +53,12 @@ fn weights_free_contract(
     spec: &LoadSpec,
 ) -> MemoryProviderContract {
     let registry = crate::inference_runtime::media();
-    let fixture = registry
-        .memory_contract_fixture_registrations()
-        .find(|fixture| fixture.provider_id == provider_id)
-        .unwrap_or_else(|| panic!("{provider_id} weights-free contract fixture"));
-    let mut surface = (fixture.surface_specs)()
+    let route = registry
+        .route_record(provider_id)
+        .unwrap_or_else(|| panic!("{provider_id} registered RouteRecord"));
+    let mut surface = route
+        .memory_contract_surface_specs()
+        .unwrap_or_else(|| panic!("{provider_id} surface specs"))
         .into_iter()
         .find(|surface| {
             surface.selector.tier == tier
@@ -74,14 +75,9 @@ fn weights_free_contract(
     surface.spec.adapters = spec.adapters.clone();
     surface.spec.load_shape_declaration_result = spec.load_shape_declaration_result;
 
-    match registry
-        .memory_contract_surface_resolver_registrations()
-        .find(|resolver| resolver.provider_id == provider_id)
-    {
-        Some(resolver) => (resolver.contract)(&surface),
-        None => (fixture.contract)(&surface.spec),
-    }
-    .unwrap_or_else(|error| panic!("{provider_id} weights-free contract: {error}"))
+    route
+        .weights_free_memory_contract(&surface.spec)
+        .unwrap_or_else(|error| panic!("{provider_id} weights-free contract: {error}"))
 }
 
 #[test]

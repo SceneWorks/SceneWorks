@@ -1,11 +1,11 @@
 {
   "schemaVersion": 11,
   "generatedFrom": {
-    "sceneWorksRevision": "source-tree:8ee0666a3ac6ac16fd26b067d31c70d4d2939749244ac7cd20c2ee5f187bd52d",
+    "sceneWorksRevision": "source-tree:ee26e6cfe0e622ce642b3b1b85719e78891ee42211d11d40916aa9fc31c2c5fb",
     "sources": {
       "manifest": {
         "path": "config/manifests/builtin.models.jsonc",
-        "sha256": "771436c7169844142a42dccf033cace2e5c2ee99f9a0ef6f4cb32c320c5bdca4"
+        "sha256": "9f8f2325a355818627e122c374b5f95aef7667c4a3d22d9424c43453e69a84cb"
       },
       "memoryEvidence": {
         "path": "config/manifests/registry/evidence.json",
@@ -17,7 +17,7 @@
       },
       "registrySpecs": {
         "path": "config/manifests/registry/specs.json",
-        "sha256": "5e07afd2b8e064eae02e90f23bb7e7fce47a060374b2090e5fd39fbc0394a56d"
+        "sha256": "4c42055e3135a114703f2e07d6597d495ccec3372801f0ee834c42eafc5f9246"
       },
       "routingCatalog": {
         "path": "crates/sceneworks-core/src/jobs_store/routing/catalog.rs",
@@ -41,7 +41,7 @@
       },
       "videoRouteWan": {
         "path": "crates/sceneworks-worker/src/video_jobs/wan.rs",
-        "sha256": "94e19c4c896e7593d85091341327e8fbc81b9962773798cfaece49818df42e56"
+        "sha256": "c7b5522ffde2540ebce1aef6fee92c0339f968704fd9c53786ca2fecc628f153"
       },
       "videoRouteLtx": {
         "path": "crates/sceneworks-worker/src/video_jobs/ltx.rs",
@@ -69,11 +69,11 @@
       },
       "mlxFitGate": {
         "path": "crates/sceneworks-worker/src/mlx_fit_gate.rs",
-        "sha256": "0e5c19810f4f4cef48c256b6277479af85c40d4dcc37f32f382d462328b98668"
+        "sha256": "51f919cbed2cb1425e51cf0e47d9aaa07f4c023dbc8becf54b39410bf605a13b"
       },
       "memoryRouteRegistry": {
         "path": "crates/sceneworks-worker/src/memory_route_registry.rs",
-        "sha256": "7a9256199d9a336de5eac08d84882bcf9f1c5f9e3b51a02741d78c0a545eb925"
+        "sha256": "e486388929c132d8e7f2695345972b68ecff65a6a6668aea1880642d95755bf4"
       },
       "memoryRoutePolicy": {
         "path": "config/manifests/registry/memory-route-policy.json",
@@ -89,7 +89,7 @@
       },
       "anchorLoaderClosures": {
         "path": "config/anchor-loader-closures.json",
-        "sha256": "9460b1bc827c005ce08fb9fa8bcb9ea1af85890c8e2591198b60e084c76f7f1a"
+        "sha256": "33850b1daadaddd50713efff18eb8231ed1bde620ed0e1b80f2a013a3a6b0350"
       },
       "anchorDerivation": {
         "path": "crates/sceneworks-core/src/memory_anchor.rs",
@@ -105,7 +105,7 @@
       },
       "anchorAdmissionImageCandle": {
         "path": "crates/sceneworks-worker/src/candle_memory_strategy.rs",
-        "sha256": "3c788e8d72cfd74a36bb0824fdf6963251ebdec70776d6e905544070333c8fa6"
+        "sha256": "a999ee27e41f1e5d96aba90d1d2663047e0f7281ff4b95e37efb1af7060b8bf6"
       },
       "anchorExtractor": {
         "path": "scripts/extract-memory-anchors.mjs",

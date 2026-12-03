@@ -1713,6 +1713,80 @@ mod tests {
         Ok(contract)
     }
 
+    fn fixture_route_base() -> gen_core::RouteRecord {
+        const WINDOWS: &[u32] = &[1];
+        const COMPONENTS: &[gen_core::TransformerComponent] =
+            &[gen_core::TransformerComponent::Dit];
+        gen_core::RouteRecord {
+            route_id: "fixture_contract",
+            family: "fixture",
+            backend: "mlx",
+            modality: gen_core::Modality::Image,
+            mac_only: true,
+            structure: gen_core::RouteStructure {
+                denoiser: gen_core::ModelBinding::family_model(gen_core::FamilyModelSpec::new(
+                    "fixture_dit",
+                )),
+                weight_plan: gen_core::WeightPlanDeclaration {
+                    supported_quants: &[gen_core::Quant::Q4, gen_core::Quant::Q8],
+                    ..Default::default()
+                },
+                memory_contract: Some(gen_core::RouteMemoryContractSpec {
+                    resident_only: false,
+                    surface_universe: gen_core::RouteMemorySurfaceUniverse::StandardMlx,
+                    backend: gen_core::RouteMemoryBackendSpec::MLX_STANDARD,
+                    staged_residency: gen_core::RouteStagedResidencyMode::FromResidencySurface,
+                    synchronized_phase_release: gen_core::RouteSynchronizedPhaseRelease::Never,
+                    codec: gen_core::RouteCodecMemorySpec::Missing,
+                    pid_decode: None,
+                    attention: gen_core::RouteAttentionMemorySpec::Missing,
+                    block_stack: gen_core::RouteBlockStackMemorySpec::Streamable {
+                        window_sizes: WINDOWS,
+                        components: COMPONENTS,
+                        requires_deferred_materialization: false,
+                        requires_sequential_offload: gen_core::RouteWindowSequentialOffload::None,
+                        require_streamable_weight_plan: false,
+                        overlay_policy: gen_core::RouteWindowOverlayPolicy::AllowAny,
+                        withheld_reason: None,
+                        dense_only: false,
+                    },
+                    additional_prerequisites: &[],
+                    default_engagement_exclusions: &[],
+                    resident_request_memory: gen_core::ResidentRequestMemory::PreserveLoadDefaults,
+                    formula: gen_core::RouteMemoryFormulaSpec::default(),
+                    calibration: gen_core::RouteCalibrationSpec {
+                        weights_free: gen_core::RouteCalibrationSource::None,
+                        production_default: gen_core::RouteCalibrationSource::None,
+                        route_aliases: &[],
+                    },
+                    architecture: gen_core::RouteMemoryArchitectureSpec::Static(
+                        gen_core::RouteStaticArchitectureFacts {
+                            transformer_blocks: Some(10),
+                            ..Default::default()
+                        },
+                    ),
+                    phase_facts: None,
+                    load_rules: gen_core::RouteMemoryLoadRules::default(),
+                    pinned_load_shape: None,
+                    lifecycle_phases_override: None,
+                }),
+                ..Default::default()
+            },
+            limits: gen_core::ProductLimits {
+                min_size: 256,
+                max_size: 1024,
+                ..Default::default()
+            },
+            seed_and_batch: gen_core::SeedAndBatchSemantics::default(),
+            defaults: gen_core::RouteDefaults::default(),
+            bindings: gen_core::RouteBindings::default(),
+        }
+    }
+
+    fn fixture_descriptor() -> gen_core::ModelDescriptor {
+        fixture_route_base().compute_descriptor()
+    }
+
     const FIXTURE_MEMORY_REGISTRATION: gen_core::MemoryRegistration =
         gen_core::MemoryRegistration {
             provider_id: "fixture_contract",
@@ -1722,13 +1796,11 @@ mod tests {
 
     #[test]
     fn memory_contract_facts_are_exhaustive_sorted_and_digest_bound() {
+        let mut route = fixture_route_base();
+        route.bindings = gen_core::RouteBindings::feature_route(None, fixture_descriptor)
+            .with_composed_memory_registration(FIXTURE_MEMORY_REGISTRATION);
         let registry = gen_core::ProviderRegistryBuilder::new()
-            .register_composed_memory_strategy(FIXTURE_MEMORY_REGISTRATION)
-            .register_memory_contract_fixture(gen_core::MemoryContractFixtureRegistration {
-                provider_id: "fixture_contract",
-                contract: fixture_memory_contract,
-                surface_specs: gen_core::mlx_memory_contract_surface_specs,
-            })
+            .register_route(route)
             .build()
             .expect("fixture registry");
         let facts = memory_contract_facts_from_registry(&registry).expect("contract facts");

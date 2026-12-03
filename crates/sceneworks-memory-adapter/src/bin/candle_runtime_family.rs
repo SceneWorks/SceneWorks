@@ -261,20 +261,6 @@ pub(super) fn execute_lifecycle_request(
     fault_phase: Option<MemoryPhase>,
     cancel_phase: Option<MemoryPhase>,
 ) -> Result<Option<runtime_cuda::gen_core::Image>, String> {
-    let mut scope = generator
-        .begin_memory_strategy_request(context)
-        .map_err(|error| format!("begin lifecycle Krea scope: {error}"))?
-        .ok_or_else(|| "lifecycle Krea selection did not create a provider scope".to_owned())?;
-    scope
-        .configure_decode(edge, overlap, context.geometry)
-        .map_err(|error| format!("configure lifecycle decode tuple: {error}"))?;
-    scope
-        .configure_attention(attention)
-        .map_err(|error| format!("configure lifecycle attention tuple: {error}"))?;
-    scope
-        .materialize_transformer_window(0, window)
-        .map_err(|error| format!("configure lifecycle transformer tuple: {error}"))?;
-
     let mut generation = GenerationRequest {
         prompt: "a photorealistic red apple on a wooden table, studio lighting".to_owned(),
         width: context.geometry.width,
@@ -284,6 +270,20 @@ pub(super) fn execute_lifecycle_request(
         steps: Some(8),
         ..Default::default()
     };
+    let handle = generator
+        .prepare_memory_execution(&generation, context, None)
+        .map_err(|error| format!("begin lifecycle Krea scope: {error}"))?
+        .ok_or_else(|| "lifecycle Krea selection did not create a provider scope".to_owned())?;
+    let mut scope = CaptureScope::new("lifecycle Krea", Some(handle));
+    scope
+        .configure_decode(edge, overlap, context.geometry)
+        .map_err(|error| format!("configure lifecycle decode tuple: {error}"))?;
+    scope
+        .configure_attention(attention)
+        .map_err(|error| format!("configure lifecycle attention tuple: {error}"))?;
+    scope
+        .materialize_transformer_window(0, window)
+        .map_err(|error| format!("configure lifecycle transformer tuple: {error}"))?;
     scope
         .configure_request(&mut generation)
         .map_err(|error| format!("apply lifecycle request strategy: {error}"))?;
@@ -377,10 +377,20 @@ pub(super) fn execute_parity_request(
     let mut context = baseline_context.clone();
     context.selection.strategy = strategy;
     context.selection.parameters = parameters;
-    let mut scope = generator
-        .begin_memory_strategy_request(&context)
+    let mut generation = GenerationRequest {
+        prompt: "a photorealistic red apple on a wooden table, studio lighting".to_owned(),
+        width: context.geometry.width,
+        height: context.geometry.height,
+        count: 1,
+        seed: Some(42),
+        steps: Some(8),
+        ..Default::default()
+    };
+    let handle = generator
+        .prepare_memory_execution(&generation, &context, None)
         .map_err(|error| format!("begin parity Krea scope for {strategy:?}: {error}"))?
         .ok_or_else(|| format!("parity Krea strategy {strategy:?} did not create a scope"))?;
+    let mut scope = CaptureScope::new(format!("parity Krea {strategy:?}"), Some(handle));
     if strategy.is_optimized() {
         let edge = parameters
             .decode_tile_edge
@@ -405,15 +415,6 @@ pub(super) fn execute_parity_request(
             .map_err(|error| format!("configure parity transformer tuple: {error}"))?;
     }
 
-    let mut generation = GenerationRequest {
-        prompt: "a photorealistic red apple on a wooden table, studio lighting".to_owned(),
-        width: context.geometry.width,
-        height: context.geometry.height,
-        count: 1,
-        seed: Some(42),
-        steps: Some(8),
-        ..Default::default()
-    };
     scope
         .configure_request(&mut generation)
         .map_err(|error| format!("apply parity request strategy: {error}"))?;
@@ -860,7 +861,7 @@ fn planned_transformer_window_component(
 
 /// Admit one planned context through the provider EXACTLY as the worker does
 /// (`sceneworks_worker::memory_strategy::generate_with_scope`): the provider's own
-/// `memory_strategy_safety_check` first, `begin_memory_strategy_request` only on `Accept`, and an
+/// `memory_strategy_safety_check` first, `prepare_memory_execution` only on `Accept`, and an
 /// optimized selection that opened no scope refused by name.
 ///
 /// The safety check is not advisory on this lane. `candle-gen-chroma`, `candle-gen-flux2` and
@@ -881,19 +882,16 @@ pub(super) fn open_memory_request_scope<'a>(
             "{label}: the loaded provider refused the planned memory context: {reason}"
         ));
     }
-    let scope = generator
-        .begin_memory_strategy_request(context)
+    let handle = generator
+        .prepare_memory_execution(&GenerationRequest::default(), context, None)
         .map_err(|error| format!("begin {label} scope: {error}"))?;
-    if context.selection.strategy.is_optimized() && scope.is_none() {
+    if context.selection.strategy.is_optimized() && handle.is_none() {
         return Err(format!(
             "{label}: the provider accepted an optimized memory-strategy selection without opening \
              a request scope"
         ));
     }
-    Ok(CaptureScope {
-        label: label.to_owned(),
-        scope,
-    })
+    Ok(CaptureScope::new(label, handle))
 }
 
 /// Why a loaded provider exposes no memory-strategy contract, from the provider itself.
@@ -1313,7 +1311,7 @@ pub(super) fn run_pulid_flux_capture(request: &Value) -> Result<Value, String> {
     let mut conditioning_peak_gb = None;
     let mut denoise_peak_gb = None;
     let mut decode_peak_gb = None;
-    // No `MemoryRequestScope` exists on this route — the provider admits at load rather than
+    // No `MemoryRunHandle` exists on this route — the provider admits at load rather than
     // opening a per-request scope — so the phase boundaries are driven by the progress stream
     // alone, exactly as the MLX image arms drive theirs.
     let result = model.generate_with_memory_context_planned(

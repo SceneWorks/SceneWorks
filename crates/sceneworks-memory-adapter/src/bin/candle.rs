@@ -72,10 +72,10 @@ use runtime_cuda::gen_core::{
     adapter_stack_identity, AdapterKind, AdapterSpec, ComponentPrecisionFloor, Conditioning,
     GenerationMemory, GenerationOutput, GenerationRequest, Generator, Image, LoadShape, LoadSpec,
     MemoryBudget, MemoryCacheState, MemoryGeometry, MemoryMode, MemoryNumericTier,
-    MemoryOptimizationAuthority, MemoryPhase, MemoryRequestScope, MemoryRunContext,
-    MemoryRunOutcome, MemorySafetyDecision, MemorySelection, MemoryStrategy,
-    MemoryStrategyParameters, ModelDescriptor, OffloadPolicy, Precision, Progress, Quant,
-    TransformerComponent, VideoMode, WeightsSource,
+    MemoryOptimizationAuthority, MemoryPhase, MemoryRunContext, MemoryRunHandle, MemoryRunOutcome,
+    MemorySafetyDecision, MemorySelection, MemoryStrategy, MemoryStrategyParameters,
+    ModelDescriptor, OffloadPolicy, PhaseObserver, Precision, PreparedExecutionObserver, Progress,
+    Quant, TransformerComponent, VideoMode, WeightsSource,
 };
 use runtime_cuda::media::testkit::{StableIdleConfig, VramProbe};
 use sceneworks_memory_adapter as protocol;
@@ -731,21 +731,33 @@ const QWEN_IMAGE_2_1_CANDLE_FINGERPRINT: &str = "qwen-image-2-1-candle-derived-2
 const QWEN_IMAGE_2_1_TURBO_CANDLE_FINGERPRINT: &str =
     "qwen-image-2-1-turbo-candle-derived-2026-10-13-v1";
 
-/// The request scope one capture renders under, opened exactly the way the worker opens one.
+/// The prepared memory execution handle one capture renders under, opened the way the worker opens one.
 ///
-/// `scope` is `None` when the provider opened none: `Generator::begin_memory_strategy_request`
+/// `handle` is `None` when the provider opened none: `Generator::prepare_memory_execution`
 /// returns `Ok(None)` for a contract that implements no optimized rung (`candle-gen-minimax-h3`
 /// declares `Resident` alone and overrides neither seam), and the worker's `generate_with_scope`
-/// renders such a request without a scope. The capture then measures its phases off the progress
+/// renders such a request without a handle. The capture then measures its phases off the progress
 /// boundaries alone: the lifecycle calls are no-ops, while a selected parameter that has no scope
 /// to receive it is refused rather than dropped (sc-22738: "minimax_h3 selection did not create a
 /// provider scope" was this arm demanding a scope the production path never asks for).
 struct CaptureScope<'a> {
     label: String,
-    scope: Option<Box<dyn MemoryRequestScope + 'a>>,
+    handle: Option<MemoryRunHandle<'a>>,
+    observer: Option<PreparedExecutionObserver<'static>>,
 }
 
-impl CaptureScope<'_> {
+impl<'a> CaptureScope<'a> {
+    fn new(label: impl Into<String>, handle: Option<MemoryRunHandle<'a>>) -> Self {
+        let observer = handle
+            .as_ref()
+            .map(|handle| PreparedExecutionObserver::owned(handle.execution().clone()));
+        Self {
+            label: label.into(),
+            handle,
+            observer,
+        }
+    }
+
     fn unsupported(&self, what: &str) -> runtime_cuda::gen_core::Error {
         runtime_cuda::gen_core::Error::Unsupported(format!(
             "{}: the planned selection carries {what}, but the provider opened no request scope to \
@@ -758,24 +770,29 @@ impl CaptureScope<'_> {
         &mut self,
         request: &mut GenerationRequest,
     ) -> runtime_cuda::gen_core::Result<()> {
-        match self.scope.as_mut() {
-            Some(scope) => scope.configure_request(request),
+        match self.handle.as_mut() {
+            Some(handle) => handle.apply_to_request(request),
             None => Ok(()),
         }
     }
 
     fn enter_phase(&mut self, phase: MemoryPhase) -> runtime_cuda::gen_core::Result<()> {
-        match self.scope.as_mut() {
-            Some(scope) => scope.enter_phase(phase),
-            None => Ok(()),
-        }
+        let Some(observer) = self.observer.as_mut() else {
+            return Ok(());
+        };
+        let identity = runtime_cuda::gen_core::render::RenderPhaseIdentity {
+            pass: 0,
+            phase: 0,
+            geometry: observer.execution().geometry,
+        };
+        observer.on_enter_phase(phase, &identity)
     }
 
     fn leave_phase(&mut self, phase: MemoryPhase) -> runtime_cuda::gen_core::Result<()> {
-        match self.scope.as_mut() {
-            Some(scope) => scope.leave_phase(phase),
-            None => Ok(()),
-        }
+        let Some(observer) = self.observer.as_mut() else {
+            return Ok(());
+        };
+        observer.on_leave_phase(phase)
     }
 
     fn configure_decode(
@@ -784,15 +801,15 @@ impl CaptureScope<'_> {
         overlap: u32,
         geometry: MemoryGeometry,
     ) -> runtime_cuda::gen_core::Result<()> {
-        match self.scope.as_mut() {
-            Some(scope) => scope.configure_decode(tile_edge, overlap, geometry),
+        match self.observer.as_mut() {
+            Some(observer) => observer.on_configure_decode(tile_edge, overlap, geometry),
             None => Err(self.unsupported("a decode tile")),
         }
     }
 
     fn configure_attention(&mut self, chunk_size: u32) -> runtime_cuda::gen_core::Result<()> {
-        match self.scope.as_mut() {
-            Some(scope) => scope.configure_attention(chunk_size),
+        match self.observer.as_mut() {
+            Some(observer) => observer.on_configure_attention(chunk_size),
             None => Err(self.unsupported("an attention chunk")),
         }
     }
@@ -802,15 +819,15 @@ impl CaptureScope<'_> {
         first_block: u32,
         block_count: u32,
     ) -> runtime_cuda::gen_core::Result<()> {
-        match self.scope.as_mut() {
-            Some(scope) => scope.materialize_transformer_window(first_block, block_count),
+        match self.observer.as_mut() {
+            Some(observer) => observer.on_materialize_transformer_window(first_block, block_count),
             None => Err(self.unsupported("a transformer window")),
         }
     }
 
     fn finish(&mut self, outcome: MemoryRunOutcome) -> runtime_cuda::gen_core::Result<()> {
-        match self.scope.as_mut() {
-            Some(scope) => scope.finish(outcome),
+        match self.handle.as_mut() {
+            Some(handle) => handle.finish(outcome),
             None => Ok(()),
         }
     }
