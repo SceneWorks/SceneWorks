@@ -25,7 +25,7 @@ export function ImageModelSettings({
   mossEdit,
   mossDmd,
   mossImage = {},
-  setMossField,
+  selectMossAcceleration,
   mossComponents,
   mossDownload,
   mossDownloadProgress,
@@ -151,7 +151,7 @@ export function ImageModelSettings({
       {mossAccelerationAvailable(selectedModel) && !mossEdit ? <label>
         Acceleration
         <select value={mossFourStep(mossImage) ? mossFourStepMode : mossDmd ? mossAccelerationMode : "off"}
-          onChange={(event) => setMossField("acceleration", event.target.value)}>
+          onChange={(event) => selectMossAcceleration(event.target.value)}>
           <option value="off">Off</option>
           <option value={mossAccelerationMode}>8-step</option>
           {selectedModel?.conditionalPurposes?.moss_turbo4_bf16 ? <option value={mossFourStepMode}>4-step</option> : null}

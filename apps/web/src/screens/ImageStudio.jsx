@@ -27,7 +27,7 @@ import { useImageRecipeReplay } from "./imageStudio/useImageRecipeReplay.js";
 import { useImageBatchRun } from "./imageStudio/useImageBatchRun.js";
 
 import { mossAdvancedIssue, mossPositivePromptIssue } from "../mossImageAdvancedValidation.js";
-import { isMossImage, mossDefaults, mossFlowSampling, mossWireOptions, mossPresetWithOrdinarySettings, mossEditWireOptions, mossEditReferenceIds, mossEditControlsError } from "../mossImage.js";
+import { isMossImage, mossDefaults, mossEightStep, mossFlowSampling, mossWireOptions, mossPresetWithOrdinarySettings, mossEditWireOptions, mossEditReferenceIds, mossEditControlsError } from "../mossImage.js";
 import { MossImageEditControls } from "../components/MossImageEditControls.jsx";
 import { MossReferencePicker } from "../components/MossReferencePicker.jsx";
 import React, { useCallback, useEffect, useMemo, useRef, useState } from "react";
@@ -456,6 +456,8 @@ export function ImageStudio() {
     setMossPromptBatch,
     mossDmdSteps,
     setMossDmdSteps,
+    mossOrdinarySampling,
+    setMossOrdinarySampling,
     mossDownload,
     moss,
     mossEdit,
@@ -1564,6 +1566,22 @@ export function ImageStudio() {
   // only on candle; SDXL only on MLX). The advanced panel hides the dropdowns when
   // the menu has fewer than 2 options (epic 1753 §7.4).
   const { samplerOptions, schedulerOptions, samplerDefault, schedulerDefault } = useSamplerControls(selectedModel, activeBackend, { sampler, scheduler, setSampler, setScheduler, emptyValue: "default" });
+  // A new 8-step selection starts from Euler on the model's scheduler, whatever ordinary sampling used;
+  // leaving 8-step puts the ordinary choices back.
+  const selectMossAcceleration = (acceleration) => {
+    const wasEightStep = mossEightStep(mossImage);
+    const eightStep = mossEightStep({ acceleration });
+    if (eightStep && !wasEightStep) {
+      setMossOrdinarySampling({ sampler, scheduler });
+      setSampler("euler");
+      setScheduler(schedulerDefault);
+    } else if (wasEightStep && !eightStep && mossOrdinarySampling) {
+      setSampler(mossOrdinarySampling.sampler);
+      setScheduler(mossOrdinarySampling.scheduler);
+      setMossOrdinarySampling(null);
+    }
+    setMossField("acceleration", acceleration);
+  };
 
   const guidanceMethodOptions = useMemo(
     () => guidanceMethodOptionsFromModel(selectedModel, activeBackend),
@@ -1693,6 +1711,7 @@ export function ImageStudio() {
     if (mossEdit && isMossImage(imageModels.find((entry) => entry.id === previousModel) ?? previousModel)) return;
     setMossImage(mossDefaults());
     setMossDmdSteps(8);
+    setMossOrdinarySampling(null);
     setSampler(samplerDefault);
     setScheduler(schedulerDefault);
     setSchedulerShift(mossEdit ? 5 : null);
@@ -1707,7 +1726,7 @@ export function ImageStudio() {
     );
     setStepsOverride("");
     setGuidanceOverride("");
-  }, [model, imageModels, resolutionOptions, samplerOptions, schedulerOptions, samplerDefault, schedulerDefault, guidanceMethodOptions, selectedModel, mossEdit, setMossImage, setMossDmdSteps, setSampler, setScheduler, setSchedulerShift, setStepsOverride, setGuidanceOverride]);
+  }, [model, imageModels, resolutionOptions, samplerOptions, schedulerOptions, samplerDefault, schedulerDefault, guidanceMethodOptions, selectedModel, mossEdit, setMossImage, setMossDmdSteps, setMossOrdinarySampling, setSampler, setScheduler, setSchedulerShift, setStepsOverride, setGuidanceOverride]);
   useMossImageTransition({
     model,
     mossEditTransition,
@@ -2052,6 +2071,7 @@ export function ImageStudio() {
   setMossImageAdvanced,
   setMossPromptBatch,
   setMossDmdSteps,
+  setMossOrdinarySampling,
   setStepsOverride,
   setGuidanceOverride,
   setSampler,
@@ -2365,6 +2385,7 @@ export function ImageStudio() {
       ["mossImageAdvanced", setMossImageAdvanced],
       ["mossPromptBatch", setMossPromptBatch],
       ["mossDmdSteps", setMossDmdSteps],
+      ["mossOrdinarySampling", setMossOrdinarySampling],
       ["prompt", setPrompt],
       ["negativePrompt", setNegativePrompt],
       ["resolution", setResolution],
@@ -2427,7 +2448,7 @@ export function ImageStudio() {
     extraSaveGuard: () => nagError,
     buildDefaults: () => ({
       ...(moss ? { mossImage: mossEdit ? { acceleration: "off", max_sequence_length: mossImage.max_sequence_length ?? 4096, uncond_skip_layers: [] } : mossWireOptions(mossImage), mossDmdSteps,
-        mossOrdinarySettings: { options: { ...mossImage, acceleration: "off" }, steps: stepsOverride, guidanceScale: guidanceOverride, negativePrompt, schedulerShift } } : {}),
+        mossOrdinarySettings: { options: { ...mossImage, acceleration: "off" }, steps: stepsOverride, guidanceScale: guidanceOverride, negativePrompt, schedulerShift, ...(mossOrdinarySampling ? { sampling: mossOrdinarySampling } : {}) } } : {}),
       ...(mossEdit ? { mossImageEdit, mossImageAdvanced, mossPromptBatch } : {}),
       prompt,
       // Same axis gate as the job payload (sc-15299): a preset saved on an engine with no
@@ -2486,6 +2507,7 @@ export function ImageStudio() {
     mossImageAdvanced,
     mossPromptBatch,
     mossDmdSteps,
+    mossOrdinarySampling,
     styleId,
     appearance: appearance.selection,
     structuredCaption: caption,
@@ -2732,7 +2754,7 @@ export function ImageStudio() {
       mossImageEdit,
       mossImageAdvanced,
       mossDmdSteps,
-      mossOrdinarySettings: mossDmd ? { options: { ...mossImage, acceleration: "off" }, steps: stepsOverride, guidanceScale: guidanceOverride, negativePrompt, schedulerShift } : undefined,
+      mossOrdinarySettings: mossDmd ? { options: { ...mossImage, acceleration: "off" }, steps: stepsOverride, guidanceScale: guidanceOverride, negativePrompt, schedulerShift, ...(mossOrdinarySampling ? { sampling: mossOrdinarySampling } : {}) } : undefined,
       resolution,
       mode,
       // An engine with no negative-prompt axis (sc-15299) gets an empty one rather than whatever a
@@ -3733,7 +3755,7 @@ export function ImageStudio() {
                     mossEdit={mossEdit}
                     mossDmd={mossDmd}
                     mossImage={mossImage}
-                    setMossField={setMossField}
+                    selectMossAcceleration={selectMossAcceleration}
                     mossComponents={mossComponents}
                     mossDownload={mossDownload}
                     mossDownloadProgress={mossDownloadProgress}

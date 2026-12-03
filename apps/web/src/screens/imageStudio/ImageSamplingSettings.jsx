@@ -1,4 +1,4 @@
-import { mossFourStep, mossLegacyDmd, mossEightStep, mossEightStepFlow, mossFlowSampling, mossEightStepAcceleration } from "../../mossImage.js";
+import { mossFourStep, mossLegacyDmd, mossEightStep, mossFlowSampling, mossEightStepAcceleration } from "../../mossImage.js";
 import React from "react";
 import { SamplerSchedulerFields, SamplingSeedField, SamplingStepsField } from "../../components/SamplerSchedulerFields.jsx";
 import { StudioSettingsGroup } from "../../components/StudioSettingsTabs.jsx";
@@ -13,8 +13,11 @@ import {
   LOW_RES_START_MIN_SCALE,
   NAG_FIELDS,
 } from "./samplingControls.js";
-import { GUIDANCE_METHOD_LABELS, fixedStepsForModel, maxStepsForModel, stepsDefaultFromModel } from "../../samplerOptions.js";
+import { GUIDANCE_METHOD_LABELS, SAMPLER_LABELS, fixedStepsForModel, maxStepsForModel, stepsDefaultFromModel } from "../../samplerOptions.js";
 import { InfoTip } from "../../components/InfoTip.jsx";
+
+// In 8-step mode "default" is the distillation's original data-space sampler, not the model default.
+const MOSS_EIGHT_STEP_SAMPLER_LABELS = { ...SAMPLER_LABELS, default: "Original 8-step · up to 2 MP" };
 
 // Settings tab › Sampling: the denoise knobs every model shares (cleared values → model
 // default), then "For this model" — the blocks only one model family declares (MOSS-Image, PAG,
@@ -144,6 +147,7 @@ export function ImageSamplingSettings({
         }}
       /> : null}
       {fourStep ? <p className="field-hint">Use 4 steps around 1MP, 6 around 1536 wide, or 8 at 2048 square.</p> : null}
+      {legacyEight ? <p className="field-hint">Above about 2 MP the original sampler can repeat heads or text. Use Euler for larger images.</p> : null}
       {supportsGuidance ? (
         <label>
           Guidance
@@ -176,7 +180,8 @@ export function ImageSamplingSettings({
       <SamplerSchedulerFields
         sampler={mossEdit ? "euler" : legacyEight ? "default" : sampler}
         scheduler={mossEdit ? "moss_training_grid" : legacyEight ? "default" : scheduler}
-        samplerOptions={eightStep ? ["default", ...samplerOptions.filter(value => value !== "default")] : samplerOptions}
+        samplerOptions={eightStep ? [...samplerOptions.filter(value => value !== "default"), "default"] : samplerOptions}
+        samplerLabels={eightStep ? MOSS_EIGHT_STEP_SAMPLER_LABELS : undefined}
         schedulerOptions={eightStep ? ["default", ...schedulerOptions.filter(value => value !== "default")] : schedulerOptions}
         onSamplerChange={selectSampler}
         onSchedulerChange={selectScheduler}
@@ -433,9 +438,9 @@ export function ImageSamplingSettings({
                 <option value="turbo4_fp32">Full precision · more memory</option>
               </select></label> : null}
               {eightStep ? <>
-                <label>Acceleration precision<select value={mossEightStepAcceleration(mossImage, false)} onChange={(event) => setMossField("acceleration", mossEightStepFlow(mossImage) ? mossEightStepAcceleration({ acceleration: event.target.value }, true) : event.target.value)}>
-                  <option value="unmerged_bf16">Standard precision · less memory</option>
-                  <option value="full_fp32">Full precision · more memory</option>
+                <label>Acceleration precision<select value={mossImage.acceleration} onChange={(event) => setMossField("acceleration", event.target.value)}>
+                  <option value={legacyEight ? "unmerged_bf16" : "turbo8_bf16"}>Standard precision · less memory</option>
+                  <option value={legacyEight ? "full_fp32" : "turbo8_fp32"}>Full precision · more memory</option>
                 </select></label>
               </> : null}
               <label>Context limit<input type="number" min="1" max="4096" value={mossImage.max_sequence_length ?? 4096} onChange={(event) => setMossField("max_sequence_length", Number(event.target.value))} /></label>

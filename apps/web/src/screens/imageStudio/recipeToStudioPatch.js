@@ -162,6 +162,7 @@ export function recipeToStudioPatch(launchRequest, { model, models = [], recipeM
   values.guidanceOverride = mossAccelerated(rawSettings.mossImage) ? "" : rawSettings.guidanceScale ?? (replayMossEdit ? 4 : "");
   values.sampler = rawSettings.sampler ?? "default";
   values.scheduler = rawSettings.scheduler ?? "default";
+  values.mossOrdinarySampling = rawSettings.mossOrdinarySettings?.sampling ?? null;
   values.schedulerShift = rawSettings.schedulerShift ?? rawSettings.timestepShift ?? (replayMossEdit ? 5 : null);
   // sc-25681: the recorded CFG interval / caption-overflow policy (absent = the model's own).
   values.cfgInterval = rawSettings.cfgInterval?.join?.(", ") ?? "";
