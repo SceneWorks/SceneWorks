@@ -3,6 +3,12 @@ import { JOB_PATHS } from "../api/jobs.js";
 import { useCallback } from "react";
 import { pollJobToCompletion } from "../pollJob.js";
 
+// Refine and describe run whichever model the user picked, up to the Qwen3.8 27B: a cold load of up
+// to ~55 GB, then a description that reasons, checks itself against the image and edits its draft.
+// That is minutes of steady work, so the limit is on time without progress, not on the total, and
+// giving up cancels the job: one left running holds the GPU memory a retry needs.
+const LONG_PROMPT_JOB = { deadlineMs: 300000, restartDeadlineOnProgress: true, cancelOnExit: true };
+
 // F-189: extracted from App along its existing concern boundary.
 export function usePromptRunners({
   token
@@ -16,10 +22,7 @@ export function usePromptRunners({
       pollJobToCompletion({
         createPath: JOB_PATHS.refine,
         body: { prompt, modelId, workflow, guide, model, variant, promptExclusions },
-        // 180 s, matching magicPrompt: a rewrite that runs to the worker's full 1536-token budget
-        // (sc-24029) measures ~60-75 s on the dev Mac and can exceed 120 s on a slower host, so the
-        // old 120 s deadline could time out a decode that was still going to succeed.
-        deadlineMs: 180000,
+        ...LONG_PROMPT_JOB,
         resolveResult: (job) => {
           const refined = job.result?.refinedPrompt;
           if (!refined) {
@@ -198,7 +201,7 @@ export function usePromptRunners({
         // A mood board (epic 8588, sc-8595) sends `sourceAssetIds` (plural); the API synthesizes ONE
         // prompt from the aesthetic they share. A single reference keeps the scalar `sourceAssetId`.
         body: { task: "image_describe", sourceAssetId, sourceAssetIds, projectId, model, variant, captionStyle, promptExclusions },
-        deadlineMs: 180000,
+        ...LONG_PROMPT_JOB,
         resolveResult: (job) => {
           const description = job.result?.refinedPrompt;
           if (!description) {

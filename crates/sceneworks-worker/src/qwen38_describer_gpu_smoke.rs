@@ -469,6 +469,20 @@ async fn qwen38_describer_throughput_on_cuda() {
     );
 }
 
+/// The describer a prompt benchmark runs: the Qwen3.8 27B, or SenseNova-Loop-9B with
+/// `SCENEWORKS_PROMPT_BENCH_MODEL=loop`.
+#[cfg(not(target_os = "macos"))]
+fn bench_model() -> &'static str {
+    match std::env::var("SCENEWORKS_PROMPT_BENCH_MODEL")
+        .unwrap_or_default()
+        .trim()
+    {
+        "" | "qwen38" => sceneworks_core::dataset_batch_describe::QWEN38_27B_DESCRIBER_REPO,
+        "loop" => sceneworks_core::loop_utility::MODEL_REPO,
+        other => panic!("SCENEWORKS_PROMPT_BENCH_MODEL must be qwen38 or loop, got {other:?}"),
+    }
+}
+
 /// Decode-path breakdown on one tier: the same text-only prompt decoded greedy without a
 /// constraint (on-device sampling), with the describer's temperature and no constraint, and with
 /// the describer's temperature under the JSON constraint. Comparing the three
@@ -483,29 +497,49 @@ async fn qwen38_decode_paths_on_cuda() {
     let tier = tier.trim().to_owned();
     let temp = tempfile::tempdir().expect("bench tempdir creates");
     let settings = Settings::for_test(temp.path().join("data"));
-    let weights_dir = qwen38_describer_weights_dir(&settings, &tier)
-        .unwrap_or_else(|error| panic!("the {tier} tier resolves from HF_HUB_CACHE: {error}"));
+    let (bench_spec, bench_requirements) = if bench_model()
+        == sceneworks_core::loop_utility::MODEL_REPO
+    {
+        let payload = json!({
+            "variant": tier,
+            "modelManifestEntries": [crate::test_env::shipped_catalog_entry(
+                sceneworks_core::loop_utility::MODEL_ID,
+            )],
+        });
+        let payload = payload.as_object().expect("the bench payload is an object");
+        let weights_dir = crate::loop_utility::weights_dir(&settings, payload)
+            .await
+            .unwrap_or_else(|error| panic!("the {tier} tier resolves: {error}"));
+        let (spec, _) = crate::batch_describe_jobs::vision_describer_load(&weights_dir, None);
+        (
+            crate::loop_utility::with_mtp_head(spec, &settings.data_dir, payload),
+            crate::loop_utility::requirements(),
+        )
+    } else {
+        let weights_dir = qwen38_describer_weights_dir(&settings, &tier)
+            .unwrap_or_else(|error| panic!("the {tier} tier resolves from HF_HUB_CACHE: {error}"));
+        crate::batch_describe_jobs::vision_describer_load(&weights_dir, None)
+    };
     let user = "Describe, as a JSON object with the keys \"subject\", \"setting\", \"lighting\", \
                 \"mood\" and \"details\", an old lighthouse on a rocky coast at dusk during a storm. \
                 Each value is a long paragraph of at least eighty words.";
     use gen_core::core_llm::{Speculative, SpeculativeProposer};
     let mtp = Some(Speculative::proposer(SpeculativeProposer::Mtp, 3));
-    let cases: [(&str, f32, Option<Constraint>, Option<Speculative>); 7] = [
+    let cases: [(&str, f32, Option<Constraint>, Option<Speculative>); 8] = [
         ("warmup", 0.0, None, None),
         ("greedy_free", 0.0, None, None),
         ("t0.4_free", 0.4, None, None),
         ("t0.4_json", 0.4, Some(Constraint::Json), None),
         ("greedy_free_mtp", 0.0, None, mtp),
         ("t0.4_free_mtp", 0.4, None, mtp),
+        ("t0.4_free_auto", 0.4, None, Some(Speculative::Auto)),
         ("t0.4_json_mtp", 0.4, Some(Constraint::Json), mtp),
     ];
     for (label, temperature, constraint, speculative) in cases {
-        let (spec, requirements) =
-            crate::batch_describe_jobs::vision_describer_load(&weights_dir, None);
         let started = std::time::Instant::now();
         let output = crate::refine_model_cache::with_cached_refiner(
-            spec,
-            requirements,
+            bench_spec.clone(),
+            bench_requirements.clone(),
             "bench load failed",
             move |model| {
                 let request = TextLlmRequest {
@@ -677,4 +711,105 @@ async fn qwen38_describer_describes_a_synthetic_scene_on_mlx() {
         serde_json::to_writer_pretty(&mut file, &result).expect("persist the describer result");
     }
     eprintln!("MODEL_INFERENCE_BODY_COMPLETED {test_fqn}");
+}
+
+/// "Prompt from image" on one tier: production `prompt_refine` jobs with the `image_describe` task
+/// over real images, cold then warm, through the same job entry point a user's click reaches. A
+/// single-image description reasons, checks its pose claims against the image again and edits the
+/// draft, so its cost is mostly decode: each generation's `prompt_refine_generation` event (tokens,
+/// prefill and decode seconds, proposer and acceptance) prints on stdout. The
+/// finished description is printed so it is read, not just timed.
+///
+/// `SCENEWORKS_PROMPT_BENCH_MODEL=loop` runs SenseNova-Loop-9B, the other describer with tiers
+/// and an MTP head; the default is the Qwen3.8 27B.
+///
+/// ```text
+/// $env:HF_HUB_CACHE = "E:\huggingface\hub"
+/// $env:SCENEWORKS_QWEN38_DESCRIBER_TIER = "bf16"
+/// $env:SCENEWORKS_QWEN38_BENCH_IMAGES = "<a directory of images>"
+/// cargo test -p sceneworks-worker --features backend-candle --release --lib qwen38_prompt_from_image -- --ignored --nocapture --test-threads=1
+/// ```
+#[cfg(not(target_os = "macos"))]
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+#[ignore = "real-weight prompt-from-image GPU benchmark; needs a pinned Candle tier under HF_HUB_CACHE, a CUDA device and a directory of images"]
+async fn qwen38_prompt_from_image_on_cuda() {
+    const JOB_ID: &str = "job_prompt_from_image";
+    const WORKER_ID: &str = "prompt-from-image-bench";
+    const STAMP: &str = "2026-12-03T00:00:00Z";
+    sceneworks_core::observability::init_logging();
+    let tier = requested_tier();
+    let model = bench_model();
+    let images_dir = PathBuf::from(
+        std::env::var(BENCH_IMAGES_ENV).unwrap_or_else(|_| panic!("set ${BENCH_IMAGES_ENV}")),
+    );
+    let count: usize = std::env::var(BENCH_COUNT_ENV)
+        .ok()
+        .and_then(|value| value.trim().parse().ok())
+        .unwrap_or(2);
+    let mut paths: Vec<PathBuf> = std::fs::read_dir(&images_dir)
+        .expect("the bench image directory reads")
+        .filter_map(|entry| entry.ok().map(|entry| entry.path()))
+        .filter(|path| path.is_file())
+        .collect();
+    paths.sort();
+    paths.truncate(count);
+    assert!(!paths.is_empty(), "no images in {}", images_dir.display());
+
+    let temp = tempfile::tempdir().expect("bench tempdir creates");
+    let data = temp.path().join("data");
+    std::fs::create_dir_all(&data).expect("bench data dir creates");
+    for (index, path) in paths.iter().enumerate() {
+        // The job reads only images under an app-managed root.
+        let staged = data.join(path.file_name().expect("an image file name"));
+        std::fs::copy(path, &staged).expect("the image stages into the data dir");
+        let (api_url, posts) = crate::test_api_stub::smoke_api(
+            crate::test_api_stub::smoke_job("", "prompt_refine", None, None, WORKER_ID, STAMP),
+            crate::test_api_stub::smoke_worker("", JOB_ID, STAMP),
+            None,
+        )
+        .await;
+        let mut settings = Settings::for_test(data.clone());
+        settings.api_url = api_url;
+        settings.worker_id = WORKER_ID.to_owned();
+        let mut job =
+            crate::test_api_stub::smoke_job(JOB_ID, "prompt_refine", None, None, WORKER_ID, STAMP);
+        job["payload"] = json!({
+            "task": "image_describe",
+            "imagePath": staged.to_string_lossy(),
+            "model": model,
+            "variant": tier,
+            // Loop resolves its tier and MTP head from the entry the API freezes into the job.
+            "modelManifestEntries": [crate::test_env::shipped_catalog_entry(
+                sceneworks_core::loop_utility::MODEL_ID,
+            )],
+            "promptExclusions": ["identifyingCharacteristics", "colorMode", "textAndWatermarks"],
+        });
+        let job: JobSnapshot = serde_json::from_value(job).expect("bench job deserializes");
+        let started = std::time::Instant::now();
+        crate::prompt_refine_jobs::run_prompt_refine_job(
+            &ApiClient::new(&settings),
+            &settings,
+            &job,
+        )
+        .await
+        .unwrap_or_else(|error| panic!("the {tier} describe job failed: {error}"));
+        let wall = started.elapsed().as_secs_f64();
+        let result = posts
+            .lock()
+            .expect("progress posts lock")
+            .iter()
+            .rev()
+            .find(|(id, body)| id == JOB_ID && body["status"] == "completed")
+            .map(|(_, body)| body["result"].clone())
+            .expect("the job posts a completed result");
+        let text = result["refinedPrompt"].as_str().unwrap_or_default();
+        eprintln!(
+            "PROMPT_FROM_IMAGE model={model} tier={tier} load={} image={} wall_s={wall:.1}",
+            if index == 0 { "cold" } else { "warm" },
+            staged.file_name().unwrap().to_string_lossy(),
+        );
+        eprintln!("PROMPT_FROM_IMAGE_REPLY {text}");
+        assert!(!text.trim().is_empty(), "the description is empty");
+        assert!(!text.contains("<think>"), "reasoning leaked: {text}");
+    }
 }

@@ -49,6 +49,8 @@ describe("prompt option transport", () => {
     expect(pollJobToCompletion).toHaveBeenLastCalledWith(expect.objectContaining({
       body: expect.objectContaining({ task: "image_describe", promptExclusions,
         model: "huihui-ai/Huihui-Qwen3.8-27B-abliterated", variant: "bf16" }),
+      // Minutes of work on this model: limited by lack of progress, and canceled when given up on.
+      restartDeadlineOnProgress: true, cancelOnExit: true,
     }));
     await callbacks.onImageDescribe("ref-1");
     expect(pollJobToCompletion.mock.calls.at(-1)[0].body.promptExclusions).toBeUndefined();
