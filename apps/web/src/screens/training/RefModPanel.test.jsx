@@ -43,6 +43,19 @@ const OPTIONS = {
     { id: "style", description: "look/grade/animation style, not a concrete subject" },
   ],
 };
+// SW-7370: what the API answers for `encoder` — the models that supply the VAE encoder.
+const encoderWire = (installed, licenseRequired = []) => {
+  const options = [
+    { model: "minimax_h3_ref", name: "MiniMax-H3 References", sizeBytes: 10 * 1024 ** 3 },
+    { model: "minimax_h3_image", name: "MiniMax-H3-Image", sizeBytes: 2 * 1024 ** 3 },
+  ].map((option) => ({
+    ...option,
+    installed: installed.includes(option.model),
+    licenseRequired: licenseRequired.includes(option.model),
+  }));
+  const chosen = options.find((option) => option.installed) ?? options[0];
+  return { model: chosen.model, installed: chosen.installed, options };
+};
 const IDENTITY = {
   name: "", description: "", conceptType: "identity", tags: [], mode: "encode", shortEdge: 1024,
   canvas: { kind: "firstSource" }, crop: "center", poolH: 16, poolW: 16, latentFrames: 16,
@@ -90,6 +103,7 @@ vi.mock("../../api.js", async (importOriginal) => {
   };
 });
 
+import { apiFetch } from "../../api.js";
 import { AppContext } from "../../context/AppContext.js";
 import { RefModPanel } from "./RefModPanel.jsx";
 
@@ -165,6 +179,53 @@ describe("Training Studio RefMod panel (SW-6056, SW-6057)", () => {
     });
     await act(async () => {});
   }
+
+  it("says which installed model supplies the encoder, and what is downloaded when none does", async () => {
+    const encoder = () => container.querySelector('[aria-label="RefMod encoder"]');
+    const answer = (value) => apiFetch.mockImplementationOnce(async () => value);
+    const context = baseContext({ setActiveView: vi.fn() });
+
+    answer({ ...OPTIONS, encoder: encoderWire(["minimax_h3_image"]) });
+    await render(context);
+    expect(encoder().textContent).toContain("VAE installed by MiniMax-H3-Image");
+    expect(button("Open Models")).toBeUndefined();
+
+    // A finished creation may have downloaded the VAE: the encoder is read again.
+    answer({ ...OPTIONS, encoder: encoderWire([]) });
+    await render({ ...context, jobs: [{ id: "job_done", type: "ref_mod_create", status: "completed", result: {} }] });
+    expect(encoder().textContent).toContain("needs the VAE from MiniMax-H3 References or MiniMax-H3-Image, and none is installed");
+    expect(encoder().textContent).toContain("downloads it from MiniMax-H3 References (10");
+    expect(encoder().textContent).toContain("To use MiniMax-H3-Image instead");
+    await click(button("Open Models"));
+    expect(context.setActiveView).toHaveBeenCalledWith("Models");
+  });
+
+  it("asks for the license of the installed model that supplies the encoder", async () => {
+    apiFetch.mockImplementationOnce(async () => ({
+      ...OPTIONS,
+      encoder: encoderWire(["minimax_h3_image"], ["minimax_h3_image"]),
+    }));
+    const context = baseContext({ setActiveView: vi.fn() });
+    await render(context);
+    const encoder = container.querySelector('[aria-label="RefMod encoder"]');
+    expect(encoder.textContent).toContain("MiniMax-H3-Image is installed");
+    expect(encoder.textContent).toContain("license is not accepted yet");
+    expect(encoder.textContent).not.toContain("No other model is needed");
+    await click(button("Open Models"));
+    expect(context.setActiveView).toHaveBeenCalledWith("Models");
+  });
+
+  it("does not ask for the license of a model that is not the encoder", async () => {
+    apiFetch.mockImplementationOnce(async () => ({
+      ...OPTIONS,
+      encoder: encoderWire(["minimax_h3_ref", "minimax_h3_image"], ["minimax_h3_image"]),
+    }));
+    await render(baseContext());
+    expect(container.querySelector('[aria-label="RefMod encoder"]').textContent).toContain(
+      "VAE installed by MiniMax-H3 References",
+    );
+    expect(button("Open Models")).toBeUndefined();
+  });
 
   it("queues ordered mixed inputs with the full recipe and shows the server's plan", async () => {
     vi.useFakeTimers({ shouldAdvanceTime: true });

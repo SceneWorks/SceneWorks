@@ -38,14 +38,15 @@ use sceneworks_core::refmod::{
     builtin_refmod_presets, find_refmod_entry, load_catalogued_refmod_artifact, new_refmod_id,
     normalize_recipe, plan_refmod, plan_refmod_inputs, preview_recipe, probe_refmod_entries,
     purge_refmod_tombstone, read_refmod_artifact, recipe_from_value, refmod_artifact_file_name,
-    refmod_artifact_path, refmod_artifact_relative_path, refmod_artifact_state, refmod_concepts,
-    refmod_entry_label, refmod_export_file_stem, refmod_latent_sha256, refmod_masks_for_plan,
-    refmod_prompt_hint, refmod_vae_identity_from_manifest_entry, resolve_refmod_inputs,
+    refmod_artifact_path, refmod_artifact_relative_path, refmod_artifact_state,
+    refmod_component_identity, refmod_concepts, refmod_entry_label, refmod_export_file_stem,
+    refmod_latent_sha256, refmod_masks_for_plan, refmod_prompt_hint, resolve_refmod_inputs,
     resolve_refmod_masks, restore_refmod_tombstone, sanitize_refmod_name,
-    tombstone_refmod_artifact, validate_refmod_id, RefModCatalogRefusal, RefModEngine,
-    RefModEntryProbe, RefModInput, RefModMaskSpec, RefModProbeAbort, RefModProbeOptions,
-    RefModPublishError, RefModRecipe, RefModResolvedEntry, RefModSourcesSpec,
-    REFMOD_MANIFEST_FIELD, REFMOD_MAX_DESCRIPTION_CHARS, REFMOD_MAX_NAME_CHARS, REFMOD_MODEL_ID,
+    tombstone_refmod_artifact, validate_refmod_id, RefModCatalogRefusal, RefModEncoder,
+    RefModEngine, RefModEntryProbe, RefModInput, RefModMaskSpec, RefModProbeAbort,
+    RefModProbeOptions, RefModPublishError, RefModRecipe, RefModResolvedEntry, RefModSourcesSpec,
+    RefModVaeIdentity, REFMOD_ENCODER_SOURCES, REFMOD_MANIFEST_FIELD, REFMOD_MAX_DESCRIPTION_CHARS,
+    REFMOD_MAX_NAME_CHARS, REFMOD_MODEL_ID,
 };
 
 /// The creation request shared by preview and job submission: the ordered inputs, optional
@@ -712,6 +713,135 @@ pub(crate) async fn preview_ref_mod(
     ))
 }
 
+/// One catalog model that can supply the H3 VAE encoder, and whether this host has it (SW-7370).
+pub(crate) struct RefModEncoderOption {
+    encoder: RefModEncoder,
+    name: String,
+    size_bytes: Option<u64>,
+    installed: bool,
+    /// The model's license must still be accepted before a job may use it.
+    license_required: bool,
+}
+
+/// Where a creation loads the H3 VAE encoder from: the VAE identity every RefMod records and the
+/// models that supply the encoder, in order of preference.
+pub(crate) struct RefModEncoders {
+    vae: RefModVaeIdentity,
+    options: Vec<RefModEncoderOption>,
+}
+
+impl RefModEncoders {
+    /// The model a creation loads its encoder from: the H3 video VAE when it is installed, else
+    /// MiniMax-H3-Image's VAE when that is, else the H3 video VAE, which the job downloads.
+    fn chosen(&self) -> &RefModEncoderOption {
+        self.options
+            .iter()
+            .find(|option| option.installed)
+            .unwrap_or(&self.options[0])
+    }
+
+    /// The job's model carrier, the VAE identity it records and, when the files it loads are not
+    /// that VAE's own, the `encoder` it loads instead.
+    pub(crate) fn write_payload(&self, payload: &mut JsonObject) {
+        let encoder = &self.chosen().encoder;
+        payload.insert("model".to_owned(), json!(encoder.model));
+        payload.insert("vae".to_owned(), json!(self.vae));
+        if encoder.model != REFMOD_MODEL_ID {
+            payload.insert("encoder".to_owned(), json!(encoder));
+        }
+    }
+
+    fn to_wire(&self) -> Value {
+        let chosen = self.chosen();
+        json!({
+            "model": chosen.encoder.model,
+            "installed": chosen.installed,
+            "options": self
+                .options
+                .iter()
+                .map(|option| json!({
+                    "model": option.encoder.model,
+                    "name": option.name,
+                    "sizeBytes": option.size_bytes,
+                    "installed": option.installed,
+                    "licenseRequired": option.license_required,
+                }))
+                .collect::<Vec<_>>(),
+        })
+    }
+}
+
+/// Read the encoder sources from the model catalog and look for each one's pinned files on this
+/// host. Creation needs the H3 video VAE's catalog row even when another model supplies the encoder:
+/// it is the VAE a RefMod records.
+pub(crate) async fn refmod_encoders(state: &AppState) -> Result<RefModEncoders, ApiError> {
+    let mut rows = Vec::new();
+    for source in &REFMOD_ENCODER_SOURCES {
+        let mut entry = crate::models::resolve_model_manifest_entry(state, source.model_id).await?;
+        sceneworks_core::model_artifacts::artifact_selection::retain_downloads_for_os(
+            &mut entry,
+            std::env::consts::OS,
+        );
+        let Some(identity) = refmod_component_identity(&entry, source.component_id) else {
+            if source.model_id == REFMOD_MODEL_ID {
+                return Err(ApiError::service_unavailable(
+                    "refmod_vae_unavailable",
+                    format!(
+                        "The MiniMax-H3 video VAE is not declared in the model catalog \
+                         ({REFMOD_MODEL_ID}); RefMods cannot be created on this install"
+                    ),
+                ));
+            }
+            continue;
+        };
+        let row = entry["downloads"]
+            .as_array()
+            .into_iter()
+            .flatten()
+            .find(|row| row["componentId"] == source.component_id)
+            .cloned()
+            .unwrap_or_default();
+        let name = entry["name"].as_str().unwrap_or(source.model_id).to_owned();
+        // The gate every job of this model passes at admission.
+        let license_required = match entry.as_object() {
+            Some(model) => match crate::models::ensure_run_license_acknowledged(state, model).await
+            {
+                Ok(()) => false,
+                Err(error)
+                    if error.code == Some(crate::models::LICENSE_ACKNOWLEDGMENT_REQUIRED_CODE) =>
+                {
+                    true
+                }
+                Err(error) => return Err(error),
+            },
+            None => false,
+        };
+        rows.push((source.model_id, name, identity, row, license_required));
+    }
+    let vae = rows[0].2.clone();
+    let data_dir = state.settings.data_dir.clone();
+    let options = tokio::task::spawn_blocking(move || {
+        rows.into_iter()
+            .map(
+                |(model, name, identity, row, license_required)| RefModEncoderOption {
+                    installed: crate::models::pinned_component_folders_complete(&data_dir, &row),
+                    license_required,
+                    size_bytes: row["estimatedSizeBytes"].as_u64(),
+                    name,
+                    encoder: RefModEncoder {
+                        model: model.to_owned(),
+                        repo: identity.repo,
+                        revision: identity.revision,
+                    },
+                },
+            )
+            .collect()
+    })
+    .await
+    .map_err(|error| ApiError::internal(format!("RefMod encoder lookup failed: {error}")))?;
+    Ok(RefModEncoders { vae, options })
+}
+
 /// `POST /api/v1/projects/:project_id/ref-mods/jobs`: queue a `ref_mod_create` job. The request is
 /// resolved and planned exactly as the preview plans it before anything is queued. The RefMod id is
 /// minted here, so a retry of the job re-publishes the same RefMod rather than a second one.
@@ -729,29 +859,19 @@ pub(crate) async fn create_ref_mod_job(
         RefModLibrary::for_scope(&state, request.scope.as_deref(), Some(&project_id)).await?;
     let spec = request.spec();
     let preview = plan_ref_mod(&state, &project_id, &spec, &recipe).await?;
-    let model_entry = crate::models::resolve_model_manifest_entry(&state, REFMOD_MODEL_ID).await?;
-    let vae = refmod_vae_identity_from_manifest_entry(&model_entry).ok_or_else(|| {
-        ApiError::service_unavailable(
-            "refmod_vae_unavailable",
-            format!(
-                "The MiniMax-H3 video VAE is not declared in the model catalog ({REFMOD_MODEL_ID}); \
-                 RefMods cannot be created on this install"
-            ),
-        )
-    })?;
+    let encoders = refmod_encoders(&state).await?;
     let ref_mod_id = new_refmod_id();
     let mut payload = JsonObject::new();
     payload.insert("projectId".to_owned(), json!(project_id));
     payload.insert("refModId".to_owned(), json!(ref_mod_id));
     payload.insert("scope".to_owned(), json!(library.scope.as_str()));
-    payload.insert("model".to_owned(), json!(REFMOD_MODEL_ID));
+    encoders.write_payload(&mut payload);
     payload.insert("inputs".to_owned(), json!(spec.inputs));
     if let Some(mask) = &spec.mask {
         payload.insert("mask".to_owned(), json!(mask));
     }
     payload.insert("load".to_owned(), json!(spec.load));
     payload.insert("recipe".to_owned(), json!(recipe));
-    payload.insert("vae".to_owned(), json!(vae));
     payload.insert(
         "plan".to_owned(),
         json!({
@@ -794,12 +914,19 @@ fn refmod_presets_path(state: &AppState) -> PathBuf {
 }
 
 /// `GET /api/v1/ref-mod-options`: what the creation form offers, read from the engine — the concept
-/// categories with upstream's descriptions, the built-in presets, the defaults and every bound.
-pub(crate) async fn ref_mod_options() -> Json<Value> {
+/// categories with upstream's descriptions, the built-in presets, the defaults and every bound —
+/// plus which installed model supplies the VAE encoder a creation loads (`encoder`, null when the
+/// catalog declares none).
+pub(crate) async fn ref_mod_options(State(state): State<AppState>) -> Json<Value> {
     use sceneworks_core::refmod::inference as engine;
     let range =
         |range: std::ops::RangeInclusive<u32>| json!({"min": range.start(), "max": range.end()});
+    let encoder = refmod_encoders(&state)
+        .await
+        .ok()
+        .map(|encoders| encoders.to_wire());
     Json(json!({
+        "encoder": encoder,
         "concepts": refmod_concepts(),
         "presets": builtin_refmod_presets(),
         "defaults": {

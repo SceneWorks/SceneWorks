@@ -986,6 +986,27 @@ pub(super) fn installed_co_requisite_choices(model: &Value, data_dir: &FsPath) -
     (!groups.is_empty()).then(|| json!(groups))
 }
 
+/// Whether every component folder a pinned download row selects (`vae/*`) is completely on disk at
+/// the row's exact revision ([`component_folder_is_complete`]).
+pub(crate) fn pinned_component_folders_complete(data_dir: &FsPath, download: &Value) -> bool {
+    let (Some(repo), Some(revision)) = (download["repo"].as_str(), download["revision"].as_str())
+    else {
+        return false;
+    };
+    let resolver = sceneworks_core::model_artifacts::ModelArtifactResolver::new(
+        sceneworks_core::hf_home::model_source_library(data_dir),
+    );
+    let Ok((_, snapshot)) = resolver.discover_source_snapshot(repo, Some(revision)) else {
+        return false;
+    };
+    let files = string_array_field(download, "files");
+    !files.is_empty()
+        && files.iter().all(|file| {
+            file.strip_suffix("/*")
+                .is_some_and(|folder| component_folder_is_complete(&snapshot, folder))
+        })
+}
+
 /// [`co_requisite_cache_health`] as the three-way presence choice-group gating reads (sc-22998).
 /// Exact-revision availability for MOSS request-selected components. A sibling cached snapshot
 /// cannot make the selected package installed. Hash authentication remains the native load gate.

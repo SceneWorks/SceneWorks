@@ -627,6 +627,26 @@ describe("ModelManagerScreen gated-model notice", () => {
     expect(container.querySelector(".model-license-ack")).toBeNull();
   });
 
+  // SW-7370: the API refuses to run MiniMax-H3-Image without an accepted license, so a complete
+  // install from a shared cache must still offer it, and stop once it is accepted.
+  it("offers the license of an installed model the API gates at run", async () => {
+    await render([
+      {
+        ...LICENSE_ACK_ONLY_MODEL,
+        id: "minimax_h3_image",
+        name: "MiniMax-H3-Image",
+        family: "minimax-h3-image",
+        installState: "installed",
+      },
+    ]);
+    await selectTab(container, "Video Models");
+    expect(container.querySelector(".model-gated-notice").textContent).toContain("accept before using them");
+    await click(container.querySelector(".model-license-ack input"));
+    await act(async () => {});
+    expect(serverAcks.has("minimax_h3_image")).toBe(true);
+    expect(container.querySelector(".model-gated-notice")).toBeNull();
+  });
+
   // sc-17227 review BLOCKER 2 — a model-level "installed" that still has tiers to fetch. The card
   // must render the gate, because the tier panel below it is still offering downloads. Without
   // this the acknowledgment was UNREACHABLE: no checkbox to tick, live tier controls, and a choke

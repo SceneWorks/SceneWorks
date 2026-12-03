@@ -1120,6 +1120,24 @@ fn the_payload_contract_is_validated() {
     assert_eq!(parsed.ref_mod_id, "refmod_fixture");
     assert_eq!(parsed.recipe.short_edge, 1024);
     assert_eq!(parsed.recipe.tags, vec!["face".to_owned()]);
+    // SW-7370: without `encoder` the job loads the VAE it records; with one, only what it loads
+    // changes — the recorded VAE, and with it the provenance, stays the H3 video VAE.
+    assert_eq!(parsed.encoder.model, "minimax_h3_ref");
+    assert_eq!(parsed.encoder.repo, parsed.vae.repo);
+    let mut from_image = valid.clone();
+    from_image.payload.insert(
+        "encoder".to_owned(),
+        json!({"model": "minimax_h3_image", "repo": "MiniMaxAI/MiniMax-H3-Image", "revision": "492fd8c4"}),
+    );
+    let from_image = parse_ref_mod_create_job(&from_image, false).unwrap();
+    assert_eq!(from_image.encoder.repo, "MiniMaxAI/MiniMax-H3-Image");
+    assert_eq!(
+        RefModCreateJob {
+            encoder: parsed.encoder.clone(),
+            ..from_image
+        },
+        parsed
+    );
     for (key, value, expected) in [
         ("refModId", json!("../escape"), "not a RefMod id"),
         ("inputs", json!([]), "inputs"),
@@ -1134,6 +1152,11 @@ fn the_payload_contract_is_validated() {
         ("recipe", json!({"name": "x", "poolH": 3}), "poolH"),
         ("recipe", json!({"name": ""}), "recipe.name"),
         ("vae", json!(null), "VAE identity"),
+        (
+            "encoder",
+            json!({"model": "minimax_h3_image"}),
+            "RefMod's encoder",
+        ),
     ] {
         let mut broken = valid.clone();
         broken.payload.insert(key.to_owned(), value);
@@ -1275,6 +1298,11 @@ fn vae_request(vae: RefModVaeIdentity, frozen_sources: bool) -> RefModCreateJob 
         spec: serde_json::from_value(json!({"inputs": [{"kind": "asset", "assetId": "img"}]}))
             .unwrap(),
         recipe: sceneworks_core::refmod::RefModRecipe::identity("fixture"),
+        encoder: sceneworks_core::refmod::refmod_encoder_from_payload(
+            &serde_json::Map::new(),
+            &vae,
+        )
+        .unwrap(),
         vae,
         frozen_sources,
     }
@@ -1329,5 +1357,58 @@ fn a_bound_job_opens_exactly_the_vae_its_guard_verified() {
             .to_string()
             .contains("not a source this job's model binding verified"),
         "{error}"
+    );
+}
+
+/// SW-7370: a job that names MiniMax-H3-Image's encoder opens exactly the snapshot its guard
+/// verified for that model, records the H3 video VAE all the same, and never falls back to the
+/// video VAE's files.
+#[test]
+fn a_job_opens_the_h3_image_encoder_it_names_and_records_the_video_vae() {
+    let _env = crate::test_env::isolate_hf_cache();
+    let data = tempfile::tempdir().unwrap();
+    let mut settings = crate::tests::test_settings("http://127.0.0.1:0".to_owned(), None);
+    settings.data_dir = data.path().to_path_buf();
+    let vae = RefModVaeIdentity {
+        repo: "MiniMaxAI/MiniMax-H3".to_owned(),
+        revision: "939557dc319dd91227e30195a763f272ba7f8765".to_owned(),
+    };
+    let encoder = RefModEncoder {
+        model: "minimax_h3_image".to_owned(),
+        repo: "MiniMaxAI/MiniMax-H3-Image".to_owned(),
+        revision: "492fd8c4eca666f1085f57e30738c1e0d86b3439".to_owned(),
+    };
+    let request = |frozen| RefModCreateJob {
+        encoder: encoder.clone(),
+        ..vae_request(vae.clone(), frozen)
+    };
+    let source = |model: &str, repository: &str, revision: &str, path: &str| {
+        crate::external_library_runtime::VerifiedRevisionSource {
+            model_id: model.to_owned(),
+            repository: repository.to_owned(),
+            revision: revision.to_owned(),
+            path: data.path().join(path),
+        }
+    };
+    settings.verified_revision_sources.push(source(
+        sceneworks_core::refmod::REFMOD_MODEL_ID,
+        &vae.repo,
+        &vae.revision,
+        "video",
+    ));
+    assert!(refmod_vae_snapshot_dir(&settings, &request(true)).is_err());
+    settings.verified_revision_sources.push(source(
+        &encoder.model,
+        &encoder.repo,
+        &encoder.revision,
+        "image",
+    ));
+    assert_eq!(
+        refmod_vae_snapshot_dir(&settings, &request(true)).unwrap(),
+        Some(data.path().join("image"))
+    );
+    assert_eq!(
+        refmod_vae_snapshot_dir(&settings, &vae_request(vae.clone(), true)).unwrap(),
+        Some(data.path().join("video"))
     );
 }

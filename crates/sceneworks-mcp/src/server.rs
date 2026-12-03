@@ -1264,7 +1264,7 @@ impl SceneWorksMcp {
     }
 
     #[tool(
-        description = "RefMod creation options, read from the inference engine through the API: the concept categories (id + upstream's verbatim description, for create_ref_mod recipe.conceptType), the built-in presets (identity / pooled / refined), the identity-preset defaults and every recipe and load bound. The same list the Training Studio form shows."
+        description = "RefMod creation options, read from the inference engine through the API: the concept categories (id + upstream's verbatim description, for create_ref_mod recipe.conceptType), the built-in presets (identity / pooled / refined), the identity-preset defaults, every recipe and load bound, and encoder: which model supplies the H3 VAE encoder creation loads (MiniMax-H3 References or MiniMax-H3-Image), whether it is installed, and the options with their download sizes and licenseRequired (true: the user must accept that model's license before a job may use it). The same list the Training Studio form shows."
     )]
     async fn ref_mod_options(&self) -> Result<CallToolResult, ErrorData> {
         json_result(

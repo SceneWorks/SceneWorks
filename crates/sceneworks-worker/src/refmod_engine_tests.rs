@@ -72,6 +72,11 @@ fn request_with(
             repo: "MiniMaxAI/MiniMax-H3".to_owned(),
             revision: "939557dc".to_owned(),
         },
+        encoder: RefModEncoder {
+            model: sceneworks_core::refmod::REFMOD_MODEL_ID.to_owned(),
+            repo: "MiniMaxAI/MiniMax-H3".to_owned(),
+            revision: "939557dc".to_owned(),
+        },
         vae_snapshot_dir,
         backend: "mlx".to_owned(),
         provenance: json!({}),
@@ -101,7 +106,7 @@ fn image(width: u32, height: u32, tag: u8) -> gen_core::Image {
 }
 
 #[test]
-fn the_vae_root_is_the_admitted_revision_with_its_vae_config() {
+fn the_vae_root_is_the_admitted_revision_with_a_vae_config() {
     let error = refmod_vae_root(&request(&[("a", 64, 64)], None)).unwrap_err();
     let message = error.to_string();
     assert!(
@@ -109,6 +114,10 @@ fn the_vae_root_is_the_admitted_revision_with_its_vae_config() {
         "{message}"
     );
     assert!(message.contains("Model Manager"), "{message}");
+    assert!(
+        message.contains("MiniMax-H3 References or MiniMax-H3-Image"),
+        "{message}"
+    );
 
     let snapshot = tempfile::tempdir().unwrap();
     let without_vae = request(&[("a", 64, 64)], Some(snapshot.path().to_path_buf()));
@@ -116,6 +125,82 @@ fn the_vae_root_is_the_admitted_revision_with_its_vae_config() {
     std::fs::create_dir_all(snapshot.path().join("vae")).unwrap();
     std::fs::write(snapshot.path().join("vae/config.json"), b"{}").unwrap();
     assert_eq!(refmod_vae_root(&without_vae).unwrap(), snapshot.path());
+
+    // SW-7370: a MiniMax-H3-Image snapshot holds the encoder in `vae_diffusers/`.
+    let image = tempfile::tempdir().unwrap();
+    std::fs::create_dir_all(image.path().join("vae_diffusers")).unwrap();
+    let mut request = request(&[("a", 64, 64)], Some(image.path().to_path_buf()));
+    request.encoder = RefModEncoder {
+        model: "minimax_h3_image".to_owned(),
+        repo: "MiniMaxAI/MiniMax-H3-Image".to_owned(),
+        revision: "492fd8c4".to_owned(),
+    };
+    // The error names the encoder the job loads, not the video VAE the RefMod records.
+    let message = refmod_vae_root(&request).unwrap_err().to_string();
+    assert!(
+        message.contains("MiniMaxAI/MiniMax-H3-Image@492fd8c4"),
+        "{message}"
+    );
+    assert!(!message.contains("939557dc"), "{message}");
+    std::fs::write(image.path().join("vae_diffusers/config.json"), b"{}").unwrap();
+    assert_eq!(refmod_vae_root(&request).unwrap(), image.path());
+    assert_eq!(
+        refmod_vae_folder(image.path()),
+        Some(image.path().join("vae_diffusers"))
+    );
+}
+
+/// The published MiniMax-H3 VAE config of `class` with the fields its parser reads.
+#[cfg(native_lane)]
+fn vae_config(class: &str, fields: serde_json::Value) -> String {
+    let mut config = serde_json::json!({
+        "_class_name": class,
+        "in_channels": 3,
+        "out_channels": 3,
+        "latent_channels": 24,
+        "block_out_channels": [128, 256, 256, 512, 512, 1024],
+        "layers_per_block": 2,
+        "spatial_downsample_factors": [2, 2, 2, 2, 1, 1],
+        "temporal_downsample_factors": [1, 2, 2, 1, 1, 1],
+        "norm_num_groups": 32,
+        "norm_eps": 1e-06,
+        "spatial_padding_mode": "reflect",
+        "decoder_attention_head_dim": 64,
+        "decoder_num_register_tokens": 4,
+        "decoder_ffn_mult": 4,
+        "decoder_rope_theta": 100.0,
+        "decoder_norm_eps": 1e-05,
+        "latents_mean": vec![0.0; 24],
+        "latents_std": vec![1.0; 24],
+    });
+    config
+        .as_object_mut()
+        .unwrap()
+        .extend(fields.as_object().unwrap().clone());
+    config.to_string()
+}
+
+/// SW-7370: admission prices the same encode from either model's VAE — MiniMax-H3-Image's config
+/// carries no clip plan, and the RefMod one is used — plus the weights of the folder that is loaded.
+#[cfg(native_lane)]
+#[test]
+fn admission_prices_the_same_encode_from_either_vae_folder() {
+    let video = vae_config(
+        "AutoencoderKLMiniMaxH3",
+        serde_json::json!({"clip_length": 17, "token_drop": 3, "decoder_num_layers": 36,
+            "decoder_num_attention_heads": 32, "decoder_rope_dim_ratio": 0.75}),
+    );
+    let image = vae_config(
+        "AutoencoderKLMiniMaxH3Image",
+        serde_json::json!({"decoder_num_layers": 24, "decoder_num_attention_heads": 16,
+            "decoder_rope_dim_ratio": 0.5}),
+    );
+    for unified in [true, false] {
+        assert_eq!(
+            format!("{:?}", vae_encode_facts(&image, unified).unwrap()),
+            format!("{:?}", vae_encode_facts(&video, unified).unwrap())
+        );
+    }
 }
 
 /// The engine request over decoded media keeps the source order, labels, masks and recipe, and
@@ -525,7 +610,8 @@ fn a_batch_charges_the_resident_vae_once_and_refuses_only_the_item_that_cannot_f
 #[test]
 fn admission_charges_the_measured_resident_vae_once_one_was_reported() {
     let key = |backend: &str| sceneworks_core::refmod::RefModSessionKey {
-        vae: sceneworks_core::refmod::RefModVaeIdentity {
+        encoder: RefModEncoder {
+            model: sceneworks_core::refmod::REFMOD_MODEL_ID.to_owned(),
             repo: "MiniMaxAI/MiniMax-H3".to_owned(),
             revision: "sw6062-measured-fixture".to_owned(),
         },
