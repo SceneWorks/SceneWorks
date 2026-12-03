@@ -1497,15 +1497,14 @@ fn refine_text_request(
     }
 }
 
-/// The speculative option a refine request on `model` carries. The two utility models with an MTP
-/// head (Qwen3.8 27B and SenseNova-Loop-9B) ask for `auto`, as the dataset describer does. An unset
-/// option is the backend default, which is plain decoding on every backend: one token per target
-/// pass, the whole cost of a reasoning image description on the 27B.
-#[cfg(any(test, native_lane))]
+/// The speculative option a refine request on `model` carries: the dataset describer's own choice for
+/// that model ([`DescribeModel::speculative`](crate::batch_describe_jobs::DescribeModel::speculative)),
+/// and the backend default for a refiner that is not a describer.
+#[cfg(native_lane)]
 fn refine_speculation(model: &str) -> Option<gen_core::core_llm::Speculative> {
-    (model == sceneworks_core::loop_utility::MODEL_REPO
-        || sceneworks_core::dataset_batch_describe::is_qwen38_27b_describer(Some(model)))
-    .then_some(gen_core::core_llm::Speculative::Auto)
+    crate::batch_describe_jobs::DescribeModel::from_payload(Some(model))
+        .ok()
+        .and_then(|model| model.speculative())
 }
 
 /// An engine-built request (SW-7102, the MiniMax-H3-Image expansion) as this job runs it: it gains

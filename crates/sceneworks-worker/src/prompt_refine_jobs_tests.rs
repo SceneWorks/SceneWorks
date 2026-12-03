@@ -407,6 +407,7 @@ fn the_refine_request_carries_the_job_kv_policy() {
 
 /// Both utility models with an MTP head ask for `auto` on every refine task; an unset option is
 /// plain decoding, which made a "Prompt from image" on the 27B outlive the UI's deadline.
+#[cfg(native_lane)]
 #[test]
 fn the_models_with_an_mtp_head_ask_for_speculative_auto() {
     use gen_core::core_llm::Speculative;
