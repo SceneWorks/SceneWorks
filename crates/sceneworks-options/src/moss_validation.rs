@@ -178,7 +178,6 @@ pub fn purpose(options: &MossImageOptions) -> Option<&'static str> {
             Some("moss_dmd_unmerged_bf16")
         }
         MossImageAcceleration::Dmd(MossDmdPrecision::FullFp32) => Some("moss_dmd_full_fp32"),
-        MossImageAcceleration::Turbo4Fp32 => Some("moss_turbo4_fp32"),
     }
 }
 fn number(advanced: &JsonObject, key: &str) -> Result<Option<f32>, String> {

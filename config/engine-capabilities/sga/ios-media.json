@@ -1639,7 +1639,7 @@
               "anima_text_conditioner",
               "cosmos_dit"
             ],
-            "droppable_after_phase": false,
+            "droppable_after_phase": true,
             "phase": "denoise"
           },
           {
@@ -3301,7 +3301,7 @@
             "components": [
               "sana_linear_dit"
             ],
-            "droppable_after_phase": false,
+            "droppable_after_phase": true,
             "phase": "denoise"
           },
           {
@@ -4166,7 +4166,7 @@
             "components": [
               "sana_linear_dit"
             ],
-            "droppable_after_phase": false,
+            "droppable_after_phase": true,
             "phase": "denoise"
           },
           {
@@ -5009,7 +5009,7 @@
             "components": [
               "sdxl_unet"
             ],
-            "droppable_after_phase": false,
+            "droppable_after_phase": true,
             "phase": "denoise"
           },
           {
@@ -6472,7 +6472,7 @@
             "components": [
               "z_image_dit"
             ],
-            "droppable_after_phase": false,
+            "droppable_after_phase": true,
             "phase": "denoise"
           },
           {
@@ -7354,7 +7354,7 @@
             "components": [
               "z_image_dit"
             ],
-            "droppable_after_phase": false,
+            "droppable_after_phase": true,
             "phase": "denoise"
           },
           {
