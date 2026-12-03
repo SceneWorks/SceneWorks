@@ -1,7 +1,7 @@
 # MiniMax-H3 RefMods
 
 A **RefMod** is a saved MiniMax-H3 reference: SceneWorks runs your stills, videos,
-GIFs, training datasets or project folders through the H3 video VAE once, stores the
+GIFs, training datasets or project folders through the H3 VAE once, stores the
 result as a small latent file, and reuses that file as reference conditioning on later
 MiniMax-H3 renders. You build RefMods in **Training Studio → RefMod**, keep them in a
 RefMod library, and select them in **Video Studio** beside the prompt.
@@ -75,6 +75,27 @@ recipe, check the preview, then **Create RefMod**. Creation is an ordinary
 M", where the steps are the VAE encoder clips across the plan plus any refinement
 steps. When it completes, the RefMod appears under **Saved RefMods** and in Video
 Studio's picker.
+
+### Which model you need
+
+Every way of creating a RefMod (one or a batch; encode, pooled or refined; stills or
+video) needs one of these models, not both:
+
+| Installed model | What creation loads | Download if it is missing |
+| --- | --- | --- |
+| **MiniMax-H3** or **MiniMax-H3 References** | the encoder of the H3 video VAE | about 10.4 GB |
+| **MiniMax-H3-Image** | the encoder of the H3 image VAE | about 2.3 GB |
+
+The two encoders are the same weights, byte for byte, so the RefMod is the same
+whichever model made it: the same latent, the same recorded VAE and the same file
+format. You can create RefMods with only MiniMax-H3-Image installed and use them in
+MiniMax-H3 later.
+
+SceneWorks uses the video VAE when both are installed. When neither is, the form says
+so, and the job downloads the video VAE before it encodes. To download the smaller
+one, install MiniMax-H3-Image in the Model Manager first; its license must be accepted
+there before any job can use it. A queued job, and any retry of it, keeps the model it
+was queued with.
 
 ### Sources and their order
 
@@ -282,8 +303,8 @@ encoded, and no model is loaded. The preview shows:
 | Render cost | Highest per frame, so fewer frames fit a budget | Lowest | Lowest |
 | Good for | Faces and specific characters (the identity preset) | Motion, style, background and loose concepts over many frames | The same, when pooled loses too much detail |
 
-All three load only the H3 video VAE. No DiT or text encoder is loaded, and no
-diffusion runs. SceneWorks has not published measured timings for these modes; the
+All three load only the encoder of the H3 VAE (see [Which model you
+need](#which-model-you-need)). No DiT or text encoder is loaded, and no diffusion runs. SceneWorks has not published measured timings for these modes; the
 times above follow from the work each mode does.
 
 **Video and GIF sampling.** Encode samples *latent frames per video* pixel frames

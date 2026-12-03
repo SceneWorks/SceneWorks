@@ -849,16 +849,18 @@ impl PortableArtifactOptions {
 }
 
 /// The one catalog component a job opens from its model carrier, when that is not the carrier's
-/// runtime tier. RefMod creation (single or batch) encodes with the MiniMax-H3 video VAE alone: it
-/// loads neither the DiT nor the text encoder (SW-6062 E2), so it binds only that component.
+/// runtime tier. RefMod creation (single or batch) encodes with the MiniMax-H3 VAE encoder alone: it
+/// loads neither the DiT nor the text encoder (SW-6062 E2), so it binds only the component that
+/// holds it, from whichever model supplies it (SW-7370).
 pub fn job_component_scope(
     job_type: &crate::contracts::JobType,
     model_id: &str,
 ) -> Option<&'static str> {
     use crate::contracts::JobType;
-    (matches!(job_type, JobType::RefModCreate | JobType::RefModBatchCreate)
-        && model_id == crate::refmod::REFMOD_MODEL_ID)
-        .then_some(crate::refmod::REFMOD_VAE_COMPONENT_ID)
+    matches!(job_type, JobType::RefModCreate | JobType::RefModBatchCreate)
+        .then(|| crate::refmod::refmod_encoder_source(model_id))
+        .flatten()
+        .map(|source| source.component_id)
 }
 
 /// The closure of a job that opens one component of a carrier ([`job_component_scope`]): that
@@ -2618,27 +2620,29 @@ mod tests {
         .is_err());
     }
 
-    /// SW-6062: RefMod creation (single and batch) opens the H3 video VAE alone, so on every
-    /// platform its closure is that one catalog row, as the primary; other jobs keep the tier.
+    /// SW-6062, SW-7370: RefMod creation (single and batch) opens the H3 VAE encoder alone, so on
+    /// every platform its closure is the one catalog row of the model that supplies it — the H3
+    /// video VAE or the H3-Image VAE — as the primary; other jobs keep the tier.
     #[test]
-    fn ref_mod_creation_selects_the_h3_video_vae_alone() {
+    fn ref_mod_creation_selects_the_h3_vae_alone() {
         use crate::contracts::JobType;
         let manifest = crate::builtin_manifests::builtin_manifest("builtin.models.jsonc").unwrap();
-        let entry = manifest["models"]
-            .as_array()
-            .unwrap()
+        for (source, files) in crate::refmod::REFMOD_ENCODER_SOURCES
             .iter()
-            .find(|model| model["id"] == crate::refmod::REFMOD_MODEL_ID)
-            .unwrap();
-        let vae = crate::refmod::refmod_vae_identity_from_manifest_entry(entry).unwrap();
-        let payload = json!({"model": crate::refmod::REFMOD_MODEL_ID});
-        for job_type in [JobType::RefModCreate, JobType::RefModBatchCreate] {
-            for (backend, platform) in
-                [("mlx", "macos"), ("candle", "linux"), ("candle", "windows")]
-            {
-                let options = PortableArtifactOptions::default()
-                    .for_job(&job_type, Some(crate::refmod::REFMOD_MODEL_ID));
-                let selected = selected_portable_model_artifact_closure_resolved(
+            .zip(["vae/*", "vae_diffusers/*"])
+        {
+            let model_id = source.model_id;
+            let entry = manifest["models"]
+                .as_array()
+                .unwrap()
+                .iter()
+                .find(|model| model["id"] == model_id)
+                .unwrap();
+            let vae = crate::refmod::refmod_component_identity(entry, source.component_id).unwrap();
+            let payload = json!({"model": model_id});
+            let select = |job_type: &JobType, backend: &str, platform: &str| {
+                let options = PortableArtifactOptions::default().for_job(job_type, Some(model_id));
+                selected_portable_model_artifact_closure_resolved(
                     entry,
                     backend,
                     platform,
@@ -2646,35 +2650,39 @@ mod tests {
                     payload.as_object().unwrap(),
                     &options,
                 )
-                .unwrap();
-                let rows = selected["downloads"].as_array().unwrap();
-                assert_eq!(rows.len(), 1, "{platform}: {rows:?}");
-                assert_eq!(rows[0]["componentId"], "video_vae", "{platform}");
-                assert_eq!(rows[0]["repo"], vae.repo.as_str(), "{platform}");
-                assert_eq!(rows[0]["revision"], vae.revision.as_str(), "{platform}");
-                assert_eq!(rows[0]["files"], json!(["vae/*"]), "{platform}");
-                assert!(
-                    !is_co_requisite_download(&rows[0]),
-                    "{platform}: the primary"
-                );
+                .unwrap()["downloads"]
+                    .as_array()
+                    .unwrap()
+                    .clone()
+            };
+            for job_type in [JobType::RefModCreate, JobType::RefModBatchCreate] {
+                for (backend, platform) in
+                    [("mlx", "macos"), ("candle", "linux"), ("candle", "windows")]
+                {
+                    let at = format!("{model_id} {platform}");
+                    let rows = select(&job_type, backend, platform);
+                    assert_eq!(rows.len(), 1, "{at}: {rows:?}");
+                    assert_eq!(rows[0]["componentId"], source.component_id, "{at}");
+                    assert_eq!(rows[0]["repo"], vae.repo.as_str(), "{at}");
+                    assert_eq!(rows[0]["revision"], vae.revision.as_str(), "{at}");
+                    assert_eq!(rows[0]["files"], json!([files]), "{at}");
+                    assert!(!is_co_requisite_download(&rows[0]), "{at}: the primary");
+                }
             }
+            // Another job on the same entry keeps its runtime tier closure.
+            let generate = if source.component_id == "image_vae" {
+                JobType::ImageGenerate
+            } else {
+                JobType::VideoGenerate
+            };
+            assert_eq!(job_component_scope(&generate, model_id), None);
+            assert!(select(&generate, "candle", "linux").len() > 1, "{model_id}");
         }
-        // Another job on the same entry keeps its runtime tier closure.
-        let options = PortableArtifactOptions::default().for_job(
-            &JobType::VideoGenerate,
-            Some(crate::refmod::REFMOD_MODEL_ID),
+        // No other model supplies the encoder.
+        assert_eq!(
+            job_component_scope(&JobType::RefModCreate, "krea_2_turbo"),
+            None
         );
-        assert_eq!(options.component, None);
-        let selected = selected_portable_model_artifact_closure_resolved(
-            entry,
-            "candle",
-            "linux",
-            Some("q4"),
-            payload.as_object().unwrap(),
-            &options,
-        )
-        .unwrap();
-        assert!(selected["downloads"].as_array().unwrap().len() > 1);
     }
 
     #[test]

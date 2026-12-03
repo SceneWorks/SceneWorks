@@ -10,18 +10,29 @@ use sceneworks_core::model_artifacts::portable_binding::{
 use sceneworks_core::model_artifacts::ArtifactMemberRole;
 use sha2::{Digest, Sha256};
 
-/// The H3 video VAE identity the catalog pins for RefMod creation.
-fn catalog_vae() -> sceneworks_core::refmod::RefModVaeIdentity {
+/// The video and the image VAE a creation can load its encoder from: model id, catalog component and
+/// the snapshot folder its files are in.
+const VIDEO: (&str, &str, &str) = ("minimax_h3_ref", "video_vae", "vae");
+const IMAGE: (&str, &str, &str) = ("minimax_h3_image", "image_vae", "vae_diffusers");
+
+/// The identity the catalog pins for an encoder source.
+fn catalog_vae(
+    (model_id, component_id, _): (&str, &str, &str),
+) -> sceneworks_core::refmod::RefModVaeIdentity {
+    sceneworks_core::refmod::refmod_component_identity(&catalog_entry(model_id), component_id)
+        .expect("the catalog declares the encoder source")
+}
+
+fn catalog_entry(model_id: &str) -> Value {
     let manifest =
         sceneworks_core::builtin_manifests::builtin_manifest("builtin.models.jsonc").unwrap();
-    let entry = manifest["models"]
+    manifest["models"]
         .as_array()
         .unwrap()
         .iter()
-        .find(|model| model["id"] == sceneworks_core::refmod::REFMOD_MODEL_ID)
-        .expect("the RefMod catalog entry is a builtin");
-    sceneworks_core::refmod::refmod_vae_identity_from_manifest_entry(entry)
-        .expect("the catalog declares the H3 video VAE")
+        .find(|model| model["id"] == model_id)
+        .expect("the encoder source is a builtin")
+        .clone()
 }
 
 /// Stage the VAE's files in the host's Hugging Face cache and return the snapshot root with the
@@ -29,6 +40,7 @@ fn catalog_vae() -> sceneworks_core::refmod::RefModVaeIdentity {
 fn stage_vae(
     data_dir: &std::path::Path,
     vae: &sceneworks_core::refmod::RefModVaeIdentity,
+    folder: &str,
 ) -> (std::path::PathBuf, Vec<PortableArtifactFile>) {
     let safe = sceneworks_core::hf_home::safe_repo_dir_name(&vae.repo).unwrap();
     let snapshot = sceneworks_core::hf_home::model_source_library(data_dir)
@@ -37,12 +49,13 @@ fn stage_vae(
         .join("snapshots")
         .join(&vae.revision);
     let files: [(&str, &[u8]); 2] = [
-        ("vae/config.json", b"{\"_class_name\": \"fixture\"}"),
-        ("vae/diffusion_pytorch_model.safetensors", b"vae weights"),
+        ("config.json", b"{\"_class_name\": \"fixture\"}"),
+        ("diffusion_pytorch_model.safetensors", b"vae weights"),
     ];
     let mut frozen = Vec::new();
-    for (relative, bytes) in files {
-        let path = snapshot.join(relative);
+    for (name, bytes) in files {
+        let relative = format!("{folder}/{name}");
+        let path = snapshot.join(&relative);
         std::fs::create_dir_all(path.parent().unwrap()).unwrap();
         std::fs::write(&path, bytes).unwrap();
         frozen.push(PortableArtifactFile {
@@ -73,6 +86,7 @@ fn stored(fixture: &Fixture, job_id: &str) -> (JobSnapshot, PortableJobBinding) 
 /// files are exactly the staged VAE bytes. No DiT, text encoder, tokenizer or audio VAE.
 fn assert_binds_the_vae_alone(
     binding: &PortableJobBinding,
+    model_id: &str,
     vae: &sceneworks_core::refmod::RefModVaeIdentity,
     files: &[PortableArtifactFile],
 ) {
@@ -80,7 +94,7 @@ fn assert_binds_the_vae_alone(
     for (key, route) in &binding.routes {
         assert_eq!(route.models.len(), 1, "{key}: one model carrier");
         let model = &route.models[0];
-        assert_eq!(model.model_id, sceneworks_core::refmod::REFMOD_MODEL_ID);
+        assert_eq!(model.model_id, model_id);
         assert_eq!(
             model.members.len(),
             1,
@@ -138,7 +152,14 @@ fn assert_worker_opens_the_verified_vae(
             "the extraction opens the VAE snapshot the guard verified"
         );
         if tamper {
-            let weights = snapshot.join("vae/diffusion_pytorch_model.safetensors");
+            let folder = if snapshot.join("vae").is_dir() {
+                "vae"
+            } else {
+                "vae_diffusers"
+            };
+            let weights = snapshot
+                .join(folder)
+                .join("diffusion_pytorch_model.safetensors");
             let original = std::fs::read(&weights).unwrap();
             std::fs::write(&weights, b"tampered!!!").unwrap();
             assert!(
@@ -152,25 +173,27 @@ fn assert_worker_opens_the_verified_vae(
     let _ = (fixture, job, binding, snapshot, tamper);
 }
 
-/// Stage the catalog VAE on this host and make admission read its pinned metadata: the staged
-/// bytes for the VAE's `vae/*` row, and placeholder files for any other row (which a RefMod
-/// creation must not select).
+/// Stage a source's VAE on this host and make admission read its pinned metadata: the staged bytes
+/// for that VAE's row, and placeholder files for any other row (which a RefMod creation must not
+/// select).
 fn install_vae(
     fixture: &Fixture,
+    source: (&str, &str, &str),
 ) -> (
     sceneworks_core::refmod::RefModVaeIdentity,
     std::path::PathBuf,
     Vec<PortableArtifactFile>,
 ) {
-    let vae = catalog_vae();
-    let (snapshot, files) = stage_vae(&fixture.state.settings.data_dir, &vae);
+    let vae = catalog_vae(source);
+    let (snapshot, files) = stage_vae(&fixture.state.settings.data_dir, &vae, source.2);
+    let row = format!("{}/*", source.2);
     let vae_files = files.clone();
     let vae_identity = vae.clone();
     *fixture.state.test_hooks.pinned_metadata_override.lock() =
         Some(Arc::new(move |repo, revision, selectors: &[String]| {
             if repo == vae_identity.repo
                 && revision == vae_identity.revision
-                && selectors == ["vae/*"]
+                && selectors == [row.as_str()]
             {
                 return vae_files.clone();
             }
@@ -191,7 +214,7 @@ fn install_vae(
 #[tokio::test]
 async fn ref_mod_creation_binds_the_h3_video_vae_alone_and_the_worker_guard_accepts_it() {
     let fixture = fixture().await;
-    let (vae, snapshot, files) = install_vae(&fixture);
+    let (vae, snapshot, files) = install_vae(&fixture, VIDEO);
 
     let (status, created) = create_job(
         &fixture,
@@ -204,7 +227,7 @@ async fn ref_mod_creation_binds_the_h3_video_vae_alone_and_the_worker_guard_acce
     assert_eq!(job.job_type, JobType::RefModCreate);
     // The creation payload carries its own extraction `plan`, which is not a training plan.
     assert!(job.payload["plan"].get("target").is_none());
-    assert_binds_the_vae_alone(&binding, &vae, &files);
+    assert_binds_the_vae_alone(&binding, VIDEO.0, &vae, &files);
 
     assert_worker_opens_the_verified_vae(&fixture, &job, &binding, &snapshot, true);
 
@@ -225,7 +248,7 @@ async fn ref_mod_creation_binds_the_h3_video_vae_alone_and_the_worker_guard_acce
     .await;
     assert!(status.is_success(), "{status}: {retried}");
     let (_, retried_binding) = stored(&fixture, retried["id"].as_str().unwrap());
-    assert_binds_the_vae_alone(&retried_binding, &vae, &files);
+    assert_binds_the_vae_alone(&retried_binding, VIDEO.0, &vae, &files);
     let (status, duplicate) = request(
         fixture.app.clone(),
         "POST",
@@ -235,7 +258,7 @@ async fn ref_mod_creation_binds_the_h3_video_vae_alone_and_the_worker_guard_acce
     .await;
     assert_eq!(status, StatusCode::CREATED, "{duplicate}");
     let (duplicate_job, duplicate_binding) = stored(&fixture, duplicate["id"].as_str().unwrap());
-    assert_binds_the_vae_alone(&duplicate_binding, &vae, &files);
+    assert_binds_the_vae_alone(&duplicate_binding, VIDEO.0, &vae, &files);
     assert_worker_opens_the_verified_vae(
         &fixture,
         &duplicate_job,
@@ -248,7 +271,27 @@ async fn ref_mod_creation_binds_the_h3_video_vae_alone_and_the_worker_guard_acce
 #[tokio::test]
 async fn ref_mod_batch_creation_binds_the_h3_video_vae_alone_and_the_worker_guard_accepts_it() {
     let fixture = fixture().await;
-    let (vae, snapshot, files) = install_vae(&fixture);
+    let (vae, snapshot, files) = install_vae(&fixture, VIDEO);
+    let (job, binding) = create_batch(&fixture).await;
+    assert_binds_the_vae_alone(&binding, VIDEO.0, &vae, &files);
+    assert_worker_opens_the_verified_vae(&fixture, &job, &binding, &snapshot, false);
+}
+
+/// Accept MiniMax-H3-Image's license, as the Models screen does before it downloads the model.
+fn accept_image_license(fixture: &Fixture) {
+    sceneworks_core::license_acknowledgments::record_acknowledgment(
+        &sceneworks_core::license_acknowledgments::acknowledgments_file(
+            &fixture.state.settings.config_dir,
+        ),
+        &catalog_entry(IMAGE.0),
+        "test",
+        "2026-12-01T00:00:00Z",
+    )
+    .unwrap();
+}
+
+/// Queue a two-dataset batch and return it with its binding.
+async fn create_batch(fixture: &Fixture) -> (JobSnapshot, PortableJobBinding) {
     let mut datasets = Vec::new();
     for (name, asset_id) in [("Ada set", "img_a"), ("Bea set", "img_b")] {
         let (status, dataset) = request(
@@ -272,8 +315,129 @@ async fn ref_mod_batch_creation_binds_the_h3_video_vae_alone_and_the_worker_guar
     )
     .await;
     assert_eq!(status, StatusCode::CREATED, "{created}");
-    let (job, binding) = stored(&fixture, created["id"].as_str().unwrap());
+    let (job, binding) = stored(fixture, created["id"].as_str().unwrap());
     assert_eq!(job.job_type, JobType::RefModBatchCreate);
-    assert_binds_the_vae_alone(&binding, &vae, &files);
-    assert_worker_opens_the_verified_vae(&fixture, &job, &binding, &snapshot, false);
+    (job, binding)
+}
+
+/// The `encoder` block of the creation options: the model a creation loads from, whether it is
+/// installed, and each source's own state.
+async fn encoder_options(fixture: &Fixture) -> Value {
+    let (status, options) = request(
+        fixture.app.clone(),
+        "GET",
+        "/api/v1/ref-mod-options",
+        Value::Null,
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK, "{options}");
+    let encoder = options["encoder"].clone();
+    assert_eq!(encoder["options"][0]["name"], "MiniMax-H3 References");
+    assert_eq!(encoder["options"][1]["name"], "MiniMax-H3-Image");
+    json!([
+        encoder["model"],
+        encoder["installed"],
+        encoder["options"][0]["installed"],
+        encoder["options"][1]["installed"]
+    ])
+}
+
+/// SW-7370: with only MiniMax-H3-Image installed, every creation mode — encode, pooled, refined and
+/// batch — binds that model's `vae_diffusers/` alone, its worker opens exactly those bytes, and the
+/// RefMod still records the H3 video VAE. Nothing of the H3 video model is selected.
+#[tokio::test]
+async fn with_only_h3_image_installed_creation_binds_its_vae_and_records_the_video_vae() {
+    let fixture = fixture().await;
+    assert_eq!(
+        encoder_options(&fixture).await,
+        json!([VIDEO.0, false, false, false])
+    );
+    let (image, snapshot, files) = install_vae(&fixture, IMAGE);
+    let body = || json!({"inputs": [asset("img_a"), asset("img_b")], "recipe": {"name": "Encode"}});
+    let (status, refused) = create_job(&fixture, body()).await;
+    assert_eq!(status, StatusCode::FORBIDDEN, "{refused}");
+    assert_eq!(refused["code"], "license_acknowledgment_required");
+    accept_image_license(&fixture);
+    assert_eq!(
+        encoder_options(&fixture).await,
+        json!([IMAGE.0, true, false, true])
+    );
+    let encoder =
+        json!({"model": IMAGE.0, "repo": image.repo.clone(), "revision": image.revision.clone()});
+    let video = json!(catalog_vae(VIDEO));
+    let mut jobs = Vec::new();
+    for recipe in [
+        json!({"name": "Encode"}),
+        json!({"name": "Pooled", "mode": "training", "refineSteps": 0}),
+        json!({"name": "Refined", "mode": "training", "refineSteps": 500}),
+    ] {
+        let (status, created) = create_job(
+            &fixture,
+            json!({"inputs": [asset("img_a"), asset("img_b")], "recipe": recipe}),
+        )
+        .await;
+        assert_eq!(status, StatusCode::CREATED, "{created}");
+        jobs.push(stored(&fixture, created["id"].as_str().unwrap()));
+    }
+    jobs.push(create_batch(&fixture).await);
+    for (index, (job, binding)) in jobs.iter().enumerate() {
+        assert_eq!(job.payload["model"], IMAGE.0);
+        assert_eq!(job.payload["encoder"], encoder);
+        assert_eq!(job.payload["vae"], video);
+        assert_binds_the_vae_alone(binding, IMAGE.0, &image, &files);
+        assert_worker_opens_the_verified_vae(&fixture, job, binding, &snapshot, index == 0);
+    }
+    // A retry and a duplicate keep the encoder the creation was admitted with.
+    let job_id = jobs[0].0.id.clone();
+    for (action, body) in [
+        ("cancel", Value::Null),
+        ("retry", json!({})),
+        ("duplicate", json!({"payloadChanges": {}})),
+    ] {
+        let (status, answer) = request(
+            fixture.app.clone(),
+            "POST",
+            &format!("/api/v1/jobs/{job_id}/{action}"),
+            body,
+        )
+        .await;
+        assert!(status.is_success(), "{action}: {status}: {answer}");
+        if action != "cancel" {
+            let (job, binding) = stored(&fixture, answer["id"].as_str().unwrap());
+            assert_eq!(job.payload["encoder"], encoder, "{action}");
+            assert_binds_the_vae_alone(&binding, IMAGE.0, &image, &files);
+        }
+    }
+}
+
+/// SW-7370: the H3 video VAE stays the source when both models are installed, and when neither is
+/// (the job then downloads it, as before).
+#[tokio::test]
+async fn the_video_vae_is_preferred_when_both_or_neither_model_is_installed() {
+    let fixture = fixture().await;
+    let created = |fixture: &Fixture, answer: (StatusCode, Value)| {
+        assert_eq!(answer.0, StatusCode::CREATED, "{}", answer.1);
+        stored(fixture, answer.1["id"].as_str().unwrap()).0
+    };
+    let body = || json!({"inputs": [asset("img_a")], "recipe": {"name": "Ada"}});
+    accept_image_license(&fixture);
+    let (_, image, _) = install_vae(&fixture, IMAGE);
+    let (_, snapshot, _) = install_vae(&fixture, VIDEO);
+    assert_eq!(
+        encoder_options(&fixture).await,
+        json!([VIDEO.0, true, true, true])
+    );
+    let job = created(&fixture, create_job(&fixture, body()).await);
+    assert_eq!(job.payload["model"], VIDEO.0);
+    assert!(job.payload.get("encoder").is_none());
+
+    // An unfinished video VAE does not hide a complete image one.
+    std::fs::remove_file(snapshot.join("vae/diffusion_pytorch_model.safetensors")).unwrap();
+    let job = created(&fixture, create_job(&fixture, body()).await);
+    assert_eq!(job.payload["model"], IMAGE.0);
+
+    std::fs::remove_file(image.join("vae_diffusers/diffusion_pytorch_model.safetensors")).unwrap();
+    let job = created(&fixture, create_job(&fixture, body()).await);
+    assert_eq!(job.payload["model"], VIDEO.0);
+    assert!(job.payload.get("encoder").is_none());
 }

@@ -91,8 +91,17 @@ fn no_tensor_backend() -> RefModEngineError {
     )
 }
 
-/// The local snapshot root that holds the admitted VAE's `vae/`: the exact revision the job names,
-/// never another snapshot of the same repository (the provenance records that revision).
+/// The folder of snapshot `root` the extractor reads the H3 VAE from, by the extractor's own rule:
+/// MiniMax-H3-Image's `vae_diffusers/`, else MiniMax-H3's `vae/` (SW-7370). `None` without either.
+fn refmod_vae_folder(root: &std::path::Path) -> Option<PathBuf> {
+    ["vae_diffusers", "vae"]
+        .into_iter()
+        .map(|folder| root.join(folder))
+        .find(|folder| folder.join("config.json").is_file())
+}
+
+/// The local snapshot root that holds the admitted encoder: the exact revision the job names, never
+/// another snapshot of the same repository.
 pub(crate) fn refmod_vae_root(
     request: &RefModExtractRequest,
 ) -> Result<PathBuf, RefModEngineError> {
@@ -106,15 +115,13 @@ pub(crate) fn refmod_vae_root_for(
 ) -> Result<PathBuf, RefModEngineError> {
     let missing = || {
         RefModEngineError::Extraction(format!(
-            "The MiniMax-H3 video VAE ({}@{}) is not installed on this worker. Download MiniMax-H3 \
-             References in the Model Manager, then retry.",
+            "The MiniMax-H3 VAE encoder ({}@{}) is not installed on this worker. Download \
+             MiniMax-H3 References or MiniMax-H3-Image in the Model Manager, then retry.",
             vae.repo, vae.revision
         ))
     };
     let root = snapshot_dir.map(PathBuf::from).ok_or_else(missing)?;
-    if !root.join("vae").join("config.json").is_file() {
-        return Err(missing());
-    }
+    refmod_vae_folder(&root).ok_or_else(missing)?;
     Ok(root)
 }
 
@@ -126,7 +133,7 @@ pub(crate) fn refmod_vae_root_for(
 pub(crate) fn progress_report(progress: &gen_core::Progress) -> Option<(f32, String)> {
     match progress {
         gen_core::Progress::Loading(_) => {
-            Some((0.02, "Loading the MiniMax-H3 video VAE encoder.".to_owned()))
+            Some((0.02, "Loading the MiniMax-H3 VAE encoder.".to_owned()))
         }
         gen_core::Progress::Step { current, total } => {
             let total = (*total).max(1);
@@ -361,10 +368,10 @@ const CLIP_ENVELOPE_PIXELS: u64 = 1_032_192;
 /// video as one 17-frame clip (the most the extractor ever has in the VAE). No DiT or text encoder
 /// is loaded, so neither is charged.
 ///
-/// Deliberate, safe over-pricing: the resident term prices the whole `vae/` component (encode AND
-/// decode tensors). The extractor maps only the encode half (`load_encode_only`: `encoder.*` +
-/// `quant_conv.*`), but inference exposes no encoder-only allocation, and splitting the header
-/// set here would restate the provider's readset in SceneWorks. Charging the decoder's weights too
+/// Deliberate, safe over-pricing: the resident term prices the whole VAE component (encode AND
+/// decode tensors; H3-Image's decoder is the smaller one). The extractor maps only the encode half
+/// (`load_encode_only`: `encoder.*` + `quant_conv.*`), but inference exposes no encoder-only
+/// allocation, and splitting the header set here would restate the provider's readset in SceneWorks. Charging the decoder's weights too
 /// can only refuse an extraction that would have fit, never admit one that would not.
 ///
 /// Returned as its two parts (SW-6061): the VAE's resident weights, held once however many
@@ -376,7 +383,8 @@ pub(crate) fn extraction_peak_parts(
     planned: &[PlannedEncode],
     unified_memory: bool,
 ) -> Result<(u64, u64), String> {
-    let vae = root.join("vae");
+    let vae = refmod_vae_folder(root)
+        .ok_or_else(|| format!("{}: no vae/ or vae_diffusers/ config", root.display()))?;
     let config = std::fs::read_to_string(vae.join("config.json"))
         .map_err(|error| format!("{}: {error}", vae.join("config.json").display()))?;
     let facts = vae_encode_facts(&config, unified_memory)?;
@@ -399,9 +407,11 @@ pub(crate) fn extraction_peak_parts(
     ))
 }
 
-/// The encode-half facts from the snapshot's `vae/config.json`, read with the provider's own config
-/// parser for this backend. Only the video-encoder fields are read: an extraction runs no decoder and
-/// no audio VAE, so their facts keep the published defaults and are never priced.
+/// The encode-half facts from the snapshot's VAE config, read with the provider's own config parser
+/// for this backend. MiniMax-H3-Image's config has no temporal plan; a RefMod is always encoded on
+/// the video VAE's, so the clip plan comes from the shared RefMod geometry. Only the video-encoder
+/// fields are read: an extraction runs no decoder and no audio VAE, so their facts keep the
+/// published defaults and are never priced.
 #[cfg(native_lane)]
 fn vae_encode_facts(
     config: &str,
@@ -411,7 +421,17 @@ fn vae_encode_facts(
     use runtime_cuda::memory_helpers::minimax_h3::config::MiniMaxH3VaeConfig;
     #[cfg(target_os = "macos")]
     use runtime_macos::memory_helpers::minimax_h3::config::MiniMaxH3VaeConfig;
-    let cfg = MiniMaxH3VaeConfig::from_diffusers_json(config).map_err(|e| e.to_string())?;
+    let geometry = gen_core::refmod::RefModEncoderGeometry::MINIMAX_H3;
+    let class = serde_json::from_str::<serde_json::Value>(config).map_err(|e| e.to_string())?;
+    let (cfg, clip_length, token_drop) = if class["_class_name"] == "AutoencoderKLMiniMaxH3Image" {
+        let cfg =
+            MiniMaxH3VaeConfig::from_image_diffusers_json(config).map_err(|e| e.to_string())?;
+        (cfg, geometry.clip_length.into(), geometry.token_drop.into())
+    } else {
+        let cfg = MiniMaxH3VaeConfig::from_diffusers_json(config).map_err(|e| e.to_string())?;
+        let (clip_length, token_drop) = (cfg.clip_length as u64, cfg.token_drop as u64);
+        (cfg, clip_length, token_drop)
+    };
     Ok(
         gen_core::h3_conditioning_memory::H3ConditioningMemoryFacts {
             lazy_encode: true,
@@ -432,8 +452,8 @@ fn vae_encode_facts(
                 .map(|&f| f as u64)
                 .collect(),
             encoder_layers_per_block: cfg.layers_per_block as u64,
-            clip_length: cfg.clip_length as u64,
-            token_drop: cfg.token_drop as u64,
+            clip_length,
+            token_drop,
             // The VAE's spatial tile — the envelope tiles the encode on it (see `vae_tile`).
             tile_edge: vae_tile().0,
             tile_overlap: vae_tile().1,

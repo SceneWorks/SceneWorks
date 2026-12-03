@@ -98,6 +98,7 @@ pub use sources::{
     RefModSkippedEntry, RefModSourceFormat, RefModSourceOrigin, RefModSourcesSpec,
 };
 
+use serde::{Deserialize, Serialize};
 use serde_json::Value;
 use std::fmt;
 use std::path::{Path, PathBuf};
@@ -151,6 +152,73 @@ impl RefModScope {
 pub const REFMOD_MODEL_ID: &str = "minimax_h3_ref";
 /// The model-manifest `coRequisite` component that names the H3 video VAE.
 pub const REFMOD_VAE_COMPONENT_ID: &str = "video_vae";
+
+/// A catalog model that installs the MiniMax-H3 VAE encoder RefMod creation loads (SW-7370).
+///
+/// MiniMax-H3 and MiniMax-H3-Image ship the same encoder: every `encoder.*` / `quant_conv.*` tensor
+/// is byte-identical at the two revisions the catalog pins. So creation needs either model, never
+/// both, and the RefMod, its recorded VAE and its catalog entry are the same whichever supplied it:
+/// the VAE identity a RefMod records is always the H3 video VAE ([`REFMOD_MODEL_ID`]).
+#[derive(Debug, PartialEq, Eq)]
+pub struct RefModEncoderSource {
+    pub model_id: &'static str,
+    /// The model's `coRequisite` component that holds the encoder.
+    pub component_id: &'static str,
+}
+
+/// The encoder sources, in order of preference: the H3 video VAE whenever it is installed.
+pub const REFMOD_ENCODER_SOURCES: [RefModEncoderSource; 2] = [
+    RefModEncoderSource {
+        model_id: REFMOD_MODEL_ID,
+        component_id: REFMOD_VAE_COMPONENT_ID,
+    },
+    RefModEncoderSource {
+        model_id: crate::contracts::MINIMAX_H3_IMAGE_MODEL_ID,
+        component_id: "image_vae",
+    },
+];
+
+/// The encoder source catalog model `model_id` is, if it is one.
+pub fn refmod_encoder_source(model_id: &str) -> Option<&'static RefModEncoderSource> {
+    REFMOD_ENCODER_SOURCES
+        .iter()
+        .find(|source| source.model_id == model_id)
+}
+
+/// The encoder a creation job loads when it is not the recorded VAE's own files: payload `encoder`,
+/// absent when the job loads the H3 video VAE itself.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct RefModEncoder {
+    /// The catalog model that installs it, which is also the job's `model`.
+    pub model: String,
+    pub repo: String,
+    pub revision: String,
+}
+
+/// The encoder a creation payload loads: its `encoder`, or the H3 video VAE `vae` itself.
+pub fn refmod_encoder_from_payload(
+    payload: &serde_json::Map<String, Value>,
+    vae: &RefModVaeIdentity,
+) -> Result<RefModEncoder, RefModError> {
+    let Some(value) = payload.get("encoder").filter(|value| !value.is_null()) else {
+        return Ok(RefModEncoder {
+            model: REFMOD_MODEL_ID.to_owned(),
+            repo: vae.repo.clone(),
+            revision: vae.revision.clone(),
+        });
+    };
+    serde_json::from_value::<RefModEncoder>(value.clone())
+        .ok()
+        .filter(|encoder| refmod_encoder_source(&encoder.model).is_some())
+        .ok_or_else(|| {
+            RefModError::new(
+                "encoder",
+                "The RefMod's encoder must name a catalog model that installs the MiniMax-H3 VAE \
+                 encoder, with its repo and revision",
+            )
+        })
+}
 
 /// Port decisions on the catalog-facing text fields (the engine bounds tags itself).
 pub const REFMOD_MAX_NAME_CHARS: usize = 120;
@@ -237,11 +305,16 @@ pub fn refmod_artifact_path(data_dir: &Path, id: &str) -> Result<PathBuf, RefMod
 /// The H3 video VAE identity (repo + pinned revision) declared by a model manifest entry's
 /// `video_vae` co-requisite download row. `None` when the entry declares none.
 pub fn refmod_vae_identity_from_manifest_entry(entry: &Value) -> Option<RefModVaeIdentity> {
+    refmod_component_identity(entry, REFMOD_VAE_COMPONENT_ID)
+}
+
+/// The repo + pinned revision of a model manifest entry's `component_id` download row.
+pub fn refmod_component_identity(entry: &Value, component_id: &str) -> Option<RefModVaeIdentity> {
     entry
         .get("downloads")
         .and_then(Value::as_array)?
         .iter()
-        .find(|row| row.get("componentId").and_then(Value::as_str) == Some(REFMOD_VAE_COMPONENT_ID))
+        .find(|row| row.get("componentId").and_then(Value::as_str) == Some(component_id))
         .and_then(|row| {
             let repo = row.get("repo").and_then(Value::as_str)?.trim();
             let revision = row.get("revision").and_then(Value::as_str)?.trim();
