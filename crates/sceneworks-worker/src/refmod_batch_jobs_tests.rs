@@ -989,7 +989,7 @@ fn a_changed_dataset_is_extracted_again_and_unchanged_ones_are_kept() {
         Some("job-batch"),
     );
     let engine = FakeEngine::new(&[]);
-    let run = run_with(&fixture, &retry, engine.clone(), stub);
+    let run = run_with(&fixture, &retry, engine.clone(), stub.clone());
     run.outcome.as_ref().unwrap();
     let after = run.records("job-batch-2");
     assert_eq!(
@@ -1001,6 +1001,7 @@ fn a_changed_dataset_is_extracted_again_and_unchanged_ones_are_kept() {
     assert_eq!(after[0]["reused"], true);
     assert_eq!(after[0]["fingerprint"], before[0]["fingerprint"]);
     assert!(after[1].get("reused").is_none());
+    assert_eq!(after[1]["staged"], true);
     assert_ne!(after[1]["fingerprint"], before[1]["fingerprint"]);
     assert_ne!(after[1]["artifactSha256"], before[1]["artifactSha256"]);
     // Republished in place under the same id.
@@ -1009,6 +1010,25 @@ fn a_changed_dataset_is_extracted_again_and_unchanged_ones_are_kept() {
         sceneworks_core::hashing::sha256_file(&artifact(&fixture, "Bea")).unwrap()
     );
     assert_eq!(run.catalog().len(), 2);
+    finish_attempt(&stub, &retry, "completed");
+
+    // A third attempt with unchanged sources keeps the re-created RefMod. Its staged file was
+    // swapped in, so the kept record no longer asks for one.
+    let third = batch_job(
+        "job-batch-3",
+        &fixture.project_id,
+        &fixture.datasets[..2],
+        Some("job-batch-2"),
+    );
+    let engine = FakeEngine::new(&[]);
+    let run = run_with(&fixture, &third, engine.clone(), stub);
+    run.outcome.as_ref().unwrap();
+    assert_eq!(engine.extractions(), 0, "nothing changed");
+    let kept = run.records("job-batch-3");
+    assert_eq!(kept[1]["status"], "succeeded", "{}", kept[1]);
+    assert_eq!(kept[1]["reused"], true);
+    assert!(kept[1].get("staged").is_none(), "{}", kept[1]);
+    assert_eq!(kept[1]["artifactSha256"], after[1]["artifactSha256"]);
 }
 
 /// SW-6062: a retry that re-extracts an already-registered RefMod stages its bytes; when the API

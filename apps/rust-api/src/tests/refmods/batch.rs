@@ -707,6 +707,37 @@ async fn staged_re_extractions_replace_the_artifact_only_after_the_record_is_sto
     assert_eq!(disk_sha(), second_sha);
     assert!(!staged_path.exists(), "the staged file was swapped in");
 
+    // The swap itself fails (a directory is in the artifact's place, so the rename is refused): the
+    // earlier entry comes back, and both the answer and the stored record say the item failed.
+    let failed_sha = stage(b"RMOD-ada-swap-fails");
+    let aside = data_dir.join("ada-aside.safetensors");
+    std::fs::rename(&artifact, &aside).unwrap();
+    std::fs::create_dir_all(artifact.join("in-the-way")).unwrap();
+    let (status, answer) = request(
+        fixture.app.clone(),
+        "POST",
+        &format!("/api/v1/jobs/{job_id}/result-items"),
+        json!({"workerId": WORKER, "items": [staged_item(&failed_sha)]}),
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK, "{answer}");
+    let reason = answer["registrationErrors"][&ada_id].as_str().unwrap();
+    assert!(reason.contains("could not replace"), "{reason}");
+    let (_, page) = request(
+        fixture.app.clone(),
+        "GET",
+        &format!("/api/v1/jobs/{job_id}/result-items"),
+        Value::Null,
+    )
+    .await;
+    assert_eq!(page["items"][0]["status"], "failed", "{page}");
+    assert_eq!(page["items"][0]["registered"], false, "{page}");
+    assert_eq!(page["items"][0]["error"], reason, "{page}");
+    std::fs::remove_dir_all(&artifact).unwrap();
+    std::fs::rename(&aside, &artifact).unwrap();
+    assert_eq!(catalog_sha().await, second_sha);
+    assert_eq!(disk_sha(), second_sha);
+
     // A queued render pinning the RefMod's current file blocks the swap: the item fails with an
     // actionable message and the file the render pinned stays.
     let (status, render) = request(

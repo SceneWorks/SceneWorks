@@ -140,9 +140,11 @@ pub(crate) async fn append_job_result_items(
         &mut writes,
     )
     .await?;
-    let registration_errors = std::mem::take(&mut registrations.errors);
-    let stored = store_call(state.clone(), move |store, _timeout| {
-        store.append_job_result_items(&job_id, payload.worker_id.as_deref(), &writes)
+    let mut registration_errors = std::mem::take(&mut registrations.errors);
+    let stored = store_call(state.clone(), {
+        let (job_id, worker_id, writes) =
+            (job_id.clone(), payload.worker_id.clone(), writes.clone());
+        move |store, _timeout| store.append_job_result_items(&job_id, worker_id.as_deref(), &writes)
     })
     .await;
     let total = match stored {
@@ -155,7 +157,16 @@ pub(crate) async fn append_job_result_items(
         }
     };
     // SW-6062: the records are stored, so a re-created RefMod's staged bytes replace its artifact.
-    crate::refmods::commit_batch_registrations(&state, registrations).await;
+    registration_errors.extend(
+        crate::refmods::commit_batch_registrations(
+            &state,
+            &job_id,
+            payload.worker_id.as_deref(),
+            registrations,
+            writes,
+        )
+        .await,
+    );
     let mut answer = json!({ "total": total });
     if !registration_errors.is_empty() {
         answer["registrationErrors"] = Value::Object(registration_errors);

@@ -429,17 +429,22 @@ pub(crate) async fn register_batch_result_items(
                     "The RefMod was saved but could not be registered: {}",
                     error.detail
                 );
-                write.item.insert(
-                    "status".to_owned(),
-                    json!(RefModBatchItemStatus::Failed.as_str()),
-                );
-                write.item.insert("registered".to_owned(), json!(false));
-                write.item.insert("error".to_owned(), json!(message));
+                fail_item(&mut write.item, &message);
                 registrations.errors.insert(ref_mod_id, json!(message));
             }
         }
     }
     Ok(registrations)
+}
+
+/// Turn a `succeeded` record into a `failed` one with the reason.
+fn fail_item(item: &mut JsonObject, message: &str) {
+    item.insert(
+        "status".to_owned(),
+        json!(RefModBatchItemStatus::Failed.as_str()),
+    );
+    item.insert("registered".to_owned(), json!(false));
+    item.insert("error".to_owned(), json!(message));
 }
 
 /// Undo `registrations` after their records were refused: each RefMod's catalog entry goes back
@@ -488,11 +493,16 @@ async fn restore_registration(state: &AppState, undo: RegistrationUndo) {
 /// After the records of `registrations` were stored (SW-6062): swap each accepted staged artifact
 /// in over the published one. A swap that fails puts the catalog entry back to the one the
 /// unchanged artifact on disk still matches, so the catalog digest never names bytes that are not
-/// there.
+/// there; its stored record becomes `failed`, and the reason is returned by RefMod id so the worker
+/// records it too.
 pub(crate) async fn commit_batch_registrations(
     state: &AppState,
+    job_id: &str,
+    worker_id: Option<&str>,
     registrations: BatchRegistrations,
-) {
+    writes: Vec<JobResultItemWrite>,
+) -> JsonObject {
+    let mut errors = JsonObject::new();
     for undo in registrations.undo {
         let Some(sha256) = undo.staged_sha256.clone() else {
             continue;
@@ -513,8 +523,39 @@ pub(crate) async fn commit_batch_registrations(
             detail = %failure,
             "a re-created RefMod could not replace its artifact; the earlier entry stays"
         );
+        errors.insert(
+            undo.ref_mod_id.clone(),
+            json!(format!(
+                "The re-created RefMod could not replace the earlier one, which stays in the \
+                 library: {failure}"
+            )),
+        );
         restore_registration(state, undo).await;
     }
+    let failed: Vec<JobResultItemWrite> = writes
+        .into_iter()
+        .filter_map(|mut write| {
+            let id = write.item.get("itemId").and_then(Value::as_str)?;
+            let message = errors.get(id)?.as_str()?.to_owned();
+            fail_item(&mut write.item, &message);
+            Some(write)
+        })
+        .collect();
+    if !failed.is_empty() {
+        let (job_id, worker_id) = (job_id.to_owned(), worker_id.map(str::to_owned));
+        let stored = store_call(state.clone(), move |store, _timeout| {
+            store.append_job_result_items(&job_id, worker_id.as_deref(), &failed)
+        })
+        .await;
+        if let Err(error) = stored {
+            tracing::error!(
+                event = "refmod_batch_commit_failure_unrecorded",
+                detail = %error.detail,
+                "could not record that a re-created RefMod did not replace its artifact"
+            );
+        }
+    }
+    errors
 }
 
 /// Present a page of a batch's records for reading: an item that never settled in a batch that is

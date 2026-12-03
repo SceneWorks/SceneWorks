@@ -288,7 +288,8 @@ async fn read_job_records(
 }
 
 /// An earlier attempt's `succeeded` record this attempt may keep: same fingerprint, and the
-/// artifact on disk still has the digest that attempt recorded.
+/// artifact on disk still has the digest that attempt recorded. The kept record drops `staged`:
+/// its bytes are the published artifact now, and no staged file is left to register.
 async fn keepable_record(
     previous: Option<&Value>,
     fingerprint: &str,
@@ -308,7 +309,11 @@ async fn keepable_record(
     })
     .await
     .ok()??;
-    (actual == recorded).then(|| record.clone())
+    (actual == recorded).then(|| {
+        let mut kept = record.clone();
+        kept.remove("staged");
+        kept
+    })
 }
 
 /// Whether an item-level failure (the item fails, the batch goes on) rather than a job failure.

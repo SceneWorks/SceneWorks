@@ -71,7 +71,9 @@ pub fn publish_refmod_artifact_staged(
 
 /// Swap RefMod `id`'s staged bytes in as its artifact, once the registrar has accepted them: the
 /// staged file must still have `expected_sha256` (the digest the registrar verified), then it is
-/// renamed over `<id>.safetensors` and the directory is synced.
+/// renamed over `<id>.safetensors` and the directory is synced. An error means the artifact was not
+/// replaced: once the rename succeeds, a failed directory sync is only logged, so a caller never
+/// restores the earlier catalog entry over the new bytes.
 pub fn commit_staged_refmod_artifact(
     data_dir: &Path,
     id: &str,
@@ -89,7 +91,14 @@ pub fn commit_staged_refmod_artifact(
         ))));
     }
     std::fs::rename(&staged, &final_path)?;
-    crate::fsutil::sync_parent_directory(&final_path)?;
+    if let Err(error) = crate::fsutil::sync_parent_directory(&final_path) {
+        tracing::warn!(
+            event = "refmod_staged_commit_sync_failed",
+            refModId = %id,
+            error = %error,
+            "a RefMod's artifact was replaced but its directory could not be synced"
+        );
+    }
     Ok(())
 }
 
