@@ -1057,7 +1057,20 @@ pub(crate) async fn register_imported_ref_mods(state: &AppState, job: &JobSnapsh
             errors.push(json!({"refModId": id, "error": "not an item of this import job"}));
             continue;
         };
-        match register_downloaded(state, &library, request, item).await {
+        let registration = match item.as_object() {
+            Some(result) => {
+                super::batch::register_and_swap(
+                    state,
+                    &library,
+                    &id,
+                    result,
+                    register_downloaded(state, &library, request, item),
+                )
+                .await
+            }
+            None => Err(ApiError::internal("an import item is not an object")),
+        };
+        match registration {
             Ok(()) => registered.push(json!(id)),
             Err(error) => {
                 tracing::error!(
@@ -1099,7 +1112,18 @@ async fn register_downloaded(
         .and_then(Value::as_str)
         .ok_or_else(|| ApiError::internal("ref_mod_import item has no artifactSha256"))?
         .to_owned();
-    let path = refmod_artifact_path(&library.base_dir, &id).map_err(refmod_error)?;
+    let staged = match item.as_object() {
+        Some(result) => super::batch::pending_staged_sha(library, &id, result)
+            .await
+            .is_some(),
+        None => false,
+    };
+    let path = if staged {
+        sceneworks_core::refmod::refmod_staged_artifact_path(&library.base_dir, &id)
+    } else {
+        refmod_artifact_path(&library.base_dir, &id)
+    }
+    .map_err(refmod_error)?;
     let import = item.get("import").cloned().unwrap_or(Value::Null);
     let embedded = item
         .get("embedded")

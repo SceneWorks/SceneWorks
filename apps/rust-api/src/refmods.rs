@@ -1148,13 +1148,19 @@ async fn register_ref_mod(state: &AppState, job: &JobSnapshot) -> Result<String,
         .ok_or_else(|| ApiError::internal("ref_mod_create job has no refModId"))?
         .to_owned();
     let library = job_refmod_library(state, job).await?;
-    register_ref_mod_artifact(
+    batch::register_and_swap(
         state,
         &library,
-        job,
         &ref_mod_id,
-        payload.get("recipe"),
         &job.result,
+        register_ref_mod_artifact(
+            state,
+            &library,
+            job,
+            &ref_mod_id,
+            payload.get("recipe"),
+            &job.result,
+        ),
     )
     .await
 }
@@ -1178,11 +1184,14 @@ pub(crate) async fn register_ref_mod_artifact(
         .and_then(Value::as_str)
         .ok_or_else(|| ApiError::internal("RefMod creation result has no artifactSha256"))?
         .to_owned();
-    // SW-6062: a batch retry that extracted an already-published RefMod again staged its bytes
-    // beside the artifact (`staged`); the registrar verifies those, and the caller commits them
-    // only once the record is stored ([`commit_batch_registrations`]). The staged path is
-    // recomputed from the validated id like the artifact's, never read from the result.
-    let path = if result.get("staged").and_then(Value::as_bool) == Some(true) {
+    // SW-6062: a retry that extracted an already-published RefMod again staged its bytes beside the
+    // artifact; the registrar verifies those, and the caller commits them after the registration
+    // ([`commit_batch_registrations`], [`batch::register_and_swap`]). The staged path is recomputed
+    // from the validated id like the artifact's, never read from the result.
+    let path = if batch::pending_staged_sha(library, &ref_mod_id, result)
+        .await
+        .is_some()
+    {
         sceneworks_core::refmod::refmod_staged_artifact_path(&library.base_dir, &ref_mod_id)
     } else {
         refmod_artifact_path(&library.base_dir, &ref_mod_id)

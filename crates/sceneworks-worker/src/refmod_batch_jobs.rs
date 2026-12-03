@@ -531,7 +531,6 @@ fn serve_extractions(
                 &base_dir,
                 &ref_mod_id,
                 extraction,
-                crate::refmod_jobs::Publication::StagedOverExisting,
                 &cancel,
                 progress.as_ref(),
             )

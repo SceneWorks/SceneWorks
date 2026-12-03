@@ -8,7 +8,7 @@
 //! size check against the RefMod bound, resumable partials and completion verification). Files
 //! land in `<data>/cache/refmod-downloads/<job id>/<item>/`, are validated by the inference reader
 //! (`prepare_refmod_import`), and published atomically under the API-minted id in the job's
-//! library (`publish_refmod_artifact`). The API registrar catalogs each published file on
+//! library (`publish_refmod_artifact_staged`). The API registrar catalogs each published file on
 //! completion (collision naming under the manifest lock), so the worker never writes a catalog.
 //!
 //! Every item has its own outcome: a refused file (not a RefMod, a RefLoRA bundle, too large, not
@@ -18,10 +18,9 @@
 
 use super::*;
 use sceneworks_core::refmod::{
-    discard_refmod_artifact, file_stem, linked_refmod_engine, prepare_refmod_import,
-    publish_refmod_artifact, validate_refmod_id, RefModImportRefusal, RefModImportSource,
-    RefModPublishError, RefModSidecar, REFMOD_DOWNLOAD_CACHE_DIR, REFMOD_MAX_IMPORT_BYTES,
-    REFMOD_MAX_SIDECAR_BYTES,
+    file_stem, linked_refmod_engine, prepare_refmod_import, publish_refmod_artifact_staged,
+    validate_refmod_id, RefModImportRefusal, RefModImportSource, RefModPublishError, RefModSidecar,
+    REFMOD_DOWNLOAD_CACHE_DIR, REFMOD_MAX_IMPORT_BYTES, REFMOD_MAX_SIDECAR_BYTES,
 };
 
 const CANCEL_MESSAGE: &str = "RefMod import canceled by user.";
@@ -318,7 +317,9 @@ async fn import_item(
             Err(refusal) => return Ok(ItemOutcome::Refused(refusal)),
         };
         let engine = linked_refmod_engine();
-        let published = match publish_refmod_artifact(
+        // SW-6062: a retry over an already-published RefMod stages its bytes until the registrar
+        // accepts them, so a pinned or catalogued file is never overwritten here.
+        let published = match publish_refmod_artifact_staged(
             engine.as_ref(),
             &base_dir,
             &ref_mod_id,
@@ -340,22 +341,19 @@ async fn import_item(
         result.insert("artifactBytes".to_owned(), json!(published.bytes));
         result.insert("embedded".to_owned(), json!(prepared.embedded));
         result.insert("import".to_owned(), prepared.import);
+        if published.staged {
+            result.insert("staged".to_owned(), json!(true));
+        }
         Ok(ItemOutcome::Imported(result))
     })
     .await
     .map_err(|error| task_join_error("RefMod import", error))?
 }
 
-fn discard_all(base_dir: &Path, ids: &[String]) {
-    for id in ids {
-        if let Err(error) = discard_refmod_artifact(base_dir, id) {
-            tracing::warn!(
-                event = "refmod_import_discard_failed",
-                ref_mod_id = %id,
-                detail = %error,
-                "could not remove an unowned RefMod artifact; the startup sweep reclaims it"
-            );
-        }
+/// Remove what this attempt published: `(RefMod id, whether its bytes were only staged)`.
+fn discard_all(base_dir: &Path, published: &[(String, bool)]) {
+    for (id, staged) in published {
+        crate::refmod_jobs::discard_attempt(base_dir, id, *staged);
     }
 }
 
@@ -436,7 +434,8 @@ pub(crate) async fn run_ref_mod_import_job(
         record.insert("source".to_owned(), json!(item.source.label()));
         match outcome {
             ItemOutcome::Imported(result) => {
-                published.push(item.ref_mod_id.clone());
+                let staged = result.get("staged").and_then(Value::as_bool) == Some(true);
+                published.push((item.ref_mod_id.clone(), staged));
                 record.insert("status".to_owned(), json!("imported"));
                 record.extend(result);
             }

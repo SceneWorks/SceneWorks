@@ -10,8 +10,8 @@
 //! through the shared atomic protocol ([`sceneworks_core::refmod::publish_refmod_artifact`]:
 //! temp → fsync → validate → rename). A cancel or failure before the rename publishes nothing; the
 //! API registrar catalogs the artifact only after this handler reports `completed`. The RefMod id
-//! is minted by the API and carried in the payload, so a retried job re-publishes the same RefMod in
-//! place.
+//! is minted by the API and carried in the payload, so a retried job re-creates the same RefMod: over
+//! an already-published one its bytes are staged beside the artifact, and the registrar swaps them in.
 
 use crate::{
     heartbeat, heartbeat_while_blocking, mark_job_canceled, progress_payload,
@@ -21,13 +21,14 @@ use crate::{
 use sceneworks_core::contracts::{JobSnapshot, JobStatus, JsonObject, ProgressStage, WorkerStatus};
 use sceneworks_core::project_store::ProjectStore;
 use sceneworks_core::refmod::{
-    discard_refmod_artifact, normalize_recipe, plan_refmod, plan_refmod_inputs,
-    probe_refmod_entries, publish_refmod_artifact, recipe_from_value, refmod_masks_for_plan,
-    resolve_refmod_inputs, resolve_refmod_masks, validate_refmod_id, PublishedRefModArtifact,
-    RefModDecodedMedia, RefModEngine, RefModEngineError, RefModEntryProbe, RefModExtractHooks,
-    RefModExtractMask, RefModExtractMaskImage, RefModExtractRequest, RefModExtractSource,
-    RefModProbeAbort, RefModProbeOptions, RefModPublishError, RefModRecipe, RefModResolution,
-    RefModResolvedEntry, RefModResolvedMask, RefModSourcesSpec, RefModVaeIdentity,
+    discard_refmod_artifact, discard_staged_refmod_artifact, normalize_recipe, plan_refmod,
+    plan_refmod_inputs, probe_refmod_entries, publish_refmod_artifact_staged, recipe_from_value,
+    refmod_masks_for_plan, resolve_refmod_inputs, resolve_refmod_masks, validate_refmod_id,
+    PublishedRefModArtifact, RefModDecodedMedia, RefModEngine, RefModEngineError, RefModEntryProbe,
+    RefModExtractHooks, RefModExtractMask, RefModExtractMaskImage, RefModExtractRequest,
+    RefModExtractSource, RefModProbeAbort, RefModProbeOptions, RefModPublishError, RefModRecipe,
+    RefModResolution, RefModResolvedEntry, RefModResolvedMask, RefModSourcesSpec,
+    RefModVaeIdentity,
 };
 use serde_json::{json, Value};
 use std::path::Path;
@@ -401,34 +402,17 @@ pub(crate) fn extract_and_publish(
     progress: &(dyn Fn(f32, &str) + Send + Sync),
 ) -> WorkerResult<PublishedRefModArtifact> {
     let extraction = engine.extract(request, media, &RefModExtractHooks { cancel, progress });
-    publish_extraction(
-        engine,
-        data_dir,
-        ref_mod_id,
-        extraction,
-        Publication::InPlace,
-        cancel,
-        progress,
-    )
+    publish_extraction(engine, data_dir, ref_mod_id, extraction, cancel, progress)
 }
 
-/// How a finished extraction is published.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub(crate) enum Publication {
-    /// Renamed over `<id>.safetensors` (a single creation: the registrar runs on completion).
-    InPlace,
-    /// Staged beside an already-published artifact until the registrar accepts it (SW-6062, a
-    /// batch retry; [`sceneworks_core::refmod::publish_refmod_artifact_staged`]).
-    StagedOverExisting,
-}
-
-/// Publish a finished extraction atomically, unless it failed or the cancel flag tripped.
+/// Publish a finished extraction atomically, unless it failed or the cancel flag tripped. A retry
+/// whose RefMod is already published stages its bytes beside that artifact until the registrar
+/// accepts them (SW-6062; [`publish_refmod_artifact_staged`]).
 pub(crate) fn publish_extraction(
     engine: &dyn RefModEngine,
     data_dir: &Path,
     ref_mod_id: &str,
     extraction: Result<sceneworks_core::refmod::RefModExtraction, RefModEngineError>,
-    publication: Publication,
     cancel: &gen_core::CancelFlag,
     progress: &(dyn Fn(f32, &str) + Send + Sync),
 ) -> WorkerResult<PublishedRefModArtifact> {
@@ -437,23 +421,9 @@ pub(crate) fn publish_extraction(
         return Err(WorkerError::Canceled(CANCEL_MESSAGE.to_owned()));
     }
     progress(1.0, "Saving RefMod");
-    let is_canceled = || cancel.is_cancelled();
-    match publication {
-        Publication::InPlace => publish_refmod_artifact(
-            engine,
-            data_dir,
-            ref_mod_id,
-            &extraction.artifact,
-            &is_canceled,
-        ),
-        Publication::StagedOverExisting => sceneworks_core::refmod::publish_refmod_artifact_staged(
-            engine,
-            data_dir,
-            ref_mod_id,
-            &extraction.artifact,
-            &is_canceled,
-        ),
-    }
+    publish_refmod_artifact_staged(engine, data_dir, ref_mod_id, &extraction.artifact, &|| {
+        cancel.is_cancelled()
+    })
     .map_err(|error| match error {
         RefModPublishError::Canceled => WorkerError::Canceled(CANCEL_MESSAGE.to_owned()),
         RefModPublishError::Io(error) => WorkerError::Io(error),
@@ -785,9 +755,10 @@ async fn run_ref_mod_create_job_with(
     .await
 }
 
-/// Settle a published artifact: a cancel that raced the rename removes it and ends the job
-/// canceled; otherwise the job completes with the registrar's result, and a completion the API
-/// refuses removes the artifact nothing will ever register.
+/// Settle a published artifact: a cancel that raced the rename removes what this attempt published
+/// and ends the job canceled; otherwise the job completes with the registrar's result, and a
+/// completion the API refuses removes the bytes nothing will ever register. An artifact an earlier
+/// attempt published stays: a retry over it only staged its own bytes.
 pub(crate) async fn report_published(
     api: &ApiClient,
     job_id: &str,
@@ -796,8 +767,15 @@ pub(crate) async fn report_published(
     published: &PublishedRefModArtifact,
     canceled: bool,
 ) -> WorkerResult<()> {
+    let discard = || {
+        discard_attempt(
+            &published_base_dir(published),
+            &request_job.ref_mod_id,
+            published.staged,
+        )
+    };
     if canceled {
-        discard_published(&published_base_dir(published), &request_job.ref_mod_id);
+        discard();
         mark_job_canceled(api, job_id, CANCEL_MESSAGE).await?;
         return Err(WorkerError::Canceled(CANCEL_MESSAGE.to_owned()));
     }
@@ -821,7 +799,7 @@ pub(crate) async fn report_published(
         // will ever register this artifact: remove it rather than orphan it. A transport failure
         // may still have been accepted, so its artifact stays for the registrar or the sweep.
         if completion_was_refused(&error) {
-            discard_published(&published_base_dir(published), &request_job.ref_mod_id);
+            discard();
         }
         return Err(error);
     }
@@ -864,7 +842,18 @@ pub(crate) fn completion_was_refused(error: &WorkerError) -> bool {
 }
 
 pub(crate) fn discard_published(base_dir: &Path, ref_mod_id: &str) {
-    if let Err(error) = discard_refmod_artifact(base_dir, ref_mod_id) {
+    discard_attempt(base_dir, ref_mod_id, false);
+}
+
+/// Remove what one attempt published: only its staged bytes when it staged them beside an artifact
+/// an earlier attempt published, else the artifact itself.
+pub(crate) fn discard_attempt(base_dir: &Path, ref_mod_id: &str, staged: bool) {
+    let discarded = if staged {
+        discard_staged_refmod_artifact(base_dir, ref_mod_id)
+    } else {
+        discard_refmod_artifact(base_dir, ref_mod_id)
+    };
+    if let Err(error) = discarded {
         tracing::warn!(
             event = "refmod_discard_failed",
             ref_mod_id,

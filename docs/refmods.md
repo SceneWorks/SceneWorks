@@ -338,7 +338,9 @@ Running (with progress), Created, Failed, Canceled or Interrupted, with
   load.
 
 A single `ref_mod_create` job can also be canceled and retried from its card or the
-Queue.
+Queue. A retry of a finished creation or download import follows the same rule: the
+saved file is replaced only once the library accepts the new one, and never while a
+queued or running render uses it.
 
 ## Importing and exporting
 

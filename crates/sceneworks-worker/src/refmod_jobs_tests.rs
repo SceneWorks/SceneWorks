@@ -673,9 +673,10 @@ fn a_file_changed_after_its_fingerprint_is_refused_at_decode() {
 }
 
 #[test]
-fn a_retried_job_republishes_the_same_refmod_in_place() {
+fn a_retried_job_stages_the_same_refmod_beside_the_published_one() {
     let fixture = fixture();
-    for _ in 0..2 {
+    // However often it is retried: the artifact and at most one staged file, no other temporaries.
+    for expected in [1, 2, 2] {
         run(
             &fixture,
             job(&fixture.project_id, &["asset_a"]),
@@ -684,17 +685,14 @@ fn a_retried_job_republishes_the_same_refmod_in_place() {
         )
         .outcome
         .unwrap();
+        let dir = artifact(&fixture).parent().unwrap().to_path_buf();
+        let entries: Vec<_> = std::fs::read_dir(dir)
+            .unwrap()
+            .map(|entry| entry.unwrap().file_name())
+            .collect();
+        assert_eq!(entries.len(), expected, "{entries:?}");
     }
-    let dir = artifact(&fixture).parent().unwrap().to_path_buf();
-    let entries: Vec<_> = std::fs::read_dir(dir)
-        .unwrap()
-        .map(|entry| entry.unwrap().file_name())
-        .collect();
-    assert_eq!(
-        entries.len(),
-        1,
-        "one artifact, no temporaries: {entries:?}"
-    );
+    assert!(artifact(&fixture).exists());
 }
 
 /// SW-6057: a mixed dataset — stills, an animated GIF taken frame by frame, a project folder, an
@@ -1156,7 +1154,7 @@ fn settle(
         behavior: Behavior::Succeed,
         seen: Mutex::new(None),
     };
-    let published = publish_refmod_artifact(
+    let published = publish_refmod_artifact_staged(
         &engine,
         fixture.data.path(),
         &request_job.ref_mod_id,
@@ -1209,6 +1207,36 @@ fn a_refused_completion_removes_the_artifact_nothing_will_register() {
     let (outcome, _) = settle(&accepted, false, false);
     outcome.unwrap();
     assert!(artifact(&accepted).exists());
+}
+
+/// SW-6062: a retry over an already-published RefMod only stages its bytes, so a cancel that raced
+/// the publish, or a refused completion, removes those and never the catalogued artifact.
+#[test]
+fn a_retry_that_does_not_complete_keeps_the_published_artifact() {
+    for (canceled, rejected) in [(true, false), (false, true), (false, false)] {
+        let fixture = fixture();
+        let path = artifact(&fixture);
+        std::fs::create_dir_all(path.parent().unwrap()).unwrap();
+        std::fs::write(&path, b"RMOD-earlier").unwrap();
+        let ref_mod_id = path.parent().unwrap().file_name().unwrap();
+        let staged = sceneworks_core::refmod::refmod_staged_artifact_path(
+            fixture.data.path(),
+            ref_mod_id.to_str().unwrap(),
+        )
+        .unwrap();
+        let (outcome, posts) = settle(&fixture, canceled, rejected);
+        assert_eq!(outcome.is_ok(), !canceled && !rejected);
+        assert_eq!(std::fs::read(&path).unwrap(), b"RMOD-earlier");
+        // Only an accepted completion leaves the staged bytes, for the registrar to swap in.
+        assert_eq!(staged.exists(), outcome.is_ok());
+        if outcome.is_ok() {
+            let completed = posts
+                .iter()
+                .find(|post| post["status"] == "completed")
+                .unwrap();
+            assert_eq!(completed["result"]["staged"], true, "{completed}");
+        }
+    }
 }
 
 /// SW-6062: a cancel stops the fingerprinted copy mid-stream and removes the partial copy.

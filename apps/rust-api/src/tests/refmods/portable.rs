@@ -994,6 +994,44 @@ async fn repo_and_url_sources_queue_one_download_import_that_registers_on_comple
     assert_eq!(named(&ids[2])["name"], "Legacy");
     assert_eq!(named(&ids[0])["scope"], "project");
     assert_eq!(named(&ids[0])["installState"], "installed");
+    // SW-6062: a retried import staged other bytes over the registered file: they are swapped in
+    // and the entry records them.
+    let prepared = sceneworks_core::refmod::prepare_refmod_import(
+        &sceneworks_core::refmod::RefModImportSource::new(
+            "x.safetensors",
+            community_refmod(VANELLOPE),
+        ),
+        "2026-12-02T00:00:00Z",
+    )
+    .unwrap();
+    let staged = sceneworks_core::refmod::publish_refmod_artifact_staged(
+        sceneworks_core::refmod::linked_refmod_engine().as_ref(),
+        &project_root,
+        &ids[0],
+        &prepared.bytes,
+        &|| false,
+    )
+    .unwrap();
+    assert!(staged.staged);
+    let mut retried = completed.clone();
+    retried.result = json!({"items": [{"index": 0, "refModId": ids[0], "status": "imported",
+        "artifactSha256": staged.sha256, "embedded": prepared.embedded,
+        "import": prepared.import, "staged": true}]})
+    .as_object()
+    .unwrap()
+    .clone();
+    let status = crate::refmods::register_completed_ref_mod(&fixture.state, &retried)
+        .await
+        .unwrap();
+    assert_eq!(status["refModRegistered"], true, "{status:?}");
+    assert_eq!(
+        sceneworks_core::hashing::sha256_file(
+            &refmod_artifact_path(&project_root, &ids[0]).unwrap()
+        )
+        .unwrap(),
+        staged.sha256
+    );
+    assert!(!staged.path.exists(), "the staged file was swapped in");
     // A tampered artifact registers nothing.
     std::fs::write(
         refmod_artifact_path(&project_root, &ids[0]).unwrap(),

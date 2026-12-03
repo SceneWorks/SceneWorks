@@ -362,17 +362,13 @@ pub(crate) async fn register_batch_result_items(
         let queued = items
             .iter()
             .find(|item| item.get("refModId").and_then(Value::as_str) == Some(ref_mod_id.as_str()));
-        let staged = write.item.get("staged").and_then(Value::as_bool) == Some(true);
+        let staged_sha256 = pending_staged_sha(&library, &ref_mod_id, &write.item).await;
         // SW-6062: a staged re-creation replaces the RefMod's file once its record is stored. A
         // queued or running render that selects this RefMod reads the file it pinned, so the swap
         // would pull that file out from under it: the item fails instead (its staged bytes are
         // discarded) and a later retry re-creates it once the render is over.
-        let pinned_by = if staged {
-            crate::refmods::unfinished_jobs(state)
-                .await?
-                .into_iter()
-                .find(|job| is_active_owner(&job.status) && job_renders_ref_mod(job, &ref_mod_id))
-                .map(|job| job.id)
+        let pinned_by = if staged_sha256.is_some() {
+            render_using(state, &ref_mod_id).await?
         } else {
             None
         };
@@ -400,16 +396,6 @@ pub(crate) async fn register_batch_result_items(
         match registered {
             Ok(_) => {
                 write.item.insert("registered".to_owned(), json!(true));
-                let staged_sha256 = (write.item.get("staged").and_then(Value::as_bool)
-                    == Some(true))
-                .then(|| {
-                    write
-                        .item
-                        .get("artifactSha256")
-                        .and_then(Value::as_str)
-                        .map(str::to_owned)
-                })
-                .flatten();
                 registrations.undo.push(RegistrationUndo {
                     library: library.clone(),
                     ref_mod_id: ref_mod_id.clone(),
@@ -435,6 +421,127 @@ pub(crate) async fn register_batch_result_items(
         }
     }
     Ok(registrations)
+}
+
+/// The queued or running render that selects RefMod `ref_mod_id`, if any: it reads the file it
+/// pinned, so that file must not be replaced under it.
+async fn render_using(state: &AppState, ref_mod_id: &str) -> Result<Option<String>, ApiError> {
+    Ok(crate::refmods::unfinished_jobs(state)
+        .await?
+        .into_iter()
+        .find(|job| is_active_owner(&job.status) && job_renders_ref_mod(job, ref_mod_id))
+        .map(|job| job.id))
+}
+
+/// The digest of the bytes `result` reports as staged (SW-6062) and not swapped in yet. `None` when
+/// nothing was staged or the published artifact already has that digest (a replayed completion, or
+/// a re-creation with identical bytes): the result then describes the artifact itself.
+pub(super) async fn pending_staged_sha(
+    library: &RefModLibrary,
+    ref_mod_id: &str,
+    result: &JsonObject,
+) -> Option<String> {
+    if result.get("staged").and_then(Value::as_bool) != Some(true) {
+        return None;
+    }
+    let sha256 = result.get("artifactSha256")?.as_str()?.to_owned();
+    let path = refmod_artifact_path(&library.base_dir, ref_mod_id).ok()?;
+    let published =
+        tokio::task::spawn_blocking(move || sceneworks_core::hashing::sha256_file(&path).ok())
+            .await
+            .ok()
+            .flatten();
+    (published.as_deref() != Some(sha256.as_str())).then_some(sha256)
+}
+
+/// Register one RefMod of a completed creation or import whose bytes a retry may have staged over an
+/// already-published artifact (SW-6062): refused while a render still uses the current file, then
+/// registered, then swapped in. When any step fails the earlier entry and its file stay, and the
+/// staged bytes are removed. A result that staged nothing is only registered.
+pub(super) async fn register_and_swap<T>(
+    state: &AppState,
+    library: &RefModLibrary,
+    ref_mod_id: &str,
+    result: &JsonObject,
+    register: impl std::future::Future<Output = Result<T, ApiError>>,
+) -> Result<T, ApiError> {
+    let Some(sha256) = pending_staged_sha(library, ref_mod_id, result).await else {
+        return register.await;
+    };
+    let outcome = async {
+        if let Some(render) = render_using(state, ref_mod_id).await? {
+            return Err(ApiError::conflict(format!(
+                "render job {render} is queued or running with this RefMod's current file, so the \
+                 new file was not swapped in. Retry once that job finishes, or cancel it first."
+            )));
+        }
+        let previous = library
+            .entries(state)
+            .await?
+            .into_iter()
+            .find(|entry| entry.get("id").and_then(Value::as_str) == Some(ref_mod_id));
+        let registered = register.await?;
+        if let Err(failure) = commit_staged(library, ref_mod_id, &sha256).await {
+            restore_registration(
+                state,
+                RegistrationUndo {
+                    library: library.clone(),
+                    ref_mod_id: ref_mod_id.to_owned(),
+                    previous,
+                    staged_sha256: None,
+                },
+            )
+            .await;
+            return Err(ApiError::internal(swap_failure_message(&failure)));
+        }
+        Ok(registered)
+    }
+    .await;
+    if outcome.is_err() {
+        let (base_dir, id) = (library.base_dir.clone(), ref_mod_id.to_owned());
+        // Best effort: staged bytes left behind are a stale partial the startup sweep reclaims.
+        let _ = tokio::task::spawn_blocking(move || {
+            sceneworks_core::refmod::discard_staged_refmod_artifact(&base_dir, &id)
+        })
+        .await;
+    }
+    outcome
+}
+
+/// Swap RefMod `ref_mod_id`'s staged bytes in over its artifact; the error is why it stayed.
+async fn commit_staged(
+    library: &RefModLibrary,
+    ref_mod_id: &str,
+    sha256: &str,
+) -> Result<(), String> {
+    let (base_dir, id, sha256) = (
+        library.base_dir.clone(),
+        ref_mod_id.to_owned(),
+        sha256.to_owned(),
+    );
+    let committed = tokio::task::spawn_blocking(move || {
+        sceneworks_core::refmod::commit_staged_refmod_artifact(&base_dir, &id, &sha256)
+    })
+    .await;
+    let failure = match committed {
+        Ok(Ok(())) => return Ok(()),
+        Ok(Err(error)) => error.to_string(),
+        Err(error) => error.to_string(),
+    };
+    tracing::error!(
+        event = "refmod_staged_commit_failed",
+        refModId = %ref_mod_id,
+        detail = %failure,
+        "a replacement RefMod could not replace its artifact; the earlier entry stays"
+    );
+    Err(failure)
+}
+
+fn swap_failure_message(failure: &str) -> String {
+    format!(
+        "The new RefMod file could not replace the earlier one, which stays in the library: \
+         {failure}"
+    )
 }
 
 /// Turn a `succeeded` record into a `failed` one with the reason.
@@ -507,28 +614,12 @@ pub(crate) async fn commit_batch_registrations(
         let Some(sha256) = undo.staged_sha256.clone() else {
             continue;
         };
-        let (base_dir, id) = (undo.library.base_dir.clone(), undo.ref_mod_id.clone());
-        let committed = tokio::task::spawn_blocking(move || {
-            sceneworks_core::refmod::commit_staged_refmod_artifact(&base_dir, &id, &sha256)
-        })
-        .await;
-        let failure = match committed {
-            Ok(Ok(())) => continue,
-            Ok(Err(error)) => error.to_string(),
-            Err(error) => error.to_string(),
+        let Err(failure) = commit_staged(&undo.library, &undo.ref_mod_id, &sha256).await else {
+            continue;
         };
-        tracing::error!(
-            event = "refmod_batch_staged_commit_failed",
-            refModId = %undo.ref_mod_id,
-            detail = %failure,
-            "a re-created RefMod could not replace its artifact; the earlier entry stays"
-        );
         errors.insert(
             undo.ref_mod_id.clone(),
-            json!(format!(
-                "The re-created RefMod could not replace the earlier one, which stays in the \
-                 library: {failure}"
-            )),
+            json!(swap_failure_message(&failure)),
         );
         restore_registration(state, undo).await;
     }

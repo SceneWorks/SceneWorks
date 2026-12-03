@@ -375,6 +375,41 @@ async fn an_io_failure_mid_import_discards_what_was_published() {
     );
 }
 
+/// SW-6062: an import retry over an already-published RefMod only stages its bytes: a failure
+/// removes those and keeps the earlier file, and a success reports them as staged.
+#[tokio::test]
+async fn an_import_retry_never_overwrites_the_published_artifact() {
+    let h = harness(repo_fake()).await;
+    let data_dir = h.settings.data_dir.clone();
+    let path = sceneworks_core::refmod::refmod_artifact_path(&data_dir, "refmod_s1").unwrap();
+    std::fs::create_dir_all(path.parent().unwrap()).unwrap();
+    std::fs::write(&path, b"earlier").unwrap();
+    let staged =
+        sceneworks_core::refmod::refmod_staged_artifact_path(&data_dir, "refmod_s1").unwrap();
+    let blocked = data_dir.join("refmods").join("refmod_s2");
+    std::fs::write(&blocked, b"not a directory").unwrap();
+    let first = json!({"refModId": "refmod_s1", "repo": REPO, "file": "h3/adele.safetensors"});
+    let second = json!({"refModId": "refmod_s2", "repo": REPO, "file": "h3/legacy.safetensors"});
+
+    h.run(&job("job_s1", json!({"items": [first.clone(), second]})))
+        .await
+        .unwrap_err();
+    assert_eq!(std::fs::read(&path).unwrap(), b"earlier");
+    assert!(!staged.exists(), "the failed attempt's bytes are removed");
+
+    h.run(&job("job_s2", json!({"items": [first]})))
+        .await
+        .unwrap();
+    let post = h.last_post();
+    let item = &post["result"]["items"][0];
+    assert_eq!(item["staged"], true, "{post}");
+    assert_eq!(std::fs::read(&path).unwrap(), b"earlier");
+    assert_eq!(
+        sceneworks_core::hashing::sha256_file(&staged).unwrap(),
+        item["artifactSha256"].as_str().unwrap()
+    );
+}
+
 #[test]
 fn malformed_payloads_are_refused_before_any_transfer() {
     for (payload, needle) in [

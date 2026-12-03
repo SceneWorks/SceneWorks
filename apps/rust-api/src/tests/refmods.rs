@@ -955,6 +955,108 @@ async fn completion_registers_a_verified_entry_idempotently() {
     assert!(!loras.to_string().contains(&ref_mod_id));
 }
 
+/// SW-6062: a retried single creation stages its bytes over the registered RefMod. They replace the
+/// file only when no queued or running render pinned it, and a failed swap keeps the earlier entry.
+#[tokio::test]
+async fn a_retried_creation_swaps_its_file_in_only_when_no_render_uses_it() {
+    let fixture = fixture().await;
+    let (_, job) = create_job(
+        &fixture,
+        json!({"inputs": [{"kind": "asset", "assetId": "img_a"}], "recipe": {"name": "Ada"}}),
+    )
+    .await;
+    let job_id = job["id"].as_str().unwrap().to_owned();
+    let ref_mod_id = job["payload"]["refModId"].as_str().unwrap().to_owned();
+    let data_dir = fixture.state.settings.data_dir.clone();
+    let artifact = refmod_artifact_path(&data_dir, &ref_mod_id).unwrap();
+    let staged =
+        sceneworks_core::refmod::refmod_staged_artifact_path(&data_dir, &ref_mod_id).unwrap();
+    let first_sha = publish(&fixture, &ref_mod_id, b"RMOD-first");
+    let first = completed_job(&fixture, &job_id, &first_sha).await;
+    let status = crate::refmods::register_completed_ref_mod(&fixture.state, &first)
+        .await
+        .unwrap();
+    assert_eq!(status["refModRegistered"], true, "{status:?}");
+
+    let engine = crate::refmods::refmod_engine(&fixture.state);
+    let retried = |bytes: &'static [u8]| {
+        let published = sceneworks_core::refmod::publish_refmod_artifact_staged(
+            engine.as_ref(),
+            &data_dir,
+            &ref_mod_id,
+            bytes,
+            &|| false,
+        )
+        .unwrap();
+        assert!(published.staged);
+        let (fixture, job_id) = (&fixture, &job_id);
+        async move {
+            let mut job = completed_job(fixture, job_id, &published.sha256).await;
+            job.result.insert("staged".to_owned(), json!(true));
+            (job, published.sha256)
+        }
+    };
+    let catalog_sha = || async {
+        request(
+            fixture.app.clone(),
+            "GET",
+            &format!("/api/v1/ref-mods/{ref_mod_id}"),
+            Value::Null,
+        )
+        .await
+        .1["artifactSha256"]
+            .as_str()
+            .unwrap()
+            .to_owned()
+    };
+    let disk_sha = || sceneworks_core::hashing::sha256_file(&artifact).unwrap();
+
+    // A queued render pinned the current file.
+    let (status, render) =
+        submit_video(&fixture, "minimax_h3_ref", json!([{"id": ref_mod_id}])).await;
+    assert_eq!(status, StatusCode::CREATED, "{render}");
+    let (retry, _) = retried(b"RMOD-second").await;
+    let status = crate::refmods::register_completed_ref_mod(&fixture.state, &retry)
+        .await
+        .unwrap();
+    assert_eq!(status["refModRegistered"], false, "{status:?}");
+    assert!(status["refModRegistrationError"]
+        .as_str()
+        .unwrap()
+        .contains(render["id"].as_str().unwrap()));
+    assert_eq!(catalog_sha().await, first_sha);
+    assert_eq!(disk_sha(), first_sha, "the pinned file stays");
+    assert!(!staged.exists(), "the refused bytes are removed");
+    end_creation_job(&fixture, render["id"].as_str().unwrap()).await;
+
+    // The swap itself fails (a directory is in the artifact's place): the earlier entry comes back.
+    let (retry, _) = retried(b"RMOD-swap-fails").await;
+    let aside = data_dir.join("aside.safetensors");
+    std::fs::rename(&artifact, &aside).unwrap();
+    std::fs::create_dir_all(artifact.join("in-the-way")).unwrap();
+    let status = crate::refmods::register_completed_ref_mod(&fixture.state, &retry)
+        .await
+        .unwrap();
+    assert_eq!(status["refModRegistered"], false, "{status:?}");
+    std::fs::remove_dir_all(&artifact).unwrap();
+    std::fs::rename(&aside, &artifact).unwrap();
+    assert_eq!(catalog_sha().await, first_sha);
+    assert!(!staged.exists());
+
+    // With no render using it the new file replaces the old one, and a replayed completion (the
+    // staged file is gone by then) registers the same entry again.
+    let (retry, second_sha) = retried(b"RMOD-second").await;
+    for _ in 0..2 {
+        let status = crate::refmods::register_completed_ref_mod(&fixture.state, &retry)
+            .await
+            .unwrap();
+        assert_eq!(status["refModRegistered"], true, "{status:?}");
+        assert_eq!(catalog_sha().await, second_sha);
+        assert_eq!(disk_sha(), second_sha);
+        assert!(!staged.exists());
+    }
+}
+
 #[tokio::test]
 async fn a_missing_or_tampered_artifact_registers_nothing() {
     let fixture = fixture().await;
