@@ -4485,6 +4485,7 @@
       "projectName": "Parity Project",
       "prompt": "hero walks through rain",
       "quality": "balanced",
+      "refModIds": [],
       "referenceAssetIds": [],
       "referenceAudioAssetIds": [],
       "referenceClipAssetId": null,

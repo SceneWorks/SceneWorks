@@ -164,6 +164,9 @@ const DOWNLOAD_SITES: &[(&str, DownloadRole)] = &[
     ("model_jobs/download.rs", DownloadRole::Installer),
     ("model_jobs/convert.rs", DownloadRole::Installer),
     ("model_jobs/import.rs", DownloadRole::Installer),
+    // SW-6058: the user-requested RefMod download import (explicit HF files or a URL) — an
+    // installer like `lora_import`, fetching small reference latents, never model weights.
+    ("refmod_import_jobs.rs", DownloadRole::Installer),
     // -- Job-time: the population epic 17625 is migrating. Only ever shrinks. --------------------
     // Video/image tier fetches via `model_jobs::ensure_hf_files_cached` at generation time.
     // F17/F93 partitions the former image base into these four actual callers/definitions.
@@ -583,6 +586,14 @@ const CACHE_DESTINATIONS: &[(&str, &str, &str, CacheRole)] = &[
         CacheRole::Upload,
     ),
     ("worker", "pose_jobs.rs", "pose-uploads", CacheRole::Upload),
+    // SW-6058: a RefMod download import's staged files (user-requested RefMod latents, not model
+    // weights), removed once each is published or refused; the startup sweep reclaims leftovers.
+    (
+        "core",
+        "refmod/publish.rs",
+        "refmod-downloads",
+        CacheRole::Upload,
+    ),
     // Rendered pose-detection previews, regenerated from the source image.
     ("worker", "pose_jobs.rs", "pose_detect", CacheRole::Scratch),
     // Proven weight-seal SHA-256 digests (sc-26610); deleting one costs a re-hash, never a download.
@@ -831,6 +842,10 @@ const NON_WEIGHT_FETCHERS: &[&str] = &[
     // Verifies an installed receipt against pinned upstream content. Returns only SHA-256 text;
     // no remote bytes or caller-chosen filesystem destination can reach a generation lane.
     "huggingface_file_content_sha256",
+    // Resolves a Hub branch or tag to its immutable commit SHA (the revision API's `sha` field) so a
+    // RefMod import records and downloads exactly that commit (SW-6062). Returns only the SHA
+    // text; it writes nothing and fetches no file content.
+    "resolve_hf_commit",
     // `HfSnapshot::resolve` — an `impl` method that pages the HF *file listing* API for a repo. It
     // returns metadata (names, sizes, SHAs) and writes nothing; a caller still needs a real primitive
     // to turn that listing into bytes on disk. It also needs a `reqwest::Client` handed to it, which

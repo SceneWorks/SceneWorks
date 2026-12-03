@@ -347,6 +347,24 @@ fn former_audit_regressions_follow_typed_image_and_video_owners() {
         crate::registry::route_bindings::platform_worker_capabilities("candle")
             .contains(&"int8_convrot")
     );
+    // SW-6056: both shipping GPU workers serve RefMod creation, so the route-coverage worker for
+    // each backend can claim a `ref_mod_create` job.
+    for backend in ["mlx", "candle"] {
+        assert!(
+            crate::registry::route_bindings::platform_worker_capabilities(backend)
+                .contains(&"ref_mod_create"),
+            "{backend}"
+        );
+        let capabilities: Vec<crate::contracts::WorkerCapability> =
+            crate::registry::route_bindings::platform_worker_capabilities(backend)
+                .iter()
+                .map(|value| serde_json::from_value(serde_json::json!(value)).unwrap())
+                .collect();
+        assert!(
+            capabilities.contains(&crate::contracts::WorkerCapability::RefModCreate),
+            "{backend}"
+        );
+    }
 
     let scail = builtin_model_spec("scail2_14b").unwrap();
     for backend in ["mlx", "candle"] {

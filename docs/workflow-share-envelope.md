@@ -316,6 +316,10 @@ keys in either direction: a key this table does not name is dropped on write **a
 | `inputs[].kind` | The kind of input image the recipe needs. See [Input images](#input-images-travel-by-shape-not-by-id). |
 | `inputs[].count` | How many of that kind. |
 | `inputs[].controlMode` | For a control input, the conditioning it feeds (`canny`, `depth`, …). |
+| `refMods[].artifactSha256` | **Video.** SHA-256 of the exact MiniMax-H3 RefMod file the run composed (SW-6059) — content identity a recipient can match against their own RefMod catalog. The local RefMod id never travels. |
+| `refMods[].strength` | **Video.** That RefMod's strength, `0..1`. |
+| `refMods[].options` | **Video.** That RefMod's composition options — copies, signed A/B axis membership and reference-frame curve — re-serialized from the engine's `RefModEntryOptions`, so an unknown option is dropped and marked rather than carried. |
+| `refModComposition` | **Video.** The run's RefMod composition — master retention, A/B axis values, scramble seed and denoising-step curve — re-serialized from the engine's `RefModComposition` (legacy retention preset names read as their values). |
 | `advanced` | The allow-listed subset of the request's advanced settings. See [Advanced settings](#advanced-settings). |
 | `omitted` | Which collections were declared but not recorded. See [The `omitted` marker](#the-omitted-marker). |
 
@@ -457,6 +461,8 @@ smuggled under a scalar key.
 | `videoRescaleScale` | `Scalar` | **Video.** LTX guidance-rescale factor. |
 | `videoConditioningStrength` | `Scalar` | **Video.** Source-clip conditioning strength for extend / bridge / v2v — the video lane's `strength`. |
 | `bridgeRightVideoConditioningStrength` | `Scalar` | **Video.** The right-clip strength for a bridge. Without it a shared bridge replays lopsided. |
+| `motionAnchorFrames` | `Scalar` | **Video.** MiniMax-H3 continuation guide length (SW-6060): how many of the source clip's last frames and their soundtrack guide the new clip. |
+| `trimOverlap` | `Scalar` | **Video.** Whether a MiniMax-H3 continuation drops its guided overlap (video and audio) from the output. |
 | `veda` | `H3VedaSettings` | **Video.** The complete MiniMax-H3 Veda control object, validated as one closed request shape so sparsity and full-attention settings replay together. |
 | `timelineAction` | `Scalar` | **Video.** Which timeline operation made the clip (`extend` / `replace` / `bridge`). A closed vocabulary with no id in it; its companion `timelineContext` is withheld. |
 
@@ -564,6 +570,7 @@ times larger.
 | `sourceClip` | **Video.** A clip the run continues, re-times or bridges from. Separate from `source` because "needs a still to start from" and "needs a clip to continue" are different asks of whoever replays it. |
 | `referenceClip` | **Video.** A reference clip the run conditions on — the moving counterpart of `reference`. |
 | `referenceAudio` | **Video.** A reference audio clip the run conditions on — the audible counterpart of `reference`. |
+| `refMod` | **Video.** A saved MiniMax-H3 RefMod (a stored reference latent built from images) the run conditions on. Counted only: a RefMod id names an artifact in the sender's local catalog, so the recipient builds or selects their own. |
 
 <!-- END PINNED: input-kinds -->
 
@@ -591,6 +598,8 @@ of field names, sorted, with unknown entries stripped on read:
 | `advanced.lowResStart` | Active low-res recipe parameters that could not be safely recorded. |
 | `advanced.phases` | The multi-phase schedule. |
 | `advanced.phases[].loras` | A phase's own LoRA schedule. |
+| `refMods` | The RefMod list (an entry whose strength or options the engine refuses). |
+| `refModComposition` | The RefMod composition (the engine refuses it). |
 
 <!-- END PINNED: omitted-fields -->
 
@@ -623,7 +632,7 @@ measurement found a new way to spend what they left.
 | `PROSE_MAX_BYTES` | 16,384 | Each authored prose field, in bytes. | Truncated at a whole character. Prose still means what it said after its tail is cut. |
 | `LABEL_MAX_CHARS` | 200 | Each non-prose label (model slug, style id, LoRA name, producer block), in characters. | **Dropped**, not truncated — a slug's spelling is its identity. |
 | `MAX_SHARE_LORAS` | 10 | Entries in `loras`. | The list is dropped whole and `omitted` gains `loras`. |
-| `MAX_SHARE_INPUTS` | 7 | Entries in `inputs` — one per kind, and the kinds are closed. | The list is dropped whole and `omitted` gains `inputs`. |
+| `MAX_SHARE_INPUTS` | 8 | Entries in `inputs` — one per kind, and the kinds are closed. | The list is dropped whole and `omitted` gains `inputs`. |
 | `MAX_SHARE_PHASES` | 8 | Entries in `advanced.phases`. | The key is dropped and `omitted` gains `advanced.phases`. |
 | `MAX_SHARE_POSES` | 64 | Entries in `advanced.poses`. | The key is dropped and `omitted` gains `advanced.poses`. |
 | `MAX_SHARE_POSE_SLOTS` | 6,144 | Coordinate slots across the whole `advanced.poses` array — a number, or a `null` standing in for one. | The key is dropped and `omitted` gains `advanced.poses`. |

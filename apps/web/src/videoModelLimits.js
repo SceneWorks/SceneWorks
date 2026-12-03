@@ -17,6 +17,8 @@
 // ZERO is the load-bearing one: audio references are surface no shipped engine consumed before
 // MiniMax-H3, so a model has to declare that it takes them before the picker appears.
 
+import { editableRefModOptions, isArtifactSha256, normalizeRefModOptions } from "./refModComposition.js";
+
 // `limits.maxReferenceAssets` when the model declares none — `DEFAULT_MAX_REFERENCE_ASSETS`.
 export const DEFAULT_MAX_REFERENCE_ASSETS = 8;
 // `limits.maxSourceClipAssets` when the model declares none.
@@ -49,7 +51,53 @@ export function referenceCaps(model) {
     audio: declaredCap(limits, "maxReferenceAudioAssets") ?? DEFAULT_MAX_REFERENCE_AUDIO_ASSETS,
     combined: declaredCap(limits, "maxCombinedReferenceAssets"),
     clipsDeclared: clips !== null,
+    // SW-6056: saved RefMods (`limits.maxRefMods`). Zero when undeclared — like audio, only a model
+    // that says it consumes RefMods (MiniMax-H3 References) gets the picker. RefMods are latents,
+    // not files, so they do not count toward `combined`.
+    refMods: declaredCap(limits, "maxRefMods") ?? DEFAULT_MAX_REF_MODS,
   };
+}
+
+// `limits.maxRefMods` when the model declares none. Zero, deliberately (SW-6056).
+export const DEFAULT_MAX_REF_MODS = 0;
+// Strength a freshly selected RefMod starts at.
+export const DEFAULT_REF_MOD_STRENGTH = 1;
+
+/**
+ * Canonical `refModIds` selections ([{ id, strength }]) from saved/replayed state: drops entries
+ * without an id, de-duplicates by id (first wins), clamps strength into 0..1 (default 1 when absent
+ * or not a number) and keeps at most `cap` (the model's `limits.maxRefMods` when known), so a
+ * restored draft or recipe can never submit a selection the server's shared rule refuses.
+ */
+export function normalizeRefModSelections(value, cap = Infinity, { editing = false } = {}) {
+  if (!Array.isArray(value)) return [];
+  const seen = new Set();
+  const out = [];
+  for (const entry of value) {
+    if (out.length >= cap) break;
+    const id = typeof entry?.id === "string" ? entry.id.trim() : "";
+    if (!id || seen.has(id)) continue;
+    seen.add(id);
+    // Only a real number is a strength: `null`, `""` and booleans would coerce to 0 and silently
+    // disable a RefMod the record meant at full strength.
+    const raw = typeof entry.strength === "number" ? entry.strength : Number.NaN;
+    const strength = Number.isFinite(raw) ? Math.min(1, Math.max(0, raw)) : DEFAULT_REF_MOD_STRENGTH;
+    const selection = { id, strength };
+    // SW-6059: the per-RefMod composition options and the artifact the request was pinned to
+    // survive drafts, presets and replay (canonical form: an identity row stays bare).
+    // `editing` keeps the composition panel's axis-membership index (SW-6062), so undoing a
+    // preset puts an in-progress edit back unchanged; the wire form drops it.
+    const options = editing ? editableRefModOptions(entry.options) : normalizeRefModOptions(entry.options);
+    if (options) selection.options = options;
+    if (isArtifactSha256(entry.artifactSha256)) selection.artifactSha256 = entry.artifactSha256;
+    out.push(selection);
+  }
+  return out;
+}
+
+/** `limits.maxRefMods` for a model entry (0 when undeclared). */
+export function maxRefModsForModel(model) {
+  return referenceCaps(model).refMods;
 }
 
 /**

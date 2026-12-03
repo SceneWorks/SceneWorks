@@ -13,6 +13,7 @@ import { errorMessage } from "../errorMessage.js";
 import { Icon } from "../components/Icons.jsx";
 import { WorkerProgressCard } from "../components/WorkerProgressCard.jsx";
 import { TrainingRunHistory } from "./training/TrainingRunHistory.jsx";
+import { RefModPanel } from "./training/RefModPanel.jsx";
 import { JOY_CAPTION_MODEL_ID, POSE_DETECT_MODEL_ID, terminalStatuses } from "../constants.js";
 import { missingRequiredModels } from "../modelEligibility.js";
 import {
@@ -1128,6 +1129,14 @@ export function TrainingStudio({ mode = "training" } = {}) {
       openDatasetRef.current?.(studioLaunch.datasetId);
     }
     // A persistent launch is one-shot by launch id; selection changes must not reopen the old dataset.
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [datasetLibraryMode, studioLaunch?.id]);
+
+  // SW-6062: open the RefMod action when another studio asks for it (one-shot by launch id).
+  useEffect(() => {
+    if (!datasetLibraryMode && studioLaunch?.view === "Train" && studioLaunch?.action === "refmod") {
+      setTrainingAction("refmod");
+    }
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [datasetLibraryMode, studioLaunch?.id]);
 
@@ -2523,8 +2532,16 @@ export function TrainingStudio({ mode = "training" } = {}) {
                 <button className={trainingAction === "continue" ? "primary-action" : "secondary-action"}
                   type="button" aria-pressed={trainingAction === "continue"}
                   onClick={() => setTrainingAction("continue")}>Continue training</button>
+                {/* SW-6056: build a MiniMax-H3 RefMod (a saved reference latent) — its own job
+                    type and catalog, not a training target. */}
+                <button className={trainingAction === "refmod" ? "primary-action" : "secondary-action"}
+                  type="button" aria-pressed={trainingAction === "refmod"}
+                  onClick={() => setTrainingAction("refmod")}>RefMod</button>
               </div>
             ) : null}
+            {!datasetLibraryMode && trainingAction === "refmod" ? (
+              <RefModPanel key={activeProject.id} />
+            ) : (
             <ModelAvailabilityGate
               ready={trainingReady || (!datasetLibraryMode && trainingAction === "continue")}
               initializing={modelCatalogStatus === "idle" || modelCatalogStatus === "loading"}
@@ -2639,6 +2656,7 @@ export function TrainingStudio({ mode = "training" } = {}) {
               </>
             )}
             </ModelAvailabilityGate>
+            )}
           </>
         )}
       </div>

@@ -459,6 +459,8 @@ pub fn mac_rust_supported(job: &JobSnapshot) -> Result<(), UnsupportedReason> {
         | JobType::ModelDownload
         | JobType::ModelImport
         | JobType::LoraImport
+        // SW-6058: ref_mod_import is a CPU utility download + validation job, like lora_import.
+        | JobType::RefModImport
         | JobType::LoraDownload
         | JobType::FrameExtract
         | JobType::TimelineExport
@@ -490,6 +492,11 @@ pub fn mac_rust_supported(job: &JobSnapshot) -> Result<(), UnsupportedReason> {
         // assets on demand — a native Rust/MLX job, not a native-flow gap. Gated by the worker's
         // capability advertisement, so it queues rather than enforce-fails here.
         | JobType::FaceLikenessCompare
+        // SW-6056: ref_mod_create runs the H3 video VAE encoder in the native worker and routes by
+        // the `ref_mod_create` capability advertisement, so it queues rather than enforce-fails.
+        | JobType::RefModCreate
+        // SW-6061: ref_mod_batch_create runs the same extraction and routes by that capability.
+        | JobType::RefModBatchCreate
         | JobType::VectorGenerate => Ok(()),
 
         // Forward-compat: an unrecognized job type isn't a known native-flow gap, so don't
@@ -734,6 +741,8 @@ pub fn candle_supported(job: &JobSnapshot) -> Result<(), UnsupportedReason> {
         | JobType::ModelImport
         | JobType::ModelConvert
         | JobType::LoraImport
+        // SW-6058: ref_mod_import is a CPU utility download + validation job, like lora_import.
+        | JobType::RefModImport
         | JobType::LoraDownload
         | JobType::FrameExtract
         | JobType::TimelineExport
@@ -769,6 +778,9 @@ pub fn candle_supported(job: &JobSnapshot) -> Result<(), UnsupportedReason> {
         | JobType::DatasetBatchDescribe
         // sc-4415: face_likeness_compare on the candle lane (candle-gen-face) routes by capability too.
         | JobType::FaceLikenessCompare
+        // SW-6056: ref_mod_create on the candle lane (candle H3 video VAE) routes by capability too.
+        | JobType::RefModCreate
+        | JobType::RefModBatchCreate
         // sc-13404: pure audio synthesis (Kokoro TTS) runs on the runtime's candle audio lane off-Mac
         // too (audio is candle-native on every platform); it routes by the `audio_generate` capability
         // advertisement rather than enforce-failing here.

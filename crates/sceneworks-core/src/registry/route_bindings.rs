@@ -121,10 +121,12 @@ pub fn video_route_ids(backend: &str, model_id: &str, mode: &str) -> &'static [&
                 "extend_clip" | "first_last_frame" | "image_to_video" | "replace_person"
                 | "text_to_video" | "video_bridge",
             ) => &["ltx_2_5"],
-            ("minimax_h3", "first_last_frame" | "image_to_video" | "text_to_video") => {
-                &["minimax_h3"]
-            }
-            ("minimax_h3_ref", "reference_to_video") => &["minimax_h3"],
+            // SW-6060: `extend_clip` is the engine's guide-clip continuation on either checkpoint.
+            (
+                "minimax_h3",
+                "extend_clip" | "first_last_frame" | "image_to_video" | "text_to_video",
+            ) => &["minimax_h3"],
+            ("minimax_h3_ref", "extend_clip" | "reference_to_video") => &["minimax_h3"],
             ("scail2_14b", "animate_character" | "replace_person") => &["scail2_14b"],
             ("svd", "image_to_video") => &["svd_xt"],
             ("wan_2_2", "extend_clip" | "video_bridge") => &["wan2_2_ti2v_5b", "wan_vace"],
@@ -157,10 +159,12 @@ pub fn video_route_ids(backend: &str, model_id: &str, mode: &str) -> &'static [&
                 "extend_clip" | "first_last_frame" | "image_to_video" | "replace_person"
                 | "text_to_video" | "video_bridge",
             ) => &["ltx_2_5_distilled"],
-            ("minimax_h3", "first_last_frame" | "image_to_video" | "text_to_video") => {
-                &["minimax_h3"]
-            }
-            ("minimax_h3_ref", "reference_to_video") => &["minimax_h3"],
+            // SW-6060: `extend_clip` is the engine's guide-clip continuation on either checkpoint.
+            (
+                "minimax_h3",
+                "extend_clip" | "first_last_frame" | "image_to_video" | "text_to_video",
+            ) => &["minimax_h3"],
+            ("minimax_h3_ref", "extend_clip" | "reference_to_video") => &["minimax_h3"],
             ("scail2_14b", "animate_character" | "replace_person") => &["scail2_14b"],
             ("svd", "image_to_video") => &["svd_xt"],
             ("wan_2_2", "extend_clip" | "replace_person" | "video_bridge") => &["wan_vace"],
@@ -313,6 +317,8 @@ pub fn platform_worker_capabilities(backend: &str) -> &'static [&'static str] {
             "person_track",
             "pose_detect",
             "prompt_refine",
+            // SW-6056: advertised with the linked minimax_h3 video provider.
+            "ref_mod_create",
             "training_caption",
             "vector_image_to_svg",
             "video_bridge",
@@ -349,6 +355,8 @@ pub fn platform_worker_capabilities(backend: &str) -> &'static [&'static str] {
             "person_track",
             "pose_detect",
             "prompt_refine",
+            // SW-6056: advertised with the linked minimax_h3 video provider.
+            "ref_mod_create",
             "training_caption",
             "vector_image_to_svg",
             "video_bridge",

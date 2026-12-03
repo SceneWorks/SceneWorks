@@ -107,6 +107,8 @@ video_option_fields! {
     masking_strength: f64 => number("maskingStrength"),
     conditioning_scale: f64 => number("conditioningScale"),
     motion_anchor_frames: i64 => integer("motionAnchorFrames"),
+    // SW-6060: whether an H3 continuation trims its guided overlap from the output.
+    trim_overlap: bool => boolean("trimOverlap"),
     veda: H3VedaWire => structured("veda"),
     reference_image_short_edge: i64 => integer("referenceImageShortEdge"),
     reference_image_resize_mode: String => text("referenceImageResizeMode"),
@@ -241,10 +243,63 @@ pub use sceneworks_options::video_request::{
     REFERENCE_IMAGE_SHORT_EDGE_MAX, REFERENCE_IMAGE_SHORT_EDGE_MIN,
 };
 
+/// A saved RefMod selected on a video request (SW-6056).
+pub use sceneworks_options::ref_mods::RefModSelection;
 /// Portable IC-LoRA marker shared by routing and the native video request parser.
 pub use sceneworks_options::video_eligibility::{
     lora_looks_like_ltx_ic_lora, loras_contain_ltx_ic_lora,
 };
+
+/// `refModIds` as typed selections, in order. An entry that is not a well-formed selection object
+/// is never guessed at; it is left out here, and [`ref_mod_ids_payload_error`] (carried on the
+/// request as [`VideoRequest::ref_mod_ids_error`]) refuses such a payload on every path that reads
+/// it — submission, replay and the worker funnel — so a dropped RefMod never renders silently.
+fn ref_mod_selections(payload: &JsonObject) -> Vec<RefModSelection> {
+    payload
+        .get("refModIds")
+        .and_then(Value::as_array)
+        .map(|entries| {
+            entries
+                .iter()
+                .filter_map(|entry| serde_json::from_value(entry.clone()).ok())
+                .collect()
+        })
+        .unwrap_or_default()
+}
+
+/// The actionable refusal for a `refModIds` value the typed parse cannot read whole: not a list,
+/// or an entry that is not a `{ id, strength?, options?, artifactSha256? }` object. `None` when it
+/// is absent, `null` or every entry parses (the selection rules themselves — unique ids, strength
+/// range — are [`crate::refmod::ref_mod_selections_error`]'s).
+pub fn ref_mod_ids_payload_error(payload: &JsonObject) -> Option<String> {
+    let value = payload.get("refModIds").filter(|value| !value.is_null())?;
+    let Some(entries) = value.as_array() else {
+        return Some(
+            "refModIds must be a list of { id, strength?, options?, artifactSha256? } RefMod \
+             selections"
+                .to_owned(),
+        );
+    };
+    let readable = ref_mod_selections(payload).len();
+    if readable == entries.len() {
+        return None;
+    }
+    let (index, reason) = entries
+        .iter()
+        .enumerate()
+        .find_map(|(index, entry)| {
+            serde_json::from_value::<RefModSelection>(entry.clone())
+                .err()
+                .map(|error| (index, error.to_string()))
+        })
+        .unwrap_or((0, "unreadable".to_owned()));
+    Some(format!(
+        "refModIds[{index}] is not a RefMod selection {{ id: string, strength?: number, options?: \
+         object, artifactSha256?: string }} ({reason}); only {readable} of {} entries can be \
+         read. Fix or remove that entry and submit again — a RefMod is never dropped silently.",
+        entries.len()
+    ))
+}
 
 /// A typed video-generation request, parsed from a job payload. One job produces a
 /// single video asset (unlike images, which batch `count`).
@@ -344,6 +399,18 @@ pub struct VideoRequest {
     /// carries any is refused at enqueue unless the model declares
     /// `limits.maxReferenceAudioAssets`.
     pub reference_audio_asset_ids: Vec<String>,
+    /// Saved MiniMax-H3 RefMods (SW-6056), in request order: catalog id, strength, per-RefMod
+    /// composition options and, once the API resolved it, the pinned `artifactSha256` (SW-6059).
+    /// The API resolved every id against the job's project library and the global one (SW-6058)
+    /// and pinned the verified digest; the worker loads exactly the pinned file and never reads the
+    /// catalog. Admitted only by a model declaring `limits.maxRefMods`.
+    pub ref_mod_ids: Vec<RefModSelection>,
+    /// Why `refModIds` could not be read whole ([`ref_mod_ids_payload_error`]), when it could not:
+    /// the worker funnel refuses such a request rather than render without the unreadable RefMods.
+    pub ref_mod_ids_error: Option<String>,
+    /// The request-level RefMod composition as authored (`refModComposition`, SW-6059), typed by
+    /// [`crate::refmod::compose::request_composition`]. `None` is the identity composition.
+    pub ref_mod_composition: Option<JsonObject>,
     /// Bound only by the worker after the source guard verifies its private dispatch clone.
     pub portable_aux: PortableAuxBindings,
     /// Effective advanced controls from the shared static resolver. The legacy parser leaves
@@ -488,6 +555,12 @@ impl VideoRequest {
             reference_asset_ids: string_list(payload, "referenceAssetIds"),
             reference_clip_asset_id: optional_id(payload, "referenceClipAssetId"),
             reference_audio_asset_ids: string_list(payload, "referenceAudioAssetIds"),
+            ref_mod_ids: ref_mod_selections(payload),
+            ref_mod_ids_error: ref_mod_ids_payload_error(payload),
+            ref_mod_composition: payload
+                .get(sceneworks_options::ref_mods::REF_MOD_COMPOSITION_FIELD)
+                .and_then(Value::as_object)
+                .cloned(),
             portable_aux: PortableAuxBindings::default(),
             options: None,
             advanced: object_or_empty(payload, "advanced"),
@@ -527,6 +600,54 @@ impl VideoRequest {
     /// for the real models (sc-3034 / sc-3035); this is the pre-snap.
     pub fn frame_count(&self) -> u32 {
         video_frame_count(&self.model, self.raw_frame_count())
+    }
+
+    /// This request's MiniMax-H3 composition (SW-6060) at the frame count it renders, read from
+    /// the bound options — the input of the shared
+    /// [`sceneworks_options::h3_composition::minimax_h3_composition_error`] rule.
+    pub fn minimax_h3_composition(
+        &self,
+    ) -> sceneworks_options::h3_composition::MinimaxH3Composition {
+        let options = self.options();
+        sceneworks_options::h3_composition::MinimaxH3Composition {
+            model: self.model.clone(),
+            mode: self.mode.clone(),
+            first_frame: self.source_asset_id.is_some(),
+            last_frame: self.last_frame_asset_id.is_some(),
+            continuation_clip: self.source_clip_asset_id.is_some(),
+            bridge_clip: self.bridge_right_clip_asset_id.is_some(),
+            images: self.reference_asset_ids.len(),
+            clips: self.source_clip_asset_ids.len(),
+            audio: self.reference_audio_asset_ids.len(),
+            ref_mods: crate::refmod::contributing_ref_mod_count(
+                &self.ref_mod_ids,
+                self.ref_mod_composition
+                    .as_ref()
+                    .map(|composition| Value::Object(composition.clone()))
+                    .as_ref(),
+            ),
+            ref_mod_entries: self.ref_mod_ids.len(),
+            anchor_frames: options
+                .motion_anchor_frames
+                .as_ref()
+                .map(|bound| Value::from(bound.value)),
+            trim_overlap: options
+                .trim_overlap
+                .as_ref()
+                .map(|bound| Value::Bool(bound.value)),
+            frames: Some(self.frame_count()),
+        }
+    }
+
+    /// The resolved MiniMax-H3 clip continuation (guide frames and overlap trim), or the refusal.
+    pub fn minimax_h3_continuation(
+        &self,
+    ) -> Result<sceneworks_options::h3_composition::MinimaxH3Continuation, String> {
+        let composition = self.minimax_h3_composition();
+        sceneworks_options::h3_composition::minimax_h3_continuation(
+            composition.anchor_frames.as_ref(),
+            composition.trim_overlap.as_ref(),
+        )
     }
 }
 
@@ -711,9 +832,10 @@ pub fn is_mochi_model(model: &str) -> bool {
 /// constraint anyone could satisfy (it would reject *every* request, including the model's own
 /// `defaults.duration`), so it falls back to no cap rather than bricking the model.
 pub use sceneworks_options::video_request::{
-    allowed_fps, classify_reference_set, default_duration, default_fps, default_resolution,
-    duration_limit_error, fps_limit_error, hard_max_duration, hard_min_duration, reference_caps,
-    reference_limit_error, resolve_duration, resolve_fps, ReferenceCaps, ReferenceSetVerdict,
+    allowed_fps, classify_reference_set, classify_reference_set_with_ref_mods, default_duration,
+    default_fps, default_resolution, duration_limit_error, fps_limit_error, hard_max_duration,
+    hard_min_duration, reference_caps, reference_limit_error, resolve_duration, resolve_fps,
+    ReferenceCaps, ReferenceSetVerdict,
 };
 
 /// Clamp + floor dimensions like the Python `normalized_dimensions`: parse (default
@@ -3690,6 +3812,97 @@ mod tests {
     /// The payload parse: the new list arrives through the same `string_list` filter the two
     /// existing id lists use, so blanks and non-strings are dropped identically and an absent key
     /// yields an empty list rather than a missing one.
+    #[test]
+    fn from_payload_carries_ref_mod_selections_typed_and_in_order() {
+        let payload = json!({
+            "model": "minimax_h3_ref",
+            "mode": "reference_to_video",
+            "refModIds": [
+                {"id": "refmod_b", "strength": 0.25},
+                {"id": "refmod_a"}
+            ]
+        });
+        let request = VideoRequest::from_payload(payload.as_object().unwrap());
+        assert_eq!(
+            request.ref_mod_ids,
+            vec![
+                RefModSelection::new("refmod_b", 0.25),
+                RefModSelection::new("refmod_a", 1.0),
+            ]
+        );
+        assert_eq!(request.ref_mod_composition, None);
+        let bare = VideoRequest::from_payload(json!({}).as_object().unwrap());
+        assert!(bare.ref_mod_ids.is_empty());
+        // SW-6059: per-RefMod options, the pinned artifact and the request-level composition
+        // arrive exactly as authored.
+        let composed = VideoRequest::from_payload(
+            json!({
+                "refModIds": [{
+                    "id": "refmod_a", "strength": 0.5,
+                    "options": {"copies": 3, "frameCurve": {"type": "perFrame", "values": [1, 0.5]}},
+                    "artifactSha256": "0".repeat(64)
+                }],
+                "refModComposition": {"retention": 0.4, "scrambleSeed": 7}
+            })
+            .as_object()
+            .unwrap(),
+        );
+        assert_eq!(
+            composed.ref_mod_ids[0].options.as_ref().unwrap()["copies"],
+            json!(3)
+        );
+        assert_eq!(
+            composed.ref_mod_ids[0].artifact_sha256.as_deref(),
+            Some("0".repeat(64).as_str())
+        );
+        assert_eq!(
+            Value::Object(composed.ref_mod_composition.unwrap()),
+            json!({"retention": 0.4, "scrambleSeed": 7})
+        );
+        assert_eq!(request.ref_mod_ids_error, None);
+    }
+
+    /// SW-6062: a `refModIds` entry the typed parse cannot read is never dropped silently — the
+    /// request carries an actionable refusal naming the entry, for every reader to refuse.
+    #[test]
+    fn a_malformed_ref_mod_entry_is_refused_not_dropped() {
+        let payload = json!({
+            "refModIds": [
+                {"id": "refmod_a", "strength": 0.5},
+                {"id": "refmod_b", "strength": "high"},
+                "refmod_c"
+            ]
+        });
+        let request = VideoRequest::from_payload(payload.as_object().unwrap());
+        assert_eq!(
+            request.ref_mod_ids.len(),
+            1,
+            "only well-formed entries are typed"
+        );
+        let error = request
+            .ref_mod_ids_error
+            .expect("the payload must be refused");
+        assert!(
+            error.starts_with("refModIds[1] is not a RefMod selection"),
+            "{error}"
+        );
+        assert!(error.contains("only 1 of 3 entries"), "{error}");
+        assert_eq!(
+            ref_mod_ids_payload_error(json!({"refModIds": "refmod_a"}).as_object().unwrap())
+                .as_deref()
+                .map(|error| error.starts_with("refModIds must be a list")),
+            Some(true)
+        );
+        for fine in [
+            json!({}),
+            json!({"refModIds": null}),
+            json!({"refModIds": []}),
+            json!({"refModIds": [{"id": "refmod_a"}]}),
+        ] {
+            assert_eq!(ref_mod_ids_payload_error(fine.as_object().unwrap()), None);
+        }
+    }
+
     #[test]
     fn from_payload_parses_reference_audio_asset_ids_like_the_other_id_lists() {
         let request = VideoRequest::from_payload(&payload(json!({

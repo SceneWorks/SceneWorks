@@ -1,6 +1,7 @@
 import { VIDEO_PRESET_MODES } from "./videoTierHelpers.js";
 import { useEffect, useRef } from "react";
 import { pickClosestResolution } from "../../resolutionMatch.js";
+import { DEFAULT_REF_MOD_STRENGTH, maxRefModsForModel } from "../../videoModelLimits.js";
 
 // Extracted from VideoStudio along its existing concern boundary.
 export function useVideoReferences({
@@ -24,6 +25,8 @@ export function useVideoReferences({
   setReferenceClipAssetId,
   setReferenceAssetIds,
   setSourceClipAssetIds,
+  setRefModSelections,
+  videoModels = [],
   personTracks,
   setPersonTrackId,
   selectedModel,
@@ -106,6 +109,25 @@ export function useVideoReferences({
         setModel(launchRequest.presetModel);
       }
       setSelectedPresetId(launchRequest.presetId);
+      return;
+    }
+    // SW-6056: "Use in Video Studio" from a saved RefMod — Reference to Video on the model that
+    // consumes RefMods, with that RefMod preselected at full strength (kept beside any others the
+    // user already picked, never duplicated).
+    if (launchRequest.refModId) {
+      setMode(launchRequest.mode ?? "reference_to_video");
+      if (launchRequest.model) {
+        setModel(launchRequest.model);
+      }
+      // Never past the launched model's declared `limits.maxRefMods`: a full selection keeps the
+      // RefMods the user already chose and adds nothing.
+      const launchModel = videoModels.find((item) => item.id === launchRequest.model);
+      const cap = launchModel ? maxRefModsForModel(launchModel) : Infinity;
+      setRefModSelections?.((current) =>
+        current.some((entry) => entry.id === launchRequest.refModId) || current.length >= cap
+          ? current
+          : [...current, { id: launchRequest.refModId, strength: DEFAULT_REF_MOD_STRENGTH }],
+      );
       return;
     }
     if (launchRequest.characterId) {

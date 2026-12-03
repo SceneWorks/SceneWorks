@@ -1007,6 +1007,21 @@ fn registry_capabilities_from(
         }
     }
 
+    // SW-6056: RefMod creation encodes images with the MiniMax-H3 video VAE, so it lights up exactly
+    // when the H3 video provider (`minimax_h3`) is registered on an enabled backend — the same
+    // provider whose VAE the RefMod engine loads. A worker without it leaves `ref_mod_create` queued.
+    if media.generators().any(|reg| {
+        let d = (reg.descriptor)();
+        backends.contains(&d.backend)
+            && d.id == "minimax_h3"
+            && matches!(
+                d.modality,
+                gen_core::Modality::Video | gen_core::Modality::Both
+            )
+    }) {
+        push(Cap::RefModCreate, &mut caps);
+    }
+
     // Trainers/captioners now carry `backend` (sc-4906), so gate them per-backend exactly like the
     // generators above — a candle-only trainer no longer lights up under `backend_mlx_enabled`
     // alone, and vice versa. `lora_train` (dry-run plan validation) and `lora_train_execute` (real
@@ -2406,6 +2421,52 @@ mod tests {
             .build()
             .expect("test LLM registry");
         registry_capabilities_from(settings, &media, &text)
+    }
+
+    fn stub_minimax_h3_descriptor() -> gen_core::ModelDescriptor {
+        gen_core::ModelDescriptor {
+            id: "minimax_h3",
+            family: "test",
+            backend: "candle",
+            modality: gen_core::Modality::Video,
+            capabilities: gen_core::Capabilities::default(),
+            encoder_contract: None,
+            denoiser_output_latent_space: None,
+            required_components: &[],
+            control_kinds: None,
+        }
+    }
+
+    #[test]
+    fn ref_mod_create_follows_the_minimax_h3_video_provider() {
+        // SW-6056: RefMod creation needs the H3 video VAE, so the capability follows the
+        // `minimax_h3` video provider on an ENABLED backend and nothing else.
+        let text = gen_core::core_llm::TextLlmRegistryBuilder::new()
+            .build()
+            .expect("empty LLM registry");
+        let with_h3 = gen_core::ProviderRegistryBuilder::new()
+            .register_generator(STUB_CANDLE)
+            .register_generator(gen_core::ModelRegistration {
+                descriptor: stub_minimax_h3_descriptor,
+                load: stub_candle_load,
+                footprint: None,
+            })
+            .build()
+            .expect("test media registry");
+        let caps =
+            registry_capabilities_from(&settings_with_backends(false, true), &with_h3, &text);
+        assert!(caps.contains(&Cap::RefModCreate));
+        let caps =
+            registry_capabilities_from(&settings_with_backends(true, false), &with_h3, &text);
+        assert!(
+            !caps.contains(&Cap::RefModCreate),
+            "candle provider, candle disabled"
+        );
+        let caps = registry_capabilities_with_stubs(&settings_with_backends(true, true));
+        assert!(
+            !caps.contains(&Cap::RefModCreate),
+            "no H3 provider registered"
+        );
     }
 
     #[test]

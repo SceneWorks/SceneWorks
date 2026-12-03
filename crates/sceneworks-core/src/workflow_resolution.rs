@@ -79,7 +79,7 @@ use crate::image_request::DEFAULT_STYLE_PRESET;
 use crate::workflow_share::{
     WorkflowInput, WorkflowLora, WorkflowShare, INPUT_KIND_CONTROL, INPUT_KIND_MASK,
     INPUT_KIND_REFERENCE, INPUT_KIND_SOURCE, OMITTED_INPUTS, OMITTED_LORAS, OMITTED_PHASES,
-    OMITTED_PHASE_LORAS, OMITTED_POSES,
+    OMITTED_PHASE_LORAS, OMITTED_POSES, OMITTED_REF_MODS, OMITTED_REF_MOD_COMPOSITION,
 };
 
 // ---------------------------------------------------------------------------
@@ -1105,6 +1105,14 @@ fn omission_detail(field: &str) -> String {
              phases that remain are NOT the whole schedule."
                 .to_owned()
         }
+        OMITTED_REF_MODS => "This workflow's RefMod list carried settings MiniMax-H3 refuses \
+                             (an unknown option or an out-of-range strength), so those RefMods \
+                             were not recorded. This is NOT the recipe's whole RefMod stack."
+            .to_owned(),
+        OMITTED_REF_MOD_COMPOSITION => "This workflow's RefMod composition (retention, axes, \
+                                        scramble seed or step curve) is one MiniMax-H3 refuses, \
+                                        so it was not recorded. This is NOT an uncomposed recipe."
+            .to_owned(),
         "advanced.lowResStart" => "The active low-resolution start recipe was not recorded because its version or parameters were unsupported. This recipe cannot preserve that generation's intent.".to_owned(),
         // The parse side keeps only members of the closed vocabulary, so this is unreachable from
         // a file. Answered anyway rather than showing the user a bare field name.

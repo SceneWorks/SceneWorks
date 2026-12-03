@@ -41,6 +41,28 @@ async fn an_embedder_shutdown_request_wakes_parked_and_late_waiters() {
     assert!(*sender.borrow());
 }
 
+/// A shutdown names its source once: the first request latches and is the one logged (and the
+/// only one reported as first); later requests from any source keep the latch and log nothing.
+/// The source names are the `source` field of the `worker_shutdown_requested` event.
+#[test]
+fn the_first_shutdown_source_latches_and_is_the_one_recorded() {
+    let (sender, _receiver) = tokio::sync::watch::channel(false);
+    assert!(record_shutdown_source(&sender, ShutdownSource::ParentStdinClosed));
+    assert!(*sender.borrow(), "the request latched shutdown");
+    assert!(!record_shutdown_source(&sender, ShutdownSource::InProcessRequest));
+    assert!(*sender.borrow());
+    assert_eq!(
+        [
+            ShutdownSource::CtrlC,
+            ShutdownSource::Terminate,
+            ShutdownSource::ParentStdinClosed,
+            ShutdownSource::InProcessRequest,
+        ]
+        .map(ShutdownSource::as_str),
+        ["ctrl_c", "sigterm", "parent_stdin_closed", "in_process_request"]
+    );
+}
+
 #[tokio::test]
 async fn auto_supervisor_retries_timeout_and_empty_before_selecting_gpu_child() {
     let gpu = fallback_gpu("0");

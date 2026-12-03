@@ -59,6 +59,7 @@ export const defaultModesByWorkflow = {
   image_to_video: ["image_to_video"],
   text_to_video: ["text_to_video"],
   first_last_frame: ["first_last_frame"],
+  reference_to_video: ["reference_to_video"],
 };
 
 export const modeLabels = {
@@ -68,6 +69,7 @@ export const modeLabels = {
   image_to_video: "Image Video",
   text_to_video: "Text Video",
   first_last_frame: "First/Last",
+  reference_to_video: "Reference Video",
 };
 
 export function workflowModelType(workflow) {

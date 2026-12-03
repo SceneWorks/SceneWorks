@@ -8,6 +8,9 @@ import { quantizeTier, sourcePrecisionLabel } from "../../quantTier.js";
 import { finiteRecipeNumber, recipeLoraSelection, recipeRequestedResolution } from "../../recipeFields.js";
 import { restoreVedaSettings } from "../../vedaControls.js";
 import { lossyAttentionFromRecipe } from "../../lossyAttention.js";
+import { maxRefModsForModel, normalizeRefModSelections } from "../../videoModelLimits.js";
+import { normalizeRefModComposition } from "../../refModComposition.js";
+import { MINIMAX_H3_CONTINUATION_DEFAULT_ANCHOR_FRAMES } from "../../minimaxH3Composition.js";
 
 // Extracted from VideoStudio along its existing concern boundary.
 export function useVideoRecipeReplay({
@@ -68,6 +71,10 @@ export function useVideoRecipeReplay({
   setSourceClipAssetIds,
   setReferenceAssetIds,
   setReferenceAudioAssetIds,
+  setRefModSelections,
+  setRefModComposition,
+  setH3AnchorFrames,
+  setH3TrimOverlap,
   setReferenceClipAssetId,
   setFitMode,
   setCharacterId,
@@ -241,6 +248,26 @@ export function useVideoRecipeReplay({
     setReferenceAudioAssetIds(
       Array.isArray(settings.referenceAudioAssetIds) ? settings.referenceAudioAssetIds : [],
     );
+    // SW-6056: the recipe's saved RefMods and their strengths. A RefMod deleted since is left to
+    // the picker (which shows it as missing) and the server's catalog check.
+    // Capped at the recipe model's declared `limits.maxRefMods` when that model is in the catalog.
+    const recipeVideoModel = videoModels.find((item) => item.id === recipe.model);
+    setRefModSelections(
+      normalizeRefModSelections(
+        settings.refModIds,
+        recipeVideoModel ? maxRefModsForModel(recipeVideoModel) : Infinity,
+      ),
+    );
+    // SW-6059: the recipe's composition (retention, axes, scramble seed, step curve). The
+    // per-RefMod options and the pinned artifact identities ride in `refModIds` above.
+    setRefModComposition?.(normalizeRefModComposition(settings.refModComposition));
+    // SW-6060: a MiniMax-H3 continuation's guide length and overlap trim ride `advanced`.
+    setH3AnchorFrames?.(
+      Number.isInteger(rawSettings.motionAnchorFrames) && rawSettings.motionAnchorFrames > 0
+        ? rawSettings.motionAnchorFrames
+        : MINIMAX_H3_CONTINUATION_DEFAULT_ANCHOR_FRAMES,
+    );
+    setH3TrimOverlap?.(rawSettings.trimOverlap !== false);
     setReferenceClipAssetId(settings.referenceClipAssetId ?? "");
     setFitMode(settings.fitMode ?? "crop");
     setCharacterId(settings.characterId ?? "");

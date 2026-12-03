@@ -122,6 +122,9 @@ const L_VIDEO_ENGINE =
 const L_VIDEO_TIMING =
   "whether LTX predicted the clip duration, its requested bounds and the temporal-refinement count";
 const L_TEXT_ENCODER = "which text encoder read the prompt";
+// SW-6059: RefMods travel by the content hash of their file, never by their local id.
+const L_REF_MODS =
+  "the MiniMax-H3 RefMod settings — each RefMod's strength, copies, A/B axis side and frame curve, its file's content hash (never its name or id), and the retention, axis values, scramble seed and step curve";
 const L_OMITTED = "a note naming any list that was too long to record";
 
 // Every field the envelope can carry, and what the copy says about it. Keys prefixed `advanced.`
@@ -234,6 +237,13 @@ export const WORKFLOW_FIELDS_IN_FILE = Object.freeze([
   ["advanced.videoRescaleScale", L_SETTINGS],
   ["advanced.videoConditioningStrength", L_SETTINGS],
   ["advanced.bridgeRightVideoConditioningStrength", L_SETTINGS],
+  // SW-6060: the MiniMax-H3 continuation guide.
+  ["advanced.motionAnchorFrames", L_SETTINGS],
+  ["advanced.trimOverlap", L_SETTINGS],
+  ["refMods[].artifactSha256", L_REF_MODS],
+  ["refMods[].strength", L_REF_MODS],
+  ["refMods[].options", L_REF_MODS],
+  ["refModComposition", L_REF_MODS],
   ["omitted", L_OMITTED],
 ]);
 

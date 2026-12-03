@@ -148,6 +148,23 @@ impl ApiClient {
         Ok(response.json::<Value>().await?)
     }
 
+    /// PATCH a JSON `body` to `path` and decode the JSON response.
+    pub async fn patch_json(&self, path: &str, body: &Value) -> Result<Value, ApiClientError> {
+        let request = self
+            .client
+            .patch(format!("{}{}", self.base_url, path))
+            .json(body);
+        let response = self.send_checked(request).await?;
+        Ok(response.json::<Value>().await?)
+    }
+
+    /// DELETE `path`; a 2xx (typically `204 No Content`) is success.
+    pub async fn delete(&self, path: &str) -> Result<(), ApiClientError> {
+        let request = self.client.delete(format!("{}{}", self.base_url, path));
+        self.send_checked(request).await?;
+        Ok(())
+    }
+
     /// GET raw bytes from `path` without ever buffering more than `max_bytes`.
     /// `None` means the body exceeded the cap, whether declared by Content-Length or discovered
     /// while streaming. The response is dropped immediately in either case, aborting the download.

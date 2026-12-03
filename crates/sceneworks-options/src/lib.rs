@@ -309,6 +309,7 @@ pub mod validate;
 
 pub mod contracts;
 pub mod generation_contracts;
+pub mod h3_composition;
 pub mod h3_keyframes;
 pub mod ids;
 pub mod image_limits;
@@ -316,6 +317,7 @@ pub mod image_restoration;
 pub mod image_sampling_controls;
 pub mod limits;
 pub mod payload_util;
+pub mod ref_mods;
 pub mod request_validation;
 pub mod sensenova_validation;
 pub mod source_precision;

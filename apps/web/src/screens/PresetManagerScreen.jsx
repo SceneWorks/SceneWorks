@@ -46,6 +46,7 @@ const WORKFLOW_SEGMENTS = [
   { key: "text_to_video", label: "Text → Video", workflow: "text_to_video", mode: "text_to_video", type: "video" },
   { key: "image_to_video", label: "Image → Video", workflow: "image_to_video", mode: "image_to_video", type: "video" },
   { key: "first_last_frame", label: "First–Last Frame", workflow: "first_last_frame", mode: "first_last_frame", type: "video" },
+  { key: "reference_to_video", label: "Reference → Video", workflow: "reference_to_video", mode: "reference_to_video", type: "video" },
 ];
 
 // Short mono flags for the model helper line, in the order a reader scans them.
@@ -56,6 +57,7 @@ const CAPABILITY_FLAGS = [
   ["text_to_video", "txt2vid"],
   ["image_to_video", "img2vid"],
   ["first_last_frame", "first-last"],
+  ["reference_to_video", "ref2vid"],
 ];
 
 // Fallbacks for a model that declares no `limits.resolutions` / `.durations` / `.fps`

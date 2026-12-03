@@ -12,8 +12,8 @@ thread_local! {
 /// The typed process fault this process has latched, if any: the first one classified on this
 /// thread, else the process-wide quarantine's. A multi-item driver checks it before starting the
 /// next item, so a fault a callee swallowed (or one latched on another thread) never lets more
-/// GPU work start (SW-7171). Its callers are the native-lane image drivers.
-#[cfg(native_lane)]
+/// GPU work start (SW-7171). Its callers are the native-lane image drivers and the RefMod batch's
+/// extraction loop (SW-6062), which runs on every lane.
 pub(crate) fn latched_process_fault() -> Option<String> {
     if let Some(detail) = OWNER_FAULT_DETAIL.with(|detail| detail.borrow().clone()) {
         return Some(detail);
@@ -102,7 +102,11 @@ fn mark_owner_process_poisoned() {
 /// poisoned device. Latched here, the quarantine stands regardless of any consumer, and the idle
 /// worker loop adopts and recycles it. `observe_process_fault` keeps the first detail, so the cache
 /// boundary and `handle_job_failure` observing the same fault again are no-ops.
-fn latch_process_fault(detail: &str) {
+///
+/// A consumer that had to abandon a blocking device task past its cancel grace latches through
+/// here too (SW-6062): the task may still be running on the device, so the worker must not claim
+/// another GPU job alongside it.
+pub(crate) fn latch_process_fault(detail: &str) {
     #[cfg(not(test))]
     crate::mlx_worker_recovery::global().observe_process_fault(detail);
     // Tests never quarantine the shared test binary's production singleton; they read the latch.

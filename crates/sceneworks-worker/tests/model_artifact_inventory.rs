@@ -53,6 +53,14 @@ pub const PRODUCTION_MODEL_CONSUMERS: &[ModelConsumerInventoryEntry] = &[
             entrypoint: TypedResolverEntrypoint::ManagedModelPath,
         },
     },
+    // SW-6056: RefMod creation resolves the H3 video VAE co-requisite at its pinned revision.
+    ModelConsumerInventoryEntry {
+        source_files: &["crates/sceneworks-worker/src/refmod_jobs.rs"],
+        categories: &[Category::Video, Category::CoRequisite],
+        resolution: Resolution::SharedContract {
+            entrypoint: TypedResolverEntrypoint::PinnedComponent,
+        },
+    },
     ModelConsumerInventoryEntry {
         source_files: &["crates/sceneworks-worker/src/portable_aux_sources.rs"],
         categories: &[

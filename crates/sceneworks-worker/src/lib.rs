@@ -661,9 +661,29 @@ mod face_likeness;
 mod face_likeness_compare_jobs;
 mod image_ai_analysis;
 use face_likeness_compare_jobs::*;
+// SW-6056 — MiniMax-H3 RefMod creation (`ref_mod_create`): fingerprint ordered project images,
+// extract through the linked RefMod engine and publish the artifact atomically.
+mod refmod_jobs;
+use refmod_jobs::run_ref_mod_create_job;
+// SW-6061 — batch RefMod creation (`ref_mod_batch_create`): one RefMod per training dataset, with
+// per-item outcomes, recovery of finished items on retry and one extractor for compatible items.
+mod refmod_batch_jobs;
+use refmod_batch_jobs::run_ref_mod_batch_job;
+// SW-6058 — portable RefMod download import (`ref_mod_import`): fetch explicit HF files or a URL,
+// validate each with the inference reader and publish it into the job's library.
+mod refmod_import_jobs;
+use refmod_import_jobs::run_ref_mod_import_job;
+// SW-6057 — decode RefMod sources (stills, GIF frames, ffmpeg video frames) and masks to the
+// planned frames and sizes before extraction.
+mod refmod_media;
+// SW-6056 B2: the worker's RefMod engine — the shared inference validator plus the VAE-only
+// extractor provider loaded from this lane's catalog. Its pure helpers compile everywhere; only the
+// extraction and admission need a tensor backend.
 #[cfg(any(test, native_lane))]
 mod prompt_content_guard;
 mod prompt_refine_jobs;
+#[cfg_attr(not(native_lane), allow(dead_code))]
+mod refmod_engine;
 use prompt_refine_jobs::*;
 // SW-7082 — the dataset prompt-batch describe job: a vision-language describer over a training
 // dataset's images, seven description fields + pixel size per image, for Training Studio's prompt batch.
@@ -1220,7 +1240,54 @@ fn latch_shutdown(latch: &tokio::sync::watch::Sender<bool>) {
 /// its whole shutdown grace for loops that were never told to stop. The embedding process calls
 /// this the moment its own shutdown begins. Idempotent.
 pub fn request_shutdown() {
-    latch_shutdown(shutdown_latch());
+    record_shutdown_source(shutdown_latch(), ShutdownSource::InProcessRequest);
+}
+
+/// What asked this process's worker loops to stop. Logged once, at info level, before the loops
+/// wind down and send their `offline` heartbeat — a worker that stopped on, say, an unexpected
+/// stdin EOF used to exit 0 with no line saying why.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum ShutdownSource {
+    /// Ctrl-C (SIGINT on unix, the console control handler on Windows).
+    CtrlC,
+    /// SIGTERM (unix).
+    #[cfg_attr(not(unix), allow(dead_code))]
+    Terminate,
+    /// A supervised Windows child's stdin reached EOF: its parent closed (or never held) the pipe.
+    #[cfg_attr(unix, allow(dead_code))]
+    ParentStdinClosed,
+    /// The embedding process called [`request_shutdown`].
+    InProcessRequest,
+}
+
+impl ShutdownSource {
+    fn as_str(self) -> &'static str {
+        match self {
+            Self::CtrlC => "ctrl_c",
+            Self::Terminate => "sigterm",
+            Self::ParentStdinClosed => "parent_stdin_closed",
+            Self::InProcessRequest => "in_process_request",
+        }
+    }
+}
+
+/// Latch shutdown on behalf of `source`, logging the source the first time the latch is set.
+/// Returns whether this call was the one that latched it.
+fn record_shutdown_source(
+    latch: &tokio::sync::watch::Sender<bool>,
+    source: ShutdownSource,
+) -> bool {
+    let first = !*latch.borrow();
+    if first {
+        tracing::info!(
+            event = "worker_shutdown_requested",
+            source = source.as_str(),
+            "SceneWorks worker: shutdown requested ({}); stopping worker loops",
+            source.as_str()
+        );
+    }
+    latch_shutdown(latch);
+    first
 }
 
 /// Whether [`request_shutdown`] (or a process shutdown signal) has latched shutdown.
@@ -1233,8 +1300,8 @@ async fn shutdown_signal() {
     WATCHER.get_or_init(|| {
         let latch = shutdown_latch().clone();
         crate::load_progress::spawn(async move {
-            wait_for_process_shutdown_source().await;
-            latch_shutdown(&latch);
+            let source = wait_for_process_shutdown_source().await;
+            record_shutdown_source(&latch, source);
         });
     });
     let mut receiver = shutdown_latch().subscribe();
@@ -1252,18 +1319,19 @@ async fn wait_for_shutdown_latch(receiver: &mut tokio::sync::watch::Receiver<boo
     }
 }
 
-async fn wait_for_process_shutdown_source() {
+async fn wait_for_process_shutdown_source() -> ShutdownSource {
     #[cfg(unix)]
     {
         match tokio::signal::unix::signal(tokio::signal::unix::SignalKind::terminate()) {
             Ok(mut term) => {
                 tokio::select! {
-                    _ = tokio::signal::ctrl_c() => {}
-                    _ = term.recv() => {}
+                    _ = tokio::signal::ctrl_c() => ShutdownSource::CtrlC,
+                    _ = term.recv() => ShutdownSource::Terminate,
                 }
             }
             Err(_) => {
                 let _ = tokio::signal::ctrl_c().await;
+                ShutdownSource::CtrlC
             }
         }
     }
@@ -1280,11 +1348,12 @@ async fn wait_for_process_shutdown_source() {
         // workers via the `SCENEWORKS_WORKER_CHILD` marker the supervisor sets.
         if sceneworks_core::env_util::env_flag("SCENEWORKS_WORKER_CHILD", false) {
             tokio::select! {
-                _ = tokio::signal::ctrl_c() => {}
-                _ = wait_for_parent_stdin_close() => {}
+                _ = tokio::signal::ctrl_c() => ShutdownSource::CtrlC,
+                _ = wait_for_parent_stdin_close() => ShutdownSource::ParentStdinClosed,
             }
         } else {
             let _ = tokio::signal::ctrl_c().await;
+            ShutdownSource::CtrlC
         }
     }
 }

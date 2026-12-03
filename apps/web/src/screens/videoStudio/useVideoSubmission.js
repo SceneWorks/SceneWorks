@@ -44,6 +44,13 @@ export function useVideoSubmission({
   bridgeRightClipAssetId,
   outgoingReferenceAssetIds,
   outgoingReferenceAudioAssetIds,
+  outgoingRefModIds = [],
+  outgoingRefModComposition = null,
+  // SW-6060: optional keyframes beside references on the MiniMax-H3 reference entry, an optional
+  // end frame and the guide settings for a MiniMax-H3 continuation.
+  h3Keyframes = false,
+  h3Continuing = false,
+  h3ContinuationAdvanced = null,
   referenceClipAssetId,
   personTrackId,
   replacementMode,
@@ -150,7 +157,7 @@ export function useVideoSubmission({
       // image-to-video request, and withholding the first frame would leave it with no source
       // at all — which the API refuses ("Image to Video requires a source image"), while the
       // studio's own input check still saw the raw id and left Render enabled.
-      sourceAssetId: ["image_to_video", "first_last_frame"].includes(mode)
+      sourceAssetId: ["image_to_video", "first_last_frame"].includes(mode) || h3Keyframes
         ? (importedLastOnly && mode === "image_to_video" && sourceAssetOrigin === "ambient" && lastFrameAssetId
           ? null
           : (sourceAssetId || null))
@@ -161,7 +168,10 @@ export function useVideoSubmission({
       fitMode: ["image_to_video", "first_last_frame"].includes(mode)
         ? effectiveFitMode(fitMode, false)
         : undefined,
-      lastFrameAssetId: mode === "first_last_frame" || (acceptsLastOnly && mode === "image_to_video") ? lastFrameAssetId || null : null,
+      lastFrameAssetId:
+        mode === "first_last_frame" || (acceptsLastOnly && mode === "image_to_video") || h3Keyframes || h3Continuing
+          ? lastFrameAssetId || null
+          : null,
       sourceClipAssetId: [
         "extend_clip",
         "replace_person",
@@ -188,6 +198,11 @@ export function useVideoSubmission({
       // takes none refuses a non-empty list at enqueue. Sending the raw state meant a selection
       // made on Ref2VA rode into a job for a model with no audio cap once the picker unmounted.
       referenceAudioAssetIds: outgoingReferenceAudioAssetIds,
+      // Saved MiniMax-H3 RefMods (SW-6056), gated like the audio above on the model's declared
+      // `limits.maxRefMods`; the API checks each id against the catalog and validates its file.
+      refModIds: outgoingRefModIds,
+      // SW-6059: the request-level RefMod composition, only when it is not the identity.
+      ...(outgoingRefModComposition ? { refModComposition: outgoingRefModComposition } : {}),
       // Bernini ads2v reference video (sc-5425).
       referenceClipAssetId: mode === "ads2v" ? referenceClipAssetId || null : null,
       personTrackId: mode === "replace_person" ? personTrackId || null : null,
@@ -203,6 +218,13 @@ export function useVideoSubmission({
         // Keep the portable Veda object visible to workflow-share coverage. The helper call hid
         // its emitted key from the source scanner; this is the same enabled-only wire shape.
         ...(veda?.enabled ? { veda } : {}),
+        // SW-6060: the MiniMax-H3 continuation guide (`motionAnchorFrames`, `trimOverlap`).
+        ...(h3ContinuationAdvanced
+          ? {
+              motionAnchorFrames: h3ContinuationAdvanced.motionAnchorFrames,
+              trimOverlap: h3ContinuationAdvanced.trimOverlap,
+            }
+          : {}),
         resolution,
         durationHint,
         motion,

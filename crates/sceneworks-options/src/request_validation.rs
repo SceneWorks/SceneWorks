@@ -576,6 +576,38 @@ pub fn validate(
                         entry,
                     ),
                 )?;
+                check(
+                    "refModIds",
+                    crate::ref_mods::ref_mod_limit_error(model, request.ref_mod_ids.len(), entry),
+                )?;
+                check(
+                    crate::ref_mods::REF_MOD_COMPOSITION_FIELD,
+                    crate::ref_mods::ref_mod_composition_limit_error(
+                        model,
+                        request.ref_mod_composition.as_ref(),
+                        entry,
+                    ),
+                )?;
+                // SW-6060: the MiniMax-H3 composition rule (keyframes, continuation guide, native
+                // references, RefMods) on the entry's own checkpoint, at the frame count this
+                // request renders — the same rule the claim predicates, MCP and worker run.
+                if crate::h3_composition::is_minimax_h3_catalog_model(model) {
+                    let mut composed = payload.clone();
+                    composed.insert("model".into(), json!(model));
+                    composed.insert("mode".into(), json!(request.mode));
+                    let frames = crate::h3_composition::minimax_h3_frames_for_duration(
+                        crate::video_request::resolve_duration(payload.get("duration"), entry),
+                    );
+                    check(
+                        "mode",
+                        crate::h3_composition::minimax_h3_composition_error(
+                            &crate::h3_composition::MinimaxH3Composition::from_payload(
+                                &composed,
+                                Some(frames),
+                            ),
+                        ),
+                    )?;
+                }
                 let mut canonical = payload.clone();
                 canonical.insert("model".into(), json!(request.model));
                 canonical.insert("mode".into(), json!(request.mode));

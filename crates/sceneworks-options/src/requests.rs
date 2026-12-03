@@ -1644,6 +1644,39 @@ pub(crate) const SPECS: &[OptionSpec] = &[
     ])
     .applies(Predicate::Modality("video"))
     .ui("Reference audio asset ids", "list"),
+    // crates/sceneworks-options/src/generation_contracts.rs VideoJobRequest::ref_mod_ids (SW-6056)
+    OptionSpec::new(
+        "video.refModIds",
+        "video",
+        "refModIds",
+        Shape::List("RefMod selection { id, strength }"),
+        DefaultRule::Literal("[]"),
+        IntentClass::WhatToMake,
+        "Conditioning::RefModLatent",
+    )
+    .limits(&[
+        "crates/sceneworks-options/src/ref_mods.rs: unique nonblank ids (payload-sanity ceiling 64); strength 0..=1 (default 1.0)",
+        "crates/sceneworks-options/src/ref_mods.rs: limits.maxRefMods (default 0); apps/rust-api/src/refmods.rs: catalog id + artifact validation",
+    ])
+    .applies(Predicate::Modality("video"))
+    .ui("RefMods", "list"),
+    // crates/sceneworks-options/src/generation_contracts.rs VideoJobRequest::ref_mod_composition
+    // (SW-6059)
+    OptionSpec::new(
+        "video.refModComposition",
+        "video",
+        "refModComposition",
+        Shape::Object("RefModComposition { retention, axes, scrambleSeed, stepCurve }"),
+        DefaultRule::Absent,
+        IntentClass::WhatToMake,
+        "H3Extension::refmods",
+    )
+    .limits(&[
+        "crates/sceneworks-options/src/ref_mods.rs: an object; limits.maxRefMods > 0 (H3 video entries only)",
+        "crates/sceneworks-core/src/refmod/compose.rs: the engine RefModComposition type and resolver (retention 0..=1 or a preset name, <= 16 unique axes in -1..=1, scrambleSeed -1..=2147483647, stepCurve envelope)",
+    ])
+    .applies(Predicate::Modality("video"))
+    .ui("RefMod composition", "object"),
     // apps/rust-api/src/dto.rs:1260
     OptionSpec::new(
         "video.requestedGpu",

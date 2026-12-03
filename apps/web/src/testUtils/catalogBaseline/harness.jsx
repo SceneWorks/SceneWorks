@@ -130,7 +130,15 @@ async function settleServerFeedback() {
     await import("../../portableValidation.js");
     await import("../../portableValidationServer.js");
   });
+  for (let tick = 0; tick < SETTLE_TICKS; tick += 1) {
+    await act(async () => {
+      await new Promise((resolve) => setTimeout(resolve, 0));
+    });
+  }
 }
+// Each tick drains the microtask queue and one macrotask turn inside act; the validation chain
+// (debounce-free hook → two dynamic imports → fixture server → setState) settles within these.
+const SETTLE_TICKS = 3;
 export function submissionButton(container, studio) {
   return [...container.querySelectorAll("button")].filter((node) => !node.closest("[hidden]"))
     .find((node) => {

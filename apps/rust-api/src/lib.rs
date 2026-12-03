@@ -280,6 +280,18 @@ use models::{
     retain_downloads_for_os,
 };
 mod control_overlays;
+// MiniMax-H3 RefMods (SW-6056): own catalog, `ref_mod_create` job route and completion registrar.
+mod refmods;
+use refmods::{
+    create_ref_mod_batch_job, create_ref_mod_job, create_ref_mod_preset, delete_ref_mod,
+    delete_ref_mod_preset, export_ref_mod, get_ref_mod, get_ref_mod_preset, import_ref_mods,
+    inspect_ref_mod, list_ref_mod_presets, list_ref_mods, preview_ref_mod, preview_ref_mod_batch,
+    ref_mod_options, relink_ref_mod, update_ref_mod, update_ref_mod_preset,
+    MAX_REFMOD_IMPORT_BODY_BYTES,
+};
+// MiniMax-H3 RefMod composition (SW-6059): draft resolution and portable curve presets.
+mod refmod_composition;
+use refmod_composition::{compose_ref_mods, export_ref_mod_curve, import_ref_mod_curve};
 mod external_base_models;
 mod external_loras;
 use control_overlays::list_control_overlays;

@@ -39,7 +39,7 @@ use sceneworks_core::workflow_png::{
 };
 use sceneworks_core::workflow_share::{
     build_workflow_share, is_path_shaped, parse_workflow_share, AdvancedDisposition, AdvancedShape,
-    WorkflowInput, WorkflowLora, WorkflowProducer, WorkflowShare, WorkflowUpscale,
+    WorkflowInput, WorkflowLora, WorkflowProducer, WorkflowRefMod, WorkflowShare, WorkflowUpscale,
     ADVANCED_KEY_RULES, INPUT_KINDS, INPUT_KIND_SOURCE, OMITTED_FIELDS, OMITTED_LORAS, POSE_FIELDS,
     PRODUCER_NAME, PRODUCER_URL, WORKFLOW_KINDS, WORKFLOW_KIND_IMAGE, WORKFLOW_SHARE_MARKER_KEY,
     WORKFLOW_SHARE_MAX_BYTES, WORKFLOW_SHARE_SCHEMA_VERSION,
@@ -371,6 +371,13 @@ fn fully_populated_envelope() -> WorkflowShare {
         // widest thing too. They carry the three keys the sc-15957 `parameters` trailer reads —
         // `steps`, `sampler` and `guidanceScale` — so the tests that render this fixture measure a
         // full settings line rather than a partial one.
+        // SW-6059: the video lane's RefMods, by content identity.
+        ref_mods: vec![WorkflowRefMod {
+            artifact_sha256: Some("ab".repeat(32)),
+            strength: 0.5,
+            options: Some(json!({ "copies": 2 })),
+        }],
+        ref_mod_composition: Some(json!({ "retention": 0.7 })),
         advanced: json!({ "steps": 8, "sampler": "euler", "guidanceScale": 3.5 })
             .as_object()
             .cloned()
@@ -390,7 +397,12 @@ fn field_paths(value: &Value, prefix: &str, out: &mut BTreeSet<String>) {
                 } else {
                     format!("{prefix}.{key}")
                 };
-                if path == "advanced" || path == "omitted" {
+                // The RefMod options and composition are the engine's own types, documented as
+                // one field each (SW-6059), like `advanced`.
+                if matches!(
+                    path.as_str(),
+                    "advanced" | "omitted" | "refMods[].options" | "refModComposition"
+                ) {
                     out.insert(path);
                     continue;
                 }

@@ -1403,6 +1403,13 @@
                 "x-sceneworks-readers": [{ "path": "crates/sceneworks-options/src/video_request.rs", "anchor": "pub fn reference_caps(" }, { "path": "apps/rust-api/src/generation.rs", "anchor": "if let Some(message) = reference_limit_error(" }, { "path": "crates/sceneworks-worker/src/video_jobs/mod.rs", "anchor": "if let Some(message) = reference_limit_error(" }],
                 "description": "Maximum AUDIO references (`referenceAudioAssetIds`, sc-17160) this model conditions on. ABSENT MEANS 0 — unlike the two caps above, the default is a refusal, because the payload field is newer than every shipped video family and an engine handed conditioning it cannot consume renders unconditioned, which is invisible in the output. A model must declare that it takes audio references before one can reach it. No builtin model needs it yet; sc-17158 is the first."
               },
+              "maxRefMods": {
+                "type": "integer", "minimum": 0,
+                "x-sceneworks-contract": "binding",
+                "x-sceneworks-allow-undeclared": true,
+                "x-sceneworks-readers": [{ "path": "crates/sceneworks-options/src/ref_mods.rs", "anchor": "pub fn max_ref_mods(" }, { "path": "crates/sceneworks-options/src/request_validation.rs", "anchor": "crate::ref_mods::ref_mod_limit_error(" }, { "path": "apps/web/src/videoModelLimits.js", "anchor": "maxRefMods" }],
+                "description": "Maximum saved MiniMax-H3 RefMods (`refModIds`, SW-6056) this model conditions on. ABSENT MEANS 0: a RefMod is Ref2VA reference conditioning, so only a model that declares it may receive one; every other model refuses `refModIds` at submission. RefMods are stored latents and do not count toward `maxCombinedReferenceAssets`."
+              },
               "maxCombinedReferenceAssets": {
                 "type": "integer", "minimum": 0,
                 "x-sceneworks-contract": "binding",

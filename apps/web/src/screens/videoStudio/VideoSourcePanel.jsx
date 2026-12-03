@@ -3,6 +3,7 @@ import React from "react";
 import { AssetPickerField, ImageEditSourcePickerField, VideoSourcePickerField } from "../../components/AssetPicker.jsx";
 import { FitModeControl, effectiveFitMode } from "../../components/FitModeControl.jsx";
 import { ReplacePersonPanel } from "../ReplacePersonPanel.jsx";
+import { RefModPicker } from "../../components/RefModPicker.jsx";
 
 export function VideoSourcePanel({
   mode,
@@ -37,6 +38,20 @@ export function VideoSourcePanel({
   audioAssets,
   setReferenceAudioAssetIds,
   referenceAudioAssetIds,
+  showRefMods = false,
+  refModSelections = [],
+  refModCatalog,
+  setRefModSelections,
+  // SW-6059: the RefMod composition controls, rendered under the picker.
+  refModComposer = null,
+  // SW-6060: MiniMax-H3 compositions. `h3Keyframes` offers optional first/last keyframes beside
+  // references on the reference entry, `h3EndFrame` an optional end frame for a continuation,
+  // `showReferenceImages` the reference-image picker outside Reference to Video (a continuation
+  // with references), and `h3Continuation` the guide length / overlap trim controls.
+  h3Keyframes = false,
+  h3EndFrame = false,
+  showReferenceImages = false,
+  h3Continuation = null,
   scail2MultiReferenceEnabled,
   scail2ReferenceOverflow,
   createPersonDetectionJob,
@@ -62,17 +77,18 @@ export function VideoSourcePanel({
 }) {
   return (
 <>
-{mode !== "text_to_video" ? (
+{mode !== "text_to_video" || showRefMods ? (
           // The current mode's inputs on the shared studio grid (studio layout simplification).
           // Which pickers show, and what each one writes, is unchanged.
           <div className="studio-grid video-inputs">
             <span className="eyebrow span-full video-inputs-eyebrow">Inputs</span>
-            {mode === "image_to_video" || mode === "first_last_frame" ? (
+            {mode === "image_to_video" || mode === "first_last_frame" || h3Keyframes ? (
               <ImageEditSourcePickerField
                 assets={imageAssets}
                 buttonLabel="Select image"
                 characters={characters}
-                emptyLabel="No first frame selected"
+                clearable={h3Keyframes}
+                emptyLabel={h3Keyframes ? "No first frame (optional)" : "No first frame selected"}
                 eyebrow="Video Studio"
                 importAsset={importAsset}
                 label="First frame"
@@ -86,12 +102,13 @@ export function VideoSourcePanel({
               />
             ) : null}
 
-            {mode === "first_last_frame" || (acceptsLastOnly && mode === "image_to_video") ? (
+            {mode === "first_last_frame" || (acceptsLastOnly && mode === "image_to_video") || h3Keyframes || h3EndFrame ? (
               <ImageEditSourcePickerField
                 assets={imageAssets}
                 buttonLabel="Select image"
                 characters={characters}
-                emptyLabel="No last frame selected"
+                clearable={h3Keyframes || h3EndFrame}
+                emptyLabel={h3Keyframes || h3EndFrame ? "No last frame (optional)" : "No last frame selected"}
                 eyebrow="Video Studio"
                 importAsset={importAsset}
                 label="Last frame"
@@ -129,11 +146,42 @@ export function VideoSourcePanel({
                 characters={characters}
                 emptyLabel="No source clip selected"
                 importAsset={importAsset}
-                label="Source clip"
+                label={h3Continuation ? "Clip to continue" : "Source clip"}
                 onChange={setSourceClipAssetId}
                 projectId={activeProject?.id}
                 value={sourceClipAssetId}
               />
+            ) : null}
+
+            {/* SW-6060: a MiniMax-H3 continuation guides the new clip with the source clip's last
+                frames and their soundtrack, and by default trims that overlap from the output so
+                the result follows the source without a repeat. */}
+            {h3Continuation ? (
+              <div className="studio-field span-2 video-checkline-field">
+                <label>
+                  Motion context
+                  <select
+                    aria-label="Motion context frames"
+                    value={String(h3Continuation.anchorFrames)}
+                    onChange={(event) => h3Continuation.setAnchorFrames(Number(event.target.value))}
+                  >
+                    {h3Continuation.options.map((frames) => (
+                      <option key={frames} value={String(frames)}>
+                        {frames === 1 ? "1 frame" : `${frames} frames (${(frames / 24).toFixed(2)}s)`}
+                      </option>
+                    ))}
+                  </select>
+                </label>
+                <label className="checkline">
+                  <input
+                    checked={h3Continuation.trimOverlap}
+                    onChange={(event) => h3Continuation.setTrimOverlap(event.target.checked)}
+                    type="checkbox"
+                  />
+                  Trim the overlap from the result (video and audio)
+                </label>
+                {h3Continuation.notice ? <p className="field-hint">{h3Continuation.notice}</p> : null}
+              </div>
             ) : null}
 
             {mode === "video_bridge" ? (
@@ -207,7 +255,7 @@ export function VideoSourcePanel({
               />
             ) : null}
 
-            {["reference_to_video", "reference_video_to_video", "ads2v"].includes(mode) ? (
+            {["reference_to_video", "reference_video_to_video", "ads2v"].includes(mode) || showReferenceImages ? (
               <ImageEditSourcePickerField
                 assets={imageAssets}
                 buttonLabel="Select images"
@@ -269,6 +317,18 @@ export function VideoSourcePanel({
                 values={referenceAudioAssetIds}
               />
             ) : null}
+
+            {/* Saved RefMods (SW-6056): their own catalog and picker, never the LoRA picker. Gated on
+                the model's declared `limits.maxRefMods` — both MiniMax-H3 entries (SW-6060). */}
+            {showRefMods ? (
+              <RefModPicker
+                cap={refCaps.refMods}
+                catalog={refModCatalog}
+                onChange={setRefModSelections}
+                selections={refModSelections}
+              />
+            ) : null}
+            {showRefMods ? refModComposer : null}
 
             {mode === "animate_character" ? (
               <>

@@ -1339,6 +1339,9 @@ pub(crate) fn worker_capabilities_with_utility(
             WorkerCapability::ModelImport,
             WorkerCapability::ModelConvert,
             WorkerCapability::LoraImport,
+            // SW-6058: portable RefMod download import — fetch, validate with the inference
+            // reader and publish; no model loads, so it runs on the CPU utility lane.
+            WorkerCapability::RefModImport,
             // Explicit built-in LoRA download (sc-5944): fetches the catalog LoRA's HF
             // repo/file into the shared HF cache, same as model_download.
             WorkerCapability::LoraDownload,

@@ -38,7 +38,7 @@ use rmcp::{
     service::{RequestContext, RoleServer},
     tool, tool_handler, tool_router, ErrorData, Peer, ServerHandler,
 };
-use sceneworks_core::video_request::{classify_reference_set, ReferenceSetVerdict};
+use sceneworks_core::video_request::{classify_reference_set_with_ref_mods, ReferenceSetVerdict};
 use serde_json::{json, Map, Value};
 
 use crate::api_client::{ApiClient, ApiClientError};
@@ -253,6 +253,237 @@ impl SceneWorksMcp {
         self.allowed_hosts = allowed_hosts;
         self
     }
+}
+
+/// One RefMod selection on a video submission (SW-6056, SW-6059).
+#[derive(Debug, Clone, serde::Deserialize, schemars::JsonSchema)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub struct RefModSelectionArg {
+    #[schemars(description = "RefMod id from list_ref_mods.")]
+    pub id: String,
+    #[schemars(description = "0..1, default 1.0; 0 removes this RefMod's contribution.")]
+    pub strength: Option<f64>,
+    /// SW-6059: the engine's per-RefMod options object, passed to the API unchanged (it is typed
+    /// and validated there by the engine's own `RefModEntryOptions`).
+    #[schemars(
+        description = "Optional per-RefMod composition: {\"copies\": 1..10 (each copy repeats the RefMod's full token count), \"axis\": {\"axis\": axis id from refModComposition.axes, \"side\": \"a\" (selected by a negative axis value) or \"b\" (positive)}, \"frameCurve\": reference-frame curve over a video RefMod's latent frames — {\"type\":\"envelope\",\"direction\": constant|concept_at_start|concept_at_middle|concept_at_end|concept_at_ends, \"shape\": linear|ease|sigmoid|tanh|quadratic|cubic|exponential|stair|elastic|bump|dip, \"value\": 0..1} or {\"type\":\"controlPoints\",\"points\":[[x,y],...]} or {\"type\":\"perFrame\",\"values\":[one per latent frame]}}. Omit for one copy, no axis and a flat curve."
+    )]
+    pub options: Option<Map<String, Value>>,
+    /// SW-6059: pin the exact RefMod file (from a saved request's record).
+    #[schemars(
+        description = "Optional SHA-256 of the RefMod file to render (artifactSha256 from list_ref_mods or a previous job). The job is refused if the RefMod's file no longer matches; omit to use its current file (the API records the pin on the job)."
+    )]
+    pub artifact_sha256: Option<String>,
+}
+
+impl RefModSelectionArg {
+    /// The shared typed selection this argument names (an omitted strength is the API's default).
+    fn selection(&self) -> sceneworks_core::refmod::RefModSelection {
+        sceneworks_core::refmod::RefModSelection {
+            id: self.id.clone(),
+            strength: self
+                .strength
+                .unwrap_or(sceneworks_core::refmod::DEFAULT_REF_MOD_STRENGTH),
+            options: self.options.clone(),
+            artifact_sha256: self.artifact_sha256.clone(),
+        }
+    }
+}
+
+/// `create_ref_mod` / `preview_ref_mod` arguments (SW-6056, SW-6057): the API's creation request.
+#[derive(Debug, serde::Deserialize, schemars::JsonSchema)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub struct CreateRefModArgs {
+    #[schemars(description = "Project id (from list_projects) that owns the sources.")]
+    pub project_id: String,
+    #[schemars(
+        description = "Ordered sources (1 to 256); order is the RefMod's latent frame order. Each is {\"kind\":\"asset\",\"assetId\"} (a still, video or GIF from the project library), {\"kind\":\"dataset\",\"datasetId\"} (every item of a training dataset, in dataset order) or {\"kind\":\"folder\",\"path\"} (a project folder under assets/ or training/datasets/, expanded like upstream's folder loader: images by name, then videos, up to load.maxItems)."
+    )]
+    pub inputs: Vec<Value>,
+    #[schemars(
+        description = "Optional subject mask: {\"kind\":\"broadcast\",\"assetId\"} (one image for every source) or {\"kind\":\"perSource\",\"assetIds\":[...]} (one image per readable source, in order) or {\"kind\":\"datasetSubjectMasks\"} (each dataset item uses its subject mask from the dataset editor; a source without one is extracted unmasked and the preview lists it in maskWarnings; refused if no source has a mask). White keeps, black suppresses toward a blurred copy; backgroundRetention sets how much is kept outside."
+    )]
+    pub mask: Option<Value>,
+    #[schemars(
+        description = "Optional load caps: {maxItems (folder, 1-256, default 32), maxFrames (per video/GIF, 2-4800, default 240), maxEdge (video/GIF/folder files, 256-4096 step 64, default 1024), gifFrames: \"first\" (default, a GIF is a still) | \"all\" (a GIF is a video)}."
+    )]
+    pub load: Option<Value>,
+    #[schemars(description = "RefMod name (required to create; optional to preview).")]
+    pub name: Option<String>,
+    #[schemars(
+        description = "Library the created RefMod is saved to: \"global\" (default, every project) or \"project\" (this project only)."
+    )]
+    pub scope: Option<String>,
+    #[schemars(
+        description = "The extraction recipe; every omitted field takes the identity preset (mode encode, conceptType identity, shortEdge 1024, maxTokens 8192). Fields: description, conceptType (an id from ref_mod_options concepts), tags, mode (encode|training; training with refineSteps 0 = pooled, >0 = refined), shortEdge (256-2048 step 64), canvas ({\"kind\":\"firstSource\"}|{\"kind\":\"fixed\",\"width\",\"height\"}, encode only), crop (center|stretch), poolH/poolW (2-64 even), latentFrames (1-16), frameSnap (causal4k1|none|clip17k5), refineSteps (0-2000), refineLr (0-1], multiplier (1-10), maxTokens (0 = off, up to 65536), dedupThreshold (0-1), backgroundRetention (0-1). Unknown fields are refused; ref_mod_options lists every bound, and list_ref_mod_presets gives complete recipes."
+    )]
+    pub recipe: Option<Value>,
+}
+
+/// One dataset of a RefMod batch (SW-6061).
+#[derive(Debug, serde::Deserialize, schemars::JsonSchema)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub struct RefModBatchItemArg {
+    #[schemars(
+        description = "Training dataset id (from the project's training datasets); each dataset makes one RefMod."
+    )]
+    pub dataset_id: String,
+    #[schemars(description = "RefMod name for this dataset; the dataset's name when omitted.")]
+    pub name: Option<String>,
+}
+
+/// `create_ref_mod_batch` / `preview_ref_mod_batch` arguments (SW-6061): the API's batch request.
+#[derive(Debug, serde::Deserialize, schemars::JsonSchema)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub struct CreateRefModBatchArgs {
+    #[schemars(description = "Project id (from list_projects) that owns the datasets.")]
+    pub project_id: String,
+    #[schemars(
+        description = "Datasets to turn into RefMods (1 to 64, each at most once): [{datasetId, name?}]."
+    )]
+    pub items: Vec<RefModBatchItemArg>,
+    #[schemars(
+        description = "Optional subject mask shared by every item: {\"kind\":\"datasetSubjectMasks\"} (each dataset item's own subject mask) or {\"kind\":\"broadcast\",\"assetId\"}. perSource is refused (each dataset has its own sources)."
+    )]
+    pub mask: Option<Value>,
+    #[schemars(description = "Optional load caps shared by every item (as create_ref_mod).")]
+    pub load: Option<Value>,
+    #[schemars(
+        description = "The extraction recipe every item shares (as create_ref_mod; its name is ignored — each item is named by its own name or its dataset's)."
+    )]
+    pub recipe: Option<Value>,
+    #[schemars(
+        description = "Library the created RefMods are saved to: \"global\" (default) or \"project\"."
+    )]
+    pub scope: Option<String>,
+}
+
+/// One RefMod file to import or relink (SW-6058): a local path on the SceneWorks host, inline base64
+/// content, explicit files of a Hugging Face repo, or a URL. The API's
+/// `POST /api/v1/ref-mods/import` source shape.
+#[derive(Debug, Clone, serde::Deserialize, schemars::JsonSchema)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub struct RefModImportSourceArg {
+    #[schemars(
+        description = "Absolute path on the SceneWorks host to a RefMod .safetensors file or a folder of them, inside <data>/refmods or a configured external model root (e.g. ComfyUI/models/refmods). A legacy <stem>.json sidecar beside a file is read automatically."
+    )]
+    pub path: Option<String>,
+    #[schemars(description = "File name for contentBase64, e.g. adele_refmod.safetensors.")]
+    pub file_name: Option<String>,
+    #[schemars(description = "The .safetensors file, base64-encoded (at most 32 MiB decoded).")]
+    pub content_base64: Option<String>,
+    #[schemars(
+        description = "Optional legacy sidecar (<stem>.json holding refmod_meta), base64-encoded; used only when the file's header carries no refmod_meta."
+    )]
+    pub sidecar_base64: Option<String>,
+    #[schemars(
+        description = "Hugging Face repo (owner/name) to download RefMods from; requires files. Downloaded by a ref_mod_import job."
+    )]
+    pub repo: Option<String>,
+    #[schemars(description = "Repo branch, tag or commit (default main).")]
+    pub revision: Option<String>,
+    #[schemars(
+        description = "The repo's .safetensors RefMod files to import, listed explicitly (whole-repo downloads are refused; RefLoRA bundles in the same repo are ~150 MB and not RefMods). <stem>.json sidecars are fetched automatically."
+    )]
+    pub files: Option<Vec<String>>,
+    #[schemars(
+        description = "Public https URL of one RefMod .safetensors file (private/loopback hosts are refused). Downloaded by a ref_mod_import job."
+    )]
+    pub source_url: Option<String>,
+    #[schemars(
+        description = "Catalog name for a single file (default: the file's refmod_meta name). A name already in the library becomes \"name (2)\"."
+    )]
+    pub name: Option<String>,
+}
+
+/// `import_ref_mods` arguments (SW-6058).
+#[derive(Debug, serde::Deserialize, schemars::JsonSchema)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub struct ImportRefModsArgs {
+    #[schemars(description = "RefMod files to import (1 to 64 files in all).")]
+    pub sources: Vec<RefModImportSourceArg>,
+    #[schemars(
+        description = "Library to import into: \"global\" (default) or \"project\" (requires projectId)."
+    )]
+    pub scope: Option<String>,
+    #[schemars(description = "Project id for a project-scoped import.")]
+    pub project_id: Option<String>,
+    #[schemars(
+        description = "Acknowledge the licence of a gated repo or URL (required only for those, as for LoRA imports)."
+    )]
+    pub license_acknowledged: Option<bool>,
+}
+
+/// `list_ref_mods` arguments (SW-6058).
+#[derive(Debug, Default, serde::Deserialize, schemars::JsonSchema)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub struct ListRefModsArgs {
+    #[schemars(
+        description = "Project id whose RefMod library is searched together with the global one (omit for a global RefMod)."
+    )]
+    pub project_id: Option<String>,
+}
+
+/// One saved RefMod by id (SW-6058).
+#[derive(Debug, serde::Deserialize, schemars::JsonSchema)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub struct RefModIdArgs {
+    #[schemars(description = "RefMod id from list_ref_mods.")]
+    pub ref_mod_id: String,
+    #[schemars(
+        description = "Project id whose RefMod library is searched together with the global one (omit for a global RefMod)."
+    )]
+    pub project_id: Option<String>,
+}
+
+/// `export_ref_mod` arguments (SW-6058).
+#[derive(Debug, serde::Deserialize, schemars::JsonSchema)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub struct ExportRefModArgs {
+    #[schemars(description = "RefMod id from list_ref_mods.")]
+    pub ref_mod_id: String,
+    #[schemars(
+        description = "Project id whose RefMod library is searched together with the global one (omit for a global RefMod)."
+    )]
+    pub project_id: Option<String>,
+    #[schemars(
+        description = "Drop SceneWorks provenance (source hashes, recipe, import records) from the exported header. Default false: kept under the namespaced \"sceneworks\" key upstream's loader ignores."
+    )]
+    pub strip_provenance: Option<bool>,
+    #[schemars(
+        description = "\"safetensors\" (default): the upstream-loadable <name>.safetensors. \"sidecar\": the legacy <name>.json holding the same refmod_meta."
+    )]
+    pub format: Option<String>,
+}
+
+/// `rename_ref_mod` arguments (SW-6058).
+#[derive(Debug, serde::Deserialize, schemars::JsonSchema)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub struct RenameRefModArgs {
+    #[schemars(description = "RefMod id from list_ref_mods.")]
+    pub ref_mod_id: String,
+    #[schemars(
+        description = "Project id whose RefMod library is searched together with the global one (omit for a global RefMod)."
+    )]
+    pub project_id: Option<String>,
+    #[schemars(description = "New name (unique in its library, at most 120 characters).")]
+    pub name: String,
+}
+
+/// `relink_ref_mod` arguments (SW-6058).
+#[derive(Debug, serde::Deserialize, schemars::JsonSchema)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub struct RelinkRefModArgs {
+    #[schemars(description = "RefMod id whose file is missing or stale (installState).")]
+    pub ref_mod_id: String,
+    #[schemars(
+        description = "Project id whose RefMod library is searched together with the global one (omit for a global RefMod)."
+    )]
+    pub project_id: Option<String>,
+    #[schemars(
+        description = "The RefMod's file (path or contentBase64): its exact saved file, or any file carrying the same latent (e.g. the original community file). Without name."
+    )]
+    pub source: RefModImportSourceArg,
 }
 
 /// Optional filters for `list_loras`, forwarded verbatim to the
@@ -540,7 +771,7 @@ pub struct SubmitVideoJobArgs {
     #[schemars(description = "The video prompt (1-4000 characters).")]
     pub prompt: String,
     #[schemars(
-        description = "\"generate\" (default: text-to-video, or image-to-video when sourceAssetId is set, or first/last-frame when lastFrameAssetId is also set), \"reference\" (render from reference media; needs at least one referenceAssetIds or sourceClipAssetIds entry, with optional referenceAudioAssetIds), \"extend\" (continue a clip; needs sourceClipAssetId), \"bridge\" (fill between two clips; needs sourceClipAssetId + bridgeRightClipAssetId), \"person_replace\" (swap a tracked person; needs sourceClipAssetId + personTrackId + characterId), \"video_to_video\" (edit a clip; needs sourceClipAssetId), \"reference_video_to_video\" (edit a clip guided by reference images; needs sourceClipAssetId + referenceAssetIds), \"multi_video_to_video\" (blend several clips; needs 2+ sourceClipAssetIds), \"ads2v\" (edit a clip using a reference video + reference images; needs sourceClipAssetId + referenceClipAssetId + referenceAssetIds), or \"animate_character\" (animate a character with a driving video; needs sourceClipAssetId + referenceAssetIds or sourceAssetId)."
+        description = "\"generate\" (default: text-to-video, or image-to-video when sourceAssetId is set, or first/last-frame when lastFrameAssetId is also set), \"reference\" (render from reference media; needs at least one referenceAssetIds or sourceClipAssetIds entry, with optional referenceAudioAssetIds — on MiniMax-H3 References (minimax_h3_ref) the references are optional and sourceAssetId/lastFrameAssetId keyframes may ride along), \"extend\" (continue a clip; needs sourceClipAssetId — on MiniMax-H3 its last motionAnchorFrames frames and soundtrack guide the continuation), \"bridge\" (fill between two clips; needs sourceClipAssetId + bridgeRightClipAssetId), \"person_replace\" (swap a tracked person; needs sourceClipAssetId + personTrackId + characterId), \"video_to_video\" (edit a clip; needs sourceClipAssetId), \"reference_video_to_video\" (edit a clip guided by reference images; needs sourceClipAssetId + referenceAssetIds), \"multi_video_to_video\" (blend several clips; needs 2+ sourceClipAssetIds), \"ads2v\" (edit a clip using a reference video + reference images; needs sourceClipAssetId + referenceClipAssetId + referenceAssetIds), or \"animate_character\" (animate a character with a driving video; needs sourceClipAssetId + referenceAssetIds or sourceAssetId)."
     )]
     pub mode: Option<String>,
     #[schemars(description = "Things to avoid in the video.")]
@@ -624,6 +855,29 @@ pub struct SubmitVideoJobArgs {
         description = "Audio clip asset ids to condition the render on (up to 3), for a model whose reference modes take audio as well as images. Every other video model rejects a non-empty list."
     )]
     pub reference_audio_asset_ids: Option<Vec<String>>,
+    /// SW-6056. Saved MiniMax-H3 RefMods (stored reference latents). Only a model declaring
+    /// `limits.maxRefMods` (MiniMax-H3 References) accepts them; every other model refuses a
+    /// non-empty list at enqueue.
+    #[schemars(
+        description = "Saved RefMods to condition a MiniMax-H3 render on: [{id, strength}] with ids from list_ref_mods and strength 0..1 (default 1; 0 removes that RefMod's contribution). Both MiniMax-H3 (minimax_h3: generate and extend) and MiniMax-H3 References (minimax_h3_ref: reference and extend) accept them and keep their own checkpoint; every other model rejects a non-empty list. On minimax_h3_ref a contributing RefMod (strength > 0) is a visual partner for an audio reference; audio beside only zero-strength RefMods is refused."
+    )]
+    pub ref_mod_ids: Option<Vec<RefModSelectionArg>>,
+    /// SW-6059. The request-level RefMod composition, passed to the API unchanged (typed and
+    /// resolved there by the engine).
+    #[schemars(
+        description = "Optional MiniMax-H3 RefMod composition: {\"retention\": 0..1 master strength multiplied into every RefMod (or fully_preserved=1, partially_preserved=0.7, attribute_transfer=0.4, weak_reference=0.15), \"axes\": [{\"id\", \"value\": -1..1}] signed A/B axes the RefMods' options.axis refer to (negative selects side a, positive side b, the magnitude scales strength, 0 selects neither), \"scrambleSeed\": 0..2147483647 deterministically shuffles the expanded RefMods and keeps a seeded subset (-1 or omit = off), \"stepCurve\": {\"direction\", \"shape\", \"value\"} re-mixes every condition latent per denoising step}. Only the MiniMax-H3 entries accept it."
+    )]
+    pub ref_mod_composition: Option<Map<String, Value>>,
+    /// SW-6060. MiniMax-H3 continuation guide length, carried in `advanced.motionAnchorFrames`.
+    #[schemars(
+        description = "MiniMax-H3 extend: how many of the source clip's last frames (and their audio) guide the continuation — 1, or 5, 22, 39, 56, … (17k + 5). Default 22."
+    )]
+    pub motion_anchor_frames: Option<u32>,
+    /// SW-6060. Whether the continuation's guided overlap is trimmed from the output.
+    #[schemars(
+        description = "MiniMax-H3 extend: drop the guided overlap (video and audio) from the output so it follows the source clip without a repeat. Default true."
+    )]
+    pub trim_overlap: Option<bool>,
     #[schemars(description = "Person track id to replace (person_replace mode).")]
     pub person_track_id: Option<String>,
     #[schemars(description = "person_replace scope: \"face_only\" (default) or \"full_body\".")]
@@ -750,6 +1004,126 @@ pub(crate) fn depth_job_body(args: &EstimateDepthArgs) -> Result<Value, String> 
     Ok(body)
 }
 
+/// `get_ref_mod_preset` arguments (SW-6057).
+#[derive(Debug, serde::Deserialize, schemars::JsonSchema)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub struct RefModPresetIdArgs {
+    #[schemars(description = "Preset id from list_ref_mod_presets (built-in ids start builtin_).")]
+    pub preset_id: String,
+}
+
+/// `create_ref_mod_preset` arguments (SW-6062): a saved creation preset as authored.
+#[derive(Debug, serde::Deserialize, schemars::JsonSchema)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub struct CreateRefModPresetArgs {
+    #[schemars(description = "Preset name (1 to 256 characters).")]
+    pub name: String,
+    #[schemars(
+        description = "The full extraction recipe the preset saves (create_ref_mod's recipe fields; omitted fields take the identity preset). Its name is ignored."
+    )]
+    pub recipe: Option<Map<String, Value>>,
+    #[schemars(
+        description = "Load caps the preset saves: {maxItems, maxFrames, maxEdge} (bounds in ref_mod_options)."
+    )]
+    pub load: Option<Map<String, Value>>,
+}
+
+/// `update_ref_mod_preset` arguments (SW-6062): rename a saved preset and/or replace its recipe or
+/// load caps.
+#[derive(Debug, serde::Deserialize, schemars::JsonSchema)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub struct UpdateRefModPresetArgs {
+    #[schemars(
+        description = "Saved preset id from list_ref_mod_presets (refmodpreset_...); built-ins are read-only."
+    )]
+    pub preset_id: String,
+    #[schemars(description = "New name; omit to keep it.")]
+    pub name: Option<String>,
+    #[schemars(description = "Replacement recipe (all fields); omit to keep it.")]
+    pub recipe: Option<Map<String, Value>>,
+    #[schemars(description = "Replacement load caps; omit to keep them.")]
+    pub load: Option<Map<String, Value>>,
+}
+
+/// `compose_ref_mods` arguments (SW-6062): a draft video request's RefMods and composition, with
+/// the canvas and native references when known.
+#[derive(Debug, serde::Deserialize, schemars::JsonSchema)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub struct ComposeRefModsArgs {
+    #[schemars(
+        description = "Project id: its RefMod library is searched with the global one, and its reference assets are priced."
+    )]
+    pub project_id: Option<String>,
+    #[schemars(
+        description = "The video model the draft targets (minimax_h3 or minimax_h3_ref): its limits.maxRefMods and composition admission are checked exactly as at submission. Omit to preview without a model."
+    )]
+    pub model: Option<String>,
+    #[schemars(
+        description = "The draft's video mode, as submit_video_job spells it (generate, reference, extend) or as the API does (text_to_video, reference_to_video, extend_clip, …). The MiniMax-H3 composition rule is checked for it exactly as at submission."
+    )]
+    pub mode: Option<String>,
+    #[schemars(
+        description = "Selected RefMods, as submit_video_job's refModIds: [{id, strength?, options?, artifactSha256?}]."
+    )]
+    pub ref_mod_ids: Vec<RefModSelectionArg>,
+    #[schemars(
+        description = "Optional request-level composition, as submit_video_job's refModComposition."
+    )]
+    pub ref_mod_composition: Option<Map<String, Value>>,
+    #[schemars(
+        description = "Canvas width; with height and duration, prices native references and keyframes."
+    )]
+    pub width: Option<u32>,
+    #[schemars(description = "Canvas height.")]
+    pub height: Option<u32>,
+    #[schemars(description = "Clip length in seconds.")]
+    pub duration: Option<f64>,
+    #[schemars(description = "Frames per second.")]
+    pub fps: Option<u32>,
+    #[schemars(description = "Native reference image asset ids (priced by their recorded size).")]
+    pub reference_asset_ids: Option<Vec<String>>,
+    #[schemars(description = "Native reference clip asset ids.")]
+    pub source_clip_asset_ids: Option<Vec<String>>,
+    #[schemars(
+        description = "advanced.referenceImageShortEdge of the draft: the short edge native reference images are resized to (prices their tokens)."
+    )]
+    pub reference_image_short_edge: Option<u32>,
+    #[schemars(
+        description = "advanced.referenceImageResizeMode of the draft: match, max or diffusers."
+    )]
+    pub reference_image_resize_mode: Option<String>,
+}
+
+/// `import_ref_mod_curve` arguments (SW-6062).
+#[derive(Debug, serde::Deserialize, schemars::JsonSchema)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub struct ImportRefModCurveArgs {
+    #[schemars(
+        description = "A curve preset file, base64: upstream's PNG graph (with its `graph` text chunk) or a JSON preset. Exactly one of data or legacyName."
+    )]
+    pub data: Option<String>,
+    #[schemars(
+        description = "A legacy single-name curve: flat, fade_in, fade_out, bump or dip. Exactly one of data or legacyName."
+    )]
+    pub legacy_name: Option<String>,
+}
+
+/// `export_ref_mod_curve` arguments (SW-6062).
+#[derive(Debug, serde::Deserialize, schemars::JsonSchema)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub struct ExportRefModCurveArgs {
+    #[schemars(
+        description = "The envelope to export: {direction, shape, value} — direction one of constant, concept_at_start, concept_at_middle, concept_at_end, concept_at_ends; shape one of linear, ease, sigmoid, tanh, quadratic, cubic, exponential, stair, elastic, bump, dip; value 0..1 — as import_ref_mod_curve returns it (curve). No other fields are accepted."
+    )]
+    pub curve: Map<String, Value>,
+    #[schemars(
+        description = "\"json\" (upstream's preset JSON) or \"png\" (a rendered graph carrying the preset in its graph text chunk)."
+    )]
+    pub format: String,
+    #[schemars(description = "File base name without extension (default refmod-curve).")]
+    pub name: Option<String>,
+}
+
 /// Arguments for the generic job-polling tools (`get_job_status` /
 /// `get_job_result`) — they work for any job type (video AND image).
 #[derive(Debug, serde::Deserialize, schemars::JsonSchema)]
@@ -759,6 +1133,20 @@ pub struct JobIdArgs {
         description = "The job id returned by submit_video_job (or any other job-submitting call)."
     )]
     pub job_id: String,
+}
+
+/// Arguments for `get_job_items` (SW-6061): one page of a job's per-item results.
+#[derive(Debug, serde::Deserialize, schemars::JsonSchema)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub struct JobItemsArgs {
+    #[schemars(description = "The job id (e.g. from create_ref_mod_batch).")]
+    pub job_id: String,
+    #[schemars(
+        description = "First item to return (default 0); pass the previous page's nextOffset."
+    )]
+    pub offset: Option<u64>,
+    #[schemars(description = "Most items to return (default 100, at most 500).")]
+    pub limit: Option<u64>,
 }
 
 /// Arguments for `get_job_result`. Image links follow the same privacy-first workflow metadata
@@ -848,6 +1236,568 @@ impl SceneWorksMcp {
             .await
             .map_err(api_error)?;
         json_result(compact_loras(&loras))
+    }
+
+    #[tool(
+        description = "List saved MiniMax-H3 RefMods (stored reference latents built from project stills, videos, GIFs, datasets and folders). Returns compact entries: id (use in submit_video_job refModIds), name, description, conceptType, tags, kind (image/video), mode, tokenCount, latentShape (the actual saved geometry), installState, artifactSha256 (pin it on submit_video_job refModIds), scope (global or project) with projectId, baseModel and createdAt. RefMods condition both MiniMax-H3 entries: minimax_h3 (generate, extend) and minimax_h3_ref (reference, extend). Create one with create_ref_mod."
+    )]
+    async fn list_ref_mods(
+        &self,
+        Parameters(args): Parameters<ListRefModsArgs>,
+    ) -> Result<CallToolResult, ErrorData> {
+        if args
+            .project_id
+            .as_deref()
+            .is_some_and(|project| !valid_project_id(project))
+        {
+            return tool_error("invalid projectId".into());
+        }
+        let ref_mods = self
+            .api
+            .get_json(
+                "/api/v1/ref-mods",
+                &[("projectId", args.project_id.as_deref())],
+            )
+            .await
+            .map_err(api_error)?;
+        json_result(compact_ref_mods(&ref_mods))
+    }
+
+    #[tool(
+        description = "RefMod creation options, read from the inference engine through the API: the concept categories (id + upstream's verbatim description, for create_ref_mod recipe.conceptType), the built-in presets (identity / pooled / refined), the identity-preset defaults and every recipe and load bound. The same list the Training Studio form shows."
+    )]
+    async fn ref_mod_options(&self) -> Result<CallToolResult, ErrorData> {
+        json_result(
+            self.api
+                .get_json("/api/v1/ref-mod-options", &[])
+                .await
+                .map_err(api_error)?,
+        )
+    }
+
+    #[tool(
+        description = "List RefMod creation presets: the built-ins (builtin: true, read-only) then the saved ones, each with id, name, the full recipe and the load caps. Pass a preset's recipe and load to create_ref_mod or preview_ref_mod to reuse it."
+    )]
+    async fn list_ref_mod_presets(&self) -> Result<CallToolResult, ErrorData> {
+        json_result(
+            self.api
+                .get_json("/api/v1/ref-mod-presets", &[])
+                .await
+                .map_err(api_error)?,
+        )
+    }
+
+    #[tool(
+        description = "Get one RefMod creation preset (built-in or saved) by id: its full recipe and load caps."
+    )]
+    async fn get_ref_mod_preset(
+        &self,
+        Parameters(args): Parameters<RefModPresetIdArgs>,
+    ) -> Result<CallToolResult, ErrorData> {
+        if !valid_project_id(&args.preset_id) {
+            return tool_error("invalid presetId".into());
+        }
+        json_result(
+            self.api
+                .get_json(&format!("/api/v1/ref-mod-presets/{}", args.preset_id), &[])
+                .await
+                .map_err(api_error)?,
+        )
+    }
+
+    #[tool(
+        description = "Save a RefMod creation preset: a name, the full extraction recipe (create_ref_mod's recipe fields) and the load caps. Returns the saved preset (builtin: false) with its id."
+    )]
+    async fn create_ref_mod_preset(
+        &self,
+        Parameters(args): Parameters<CreateRefModPresetArgs>,
+    ) -> Result<CallToolResult, ErrorData> {
+        let mut body = json!({"name": args.name});
+        if let Some(recipe) = args.recipe {
+            body["recipe"] = Value::Object(recipe);
+        }
+        if let Some(load) = args.load {
+            body["load"] = Value::Object(load);
+        }
+        json_result(
+            self.api
+                .post_json("/api/v1/ref-mod-presets", &body)
+                .await
+                .map_err(api_error)?,
+        )
+    }
+
+    #[tool(
+        description = "Update a saved RefMod creation preset: rename it and/or replace its recipe or load caps (omitted fields are kept). Built-in presets are read-only."
+    )]
+    async fn update_ref_mod_preset(
+        &self,
+        Parameters(args): Parameters<UpdateRefModPresetArgs>,
+    ) -> Result<CallToolResult, ErrorData> {
+        if !valid_project_id(&args.preset_id) {
+            return tool_error("invalid presetId".into());
+        }
+        let body = ref_mod_preset_update_body(&args);
+        json_result(
+            self.api
+                .patch_json(
+                    &format!("/api/v1/ref-mod-presets/{}", args.preset_id),
+                    &body,
+                )
+                .await
+                .map_err(api_error)?,
+        )
+    }
+
+    #[tool(description = "Delete a saved RefMod creation preset. Built-in presets are read-only.")]
+    async fn delete_ref_mod_preset(
+        &self,
+        Parameters(args): Parameters<RefModPresetIdArgs>,
+    ) -> Result<CallToolResult, ErrorData> {
+        if !valid_project_id(&args.preset_id) {
+            return tool_error("invalid presetId".into());
+        }
+        self.api
+            .delete(&format!("/api/v1/ref-mod-presets/{}", args.preset_id))
+            .await
+            .map_err(api_error)?;
+        json_result(json!({"presetId": args.preset_id, "deleted": true}))
+    }
+
+    #[tool(
+        description = "Resolve a draft MiniMax-H3 video request's RefMods and composition exactly as the render will pack them, without queueing anything or loading a model: the effective blocks in packed order (after axes, copies and scrambling), the expanded RefMod token total (copies included) plus the native reference tokens when the canvas is known, frame-curve and step-curve preview samples, the effective composition and upstream's prompt hint (shown only, never applied to the prompt). Refuses what submission would refuse: unknown, missing or stale RefMods, the model's limits.maxRefMods, a composition on a model without RefMods, and an expanded token total above the per-request ceiling."
+    )]
+    async fn compose_ref_mods(
+        &self,
+        Parameters(args): Parameters<ComposeRefModsArgs>,
+    ) -> Result<CallToolResult, ErrorData> {
+        if args
+            .project_id
+            .as_deref()
+            .is_some_and(|project| !valid_project_id(project))
+        {
+            return tool_error("invalid projectId".into());
+        }
+        let body = compose_ref_mods_body(&args);
+        json_result(
+            self.api
+                .post_json("/api/v1/video/ref-mods/compose", &body)
+                .await
+                .map_err(api_error)?,
+        )
+    }
+
+    #[tool(
+        description = "Import a RefMod curve preset: upstream's PNG graph or JSON preset file (base64 data), or a legacy single-name curve (legacyName). Returns the curve (use it as a frameCurve in refModIds options or as refModComposition.stepCurve), where it came from (png/json/legacyName) and the preset JSON it re-exports as."
+    )]
+    async fn import_ref_mod_curve(
+        &self,
+        Parameters(args): Parameters<ImportRefModCurveArgs>,
+    ) -> Result<CallToolResult, ErrorData> {
+        let body =
+            match (args.data, args.legacy_name) {
+                (Some(data), None) => json!({"data": data}),
+                (None, Some(name)) => json!({"legacyName": name}),
+                _ => return tool_error(
+                    "Send exactly one of data (a PNG graph or JSON preset, base64) or legacyName."
+                        .to_owned(),
+                ),
+            };
+        json_result(
+            self.api
+                .post_json("/api/v1/video/ref-mods/curves/import", &body)
+                .await
+                .map_err(api_error)?,
+        )
+    }
+
+    #[tool(
+        description = "Export a RefMod curve as upstream's JSON preset (format json) or as a rendered graph PNG carrying the preset in its graph text chunk (format png). Returned as an embedded resource plus {fileName, mimeType, bytes}."
+    )]
+    async fn export_ref_mod_curve(
+        &self,
+        Parameters(args): Parameters<ExportRefModCurveArgs>,
+    ) -> Result<CallToolResult, ErrorData> {
+        if !matches!(args.format.as_str(), "json" | "png") {
+            return tool_error("format must be \"json\" or \"png\"".to_owned());
+        }
+        let mut body = json!({"curve": args.curve, "format": args.format});
+        if let Some(name) = args.name {
+            body["name"] = json!(name);
+        }
+        let exported = self
+            .api
+            .post_json("/api/v1/video/ref-mods/curves/export", &body)
+            .await
+            .map_err(api_error)?;
+        let file_name = exported["fileName"]
+            .as_str()
+            .unwrap_or("refmod-curve")
+            .to_owned();
+        let mime_type = exported["mimeType"]
+            .as_str()
+            .unwrap_or("application/octet-stream")
+            .to_owned();
+        let data = exported["data"].as_str().unwrap_or_default();
+        let bytes = match BASE64.decode(data) {
+            Ok(bytes) => bytes,
+            Err(error) => return tool_error(format!("the exported curve is not base64: {error}")),
+        };
+        let uri = format!("sceneworks://ref-mod-curves/{file_name}");
+        let resource = if args.format == "json" {
+            rmcp::model::ResourceContents::TextResourceContents {
+                uri,
+                mime_type: Some(mime_type.clone()),
+                text: String::from_utf8_lossy(&bytes).into_owned(),
+                meta: None,
+            }
+        } else {
+            rmcp::model::ResourceContents::blob(data.to_owned(), uri).with_mime_type(&mime_type)
+        };
+        Ok(CallToolResult::success(vec![
+            ContentBlock::resource(resource),
+            ContentBlock::json(json!({
+                "fileName": file_name,
+                "mimeType": mime_type,
+                "bytes": bytes.len(),
+            }))?,
+        ]))
+    }
+
+    #[tool(
+        description = "Preview a MiniMax-H3 RefMod before creating it (nothing is encoded, no model loads): resolves the ordered inputs (stills, videos, GIFs, datasets, folders), lists excluded/unreadable items and skipped folder entries with reasons, every per-source frame and crop decision, the latent shape and the estimated tokens. Same arguments as create_ref_mod; name is optional."
+    )]
+    async fn preview_ref_mod(
+        &self,
+        Parameters(args): Parameters<CreateRefModArgs>,
+    ) -> Result<CallToolResult, ErrorData> {
+        if !valid_project_id(&args.project_id) {
+            return tool_error("invalid projectId".into());
+        }
+        let body = match ref_mod_request_body(&args, false) {
+            Ok(body) => body,
+            Err(message) => return tool_error(message),
+        };
+        let preview = self
+            .api
+            .post_json(
+                &format!("/api/v1/projects/{}/ref-mods/preview", args.project_id),
+                &body,
+            )
+            .await
+            .map_err(api_error)?;
+        json_result(preview)
+    }
+
+    #[tool(
+        description = "Create a MiniMax-H3 RefMod WITHOUT waiting from an ordered mix of project stills, videos, GIFs, training datasets and folders, with optional subject masks (the H3 video VAE encodes the sources; no DiT or text encoder). Recipe fields default to the identity preset: encode mode, short edge 1024, token budget 8192, concept identity; mode training gives pooled (refineSteps 0) or refined RefMods. Returns the job id, the new refModId and the estimated token count; poll get_job_status, then list_ref_mods once completed. Use the RefMod with submit_video_job on minimax_h3 (generate, extend) or minimax_h3_ref (reference, extend)."
+    )]
+    async fn create_ref_mod(
+        &self,
+        Parameters(args): Parameters<CreateRefModArgs>,
+    ) -> Result<CallToolResult, ErrorData> {
+        if !valid_project_id(&args.project_id) {
+            return tool_error("invalid projectId".into());
+        }
+        let body = match ref_mod_request_body(&args, true) {
+            Ok(body) => body,
+            Err(message) => return tool_error(message),
+        };
+        let job = self
+            .api
+            .post_json(
+                &format!("/api/v1/projects/{}/ref-mods/jobs", args.project_id),
+                &body,
+            )
+            .await
+            .map_err(api_error)?;
+        if job.get("id").and_then(Value::as_str).is_none() {
+            return Err(ErrorData::internal_error(
+                "RefMod job submission returned no job id",
+                None,
+            ));
+        }
+        let mut snapshot = compact_job_status(&job);
+        if let Some(out) = snapshot.as_object_mut() {
+            out.insert(
+                "refModId".to_owned(),
+                job.pointer("/payload/refModId")
+                    .cloned()
+                    .unwrap_or(Value::Null),
+            );
+            out.insert(
+                "estimatedTokens".to_owned(),
+                job.pointer("/payload/plan/estimatedTokens")
+                    .cloned()
+                    .unwrap_or(Value::Null),
+            );
+            out.insert(
+                "excluded".to_owned(),
+                job.pointer("/payload/plan/excluded")
+                    .cloned()
+                    .unwrap_or(Value::Null),
+            );
+            out.insert(
+                "next".to_owned(),
+                json!(
+                    "Poll get_job_status with this jobId; once status is \"completed\" the \
+                     RefMod appears in list_ref_mods under refModId."
+                ),
+            );
+        }
+        json_result(snapshot)
+    }
+
+    #[tool(
+        description = "Preview a batch of MiniMax-H3 RefMods, one per training dataset (nothing is encoded, no model loads): each item's plan (the same preview preview_ref_mod returns for that dataset) or why it is refused. Same arguments as create_ref_mod_batch."
+    )]
+    async fn preview_ref_mod_batch(
+        &self,
+        Parameters(args): Parameters<CreateRefModBatchArgs>,
+    ) -> Result<CallToolResult, ErrorData> {
+        if !valid_project_id(&args.project_id) {
+            return tool_error("invalid projectId".into());
+        }
+        let body = match ref_mod_batch_request_body(&args) {
+            Ok(body) => body,
+            Err(message) => return tool_error(message),
+        };
+        json_result(
+            self.api
+                .post_json(
+                    &format!(
+                        "/api/v1/projects/{}/ref-mods/batch/preview",
+                        args.project_id
+                    ),
+                    &body,
+                )
+                .await
+                .map_err(api_error)?,
+        )
+    }
+
+    #[tool(
+        description = "Create MiniMax-H3 RefMods in one batch WITHOUT waiting: one RefMod per training dataset, with a shared recipe (identity preset by default) and per-item names. Every dataset must plan (see preview_ref_mod_batch) or nothing is queued. Returns the job id and each item's refModId; poll get_job_status for the batch and get_job_items for each item — each finished RefMod appears in list_ref_mods as it completes, a failed item does not stop the others, and a cancel or retry keeps the finished ones (a retry re-creates only unfinished or changed items)."
+    )]
+    async fn create_ref_mod_batch(
+        &self,
+        Parameters(args): Parameters<CreateRefModBatchArgs>,
+    ) -> Result<CallToolResult, ErrorData> {
+        if !valid_project_id(&args.project_id) {
+            return tool_error("invalid projectId".into());
+        }
+        let body = match ref_mod_batch_request_body(&args) {
+            Ok(body) => body,
+            Err(message) => return tool_error(message),
+        };
+        let job = self
+            .api
+            .post_json(
+                &format!("/api/v1/projects/{}/ref-mods/batch/jobs", args.project_id),
+                &body,
+            )
+            .await
+            .map_err(api_error)?;
+        if job.get("id").and_then(Value::as_str).is_none() {
+            return Err(ErrorData::internal_error(
+                "RefMod batch submission returned no job id",
+                None,
+            ));
+        }
+        let mut snapshot = compact_job_status(&job);
+        if let Some(out) = snapshot.as_object_mut() {
+            let items: Vec<Value> = job
+                .pointer("/payload/items")
+                .and_then(Value::as_array)
+                .into_iter()
+                .flatten()
+                .map(|item| {
+                    json!({
+                        "refModId": item.get("refModId"),
+                        "datasetId": item.get("datasetId"),
+                        "name": item.pointer("/recipe/name"),
+                        "estimatedTokens": item.pointer("/plan/estimatedTokens"),
+                    })
+                })
+                .collect();
+            out.insert("items".to_owned(), Value::Array(items));
+            out.insert(
+                "next".to_owned(),
+                json!(
+                    "Poll get_job_status with this jobId; each item's RefMod appears in \
+                     list_ref_mods under its refModId as soon as it finishes."
+                ),
+            );
+        }
+        json_result(snapshot)
+    }
+
+    #[tool(
+        description = "Import portable MiniMax-H3 RefMods (upstream ComfyUI-MiniMaxH3Mod / community .safetensors files) into the global RefMod library or a project's (scope + projectId). Sources: a host path (file or folder), base64 content, explicit .safetensors files of a Hugging Face repo ({repo, revision?, files}), or a public URL ({sourceUrl}); repo/URL sources are downloaded by one ref_mod_import job (returned as job; poll get_job_status, then list_ref_mods). Each file is validated by the inference reader before anything is written (tensor name/dtype/shape, finite values, metadata/geometry consistency, size and token bounds; RefLoRA bundles and unrelated safetensors are refused by name); legacy <stem>.json sidecars and the full/pooled mode aliases are read. Each accepted file is copied (never moved) under a fresh id; a name the library already uses becomes \"name (2)\". Returns {imported: [entries], rejected: [{fileName, code, error}], job?}."
+    )]
+    async fn import_ref_mods(
+        &self,
+        Parameters(args): Parameters<ImportRefModsArgs>,
+    ) -> Result<CallToolResult, ErrorData> {
+        let mut body = match ref_mod_import_body(&args.sources) {
+            Ok(body) => body,
+            Err(message) => return tool_error(message),
+        };
+        if let Some(scope) = &args.scope {
+            body["scope"] = json!(scope);
+        }
+        if let Some(project_id) = &args.project_id {
+            if !valid_project_id(project_id) {
+                return tool_error("invalid projectId".into());
+            }
+            body["projectId"] = json!(project_id);
+        }
+        if args.license_acknowledged == Some(true) {
+            body["licenseAcknowledged"] = json!(true);
+        }
+        let result = self
+            .api
+            .post_json("/api/v1/ref-mods/import", &body)
+            .await
+            .map_err(api_error)?;
+        let mut out = json!({
+            "imported": compact_ref_mods(&result["imported"]),
+            "rejected": result["rejected"],
+        });
+        if let Some(job) = result.get("job").filter(|job| job.is_object()) {
+            out["job"] = compact_job_status(job);
+        }
+        json_result(out)
+    }
+
+    #[tool(
+        description = "Inspect a saved RefMod: its catalog entry with installState (installed / missing: the file was removed or moved / stale: the file changed since it was saved, with the remedy), and for an installed file every metadata field it declares — name, conceptType (+ upstream description), description, tags, mode (normalized, plus the legacy full/pooled spelling as written), kind, latentShape [1,24,T,H,W], dtype, tokenCount, the upstream promptHint (\"concept: description\", to append to a prompt yourself), SceneWorks provenance, the creation recipe and the import records."
+    )]
+    async fn inspect_ref_mod(
+        &self,
+        Parameters(args): Parameters<RefModIdArgs>,
+    ) -> Result<CallToolResult, ErrorData> {
+        let path = match ref_mod_route(&args.ref_mod_id, "/inspect", args.project_id.as_deref()) {
+            Ok(path) => path,
+            Err(message) => return tool_error(message),
+        };
+        json_result(self.api.get_json(&path, &[]).await.map_err(api_error)?)
+    }
+
+    #[tool(
+        description = "Export a saved RefMod as a file upstream's ComfyUI loader accepts: <name>.safetensors with one `latent` tensor [1,24,T,H,W] in its stored dtype (F16 for everything upstream and SceneWorks write) and refmod_meta (format 2) in the header, named after the catalog name; or format \"sidecar\" for the legacy <name>.json. Returned as an embedded resource (base64 blob, or JSON text) plus a summary. A missing or stale RefMod is refused."
+    )]
+    async fn export_ref_mod(
+        &self,
+        Parameters(args): Parameters<ExportRefModArgs>,
+    ) -> Result<CallToolResult, ErrorData> {
+        let (path, sidecar) = match ref_mod_export_route(&args) {
+            Ok(route) => route,
+            Err(message) => return tool_error(message),
+        };
+        let (bytes, _) = self
+            .api
+            .get_bytes_bounded(&path, REF_MOD_EXPORT_MAX_BYTES)
+            .await
+            .map_err(api_error)?;
+        let Some(bytes) = bytes else {
+            return tool_error("the exported RefMod exceeded the RefMod size bound".to_owned());
+        };
+        let entry = self
+            .api
+            .get_json(
+                &format!("/api/v1/ref-mods/{}", args.ref_mod_id),
+                &[("projectId", args.project_id.as_deref())],
+            )
+            .await
+            .map_err(api_error)?;
+        let file_stem = entry["exportFileName"]
+            .as_str()
+            .and_then(|name| name.strip_suffix(".safetensors"))
+            .unwrap_or("refmod")
+            .to_owned();
+        let file_name = format!(
+            "{file_stem}.{}",
+            if sidecar { "json" } else { "safetensors" }
+        );
+        let uri = format!("sceneworks://ref-mods/{}/{file_name}", args.ref_mod_id);
+        let resource = if sidecar {
+            rmcp::model::ResourceContents::TextResourceContents {
+                uri,
+                mime_type: Some("application/json".to_owned()),
+                text: String::from_utf8_lossy(&bytes).into_owned(),
+                meta: None,
+            }
+        } else {
+            rmcp::model::ResourceContents::blob(BASE64.encode(&bytes), uri)
+                .with_mime_type("application/octet-stream")
+        };
+        Ok(CallToolResult::success(vec![
+            ContentBlock::resource(resource),
+            ContentBlock::json(json!({
+                "refModId": args.ref_mod_id,
+                "fileName": file_name,
+                "bytes": bytes.len(),
+                "sha256": sceneworks_core::hashing::sha256_bytes(&bytes),
+                "provenance": if args.strip_provenance.unwrap_or(false) { "stripped" } else { "kept" },
+            }))?,
+        ]))
+    }
+
+    #[tool(
+        description = "Rename a saved RefMod (the name must be unique among RefMods). Exports write the new name into refmod_meta."
+    )]
+    async fn rename_ref_mod(
+        &self,
+        Parameters(args): Parameters<RenameRefModArgs>,
+    ) -> Result<CallToolResult, ErrorData> {
+        let path = match ref_mod_route(&args.ref_mod_id, "", args.project_id.as_deref()) {
+            Ok(path) => path,
+            Err(message) => return tool_error(message),
+        };
+        let updated = self
+            .api
+            .patch_json(&path, &json!({"name": args.name}))
+            .await
+            .map_err(api_error)?;
+        json_result(compact_ref_mods(&json!([updated]))[0].clone())
+    }
+
+    #[tool(
+        description = "Delete a saved RefMod: removes its catalog entry and its stored file (an imported RefMod's original source file is never touched)."
+    )]
+    async fn delete_ref_mod(
+        &self,
+        Parameters(args): Parameters<RefModIdArgs>,
+    ) -> Result<CallToolResult, ErrorData> {
+        let path = match ref_mod_route(&args.ref_mod_id, "", args.project_id.as_deref()) {
+            Ok(path) => path,
+            Err(message) => return tool_error(message),
+        };
+        self.api.delete(&path).await.map_err(api_error)?;
+        json_result(json!({"refModId": args.ref_mod_id, "deleted": true}))
+    }
+
+    #[tool(
+        description = "Relink a saved RefMod whose file is missing (removed or moved) or stale (changed since it was saved) to its file: the exact saved file, or any file carrying the same latent (such as the original community file). A file with a different latent is refused (import it instead). Returns the updated entry."
+    )]
+    async fn relink_ref_mod(
+        &self,
+        Parameters(args): Parameters<RelinkRefModArgs>,
+    ) -> Result<CallToolResult, ErrorData> {
+        let path = match ref_mod_route(&args.ref_mod_id, "/relink", args.project_id.as_deref()) {
+            Ok(path) => path,
+            Err(message) => return tool_error(message),
+        };
+        if args.source.name.is_some() {
+            return tool_error("Relink keeps the RefMod's name; rename it separately".to_owned());
+        }
+        let body = match ref_mod_import_body(std::slice::from_ref(&args.source)) {
+            Ok(body) => body,
+            Err(message) => return tool_error(message),
+        };
+        let updated = self.api.post_json(&path, &body).await.map_err(api_error)?;
+        json_result(compact_ref_mods(&json!([updated]))[0].clone())
     }
 
     #[tool(
@@ -1117,6 +2067,31 @@ impl SceneWorksMcp {
             .await
             .map_err(api_error)?;
         json_result(compact_job_status(&job))
+    }
+
+    #[tool(
+        description = "Get a job's per-item results, in order, one page at a time: for a RefMod batch (create_ref_mod_batch) each dataset's item — refModId, datasetId, name, status (pending/running/succeeded/failed/canceled/interrupted; an unfinished item of a batch that is over reads canceled or interrupted), progress, error, and once succeeded its artifactSha256, latent shape and tokens (the RefMod is then in list_ref_mods); for a dataset prompt batch each image's description. Returns {items, total, nextOffset} — pass nextOffset as offset for the next page; null means the last page."
+    )]
+    async fn get_job_items(
+        &self,
+        Parameters(args): Parameters<JobItemsArgs>,
+    ) -> Result<CallToolResult, ErrorData> {
+        let job_id = valid_job_id(&args.job_id)
+            .map_err(|message| ErrorData::invalid_params(message, None))?;
+        let offset = args.offset.unwrap_or(0).to_string();
+        let limit = args.limit.map(|limit| limit.to_string());
+        json_result(
+            self.api
+                .get_json(
+                    &format!("/api/v1/jobs/{job_id}/result-items"),
+                    &[
+                        ("offset", Some(offset.as_str())),
+                        ("limit", limit.as_deref()),
+                    ],
+                )
+                .await
+                .map_err(api_error)?,
+        )
     }
 
     #[tool(
@@ -1807,15 +2782,33 @@ pub(crate) fn video_job_body(args: &SubmitVideoJobArgs) -> Result<Value, String>
         // and the worker; only the wording is this tool's.
         "reference" => {
             let count = |ids: &Option<Vec<String>>| ids.as_deref().map_or(0, <[String]>::len);
-            if classify_reference_set(
-                count(&args.reference_asset_ids),
-                count(&args.source_clip_asset_ids),
-                count(&args.reference_audio_asset_ids),
-            ) != ReferenceSetVerdict::Conditionable
+            // SW-6060: a catalog MiniMax-H3 entry is judged by the shared composition rule below
+            // (the reference entry renders text-only and keyframe compositions too).
+            let h3 = args
+                .model
+                .as_deref()
+                .is_some_and(sceneworks_core::options::h3_composition::is_minimax_h3_catalog_model);
+            if !h3
+                && classify_reference_set_with_ref_mods(
+                    count(&args.reference_asset_ids),
+                    count(&args.source_clip_asset_ids),
+                    count(&args.reference_audio_asset_ids),
+                    // Only RefMods the engine keeps (strength > 0, on the axis side the
+                    // composition selects, with a non-zero retention) are references.
+                    args.ref_mod_ids.as_deref().map_or(0, |ids| {
+                        let composition = args.ref_mod_composition.clone().map(Value::Object);
+                        sceneworks_core::refmod::contributing_ref_mod_count(
+                            &ids.iter()
+                                .map(RefModSelectionArg::selection)
+                                .collect::<Vec<_>>(),
+                            composition.as_ref(),
+                        )
+                    }),
+                ) != ReferenceSetVerdict::Conditionable
             {
                 return Err(
-                    "reference mode requires at least one referenceAssetIds or sourceClipAssetIds \
-                     entry — an audio reference conditions the soundtrack and cannot be the only \
+                    "reference mode requires at least one referenceAssetIds, sourceClipAssetIds \
+                     or refModIds entry — an audio reference conditions the soundtrack and cannot be the only \
                      reference"
                         .to_owned(),
                 );
@@ -2012,6 +3005,36 @@ pub(crate) fn video_job_body(args: &SubmitVideoJobArgs) -> Result<Value, String>
             "referenceAudioAssetIds",
             args.reference_audio_asset_ids.as_ref().map(|v| json!(v)),
         ),
+        // SW-6056: `{id, strength}` objects; an omitted strength stays omitted (the API's 1.0).
+        // SW-6059: the per-RefMod `options` and an `artifactSha256` pin ride along unchanged.
+        (
+            "refModIds",
+            args.ref_mod_ids.as_ref().map(|selections| {
+                Value::Array(
+                    selections
+                        .iter()
+                        .map(|selection| {
+                            let mut entry = json!({ "id": selection.id });
+                            if let Some(strength) = selection.strength {
+                                entry["strength"] = json!(strength);
+                            }
+                            if let Some(options) = &selection.options {
+                                entry["options"] = Value::Object(options.clone());
+                            }
+                            if let Some(sha) = &selection.artifact_sha256 {
+                                entry["artifactSha256"] = json!(sha);
+                            }
+                            entry
+                        })
+                        .collect(),
+                )
+            }),
+        ),
+        // SW-6059: the request-level composition, unchanged.
+        (
+            "refModComposition",
+            args.ref_mod_composition.clone().map(Value::Object),
+        ),
         (
             "referenceClipAssetId",
             args.reference_clip_asset_id.as_ref().map(|v| json!(v)),
@@ -2034,8 +3057,35 @@ pub(crate) fn video_job_body(args: &SubmitVideoJobArgs) -> Result<Value, String>
     // `advanced.steps` and nothing else, so a top-level key would be silently dropped. Emitted
     // only when the caller named one, so an omitted step count still means "the model's own
     // default" rather than a blanket this tool invented (the same rule the optional keys follow).
+    let mut advanced = Map::new();
     if let Some(steps) = args.steps {
-        body.insert("advanced".to_owned(), json!({ "steps": steps }));
+        advanced.insert("steps".to_owned(), json!(steps));
+    }
+    // SW-6060: the MiniMax-H3 continuation guide, in the `advanced` keys the API and worker read.
+    if let Some(frames) = args.motion_anchor_frames {
+        advanced.insert("motionAnchorFrames".to_owned(), json!(frames));
+    }
+    if let Some(trim) = args.trim_overlap {
+        advanced.insert("trimOverlap".to_owned(), json!(trim));
+    }
+    if !advanced.is_empty() {
+        body.insert("advanced".to_owned(), Value::Object(advanced));
+    }
+    // SW-6060: a catalog MiniMax-H3 request is refused here by the SAME composition rule the API,
+    // the scheduler and the worker run (the frame-count half waits for the API's resolved
+    // duration), so the tool never submits a request every other layer would refuse.
+    if let Some(model) = args.model.as_deref() {
+        if sceneworks_core::options::h3_composition::is_minimax_h3_catalog_model(model) {
+            if let Some(error) =
+                sceneworks_core::options::h3_composition::minimax_h3_composition_error(
+                    &sceneworks_core::options::h3_composition::MinimaxH3Composition::from_payload(
+                        &body, None,
+                    ),
+                )
+            {
+                return Err(error);
+            }
+        }
     }
     Ok(Value::Object(body))
 }
@@ -2463,6 +3513,337 @@ pub(crate) fn compact_models(models: &Value) -> Value {
         }
         Value::Object(out)
     })
+}
+
+/// `create_ref_mod` / `preview_ref_mod` → the API creation body, checked first with the same shared
+/// rules the API and worker apply (`sceneworks_core::refmod`): the inputs/mask/load shape and every
+/// recipe bound. `name` is merged into the recipe; omitted recipe fields stay omitted so the API's
+/// identity preset fills them. A refusal returns the shared message.
+pub(crate) fn ref_mod_request_body(
+    args: &CreateRefModArgs,
+    require_name: bool,
+) -> Result<Value, String> {
+    use sceneworks_core::refmod::{
+        normalize_recipe, preview_recipe, recipe_from_value, RefModSourcesSpec,
+    };
+    let mut recipe = match &args.recipe {
+        None | Some(Value::Null) => Map::new(),
+        Some(Value::Object(recipe)) => recipe.clone(),
+        Some(_) => return Err("recipe must be an object of RefMod extraction settings".to_owned()),
+    };
+    if let Some(name) = &args.name {
+        recipe.insert("name".to_owned(), json!(name));
+    }
+    let recipe = Value::Object(recipe);
+    let parsed = recipe_from_value(Some(&recipe)).map_err(|error| error.message)?;
+    if require_name {
+        normalize_recipe(&parsed).map_err(|error| error.message)?;
+    } else {
+        preview_recipe(&parsed).map_err(|error| error.message)?;
+    }
+    let mut body = Map::new();
+    body.insert("inputs".to_owned(), json!(args.inputs));
+    for (key, value) in [("mask", &args.mask), ("load", &args.load)] {
+        if let Some(value) = value.as_ref().filter(|value| !value.is_null()) {
+            body.insert(key.to_owned(), value.clone());
+        }
+    }
+    let spec: RefModSourcesSpec = serde_json::from_value(Value::Object(body.clone()))
+        .map_err(|error| format!("inputs/mask/load: {error}"))?;
+    spec.validate().map_err(|error| error.message)?;
+    body.insert("recipe".to_owned(), recipe);
+    if let Some(scope) = &args.scope {
+        sceneworks_core::refmod::RefModScope::parse(Some(scope)).map_err(|error| error.message)?;
+        body.insert("scope".to_owned(), json!(scope));
+    }
+    Ok(Value::Object(body))
+}
+
+/// The API body of a RefMod batch, refused here by the same shape rules the API applies (no
+/// datasets, more than 64, a repeated dataset, a perSource mask, an invalid recipe or scope).
+pub(crate) fn ref_mod_batch_request_body(args: &CreateRefModBatchArgs) -> Result<Value, String> {
+    use sceneworks_core::refmod::{
+        preview_recipe, recipe_from_value, validate_refmod_batch_shape, RefModMaskSpec,
+    };
+    let mask: Option<RefModMaskSpec> = match args.mask.as_ref().filter(|mask| !mask.is_null()) {
+        Some(mask) => {
+            Some(serde_json::from_value(mask.clone()).map_err(|error| format!("mask: {error}"))?)
+        }
+        None => None,
+    };
+    let dataset_ids: Vec<&str> = args
+        .items
+        .iter()
+        .map(|item| item.dataset_id.as_str())
+        .collect();
+    validate_refmod_batch_shape(&dataset_ids, mask.as_ref()).map_err(|error| error.message)?;
+    let recipe = match &args.recipe {
+        None | Some(Value::Null) => Value::Object(Map::new()),
+        Some(Value::Object(recipe)) => {
+            let mut recipe = recipe.clone();
+            recipe.remove("name");
+            Value::Object(recipe)
+        }
+        Some(_) => return Err("recipe must be an object of RefMod extraction settings".to_owned()),
+    };
+    preview_recipe(&recipe_from_value(Some(&recipe)).map_err(|error| error.message)?)
+        .map_err(|error| error.message)?;
+    let mut body = Map::new();
+    body.insert(
+        "items".to_owned(),
+        Value::Array(
+            args.items
+                .iter()
+                .map(|item| {
+                    let mut entry = json!({"datasetId": item.dataset_id});
+                    if let Some(name) = item.name.as_deref().filter(|name| !name.trim().is_empty())
+                    {
+                        entry["name"] = json!(name);
+                    }
+                    entry
+                })
+                .collect(),
+        ),
+    );
+    if let Some(mask) = args.mask.as_ref().filter(|mask| !mask.is_null()) {
+        body.insert("mask".to_owned(), mask.clone());
+    }
+    if let Some(load) = args.load.as_ref().filter(|load| !load.is_null()) {
+        body.insert("load".to_owned(), load.clone());
+    }
+    body.insert("recipe".to_owned(), recipe);
+    if let Some(scope) = &args.scope {
+        sceneworks_core::refmod::RefModScope::parse(Some(scope)).map_err(|error| error.message)?;
+        body.insert("scope".to_owned(), json!(scope));
+    }
+    Ok(Value::Object(body))
+}
+
+/// The largest export `export_ref_mod` accepts from the API: the RefMod bound plus header room.
+const REF_MOD_EXPORT_MAX_BYTES: usize =
+    sceneworks_core::refmod::REFMOD_MAX_IMPORT_BYTES as usize + 2 * 1024 * 1024;
+
+/// `/api/v1/ref-mods/<id><suffix>[?projectId=…]`, refusing anything but a RefMod id and a safe
+/// project id (the shared id rules).
+pub(crate) fn ref_mod_route(
+    ref_mod_id: &str,
+    suffix: &str,
+    project_id: Option<&str>,
+) -> Result<String, String> {
+    sceneworks_core::refmod::validate_refmod_id(ref_mod_id).map_err(|error| error.message)?;
+    let mut route = format!("/api/v1/ref-mods/{ref_mod_id}{suffix}");
+    if let Some(project_id) = project_id {
+        if !valid_project_id(project_id) {
+            return Err("invalid projectId".to_owned());
+        }
+        route.push_str(&format!("?projectId={project_id}"));
+    }
+    Ok(route)
+}
+
+/// The export route and whether it is the sidecar, with the API's own option spellings.
+pub(crate) fn ref_mod_export_route(args: &ExportRefModArgs) -> Result<(String, bool), String> {
+    let sidecar = match args.format.as_deref().unwrap_or("safetensors") {
+        "safetensors" => false,
+        "sidecar" => true,
+        other => {
+            return Err(format!(
+                "format must be safetensors or sidecar, got '{other}'"
+            ))
+        }
+    };
+    let provenance = if args.strip_provenance.unwrap_or(false) {
+        "strip"
+    } else {
+        "keep"
+    };
+    let format = if sidecar { "sidecar" } else { "safetensors" };
+    let route = ref_mod_route(&args.ref_mod_id, "/export", args.project_id.as_deref())?;
+    let separator = if route.contains('?') { '&' } else { '?' };
+    Ok((
+        format!("{route}{separator}provenance={provenance}&format={format}"),
+        sidecar,
+    ))
+}
+
+/// The shared shape rule's input for one MCP source.
+fn ref_mod_source_shape(
+    source: &RefModImportSourceArg,
+) -> sceneworks_core::refmod::RefModImportSourceShape {
+    sceneworks_core::refmod::RefModImportSourceShape {
+        path: source.path.is_some(),
+        file_name: source
+            .file_name
+            .as_deref()
+            .is_some_and(|name| !name.trim().is_empty()),
+        content: source.content_base64.is_some(),
+        sidecar: source.sidecar_base64.is_some(),
+        repo: source.repo.is_some(),
+        revision: source.revision.is_some(),
+        files: source.files.as_ref().map(Vec::len),
+        source_url: source.source_url.is_some(),
+        name: source.name.is_some(),
+    }
+}
+
+/// `import_ref_mods` / `relink_ref_mod` → the API's JSON import body, refusing a malformed source
+/// with the shared rules (the API's own messages: the source shape, and each repo file path)
+/// before any request. Content is forwarded as given; the API validates every file with the
+/// inference reader.
+pub(crate) fn ref_mod_import_body(sources: &[RefModImportSourceArg]) -> Result<Value, String> {
+    if sources.is_empty() {
+        return Err("sources must list at least one RefMod".to_owned());
+    }
+    let mut out = Vec::with_capacity(sources.len());
+    for source in sources {
+        if let Some(message) =
+            sceneworks_core::refmod::refmod_import_source_shape_error(ref_mod_source_shape(source))
+        {
+            return Err(message.to_owned());
+        }
+        for file in source.files.iter().flatten() {
+            if let Some(message) = sceneworks_core::refmod::refmod_repo_file_error(file.trim()) {
+                return Err(message);
+            }
+        }
+        let mut entry = Map::new();
+        for (key, value) in [
+            ("path", &source.path),
+            ("fileName", &source.file_name),
+            ("contentBase64", &source.content_base64),
+            ("sidecarBase64", &source.sidecar_base64),
+            ("repo", &source.repo),
+            ("revision", &source.revision),
+            ("sourceUrl", &source.source_url),
+            ("name", &source.name),
+        ] {
+            if let Some(value) = value {
+                entry.insert(key.to_owned(), json!(value));
+            }
+        }
+        if let Some(files) = &source.files {
+            entry.insert("files".to_owned(), json!(files));
+        }
+        out.push(Value::Object(entry));
+    }
+    Ok(json!({ "sources": out }))
+}
+
+/// The `PATCH /api/v1/ref-mod-presets/:id` body: only the fields the caller changes.
+pub(crate) fn ref_mod_preset_update_body(args: &UpdateRefModPresetArgs) -> Value {
+    let mut body = Map::new();
+    if let Some(name) = &args.name {
+        body.insert("name".to_owned(), json!(name));
+    }
+    if let Some(recipe) = &args.recipe {
+        body.insert("recipe".to_owned(), Value::Object(recipe.clone()));
+    }
+    if let Some(load) = &args.load {
+        body.insert("load".to_owned(), Value::Object(load.clone()));
+    }
+    Value::Object(body)
+}
+
+/// The `POST /api/v1/video/ref-mods/compose` body: the draft video payload's RefMod and canvas
+/// fields, under the names submission reads.
+/// SW-6062: `compose_ref_mods` takes `submit_video_job`'s mode names, and the API's composition
+/// rule judges API mode names, so the preview translates them the way submission does —
+/// `reference` → `reference_to_video`, `extend` → `extend_clip`, and `generate` (which has no
+/// keyframes in a composition preview) → `text_to_video`. API names pass through unchanged, so the
+/// preview refuses exactly what submission refuses.
+pub(crate) fn compose_api_mode(mode: &str) -> &str {
+    match mode.trim() {
+        "generate" => "text_to_video",
+        "reference" => "reference_to_video",
+        "extend" => "extend_clip",
+        other => other,
+    }
+}
+
+pub(crate) fn compose_ref_mods_body(args: &ComposeRefModsArgs) -> Value {
+    let mut body = Map::new();
+    let selections: Vec<sceneworks_core::refmod::RefModSelection> = args
+        .ref_mod_ids
+        .iter()
+        .map(RefModSelectionArg::selection)
+        .collect();
+    body.insert("refModIds".to_owned(), json!(selections));
+    let fields = [
+        ("projectId", args.project_id.clone().map(Value::String)),
+        ("model", args.model.clone().map(Value::String)),
+        (
+            "mode",
+            args.mode
+                .as_deref()
+                .map(|mode| Value::String(compose_api_mode(mode).to_owned())),
+        ),
+        (
+            "refModComposition",
+            args.ref_mod_composition.clone().map(Value::Object),
+        ),
+        ("width", args.width.map(|value| json!(value))),
+        ("height", args.height.map(|value| json!(value))),
+        ("duration", args.duration.map(|value| json!(value))),
+        ("fps", args.fps.map(|value| json!(value))),
+        (
+            "referenceAssetIds",
+            args.reference_asset_ids.clone().map(|ids| json!(ids)),
+        ),
+        (
+            "sourceClipAssetIds",
+            args.source_clip_asset_ids.clone().map(|ids| json!(ids)),
+        ),
+    ];
+    let mut reference_sizing = Map::new();
+    if let Some(edge) = args.reference_image_short_edge {
+        reference_sizing.insert("referenceImageShortEdge".to_owned(), json!(edge));
+    }
+    if let Some(mode) = &args.reference_image_resize_mode {
+        reference_sizing.insert("referenceImageResizeMode".to_owned(), json!(mode));
+    }
+    for (key, value) in fields {
+        if let Some(value) = value {
+            body.insert(key.to_owned(), value);
+        }
+    }
+    if !reference_sizing.is_empty() {
+        body.insert("advanced".to_owned(), Value::Object(reference_sizing));
+    }
+    Value::Object(body)
+}
+
+/// Compact RefMod catalog entries for `list_ref_mods` (no paths, no provenance detail).
+pub(crate) fn compact_ref_mods(ref_mods: &Value) -> Value {
+    Value::Array(
+        ref_mods
+            .as_array()
+            .into_iter()
+            .flatten()
+            .map(|entry| {
+                json!({
+                    "id": entry["id"],
+                    "name": entry["name"],
+                    "description": entry["description"],
+                    "conceptType": entry["conceptType"],
+                    "tags": entry["tags"],
+                    "kind": entry["kind"],
+                    "tokenCount": entry["tokenCount"],
+                    "mode": entry["mode"],
+                    "latentShape": entry["extraction"]["latentShape"],
+                    "latent": entry["latent"],
+                    "installState": entry["installState"],
+                    "artifactMessage": entry["artifactState"]["message"],
+                    "artifactSha256": entry["artifactSha256"],
+                    "scope": entry["scope"],
+                    "projectId": entry["projectId"],
+                    "promptHint": entry["promptHint"],
+                    "origin": entry["origin"],
+                    "baseModel": entry["baseModel"],
+                    "createdAt": entry["createdAt"],
+                })
+            })
+            .collect(),
+    )
 }
 
 pub(crate) fn compact_loras(loras: &Value) -> Value {
@@ -3575,9 +4956,26 @@ mod tests {
         }));
         let error =
             video_job_body(&audio_only).expect_err("an audio-only reference set is refused");
+        // On a catalog MiniMax-H3 entry the shared composition rule (SW-6060) says so.
         assert!(
-            error.contains("cannot be the only reference"),
+            error.contains("audio reference must be paired"),
             "the refusal must name the audio rule, not the empty-set one: {error}"
+        );
+        // …and the model-agnostic arm says the same for any other reference model.
+        let generic = video_args_from(json!({
+            "projectId": "p1", "prompt": "x", "mode": "reference",
+            "referenceAudioAssetIds": ["aud_1", "aud_2"]
+        }));
+        let error = video_job_body(&generic).expect_err("audio alone is refused everywhere");
+        assert!(error.contains("cannot be the only reference"), "{error}");
+        // SW-6060: the reference entry renders text-only (zero-strength comparisons), so an
+        // empty set is admitted THERE — and only there.
+        let empty_h3 = video_args_from(json!({
+            "projectId": "p1", "prompt": "x", "mode": "reference", "model": "minimax_h3_ref"
+        }));
+        assert_eq!(
+            video_job_body(&empty_h3).unwrap()["mode"],
+            "reference_to_video"
         );
 
         // Each VISUAL kind alone is enough, and audio riding along with either is fine.
@@ -3595,6 +4993,251 @@ mod tests {
             });
             assert_eq!(body["referenceAudioAssetIds"], json!(["aud_1"]));
         }
+    }
+
+    /// SW-6056: `refModIds` reaches the API as `{id, strength}` objects, a RefMod alone satisfies
+    /// reference mode, and the key is absent when the caller names none.
+    #[test]
+    fn video_job_body_carries_ref_mods_and_counts_them_as_visual_references() {
+        let args: SubmitVideoJobArgs = serde_json::from_value(json!({
+            "projectId": "p", "prompt": "rain", "model": "minimax_h3_ref", "mode": "reference",
+            "refModIds": [{"id": "refmod_a", "strength": 0.5}, {"id": "refmod_b"}]
+        }))
+        .unwrap();
+        let body = video_job_body(&args).unwrap();
+        assert_eq!(body["mode"], "reference_to_video");
+        assert_eq!(
+            body["refModIds"],
+            json!([{"id": "refmod_a", "strength": 0.5}, {"id": "refmod_b"}])
+        );
+        let bare: SubmitVideoJobArgs = serde_json::from_value(json!({
+            "projectId": "p", "prompt": "rain", "model": "wan_2_2"
+        }))
+        .unwrap();
+        assert!(video_job_body(&bare).unwrap().get("refModIds").is_none());
+        // SW-6062: a contributing RefMod is a visual partner for an audio reference on the
+        // reference entry (the engine's `validate_borrowed_with_refmods`, inference 971ba904f); a
+        // zero-strength one is not.
+        let paired: SubmitVideoJobArgs = serde_json::from_value(json!({
+            "projectId": "p", "prompt": "rain", "model": "minimax_h3_ref", "mode": "reference",
+            "refModIds": [{"id": "refmod_a"}], "referenceAudioAssetIds": ["aud"]
+        }))
+        .unwrap();
+        video_job_body(&paired).expect("audio beside a contributing RefMod is accepted");
+        let unpaired: SubmitVideoJobArgs = serde_json::from_value(json!({
+            "projectId": "p", "prompt": "rain", "model": "minimax_h3_ref", "mode": "reference",
+            "refModIds": [{"id": "refmod_a", "strength": 0}], "referenceAudioAssetIds": ["aud"]
+        }))
+        .unwrap();
+        assert!(video_job_body(&unpaired)
+            .unwrap_err()
+            .contains("audio reference must be paired"));
+        // RefMods ride on the base entry too, in its own modes, carrying the guide knobs.
+        let base: SubmitVideoJobArgs = serde_json::from_value(json!({
+            "projectId": "p", "prompt": "rain", "model": "minimax_h3", "mode": "extend",
+            "sourceClipAssetId": "clip", "refModIds": [{"id": "refmod_a"}],
+            "motionAnchorFrames": 39, "trimOverlap": false
+        }))
+        .unwrap();
+        let body = video_job_body(&base).unwrap();
+        assert_eq!(body["mode"], "extend_clip");
+        assert_eq!(
+            body["advanced"],
+            json!({"motionAnchorFrames": 39, "trimOverlap": false})
+        );
+        assert!(serde_json::from_value::<SubmitVideoJobArgs>(json!({
+            "projectId": "p", "prompt": "rain", "refModIds": [{"id": "x", "weight": 1}]
+        }))
+        .is_err());
+    }
+
+    /// SW-6059: every case of the shared composition table reaches the API body with each RefMod's
+    /// `options`, its pin and the request-level `refModComposition` exactly as authored — the tool
+    /// never re-shapes them (the API types them with the engine) — and a case whose rows all
+    /// contribute nothing is no reference set.
+    #[test]
+    fn video_job_body_carries_ref_mod_composition_unchanged() {
+        let table: Value = serde_json::from_str(include_str!(
+            "../../sceneworks-options/tests/fixtures/ref_mod_composition_cases.json"
+        ))
+        .unwrap();
+        for case in table["cases"].as_array().unwrap() {
+            let name = case["name"].as_str().unwrap();
+            let mut input = json!({
+                "projectId": "p", "prompt": "rain", "model": "minimax_h3_ref", "mode": "reference",
+                "refModIds": case["refModIds"],
+            });
+            if let Some(composition) = case.get("refModComposition") {
+                input["refModComposition"] = composition.clone();
+            }
+            let parsed = serde_json::from_value::<SubmitVideoJobArgs>(input);
+            if case["expect"]["shapeOk"] != json!(true) {
+                assert!(
+                    parsed.is_err(),
+                    "{name}: a malformed shape is refused by the tool schema"
+                );
+                continue;
+            }
+            let body =
+                video_job_body(&parsed.unwrap()).unwrap_or_else(|error| panic!("{name}: {error}"));
+            // Same selections (a strength authored as `1` arrives as the f64 `1.0`).
+            let typed = |value: &Value| {
+                serde_json::from_value::<Vec<sceneworks_core::refmod::RefModSelection>>(
+                    value.clone(),
+                )
+                .unwrap()
+            };
+            assert_eq!(
+                typed(&body["refModIds"]),
+                typed(&case["refModIds"]),
+                "{name}"
+            );
+            for (sent, authored) in body["refModIds"]
+                .as_array()
+                .unwrap()
+                .iter()
+                .zip(case["refModIds"].as_array().unwrap())
+            {
+                assert_eq!(sent.get("options"), authored.get("options"), "{name}");
+            }
+            assert_eq!(
+                body.get("refModComposition"),
+                case.get("refModComposition"),
+                "{name}"
+            );
+        }
+        let pinned: SubmitVideoJobArgs = serde_json::from_value(json!({
+            "projectId": "p", "prompt": "rain", "model": "minimax_h3_ref", "mode": "reference",
+            "refModIds": [{"id": "refmod_a", "artifactSha256": "ab".repeat(32)}]
+        }))
+        .unwrap();
+        assert_eq!(
+            video_job_body(&pinned).unwrap()["refModIds"][0]["artifactSha256"],
+            json!("ab".repeat(32))
+        );
+    }
+
+    #[test]
+    fn ref_mod_body_leaves_omitted_recipe_fields_to_the_identity_preset() {
+        let args: CreateRefModArgs = serde_json::from_value(json!({
+            "projectId": "p",
+            "inputs": [{"kind": "asset", "assetId": "a"}, {"kind": "folder", "path": "assets/refs"}],
+            "mask": {"kind": "broadcast", "assetId": "m"},
+            "load": {"gifFrames": "all"},
+            "name": "Ada",
+            "recipe": {"maxTokens": 4096, "mode": "training", "refineSteps": 0},
+        }))
+        .unwrap();
+        assert_eq!(
+            ref_mod_request_body(&args, true).unwrap(),
+            json!({
+                "inputs": [{"kind": "asset", "assetId": "a"}, {"kind": "folder", "path": "assets/refs"}],
+                "mask": {"kind": "broadcast", "assetId": "m"},
+                "load": {"gifFrames": "all"},
+                "recipe": {"maxTokens": 4096, "mode": "training", "refineSteps": 0, "name": "Ada"},
+            })
+        );
+        // Every recipe field the engine defines is accepted as authored.
+        let full =
+            serde_json::to_value(sceneworks_core::refmod::RefModRecipe::refined("Ada")).unwrap();
+        let args: CreateRefModArgs = serde_json::from_value(json!({
+            "projectId": "p", "inputs": [{"kind": "asset", "assetId": "a"}], "recipe": full,
+        }))
+        .unwrap();
+        assert_eq!(ref_mod_request_body(&args, true).unwrap()["recipe"], full);
+    }
+
+    /// SW-6057: MCP refuses with the shared rules (the same messages the API and worker give)
+    /// before calling the API.
+    #[test]
+    fn ref_mod_body_validation_matches_the_shared_rules() {
+        let body = |value: Value, require_name: bool| {
+            let args: CreateRefModArgs = serde_json::from_value(value).unwrap();
+            ref_mod_request_body(&args, require_name)
+        };
+        let shared_recipe = |recipe: Value| {
+            sceneworks_core::refmod::recipe_from_value(Some(&recipe))
+                .and_then(|recipe| sceneworks_core::refmod::normalize_recipe(&recipe))
+                .unwrap_err()
+                .message
+        };
+        for (recipe, needle) in [
+            (json!({"name": "x", "shortEdge": 1000}), "shortEdge"),
+            (json!({"name": "x", "poolH": 3}), "poolH"),
+            (json!({"name": "x", "pool": 16}), "unknown field"),
+            (json!({"name": ""}), "give the RefMod a name"),
+        ] {
+            let message = body(
+                json!({"projectId": "p", "inputs": [{"kind": "asset", "assetId": "a"}], "recipe": recipe}),
+                true,
+            )
+            .unwrap_err();
+            assert!(message.contains(needle), "{message}");
+            assert_eq!(message, shared_recipe(recipe));
+        }
+        // Dataset subject masks take no ids.
+        body(
+            json!({"projectId": "p", "inputs": [{"kind": "dataset", "datasetId": "ds"}],
+                   "mask": {"kind": "datasetSubjectMasks"}, "name": "x"}),
+            true,
+        )
+        .unwrap();
+        assert!(body(
+            json!({"projectId": "p", "inputs": [{"kind": "dataset", "datasetId": "ds"}],
+                   "mask": {"kind": "datasetSubjectMasks", "assetId": "m"}, "name": "x"}),
+            true,
+        )
+        .is_err());
+        // A preview may be unnamed.
+        body(
+            json!({"projectId": "p", "inputs": [{"kind": "asset", "assetId": "a"}]}),
+            false,
+        )
+        .unwrap();
+        for (value, needle) in [
+            (
+                json!({"projectId": "p", "inputs": [], "name": "x"}),
+                "at least one",
+            ),
+            (
+                json!({"projectId": "p", "inputs": [{"kind": "folder", "path": "../x"}], "name": "x"}),
+                "project-relative folder",
+            ),
+            (
+                json!({"projectId": "p", "inputs": [{"kind": "url", "url": "x"}], "name": "x"}),
+                "inputs/mask/load",
+            ),
+            (
+                json!({"projectId": "p", "inputs": [{"kind": "asset", "assetId": "a"}], "load": {"maxEdge": 1000}, "name": "x"}),
+                "maxEdge",
+            ),
+            (
+                json!({"projectId": "p", "inputs": [{"kind": "asset", "assetId": "a"}], "mask": {"kind": "perSource", "assetIds": []}, "name": "x"}),
+                "mask",
+            ),
+        ] {
+            let message = body(value.clone(), true).unwrap_err();
+            assert!(message.contains(needle), "{value}: {message}");
+        }
+    }
+
+    #[test]
+    fn compact_ref_mods_keeps_the_fields_a_caller_needs() {
+        let compact = compact_ref_mods(&json!([{
+            "id": "refmod_a", "name": "Ada", "description": "", "conceptType": "identity",
+            "tags": [], "kind": "video", "tokenCount": 8192, "installState": "installed",
+            "baseModel": "minimax_h3_ref", "createdAt": "2026-11-30T00:00:00Z",
+            "scope": "project", "projectId": "p1", "artifactSha256": "ab".repeat(32),
+            "provenance": {"sourceAssets": []}, "source": {"path": "refmods/refmod_a/x"}
+        }]));
+        assert_eq!(compact[0]["id"], "refmod_a");
+        assert_eq!(compact[0]["tokenCount"], 8192);
+        // SW-6062: the library and the artifact identity a caller pins on a submission.
+        assert_eq!(compact[0]["scope"], "project");
+        assert_eq!(compact[0]["projectId"], "p1");
+        assert_eq!(compact[0]["artifactSha256"], "ab".repeat(32));
+        assert!(compact[0].get("provenance").is_none());
+        assert!(compact[0].get("source").is_none());
     }
 
     /// sc-17161: `steps` rides in `advanced`, the only place `requested_steps` reads it from.
@@ -4162,6 +5805,124 @@ mod tests {
         assert_eq!(
             job_progress(&json!({ "progress": 7.5, "stage": "saving" })),
             (100, "saving".to_owned())
+        );
+    }
+
+    /// SW-6060: the tool refuses exactly the MiniMax-H3 compositions the shared table refuses
+    /// (the frame-count half waits for the API, which knows the resolved duration), so an agent
+    /// never submits a request the API, scheduler or worker would refuse — and never loses one
+    /// they would accept.
+    #[test]
+    fn video_job_body_agrees_with_the_shared_h3_composition_table() {
+        use sceneworks_core::options::h3_composition::{
+            minimax_h3_composition_error, MinimaxH3Composition,
+        };
+        let table: Value = serde_json::from_str(include_str!(
+            "../../sceneworks-options/tests/fixtures/h3_composition_cases.json"
+        ))
+        .unwrap();
+        let mut checked = 0;
+        for case in table["cases"].as_array().unwrap() {
+            let payload = case["payload"].as_object().unwrap();
+            let wire = payload["mode"].as_str().unwrap();
+            let tool_mode = match wire {
+                "text_to_video" | "image_to_video" | "first_last_frame" => "generate",
+                "reference_to_video" => "reference",
+                "extend_clip" => "extend",
+                _ => continue,
+            };
+            // `generate` derives its wire mode from the keyframes, so a row it cannot spell
+            // (last-frame only, two keyframes under image_to_video) is not this tool's shape.
+            if tool_mode == "generate" {
+                let first = payload.contains_key("sourceAssetId");
+                let last = payload.contains_key("lastFrameAssetId");
+                let derived = match (first, last) {
+                    (false, false) => "text_to_video",
+                    (true, false) => "image_to_video",
+                    (true, true) => "first_last_frame",
+                    (false, true) => continue,
+                };
+                if derived != wire {
+                    continue;
+                }
+            }
+            let mut args = payload.clone();
+            args.insert("projectId".into(), json!("p"));
+            args.insert("prompt".into(), json!("x"));
+            args.insert("mode".into(), json!(tool_mode));
+            if let Some(advanced) = args.remove("advanced") {
+                for (key, value) in advanced.as_object().unwrap() {
+                    args.insert(key.clone(), value.clone());
+                }
+            }
+            let shape_ok =
+                minimax_h3_composition_error(&MinimaxH3Composition::from_payload(payload, None))
+                    .is_none();
+            let Ok(args) = serde_json::from_value::<SubmitVideoJobArgs>(Value::Object(args)) else {
+                // A value the tool's typed arguments cannot carry (a negative or fractional guide
+                // length, a non-boolean trim) is refused at argument parsing.
+                assert!(!shape_ok, "{}", case["name"]);
+                checked += 1;
+                continue;
+            };
+            let body = video_job_body(&args);
+            assert_eq!(body.is_ok(), shape_ok, "{}: {body:?}", case["name"]);
+            if let Ok(body) = body {
+                assert_eq!(body["mode"], json!(wire), "{}", case["name"]);
+                assert_eq!(body["model"], payload["model"], "{}", case["name"]);
+                if let Some(advanced) = payload.get("advanced") {
+                    for (key, value) in advanced.as_object().unwrap() {
+                        assert_eq!(&body["advanced"][key], value, "{}", case["name"]);
+                    }
+                }
+            }
+            checked += 1;
+        }
+        assert!(checked >= 20, "only {checked} rows were exercised");
+    }
+
+    /// SW-6062: `compose_ref_mods` takes `submit_video_job`'s mode names and sends the API mode
+    /// the composition rule judges, so the preview refuses what submission refuses. Every row of
+    /// the shared table spelled the tool's way reaches the API as the table's wire mode.
+    #[test]
+    fn compose_ref_mods_sends_the_api_mode_for_the_tools_mode_names() {
+        let body = |mode: &str| {
+            let args: ComposeRefModsArgs = serde_json::from_value(json!({
+                "model": "minimax_h3_ref", "mode": mode, "refModIds": [{"id": "refmod_a"}]
+            }))
+            .unwrap();
+            compose_ref_mods_body(&args)["mode"].clone()
+        };
+        assert_eq!(body("reference"), "reference_to_video");
+        assert_eq!(body(" extend "), "extend_clip");
+        assert_eq!(body("generate"), "text_to_video");
+        // API names pass through unchanged.
+        for wire in [
+            "reference_to_video",
+            "extend_clip",
+            "first_last_frame",
+            "text_to_video",
+        ] {
+            assert_eq!(body(wire), wire);
+        }
+        // The translated draft is judged by the shared rule exactly like the submitted one: the
+        // base entry serves no `reference` mode, which an untranslated name would never reveal.
+        use sceneworks_core::options::h3_composition::{
+            minimax_h3_composition_error, MinimaxH3Composition,
+        };
+        let args: ComposeRefModsArgs = serde_json::from_value(json!({
+            "model": "minimax_h3", "mode": "reference",
+            "refModIds": [{"id": "refmod_a"}], "referenceAssetIds": ["img_1"]
+        }))
+        .unwrap();
+        let body = compose_ref_mods_body(&args);
+        let verdict = minimax_h3_composition_error(&MinimaxH3Composition::from_payload(
+            body.as_object().unwrap(),
+            None,
+        ));
+        assert!(
+            verdict.is_some(),
+            "the base entry has no reference_to_video mode"
         );
     }
 }

@@ -5,8 +5,8 @@
 // 2026-09-16. These drive the real helper with a fake fetch, so they need no network and no
 // inference clone.
 import assert from "node:assert/strict";
-import { spawnSync } from "node:child_process";
-import { existsSync, mkdirSync, mkdtempSync, readdirSync, rmSync, writeFileSync } from "node:fs";
+import { execFileSync, spawnSync } from "node:child_process";
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { dirname, join, resolve } from "node:path";
 import test from "node:test";
@@ -20,6 +20,7 @@ import {
   reconcileCargoLock,
   verifyCandleNnResolution,
   withInferenceCheckout,
+  withRevisionWorktree,
 } from "./bump-inference.mjs";
 import { SECURITY_BACKPORT } from "./ci/zip9-source-overrides.mjs";
 
@@ -307,4 +308,51 @@ test("directInferenceCrates discovers every direct inference dependency, not the
     "sceneworks-gen-core-checkpoint",
     "sceneworks-gen-core-iris",
   ]);
+});
+
+// The capability exports BUILD the checkout, so they must see the pinned revision and nothing else.
+test("a --repo on another commit or with local edits is exported from a worktree of the pin", (t) => {
+  const repo = mkdtempSync(join(tmpdir(), "caller-inference-git-"));
+  t.after(() => rmSync(repo, { recursive: true, force: true }));
+  const git = (...args) =>
+    execFileSync(
+      "git",
+      ["-C", repo, "-c", "user.name=t", "-c", "user.email=t@example.com", "-c", "commit.gpgsign=false", ...args],
+      { encoding: "utf8" },
+    ).trim();
+  const commit = (text) => {
+    writeFileSync(join(repo, "engine.txt"), text);
+    git("add", "engine.txt");
+    git("commit", "-q", "--no-verify", "-m", text);
+    return git("rev-parse", "HEAD");
+  };
+  git("init", "-q");
+  const pinned = commit("pinned");
+  const read = (checkout) => ({ checkout, text: readFileSync(join(checkout, "engine.txt"), "utf8") });
+
+  // Exactly the pin: no second checkout is made.
+  assert.deepEqual(withRevisionWorktree(repo, pinned, read), { checkout: repo, text: "pinned" });
+
+  // Local edits at the pin, then a newer HEAD: both read the pinned text and leave the repo alone.
+  writeFileSync(join(repo, "engine.txt"), "edited");
+  const edited = withRevisionWorktree(repo, pinned, read);
+  assert.equal(edited.text, "pinned");
+  assert.equal(readFileSync(join(repo, "engine.txt"), "utf8"), "edited");
+  const newer = commit("newer");
+  const moved = withRevisionWorktree(repo, pinned, read);
+  assert.equal(moved.text, "pinned");
+  assert.equal(git("rev-parse", "HEAD"), newer);
+
+  // The worktree is removed, also when the step throws.
+  let used = null;
+  assert.throws(
+    () =>
+      withRevisionWorktree(repo, pinned, (checkout) => {
+        used = checkout;
+        throw new Error("no export binary");
+      }),
+    /no export binary/,
+  );
+  for (const checkout of [edited.checkout, moved.checkout, used]) assert.equal(existsSync(checkout), false);
+  assert.equal(git("worktree", "list", "--porcelain").match(/^worktree /gm).length, 1);
 });

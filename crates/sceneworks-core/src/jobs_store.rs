@@ -177,6 +177,7 @@ pub const NON_GPU_JOB_TYPES: &[&str] = &[
     "lora_download",
     "dataset_parquet_import",
     "image_ai_analysis",
+    "ref_mod_import",
 ];
 pub const MAX_JOB_ATTEMPTS: u32 = 5;
 
@@ -1652,7 +1653,7 @@ impl JobsStore {
              and historical_source_retry_after <= ?2
              and type not in ('placeholder','frame_extract','timeline_export',
                               'dataset_parquet_import','model_import','lora_import',
-                              'model_download','lora_download')
+                              'model_download','lora_download','ref_mod_import')
              and not (type in ('lora_train','control_training')
                       and coalesce(json_type(payload_json, '$.dryRun'), '') = 'true')
              and not (type = 'training_caption'
@@ -2222,6 +2223,20 @@ impl JobsStore {
         let mut statement = connection.prepare(&sql)?;
         let jobs =
             collect_jobs(statement.query_map(params_from_iter(bindings.iter()), row_to_job)?)?;
+        Ok(jobs)
+    }
+
+    /// Every job still queued or running (any status but completed, failed, canceled or
+    /// interrupted), cleared or not, without the queue UI's row cap (SW-6062): an ownership check
+    /// that must see every job able to publish or read a file cannot stop at the newest 500.
+    pub fn list_unfinished_jobs(&self) -> JobsStoreResult<Vec<JobSnapshot>> {
+        let connection = self.open_connection()?;
+        let mut statement = connection.prepare(
+            "select * from jobs
+              where status not in ('completed', 'failed', 'canceled', 'interrupted')
+              order by created_at desc",
+        )?;
+        let jobs = collect_jobs(statement.query_map([], row_to_job)?)?;
         Ok(jobs)
     }
 
@@ -6224,6 +6239,32 @@ fn derive_job_title(job_type: &JobType, payload: &Map<String, Value>) -> Option<
                 first_str(payload, &["candidateName", "candidateAssetId"]).unwrap_or("(image)");
             Some(format!("Compare Likeness — {subject}"))
         }
+        JobType::RefModCreate => {
+            // SW-6056: the RefMod's name is the user-facing subject of a creation row.
+            let subject = payload
+                .get("recipe")
+                .and_then(|recipe| recipe.get("name"))
+                .and_then(Value::as_str)
+                .filter(|name| !name.trim().is_empty())
+                .unwrap_or("(unnamed RefMod)");
+            Some(format!("Create RefMod — {subject}"))
+        }
+        JobType::RefModBatchCreate => {
+            // SW-6061: a batch row names how many RefMods it creates and the first one.
+            let items = payload.get("items").and_then(Value::as_array);
+            let count = items.map_or(0, Vec::len);
+            let first = items
+                .and_then(|items| items.first())
+                .and_then(|item| item.get("recipe"))
+                .and_then(|recipe| recipe.get("name"))
+                .and_then(Value::as_str)
+                .filter(|name| !name.trim().is_empty())
+                .unwrap_or("(unnamed RefMod)");
+            Some(match count {
+                0 | 1 => format!("Create RefMods — {first}"),
+                _ => format!("Create RefMods — {first} and {} more", count - 1),
+            })
+        }
         JobType::ImageGenerate
         | JobType::ImageEdit
         | JobType::ImageVqa
@@ -6262,6 +6303,29 @@ fn derive_job_title(job_type: &JobType, payload: &Map<String, Value>) -> Option<
             } else {
                 Some(format!("LoRA Import — {subject}"))
             }
+        }
+        JobType::RefModImport => {
+            // SW-6058: the files being imported are the subject of a download-import row.
+            let count = payload
+                .get("items")
+                .and_then(Value::as_array)
+                .map_or(0, Vec::len);
+            let first = payload
+                .get("items")
+                .and_then(Value::as_array)
+                .and_then(|items| items.first())
+                .and_then(|item| {
+                    item.get("file")
+                        .or_else(|| item.get("sourceUrl"))
+                        .and_then(Value::as_str)
+                })
+                .map(|name| name.rsplit('/').next().unwrap_or(name).to_owned())
+                .unwrap_or_default();
+            Some(match count {
+                0 | 1 if first.is_empty() => "Import RefMod".to_owned(),
+                0 | 1 => format!("Import RefMod — {first}"),
+                _ => format!("Import RefMods — {first} and {} more", count - 1),
+            })
         }
         JobType::LoraDownload => {
             let subject = first_str(payload, &["loraName", "loraId", "repo"]).unwrap_or("");
@@ -7502,6 +7566,9 @@ fn required_capability(job: &JobSnapshot) -> &str {
         // SW-7082: the dataset batch describer runs the Vision Captioner on the native
         // `core_llm::TextLlm` provider that serves `prompt_refine`, so it routes by that capability.
         JobType::DatasetBatchDescribe => WorkerCapability::PromptRefine.as_str(),
+        // SW-6061: a RefMod batch runs the `ref_mod_create` extraction once per dataset, so it routes
+        // to any worker advertising that capability.
+        JobType::RefModBatchCreate => WorkerCapability::RefModCreate.as_str(),
         JobType::TrainingCaption
             if job.payload.get("captioner").and_then(Value::as_str)
                 == Some(crate::loop_utility::CAPTIONER)
@@ -7956,6 +8023,8 @@ fn job_requires_gpu(job_type: &JobType) -> bool {
             | JobType::DatasetFaceAnalysis
             | JobType::DatasetSubjectMask
             | JobType::FaceLikenessCompare
+            | JobType::RefModCreate
+            | JobType::RefModBatchCreate
     )
 }
 

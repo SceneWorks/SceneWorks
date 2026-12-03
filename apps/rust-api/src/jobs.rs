@@ -123,7 +123,7 @@ pub(crate) async fn append_job_result_items(
     Path(job_id): Path<String>,
     ApiJson(payload): ApiJson<JobResultItemsAppend>,
 ) -> Result<Json<Value>, ApiError> {
-    let writes: Vec<JobResultItemWrite> = payload
+    let mut writes: Vec<JobResultItemWrite> = payload
         .items
         .into_iter()
         .map(|body| JobResultItemWrite {
@@ -131,11 +131,47 @@ pub(crate) async fn append_job_result_items(
             item: body.item,
         })
         .collect();
-    let total = store_call(state, move |store, _timeout| {
-        store.append_job_result_items(&job_id, payload.worker_id.as_deref(), &writes)
-    })
+    // SW-6061: a RefMod batch's finished item is registered in the catalog before its record is
+    // stored, so it is catalogued whatever happens to the rest of the batch.
+    let mut registrations = crate::refmods::register_batch_result_items(
+        &state,
+        &job_id,
+        payload.worker_id.as_deref(),
+        &mut writes,
+    )
     .await?;
-    Ok(Json(json!({ "total": total })))
+    let mut registration_errors = std::mem::take(&mut registrations.errors);
+    let stored = store_call(state.clone(), {
+        let (job_id, worker_id, writes) =
+            (job_id.clone(), payload.worker_id.clone(), writes.clone());
+        move |store, _timeout| store.append_job_result_items(&job_id, worker_id.as_deref(), &writes)
+    })
+    .await;
+    let total = match stored {
+        Ok(total) => total,
+        Err(error) => {
+            // The batch ended (or changed owner) between registration and the store: a RefMod is
+            // catalogued only together with its stored record, so take the registrations back.
+            crate::refmods::undo_batch_registrations(&state, registrations).await;
+            return Err(error);
+        }
+    };
+    // SW-6062: the records are stored, so a re-created RefMod's staged bytes replace its artifact.
+    registration_errors.extend(
+        crate::refmods::commit_batch_registrations(
+            &state,
+            &job_id,
+            payload.worker_id.as_deref(),
+            registrations,
+            writes,
+        )
+        .await,
+    );
+    let mut answer = json!({ "total": total });
+    if !registration_errors.is_empty() {
+        answer["registrationErrors"] = Value::Object(registration_errors);
+    }
+    Ok(Json(answer))
 }
 
 /// Read a page of a job's per-item results in order (SW-7082): `offset` (default 0) and `limit`
@@ -148,12 +184,14 @@ pub(crate) async fn list_job_result_items(
 ) -> Result<Json<JobResultItemsPage>, ApiError> {
     let offset = query.offset.unwrap_or(0);
     let limit = query.limit.unwrap_or(100);
-    Ok(Json(
-        store_call(state, move |store, _timeout| {
-            store.list_job_result_items(&job_id, offset, limit)
-        })
-        .await?,
-    ))
+    let (job, mut page) = store_call(state, move |store, _timeout| {
+        let page = store.list_job_result_items(&job_id, offset, limit)?;
+        Ok((store.get_job(&job_id)?, page))
+    })
+    .await?;
+    // SW-6061: a RefMod batch that is over shows its unfinished items canceled or interrupted.
+    crate::refmods::settle_batch_result_items(&job, &mut page);
+    Ok(Json(page))
 }
 
 /// Aggregate metrics feed powering the Generation Stats comparison charts
@@ -187,6 +225,26 @@ pub(crate) async fn create_job(
     if matches!(payload.job_type, JobType::CatalogAnalysis) {
         return Err(ApiError::bad_request(
             "catalog_analysis jobs must be created through POST /api/v1/catalogs/:catalog_id/analyze",
+        ));
+    }
+    // SW-6056: the RefMod route resolves and fingerprints the sources, normalizes the recipe and
+    // mints the RefMod id; a raw payload could name an existing RefMod and overwrite it.
+    if matches!(payload.job_type, JobType::RefModCreate) {
+        return Err(ApiError::bad_request(
+            "ref_mod_create jobs must be created through POST /api/v1/projects/:project_id/ref-mods/jobs",
+        ));
+    }
+    // SW-6061: the batch route plans every dataset and mints every item's RefMod id.
+    if matches!(payload.job_type, JobType::RefModBatchCreate) {
+        return Err(ApiError::bad_request(
+            "ref_mod_batch_create jobs must be created through POST /api/v1/projects/:project_id/ref-mods/batch/jobs",
+        ));
+    }
+    // SW-6058: the import route validates the sources, applies the licence gate and mints every
+    // RefMod id; a raw payload could name an existing RefMod and overwrite it.
+    if matches!(payload.job_type, JobType::RefModImport) {
+        return Err(ApiError::bad_request(
+            "ref_mod_import jobs must be created through POST /api/v1/ref-mods/import",
         ));
     }
     // A generation job type must be created through its typed route, which resolves the
@@ -1031,6 +1089,10 @@ pub(crate) async fn retry_job(
 ) -> Result<(StatusCode, Json<JobSnapshot>), ApiError> {
     let mut payload = retry_job_request_from_body(request).await?;
     guard_iris_training_rerun(&state, &job_id, false).await?;
+    // SW-6061, SW-6062: a replay that creates or renders RefMods checks them and enqueues under one
+    // lock.
+    let _refmod_lock =
+        crate::refmods::lock_ref_mod_replay(&state, &job_id, &payload.payload_changes).await?;
     apply_training_retry_resume(
         &state,
         &job_id,
@@ -1311,6 +1373,9 @@ pub(crate) async fn duplicate_job(
     ApiJson(mut payload): ApiJson<DuplicateJobRequest>,
 ) -> Result<(StatusCode, Json<JobSnapshot>), ApiError> {
     let fresh_output = guard_iris_training_rerun(&state, &job_id, true).await?;
+    // SW-6062: as for a retry.
+    let _refmod_lock =
+        crate::refmods::lock_ref_mod_replay(&state, &job_id, &payload.payload_changes).await?;
     if let Some(job) = crate::generation::replay_vector_prompt_workflow(
         state.clone(),
         &job_id,
@@ -1340,6 +1405,11 @@ pub(crate) async fn duplicate_job(
     // An Iris training duplicate trains under its own output id (merged last: never overridable).
     if let Some(fresh_output) = fresh_output {
         payload.payload_changes.extend(fresh_output);
+    }
+    // A duplicated RefMod creation builds a NEW RefMod (SW-6056): a fresh server-minted id, merged
+    // last so a caller cannot point the duplicate at an existing RefMod. A retry keeps its id.
+    if let Some(fresh_ref_mod) = crate::refmods::fresh_ref_mod_duplicate(&state, &job_id).await? {
+        payload.payload_changes.extend(fresh_ref_mod);
     }
     let fresh_job_id = if let Some((id, owned_output)) =
         crate::training::fresh_flux3_training_duplicate(&state, &job_id, &payload.payload_changes)
@@ -1637,6 +1707,52 @@ async fn validate_and_canonicalize_merged_generation_payload(
             "Retry or duplicate image analysis with its original and CPU worker",
         ));
     }
+    // SW-6056: a RefMod creation replays exactly as the typed route queued it — its sources were
+    // resolved and its recipe normalized there, and its RefMod id is server-owned (a duplicate gets
+    // a fresh one later). A changed copy is a new creation, made through that route.
+    if job.job_type == JobType::RefModCreate {
+        if !payload_changes.is_empty() {
+            return Err(ApiError::bad_request(
+                "Retry or duplicate a RefMod creation as it was queued; to change its images or \
+                 recipe, create a new RefMod in Training Studio → RefMod",
+            ));
+        }
+        crate::refmods::ensure_refmod_engine_available(state)?;
+        if retry {
+            crate::refmods::ensure_no_active_ref_mod_owner(state, &job).await?;
+        }
+    }
+    // SW-6061: a RefMod batch replays exactly as the batch route queued it: the same RefMod ids, so
+    // a retry keeps every item an earlier attempt finished with unchanged sources and recipe, and
+    // re-creates the rest in place.
+    if job.job_type == JobType::RefModBatchCreate {
+        if !payload_changes.is_empty() {
+            return Err(ApiError::bad_request(
+                "Retry or duplicate a RefMod batch as it was queued; to change its datasets or \
+                 recipe, start a new batch in Training Studio → RefMod",
+            ));
+        }
+        crate::refmods::ensure_refmod_engine_available(state)?;
+        if retry {
+            crate::refmods::ensure_no_active_ref_mod_owner(state, &job).await?;
+        }
+    }
+    // SW-6058: a RefMod download import replays exactly as the import route queued it (its sources
+    // were validated and its ids minted there; a duplicate gets fresh ids later), and its sources
+    // pass the licence gate again.
+    if job.job_type == JobType::RefModImport {
+        if !payload_changes.is_empty() {
+            return Err(ApiError::bad_request(
+                "Retry or duplicate a RefMod import as it was queued; to import other files, \
+                 start a new import",
+            ));
+        }
+        crate::refmods::ensure_ref_mod_import_licenses(state, &job.payload).await?;
+        // SW-6062: a retried import replays the same ids, so it waits for any active owner.
+        if retry {
+            crate::refmods::ensure_no_active_ref_mod_owner(state, &job).await?;
+        }
+    }
     let job_type = job.job_type.clone();
     let requested_gpu = requested_gpu_override
         .unwrap_or(&job.requested_gpu)
@@ -1926,6 +2042,9 @@ async fn validate_and_canonicalize_merged_generation_payload(
         // arrays must not be cleaned by VideoRequest's tolerant parser, and a legacy multi-ref row
         // must not bypass today's descriptor gate simply because its stored entry is rebuilt here.
         validate_video_reference_asset_ids_payload(&merged, &model_manifest_entry)?;
+        // SW-6056: a replayed RefMod selection passes the same catalog + artifact check as a fresh
+        // submission (unknown id → 400, unlinked engine → 503) before anything is queued.
+        crate::refmods::validate_video_ref_mods(state, &mut merged).await?;
         // The portable video validator above checks Veda against the selected recipe and
         // authoritative entry before this replay is stamped and queued.
         crate::generation::ensure_video_model_available_on_platform(
@@ -3569,6 +3688,11 @@ async fn apply_progress_side_effects(
         // `networkType: "full"` run — so exactly one of the three registrars fires per job and the
         // LoRA registrar defers rather than mis-registering an 8 GB base checkpoint as an adapter.
         if let Some(status) = register_completed_base_checkpoint(state, &job_id).await {
+            result.extend(status);
+        }
+        // A completing `ref_mod_create` job registers its published RefMod in the RefMod catalog
+        // (SW-6056). Self-gates on the job type, so it never fires beside the three above.
+        if let Some(status) = crate::refmods::register_completed_ref_mod(state, &job).await {
             result.extend(status);
         }
     }

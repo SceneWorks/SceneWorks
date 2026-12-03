@@ -1600,6 +1600,15 @@ pub(super) struct VideoGenInput {
     /// MiniMax-H3's image-reference resize policy (`advanced.referenceImageResizeMode`, sc-26691).
     /// `None` ⇒ the engine's own default (`match`); set only by the MiniMax-H3 arms.
     pub(super) reference_image_resize_mode: Option<gen_core::ReferenceImageResizeMode>,
+    /// MiniMax-H3's explicit video checkpoint (SW-6060), set from the selected catalog entry
+    /// (`minimax_h3` -> Base, `minimax_h3_ref` -> Reference) so the engine no longer derives it from
+    /// the conditioning. `None` for every other family and for imported checkpoints.
+    pub(super) h3_checkpoint: Option<gen_core::H3Checkpoint>,
+    /// MiniMax-H3's request-level RefMod composition (SW-6059: retention, A/B axis values, scramble
+    /// seed, denoising-step curve), parsed from this job's own payload and passed to
+    /// `H3Extension::refmods` unchanged. `None` = the identity composition. Per-RefMod options ride
+    /// on each `Conditioning::RefModLatent` in `conditioning`.
+    pub(super) h3_ref_mod_composition: Option<gen_core::refmod::RefModComposition>,
     /// Stage the tier's alternate diffusion decoder instead of the default Conv VAE.
     pub(super) use_diffusion_decoder: bool,
     pub(super) steps: Option<u32>,
@@ -1736,6 +1745,8 @@ impl Default for VideoGenInput {
             temporal_upsample_rounds: None,
             reference_image_short_edge: None,
             reference_image_resize_mode: None,
+            h3_checkpoint: None,
+            h3_ref_mod_composition: None,
             use_diffusion_decoder: false,
             steps: None,
             guidance: None,
@@ -2328,6 +2339,67 @@ pub(super) fn video_admission_reference_shape(
     }
 }
 
+/// The admission reference identity `(reference_count, reference_shape)` for one video request.
+///
+/// MiniMax-H3 (`engine_id == "minimax_h3"`: both checkpoints and every imported one) admits with
+/// the engine's own [`GenerationRequest::memory_reference_count`]: the provider's request scope
+/// refuses any request whose count differs from the admitted `MemoryGeometry::reference_count`,
+/// so a private worker count is a guaranteed failure whenever the two disagree (SW-6062). That
+/// count includes native reference images and keyframes, and excludes RefMods (stored latents,
+/// priced as packed rows from the conditioning by the native allocation estimate), reference
+/// clips, reference audio and guide clips. The shape is named by [`h3_admission_reference_shape`]
+/// from those same counted carriers, so the pair cannot disagree for any H3 composition: admission
+/// abstains on a shape/count disagreement, and native CUDA turns that abstention into a refusal
+/// before any tensor loads.
+///
+/// Every other engine keeps its measured-evidence identity.
+#[cfg(native_lane)]
+pub(super) fn video_admission_references(
+    engine_id: &str,
+    model_id: &str,
+    mode: &str,
+    request: &GenerationRequest,
+) -> (u32, &'static str) {
+    let conditioning = &request.conditioning;
+    if engine_id != "minimax_h3" {
+        return (
+            video_admission_reference_count(model_id, mode, conditioning),
+            video_admission_reference_shape(model_id, mode, conditioning),
+        );
+    }
+    let count = request.memory_reference_count();
+    (count, h3_admission_reference_shape(count, conditioning))
+}
+
+/// The H3 reference shape, named from exactly the carriers `memory_reference_count` counts on an H3
+/// request — keyframes and native reference images — and from nothing it does not count (RefMods,
+/// reference clips, reference audio, guide clips), whatever the mode. `none` exactly when `count`
+/// is zero, and a named carrier otherwise, so the identity is always coherent. No stored H3 video
+/// evidence is keyed on a shape, so these names bind nothing yet; they describe the carrier.
+#[cfg(native_lane)]
+fn h3_admission_reference_shape(count: u32, conditioning: &[Conditioning]) -> &'static str {
+    if count == 0 {
+        return "none";
+    }
+    let keyframes = conditioning
+        .iter()
+        .any(|entry| matches!(entry, Conditioning::Keyframe { .. }));
+    let images = conditioning
+        .iter()
+        .filter(|entry| matches!(entry, Conditioning::Reference { .. }))
+        .count();
+    match (keyframes, images) {
+        (true, 0) => "keyframe",
+        (true, 1) => "keyframe+image",
+        (true, _) => "keyframe+multi_image",
+        (false, 1) => "image",
+        (false, 2..) => "multi_image",
+        // A counted image input H3 does not accept today (control, depth, mask, ...): still named,
+        // never `none`, because the engine counts it.
+        (false, 0) => "image_input",
+    }
+}
+
 #[cfg(native_lane)]
 pub(super) fn video_admission_reference_count(
     model_id: &str,
@@ -2449,9 +2521,12 @@ pub(super) fn take_video_request(
         ..Default::default()
     };
     let veda = input.veda.take();
+    let ref_mod_composition = input.h3_ref_mod_composition.take();
     if veda.is_some()
         || input.reference_image_short_edge.is_some()
         || input.reference_image_resize_mode.is_some()
+        || input.h3_checkpoint.is_some()
+        || ref_mod_composition.is_some()
     {
         let h3 = req.extensions.h3_mut();
         h3.veda = veda;
@@ -2461,6 +2536,10 @@ pub(super) fn take_video_request(
         // sc-26691. `None` ⇒ gen-core's `match`; a misspelt mode never reaches here, because the
         // parse that produced it refused it.
         h3.reference_image_resize_mode = input.reference_image_resize_mode;
+        // SW-6060: the engine takes the checkpoint from here; `None` keeps it derived.
+        h3.checkpoint = input.h3_checkpoint;
+        // SW-6059: the request-level RefMod composition, exactly as the job authored it.
+        h3.refmods = ref_mod_composition;
     }
     if input.auto_duration.is_some()
         || input.temporal_upsample_rounds.is_some()
@@ -2744,6 +2823,7 @@ fn video_stall_timeout(input: &VideoGenInput) -> WorkerResult<VideoStallTimeoutP
             conditioning: &input.conditioning,
             reference_image_short_edge: input.reference_image_short_edge,
             reference_image_resize_mode: input.reference_image_resize_mode,
+            refmods: input.h3_ref_mod_composition.as_ref(),
         },
     ))
 }
@@ -3553,25 +3633,19 @@ pub(super) async fn generate_video_using(
                 let spec_headroom_bytes =
                     crate::mlx_fit_gate::spec_headroom_bytes(engine_id, &admission_spec);
                 let geometry = planned.map(|planned| planned.reservation.plan.geometry());
-                let reference_count = geometry.map_or_else(
-                    || {
-                        video_admission_reference_count(
-                            &admission_model_id,
-                            &admission_mode,
-                            &request.conditioning,
-                        )
-                    },
-                    |geometry| geometry.reference_count,
-                );
-                // This is the provider-facing carrier, not a synonym for the user-visible mode:
-                // Wan turns clip extension/bridging into pinned keyframes, while I2V reaches the
-                // reference-image encoder. A future measured row must name that real residency
+                // The shape is the provider-facing carrier, not a synonym for the user-visible
+                // mode: Wan turns clip extension/bridging into pinned keyframes, while I2V reaches
+                // the reference-image encoder. A future measured row must name that real residency
                 // surface before request-scoped selection can use it.
-                let admission_reference_shape = video_admission_reference_shape(
-                    &admission_model_id,
-                    &admission_mode,
-                    &request.conditioning,
-                );
+                let (request_reference_count, admission_reference_shape) =
+                    video_admission_references(
+                        engine_id,
+                        &admission_model_id,
+                        &admission_mode,
+                        &request,
+                    );
+                let reference_count =
+                    geometry.map_or(request_reference_count, |geometry| geometry.reference_count);
                 let unplanned_overlay;
                 let admission_overlay = if let Some(reservation) = &plan {
                     reservation.overlay.as_deref()

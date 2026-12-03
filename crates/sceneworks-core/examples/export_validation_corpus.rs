@@ -17,6 +17,8 @@ fn main() {
         ("moss_image_base", "text_to_image"),
         ("moss_image_sft", "text_to_image"),
         ("supra2_img", "text_to_image"),
+        ("minimax_h3", "extend_clip"),
+        ("minimax_h3_ref", "reference_to_video"),
     ] {
         models.insert(
             model.into(),
@@ -168,6 +170,45 @@ fn main() {
         "video audio-only references",
         "video",
         json!({"projectId":"p","model":"ltx_2_5","mode":"reference_to_video","prompt":"tree","referenceAudioAssetIds":["audio"]}),
+    );
+    // SW-6056: RefMods reach only a model declaring `limits.maxRefMods`, and the selection shape
+    // (strength 0..=1) is shared by every validating layer.
+    add(
+        "video RefMods on a model without maxRefMods",
+        "video",
+        json!({"projectId":"p","model":"ltx_2_5","mode":"reference_to_video","prompt":"tree","referenceAssetIds":["img"],"refModIds":[{"id":"refmod_a"}]}),
+    );
+    add(
+        "video RefMod strength out of range",
+        "video",
+        json!({"projectId":"p","model":"ltx_2_5","mode":"text_to_video","prompt":"tree","refModIds":[{"id":"refmod_a","strength":2}]}),
+    );
+    // SW-6060: the MiniMax-H3 composition rule (continuation guide, keyframes beside references,
+    // RefMods on either entry, text-only on the reference entry) is shared by every layer.
+    add(
+        "video H3 continuation with a RefMod",
+        "video",
+        json!({"projectId":"p","model":"minimax_h3","mode":"extend_clip","prompt":"tree","sourceClipAssetId":"clip","refModIds":[{"id":"refmod_a"}],"advanced":{"motionAnchorFrames":22}}),
+    );
+    add(
+        "video H3 continuation guide off the lattice",
+        "video",
+        json!({"projectId":"p","model":"minimax_h3","mode":"extend_clip","prompt":"tree","sourceClipAssetId":"clip","advanced":{"motionAnchorFrames":23}}),
+    );
+    add(
+        "video H3 base native reference",
+        "video",
+        json!({"projectId":"p","model":"minimax_h3","mode":"text_to_video","prompt":"tree","referenceAssetIds":["img"]}),
+    );
+    add(
+        "video H3 reference text only",
+        "video",
+        json!({"projectId":"p","model":"minimax_h3_ref","mode":"reference_to_video","prompt":"tree"}),
+    );
+    add(
+        "video H3 reference keyframes with references",
+        "video",
+        json!({"projectId":"p","model":"minimax_h3_ref","mode":"reference_to_video","prompt":"tree","sourceAssetId":"first","referenceAssetIds":["img"],"refModIds":[{"id":"refmod_a","strength":0.5}]}),
     );
     add(
         "video SCAIL character cap",

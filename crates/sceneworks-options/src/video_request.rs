@@ -443,7 +443,20 @@ pub enum ReferenceSetVerdict {
 
 /// Classify a `reference_to_video` reference set. See [`ReferenceSetVerdict`].
 pub fn classify_reference_set(images: usize, clips: usize, audio: usize) -> ReferenceSetVerdict {
-    if images > 0 || clips > 0 {
+    classify_reference_set_with_ref_mods(images, clips, audio, 0)
+}
+
+/// [`classify_reference_set`] counting saved RefMods (SW-6056). A RefMod is a stored VISUAL latent
+/// (encoded reference images), so it conditions the visual stream on its own: a RefMod-only set is
+/// [`ReferenceSetVerdict::Conditionable`], and audio beside a RefMod is paired with a visual
+/// reference.
+pub fn classify_reference_set_with_ref_mods(
+    images: usize,
+    clips: usize,
+    audio: usize,
+    ref_mods: usize,
+) -> ReferenceSetVerdict {
+    if images > 0 || clips > 0 || ref_mods > 0 {
         return ReferenceSetVerdict::Conditionable;
     }
     if audio > 0 {

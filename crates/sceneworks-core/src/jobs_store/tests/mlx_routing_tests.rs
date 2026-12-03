@@ -1777,6 +1777,10 @@ fn minimax_h3_partitions_are_mlx_routed_and_serve_exactly_their_declared_capabil
         "minimax_h3_ref advertises reference_to_video — its only mode — and must serve it \
          (sc-18650)"
     );
+    // SW-6060: both entries continue clips through a guide clip on their own checkpoint.
+    for id in ["minimax_h3", "minimax_h3_ref"] {
+        assert!(video_mode_is_mlx_eligible(id, "extend_clip"), "{id}");
+    }
     for mode in ["text_to_video", "image_to_video", "first_last_frame"] {
         assert!(
             !video_mode_is_mlx_eligible("minimax_h3_ref", mode),
@@ -1793,7 +1797,6 @@ fn minimax_h3_partitions_are_mlx_routed_and_serve_exactly_their_declared_capabil
     // be allow-lists rather than "true for everything I did not think of".
     for id in ["minimax_h3", "minimax_h3_ref"] {
         for mode in [
-            "extend_clip",
             "video_bridge",
             "replace_person",
             "animate_character",
@@ -1857,11 +1860,19 @@ fn minimax_h3_partitions_are_mlx_routed_and_serve_exactly_their_declared_capabil
     for (id, served) in [
         (
             "minimax_h3",
-            ["text_to_video", "image_to_video", "first_last_frame"].as_slice(),
+            [
+                "text_to_video",
+                "image_to_video",
+                "first_last_frame",
+                "extend_clip",
+            ]
+            .as_slice(),
         ),
-        // Exactly its one advertised mode (sc-18650 restored the route): the Ref2VA tab is on,
-        // and only that tab.
-        ("minimax_h3_ref", ["reference_to_video"].as_slice()),
+        // Exactly its advertised modes: Ref2VA (sc-18650) and continuation (SW-6060).
+        (
+            "minimax_h3_ref",
+            ["reference_to_video", "extend_clip"].as_slice(),
+        ),
     ] {
         let support = model_mac_support(id, "video", None);
         assert!(

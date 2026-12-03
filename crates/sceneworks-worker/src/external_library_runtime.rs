@@ -73,6 +73,9 @@ use tracing::Level;
 struct SourceOptionFacts {
     authored: RouteOptionFacts,
     effective: RouteOptionFacts,
+    /// The job type, which can narrow a carrier to the one component it opens
+    /// (`job_component_scope`). `None` only for syntax-only test facts.
+    job_type: Option<JobType>,
 }
 
 impl SourceOptionFacts {
@@ -83,6 +86,7 @@ impl SourceOptionFacts {
             return Ok(Self {
                 effective: authored.clone(),
                 authored,
+                job_type: Some(job_type.clone()),
             });
         };
         let facts = sceneworks_core::request_validation::facts_for_job(job_type, payload);
@@ -100,6 +104,16 @@ impl SourceOptionFacts {
         Ok(Self {
             authored,
             effective: RouteOptionFacts::from_payload_syntax(effective.as_payload()),
+            job_type: Some(job_type.clone()),
+        })
+    }
+
+    /// Only a training job's `plan` is a training plan whose `target` mirrors its base model's
+    /// path. Another job's `plan` is its own (RefMod creation's is the extraction summary) and is
+    /// never rewritten. Syntax-only test facts, which name no job, keep the training reading.
+    fn carries_training_plan(&self) -> bool {
+        self.job_type.as_ref().is_none_or(|job_type| {
+            matches!(job_type, JobType::LoraTrain | JobType::ControlTraining)
         })
     }
 
@@ -109,6 +123,7 @@ impl SourceOptionFacts {
         Self {
             effective: authored.clone(),
             authored,
+            job_type: None,
         }
     }
 
@@ -117,9 +132,14 @@ impl SourceOptionFacts {
         model_id: Option<&str>,
     ) -> WorkerResult<sceneworks_core::model_artifacts::artifact_selection::PortableArtifactOptions>
     {
-        self.effective
+        let options = self
+            .effective
             .artifact_selection(&self.authored, model_id)
-            .map_err(invalid_binding)
+            .map_err(invalid_binding)?;
+        Ok(match &self.job_type {
+            Some(job_type) => options.for_job(job_type, model_id),
+            None => options,
+        })
     }
 }
 
@@ -2930,7 +2950,9 @@ fn rewrite_loader_locator(
     if !changed {
         return Err(invalid_binding("bound loader locator cannot be rewritten"));
     }
-    rewrite_matching_plan_path(payload, model_slot, &path)?;
+    if options.carries_training_plan() {
+        rewrite_matching_plan_path(payload, model_slot, &path)?;
+    }
     Ok(())
 }
 
@@ -4151,6 +4173,14 @@ fn selected_local_artifact_path(
         entry_locator_path(entry, portable_component_locator_key(model_slot, id))
     }
     .ok_or_else(|| invalid_binding("the admitted local artifact has no worker locator"))?;
+    if matches!(
+        member.role,
+        ArtifactMemberRole::Lora | ArtifactMemberRole::Control
+    ) {
+        // Same roots, but a link into the HF cache keeps its `.safetensors` name: this path is what
+        // the loader opens, and MLX refuses the link's extensionless blob.
+        return crate::paths::normalize_app_managed_lora_path(settings, &raw);
+    }
     crate::paths::normalize_app_managed_model_entry_path(settings, &raw, "portable model binding")
 }
 
@@ -4975,7 +5005,9 @@ fn job_requires_typed_model_source(job_type: &JobType) -> bool {
         | JobType::TimelineExport
         | JobType::DatasetParquetImport
         | JobType::ModelImport
-        | JobType::LoraImport => false,
+        | JobType::LoraImport
+        // SW-6058: downloads and validates RefMod files; never opens a model.
+        | JobType::RefModImport => false,
         JobType::ImageAiAnalysis
         | JobType::ImageGenerate
         | JobType::ImageEdit
@@ -7733,6 +7765,82 @@ mod tests {
             Some(&omitted)
         )
         .is_err());
+    }
+
+    /// An HF-cached adapter is a `snapshots/…/<name>.safetensors` link to an extensionless blob.
+    /// Served in place, the loader must be handed the named link: mlx-rs refuses a path that does
+    /// not end in `.safetensors` ("Unsupported file format").
+    #[cfg(unix)]
+    #[test]
+    fn a_hub_cached_lora_is_dispatched_by_its_safetensors_name() {
+        let temp = TempDir::new().unwrap();
+        let data = temp.path().join("worker");
+        let model = data.join("models/imports/demo/model.safetensors");
+        std::fs::create_dir_all(model.parent().unwrap()).unwrap();
+        std::fs::write(&model, b"model").unwrap();
+        let repository = data.join("cache/huggingface/hub/models--demo--turbo");
+        let snapshot = repository.join("snapshots/rev");
+        std::fs::create_dir_all(&snapshot).unwrap();
+        std::fs::create_dir_all(repository.join("blobs")).unwrap();
+        std::fs::write(repository.join("blobs/0a1b2c"), b"turbo adapter").unwrap();
+        let adapter = snapshot.join("turbo.safetensors");
+        std::os::unix::fs::symlink("../../blobs/0a1b2c", &adapter).unwrap();
+        let mut binding = local_binding("modelManifestEntry", "m", &model, None);
+        binding.members.push(
+            PortableArtifactMember::capture(
+                &LocalArtifactMember {
+                    role: ArtifactMemberRole::Lora,
+                    component_id: Some("loras/0".to_owned()),
+                    source: PortableSourceIdentity::Digest {
+                        sha256: format!("sha256:{:x}", Sha256::digest(b"turbo adapter")),
+                    },
+                    tier: None,
+                    files: vec![LocalArtifactFile {
+                        relative_path: "turbo.safetensors".into(),
+                        path: adapter.clone(),
+                    }],
+                },
+                std::slice::from_ref(&data),
+            )
+            .unwrap(),
+        );
+        let route = PortableRouteBinding::new("cpu", std::env::consts::OS, vec![binding]).unwrap();
+        let mut settings = settings(data);
+        settings.config_dir = temp.path().join("worker-config");
+        let catalog = settings.config_dir.join("manifests/user.loras.jsonc");
+        std::fs::create_dir_all(catalog.parent().unwrap()).unwrap();
+        std::fs::write(
+            &catalog,
+            serde_json::to_vec(&json!({"loras":[{"id":"turbo", "installedPath":adapter}]}))
+                .unwrap(),
+        )
+        .unwrap();
+        let payload = json!({"model":"m", "modelManifestEntry":{
+            "id":"m", "downloads":[], "paths":{"model":model}},
+            "loras":[{"id":"turbo", "installedPath":adapter}]
+        })
+        .as_object()
+        .unwrap()
+        .clone();
+        let guard = RuntimeSourceGuard::begin_with_binding(
+            &JobType::ImageGenerate,
+            &payload,
+            &settings,
+            Some(&route),
+        )
+        .unwrap();
+        let dispatched = Path::new(
+            guard.dispatch_payload()["loras"][0]["installedPath"]
+                .as_str()
+                .unwrap(),
+        );
+        assert_eq!(std::fs::read(dispatched).unwrap(), b"turbo adapter");
+        assert_eq!(
+            dispatched.extension().and_then(|value| value.to_str()),
+            Some("safetensors"),
+            "{}",
+            dispatched.display()
+        );
     }
 
     #[test]

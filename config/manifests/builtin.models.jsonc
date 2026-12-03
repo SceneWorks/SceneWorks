@@ -11979,7 +11979,9 @@
       // on multi-modal references. Reachability (VIDEO_UI_MODES eligibility, the
       // `validate_video_job` allow-list, the worker's routing) is sc-17159 — declaration is NOT
       // reachability (GH #2074), and this entry deliberately claims only what the checkpoint does.
-      "capabilities": ["text_to_video", "image_to_video", "first_last_frame"],
+      // SW-6060: `extend_clip` continues a clip through an upstream `MiniMaxH3AddGuide` guide clip
+      // (its last frames + soundtrack anchored at frame 0, overlap trimmed).
+      "capabilities": ["text_to_video", "image_to_video", "first_last_frame", "extend_clip"],
       // sc-17242 spike, measured against the official diffusers reference: the pipeline's ENTIRE
       // input surface is 19 params — `prompt`, `image`, `last_image`, `references`, `num_frames`,
       // `height`, `width`, `num_inference_steps`, `generator`, `latents`, `audio_latents`,
@@ -12739,6 +12741,9 @@
         "maxReferenceAssets": 0,
         "maxSourceClipAssets": 0,
         "maxReferenceAudioAssets": 0,
+        // SW-6060: RefMods are latent-only references that compose on the base checkpoint too
+        // (text, keyframes, continuation); same per-request bound as `minimax_h3_ref`.
+        "maxRefMods": 8,
         // Default-only. The permanent inference pin (`28f0563b`) makes the descriptor reachable, so
         // the engines.rs drift guard can compare a curated menu against MiniMax-H3's real
         // capabilities — but the provider advertises `samplers: ["default"]` and no scheduler menu
@@ -12922,9 +12927,11 @@
       "family": "minimax-h3",
       "type": "video",
       "adapter": "minimax_h3",
-      // Ref2VA only: up to 9 images, 3 video clips and 3 audio clips, 12 files in total. It is not
-      // a text-to-video or first/last-frame checkpoint — those are `minimax_h3`.
-      "capabilities": ["reference_to_video"],
+      // The reference checkpoint: up to 9 images, 3 video clips and 3 audio clips (12 files in
+      // total) plus RefMods, optional first/last keyframes, or none at all (a text render on this
+      // checkpoint, SW-6060), and clip continuation with references (`extend_clip`). Plain
+      // text-to-video and first/last-frame on the base checkpoint are `minimax_h3`.
+      "capabilities": ["reference_to_video", "extend_clip"],
       // sc-17242 spike, measured against the official diffusers reference: the pipeline's ENTIRE
       // input surface is 19 params — `prompt`, `image`, `last_image`, `references`, `num_frames`,
       // `height`, `width`, `num_inference_steps`, `generator`, `latents`, `audio_latents`,
@@ -13322,6 +13329,10 @@
         "maxSourceClipAssets": 3,
         "maxReferenceAudioAssets": 3,
         "maxCombinedReferenceAssets": 12,
+        // SW-6056: saved RefMods (stored Ref2VA reference latents) ride beside the native
+        // references and do NOT count toward the 12-file ceiling — they are latents, never files
+        // the vision tower reads. 8 is SceneWorks' per-request bound, not an engine limit.
+        "maxRefMods": 8,
         "samplers": ["default"],
         "schedulers": ["default"]
       },

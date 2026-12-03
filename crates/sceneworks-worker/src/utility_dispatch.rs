@@ -105,7 +105,7 @@ fn lost_guard_heartbeat_cancels_blocking_overlay_wait() {
     drop(first);
 }
 
-fn begin_source_guard_before_fetch_cancelable(
+pub(crate) fn begin_source_guard_before_fetch_cancelable(
     job_type: &JobType,
     payload: &JsonObject,
     settings: &Settings,
@@ -138,6 +138,23 @@ fn begin_source_guard_before_fetch_cancelable(
             }
         }
     }
+}
+
+/// The job and settings a handler receives once the source guard has admitted `job`: the guard's
+/// private dispatch payload, and the typed paths of its verified, immutable attempt snapshot (plan
+/// layers and pinned revision primaries). The guard must outlive the dispatch, since it holds the
+/// snapshot's lease. `run_utility_job` and the RefMod test seam share this one construction.
+pub(crate) fn guarded_dispatch(
+    job: &JobSnapshot,
+    settings: &Settings,
+    source_guard: &external_library_runtime::RuntimeSourceGuard,
+) -> (JobSnapshot, Settings) {
+    let mut dispatch_job = job.clone();
+    dispatch_job.payload = source_guard.dispatch_payload().clone();
+    let mut dispatch_settings = settings.clone();
+    dispatch_settings.verified_plan_layers = source_guard.plan_layers();
+    dispatch_settings.verified_revision_sources = source_guard.verified_revision_sources();
+    (dispatch_job, dispatch_settings)
 }
 
 /// Dispatch one claimed job to its handler and reconcile the terminal state.
@@ -407,13 +424,8 @@ async fn run_utility_job_inner(
                 .map_err(|error| ("Model source unavailable.", error))?
             }
         };
-        let mut dispatch_job = job.clone();
-        dispatch_job.payload = source_guard.dispatch_payload().clone();
-        let mut dispatch_settings = settings.clone();
-        // The typed paths belong to the source guard's verified, immutable attempt snapshot.
         // The guard below outlives this dispatch, retaining its exclusive lease through load.
-        dispatch_settings.verified_plan_layers = source_guard.plan_layers();
-        dispatch_settings.verified_revision_sources = source_guard.verified_revision_sources();
+        let (dispatch_job, dispatch_settings) = guarded_dispatch(&job, settings, &source_guard);
         let quantization_cache = saved_quantizations(&source_guard, &dispatch_settings);
         // SW-7276: the shared candle FlashAttention-2 toggle is process-wide. Open one scope per
         // candle generation job: it resets the toggle to its default (on) and the path counters,
@@ -629,12 +641,27 @@ async fn dispatch_utility_job(
         JobType::DatasetBatchDescribe => run_dataset_batch_describe_job(api, settings, job)
             .await
             .map_err(|error| ("Dataset batch describe failed.", error)),
+        // SW-6056: MiniMax-H3 RefMod creation through the linked RefMod engine (VAE-only encode),
+        // published atomically under `<data>/refmods/`. Routed by the `ref_mod_create` capability.
+        JobType::RefModCreate => run_ref_mod_create_job(api, settings, job, portable_aux)
+            .await
+            .map_err(|error| ("RefMod creation failed.", error)),
+        // SW-6061: batch RefMod creation, one RefMod per training dataset; routed by the same
+        // `ref_mod_create` capability.
+        JobType::RefModBatchCreate => run_ref_mod_batch_job(api, settings, job, portable_aux)
+            .await
+            .map_err(|error| ("RefMod batch creation failed.", error)),
         JobType::ModelDownload => run_model_download_job(api, settings, http_client, job)
             .await
             .map_err(|error| ("Model download failed.", error)),
         JobType::LoraImport => run_lora_import_job(api, settings, http_client, job)
             .await
             .map_err(|error| ("LoRA import failed.", error)),
+        // SW-6058: download-import portable RefMods (explicit HF files or a URL) into the job's
+        // RefMod library; the API registrar catalogs them on completion.
+        JobType::RefModImport => run_ref_mod_import_job(api, settings, http_client, job)
+            .await
+            .map_err(|error| ("RefMod import failed.", error)),
         JobType::LoraDownload => run_lora_download_job(api, settings, http_client, job)
             .await
             .map_err(|error| ("LoRA download failed.", error)),

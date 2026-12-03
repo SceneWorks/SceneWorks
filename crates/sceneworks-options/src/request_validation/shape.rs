@@ -1,6 +1,8 @@
 //! Shared payload shape and cross-field policy. No database, device or filesystem access.
 use super::ValidationRefusal as ApiError;
-use crate::video_request::{classify_reference_set, ReferenceSetVerdict, VIDEO_JOB_MODES};
+use crate::video_request::{
+    classify_reference_set_with_ref_mods, ReferenceSetVerdict, VIDEO_JOB_MODES,
+};
 use crate::{
     contracts::JsonObject, generation_contracts::*, MAX_IMAGE_PROMPT_CHARS, MAX_PROMPT_CHARS,
 };
@@ -287,6 +289,21 @@ pub fn validate_video_job<A>(payload: &VideoJobRequest<A>) -> Result<(), ApiErro
             "referenceAudioAssetIds must contain at most {MAX_VIDEO_REFERENCE_AUDIO_ASSET_IDS} ids"
         )));
     }
+    // SW-6056: saved RefMods. The shared rule (ids, uniqueness, strength range, blanket count)
+    // lives in `crate::ref_mods`; the per-model admission is `limits.maxRefMods`.
+    if let Some(message) = crate::ref_mods::ref_mod_selections_error(&payload.ref_mod_ids) {
+        return Err(ApiError::new("refModIds", message));
+    }
+    if let Some(message) = payload
+        .ref_mod_composition
+        .as_ref()
+        .and_then(crate::ref_mods::raw_ref_mod_composition_error)
+    {
+        return Err(ApiError::new(
+            crate::ref_mods::REF_MOD_COMPOSITION_FIELD,
+            message,
+        ));
+    }
     // There is deliberately NO combined blanket here, only the three per-list ones above. 12 is
     // MiniMax-H3's number, not a product-wide truth: today's caps admit 8 images AND 8 clips on
     // one request, so a blanket 12 would refuse a 16-file shape this route accepts right now —
@@ -397,12 +414,31 @@ pub fn validate_video_job<A>(payload: &VideoJobRequest<A>) -> Result<(), ApiErro
         // conditioning assembly (`resolve_bernini_conditioning`, both lanes) still refuses an r2v
         // with no `referenceAssetIds`, naming bernini — the model-specific half of the requirement
         // belongs with the model, exactly like `limits.maxReferenceAssets`.
+        // SW-6060: the MiniMax-H3 reference entry also renders text-only (and zero-strength
+        // RefMod-only) requests on its own checkpoint — what a zero-strength comparison needs — so
+        // an EMPTY set is admitted there. Its audio-only refusal stays, and the full composition
+        // rule runs with the resolved entry (`crate::h3_composition`).
         "reference_to_video"
-            if classify_reference_set(
-                payload.reference_asset_ids.len(),
-                payload.source_clip_asset_ids.len(),
-                payload.reference_audio_asset_ids.len(),
-            ) != ReferenceSetVerdict::Conditionable =>
+            if !matches!(
+                (
+                    payload.model.as_str(),
+                    classify_reference_set_with_ref_mods(
+                        payload.reference_asset_ids.len(),
+                        payload.source_clip_asset_ids.len(),
+                        payload.reference_audio_asset_ids.len(),
+                        // Zero-strength RefMods are dropped by the engine, so they are no reference.
+                        crate::ref_mods::contributing_ref_mod_count(
+                            &payload.ref_mod_ids,
+                            payload.ref_mod_composition.as_ref(),
+                        ),
+                    ),
+                ),
+                (_, ReferenceSetVerdict::Conditionable)
+                    | (
+                        crate::h3_composition::MINIMAX_H3_REFERENCE_MODEL,
+                        ReferenceSetVerdict::Empty
+                    )
+            ) =>
         {
             Err(ApiError::bad_request(
                 "Reference to Video requires at least one reference image or video clip. Audio \

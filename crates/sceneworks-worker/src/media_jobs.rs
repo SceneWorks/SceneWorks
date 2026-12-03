@@ -23,6 +23,10 @@ pub(crate) struct FfmpegContext<'a> {
     settings: &'a Settings,
     job_id: &'a str,
     cancel_message: &'a str,
+    /// Whether a cancel seen while FFmpeg runs ends the job `Canceled` here (the default). A
+    /// caller that settles its own cancel (the RefMod batch records its items and releases its
+    /// extractor first, SW-6061) turns it off and gets `WorkerError::Canceled` back.
+    settle_cancel: bool,
 }
 
 impl<'a> FfmpegContext<'a> {
@@ -40,6 +44,15 @@ impl<'a> FfmpegContext<'a> {
             settings,
             job_id,
             cancel_message,
+            settle_cancel: true,
+        }
+    }
+
+    /// Leave a cancel to the caller: return `WorkerError::Canceled` without ending the job.
+    pub(crate) fn leaving_cancel_to_caller(self) -> Self {
+        Self {
+            settle_cancel: false,
+            ..self
         }
     }
 }
@@ -203,6 +216,7 @@ where
         settings,
         job_id: &job.id,
         cancel_message: ffmpeg_cancel_message,
+        settle_cancel: true,
     };
     // sc-19549: seek to a frame that actually EXISTS. `timestamp` is a playhead, which can sit past
     // the end of the source (a still has one frame at t=0; a timeline item can outlive its clip),
@@ -1146,6 +1160,7 @@ where
             settings,
             job_id: &job.id,
             cancel_message: "Person tracking canceled by user.",
+            settle_cancel: true,
         },
     )
     .await?;
@@ -2095,6 +2110,7 @@ pub(crate) async fn run_timeline_export_job(
             settings,
             job_id: &job.id,
             cancel_message: "Timeline export canceled by user.",
+            settle_cancel: true,
         },
         store: &store,
         request,
@@ -4200,7 +4216,7 @@ where
         Err(sceneworks_core::media_process::ProcessError::Control(error, cleanup)) => {
             // The neutral runner has already killed and reaped before the terminal update.
             if matches!(error, WorkerError::Canceled(_)) {
-                if let Some(context) = context {
+                if let Some(context) = context.filter(|context| context.settle_cancel) {
                     if let Err(error) =
                         mark_job_canceled(context.api, context.job_id, context.cancel_message).await
                     {
@@ -5064,6 +5080,7 @@ mod person_track_e2e_tests {
                 settings: &crate::test_env::offline_settings(),
                 job_id: "render-track-frames-verify",
                 cancel_message: "",
+                settle_cancel: true,
             },
         )
         .await
@@ -5162,6 +5179,7 @@ mod person_track_e2e_tests {
                 settings: &crate::test_env::offline_settings(),
                 job_id: "render-track-frames-ungated",
                 cancel_message: "",
+                settle_cancel: true,
             },
         )
         .await
@@ -5414,6 +5432,7 @@ mod person_track_e2e_tests {
                     settings: &crate::Settings::from_env(),
                     job_id: "render-track-frames-fallback",
                     cancel_message: "",
+                    settle_cancel: true,
                 },
             )
             .await
@@ -5437,6 +5456,7 @@ mod person_track_e2e_tests {
                     settings: &crate::Settings::from_env(),
                     job_id: "render-track-frames-fallback-ref",
                     cancel_message: "",
+                    settle_cancel: true,
                 },
             )
             .await
@@ -6874,6 +6894,7 @@ mod timeline_audio_mix_tests {
             settings: &settings,
             job_id: "picture-cancel",
             cancel_message: "cancel before picture decode",
+            settle_cancel: true,
         };
         let result = mux_audio(
             "must-not-start-canceled-picture-probe",

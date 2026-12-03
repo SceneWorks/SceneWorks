@@ -353,6 +353,23 @@ string_enum! {
         // provider and routes by `prompt_refine`, JoyCaption by `training_caption` (see
         // jobs_store::required_capability). Capability-routed, not GPU-required.
         DatasetBatchDescribe => "dataset_batch_describe",
+        // MiniMax-H3 RefMod creation (SW-F281 / SW-6056): VAE-encode ordered project images into
+        // a saved RefMod latent (`crate::refmod`). A catalog artifact of its own, not a trainer:
+        // the worker publishes `<data>/refmods/<id>/<id>.safetensors` atomically and the API
+        // registrar catalogs it on completion. GPU-required; routed by the dedicated
+        // `ref_mod_create` capability a worker advertises when its H3 video engine is linked.
+        RefModCreate => "ref_mod_create",
+        // Batch RefMod creation (SW-6061): one RefMod per selected training dataset, with a shared
+        // recipe. Per-item states live in the job's per-item results and each item registers as
+        // it finishes, so a cancel or a lost worker keeps the finished items and a retry resumes
+        // the rest. Runs the same H3 video VAE extraction as `ref_mod_create` and routes by that
+        // capability (no capability of its own); GPU-required.
+        RefModBatchCreate => "ref_mod_batch_create",
+        // Portable RefMod download import (SW-6058): fetch upstream/community RefMod files from a
+        // Hugging Face repo (explicit files only) or a URL, validate each with the inference reader
+        // and publish it atomically under `<data|project>/refmods/<id>/`; the API registrar catalogs
+        // every imported file on completion. A CPU utility job, like `lora_import`.
+        RefModImport => "ref_mod_import",
     }
 }
 
@@ -589,6 +606,13 @@ string_enum! {
         // resolves; the native path does not auto-download. Routed by capability match. See
         // crates/sceneworks-worker/src/prompt_refine_jobs.rs.
         PromptRefine => "prompt_refine",
+        // MiniMax-H3 RefMod creation (SW-6056). Advertised by a native worker whose MiniMax-H3
+        // video engine is registered on an enabled backend (engines::registry_capabilities), so a
+        // `ref_mod_create` job only routes to a worker that links the H3 video VAE.
+        RefModCreate => "ref_mod_create",
+        // Portable RefMod download import (SW-6058). Advertised by the CPU utility worker alongside
+        // `lora_import`: it downloads and validates files, with no model loaded.
+        RefModImport => "ref_mod_import",
     }
 }
 

@@ -45,6 +45,9 @@ export function videoGenerateValidation({
   vedaBlockMessage = null,
   // SW-6132: an out-of-range lossy attention setting (Sol-Attn top-k ratio).
   lossyAttentionBlockMessage = null,
+  // SW-6056: more RefMods selected than the model declares (`limits.maxRefMods`), e.g. after a
+  // restore or a model switch. Refused with a reason rather than silently truncated.
+  refModBlockMessage = null,
   modelName,
   // sc-13136: the COMPOSED outgoing prompt (Subject:/Style: wrap + preset fold) and whether a
   // Style Catalog entry is active. `composedPrompt` is the exact string that will be sent — the same
@@ -96,6 +99,9 @@ export function videoGenerateValidation({
   }
   if (lossyAttentionBlockMessage) {
     issues.push(issue.error(null, lossyAttentionBlockMessage));
+  }
+  if (refModBlockMessage) {
+    issues.push(issue.error(null, refModBlockMessage));
   }
   if (executionTierBlockMessage) {
     issues.push(issue.error(null, executionTierBlockMessage));

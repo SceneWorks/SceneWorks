@@ -3,6 +3,44 @@ import { finiteNumberOrUndefined } from "../../presetUtils.js";
 import { useSavePreset } from "../../components/generationStudio.jsx";
 import { useStudioSettingsWriter } from "../../hooks/useStudioSettings.js";
 import { restoreVedaSettings, vedaAdvancedSettings } from "../../vedaControls.js";
+import { normalizeRefModSelections } from "../../videoModelLimits.js";
+import { editableRefModComposition, normalizeRefModComposition, outgoingRefModComposition } from "../../refModComposition.js";
+
+// A RefMod composition preset names each RefMod by its catalog id with its strength and options,
+// never a pinned file: a preset is reused later, and the API pins whatever file the id resolves
+// to when the job is submitted (SW-6059). Replays keep their pins; presets do not.
+function presetRefModSelections(selections) {
+  return selections.map(({ artifactSha256: _pin, ...selection }) => selection);
+}
+
+const sameJson = (a, b) => JSON.stringify(a) === JSON.stringify(b);
+
+// Preset-default setters receive an UPDATER (`applyPresetDefault` / `clearPresetDefault` hand
+// them `current => next`). Each one below canonicalizes `next`, and keeps the very same object
+// when it already is canonical, so "None" can still put the user's earlier value back.
+function canonicalSetter(setState, canonical) {
+  return (updater) =>
+    setState((current) => {
+      const next = typeof updater === "function" ? updater(current) : updater;
+      if (next === current) return current;
+      const value = canonical(next);
+      return sameJson(value, next) ? next : value;
+    });
+}
+
+// One key of the H3 reference-sizing object (`referenceImageShortEdge` / `referenceImageResizeMode`).
+function referenceResizeSetter(setReplayReferenceResize, key) {
+  return (updater) =>
+    setReplayReferenceResize?.((current) => {
+      const previous = current?.[key];
+      const next = typeof updater === "function" ? updater(previous) : updater;
+      if (next === previous) return current;
+      const merged = { ...(current ?? {}) };
+      if (next === undefined || next === null) delete merged[key];
+      else merged[key] = next;
+      return Object.keys(merged).length ? merged : null;
+    });
+}
 
 // Extracted from VideoStudio along its existing concern boundary.
 export function useVideoPresetState({
@@ -99,6 +137,20 @@ export function useVideoPresetState({
   bridgeRightClipAssetId,
   referenceAssetIds,
   referenceAudioAssetIds,
+  refModSelections = [],
+  setRefModSelections,
+  refModComposition = null,
+  setRefModComposition,
+  showRefMods = false,
+  // SW-6059: a restored preset's RefMods are capped at the model's `limits.maxRefMods`, then
+  // checked against the catalog once it is loaded (`requestRefModCatalogCheck`).
+  refModCap = Infinity,
+  requestRefModCatalogCheck,
+  // The H3 reference sizing a Reference → Video preset carries (`null` off MiniMax-H3).
+  h3ReferenceResize = null,
+  setReplayReferenceResize,
+  h3AnchorFrames,
+  h3TrimOverlap,
   sourceClipAssetIds,
   referenceClipAssetId,
   characterId,
@@ -167,6 +219,19 @@ export function useVideoPresetState({
       ["videoCfgGuidanceScale", setLtxVideoCfg],
       ["videoStgGuidanceScale", setLtxVideoStg],
       ["videoRescaleScale", setLtxVideoRescale],
+      // SW-6059: a RefMod composition preset — the RefMods with their per-RefMod options and the
+      // request-level composition — restored like every other preset default.
+      [
+        "refModIds",
+        canonicalSetter(setRefModSelections, (value) => {
+          requestRefModCatalogCheck?.();
+          // Editing form: "None" restores an in-progress edit, unnamed-axis membership included.
+          return presetRefModSelections(normalizeRefModSelections(value, refModCap, { editing: true }));
+        }),
+      ],
+      ["refModComposition", canonicalSetter(setRefModComposition, editableRefModComposition)],
+      ["referenceImageShortEdge", referenceResizeSetter(setReplayReferenceResize, "referenceImageShortEdge")],
+      ["referenceImageResizeMode", referenceResizeSetter(setReplayReferenceResize, "referenceImageResizeMode")],
     ],
     // Restore the saved sub-mode ("type") when it's a generatable video workflow.
     modeIsPresetable: (savedMode) => VIDEO_PRESET_MODES.includes(savedMode),
@@ -174,7 +239,7 @@ export function useVideoPresetState({
     extraSaveGuard: () =>
       VIDEO_PRESET_MODES.includes(mode)
         ? null
-        : "Switch to Image, Text, or First/Last mode to save a preset.",
+        : "Switch to Image, Text, First/Last or Reference mode to save a preset.",
     buildDefaults: () => ({
       prompt,
       negativePrompt,
@@ -204,6 +269,15 @@ export function useVideoPresetState({
           }
         : {}),
       ...(supportsPromptEnhancement ? { enhancePrompt } : {}),
+      // The H3 reference sizing (a replayed recipe's, which a preset keeps reusable); native
+      // reference media ids are project-scoped and never saved, like the source frames.
+      ...(h3ReferenceResize ?? {}),
+      ...(showRefMods && refModSelections.length
+        ? { refModIds: presetRefModSelections(normalizeRefModSelections(refModSelections)) }
+        : {}),
+      ...(showRefMods && outgoingRefModComposition(refModComposition, refModSelections.length)
+        ? { refModComposition: outgoingRefModComposition(refModComposition, refModSelections.length) }
+        : {}),
       ...(supportsTextEncoderSelection ? { textEncoderModel: selectedTextEncoderModel } : {}),
       motion,
       ...(showsLegacyLtxGuidanceControls
@@ -280,6 +354,13 @@ export function useVideoPresetState({
     bridgeRightClipAssetId,
     referenceAssetIds,
     referenceAudioAssetIds,
+    // SW-6056: the selected RefMods ({ id, strength }) persist with the other reference choices.
+    refModIds: normalizeRefModSelections(refModSelections),
+    // SW-6059: the request-level composition persists with its RefMods.
+    refModComposition: normalizeRefModComposition(refModComposition),
+    // SW-6060: the MiniMax-H3 continuation guide settings.
+    h3MotionAnchorFrames: h3AnchorFrames,
+    h3TrimOverlap,
     sourceClipAssetIds,
     referenceClipAssetId,
     characterId,
