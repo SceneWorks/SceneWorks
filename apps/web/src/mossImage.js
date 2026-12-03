@@ -33,8 +33,9 @@ export function mossWireOptions(options) {
 export function mossPresetWithOrdinarySettings(preset) {
   const ordinary = preset?.defaults?.mossOrdinarySettings;
   if (!ordinary) return preset;
-  const { options, ...controls } = ordinary;
-  return { ...preset, defaults: { ...preset.defaults, ...controls,
+  // `sampling` is restored on switching Off; the preset's own sampler stays the active one.
+  const { options, sampling, ...controls } = ordinary;
+  return { ...preset, defaults: { ...preset.defaults, ...controls, mossOrdinarySampling: sampling ?? null,
     mossImage: { ...options, acceleration: preset.defaults.mossImage?.acceleration ?? "off" },
   } };
 }
@@ -43,8 +44,10 @@ export function mossComponentPurpose(options, mode) {
   if (mossFlowSampling(options)) return `moss_${options.acceleration}`;
   return mossAccelerated(options) ? `moss_dmd_${options.acceleration}` : null;
 }
-// The default precision selected by the studio's 8-step and 4-step options.
-export const mossAccelerationMode = "unmerged_bf16";
+// What the studio's 8-step and 4-step options select. 8-step starts with flow sampling: the original
+// data-space sampler (`unmerged_bf16` / `full_fp32`) duplicates subjects above about 2 megapixels, so
+// it runs only when a saved recipe names it or the user picks it in the Sampler menu.
+export const mossAccelerationMode = "turbo8_bf16";
 export const mossFourStepMode = "turbo4_bf16";
 // Whether the checkpoint declares the optional 8-step package the acceleration control selects: the
 // catalog's `conditionalPurposes` (projected from the manifest's `conditionalComponents[].requiredFor`)

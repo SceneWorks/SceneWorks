@@ -39,6 +39,7 @@ const MINIMAX_H3 = installed("minimax_h3_image");
 const MOSS_SFT = installed("moss_image_sft", {
   conditionalPurposes: {
     moss_dmd_unmerged_bf16: { installState: "installed" },
+    moss_turbo8_bf16: { installState: "installed" },
     moss_image_edit: { installState: "installed" },
   },
 });
@@ -213,11 +214,13 @@ describe("ImageStudio — Perturbed-Attention Guidance (PAG, SW-7181)", () => {
     const createImageJob = vi.fn(async () => ({ id: "job-moss-pag" }));
     await render(baseContext({ createImageJob, imageModels: [MOSS_SFT], models: [MOSS_SFT] }));
 
-    // Enable 8-step acceleration in MOSS T2I: PAG remains visible.
+    // Original 8-step sampling in MOSS T2I keeps PAG visible; the Euler default has no PAG.
     await openSettingsTab("Model");
-    await act(async () => setSelect(field(container, "Acceleration"), "unmerged_bf16"));
+    await act(async () => setSelect(field(container, "Acceleration"), "turbo8_bf16"));
     await act(async () => {});
     await openSettingsTab("Sampling");
+    expect(field(container, "PAG scale")).toBeUndefined();
+    await act(async () => setSelect(field(container, "Sampler"), "default"));
     expect(field(container, "PAG scale")).toBeTruthy();
 
     // Switch to Edit mode (mossEdit === true): PAG stays visible and emits advanced.pag.
