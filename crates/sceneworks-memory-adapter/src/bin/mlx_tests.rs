@@ -1764,3 +1764,65 @@ fn qwen_capture_uses_the_plans_typed_load_shape_independently_of_rung() {
         .unwrap_err()
         .contains("deferred-ish"));
 }
+
+#[test]
+fn mlx_capture_observer_rejects_invalid_phase_transitions_consistently() {
+    use runtime_macos::gen_core::{
+        render::RenderPhaseIdentity, MemoryBehaviorRoute, MemoryNumericTier, PhaseObserver,
+        PreparedMemoryExecution,
+    };
+    let spec = LoadSpec::new(WeightsSource::Dir(PathBuf::from("unused")));
+    let contract = runtime_macos::memory_contract_surface_registry()
+        .unwrap()
+        .weights_free_memory_contract("sdxl", &spec)
+        .unwrap()
+        .expect("the pinned MLX SDXL route-derived contract");
+    let context = runtime_macos::gen_core::standard_memory_behavior_context(
+        &contract,
+        MemoryStrategy::Resident,
+        MemoryNumericTier {
+            precision: Precision::Bf16,
+            quant: None,
+            component_precision_floors: &[],
+        },
+        MemoryBehaviorRoute {
+            mode: MemoryMode::TextToImage,
+            reference_count: 0,
+            use_pid: false,
+            has_phases: false,
+            overlay: None,
+        },
+    )
+    .unwrap();
+    let execution = PreparedMemoryExecution::from_contract(&contract, &context).unwrap();
+    let identity = RenderPhaseIdentity {
+        pass: 0,
+        phase: 0,
+        geometry: execution.geometry,
+    };
+    let mut observer = execution.observer();
+
+    assert!(observer
+        .on_leave_phase(MemoryPhase::Conditioning)
+        .unwrap_err()
+        .to_string()
+        .contains("when no phase is active"));
+    observer
+        .on_enter_phase(MemoryPhase::Conditioning, &identity)
+        .unwrap();
+    assert!(observer
+        .on_enter_phase(MemoryPhase::Denoise, &identity)
+        .unwrap_err()
+        .to_string()
+        .contains("while Conditioning is still active"));
+    assert!(observer
+        .on_leave_phase(MemoryPhase::Decode)
+        .unwrap_err()
+        .to_string()
+        .contains("while Conditioning is active"));
+    observer.on_leave_phase(MemoryPhase::Conditioning).unwrap();
+    observer
+        .on_enter_phase(MemoryPhase::Denoise, &identity)
+        .unwrap();
+    observer.on_leave_phase(MemoryPhase::Denoise).unwrap();
+}

@@ -215,11 +215,7 @@ pub(super) fn run_ltx25_capture(request: &Value) -> Result<Value, String> {
         .prepare_memory_execution(&generation, &context, None)
         .map_err(|error| format!("begin {LTX25_ID} capture scope: {error}"))?
         .ok_or_else(|| format!("{LTX25_ID} selection did not create a provider scope"))?;
-    let mut scope = CaptureScope {
-        label: LTX25_ID.to_owned(),
-        handle: Some(handle),
-        active_phase: None,
-    };
+    let mut scope = CaptureScope::new(LTX25_ID, Some(handle));
     let parameters = context.selection.parameters;
     match (parameters.decode_tile_edge, parameters.decode_overlap) {
         (Some(edge), Some(overlap)) => scope

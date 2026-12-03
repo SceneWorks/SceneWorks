@@ -267,11 +267,7 @@ pub(super) fn run(request: &Value) -> Result<Value, String> {
         .prepare_memory_execution(&generation, &context, None)
         .map_err(|error| format!("begin real Krea memory-strategy scope: {error}"))?
         .ok_or_else(|| "optimized Krea selection did not create a provider scope".to_owned())?;
-    let mut scope = CaptureScope {
-        label: KREA_ID.to_owned(),
-        handle: Some(handle),
-        active_phase: None,
-    };
+    let mut scope = CaptureScope::new(KREA_ID, Some(handle));
     scope
         .configure_decode(edge, overlap, context.geometry)
         .map_err(|error| format!("configure Krea decode tuple: {error}"))?;

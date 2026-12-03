@@ -188,13 +188,20 @@ fn sga_supports_strategy(
                     .request_memory_strategies
                     .iter()
                     .any(|name| name == "staged_residency");
-            // Request-scoped Candle staged providers (e.g. Chroma, Ideogram 4, SD3.5, Anima)
-            // execute phase staging without exposing an OffloadPolicy::Sequential knob, so SGA
-            // reports staged_residency_availability = "absent" while recording behavior + phases.
+            // Request-scoped Candle 3-stage image providers (e.g. Chroma, Ideogram 4, SD3.5, Anima,
+            // Kolors, Sana) execute prompt_encode -> denoise -> decode phase staging without exposing
+            // an OffloadPolicy::Sequential knob, so SGA reports staged_residency_availability =
+            // "absent". Multi-stage video routes (e.g. LTX 2.5 with upsample, Bernini with
+            // conditioning_encode) declare StagedResidency unsupported and must not match here.
             let candle_request_scoped = backend == MemoryBackend::Candle
                 && route.memory.has_memory_behavior
                 && route.weight_plan.source_kind == "snapshot_directory"
-                && !route.memory.residency_phases.is_empty();
+                && route
+                    .memory
+                    .residency_phases
+                    .iter()
+                    .map(|p| p.phase.as_str())
+                    .eq(["prompt_encode", "denoise", "decode"]);
             explicit_or_requested || candle_request_scoped
         }
         MemoryStrategy::BoundedDecode => {
@@ -2987,8 +2994,9 @@ fn adm7_candle_evaluate_shared_image_dispatch_decision_diff_across_routes_tiers_
             continue;
         };
         let resident_gb = weight_gb.max(6.0) + 2.0;
-        let base_spec =
-            spec_for_tier_key(tier_key, LoadShape::EagerMaterialization, "z_image_turbo");
+        // Candle Z-Image loads pre-quantized tier snapshots with `spec.quantize = None` (on-the-fly
+        // quantization is refused by `candle-gen-z-image::memory_strategy::ordinary_streamable`).
+        let base_spec = spec_for_tier_key("bf16", LoadShape::EagerMaterialization, "z_image_turbo");
         let legacy_spec = base_spec.clone();
         let derived_spec = evaluate_declared_candle_load_shape(
             "z_image_turbo",
@@ -3125,7 +3133,12 @@ fn adm7_candle_evaluate_shared_image_dispatch_decision_diff_across_routes_tiers_
                 continue;
             };
             let resident_gb = (weight_bytes as f64 / GIB as f64).max(6.0) + 2.0;
-            let mut spec = spec_for_tier_key(tier_key, load_shape, model_id);
+            let spec_tier = if engine_id == "z_image_turbo" {
+                "bf16"
+            } else {
+                tier_key
+            };
+            let mut spec = spec_for_tier_key(spec_tier, load_shape, model_id);
             if sga_route.memory.supports_sequential_offload {
                 spec = spec.with_offload_policy(gen_core::OffloadPolicy::Sequential);
             }

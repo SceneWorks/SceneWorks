@@ -920,7 +920,6 @@ function routeEnumSupport(expr, prefix, mapping, runtimeVariants, sourcePath, fi
   const variantMatch = new RegExp(`^${prefix}::(\\w+)([\\s\\S]*)$`).exec(cleaned);
   if (!variantMatch) return null;
   const variant = variantMatch[1];
-  const tail = variantMatch[2].trim();
   if (Object.hasOwn(mapping, variant)) return mapping[variant];
   if (runtimeVariants.has(variant)) return runtimeSupport(`${fieldName} mode ${variant}`);
   return unreadable(sourcePath, `unrecognised ${prefix}::${variant}`);

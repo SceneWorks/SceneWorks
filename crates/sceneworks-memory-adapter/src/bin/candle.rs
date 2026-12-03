@@ -74,8 +74,8 @@ use runtime_cuda::gen_core::{
     MemoryBudget, MemoryCacheState, MemoryGeometry, MemoryMode, MemoryNumericTier,
     MemoryOptimizationAuthority, MemoryPhase, MemoryRunContext, MemoryRunHandle, MemoryRunOutcome,
     MemorySafetyDecision, MemorySelection, MemoryStrategy, MemoryStrategyParameters,
-    ModelDescriptor, OffloadPolicy, Precision, Progress, Quant, TransformerComponent, VideoMode,
-    WeightsSource,
+    ModelDescriptor, OffloadPolicy, PhaseObserver, Precision, PreparedExecutionObserver, Progress,
+    Quant, TransformerComponent, VideoMode, WeightsSource,
 };
 use runtime_cuda::media::testkit::{StableIdleConfig, VramProbe};
 use sceneworks_memory_adapter as protocol;
@@ -743,10 +743,21 @@ const QWEN_IMAGE_2_1_TURBO_CANDLE_FINGERPRINT: &str =
 struct CaptureScope<'a> {
     label: String,
     handle: Option<MemoryRunHandle<'a>>,
-    active_phase: Option<MemoryPhase>,
+    observer: Option<PreparedExecutionObserver<'static>>,
 }
 
-impl CaptureScope<'_> {
+impl<'a> CaptureScope<'a> {
+    fn new(label: impl Into<String>, handle: Option<MemoryRunHandle<'a>>) -> Self {
+        let observer = handle
+            .as_ref()
+            .map(|handle| PreparedExecutionObserver::owned(handle.execution().clone()));
+        Self {
+            label: label.into(),
+            handle,
+            observer,
+        }
+    }
+
     fn unsupported(&self, what: &str) -> runtime_cuda::gen_core::Error {
         runtime_cuda::gen_core::Error::Unsupported(format!(
             "{}: the planned selection carries {what}, but the provider opened no request scope to \
@@ -766,72 +777,50 @@ impl CaptureScope<'_> {
     }
 
     fn enter_phase(&mut self, phase: MemoryPhase) -> runtime_cuda::gen_core::Result<()> {
-        let Some(handle) = self.handle.as_ref() else {
+        let Some(observer) = self.observer.as_mut() else {
             return Ok(());
         };
-        if let Some(active) = self.active_phase {
-            return Err(runtime_cuda::gen_core::Error::Unsupported(format!(
-                "{}: cannot enter phase {phase:?} while {active:?} is still active",
-                handle.execution().provider_id
-            )));
-        }
-        handle
-            .execution()
-            .validate_phase_geometry(phase, handle.execution().geometry)?;
-        self.active_phase = Some(phase);
-        Ok(())
+        let identity = runtime_cuda::gen_core::render::RenderPhaseIdentity {
+            pass: 0,
+            phase: 0,
+            geometry: observer.execution().geometry,
+        };
+        observer.on_enter_phase(phase, &identity)
     }
 
     fn leave_phase(&mut self, phase: MemoryPhase) -> runtime_cuda::gen_core::Result<()> {
-        let Some(handle) = self.handle.as_ref() else {
+        let Some(observer) = self.observer.as_mut() else {
             return Ok(());
         };
-        match self.active_phase {
-            Some(active) if active == phase => {
-                self.active_phase = None;
-                Ok(())
-            }
-            Some(active) => Err(runtime_cuda::gen_core::Error::Unsupported(format!(
-                "{}: cannot leave phase {phase:?} while {active:?} is active",
-                handle.execution().provider_id
-            ))),
-            None => Err(runtime_cuda::gen_core::Error::Unsupported(format!(
-                "{}: cannot leave phase {phase:?} when no phase is active",
-                handle.execution().provider_id
-            ))),
-        }
+        observer.on_leave_phase(phase)
     }
 
     fn configure_decode(
-        &self,
+        &mut self,
         tile_edge: u32,
         overlap: u32,
         geometry: MemoryGeometry,
     ) -> runtime_cuda::gen_core::Result<()> {
-        match self.handle.as_ref() {
-            Some(handle) => handle
-                .execution()
-                .validate_decode(tile_edge, overlap, geometry),
+        match self.observer.as_mut() {
+            Some(observer) => observer.on_configure_decode(tile_edge, overlap, geometry),
             None => Err(self.unsupported("a decode tile")),
         }
     }
 
-    fn configure_attention(&self, chunk_size: u32) -> runtime_cuda::gen_core::Result<()> {
-        match self.handle.as_ref() {
-            Some(handle) => handle.execution().validate_attention(chunk_size),
+    fn configure_attention(&mut self, chunk_size: u32) -> runtime_cuda::gen_core::Result<()> {
+        match self.observer.as_mut() {
+            Some(observer) => observer.on_configure_attention(chunk_size),
             None => Err(self.unsupported("an attention chunk")),
         }
     }
 
     fn materialize_transformer_window(
-        &self,
+        &mut self,
         first_block: u32,
         block_count: u32,
     ) -> runtime_cuda::gen_core::Result<()> {
-        match self.handle.as_ref() {
-            Some(handle) => handle
-                .execution()
-                .validate_transformer_window(first_block, block_count),
+        match self.observer.as_mut() {
+            Some(observer) => observer.on_materialize_transformer_window(first_block, block_count),
             None => Err(self.unsupported("a transformer window")),
         }
     }

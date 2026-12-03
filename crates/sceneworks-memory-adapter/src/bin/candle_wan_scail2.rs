@@ -785,11 +785,7 @@ pub(super) fn run(request: &Value) -> Result<Value, String> {
         .prepare_memory_execution(&generation, &run_context, None)
         .map_err(|error| format!("begin {} capture scope: {error}", arm.provider))?
         .ok_or_else(|| format!("{} selection did not create a provider scope", arm.provider))?;
-    let mut scope = CaptureScope {
-        label: arm.provider.to_owned(),
-        handle: Some(handle),
-        active_phase: None,
-    };
+    let mut scope = CaptureScope::new(arm.provider, Some(handle));
     scope
         .configure_request(&mut generation)
         .map_err(|error| format!("apply {} capture strategy: {error}", arm.provider))?;

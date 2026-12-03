@@ -274,11 +274,7 @@ pub(super) fn execute_lifecycle_request(
         .prepare_memory_execution(&generation, context, None)
         .map_err(|error| format!("begin lifecycle Krea scope: {error}"))?
         .ok_or_else(|| "lifecycle Krea selection did not create a provider scope".to_owned())?;
-    let mut scope = CaptureScope {
-        label: "lifecycle Krea".to_owned(),
-        handle: Some(handle),
-        active_phase: None,
-    };
+    let mut scope = CaptureScope::new("lifecycle Krea", Some(handle));
     scope
         .configure_decode(edge, overlap, context.geometry)
         .map_err(|error| format!("configure lifecycle decode tuple: {error}"))?;
@@ -394,11 +390,7 @@ pub(super) fn execute_parity_request(
         .prepare_memory_execution(&generation, &context, None)
         .map_err(|error| format!("begin parity Krea scope for {strategy:?}: {error}"))?
         .ok_or_else(|| format!("parity Krea strategy {strategy:?} did not create a scope"))?;
-    let mut scope = CaptureScope {
-        label: format!("parity Krea {strategy:?}"),
-        handle: Some(handle),
-        active_phase: None,
-    };
+    let mut scope = CaptureScope::new(format!("parity Krea {strategy:?}"), Some(handle));
     if strategy.is_optimized() {
         let edge = parameters
             .decode_tile_edge
@@ -899,11 +891,7 @@ pub(super) fn open_memory_request_scope<'a>(
              a request scope"
         ));
     }
-    Ok(CaptureScope {
-        label: label.to_owned(),
-        handle,
-        active_phase: None,
-    })
+    Ok(CaptureScope::new(label, handle))
 }
 
 /// Why a loaded provider exposes no memory-strategy contract, from the provider itself.
