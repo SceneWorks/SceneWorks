@@ -3059,7 +3059,9 @@ pub(crate) async fn create_video_job(
         }
     }
     // SW-6056: every selected RefMod must be in the catalog and its file must pass the engine's
-    // artifact validation before anything is queued.
+    // artifact validation before anything is queued. SW-6062: the lock is held until this job is
+    // queued, so no RefMod it pins is replaced or deleted in between.
+    let _refmod_lock = crate::refmods::lock_ref_mods_for_render(&job_payload).await;
     crate::refmods::validate_video_ref_mods(&state, &mut job_payload).await?;
     if let Some(entry) = model_manifest_entry.as_object() {
         let fps = resolve_fps(job_payload.get("fps"), entry);

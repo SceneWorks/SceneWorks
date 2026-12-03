@@ -1089,8 +1089,10 @@ pub(crate) async fn retry_job(
 ) -> Result<(StatusCode, Json<JobSnapshot>), ApiError> {
     let mut payload = retry_job_request_from_body(request).await?;
     guard_iris_training_rerun(&state, &job_id, false).await?;
-    // SW-6061: a RefMod retry checks for an active owner of its ids and enqueues under one lock.
-    let _refmod_retry = crate::refmods::lock_ref_mod_retry(&state, &job_id).await?;
+    // SW-6061, SW-6062: a replay that creates or renders RefMods checks them and enqueues under one
+    // lock.
+    let _refmod_lock =
+        crate::refmods::lock_ref_mod_replay(&state, &job_id, &payload.payload_changes).await?;
     apply_training_retry_resume(
         &state,
         &job_id,
@@ -1371,6 +1373,9 @@ pub(crate) async fn duplicate_job(
     ApiJson(mut payload): ApiJson<DuplicateJobRequest>,
 ) -> Result<(StatusCode, Json<JobSnapshot>), ApiError> {
     let fresh_output = guard_iris_training_rerun(&state, &job_id, true).await?;
+    // SW-6062: as for a retry.
+    let _refmod_lock =
+        crate::refmods::lock_ref_mod_replay(&state, &job_id, &payload.payload_changes).await?;
     if let Some(job) = crate::generation::replay_vector_prompt_workflow(
         state.clone(),
         &job_id,

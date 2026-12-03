@@ -223,7 +223,7 @@ pub(crate) async fn delete_ref_mod(
     let (library, _) = resolve_ref_mod(&state, &ref_mod_id, query.project_id.as_deref()).await?;
     // SW-6062: under the lock a retry checks and enqueues under, so a retry cannot start owning
     // this RefMod between the check below and the delete.
-    let _refmod_lock = REFMOD_RETRY_LOCK.lock().await;
+    let _refmod_lock = REFMOD_LOCK.lock().await;
     ensure_ref_mod_not_in_use(&state, &library, &ref_mod_id).await?;
     // Files first, as a reversible step: move the directory to a tombstone, drop the catalog
     // entry, then purge the tombstone. A failure before the entry is gone restores the directory;
@@ -413,38 +413,73 @@ fn is_active_owner(status: &JobStatus) -> bool {
     )
 }
 
-/// Serializes RefMod ownership changes in this API process: a creation retry's active-owner check
-/// and enqueue happen as one step (two concurrent retries can never both pass the check), and a
-/// delete or relink checks and changes a RefMod under the same lock (SW-6062).
-pub(crate) static REFMOD_RETRY_LOCK: tokio::sync::Mutex<()> = tokio::sync::Mutex::const_new(());
+/// Serializes the uses and the changes of RefMod files in this API process (SW-6062). Each holder
+/// keeps it from its check to its change:
+///
+/// * a render submission, retry or duplicate, from verifying and pinning its RefMods' files to its
+///   job being queued;
+/// * a delete, a relink or a staged replacement, from finding no queued or running render of the
+///   RefMod to the file being changed;
+/// * a creation retry, from its active-owner check to its job being queued (two concurrent retries
+///   can never both pass the check).
+///
+/// So a render is never queued on a file that is being replaced or deleted. Not reentrant: take it
+/// once per request, never in a function a holder calls.
+pub(crate) static REFMOD_LOCK: tokio::sync::Mutex<()> = tokio::sync::Mutex::const_new(());
 
-/// Hold the RefMod retry lock while `job_id` (a `ref_mod_create`, `ref_mod_batch_create` or
-/// `ref_mod_import` job — every job that publishes under payload-minted RefMod ids) is retried;
-/// `None` for any other job, which needs no lock.
-pub(crate) async fn lock_ref_mod_retry(
+pub(crate) type RefModGuard = tokio::sync::MutexGuard<'static, ()>;
+
+/// Whether a job payload (or a replay's payload changes) selects any RefMod.
+fn selects_ref_mods(payload: &JsonObject) -> bool {
+    payload
+        .get("refModIds")
+        .and_then(Value::as_array)
+        .is_some_and(|entries| !entries.is_empty())
+}
+
+/// Hold [`REFMOD_LOCK`] from pinning a render's RefMods until its job is queued; `None` for a render
+/// that selects none.
+pub(crate) async fn lock_ref_mods_for_render(payload: &JsonObject) -> Option<RefModGuard> {
+    if selects_ref_mods(payload) {
+        Some(REFMOD_LOCK.lock().await)
+    } else {
+        None
+    }
+}
+
+/// Hold [`REFMOD_LOCK`] while `job_id` is retried or duplicated with `changes`, when the replay
+/// renders RefMods or publishes under payload-minted RefMod ids (a `ref_mod_create`,
+/// `ref_mod_batch_create` or `ref_mod_import` job); `None` for any other job, which needs no lock.
+pub(crate) async fn lock_ref_mod_replay(
     state: &AppState,
     job_id: &str,
-) -> Result<Option<tokio::sync::MutexGuard<'static, ()>>, ApiError> {
+    changes: &JsonObject,
+) -> Result<Option<RefModGuard>, ApiError> {
     let job = store_call(state.clone(), {
         let job_id = job_id.to_owned();
         move |store, _timeout| store.get_job(&job_id)
     })
     .await;
     let Ok(job) = job else {
-        // The retry itself reports a missing job.
+        // The replay itself reports a missing job.
         return Ok(None);
     };
-    Ok(matches!(
+    let needed = matches!(
         job.job_type,
         JobType::RefModCreate | JobType::RefModBatchCreate | JobType::RefModImport
-    )
-    .then_some(REFMOD_RETRY_LOCK.lock().await))
+    ) || selects_ref_mods(&job.payload)
+        || selects_ref_mods(changes);
+    Ok(if needed {
+        Some(REFMOD_LOCK.lock().await)
+    } else {
+        None
+    })
 }
 
 /// Refuse to retry a RefMod creation while any queued or running job — the original itself, an
 /// earlier retry, or another job — still owns one of its RefMod ids in its library: the retry
 /// replays the same ids, so two workers would publish and register the same RefMod at once.
-/// Called under [`lock_ref_mod_retry`].
+/// Called under [`lock_ref_mod_replay`].
 pub(crate) async fn ensure_no_active_ref_mod_owner(
     state: &AppState,
     job: &JobSnapshot,

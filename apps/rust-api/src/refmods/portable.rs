@@ -1419,7 +1419,7 @@ pub(crate) async fn relink_ref_mod(
 ) -> Result<Json<Value>, Response> {
     // SW-6062: relinks (and deletes) are serialized, so two relinks of one RefMod never interleave
     // their set-aside, publish and restore steps. The entry is read under the lock.
-    let _refmod_lock = super::REFMOD_RETRY_LOCK.lock().await;
+    let _refmod_lock = super::REFMOD_LOCK.lock().await;
     let (library, entry) = resolve_ref_mod(&state, &ref_mod_id, query.project_id.as_deref())
         .await
         .map_err(IntoResponse::into_response)?;

@@ -1057,6 +1057,65 @@ async fn a_retried_creation_swaps_its_file_in_only_when_no_render_uses_it() {
     }
 }
 
+/// SW-6062: pinning a render's RefMods and queuing it is one step against a delete or a staged
+/// replacement of their files, for a new render, a retry and a duplicate.
+#[tokio::test]
+async fn a_render_is_never_queued_while_its_ref_mod_is_being_changed() {
+    let fixture = fixture().await;
+    let ref_mod_id = registered_ref_mod(&fixture, b"RMOD-first").await;
+    let (status, earlier) =
+        submit_video(&fixture, "minimax_h3_ref", json!([{"id": ref_mod_id}])).await;
+    assert_eq!(status, StatusCode::CREATED, "{earlier}");
+    let earlier_id = earlier["id"].as_str().unwrap().to_owned();
+    end_creation_job(&fixture, &earlier_id).await;
+    let renders = || {
+        let jobs = fixture.state.jobs_store.list_jobs(None, None, 100).unwrap();
+        jobs.iter()
+            .filter(|job| job.payload.get("refModIds").is_some())
+            .count()
+    };
+    let replay = |action: &'static str| {
+        let (app, route) = (
+            fixture.app.clone(),
+            format!("/api/v1/jobs/{earlier_id}/{action}"),
+        );
+        async move { request(app, "POST", &route, json!({"payloadChanges": {}})).await }
+    };
+    let wait = std::time::Duration::from_millis(300);
+
+    // A change is between its "no render uses this file" check and the file itself.
+    let changing = crate::refmods::REFMOD_LOCK.lock().await;
+    let mut submit = Box::pin(submit_video(
+        &fixture,
+        "minimax_h3_ref",
+        json!([{"id": ref_mod_id}]),
+    ));
+    let mut retry = Box::pin(replay("retry"));
+    let mut duplicate = Box::pin(replay("duplicate"));
+    assert!(tokio::time::timeout(wait, &mut submit).await.is_err());
+    assert!(tokio::time::timeout(wait, &mut retry).await.is_err());
+    assert!(tokio::time::timeout(wait, &mut duplicate).await.is_err());
+    assert_eq!(renders(), 1, "nothing was queued meanwhile");
+    // A render that selects no RefMod does not wait for it.
+    let plain = submit_video(&fixture, "minimax_h3_ref", json!([]));
+    tokio::time::timeout(std::time::Duration::from_secs(30), plain)
+        .await
+        .expect("a render without RefMods takes no lock");
+    drop(changing);
+    let (submitted, retried, duplicated) = tokio::join!(submit, retry, duplicate);
+    for (status, body) in [submitted, retried, duplicated] {
+        assert_eq!(status, StatusCode::CREATED, "{body}");
+    }
+
+    // The other way round: a delete waits for a render that is being queued, then sees it.
+    let queuing = crate::refmods::REFMOD_LOCK.lock().await;
+    let route = format!("/api/v1/ref-mods/{ref_mod_id}");
+    let mut delete = Box::pin(request(fixture.app.clone(), "DELETE", &route, Value::Null));
+    assert!(tokio::time::timeout(wait, &mut delete).await.is_err());
+    drop(queuing);
+    assert_eq!(delete.await.0, StatusCode::CONFLICT);
+}
+
 #[tokio::test]
 async fn a_missing_or_tampered_artifact_registers_nothing() {
     let fixture = fixture().await;

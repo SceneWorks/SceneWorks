@@ -288,6 +288,9 @@ pub(crate) async fn create_ref_mod_batch_job(
 pub(crate) struct BatchRegistrations {
     pub errors: JsonObject,
     undo: Vec<RegistrationUndo>,
+    /// Held from the check that no render uses a file about to be replaced until the swap or the
+    /// undo (SW-6062); taken only when a record staged its bytes.
+    lock: Option<RefModGuard>,
 }
 
 /// One registration and the catalog entry it replaced (`None`: there was none).
@@ -354,15 +357,18 @@ pub(crate) async fn register_batch_result_items(
             .and_then(Value::as_str)
             .unwrap_or_default()
             .to_owned();
+        let queued = items
+            .iter()
+            .find(|item| item.get("refModId").and_then(Value::as_str) == Some(ref_mod_id.as_str()));
+        let staged_sha256 = pending_staged_sha(&library, &ref_mod_id, &write.item).await;
+        if staged_sha256.is_some() && registrations.lock.is_none() {
+            registrations.lock = Some(REFMOD_LOCK.lock().await);
+        }
         let previous = library
             .entries(state)
             .await?
             .into_iter()
             .find(|entry| entry.get("id").and_then(Value::as_str) == Some(ref_mod_id.as_str()));
-        let queued = items
-            .iter()
-            .find(|item| item.get("refModId").and_then(Value::as_str) == Some(ref_mod_id.as_str()));
-        let staged_sha256 = pending_staged_sha(&library, &ref_mod_id, &write.item).await;
         // SW-6062: a staged re-creation replaces the RefMod's file once its record is stored. A
         // queued or running render that selects this RefMod reads the file it pinned, so the swap
         // would pull that file out from under it: the item fails instead (its staged bytes are
@@ -468,6 +474,7 @@ pub(super) async fn register_and_swap<T>(
     let Some(sha256) = pending_staged_sha(library, ref_mod_id, result).await else {
         return register.await;
     };
+    let _lock = REFMOD_LOCK.lock().await;
     let outcome = async {
         if let Some(render) = render_using(state, ref_mod_id).await? {
             return Err(ApiError::conflict(format!(
@@ -559,7 +566,9 @@ fn fail_item(item: &mut JsonObject, message: &str) {
 /// artifact on disk is still the one the restored entry records. Undoing is best effort — a
 /// failure is logged, and the startup sweep and the next registration reconcile the catalog.
 pub(crate) async fn undo_batch_registrations(state: &AppState, registrations: BatchRegistrations) {
-    for undo in registrations.undo.into_iter().rev() {
+    let BatchRegistrations { undo, lock, .. } = registrations;
+    let _lock = lock;
+    for undo in undo.into_iter().rev() {
         restore_registration(state, undo).await;
     }
 }
@@ -609,8 +618,10 @@ pub(crate) async fn commit_batch_registrations(
     registrations: BatchRegistrations,
     writes: Vec<JobResultItemWrite>,
 ) -> JsonObject {
+    let BatchRegistrations { undo, lock, .. } = registrations;
+    let _lock = lock;
     let mut errors = JsonObject::new();
-    for undo in registrations.undo {
+    for undo in undo {
         let Some(sha256) = undo.staged_sha256.clone() else {
             continue;
         };

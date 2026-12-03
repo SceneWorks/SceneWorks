@@ -707,6 +707,57 @@ async fn staged_re_extractions_replace_the_artifact_only_after_the_record_is_sto
     assert_eq!(disk_sha(), second_sha);
     assert!(!staged_path.exists(), "the staged file was swapped in");
 
+    // A render submitted between the registration and the swap waits for the swap, then pins the new
+    // file.
+    let swapping_sha = stage(b"RMOD-ada-swapping");
+    let body = staged_item(&swapping_sha);
+    let mut writes = vec![JobResultItemWrite {
+        position: 0,
+        item: body["item"].as_object().unwrap().clone(),
+    }];
+    let registrations = crate::refmods::register_batch_result_items(
+        &fixture.state,
+        &job_id,
+        Some(WORKER),
+        &mut writes,
+    )
+    .await
+    .unwrap();
+    let mut submit = Box::pin(request(
+        fixture.app.clone(),
+        "POST",
+        "/api/v1/video/jobs",
+        json!({
+            "projectId": fixture.project_id, "model": "minimax_h3_ref",
+            "mode": "reference_to_video", "prompt": "rain", "refModIds": [{"id": ada_id}],
+        }),
+    ));
+    assert!(
+        tokio::time::timeout(std::time::Duration::from_millis(300), &mut submit)
+            .await
+            .is_err(),
+        "the render waits for the swap"
+    );
+    let errors = crate::refmods::commit_batch_registrations(
+        &fixture.state,
+        &job_id,
+        Some(WORKER),
+        registrations,
+        writes,
+    )
+    .await;
+    assert!(errors.is_empty(), "{errors:?}");
+    let (status, render) = submit.await;
+    assert_eq!(status, StatusCode::CREATED, "{render}");
+    assert_eq!(
+        render["payload"]["refModIds"][0]["artifactSha256"],
+        swapping_sha.as_str(),
+        "{render}"
+    );
+    assert_eq!(disk_sha(), swapping_sha);
+    end_creation_job(&fixture, render["id"].as_str().unwrap()).await;
+    let second_sha = swapping_sha;
+
     // The swap itself fails (a directory is in the artifact's place, so the rename is refused): the
     // earlier entry comes back, and both the answer and the stored record say the item failed.
     let failed_sha = stage(b"RMOD-ada-swap-fails");
