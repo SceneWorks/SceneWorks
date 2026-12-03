@@ -1,4 +1,4 @@
-import { isMossImage, isMossEdit, mossWireOptions, mossAccelerated, buildMossEditJobAdvanced } from "./mossImage.js";
+import { isMossImage, isMossEdit, mossWireOptions, mossAccelerated, mossFourStep, mossFlowSampling, buildMossEditJobAdvanced } from "./mossImage.js";
 import { buildStructuredPromptRecipe } from "./ideogramCaption.js";
 import { tierQuantize, isConvRotTier, isNvfp4Tier, isFp8rTier, isW4a8Tier, sourcePrecisionLabel } from "./quantTier.js";
 import { modelSupportsAlphaOutput } from "./qwenAlpha.js";
@@ -127,11 +127,12 @@ export function buildImageJobAdvanced(state) {
   const moss = isMossImage(selectedModel ?? state.model);
   const mossEdit = isMossEdit(selectedModel ?? state.model, mode);
   const editAdvanced = mossEdit ? buildMossEditJobAdvanced(state) : null;
-  const dmd = moss && mossAccelerated(state.mossImage);
-  const effectiveSteps = dmd ? state.mossDmdSteps ?? 8 : stepsOverride;
+  const dmd = moss && !mossEdit && mossAccelerated(state.mossImage);
+  const flowTurbo = dmd && mossFlowSampling(state.mossImage);
+  const effectiveSteps = dmd ? state.mossDmdSteps ?? (mossFourStep(state.mossImage) ? 4 : 8) : stepsOverride;
   return {
     ...(appearance ? { appearance, appearancePrompt: appearanceUserPrompt ?? "", appearanceNegativePrompt: appearanceUserNegative ?? "", ...(appearanceUserPromptBatch?.length ? { appearancePromptBatch: appearanceUserPromptBatch } : {}) } : {}),
-    ...(pag ? { pag } : {}),
+    ...(!flowTurbo && pag ? { pag } : {}),
     ...(nag ? { nag } : {}),
     ...(lowResStart ? { lowResStart } : {}),
     ...(mossEdit ? {
@@ -172,8 +173,8 @@ export function buildImageJobAdvanced(state) {
     // Configurable sampler / scheduler (epic 1753). Worker registry
     // falls back to model-native when given "default", so emitting the
     // values unconditionally is safe — invalid values are ignored.
-    ...(!dmd && sampler && sampler !== "default" ? { sampler } : {}),
-    ...(!dmd && scheduler && scheduler !== "default" ? { scheduler } : {}),
+    ...((!dmd || flowTurbo) && sampler && sampler !== "default" ? { sampler } : {}),
+    ...((!dmd || flowTurbo) && scheduler && scheduler !== "default" ? { scheduler } : {}),
     // Guidance method (epic 7434). "cfg" is the engine-standard no-op, so it is
     // omitted — keeping existing recipes byte-identical; only a non-default
     // method (CFG++) rides the payload. The worker N3-falls an unadvertised

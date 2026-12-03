@@ -106,7 +106,7 @@ fn main() {
     add(
         "image unsupported lowResStart route",
         "image",
-        json!({"projectId":"p","model":"qwen_image_2_1","prompt":"tree","advanced":{"lowResStart":{"version":1,"k":2,"scale":0.5}}}),
+        json!({"projectId":"p","model":"flux3_klein","prompt":"tree","advanced":{"lowResStart":{"version":1,"k":2,"scale":0.5}}}),
     );
     add("video model defaults", "video", video.clone());
     add(
@@ -190,6 +190,42 @@ fn main() {
         (
             "MOSS SFT DMD defaults",
             json!({"projectId":"p","model":"moss_image_sft","prompt":"tree","advanced":{"mossImage":{"acceleration":"unmerged_bf16"}}}),
+        ),
+        (
+            "MOSS SFT four-step defaults",
+            json!({"projectId":"p","model":"moss_image_sft","prompt":"a sign","advanced":{"mossImage":{"acceleration":"turbo4_fp32"}}}),
+        ),
+        (
+            "MOSS SFT four-step unmerged BF16 defaults",
+            json!({"projectId":"p","model":"moss_image_sft","prompt":"a sign","advanced":{"mossImage":{"acceleration":"turbo4_bf16"}}}),
+        ),
+        (
+            "MOSS SFT four-step at 4MP",
+            json!({"projectId":"p","model":"moss_image_sft","prompt":"a sign","width":2048,"height":2048,"advanced":{"steps":8,"mossImage":{"acceleration":"turbo4_fp32"}}}),
+        ),
+        (
+            "MOSS SFT four-step experimental ER-SDE Beta at 4MP",
+            json!({"projectId":"p","model":"moss_image_sft","prompt":"a sign","width":2048,"height":2048,"advanced":{"steps":8,"sampler":"er_sde","scheduler":"beta","mossImage":{"acceleration":"turbo4_fp32"}}}),
+        ),
+        (
+            "MOSS SFT eight-step ER-SDE Beta at 4MP",
+            json!({"projectId":"p","model":"moss_image_sft","prompt":"a sign","width":2048,"height":2048,"advanced":{"sampler":"er_sde","scheduler":"beta","mossImage":{"acceleration":"turbo8_bf16"}}}),
+        ),
+        (
+            "MOSS SFT eight-step FP32 Euler Simple",
+            json!({"projectId":"p","model":"moss_image_sft","prompt":"a sign","advanced":{"sampler":"euler","scheduler":"simple","mossImage":{"acceleration":"turbo8_fp32"}}}),
+        ),
+        (
+            "MOSS Base four-step refusal",
+            json!({"projectId":"p","model":"moss_image_base","prompt":"a sign","advanced":{"mossImage":{"acceleration":"turbo4_fp32"}}}),
+        ),
+        (
+            "MOSS SFT ER-SDE Simple at 4MP",
+            json!({"projectId":"p","model":"moss_image_sft","prompt":"a sign","width":2048,"height":2048,"advanced":{"sampler":"er_sde","scheduler":"simple"}}),
+        ),
+        (
+            "MOSS SFT exponential refusal",
+            json!({"projectId":"p","model":"moss_image_sft","prompt":"a sign","advanced":{"scheduler":"exponential"}}),
         ),
         (
             "MOSS Base DMD refusal",

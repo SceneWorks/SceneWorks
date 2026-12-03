@@ -27,7 +27,7 @@ import { useImageRecipeReplay } from "./imageStudio/useImageRecipeReplay.js";
 import { useImageBatchRun } from "./imageStudio/useImageBatchRun.js";
 
 import { mossAdvancedIssue, mossPositivePromptIssue } from "../mossImageAdvancedValidation.js";
-import { isMossImage, mossDefaults, mossWireOptions, mossPresetWithOrdinarySettings, mossEditWireOptions, mossEditReferenceIds, mossEditControlsError } from "../mossImage.js";
+import { isMossImage, mossDefaults, mossFlowSampling, mossWireOptions, mossPresetWithOrdinarySettings, mossEditWireOptions, mossEditReferenceIds, mossEditControlsError } from "../mossImage.js";
 import { MossImageEditControls } from "../components/MossImageEditControls.jsx";
 import { MossReferencePicker } from "../components/MossReferencePicker.jsx";
 import React, { useCallback, useEffect, useMemo, useRef, useState } from "react";
@@ -1625,9 +1625,9 @@ export function ImageStudio() {
     model: selectedModel,
     options: lossyAttention,
   });
-  const pagCapability = supportsPag(selectedModel) ? selectedModel.pag : null;
+  const pagCapability = supportsPag(selectedModel) && !(mossDmd && mossFlowSampling(mossImage)) ? selectedModel.pag : null;
   const { block: outgoingPag, error: pagError } = resolvePag({
-    model: selectedModel,
+    model: pagCapability ? selectedModel : null,
     options: pag,
   });
   const outgoingCaptionOverflow = captionOverflowChoices.includes(captionOverflow)
@@ -2607,7 +2607,7 @@ export function ImageStudio() {
   function preflightError(kind) {
     if (kind === "batch" && portableBatchRefusal) return portableBatchRefusal.detail;
     if (kind === "batch" && h3BatchExpandTooMany) return h3BatchExpandTooMany;
-    if (!mossComponents.ready || mossEditError) return mossEditError || (mossEdit ? "Install or repair the exact MOSS edit adapter before editing." : "Install the selected MOSS 8-step components before generating.");
+    if (!mossComponents.ready || mossEditError) return mossEditError || (mossEdit ? "Install or repair the exact MOSS edit adapter before editing." : "Install the selected MOSS acceleration components before generating.");
     if (!selectedModelServesMode) return `Install or select a model that supports ${modeLabel} generation.`;
     if (replayTierUnavailable) return "Recipe tier unavailable. Install it on a supported worker or choose another tier.";
     if (characterReferenceError) return characterReferenceError;
@@ -3732,6 +3732,7 @@ export function ImageStudio() {
                     createModelDownloadJob={createModelDownloadJob}
                     mossEdit={mossEdit}
                     mossDmd={mossDmd}
+                    mossImage={mossImage}
                     setMossField={setMossField}
                     mossComponents={mossComponents}
                     mossDownload={mossDownload}

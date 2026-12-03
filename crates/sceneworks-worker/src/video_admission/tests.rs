@@ -5884,6 +5884,8 @@ fn native_quant_contract(lane: VideoLane, activation_width: u64) -> MemoryProvid
 fn native_quant_request<'a>(conditioning: &'a [gen_core::Conditioning]) -> NativeQuantRequest<'a> {
     NativeQuantRequest {
         shape: gen_core_h3::veda::workspace::Request {
+            refmods: None,
+            checkpoint: None,
             veda: None,
             // The real selector must replace this placeholder with each admitted geometry.
             width: 32,

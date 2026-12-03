@@ -7,6 +7,7 @@
 // here. The Licenses screen loads a selected notice on demand, so the corpus cannot
 // drift from what ships and does not inflate the application JavaScript.
 import imageAnalysisNotice from "../../../desktop/licenses/image-ai-analysis/NOTICE.txt?url&no-inline";
+import mossTurbo4Declaration from "../../../desktop/licenses/moss-image-sft-4-steps/LICENSE-DECLARATION.txt?url&no-inline";
 import manifest from "../../../desktop/licenses/manifest.json";
 import ffmpegNotice from "../../../desktop/licenses/ffmpeg/NOTICE.txt?url&no-inline";
 import ffmpegGpl from "../../../desktop/licenses/ffmpeg/COPYING.GPLv3?url&no-inline";
@@ -212,6 +213,7 @@ import mossImageDmdDeclaration from "../../../desktop/licenses/moss-image-sft-8-
 const DOCUMENT_URL = {
   "moss-image-base-apache": mossImageBaseApache,
   "moss-image-sft-apache": mossImageSftApache,
+  "moss-image-turbo4-declaration": mossTurbo4Declaration,
   "moss-image-provenance": mossImageProvenance,
   "moss-image-dmd-declaration": mossImageDmdDeclaration,
   "ffmpeg-notice": ffmpegNotice,

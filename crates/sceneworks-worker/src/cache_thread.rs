@@ -280,7 +280,14 @@ where
         run: impl FnOnce(&M, CacheAccess) -> WorkerResult<R>,
         entry_missing_msg: &str,
     ) -> WorkerResult<R> {
-        self.with_model_access_after_cold_admission(key, |_| Ok(()), load, run, entry_missing_msg)
+        self.with_model_access_after_cold_admission(
+            key,
+            |_, _| Ok(false),
+            |_| Ok(()),
+            load,
+            run,
+            entry_missing_msg,
+        )
     }
 
     /// [`Self::with_model_access`] with a hook that runs only for a genuine miss, while the previous
@@ -289,16 +296,31 @@ where
     /// warm hit. The hook receives the different resident key and model (or `None` on an empty cold
     /// start), so callers can credit only metadata bound to that exact entry rather than a stale
     /// process-global high-water, and can report why the key missed. The entry is cleared only after
-    /// admission succeeds.
+    /// admission succeeds. Before cold admission, `try_reuse` may atomically reconfigure the
+    /// resident model for the incoming key. Success rekeys it as warm; false or an error must
+    /// leave the old model intact. Exact-key hits skip both callbacks.
     pub(crate) fn with_model_access_after_cold_admission<R>(
         &mut self,
         key: K,
+        try_reuse: impl FnOnce(&K, &mut M) -> WorkerResult<bool>,
         cold_admission: impl FnOnce(Option<(&K, &M)>) -> WorkerResult<()>,
         load: impl FnOnce() -> WorkerResult<M>,
         run: impl FnOnce(&M, CacheAccess) -> WorkerResult<R>,
         entry_missing_msg: &str,
     ) -> WorkerResult<R> {
-        let access = if self.entry.as_ref().is_some_and(|entry| entry.key == key) {
+        let reused = if let Some(entry) = self.entry.as_mut() {
+            if entry.key == key {
+                true
+            } else if try_reuse(&entry.key, &mut entry.model)? {
+                entry.key = key.clone();
+                true
+            } else {
+                false
+            }
+        } else {
+            false
+        };
+        let access = if reused {
             CacheAccess::Warm
         } else {
             cold_admission(self.entry.as_ref().map(|entry| (&entry.key, &entry.model)))?;
@@ -579,6 +601,7 @@ where
         worker,
         key,
         || Ok(()),
+        |_, _| Ok(false),
         cold_admission,
         load,
         move |model, access, ()| run(model, access),
@@ -589,10 +612,12 @@ where
 
 /// Compile request state on the cache owner immediately before its load/run transaction. This
 /// keeps global-seed preparation, materialization, cancellation and teardown in one queue entry.
+#[allow(clippy::too_many_arguments)]
 pub(crate) async fn run_cached_with_access_after_cold_admission_prepared<K, M, P, R>(
     worker: &mpsc::Sender<CacheJob<K, M>>,
     key: K,
     prepare: impl FnOnce() -> WorkerResult<P> + Send + 'static,
+    try_reuse: impl FnOnce(&K, &mut M) -> WorkerResult<bool> + Send + 'static,
     cold_admission: impl FnOnce(Option<(&K, &M)>) -> WorkerResult<()> + Send + 'static,
     load: impl FnOnce() -> WorkerResult<M> + Send + 'static,
     run: impl FnOnce(&M, CacheAccess, P) -> WorkerResult<R> + Send + 'static,
@@ -614,6 +639,7 @@ where
             let prepared = prepare()?;
             cache.with_model_access_after_cold_admission(
                 key,
+                try_reuse,
                 cold_admission,
                 load,
                 move |model, access| run(model, access, prepared),
@@ -973,6 +999,7 @@ mod tests {
                     release_rx.recv().expect("release first prepare");
                     Ok(104729_u32)
                 },
+                |_, _| Ok(false),
                 |_| Ok(()),
                 move || {
                     loaded_trace
@@ -1013,6 +1040,7 @@ mod tests {
                     ));
                     Ok(104730_u32)
                 },
+                |_, _| Ok(false),
                 |_| Ok(()),
                 move || {
                     loaded_trace
@@ -1578,5 +1606,101 @@ mod shared_idle_configuration_tests {
             });
         }
         assert_eq!(DEFAULT_CACHE_IDLE_SECONDS, 300);
+    }
+}
+
+#[cfg(test)]
+mod adapter_reuse_tests {
+    use super::*;
+    use std::cell::Cell;
+
+    #[test]
+    fn adapter_changes_reuse_the_base_and_exact_hits_skip_reconfiguration() {
+        let mut cache = CacheThread::new(false);
+        let loads = Cell::new(0);
+        cache
+            .with_model_access_after_cold_admission(
+                ("base", "a"),
+                |_, _| Ok(false),
+                |_| Ok(()),
+                || {
+                    loads.set(loads.get() + 1);
+                    Ok((42, "a"))
+                },
+                |_, access| {
+                    assert_eq!(access, CacheAccess::Cold);
+                    Ok(())
+                },
+                "missing",
+            )
+            .unwrap();
+        cache
+            .with_model_access_after_cold_admission(
+                ("base", "b"),
+                |key, model| {
+                    assert_eq!(key, &("base", "a"));
+                    assert_eq!(model.0, 42);
+                    model.1 = "b";
+                    Ok(true)
+                },
+                |_| panic!("reuse called cold admission"),
+                || panic!("reuse loaded a new base"),
+                |model, access| {
+                    assert_eq!(model, &(42, "b"));
+                    assert_eq!(access, CacheAccess::Warm);
+                    Ok(())
+                },
+                "missing",
+            )
+            .unwrap();
+        cache
+            .with_model_access_after_cold_admission(
+                ("base", "b"),
+                |_, _| panic!("exact hit reconfigured adapters"),
+                |_| panic!("exact hit admitted cold"),
+                || panic!("exact hit loaded"),
+                |_, access| {
+                    assert_eq!(access, CacheAccess::Warm);
+                    Ok(())
+                },
+                "missing",
+            )
+            .unwrap();
+        assert_eq!(loads.get(), 1);
+        assert_eq!(cache.resident_key(), Some(&("base", "b")));
+    }
+
+    #[test]
+    fn failed_reconfiguration_retains_the_previous_entry_and_unsupported_updates_load_normally() {
+        let mut cache = CacheThread::new(false);
+        cache
+            .with_model(("base", "a"), || Ok(42), |_| Ok(()), "missing")
+            .unwrap();
+        assert!(cache
+            .with_model_access_after_cold_admission(
+                ("base", "bad"),
+                |_, _| Err(WorkerError::InvalidPayload("bad adapter".into())),
+                |_| panic!("failure admitted cold"),
+                || panic!("failure loaded"),
+                |_, _| Ok(()),
+                "missing"
+            )
+            .is_err());
+        assert_eq!(cache.resident_key(), Some(&("base", "a")));
+        assert_eq!(cache.resident_model(), Some(&42));
+        cache
+            .with_model_access_after_cold_admission(
+                ("other base", "b"),
+                |_, _| Ok(false),
+                |_| Ok(()),
+                || Ok(73),
+                |model, access| {
+                    assert_eq!(*model, 73);
+                    assert_eq!(access, CacheAccess::Cold);
+                    Ok(())
+                },
+                "missing",
+            )
+            .unwrap();
     }
 }

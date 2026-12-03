@@ -4579,6 +4579,143 @@ fn render_and_save_writes_png_and_contract_fact() {
     );
 }
 
+/// Save one image the way every lane does (settings from the resolved provider wire, then the shared
+/// asset writer and the project store) and return the settings "Use this recipe" reads.
+fn persisted_recipe_settings(req: &ImageRequest) -> Value {
+    let plan = ImagePlan::new(req);
+    let temp = tempfile::tempdir().unwrap();
+    let store =
+        sceneworks_core::project_store::ProjectStore::new(temp.path().to_path_buf(), "test");
+    let project = store.create_project("recorded settings").unwrap();
+    let fact = write_image_asset(
+        &plan,
+        0,
+        7,
+        req.width,
+        req.height,
+        stub_rgb8(req.width, req.height, 7),
+        plan.adapter,
+        super::stub_raw_settings(req),
+        std::path::Path::new(&project.path),
+    )
+    .unwrap();
+    let asset = store
+        .persist_generated_asset(
+            &project.id,
+            "job-recorded-settings",
+            &plan.genset_id,
+            &Value::Object(fact),
+        )
+        .unwrap();
+    asset["recipe"]["rawAdapterSettings"].clone()
+}
+
+/// The typed provider wire dropped every Studio-only key from the saved recipe, so replaying a
+/// styled image lost its style and put the composed prompt in the prompt box.
+///
+/// *Mutation that reds this:* dropping `record_authored_context` from `write_image_asset`.
+#[test]
+fn a_styled_request_and_its_picked_resolution_round_trip_into_the_recorded_settings() {
+    let req = request(json!({
+        "projectId": "p", "model": "z_image_turbo", "prompt": "Description: a fox\nStyle: film",
+        "width": 320, "height": 256,
+        "advanced": {
+            "resolution": "320x256", "styleId": "full-body-photo", "stylePrompt": "a fox",
+            "appearance": { "looks": ["noir"] }, "appearancePrompt": "a fox",
+            "appearanceNegativePrompt": "blur", "steps": 6
+        }
+    }));
+    let provider = req.effective_advanced_wire();
+    let recorded = persisted_recipe_settings(&req);
+    for key in [
+        "resolution",
+        "styleId",
+        "stylePrompt",
+        "appearance",
+        "appearancePrompt",
+        "appearanceNegativePrompt",
+    ] {
+        assert_eq!(recorded[key], req.advanced[key], "{key}");
+        assert!(
+            !provider.contains_key(key),
+            "{key} must not reach a provider"
+        );
+    }
+    assert_eq!(recorded["steps"], json!(6));
+}
+
+#[test]
+fn an_accelerated_moss_request_records_its_inactive_ordinary_settings() {
+    let ordinary = json!({
+        "options": { "acceleration": "off", "uncond_skip_layers": [22] },
+        "steps": 40, "guidanceScale": 4.5, "negativePrompt": "blur", "schedulerShift": 3
+    });
+    let req = request(json!({
+        "projectId": "p", "model": "moss_image_sft", "mode": "text_to_image", "prompt": "a cup",
+        "width": 512, "height": 512,
+        "advanced": {
+            "resolution": "512x512", "mossImage": { "acceleration": "turbo8_bf16" }, "steps": 8,
+            "mossOrdinarySettings": ordinary
+        }
+    }));
+    let recorded = persisted_recipe_settings(&req);
+    assert_eq!(recorded["mossOrdinarySettings"], ordinary);
+    assert_eq!(recorded["resolution"], json!("512x512"));
+    assert_eq!(recorded["mossImage"]["acceleration"], json!("turbo8_bf16"));
+    assert_eq!(recorded["steps"], json!(8));
+    assert!(!req
+        .effective_advanced_wire()
+        .contains_key("mossOrdinarySettings"));
+}
+
+/// Recording authored context must not reopen the receipt forging a whole-map clone allowed.
+#[test]
+fn an_authored_payload_cannot_forge_a_receipt_into_the_recorded_settings() {
+    let forged = [
+        "attentionExecution",
+        "generationWarnings",
+        "mossImageExecutionReport",
+        "moss_image_execution_report",
+        "mossImageEditExecutionReport",
+        "moss_image_edit_execution_report",
+        "mossImageSampleIndex",
+        "nagExecutionReport",
+        "nag_execution_report",
+        "pagExecutionReport",
+        "pag_execution_report",
+        "prefixKvCache",
+        "memoryStrategy",
+        "memoryStrategyDisclosure",
+        "memoryEvidenceRevision",
+        "checkpointWeightFacts",
+        "promptEnhancement",
+        "promptBatch",
+        "faceLikeness",
+        "upscale",
+        "hiresFix",
+        "repo",
+        "modelRepo",
+        "__portableAuxPaths",
+        "someUndeclaredKey",
+    ];
+    let mut advanced = JsonObject::new();
+    for key in forged {
+        advanced.insert(key.to_owned(), json!({ "forged": true }));
+    }
+    advanced.insert("realModelInference".to_owned(), json!(true));
+    advanced.insert("styleId".to_owned(), json!("noir"));
+    let req = request(json!({
+        "projectId": "p", "model": "z_image_turbo", "prompt": "a fox",
+        "width": 320, "height": 256, "advanced": advanced
+    }));
+    let recorded = persisted_recipe_settings(&req);
+    for key in forged {
+        assert!(recorded.get(key).is_none(), "{key} forged: {recorded}");
+    }
+    assert_eq!(recorded["realModelInference"], json!(false));
+    assert_eq!(recorded["styleId"], json!("noir"));
+}
+
 /// The Image Viewer's Original↔Edited side-by-side compare needs every edit's produced asset
 /// to carry `sourceAssetId` pointing at the image it was derived from. Single-source edits pass
 /// the scalar through; the multi-image reference pickers (FLUX.2-dev multi-select, Krea

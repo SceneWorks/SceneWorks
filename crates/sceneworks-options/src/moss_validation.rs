@@ -134,6 +134,10 @@ pub fn options_schema() -> Value {
         MossImageAcceleration::Off,
         MossImageAcceleration::Dmd(MossDmdPrecision::UnmergedBf16),
         MossImageAcceleration::Dmd(MossDmdPrecision::FullFp32),
+        MossImageAcceleration::Turbo4Bf16,
+        MossImageAcceleration::Turbo4Fp32,
+        MossImageAcceleration::Turbo8Bf16,
+        MossImageAcceleration::Turbo8Fp32,
     ]
     .into_iter()
     .map(|acceleration| {
@@ -166,6 +170,10 @@ pub fn options(advanced: &JsonObject) -> Result<MossImageOptions, String> {
 pub fn purpose(options: &MossImageOptions) -> Option<&'static str> {
     match options.acceleration {
         MossImageAcceleration::Off => None,
+        MossImageAcceleration::Turbo4Bf16 => Some("moss_turbo4_bf16"),
+        MossImageAcceleration::Turbo4Fp32 => Some("moss_turbo4_fp32"),
+        MossImageAcceleration::Turbo8Bf16 => Some("moss_turbo8_bf16"),
+        MossImageAcceleration::Turbo8Fp32 => Some("moss_turbo8_fp32"),
         MossImageAcceleration::Dmd(MossDmdPrecision::UnmergedBf16) => {
             Some("moss_dmd_unmerged_bf16")
         }
@@ -399,16 +407,15 @@ pub fn native_request(
     if expanded == 0 || expanded > 8 {
         return Err("MOSS-Image prompts × count must be in 1..=8".into());
     }
-    let envelope = crate::image_limits::image_dimension_envelope(entry);
-    for (axis, value) in [("width", request.width), ("height", request.height)] {
-        if value > 4096
-            || envelope.min.is_some_and(|min| value < min)
-            || envelope.max.is_some_and(|max| value > max)
-        {
-            return Err(format!(
-                "MOSS-Image {axis} is outside the declared product size envelope"
-            ));
-        }
+    if let Some(error) = crate::image_limits::image_dimension_error(
+        model,
+        request.width,
+        request.height,
+        entry,
+        16,
+        4096,
+    ) {
+        return Err(error);
     }
     if edit {
         request.policy = gen_core_moss_image_policy::apply_edit_defaults(&request.policy)
@@ -483,6 +490,78 @@ pub fn materialize(
 #[cfg(test)]
 mod imported_policy_tests {
     use super::*;
+    #[test]
+    fn sft_catalog_sampling_turbo4_and_four_mp_use_native_validation() {
+        let specs: Value = serde_json::from_str(include_str!(
+            "../../../config/manifests/registry/specs.json"
+        ))
+        .unwrap();
+        let mut entry = specs["moss_image_sft"]["product"]
+            .as_object()
+            .unwrap()
+            .clone();
+        entry.insert("id".into(), json!("moss_image_sft"));
+        assert!(crate::image_limits::image_dimension_error(
+            "moss_image_sft",
+            2048,
+            2048,
+            &entry,
+            256,
+            2048
+        )
+        .is_none());
+        assert!(crate::image_limits::image_dimension_error(
+            "moss_image_sft",
+            2560,
+            1536,
+            &entry,
+            256,
+            2048
+        )
+        .is_none());
+        assert!(crate::image_limits::image_dimension_error(
+            "moss_image_sft",
+            4096,
+            4096,
+            &entry,
+            256,
+            2048
+        )
+        .is_some());
+        for mode in [
+            "off",
+            "turbo4_bf16",
+            "turbo4_fp32",
+            "turbo8_bf16",
+            "turbo8_fp32",
+        ] {
+            for sampler in ["euler", "er_sde"] {
+                for scheduler in [
+                    "moss_training_grid",
+                    "simple",
+                    "beta",
+                    "normal",
+                    "sgm_uniform",
+                ] {
+                    let payload = json!({"model":"moss_image_sft", "prompt":"a sign", "width":2048, "height":2048,
+                        "advanced":{"sampler":sampler,"scheduler":scheduler,"mossImage":{"acceleration":mode}}})
+                        .as_object().unwrap().clone();
+                    let request = native_request(&payload, &entry).unwrap().unwrap();
+                    assert_eq!(request.sampler.as_deref(), Some(sampler));
+                    assert_eq!(request.scheduler.as_deref(), Some(scheduler));
+                }
+            }
+        }
+        let payload = json!({"model":"moss_image_sft", "prompt":"a sign", "advanced":{"mossImage":{"acceleration":"turbo4_fp32"}}}).as_object().unwrap().clone();
+        let mut effective = payload.clone();
+        materialize(&payload, &entry, &mut effective).unwrap();
+        assert_eq!(effective["advanced"]["steps"], 4);
+        assert_eq!(effective["advanced"]["guidanceScale"], 1.0);
+        assert_eq!(
+            purpose(&options(effective["advanced"].as_object().unwrap()).unwrap()),
+            Some("moss_turbo4_fp32")
+        );
+    }
     #[test]
     fn imported_id_reuses_base_validation_and_materialization() {
         let authored = json!({"model":"serenity","prompt":"a pine forest","mode":"text_to_image",

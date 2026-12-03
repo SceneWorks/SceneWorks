@@ -1,6 +1,6 @@
 import { useConsentRequestOwner } from "../../hooks/useConsentRequestOwner.js";
 import { mossAdvancedDefaults } from "../../mossImageAdvanced.js";
-import { isMossImage, isMossEdit, mossEditDefaults, mossDefaults, mossAccelerated, mossComponentState } from "../../mossImage.js";
+import { isMossImage, isMossEdit, mossEditDefaults, mossDefaults, mossAccelerated, mossEightStep, mossFourStep, mossComponentState } from "../../mossImage.js";
 import { useEffect, useRef, useState } from "react";
 
 // Extracted from ImageStudio along its existing concern boundary.
@@ -47,7 +47,16 @@ export function useMossImageState({
 
   const mossDownloadProgress = mossDownloadJobs.map((job) => `${job.payload?.files?.join(", ") ?? "component"}: ${job.status ?? "queued"}${Number.isFinite(job.progress) ? ` ${Math.round(job.progress * 100)}%` : ""}`).join("; ");
 
-  const setMossField = (key, value) => setMossImage((current) => ({ ...current, [key]: value }));
+  const setMossField = (key, value) => {
+    if (key === "acceleration" && value !== mossImage.acceleration && value !== "off") {
+      // Changing precision or sampling within one distillation keeps its step count.
+      const next = { acceleration: value };
+      if (![mossEightStep, mossFourStep].some((same) => same(mossImage) && same(next))) {
+        setMossDmdSteps(mossFourStep(next) ? 4 : 8);
+      }
+    }
+    setMossImage((current) => ({ ...current, [key]: value }));
+  };
 
   async function downloadMossAcceleration() {
     const ownsRequest = captureMossDownloadOwner(token);

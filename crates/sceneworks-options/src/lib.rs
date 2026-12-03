@@ -182,6 +182,9 @@ pub struct OptionSpec {
     /// Engine field, host operation or receipt which consumes the value.
     pub binding: &'static str,
     pub user_settable: bool,
+    /// Authoring or request context no provider receives, copied as authored into a generated
+    /// image's recorded settings ([`record_authored_context`]). Never set on an execution receipt.
+    pub recorded: bool,
     /// Existing fallback/coercion behavior of this wire carrier.
     pub compatibility: &'static str,
 }
@@ -213,6 +216,7 @@ impl OptionSpec {
             },
             binding,
             user_settable: true,
+            recorded: false,
             compatibility: "typed wire value",
         }
     }
@@ -240,6 +244,10 @@ impl OptionSpec {
     pub const fn internal(mut self) -> Self {
         self.user_settable = false;
         self.ui.renderer = "hidden";
+        self
+    }
+    pub const fn recorded(mut self) -> Self {
+        self.recorded = true;
         self
     }
     pub const fn compat(mut self, rule: &'static str) -> Self {
@@ -278,6 +286,23 @@ pub fn by_wire(location: &str, key: &str) -> Option<&'static OptionSpec> {
     registry().find(|option| {
         option.location == location && (option.key == key || option.aliases.contains(&key))
     })
+}
+
+/// Copy the [`OptionSpec::recorded`] keys of an authored `advanced` object into an image's recorded
+/// settings, so "Use this recipe" can restore the controls that shaped the request without reaching
+/// a provider (the style picker, the pre-style prompt, the picked resolution).
+///
+/// Only registered keys are copied, and a value the worker already recorded wins, so an authored
+/// payload can neither add an execution receipt nor replace one.
+pub fn record_authored_context(
+    authored: &serde_json::Map<String, Value>,
+    recorded: &mut serde_json::Map<String, Value>,
+) {
+    for option in advanced::SPECS.iter().filter(|option| option.recorded) {
+        if let Some(value) = authored.get(option.key) {
+            recorded.entry(option.key).or_insert_with(|| value.clone());
+        }
+    }
 }
 
 pub mod validate;
