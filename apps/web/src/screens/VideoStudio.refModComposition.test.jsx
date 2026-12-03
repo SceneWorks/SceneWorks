@@ -317,6 +317,36 @@ describe("RefMod composition in the Video Studio (SW-6059)", () => {
     expect(context.createVideoJob.mock.calls.at(-1)[0].refModIds[1]).toEqual({ id: "refmod_bo", strength: 1 });
   });
 
+  it("keeps a replayed step curve without any RefMod, and lets it be turned off (SW-6062)", async () => {
+    const stepCurve = { direction: "concept_at_end", shape: "ease", value: 1 };
+    const recipe = {
+      model: "minimax_h3_ref",
+      mode: "reference_to_video",
+      prompt: "A cellist",
+      normalizedSettings: {
+        referenceAssetIds: ["asset_ref"],
+        // Retention acts on RefMods only, so it is not sent without one; the step curve is.
+        refModComposition: { retention: 0.5, stepCurve },
+      },
+    };
+    const context = baseContext({
+      assets: [{ id: "asset_ref", type: "image", displayName: "Ref", file: { width: 1024, height: 1024 } }],
+      studioLaunch: { id: "replay-curve", view: "Video", recipe },
+    });
+    await render(context);
+    expect(byLabel("Use a step curve").checked).toBe(true);
+    expect(byLabel("Master retention")).toBeNull();
+    await click(generate());
+    const request = context.createVideoJob.mock.calls.at(-1)[0];
+    expect(request.refModIds ?? []).toEqual([]);
+    expect(request.refModComposition).toEqual({ stepCurve });
+
+    await click(byLabel("Use a step curve"));
+    expect(panel()).toBeNull();
+    await click(generate());
+    expect(context.createVideoJob.mock.calls.at(-1)[0].refModComposition).toBeUndefined();
+  });
+
   it("blocks Render with the engine's refusal when the composition cannot resolve", async () => {
     const { apiFetch } = await import("../api.js");
     const original = apiFetch.getMockImplementation();

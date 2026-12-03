@@ -154,6 +154,17 @@ export function normalizeRefModComposition(value) {
 }
 
 /**
+ * The canonical composition a request or preset with `refModCount` RefMods carries. Retention, axes
+ * and scrambling act on RefMods only; the step curve also re-mixes native references and keyframes,
+ * so it is kept without any RefMod.
+ */
+export function outgoingRefModComposition(value, refModCount) {
+  const composition = normalizeRefModComposition(value);
+  if (refModCount > 0 || !composition) return composition;
+  return composition.stepCurve ? { stepCurve: composition.stepCurve } : null;
+}
+
+/**
  * The request-level composition in EDITING form: canonical, except that axes the user is still
  * naming (an empty id) are kept, so undoing a preset puts an in-progress edit back unchanged.
  */

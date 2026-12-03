@@ -4,7 +4,7 @@ import { useSavePreset } from "../../components/generationStudio.jsx";
 import { useStudioSettingsWriter } from "../../hooks/useStudioSettings.js";
 import { restoreVedaSettings, vedaAdvancedSettings } from "../../vedaControls.js";
 import { normalizeRefModSelections } from "../../videoModelLimits.js";
-import { editableRefModComposition, normalizeRefModComposition } from "../../refModComposition.js";
+import { editableRefModComposition, normalizeRefModComposition, outgoingRefModComposition } from "../../refModComposition.js";
 
 // A RefMod composition preset names each RefMod by its catalog id with its strength and options,
 // never a pinned file: a preset is reused later, and the API pins whatever file the id resolves
@@ -273,12 +273,10 @@ export function useVideoPresetState({
       // reference media ids are project-scoped and never saved, like the source frames.
       ...(h3ReferenceResize ?? {}),
       ...(showRefMods && refModSelections.length
-        ? {
-            refModIds: presetRefModSelections(normalizeRefModSelections(refModSelections)),
-            ...(normalizeRefModComposition(refModComposition)
-              ? { refModComposition: normalizeRefModComposition(refModComposition) }
-              : {}),
-          }
+        ? { refModIds: presetRefModSelections(normalizeRefModSelections(refModSelections)) }
+        : {}),
+      ...(showRefMods && outgoingRefModComposition(refModComposition, refModSelections.length)
+        ? { refModComposition: outgoingRefModComposition(refModComposition, refModSelections.length) }
         : {}),
       ...(supportsTextEncoderSelection ? { textEncoderModel: selectedTextEncoderModel } : {}),
       motion,

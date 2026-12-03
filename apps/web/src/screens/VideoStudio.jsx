@@ -57,7 +57,7 @@ import { loadStudioSettings } from "../hooks/useStudioSettings.js";
 
 import { stepsMenuFromModel } from "../samplerOptions.js";
 import { minStepsForModel, normalizeRefModSelections, referenceCaps } from "../videoModelLimits.js";
-import { applyPromptHint, normalizeRefModComposition, unnamedAxisRefModMessage } from "../refModComposition.js";
+import { applyPromptHint, normalizeRefModComposition, outgoingRefModComposition as composeOutgoingRefMods, unnamedAxisRefModMessage } from "../refModComposition.js";
 import { RefModCompositionPanel } from "../components/RefModCompositionPanel.jsx";
 import { useRefModCompositionPreview } from "../hooks/useRefModCompositionPreview.js";
 import { useRefModCatalog } from "../hooks/useRefModCatalog.js";
@@ -1046,9 +1046,11 @@ export function VideoStudio() {
     () => (showRefMods ? normalizeRefModSelections(refModSelections) : []),
     [showRefMods, refModSelections],
   );
-  // SW-6059: the composition rides only with RefMods on a model that takes them.
-  const outgoingRefModComposition =
-    showRefMods && outgoingRefModIds.length ? normalizeRefModComposition(refModComposition) : null;
+  // SW-6059: the composition rides on a model that takes RefMods. Without any RefMod only its step
+  // curve does, since that also re-mixes native references and keyframes (SW-6062).
+  const outgoingRefModComposition = showRefMods
+    ? composeOutgoingRefMods(refModComposition, outgoingRefModIds.length)
+    : null;
   // The keyframes and continuation guide this request carries, by the same predicates the payload
   // builder uses, so the composition gate below judges exactly what is sent.
   const outgoingFirstFrame =

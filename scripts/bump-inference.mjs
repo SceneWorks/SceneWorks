@@ -497,6 +497,28 @@ export function withInferenceCheckout(
   }
 }
 
+/**
+ * Run `use` with a working tree that holds exactly `sha`: `repo` itself when it is checked out there
+ * with no change to a tracked or untracked file, else a detached worktree of it that is removed
+ * afterwards. Cargo builds whatever is on disk, so a step that RUNS inference code (the capability
+ * exports) must not run in a `--repo` standing on another commit or carrying local edits.
+ */
+export function withRevisionWorktree(repo, sha, use) {
+  const git = (...args) =>
+    execFileSync("git", ["-C", repo, ...args], { encoding: "utf8", stdio: ["ignore", "pipe", "pipe"] }).trim();
+  if (git("rev-parse", "HEAD") === sha && git("status", "--porcelain") === "") return use(repo);
+  console.log(`bump-inference: ${repo} is not a clean checkout of ${sha.slice(0, 12)}…; using a temporary worktree`);
+  const parent = mkdtempSync(join(tmpdir(), "bump-inference-worktree-"));
+  const dir = join(parent, "inference");
+  try {
+    git("worktree", "add", "--detach", "--quiet", dir, sha);
+    return use(dir);
+  } finally {
+    rmSync(parent, { recursive: true, force: true });
+    git("worktree", "prune");
+  }
+}
+
 function shallowFetchInference(sha, dir) {
   console.log(`bump-inference: shallow-fetching inference ${sha.slice(0, 12)}… -> ${dir}`);
   execFileSync("git", ["init", "-q", dir], { stdio: "pipe" });
@@ -1236,7 +1258,9 @@ source = "git+${INFERENCE_GIT}?rev=${SHA}#${CURRENT_COMMIT}"
   {
     const body = main.toString();
     const checkout = body.indexOf("withInferenceCheckout(");
-    const stage = body.indexOf("stageSgaCapabilityExports(repo)");
+    const stage = body.indexOf(
+      "withRevisionWorktree(repo, sha, (checkout) => stageSgaCapabilityExports(checkout))",
+    );
     // Searched from the checkout callback on: the same names also appear in earlier comments.
     const lockWrite = body.indexOf("reconcileCargoLock(", checkout);
     const firstWrite = Math.min(
@@ -1692,7 +1716,7 @@ function main() {
     // below only checks their shape, not that they match the new pin. They are EXPORTED here, before
     // anything in the tree is written, so a missing export binary leaves the bump unapplied; they
     // are written after the lockfile, touching only semantic diffs (M8).
-    const stagedSga = stageSgaCapabilityExports(repo);
+    const stagedSga = withRevisionWorktree(repo, sha, (checkout) => stageSgaCapabilityExports(checkout));
     try {
       const producerManifest = execFileSync("git", ["-C", repo, "show", `${sha}:Cargo.toml`], { encoding: "utf8" });
       const root = manifests.find((entry) => entry.path === ROOT_MANIFEST);

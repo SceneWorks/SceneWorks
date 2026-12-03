@@ -343,12 +343,12 @@ fn host_bytes_price_decoded_frames_masks_and_refinement() {
     assert!(video_bytes >= 240 * 640 * 360 * 3, "{video_bytes}");
     // Refinement holds the full encode latent and its optimizer state on the host.
     let refined = request_with(
-        vec![probed("a.png", 1024, 1024, 1)],
+        vec![probed("walk.mp4", 640, 360, 240)],
         RefModRecipe::refined("Ada"),
         None,
     );
     let pooled = request_with(
-        vec![probed("a.png", 1024, 1024, 1)],
+        vec![probed("walk.mp4", 640, 360, 240)],
         RefModRecipe::pooled("Ada"),
         None,
     );
@@ -370,6 +370,50 @@ fn host_bytes_price_decoded_frames_masks_and_refinement() {
         }],
     });
     assert!(extraction_host_bytes(&masked) >= still_bytes + 512 * 512 * 4);
+}
+
+/// SW-6062: a still or GIF is decoded at its stored size before `maxEdge` shrinks it, so admission
+/// charges that decode, the encoded file and the resize — once, for the largest source.
+#[test]
+fn host_bytes_price_the_full_resolution_decode_of_a_downscaled_source() {
+    let dir = tempfile::tempdir().unwrap();
+    let file = dir.path().join("huge.png");
+    std::fs::write(&file, vec![0u8; 1 << 20]).unwrap();
+    let stored = |count: usize, format: RefModSourceFormat, kind: RefModMediaKind| {
+        let names: Vec<String> = (0..count).map(|index| format!("s{index}")).collect();
+        let sources: Vec<(&str, u32, u32)> = names
+            .iter()
+            .map(|name| (name.as_str(), 1024, 768))
+            .collect();
+        let mut request = request(&sources, None);
+        let small = extraction_host_bytes(&request);
+        for source in &mut request.sources {
+            source.path = file.clone();
+            source.format = format;
+            source.probe.info.kind = kind;
+            source.probe.original.width = 12_000;
+            source.probe.original.height = 9_000;
+        }
+        (small, extraction_host_bytes(&request))
+    };
+    let pixels = 12_000u64 * 9_000;
+    let resize =
+        gen_core::imageops::resize_lanczos_u8_host_bytes(9_000, 12_000, 768, 1024).unwrap();
+    let decode = pixels * 11 + (1 << 20) + resize;
+    let kept = 1024 * 768 * 3;
+    for (format, kind) in [
+        (RefModSourceFormat::Image, RefModMediaKind::Image),
+        (RefModSourceFormat::Gif, RefModMediaKind::Video),
+    ] {
+        let (small, one) = stored(1, format, kind);
+        assert!(small < decode, "{small}");
+        assert_eq!(one, kept + decode, "{format:?}");
+        // Sources decode one at a time: a second one adds only the frame it keeps.
+        assert_eq!(stored(2, format, kind).1, one + kept, "{format:?}");
+    }
+    // ffmpeg hands over a video's frames already at the decode size.
+    let (small, video) = stored(1, RefModSourceFormat::Video, RefModMediaKind::Video);
+    assert!(video <= small + kept, "{video} vs {small}");
 }
 
 #[test]

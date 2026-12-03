@@ -468,7 +468,50 @@ export function RefModCompositionPanel({
   const retentionPreset = RETENTION_PRESETS.find(([name, , value]) => current.retention === name || current.retention === value);
   const stepCurve = current.stepCurve;
 
-  if (!selections.length) return notice ? <p className="inline-warning refmod-preset-notice">{notice}</p> : null;
+  const stepCurveFields = (
+    <fieldset className="refmod-composition-request">
+      <legend>
+        Denoising-step curve <InfoTip label="About the step curve">{HELP.stepCurve}</InfoTip>{" "}
+        <RefModGuideLink section="denoising-step-curve" />
+      </legend>
+      <label>
+        <input
+          aria-label="Use a step curve"
+          checked={Boolean(stepCurve)}
+          onChange={(event) => setComposition({ stepCurve: event.target.checked ? { ...UPSTREAM_NODE_DEFAULT_CURVE } : undefined })}
+          type="checkbox"
+        />
+        Re-mix every reference per denoising step
+      </label>
+      {stepCurve ? (
+        <>
+          <EnvelopeEditor
+            curve={stepCurve}
+            exportName="step-curve"
+            label="Step curve"
+            onChange={(next) => setComposition({ stepCurve: next })}
+            token={token}
+          />
+          <CurvePreview label="Step curve preview" points={resolved?.stepCurve} />
+          {stepCurve.direction === FLAT_CURVE.direction && stepCurve.shape === FLAT_CURVE.shape && stepCurve.value >= 1 ? (
+            <p className="muted">A flat curve at 1 leaves every step unchanged.</p>
+          ) : null}
+        </>
+      ) : null}
+    </fieldset>
+  );
+
+  if (!selections.length) {
+    // A step curve also re-mixes native references and keyframes, so one that is set (a replayed
+    // recipe, or RefMods since removed) stays visible and editable without any RefMod.
+    if (!stepCurve) return notice ? <p className="inline-warning refmod-preset-notice">{notice}</p> : null;
+    return (
+      <section aria-label="RefMod composition" className="refmod-composition">
+        {notice ? <p className="inline-warning refmod-preset-notice">{notice}</p> : null}
+        {stepCurveFields}
+      </section>
+    );
+  }
   return (
     <section aria-label="RefMod composition" className="refmod-composition">
       {notice ? <p className="inline-warning refmod-preset-notice">{notice}</p> : null}
@@ -605,36 +648,7 @@ export function RefModCompositionPanel({
         ) : null}
         <p className="muted">The same seed always picks and orders the same RefMods.</p>
       </fieldset>
-      <fieldset className="refmod-composition-request">
-        <legend>
-          Denoising-step curve <InfoTip label="About the step curve">{HELP.stepCurve}</InfoTip>{" "}
-          <RefModGuideLink section="denoising-step-curve" />
-        </legend>
-        <label>
-          <input
-            aria-label="Use a step curve"
-            checked={Boolean(stepCurve)}
-            onChange={(event) => setComposition({ stepCurve: event.target.checked ? { ...UPSTREAM_NODE_DEFAULT_CURVE } : undefined })}
-            type="checkbox"
-          />
-          Re-mix every reference per denoising step
-        </label>
-        {stepCurve ? (
-          <>
-            <EnvelopeEditor
-              curve={stepCurve}
-              exportName="step-curve"
-              label="Step curve"
-              onChange={(next) => setComposition({ stepCurve: next })}
-              token={token}
-            />
-            <CurvePreview label="Step curve preview" points={resolved?.stepCurve} />
-            {stepCurve.direction === FLAT_CURVE.direction && stepCurve.shape === FLAT_CURVE.shape && stepCurve.value >= 1 ? (
-              <p className="muted">A flat curve at 1 leaves every step unchanged.</p>
-            ) : null}
-          </>
-        ) : null}
-      </fieldset>
+      {stepCurveFields}
       <div aria-live="polite" className="refmod-composition-totals">
         {preview.status === "error" ? <p className="inline-warning">{preview.error}</p> : null}
         {Array.isArray(resolved?.blocks) ? (

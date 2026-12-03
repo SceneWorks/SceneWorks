@@ -572,7 +572,8 @@ references, keyframes and RefMods alike — is blended between its pristine and
 blurred form by the curve's value at that point. Condition audio (an audio reference
 or a continuation's soundtrack) is never re-mixed. The upstream node default,
 Concept at end + ease, holds references fully early and releases them toward the
-end. A flat curve at 1 leaves every step unchanged.
+end. A flat curve at 1 leaves every step unchanged. A curve that is set also applies
+to a request without RefMods, and its controls stay visible until you turn it off.
 
 ### Curve presets
 

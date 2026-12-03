@@ -13,8 +13,8 @@
 use gen_core::refmod::{RefModMediaKind, RefModPlannedSource};
 use sceneworks_core::refmod::{
     RefModArtifactFacts, RefModDecodedMedia, RefModEngine, RefModEngineError, RefModExtractHooks,
-    RefModExtractRequest, RefModExtractSession, RefModExtraction, RefModSessionKey,
-    RefModVaeIdentity,
+    RefModExtractRequest, RefModExtractSession, RefModExtractSource, RefModExtraction,
+    RefModSessionKey, RefModSourceFormat, RefModVaeIdentity,
 };
 #[cfg(native_lane)]
 use std::path::Path;
@@ -468,13 +468,68 @@ fn vae_tile() -> (u64, u64) {
     }
 }
 
-/// Host bytes the extraction holds outside the VAE while it runs:
+/// The stored file's bytes, read whole before it is decoded; a file that is gone fails the decode.
+fn encoded_file_bytes(path: &std::path::Path) -> u64 {
+    std::fs::metadata(path).map_or(0, |metadata| metadata.len())
+}
+
+/// The transient peak of decoding one source, beside the frames it keeps. A still or a GIF frame is
+/// decoded at its STORED size, however small `maxEdge` makes the kept copy: the encoded file, the
+/// decoded pixels (up to 16-bit RGBA; a GIF's canvas and frame are two RGBA8 copies), their RGB8
+/// copy and the Lanczos resize. A video's frames come from ffmpeg already at the decode size.
+fn source_decode_bytes(source: &RefModExtractSource) -> u64 {
+    const DECODED_BYTES: u64 = 8;
+    const RGB_BYTES: u64 = 3;
+    let probe = &source.probe;
+    let (decode_width, decode_height) = (probe.decode_width, probe.decode_height);
+    let from_ffmpeg =
+        probe.info.kind == RefModMediaKind::Video && source.format != RefModSourceFormat::Gif;
+    let (width, height, file) = if from_ffmpeg {
+        (decode_width, decode_height, 0)
+    } else {
+        (
+            probe.original.width,
+            probe.original.height,
+            encoded_file_bytes(&source.path),
+        )
+    };
+    let resize = if (width, height) == (decode_width, decode_height) {
+        0
+    } else {
+        // Sizes whose accounting overflows are refused by the budget, not waved through.
+        gen_core::imageops::resize_lanczos_u8_host_bytes(height, width, decode_height, decode_width)
+            .unwrap_or(u64::MAX)
+    };
+    u64::from(width)
+        .saturating_mul(u64::from(height))
+        .saturating_mul(DECODED_BYTES + RGB_BYTES)
+        .saturating_add(file)
+        .saturating_add(resize)
+}
+
+/// The transient peak of decoding one mask, beside its weights: the encoded file, the decoded pixels
+/// (up to 16-bit RGBA), their RGBA8 copy and their luma copy.
+fn mask_decode_bytes(image: &sceneworks_core::refmod::RefModExtractMaskImage) -> u64 {
+    let Some(path) = &image.path else {
+        return 0;
+    };
+    u64::from(image.width)
+        .saturating_mul(u64::from(image.height))
+        .saturating_mul(8 + 4 + 1)
+        .saturating_add(encoded_file_bytes(path))
+}
+
+/// Host bytes the extraction holds outside the VAE while it runs. Held throughout:
 ///
 /// * every source decoded at its planned decode size and frame count (RGB8), all at once — the
 ///   decode is bounded by the probe, so these are the sizes that are live;
+/// * the mask weights (`f32`).
+///
+/// On top of them, the larger of two phases that never overlap. The decode: one source or mask at a
+/// time ([`source_decode_bytes`], [`mask_decode_bytes`]). Then the extraction:
+///
 /// * one encoder clip of prepared frames (RGB8 at the planned pixel size) for the largest source —
 ///   extractors prepare a clip at a time;
-/// * the mask weights (`f32`) plus a decoded RGBA copy of the largest mask;
 /// * training-mode refinement: the full encode latent and its optimizer state (parameter, gradient,
 ///   two Adam moments, reconstruction and target, `f32`) for the largest source, since refinement
 ///   runs on the host latent one source at a time;
@@ -509,19 +564,23 @@ pub(crate) fn extraction_host_bytes(request: &RefModExtractRequest) -> u64 {
         .max()
         .unwrap_or(0);
     let masks = request.mask.as_ref().map_or(0, |mask| {
-        let weights = mask
-            .images
+        mask.images
             .iter()
             .map(|image| u64::from(image.width) * u64::from(image.height) * 4)
-            .fold(0, u64::saturating_add);
-        let decode = mask
-            .images
-            .iter()
-            .map(|image| u64::from(image.width) * u64::from(image.height) * 4)
-            .max()
-            .unwrap_or(0);
-        weights.saturating_add(decode)
+            .fold(0, u64::saturating_add)
     });
+    let decoding = request
+        .sources
+        .iter()
+        .map(source_decode_bytes)
+        .chain(
+            request
+                .mask
+                .iter()
+                .flat_map(|mask| mask.images.iter().map(mask_decode_bytes)),
+        )
+        .max()
+        .unwrap_or(0);
     let latent_cells = |shape: [usize; 3]| (shape[0] * shape[1] * shape[2]) as u64 * 24 * 4;
     let refinement = if request.recipe.effective_refine_steps() > 0 {
         request
@@ -536,11 +595,12 @@ pub(crate) fn extraction_host_bytes(request: &RefModExtractRequest) -> u64 {
     };
     let [_, t, h, w] = request.plan.latent_shape;
     let stack = latent_cells([request.plan.repeated_frames.max(t), h, w]).saturating_mul(3);
-    decoded
-        .saturating_add(prepared_clip)
-        .saturating_add(masks)
+    let extracting = prepared_clip
         .saturating_add(refinement)
-        .saturating_add(stack)
+        .saturating_add(stack);
+    decoded
+        .saturating_add(masks)
+        .saturating_add(decoding.max(extracting))
 }
 
 /// The admission demand per memory pool: `(device, host)`. On unified memory the host-side bytes
