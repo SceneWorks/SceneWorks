@@ -110,8 +110,6 @@ pub(super) fn minimax_h3_packed_rows(
     request: MinimaxH3StallRequest<'_>,
 ) -> Option<u64> {
     gen_core_h3::veda::workspace::h3_row_bound(gen_core_h3::veda::workspace::Request {
-        refmods: None,
-        checkpoint: None,
         veda: None,
         width,
         height,

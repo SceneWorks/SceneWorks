@@ -351,7 +351,7 @@ fn run(fixture: &Fixture, job: JobSnapshot, behavior: Behavior, cancel_requested
         settings.api_url = base_url;
         let api = ApiClient::new(&settings);
         let outcome =
-            run_ref_mod_create_job_with(&api, &settings, &job, engine.clone(), false).await;
+            run_ref_mod_create_job_with(&api, &settings, &job, false, engine.clone(), false).await;
         let posts = posts.lock().unwrap().clone();
         (outcome, posts)
     });
@@ -547,7 +547,7 @@ fn a_still_is_resized_with_pillows_pixels() {
         json!([{"kind": "asset", "assetId": "asset_a"}]),
         json!({}),
     );
-    let request_job = parse_ref_mod_create_job(&job).unwrap();
+    let request_job = parse_ref_mod_create_job(&job, false).unwrap();
     let (resolution, masks) = resolve_ref_mod_job(fixture.data.path(), &request_job).unwrap();
     let probes = tokio::runtime::Builder::new_current_thread()
         .enable_all()
@@ -597,7 +597,7 @@ fn a_file_changed_after_its_fingerprint_is_refused_at_decode() {
         json!([{"kind": "asset", "assetId": "asset_a"}, {"kind": "asset", "assetId": "asset_gif"}]),
         json!({"mask": {"kind": "broadcast", "assetId": "asset_mask"}}),
     );
-    let request_job = parse_ref_mod_create_job(&job).unwrap();
+    let request_job = parse_ref_mod_create_job(&job, false).unwrap();
     let (resolution, masks) = resolve_ref_mod_job(fixture.data.path(), &request_job).unwrap();
     let runtime = tokio::runtime::Builder::new_current_thread()
         .enable_all()
@@ -1118,7 +1118,7 @@ fn an_unreadable_only_request_and_a_bad_mask_are_refused_before_the_engine_runs(
 fn the_payload_contract_is_validated() {
     let fixture = fixture();
     let valid = job(&fixture.project_id, &["asset_a"]);
-    let parsed = parse_ref_mod_create_job(&valid).unwrap();
+    let parsed = parse_ref_mod_create_job(&valid, false).unwrap();
     assert_eq!(parsed.ref_mod_id, "refmod_fixture");
     assert_eq!(parsed.recipe.short_edge, 1024);
     assert_eq!(parsed.recipe.tags, vec!["face".to_owned()]);
@@ -1139,7 +1139,7 @@ fn the_payload_contract_is_validated() {
     ] {
         let mut broken = valid.clone();
         broken.payload.insert(key.to_owned(), value);
-        let error = parse_ref_mod_create_job(&broken).unwrap_err();
+        let error = parse_ref_mod_create_job(&broken, false).unwrap_err();
         assert!(error.to_string().contains(expected), "{key}: {error}");
     }
 }
@@ -1151,7 +1151,7 @@ fn settle(
     reject_completion: bool,
 ) -> (WorkerResult<()>, Vec<Value>) {
     let job = job(&fixture.project_id, &["asset_a"]);
-    let request_job = parse_ref_mod_create_job(&job).unwrap();
+    let request_job = parse_ref_mod_create_job(&job, false).unwrap();
     let engine = FakeEngine {
         behavior: Behavior::Succeed,
         seen: Mutex::new(None),
@@ -1302,22 +1302,4 @@ fn a_bound_job_opens_exactly_the_vae_its_guard_verified() {
             .contains("not a source this job's model binding verified"),
         "{error}"
     );
-}
-
-/// Only the guard's stamp on the private dispatch payload marks a job bound.
-#[test]
-fn only_the_guard_stamp_marks_a_payload_bound() {
-    let bound = json!({"advanced": {"__portableFrozenSources": true}});
-    assert!(portable_sources_frozen(bound.as_object().unwrap()));
-    for unbound in [
-        json!({}),
-        json!({"advanced": {}}),
-        json!({"advanced": {"__portableFrozenSources": "true"}}),
-        json!({"__portableFrozenSources": true}),
-    ] {
-        assert!(
-            !portable_sources_frozen(unbound.as_object().unwrap()),
-            "{unbound}"
-        );
-    }
 }

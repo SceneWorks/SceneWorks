@@ -55,7 +55,7 @@ on:
         type: string
         default: ''
       request:
-        description: 'Case-plan options JSON: {render, lora ({id} or {file_key} from the private config lora_files, strength), turbo ({id, steps}; installed by the product if missing), community_license_acknowledged (default false), cuda_uuid (CUDA, required), preexisting_baseline, thresholds, comfy}'
+        description: 'Case-plan options JSON: {scope (full, or creation for RefMod extraction without renders), render, lora ({id} or {file_key} from the private config lora_files, strength), turbo ({id, steps}; installed by the product if missing), community_license_acknowledged (default false), cuda_uuid (CUDA, required), preexisting_baseline, thresholds, comfy}'
         required: false
         type: string
         default: '{}'

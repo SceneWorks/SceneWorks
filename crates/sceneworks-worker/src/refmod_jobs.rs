@@ -43,23 +43,15 @@ pub(crate) struct RefModCreateJob {
     pub spec: RefModSourcesSpec,
     pub recipe: RefModRecipe,
     pub vae: RefModVaeIdentity,
-    /// Whether the job's model sources were frozen and verified by its portable binding
-    /// ([`portable_sources_frozen`]).
+    /// Whether the source guard froze and verified the job's model sources through its portable
+    /// binding. Only the guard's own record says so; the payload never does.
     pub frozen_sources: bool,
 }
 
-/// Whether the source guard bound this dispatch payload's model sources: it stamps
-/// `advanced.__portableFrozenSources` on a bound job's private payload only, after stripping any
-/// submitted copy, so a payload that never passed a binding cannot claim it.
-pub(crate) fn portable_sources_frozen(payload: &JsonObject) -> bool {
-    payload
-        .get("advanced")
-        .and_then(|advanced| advanced.get("__portableFrozenSources"))
-        .and_then(Value::as_bool)
-        == Some(true)
-}
-
-pub(crate) fn parse_ref_mod_create_job(job: &JobSnapshot) -> WorkerResult<RefModCreateJob> {
+pub(crate) fn parse_ref_mod_create_job(
+    job: &JobSnapshot,
+    frozen_sources: bool,
+) -> WorkerResult<RefModCreateJob> {
     let payload = &job.payload;
     let invalid = |detail: String| WorkerError::InvalidPayload(detail);
     let project_id = crate::payload::trimmed_string(payload.get("projectId"))
@@ -100,7 +92,7 @@ pub(crate) fn parse_ref_mod_create_job(job: &JobSnapshot) -> WorkerResult<RefMod
         spec,
         recipe,
         vae,
-        frozen_sources: portable_sources_frozen(payload),
+        frozen_sources,
     })
 }
 
@@ -268,16 +260,18 @@ pub(crate) fn guarded_ref_mod_vae_root(
     };
     let (dispatch_job, dispatch_settings) =
         crate::utility_dispatch::guarded_dispatch(job, settings, &guard);
+    let frozen_sources = guard.portable_aux().frozen_sources();
     let request_job = match dispatch_job.job_type {
         sceneworks_core::contracts::JobType::RefModBatchCreate => {
-            let batch = crate::refmod_batch_jobs::parse_ref_mod_batch_job(&dispatch_job)?;
+            let batch =
+                crate::refmod_batch_jobs::parse_ref_mod_batch_job(&dispatch_job, frozen_sources)?;
             let item = batch
                 .items
                 .first()
                 .ok_or_else(|| invalid("the RefMod batch has no item".to_owned()))?;
             batch.item_job(item)
         }
-        _ => parse_ref_mod_create_job(&dispatch_job)?,
+        _ => parse_ref_mod_create_job(&dispatch_job, frozen_sources)?,
     };
     let snapshot = refmod_vae_snapshot_dir(&dispatch_settings, &request_job)?;
     crate::refmod_engine::refmod_vae_root_for(&request_job.vae, snapshot.as_deref())
@@ -583,11 +577,13 @@ pub(crate) async fn run_ref_mod_create_job(
     api: &ApiClient,
     settings: &Settings,
     job: &JobSnapshot,
+    portable_aux: &sceneworks_core::portable_aux_bindings::PortableAuxBindings,
 ) -> WorkerResult<()> {
     run_ref_mod_create_job_with(
         api,
         settings,
         job,
+        portable_aux.frozen_sources(),
         crate::refmod_engine::worker_refmod_engine(),
         true,
     )
@@ -600,6 +596,7 @@ async fn run_ref_mod_create_job_with(
     api: &ApiClient,
     settings: &Settings,
     job: &JobSnapshot,
+    frozen_sources: bool,
     engine: Arc<dyn RefModEngine>,
     admit: bool,
 ) -> WorkerResult<()> {
@@ -620,7 +617,7 @@ async fn run_ref_mod_create_job_with(
         ),
     )
     .await?;
-    let request_job = parse_ref_mod_create_job(job)?;
+    let request_job = parse_ref_mod_create_job(job, frozen_sources)?;
     let backend = worker_backend(settings);
     let PreparedRefMod {
         request: mut extract_request,

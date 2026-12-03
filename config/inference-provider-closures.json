@@ -1,11 +1,11 @@
 {
   "_comment": "Per-provider inference compile-closure digests (sc-17774). Calibration currency compares a record's captured closureDigest against the entry here for the SAME provider, so a change to one model's code path can no longer demote another's. Regenerate on every inference pin bump: node scripts/inference-closure-digest.mjs --repo <inference> --write. Derivation, and what this unit deliberately does NOT see, are documented in scripts/inference-closure-digest.mjs.",
   "digestVersion": "inference-closure-digest v4",
-  "inferenceRevision": "ca8c374a8c5dd8fe60ab085d7dae391f8616c853",
+  "inferenceRevision": "4f18bad6566b8903ce84e7b8e8e41431770e46fa",
   "providers": {
     "candle:bernini": {
       "crate": "crates/media/candle-gen/candle-gen-bernini",
-      "digest": "d15517784486db21fd05ed91a662c74577ecb3c7d97aad86ddd815ded0e91f12",
+      "digest": "f820adb8edeeb7e3f2454cb68726f84e129571baf20ad84e92f82ba74e331f45",
       "sharedContractDigest": "ca4953246f6bf6a75c3bf49853e946092dd620e018e9518146ceadf209b9d97e",
       "closureCrates": [
         "crates/contracts/core-llm",
@@ -51,7 +51,7 @@
     },
     "candle:chroma1_base": {
       "crate": "crates/media/candle-gen/candle-gen-chroma",
-      "digest": "438c96b97156ed6e3c577a7dfd7218d51848c005c10da59bf5ace44f29a5f6d4",
+      "digest": "5bf1375f8b06b52d8216ccdbdb6ff5e4a91b0cd97dd2130bb0672f2524c4c385",
       "sharedContractDigest": "ca4953246f6bf6a75c3bf49853e946092dd620e018e9518146ceadf209b9d97e",
       "closureCrates": [
         "crates/contracts/core-llm",
@@ -99,7 +99,7 @@
     },
     "candle:chroma1_flash": {
       "crate": "crates/media/candle-gen/candle-gen-chroma",
-      "digest": "2d774ee3b99c741dbe0fa69be89d9f146d6b56f85e438479cd472149b954582e",
+      "digest": "824d637cff5219af82c848a78fec149c822ec3029e2f3cb7a7131909e0cb1c09",
       "sharedContractDigest": "ca4953246f6bf6a75c3bf49853e946092dd620e018e9518146ceadf209b9d97e",
       "closureCrates": [
         "crates/contracts/core-llm",
@@ -147,7 +147,7 @@
     },
     "candle:chroma1_hd": {
       "crate": "crates/media/candle-gen/candle-gen-chroma",
-      "digest": "da25e3bd9ac6481bfd80c70ce903dcaf609dfd48bbca36f942ae5e144fdf4963",
+      "digest": "036e8f3ae59f43444f08f5c293e23c02fa8e965dd4966470e0b010958a00da24",
       "sharedContractDigest": "ca4953246f6bf6a75c3bf49853e946092dd620e018e9518146ceadf209b9d97e",
       "closureCrates": [
         "crates/contracts/core-llm",
@@ -195,7 +195,7 @@
     },
     "candle:flux1_dev": {
       "crate": "crates/media/candle-gen/candle-gen-flux",
-      "digest": "adc614935b7f1e3578f9df2e683062dda211694c2f6b7acbfe8e5fb12e45c41d",
+      "digest": "07b8556fe32b89e1deafc874a28e1bb4d53e0beda0ffca4de85523c9ab401e9f",
       "sharedContractDigest": "ca4953246f6bf6a75c3bf49853e946092dd620e018e9518146ceadf209b9d97e",
       "closureCrates": [
         "crates/contracts/core-llm",
@@ -242,7 +242,7 @@
     },
     "candle:flux1_schnell": {
       "crate": "crates/media/candle-gen/candle-gen-flux",
-      "digest": "0231495b5ce1932e7e3765e83b5560a29264a3f791eac3db6a8a7911c1c29e25",
+      "digest": "fd95ccff6232affed70909bd9d5ae3bacb23a4a67534bb861a241dc42dadf7e4",
       "sharedContractDigest": "ca4953246f6bf6a75c3bf49853e946092dd620e018e9518146ceadf209b9d97e",
       "closureCrates": [
         "crates/contracts/core-llm",
@@ -289,7 +289,7 @@
     },
     "candle:flux2_dev": {
       "crate": "crates/media/candle-gen/candle-gen-flux2",
-      "digest": "2227280afb8c56e294fe41c3683c9f9152a20ec1cd04419193b8b726a15de4be",
+      "digest": "4e59ffcb8eeec0c08d89e29571d2b6c3c5338e9bf01c48cf7745d0a295e86155",
       "sharedContractDigest": "ca4953246f6bf6a75c3bf49853e946092dd620e018e9518146ceadf209b9d97e",
       "closureCrates": [
         "crates/contracts/core-llm",
@@ -330,7 +330,7 @@
     },
     "candle:flux2_klein_9b": {
       "crate": "crates/media/candle-gen/candle-gen-flux2",
-      "digest": "e68f1cc1ecdee614f8552c120c9136da16fb76a8ea24bbb47edb29c5d9a692ca",
+      "digest": "5d272c1f3c60b130c9aa018e1424f213af81876860551d4b83acc09e02108df8",
       "sharedContractDigest": "ca4953246f6bf6a75c3bf49853e946092dd620e018e9518146ceadf209b9d97e",
       "closureCrates": [
         "crates/contracts/core-llm",
@@ -371,7 +371,7 @@
     },
     "candle:flux3_klein": {
       "crate": "crates/media/candle-gen/candle-gen-flux3",
-      "digest": "01ec7f6fce49881f2506d73e94ab95fb85bbbeea712a99e49a85e9da64bbd93c",
+      "digest": "08128d4c4e02091897e0fda6b704fda906c9e65a49689b29403d18ed8bc33fe8",
       "sharedContractDigest": "ca4953246f6bf6a75c3bf49853e946092dd620e018e9518146ceadf209b9d97e",
       "closureCrates": [
         "crates/contracts/core-llm",
@@ -412,7 +412,7 @@
     },
     "candle:flux3_klein_base": {
       "crate": "crates/media/candle-gen/candle-gen-flux3",
-      "digest": "784eb7a2c90810159c9c32b28e077c64b6ec8f90fd04471dbb3966e919d3b7b3",
+      "digest": "8465fe5e6ebc3dad058c58e370c7bddcb3f891dff01a3f444c1a632c355bcf5f",
       "sharedContractDigest": "ca4953246f6bf6a75c3bf49853e946092dd620e018e9518146ceadf209b9d97e",
       "closureCrates": [
         "crates/contracts/core-llm",
@@ -453,7 +453,7 @@
     },
     "candle:ideogram_4": {
       "crate": "crates/media/candle-gen/candle-gen-ideogram",
-      "digest": "da63433055b00a7adda27f7b73dc117b751a44c52f19e28268f00ba02d1d526a",
+      "digest": "f5d926cb46055ad1d62f9c4739bf9ecae79488090dcaffbec13529c7ec4ebf09",
       "sharedContractDigest": "ca4953246f6bf6a75c3bf49853e946092dd620e018e9518146ceadf209b9d97e",
       "closureCrates": [
         "crates/contracts/core-llm",
@@ -496,7 +496,7 @@
     },
     "candle:ideogram_4_turbo": {
       "crate": "crates/media/candle-gen/candle-gen-ideogram",
-      "digest": "58e3e7470f20ae5c0d45a15e7288b760ba125e8d28811953057ebf4ae8b4fa9f",
+      "digest": "57d78142cde310a5b6f223f3bf54a0c8c60147fdbd6e1b60bd2deef150ad27df",
       "sharedContractDigest": "ca4953246f6bf6a75c3bf49853e946092dd620e018e9518146ceadf209b9d97e",
       "closureCrates": [
         "crates/contracts/core-llm",
@@ -539,7 +539,7 @@
     },
     "candle:instantid": {
       "crate": "crates/media/candle-gen/candle-gen-instantid",
-      "digest": "f03b03790893a202eda79c81ddf041d56a44999edecfbc371e7ceeed79747dfa",
+      "digest": "0e17b77a9e83ffaf29c972bc427f8a165e33b048f6f97e35a8bd2925eeb955bc",
       "sharedContractDigest": "ca4953246f6bf6a75c3bf49853e946092dd620e018e9518146ceadf209b9d97e",
       "closureCrates": [
         "crates/contracts/core-llm",
@@ -586,7 +586,7 @@
     },
     "candle:iris_3b": {
       "crate": "crates/media/candle-gen/candle-gen-iris",
-      "digest": "ee47338cc511a521a44c2233245103cd676aaa4d91989468b42250594bfa6d41",
+      "digest": "e35221906c89eae60003c1bbf7111769515e19d0d43a0bde4fc435b354d80336",
       "sharedContractDigest": "ca4953246f6bf6a75c3bf49853e946092dd620e018e9518146ceadf209b9d97e",
       "closureCrates": [
         "crates/contracts/core-llm",
@@ -628,7 +628,7 @@
     },
     "candle:iris_3b_depth": {
       "crate": "crates/media/candle-gen/candle-gen-iris",
-      "digest": "e07a9cc86d327475705238eb67778d109b55709edb9016c27878f6a07adbb913",
+      "digest": "201d07eea85fa56eec4b728d484d3b31f7ddab2d4004e54e2ad1446c9931baa7",
       "sharedContractDigest": "ca4953246f6bf6a75c3bf49853e946092dd620e018e9518146ceadf209b9d97e",
       "closureCrates": [
         "crates/contracts/core-llm",
@@ -670,7 +670,7 @@
     },
     "candle:iris_3b_restore": {
       "crate": "crates/media/candle-gen/candle-gen-iris",
-      "digest": "bd3663ce37c99676a02f34eb3236ac669dab409ea955454589d0b347202ac83b",
+      "digest": "e3c701df07cc9626b791a0fa55aae1bca6acd6c922cee9353fddfa394494d116",
       "sharedContractDigest": "ca4953246f6bf6a75c3bf49853e946092dd620e018e9518146ceadf209b9d97e",
       "closureCrates": [
         "crates/contracts/core-llm",
@@ -712,7 +712,7 @@
     },
     "candle:kolors": {
       "crate": "crates/media/candle-gen/candle-gen-kolors",
-      "digest": "79454690a9c3f98fdb4718a43a6791d7605f22a4894f045a02ed9e9e0aecf00e",
+      "digest": "167e39b25fd15fc71f0f14f467aaf971950727d3992e7eeee58786afb8cea57b",
       "sharedContractDigest": "ca4953246f6bf6a75c3bf49853e946092dd620e018e9518146ceadf209b9d97e",
       "closureCrates": [
         "crates/contracts/core-llm",
@@ -759,7 +759,7 @@
     },
     "candle:krea_2_raw": {
       "crate": "crates/media/candle-gen/candle-gen-krea",
-      "digest": "da204f69cb8037b018dbda5dadda915fc97318ea9b9c5e05c15624759bf11f2e",
+      "digest": "158a85cc1ca0bf55f4d3f636d7dbae35dad8b0edbab17acacde1ce4dfbed701c",
       "sharedContractDigest": "ca4953246f6bf6a75c3bf49853e946092dd620e018e9518146ceadf209b9d97e",
       "closureCrates": [
         "crates/contracts/core-llm",
@@ -806,7 +806,7 @@
     },
     "candle:krea_2_turbo": {
       "crate": "crates/media/candle-gen/candle-gen-krea",
-      "digest": "59771047d8206777d21b3b908c794e20aba5c5e318382e768a8c50357b039ef9",
+      "digest": "2c380797042b985b64efd270c479aa1427b32bbdf953fecbc1105419bf253d01",
       "sharedContractDigest": "ca4953246f6bf6a75c3bf49853e946092dd620e018e9518146ceadf209b9d97e",
       "closureCrates": [
         "crates/contracts/core-llm",
@@ -853,7 +853,7 @@
     },
     "candle:krea_2_turbo_control": {
       "crate": "crates/media/candle-gen/candle-gen-krea",
-      "digest": "eccfefaabb5f8fed3a432b4508d80310118f2aa979ce6a8a24cdd0c25f5b44a0",
+      "digest": "f4b00c47ca54e08e9265cacd2ae7f6863003d3d94fc9ac0f9c84faeaad3b86b6",
       "sharedContractDigest": "ca4953246f6bf6a75c3bf49853e946092dd620e018e9518146ceadf209b9d97e",
       "closureCrates": [
         "crates/contracts/core-llm",
@@ -900,7 +900,7 @@
     },
     "candle:ltx_2_3_distilled": {
       "crate": "crates/media/candle-gen/candle-gen-ltx",
-      "digest": "bb15305ef5e06238e0c02fb30bbc2ad95fbeb679f2f33de59b0a18ac5409f0dd",
+      "digest": "3d543038241f5fc279fdfcd526091e97e5d25dc4b76addb188bbe1203fb78650",
       "sharedContractDigest": "ca4953246f6bf6a75c3bf49853e946092dd620e018e9518146ceadf209b9d97e",
       "closureCrates": [
         "crates/contracts/core-llm",
@@ -946,7 +946,7 @@
     },
     "candle:ltx_2_5_distilled": {
       "crate": "crates/media/candle-gen/candle-gen-ltx",
-      "digest": "0cda3debd5136b75ca2d14c593991ae30a63c310cff563c04f2de882ae7da060",
+      "digest": "c163df0261c88e1b5f948356a054181c3d0f729428bc66ad5cbb657054977438",
       "sharedContractDigest": "ca4953246f6bf6a75c3bf49853e946092dd620e018e9518146ceadf209b9d97e",
       "closureCrates": [
         "crates/contracts/core-llm",
@@ -992,7 +992,7 @@
     },
     "candle:minimax_h3": {
       "crate": "crates/media/candle-gen/candle-gen-minimax-h3",
-      "digest": "76716db6d0e6dc95fbd797cdb882b201a10830b2d6da6128d201c0b000f1d18b",
+      "digest": "fc84887781e8771e884c1550778c1304c4aa3577cb05e26fe3ddb18908740427",
       "sharedContractDigest": "ca4953246f6bf6a75c3bf49853e946092dd620e018e9518146ceadf209b9d97e",
       "closureCrates": [
         "crates/contracts/core-llm",
@@ -1033,7 +1033,7 @@
     },
     "candle:minimax_h3_image": {
       "crate": "crates/media/candle-gen/candle-gen-minimax-h3",
-      "digest": "d0b6c19ad90fa8057babd9445a8e852291b0a81647e3b0c3d12b5eed0acd8375",
+      "digest": "f2918ab89bf0499f81a92f560dffb0e1dcfe6d9977b4b9e9d610c304af673a94",
       "sharedContractDigest": "ca4953246f6bf6a75c3bf49853e946092dd620e018e9518146ceadf209b9d97e",
       "closureCrates": [
         "crates/contracts/core-llm",
@@ -1074,7 +1074,7 @@
     },
     "candle:pulid_flux": {
       "crate": "crates/media/candle-gen/candle-gen-pulid",
-      "digest": "eb1af091dd0cddb3159a60789a8ee3d9f6850a7c2ecaa33a4ff9a8b4bde11277",
+      "digest": "e4c84a858e51bb7f7bb19353b282bf9f2282a6438be7f5f8270e60507e2af8e0",
       "sharedContractDigest": "ca4953246f6bf6a75c3bf49853e946092dd620e018e9518146ceadf209b9d97e",
       "closureCrates": [
         "crates/contracts/core-llm",
@@ -1122,7 +1122,7 @@
     },
     "candle:qwen_image": {
       "crate": "crates/media/candle-gen/candle-gen-qwen-image",
-      "digest": "bef1e764a1deaf5f7fc1605637a4961203d3194f772619850525ed762258e92a",
+      "digest": "7e1639ad82a13a44fb4505706a1d6bb1cb04c1b9f9520d2a95b71a07272ca9aa",
       "sharedContractDigest": "ca4953246f6bf6a75c3bf49853e946092dd620e018e9518146ceadf209b9d97e",
       "closureCrates": [
         "crates/contracts/core-llm",
@@ -1163,7 +1163,7 @@
     },
     "candle:qwen_image_2_1": {
       "crate": "crates/media/candle-gen/candle-gen-qwen-image-2-1",
-      "digest": "9d040b2450db0d67acab8a09536dbbe476c01490f5a98c078fef6115fcf0f83f",
+      "digest": "348fbee53ac44b6c5f371883808a1334002665f01ba013bafd39443b89434a5c",
       "sharedContractDigest": "ca4953246f6bf6a75c3bf49853e946092dd620e018e9518146ceadf209b9d97e",
       "closureCrates": [
         "crates/contracts/core-llm",
@@ -1208,7 +1208,7 @@
     },
     "candle:qwen_image_2_1_turbo": {
       "crate": "crates/media/candle-gen/candle-gen-qwen-image-2-1",
-      "digest": "07e42bf886d570d16224757c263e8db7152dd3d8d2f86f7eebe2acfcd3907bf2",
+      "digest": "43e3917b6f5200477ad43b19dbf751110da932c15c5e48a679353635644bba09",
       "sharedContractDigest": "ca4953246f6bf6a75c3bf49853e946092dd620e018e9518146ceadf209b9d97e",
       "closureCrates": [
         "crates/contracts/core-llm",
@@ -1253,7 +1253,7 @@
     },
     "candle:qwen_image_edit": {
       "crate": "crates/media/candle-gen/candle-gen-qwen-image",
-      "digest": "d1938622aeae885d3d1dc9b38404b8a309bda782434258da77c9129f59edcb8f",
+      "digest": "1f2fe4fac3b7495c0c382b61f6a3e073240ec07e1d3048c5608bdc5a727dc586",
       "sharedContractDigest": "ca4953246f6bf6a75c3bf49853e946092dd620e018e9518146ceadf209b9d97e",
       "closureCrates": [
         "crates/contracts/core-llm",
@@ -1294,7 +1294,7 @@
     },
     "candle:sana_1600m": {
       "crate": "crates/media/candle-gen/candle-gen-sana",
-      "digest": "c09fd61a424628310383e6f50763ea77f80c14b70e058bb9ae807859aa232bf0",
+      "digest": "cd30ca70f3c579dee60adce919b8a610683c5e7e95e2d2de298a34ac3e603947",
       "sharedContractDigest": "ca4953246f6bf6a75c3bf49853e946092dd620e018e9518146ceadf209b9d97e",
       "closureCrates": [
         "crates/contracts/core-llm",
@@ -1335,7 +1335,7 @@
     },
     "candle:sana_sprint_1600m": {
       "crate": "crates/media/candle-gen/candle-gen-sana",
-      "digest": "56fcb4617efe5bd367a131297781f9a835000840a95cab0f073be2a707a55332",
+      "digest": "5dbcb3d3b3712543b2a2b87e0cc4f30d0afaf25f75de05725addc4d453463d09",
       "sharedContractDigest": "ca4953246f6bf6a75c3bf49853e946092dd620e018e9518146ceadf209b9d97e",
       "closureCrates": [
         "crates/contracts/core-llm",
@@ -1376,7 +1376,7 @@
     },
     "candle:scail2_14b": {
       "crate": "crates/media/candle-gen/candle-gen-scail2",
-      "digest": "ad7d12e49060319943598befc119804e2a533543a11aefdeb17e818291ae9857",
+      "digest": "57b35e42e1b45647d1ec21290a8692e39d8c000122725cd6276ab5fdbbdfde7a",
       "sharedContractDigest": "ca4953246f6bf6a75c3bf49853e946092dd620e018e9518146ceadf209b9d97e",
       "closureCrates": [
         "crates/contracts/core-llm",
@@ -1421,7 +1421,7 @@
     },
     "candle:sd3_5_large": {
       "crate": "crates/media/candle-gen/candle-gen-sd3",
-      "digest": "4bdce6cab658e96371a275c96974b2820d5e940ede7bc78842b0abe844c603e1",
+      "digest": "a6f1543543f2f1a369ba357572b39ac877468c997a1b5df8fb2cd7df28ce1c89",
       "sharedContractDigest": "ca4953246f6bf6a75c3bf49853e946092dd620e018e9518146ceadf209b9d97e",
       "closureCrates": [
         "crates/contracts/core-llm",
@@ -1464,7 +1464,7 @@
     },
     "candle:sd3_5_large_turbo": {
       "crate": "crates/media/candle-gen/candle-gen-sd3",
-      "digest": "41933edaae66f0c2d59efa73da63428ea22de87e7815a1c828199a21feb95eb6",
+      "digest": "3c6ff11e81539525010e87a236ebfd41151c9109d22d1c1f983e43a2e922d815",
       "sharedContractDigest": "ca4953246f6bf6a75c3bf49853e946092dd620e018e9518146ceadf209b9d97e",
       "closureCrates": [
         "crates/contracts/core-llm",
@@ -1507,7 +1507,7 @@
     },
     "candle:sd3_5_medium": {
       "crate": "crates/media/candle-gen/candle-gen-sd3",
-      "digest": "ca4c1d905d0c355bb8918d407aab086180841b9422ee339624c78e6b381372ee",
+      "digest": "2cf2d91683526db670e3fc1e76922ea44ff9b744d7cba7105d44c37aa70b67ca",
       "sharedContractDigest": "ca4953246f6bf6a75c3bf49853e946092dd620e018e9518146ceadf209b9d97e",
       "closureCrates": [
         "crates/contracts/core-llm",
@@ -1550,7 +1550,7 @@
     },
     "candle:sdxl": {
       "crate": "crates/media/candle-gen/candle-gen-sdxl",
-      "digest": "43b67723cc1fb9326609ac3bc629a0a013bfc3e9485e2e5b66b7de296beef07d",
+      "digest": "27f2fe3e6b2c3056e1f0d4d0965e1d77f0971840f38710eb073b69adb64e9ba5",
       "sharedContractDigest": "ca4953246f6bf6a75c3bf49853e946092dd620e018e9518146ceadf209b9d97e",
       "closureCrates": [
         "crates/contracts/core-llm",
@@ -1596,7 +1596,7 @@
     },
     "candle:sensenova_u1_8b": {
       "crate": "crates/media/candle-gen/candle-gen-sensenova",
-      "digest": "45c7fd76ab6a6df394582ac8a2a4db7e380d5c6b668e88a7dbd90c4bf6f63836",
+      "digest": "120f31f71e8d970fe5ea3486cdc864160169b832d9b94dd4a5cff272b21a4522",
       "sharedContractDigest": "ca4953246f6bf6a75c3bf49853e946092dd620e018e9518146ceadf209b9d97e",
       "closureCrates": [
         "crates/contracts/core-llm",
@@ -1635,7 +1635,7 @@
     },
     "candle:sensenova_u1_8b_fast": {
       "crate": "crates/media/candle-gen/candle-gen-sensenova",
-      "digest": "4500636df20033345194100d31a9f6bb76ef6f58649b48fc27688e1d857c0b5e",
+      "digest": "e63733bbd6033d029c6ce68b3888fdbf2ed349475cf6f640045508077eedeb88",
       "sharedContractDigest": "ca4953246f6bf6a75c3bf49853e946092dd620e018e9518146ceadf209b9d97e",
       "closureCrates": [
         "crates/contracts/core-llm",
@@ -1674,7 +1674,7 @@
     },
     "candle:supra2_img": {
       "crate": "crates/media/candle-gen/candle-gen-supra2",
-      "digest": "b215e10de66d12864c64b84835f717fba17182db28396394ee1d5b8a780aab1d",
+      "digest": "72409cd2647d41d290c3bc329cd45862eb4f8c442749cc28dd85316f116028a2",
       "sharedContractDigest": "ca4953246f6bf6a75c3bf49853e946092dd620e018e9518146ceadf209b9d97e",
       "closureCrates": [
         "crates/contracts/core-llm",
@@ -1723,7 +1723,7 @@
     },
     "candle:wan2_2_i2v_14b": {
       "crate": "crates/media/candle-gen/candle-gen-wan",
-      "digest": "bb72bb51539df420015802b2e1b754b530c3575882cb445e7f89bbfe8ca69588",
+      "digest": "bffdc246a17d85fe039e26cc9d8c031ee8549cffdd52351dc201c7dc36631427",
       "sharedContractDigest": "ca4953246f6bf6a75c3bf49853e946092dd620e018e9518146ceadf209b9d97e",
       "closureCrates": [
         "crates/contracts/core-llm",
@@ -1767,7 +1767,7 @@
     },
     "candle:wan2_2_t2v_14b": {
       "crate": "crates/media/candle-gen/candle-gen-wan",
-      "digest": "09bc79224a4cb5f3ce7589f7b229ba4f8851e53164ab919aa5068d3533e9be93",
+      "digest": "aa7247cd4b3799cf7d63df3edfcf5a2bd7b0c3e06693eb7dcc03daad16b96b6d",
       "sharedContractDigest": "ca4953246f6bf6a75c3bf49853e946092dd620e018e9518146ceadf209b9d97e",
       "closureCrates": [
         "crates/contracts/core-llm",
@@ -1811,7 +1811,7 @@
     },
     "candle:wan2_2_ti2v_5b": {
       "crate": "crates/media/candle-gen/candle-gen-wan",
-      "digest": "de996d10a1a214cc6730a48fb71705a00c6652f081f22c2a0edc7e05c92e20ed",
+      "digest": "6d3651b399ddf616ea431aea2d7654bf9155b2f1bef84159fa3b9ec6e215cb3d",
       "sharedContractDigest": "ca4953246f6bf6a75c3bf49853e946092dd620e018e9518146ceadf209b9d97e",
       "closureCrates": [
         "crates/contracts/core-llm",
@@ -1889,7 +1889,7 @@
     },
     "candle:z_image": {
       "crate": "crates/media/candle-gen/candle-gen-z-image",
-      "digest": "14d08232c05eed5227b41043e10d821dbccf09a88903fe6c0be5dde202085c8a",
+      "digest": "6b188d7810df221d5613d53959715aa04bab062585be941e7e5440d7d2f8b331",
       "sharedContractDigest": "ca4953246f6bf6a75c3bf49853e946092dd620e018e9518146ceadf209b9d97e",
       "closureCrates": [
         "crates/contracts/core-llm",
@@ -1935,7 +1935,7 @@
     },
     "candle:z_image_control": {
       "crate": "crates/media/candle-gen/candle-gen-z-image",
-      "digest": "b33d5b8f7a778e3347e76aaa0fd7856c673aa48fe3bfd6023b7f92627eb10c76",
+      "digest": "e0984109e8692a466df72c316b5da999474dc8885a51a803bf58f4a16e68c326",
       "sharedContractDigest": "ca4953246f6bf6a75c3bf49853e946092dd620e018e9518146ceadf209b9d97e",
       "closureCrates": [
         "crates/contracts/core-llm",
@@ -1981,7 +1981,7 @@
     },
     "candle:z_image_turbo": {
       "crate": "crates/media/candle-gen/candle-gen-z-image",
-      "digest": "4742f19ec9416602e2c9980039a6f55465f2694f238a638adff6f09e055c924d",
+      "digest": "d893f93c23e6535b3ce6b9451fb3f581cc9caca1a698406e7f6c2420ba0c9539",
       "sharedContractDigest": "ca4953246f6bf6a75c3bf49853e946092dd620e018e9518146ceadf209b9d97e",
       "closureCrates": [
         "crates/contracts/core-llm",
@@ -2027,7 +2027,7 @@
     },
     "mlx:bernini": {
       "crate": "crates/media/mlx-gen/mlx-gen-bernini",
-      "digest": "d199c6cc01c45ed45e1c54cbfee09000c49ec794fca73418054fcc587cd2c762",
+      "digest": "5d56d14b8929bc3af4ca644396d2ac2969e361447145f5f59f4d3ffa31371a2b",
       "sharedContractDigest": "ca4953246f6bf6a75c3bf49853e946092dd620e018e9518146ceadf209b9d97e",
       "closureCrates": [
         "crates/contracts/core-llm",
@@ -2069,7 +2069,7 @@
     },
     "mlx:chroma1_base": {
       "crate": "crates/media/mlx-gen/mlx-gen-chroma",
-      "digest": "2b45d11b2155801ae546623d7cc2a5ca4dc6d97a7ff9123c00ba67c5dc527b1e",
+      "digest": "726492e495a693351a5deb588465dc3f3dc22ca42935300ba3e140ffe646fa20",
       "sharedContractDigest": "ca4953246f6bf6a75c3bf49853e946092dd620e018e9518146ceadf209b9d97e",
       "closureCrates": [
         "crates/contracts/core-llm",
@@ -2114,7 +2114,7 @@
     },
     "mlx:chroma1_flash": {
       "crate": "crates/media/mlx-gen/mlx-gen-chroma",
-      "digest": "12d8adc378503f4866a126fe0fa11fa0cb9d64855a928ae0209aa3dbe95bf40a",
+      "digest": "ef0d4c6c0666769e1422260607702a5d75433adf853a09b504809208c393c34b",
       "sharedContractDigest": "ca4953246f6bf6a75c3bf49853e946092dd620e018e9518146ceadf209b9d97e",
       "closureCrates": [
         "crates/contracts/core-llm",
@@ -2159,7 +2159,7 @@
     },
     "mlx:chroma1_hd": {
       "crate": "crates/media/mlx-gen/mlx-gen-chroma",
-      "digest": "9ff52deac60e46f65f117bb43b8394dc466910ac2cfaf906d980a47bd802ec2e",
+      "digest": "2b6968bf97407e9fcf9d228f1d1436a88ac28cccad56d5f5253490e0af0ff7c8",
       "sharedContractDigest": "ca4953246f6bf6a75c3bf49853e946092dd620e018e9518146ceadf209b9d97e",
       "closureCrates": [
         "crates/contracts/core-llm",
@@ -2204,7 +2204,7 @@
     },
     "mlx:flux1_dev": {
       "crate": "crates/media/mlx-gen/mlx-gen-flux",
-      "digest": "724e5e6db6a5977b078a5a55fa5fb3dd261d6f1f526e4bcc8b60650fa4ae3914",
+      "digest": "84fa86f0e647fb61285863f2dbde77be6bc7f226a4c305a621ed8313225d60fb",
       "sharedContractDigest": "ca4953246f6bf6a75c3bf49853e946092dd620e018e9518146ceadf209b9d97e",
       "closureCrates": [
         "crates/contracts/core-llm",
@@ -2248,7 +2248,7 @@
     },
     "mlx:flux1_schnell": {
       "crate": "crates/media/mlx-gen/mlx-gen-flux",
-      "digest": "3ffb68184370a489d79a39522db7b937eef69e8a6f813915a44c82329dc9609f",
+      "digest": "60fd2d2f5599dc5c12b4a914f45d238684578e7a872624ead9e8969111188a57",
       "sharedContractDigest": "ca4953246f6bf6a75c3bf49853e946092dd620e018e9518146ceadf209b9d97e",
       "closureCrates": [
         "crates/contracts/core-llm",
@@ -2292,7 +2292,7 @@
     },
     "mlx:flux2_dev": {
       "crate": "crates/media/mlx-gen/mlx-gen-flux2",
-      "digest": "d98c4b3be3c35fd48ba2e7de63d03d1bc1eb7cdf0c6e4e1156571f956d6875db",
+      "digest": "7182a6cf80a0cfb39beb90f0c0a9e62ef2a14e4ff6550494cf5217676f0ba21f",
       "sharedContractDigest": "ca4953246f6bf6a75c3bf49853e946092dd620e018e9518146ceadf209b9d97e",
       "closureCrates": [
         "crates/contracts/core-llm",
@@ -2329,7 +2329,7 @@
     },
     "mlx:flux2_klein_9b": {
       "crate": "crates/media/mlx-gen/mlx-gen-flux2",
-      "digest": "93b1b637d0a602ae37e209f0036cd05a884092ecfa3a170255b182667f4c2095",
+      "digest": "b4d3649799616107c3fd2e2f8db841dd142d28dabb1d2bc20c884d654b90e873",
       "sharedContractDigest": "ca4953246f6bf6a75c3bf49853e946092dd620e018e9518146ceadf209b9d97e",
       "closureCrates": [
         "crates/contracts/core-llm",
@@ -2366,7 +2366,7 @@
     },
     "mlx:flux3_klein": {
       "crate": "crates/media/mlx-gen/mlx-gen-flux3",
-      "digest": "5a5a039bd06db2761233f3df7a90e085db7a4efbb2b3260a5649b916ce744e6e",
+      "digest": "b94c664ac2103432398b0dfc609d91c994276538b5bfa6fcfc8cadc58e8a0d7a",
       "sharedContractDigest": "ca4953246f6bf6a75c3bf49853e946092dd620e018e9518146ceadf209b9d97e",
       "closureCrates": [
         "crates/contracts/core-llm",
@@ -2403,7 +2403,7 @@
     },
     "mlx:flux3_klein_base": {
       "crate": "crates/media/mlx-gen/mlx-gen-flux3",
-      "digest": "931bc20bd06390b71b485987d4f445ee8198eb4e63a5dbb2f35af9b75cb595c3",
+      "digest": "5bab815d90de3d661c7ed5db8e9637a0ff69c7847222df38cb8a6c0f58876f2f",
       "sharedContractDigest": "ca4953246f6bf6a75c3bf49853e946092dd620e018e9518146ceadf209b9d97e",
       "closureCrates": [
         "crates/contracts/core-llm",
@@ -2440,7 +2440,7 @@
     },
     "mlx:ideogram_4": {
       "crate": "crates/media/mlx-gen/mlx-gen-ideogram",
-      "digest": "b50b8eff2d0c2d69b8020f4933f1e2f210060e1a756b97326bfd109b251b906e",
+      "digest": "1e3cbd5c67f21aa0e9e989456a2b24a976aa455a63e7fd7fed195c877a5de6f5",
       "sharedContractDigest": "ca4953246f6bf6a75c3bf49853e946092dd620e018e9518146ceadf209b9d97e",
       "closureCrates": [
         "crates/contracts/core-llm",
@@ -2479,7 +2479,7 @@
     },
     "mlx:ideogram_4_turbo": {
       "crate": "crates/media/mlx-gen/mlx-gen-ideogram",
-      "digest": "98fe9b6d247db0f9186b71bf602bd6f9408e9e97b1cfca32fb38cbe5862ee3e8",
+      "digest": "283244a121ce5a60588f8b2dd994dfc2acfe25ad81987b036e36b9c88042f217",
       "sharedContractDigest": "ca4953246f6bf6a75c3bf49853e946092dd620e018e9518146ceadf209b9d97e",
       "closureCrates": [
         "crates/contracts/core-llm",
@@ -2518,7 +2518,7 @@
     },
     "mlx:instantid": {
       "crate": "crates/media/mlx-gen/mlx-gen-instantid",
-      "digest": "2d5922d57433d9c65e5da4f9a569fa6b0e6e9824f90a340b0512cdb1eb95b2df",
+      "digest": "7e54b5aabe9e648c5f6cd090c4502ec76469ff7a48fc9287fcd1319e72277174",
       "sharedContractDigest": "ca4953246f6bf6a75c3bf49853e946092dd620e018e9518146ceadf209b9d97e",
       "closureCrates": [
         "crates/contracts/core-llm",
@@ -2561,7 +2561,7 @@
     },
     "mlx:iris_3b": {
       "crate": "crates/media/mlx-gen/mlx-gen-iris",
-      "digest": "a7b514e2dcecad40118fbdeada40bbf8fde0185c9dca1d8db4c359df2dac783d",
+      "digest": "52fd8da22e6aae29bdf031bd40f0dd05abe302f0db7eb85345261a1f33a5c138",
       "sharedContractDigest": "ca4953246f6bf6a75c3bf49853e946092dd620e018e9518146ceadf209b9d97e",
       "closureCrates": [
         "crates/contracts/core-llm",
@@ -2598,7 +2598,7 @@
     },
     "mlx:iris_3b_depth": {
       "crate": "crates/media/mlx-gen/mlx-gen-iris",
-      "digest": "9e71c60f4a1c1a55ea4fe6cccd0e09213f5719857fdb6401d0ed7422a19a013b",
+      "digest": "23940011fe5c244be6ad52d4656b27f9caec8ab850c1d1af2943e06745ff3c05",
       "sharedContractDigest": "ca4953246f6bf6a75c3bf49853e946092dd620e018e9518146ceadf209b9d97e",
       "closureCrates": [
         "crates/contracts/core-llm",
@@ -2635,7 +2635,7 @@
     },
     "mlx:iris_3b_restore": {
       "crate": "crates/media/mlx-gen/mlx-gen-iris",
-      "digest": "206faa97a2aece75cc300a4136257bfc5a4f7058234edf43ccc69f466703e87d",
+      "digest": "faab4d20de386fe80611492419dbeebe73123dbb8a586e9fb5563ec0e65ef1c4",
       "sharedContractDigest": "ca4953246f6bf6a75c3bf49853e946092dd620e018e9518146ceadf209b9d97e",
       "closureCrates": [
         "crates/contracts/core-llm",
@@ -2672,7 +2672,7 @@
     },
     "mlx:kolors": {
       "crate": "crates/media/mlx-gen/mlx-gen-kolors",
-      "digest": "483b7a87f976adfc4ced8ddc40706c8d51a511e28f1931de61513d1a98c6bfd1",
+      "digest": "543091e59a4043d6befa886a9f75d4b2bf077fa0468480ba4a231cc1bb252c0a",
       "sharedContractDigest": "ca4953246f6bf6a75c3bf49853e946092dd620e018e9518146ceadf209b9d97e",
       "closureCrates": [
         "crates/contracts/core-llm",
@@ -2715,7 +2715,7 @@
     },
     "mlx:krea_2_raw": {
       "crate": "crates/media/mlx-gen/mlx-gen-krea",
-      "digest": "be909cb88cc462aeaab02d5d2cdfb12121e75dbb4c4073f9289fca554fbd329b",
+      "digest": "db728db7cbeb97baff01948d6f4d6b4ffeec0efb4796fca3aa7d24a2847829de",
       "sharedContractDigest": "ca4953246f6bf6a75c3bf49853e946092dd620e018e9518146ceadf209b9d97e",
       "closureCrates": [
         "crates/contracts/core-llm",
@@ -2759,7 +2759,7 @@
     },
     "mlx:krea_2_turbo": {
       "crate": "crates/media/mlx-gen/mlx-gen-krea",
-      "digest": "9e09251c762020986e4357599b90defa1b5eeddd1036187a174b64523b2565f7",
+      "digest": "9616a50bc215470ffbb5b3d2c749bad49cbd4416640c73d7c15632ce288544c4",
       "sharedContractDigest": "ca4953246f6bf6a75c3bf49853e946092dd620e018e9518146ceadf209b9d97e",
       "closureCrates": [
         "crates/contracts/core-llm",
@@ -2803,7 +2803,7 @@
     },
     "mlx:krea_2_turbo_control": {
       "crate": "crates/media/mlx-gen/mlx-gen-krea",
-      "digest": "a2fab98c57f3e8931d036b9b24b0e9f4f41137dd826bc102cba9125315207cf6",
+      "digest": "9f16a3a56ca5cb007a249dd1bd73889dc0ea93d87067d5d5ed5f6714afd883b9",
       "sharedContractDigest": "ca4953246f6bf6a75c3bf49853e946092dd620e018e9518146ceadf209b9d97e",
       "closureCrates": [
         "crates/contracts/core-llm",
@@ -2847,7 +2847,7 @@
     },
     "mlx:krea_realtime_14b": {
       "crate": "crates/media/mlx-gen/mlx-gen-krea-realtime",
-      "digest": "9bd93afdbc73e22238fa54f4c742b41a087f17600ed665aba3d4f0c264065308",
+      "digest": "8aa994fdaf42d28dc8c9488e4677aa701102f89c39848946fe033669f3dc1d90",
       "sharedContractDigest": "ca4953246f6bf6a75c3bf49853e946092dd620e018e9518146ceadf209b9d97e",
       "closureCrates": [
         "crates/contracts/core-llm",
@@ -2889,7 +2889,7 @@
     },
     "mlx:ltx_2_3": {
       "crate": "crates/media/mlx-gen/mlx-gen-ltx",
-      "digest": "c17f14fd9d6ba3b49712495b1dfb90cc50f7aac28e94e07c74afda185496c8cb",
+      "digest": "c6c60548e207e29c46e83e8bcd892bb7e330fec575af2c71cac9a52e3e7dcad6",
       "sharedContractDigest": "ca4953246f6bf6a75c3bf49853e946092dd620e018e9518146ceadf209b9d97e",
       "closureCrates": [
         "crates/contracts/core-llm",
@@ -2931,7 +2931,7 @@
     },
     "mlx:ltx_2_5": {
       "crate": "crates/media/mlx-gen/mlx-gen-ltx",
-      "digest": "7ca74f493c0b9a48da3f3836dc03f1af1b8e4b23a83997010758482b91d1c437",
+      "digest": "6dbfb538fdc7c8b0207eafd5bbb090b937e9c66273441b758224eec080af4904",
       "sharedContractDigest": "ca4953246f6bf6a75c3bf49853e946092dd620e018e9518146ceadf209b9d97e",
       "closureCrates": [
         "crates/contracts/core-llm",
@@ -2973,7 +2973,7 @@
     },
     "mlx:minimax_h3": {
       "crate": "crates/media/mlx-gen/mlx-gen-minimax-h3",
-      "digest": "b9bc81b460c1dd6a42a1356a5f824c56cd524202c4f6a86f9808ac941269656d",
+      "digest": "f8c014ecf4987158c22b31dbb61af6fc0415edbd7a5be8528bc72c5767d984e8",
       "sharedContractDigest": "ca4953246f6bf6a75c3bf49853e946092dd620e018e9518146ceadf209b9d97e",
       "closureCrates": [
         "crates/contracts/core-llm",
@@ -3010,7 +3010,7 @@
     },
     "mlx:minimax_h3_image": {
       "crate": "crates/media/mlx-gen/mlx-gen-minimax-h3",
-      "digest": "e585fc84caf66bda427395edd87ac8e132e8c03fb5653574d83d45b2c3065a82",
+      "digest": "1d59e40f8e7466cb00c32d010d6f157aeb93476365a206ee6b6f88441e28fad1",
       "sharedContractDigest": "ca4953246f6bf6a75c3bf49853e946092dd620e018e9518146ceadf209b9d97e",
       "closureCrates": [
         "crates/contracts/core-llm",
@@ -3047,7 +3047,7 @@
     },
     "mlx:pulid_flux": {
       "crate": "crates/media/mlx-gen/mlx-gen-pulid",
-      "digest": "5abd6c8458d2c9d33f847c54c6006ee483f9a62267dce8f5a173f4056956733c",
+      "digest": "339dd5b5a3da97a5abc487bf4752c378998394e60ec28839239052adf6c3bfbc",
       "sharedContractDigest": "ca4953246f6bf6a75c3bf49853e946092dd620e018e9518146ceadf209b9d97e",
       "closureCrates": [
         "crates/contracts/core-llm",
@@ -3092,7 +3092,7 @@
     },
     "mlx:qwen_image": {
       "crate": "crates/media/mlx-gen/mlx-gen-qwen-image",
-      "digest": "376c9fd4000664c7f61f4c708ff2b2b4265c99194847acdb20603a0af51453a5",
+      "digest": "cb77dfab914b42ea6c661217c6e6847ac68f17e60a2926936d6e1a53a111cf50",
       "sharedContractDigest": "ca4953246f6bf6a75c3bf49853e946092dd620e018e9518146ceadf209b9d97e",
       "closureCrates": [
         "crates/contracts/core-llm",
@@ -3135,7 +3135,7 @@
     },
     "mlx:qwen_image_2_1": {
       "crate": "crates/media/mlx-gen/mlx-gen-qwen-image-2-1",
-      "digest": "19daa4de043bde28330cc045de722e8000258fbf5b4d9648e377d245ba0a498e",
+      "digest": "57df383253a9f5421b0b5a189b8209718bc96760571bea5bde006ad3f13112d8",
       "sharedContractDigest": "ca4953246f6bf6a75c3bf49853e946092dd620e018e9518146ceadf209b9d97e",
       "closureCrates": [
         "crates/contracts/core-llm",
@@ -3176,7 +3176,7 @@
     },
     "mlx:qwen_image_2_1_turbo": {
       "crate": "crates/media/mlx-gen/mlx-gen-qwen-image-2-1",
-      "digest": "bdc235539bbc665337d3621fc1295efcc59d49c04fef5beb1f9e4676648b4805",
+      "digest": "bd3fb9830b2c1620c8fb9350644f7b4bca1e94722159190f86819d374cc4fa98",
       "sharedContractDigest": "ca4953246f6bf6a75c3bf49853e946092dd620e018e9518146ceadf209b9d97e",
       "closureCrates": [
         "crates/contracts/core-llm",
@@ -3217,7 +3217,7 @@
     },
     "mlx:qwen_image_edit": {
       "crate": "crates/media/mlx-gen/mlx-gen-qwen-image",
-      "digest": "abd4661b2e8a9babb453f250f9a477064a40e63471eb83204f1a5b1abcbe0d2d",
+      "digest": "6ccc90e88243d7e65d6da600c070a3fb192919763474c6cb0a608cb5f8f5ddfd",
       "sharedContractDigest": "ca4953246f6bf6a75c3bf49853e946092dd620e018e9518146ceadf209b9d97e",
       "closureCrates": [
         "crates/contracts/core-llm",
@@ -3260,7 +3260,7 @@
     },
     "mlx:sana_1600m": {
       "crate": "crates/media/mlx-gen/mlx-gen-sana",
-      "digest": "a081306fa8891e4a7cf3896a480992b5b2da28961dad04d77a8f72d6231160c5",
+      "digest": "f7431306a0ce91bac83991b86da7f93d732d9ddfa001bffe1e38d98fa1ab41e7",
       "sharedContractDigest": "ca4953246f6bf6a75c3bf49853e946092dd620e018e9518146ceadf209b9d97e",
       "closureCrates": [
         "crates/contracts/core-llm",
@@ -3297,7 +3297,7 @@
     },
     "mlx:sana_sprint_1600m": {
       "crate": "crates/media/mlx-gen/mlx-gen-sana",
-      "digest": "dd3dfad5f4e740f2dadb691fd1862227187446b21f95df4f1485667b28833d94",
+      "digest": "bd0c01c3eb124201eefa47947d914a66d396807359d88abc002740ca42c57ea2",
       "sharedContractDigest": "ca4953246f6bf6a75c3bf49853e946092dd620e018e9518146ceadf209b9d97e",
       "closureCrates": [
         "crates/contracts/core-llm",
@@ -3334,7 +3334,7 @@
     },
     "mlx:scail2_14b": {
       "crate": "crates/media/mlx-gen/mlx-gen-scail2",
-      "digest": "6550ac9c1ad192ee15532cb2643db0f276644535a21f1878793f821cf3f7f1fa",
+      "digest": "30ac4cba2e966e0dfa1aed617c47f3da689ac40728a96d2752557f333c556bad",
       "sharedContractDigest": "ca4953246f6bf6a75c3bf49853e946092dd620e018e9518146ceadf209b9d97e",
       "closureCrates": [
         "crates/contracts/core-llm",
@@ -3376,7 +3376,7 @@
     },
     "mlx:sd3_5_large": {
       "crate": "crates/media/mlx-gen/mlx-gen-sd3",
-      "digest": "29a0ad3e8c52e2ffccbfbf94bb4726c4a177afd70dd34720904e5795446cf46c",
+      "digest": "1c88599860a023c3bb4dbfcc4c8aaa591d73aa5f06ba9a7d127ed56df02d3182",
       "sharedContractDigest": "ca4953246f6bf6a75c3bf49853e946092dd620e018e9518146ceadf209b9d97e",
       "closureCrates": [
         "crates/contracts/core-llm",
@@ -3420,7 +3420,7 @@
     },
     "mlx:sd3_5_large_turbo": {
       "crate": "crates/media/mlx-gen/mlx-gen-sd3",
-      "digest": "00ce31e52b5208e263b538ff71ba7cbf576859de1730f2bf075f915a3dc381e9",
+      "digest": "f5cd995f10003a571c0471b31e6a331ec2c076bbd2ca2432c32c009dec482cd0",
       "sharedContractDigest": "ca4953246f6bf6a75c3bf49853e946092dd620e018e9518146ceadf209b9d97e",
       "closureCrates": [
         "crates/contracts/core-llm",
@@ -3464,7 +3464,7 @@
     },
     "mlx:sd3_5_medium": {
       "crate": "crates/media/mlx-gen/mlx-gen-sd3",
-      "digest": "9eae4fee0b7e0d44bfff86ba3222b51761d4c0e79aed2b248f96eca7c93ec860",
+      "digest": "972d3a54de67bdb41d6ddd8341b3a86da952ad879fb055419776717152aeb9b1",
       "sharedContractDigest": "ca4953246f6bf6a75c3bf49853e946092dd620e018e9518146ceadf209b9d97e",
       "closureCrates": [
         "crates/contracts/core-llm",
@@ -3508,7 +3508,7 @@
     },
     "mlx:sdxl": {
       "crate": "crates/media/mlx-gen/mlx-gen-sdxl",
-      "digest": "544bee79658ea5e7f9cce24d2af7bc5fdfded61bae4a6d456bc5fc3601f651fd",
+      "digest": "81c5fbab3eb4c5a8d8a80707b97326f67b2b26570cc8724be9562f68d227ec78",
       "sharedContractDigest": "ca4953246f6bf6a75c3bf49853e946092dd620e018e9518146ceadf209b9d97e",
       "closureCrates": [
         "crates/contracts/core-llm",
@@ -3550,7 +3550,7 @@
     },
     "mlx:sensenova_u1_8b": {
       "crate": "crates/media/mlx-gen/mlx-gen-sensenova",
-      "digest": "a948c17cfd3f59d593fff9dc767bd1839e7f3c36348ab2fbe53c674228e70364",
+      "digest": "08a8ab50dd188733c031254d258a53fcfa22ab2269d14483c70ecf19bdcdb756",
       "sharedContractDigest": "ca4953246f6bf6a75c3bf49853e946092dd620e018e9518146ceadf209b9d97e",
       "closureCrates": [
         "crates/contracts/core-llm",
@@ -3586,7 +3586,7 @@
     },
     "mlx:sensenova_u1_8b_fast": {
       "crate": "crates/media/mlx-gen/mlx-gen-sensenova",
-      "digest": "a74d02c086cd1405e526eb9f3f01407f0b7de1ae953d767aad0596d835d5ed85",
+      "digest": "05d7c65bb9f5bdae87f689f2c93e4a5ddfffaf9e17fd58adfe60dafc923864f3",
       "sharedContractDigest": "ca4953246f6bf6a75c3bf49853e946092dd620e018e9518146ceadf209b9d97e",
       "closureCrates": [
         "crates/contracts/core-llm",
@@ -3622,7 +3622,7 @@
     },
     "mlx:supra2_img": {
       "crate": "crates/media/mlx-gen/mlx-gen-supra2",
-      "digest": "0962c5e1782006b5275f2a29c1ebd560f515ae985e773d2c58b4303701242add",
+      "digest": "fde71d335defb9fe0c388f8641057a3848e6bd3e1ccdbe7a1f6ace31eb6a03a4",
       "sharedContractDigest": "ca4953246f6bf6a75c3bf49853e946092dd620e018e9518146ceadf209b9d97e",
       "closureCrates": [
         "crates/contracts/core-llm",
@@ -3665,7 +3665,7 @@
     },
     "mlx:wan2_2_i2v_14b": {
       "crate": "crates/media/mlx-gen/mlx-gen-wan",
-      "digest": "01a461f8daba721d6a1dc1ea5ea40c34dd56f85555531e542a104c4fcd9d1541",
+      "digest": "d671da634a8bc94dfa62182e77d1f0182e8a8a2d99a810459a88ea8d0b6cbebf",
       "sharedContractDigest": "ca4953246f6bf6a75c3bf49853e946092dd620e018e9518146ceadf209b9d97e",
       "closureCrates": [
         "crates/contracts/core-llm",
@@ -3706,7 +3706,7 @@
     },
     "mlx:wan2_2_t2v_14b": {
       "crate": "crates/media/mlx-gen/mlx-gen-wan",
-      "digest": "1d06d5979930f91cf59165c24e1403cb97ce1a0ce5ff7e46c8735fee31cc346f",
+      "digest": "c532eef41c117fe76c649dec79486d6a19c1f6007861a504192cd97ae044883f",
       "sharedContractDigest": "ca4953246f6bf6a75c3bf49853e946092dd620e018e9518146ceadf209b9d97e",
       "closureCrates": [
         "crates/contracts/core-llm",
@@ -3747,7 +3747,7 @@
     },
     "mlx:wan2_2_ti2v_5b": {
       "crate": "crates/media/mlx-gen/mlx-gen-wan",
-      "digest": "662401a0215365869f04b43254b877c9d5c67b061d53da26032c1151d82ea9c9",
+      "digest": "4da21e055d802ba8963e67b91a86e54707e590d313182885fe0a4af0bbcfe32c",
       "sharedContractDigest": "ca4953246f6bf6a75c3bf49853e946092dd620e018e9518146ceadf209b9d97e",
       "closureCrates": [
         "crates/contracts/core-llm",
@@ -3788,7 +3788,7 @@
     },
     "mlx:z_image": {
       "crate": "crates/media/mlx-gen/mlx-gen-z-image",
-      "digest": "7e9d243dd1c6e4738c9b5a636d3e3d9b3e6a79a784895b4f6357c919baee86ca",
+      "digest": "fd32831be39d188848a4ac5946d2b80e2a8ecac3d4ff0140e2b20ea2753a565b",
       "sharedContractDigest": "ca4953246f6bf6a75c3bf49853e946092dd620e018e9518146ceadf209b9d97e",
       "closureCrates": [
         "crates/contracts/core-llm",
@@ -3830,7 +3830,7 @@
     },
     "mlx:z_image_turbo": {
       "crate": "crates/media/mlx-gen/mlx-gen-z-image",
-      "digest": "77be376331762d03c003e4c8cc4ed8a8230fe584bf2175b38c631171520415bf",
+      "digest": "16af4ad6225b5d6524c6d04fa9314bde471dded77dd75b14d4309becb08cb34a",
       "sharedContractDigest": "ca4953246f6bf6a75c3bf49853e946092dd620e018e9518146ceadf209b9d97e",
       "closureCrates": [
         "crates/contracts/core-llm",
@@ -3872,7 +3872,7 @@
     },
     "mlx:z_image_turbo_control": {
       "crate": "crates/media/mlx-gen/mlx-gen-z-image",
-      "digest": "5cc2b973c53f025a565dcf2153f947fe6c4180878746db2d4aeea37d82dccf9f",
+      "digest": "1c99e24bf53ef3527c0533adcd7195c7d39d9c6e4dc6ae429e5054630cbe1d19",
       "sharedContractDigest": "ca4953246f6bf6a75c3bf49853e946092dd620e018e9518146ceadf209b9d97e",
       "closureCrates": [
         "crates/contracts/core-llm",

@@ -90,7 +90,10 @@ impl RefModBatchJob {
     }
 }
 
-pub(crate) fn parse_ref_mod_batch_job(job: &JobSnapshot) -> WorkerResult<RefModBatchJob> {
+pub(crate) fn parse_ref_mod_batch_job(
+    job: &JobSnapshot,
+    frozen_sources: bool,
+) -> WorkerResult<RefModBatchJob> {
     let payload = &job.payload;
     let invalid = |detail: String| WorkerError::InvalidPayload(detail);
     let project_id = crate::payload::trimmed_string(payload.get("projectId"))
@@ -125,7 +128,7 @@ pub(crate) fn parse_ref_mod_batch_job(job: &JobSnapshot) -> WorkerResult<RefModB
         mask,
         load,
         vae,
-        frozen_sources: crate::refmod_jobs::portable_sources_frozen(payload),
+        frozen_sources,
     })
 }
 
@@ -694,11 +697,13 @@ pub(crate) async fn run_ref_mod_batch_job(
     api: &ApiClient,
     settings: &Settings,
     job: &JobSnapshot,
+    portable_aux: &sceneworks_core::portable_aux_bindings::PortableAuxBindings,
 ) -> WorkerResult<()> {
     run_ref_mod_batch_job_with(
         api,
         settings,
         job,
+        portable_aux.frozen_sources(),
         crate::refmod_engine::worker_refmod_engine(),
         BatchAdmission::for_this_worker(),
     )
@@ -712,12 +717,13 @@ pub(crate) async fn run_ref_mod_batch_job_with(
     api: &ApiClient,
     settings: &Settings,
     job: &JobSnapshot,
+    frozen_sources: bool,
     engine: Arc<dyn RefModEngine>,
     admission: BatchAdmission,
 ) -> WorkerResult<()> {
     let base_dir = refmod_job_base_dir(settings, &job.payload)?;
     heartbeat(api, settings, WorkerStatus::Busy, Some(&job.id)).await?;
-    let batch = parse_ref_mod_batch_job(job)?;
+    let batch = parse_ref_mod_batch_job(job, frozen_sources)?;
     let mut records: Vec<ItemRecord> = batch
         .items
         .iter()

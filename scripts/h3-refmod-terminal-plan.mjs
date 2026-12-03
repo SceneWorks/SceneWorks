@@ -152,8 +152,10 @@ export function normalizeOptions(request = {}, backend = "mlx") {
     // Optional: the baseline phase's request_sha256, so the campaign proves it rendered the same request.
     if (baseline.request_sha256 !== undefined) assert.match(String(baseline.request_sha256), HEX64, "request.preexisting_baseline.request_sha256 must be the baseline.json request_sha256");
   }
+  const scope = request.scope ?? "full";
+  assert.ok(["full", "creation"].includes(scope), 'request.scope must be "full" (default) or "creation"');
   return {
-    render, lora, turbo, cudaUuid: request.cuda_uuid ?? null,
+    scope, render, lora, turbo, cudaUuid: request.cuda_uuid ?? null,
     communityLicenseAcknowledged: request.community_license_acknowledged === true,
     preexistingBaseline: baseline,
     thresholds: { ...DEFAULT_THRESHOLDS, ...(request.thresholds ?? {}) },
@@ -330,6 +332,19 @@ export function buildCasePlan(backend, selection, options) {
   else notRun(preexisting, opts.lora ? "request.preexisting_baseline" : "request.lora", opts.lora ? "no pre-feature output digest was given to compare against (request.preexisting_baseline)" : "no MiniMax-H3 LoRA was named (request.lora: id or file_key)");
 
   return { planId: PLAN_ID, backend, subjects: [a, b], options: opts, cases };
+}
+
+/**
+ * `request.scope: "creation"` re-checks RefMod extraction alone, after a change that only touches
+ * it: the export the ComfyUI extraction compares, and what that export needs. Every other case is
+ * recorded as not run, so the receipt cannot pass for a full campaign.
+ */
+export function applyScope(plan) {
+  if (plan.options.scope !== "creation") return plan;
+  const ids = new Set(plan.cases.map((c) => c.id)), keep = new Set();
+  const visit = (id) => { if (!keep.has(id)) { keep.add(id); caseDependencies(plan.cases.find((c) => c.id === id), ids).forEach(visit); } };
+  plan.cases.filter((c) => c.kind === "comfy-extract" || c.id === "at2.export").forEach((c) => visit(c.id));
+  return { ...plan, cases: plan.cases.map((c) => keep.has(c.id) ? c : { ...c, required: false, gate: "request.scope", skipReason: 'request.scope "creation" runs RefMod extraction only' }) };
 }
 
 /**
@@ -564,6 +579,7 @@ export function assertSameCampaign(receipt, { backend, selectionSha256, inferenc
   assert.equal(receipt.identity?.backend, backend, "campaign_run_dir holds another backend's campaign");
   assert.equal(receipt.identity?.inference_sha, inferenceSha, "campaign_run_dir ran another inference commit");
   assert.equal(receipt.preflight?.selection?.manifest_sha256, selectionSha256, "campaign_run_dir used another selection manifest");
+  assert.equal(receipt.preflight?.options?.scope ?? "full", options.scope ?? "full", "campaign_run_dir ran another scope");
   assert.deepEqual(receipt.preflight?.options?.render, options.render, "campaign_run_dir rendered with other settings");
 }
 

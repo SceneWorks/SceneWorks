@@ -616,7 +616,7 @@ fn run_with_admission(
         settings.data_dir = fixture.data.path().to_path_buf();
         settings.api_url = base_url;
         let api = ApiClient::new(&settings);
-        run_ref_mod_batch_job_with(&api, &settings, job, engine, admission).await
+        run_ref_mod_batch_job_with(&api, &settings, job, false, engine, admission).await
     });
     // Drop (not `shutdown_timeout`): the worker's heartbeats may start the process-wide background
     // inventory on this runtime, and abandoning that scan mid-flight leaves it running detached
@@ -1351,7 +1351,7 @@ fn a_malformed_batch_payload_is_refused_before_anything_runs() {
     let mut repeated = job.payload["items"].clone();
     repeated[1]["datasetId"] = repeated[0]["datasetId"].clone();
     job.payload.insert("items".to_owned(), repeated);
-    let error = parse_ref_mod_batch_job(&job).unwrap_err();
+    let error = parse_ref_mod_batch_job(&job, false).unwrap_err();
     assert!(error.to_string().contains("more than once"), "{error}");
 
     let mut job = batch_job(
@@ -1364,7 +1364,7 @@ fn a_malformed_batch_payload_is_refused_before_anything_runs() {
         "mask".to_owned(),
         json!({"kind": "perSource", "assetIds": ["asset_ada"]}),
     );
-    assert!(parse_ref_mod_batch_job(&job)
+    assert!(parse_ref_mod_batch_job(&job, false)
         .unwrap_err()
         .to_string()
         .contains("perSource"));
@@ -1376,7 +1376,7 @@ fn a_malformed_batch_payload_is_refused_before_anything_runs() {
         None,
     );
     job.payload.remove("vae");
-    assert!(parse_ref_mod_batch_job(&job)
+    assert!(parse_ref_mod_batch_job(&job, false)
         .unwrap_err()
         .to_string()
         .contains("vae"));

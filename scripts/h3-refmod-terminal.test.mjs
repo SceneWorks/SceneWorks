@@ -8,7 +8,7 @@ import { tmpdir } from "node:os";
 import path from "node:path";
 import test from "node:test";
 import { UPSTREAM_HARNESS_SHIM, clipFrames, makeSyntheticMedia, presetRefModSettings, scoredFrames, runCase, uniqueNameForm } from "./h3-refmod-terminal.mjs";
-import { assertSameCampaign, captureProducer, comfyVerdict, h3AdmittedSize, h3FrameCount, lookupCapture } from "./h3-refmod-terminal-plan.mjs";
+import { applyScope, assertSameCampaign, captureProducer, comfyVerdict, h3AdmittedSize, h3FrameCount, lookupCapture } from "./h3-refmod-terminal-plan.mjs";
 import { spawnSync } from "node:child_process";
 import { BASELINE_RENDERS, EVIDENCE_REFUSED, OwnedApp, SUBMIT_TIMEOUT_MS, isSubmitRoute, stripPaths, assertEvidenceIsPrivate, baseline, baselineCheckout as baselineCheckoutOf, campaign, lockedInferenceRev, clipDelta, enforceEvidencePrivacy, judgePreexisting, privateValues, fillComfyWorkflow, installAdapters, latentDistance, legacyFixtures, malformedFixtures, preflight, projectFile, readAssetConfig, readLatent, readLoraFile, safetensorsBytes, summarize, treeOf } from "./h3-refmod-terminal.mjs";
 import { ACCEPTANCE_TESTS, BACKENDS, DEFAULT_THRESHOLDS, PREEXISTING_CASE_ID, caseDependencies, assertPins, preexistingRefLoraRequest, requestDigest, buildCasePlan, buildComfyPlan, faceVerdict, normalizeOptions, parseSelection, resolveCaptures, validateDispatch, validatePlan, verdict } from "./h3-refmod-terminal-plan.mjs";
@@ -1513,4 +1513,27 @@ test("the ComfyUI lane refuses a campaign directory it cannot be compared with",
   const receipt = (over = {}) => ({ status: "passed", identity: { backend: "cuda", inference_sha: "i" }, preflight: { selection: { manifest_sha256: "s" }, options: { render: { steps: 30 } } }, ...over });
   assertSameCampaign(receipt(), now);
   for (const over of [{ status: "failed" }, { identity: { backend: "mlx", inference_sha: "i" } }, { identity: { backend: "cuda", inference_sha: "old" } }, { preflight: { selection: { manifest_sha256: "x" }, options: { render: { steps: 30 } } } }, { preflight: { selection: { manifest_sha256: "s" }, options: { render: { steps: 4 } } } }]) assert.throws(() => assertSameCampaign(receipt(over), now));
+});
+
+test("the creation scope runs RefMod extraction only and cannot stand in for a full campaign", async () => {
+  const { manifest, root } = await assetRoot();
+  await rm(root, { recursive: true, force: true });
+  const selection = parseSelection(manifest), opts = options({ scope: "creation" }, "cuda");
+  const campaignPlan = applyScope(buildCasePlan("cuda", selection, opts));
+  const running = campaignPlan.cases.filter((c) => c.required !== false);
+  assert.ok(running.every((c) => ["setup", "create", "exchange"].includes(c.kind)), running.map((c) => c.id).join());
+  // Every extraction the ComfyUI lane compares is created and exported; its dependencies run too.
+  const extract = applyScope(buildComfyPlan("cuda", selection, opts)).cases.filter((c) => c.required !== false);
+  assert.deepEqual([...new Set(extract.map((c) => c.kind))], ["comfy-extract"]);
+  const ids = new Set(campaignPlan.cases.map((c) => c.id)), kept = new Set(running.map((c) => c.id));
+  for (const id of [...extract.map((c) => c.of), "at2.export", ...running.flatMap((c) => caseDependencies(c, ids))]) assert.ok(kept.has(id), id);
+  assert.ok(campaignPlan.cases.filter((c) => !kept.has(c.id)).every((c) => c.gate && c.skipReason));
+  // The default keeps the whole plan.
+  const full = buildCasePlan("cuda", selection, options({}, "cuda"));
+  assert.equal(applyScope(full), full);
+  assert.throws(() => options({ scope: "some" }, "cuda"), /request\.scope/);
+  const receipt = { status: "passed", identity: { backend: "cuda", inference_sha: "i" }, preflight: { selection: { manifest_sha256: "s" }, options: { scope: "creation", render: opts.render } } };
+  const now = { backend: "cuda", selectionSha256: "s", inferenceSha: "i" };
+  assertSameCampaign(receipt, { ...now, options: opts });
+  assert.throws(() => assertSameCampaign(receipt, { ...now, options: full.options }), /another scope/);
 });

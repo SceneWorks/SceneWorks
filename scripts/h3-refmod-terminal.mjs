@@ -35,7 +35,7 @@ import path from "node:path";
 import { fileURLToPath } from "node:url";
 import { promisify } from "node:util";
 import {
-  BACKENDS, COMMUNITY, FILE_KEY, PREEXISTING_CASE_ID, captureProducer, caseDependencies, h3AdmittedSize, assertPins, preexistingRefLoraRequest, requestDigest, buildCasePlan, buildComfyPlan, assertSameCampaign, comfyVerdict, faceVerdict, normalizeOptions, parseSelection,
+  BACKENDS, COMMUNITY, FILE_KEY, PREEXISTING_CASE_ID, captureProducer, caseDependencies, h3AdmittedSize, assertPins, preexistingRefLoraRequest, requestDigest, applyScope, buildCasePlan, buildComfyPlan, assertSameCampaign, comfyVerdict, faceVerdict, normalizeOptions, parseSelection,
   receiptSkeleton, resolveCaptures, validateDispatch, validatePlan, validateSchema, verdict, verifySelection, h3FrameCount,
 } from "./h3-refmod-terminal-plan.mjs";
 import { enterMacMetalExecution, metalChildOptions } from "./lib/apple-metal-execution-lock.mjs";
@@ -254,7 +254,7 @@ export async function preflight(env, deps = {}) {
   const inputs = await loadInputs(env, deps);
   const full = buildCasePlan(inputs.backend, inputs.selection, inputs.options);
   const planCheck = validatePlan(full);
-  const plan = env.H3RM_PHASE === "comfy-reference" ? buildComfyPlan(inputs.backend, inputs.selection, inputs.options) : full;
+  const plan = applyScope(env.H3RM_PHASE === "comfy-reference" ? buildComfyPlan(inputs.backend, inputs.selection, inputs.options) : full);
   const receipt = receiptSkeleton({ phase: env.H3RM_PHASE === "comfy-reference" ? "comfy-reference" : "preflight", ...inputs.dispatch, plan });
   const schema = JSON.parse(await readFile(path.join(FIXTURES, "receipt.schema.json"), "utf8"));
   const schemaErrors = validateSchema(schema, receipt);

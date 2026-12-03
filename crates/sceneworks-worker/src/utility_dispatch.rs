@@ -643,12 +643,12 @@ async fn dispatch_utility_job(
             .map_err(|error| ("Dataset batch describe failed.", error)),
         // SW-6056: MiniMax-H3 RefMod creation through the linked RefMod engine (VAE-only encode),
         // published atomically under `<data>/refmods/`. Routed by the `ref_mod_create` capability.
-        JobType::RefModCreate => run_ref_mod_create_job(api, settings, job)
+        JobType::RefModCreate => run_ref_mod_create_job(api, settings, job, portable_aux)
             .await
             .map_err(|error| ("RefMod creation failed.", error)),
         // SW-6061: batch RefMod creation, one RefMod per training dataset; routed by the same
         // `ref_mod_create` capability.
-        JobType::RefModBatchCreate => run_ref_mod_batch_job(api, settings, job)
+        JobType::RefModBatchCreate => run_ref_mod_batch_job(api, settings, job, portable_aux)
             .await
             .map_err(|error| ("RefMod batch creation failed.", error)),
         JobType::ModelDownload => run_model_download_job(api, settings, http_client, job)

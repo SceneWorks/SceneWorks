@@ -1,11 +1,11 @@
 {
   "schemaVersion": 11,
   "generatedFrom": {
-    "sceneWorksRevision": "source-tree:8ee0666a3ac6ac16fd26b067d31c70d4d2939749244ac7cd20c2ee5f187bd52d",
+    "sceneWorksRevision": "source-tree:8617383a2eb447ab4e8f3dc113d6a804f241cef3e7232ba585a3709ce7351664",
     "sources": {
       "manifest": {
         "path": "config/manifests/builtin.models.jsonc",
-        "sha256": "771436c7169844142a42dccf033cace2e5c2ee99f9a0ef6f4cb32c320c5bdca4"
+        "sha256": "ea38e6c50b572cf5df79e1c76a65dd046dacba644d00332a641981a87ba30229"
       },
       "memoryEvidence": {
         "path": "config/manifests/registry/evidence.json",
@@ -17,23 +17,23 @@
       },
       "registrySpecs": {
         "path": "config/manifests/registry/specs.json",
-        "sha256": "5e07afd2b8e064eae02e90f23bb7e7fce47a060374b2090e5fd39fbc0394a56d"
+        "sha256": "bf2c915cc0ca68b11e77355bf989df8c87197ee26db4df7be07388d691e3c47e"
       },
       "routingCatalog": {
         "path": "crates/sceneworks-core/src/jobs_store/routing/catalog.rs",
-        "sha256": "8d8414cdec1c36dbeff084c4c7a09fd86f5020031feba519577cc68485df6fef"
+        "sha256": "2feb0150e7cfb1e0019693cd84b07d97e84b8cae076661c174b64865020fa2cc"
       },
       "routingCandle": {
         "path": "crates/sceneworks-core/src/jobs_store/routing/candle.rs",
-        "sha256": "ceddae0ce7e7d70bce3c27e88624147c56c9887a55bc3a3c8fcef30e48f53597"
+        "sha256": "be11297f382052002a2d4d35814551d4773820ff24a3880d52d56366ca840b20"
       },
       "routingMlx": {
         "path": "crates/sceneworks-core/src/jobs_store/routing/mlx.rs",
-        "sha256": "8c2e855627b68f8199cec4d7815d356535943cecf12acb9d89463209ab7fb8de"
+        "sha256": "cc68bbe2e46fa1a464c6e4ac87a62e7df1d12360c67b5d0b0bb79068a1875e12"
       },
       "engines": {
         "path": "crates/sceneworks-worker/src/engines.rs",
-        "sha256": "2c4b083417250ae8c888140e91041dbfc65933f163b52749520ecbc13d695db3"
+        "sha256": "8154ba6523653e88d743c049d7d02ca3448aaa7ca5a52b815a60392f80f14c40"
       },
       "strictControl": {
         "path": "crates/sceneworks-worker/src/image_jobs/strict_control.rs",
@@ -41,7 +41,7 @@
       },
       "videoRouteWan": {
         "path": "crates/sceneworks-worker/src/video_jobs/wan.rs",
-        "sha256": "94e19c4c896e7593d85091341327e8fbc81b9962773798cfaece49818df42e56"
+        "sha256": "eeba7e59e803dbd8a8a78197a6ad075edc02777b104bd45d0a98281ccc6d205a"
       },
       "videoRouteLtx": {
         "path": "crates/sceneworks-worker/src/video_jobs/ltx.rs",
@@ -89,7 +89,7 @@
       },
       "anchorLoaderClosures": {
         "path": "config/anchor-loader-closures.json",
-        "sha256": "9460b1bc827c005ce08fb9fa8bcb9ea1af85890c8e2591198b60e084c76f7f1a"
+        "sha256": "9de1504417f6612577dbe5c791dba4be38333df48bf42b3c5649a317e028424f"
       },
       "anchorDerivation": {
         "path": "crates/sceneworks-core/src/memory_anchor.rs",
@@ -97,7 +97,7 @@
       },
       "anchorAdmission": {
         "path": "crates/sceneworks-worker/src/video_admission.rs",
-        "sha256": "ac9d2ce951b0d7193e24a6d6bd49b8e14cfd87554a12356d9863b7e2078a8c49"
+        "sha256": "0e96494ae58acac840eb946910d60a9cf5420ba0dba19eab6877cb207156a19d"
       },
       "anchorAdmissionImageVram": {
         "path": "crates/sceneworks-worker/src/vram_gate.rs",
