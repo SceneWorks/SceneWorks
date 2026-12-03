@@ -2993,7 +2993,9 @@ fn adm7_candle_evaluate_shared_image_dispatch_decision_diff_across_routes_tiers_
         else {
             continue;
         };
-        let resident_gb = weight_gb.max(6.0) + 2.0;
+        // Use an unoptimized resident peak above the real measured Candle BTR anchors (~11.7–16.5
+        // GiB + margin) so Eager legacy admission is strictly higher than measured Deferred BTR.
+        let resident_gb = weight_gb.max(24.0) + 6.0;
         // Candle Z-Image loads pre-quantized tier snapshots with `spec.quantize = None` (on-the-fly
         // quantization is refused by `candle-gen-z-image::memory_strategy::ordinary_streamable`).
         let base_spec = spec_for_tier_key("bf16", LoadShape::EagerMaterialization, "z_image_turbo");
