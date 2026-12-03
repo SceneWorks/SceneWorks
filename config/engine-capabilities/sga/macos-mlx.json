@@ -74,7 +74,9 @@
         "pass0_requirement": "noise_start_supported",
         "request_memory_strategies": [],
         "requires_sigma_shift": false,
-        "samplers": [],
+        "samplers": [
+          "flow-match-euler"
+        ],
         "schedulers": [],
         "size_floor": {
           "kind": "range_checked"
@@ -159,7 +161,7 @@
         "audio_voice": null,
         "dimensions": null,
         "guidance": null,
-        "sampler": null,
+        "sampler": "flow-match-euler",
         "schedule": null,
         "shift": 3.0,
         "steps": 8,
@@ -224,7 +226,7 @@
           "version": 1
         },
         {
-          "applicable": true,
+          "applicable": false,
           "class": "equivalent",
           "feature_id": "bounded_attention",
           "hook_points": [
@@ -247,7 +249,12 @@
             },
             "version": 1
           },
-          "reasons": [],
+          "reasons": [
+            {
+              "code": "missing_bounded_attention_support",
+              "message": "route 'acestep_v15_turbo' does not declare an AttentionOp-backed denoiser or R3 bounded-attention support"
+            }
+          ],
           "relations": {
             "after": [
               "hires_fix"
@@ -318,7 +325,7 @@
           "version": 1
         },
         {
-          "applicable": true,
+          "applicable": false,
           "class": "equivalent",
           "feature_id": "head_chunked_attention",
           "hook_points": [
@@ -341,7 +348,12 @@
             },
             "version": 1
           },
-          "reasons": [],
+          "reasons": [
+            {
+              "code": "missing_bounded_attention_support",
+              "message": "route 'acestep_v15_turbo' does not declare an AttentionOp-backed denoiser for head-chunked attention"
+            }
+          ],
           "relations": {
             "after": [
               "hires_fix"
@@ -393,12 +405,8 @@
           },
           "reasons": [
             {
-              "code": "missing_render_plan",
-              "message": "route 'acestep_v15_turbo' does not register a pre-load RenderPlan"
-            },
-            {
-              "code": "missing_produced_reference_support",
-              "message": "route 'acestep_v15_turbo' does not accept a ProducedReference pass-1 input"
+              "code": "unsupported_modality",
+              "message": "route 'acestep_v15_turbo' has modality Audio; hires_fix applies only to visual routes"
             }
           ],
           "relations": {
@@ -448,12 +456,8 @@
           },
           "reasons": [
             {
-              "code": "missing_render_plan",
-              "message": "route 'acestep_v15_turbo' does not register a pre-load RenderPlan"
-            },
-            {
-              "code": "missing_packed_image_trajectory",
-              "message": "route 'acestep_v15_turbo' does not compile a packed image trajectory"
+              "code": "unsupported_modality",
+              "message": "route 'acestep_v15_turbo' has modality Audio; inert_phase_split applies only to visual routes"
             }
           ],
           "relations": {
@@ -504,12 +508,8 @@
           },
           "reasons": [
             {
-              "code": "missing_render_plan",
-              "message": "route 'acestep_v15_turbo' does not register a pre-load RenderPlan"
-            },
-            {
-              "code": "missing_multiphase_denoise_support",
-              "message": "route 'acestep_v15_turbo' does not support multi-phase denoise (phases)"
+              "code": "unsupported_modality",
+              "message": "route 'acestep_v15_turbo' has modality Audio; krea_multiphase applies only to visual routes"
             }
           ],
           "relations": {
@@ -574,22 +574,6 @@
             {
               "code": "unsupported_modality",
               "message": "route 'acestep_v15_turbo' has modality Audio; low_res_start applies only to image trajectories"
-            },
-            {
-              "code": "missing_render_plan",
-              "message": "route 'acestep_v15_turbo' does not register a pre-load RenderPlan"
-            },
-            {
-              "code": "missing_packed_image_trajectory",
-              "message": "route 'acestep_v15_turbo' does not compile a pass-0 packed image trajectory"
-            },
-            {
-              "code": "missing_spatial_unpack_repack",
-              "message": "route 'acestep_v15_turbo' does not declare a 2x2-packed spatial latent space supporting unpack/repack"
-            },
-            {
-              "code": "missing_clean_estimate_renoise_transition",
-              "message": "route 'acestep_v15_turbo' does not support clean-estimate spatial resize and re-noise phase transitions"
             }
           ],
           "relations": {
@@ -648,8 +632,8 @@
           },
           "reasons": [
             {
-              "code": "missing_pag_capability",
-              "message": "route 'acestep_v15_turbo' does not advertise Perturbed-Attention Guidance (PAG)"
+              "code": "unsupported_modality",
+              "message": "route 'acestep_v15_turbo' has modality Audio; pag applies only to visual routes"
             }
           ],
           "relations": {
@@ -669,7 +653,7 @@
           "version": 1
         },
         {
-          "applicable": false,
+          "applicable": true,
           "class": "diagnostic",
           "feature_id": "trajectory_observer",
           "hook_points": [
@@ -686,12 +670,7 @@
           "parameter_schema": {
             "version": 1
           },
-          "reasons": [
-            {
-              "code": "missing_render_plan",
-              "message": "route 'acestep_v15_turbo' does not register a pre-load RenderPlan"
-            }
-          ],
+          "reasons": [],
           "relations": {
             "after": [
               "low_res_start",
@@ -743,8 +722,8 @@
           },
           "reasons": [
             {
-              "code": "missing_expert_switching_support",
-              "message": "route 'acestep_v15_turbo' does not use dual-expert MoE boundary switching"
+              "code": "unsupported_modality",
+              "message": "route 'acestep_v15_turbo' has modality Audio; wan_expert_switch applies only to visual routes"
             }
           ],
           "relations": {
@@ -790,11 +769,11 @@
       "mac_only": false,
       "memory": {
         "has_memory_behavior": false,
-        "has_memory_contract": false,
+        "has_memory_contract": true,
         "has_memory_fixture": false,
-        "has_render_plan": false,
+        "has_render_plan": true,
         "has_video_plan": false,
-        "render_plan_scope": null,
+        "render_plan_scope": "single_and_multi_pass",
         "request_memory_strategies": [],
         "residency_phases": [
           {
@@ -843,7 +822,9 @@
         "seed_scheme": "deterministic_offset",
         "supports_prompt_batch": false
       },
-      "solvers": [],
+      "solvers": [
+        "flow-match-euler"
+      ],
       "weight_plan": {
         "has_encoder_contract": false,
         "required_components": [],
@@ -1253,12 +1234,8 @@
           },
           "reasons": [
             {
-              "code": "missing_render_plan",
-              "message": "route 'chatterbox_tts' does not register a pre-load RenderPlan"
-            },
-            {
-              "code": "missing_produced_reference_support",
-              "message": "route 'chatterbox_tts' does not accept a ProducedReference pass-1 input"
+              "code": "unsupported_modality",
+              "message": "route 'chatterbox_tts' has modality Audio; hires_fix applies only to visual routes"
             }
           ],
           "relations": {
@@ -1306,12 +1283,8 @@
           },
           "reasons": [
             {
-              "code": "missing_render_plan",
-              "message": "route 'chatterbox_tts' does not register a pre-load RenderPlan"
-            },
-            {
-              "code": "missing_packed_image_trajectory",
-              "message": "route 'chatterbox_tts' does not compile a packed image trajectory"
+              "code": "unsupported_modality",
+              "message": "route 'chatterbox_tts' has modality Audio; inert_phase_split applies only to visual routes"
             }
           ],
           "relations": {
@@ -1362,12 +1335,8 @@
           },
           "reasons": [
             {
-              "code": "missing_render_plan",
-              "message": "route 'chatterbox_tts' does not register a pre-load RenderPlan"
-            },
-            {
-              "code": "missing_multiphase_denoise_support",
-              "message": "route 'chatterbox_tts' does not support multi-phase denoise (phases)"
+              "code": "unsupported_modality",
+              "message": "route 'chatterbox_tts' has modality Audio; krea_multiphase applies only to visual routes"
             }
           ],
           "relations": {
@@ -1430,22 +1399,6 @@
             {
               "code": "unsupported_modality",
               "message": "route 'chatterbox_tts' has modality Audio; low_res_start applies only to image trajectories"
-            },
-            {
-              "code": "missing_render_plan",
-              "message": "route 'chatterbox_tts' does not register a pre-load RenderPlan"
-            },
-            {
-              "code": "missing_packed_image_trajectory",
-              "message": "route 'chatterbox_tts' does not compile a pass-0 packed image trajectory"
-            },
-            {
-              "code": "missing_spatial_unpack_repack",
-              "message": "route 'chatterbox_tts' does not declare a 2x2-packed spatial latent space supporting unpack/repack"
-            },
-            {
-              "code": "missing_clean_estimate_renoise_transition",
-              "message": "route 'chatterbox_tts' does not support clean-estimate spatial resize and re-noise phase transitions"
             }
           ],
           "relations": {
@@ -1504,8 +1457,8 @@
           },
           "reasons": [
             {
-              "code": "missing_pag_capability",
-              "message": "route 'chatterbox_tts' does not advertise Perturbed-Attention Guidance (PAG)"
+              "code": "unsupported_modality",
+              "message": "route 'chatterbox_tts' has modality Audio; pag applies only to visual routes"
             }
           ],
           "relations": {
@@ -1597,8 +1550,8 @@
           },
           "reasons": [
             {
-              "code": "missing_expert_switching_support",
-              "message": "route 'chatterbox_tts' does not use dual-expert MoE boundary switching"
+              "code": "unsupported_modality",
+              "message": "route 'chatterbox_tts' has modality Audio; wan_expert_switch applies only to visual routes"
             }
           ],
           "relations": {
@@ -1642,7 +1595,7 @@
       "mac_only": false,
       "memory": {
         "has_memory_behavior": false,
-        "has_memory_contract": false,
+        "has_memory_contract": true,
         "has_memory_fixture": false,
         "has_render_plan": false,
         "has_video_plan": false,
@@ -2125,12 +2078,8 @@
           },
           "reasons": [
             {
-              "code": "missing_render_plan",
-              "message": "route 'kokoro_82m' does not register a pre-load RenderPlan"
-            },
-            {
-              "code": "missing_produced_reference_support",
-              "message": "route 'kokoro_82m' does not accept a ProducedReference pass-1 input"
+              "code": "unsupported_modality",
+              "message": "route 'kokoro_82m' has modality Audio; hires_fix applies only to visual routes"
             }
           ],
           "relations": {
@@ -2178,12 +2127,8 @@
           },
           "reasons": [
             {
-              "code": "missing_render_plan",
-              "message": "route 'kokoro_82m' does not register a pre-load RenderPlan"
-            },
-            {
-              "code": "missing_packed_image_trajectory",
-              "message": "route 'kokoro_82m' does not compile a packed image trajectory"
+              "code": "unsupported_modality",
+              "message": "route 'kokoro_82m' has modality Audio; inert_phase_split applies only to visual routes"
             }
           ],
           "relations": {
@@ -2234,12 +2179,8 @@
           },
           "reasons": [
             {
-              "code": "missing_render_plan",
-              "message": "route 'kokoro_82m' does not register a pre-load RenderPlan"
-            },
-            {
-              "code": "missing_multiphase_denoise_support",
-              "message": "route 'kokoro_82m' does not support multi-phase denoise (phases)"
+              "code": "unsupported_modality",
+              "message": "route 'kokoro_82m' has modality Audio; krea_multiphase applies only to visual routes"
             }
           ],
           "relations": {
@@ -2302,22 +2243,6 @@
             {
               "code": "unsupported_modality",
               "message": "route 'kokoro_82m' has modality Audio; low_res_start applies only to image trajectories"
-            },
-            {
-              "code": "missing_render_plan",
-              "message": "route 'kokoro_82m' does not register a pre-load RenderPlan"
-            },
-            {
-              "code": "missing_packed_image_trajectory",
-              "message": "route 'kokoro_82m' does not compile a pass-0 packed image trajectory"
-            },
-            {
-              "code": "missing_spatial_unpack_repack",
-              "message": "route 'kokoro_82m' does not declare a 2x2-packed spatial latent space supporting unpack/repack"
-            },
-            {
-              "code": "missing_clean_estimate_renoise_transition",
-              "message": "route 'kokoro_82m' does not support clean-estimate spatial resize and re-noise phase transitions"
             }
           ],
           "relations": {
@@ -2376,8 +2301,8 @@
           },
           "reasons": [
             {
-              "code": "missing_pag_capability",
-              "message": "route 'kokoro_82m' does not advertise Perturbed-Attention Guidance (PAG)"
+              "code": "unsupported_modality",
+              "message": "route 'kokoro_82m' has modality Audio; pag applies only to visual routes"
             }
           ],
           "relations": {
@@ -2469,8 +2394,8 @@
           },
           "reasons": [
             {
-              "code": "missing_expert_switching_support",
-              "message": "route 'kokoro_82m' does not use dual-expert MoE boundary switching"
+              "code": "unsupported_modality",
+              "message": "route 'kokoro_82m' has modality Audio; wan_expert_switch applies only to visual routes"
             }
           ],
           "relations": {
@@ -2514,7 +2439,7 @@
       "mac_only": false,
       "memory": {
         "has_memory_behavior": false,
-        "has_memory_contract": false,
+        "has_memory_contract": true,
         "has_memory_fixture": false,
         "has_render_plan": false,
         "has_video_plan": false,
@@ -2630,7 +2555,9 @@
         "pass0_requirement": "noise_start_supported",
         "request_memory_strategies": [],
         "requires_sigma_shift": false,
-        "samplers": [],
+        "samplers": [
+          "mmaudio-euler"
+        ],
         "schedulers": [],
         "size_floor": {
           "kind": "range_checked"
@@ -2718,7 +2645,7 @@
         "audio_voice": null,
         "dimensions": null,
         "guidance": 4.5,
-        "sampler": null,
+        "sampler": "mmaudio-euler",
         "schedule": null,
         "shift": null,
         "steps": 25,
@@ -2783,7 +2710,7 @@
           "version": 1
         },
         {
-          "applicable": true,
+          "applicable": false,
           "class": "equivalent",
           "feature_id": "bounded_attention",
           "hook_points": [
@@ -2806,7 +2733,12 @@
             },
             "version": 1
           },
-          "reasons": [],
+          "reasons": [
+            {
+              "code": "missing_bounded_attention_support",
+              "message": "route 'mmaudio_large_44k' does not declare an AttentionOp-backed denoiser or R3 bounded-attention support"
+            }
+          ],
           "relations": {
             "after": [
               "hires_fix"
@@ -2877,7 +2809,7 @@
           "version": 1
         },
         {
-          "applicable": true,
+          "applicable": false,
           "class": "equivalent",
           "feature_id": "head_chunked_attention",
           "hook_points": [
@@ -2900,7 +2832,12 @@
             },
             "version": 1
           },
-          "reasons": [],
+          "reasons": [
+            {
+              "code": "missing_bounded_attention_support",
+              "message": "route 'mmaudio_large_44k' does not declare an AttentionOp-backed denoiser for head-chunked attention"
+            }
+          ],
           "relations": {
             "after": [
               "hires_fix"
@@ -2952,12 +2889,8 @@
           },
           "reasons": [
             {
-              "code": "missing_render_plan",
-              "message": "route 'mmaudio_large_44k' does not register a pre-load RenderPlan"
-            },
-            {
-              "code": "missing_produced_reference_support",
-              "message": "route 'mmaudio_large_44k' does not accept a ProducedReference pass-1 input"
+              "code": "unsupported_modality",
+              "message": "route 'mmaudio_large_44k' has modality Audio; hires_fix applies only to visual routes"
             }
           ],
           "relations": {
@@ -3007,12 +2940,8 @@
           },
           "reasons": [
             {
-              "code": "missing_render_plan",
-              "message": "route 'mmaudio_large_44k' does not register a pre-load RenderPlan"
-            },
-            {
-              "code": "missing_packed_image_trajectory",
-              "message": "route 'mmaudio_large_44k' does not compile a packed image trajectory"
+              "code": "unsupported_modality",
+              "message": "route 'mmaudio_large_44k' has modality Audio; inert_phase_split applies only to visual routes"
             }
           ],
           "relations": {
@@ -3063,12 +2992,8 @@
           },
           "reasons": [
             {
-              "code": "missing_render_plan",
-              "message": "route 'mmaudio_large_44k' does not register a pre-load RenderPlan"
-            },
-            {
-              "code": "missing_multiphase_denoise_support",
-              "message": "route 'mmaudio_large_44k' does not support multi-phase denoise (phases)"
+              "code": "unsupported_modality",
+              "message": "route 'mmaudio_large_44k' has modality Audio; krea_multiphase applies only to visual routes"
             }
           ],
           "relations": {
@@ -3133,22 +3058,6 @@
             {
               "code": "unsupported_modality",
               "message": "route 'mmaudio_large_44k' has modality Audio; low_res_start applies only to image trajectories"
-            },
-            {
-              "code": "missing_render_plan",
-              "message": "route 'mmaudio_large_44k' does not register a pre-load RenderPlan"
-            },
-            {
-              "code": "missing_packed_image_trajectory",
-              "message": "route 'mmaudio_large_44k' does not compile a pass-0 packed image trajectory"
-            },
-            {
-              "code": "missing_spatial_unpack_repack",
-              "message": "route 'mmaudio_large_44k' does not declare a 2x2-packed spatial latent space supporting unpack/repack"
-            },
-            {
-              "code": "missing_clean_estimate_renoise_transition",
-              "message": "route 'mmaudio_large_44k' does not support clean-estimate spatial resize and re-noise phase transitions"
             }
           ],
           "relations": {
@@ -3207,8 +3116,8 @@
           },
           "reasons": [
             {
-              "code": "missing_pag_capability",
-              "message": "route 'mmaudio_large_44k' does not advertise Perturbed-Attention Guidance (PAG)"
+              "code": "unsupported_modality",
+              "message": "route 'mmaudio_large_44k' has modality Audio; pag applies only to visual routes"
             }
           ],
           "relations": {
@@ -3228,7 +3137,7 @@
           "version": 1
         },
         {
-          "applicable": false,
+          "applicable": true,
           "class": "diagnostic",
           "feature_id": "trajectory_observer",
           "hook_points": [
@@ -3245,12 +3154,7 @@
           "parameter_schema": {
             "version": 1
           },
-          "reasons": [
-            {
-              "code": "missing_render_plan",
-              "message": "route 'mmaudio_large_44k' does not register a pre-load RenderPlan"
-            }
-          ],
+          "reasons": [],
           "relations": {
             "after": [
               "low_res_start",
@@ -3302,8 +3206,8 @@
           },
           "reasons": [
             {
-              "code": "missing_expert_switching_support",
-              "message": "route 'mmaudio_large_44k' does not use dual-expert MoE boundary switching"
+              "code": "unsupported_modality",
+              "message": "route 'mmaudio_large_44k' has modality Audio; wan_expert_switch applies only to visual routes"
             }
           ],
           "relations": {
@@ -3349,11 +3253,11 @@
       "mac_only": false,
       "memory": {
         "has_memory_behavior": false,
-        "has_memory_contract": false,
+        "has_memory_contract": true,
         "has_memory_fixture": false,
-        "has_render_plan": false,
+        "has_render_plan": true,
         "has_video_plan": false,
-        "render_plan_scope": null,
+        "render_plan_scope": "single_and_multi_pass",
         "request_memory_strategies": [],
         "residency_phases": [
           {
@@ -3403,7 +3307,9 @@
         "seed_scheme": "deterministic_offset",
         "supports_prompt_batch": false
       },
-      "solvers": [],
+      "solvers": [
+        "mmaudio-euler"
+      ],
       "weight_plan": {
         "has_encoder_contract": false,
         "required_components": [
@@ -3485,7 +3391,9 @@
         "pass0_requirement": "noise_start_supported",
         "request_memory_strategies": [],
         "requires_sigma_shift": false,
-        "samplers": [],
+        "samplers": [
+          "mmaudio-euler"
+        ],
         "schedulers": [],
         "size_floor": {
           "kind": "range_checked"
@@ -3573,7 +3481,7 @@
         "audio_voice": null,
         "dimensions": null,
         "guidance": 4.5,
-        "sampler": null,
+        "sampler": "mmaudio-euler",
         "schedule": null,
         "shift": null,
         "steps": 25,
@@ -3638,7 +3546,7 @@
           "version": 1
         },
         {
-          "applicable": true,
+          "applicable": false,
           "class": "equivalent",
           "feature_id": "bounded_attention",
           "hook_points": [
@@ -3661,7 +3569,12 @@
             },
             "version": 1
           },
-          "reasons": [],
+          "reasons": [
+            {
+              "code": "missing_bounded_attention_support",
+              "message": "route 'mmaudio_small_16k' does not declare an AttentionOp-backed denoiser or R3 bounded-attention support"
+            }
+          ],
           "relations": {
             "after": [
               "hires_fix"
@@ -3732,7 +3645,7 @@
           "version": 1
         },
         {
-          "applicable": true,
+          "applicable": false,
           "class": "equivalent",
           "feature_id": "head_chunked_attention",
           "hook_points": [
@@ -3755,7 +3668,12 @@
             },
             "version": 1
           },
-          "reasons": [],
+          "reasons": [
+            {
+              "code": "missing_bounded_attention_support",
+              "message": "route 'mmaudio_small_16k' does not declare an AttentionOp-backed denoiser for head-chunked attention"
+            }
+          ],
           "relations": {
             "after": [
               "hires_fix"
@@ -3807,12 +3725,8 @@
           },
           "reasons": [
             {
-              "code": "missing_render_plan",
-              "message": "route 'mmaudio_small_16k' does not register a pre-load RenderPlan"
-            },
-            {
-              "code": "missing_produced_reference_support",
-              "message": "route 'mmaudio_small_16k' does not accept a ProducedReference pass-1 input"
+              "code": "unsupported_modality",
+              "message": "route 'mmaudio_small_16k' has modality Audio; hires_fix applies only to visual routes"
             }
           ],
           "relations": {
@@ -3862,12 +3776,8 @@
           },
           "reasons": [
             {
-              "code": "missing_render_plan",
-              "message": "route 'mmaudio_small_16k' does not register a pre-load RenderPlan"
-            },
-            {
-              "code": "missing_packed_image_trajectory",
-              "message": "route 'mmaudio_small_16k' does not compile a packed image trajectory"
+              "code": "unsupported_modality",
+              "message": "route 'mmaudio_small_16k' has modality Audio; inert_phase_split applies only to visual routes"
             }
           ],
           "relations": {
@@ -3918,12 +3828,8 @@
           },
           "reasons": [
             {
-              "code": "missing_render_plan",
-              "message": "route 'mmaudio_small_16k' does not register a pre-load RenderPlan"
-            },
-            {
-              "code": "missing_multiphase_denoise_support",
-              "message": "route 'mmaudio_small_16k' does not support multi-phase denoise (phases)"
+              "code": "unsupported_modality",
+              "message": "route 'mmaudio_small_16k' has modality Audio; krea_multiphase applies only to visual routes"
             }
           ],
           "relations": {
@@ -3988,22 +3894,6 @@
             {
               "code": "unsupported_modality",
               "message": "route 'mmaudio_small_16k' has modality Audio; low_res_start applies only to image trajectories"
-            },
-            {
-              "code": "missing_render_plan",
-              "message": "route 'mmaudio_small_16k' does not register a pre-load RenderPlan"
-            },
-            {
-              "code": "missing_packed_image_trajectory",
-              "message": "route 'mmaudio_small_16k' does not compile a pass-0 packed image trajectory"
-            },
-            {
-              "code": "missing_spatial_unpack_repack",
-              "message": "route 'mmaudio_small_16k' does not declare a 2x2-packed spatial latent space supporting unpack/repack"
-            },
-            {
-              "code": "missing_clean_estimate_renoise_transition",
-              "message": "route 'mmaudio_small_16k' does not support clean-estimate spatial resize and re-noise phase transitions"
             }
           ],
           "relations": {
@@ -4062,8 +3952,8 @@
           },
           "reasons": [
             {
-              "code": "missing_pag_capability",
-              "message": "route 'mmaudio_small_16k' does not advertise Perturbed-Attention Guidance (PAG)"
+              "code": "unsupported_modality",
+              "message": "route 'mmaudio_small_16k' has modality Audio; pag applies only to visual routes"
             }
           ],
           "relations": {
@@ -4083,7 +3973,7 @@
           "version": 1
         },
         {
-          "applicable": false,
+          "applicable": true,
           "class": "diagnostic",
           "feature_id": "trajectory_observer",
           "hook_points": [
@@ -4100,12 +3990,7 @@
           "parameter_schema": {
             "version": 1
           },
-          "reasons": [
-            {
-              "code": "missing_render_plan",
-              "message": "route 'mmaudio_small_16k' does not register a pre-load RenderPlan"
-            }
-          ],
+          "reasons": [],
           "relations": {
             "after": [
               "low_res_start",
@@ -4157,8 +4042,8 @@
           },
           "reasons": [
             {
-              "code": "missing_expert_switching_support",
-              "message": "route 'mmaudio_small_16k' does not use dual-expert MoE boundary switching"
+              "code": "unsupported_modality",
+              "message": "route 'mmaudio_small_16k' has modality Audio; wan_expert_switch applies only to visual routes"
             }
           ],
           "relations": {
@@ -4204,11 +4089,11 @@
       "mac_only": false,
       "memory": {
         "has_memory_behavior": false,
-        "has_memory_contract": false,
+        "has_memory_contract": true,
         "has_memory_fixture": false,
-        "has_render_plan": false,
+        "has_render_plan": true,
         "has_video_plan": false,
-        "render_plan_scope": null,
+        "render_plan_scope": "single_and_multi_pass",
         "request_memory_strategies": [],
         "residency_phases": [
           {
@@ -4258,7 +4143,9 @@
         "seed_scheme": "deterministic_offset",
         "supports_prompt_batch": false
       },
-      "solvers": [],
+      "solvers": [
+        "mmaudio-euler"
+      ],
       "weight_plan": {
         "has_encoder_contract": false,
         "required_components": [
@@ -4339,7 +4226,9 @@
         "pass0_requirement": "noise_start_supported",
         "request_memory_strategies": [],
         "requires_sigma_shift": false,
-        "samplers": [],
+        "samplers": [
+          "flow-match-euler"
+        ],
         "schedulers": [],
         "size_floor": {
           "kind": "range_checked"
@@ -4422,7 +4311,7 @@
         "audio_voice": null,
         "dimensions": null,
         "guidance": 4.0,
-        "sampler": null,
+        "sampler": "flow-match-euler",
         "schedule": null,
         "shift": 5.0,
         "steps": 100,
@@ -4487,7 +4376,7 @@
           "version": 1
         },
         {
-          "applicable": true,
+          "applicable": false,
           "class": "equivalent",
           "feature_id": "bounded_attention",
           "hook_points": [
@@ -4510,7 +4399,12 @@
             },
             "version": 1
           },
-          "reasons": [],
+          "reasons": [
+            {
+              "code": "missing_bounded_attention_support",
+              "message": "route 'moss_sfx_v2' does not declare an AttentionOp-backed denoiser or R3 bounded-attention support"
+            }
+          ],
           "relations": {
             "after": [
               "hires_fix"
@@ -4581,7 +4475,7 @@
           "version": 1
         },
         {
-          "applicable": true,
+          "applicable": false,
           "class": "equivalent",
           "feature_id": "head_chunked_attention",
           "hook_points": [
@@ -4604,7 +4498,12 @@
             },
             "version": 1
           },
-          "reasons": [],
+          "reasons": [
+            {
+              "code": "missing_bounded_attention_support",
+              "message": "route 'moss_sfx_v2' does not declare an AttentionOp-backed denoiser for head-chunked attention"
+            }
+          ],
           "relations": {
             "after": [
               "hires_fix"
@@ -4656,12 +4555,8 @@
           },
           "reasons": [
             {
-              "code": "missing_render_plan",
-              "message": "route 'moss_sfx_v2' does not register a pre-load RenderPlan"
-            },
-            {
-              "code": "missing_produced_reference_support",
-              "message": "route 'moss_sfx_v2' does not accept a ProducedReference pass-1 input"
+              "code": "unsupported_modality",
+              "message": "route 'moss_sfx_v2' has modality Audio; hires_fix applies only to visual routes"
             }
           ],
           "relations": {
@@ -4711,12 +4606,8 @@
           },
           "reasons": [
             {
-              "code": "missing_render_plan",
-              "message": "route 'moss_sfx_v2' does not register a pre-load RenderPlan"
-            },
-            {
-              "code": "missing_packed_image_trajectory",
-              "message": "route 'moss_sfx_v2' does not compile a packed image trajectory"
+              "code": "unsupported_modality",
+              "message": "route 'moss_sfx_v2' has modality Audio; inert_phase_split applies only to visual routes"
             }
           ],
           "relations": {
@@ -4767,12 +4658,8 @@
           },
           "reasons": [
             {
-              "code": "missing_render_plan",
-              "message": "route 'moss_sfx_v2' does not register a pre-load RenderPlan"
-            },
-            {
-              "code": "missing_multiphase_denoise_support",
-              "message": "route 'moss_sfx_v2' does not support multi-phase denoise (phases)"
+              "code": "unsupported_modality",
+              "message": "route 'moss_sfx_v2' has modality Audio; krea_multiphase applies only to visual routes"
             }
           ],
           "relations": {
@@ -4837,22 +4724,6 @@
             {
               "code": "unsupported_modality",
               "message": "route 'moss_sfx_v2' has modality Audio; low_res_start applies only to image trajectories"
-            },
-            {
-              "code": "missing_render_plan",
-              "message": "route 'moss_sfx_v2' does not register a pre-load RenderPlan"
-            },
-            {
-              "code": "missing_packed_image_trajectory",
-              "message": "route 'moss_sfx_v2' does not compile a pass-0 packed image trajectory"
-            },
-            {
-              "code": "missing_spatial_unpack_repack",
-              "message": "route 'moss_sfx_v2' does not declare a 2x2-packed spatial latent space supporting unpack/repack"
-            },
-            {
-              "code": "missing_clean_estimate_renoise_transition",
-              "message": "route 'moss_sfx_v2' does not support clean-estimate spatial resize and re-noise phase transitions"
             }
           ],
           "relations": {
@@ -4911,8 +4782,8 @@
           },
           "reasons": [
             {
-              "code": "missing_pag_capability",
-              "message": "route 'moss_sfx_v2' does not advertise Perturbed-Attention Guidance (PAG)"
+              "code": "unsupported_modality",
+              "message": "route 'moss_sfx_v2' has modality Audio; pag applies only to visual routes"
             }
           ],
           "relations": {
@@ -4932,7 +4803,7 @@
           "version": 1
         },
         {
-          "applicable": false,
+          "applicable": true,
           "class": "diagnostic",
           "feature_id": "trajectory_observer",
           "hook_points": [
@@ -4949,12 +4820,7 @@
           "parameter_schema": {
             "version": 1
           },
-          "reasons": [
-            {
-              "code": "missing_render_plan",
-              "message": "route 'moss_sfx_v2' does not register a pre-load RenderPlan"
-            }
-          ],
+          "reasons": [],
           "relations": {
             "after": [
               "low_res_start",
@@ -5006,8 +4872,8 @@
           },
           "reasons": [
             {
-              "code": "missing_expert_switching_support",
-              "message": "route 'moss_sfx_v2' does not use dual-expert MoE boundary switching"
+              "code": "unsupported_modality",
+              "message": "route 'moss_sfx_v2' has modality Audio; wan_expert_switch applies only to visual routes"
             }
           ],
           "relations": {
@@ -5053,11 +4919,11 @@
       "mac_only": false,
       "memory": {
         "has_memory_behavior": false,
-        "has_memory_contract": false,
+        "has_memory_contract": true,
         "has_memory_fixture": false,
-        "has_render_plan": false,
+        "has_render_plan": true,
         "has_video_plan": false,
-        "render_plan_scope": null,
+        "render_plan_scope": "single_and_multi_pass",
         "request_memory_strategies": [],
         "residency_phases": [
           {
@@ -5104,7 +4970,9 @@
         "seed_scheme": "deterministic_offset",
         "supports_prompt_batch": false
       },
-      "solvers": [],
+      "solvers": [
+        "flow-match-euler"
+      ],
       "weight_plan": {
         "has_encoder_contract": false,
         "required_components": [],
@@ -5510,12 +5378,8 @@
           },
           "reasons": [
             {
-              "code": "missing_render_plan",
-              "message": "route 'moss_tts_realtime' does not register a pre-load RenderPlan"
-            },
-            {
-              "code": "missing_produced_reference_support",
-              "message": "route 'moss_tts_realtime' does not accept a ProducedReference pass-1 input"
+              "code": "unsupported_modality",
+              "message": "route 'moss_tts_realtime' has modality Audio; hires_fix applies only to visual routes"
             }
           ],
           "relations": {
@@ -5563,12 +5427,8 @@
           },
           "reasons": [
             {
-              "code": "missing_render_plan",
-              "message": "route 'moss_tts_realtime' does not register a pre-load RenderPlan"
-            },
-            {
-              "code": "missing_packed_image_trajectory",
-              "message": "route 'moss_tts_realtime' does not compile a packed image trajectory"
+              "code": "unsupported_modality",
+              "message": "route 'moss_tts_realtime' has modality Audio; inert_phase_split applies only to visual routes"
             }
           ],
           "relations": {
@@ -5619,12 +5479,8 @@
           },
           "reasons": [
             {
-              "code": "missing_render_plan",
-              "message": "route 'moss_tts_realtime' does not register a pre-load RenderPlan"
-            },
-            {
-              "code": "missing_multiphase_denoise_support",
-              "message": "route 'moss_tts_realtime' does not support multi-phase denoise (phases)"
+              "code": "unsupported_modality",
+              "message": "route 'moss_tts_realtime' has modality Audio; krea_multiphase applies only to visual routes"
             }
           ],
           "relations": {
@@ -5687,22 +5543,6 @@
             {
               "code": "unsupported_modality",
               "message": "route 'moss_tts_realtime' has modality Audio; low_res_start applies only to image trajectories"
-            },
-            {
-              "code": "missing_render_plan",
-              "message": "route 'moss_tts_realtime' does not register a pre-load RenderPlan"
-            },
-            {
-              "code": "missing_packed_image_trajectory",
-              "message": "route 'moss_tts_realtime' does not compile a pass-0 packed image trajectory"
-            },
-            {
-              "code": "missing_spatial_unpack_repack",
-              "message": "route 'moss_tts_realtime' does not declare a 2x2-packed spatial latent space supporting unpack/repack"
-            },
-            {
-              "code": "missing_clean_estimate_renoise_transition",
-              "message": "route 'moss_tts_realtime' does not support clean-estimate spatial resize and re-noise phase transitions"
             }
           ],
           "relations": {
@@ -5761,8 +5601,8 @@
           },
           "reasons": [
             {
-              "code": "missing_pag_capability",
-              "message": "route 'moss_tts_realtime' does not advertise Perturbed-Attention Guidance (PAG)"
+              "code": "unsupported_modality",
+              "message": "route 'moss_tts_realtime' has modality Audio; pag applies only to visual routes"
             }
           ],
           "relations": {
@@ -5854,8 +5694,8 @@
           },
           "reasons": [
             {
-              "code": "missing_expert_switching_support",
-              "message": "route 'moss_tts_realtime' does not use dual-expert MoE boundary switching"
+              "code": "unsupported_modality",
+              "message": "route 'moss_tts_realtime' has modality Audio; wan_expert_switch applies only to visual routes"
             }
           ],
           "relations": {
@@ -5899,7 +5739,7 @@
       "mac_only": false,
       "memory": {
         "has_memory_behavior": false,
-        "has_memory_contract": false,
+        "has_memory_contract": true,
         "has_memory_fixture": false,
         "has_render_plan": false,
         "has_video_plan": false,
@@ -6366,12 +6206,8 @@
           },
           "reasons": [
             {
-              "code": "missing_render_plan",
-              "message": "route 'moss_ttsd_v05' does not register a pre-load RenderPlan"
-            },
-            {
-              "code": "missing_produced_reference_support",
-              "message": "route 'moss_ttsd_v05' does not accept a ProducedReference pass-1 input"
+              "code": "unsupported_modality",
+              "message": "route 'moss_ttsd_v05' has modality Audio; hires_fix applies only to visual routes"
             }
           ],
           "relations": {
@@ -6419,12 +6255,8 @@
           },
           "reasons": [
             {
-              "code": "missing_render_plan",
-              "message": "route 'moss_ttsd_v05' does not register a pre-load RenderPlan"
-            },
-            {
-              "code": "missing_packed_image_trajectory",
-              "message": "route 'moss_ttsd_v05' does not compile a packed image trajectory"
+              "code": "unsupported_modality",
+              "message": "route 'moss_ttsd_v05' has modality Audio; inert_phase_split applies only to visual routes"
             }
           ],
           "relations": {
@@ -6475,12 +6307,8 @@
           },
           "reasons": [
             {
-              "code": "missing_render_plan",
-              "message": "route 'moss_ttsd_v05' does not register a pre-load RenderPlan"
-            },
-            {
-              "code": "missing_multiphase_denoise_support",
-              "message": "route 'moss_ttsd_v05' does not support multi-phase denoise (phases)"
+              "code": "unsupported_modality",
+              "message": "route 'moss_ttsd_v05' has modality Audio; krea_multiphase applies only to visual routes"
             }
           ],
           "relations": {
@@ -6543,22 +6371,6 @@
             {
               "code": "unsupported_modality",
               "message": "route 'moss_ttsd_v05' has modality Audio; low_res_start applies only to image trajectories"
-            },
-            {
-              "code": "missing_render_plan",
-              "message": "route 'moss_ttsd_v05' does not register a pre-load RenderPlan"
-            },
-            {
-              "code": "missing_packed_image_trajectory",
-              "message": "route 'moss_ttsd_v05' does not compile a pass-0 packed image trajectory"
-            },
-            {
-              "code": "missing_spatial_unpack_repack",
-              "message": "route 'moss_ttsd_v05' does not declare a 2x2-packed spatial latent space supporting unpack/repack"
-            },
-            {
-              "code": "missing_clean_estimate_renoise_transition",
-              "message": "route 'moss_ttsd_v05' does not support clean-estimate spatial resize and re-noise phase transitions"
             }
           ],
           "relations": {
@@ -6617,8 +6429,8 @@
           },
           "reasons": [
             {
-              "code": "missing_pag_capability",
-              "message": "route 'moss_ttsd_v05' does not advertise Perturbed-Attention Guidance (PAG)"
+              "code": "unsupported_modality",
+              "message": "route 'moss_ttsd_v05' has modality Audio; pag applies only to visual routes"
             }
           ],
           "relations": {
@@ -6710,8 +6522,8 @@
           },
           "reasons": [
             {
-              "code": "missing_expert_switching_support",
-              "message": "route 'moss_ttsd_v05' does not use dual-expert MoE boundary switching"
+              "code": "unsupported_modality",
+              "message": "route 'moss_ttsd_v05' has modality Audio; wan_expert_switch applies only to visual routes"
             }
           ],
           "relations": {
@@ -6755,7 +6567,7 @@
       "mac_only": false,
       "memory": {
         "has_memory_behavior": false,
-        "has_memory_contract": false,
+        "has_memory_contract": true,
         "has_memory_fixture": false,
         "has_render_plan": false,
         "has_video_plan": false,
@@ -7043,7 +6855,7 @@
           "version": 1
         },
         {
-          "applicable": true,
+          "applicable": false,
           "class": "equivalent",
           "feature_id": "bounded_attention",
           "hook_points": [
@@ -7066,7 +6878,12 @@
             },
             "version": 1
           },
-          "reasons": [],
+          "reasons": [
+            {
+              "code": "missing_bounded_attention_support",
+              "message": "route 'stable_audio_3_medium' does not declare an AttentionOp-backed denoiser or R3 bounded-attention support"
+            }
+          ],
           "relations": {
             "after": [
               "hires_fix"
@@ -7137,7 +6954,7 @@
           "version": 1
         },
         {
-          "applicable": true,
+          "applicable": false,
           "class": "equivalent",
           "feature_id": "head_chunked_attention",
           "hook_points": [
@@ -7160,7 +6977,12 @@
             },
             "version": 1
           },
-          "reasons": [],
+          "reasons": [
+            {
+              "code": "missing_bounded_attention_support",
+              "message": "route 'stable_audio_3_medium' does not declare an AttentionOp-backed denoiser for head-chunked attention"
+            }
+          ],
           "relations": {
             "after": [
               "hires_fix"
@@ -7212,12 +7034,8 @@
           },
           "reasons": [
             {
-              "code": "missing_render_plan",
-              "message": "route 'stable_audio_3_medium' does not register a pre-load RenderPlan"
-            },
-            {
-              "code": "missing_produced_reference_support",
-              "message": "route 'stable_audio_3_medium' does not accept a ProducedReference pass-1 input"
+              "code": "unsupported_modality",
+              "message": "route 'stable_audio_3_medium' has modality Audio; hires_fix applies only to visual routes"
             }
           ],
           "relations": {
@@ -7267,12 +7085,8 @@
           },
           "reasons": [
             {
-              "code": "missing_render_plan",
-              "message": "route 'stable_audio_3_medium' does not register a pre-load RenderPlan"
-            },
-            {
-              "code": "missing_packed_image_trajectory",
-              "message": "route 'stable_audio_3_medium' does not compile a packed image trajectory"
+              "code": "unsupported_modality",
+              "message": "route 'stable_audio_3_medium' has modality Audio; inert_phase_split applies only to visual routes"
             }
           ],
           "relations": {
@@ -7323,12 +7137,8 @@
           },
           "reasons": [
             {
-              "code": "missing_render_plan",
-              "message": "route 'stable_audio_3_medium' does not register a pre-load RenderPlan"
-            },
-            {
-              "code": "missing_multiphase_denoise_support",
-              "message": "route 'stable_audio_3_medium' does not support multi-phase denoise (phases)"
+              "code": "unsupported_modality",
+              "message": "route 'stable_audio_3_medium' has modality Audio; krea_multiphase applies only to visual routes"
             }
           ],
           "relations": {
@@ -7393,22 +7203,6 @@
             {
               "code": "unsupported_modality",
               "message": "route 'stable_audio_3_medium' has modality Audio; low_res_start applies only to image trajectories"
-            },
-            {
-              "code": "missing_render_plan",
-              "message": "route 'stable_audio_3_medium' does not register a pre-load RenderPlan"
-            },
-            {
-              "code": "missing_packed_image_trajectory",
-              "message": "route 'stable_audio_3_medium' does not compile a pass-0 packed image trajectory"
-            },
-            {
-              "code": "missing_spatial_unpack_repack",
-              "message": "route 'stable_audio_3_medium' does not declare a 2x2-packed spatial latent space supporting unpack/repack"
-            },
-            {
-              "code": "missing_clean_estimate_renoise_transition",
-              "message": "route 'stable_audio_3_medium' does not support clean-estimate spatial resize and re-noise phase transitions"
             }
           ],
           "relations": {
@@ -7467,8 +7261,8 @@
           },
           "reasons": [
             {
-              "code": "missing_pag_capability",
-              "message": "route 'stable_audio_3_medium' does not advertise Perturbed-Attention Guidance (PAG)"
+              "code": "unsupported_modality",
+              "message": "route 'stable_audio_3_medium' has modality Audio; pag applies only to visual routes"
             }
           ],
           "relations": {
@@ -7488,7 +7282,7 @@
           "version": 1
         },
         {
-          "applicable": false,
+          "applicable": true,
           "class": "diagnostic",
           "feature_id": "trajectory_observer",
           "hook_points": [
@@ -7505,12 +7299,7 @@
           "parameter_schema": {
             "version": 1
           },
-          "reasons": [
-            {
-              "code": "missing_render_plan",
-              "message": "route 'stable_audio_3_medium' does not register a pre-load RenderPlan"
-            }
-          ],
+          "reasons": [],
           "relations": {
             "after": [
               "low_res_start",
@@ -7562,8 +7351,8 @@
           },
           "reasons": [
             {
-              "code": "missing_expert_switching_support",
-              "message": "route 'stable_audio_3_medium' does not use dual-expert MoE boundary switching"
+              "code": "unsupported_modality",
+              "message": "route 'stable_audio_3_medium' has modality Audio; wan_expert_switch applies only to visual routes"
             }
           ],
           "relations": {
@@ -7613,11 +7402,11 @@
       "mac_only": false,
       "memory": {
         "has_memory_behavior": false,
-        "has_memory_contract": false,
+        "has_memory_contract": true,
         "has_memory_fixture": false,
-        "has_render_plan": false,
+        "has_render_plan": true,
         "has_video_plan": false,
-        "render_plan_scope": null,
+        "render_plan_scope": "single_and_multi_pass",
         "request_memory_strategies": [],
         "residency_phases": [
           {
@@ -7912,7 +7701,7 @@
           "version": 1
         },
         {
-          "applicable": true,
+          "applicable": false,
           "class": "equivalent",
           "feature_id": "bounded_attention",
           "hook_points": [
@@ -7935,7 +7724,12 @@
             },
             "version": 1
           },
-          "reasons": [],
+          "reasons": [
+            {
+              "code": "missing_bounded_attention_support",
+              "message": "route 'stable_audio_3_medium_base' does not declare an AttentionOp-backed denoiser or R3 bounded-attention support"
+            }
+          ],
           "relations": {
             "after": [
               "hires_fix"
@@ -8006,7 +7800,7 @@
           "version": 1
         },
         {
-          "applicable": true,
+          "applicable": false,
           "class": "equivalent",
           "feature_id": "head_chunked_attention",
           "hook_points": [
@@ -8029,7 +7823,12 @@
             },
             "version": 1
           },
-          "reasons": [],
+          "reasons": [
+            {
+              "code": "missing_bounded_attention_support",
+              "message": "route 'stable_audio_3_medium_base' does not declare an AttentionOp-backed denoiser for head-chunked attention"
+            }
+          ],
           "relations": {
             "after": [
               "hires_fix"
@@ -8081,12 +7880,8 @@
           },
           "reasons": [
             {
-              "code": "missing_render_plan",
-              "message": "route 'stable_audio_3_medium_base' does not register a pre-load RenderPlan"
-            },
-            {
-              "code": "missing_produced_reference_support",
-              "message": "route 'stable_audio_3_medium_base' does not accept a ProducedReference pass-1 input"
+              "code": "unsupported_modality",
+              "message": "route 'stable_audio_3_medium_base' has modality Audio; hires_fix applies only to visual routes"
             }
           ],
           "relations": {
@@ -8136,12 +7931,8 @@
           },
           "reasons": [
             {
-              "code": "missing_render_plan",
-              "message": "route 'stable_audio_3_medium_base' does not register a pre-load RenderPlan"
-            },
-            {
-              "code": "missing_packed_image_trajectory",
-              "message": "route 'stable_audio_3_medium_base' does not compile a packed image trajectory"
+              "code": "unsupported_modality",
+              "message": "route 'stable_audio_3_medium_base' has modality Audio; inert_phase_split applies only to visual routes"
             }
           ],
           "relations": {
@@ -8192,12 +7983,8 @@
           },
           "reasons": [
             {
-              "code": "missing_render_plan",
-              "message": "route 'stable_audio_3_medium_base' does not register a pre-load RenderPlan"
-            },
-            {
-              "code": "missing_multiphase_denoise_support",
-              "message": "route 'stable_audio_3_medium_base' does not support multi-phase denoise (phases)"
+              "code": "unsupported_modality",
+              "message": "route 'stable_audio_3_medium_base' has modality Audio; krea_multiphase applies only to visual routes"
             }
           ],
           "relations": {
@@ -8262,22 +8049,6 @@
             {
               "code": "unsupported_modality",
               "message": "route 'stable_audio_3_medium_base' has modality Audio; low_res_start applies only to image trajectories"
-            },
-            {
-              "code": "missing_render_plan",
-              "message": "route 'stable_audio_3_medium_base' does not register a pre-load RenderPlan"
-            },
-            {
-              "code": "missing_packed_image_trajectory",
-              "message": "route 'stable_audio_3_medium_base' does not compile a pass-0 packed image trajectory"
-            },
-            {
-              "code": "missing_spatial_unpack_repack",
-              "message": "route 'stable_audio_3_medium_base' does not declare a 2x2-packed spatial latent space supporting unpack/repack"
-            },
-            {
-              "code": "missing_clean_estimate_renoise_transition",
-              "message": "route 'stable_audio_3_medium_base' does not support clean-estimate spatial resize and re-noise phase transitions"
             }
           ],
           "relations": {
@@ -8336,8 +8107,8 @@
           },
           "reasons": [
             {
-              "code": "missing_pag_capability",
-              "message": "route 'stable_audio_3_medium_base' does not advertise Perturbed-Attention Guidance (PAG)"
+              "code": "unsupported_modality",
+              "message": "route 'stable_audio_3_medium_base' has modality Audio; pag applies only to visual routes"
             }
           ],
           "relations": {
@@ -8357,7 +8128,7 @@
           "version": 1
         },
         {
-          "applicable": false,
+          "applicable": true,
           "class": "diagnostic",
           "feature_id": "trajectory_observer",
           "hook_points": [
@@ -8374,12 +8145,7 @@
           "parameter_schema": {
             "version": 1
           },
-          "reasons": [
-            {
-              "code": "missing_render_plan",
-              "message": "route 'stable_audio_3_medium_base' does not register a pre-load RenderPlan"
-            }
-          ],
+          "reasons": [],
           "relations": {
             "after": [
               "low_res_start",
@@ -8431,8 +8197,8 @@
           },
           "reasons": [
             {
-              "code": "missing_expert_switching_support",
-              "message": "route 'stable_audio_3_medium_base' does not use dual-expert MoE boundary switching"
+              "code": "unsupported_modality",
+              "message": "route 'stable_audio_3_medium_base' has modality Audio; wan_expert_switch applies only to visual routes"
             }
           ],
           "relations": {
@@ -8482,11 +8248,11 @@
       "mac_only": false,
       "memory": {
         "has_memory_behavior": false,
-        "has_memory_contract": false,
+        "has_memory_contract": true,
         "has_memory_fixture": false,
-        "has_render_plan": false,
+        "has_render_plan": true,
         "has_video_plan": false,
-        "render_plan_scope": null,
+        "render_plan_scope": "single_and_multi_pass",
         "request_memory_strategies": [],
         "residency_phases": [
           {
@@ -8781,7 +8547,7 @@
           "version": 1
         },
         {
-          "applicable": true,
+          "applicable": false,
           "class": "equivalent",
           "feature_id": "bounded_attention",
           "hook_points": [
@@ -8804,7 +8570,12 @@
             },
             "version": 1
           },
-          "reasons": [],
+          "reasons": [
+            {
+              "code": "missing_bounded_attention_support",
+              "message": "route 'stable_audio_3_small_music' does not declare an AttentionOp-backed denoiser or R3 bounded-attention support"
+            }
+          ],
           "relations": {
             "after": [
               "hires_fix"
@@ -8875,7 +8646,7 @@
           "version": 1
         },
         {
-          "applicable": true,
+          "applicable": false,
           "class": "equivalent",
           "feature_id": "head_chunked_attention",
           "hook_points": [
@@ -8898,7 +8669,12 @@
             },
             "version": 1
           },
-          "reasons": [],
+          "reasons": [
+            {
+              "code": "missing_bounded_attention_support",
+              "message": "route 'stable_audio_3_small_music' does not declare an AttentionOp-backed denoiser for head-chunked attention"
+            }
+          ],
           "relations": {
             "after": [
               "hires_fix"
@@ -8950,12 +8726,8 @@
           },
           "reasons": [
             {
-              "code": "missing_render_plan",
-              "message": "route 'stable_audio_3_small_music' does not register a pre-load RenderPlan"
-            },
-            {
-              "code": "missing_produced_reference_support",
-              "message": "route 'stable_audio_3_small_music' does not accept a ProducedReference pass-1 input"
+              "code": "unsupported_modality",
+              "message": "route 'stable_audio_3_small_music' has modality Audio; hires_fix applies only to visual routes"
             }
           ],
           "relations": {
@@ -9005,12 +8777,8 @@
           },
           "reasons": [
             {
-              "code": "missing_render_plan",
-              "message": "route 'stable_audio_3_small_music' does not register a pre-load RenderPlan"
-            },
-            {
-              "code": "missing_packed_image_trajectory",
-              "message": "route 'stable_audio_3_small_music' does not compile a packed image trajectory"
+              "code": "unsupported_modality",
+              "message": "route 'stable_audio_3_small_music' has modality Audio; inert_phase_split applies only to visual routes"
             }
           ],
           "relations": {
@@ -9061,12 +8829,8 @@
           },
           "reasons": [
             {
-              "code": "missing_render_plan",
-              "message": "route 'stable_audio_3_small_music' does not register a pre-load RenderPlan"
-            },
-            {
-              "code": "missing_multiphase_denoise_support",
-              "message": "route 'stable_audio_3_small_music' does not support multi-phase denoise (phases)"
+              "code": "unsupported_modality",
+              "message": "route 'stable_audio_3_small_music' has modality Audio; krea_multiphase applies only to visual routes"
             }
           ],
           "relations": {
@@ -9131,22 +8895,6 @@
             {
               "code": "unsupported_modality",
               "message": "route 'stable_audio_3_small_music' has modality Audio; low_res_start applies only to image trajectories"
-            },
-            {
-              "code": "missing_render_plan",
-              "message": "route 'stable_audio_3_small_music' does not register a pre-load RenderPlan"
-            },
-            {
-              "code": "missing_packed_image_trajectory",
-              "message": "route 'stable_audio_3_small_music' does not compile a pass-0 packed image trajectory"
-            },
-            {
-              "code": "missing_spatial_unpack_repack",
-              "message": "route 'stable_audio_3_small_music' does not declare a 2x2-packed spatial latent space supporting unpack/repack"
-            },
-            {
-              "code": "missing_clean_estimate_renoise_transition",
-              "message": "route 'stable_audio_3_small_music' does not support clean-estimate spatial resize and re-noise phase transitions"
             }
           ],
           "relations": {
@@ -9205,8 +8953,8 @@
           },
           "reasons": [
             {
-              "code": "missing_pag_capability",
-              "message": "route 'stable_audio_3_small_music' does not advertise Perturbed-Attention Guidance (PAG)"
+              "code": "unsupported_modality",
+              "message": "route 'stable_audio_3_small_music' has modality Audio; pag applies only to visual routes"
             }
           ],
           "relations": {
@@ -9226,7 +8974,7 @@
           "version": 1
         },
         {
-          "applicable": false,
+          "applicable": true,
           "class": "diagnostic",
           "feature_id": "trajectory_observer",
           "hook_points": [
@@ -9243,12 +8991,7 @@
           "parameter_schema": {
             "version": 1
           },
-          "reasons": [
-            {
-              "code": "missing_render_plan",
-              "message": "route 'stable_audio_3_small_music' does not register a pre-load RenderPlan"
-            }
-          ],
+          "reasons": [],
           "relations": {
             "after": [
               "low_res_start",
@@ -9300,8 +9043,8 @@
           },
           "reasons": [
             {
-              "code": "missing_expert_switching_support",
-              "message": "route 'stable_audio_3_small_music' does not use dual-expert MoE boundary switching"
+              "code": "unsupported_modality",
+              "message": "route 'stable_audio_3_small_music' has modality Audio; wan_expert_switch applies only to visual routes"
             }
           ],
           "relations": {
@@ -9351,11 +9094,11 @@
       "mac_only": false,
       "memory": {
         "has_memory_behavior": false,
-        "has_memory_contract": false,
+        "has_memory_contract": true,
         "has_memory_fixture": false,
-        "has_render_plan": false,
+        "has_render_plan": true,
         "has_video_plan": false,
-        "render_plan_scope": null,
+        "render_plan_scope": "single_and_multi_pass",
         "request_memory_strategies": [],
         "residency_phases": [
           {
@@ -9650,7 +9393,7 @@
           "version": 1
         },
         {
-          "applicable": true,
+          "applicable": false,
           "class": "equivalent",
           "feature_id": "bounded_attention",
           "hook_points": [
@@ -9673,7 +9416,12 @@
             },
             "version": 1
           },
-          "reasons": [],
+          "reasons": [
+            {
+              "code": "missing_bounded_attention_support",
+              "message": "route 'stable_audio_3_small_music_base' does not declare an AttentionOp-backed denoiser or R3 bounded-attention support"
+            }
+          ],
           "relations": {
             "after": [
               "hires_fix"
@@ -9744,7 +9492,7 @@
           "version": 1
         },
         {
-          "applicable": true,
+          "applicable": false,
           "class": "equivalent",
           "feature_id": "head_chunked_attention",
           "hook_points": [
@@ -9767,7 +9515,12 @@
             },
             "version": 1
           },
-          "reasons": [],
+          "reasons": [
+            {
+              "code": "missing_bounded_attention_support",
+              "message": "route 'stable_audio_3_small_music_base' does not declare an AttentionOp-backed denoiser for head-chunked attention"
+            }
+          ],
           "relations": {
             "after": [
               "hires_fix"
@@ -9819,12 +9572,8 @@
           },
           "reasons": [
             {
-              "code": "missing_render_plan",
-              "message": "route 'stable_audio_3_small_music_base' does not register a pre-load RenderPlan"
-            },
-            {
-              "code": "missing_produced_reference_support",
-              "message": "route 'stable_audio_3_small_music_base' does not accept a ProducedReference pass-1 input"
+              "code": "unsupported_modality",
+              "message": "route 'stable_audio_3_small_music_base' has modality Audio; hires_fix applies only to visual routes"
             }
           ],
           "relations": {
@@ -9874,12 +9623,8 @@
           },
           "reasons": [
             {
-              "code": "missing_render_plan",
-              "message": "route 'stable_audio_3_small_music_base' does not register a pre-load RenderPlan"
-            },
-            {
-              "code": "missing_packed_image_trajectory",
-              "message": "route 'stable_audio_3_small_music_base' does not compile a packed image trajectory"
+              "code": "unsupported_modality",
+              "message": "route 'stable_audio_3_small_music_base' has modality Audio; inert_phase_split applies only to visual routes"
             }
           ],
           "relations": {
@@ -9930,12 +9675,8 @@
           },
           "reasons": [
             {
-              "code": "missing_render_plan",
-              "message": "route 'stable_audio_3_small_music_base' does not register a pre-load RenderPlan"
-            },
-            {
-              "code": "missing_multiphase_denoise_support",
-              "message": "route 'stable_audio_3_small_music_base' does not support multi-phase denoise (phases)"
+              "code": "unsupported_modality",
+              "message": "route 'stable_audio_3_small_music_base' has modality Audio; krea_multiphase applies only to visual routes"
             }
           ],
           "relations": {
@@ -10000,22 +9741,6 @@
             {
               "code": "unsupported_modality",
               "message": "route 'stable_audio_3_small_music_base' has modality Audio; low_res_start applies only to image trajectories"
-            },
-            {
-              "code": "missing_render_plan",
-              "message": "route 'stable_audio_3_small_music_base' does not register a pre-load RenderPlan"
-            },
-            {
-              "code": "missing_packed_image_trajectory",
-              "message": "route 'stable_audio_3_small_music_base' does not compile a pass-0 packed image trajectory"
-            },
-            {
-              "code": "missing_spatial_unpack_repack",
-              "message": "route 'stable_audio_3_small_music_base' does not declare a 2x2-packed spatial latent space supporting unpack/repack"
-            },
-            {
-              "code": "missing_clean_estimate_renoise_transition",
-              "message": "route 'stable_audio_3_small_music_base' does not support clean-estimate spatial resize and re-noise phase transitions"
             }
           ],
           "relations": {
@@ -10074,8 +9799,8 @@
           },
           "reasons": [
             {
-              "code": "missing_pag_capability",
-              "message": "route 'stable_audio_3_small_music_base' does not advertise Perturbed-Attention Guidance (PAG)"
+              "code": "unsupported_modality",
+              "message": "route 'stable_audio_3_small_music_base' has modality Audio; pag applies only to visual routes"
             }
           ],
           "relations": {
@@ -10095,7 +9820,7 @@
           "version": 1
         },
         {
-          "applicable": false,
+          "applicable": true,
           "class": "diagnostic",
           "feature_id": "trajectory_observer",
           "hook_points": [
@@ -10112,12 +9837,7 @@
           "parameter_schema": {
             "version": 1
           },
-          "reasons": [
-            {
-              "code": "missing_render_plan",
-              "message": "route 'stable_audio_3_small_music_base' does not register a pre-load RenderPlan"
-            }
-          ],
+          "reasons": [],
           "relations": {
             "after": [
               "low_res_start",
@@ -10169,8 +9889,8 @@
           },
           "reasons": [
             {
-              "code": "missing_expert_switching_support",
-              "message": "route 'stable_audio_3_small_music_base' does not use dual-expert MoE boundary switching"
+              "code": "unsupported_modality",
+              "message": "route 'stable_audio_3_small_music_base' has modality Audio; wan_expert_switch applies only to visual routes"
             }
           ],
           "relations": {
@@ -10220,11 +9940,11 @@
       "mac_only": false,
       "memory": {
         "has_memory_behavior": false,
-        "has_memory_contract": false,
+        "has_memory_contract": true,
         "has_memory_fixture": false,
-        "has_render_plan": false,
+        "has_render_plan": true,
         "has_video_plan": false,
-        "render_plan_scope": null,
+        "render_plan_scope": "single_and_multi_pass",
         "request_memory_strategies": [],
         "residency_phases": [
           {
@@ -10519,7 +10239,7 @@
           "version": 1
         },
         {
-          "applicable": true,
+          "applicable": false,
           "class": "equivalent",
           "feature_id": "bounded_attention",
           "hook_points": [
@@ -10542,7 +10262,12 @@
             },
             "version": 1
           },
-          "reasons": [],
+          "reasons": [
+            {
+              "code": "missing_bounded_attention_support",
+              "message": "route 'stable_audio_3_small_sfx' does not declare an AttentionOp-backed denoiser or R3 bounded-attention support"
+            }
+          ],
           "relations": {
             "after": [
               "hires_fix"
@@ -10613,7 +10338,7 @@
           "version": 1
         },
         {
-          "applicable": true,
+          "applicable": false,
           "class": "equivalent",
           "feature_id": "head_chunked_attention",
           "hook_points": [
@@ -10636,7 +10361,12 @@
             },
             "version": 1
           },
-          "reasons": [],
+          "reasons": [
+            {
+              "code": "missing_bounded_attention_support",
+              "message": "route 'stable_audio_3_small_sfx' does not declare an AttentionOp-backed denoiser for head-chunked attention"
+            }
+          ],
           "relations": {
             "after": [
               "hires_fix"
@@ -10688,12 +10418,8 @@
           },
           "reasons": [
             {
-              "code": "missing_render_plan",
-              "message": "route 'stable_audio_3_small_sfx' does not register a pre-load RenderPlan"
-            },
-            {
-              "code": "missing_produced_reference_support",
-              "message": "route 'stable_audio_3_small_sfx' does not accept a ProducedReference pass-1 input"
+              "code": "unsupported_modality",
+              "message": "route 'stable_audio_3_small_sfx' has modality Audio; hires_fix applies only to visual routes"
             }
           ],
           "relations": {
@@ -10743,12 +10469,8 @@
           },
           "reasons": [
             {
-              "code": "missing_render_plan",
-              "message": "route 'stable_audio_3_small_sfx' does not register a pre-load RenderPlan"
-            },
-            {
-              "code": "missing_packed_image_trajectory",
-              "message": "route 'stable_audio_3_small_sfx' does not compile a packed image trajectory"
+              "code": "unsupported_modality",
+              "message": "route 'stable_audio_3_small_sfx' has modality Audio; inert_phase_split applies only to visual routes"
             }
           ],
           "relations": {
@@ -10799,12 +10521,8 @@
           },
           "reasons": [
             {
-              "code": "missing_render_plan",
-              "message": "route 'stable_audio_3_small_sfx' does not register a pre-load RenderPlan"
-            },
-            {
-              "code": "missing_multiphase_denoise_support",
-              "message": "route 'stable_audio_3_small_sfx' does not support multi-phase denoise (phases)"
+              "code": "unsupported_modality",
+              "message": "route 'stable_audio_3_small_sfx' has modality Audio; krea_multiphase applies only to visual routes"
             }
           ],
           "relations": {
@@ -10869,22 +10587,6 @@
             {
               "code": "unsupported_modality",
               "message": "route 'stable_audio_3_small_sfx' has modality Audio; low_res_start applies only to image trajectories"
-            },
-            {
-              "code": "missing_render_plan",
-              "message": "route 'stable_audio_3_small_sfx' does not register a pre-load RenderPlan"
-            },
-            {
-              "code": "missing_packed_image_trajectory",
-              "message": "route 'stable_audio_3_small_sfx' does not compile a pass-0 packed image trajectory"
-            },
-            {
-              "code": "missing_spatial_unpack_repack",
-              "message": "route 'stable_audio_3_small_sfx' does not declare a 2x2-packed spatial latent space supporting unpack/repack"
-            },
-            {
-              "code": "missing_clean_estimate_renoise_transition",
-              "message": "route 'stable_audio_3_small_sfx' does not support clean-estimate spatial resize and re-noise phase transitions"
             }
           ],
           "relations": {
@@ -10943,8 +10645,8 @@
           },
           "reasons": [
             {
-              "code": "missing_pag_capability",
-              "message": "route 'stable_audio_3_small_sfx' does not advertise Perturbed-Attention Guidance (PAG)"
+              "code": "unsupported_modality",
+              "message": "route 'stable_audio_3_small_sfx' has modality Audio; pag applies only to visual routes"
             }
           ],
           "relations": {
@@ -10964,7 +10666,7 @@
           "version": 1
         },
         {
-          "applicable": false,
+          "applicable": true,
           "class": "diagnostic",
           "feature_id": "trajectory_observer",
           "hook_points": [
@@ -10981,12 +10683,7 @@
           "parameter_schema": {
             "version": 1
           },
-          "reasons": [
-            {
-              "code": "missing_render_plan",
-              "message": "route 'stable_audio_3_small_sfx' does not register a pre-load RenderPlan"
-            }
-          ],
+          "reasons": [],
           "relations": {
             "after": [
               "low_res_start",
@@ -11038,8 +10735,8 @@
           },
           "reasons": [
             {
-              "code": "missing_expert_switching_support",
-              "message": "route 'stable_audio_3_small_sfx' does not use dual-expert MoE boundary switching"
+              "code": "unsupported_modality",
+              "message": "route 'stable_audio_3_small_sfx' has modality Audio; wan_expert_switch applies only to visual routes"
             }
           ],
           "relations": {
@@ -11089,11 +10786,11 @@
       "mac_only": false,
       "memory": {
         "has_memory_behavior": false,
-        "has_memory_contract": false,
+        "has_memory_contract": true,
         "has_memory_fixture": false,
-        "has_render_plan": false,
+        "has_render_plan": true,
         "has_video_plan": false,
-        "render_plan_scope": null,
+        "render_plan_scope": "single_and_multi_pass",
         "request_memory_strategies": [],
         "residency_phases": [
           {
@@ -11388,7 +11085,7 @@
           "version": 1
         },
         {
-          "applicable": true,
+          "applicable": false,
           "class": "equivalent",
           "feature_id": "bounded_attention",
           "hook_points": [
@@ -11411,7 +11108,12 @@
             },
             "version": 1
           },
-          "reasons": [],
+          "reasons": [
+            {
+              "code": "missing_bounded_attention_support",
+              "message": "route 'stable_audio_3_small_sfx_base' does not declare an AttentionOp-backed denoiser or R3 bounded-attention support"
+            }
+          ],
           "relations": {
             "after": [
               "hires_fix"
@@ -11482,7 +11184,7 @@
           "version": 1
         },
         {
-          "applicable": true,
+          "applicable": false,
           "class": "equivalent",
           "feature_id": "head_chunked_attention",
           "hook_points": [
@@ -11505,7 +11207,12 @@
             },
             "version": 1
           },
-          "reasons": [],
+          "reasons": [
+            {
+              "code": "missing_bounded_attention_support",
+              "message": "route 'stable_audio_3_small_sfx_base' does not declare an AttentionOp-backed denoiser for head-chunked attention"
+            }
+          ],
           "relations": {
             "after": [
               "hires_fix"
@@ -11557,12 +11264,8 @@
           },
           "reasons": [
             {
-              "code": "missing_render_plan",
-              "message": "route 'stable_audio_3_small_sfx_base' does not register a pre-load RenderPlan"
-            },
-            {
-              "code": "missing_produced_reference_support",
-              "message": "route 'stable_audio_3_small_sfx_base' does not accept a ProducedReference pass-1 input"
+              "code": "unsupported_modality",
+              "message": "route 'stable_audio_3_small_sfx_base' has modality Audio; hires_fix applies only to visual routes"
             }
           ],
           "relations": {
@@ -11612,12 +11315,8 @@
           },
           "reasons": [
             {
-              "code": "missing_render_plan",
-              "message": "route 'stable_audio_3_small_sfx_base' does not register a pre-load RenderPlan"
-            },
-            {
-              "code": "missing_packed_image_trajectory",
-              "message": "route 'stable_audio_3_small_sfx_base' does not compile a packed image trajectory"
+              "code": "unsupported_modality",
+              "message": "route 'stable_audio_3_small_sfx_base' has modality Audio; inert_phase_split applies only to visual routes"
             }
           ],
           "relations": {
@@ -11668,12 +11367,8 @@
           },
           "reasons": [
             {
-              "code": "missing_render_plan",
-              "message": "route 'stable_audio_3_small_sfx_base' does not register a pre-load RenderPlan"
-            },
-            {
-              "code": "missing_multiphase_denoise_support",
-              "message": "route 'stable_audio_3_small_sfx_base' does not support multi-phase denoise (phases)"
+              "code": "unsupported_modality",
+              "message": "route 'stable_audio_3_small_sfx_base' has modality Audio; krea_multiphase applies only to visual routes"
             }
           ],
           "relations": {
@@ -11738,22 +11433,6 @@
             {
               "code": "unsupported_modality",
               "message": "route 'stable_audio_3_small_sfx_base' has modality Audio; low_res_start applies only to image trajectories"
-            },
-            {
-              "code": "missing_render_plan",
-              "message": "route 'stable_audio_3_small_sfx_base' does not register a pre-load RenderPlan"
-            },
-            {
-              "code": "missing_packed_image_trajectory",
-              "message": "route 'stable_audio_3_small_sfx_base' does not compile a pass-0 packed image trajectory"
-            },
-            {
-              "code": "missing_spatial_unpack_repack",
-              "message": "route 'stable_audio_3_small_sfx_base' does not declare a 2x2-packed spatial latent space supporting unpack/repack"
-            },
-            {
-              "code": "missing_clean_estimate_renoise_transition",
-              "message": "route 'stable_audio_3_small_sfx_base' does not support clean-estimate spatial resize and re-noise phase transitions"
             }
           ],
           "relations": {
@@ -11812,8 +11491,8 @@
           },
           "reasons": [
             {
-              "code": "missing_pag_capability",
-              "message": "route 'stable_audio_3_small_sfx_base' does not advertise Perturbed-Attention Guidance (PAG)"
+              "code": "unsupported_modality",
+              "message": "route 'stable_audio_3_small_sfx_base' has modality Audio; pag applies only to visual routes"
             }
           ],
           "relations": {
@@ -11833,7 +11512,7 @@
           "version": 1
         },
         {
-          "applicable": false,
+          "applicable": true,
           "class": "diagnostic",
           "feature_id": "trajectory_observer",
           "hook_points": [
@@ -11850,12 +11529,7 @@
           "parameter_schema": {
             "version": 1
           },
-          "reasons": [
-            {
-              "code": "missing_render_plan",
-              "message": "route 'stable_audio_3_small_sfx_base' does not register a pre-load RenderPlan"
-            }
-          ],
+          "reasons": [],
           "relations": {
             "after": [
               "low_res_start",
@@ -11907,8 +11581,8 @@
           },
           "reasons": [
             {
-              "code": "missing_expert_switching_support",
-              "message": "route 'stable_audio_3_small_sfx_base' does not use dual-expert MoE boundary switching"
+              "code": "unsupported_modality",
+              "message": "route 'stable_audio_3_small_sfx_base' has modality Audio; wan_expert_switch applies only to visual routes"
             }
           ],
           "relations": {
@@ -11958,11 +11632,11 @@
       "mac_only": false,
       "memory": {
         "has_memory_behavior": false,
-        "has_memory_contract": false,
+        "has_memory_contract": true,
         "has_memory_fixture": false,
-        "has_render_plan": false,
+        "has_render_plan": true,
         "has_video_plan": false,
-        "render_plan_scope": null,
+        "render_plan_scope": "single_and_multi_pass",
         "request_memory_strategies": [],
         "residency_phases": [
           {
@@ -12410,12 +12084,8 @@
           },
           "reasons": [
             {
-              "code": "missing_render_plan",
-              "message": "route 'yue2' does not register a pre-load RenderPlan"
-            },
-            {
-              "code": "missing_produced_reference_support",
-              "message": "route 'yue2' does not accept a ProducedReference pass-1 input"
+              "code": "unsupported_modality",
+              "message": "route 'yue2' has modality Audio; hires_fix applies only to visual routes"
             }
           ],
           "relations": {
@@ -12463,12 +12133,8 @@
           },
           "reasons": [
             {
-              "code": "missing_render_plan",
-              "message": "route 'yue2' does not register a pre-load RenderPlan"
-            },
-            {
-              "code": "missing_packed_image_trajectory",
-              "message": "route 'yue2' does not compile a packed image trajectory"
+              "code": "unsupported_modality",
+              "message": "route 'yue2' has modality Audio; inert_phase_split applies only to visual routes"
             }
           ],
           "relations": {
@@ -12519,12 +12185,8 @@
           },
           "reasons": [
             {
-              "code": "missing_render_plan",
-              "message": "route 'yue2' does not register a pre-load RenderPlan"
-            },
-            {
-              "code": "missing_multiphase_denoise_support",
-              "message": "route 'yue2' does not support multi-phase denoise (phases)"
+              "code": "unsupported_modality",
+              "message": "route 'yue2' has modality Audio; krea_multiphase applies only to visual routes"
             }
           ],
           "relations": {
@@ -12587,22 +12249,6 @@
             {
               "code": "unsupported_modality",
               "message": "route 'yue2' has modality Audio; low_res_start applies only to image trajectories"
-            },
-            {
-              "code": "missing_render_plan",
-              "message": "route 'yue2' does not register a pre-load RenderPlan"
-            },
-            {
-              "code": "missing_packed_image_trajectory",
-              "message": "route 'yue2' does not compile a pass-0 packed image trajectory"
-            },
-            {
-              "code": "missing_spatial_unpack_repack",
-              "message": "route 'yue2' does not declare a 2x2-packed spatial latent space supporting unpack/repack"
-            },
-            {
-              "code": "missing_clean_estimate_renoise_transition",
-              "message": "route 'yue2' does not support clean-estimate spatial resize and re-noise phase transitions"
             }
           ],
           "relations": {
@@ -12661,8 +12307,8 @@
           },
           "reasons": [
             {
-              "code": "missing_pag_capability",
-              "message": "route 'yue2' does not advertise Perturbed-Attention Guidance (PAG)"
+              "code": "unsupported_modality",
+              "message": "route 'yue2' has modality Audio; pag applies only to visual routes"
             }
           ],
           "relations": {
@@ -12754,8 +12400,8 @@
           },
           "reasons": [
             {
-              "code": "missing_expert_switching_support",
-              "message": "route 'yue2' does not use dual-expert MoE boundary switching"
+              "code": "unsupported_modality",
+              "message": "route 'yue2' has modality Audio; wan_expert_switch applies only to visual routes"
             }
           ],
           "relations": {
@@ -12799,8 +12445,8 @@
       "mac_only": false,
       "memory": {
         "has_memory_behavior": false,
-        "has_memory_contract": false,
-        "has_memory_fixture": false,
+        "has_memory_contract": true,
+        "has_memory_fixture": true,
         "has_render_plan": false,
         "has_video_plan": false,
         "render_plan_scope": null,
@@ -13255,12 +12901,8 @@
           },
           "reasons": [
             {
-              "code": "missing_render_plan",
-              "message": "route 'yue_en_cot' does not register a pre-load RenderPlan"
-            },
-            {
-              "code": "missing_produced_reference_support",
-              "message": "route 'yue_en_cot' does not accept a ProducedReference pass-1 input"
+              "code": "unsupported_modality",
+              "message": "route 'yue_en_cot' has modality Audio; hires_fix applies only to visual routes"
             }
           ],
           "relations": {
@@ -13308,12 +12950,8 @@
           },
           "reasons": [
             {
-              "code": "missing_render_plan",
-              "message": "route 'yue_en_cot' does not register a pre-load RenderPlan"
-            },
-            {
-              "code": "missing_packed_image_trajectory",
-              "message": "route 'yue_en_cot' does not compile a packed image trajectory"
+              "code": "unsupported_modality",
+              "message": "route 'yue_en_cot' has modality Audio; inert_phase_split applies only to visual routes"
             }
           ],
           "relations": {
@@ -13364,12 +13002,8 @@
           },
           "reasons": [
             {
-              "code": "missing_render_plan",
-              "message": "route 'yue_en_cot' does not register a pre-load RenderPlan"
-            },
-            {
-              "code": "missing_multiphase_denoise_support",
-              "message": "route 'yue_en_cot' does not support multi-phase denoise (phases)"
+              "code": "unsupported_modality",
+              "message": "route 'yue_en_cot' has modality Audio; krea_multiphase applies only to visual routes"
             }
           ],
           "relations": {
@@ -13432,22 +13066,6 @@
             {
               "code": "unsupported_modality",
               "message": "route 'yue_en_cot' has modality Audio; low_res_start applies only to image trajectories"
-            },
-            {
-              "code": "missing_render_plan",
-              "message": "route 'yue_en_cot' does not register a pre-load RenderPlan"
-            },
-            {
-              "code": "missing_packed_image_trajectory",
-              "message": "route 'yue_en_cot' does not compile a pass-0 packed image trajectory"
-            },
-            {
-              "code": "missing_spatial_unpack_repack",
-              "message": "route 'yue_en_cot' does not declare a 2x2-packed spatial latent space supporting unpack/repack"
-            },
-            {
-              "code": "missing_clean_estimate_renoise_transition",
-              "message": "route 'yue_en_cot' does not support clean-estimate spatial resize and re-noise phase transitions"
             }
           ],
           "relations": {
@@ -13506,8 +13124,8 @@
           },
           "reasons": [
             {
-              "code": "missing_pag_capability",
-              "message": "route 'yue_en_cot' does not advertise Perturbed-Attention Guidance (PAG)"
+              "code": "unsupported_modality",
+              "message": "route 'yue_en_cot' has modality Audio; pag applies only to visual routes"
             }
           ],
           "relations": {
@@ -13599,8 +13217,8 @@
           },
           "reasons": [
             {
-              "code": "missing_expert_switching_support",
-              "message": "route 'yue_en_cot' does not use dual-expert MoE boundary switching"
+              "code": "unsupported_modality",
+              "message": "route 'yue_en_cot' has modality Audio; wan_expert_switch applies only to visual routes"
             }
           ],
           "relations": {
@@ -13644,7 +13262,7 @@
       "mac_only": false,
       "memory": {
         "has_memory_behavior": false,
-        "has_memory_contract": false,
+        "has_memory_contract": true,
         "has_memory_fixture": false,
         "has_render_plan": false,
         "has_video_plan": false,
@@ -14105,12 +13723,8 @@
           },
           "reasons": [
             {
-              "code": "missing_render_plan",
-              "message": "route 'yue_en_icl' does not register a pre-load RenderPlan"
-            },
-            {
-              "code": "missing_produced_reference_support",
-              "message": "route 'yue_en_icl' does not accept a ProducedReference pass-1 input"
+              "code": "unsupported_modality",
+              "message": "route 'yue_en_icl' has modality Audio; hires_fix applies only to visual routes"
             }
           ],
           "relations": {
@@ -14158,12 +13772,8 @@
           },
           "reasons": [
             {
-              "code": "missing_render_plan",
-              "message": "route 'yue_en_icl' does not register a pre-load RenderPlan"
-            },
-            {
-              "code": "missing_packed_image_trajectory",
-              "message": "route 'yue_en_icl' does not compile a packed image trajectory"
+              "code": "unsupported_modality",
+              "message": "route 'yue_en_icl' has modality Audio; inert_phase_split applies only to visual routes"
             }
           ],
           "relations": {
@@ -14214,12 +13824,8 @@
           },
           "reasons": [
             {
-              "code": "missing_render_plan",
-              "message": "route 'yue_en_icl' does not register a pre-load RenderPlan"
-            },
-            {
-              "code": "missing_multiphase_denoise_support",
-              "message": "route 'yue_en_icl' does not support multi-phase denoise (phases)"
+              "code": "unsupported_modality",
+              "message": "route 'yue_en_icl' has modality Audio; krea_multiphase applies only to visual routes"
             }
           ],
           "relations": {
@@ -14282,22 +13888,6 @@
             {
               "code": "unsupported_modality",
               "message": "route 'yue_en_icl' has modality Audio; low_res_start applies only to image trajectories"
-            },
-            {
-              "code": "missing_render_plan",
-              "message": "route 'yue_en_icl' does not register a pre-load RenderPlan"
-            },
-            {
-              "code": "missing_packed_image_trajectory",
-              "message": "route 'yue_en_icl' does not compile a pass-0 packed image trajectory"
-            },
-            {
-              "code": "missing_spatial_unpack_repack",
-              "message": "route 'yue_en_icl' does not declare a 2x2-packed spatial latent space supporting unpack/repack"
-            },
-            {
-              "code": "missing_clean_estimate_renoise_transition",
-              "message": "route 'yue_en_icl' does not support clean-estimate spatial resize and re-noise phase transitions"
             }
           ],
           "relations": {
@@ -14356,8 +13946,8 @@
           },
           "reasons": [
             {
-              "code": "missing_pag_capability",
-              "message": "route 'yue_en_icl' does not advertise Perturbed-Attention Guidance (PAG)"
+              "code": "unsupported_modality",
+              "message": "route 'yue_en_icl' has modality Audio; pag applies only to visual routes"
             }
           ],
           "relations": {
@@ -14449,8 +14039,8 @@
           },
           "reasons": [
             {
-              "code": "missing_expert_switching_support",
-              "message": "route 'yue_en_icl' does not use dual-expert MoE boundary switching"
+              "code": "unsupported_modality",
+              "message": "route 'yue_en_icl' has modality Audio; wan_expert_switch applies only to visual routes"
             }
           ],
           "relations": {
@@ -14494,7 +14084,7 @@
       "mac_only": false,
       "memory": {
         "has_memory_behavior": false,
-        "has_memory_contract": false,
+        "has_memory_contract": true,
         "has_memory_fixture": false,
         "has_render_plan": false,
         "has_video_plan": false,
@@ -14958,12 +14548,8 @@
           },
           "reasons": [
             {
-              "code": "missing_render_plan",
-              "message": "route 'yue_jp_kr_cot' does not register a pre-load RenderPlan"
-            },
-            {
-              "code": "missing_produced_reference_support",
-              "message": "route 'yue_jp_kr_cot' does not accept a ProducedReference pass-1 input"
+              "code": "unsupported_modality",
+              "message": "route 'yue_jp_kr_cot' has modality Audio; hires_fix applies only to visual routes"
             }
           ],
           "relations": {
@@ -15011,12 +14597,8 @@
           },
           "reasons": [
             {
-              "code": "missing_render_plan",
-              "message": "route 'yue_jp_kr_cot' does not register a pre-load RenderPlan"
-            },
-            {
-              "code": "missing_packed_image_trajectory",
-              "message": "route 'yue_jp_kr_cot' does not compile a packed image trajectory"
+              "code": "unsupported_modality",
+              "message": "route 'yue_jp_kr_cot' has modality Audio; inert_phase_split applies only to visual routes"
             }
           ],
           "relations": {
@@ -15067,12 +14649,8 @@
           },
           "reasons": [
             {
-              "code": "missing_render_plan",
-              "message": "route 'yue_jp_kr_cot' does not register a pre-load RenderPlan"
-            },
-            {
-              "code": "missing_multiphase_denoise_support",
-              "message": "route 'yue_jp_kr_cot' does not support multi-phase denoise (phases)"
+              "code": "unsupported_modality",
+              "message": "route 'yue_jp_kr_cot' has modality Audio; krea_multiphase applies only to visual routes"
             }
           ],
           "relations": {
@@ -15135,22 +14713,6 @@
             {
               "code": "unsupported_modality",
               "message": "route 'yue_jp_kr_cot' has modality Audio; low_res_start applies only to image trajectories"
-            },
-            {
-              "code": "missing_render_plan",
-              "message": "route 'yue_jp_kr_cot' does not register a pre-load RenderPlan"
-            },
-            {
-              "code": "missing_packed_image_trajectory",
-              "message": "route 'yue_jp_kr_cot' does not compile a pass-0 packed image trajectory"
-            },
-            {
-              "code": "missing_spatial_unpack_repack",
-              "message": "route 'yue_jp_kr_cot' does not declare a 2x2-packed spatial latent space supporting unpack/repack"
-            },
-            {
-              "code": "missing_clean_estimate_renoise_transition",
-              "message": "route 'yue_jp_kr_cot' does not support clean-estimate spatial resize and re-noise phase transitions"
             }
           ],
           "relations": {
@@ -15209,8 +14771,8 @@
           },
           "reasons": [
             {
-              "code": "missing_pag_capability",
-              "message": "route 'yue_jp_kr_cot' does not advertise Perturbed-Attention Guidance (PAG)"
+              "code": "unsupported_modality",
+              "message": "route 'yue_jp_kr_cot' has modality Audio; pag applies only to visual routes"
             }
           ],
           "relations": {
@@ -15302,8 +14864,8 @@
           },
           "reasons": [
             {
-              "code": "missing_expert_switching_support",
-              "message": "route 'yue_jp_kr_cot' does not use dual-expert MoE boundary switching"
+              "code": "unsupported_modality",
+              "message": "route 'yue_jp_kr_cot' has modality Audio; wan_expert_switch applies only to visual routes"
             }
           ],
           "relations": {
@@ -15347,7 +14909,7 @@
       "mac_only": false,
       "memory": {
         "has_memory_behavior": false,
-        "has_memory_contract": false,
+        "has_memory_contract": true,
         "has_memory_fixture": false,
         "has_render_plan": false,
         "has_video_plan": false,
@@ -15809,12 +15371,8 @@
           },
           "reasons": [
             {
-              "code": "missing_render_plan",
-              "message": "route 'yue_jp_kr_icl' does not register a pre-load RenderPlan"
-            },
-            {
-              "code": "missing_produced_reference_support",
-              "message": "route 'yue_jp_kr_icl' does not accept a ProducedReference pass-1 input"
+              "code": "unsupported_modality",
+              "message": "route 'yue_jp_kr_icl' has modality Audio; hires_fix applies only to visual routes"
             }
           ],
           "relations": {
@@ -15862,12 +15420,8 @@
           },
           "reasons": [
             {
-              "code": "missing_render_plan",
-              "message": "route 'yue_jp_kr_icl' does not register a pre-load RenderPlan"
-            },
-            {
-              "code": "missing_packed_image_trajectory",
-              "message": "route 'yue_jp_kr_icl' does not compile a packed image trajectory"
+              "code": "unsupported_modality",
+              "message": "route 'yue_jp_kr_icl' has modality Audio; inert_phase_split applies only to visual routes"
             }
           ],
           "relations": {
@@ -15918,12 +15472,8 @@
           },
           "reasons": [
             {
-              "code": "missing_render_plan",
-              "message": "route 'yue_jp_kr_icl' does not register a pre-load RenderPlan"
-            },
-            {
-              "code": "missing_multiphase_denoise_support",
-              "message": "route 'yue_jp_kr_icl' does not support multi-phase denoise (phases)"
+              "code": "unsupported_modality",
+              "message": "route 'yue_jp_kr_icl' has modality Audio; krea_multiphase applies only to visual routes"
             }
           ],
           "relations": {
@@ -15986,22 +15536,6 @@
             {
               "code": "unsupported_modality",
               "message": "route 'yue_jp_kr_icl' has modality Audio; low_res_start applies only to image trajectories"
-            },
-            {
-              "code": "missing_render_plan",
-              "message": "route 'yue_jp_kr_icl' does not register a pre-load RenderPlan"
-            },
-            {
-              "code": "missing_packed_image_trajectory",
-              "message": "route 'yue_jp_kr_icl' does not compile a pass-0 packed image trajectory"
-            },
-            {
-              "code": "missing_spatial_unpack_repack",
-              "message": "route 'yue_jp_kr_icl' does not declare a 2x2-packed spatial latent space supporting unpack/repack"
-            },
-            {
-              "code": "missing_clean_estimate_renoise_transition",
-              "message": "route 'yue_jp_kr_icl' does not support clean-estimate spatial resize and re-noise phase transitions"
             }
           ],
           "relations": {
@@ -16060,8 +15594,8 @@
           },
           "reasons": [
             {
-              "code": "missing_pag_capability",
-              "message": "route 'yue_jp_kr_icl' does not advertise Perturbed-Attention Guidance (PAG)"
+              "code": "unsupported_modality",
+              "message": "route 'yue_jp_kr_icl' has modality Audio; pag applies only to visual routes"
             }
           ],
           "relations": {
@@ -16153,8 +15687,8 @@
           },
           "reasons": [
             {
-              "code": "missing_expert_switching_support",
-              "message": "route 'yue_jp_kr_icl' does not use dual-expert MoE boundary switching"
+              "code": "unsupported_modality",
+              "message": "route 'yue_jp_kr_icl' has modality Audio; wan_expert_switch applies only to visual routes"
             }
           ],
           "relations": {
@@ -16198,7 +15732,7 @@
       "mac_only": false,
       "memory": {
         "has_memory_behavior": false,
-        "has_memory_contract": false,
+        "has_memory_contract": true,
         "has_memory_fixture": false,
         "has_render_plan": false,
         "has_video_plan": false,
@@ -16661,12 +16195,8 @@
           },
           "reasons": [
             {
-              "code": "missing_render_plan",
-              "message": "route 'yue_zh_cot' does not register a pre-load RenderPlan"
-            },
-            {
-              "code": "missing_produced_reference_support",
-              "message": "route 'yue_zh_cot' does not accept a ProducedReference pass-1 input"
+              "code": "unsupported_modality",
+              "message": "route 'yue_zh_cot' has modality Audio; hires_fix applies only to visual routes"
             }
           ],
           "relations": {
@@ -16714,12 +16244,8 @@
           },
           "reasons": [
             {
-              "code": "missing_render_plan",
-              "message": "route 'yue_zh_cot' does not register a pre-load RenderPlan"
-            },
-            {
-              "code": "missing_packed_image_trajectory",
-              "message": "route 'yue_zh_cot' does not compile a packed image trajectory"
+              "code": "unsupported_modality",
+              "message": "route 'yue_zh_cot' has modality Audio; inert_phase_split applies only to visual routes"
             }
           ],
           "relations": {
@@ -16770,12 +16296,8 @@
           },
           "reasons": [
             {
-              "code": "missing_render_plan",
-              "message": "route 'yue_zh_cot' does not register a pre-load RenderPlan"
-            },
-            {
-              "code": "missing_multiphase_denoise_support",
-              "message": "route 'yue_zh_cot' does not support multi-phase denoise (phases)"
+              "code": "unsupported_modality",
+              "message": "route 'yue_zh_cot' has modality Audio; krea_multiphase applies only to visual routes"
             }
           ],
           "relations": {
@@ -16838,22 +16360,6 @@
             {
               "code": "unsupported_modality",
               "message": "route 'yue_zh_cot' has modality Audio; low_res_start applies only to image trajectories"
-            },
-            {
-              "code": "missing_render_plan",
-              "message": "route 'yue_zh_cot' does not register a pre-load RenderPlan"
-            },
-            {
-              "code": "missing_packed_image_trajectory",
-              "message": "route 'yue_zh_cot' does not compile a pass-0 packed image trajectory"
-            },
-            {
-              "code": "missing_spatial_unpack_repack",
-              "message": "route 'yue_zh_cot' does not declare a 2x2-packed spatial latent space supporting unpack/repack"
-            },
-            {
-              "code": "missing_clean_estimate_renoise_transition",
-              "message": "route 'yue_zh_cot' does not support clean-estimate spatial resize and re-noise phase transitions"
             }
           ],
           "relations": {
@@ -16912,8 +16418,8 @@
           },
           "reasons": [
             {
-              "code": "missing_pag_capability",
-              "message": "route 'yue_zh_cot' does not advertise Perturbed-Attention Guidance (PAG)"
+              "code": "unsupported_modality",
+              "message": "route 'yue_zh_cot' has modality Audio; pag applies only to visual routes"
             }
           ],
           "relations": {
@@ -17005,8 +16511,8 @@
           },
           "reasons": [
             {
-              "code": "missing_expert_switching_support",
-              "message": "route 'yue_zh_cot' does not use dual-expert MoE boundary switching"
+              "code": "unsupported_modality",
+              "message": "route 'yue_zh_cot' has modality Audio; wan_expert_switch applies only to visual routes"
             }
           ],
           "relations": {
@@ -17050,7 +16556,7 @@
       "mac_only": false,
       "memory": {
         "has_memory_behavior": false,
-        "has_memory_contract": false,
+        "has_memory_contract": true,
         "has_memory_fixture": false,
         "has_render_plan": false,
         "has_video_plan": false,
@@ -17511,12 +17017,8 @@
           },
           "reasons": [
             {
-              "code": "missing_render_plan",
-              "message": "route 'yue_zh_icl' does not register a pre-load RenderPlan"
-            },
-            {
-              "code": "missing_produced_reference_support",
-              "message": "route 'yue_zh_icl' does not accept a ProducedReference pass-1 input"
+              "code": "unsupported_modality",
+              "message": "route 'yue_zh_icl' has modality Audio; hires_fix applies only to visual routes"
             }
           ],
           "relations": {
@@ -17564,12 +17066,8 @@
           },
           "reasons": [
             {
-              "code": "missing_render_plan",
-              "message": "route 'yue_zh_icl' does not register a pre-load RenderPlan"
-            },
-            {
-              "code": "missing_packed_image_trajectory",
-              "message": "route 'yue_zh_icl' does not compile a packed image trajectory"
+              "code": "unsupported_modality",
+              "message": "route 'yue_zh_icl' has modality Audio; inert_phase_split applies only to visual routes"
             }
           ],
           "relations": {
@@ -17620,12 +17118,8 @@
           },
           "reasons": [
             {
-              "code": "missing_render_plan",
-              "message": "route 'yue_zh_icl' does not register a pre-load RenderPlan"
-            },
-            {
-              "code": "missing_multiphase_denoise_support",
-              "message": "route 'yue_zh_icl' does not support multi-phase denoise (phases)"
+              "code": "unsupported_modality",
+              "message": "route 'yue_zh_icl' has modality Audio; krea_multiphase applies only to visual routes"
             }
           ],
           "relations": {
@@ -17688,22 +17182,6 @@
             {
               "code": "unsupported_modality",
               "message": "route 'yue_zh_icl' has modality Audio; low_res_start applies only to image trajectories"
-            },
-            {
-              "code": "missing_render_plan",
-              "message": "route 'yue_zh_icl' does not register a pre-load RenderPlan"
-            },
-            {
-              "code": "missing_packed_image_trajectory",
-              "message": "route 'yue_zh_icl' does not compile a pass-0 packed image trajectory"
-            },
-            {
-              "code": "missing_spatial_unpack_repack",
-              "message": "route 'yue_zh_icl' does not declare a 2x2-packed spatial latent space supporting unpack/repack"
-            },
-            {
-              "code": "missing_clean_estimate_renoise_transition",
-              "message": "route 'yue_zh_icl' does not support clean-estimate spatial resize and re-noise phase transitions"
             }
           ],
           "relations": {
@@ -17762,8 +17240,8 @@
           },
           "reasons": [
             {
-              "code": "missing_pag_capability",
-              "message": "route 'yue_zh_icl' does not advertise Perturbed-Attention Guidance (PAG)"
+              "code": "unsupported_modality",
+              "message": "route 'yue_zh_icl' has modality Audio; pag applies only to visual routes"
             }
           ],
           "relations": {
@@ -17855,8 +17333,8 @@
           },
           "reasons": [
             {
-              "code": "missing_expert_switching_support",
-              "message": "route 'yue_zh_icl' does not use dual-expert MoE boundary switching"
+              "code": "unsupported_modality",
+              "message": "route 'yue_zh_icl' has modality Audio; wan_expert_switch applies only to visual routes"
             }
           ],
           "relations": {
@@ -17900,7 +17378,7 @@
       "mac_only": false,
       "memory": {
         "has_memory_behavior": false,
-        "has_memory_contract": false,
+        "has_memory_contract": true,
         "has_memory_fixture": false,
         "has_render_plan": false,
         "has_video_plan": false,
@@ -25599,22 +25077,6 @@
             {
               "code": "unsupported_modality",
               "message": "route 'bernini' has modality Both; low_res_start applies only to image trajectories"
-            },
-            {
-              "code": "missing_render_plan",
-              "message": "route 'bernini' does not register a pre-load RenderPlan"
-            },
-            {
-              "code": "missing_packed_image_trajectory",
-              "message": "route 'bernini' does not compile a pass-0 packed image trajectory"
-            },
-            {
-              "code": "missing_spatial_unpack_repack",
-              "message": "route 'bernini' does not declare a 2x2-packed spatial latent space supporting unpack/repack"
-            },
-            {
-              "code": "missing_clean_estimate_renoise_transition",
-              "message": "route 'bernini' does not support clean-estimate spatial resize and re-noise phase transitions"
             }
           ],
           "relations": {
@@ -26456,22 +25918,6 @@
             {
               "code": "unsupported_modality",
               "message": "route 'bernini_renderer' has modality Video; low_res_start applies only to image trajectories"
-            },
-            {
-              "code": "missing_render_plan",
-              "message": "route 'bernini_renderer' does not register a pre-load RenderPlan"
-            },
-            {
-              "code": "missing_packed_image_trajectory",
-              "message": "route 'bernini_renderer' does not compile a pass-0 packed image trajectory"
-            },
-            {
-              "code": "missing_spatial_unpack_repack",
-              "message": "route 'bernini_renderer' does not declare a 2x2-packed spatial latent space supporting unpack/repack"
-            },
-            {
-              "code": "missing_clean_estimate_renoise_transition",
-              "message": "route 'bernini_renderer' does not support clean-estimate spatial resize and re-noise phase transitions"
             }
           ],
           "relations": {
@@ -50656,22 +50102,6 @@
             {
               "code": "unsupported_modality",
               "message": "route 'krea_realtime_14b' has modality Video; low_res_start applies only to image trajectories"
-            },
-            {
-              "code": "missing_render_plan",
-              "message": "route 'krea_realtime_14b' does not register a pre-load RenderPlan"
-            },
-            {
-              "code": "missing_packed_image_trajectory",
-              "message": "route 'krea_realtime_14b' does not compile a pass-0 packed image trajectory"
-            },
-            {
-              "code": "missing_spatial_unpack_repack",
-              "message": "route 'krea_realtime_14b' does not declare a 2x2-packed spatial latent space supporting unpack/repack"
-            },
-            {
-              "code": "missing_clean_estimate_renoise_transition",
-              "message": "route 'krea_realtime_14b' does not support clean-estimate spatial resize and re-noise phase transitions"
             }
           ],
           "relations": {
@@ -51527,22 +50957,6 @@
             {
               "code": "unsupported_modality",
               "message": "route 'ltx_2_3' has modality Video; low_res_start applies only to image trajectories"
-            },
-            {
-              "code": "missing_render_plan",
-              "message": "route 'ltx_2_3' does not register a pre-load RenderPlan"
-            },
-            {
-              "code": "missing_packed_image_trajectory",
-              "message": "route 'ltx_2_3' does not compile a pass-0 packed image trajectory"
-            },
-            {
-              "code": "missing_spatial_unpack_repack",
-              "message": "route 'ltx_2_3' does not declare a 2x2-packed spatial latent space supporting unpack/repack"
-            },
-            {
-              "code": "missing_clean_estimate_renoise_transition",
-              "message": "route 'ltx_2_3' does not support clean-estimate spatial resize and re-noise phase transitions"
             }
           ],
           "relations": {
@@ -52415,22 +51829,6 @@
             {
               "code": "unsupported_modality",
               "message": "route 'ltx_2_5' has modality Video; low_res_start applies only to image trajectories"
-            },
-            {
-              "code": "missing_render_plan",
-              "message": "route 'ltx_2_5' does not register a pre-load RenderPlan"
-            },
-            {
-              "code": "missing_packed_image_trajectory",
-              "message": "route 'ltx_2_5' does not compile a pass-0 packed image trajectory"
-            },
-            {
-              "code": "missing_spatial_unpack_repack",
-              "message": "route 'ltx_2_5' does not declare a 2x2-packed spatial latent space supporting unpack/repack"
-            },
-            {
-              "code": "missing_clean_estimate_renoise_transition",
-              "message": "route 'ltx_2_5' does not support clean-estimate spatial resize and re-noise phase transitions"
             }
           ],
           "relations": {
@@ -53294,22 +52692,6 @@
             {
               "code": "unsupported_modality",
               "message": "route 'minimax_h3' has modality Video; low_res_start applies only to image trajectories"
-            },
-            {
-              "code": "missing_render_plan",
-              "message": "route 'minimax_h3' does not register a pre-load RenderPlan"
-            },
-            {
-              "code": "missing_packed_image_trajectory",
-              "message": "route 'minimax_h3' does not compile a pass-0 packed image trajectory"
-            },
-            {
-              "code": "missing_spatial_unpack_repack",
-              "message": "route 'minimax_h3' does not declare a 2x2-packed spatial latent space supporting unpack/repack"
-            },
-            {
-              "code": "missing_clean_estimate_renoise_transition",
-              "message": "route 'minimax_h3' does not support clean-estimate spatial resize and re-noise phase transitions"
             }
           ],
           "relations": {
@@ -55033,22 +54415,6 @@
             {
               "code": "unsupported_modality",
               "message": "route 'mochi_1' has modality Video; low_res_start applies only to image trajectories"
-            },
-            {
-              "code": "missing_render_plan",
-              "message": "route 'mochi_1' does not register a pre-load RenderPlan"
-            },
-            {
-              "code": "missing_packed_image_trajectory",
-              "message": "route 'mochi_1' does not compile a pass-0 packed image trajectory"
-            },
-            {
-              "code": "missing_spatial_unpack_repack",
-              "message": "route 'mochi_1' does not declare a 2x2-packed spatial latent space supporting unpack/repack"
-            },
-            {
-              "code": "missing_clean_estimate_renoise_transition",
-              "message": "route 'mochi_1' does not support clean-estimate spatial resize and re-noise phase transitions"
             }
           ],
           "relations": {
@@ -64660,26 +64026,6 @@
             {
               "code": "unsupported_modality",
               "message": "route 'scail2_14b' has modality Video; low_res_start applies only to image trajectories"
-            },
-            {
-              "code": "missing_render_plan",
-              "message": "route 'scail2_14b' does not register a pre-load RenderPlan"
-            },
-            {
-              "code": "missing_packed_image_trajectory",
-              "message": "route 'scail2_14b' does not compile a pass-0 packed image trajectory"
-            },
-            {
-              "code": "missing_spatial_unpack_repack",
-              "message": "route 'scail2_14b' does not declare a 2x2-packed spatial latent space supporting unpack/repack"
-            },
-            {
-              "code": "missing_clean_estimate_renoise_transition",
-              "message": "route 'scail2_14b' does not support clean-estimate spatial resize and re-noise phase transitions"
-            },
-            {
-              "code": "conflicts_with_pass0_reference_conditioning",
-              "message": "route 'scail2_14b' requires pass-0 reference/identity conditioning without a declared shared ConditioningModuleSpec boundary contract"
             }
           ],
           "relations": {
@@ -68944,30 +68290,6 @@
             {
               "code": "unsupported_modality",
               "message": "route 'seedvr2' has modality Both; low_res_start applies only to image trajectories"
-            },
-            {
-              "code": "missing_render_plan",
-              "message": "route 'seedvr2' does not register a pre-load RenderPlan"
-            },
-            {
-              "code": "missing_packed_image_trajectory",
-              "message": "route 'seedvr2' does not compile a pass-0 packed image trajectory"
-            },
-            {
-              "code": "missing_spatial_unpack_repack",
-              "message": "route 'seedvr2' does not declare a 2x2-packed spatial latent space supporting unpack/repack"
-            },
-            {
-              "code": "missing_clean_estimate_renoise_transition",
-              "message": "route 'seedvr2' does not support clean-estimate spatial resize and re-noise phase transitions"
-            },
-            {
-              "code": "conflicts_with_pass0_reference_conditioning",
-              "message": "route 'seedvr2' requires pass-0 reference/identity conditioning without a declared shared ConditioningModuleSpec boundary contract"
-            },
-            {
-              "code": "insufficient_executed_steps",
-              "message": "route 'seedvr2' executes fewer than 2 steps, leaving 1..executed_steps empty"
             }
           ],
           "relations": {
@@ -69796,30 +69118,6 @@
             {
               "code": "unsupported_modality",
               "message": "route 'seedvr2_3b' has modality Both; low_res_start applies only to image trajectories"
-            },
-            {
-              "code": "missing_render_plan",
-              "message": "route 'seedvr2_3b' does not register a pre-load RenderPlan"
-            },
-            {
-              "code": "missing_packed_image_trajectory",
-              "message": "route 'seedvr2_3b' does not compile a pass-0 packed image trajectory"
-            },
-            {
-              "code": "missing_spatial_unpack_repack",
-              "message": "route 'seedvr2_3b' does not declare a 2x2-packed spatial latent space supporting unpack/repack"
-            },
-            {
-              "code": "missing_clean_estimate_renoise_transition",
-              "message": "route 'seedvr2_3b' does not support clean-estimate spatial resize and re-noise phase transitions"
-            },
-            {
-              "code": "conflicts_with_pass0_reference_conditioning",
-              "message": "route 'seedvr2_3b' requires pass-0 reference/identity conditioning without a declared shared ConditioningModuleSpec boundary contract"
-            },
-            {
-              "code": "insufficient_executed_steps",
-              "message": "route 'seedvr2_3b' executes fewer than 2 steps, leaving 1..executed_steps empty"
             }
           ],
           "relations": {
@@ -70648,30 +69946,6 @@
             {
               "code": "unsupported_modality",
               "message": "route 'seedvr2_7b' has modality Both; low_res_start applies only to image trajectories"
-            },
-            {
-              "code": "missing_render_plan",
-              "message": "route 'seedvr2_7b' does not register a pre-load RenderPlan"
-            },
-            {
-              "code": "missing_packed_image_trajectory",
-              "message": "route 'seedvr2_7b' does not compile a pass-0 packed image trajectory"
-            },
-            {
-              "code": "missing_spatial_unpack_repack",
-              "message": "route 'seedvr2_7b' does not declare a 2x2-packed spatial latent space supporting unpack/repack"
-            },
-            {
-              "code": "missing_clean_estimate_renoise_transition",
-              "message": "route 'seedvr2_7b' does not support clean-estimate spatial resize and re-noise phase transitions"
-            },
-            {
-              "code": "conflicts_with_pass0_reference_conditioning",
-              "message": "route 'seedvr2_7b' requires pass-0 reference/identity conditioning without a declared shared ConditioningModuleSpec boundary contract"
-            },
-            {
-              "code": "insufficient_executed_steps",
-              "message": "route 'seedvr2_7b' executes fewer than 2 steps, leaving 1..executed_steps empty"
             }
           ],
           "relations": {
@@ -72951,12 +72225,8 @@
           },
           "reasons": [
             {
-              "code": "missing_render_plan",
-              "message": "route 'starvector_1b' does not register a pre-load RenderPlan"
-            },
-            {
-              "code": "missing_produced_reference_support",
-              "message": "route 'starvector_1b' does not accept a ProducedReference pass-1 input"
+              "code": "unsupported_modality",
+              "message": "route 'starvector_1b' has modality Vector; hires_fix applies only to visual routes"
             }
           ],
           "relations": {
@@ -73004,12 +72274,8 @@
           },
           "reasons": [
             {
-              "code": "missing_render_plan",
-              "message": "route 'starvector_1b' does not register a pre-load RenderPlan"
-            },
-            {
-              "code": "missing_packed_image_trajectory",
-              "message": "route 'starvector_1b' does not compile a packed image trajectory"
+              "code": "unsupported_modality",
+              "message": "route 'starvector_1b' has modality Vector; inert_phase_split applies only to visual routes"
             }
           ],
           "relations": {
@@ -73060,12 +72326,8 @@
           },
           "reasons": [
             {
-              "code": "missing_render_plan",
-              "message": "route 'starvector_1b' does not register a pre-load RenderPlan"
-            },
-            {
-              "code": "missing_multiphase_denoise_support",
-              "message": "route 'starvector_1b' does not support multi-phase denoise (phases)"
+              "code": "unsupported_modality",
+              "message": "route 'starvector_1b' has modality Vector; krea_multiphase applies only to visual routes"
             }
           ],
           "relations": {
@@ -73128,26 +72390,6 @@
             {
               "code": "unsupported_modality",
               "message": "route 'starvector_1b' has modality Vector; low_res_start applies only to image trajectories"
-            },
-            {
-              "code": "missing_render_plan",
-              "message": "route 'starvector_1b' does not register a pre-load RenderPlan"
-            },
-            {
-              "code": "missing_packed_image_trajectory",
-              "message": "route 'starvector_1b' does not compile a pass-0 packed image trajectory"
-            },
-            {
-              "code": "missing_spatial_unpack_repack",
-              "message": "route 'starvector_1b' does not declare a 2x2-packed spatial latent space supporting unpack/repack"
-            },
-            {
-              "code": "missing_clean_estimate_renoise_transition",
-              "message": "route 'starvector_1b' does not support clean-estimate spatial resize and re-noise phase transitions"
-            },
-            {
-              "code": "conflicts_with_pass0_reference_conditioning",
-              "message": "route 'starvector_1b' requires pass-0 reference/identity conditioning without a declared shared ConditioningModuleSpec boundary contract"
             }
           ],
           "relations": {
@@ -73206,8 +72448,8 @@
           },
           "reasons": [
             {
-              "code": "missing_pag_capability",
-              "message": "route 'starvector_1b' does not advertise Perturbed-Attention Guidance (PAG)"
+              "code": "unsupported_modality",
+              "message": "route 'starvector_1b' has modality Vector; pag applies only to visual routes"
             }
           ],
           "relations": {
@@ -73299,8 +72541,8 @@
           },
           "reasons": [
             {
-              "code": "missing_expert_switching_support",
-              "message": "route 'starvector_1b' does not use dual-expert MoE boundary switching"
+              "code": "unsupported_modality",
+              "message": "route 'starvector_1b' has modality Vector; wan_expert_switch applies only to visual routes"
             }
           ],
           "relations": {
@@ -73780,12 +73022,8 @@
           },
           "reasons": [
             {
-              "code": "missing_render_plan",
-              "message": "route 'starvector_8b' does not register a pre-load RenderPlan"
-            },
-            {
-              "code": "missing_produced_reference_support",
-              "message": "route 'starvector_8b' does not accept a ProducedReference pass-1 input"
+              "code": "unsupported_modality",
+              "message": "route 'starvector_8b' has modality Vector; hires_fix applies only to visual routes"
             }
           ],
           "relations": {
@@ -73833,12 +73071,8 @@
           },
           "reasons": [
             {
-              "code": "missing_render_plan",
-              "message": "route 'starvector_8b' does not register a pre-load RenderPlan"
-            },
-            {
-              "code": "missing_packed_image_trajectory",
-              "message": "route 'starvector_8b' does not compile a packed image trajectory"
+              "code": "unsupported_modality",
+              "message": "route 'starvector_8b' has modality Vector; inert_phase_split applies only to visual routes"
             }
           ],
           "relations": {
@@ -73889,12 +73123,8 @@
           },
           "reasons": [
             {
-              "code": "missing_render_plan",
-              "message": "route 'starvector_8b' does not register a pre-load RenderPlan"
-            },
-            {
-              "code": "missing_multiphase_denoise_support",
-              "message": "route 'starvector_8b' does not support multi-phase denoise (phases)"
+              "code": "unsupported_modality",
+              "message": "route 'starvector_8b' has modality Vector; krea_multiphase applies only to visual routes"
             }
           ],
           "relations": {
@@ -73957,26 +73187,6 @@
             {
               "code": "unsupported_modality",
               "message": "route 'starvector_8b' has modality Vector; low_res_start applies only to image trajectories"
-            },
-            {
-              "code": "missing_render_plan",
-              "message": "route 'starvector_8b' does not register a pre-load RenderPlan"
-            },
-            {
-              "code": "missing_packed_image_trajectory",
-              "message": "route 'starvector_8b' does not compile a pass-0 packed image trajectory"
-            },
-            {
-              "code": "missing_spatial_unpack_repack",
-              "message": "route 'starvector_8b' does not declare a 2x2-packed spatial latent space supporting unpack/repack"
-            },
-            {
-              "code": "missing_clean_estimate_renoise_transition",
-              "message": "route 'starvector_8b' does not support clean-estimate spatial resize and re-noise phase transitions"
-            },
-            {
-              "code": "conflicts_with_pass0_reference_conditioning",
-              "message": "route 'starvector_8b' requires pass-0 reference/identity conditioning without a declared shared ConditioningModuleSpec boundary contract"
             }
           ],
           "relations": {
@@ -74035,8 +73245,8 @@
           },
           "reasons": [
             {
-              "code": "missing_pag_capability",
-              "message": "route 'starvector_8b' does not advertise Perturbed-Attention Guidance (PAG)"
+              "code": "unsupported_modality",
+              "message": "route 'starvector_8b' has modality Vector; pag applies only to visual routes"
             }
           ],
           "relations": {
@@ -74128,8 +73338,8 @@
           },
           "reasons": [
             {
-              "code": "missing_expert_switching_support",
-              "message": "route 'starvector_8b' does not use dual-expert MoE boundary switching"
+              "code": "unsupported_modality",
+              "message": "route 'starvector_8b' has modality Vector; wan_expert_switch applies only to visual routes"
             }
           ],
           "relations": {
@@ -75654,26 +74864,6 @@
             {
               "code": "unsupported_modality",
               "message": "route 'svd_xt' has modality Video; low_res_start applies only to image trajectories"
-            },
-            {
-              "code": "missing_render_plan",
-              "message": "route 'svd_xt' does not register a pre-load RenderPlan"
-            },
-            {
-              "code": "missing_packed_image_trajectory",
-              "message": "route 'svd_xt' does not compile a pass-0 packed image trajectory"
-            },
-            {
-              "code": "missing_spatial_unpack_repack",
-              "message": "route 'svd_xt' does not declare a 2x2-packed spatial latent space supporting unpack/repack"
-            },
-            {
-              "code": "missing_clean_estimate_renoise_transition",
-              "message": "route 'svd_xt' does not support clean-estimate spatial resize and re-noise phase transitions"
-            },
-            {
-              "code": "conflicts_with_pass0_reference_conditioning",
-              "message": "route 'svd_xt' requires pass-0 reference/identity conditioning without a declared shared ConditioningModuleSpec boundary contract"
             }
           ],
           "relations": {
@@ -76516,26 +75706,6 @@
             {
               "code": "unsupported_modality",
               "message": "route 'wan2_2_i2v_14b' has modality Video; low_res_start applies only to image trajectories"
-            },
-            {
-              "code": "missing_render_plan",
-              "message": "route 'wan2_2_i2v_14b' does not register a pre-load RenderPlan"
-            },
-            {
-              "code": "missing_packed_image_trajectory",
-              "message": "route 'wan2_2_i2v_14b' does not compile a pass-0 packed image trajectory"
-            },
-            {
-              "code": "missing_spatial_unpack_repack",
-              "message": "route 'wan2_2_i2v_14b' does not declare a 2x2-packed spatial latent space supporting unpack/repack"
-            },
-            {
-              "code": "missing_clean_estimate_renoise_transition",
-              "message": "route 'wan2_2_i2v_14b' does not support clean-estimate spatial resize and re-noise phase transitions"
-            },
-            {
-              "code": "conflicts_with_pass0_reference_conditioning",
-              "message": "route 'wan2_2_i2v_14b' requires pass-0 reference/identity conditioning without a declared shared ConditioningModuleSpec boundary contract"
             }
           ],
           "relations": {
@@ -77373,22 +76543,6 @@
             {
               "code": "unsupported_modality",
               "message": "route 'wan2_2_t2v_14b' has modality Video; low_res_start applies only to image trajectories"
-            },
-            {
-              "code": "missing_render_plan",
-              "message": "route 'wan2_2_t2v_14b' does not register a pre-load RenderPlan"
-            },
-            {
-              "code": "missing_packed_image_trajectory",
-              "message": "route 'wan2_2_t2v_14b' does not compile a pass-0 packed image trajectory"
-            },
-            {
-              "code": "missing_spatial_unpack_repack",
-              "message": "route 'wan2_2_t2v_14b' does not declare a 2x2-packed spatial latent space supporting unpack/repack"
-            },
-            {
-              "code": "missing_clean_estimate_renoise_transition",
-              "message": "route 'wan2_2_t2v_14b' does not support clean-estimate spatial resize and re-noise phase transitions"
             }
           ],
           "relations": {
@@ -78250,22 +77404,6 @@
             {
               "code": "unsupported_modality",
               "message": "route 'wan2_2_ti2v_5b' has modality Video; low_res_start applies only to image trajectories"
-            },
-            {
-              "code": "missing_render_plan",
-              "message": "route 'wan2_2_ti2v_5b' does not register a pre-load RenderPlan"
-            },
-            {
-              "code": "missing_packed_image_trajectory",
-              "message": "route 'wan2_2_ti2v_5b' does not compile a pass-0 packed image trajectory"
-            },
-            {
-              "code": "missing_spatial_unpack_repack",
-              "message": "route 'wan2_2_ti2v_5b' does not declare a 2x2-packed spatial latent space supporting unpack/repack"
-            },
-            {
-              "code": "missing_clean_estimate_renoise_transition",
-              "message": "route 'wan2_2_ti2v_5b' does not support clean-estimate spatial resize and re-noise phase transitions"
             }
           ],
           "relations": {
@@ -79137,22 +78275,6 @@
             {
               "code": "unsupported_modality",
               "message": "route 'wan2_2_vace_fun_14b' has modality Video; low_res_start applies only to image trajectories"
-            },
-            {
-              "code": "missing_render_plan",
-              "message": "route 'wan2_2_vace_fun_14b' does not register a pre-load RenderPlan"
-            },
-            {
-              "code": "missing_packed_image_trajectory",
-              "message": "route 'wan2_2_vace_fun_14b' does not compile a pass-0 packed image trajectory"
-            },
-            {
-              "code": "missing_spatial_unpack_repack",
-              "message": "route 'wan2_2_vace_fun_14b' does not declare a 2x2-packed spatial latent space supporting unpack/repack"
-            },
-            {
-              "code": "missing_clean_estimate_renoise_transition",
-              "message": "route 'wan2_2_vace_fun_14b' does not support clean-estimate spatial resize and re-noise phase transitions"
             }
           ],
           "relations": {
@@ -80010,22 +79132,6 @@
             {
               "code": "unsupported_modality",
               "message": "route 'wan_vace' has modality Video; low_res_start applies only to image trajectories"
-            },
-            {
-              "code": "missing_render_plan",
-              "message": "route 'wan_vace' does not register a pre-load RenderPlan"
-            },
-            {
-              "code": "missing_packed_image_trajectory",
-              "message": "route 'wan_vace' does not compile a pass-0 packed image trajectory"
-            },
-            {
-              "code": "missing_spatial_unpack_repack",
-              "message": "route 'wan_vace' does not declare a 2x2-packed spatial latent space supporting unpack/repack"
-            },
-            {
-              "code": "missing_clean_estimate_renoise_transition",
-              "message": "route 'wan_vace' does not support clean-estimate spatial resize and re-noise phase transitions"
             }
           ],
           "relations": {

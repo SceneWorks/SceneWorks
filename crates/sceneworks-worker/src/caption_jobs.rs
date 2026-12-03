@@ -233,9 +233,7 @@ async fn run_training_caption_job_using(
     )
     .await?;
 
-    let cancel_state = std::sync::Arc::new(std::sync::atomic::AtomicBool::new(false));
-    let cancel = CancelFlag::from_arc(cancel_state.clone());
-    let loop_cancel = gen_core::core_llm::CancelFlag::from_arc(cancel_state);
+    let cancel = CancelFlag::new();
     // Per-item captions ride a bounded mpsc (the meaningful per-image results — kept, one send per
     // image, back-pressured by design). Per-STEP token progress is coalesced through a latest-wins
     // **watch** channel instead of a POST per token (sc-11189, F-016 — the sc-8840 F-038 pattern the
@@ -246,6 +244,7 @@ async fn run_training_caption_job_using(
     let (tx, mut rx) = tokio::sync::mpsc::channel::<CaptionedItem>(64);
     let (progress_tx, progress_rx) = tokio::sync::watch::channel::<(usize, u32, u32)>((0, 0, 0));
     let blocking_cancel = cancel.clone();
+    let load_cancel = cancel.clone();
     let blocking_items = items.clone();
     let blocking_options = options.clone();
     let blocking_backend = backend.to_owned();
@@ -310,8 +309,7 @@ async fn run_training_caption_job_using(
                     }
                 }
             };
-            let output =
-                captioner.caption(&request, &mut on_progress, &blocking_backend, &loop_cancel)?;
+            let output = captioner.caption(&request, &mut on_progress, &blocking_backend)?;
             if loop_model && output.trim().is_empty() {
                 return Err(WorkerError::Engine(
                     "SenseNova-Loop-9B returned an empty caption.".to_owned(),
@@ -336,6 +334,7 @@ async fn run_training_caption_job_using(
         let spec = crate::loop_utility::with_mtp_head(
             gen_core::core_llm::LoadSpec {
                 source: weights_dir.to_string_lossy().into_owned(),
+                cancel: Some(load_cancel),
                 ..Default::default()
             },
             &settings.data_dir,
@@ -436,7 +435,7 @@ async fn run_training_caption_job_using(
     if let Some(fatal) = crate::process_fault(&result) {
         return Err(fatal);
     }
-    if canceled {
+    if canceled || matches!(&result, Err(WorkerError::Canceled(_))) {
         mark_job_canceled(api, &job.id, CANCEL_MESSAGE).await?;
         return Err(WorkerError::Canceled(CANCEL_MESSAGE.to_owned()));
     }
@@ -470,7 +469,6 @@ impl CaptionInvocation<'_> {
         request: &CaptionRequest,
         progress: &mut dyn FnMut(Progress),
         backend: &str,
-        loop_cancel: &gen_core::core_llm::CancelFlag,
     ) -> WorkerResult<String> {
         match self {
             Self::Joy(captioner) => captioner
@@ -484,7 +482,7 @@ impl CaptionInvocation<'_> {
                         ))
                     })
                 }),
-            Self::Loop(refiner) => loop_caption(*refiner, request, progress, loop_cancel.clone()),
+            Self::Loop(refiner) => loop_caption(*refiner, request, progress),
         }
     }
 }
@@ -494,7 +492,6 @@ fn loop_caption(
     refiner: &dyn gen_core::core_llm::TextLlm,
     caption: &CaptionRequest,
     progress: &mut dyn FnMut(Progress),
-    cancel: gen_core::core_llm::CancelFlag,
 ) -> WorkerResult<String> {
     use gen_core::core_llm::{
         Content, Message, Role, Sampling, StreamEvent, TextLlmRequest, ThinkingMode,
@@ -547,7 +544,7 @@ fn loop_caption(
         },
         max_new_tokens: sampling.max_new_tokens,
         seed: sampling.seed,
-        cancel,
+        cancel: caption.cancel.clone(),
         thinking: ThinkingMode::Disabled,
         speculative: Some(gen_core::core_llm::Speculative::Auto),
         ..Default::default()
