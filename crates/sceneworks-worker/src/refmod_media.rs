@@ -295,12 +295,16 @@ async fn decode_video(
     context: FfmpegContext<'_>,
 ) -> WorkerResult<RefModSource> {
     let probe = &source.probe;
-    let work_dir = std::env::temp_dir().join(format!(
-        "sw-refmod-src-{}-{index}",
-        crate::paths::safe_download_dir(job_id)
-    ));
-    let _ = tokio::fs::remove_dir_all(&work_dir).await;
-    tokio::fs::create_dir_all(&work_dir).await?;
+    // A fresh directory of this decode's own (and only this user's): two workers on one job, such as a
+    // stale one and its replacement, never delete each other's copy. Removed on every path below, and
+    // on drop should the decode itself be dropped.
+    let work_guard = tempfile::Builder::new()
+        .prefix(&format!(
+            "sw-refmod-src-{}-{index}-",
+            crate::paths::safe_download_dir(job_id)
+        ))
+        .tempdir()?;
+    let work_dir = work_guard.path().to_path_buf();
     // ffmpeg decodes a copy taken while hashing, never the live file.
     let input = work_dir.join(format!(
         "source.{}",
