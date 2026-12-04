@@ -1,11 +1,26 @@
 import React from "react";
-import { createCustomRendererRegistry } from "../../optionPanels/customRenderers.js";
 import { GeneratedOptionDisclosure } from "../../optionPanels/GeneratedOptionControl.jsx";
+import {
+  createIrisRestoreRenderer,
+  createLayoutEditorRenderer,
+  createMossImageEditRenderer,
+  createNumberPairRenderer,
+  createPhaseEditorRenderer,
+  createPoseEditorRenderer,
+  createPromptBatchRenderer,
+  createStructuredPromptRenderer,
+  createStructuredRendererRegistry,
+} from "../../optionPanels/structuredRenderers.jsx";
 import { AspectResolutionPicker } from "./AspectResolutionPicker.jsx";
 import { LossyAttentionControl } from "../../components/LossyAttentionControl.jsx";
 import { MossOrdinaryControls } from "./MossOrdinaryControls.jsx";
 import { MultiPhaseEditor } from "../../components/MultiPhaseEditor.jsx";
 import { IrisRestoreControls } from "../../components/IrisRestoreControls.jsx";
+import { PoseLibraryPicker } from "../../components/PoseLibraryPicker.jsx";
+import { Flux3LayoutEditor } from "../../components/Flux3LayoutEditor.jsx";
+import { MossImageEditControls } from "../../components/MossImageEditControls.jsx";
+import StructuredPromptBuilder from "../../components/StructuredPromptBuilder.jsx";
+import BatchPromptPanel from "../../components/BatchPromptPanel.jsx";
 import { StyleAxisRow } from "../../components/generationStudio.jsx";
 import { InfoTip } from "../../components/InfoTip.jsx";
 import {
@@ -36,31 +51,6 @@ function LossyAttentionRenderer({ binding, ctx }) {
       onChange={binding.onChange}
       value={binding.value}
     />
-  );
-}
-
-function CfgIntervalNumberPairRenderer({ label, disabled, binding, invalidProps }) {
-  return (
-    <label>
-      <span className="field-label">
-        {label}
-        {binding.error ? null : (
-          <InfoTip label={`About ${label}`}>
-            {disabled ? "Needs guidance above 1." : "start, end: guidance runs only between (1 = noise)."}
-          </InfoTip>
-        )}
-      </span>
-      <input
-        disabled={disabled}
-        onChange={(event) => binding.onChange(event.target.value)}
-        placeholder={binding.placeholder ?? "0, 1"}
-        value={binding.value}
-        {...invalidProps}
-      />
-      {binding.error && !disabled ? (
-        <span className="field-hint" role="alert">{binding.error}</span>
-      ) : null}
-    </label>
   );
 }
 
@@ -320,54 +310,28 @@ function MossOrdinaryRenderer({ disabled, binding }) {
   );
 }
 
-function PhaseEditorRenderer({ label, binding }) {
-  return (
-    <div className="multiphase-section span-full">
-      <span className="studio-field-label">
-        {label} <span className="badge">Experimental</span>
-        <InfoTip label={`About ${label}`}>Split the Raw denoise into phases.</InfoTip>
-      </span>
-      <MultiPhaseEditor
-        enabled={binding.enabled}
-        onApplyTurboFinish={binding.onApplyTurboFinish}
-        onChange={binding.onChange}
-        onToggleEnabled={binding.onToggleEnabled}
-        phases={binding.phases}
-        selectedLoras={binding.selectedLoras}
-      />
-    </div>
-  );
-}
-
-function IrisRestoreRenderer({ binding }) {
-  return (
-    <div className="span-full image-finish-restore">
-      <IrisRestoreControls
-        idPrefix={binding.idPrefix ?? "studio-iris"}
-        onChange={binding.onChange}
-        onStatus={binding.onStatus}
-        planBody={binding.planBody}
-        token={binding.token}
-        value={binding.value}
-      />
-    </div>
-  );
-}
-
 function AppearanceMenuRenderer({ binding }) {
   return <StyleAxisRow {...binding.styleAxisProps} />;
 }
 
-export const IMAGE_CUSTOM_RENDERERS = createCustomRendererRegistry({
+const StructuredPromptRenderer = createStructuredPromptRenderer(StructuredPromptBuilder);
+
+export const IMAGE_CUSTOM_RENDERERS = createStructuredRendererRegistry({
   aspectResolution: AspectResolutionRenderer,
   lossyAttention: LossyAttentionRenderer,
-  numberPair: CfgIntervalNumberPairRenderer,
+  numberPair: createNumberPairRenderer(InfoTip),
   lowResStart: LowResStartRenderer,
   nag: NagRenderer,
   pag: PagRenderer,
   h3ImageSampler: H3ImageSamplerRenderer,
   mossOrdinary: MossOrdinaryRenderer,
-  phaseEditor: PhaseEditorRenderer,
-  irisRestore: IrisRestoreRenderer,
+  phaseEditor: createPhaseEditorRenderer(MultiPhaseEditor, InfoTip),
+  poseEditor: createPoseEditorRenderer(PoseLibraryPicker),
+  layoutEditor: createLayoutEditorRenderer(Flux3LayoutEditor),
+  structuredPrompt: StructuredPromptRenderer,
+  ideogramCaption: StructuredPromptRenderer,
+  mossImageEdit: createMossImageEditRenderer(MossImageEditControls),
+  promptBatch: createPromptBatchRenderer(BatchPromptPanel),
+  irisRestore: createIrisRestoreRenderer(IrisRestoreControls),
   appearanceMenu: AppearanceMenuRenderer,
 });

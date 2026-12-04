@@ -3,10 +3,11 @@ import React from "react";
 import { ImageEditSourcePickerField } from "../../components/AssetPicker.jsx";
 import { Icon } from "../../components/Icons.jsx";
 import { RefinePromptControl } from "../../components/RefinePromptControl.jsx";
-import StructuredPromptBuilder from "../../components/StructuredPromptBuilder.jsx";
 import ReferenceCaptionPicker from "../../components/ReferenceCaptionPicker.jsx";
-import BatchPromptPanel from "../../components/BatchPromptPanel.jsx";
 import { QwenRewritePromptControl } from "../../components/QwenRewritePromptControl.jsx";
+import { GeneratedOptionControl } from "../../optionPanels/GeneratedOptionControl.jsx";
+import { IMAGE_OPTION_REGISTRY } from "../../optionPanels/imageSchema.js";
+import { IMAGE_CUSTOM_RENDERERS } from "./imageOptionRenderers.jsx";
 import { onPromptKeyDown, ModeTabs } from "../../components/generationStudio.jsx";
 import { tierLabel } from "../../quantTier.js";
 import { H3_IMAGE_EXPAND_COPY, h3ImageProposedResolution } from "../../minimaxH3ImageExpand.js";
@@ -302,70 +303,81 @@ export function ImagePromptComposer({
 
           <div className={`studio-prompt-box${batchMode ? " batch" : structuredPromptModel ? " structured" : ""}`}>
             {batchMode ? (
-              <BatchPromptPanel
-                promptsText={batchPromptsText}
-                tagsText={batchTagsText}
-                onTagsTextChange={setBatchTagsText}
-                resolutionOptions={resolutionOptions}
-                sizeEnvelope={sizeEnvelope}
-                onPromptsTextChange={setBatchPromptsText}
-                variableValues={batchVariableValues}
-                onVariableValuesChange={setBatchVariableValues}
-                count={batchImagesPerPrompt}
-                batches={promptBatches}
-                projectId={activeProject?.id ?? null}
-                name={batchName}
-                onNameChange={setBatchName}
-                scope={batchScope}
-                onScopeChange={setBatchScope}
-                loadedBatchId={loadedBatchId}
-                onSave={handleSaveBatch}
-                onNew={handleNewBatch}
-                onLoad={handleLoadBatch}
-                onDelete={handleDeleteBatch}
-                onImport={handleImportBatch}
-                busy={batchBusy}
-                error={batchError}
+              <GeneratedOptionControl
+                binding={{
+                  batchProps: {
+                    promptsText: batchPromptsText,
+                    tagsText: batchTagsText,
+                    onTagsTextChange: setBatchTagsText,
+                    resolutionOptions,
+                    sizeEnvelope,
+                    onPromptsTextChange: setBatchPromptsText,
+                    variableValues: batchVariableValues,
+                    onVariableValuesChange: setBatchVariableValues,
+                    count: batchImagesPerPrompt,
+                    batches: promptBatches,
+                    projectId: activeProject?.id ?? null,
+                    name: batchName,
+                    onNameChange: setBatchName,
+                    scope: batchScope,
+                    onScopeChange: setBatchScope,
+                    loadedBatchId,
+                    onSave: handleSaveBatch,
+                    onNew: handleNewBatch,
+                    onLoad: handleLoadBatch,
+                    onDelete: handleDeleteBatch,
+                    onImport: handleImportBatch,
+                    busy: batchBusy,
+                    error: batchError,
+                  },
+                }}
+                customRenderers={IMAGE_CUSTOM_RENDERERS}
+                spec={IMAGE_OPTION_REGISTRY.require("advanced.promptBatch")}
               />
             ) : structuredPromptModel ? (
-              <div className="studio-prompt-box-body">
-                <StructuredPromptBuilder
-                  caption={caption}
-                  onCaptionChange={setCaption}
-                  validation={captionValidation}
-                  mode={promptMode}
-                  onModeChange={setPromptMode}
-                  plainText={prompt}
-                  onPlainTextChange={setPromptFromUser}
-                  onMagicExpand={magicPrompt ? onMagicExpand : undefined}
-                  magicModelMissing={magicModelMissing}
-                  onDownloadMagicModel={refineModel ? () => createModelDownloadJob(refineModel) : undefined}
-                  // sc-8109 seam: the reference-image picker calls this with the uploaded image's
-                  // natural dimensions to auto-preset the resolution to the nearest aspect.
-                  onReferenceImageLoaded={onReferenceImageLoaded}
-                  referenceSnapKey={resolutionSnapKey}
-                  // Reference-image → JSON caption (epic 8102, sc-8108). Gated to text-to-image ONLY:
-                  // edit/character modes condition on their own source/identity image, so a fresh
-                  // scene caption written from a different reference would conflict. The image is
-                  // captioning-only (C1) — never sent to generation.
-                  onImageCaption={mode === "text_to_image" && imageCaption ? onImageCaption : undefined}
-                  referenceAssets={editImageAssets}
-                  referenceCharacters={characters}
-                  importAsset={importAsset}
-                  projectId={activeProject?.id ?? ""}
-                  // Reference-image caption gate (sc-8110): the section's availability is driven by the
-                  // catalog (visionCaptionReady) through the shared ModelAvailabilityGate, not an inline
-                  // error-after-click affordance. When the captioner is missing, the gate offers a download.
-                  visionCaptionReady={visionCaptionReady}
-                  loopModel={loopModel}
-                  visionCaptionOffers={visionCaptionOffers}
-                  visionCaptionDownloadJobs={modelDownloadJobs}
-                  onDownloadModel={createModelDownloadJob}
-                  onOpenModels={() => setActiveView("Models")}
-                  onOpenQueue={onOpenQueue}
-                  onCancelJob={onCancelJob}
-                />
-              </div>
+              <GeneratedOptionControl
+                binding={{
+                  className: "studio-prompt-box-body",
+                  builderProps: {
+                    caption,
+                    onCaptionChange: setCaption,
+                    validation: captionValidation,
+                    mode: promptMode,
+                    onModeChange: setPromptMode,
+                    plainText: prompt,
+                    onPlainTextChange: setPromptFromUser,
+                    onMagicExpand: magicPrompt ? onMagicExpand : undefined,
+                    magicModelMissing,
+                    onDownloadMagicModel: refineModel ? () => createModelDownloadJob(refineModel) : undefined,
+                    // sc-8109 seam: the reference-image picker calls this with the uploaded image's
+                    // natural dimensions to auto-preset the resolution to the nearest aspect.
+                    onReferenceImageLoaded,
+                    referenceSnapKey: resolutionSnapKey,
+                    // Reference-image → JSON caption (epic 8102, sc-8108). Gated to text-to-image ONLY:
+                    // edit/character modes condition on their own source/identity image, so a fresh
+                    // scene caption written from a different reference would conflict. The image is
+                    // captioning-only (C1) — never sent to generation.
+                    onImageCaption: mode === "text_to_image" && imageCaption ? onImageCaption : undefined,
+                    referenceAssets: editImageAssets,
+                    referenceCharacters: characters,
+                    importAsset,
+                    projectId: activeProject?.id ?? "",
+                    // Reference-image caption gate (sc-8110): the section's availability is driven by the
+                    // catalog (visionCaptionReady) through the shared ModelAvailabilityGate, not an inline
+                    // error-after-click affordance. When the captioner is missing, the gate offers a download.
+                    visionCaptionReady,
+                    loopModel,
+                    visionCaptionOffers,
+                    visionCaptionDownloadJobs: modelDownloadJobs,
+                    onDownloadModel: createModelDownloadJob,
+                    onOpenModels: () => setActiveView("Models"),
+                    onOpenQueue,
+                    onCancelJob,
+                  },
+                }}
+                customRenderers={IMAGE_CUSTOM_RENDERERS}
+                spec={IMAGE_OPTION_REGISTRY.require("advanced.structuredPrompt")}
+              />
             ) : (
               <textarea
                 {...promptTextareaProps}

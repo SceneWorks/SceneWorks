@@ -1,9 +1,19 @@
-import { SamplerSchedulerFields, SamplingStepsField, SamplingSeedField } from "./SamplerSchedulerFields.jsx";
 import { useSamplerControls } from "../hooks/useSamplerControls.js";
 import React from "react";
 
-import { AdvancedSection } from "./AdvancedSection.jsx";
-import { negativePromptInertAtGuidance, guidanceDefaultFromModel, samplerDefaultFromModel, schedulerDefaultFromModel, stepsDefaultFromModel } from "../samplerOptions.js";
+import { GeneratedOptionDisclosure } from "../optionPanels/GeneratedOptionControl.jsx";
+import { GeneratedOptionPanel } from "../optionPanels/GeneratedOptionPanel.jsx";
+import { CHARACTER_OPTION_REGISTRY } from "../optionPanels/characterSchema.js";
+import { buildOptionContext } from "../optionPanels/predicates.js";
+import {
+  SAMPLER_LABELS,
+  SCHEDULER_LABELS,
+  negativePromptInertAtGuidance,
+  guidanceDefaultFromModel,
+  samplerDefaultFromModel,
+  schedulerDefaultFromModel,
+  stepsDefaultFromModel,
+} from "../samplerOptions.js";
 import { pidToggleVisible } from "../pidEligibility.js";
 import { pidDecodeHeadsUp } from "../pidDecodeNotice.js";
 
@@ -244,149 +254,201 @@ export function CharacterAdvancedOptions({ state, baseWidth, baseHeight }) {
     return value == null ? "" : String(value);
   })();
 
+  const optionContext = buildOptionContext({
+    operation: "character_image",
+    model: model ?? { type: "image" },
+  });
+
+  const items = [
+    {
+      id: "advanced.ipAdapterScale",
+      visible: !hideReferenceStrength,
+      skipPredicate: true,
+      binding: {
+        renderer: "range",
+        className: "reference-strength",
+        label:
+          referenceStrengthCfg?.label ??
+          (identityStructure ? "Identity strength" : "Reference strength"),
+        min: referenceStrengthCfg?.min ?? 0,
+        max: referenceStrengthCfg?.max ?? 1,
+        step: referenceStrengthCfg?.step ?? 0.05,
+        parse: Number,
+        value: ipAdapterScale,
+        onChange: setIpAdapterScale,
+        valueDisplay: ipAdapterScale.toFixed(2),
+      },
+    },
+    {
+      id: "advanced.trueCfgScale",
+      visible: Boolean(variationStrength),
+      skipPredicate: true,
+      binding: {
+        renderer: "range",
+        className: "variation-strength",
+        label: variationStrength?.label ?? "Variation",
+        min: variationStrength?.min ?? 1,
+        max: variationStrength?.max ?? 10,
+        step: variationStrength?.step ?? 0.5,
+        parse: Number,
+        value: trueCfgScale,
+        onChange: setTrueCfgScale,
+        valueDisplay: trueCfgScale.toFixed(2),
+      },
+    },
+    {
+      id: "advanced.controlnetConditioningScale",
+      visible: Boolean(identityStructure),
+      skipPredicate: true,
+      binding: {
+        renderer: "range",
+        className: "reference-strength",
+        label: identityStructure?.label ?? "Identity structure",
+        min: identityStructure?.min ?? 0,
+        max: identityStructure?.max ?? 1,
+        step: identityStructure?.step ?? 0.05,
+        parse: Number,
+        value: controlnetScale,
+        onChange: setControlnetScale,
+        valueDisplay: controlnetScale.toFixed(2),
+      },
+    },
+    {
+      id: "advanced.guidanceScale",
+      visible: supportsGuidance,
+      skipPredicate: true,
+      binding: {
+        placeholder: guidancePlaceholder,
+        step: "any",
+        value: guidance,
+        onChange: setGuidance,
+      },
+    },
+    {
+      id: "advanced.steps",
+      skipPredicate: true,
+      binding: {
+        min: "1",
+        max: "80",
+        placeholder: stepsPlaceholder,
+        value: steps,
+        onChange: setSteps,
+      },
+    },
+    {
+      id: "advanced.sampler",
+      visible: samplerOptions.length > 0,
+      skipPredicate: true,
+      binding: {
+        value: sampler,
+        onChange: setSampler,
+        options: samplerOptions,
+        optionLabels: SAMPLER_LABELS,
+      },
+    },
+    {
+      id: "advanced.scheduler",
+      visible: schedulerOptions.length > 0,
+      skipPredicate: true,
+      binding: {
+        value: scheduler,
+        onChange: setScheduler,
+        options: schedulerOptions,
+        optionLabels: SCHEDULER_LABELS,
+      },
+    },
+    {
+      id: "advanced.schedulerShift",
+      skipPredicate: true,
+      binding: {
+        disabled: model?.image?.supportsSchedulerShift === false,
+        inputTitle:
+          model?.image?.supportsSchedulerShift === false
+            ? "This model has no native flow schedule shift."
+            : undefined,
+        min: "0",
+        step: "any",
+        placeholder:
+          model?.defaults?.schedulerShift == null
+            ? "Model default"
+            : String(model.defaults.schedulerShift),
+        value: schedulerShift,
+        onChange: setSchedulerShift,
+      },
+    },
+    {
+      id: "image.seed",
+      skipPredicate: true,
+      binding: {
+        placeholder: "Random",
+        value: seed,
+        onChange: setSeed,
+      },
+    },
+    {
+      id: "image.negativePrompt",
+      visible: supportsNegativePrompt,
+      skipPredicate: true,
+      binding: {
+        className: "prompt-field",
+        disabled: negativePromptCfgOff,
+        value: negativePromptDraft ?? negativePrompt,
+        onChange: setNegativePrompt,
+        inputProps: { rows: 3 },
+      },
+    },
+    {
+      id: "advanced.usePid",
+      visible: Boolean(showPidToggle),
+      skipPredicate: true,
+      binding: {
+        className: "checkline pid-decoder-toggle",
+        labelSuffix: (
+          <>
+            {" "}
+            <span className="badge badge-nc">Non-Commercial</span>
+          </>
+        ),
+        value: usePid,
+        onChange: setUsePid,
+      },
+    },
+    {
+      id: "advanced.pidTarget",
+      visible: Boolean(showPidToggle && usePid),
+      skipPredicate: true,
+      binding: {
+        className: "pid-target-select",
+        value: pidTarget,
+        onChange: setPidTarget,
+        options: [
+          { value: "4k", label: "4K · max detail" },
+          { value: "2k", label: "2K · faster" },
+        ],
+        hint: pidDecodeNotice ? (
+          <span className="field-hint pid-decode-hint" role="status">
+            {pidDecodeNotice.message}
+          </span>
+        ) : null,
+      },
+    },
+  ];
+
   return (
     <div className="character-advanced">
-      <AdvancedSection hint="cleared values → model default" onToggle={() => setOpen((value) => !value)} open={open}>
-        <div className="advanced-panel">
-          {hideReferenceStrength ? null : (
-            <label className="reference-strength">
-              {referenceStrengthCfg?.label ??
-                (identityStructure ? "Identity strength" : "Reference strength")}
-              <input
-                max={referenceStrengthCfg?.max ?? 1}
-                min={referenceStrengthCfg?.min ?? 0}
-                onChange={(event) => setIpAdapterScale(Number(event.target.value))}
-                step={referenceStrengthCfg?.step ?? 0.05}
-                type="range"
-                value={ipAdapterScale}
-              />
-              <span>{ipAdapterScale.toFixed(2)}</span>
-            </label>
-          )}
-          {variationStrength ? (
-            <label className="variation-strength">
-              {variationStrength.label ?? "Variation"}
-              <input
-                max={variationStrength.max ?? 10}
-                min={variationStrength.min ?? 1}
-                onChange={(event) => setTrueCfgScale(Number(event.target.value))}
-                step={variationStrength.step ?? 0.5}
-                type="range"
-                value={trueCfgScale}
-              />
-              <span>{trueCfgScale.toFixed(2)}</span>
-            </label>
-          ) : null}
-          {identityStructure ? (
-            <label className="reference-strength">
-              {identityStructure.label ?? "Identity structure"}
-              <input
-                max={identityStructure.max ?? 1}
-                min={identityStructure.min ?? 0}
-                onChange={(event) => setControlnetScale(Number(event.target.value))}
-                step={identityStructure.step ?? 0.05}
-                type="range"
-                value={controlnetScale}
-              />
-              <span>{controlnetScale.toFixed(2)}</span>
-            </label>
-          ) : null}
-          {supportsGuidance ? (
-            <label>
-              Guidance
-              <input
-                onChange={(event) => setGuidance(event.target.value)}
-                placeholder={guidancePlaceholder}
-                step="any"
-                type="number"
-                value={guidance}
-              />
-            </label>
-          ) : null}
-          <SamplingStepsField
-            value={steps}
-            onChange={(value) => setSteps(value)}
-            inputProps={{
-              max: "80",
-              min: "1",
-              placeholder: stepsPlaceholder,
-              type: "number"
-            }}
-          />
-          <SamplerSchedulerFields
-            sampler={sampler}
-            scheduler={scheduler}
-            samplerOptions={samplerOptions}
-            schedulerOptions={schedulerOptions}
-            onSamplerChange={setSampler}
-            onSchedulerChange={setScheduler}
-          />
-
-          <label>
-            Schedule shift
-            <input
-              disabled={model?.image?.supportsSchedulerShift === false}
-              title={model?.image?.supportsSchedulerShift === false ? "This model has no native flow schedule shift." : undefined}
-              min="0"
-              onChange={(event) => setSchedulerShift(event.target.value)}
-              step="any"
-              placeholder={model?.defaults?.schedulerShift == null ? "Model default" : String(model.defaults.schedulerShift)}
-              type="number"
-              value={schedulerShift}
-            />
-          </label>
-
-          <SamplingSeedField
-            value={seed}
-            onChange={(value) => setSeed(value)}
-            inputProps={{
-              placeholder: "Random",
-              type: "number"
-            }}
-          />
-          {supportsNegativePrompt ? (
-            <label className="prompt-field">
-              Negative prompt
-              <textarea disabled={negativePromptCfgOff} onChange={(event) => setNegativePrompt(event.target.value)} rows={3} value={negativePromptDraft ?? negativePrompt} />
-            </label>
-          ) : null}
-          {showPidToggle ? (
-            <>
-              <label
-                className="checkline pid-decoder-toggle"
-                title="Decode this generation through NVIDIA's PiD pixel-diffusion decoder instead of the model's VAE: it decodes and super-resolves in one pass to 2K or 4K (pick the tier at right — sharper detail, but slower and more memory). Non-commercial use only — PiD output is licensed for research/evaluation, unlike the rest of the pipeline. Off = the model's native VAE at the selected resolution."
-              >
-                <input
-                  checked={usePid}
-                  onChange={(event) => setUsePid(event.target.checked)}
-                  type="checkbox"
-                />
-                PiD decoder <span className="badge badge-nc">Non-Commercial</span>
-              </label>
-              {usePid ? (
-                <label
-                  className="pid-target-select"
-                  title="PiD super-resolves the base render 4×, so this sets the output size: 4K (~4096px, max detail) or 2K (~2048px, faster and less GPU memory). Both are super-resolved from the model's latent."
-                >
-                  Output
-                  <select
-                    onChange={(event) => setPidTarget(event.target.value)}
-                    value={pidTarget}
-                  >
-                    <option value="4k">4K · max detail</option>
-                    <option value="2k">2K · faster</option>
-                  </select>
-                  {pidDecodeNotice ? (
-                    <span className="field-hint pid-decode-hint" role="status">
-                      {pidDecodeNotice.message}
-                    </span>
-                  ) : null}
-                </label>
-              ) : null}
-            </>
-          ) : null}
-        </div>
-      </AdvancedSection>
+      <GeneratedOptionDisclosure
+        hint="cleared values → model default"
+        onToggle={() => setOpen((value) => !value)}
+        open={open}
+        variant="section"
+      >
+        <GeneratedOptionPanel
+          className="advanced-panel"
+          context={optionContext}
+          items={items}
+          registry={CHARACTER_OPTION_REGISTRY}
+        />
+      </GeneratedOptionDisclosure>
     </div>
   );
 }

@@ -2,7 +2,27 @@ import React, { useEffect, useState } from "react";
 import { PoseLibraryPicker } from "./PoseLibraryPicker.jsx";
 import { ImageEditSourcePickerField } from "./AssetPicker.jsx";
 import { ControlOverlayPicker } from "./ControlOverlayPicker.jsx";
-import { AdvancedSection } from "./AdvancedSection.jsx";
+import {
+  GeneratedOptionControl,
+  GeneratedOptionDisclosure,
+} from "../optionPanels/GeneratedOptionControl.jsx";
+import {
+  createPoseEditorRenderer,
+  createStructuredRendererRegistry,
+} from "../optionPanels/structuredRenderers.jsx";
+
+const CONTROL_PANEL_RENDERERS = /*#__PURE__*/ createStructuredRendererRegistry({
+  poseEditor: createPoseEditorRenderer(PoseLibraryPicker),
+});
+const POSES_SPEC = { id: "advanced.poses", ui: { label: "Poses", renderer: "poseEditor" } };
+const PASSTHROUGH_SPEC = {
+  id: "control.passthrough",
+  ui: { label: "Use this image as the control map directly (skip preprocessing)", renderer: "checkbox" },
+};
+const CONTROL_SCALE_SPEC = {
+  id: "advanced.controlScale",
+  ui: { label: "Control strength", renderer: "range", min: 0, max: 2, step: 0.05 },
+};
 
 // Strict-control panel for the text-to-image studios (epic 8236, sc-8245). One picker gated by the
 // selected backbone's supported control modes (`ui.controlModes`, mirrored from the manifest /
@@ -123,14 +143,18 @@ export function ControlPanel({
                 selectedOverlayId={selectedOverlayId}
               />
             ) : null}
-            <PoseLibraryPicker
-              categoryFilter
-              extraPoses={extraPoses}
-              loadUserPoses={loadUserPoses}
-              onClear={onClearPoses}
-              onToggle={onTogglePose}
-              selectedIds={selectedPoseIds}
-              preferredCategory={preferredPoseCategory}
+            <GeneratedOptionControl
+              binding={{
+                categoryFilter: true,
+                extraPoses,
+                loadUserPoses,
+                onClear: onClearPoses,
+                onToggle: onTogglePose,
+                preferredCategory: preferredPoseCategory,
+                selectedIds: selectedPoseIds,
+              }}
+              customRenderers={CONTROL_PANEL_RENDERERS}
+              spec={POSES_SPEC}
             />
             <p className="muted">
               Selecting poses generates one image per pose (overrides
@@ -154,16 +178,13 @@ export function ControlPanel({
             projectId={projectId}
             value={controlImageAssetId}
           />
-          <label className="checkline">
-            <input
-              checked={Boolean(controlImagePassthrough)}
-              onChange={(event) =>
-                onControlImagePassthroughChange?.(event.target.checked)
-              }
-              type="checkbox"
-            />
-            Use this image as the control map directly (skip preprocessing)
-          </label>
+          <GeneratedOptionControl
+            binding={{
+              value: Boolean(controlImagePassthrough),
+              onChange: (checked) => onControlImagePassthroughChange?.(checked),
+            }}
+            spec={PASSTHROUGH_SPEC}
+          />
           <p className="muted">
             {controlImagePassthrough
               ? `Your image is fed in verbatim as the ${activeMode} map — supply an already-prepared ${activeMode} map.`
@@ -172,20 +193,20 @@ export function ControlPanel({
         </div>
       )}
 
-      <label className="reference-strength control-scale">
-        {scaleCfg.label ?? "Control strength"}
-        <input
-          max={scaleCfg.max ?? 2}
-          min={scaleCfg.min ?? 0}
-          onChange={(event) =>
-            onControlScaleChange?.(Number(event.target.value))
-          }
-          step={scaleCfg.step ?? 0.05}
-          type="range"
-          value={controlScale}
-        />
-        <span>{Number(controlScale).toFixed(2)}</span>
-      </label>
+      <GeneratedOptionControl
+        binding={{
+          className: "reference-strength control-scale",
+          label: scaleCfg.label ?? "Control strength",
+          min: scaleCfg.min ?? 0,
+          max: scaleCfg.max ?? 2,
+          step: scaleCfg.step ?? 0.05,
+          parse: Number,
+          value: controlScale,
+          onChange: (value) => onControlScaleChange?.(value),
+          valueDisplay: Number(controlScale).toFixed(2),
+        }}
+        spec={CONTROL_SCALE_SPEC}
+      />
     </>
   );
 
@@ -193,14 +214,15 @@ export function ControlPanel({
     return <div className="control-panel control-panel-embedded">{body}</div>;
   }
   return (
-    <AdvancedSection
+    <GeneratedOptionDisclosure
       className="control-panel"
       hint="lock pose, edges, or depth to a reference"
       label="Structure control"
       onToggle={() => setOpen((prev) => !prev)}
       open={open}
+      variant="section"
     >
       {body}
-    </AdvancedSection>
+    </GeneratedOptionDisclosure>
   );
 }
