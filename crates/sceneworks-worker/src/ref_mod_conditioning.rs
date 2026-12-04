@@ -1,11 +1,11 @@
 //! A request's saved RefMods as engine conditioning, for the MiniMax-H3 video lanes and the
-//! MiniMax-H3-Image lane (SW-6056, SW-6058, SW-6059, SW-7367).
+//! MiniMax-H3-Image lane (SW-6056, SW-6058, SW-6059, SW-7367, SW-7368).
 
 use crate::{Path, WorkerError, WorkerResult};
 use gen_core::Conditioning;
 use sceneworks_core::refmod::{
     compose::{RefModGeometry, ResolvedRefMods},
-    RefModRequest,
+    RefModRequest, RefModSelection,
 };
 
 /// The request-level RefMod composition (SW-6059) for `H3Extension::refmods`, parsed from this
@@ -26,6 +26,8 @@ struct LoadedRefMods {
     /// the engine resolver composes them with the request-level composition, nothing is pre-applied
     /// here. The engine packs RefMod rows after every native reference in list order.
     conditioning: Vec<Conditioning>,
+    /// The contributing selections, which `geometries` and `labels` follow.
+    selections: Vec<RefModSelection>,
     geometries: Vec<RefModGeometry>,
     /// How the user knows each RefMod: the name its file records and its id.
     labels: Vec<String>,
@@ -107,6 +109,7 @@ fn load_ref_mods(
             .map_err(WorkerError::InvalidPayload)?;
     Ok(LoadedRefMods {
         conditioning,
+        selections: kept,
         geometries,
         labels,
         resolved,
@@ -122,44 +125,42 @@ pub(crate) fn load_minimax_h3_ref_mods<'a>(
     Ok(load_ref_mods(data_dir, project_path, request.into())?.conditioning)
 }
 
-/// A MiniMax-H3-Image request's contributing RefMods (SW-7367).
+/// What a MiniMax-H3-Image request's RefMods and composition add to its native references (SW-7367,
+/// SW-7368).
 #[derive(Debug)]
 pub(crate) struct ImageRefMods {
     conditioning: Vec<Conditioning>,
     composition: Option<gen_core::refmod::RefModComposition>,
-    /// The reference slots they take: one per latent frame per copy. Only the MLX memory request
+    /// The reference slots the RefMods take: one per latent frame per copy. Zero when the request
+    /// carries only a denoising-step curve over its native references. Only the MLX memory request
     /// names them; Candle's has no overlay list.
     #[cfg_attr(not(target_os = "macos"), allow(dead_code))]
     pub(crate) slots: usize,
-    /// The DiT rows those slots add.
-    tokens: usize,
 }
+
+/// Values in one packed H3-Image latent row: 24 channels in 2x2 patches.
+const IMAGE_PATCH_VALUES: u64 = 24 * 2 * 2;
 
 /// Peak device bytes one more reference row costs the H3-Image DiT, for the memory ladder. It is
 /// the engines' own denoise formula at H3's dimensions in bf16 (hidden 5376, attention 7168, feed
 /// forward 14336, head 128, 24-channel 2x2 patches): the block's live activations
 /// `(6·5376 + 5·7168 + 3·14336) · 2`, the rotary and patch rows, and the packed latent.
 const IMAGE_REF_MOD_BYTES_PER_TOKEN: u64 = (6 * 5376 + 5 * 7168 + 3 * 14336) * 2 // activations
-    + 96 * 16 // patch and packed latent rows
+    + IMAGE_PATCH_VALUES * 16 // patch and packed latent rows
     + 128 * 8 // rotary
     + 2 * 7168 * 2 // attention keys and values
     + 4 * 24 * 4; // latent
 
-/// What one image render conditions on, and what its RefMods cost.
+/// What one image render conditions on.
 pub(crate) struct ImageConditioning {
     /// The native references, then every RefMod in request order: the engine packs them that way.
     pub(crate) conditioning: Vec<Conditioning>,
     /// The request-level composition for `H3Extension::refmods`.
     pub(crate) composition: Option<gen_core::refmod::RefModComposition>,
-    /// What the RefMod rows add to the peak the memory ladder prices. `MemoryGeometry` counts only
-    /// native references (the engine checks that count against the request), so the rows are
-    /// charged as request workspace. The engine then prices the exact request against the admitted
-    /// strategy before it runs.
-    pub(crate) workspace_bytes: u64,
 }
 
-/// The one place an image request's RefMods join its native references: both lanes charge the
-/// `workspace_bytes` and render the `conditioning` and `composition` it returns.
+/// The one place an image request's RefMods join its native references: both lanes render
+/// what it returns.
 pub(crate) fn condition_on_ref_mods(
     native: Vec<Conditioning>,
     ref_mods: Option<&ImageRefMods>,
@@ -169,63 +170,83 @@ pub(crate) fn condition_on_ref_mods(
         return ImageConditioning {
             conditioning,
             composition: None,
-            workspace_bytes: 0,
         };
     };
     conditioning.extend(ref_mods.conditioning.iter().cloned());
     ImageConditioning {
         conditioning,
         composition: ref_mods.composition.clone(),
-        workspace_bytes: u64::try_from(ref_mods.tokens)
-            .unwrap_or(u64::MAX)
-            .saturating_mul(IMAGE_REF_MOD_BYTES_PER_TOKEN),
     }
 }
 
-/// Load an image request's RefMods beside `native` ordered reference images, with the workspace
-/// bytes the lane charges for them ([`condition_on_ref_mods`]). `None` and no charge when none
-/// contributes, so a request whose RefMods are all at strength 0 is exactly text-to-image. Refuses
-/// a missing, changed or corrupt artifact and more than the model's combined reference slots before
-/// any model loads.
+/// Load an image request's RefMods and composition beside its ordered reference images `natives`,
+/// with what they add to the peak the memory ladder prices. `MemoryGeometry` counts only native
+/// references (the engine checks that count against the request), so the lane charges the rest as
+/// request workspace; the engine then prices the exact request before it runs. `None` and no
+/// charge when no RefMod takes a slot and no denoising-step curve re-mixes a native reference, so a
+/// request whose RefMods are all at strength 0 is exactly text-to-image. Refuses a missing, changed
+/// or corrupt artifact and more than the engine's combined reference slots before any model loads.
 pub(crate) fn load_image_ref_mods(
     data_dir: &Path,
     project_path: &Path,
     request: &sceneworks_core::image_request::ImageRequest,
-    native: usize,
+    natives: &[gen_core::Image],
 ) -> WorkerResult<(Option<ImageRefMods>, u64)> {
-    if request.ref_mod_ids.is_empty() {
+    if request.ref_mod_ids.is_empty() && request.ref_mod_composition.is_none() {
         return Ok((None, 0));
     }
     let loaded = load_ref_mods(data_dir, Some(project_path), request.into())?;
     let slots = sceneworks_core::refmod::image_slots::image_ref_mod_slots(
         &request.model,
+        &loaded.selections,
         &loaded.resolved,
         &loaded.geometries,
         &loaded.labels,
-        native,
-        sceneworks_core::refmod::image_slots::image_reference_slot_cap(
-            &request.model_manifest_entry,
-        ),
+        natives.len(),
     )
     .map_err(WorkerError::InvalidPayload)?;
-    let total = slots.total();
-    if total == 0 {
+    let step_curve = slots.step_curve().is_some();
+    if slots.refmods().is_empty() && !step_curve {
         return Ok((None, 0));
     }
-    let tokens = slots
-        .per_ref_mod
-        .iter()
-        .zip(&loaded.geometries)
-        .map(|(slots, geometry)| slots * (geometry.height / 2) * (geometry.width / 2))
-        .sum();
+    let tokens = slots.refmod_tokens() as u64;
+    let mut workspace_bytes = tokens.saturating_mul(IMAGE_REF_MOD_BYTES_PER_TOKEN);
+    if step_curve {
+        workspace_bytes =
+            workspace_bytes.saturating_add(step_curve_bytes(request, natives, tokens));
+    }
     let ref_mods = ImageRefMods {
         conditioning: loaded.conditioning,
         composition: loaded.resolved.composition,
-        slots: total,
-        tokens,
+        slots: slots.refmods().len(),
     };
-    let workspace_bytes = condition_on_ref_mods(Vec::new(), Some(&ref_mods)).workspace_bytes;
     Ok((Some(ref_mods), workspace_bytes))
+}
+
+/// What a denoising-step curve holds beside the ordinary render: the engine's own formula, over
+/// every reference row and the canvas H3-Image generates on. It counts the blurred latents as held
+/// through the denoise, which only the Candle lane does.
+fn step_curve_bytes(
+    request: &sceneworks_core::image_request::ImageRequest,
+    natives: &[gen_core::Image],
+    ref_mod_tokens: u64,
+) -> u64 {
+    use gen_core::h3_image::{generation_canvas, MIN_GENERATION_AREA_DEFAULT, SIZE_STRIDE};
+    let native_tokens: u64 = natives
+        .iter()
+        .map(|image| {
+            sceneworks_core::refmod::image_slots::native_reference_tokens(image.width, image.height)
+                as u64
+        })
+        .sum();
+    let (width, height) =
+        generation_canvas(request.width, request.height, MIN_GENERATION_AREA_DEFAULT);
+    gen_core_h3::h3_image_refmod::image_step_curve_bytes(
+        native_tokens.saturating_add(ref_mod_tokens),
+        u64::from(width / SIZE_STRIDE) * u64::from(height / SIZE_STRIDE),
+        IMAGE_PATCH_VALUES,
+        true,
+    )
 }
 
 /// The library holding RefMod `id`: the job's project when its directory is there, else the global

@@ -1,113 +1,140 @@
-//! Which of MiniMax-H3-Image's reference slots a request's RefMods take (SW-7367).
+//! The MiniMax-H3-Image reference slots a request's RefMods take (SW-7367, SW-7368).
 //!
 //! H3-Image packs its native reference images first, one slot each, then one slot per RefMod latent
-//! frame per copy, within one combined cap (the model's `limits.maxReferenceAssets`). The pinned
-//! engine decides this in `gen_core_h3::h3_image_refmod::image_slots`, from loaded latents, and
-//! names an overflowing RefMod by its request index. This module applies the same rule to geometry
-//! alone, so submission refuses before anything loads and names the RefMod as the user knows it.
-//! `image_slots_tests` pins the two equal.
+//! frame per copy, within [`gen_core::h3_image::MAX_REFERENCES`] combined slots. The engine decides
+//! this from geometry alone (`gen_core_h3::h3_image_refmod::plan_image_slots`), so submission, the
+//! composition preview and the worker all ask it and cannot disagree with the render. This module
+//! only names an overflowing RefMod as the user knows it: the engine knows its request index.
 
-use super::compose::{RefModComposition, RefModFrameCurve, RefModGeometry, ResolvedRefMods};
-use gen_core::refmod::RefModBlockMix;
+use super::compose::{
+    self, RefModCompositionPreview, RefModGeometry, RefModHintSource, RefModImageSlotsPreview,
+    ResolvedRefMods,
+};
+use super::RefModSelection;
+use crate::contracts::JsonObject;
+use gen_core::h3_image::{H3ImageRefusal, MAX_REFERENCES};
+pub use gen_core_h3::h3_image_refmod::{native_reference_tokens, H3ImageSlots};
+use gen_core_h3::h3_schedule::SigmaSchedule;
 
-/// The reference slots each RefMod of a request takes, indexed like `refModIds`.
-#[derive(Debug, Clone, Default, PartialEq, Eq)]
-pub struct ImageRefModSlots {
-    pub per_ref_mod: Vec<usize>,
-}
-
-impl ImageRefModSlots {
-    /// Every RefMod's slots together: what the request adds to its native references.
-    pub fn total(&self) -> usize {
-        self.per_ref_mod.iter().sum()
-    }
-}
-
-/// The combined reference slots a model declares for native references and RefMods
-/// (`limits.maxReferenceAssets`), or the engine's own cap when the entry declares none.
-pub fn image_reference_slot_cap(model_manifest_entry: &crate::contracts::JsonObject) -> usize {
-    sceneworks_options::image_limits::image_max_reference_assets(model_manifest_entry)
-        .unwrap_or(gen_core::h3_image::MAX_REFERENCES)
-}
-
-/// [`super::RefModRequest::error`] for an image request, plus the refusal of a denoising-step curve:
-/// every rule that needs no artifact.
-pub fn image_ref_mod_request_error(request: super::RefModRequest<'_>) -> Option<String> {
-    request.error().or_else(|| {
-        let composition = super::compose::request_composition(request.composition).ok()?;
-        image_step_curve_error(request.model, composition.as_ref())
-    })
-}
-
-/// The refusal for a denoising-step curve on H3-Image, whose engine has none yet. A flat curve is
-/// the same as no curve and is admitted.
-pub fn image_step_curve_error(
-    model: &str,
-    composition: Option<&RefModComposition>,
-) -> Option<String> {
-    gen_core_h3::h3_refmod::composition_step_curve(composition).map(|_| {
-        format!(
-            "refModComposition.stepCurve: {model} does not support the RefMod denoising-step curve. \
-             Remove stepCurve or set it flat (every other composition control works here), or \
-             choose MiniMax-H3 (minimax_h3) or MiniMax-H3 References (minimax_h3_ref) for video."
-        )
-    })
-}
-
-/// Whether a RefMod's frame curve is zero at every frame, which removes it from a still image even
-/// when it has one frame (H3 video ignores the curve there).
-fn curve_is_zero_everywhere(curve: Option<&RefModFrameCurve>) -> bool {
-    match curve {
-        None => false,
-        Some(RefModFrameCurve::Envelope { value, .. }) => *value <= 0.0,
-        Some(RefModFrameCurve::ControlPoints { points }) => points.iter().all(|p| p[1] <= 0.0),
-        Some(RefModFrameCurve::PerFrame { values }) => values.iter().all(|&v| v <= 0.0),
-    }
-}
-
-/// The slots `resolved` (from [`super::compose::resolve_ref_mods`]) takes beside `native` reference
-/// images, or the refusal naming the RefMod that goes over `cap`. `geometries` and `labels` (how the
-/// user knows each RefMod, [`super::refmod_entry_label`]) are indexed like `refModIds`.
+/// The slots `selections` (with `resolved` from [`compose::resolve_ref_mods`]) take beside `native`
+/// reference images, or the refusal naming the RefMod that goes over. `geometries` and `labels` (how
+/// the user knows each RefMod, [`super::refmod_entry_label`]) are indexed like `selections`.
 pub fn image_ref_mod_slots(
     model: &str,
+    selections: &[RefModSelection],
     resolved: &ResolvedRefMods,
     geometries: &[RefModGeometry],
     labels: &[String],
     native: usize,
-    cap: usize,
-) -> Result<ImageRefModSlots, String> {
-    if let Some(message) = image_step_curve_error(model, resolved.composition.as_ref()) {
-        return Err(message);
+) -> Result<H3ImageSlots, String> {
+    let entries = compose::stack_entries(selections, geometries, &resolved.options);
+    gen_core_h3::h3_image_refmod::plan_image_slots(native, &entries, resolved.composition.as_ref())
+        .map_err(|error| {
+            let error = error.to_string();
+            slot_overflow(&error, geometries, native)
+                .map(|(entry, needed, used)| {
+                    let label = labels
+                        .get(entry)
+                        .cloned()
+                        .unwrap_or_else(|| format!("refModIds[{entry}]"));
+                    format!(
+                        "RefMod {label} needs {needed} of {model}'s {MAX_REFERENCES} reference \
+                         slots (one per latent frame, for each copy), but {used} are already taken \
+                         ({native} by reference images, {} by RefMods). Remove reference images, \
+                         RefMods or copies, or use a RefMod with fewer frames.",
+                        used - native
+                    )
+                })
+                .unwrap_or(error)
+        })
+}
+
+/// The RefMod index, slots needed and slots used of the engine's overflow refusal. The engine's
+/// error type carries only text, so this finds the refusal that renders as `error`.
+fn slot_overflow(
+    error: &str,
+    geometries: &[RefModGeometry],
+    native: usize,
+) -> Option<(usize, usize, usize)> {
+    geometries.iter().enumerate().find_map(|(refmod, g)| {
+        let needed = g.frames;
+        (native..=MAX_REFERENCES).find_map(|used| {
+            let refusal = H3ImageRefusal::RefModSlots {
+                refmod,
+                needed,
+                used,
+                native,
+            };
+            (gen_core::Error::from(refusal).to_string() == error).then_some((refmod, needed, used))
+        })
+    })
+}
+
+/// A draft H3-Image request for [`preview_image_composition`], every slice indexed like
+/// `selections`.
+pub struct ImageCompositionDraft<'a> {
+    pub model: &'a str,
+    pub selections: &'a [RefModSelection],
+    pub geometries: &'a [RefModGeometry],
+    pub sources: &'a [RefModHintSource],
+    pub labels: &'a [String],
+    pub composition: Option<&'a JsonObject>,
+    /// How many native reference images the request carries.
+    pub native: usize,
+    /// What they add, or `None` while an image's size is not known.
+    pub native_tokens: Option<u64>,
+    /// The request's scheduler name (`advanced.scheduler`); absent or `default` is the published grid.
+    pub scheduler: Option<&'a str>,
+}
+
+/// [`compose::preview_composition`] for H3-Image: the slots the engine packs, only the blocks that
+/// take one, and the mix the denoising-step curve gives every slot at each step.
+pub fn preview_image_composition(
+    draft: ImageCompositionDraft<'_>,
+) -> Result<RefModCompositionPreview, String> {
+    let resolved =
+        compose::resolve_ref_mods(draft.selections, draft.geometries, draft.composition)?;
+    let slots = image_ref_mod_slots(
+        draft.model,
+        draft.selections,
+        &resolved,
+        draft.geometries,
+        draft.labels,
+        draft.native,
+    )?;
+    let step_mixes = slots
+        .step_curve()
+        .map(|_| {
+            let scheduler = gen_core::h3_image::resolve_scheduler(
+                draft.scheduler.filter(|name| *name != "default"),
+            )
+            .map_err(|error| error.to_string())?;
+            SigmaSchedule::h3_image(scheduler)
+                .map(|schedule| slots.step_mixes(schedule.timesteps()))
+                .map_err(|error| error.to_string())
+        })
+        .transpose()?;
+    let mut per_ref_mod = vec![0; draft.selections.len()];
+    for slot in slots.refmods() {
+        per_ref_mod[slot.refmod] += 1;
     }
-    let mut per_ref_mod = vec![0usize; geometries.len()];
-    let mut used = native;
-    for block in &resolved.resolution.blocks {
-        let contributes =
-            match &block.mix {
-                RefModBlockMix::Uniform(strength) => *strength != 0.0,
-                RefModBlockMix::PerFrame(strengths) => strengths.iter().any(|&s| s != 0.0),
-            } && !curve_is_zero_everywhere(resolved.options[block.entry].frame_curve.as_ref());
-        if !contributes {
-            continue;
-        }
-        let needed = geometries[block.entry].frames;
-        if used + needed > cap {
-            let label = labels
-                .get(block.entry)
-                .cloned()
-                .unwrap_or_else(|| format!("refModIds[{}]", block.entry));
-            return Err(format!(
-                "RefMod {label} needs {needed} of {model}'s {cap} reference slots (one per latent \
-                 frame, for each copy), but {used} are already taken ({native} by reference images, \
-                 {} by RefMods). Remove reference images, RefMods or copies, or use a RefMod with \
-                 fewer frames.",
-                used - native
-            ));
-        }
-        used += needed;
-        per_ref_mod[block.entry] += needed;
-    }
-    Ok(ImageRefModSlots { per_ref_mod })
+    compose::preview_resolved(
+        draft.selections,
+        draft.geometries,
+        draft.sources,
+        resolved,
+        draft.native_tokens,
+        Some((
+            &slots,
+            RefModImageSlotsPreview {
+                total: slots.len(),
+                cap: MAX_REFERENCES,
+                native: slots.native(),
+                per_ref_mod,
+                step_mixes,
+            },
+        )),
+    )
 }
 
 #[cfg(test)]

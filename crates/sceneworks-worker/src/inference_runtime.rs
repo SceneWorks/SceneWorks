@@ -350,6 +350,22 @@ pub(crate) fn media_encoder_contract(id: &str) -> Option<gen_core::EncoderContra
     Some(production_contract)
 }
 
+fn check_portable_source_path(path: &std::path::Path) -> Result<(), String> {
+    if path.as_os_str().is_empty() {
+        return Ok(());
+    }
+    if sceneworks_core::model_artifacts::local_preference::portable_scope_covers(path)
+        == Some(false)
+    {
+        return Err(format!(
+            "portable model binding: {} is not among the files this route verified; \
+             refusing to load it",
+            path.display()
+        ));
+    }
+    Ok(())
+}
+
 /// The load-boundary check for portable routes: every model source a [`LoadSpec`] hands an engine
 /// (primary weights, control and IP-Adapter branches, external text encoder) that lies inside a
 /// snapshot a portable scope serves in place must be covered by that route's verified files
@@ -365,15 +381,41 @@ pub(crate) fn refuse_unverified_portable_sources(spec: &LoadSpec) -> gen_core::R
         .chain(spec.text_encoder.iter());
     for source in sources {
         let (gen_core::WeightsSource::Dir(path) | gen_core::WeightsSource::File(path)) = source;
-        if sceneworks_core::model_artifacts::local_preference::portable_scope_covers(path)
-            == Some(false)
-        {
-            return Err(gen_core::Error::Msg(format!(
-                "portable model binding: {} is not among the files this route verified; \
-                 refusing to load it",
-                path.display()
-            )));
-        }
+        check_portable_source_path(path).map_err(gen_core::Error::Msg)?;
+    }
+    Ok(())
+}
+
+/// The load-boundary check for portable LLM routes: every configured path on a [`TextLoadSpec`]
+/// (`source`, `weights_source`, `projector_source`, `mtp_head_source`, `draft_source`, `adapter`,
+/// `source_seal`, and `prepared_pins`) that lies inside a snapshot a portable scope serves in place
+/// must be covered by that route's verified files.
+pub(crate) fn refuse_unverified_portable_text_sources(
+    spec: &TextLoadSpec,
+) -> gen_core::core_llm::Result<()> {
+    for path in [
+        (!spec.source.is_empty()).then(|| std::path::Path::new(&spec.source)),
+        spec.weights_source
+            .as_ref()
+            .map(gen_core::core_llm::WeightsSource::as_path),
+        spec.projector_source.as_deref().map(std::path::Path::new),
+        spec.mtp_head_source.as_deref().map(std::path::Path::new),
+        spec.draft_source.as_deref().map(std::path::Path::new),
+        spec.adapter
+            .as_ref()
+            .map(|adapter| std::path::Path::new(&adapter.source)),
+        spec.source_seal
+            .as_ref()
+            .map(gen_core::core_llm::SourceSeal::loader_path),
+    ]
+    .into_iter()
+    .flatten()
+    .chain(
+        spec.prepared_pins
+            .iter()
+            .flat_map(|pins| pins.keys().map(std::path::PathBuf::as_path)),
+    ) {
+        check_portable_source_path(path).map_err(gen_core::core_llm::Error::Msg)?;
     }
     Ok(())
 }
@@ -573,6 +615,9 @@ pub(crate) fn load_for_model_with(
     spec: &TextLoadSpec,
     requirements: &ModelRequirements,
 ) -> gen_core::core_llm::Result<Box<dyn TextLlm>> {
+    refuse_unverified_portable_text_sources(spec)?;
+    let _load_cancel = gen_core::core_llm::install_load_cancel(spec.cancel.clone());
+    spec.verify_source_pins()?;
     text().load_for_model_with(spec, requirements)
 }
 
@@ -1104,5 +1149,138 @@ mod tests {
             assert_eq!(media_count, 0);
             assert_eq!(super::text().registrations().len(), 0);
         }
+    }
+
+    #[tokio::test]
+    async fn cancel_flag_is_unified_between_gen_core_and_core_llm() {
+        assert_eq!(
+            std::any::TypeId::of::<gen_core::CancelFlag>(),
+            std::any::TypeId::of::<gen_core::core_llm::CancelFlag>()
+        );
+        let media_flag = gen_core::CancelFlag::new();
+        let llm_flag: gen_core::core_llm::CancelFlag = media_flag.to_llm();
+        assert!(std::sync::Arc::ptr_eq(
+            media_flag.as_arc(),
+            llm_flag.as_arc()
+        ));
+
+        let handle = tokio::task::spawn_blocking(|| ());
+        let mut guard = crate::progress::CancelJoinGuard::new(llm_flag.clone(), handle);
+        guard.cancel_and_join().await;
+        assert!(media_flag.is_cancelled());
+        assert!(llm_flag.is_cancelled());
+    }
+
+    #[test]
+    fn text_load_spec_enforces_load_cancel_and_portable_source_pins() {
+        use gen_core::core_llm::{
+            CancelFlag, LoadSpec as TextLoadSpec, ModelRequirements, PreparedSourcePins,
+            SourceSeal, WeightsSource,
+        };
+        use sceneworks_core::model_artifacts::local_preference::{
+            prefer_portable_snapshots, LocalArtifactOverlayEntry,
+        };
+
+        let dir = tempfile::tempdir().expect("tempdir");
+        let snapshot = dir
+            .path()
+            .join("hub/models--eng14-test--llm-boundary/snapshots/1111111111111111111111111111111111111111");
+        let verified_dir = snapshot.join("q8");
+        let unverified_dir = snapshot.join("q4");
+        let outside_dir = dir.path().join("unscoped-local");
+        std::fs::create_dir_all(&verified_dir).expect("create verified dir");
+        std::fs::create_dir_all(&unverified_dir).expect("create unverified dir");
+        std::fs::create_dir_all(&outside_dir).expect("create outside dir");
+        let verified_file = verified_dir.join("model.safetensors");
+        let unverified_file = unverified_dir.join("model.safetensors");
+        let outside_file = outside_dir.join("model.safetensors");
+        std::fs::write(&verified_file, b"verified-weights").expect("write verified");
+        std::fs::write(&unverified_file, b"unverified-weights").expect("write unverified");
+        std::fs::write(&outside_file, b"local-weights").expect("write outside");
+
+        // Pre-canceled load fails closed with Error::Canceled before selection or weight reads.
+        let canceled = CancelFlag::new();
+        canceled.cancel();
+        let err = super::load_for_model_with(
+            &TextLoadSpec::from_weights_source(WeightsSource::Dir(outside_dir.clone()))
+                .with_cancel(canceled),
+            &ModelRequirements::default(),
+        )
+        .err()
+        .expect("pre-canceled TextLoadSpec must abort before provider load");
+        assert!(
+            matches!(err, gen_core::core_llm::Error::Canceled),
+            "expected Error::Canceled, got {err:?}"
+        );
+
+        // Local unpinned path outside any portable overlay passes source checks.
+        let local_spec = TextLoadSpec::dense(outside_dir.to_string_lossy().into_owned());
+        assert!(super::refuse_unverified_portable_text_sources(&local_spec).is_ok());
+        assert!(local_spec.verify_source_pins().is_ok());
+
+        // Under a portable overlay for `eng14-test/llm-boundary`, verified files pass while
+        // sibling unverified paths in primary/companion slots are refused before loading.
+        let _portable = prefer_portable_snapshots(vec![LocalArtifactOverlayEntry {
+            repository: "eng14-test/llm-boundary".to_owned(),
+            revision: "1111111111111111111111111111111111111111".to_owned(),
+            snapshot_root: snapshot,
+            files: vec!["q8/model.safetensors".into()],
+        }])
+        .expect("install portable overlay");
+
+        let ok_spec = TextLoadSpec::from_weights_source(WeightsSource::Dir(verified_dir.clone()));
+        assert!(super::refuse_unverified_portable_text_sources(&ok_spec).is_ok());
+
+        let mut unverified_pins = PreparedSourcePins::prepared();
+        unverified_pins
+            .insert(SourceSeal::pin(&verified_file).expect("seal verified file"))
+            .expect("insert verified seal");
+        unverified_pins
+            .insert(SourceSeal::pin(&unverified_file).expect("seal unverified file"))
+            .expect("insert unverified seal");
+        unverified_pins.finalize();
+
+        for bad_spec in [
+            TextLoadSpec::from_weights_source(WeightsSource::Dir(unverified_dir.clone())),
+            TextLoadSpec::dense(verified_dir.to_string_lossy().into_owned())
+                .with_draft(unverified_dir.to_string_lossy().into_owned()),
+            TextLoadSpec::dense(verified_dir.to_string_lossy().into_owned())
+                .with_mtp_head(unverified_file.to_string_lossy().into_owned()),
+            TextLoadSpec::dense(verified_dir.to_string_lossy().into_owned())
+                .with_projector(unverified_file.to_string_lossy().into_owned()),
+            TextLoadSpec::dense(verified_dir.to_string_lossy().into_owned())
+                .with_adapter(unverified_file.to_string_lossy().into_owned()),
+            TextLoadSpec::from_weights_source(WeightsSource::File(verified_file.clone()))
+                .with_prepared_pins(unverified_pins),
+        ] {
+            let refusal = super::load_for_model_with(&bad_spec, &ModelRequirements::default())
+                .err()
+                .expect("unverified portable TextLoadSpec path must be refused");
+            assert!(
+                refusal
+                    .to_string()
+                    .contains("is not among the files this route verified"),
+                "expected portable binding refusal, got {refusal}"
+            );
+        }
+
+        // SourceSeal attached to TextLoadSpec must match loader path (verified before provider load).
+        let mismatched_seal =
+            SourceSeal::pin(&outside_file).expect("seal unrelated file for mismatch check");
+        let mismatch_spec = TextLoadSpec::from_weights_source(WeightsSource::File(verified_file))
+            .with_source_seal(mismatched_seal);
+        let err = super::load_for_model_with(&mismatch_spec, &ModelRequirements::default())
+            .err()
+            .expect(
+                "mismatched SourceSeal on TextLoadSpec must fail verify_source_pins before load",
+            );
+        assert!(
+            matches!(
+                err,
+                gen_core::core_llm::Error::Unsupported(ref msg)
+                    if msg.contains("source_seal path mismatch")
+            ),
+            "expected source_seal path mismatch error, got {err:?}"
+        );
     }
 }

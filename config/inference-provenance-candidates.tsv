@@ -109,7 +109,7 @@ crates/contracts/gen-core/src/audio_dsp.rs	1bdbb08c7c6a3bcabe4154c1da5cecc85f785
 crates/contracts/gen-core/src/caption.rs	ff790d085bab15c2e4ecc9f13eed4835a6d84f4f	fe76651ef79e086e2ec01efcac41ecc05bedd4a2e698c3821d6ffb451beda164	architecture:crates/contracts/gen-core
 crates/contracts/gen-core/src/duration_head.rs	b070637cb56e6acacfac72b86ce1515db9d4b78f	4fef4f2f7b0a30255c93470cd1b02a7642010608966a627fcea34b24d4ce4110	architecture:crates/contracts/gen-core
 crates/contracts/gen-core/src/guidance.rs	7c4aa82f8e7fceaece97b9fd367f02c49f8f058c	0c79407e7edd2131344b5b4e3bc0f621a414462ef73391c22fa70037a9553fe3	architecture:crates/contracts/gen-core
-crates/contracts/gen-core/src/h3_image.rs	f25012ff157b795f1f519fe3529c6928e97e4996	fe76651ef79e086e2ec01efcac41ecc05bedd4a2e698c3821d6ffb451beda164	architecture:crates/contracts/gen-core
+crates/contracts/gen-core/src/h3_image.rs	7da04282a4f4879835770c6c3f95ba8ccb51f084	fe76651ef79e086e2ec01efcac41ecc05bedd4a2e698c3821d6ffb451beda164	architecture:crates/contracts/gen-core
 crates/contracts/gen-core/src/h3_memory/window.rs	535de022ae6341c0dcdbd61eb41185edd4edc2ed	66a666f0a533b9e30fc274055f28f6237445ef4d4978e4c30b948ea5ce4d6620	architecture:crates/contracts/gen-core
 crates/contracts/gen-core/src/hdr.rs	e0ea75193eb75888ea8dfef772432c2406bc4f01	165ed4a5a911321819f165f3b907a2c511f4d8235b42f76b35f8967c7850ad82	architecture:crates/contracts/gen-core
 crates/contracts/gen-core/src/latent.rs	4743caa045c41d33b29a3e7eb58e71e36e86f0f2	2e01018e65f8f1e279bc16e89359022da0def06ad8320585036a0e3180e26aa5	architecture:crates/contracts/gen-core
@@ -542,7 +542,7 @@ crates/media/mlx-gen/mlx-gen-minimax-h3/src/alias_free.rs	a8608c7ec7f6abd1cd6557
 crates/media/mlx-gen/mlx-gen-minimax-h3/src/audio_vae_encoder.rs	0058702760259ce7fbab2d28860efa9c14cb087f	70f427fc0619e543dce66011fd374852735fc48a6e9303d99965a50f9da8fca7	architecture:crates/media/mlx-gen/mlx-gen-minimax-h3
 crates/media/mlx-gen/mlx-gen-minimax-h3/src/denoise/packing.rs	08808049a82ff16f76725fb2a1914e61fbbf637f	fe76651ef79e086e2ec01efcac41ecc05bedd4a2e698c3821d6ffb451beda164	architecture:crates/media/mlx-gen/mlx-gen-minimax-h3
 crates/media/mlx-gen/mlx-gen-minimax-h3/src/dit/heads.rs	8b1e801d44ee11ac0b1f82948d50d456d967a601	34685acc925d60791c8d6707c4027321ed9dc62c68dc213590994c517d1533f9	architecture:crates/media/mlx-gen/mlx-gen-minimax-h3
-crates/media/mlx-gen/mlx-gen-minimax-h3/src/h3_image/dit.rs	2d90f479cdf1e62dea0c10123bd2388452a4be21	fe76651ef79e086e2ec01efcac41ecc05bedd4a2e698c3821d6ffb451beda164	architecture:crates/media/mlx-gen/mlx-gen-minimax-h3
+crates/media/mlx-gen/mlx-gen-minimax-h3/src/h3_image/dit.rs	946dd8924ad40e4bf67bd1d9720fc3351f716c83	fe76651ef79e086e2ec01efcac41ecc05bedd4a2e698c3821d6ffb451beda164	architecture:crates/media/mlx-gen/mlx-gen-minimax-h3
 crates/media/mlx-gen/mlx-gen-minimax-h3/src/layout.rs	2ecedc09b6b31844b5a5a67b86bb5542398119a3	fe76651ef79e086e2ec01efcac41ecc05bedd4a2e698c3821d6ffb451beda164	architecture:crates/media/mlx-gen/mlx-gen-minimax-h3
 crates/media/mlx-gen/mlx-gen-minimax-h3/src/memory_strategy/contract.rs	af3e5bbdb02646dc806e07d53df6f5420b3b2518	34685acc925d60791c8d6707c4027321ed9dc62c68dc213590994c517d1533f9	architecture:crates/media/mlx-gen/mlx-gen-minimax-h3
 crates/media/mlx-gen/mlx-gen-minimax-h3/src/vae.rs	cd6ccfaea0be1e4ccc6438cfb73bb47b278146d3	fe76651ef79e086e2ec01efcac41ecc05bedd4a2e698c3821d6ffb451beda164	architecture:crates/media/mlx-gen/mlx-gen-minimax-h3

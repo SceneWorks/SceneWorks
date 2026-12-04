@@ -486,13 +486,13 @@ pub(super) async fn generate_stream_using(
         edit_refs,
         edit_ref_alpha,
     ) = resolve_generic_lane_inputs(request, settings, project_path, has_reference)?;
-    // The RefMods a MiniMax-H3-Image request conditions on (SW-7367), read and checked against the
-    // reference slots the native references leave before anything loads.
+    // The RefMods and composition a MiniMax-H3-Image request conditions on (SW-7367, SW-7368), read
+    // and checked against the reference slots the native references leave before anything loads.
     let (ref_mods, ref_mod_workspace_bytes) = crate::ref_mod_conditioning::load_image_ref_mods(
         &settings.data_dir,
         project_path,
         request,
-        edit_refs.len(),
+        &edit_refs,
     )?;
     // The S4 four-channel surface (sc-24113): the transparency toggle resolved against the engine's
     // own `supports_alpha_output` (refused by name when it cannot serve it) and assigned onto the
@@ -744,7 +744,7 @@ pub(super) async fn generate_stream_using(
                 edit_refs.len().max(flux3_reference_count).max(1)
             ));
         }
-        if let Some(ref_mods) = &ref_mods {
+        if let Some(ref_mods) = ref_mods.as_ref().filter(|ref_mods| ref_mods.slots > 0) {
             memory_overlays.push(format!("ref_mods:{}", ref_mods.slots));
         }
         if ideogram_edit_mask.is_some() {

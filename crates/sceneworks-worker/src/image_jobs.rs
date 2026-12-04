@@ -697,7 +697,7 @@ fn explain_image_reference_error(payload: &JsonObject, error: WorkerError) -> Wo
 /// takes RefMods, so any other model refuses them here rather than rendering without them, whether
 /// the job came through the API, a replay or a raw queue write.
 pub(crate) fn ref_mod_preflight(request: &ImageRequest) -> WorkerResult<()> {
-    match sceneworks_core::refmod::image_slots::image_ref_mod_request_error(request.into()) {
+    match sceneworks_core::refmod::RefModRequest::from(request).error() {
         Some(message) => Err(WorkerError::InvalidPayload(message)),
         None => Ok(()),
     }

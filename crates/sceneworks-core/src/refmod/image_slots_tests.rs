@@ -1,14 +1,14 @@
-//! SW-7367: the geometry-only H3-Image slot rule against the engine's, which reads loaded latents.
+//! SW-7367, SW-7368: the H3-Image slots SceneWorks shows and refuses by, against the slots the engine
+//! packs from loaded latents, and the composition preview built on them.
 
 use super::*;
 use crate::refmod::compose::{request_composition, resolve_ref_mods};
-use crate::refmod::{RefModRequest, RefModSelection};
+use crate::refmod::RefModSelection;
 use gen_core::refmod::{RefModLatentTensor, RefModSourceDtype};
 use gen_core::{Conditioning, Image};
 use serde_json::{json, Value};
 
 const MODEL: &str = "minimax_h3_image";
-const CAP: usize = gen_core::h3_image::MAX_REFERENCES;
 
 fn selections(value: &Value) -> Vec<RefModSelection> {
     serde_json::from_value(value.clone()).unwrap()
@@ -25,8 +25,16 @@ fn ours(
     let labels: Vec<String> = (0..geometries.len())
         .map(|i| format!("“Ref {i}”"))
         .collect();
-    image_ref_mod_slots(MODEL, &resolved, geometries, &labels, native, CAP)
-        .map(|slots| slots.per_ref_mod)
+    image_ref_mod_slots(MODEL, selections, &resolved, geometries, &labels, native)
+        .map(|slots| per_ref_mod(&slots, selections.len()))
+}
+
+fn per_ref_mod(slots: &H3ImageSlots, entries: usize) -> Vec<usize> {
+    let mut per_ref_mod = vec![0; entries];
+    for slot in slots.refmods() {
+        per_ref_mod[slot.refmod] += 1;
+    }
+    per_ref_mod
 }
 
 /// The engine's answer for the same request, from latents of the same shape.
@@ -64,11 +72,7 @@ fn engines(
     let composition = request_composition(composition.as_object())?;
     let slots = gen_core_h3::h3_image_refmod::image_slots(&conditioning, composition.as_ref())
         .map_err(|error| error.to_string())?;
-    let mut per_ref_mod = vec![0; selections.len()];
-    for slot in slots.refmods() {
-        per_ref_mod[slot.refmod] += 1;
-    }
-    Ok(per_ref_mod)
+    Ok(per_ref_mod(&slots, selections.len()))
 }
 
 fn agree(
@@ -221,41 +225,137 @@ fn the_overflow_names_the_ref_mod_and_the_slots() {
     }
 }
 
-/// A denoising-step curve is refused with or without RefMods; a flat one is no curve. The refusal
-/// and every other artifact-free rule are one function.
+/// The catalog's reference limit is the engine's, so the reference picker, submission's native limit
+/// and the combined slot refusal count to the same number.
 #[test]
-fn a_step_curve_is_refused_and_a_flat_one_is_not() {
-    let entry = json!({"id": MODEL, "limits": {"maxRefMods": 16, "maxReferenceAssets": 16}});
-    let other = json!({"id": "flux_dev"});
-    let error = |model: &str, entry: &Value, ref_mods: Value, composition: Value| {
-        image_ref_mod_request_error(RefModRequest {
-            model,
-            model_manifest_entry: entry.as_object().unwrap(),
-            selections: &selections(&ref_mods),
-            selections_error: None,
-            composition: composition.as_object(),
-        })
-    };
-    let fade =
-        json!({"stepCurve": {"direction": "concept_at_start", "shape": "linear", "value": 0.5}});
-    let one = json!([{"id": "refmod_a"}]);
-    let curve = error(MODEL, &entry, json!([]), fade.clone());
-    let curve = curve.expect("a step curve is refused");
-    assert!(
-        curve.contains("stepCurve") && curve.contains(MODEL),
-        "{curve}"
-    );
-    assert_eq!(error(MODEL, &entry, one.clone(), fade), Some(curve));
-    let flat = json!({"stepCurve": {"direction": "constant", "shape": "linear", "value": 1.0},
-                      "retention": 0.4});
-    assert_eq!(error(MODEL, &entry, one.clone(), flat), None);
-    assert!(error("flux_dev", &other, one, Value::Null)
+fn the_catalog_declares_the_engines_reference_slots() {
+    let manifest = crate::builtin_manifests::builtin_manifest("builtin.models.jsonc").unwrap();
+    let entry = manifest["models"]
+        .as_array()
         .unwrap()
-        .contains("flux_dev takes no RefMods"));
-    assert!(
-        error("flux_dev", &other, json!([]), json!({"retention": 0.4}))
-            .unwrap()
-            .contains("no RefMod composition")
+        .iter()
+        .find(|model| model["id"] == MODEL)
+        .unwrap();
+    assert_eq!(entry["limits"]["maxReferenceAssets"], json!(MAX_REFERENCES));
+}
+
+fn preview(
+    ref_mods: &Value,
+    frames: &[usize],
+    composition: &Value,
+    native: usize,
+    scheduler: Option<&str>,
+) -> Result<RefModCompositionPreview, String> {
+    let selections = selections(ref_mods);
+    let geometries: Vec<RefModGeometry> = frames
+        .iter()
+        .map(|&frames| RefModGeometry {
+            frames,
+            height: 4,
+            width: 6,
+        })
+        .collect();
+    let sources: Vec<RefModHintSource> = (0..frames.len())
+        .map(|i| RefModHintSource {
+            name: format!("Ref {i}"),
+            concept_type: "character".to_owned(),
+            description: format!("person {i}"),
+        })
+        .collect();
+    let labels: Vec<String> = sources.iter().map(|s| format!("“{}”", s.name)).collect();
+    preview_image_composition(ImageCompositionDraft {
+        model: MODEL,
+        selections: &selections,
+        geometries: &geometries,
+        sources: &sources,
+        labels: &labels,
+        composition: composition.as_object(),
+        native,
+        native_tokens: Some(1024 * native as u64),
+        scheduler,
+    })
+}
+
+/// The preview reports what the image packs: native slots, each RefMod's frames times copies at its
+/// own grid, and nothing for a RefMod the engine removes (no slot, block, token or prompt hint).
+#[test]
+fn the_preview_reports_the_slots_tokens_and_rows_the_image_packs() {
+    let preview = preview(
+        &json!([
+            {"id": "refmod_a", "options": {"copies": 2, "axis": {"axis": "mix", "side": "a"}}},
+            {"id": "refmod_b", "options": {"axis": {"axis": "mix", "side": "b"}}},
+            {"id": "refmod_c", "options": {"frameCurve": {"type": "perFrame", "values": [0.0]}}},
+            {"id": "refmod_d", "options": {"frameCurve": {"type": "perFrame", "values": [0.0, 1.0]}}}
+        ]),
+        &[3, 5, 1, 2],
+        &json!({"axes": [{"id": "mix", "value": -1.0}], "scrambleSeed": 7}),
+        2,
+        None,
+    )
+    .unwrap();
+    let slots = preview.image_slots.as_ref().unwrap();
+    // 2 native + 3 frames x 2 copies of A + 2 frames of D. Axis -1 turns B off.
+    assert_eq!(
+        (slots.total, slots.cap, slots.native),
+        (10, MAX_REFERENCES, 2)
     );
-    assert_eq!(error("flux_dev", &other, json!([]), Value::Null), None);
+    assert_eq!(slots.per_ref_mod, vec![6, 0, 0, 2]);
+    assert_eq!(slots.step_mixes, None);
+    // Each 4x6 latent frame is 2x3 rows.
+    assert_eq!(preview.ref_mod_tokens, 8 * 6);
+    assert_eq!(preview.total_tokens, 8 * 6 + 2048);
+    let entries: std::collections::BTreeSet<usize> =
+        preview.blocks.iter().map(|block| block.entry).collect();
+    assert_eq!(entries, [0, 3].into());
+    assert_eq!(preview.blocks.len(), 3);
+    assert_eq!(
+        preview
+            .prompt_hint_rows
+            .iter()
+            .map(|r| r.entry)
+            .collect::<Vec<_>>(),
+        vec![0, 3]
+    );
+    assert!(!preview.prompt_hint.contains("person 2"));
+}
+
+/// The denoising-step curve gives one mix per step of the request's own schedule, with RefMods or
+/// with native references alone, and nothing without a slot to re-mix.
+#[test]
+fn the_step_curve_previews_the_mix_of_every_denoising_step() {
+    let fade = |direction: &str| json!({"stepCurve": {"direction": direction, "shape": "linear", "value": 1.0}});
+    let one = json!([{"id": "refmod_a"}]);
+    let mixes = |ref_mods: &Value, frames: &[usize], curve: &str, native, scheduler| {
+        preview(ref_mods, frames, &fade(curve), native, scheduler)
+            .unwrap()
+            .image_slots
+            .unwrap()
+            .step_mixes
+    };
+    let steps = gen_core::h3_image::FIXED_STEPS as usize;
+    let end = mixes(&one, &[1], "concept_at_end", 0, None).unwrap();
+    let start = mixes(&one, &[1], "concept_at_start", 0, None).unwrap();
+    assert_eq!(end.len(), steps);
+    assert!(end.windows(2).all(|w| w[1] < w[0]), "{end:?}");
+    assert!(start.windows(2).all(|w| w[1] > w[0]), "{start:?}");
+    // The mixes are the ones the engine packs at each step's 1 - sigma.
+    let schedule = SigmaSchedule::h3_image(Default::default()).unwrap();
+    for (mix, t) in end.iter().zip(schedule.timesteps()) {
+        assert!((mix - (1.0 - t)).abs() < 1e-5, "{mix} at {t}");
+    }
+    let native = mixes(&json!([]), &[], "concept_at_end", 2, None);
+    assert_eq!(native.as_ref(), Some(&end), "native references alone");
+    assert_eq!(
+        mixes(&one, &[1], "concept_at_end", 0, Some("default")),
+        Some(end.clone())
+    );
+    assert_ne!(
+        mixes(&one, &[1], "concept_at_end", 0, Some("beta")),
+        Some(end)
+    );
+    assert!(preview(&one, &[1], &fade("concept_at_end"), 0, Some("nope")).is_err());
+
+    let none = preview(&json!([]), &[], &fade("concept_at_end"), 0, None).unwrap();
+    assert_eq!(none.image_slots.unwrap().step_mixes, None);
+    assert_eq!(none.step_curve, None);
 }

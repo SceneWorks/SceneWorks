@@ -52,6 +52,26 @@ it("names a deleted RefMod by its recorded name and says when a file changed (SW
   );
 });
 
+it("shows how the RefMods were composed, and a step curve over reference images alone", async () => {
+  const refModComposition = {
+    retention: "attribute_transfer", axes: [{ id: "look", value: -0.5 }], scrambleSeed: 7,
+    stepCurve: { direction: "concept_at_end", shape: "linear", value: 1 },
+  };
+  const refModIds = [{
+    id: "refmod_ada", strength: 1,
+    options: { copies: 2, axis: { axis: "look", side: "a" }, frameCurve: { type: "perFrame", values: [1, 0] } },
+  }];
+  expect(await show("image", { refModIds, refModComposition })).toBe(
+    "RefMods: Ada (strength 1.00, 2 copies, axis look side A, frame curve per frame)" +
+      "RefMod composition: retention 0.40; axis look -0.50; scramble seed 7; step curve concept at end, linear, 1.00",
+  );
+  await show("image", { refModComposition: { stepCurve: refModComposition.stepCurve } });
+  await vi.waitFor(async () => {
+    await act(async () => {});
+    expect(container.querySelector(".refmods-used")?.textContent).toBe("RefMod composition: step curve concept at end, linear, 1.00");
+  });
+});
+
 it("shows and reads nothing for an asset rendered without RefMods", async () => {
   expect(await show("image", {})).toBeUndefined();
   expect(api.fetch.mock.calls.filter(([path]) => String(path).includes("ref-mods"))).toHaveLength(0);

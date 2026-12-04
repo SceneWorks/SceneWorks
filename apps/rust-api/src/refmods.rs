@@ -1509,9 +1509,8 @@ pub(crate) async fn validate_video_ref_mods(
     validate_ref_mods(state, payload, None).await
 }
 
-/// [`validate_video_ref_mods`] for an image request (SW-7367), plus MiniMax-H3-Image's own rules:
-/// the RefMods and the native references share the model's reference slots
-/// (`limits.maxReferenceAssets`), and a denoising-step curve is refused. Any other image model
+/// [`validate_video_ref_mods`] for an image request (SW-7367), plus MiniMax-H3-Image's own rule:
+/// the RefMods and the native references share the engine's reference slots. Any other image model
 /// refuses RefMods and a composition here by `limits.maxRefMods`, whichever route built the payload.
 pub(crate) async fn validate_image_ref_mods(
     state: &AppState,
@@ -1522,15 +1521,14 @@ pub(crate) async fn validate_image_ref_mods(
     let selections = sceneworks_core::refmod::payload_ref_mod_selections(payload);
     let selections_error = sceneworks_core::refmod::ref_mod_ids_payload_error(payload);
     let composition = sceneworks_core::refmod::payload_ref_mod_composition(payload);
-    if let Some(message) = sceneworks_core::refmod::image_slots::image_ref_mod_request_error(
-        sceneworks_core::refmod::RefModRequest {
-            model,
-            model_manifest_entry: entry,
-            selections: &selections,
-            selections_error: selections_error.as_deref(),
-            composition: composition.as_ref(),
-        },
-    ) {
+    let request = sceneworks_core::refmod::RefModRequest {
+        model,
+        model_manifest_entry: entry,
+        selections: &selections,
+        selections_error: selections_error.as_deref(),
+        composition: composition.as_ref(),
+    };
+    if let Some(message) = request.error() {
         return Err(ApiError::bad_request(message));
     }
     let slots = ImageReferenceSlots {
@@ -1539,7 +1537,6 @@ pub(crate) async fn validate_image_ref_mods(
             model, payload,
         )
         .map_or(0, |ids| ids.len()),
-        cap: sceneworks_core::refmod::image_slots::image_reference_slot_cap(entry),
     };
     validate_ref_mods(state, payload, Some(slots)).await
 }
@@ -1548,7 +1545,6 @@ pub(crate) async fn validate_image_ref_mods(
 struct ImageReferenceSlots {
     model: String,
     native: usize,
-    cap: usize,
 }
 
 async fn validate_ref_mods(
@@ -1629,11 +1625,11 @@ async fn validate_ref_mods(
         if let Some(slots) = image_slots {
             sceneworks_core::refmod::image_slots::image_ref_mod_slots(
                 &slots.model,
+                &checked,
                 &resolved,
                 &geometries,
                 &labels,
                 slots.native,
-                slots.cap,
             )
             .map_err(ApiError::bad_request)?;
         }

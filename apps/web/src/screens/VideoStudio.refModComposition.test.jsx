@@ -335,16 +335,18 @@ describe("RefMod composition in the Video Studio (SW-6059)", () => {
     });
     await render(context);
     expect(byLabel("Use a step curve").checked).toBe(true);
-    expect(byLabel("Master retention")).toBeNull();
+    expect(byLabel("Master retention").value).toBe("0.5");
+    expect(panel().textContent).toContain("Retention, axes and scramble are not sent without a RefMod.");
     await click(generate());
     const request = context.createVideoJob.mock.calls.at(-1)[0];
     expect(request.refModIds ?? []).toEqual([]);
     expect(request.refModComposition).toEqual({ stepCurve });
 
     await click(byLabel("Use a step curve"));
-    expect(panel()).toBeNull();
     await click(generate());
     expect(context.createVideoJob.mock.calls.at(-1)[0].refModComposition).toBeUndefined();
+    await click([...panel().querySelectorAll("button")].find((node) => node.textContent === "Reset composition"));
+    expect(panel()).toBeNull();
   });
 
   it("blocks Render with the engine's refusal when the composition cannot resolve", async () => {
@@ -520,5 +522,37 @@ describe("RefMod composition presets in Reference → Video (SW-6059)", () => {
     expect(request.refModIds).toEqual([{ id: "refmod_ada", strength: 0.7, options: { copies: 3 } }]);
     expect(request.refModComposition).toEqual({ retention: 0.4, axes: [{ id: "mood", value: -0.5 }] });
     expect(request.advanced.referenceImageResizeMode).toBe("diffusers");
+  });
+
+  it("takes the RefMods and composition of an Image Studio preset, and nothing else of it (SW-7368)", async () => {
+    const preset = {
+      id: "cellist_still",
+      name: "Cellist still",
+      scope: "global",
+      workflow: "text_to_image",
+      model: "minimax_h3_image",
+      loras: [{ id: "image_lora", weight: 1 }],
+      defaults: {
+        mode: "text_to_image",
+        prompt: "An image prompt",
+        refModIds: [{ id: "refmod_ada", strength: 0.7, options: { copies: 3 } }],
+        refModComposition: { retention: 0.4 },
+      },
+    };
+    window.localStorage.setItem(
+      DRAFT_KEY,
+      JSON.stringify({ mode: "reference_to_video", model: MINIMAX_REF.id, prompt: "A cellist" }),
+    );
+    const context = baseContext({
+      presets: [preset],
+      studioLaunch: { id: "preset-launch", view: "Video", presetId: preset.id },
+    });
+    await render(context);
+    expect(panelLabel("Copies of Ada").value).toBe("3");
+    await click([...container.querySelectorAll("button")].find((b) => b.textContent.includes("Render clip")));
+    const request = context.createVideoJob.mock.calls.at(-1)[0];
+    expect(request.refModIds).toEqual(preset.defaults.refModIds);
+    expect(request.refModComposition).toEqual(preset.defaults.refModComposition);
+    expect(request).toMatchObject({ mode: "reference_to_video", prompt: "A cellist", recipePresetId: null });
   });
 });

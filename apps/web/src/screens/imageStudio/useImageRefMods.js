@@ -1,21 +1,28 @@
 import { useEffect, useMemo, useState } from "react";
 import { useRefModCatalog } from "../../hooks/useRefModCatalog.js";
-import { imageRefModError, imageRefModSlots, slotLabel } from "../../imageRefModSlots.js";
-import { normalizeRefModComposition, outgoingRefModComposition } from "../../refModComposition.js";
+import { useRefModCompositionPreview } from "../../hooks/useRefModCompositionPreview.js";
+import { refModPresetDefaults, useRefModPreset } from "../../hooks/useRefModPreset.js";
+import { imageRefModError, imageRefModRequest, imageRefModSlots, slotLabel } from "../../imageRefModSlots.js";
+import { normalizeRefModComposition, unnamedAxisRefModMessage } from "../../refModComposition.js";
 import { completedRefModJobsKey } from "../../refMods.js";
 import { DEFAULT_REF_MOD_STRENGTH, maxRefModsForModel, normalizeRefModSelections } from "../../videoModelLimits.js";
 
+const NO_REF_MODS = { outgoing: [], outgoingComposition: null };
+
 const takesRefMods = (model) => maxRefModsForModel(model) > 0;
 
-// Saved RefMods in Image Studio (SW-7367): the draft's selection and composition, the slots they take
-// beside the reference images, and what the next render sends. Only a model declaring
-// `limits.maxRefMods` (MiniMax-H3-Image) shows or sends them; both stay in the draft while another is
-// picked.
+// Saved RefMods and their composition in Image Studio (SW-7367, SW-7368): the one place their draft
+// lives (`selections` / `composition`), the engine's preview of it, and what the next render sends
+// (`outgoing` / `outgoingComposition`). Only a model declaring `limits.maxRefMods` (MiniMax-H3-Image)
+// shows or sends them; both stay in the draft while another is picked.
+//
+// `references` are the native references the next render emits (`imageJobReferences`) and
+// `nativeCount` how many there are; `scheduler` sets the denoising steps the preview reports.
 //
 // SW-7369: a replayed recipe replaces both, so an image made without RefMods clears them, and Training
 // Studio's "Use in Image Studio" adds its RefMod to the draft and selects a model that takes it.
 export function useImageRefMods({
-  saved, model, nativeCount, token, jobs, projectId,
+  saved, model, references, nativeCount, scheduler, token, jobs, projectId,
   launch, installedModels, models, modelServesMode, mode, setModel, setMode, setSettingsTab,
 }) {
   const [selections, setSelections] = useState(() => normalizeRefModSelections(saved.refModIds));
@@ -62,18 +69,53 @@ export function useImageRefMods({
         `Download ${models.find((item) => item.type === "image" && takesRefMods(item))?.name ?? "MiniMax-H3-Image"} in Models, then select it here.`
       : null;
 
-  const outgoing = useMemo(() => (available ? normalizeRefModSelections(selections) : []), [available, selections]);
-  const outgoingComposition = available ? outgoingRefModComposition(composition, outgoing.length) : null;
-  const slots = useMemo(
-    () => imageRefModSlots({ model, selections: outgoing, refMods, nativeCount }),
-    [model, outgoing, refMods, nativeCount],
+  const { outgoing, outgoingComposition } = useMemo(
+    () =>
+      available
+        ? imageRefModRequest({ selections: normalizeRefModSelections(selections), composition, refMods, nativeCount })
+        : NO_REF_MODS,
+    [available, selections, composition, refMods, nativeCount],
   );
-  const error = outgoing.length
-    ? imageRefModError({ model, selections: outgoing, refMods, status, maxRefMods: cap, slots })
+  const changed = outgoing.length > 0 || outgoingComposition !== null;
+  const preview = useRefModCompositionPreview({
+    token,
+    draft: changed
+      ? {
+          projectId, model: model.id, ...references, advanced: { scheduler },
+          refModIds: outgoing, refModComposition: outgoingComposition,
+        }
+      : null,
+  });
+  const slots = imageRefModSlots({ model, selections: outgoing, refMods, nativeCount, resolved: preview });
+  const error = changed
+    ? imageRefModError({ model, selections: outgoing, refMods, status, maxRefMods: cap }) ||
+      unnamedAxisRefModMessage(selections, composition, new Map(refMods.map((refMod) => [refMod.id, refMod.name]))) ||
+      (preview.status === "error" ? preview.error : null)
     : null;
-  const summary = outgoing.length ? `${outgoing.length} selected · ${slotLabel(slots.refMods)}` : "None";
+  const preset = useRefModPreset({ catalog, cap, setSelections, setComposition });
   return {
-    available, cap, catalog, composition, error, outgoing, outgoingComposition, selections, setComposition,
-    setSelections, slots, summary, notice, dismissNotice: () => setDismissedLaunch(launched?.id),
+    available,
+    cap,
+    catalog,
+    changed,
+    composition,
+    dismissNotice: () => setDismissedLaunch(launched?.id),
+    error,
+    notice,
+    outgoing,
+    outgoingComposition,
+    presetDefaults: available ? refModPresetDefaults(selections, composition) : {},
+    presetFields: preset.fields,
+    presetNotice: preset.notice,
+    preview,
+    selections,
+    setComposition,
+    setSelections,
+    slots,
+    summary: outgoing.length
+      ? `${outgoing.length} selected · ${slotLabel(slots.refMods)}`
+      : outgoingComposition
+        ? "Step curve"
+        : "None",
   };
 }
