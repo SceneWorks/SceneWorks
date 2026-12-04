@@ -835,7 +835,7 @@ export function ImageStudio() {
     if (launchRequest?.view !== "Image") {
       return;
     }
-    if (launchRequest.recipe || launchRequest.promptBatch) {
+    if (launchRequest.recipe || launchRequest.promptBatch || launchRequest.refModId) {
       return;
     }
     const freshLaunch = nonRecipeLaunchIdRef.current !== launchRequest.id;
@@ -2162,6 +2162,14 @@ export function ImageStudio() {
     token,
     jobs,
     projectId: activeProject?.id ?? "",
+    launch: launchRequest,
+    installedModels: macImageModels,
+    models,
+    modelServesMode: imageModelServesMode,
+    mode,
+    setModel,
+    setMode,
+    setSettingsTab,
   });
   const refModError = refModState.error;
   const qwenRewriteModel = useMemo(() => {
@@ -3328,7 +3336,7 @@ export function ImageStudio() {
       ready={modelReady}
       initializing={modelCatalogStatus === "idle" || modelCatalogStatus === "loading"}
       title="Image Studio needs an image model"
-      description="Download a recommended image model to start generating."
+      description={refModState.notice ?? "Download a recommended image model to start generating."}
       offers={modelOffers}
       downloadJobs={modelDownloadJobs}
       onDownload={createModelDownloadJob}
@@ -3337,6 +3345,13 @@ export function ImageStudio() {
       onCancelJob={onCancelJob}
     >
     <section className="page-frame image-studio">
+      {refModState.notice ? (
+        <p className="inline-warning" role="status">
+          {refModState.notice}{" "}
+          <button className="secondary-action" onClick={() => setActiveView("Models")} type="button">Open Models</button>{" "}
+          <button className="secondary-action" onClick={refModState.dismissNotice} type="button">Dismiss</button>
+        </p>
+      ) : null}
       <form className="studio-shell" onSubmit={submit}>
         <WorkPanel className="studio-work-panel image-compose-panel">
           <ImagePromptComposer

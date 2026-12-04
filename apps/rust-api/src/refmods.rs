@@ -1573,7 +1573,7 @@ async fn validate_ref_mods(
     let resolved = resolve_ref_mod_entries(state, project_id.as_deref(), &selections).await?;
     let engine = refmod_engine(state);
     let checked = selections.clone();
-    let pins = tokio::task::spawn_blocking(move || -> Result<Vec<String>, ApiError> {
+    let pins = tokio::task::spawn_blocking(move || -> Result<Vec<RefModPin>, ApiError> {
         let mut pins = Vec::with_capacity(checked.len());
         let mut geometries = Vec::with_capacity(checked.len());
         let mut labels = Vec::with_capacity(checked.len());
@@ -1594,19 +1594,21 @@ async fn validate_ref_mods(
             })?;
             if let Some(pinned) = selection.artifact_sha256.as_deref() {
                 if !pinned.eq_ignore_ascii_case(&actual) {
-                    return Err(ApiError::bad_request(format!(
-                        "RefMod '{}' changed since this request was saved (it named artifact \
-                         {pinned}; the RefMod's file is now {actual}). Remove artifactSha256 to \
-                         render with the current file, or restore the original RefMod.",
-                        selection.id
-                    )));
+                    return Err(ref_mod_pin_refusal(&label, pinned, &actual));
                 }
             }
             geometries.push(sceneworks_core::refmod::compose::RefModGeometry::from(
                 &loaded.facts,
             ));
             labels.push(label);
-            pins.push(actual);
+            pins.push(RefModPin {
+                artifact_sha256: actual,
+                name: entry.get("name").and_then(Value::as_str).map(str::to_owned),
+                latent_sha256: entry
+                    .get("latentSha256")
+                    .and_then(Value::as_str)
+                    .map(str::to_owned),
+            });
         }
         let resolved = sceneworks_core::refmod::compose::resolve_ref_mods(
             &checked,
@@ -1638,6 +1640,24 @@ async fn validate_ref_mods(
     stamp_ref_mod_pins(payload, &selections, &pins)
 }
 
+/// What an accepted request records about one RefMod: the file it ran, and the name and latent
+/// digest its catalog entry had.
+pub(crate) struct RefModPin {
+    pub(crate) artifact_sha256: String,
+    pub(crate) name: Option<String>,
+    pub(crate) latent_sha256: Option<String>,
+}
+
+/// A saved request whose RefMod file is no longer the one it ran. `label` names the RefMod
+/// ([`refmod_entry_label`]).
+pub(crate) fn ref_mod_pin_refusal(label: &str, pinned: &str, actual: &str) -> ApiError {
+    ApiError::bad_request(format!(
+        "RefMod {label} changed since this request was saved (it named artifact {pinned}; the \
+         RefMod's file is now {actual}). Remove artifactSha256 to render with the current file, \
+         or restore the original RefMod."
+    ))
+}
+
 /// Pin each selection to the artifact it resolved to, in place, matching payload entries by id:
 /// the enqueued payload (and so the job record, sidecar, history and every replay) names the exact
 /// file this request ran. Every payload entry must be one of the checked selections — an entry the
@@ -1645,7 +1665,7 @@ async fn validate_ref_mods(
 pub(crate) fn stamp_ref_mod_pins(
     payload: &mut JsonObject,
     selections: &[sceneworks_core::refmod::RefModSelection],
-    pins: &[String],
+    pins: &[RefModPin],
 ) -> Result<(), ApiError> {
     let Some(Value::Array(entries)) = payload.get_mut("refModIds") else {
         return Ok(());
@@ -1653,7 +1673,7 @@ pub(crate) fn stamp_ref_mod_pins(
     if entries.len() != selections.len() {
         return Err(ApiError::bad_request(format!(
             "refModIds has {} entries but only {} are well-formed {{ id, strength?, options?, \
-             artifactSha256? }} selections",
+             artifactSha256?, name?, latentSha256? }} selections",
             entries.len(),
             selections.len()
         )));
@@ -1670,7 +1690,17 @@ pub(crate) fn stamp_ref_mod_pins(
             .ok_or_else(|| {
                 ApiError::bad_request(format!("refModIds entry '{id}' was not resolved"))
             })?;
-        object.insert("artifactSha256".to_owned(), Value::String(pin.clone()));
+        object.insert(
+            "artifactSha256".to_owned(),
+            Value::String(pin.artifact_sha256.clone()),
+        );
+        // The catalog's values or nothing: never what the request carried.
+        for (key, value) in [("name", &pin.name), ("latentSha256", &pin.latent_sha256)] {
+            match value {
+                Some(value) => object.insert(key.to_owned(), Value::String(value.clone())),
+                None => object.remove(key),
+            };
+        }
     }
     Ok(())
 }
@@ -1692,7 +1722,7 @@ pub(crate) async fn resolve_ref_mod_entries(
             .await?
             .ok_or_else(|| {
                 ref_mod_refusal(RefModCatalogRefusal::NotCatalogued {
-                    id: selection.id.clone(),
+                    label: refmod_entry_label(&json!({ "name": selection.name }), &selection.id),
                 })
             })?;
         resolved.push(found);

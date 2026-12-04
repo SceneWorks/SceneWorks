@@ -2,7 +2,7 @@ import React, { useMemo, useRef, useState } from "react";
 import { useAppContext } from "../context/AppContext.js";
 import { refModsApi } from "../api/refModsResources.js";
 import { errorMessage } from "../errorMessage.js";
-import { refModAvailability, refModImportForm } from "../refMods.js";
+import { refModAvailability, refModChangedSincePin, refModDisplayName, refModImportForm } from "../refMods.js";
 import { refModFrameCount, slotLabel } from "../imageRefModSlots.js";
 import { DEFAULT_REF_MOD_STRENGTH } from "../videoModelLimits.js";
 import { RefModLibrary } from "./RefModLibrary.jsx";
@@ -20,6 +20,9 @@ import { RefModGuideLink } from "./RefModGuide.jsx";
 //
 // `catalog` is the studio's one `useRefModCatalog` instance (the global library plus the active
 // project's), shared with the composition panel so both always read the same list.
+//
+// SW-7369: a selection restored from a saved request is pinned to that request's file. The row says so,
+// warns when the RefMod has another file now, and only the user can drop the pin.
 //
 // `slotCounts` (Image Studio) maps a selected id to the reference slots it takes, shown on its row;
 // `children` render under the selection.
@@ -52,6 +55,9 @@ export function RefModPicker({
   }
   function setStrength(id, strength) {
     onChange(selections.map((entry) => (entry.id === id ? { ...entry, strength } : entry)));
+  }
+  function unpin(id) {
+    onChange(selections.map((entry) => (entry.id === id ? { ...entry, artifactSha256: undefined } : entry)));
   }
   function remove(id) {
     onChange(selections.filter((entry) => entry.id !== id));
@@ -121,11 +127,13 @@ export function RefModPicker({
             const refMod = byId.get(entry.id);
             const availability = refModAvailability(refMod);
             const gone = status === "ready" && !refMod;
+            const name = refModDisplayName(refMod, entry);
+            const changed = refModChangedSincePin(refMod, entry);
             const unusable = status === "ready" && refMod && !availability.usable;
             return (
               <li key={entry.id} className="refmod-selection" data-install-state={refMod?.installState ?? "deleted"}>
                 <span className="refmod-selection-name">
-                  {refMod?.name || entry.id}
+                  {name}
                   {refMod?.scope === "project" ? <span className="refmod-badge">This project</span> : null}
                   {slotCounts && refMod && slotCounts.get(entry.id) != null ? (
                     <span className="refmod-badge">{slotLabel(slotCounts.get(entry.id))}</span>
@@ -146,7 +154,7 @@ export function RefModPicker({
                     selected for an A/B comparison.
                   </InfoTip>
                   <input
-                    aria-label={`Strength for ${refMod?.name || entry.id}`}
+                    aria-label={`Strength for ${name}`}
                     max="1"
                     min="0"
                     onChange={(event) => setStrength(entry.id, Number(event.target.value))}
@@ -164,6 +172,16 @@ export function RefModPicker({
                 <button className="secondary-action" onClick={() => remove(entry.id)} type="button">
                   Remove
                 </button>
+                {entry.artifactSha256 && refMod && !unusable ? (
+                  <p className={changed ? "inline-warning" : "muted"}>
+                    {changed
+                      ? "This RefMod was re-created since this request was made; the saved request names its earlier file and will be refused. "
+                      : `Pinned to file ${entry.artifactSha256.slice(0, 12)}… from the saved request. `}
+                    <button className="secondary-action" onClick={() => unpin(entry.id)} type="button">
+                      Use its current file
+                    </button>
+                  </p>
+                ) : null}
               </li>
             );
           })}

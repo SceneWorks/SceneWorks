@@ -6,7 +6,7 @@
 // Until the first preview answers, a RefMod is shown at its frames times its copies.
 
 import { maxReferencesForModel } from "./imageReferenceLimits.js";
-import { refModAvailability } from "./refMods.js";
+import { refModAvailability, refModChangedSincePin, refModDisplayName } from "./refMods.js";
 import { normalizeRefModOptions, outgoingRefModComposition } from "./refModComposition.js";
 
 // Latent frames of a catalog entry, or null when the entry does not record them.
@@ -72,11 +72,15 @@ export function imageRefModError({ model, selections, refMods, status, maxRefMod
   }
   if (status === "ready") {
     const catalog = new Map(refMods.map((refMod) => [refMod.id, refMod]));
-    for (const { id } of selections) {
-      const refMod = catalog.get(id);
-      if (!refMod) return `RefMod ${id} is no longer saved. Remove it to generate.`;
+    for (const selection of selections) {
+      const refMod = catalog.get(selection.id);
+      const name = refModDisplayName(refMod, selection);
+      if (!refMod) return `RefMod ${name} is no longer saved. Remove it to generate.`;
       const availability = refModAvailability(refMod);
-      if (!availability.usable) return `RefMod ${refMod.name || id}: ${availability.message}`;
+      if (!availability.usable) return `RefMod ${name}: ${availability.message}`;
+      if (refModChangedSincePin(refMod, selection)) {
+        return `RefMod ${name} has changed since this image was made. Use its current file or remove it to generate.`;
+      }
     }
   }
   return null;

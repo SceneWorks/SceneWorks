@@ -1288,3 +1288,39 @@ describe("Low Res Start share versioning and portable import revalidation (SW-69
     });
   });
 });
+
+describe("shared RefMods (SW-7369)", () => {
+  const sha = (digit) => digit.repeat(64);
+  const refMods = [
+    // Imported here, so its file is not the sender's.
+    { artifactSha256: sha("a"), catalogSha256: sha("c"), strength: 0.4, options: { copies: 2 }, state: "resolved", catalogId: "refmod_here", name: "Here", detail: "ok" },
+    { artifactSha256: sha("b"), strength: 1, state: "missing", detail: "RefMod 2 of 2 (file bbbbbbbbbbbb…) is not saved on this install." },
+  ];
+  const refModComposition = { retention: 0.5 };
+
+  it.each(["image", "video"])("restores the %s recipe's matched RefMods, pinned to this install's file, and names the missing one", (kind) => {
+    const source = share({ sceneworksWorkflow: kind, model: "minimax_h3_image", refModComposition });
+    const recipe = recipeFromWorkflowShare(source, report({ refMods }));
+    expect(recipe.normalizedSettings).toMatchObject({
+      refModIds: [{ id: "refmod_here", strength: 0.4, options: { copies: 2 }, artifactSha256: sha("c"), name: "Here" }],
+      refModComposition,
+    });
+    expect(workflowUnresolved(report({ refMods }))).toEqual([{ kind: "refMod", state: "missing", detail: refMods[1].detail }]);
+  });
+
+  it("leaves no composition behind for a RefMod added later when none of the recipe's is here", () => {
+    const stepCurve = { direction: "concept_at_end", shape: "ease", value: 1 };
+    const restored = (composition, found) =>
+      recipeFromWorkflowShare(share({ refModComposition: composition }), report({ refMods: found })).normalizedSettings;
+    expect(restored(refModComposition, [refMods[1]])).not.toHaveProperty("refModComposition");
+    // The step curve also acts on reference images, so it is kept as a request without RefMods keeps it.
+    expect(restored({ ...refModComposition, stepCurve }, [refMods[1]]).refModComposition).toEqual({ stepCurve });
+    expect(restored({ ...refModComposition, stepCurve }, refMods).refModComposition).toEqual({ ...refModComposition, stepCurve });
+  });
+
+  it("restores none for a workflow without RefMods", () => {
+    const { normalizedSettings } = recipeFromWorkflowShare(share(), report());
+    expect(normalizedSettings).not.toHaveProperty("refModIds");
+    expect(normalizedSettings).not.toHaveProperty("refModComposition");
+  });
+});

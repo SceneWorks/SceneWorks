@@ -64,7 +64,7 @@ export const DEFAULT_MAX_REF_MODS = 0;
 export const DEFAULT_REF_MOD_STRENGTH = 1;
 
 /**
- * Canonical `refModIds` selections ([{ id, strength }]) from saved/replayed state: drops entries
+ * Canonical `refModIds` selections ([{ id, strength, options?, artifactSha256?, name? }]) from saved/replayed state: drops entries
  * without an id, de-duplicates by id (first wins), clamps strength into 0..1 (default 1 when absent
  * or not a number) and keeps at most `cap` (the model's `limits.maxRefMods` when known), so a
  * restored draft or recipe can never submit a selection the server's shared rule refuses.
@@ -90,6 +90,8 @@ export function normalizeRefModSelections(value, cap = Infinity, { editing = fal
     const options = editing ? editableRefModOptions(entry.options) : normalizeRefModOptions(entry.options);
     if (options) selection.options = options;
     if (isArtifactSha256(entry.artifactSha256)) selection.artifactSha256 = entry.artifactSha256;
+    // SW-7369: the name the API recorded, which is all that names a RefMod deleted since.
+    if (typeof entry.name === "string" && entry.name.trim()) selection.name = entry.name;
     out.push(selection);
   }
   return out;

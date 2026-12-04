@@ -4,10 +4,11 @@ import { workflowModelType } from "../presetUtils.js";
 import { maxRefModsForModel, normalizeRefModSelections } from "../videoModelLimits.js";
 
 // A RefMod composition preset names each RefMod by its catalog id with its strength and options,
-// never a pinned file: a preset is reused later, and the API pins whatever file the id resolves
-// to when the job is submitted (SW-6059). Replays keep their pins; presets do not.
+// never what an accepted request recorded about it (the pinned file, its latent digest, the name it
+// had): a preset is reused later, and the API records those again for whatever the id resolves to
+// when the job is submitted (SW-6059, SW-7369). Replays keep them; presets do not.
 function presetRefModSelections(selections) {
-  return selections.map(({ artifactSha256: _pin, ...selection }) => selection);
+  return selections.map(({ artifactSha256: _pin, latentSha256: _latent, name: _name, ...selection }) => selection);
 }
 
 const sameJson = (a, b) => JSON.stringify(a) === JSON.stringify(b);

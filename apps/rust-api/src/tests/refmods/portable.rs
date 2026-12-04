@@ -13,7 +13,10 @@ const VANELLOPE: &str = "vanellope_example";
 
 /// The fixture with the linked inference engine (imports validate real files).
 async fn portable_fixture() -> Fixture {
-    let fixture = fixture().await;
+    with_linked_engine(fixture().await)
+}
+
+fn with_linked_engine(fixture: Fixture) -> Fixture {
     *fixture.state.test_hooks.refmod_engine_override.lock() = None;
     fixture
 }
@@ -1369,4 +1372,203 @@ async fn an_uploaded_sidecar_is_refused_with_a_typed_code() {
     assert_eq!(status, StatusCode::BAD_REQUEST, "{error}");
     assert_eq!(error["code"], "bad_sidecar", "{error}");
     assert!(artifact_dirs(&fixture).is_empty());
+}
+
+/// The workflow `job` (an image render) writes into its output, as a PNG another install opens.
+fn shared_png(job: &Value) -> Vec<u8> {
+    let share = sceneworks_core::workflow_share::build_workflow_share_from(
+        &sceneworks_core::workflow_share::WorkflowAssetFacts {
+            mode: "text_to_image".to_owned(),
+            model: "minimax_h3_image".to_owned(),
+            prompt: "rain".to_owned(),
+            negative_prompt: String::new(),
+            seed: 7,
+            width: Some(1024),
+            height: Some(768),
+        },
+        job["payload"].as_object().unwrap(),
+    );
+    let scratch = tempfile::tempdir().unwrap();
+    crate::tests::workflows::sceneworks_png(&scratch, Some(&share))
+}
+
+/// How `fixture`'s install resolves the first RefMod of a shared PNG.
+async fn open_shared(fixture: &Fixture, png: &[u8]) -> Value {
+    let (status, body) = crate::tests::workflows::inspect(
+        fixture.app.clone(),
+        "shared.png",
+        png,
+        &[("projectId", fixture.project_id.as_str())],
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK, "{body}");
+    body["resolution"]["refMods"][0].clone()
+}
+
+/// SW-7369: the route a shared recipe takes between two people. Export and import both rewrite the
+/// file's header, so the recipient's file never has the sender's digest; its latent does match, and
+/// the render is accepted with the recipient's own pin.
+#[tokio::test]
+async fn a_ref_mod_exported_to_another_install_resolves_and_renders_there() {
+    let sender = portable_fixture().await;
+    let source = small_refmod(Some(&small_meta("Ada", "red hair")), [1, 2, 4], "F16", 3);
+    let (_, body) = upload(
+        &sender,
+        "/api/v1/ref-mods/import",
+        &[("file", "Ada.safetensors", &source)],
+    )
+    .await;
+    let sent = body["imported"][0].clone();
+    let id = sent["id"].as_str().unwrap().to_owned();
+    let (status, job) =
+        submit_image(&sender, json!({"refModIds": [{"id": id, "strength": 0.6}]})).await;
+    assert_eq!(status, StatusCode::CREATED, "{job}");
+    let png = shared_png(&job);
+    assert_eq!(open_shared(&sender, &png).await["catalogId"], json!(id));
+
+    let (_, _, plain) = export(&sender, &id, "").await;
+    let (status, _) = request(
+        sender.app.clone(),
+        "PATCH",
+        &format!("/api/v1/ref-mods/{id}"),
+        json!({"name": "Someone Else"}),
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK);
+    let (_, _, renamed) = export(&sender, &id, "").await;
+    let (_, _, stripped) = export(&sender, &id, "?provenance=strip").await;
+
+    for (case, file) in [
+        ("plain", plain),
+        ("renamed", renamed),
+        ("stripped", stripped),
+    ] {
+        let recipient = with_linked_engine(install(None).await);
+        assert_eq!(open_shared(&recipient, &png).await["state"], "missing");
+        // Another RefMod there is never used instead, even with the same name.
+        let other = small_refmod(Some(&small_meta("Ada", "red hair")), [1, 2, 4], "F16", 4);
+        upload(
+            &recipient,
+            "/api/v1/ref-mods/import",
+            &[("file", "Ada.safetensors", &other)],
+        )
+        .await;
+        assert_eq!(open_shared(&recipient, &png).await["state"], "missing");
+
+        let (status, body) = upload(
+            &recipient,
+            "/api/v1/ref-mods/import",
+            &[("file", "received.safetensors", &file)],
+        )
+        .await;
+        assert_eq!(status, StatusCode::CREATED, "{case}: {body}");
+        let received = &body["imported"][0];
+        assert_ne!(received["artifactSha256"], sent["artifactSha256"], "{case}");
+        let found = open_shared(&recipient, &png).await;
+        assert_eq!(found["state"], "resolved", "{case}: {found}");
+        assert_eq!(found["catalogId"], received["id"], "{case}");
+        assert_eq!(found["name"], received["name"], "{case}");
+        assert_eq!(found["catalogSha256"], received["artifactSha256"], "{case}");
+
+        // The recipient's pin renders; the sender's would be refused as a changed file.
+        let pinned = |sha: &Value| json!({"refModIds": [{"id": found["catalogId"], "strength": found["strength"], "artifactSha256": sha}]});
+        let (status, job) = submit_image(&recipient, pinned(&found["catalogSha256"])).await;
+        assert_eq!(status, StatusCode::CREATED, "{case}: {job}");
+        assert_eq!(
+            job["payload"]["refModIds"][0]["latentSha256"], sent["latentSha256"],
+            "{case}"
+        );
+        let (status, _) = submit_image(&recipient, pinned(&found["artifactSha256"])).await;
+        assert_eq!(status, StatusCode::BAD_REQUEST, "{case}");
+
+        // What the recipient shares goes back to the sender's RefMod the same way.
+        let back = open_shared(&sender, &shared_png(&job)).await;
+        assert_eq!(back["catalogId"], json!(id), "{case}: {back}");
+    }
+
+    // A file saved before latent digests were recorded matches only where it was made.
+    let mut older = job.clone();
+    older["payload"]["refModIds"][0]
+        .as_object_mut()
+        .unwrap()
+        .remove("latentSha256");
+    let older = shared_png(&older);
+    assert_eq!(open_shared(&sender, &older).await["catalogId"], json!(id));
+    let recipient = with_linked_engine(install(None).await);
+    upload(
+        &recipient,
+        "/api/v1/ref-mods/import",
+        &[("file", "Ada.safetensors", &export(&sender, &id, "").await.2)],
+    )
+    .await;
+    let missing = open_shared(&recipient, &older).await;
+    assert_eq!(missing["state"], "missing");
+    assert!(
+        missing["detail"]
+            .as_str()
+            .unwrap()
+            .contains("select it yourself"),
+        "{missing}"
+    );
+}
+
+/// A recipe whose two RefMods hold the same latent needs two saved copies, and saving the second
+/// by exporting and importing the first, as the report says, is enough.
+#[tokio::test]
+async fn a_recipe_using_the_same_ref_mod_content_twice_asks_for_a_second_copy() {
+    let sender = portable_fixture().await;
+    let file = small_refmod(Some(&small_meta("Ada", "red hair")), [1, 2, 4], "F16", 3);
+    let mut ids = Vec::new();
+    for _ in 0..2 {
+        let (status, body) = upload(
+            &sender,
+            "/api/v1/ref-mods/import",
+            &[("file", "Ada.safetensors", &file)],
+        )
+        .await;
+        assert_eq!(status, StatusCode::CREATED, "{body}");
+        ids.push(body["imported"][0]["id"].clone());
+    }
+    let (status, job) = submit_image(
+        &sender,
+        json!({"refModIds": [{"id": ids[0]}, {"id": ids[1], "strength": 0.5}]}),
+    )
+    .await;
+    assert_eq!(status, StatusCode::CREATED, "{job}");
+    let png = shared_png(&job);
+
+    let recipient = with_linked_engine(install(None).await);
+    let open = || async {
+        let (_, body) = crate::tests::workflows::inspect(
+            recipient.app.clone(),
+            "shared.png",
+            &png,
+            &[("projectId", recipient.project_id.as_str())],
+        )
+        .await;
+        body["resolution"]["refMods"].as_array().unwrap().clone()
+    };
+    let (_, first) = upload(
+        &recipient,
+        "/api/v1/ref-mods/import",
+        &[("file", "Ada.safetensors", &file)],
+    )
+    .await;
+    let first = first["imported"][0]["id"].as_str().unwrap().to_owned();
+    let found = open().await;
+    assert_eq!(found[0]["catalogId"], json!(first));
+    assert_eq!(found[1]["state"], "missing");
+    let detail = found[1]["detail"].as_str().unwrap();
+    assert!(detail.contains("second copy"), "{detail}");
+
+    let (_, _, exported) = export(&recipient, &first, "").await;
+    upload(
+        &recipient,
+        "/api/v1/ref-mods/import",
+        &[("file", "Ada.safetensors", &exported)],
+    )
+    .await;
+    let found = open().await;
+    assert_eq!(found[1]["state"], "resolved", "{found:?}");
+    assert_ne!(found[0]["catalogId"], found[1]["catalogId"]);
 }

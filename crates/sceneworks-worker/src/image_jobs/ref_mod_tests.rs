@@ -163,6 +163,60 @@ fn ref_mods_follow_the_native_references_and_carry_the_composition() {
     assert_eq!(alone.conditioning.len(), 2);
 }
 
+/// SW-7369: a shared recipe finds its RefMod on another install by latent alone, so nothing else the
+/// file records may change what a render conditions on or is charged.
+#[test]
+fn only_the_latent_of_a_ref_mod_file_reaches_the_render() {
+    let data = tempfile::tempdir().unwrap();
+    write_test_ref_mod(data.path(), "refmod_sent", 3, 0.5);
+    let path = |id: &str| sceneworks_core::refmod::refmod_artifact_path(data.path(), id).unwrap();
+    let mut artifact =
+        sceneworks_core::refmod::read_refmod_artifact(&std::fs::read(path("refmod_sent")).unwrap())
+            .unwrap();
+    let sent = sceneworks_core::refmod::refmod_latent_sha256(&artifact);
+    artifact.meta.name = "Another name".to_owned();
+    artifact.meta.mode = "training".to_owned();
+    artifact.meta.concept_type = "style".to_owned();
+    artifact.meta.description = "another description".to_owned();
+    artifact.meta.source = "another source".to_owned();
+    artifact.meta.pool = "8x8".to_owned();
+    artifact.meta.optimize_steps = 50;
+    artifact.meta.tags = vec!["another".to_owned()];
+    assert_eq!(
+        sceneworks_core::refmod::refmod_latent_sha256(&artifact),
+        sent
+    );
+    std::fs::create_dir_all(path("refmod_received").parent().unwrap()).unwrap();
+    std::fs::write(path("refmod_received"), artifact.to_safetensors_bytes()).unwrap();
+
+    let rendered = |id: &str| {
+        let pinned = pinned_ref_mod(data.path(), id, Some(0.25));
+        let sha = pinned["artifactSha256"].clone();
+        let request = h3(json!({ "refModIds": [pinned] }));
+        let (ref_mods, charged) =
+            load_image_ref_mods(data.path(), data.path(), &request, &[]).unwrap();
+        let built = engine_request(
+            &[],
+            &LaneRgbaSurface {
+                ref_mods: ref_mods.as_ref(),
+                ..Default::default()
+            },
+        );
+        let [Conditioning::RefModLatent {
+            latent,
+            strength,
+            options,
+        }] = built.conditioning.as_slice()
+        else {
+            panic!("one RefMod");
+        };
+        (sha, (latent.clone(), *strength, options.clone(), charged))
+    };
+    let (sent, received) = (rendered("refmod_sent"), rendered("refmod_received"));
+    assert_ne!(sent.0, received.0, "the files differ");
+    assert_eq!(sent.1, received.1);
+}
+
 /// Strength 0 is exactly text-to-image: nothing is read, conditioned or charged.
 #[test]
 fn zero_strength_ref_mods_are_text_to_image() {

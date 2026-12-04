@@ -316,10 +316,11 @@ keys in either direction: a key this table does not name is dropped on write **a
 | `inputs[].kind` | The kind of input image the recipe needs. See [Input images](#input-images-travel-by-shape-not-by-id). |
 | `inputs[].count` | How many of that kind. |
 | `inputs[].controlMode` | For a control input, the conditioning it feeds (`canny`, `depth`, …). |
-| `refMods[].artifactSha256` | **Video.** SHA-256 of the exact MiniMax-H3 RefMod file the run composed (SW-6059) — content identity a recipient can match against their own RefMod catalog. The local RefMod id never travels. |
-| `refMods[].strength` | **Video.** That RefMod's strength, `0..1`. |
-| `refMods[].options` | **Video.** That RefMod's composition options — copies, signed A/B axis membership and reference-frame curve — re-serialized from the engine's `RefModEntryOptions`, so an unknown option is dropped and marked rather than carried. |
-| `refModComposition` | **Video.** The run's RefMod composition — master retention, A/B axis values, scramble seed and denoising-step curve — re-serialized from the engine's `RefModComposition` (legacy retention preset names read as their values). |
+| `refMods[].artifactSha256` | SHA-256 of the exact MiniMax-H3 RefMod file the run composed (SW-6059) — a recipient's RefMod catalog is matched by it first. The local RefMod id and its name never travel. |
+| `refMods[].latentSha256` | SHA-256 of that RefMod's latent, shape and values only (SW-7369). Exporting and importing rewrite the file's metadata but not its latent, so this is what matches on another install. Absent from files written before it was recorded. |
+| `refMods[].strength` | That RefMod's strength, `0..1`. |
+| `refMods[].options` | That RefMod's composition options — copies, signed A/B axis membership and reference-frame curve — re-serialized from the engine's `RefModEntryOptions`, so an unknown option is dropped and marked rather than carried. |
+| `refModComposition` | The run's RefMod composition — master retention, A/B axis values, scramble seed and denoising-step curve — re-serialized from the engine's `RefModComposition` (legacy retention preset names read as their values). |
 | `advanced` | The allow-listed subset of the request's advanced settings. See [Advanced settings](#advanced-settings). |
 | `omitted` | Which collections were declared but not recorded. See [The `omitted` marker](#the-omitted-marker). |
 
@@ -570,7 +571,7 @@ times larger.
 | `sourceClip` | **Video.** A clip the run continues, re-times or bridges from. Separate from `source` because "needs a still to start from" and "needs a clip to continue" are different asks of whoever replays it. |
 | `referenceClip` | **Video.** A reference clip the run conditions on — the moving counterpart of `reference`. |
 | `referenceAudio` | **Video.** A reference audio clip the run conditions on — the audible counterpart of `reference`. |
-| `refMod` | **Video.** A saved MiniMax-H3 RefMod (a stored reference latent built from images) the run conditions on. Counted only: a RefMod id names an artifact in the sender's local catalog, so the recipient builds or selects their own. |
+| `refMod` | A saved MiniMax-H3 RefMod (a stored reference latent built from images) the run conditions on. A count; `refMods` carries each one's digests and settings. The resolution report lists them as RefMods this install has or lacks, never as images to supply. |
 
 <!-- END PINNED: input-kinds -->
 

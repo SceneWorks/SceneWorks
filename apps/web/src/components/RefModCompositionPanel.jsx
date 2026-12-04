@@ -2,6 +2,7 @@ import React, { useMemo, useRef, useState } from "react";
 import { useAppContext } from "../context/AppContext.js";
 import { refModCompositionApi } from "../api/refModCompositionResources.js";
 import { errorMessage } from "../errorMessage.js";
+import { refModDisplayName } from "../refMods.js";
 import { InfoTip } from "./InfoTip.jsx";
 import { RefModGuideLink } from "./RefModGuide.jsx";
 import { refModFrameCount, slotLabel } from "../imageRefModSlots.js";
@@ -319,18 +320,16 @@ function FrameCurveEditor({ curve, onChange, label, token, exportName, help }) {
   );
 }
 
-function RefModRow({ entry, index, refMod, catalogReady, axes, preview, onOptions, onUnpin, token, image }) {
+function RefModRow({ entry, index, refMod, axes, preview, onOptions, token, image }) {
   const help = image ? IMAGE_HELP : HELP;
   const options = entry.options ?? {};
-  const name = refMod?.name || entry.id;
+  const name = refModDisplayName(refMod, entry);
   const frameCurve = preview?.frameCurves?.find((curve) => curve.entry === index);
   const blocks = preview?.blocks?.filter((block) => block.entry === index) ?? [];
   const active = preview?.activeEntries?.includes(index);
   // A still image never uses the frame curve of a one-frame RefMod, so it isn't offered or sent.
   const singleFrame = image && refModFrameCount(refMod) === 1;
   const packed = image ? slotLabel(preview?.imageSlots?.perRefMod?.[index] ?? 0) : `${blocks.length} block${blocks.length === 1 ? "" : "s"} packed`;
-  const stale =
-    catalogReady && entry.artifactSha256 && refMod?.artifactSha256 && refMod.artifactSha256 !== entry.artifactSha256;
   const update = (patch) => onOptions(editableRefModOptions({ ...options, ...patch }));
   // Membership is by axis index; an axis the composition does not define stays listed by name.
   const axisIndex = refModAxisIndex(options.axis, axes);
@@ -353,16 +352,6 @@ function RefModRow({ entry, index, refMod, catalogReady, axes, preview, onOption
           </span>
         ) : null}
       </div>
-      {entry.artifactSha256 ? (
-        <p className={stale ? "inline-warning" : "muted"}>
-          {stale
-            ? "This RefMod was re-created since this request was made; the saved request names its earlier file and will be refused. "
-            : `Pinned to file ${entry.artifactSha256.slice(0, 12)}… from the saved request. `}
-          <button className="link-button" onClick={onUnpin} type="button">
-            Use its current file
-          </button>
-        </p>
-      ) : null}
       <label>
         Copies
         <InfoTip label="About Copies">{help.copies}</InfoTip>
@@ -449,7 +438,7 @@ export function RefModCompositionPanel({
 }) {
   const image = imageReferences !== undefined;
   const { token } = useAppContext();
-  const { refMods, status } = catalog;
+  const { refMods } = catalog;
   const byId = useMemo(() => new Map(refMods.map((refMod) => [refMod.id, refMod])), [refMods]);
   const current = composition ?? {};
   const axes = current.axes ?? [];
@@ -540,18 +529,14 @@ export function RefModCompositionPanel({
     </fieldset>
   );
 
-  if (!selections.length) {
-    // A step curve also re-mixes native references and keyframes, so one that is set (a replayed
-    // recipe, or RefMods since removed) stays visible and editable without any RefMod. On an image it
-    // is offered whenever there is a reference image to re-mix.
-    if (image ? !imageReferences : !stepCurve) return notice ? <p className="inline-warning refmod-preset-notice">{notice}</p> : null;
-    return (
-      <section aria-label="RefMod composition" className="refmod-composition">
-        {notice ? <p className="inline-warning refmod-preset-notice">{notice}</p> : null}
-        {stepCurveFields}
-      </section>
-    );
-  }
+  // Without a RefMod every setting that is set stays visible and can be reset: the step curve still
+  // re-mixes native references and keyframes, and the rest would act on the next RefMod added. On an
+  // image the step curve is also offered whenever there is a reference image to re-mix.
+  const any = selections.length > 0;
+  const showStepCurve = any || Boolean(stepCurve) || imageReferences > 0;
+  const scrambled = Number.isInteger(current.scrambleSeed);
+  const waiting = !any && (current.retention !== undefined || axes.length > 0 || scrambled);
+  if (!showStepCurve && !composition) return notice ? <p className="inline-warning refmod-preset-notice">{notice}</p> : null;
   return (
     <section aria-label="RefMod composition" className="refmod-composition">
       {notice ? <p className="inline-warning refmod-preset-notice">{notice}</p> : null}
@@ -563,24 +548,38 @@ export function RefModCompositionPanel({
           <RefModGuideLink section="using-refmods-in-video-studio" />
         )}
       </h4>
+      {composition || selections.some(({ options }) => options) ? (
+        <button
+          className="secondary-action"
+          onClick={() => {
+            onCompositionChange(null);
+            onSelectionsChange(selections.map(({ options: _options, ...entry }) => entry));
+          }}
+          type="button"
+        >
+          Reset composition
+        </button>
+      ) : null}
+      {waiting ? <p className="muted">Retention, axes and scramble are not sent without a RefMod.</p> : null}
+      {image && !any && !imageReferences && stepCurve ? (
+        <p className="muted">The step curve is not sent without a RefMod or a reference image.</p>
+      ) : null}
       <ul className="refmod-composition-rows">
         {selections.map((entry, index) => (
           <RefModRow
             axes={axes}
-            catalogReady={status === "ready"}
             entry={entry}
             image={image}
             index={index}
             key={entry.id}
             onOptions={(options) => setEntry(index, { options })}
-            onUnpin={() => setEntry(index, { artifactSha256: undefined })}
             preview={resolved}
             refMod={byId.get(entry.id)}
             token={token}
           />
         ))}
       </ul>
-      <fieldset className="refmod-composition-request">
+      {any || current.retention !== undefined ? <fieldset className="refmod-composition-request">
         <legend>
           Master retention <InfoTip label="About Master retention">{HELP.retention}</InfoTip>{" "}
           <RefModGuideLink section="master-retention" />
@@ -611,8 +610,8 @@ export function RefModCompositionPanel({
         />
         <output>{retentionValue(composition).toFixed(2)}</output>
         <p className="muted">Multiplies every RefMod's strength; 0 removes them all.</p>
-      </fieldset>
-      <fieldset className="refmod-composition-request">
+      </fieldset> : null}
+      {any || axes.length ? <fieldset className="refmod-composition-request">
         <legend>
           A/B axes <InfoTip label="About A/B axes">{HELP.axes}</InfoTip> <RefModGuideLink section="ab-axes" />
         </legend>
@@ -661,21 +660,21 @@ export function RefModCompositionPanel({
           A RefMod on an axis is used only on the side the value points to: negative selects A, positive B; the
           magnitude scales its strength and 0 uses neither.
         </p>
-      </fieldset>
-      <fieldset className="refmod-composition-request">
+      </fieldset> : null}
+      {any || scrambled ? <fieldset className="refmod-composition-request">
         <legend>
           Scramble <InfoTip label="About Scramble">{HELP.scramble}</InfoTip> <RefModGuideLink section="scramble" />
         </legend>
         <label>
           <input
             aria-label="Scramble RefMods"
-            checked={Number.isInteger(current.scrambleSeed)}
+            checked={scrambled}
             onChange={(event) => setComposition({ scrambleSeed: event.target.checked ? 0 : undefined })}
             type="checkbox"
           />
           Shuffle the RefMods and keep a seeded subset
         </label>
-        {Number.isInteger(current.scrambleSeed) ? (
+        {scrambled ? (
           <label>
             Seed
             <input
@@ -693,8 +692,8 @@ export function RefModCompositionPanel({
           </label>
         ) : null}
         <p className="muted">The same seed always picks and orders the same RefMods.</p>
-      </fieldset>
-      {stepCurveFields}
+      </fieldset> : null}
+      {showStepCurve ? stepCurveFields : null}
       {image ? null : <div aria-live="polite" className="refmod-composition-totals">
         {preview.status === "error" ? <p className="inline-warning">{preview.error}</p> : null}
         {Array.isArray(resolved?.blocks) ? (

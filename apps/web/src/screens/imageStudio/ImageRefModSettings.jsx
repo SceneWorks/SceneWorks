@@ -12,8 +12,6 @@ export default function ImageRefModSettings({
   composition,
   error,
   onApplyPromptHint,
-  outgoing,
-  outgoingComposition,
   presetNotice,
   preview,
   selections,
@@ -50,12 +48,12 @@ export default function ImageRefModSettings({
       )}
       {/* Not a live region: the studio's "Generate errors" list already announces this message. */}
       {error ? <p className="inline-warning">{error}</p> : null}
-      {selections.length || native ? (
+      {selections.length || native || composition ? (
         <details className="refmod-composition-disclosure">
           <summary>
             Composition
             <span className="muted">
-              {outgoingComposition || outgoing.some(({ options }) => options) ? "Customized" : "Default"}
+              {composition || selections.some(({ options }) => options) ? "Customized" : "Default"}
             </span>
           </summary>
           <RefModCompositionPanel
