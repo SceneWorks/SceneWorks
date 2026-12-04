@@ -296,7 +296,7 @@ export async function preflight(env, deps = {}) {
   return { receipt, plan, inputs };
 }
 
-async function saveJson(file, value) {
+export async function saveJson(file, value) {
   const tmp = `${file}.tmp`;
   await writeFile(tmp, JSON.stringify(value, null, 2) + "\n");
   await rename(tmp, file);
@@ -376,8 +376,8 @@ export class OwnedApp {
   // baseline checkout for the `baseline` phase.
   // `spawnImpl` / `execFileImpl` / `portInUse` / `platform` are seams for tests; the defaults are
   // Node's own.
-  constructor({ backend, work, modelLibrary, env, gpuId, root = ROOT, spawnImpl = spawn, execFileImpl = execFile, portInUse = isPortInUse, platform = process.platform, queuedStallSeconds = 120, now = Date.now, requestTimeoutMs = 120_000, submitTimeoutMs = SUBMIT_TIMEOUT_MS }) {
-    Object.assign(this, { spawnImpl, execFileImpl, portInUse, platform, queuedStallSeconds, now, requestTimeoutMs, submitTimeoutMs, submits: [], backend, work, modelLibrary, env, root, gpuId: gpuId ?? BACKENDS[backend].requestedGpu, url: `http://127.0.0.1:${PORT}`, epoch: 0, api: null, worker: null });
+  constructor({ backend, work, modelLibrary, env, gpuId, root = ROOT, spawnImpl = spawn, execFileImpl = execFile, portInUse = isPortInUse, platform = process.platform, queuedStallSeconds = 120, port = PORT, now = Date.now, requestTimeoutMs = 120_000, submitTimeoutMs = SUBMIT_TIMEOUT_MS }) {
+    Object.assign(this, { spawnImpl, execFileImpl, portInUse, platform, queuedStallSeconds, port, now, requestTimeoutMs, submitTimeoutMs, submits: [], backend, work, modelLibrary, env, root, gpuId: gpuId ?? BACKENDS[backend].requestedGpu, url: `http://127.0.0.1:${port}`, epoch: 0, api: null, worker: null });
     this.state = path.join(work, "app-state");
     this.workerId = `sw6062-${backend}-${env.GITHUB_RUN_ID ?? "local"}`;
   }
@@ -390,7 +390,7 @@ export class OwnedApp {
     Object.assign(env, {
       SCENEWORKS_DATA_DIR: path.join(this.state, "data"), SCENEWORKS_CONFIG_DIR: path.join(this.state, "config"),
       SCENEWORKS_JOBS_DB_PATH: path.join(this.state, "data", "cache", "jobs.db"), SCENEWORKS_CREDENTIALS_DIR: path.join(this.state, "credentials"),
-      SCENEWORKS_API_HOST: "127.0.0.1", SCENEWORKS_API_PORT: String(PORT), SCENEWORKS_API_URL: this.url,
+      SCENEWORKS_API_HOST: "127.0.0.1", SCENEWORKS_API_PORT: String(this.port), SCENEWORKS_API_URL: this.url,
       SCENEWORKS_POLL_SECONDS: "1", SCENEWORKS_HEARTBEAT_SECONDS: "2",
       SCENEWORKS_BACKEND_MLX_ENABLED: this.backend === "mlx" ? "1" : "0", SCENEWORKS_BACKEND_CANDLE_ENABLED: this.backend === "cuda" ? "1" : "0",
       ...(this.backend === "mlx" ? { SCENEWORKS_MLX_REQUIRED: "1", SCENEWORKS_MLX_UNSUPPORTED_MODE: "enforce" } : { SCENEWORKS_CANDLE_REQUIRED: "1", SCENEWORKS_CANDLE_UNSUPPORTED_MODE: "enforce" }),
@@ -454,10 +454,10 @@ export class OwnedApp {
     const config = path.join(this.state, "config");
     if (!(await stat(config).catch(() => null))) await this.execFileImpl(process.execPath, ["-e", `require('fs').cpSync(${JSON.stringify(path.join(this.root, "config"))}, ${JSON.stringify(config)}, {recursive: true})`]);
     // A stale API left on the fixed port would answer the readiness probe in place of this build's.
-    assert.ok(!(await this.portInUse(PORT)), `port ${PORT} is already in use: stop the process holding it before the run`);
+    assert.ok(!(await this.portInUse(this.port)), `port ${this.port} is already in use: stop the process holding it before the run`);
     this.api = await this.spawnService("api", this.apiEnv());
     await this.waitFor(async () => (await this.call("GET", "/api/v1/health")).value?.readiness?.status === "ready", 300, "API readiness");
-    assert.ok(this.api.exitCode === null && this.api.signalCode === null, `the spawned API exited (${this.api.exitCode ?? this.api.signalCode}) although port ${PORT} answered: another process owns it`);
+    assert.ok(this.api.exitCode === null && this.api.signalCode === null, `the spawned API exited (${this.api.exitCode ?? this.api.signalCode}) although port ${this.port} answered: another process owns it`);
     await this.startWorker();
     if (this.epoch === 1) this.library = await this.verifyModelLibrary();
   }
@@ -513,7 +513,8 @@ export class OwnedApp {
   }
   async kill(child, { force, graceMs = 30_000 }) {
     const exited = () => child.exitCode !== null || child.signalCode !== null;
-    const within = (ms) => Promise.race([child.done.then(() => true), new Promise((resolve) => setTimeout(resolve, ms, false))]);
+    // Unreferenced: the child itself keeps the driver waiting, and the timer must not outlive it.
+    const within = (ms) => Promise.race([child.done.then(() => true), new Promise((resolve) => setTimeout(resolve, ms, false).unref())]);
     if (child && !exited()) {
       // Graceful first: close the held stdin (a Windows worker child's shutdown request) and give it
       // a bounded wait; Unix workers take SIGTERM, so they go straight to the signal below.
@@ -671,22 +672,22 @@ export async function installAdapters(app, inputs, out = {}, { readFileImpl = re
   return out;
 }
 
-async function importLoraFile(app, file, record, readFileImpl) {
+export async function importLoraFile(app, file, record, readFileImpl, family = LORA_FAMILY) {
   const key = file.key;
-  Object.assign(record, { source: "file", file_key: key, sha256: file.sha256, bytes: file.bytes, family_requested: LORA_FAMILY, route: "POST /api/v1/loras/import (multipart upload, scope global)", status: "pending" });
+  Object.assign(record, { source: "file", file_key: key, sha256: file.sha256, bytes: file.bytes, family_requested: family, route: "POST /api/v1/loras/import (multipart upload, scope global)", status: "pending" });
   let bytes;
   try { bytes = await readFileImpl(file.path); } catch (error) { record.status = "missing"; throw new Error(`the LoRA file lora_files.${key} is no longer readable on this runner (${error.code ?? "unreadable"})`); }
   assert.equal(sha256(bytes), file.sha256, `the LoRA file lora_files.${key} changed after preflight`);
   const form = new FormData();
   // A neutral upload name: the product never sees the operator's file name or folder.
   form.append("name", `sw6062 ${key}`);
-  form.append("family", LORA_FAMILY);
+  form.append("family", family);
   form.append("scope", "global");
   form.append("file", new Blob([bytes], { type: "application/octet-stream" }), `${key}.safetensors`);
   const response = await app.call("POST", "/api/v1/loras/import", form);
   if (response.status < 200 || response.status >= 300) {
     Object.assign(record, { status: "rejected", http_status: response.status, reason: detailOf(response.value) });
-    throw new Error(`request.lora.file_key "${key}": the product refused the import as a ${LORA_FAMILY} LoRA (HTTP ${response.status}): ${record.reason}`);
+    throw new Error(`request.lora.file_key "${key}": the product refused the import as a ${family} LoRA (HTTP ${response.status}): ${record.reason}`);
   }
   record.job_id = response.value?.id ?? null;
   if (!record.job_id) {
@@ -703,7 +704,7 @@ async function importLoraFile(app, file, record, readFileImpl) {
   assert.ok(row, `request.lora.file_key "${key}": the import completed but the LoRA catalog has no entry ${id ?? "(no loraId)"}`);
   Object.assign(record, { id, family: row.family ?? null, install_state: row.installState ?? null, catalog_sha256: row.sha256 ?? null });
   assert.equal(row.installState, "installed", `request.lora.file_key "${key}": ${id} is ${row.installState} after the import`);
-  assert.equal(canonicalFamily(row.family), LORA_FAMILY, `request.lora.file_key "${key}": ${id} was installed as family ${row.family}, not ${LORA_FAMILY}`);
+  assert.equal(canonicalFamily(row.family), family, `request.lora.file_key "${key}": ${id} was installed as family ${row.family}, not ${family}`);
   record.status = "installed";
 }
 
@@ -1093,14 +1094,14 @@ export function summarize(receipt) {
   };
 }
 
-async function upload(app, projectId, file, name) {
+export async function upload(app, projectId, file, name) {
   const form = new FormData();
   const mime = { ".png": "image/png", ".jpg": "image/jpeg", ".jpeg": "image/jpeg", ".gif": "image/gif", ".mp4": "video/mp4", ".wav": "audio/wav" }[path.extname(file).toLowerCase()] ?? "application/octet-stream";
   // Uploaded under a neutral name: the product never sees the manifest's folder or file names.
   form.append("file", new Blob([await readFile(file)], { type: mime }), `${name}${path.extname(file).toLowerCase()}`);
   return (await app.must("POST", `/api/v1/projects/${projectId}/assets`, form)).id;
 }
-async function refModEntry(app, id, projectId) { return app.must("GET", `/api/v1/ref-mods/${encodeURIComponent(id)}?projectId=${encodeURIComponent(projectId)}`); }
+export async function refModEntry(app, id, projectId) { return app.must("GET", `/api/v1/ref-mods/${encodeURIComponent(id)}?projectId=${encodeURIComponent(projectId)}`); }
 async function listRefMods(app, projectId) {
   const value = await app.must("GET", `/api/v1/ref-mods?projectId=${encodeURIComponent(projectId)}`);
   return value.refMods ?? value.refmods ?? value.items ?? value;
@@ -1128,7 +1129,7 @@ export async function treeOf(dir) {
 }
 
 /** The rendered file a video job published, under the PROJECT directory (asset `file.path`). */
-async function outputOf(app, job, captures) {
+export async function outputOf(app, job, captures) {
   const result = job.result ?? {};
   const assetId = result.assetIds?.[0] ?? result.assetId ?? result.assets?.[0]?.id;
   assert.ok(assetId, `job ${job.id} published no output asset`);
