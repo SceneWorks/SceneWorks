@@ -1,6 +1,7 @@
-//! MiniMax-H3 RefMod selections on a video request (SW-F281, SW-6056).
+//! MiniMax-H3 RefMod selections on a video (SW-F281, SW-6056) or H3-Image (SW-F389, SW-7367)
+//! request.
 //!
-//! A video request names saved RefMods as `refModIds: [{ id, strength, options?, artifactSha256? }]`
+//! A request names saved RefMods as `refModIds: [{ id, strength, options?, artifactSha256? }]`
 //! and may carry a request-level `refModComposition` (SW-6059). The list is pure request data: the
 //! API resolves each id against the RefMod catalog, validates the file, pins its `artifactSha256`
 //! and resolves the composition through the engine before execution, and the worker maps each
@@ -119,7 +120,7 @@ pub fn ref_mod_selections_error(selections: &[RefModSelection]) -> Option<String
     None
 }
 
-/// The request-level composition key on a video payload (SW-6059).
+/// The request-level composition key on a video or image payload (SW-6059).
 pub const REF_MOD_COMPOSITION_FIELD: &str = "refModComposition";
 
 /// The portable shape rule for an authored `refModComposition`: absent, `null` or a JSON object.
@@ -277,6 +278,11 @@ pub fn max_ref_mods(model_manifest_entry: &JsonObject) -> usize {
         .unwrap_or(DEFAULT_MAX_REF_MODS)
 }
 
+/// The models that take RefMods, for the refusals on a model that takes none.
+const REF_MOD_MODELS: &str = "choose a model that takes them: MiniMax-H3 (minimax_h3) or \
+                              MiniMax-H3 References (minimax_h3_ref) for video, MiniMax-H3-Image \
+                              (minimax_h3_image) for images";
+
 /// The actionable refusal for a request carrying more RefMods than the model declares, or `None`
 /// to admit. House message convention: name the model, what was asked, the cap and the lever.
 pub fn ref_mod_limit_error(
@@ -289,7 +295,7 @@ pub fn ref_mod_limit_error(
         if cap == 0 {
             format!(
                 "{model} takes no RefMods, but this request supplies {count}. Remove refModIds, \
-                 or choose MiniMax-H3 (minimax_h3) or MiniMax-H3 References (minimax_h3_ref)."
+                 or {REF_MOD_MODELS}."
             )
         } else {
             format!(
@@ -301,7 +307,7 @@ pub fn ref_mod_limit_error(
 }
 
 /// The refusal for a `refModComposition` on a model that takes no RefMods (`limits.maxRefMods`
-/// undeclared or 0), or `None` to admit. Composition only exists on the H3 video entries; anywhere
+/// undeclared or 0), or `None` to admit. Composition only exists on the H3 entries; anywhere
 /// else it would be accepted and silently dropped.
 pub fn ref_mod_composition_limit_error(
     model: &str,
@@ -312,9 +318,40 @@ pub fn ref_mod_composition_limit_error(
     (present && max_ref_mods(model_manifest_entry) == 0).then(|| {
         format!(
             "{model} takes no RefMods, so it has no RefMod composition. Remove refModComposition, \
-             or choose MiniMax-H3 (minimax_h3) or MiniMax-H3 References (minimax_h3_ref)."
+             or {REF_MOD_MODELS}."
         )
     })
+}
+
+/// Both per-model refusals of a payload's typed RefMod fields, with the field each belongs to: the
+/// one admission submission, replay, MCP and the workers run for every video and image model.
+pub fn ref_mod_admission_error(
+    model: &str,
+    count: usize,
+    composition: Option<&Value>,
+    model_manifest_entry: &JsonObject,
+) -> Option<(&'static str, String)> {
+    ref_mod_limit_error(model, count, model_manifest_entry)
+        .map(|message| ("refModIds", message))
+        .or_else(|| {
+            ref_mod_composition_limit_error(model, composition, model_manifest_entry)
+                .map(|message| (REF_MOD_COMPOSITION_FIELD, message))
+        })
+}
+
+/// The typed shape rule both `validate_video_job` and `validate_image_job` run over a request's
+/// RefMod fields, before the model is known.
+pub fn ref_mod_shape_error(
+    selections: &[RefModSelection],
+    composition: Option<&Value>,
+) -> Option<(&'static str, String)> {
+    ref_mod_selections_error(selections)
+        .map(|message| ("refModIds", message))
+        .or_else(|| {
+            composition
+                .and_then(raw_ref_mod_composition_error)
+                .map(|message| (REF_MOD_COMPOSITION_FIELD, message))
+        })
 }
 
 #[cfg(test)]

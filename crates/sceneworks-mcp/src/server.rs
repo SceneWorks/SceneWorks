@@ -255,7 +255,7 @@ impl SceneWorksMcp {
     }
 }
 
-/// One RefMod selection on a video submission (SW-6056, SW-6059).
+/// One RefMod selection on a video or image submission (SW-6056, SW-6059, SW-7367).
 #[derive(Debug, Clone, serde::Deserialize, schemars::JsonSchema)]
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
 pub struct RefModSelectionArg {
@@ -288,6 +288,30 @@ impl RefModSelectionArg {
             artifact_sha256: self.artifact_sha256.clone(),
         }
     }
+}
+
+/// SW-6056: `refModIds` as the video and image submissions send it: `{id, strength}` objects, an
+/// omitted strength stays omitted (the API's 1.0). SW-6059: the per-RefMod `options` and an
+/// `artifactSha256` pin ride along unchanged.
+fn ref_mod_ids_json(selections: &[RefModSelectionArg]) -> Value {
+    Value::Array(
+        selections
+            .iter()
+            .map(|selection| {
+                let mut entry = json!({ "id": selection.id });
+                if let Some(strength) = selection.strength {
+                    entry["strength"] = json!(strength);
+                }
+                if let Some(options) = &selection.options {
+                    entry["options"] = Value::Object(options.clone());
+                }
+                if let Some(sha) = &selection.artifact_sha256 {
+                    entry["artifactSha256"] = json!(sha);
+                }
+                entry
+            })
+            .collect(),
+    )
 }
 
 /// `create_ref_mod` / `preview_ref_mod` arguments (SW-6056, SW-6057): the API's creation request.
@@ -536,6 +560,8 @@ impl GenerateImageInput {
             "referenceAssetId",
             "referenceAssetIds",
             "maskAssetId",
+            "refModIds",
+            "refModComposition",
             "includeWorkflow",
             "advanced",
             "steps",
@@ -675,6 +701,16 @@ pub struct GenerateImageArgs {
         description = "Inpaint mask asset id (white = edit region; inpaint-capable models only)."
     )]
     pub mask_asset_id: Option<String>,
+    /// SW-7367. Saved RefMods, the same shape as `submit_video_job`'s. Only a model declaring
+    /// `limits.maxRefMods` (MiniMax-H3-Image) accepts them.
+    #[schemars(
+        description = "Saved RefMods to condition a MiniMax-H3-Image (minimax_h3_image) render on: [{id, strength?, options?, artifactSha256?}] with ids from list_ref_mods and strength 0..1 (default 1; 0 removes that RefMod's contribution and its slots). Works alone in generate mode, or beside referenceAssetIds and loras. Each contributing RefMod takes one reference slot per latent frame (latent.t in list_ref_mods), times options.copies, after the native reference images; together they may use at most the model's maxReferenceAssets (16). Every other image model rejects a non-empty list."
+    )]
+    pub ref_mod_ids: Option<Vec<RefModSelectionArg>>,
+    #[schemars(
+        description = "Optional RefMod composition for MiniMax-H3-Image, as submit_video_job's refModComposition (retention, axes, scrambleSeed). A stepCurve that changes the strength between denoising steps is refused on this model. Every other image model rejects it."
+    )]
+    pub ref_mod_composition: Option<Map<String, Value>>,
     #[schemars(
         description = "Include SceneWorks workflow metadata in returned images. Default false: MCP outputs often travel to model-provider infrastructure, so workflow metadata is stripped unless explicitly requested."
     )]
@@ -856,10 +892,10 @@ pub struct SubmitVideoJobArgs {
     )]
     pub reference_audio_asset_ids: Option<Vec<String>>,
     /// SW-6056. Saved MiniMax-H3 RefMods (stored reference latents). Only a model declaring
-    /// `limits.maxRefMods` (MiniMax-H3 References) accepts them; every other model refuses a
+    /// `limits.maxRefMods` (both MiniMax-H3 entries) accepts them; every other model refuses a
     /// non-empty list at enqueue.
     #[schemars(
-        description = "Saved RefMods to condition a MiniMax-H3 render on: [{id, strength}] with ids from list_ref_mods and strength 0..1 (default 1; 0 removes that RefMod's contribution). Both MiniMax-H3 (minimax_h3: generate and extend) and MiniMax-H3 References (minimax_h3_ref: reference and extend) accept them and keep their own checkpoint; every other model rejects a non-empty list. On minimax_h3_ref a contributing RefMod (strength > 0) is a visual partner for an audio reference; audio beside only zero-strength RefMods is refused."
+        description = "Saved RefMods to condition a MiniMax-H3 render on: [{id, strength}] with ids from list_ref_mods and strength 0..1 (default 1; 0 removes that RefMod's contribution). Both MiniMax-H3 (minimax_h3: generate and extend) and MiniMax-H3 References (minimax_h3_ref: reference and extend) accept them and keep their own checkpoint; every other video model rejects a non-empty list (generate_image takes them on minimax_h3_image). On minimax_h3_ref a contributing RefMod (strength > 0) is a visual partner for an audio reference; audio beside only zero-strength RefMods is refused."
     )]
     pub ref_mod_ids: Option<Vec<RefModSelectionArg>>,
     /// SW-6059. The request-level RefMod composition, passed to the API unchanged (typed and
@@ -1239,7 +1275,7 @@ impl SceneWorksMcp {
     }
 
     #[tool(
-        description = "List saved MiniMax-H3 RefMods (stored reference latents built from project stills, videos, GIFs, datasets and folders). Returns compact entries: id (use in submit_video_job refModIds), name, description, conceptType, tags, kind (image/video), mode, tokenCount, latentShape (the actual saved geometry), installState, artifactSha256 (pin it on submit_video_job refModIds), scope (global or project) with projectId, baseModel and createdAt. RefMods condition both MiniMax-H3 entries: minimax_h3 (generate, extend) and minimax_h3_ref (reference, extend). Create one with create_ref_mod."
+        description = "List saved MiniMax-H3 RefMods (stored reference latents built from project stills, videos, GIFs, datasets and folders). Returns compact entries: id (use in submit_video_job or generate_image refModIds), name, description, conceptType, tags, kind (image/video), mode, tokenCount, latentShape (the actual saved geometry), installState, artifactSha256 (pin it in refModIds), scope (global or project) with projectId, baseModel and createdAt. RefMods condition both MiniMax-H3 video entries, minimax_h3 (generate, extend) and minimax_h3_ref (reference, extend), and the image model minimax_h3_image. Create one with create_ref_mod."
     )]
     async fn list_ref_mods(
         &self,
@@ -2667,6 +2703,14 @@ pub(crate) fn image_job_body(args: &GenerateImageArgs) -> Result<Value, String> 
         ),
         ("maskAssetId", args.mask_asset_id.as_ref().map(|v| json!(v))),
         (
+            "refModIds",
+            args.ref_mod_ids.as_deref().map(ref_mod_ids_json),
+        ),
+        (
+            "refModComposition",
+            args.ref_mod_composition.clone().map(Value::Object),
+        ),
+        (
             "prompts",
             args.prompts
                 .as_ref()
@@ -3005,30 +3049,9 @@ pub(crate) fn video_job_body(args: &SubmitVideoJobArgs) -> Result<Value, String>
             "referenceAudioAssetIds",
             args.reference_audio_asset_ids.as_ref().map(|v| json!(v)),
         ),
-        // SW-6056: `{id, strength}` objects; an omitted strength stays omitted (the API's 1.0).
-        // SW-6059: the per-RefMod `options` and an `artifactSha256` pin ride along unchanged.
         (
             "refModIds",
-            args.ref_mod_ids.as_ref().map(|selections| {
-                Value::Array(
-                    selections
-                        .iter()
-                        .map(|selection| {
-                            let mut entry = json!({ "id": selection.id });
-                            if let Some(strength) = selection.strength {
-                                entry["strength"] = json!(strength);
-                            }
-                            if let Some(options) = &selection.options {
-                                entry["options"] = Value::Object(options.clone());
-                            }
-                            if let Some(sha) = &selection.artifact_sha256 {
-                                entry["artifactSha256"] = json!(sha);
-                            }
-                            entry
-                        })
-                        .collect(),
-                )
-            }),
+            args.ref_mod_ids.as_deref().map(ref_mod_ids_json),
         ),
         // SW-6059: the request-level composition, unchanged.
         (
@@ -3457,6 +3480,7 @@ pub(crate) fn compact_models(models: &Value) -> Value {
             ("maxReferenceAssets", "/limits/maxReferenceAssets"),
             ("maxSourceClipAssets", "/limits/maxSourceClipAssets"),
             ("maxReferenceAudioAssets", "/limits/maxReferenceAudioAssets"),
+            ("maxRefMods", "/limits/maxRefMods"),
             (
                 "maxCombinedReferenceAssets",
                 "/limits/maxCombinedReferenceAssets",
@@ -3922,6 +3946,8 @@ mod tests {
             "referenceAssetId",
             "referenceAssetIds",
             "maskAssetId",
+            "refModIds",
+            "refModComposition",
             "includeWorkflow",
             "advanced",
             "steps",
@@ -5051,6 +5077,47 @@ mod tests {
         .is_err());
     }
 
+    /// SW-7367: `generate_image` takes the same RefMod shape as `submit_video_job`, sends it to the
+    /// API unchanged, treats null as omitted, and refuses an unknown field.
+    #[test]
+    fn image_job_body_carries_ref_mods_and_their_composition_like_video() {
+        let ref_mods = json!([
+            {"id": "refmod_a", "strength": 0.5, "options": {"copies": 2}, "artifactSha256": "ab".repeat(32)},
+            {"id": "refmod_b"}
+        ]);
+        let composition = json!({"retention": 0.7, "axes": [{"id": "look", "value": -0.5}]});
+        let image: GenerateImageInput = serde_json::from_value(json!({
+            "projectId": "p", "prompt": "rain", "model": "minimax_h3_image",
+            "refModIds": ref_mods, "refModComposition": composition
+        }))
+        .unwrap();
+        let body = image_job_body(&image.decode().unwrap()).unwrap();
+        assert_eq!(body["mode"], "text_to_image");
+        assert_eq!(body["refModIds"], ref_mods);
+        assert_eq!(body["refModComposition"], composition);
+        let video: SubmitVideoJobArgs = serde_json::from_value(json!({
+            "projectId": "p", "prompt": "rain", "model": "minimax_h3_ref", "mode": "reference",
+            "refModIds": ref_mods, "refModComposition": composition
+        }))
+        .unwrap();
+        let video = video_job_body(&video).unwrap();
+        assert_eq!(video["refModIds"], body["refModIds"]);
+        assert_eq!(video["refModComposition"], body["refModComposition"]);
+
+        let none: GenerateImageInput = serde_json::from_value(json!({
+            "projectId": "p", "prompt": "rain", "refModIds": null, "refModComposition": null
+        }))
+        .unwrap();
+        let body = image_job_body(&none.decode().unwrap()).unwrap();
+        assert!(body.get("refModIds").is_none() && body.get("refModComposition").is_none());
+
+        let unknown: GenerateImageInput = serde_json::from_value(json!({
+            "projectId": "p", "prompt": "rain", "refModIds": [{"id": "x", "weight": 1}]
+        }))
+        .unwrap();
+        assert!(unknown.decode().is_err());
+    }
+
     /// SW-6059: every case of the shared composition table reaches the API body with each RefMod's
     /// `options`, its pin and the request-level `refModComposition` exactly as authored — the tool
     /// never re-shapes them (the API types them with the engine) — and a case whose rows all
@@ -5294,6 +5361,7 @@ mod tests {
                 "maxReferenceAssets": 9,
                 "maxSourceClipAssets": 3,
                 "maxReferenceAudioAssets": 3,
+                "maxRefMods": 8,
                 "maxCombinedReferenceAssets": 12,
                 "samplers": ["default"]
             },
@@ -5313,6 +5381,7 @@ mod tests {
         assert_eq!(entry["maxReferenceAssets"], 9);
         assert_eq!(entry["maxSourceClipAssets"], 3);
         assert_eq!(entry["maxReferenceAudioAssets"], 3);
+        assert_eq!(entry["maxRefMods"], 8);
         assert_eq!(entry["maxCombinedReferenceAssets"], 12);
         assert_eq!(entry["attribution"], "Powered by MiniMax H3");
         assert_eq!(entry["promptGuide"]["path"], "/prompt-guides/minimax-h3.md");

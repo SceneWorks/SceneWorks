@@ -561,6 +561,13 @@ pub struct ImageRequest {
     /// singular `reference_asset_id`; the FLUX.2-dev multi-image Image-Studio picker sends these.
     /// Empty for every single-reference / character flow (which keeps using `reference_asset_id`).
     pub reference_asset_ids: Vec<String>,
+    /// Saved RefMods (SW-7367), in order, as [`crate::video_request::VideoRequest::ref_mod_ids`].
+    /// Only MiniMax-H3-Image takes them; every other image model refuses them.
+    pub ref_mod_ids: Vec<crate::refmod::RefModSelection>,
+    /// Why `refModIds` could not be read whole, when it could not: such a request is refused.
+    pub ref_mod_ids_error: Option<String>,
+    /// The authored request-level `refModComposition`, when the request carries one.
+    pub ref_mod_composition: Option<JsonObject>,
     /// Family-local raw carrier validation and authored dimension intent, captured before tolerant
     /// parsing/defaults can erase malformed slots or make an omitted dimension look explicit.
     pub flux3_reference_request: Option<Result<flux3::ReferenceRequest, String>>,
@@ -1381,6 +1388,9 @@ impl ImageRequest {
             source_asset_id: optional_id(payload, "sourceAssetId"),
             reference_asset_id: optional_id(payload, "referenceAssetId"),
             reference_asset_ids: string_list(payload, "referenceAssetIds"),
+            ref_mod_ids: crate::refmod::payload_ref_mod_selections(payload),
+            ref_mod_ids_error: crate::refmod::ref_mod_ids_payload_error(payload),
+            ref_mod_composition: crate::refmod::payload_ref_mod_composition(payload),
             flux3_reference_request: (parse_flux3
                 && flux3::is_model(&nonempty_string_or(payload, "model", DEFAULT_MODEL)))
             .then(|| flux3::parse(payload)),

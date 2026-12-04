@@ -19558,6 +19558,19 @@ pre.yue2-abc,
   justify-content: space-between;
 }
 
+.refmod-slot-total {
+  margin: 0;
+}
+
+.refmod-slot-total[data-over] strong {
+  color: var(--danger);
+}
+
+.refmods-used {
+  color: var(--text-muted);
+  overflow-wrap: anywhere;
+}
+
 .refmod-strength {
   display: flex;
   gap: 8px;

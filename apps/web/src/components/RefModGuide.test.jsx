@@ -13,7 +13,7 @@ import { RefModGuideLink, guideSections, guideSlug } from "./RefModGuide.jsx";
 
 const HERE = dirname(fileURLToPath(import.meta.url));
 const GUIDE = readFileSync(resolve(HERE, "../../../../docs/refmods.md"), "utf8");
-const SOURCES = ["../screens/training/RefModPanel.jsx", "./RefModCompositionPanel.jsx", "./RefModPicker.jsx"].map((path) =>
+const SOURCES = ["../screens/training/RefModPanel.jsx", "./RefModCompositionPanel.jsx", "./RefModPicker.jsx", "../screens/imageStudio/ImageRefModSettings.jsx"].map((path) =>
   readFileSync(resolve(HERE, path), "utf8"),
 );
 
@@ -28,7 +28,7 @@ describe("RefMod guide sections (SW-6062)", () => {
   });
 
   it("resolves every section a studio links to", () => {
-    const linked = SOURCES.flatMap((source) => [...source.matchAll(/section="([^"]+)"/g)].map((match) => match[1]));
+    const linked = SOURCES.flatMap((source) => [...source.matchAll(/section="([^"]+)"/gi)].map((match) => match[1]));
     expect(linked.length).toBeGreaterThan(10);
     for (const section of linked) expect(anchors.has(section), section).toBe(true);
   });

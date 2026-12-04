@@ -68,6 +68,8 @@ export function imageGenerateValidation({
   imageReferenceError = null,
   imageReferencePending = false,
   nagError = null,
+  // Why the selected RefMods cannot render on this model (SW-7367), or null.
+  refModError = null,
   // A restored alternate decoder cannot be reconciled or safely omitted until the platform
   // capability response identifies the active engine. Native selections never set this gate.
   decoderCapabilitiesPending = false,
@@ -79,6 +81,7 @@ export function imageGenerateValidation({
   const issues = [];
   issues.push(...imageReferenceIssues(imageReferenceError, imageReferencePending));
   if (nagError) issues.push(issue.error("advanced.nag", nagError));
+  if (refModError) issues.push(issue.error("refModIds", refModError));
   if (!activeProject) {
     issues.push(issue.requirement("project", "Open a project to generate"));
   }
@@ -152,6 +155,7 @@ export function imageBatchValidation({
   missingKeys = [],
   groupIssues = [],
   dimensionAdvice = null,
+  refModError = null,
   decoderCapabilitiesPending = false,
   // The Iris restoration post-processing plan status for EVERY distinct render size of the batch
   // (each prompt's own [WxH] directive or the Studio size), else null — a batch whose prompts would
@@ -161,6 +165,7 @@ export function imageBatchValidation({
   const issues = [];
   issues.push(...imageReferenceIssues(imageReferenceError, imageReferencePending));
   if (nagError) issues.push(issue.error("advanced.nag", nagError));
+  if (refModError) issues.push(issue.error("refModIds", refModError));
   if (!activeProject) {
     issues.push(issue.requirement("project", "Open a project to run a batch"));
   }
