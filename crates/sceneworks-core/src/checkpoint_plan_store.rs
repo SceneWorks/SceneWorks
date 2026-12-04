@@ -416,6 +416,23 @@ impl SourceStampV1 {
         compared == *other
     }
 
+    /// Whether `other` is the same file with the same size and modified time, whatever its change
+    /// time. Adding or removing a hard link moves the change time without touching a byte, but so
+    /// does a same-size rewrite that restores the modified time: this only says that reading the
+    /// file again is worthwhile, never that its bytes are the ones already read.
+    fn may_hold_same_bytes(&self, other: &Self) -> bool {
+        let mut compared = self.clone();
+        #[cfg(unix)]
+        {
+            compared.changed_nanos = other.changed_nanos;
+        }
+        #[cfg(windows)]
+        {
+            compared.change_time = other.change_time;
+        }
+        compared.identifies_same_entry(other)
+    }
+
     /// Whether this stamp cannot detect a same-size rewrite that restores the modified time, so it
     /// must never stand in for a hash: on Windows, a zero change time (FAT/exFAT and some network
     /// volumes report none). Unix offers no such signal (see the type's documentation).
@@ -1272,15 +1289,65 @@ fn verify_source_and_capture_stamp(
     })
 }
 
-/// One bounded source-content pass, returning lowercase SHA-256 without a prefix.
+/// How many times [`hash_stationary_source`] reads a file whose change time keeps moving.
+const STATIONARY_HASH_ATTEMPTS: usize = 3;
+
+/// The lowercase SHA-256 of `path`, without a prefix, read while the file stood still.
 /// Cancellation never returns or persists a partial digest.
 pub fn source_file_sha256_with_check(
     path: &Path,
     check: &dyn Fn() -> std::io::Result<()>,
 ) -> std::io::Result<String> {
     check()?;
-    let target = fs::canonicalize(path)?;
-    let before = SourceStampV1::of(path, StoreClockV1::SYSTEM)?;
+    let stamp = || SourceStampV1::of(path, StoreClockV1::SYSTEM);
+    hash_stationary_source(path, stamp()?, &stamp, check).map(|(digest, _)| digest)
+}
+
+/// Hash `path`, returning the digest and the stamp that held from before the first byte of that
+/// read until after its last. `before` is the caller's stamp of `path`, and `stamp` takes another.
+///
+/// Another worker process may hard-link the file while it is read here: on Windows, the first job
+/// to use a snapshot downloaded as symlinks relinks its entries to their blobs. That moves the
+/// change time of a file nobody wrote to, so a file that moved in nothing else is read again from
+/// the start, a bounded number of times. Only a read during which the whole stamp held yields a
+/// digest, so a same-size rewrite that restores the modified time is hashed as its new bytes. Any
+/// other change is an error at once.
+pub(crate) fn hash_stationary_source(
+    path: &Path,
+    mut before: SourceStampV1,
+    stamp: &dyn Fn() -> std::io::Result<SourceStampV1>,
+    check: &dyn Fn() -> std::io::Result<()>,
+) -> std::io::Result<(String, SourceStampV1)> {
+    for attempt in 1.. {
+        let target = fs::canonicalize(path)?;
+        let digest = hash_source_once(path, &before, check)?;
+        let after = stamp()?;
+        if before.identifies_same_entry(&after) && fs::canonicalize(path)? == target {
+            check()?;
+            tracing::info!(event = "source_file_hash_progress", path = %path.display(),
+                acquisition = "ColdContentRead", state = "Acquired", hashed_bytes = before.size_bytes,
+                source_bytes = before.size_bytes, "Complete source digest acquired after source identity verification");
+            return Ok((digest, before));
+        }
+        if attempt == STATIONARY_HASH_ATTEMPTS || !before.may_hold_same_bytes(&after) {
+            break;
+        }
+        tracing::info!(event = "source_file_hash_retry", path = %path.display(), attempt,
+            "Source metadata moved while it was hashed (for example a new hard link); reading it again");
+        before = after;
+    }
+    Err(std::io::Error::other(format!(
+        "source changed while hashing {}",
+        path.display()
+    )))
+}
+
+/// One bounded source-content pass. The caller proves the file stood still around it.
+fn hash_source_once(
+    path: &Path,
+    before: &SourceStampV1,
+    check: &dyn Fn() -> std::io::Result<()>,
+) -> std::io::Result<String> {
     let mut file = fs::File::open(path)?;
     let progress = gen_core::LoadActivityContext::capture().file(
         gen_core::LoadActivityPhase::Verifying,
@@ -1320,18 +1387,7 @@ pub fn source_file_sha256_with_check(
         },
     )?;
     checkpoint(hashed_bytes)?;
-    let after = SourceStampV1::of(path, StoreClockV1::SYSTEM)?;
-    if !before.identifies_same_entry(&after) || fs::canonicalize(path)? != target {
-        return Err(std::io::Error::other(format!(
-            "source changed while hashing {}",
-            path.display()
-        )));
-    }
-    checkpoint(hashed_bytes)?;
     progress.finish();
-    tracing::info!(event = "source_file_hash_progress", path = %path.display(),
-        acquisition = "ColdContentRead", state = "Acquired", hashed_bytes,
-        source_bytes = before.size_bytes, "Complete source digest acquired after source identity verification");
     Ok(digest)
 }
 
@@ -2789,6 +2845,96 @@ mod tests {
         })
         .unwrap_err();
         assert_eq!(error.kind(), std::io::ErrorKind::Interrupted);
+    }
+
+    /// Hash `path`, running `change` before the stamp that closes each of the first `times` reads:
+    /// the latest a change can land and still fall inside that read. Returns the reads it took.
+    fn hash_while(
+        path: &Path,
+        times: usize,
+        change: impl Fn(usize),
+    ) -> (std::io::Result<String>, usize) {
+        let reads = std::cell::Cell::new(0);
+        let before = SourceStampV1::of(path, StoreClockV1::SYSTEM).unwrap();
+        let stamp = || {
+            reads.set(reads.get() + 1);
+            if reads.get() <= times {
+                // Past one timestamp tick, so the change is certain to move the change time.
+                std::thread::sleep(std::time::Duration::from_millis(30));
+                change(reads.get());
+            }
+            SourceStampV1::of(path, StoreClockV1::SYSTEM)
+        };
+        let result = hash_stationary_source(path, before, &stamp, &|| Ok(()));
+        (result.map(|(digest, _)| digest), reads.get())
+    }
+
+    /// Another worker hard-linking the blob (the Windows snapshot repair) moves its change time
+    /// and nothing else: the hash is taken again instead of failing the job.
+    #[test]
+    fn a_hard_link_added_while_hashing_reads_the_source_again() {
+        let temp = tempfile::tempdir().unwrap();
+        let path = temp.path().join("blob");
+        let bytes = vec![23u8; HASH_BUFFER_BYTES * 3 + 19];
+        fs::write(&path, &bytes).unwrap();
+        let link = |read: usize| {
+            fs::hard_link(&path, temp.path().join(format!("entry-{read}"))).unwrap();
+        };
+        let (digest, reads) = hash_while(&path, 1, link);
+        assert_eq!(digest.unwrap(), format!("{:x}", Sha256::digest(&bytes)));
+        assert_eq!(reads, 2);
+    }
+
+    /// The reads are bounded: a file whose metadata never settles is still refused.
+    #[test]
+    fn a_source_whose_metadata_never_settles_is_refused() {
+        let temp = tempfile::tempdir().unwrap();
+        let path = temp.path().join("blob");
+        fs::write(&path, vec![23u8; HASH_BUFFER_BYTES * 3]).unwrap();
+        let (digest, reads) = hash_while(&path, usize::MAX, |read| {
+            fs::hard_link(&path, temp.path().join(format!("entry-{read}"))).unwrap();
+        });
+        assert!(digest
+            .unwrap_err()
+            .to_string()
+            .contains("source changed while hashing"));
+        assert_eq!(reads, STATIONARY_HASH_ATTEMPTS);
+    }
+
+    /// A same-size rewrite that restores the modified time looks like a new hard link to every
+    /// other stamp field. The digest must be the new bytes', never a mix or the old ones'.
+    #[test]
+    fn a_rewrite_that_restores_the_modified_time_is_hashed_as_its_new_bytes() {
+        let temp = tempfile::tempdir().unwrap();
+        let path = temp.path().join("blob");
+        fs::write(&path, vec![23u8; HASH_BUFFER_BYTES * 3]).unwrap();
+        let replacement = vec![42u8; HASH_BUFFER_BYTES * 3];
+        let (digest, reads) = hash_while(&path, 1, |_| {
+            let modified = fs::metadata(&path).unwrap().modified().unwrap();
+            fs::write(&path, &replacement).unwrap();
+            let file = fs::OpenOptions::new().write(true).open(&path).unwrap();
+            file.set_modified(modified).unwrap();
+        });
+        assert_eq!(
+            digest.unwrap(),
+            format!("{:x}", Sha256::digest(&replacement))
+        );
+        assert_eq!(reads, 2);
+    }
+
+    /// Any change beyond the change time is a different source: refused without another read.
+    #[test]
+    fn a_source_rewritten_while_hashing_is_refused_at_once() {
+        let temp = tempfile::tempdir().unwrap();
+        let path = temp.path().join("blob");
+        fs::write(&path, vec![23u8; HASH_BUFFER_BYTES * 3]).unwrap();
+        let (digest, reads) = hash_while(&path, 1, |_| {
+            let file = fs::OpenOptions::new().write(true).open(&path).unwrap();
+            file.set_modified(std::time::SystemTime::now() - std::time::Duration::from_secs(60))
+                .unwrap();
+        });
+        assert!(digest.is_err());
+        assert_eq!(reads, 1);
     }
 
     #[test]

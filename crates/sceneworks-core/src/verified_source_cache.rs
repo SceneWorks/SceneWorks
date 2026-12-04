@@ -19,7 +19,7 @@
 //! change time marks those volumes; their files are never recorded and are hashed on every check.
 //! A file whose modified time is in the future stays racy and is hashed on every check (logged once
 //! per file at info level).
-use crate::checkpoint_plan_store::{source_file_sha256_with_check, SourceStampV1, StoreClockV1};
+use crate::checkpoint_plan_store::{hash_stationary_source, SourceStampV1, StoreClockV1};
 use serde::{Deserialize, Serialize};
 use sha2::{Digest, Sha256};
 use std::collections::BTreeSet;
@@ -192,22 +192,19 @@ impl VerifiedSourceCache {
             .map(|record| record.sha256)
     }
 
-    /// Hash `real_path` (`sha256:<hex>`), failing if its stamp moved from `before` meanwhile.
+    /// Hash `real_path` (`sha256:<hex>`), returning the stamp that held throughout that read:
+    /// `before`, or a later one when only the file's change time moved and it was read again. A
+    /// file that changed in any other way is an error.
     fn hash(
         real_path: &Path,
-        before: &SourceStampV1,
+        before: SourceStampV1,
         check: &dyn Fn() -> io::Result<()>,
-    ) -> io::Result<String> {
+    ) -> io::Result<(String, SourceStampV1)> {
+        check()?;
         note_read(real_path);
-        let digest = source_file_sha256_with_check(real_path, check)?;
-        let after = SourceStampV1::of(real_path, clock())?;
-        if !before.identifies_same_entry(&after) {
-            return Err(io::Error::other(format!(
-                "{} changed while it was verified",
-                real_path.display()
-            )));
-        }
-        Ok(format!("sha256:{digest}"))
+        let stamp = || SourceStampV1::of(real_path, clock());
+        let (digest, held) = hash_stationary_source(real_path, before, &stamp, check)?;
+        Ok((format!("sha256:{digest}"), held))
     }
 
     /// Record `sha256` for `real_path` under `stamp`, the stamp taken BEFORE the hash, so the
@@ -256,12 +253,12 @@ impl VerifiedSourceCache {
             Some(_) => return Err(Self::mismatch(real_path)),
             None => {}
         }
-        let digest = Self::hash(real_path, &before, check)?;
+        let (digest, held) = Self::hash(real_path, before, check)?;
         if digest != expected_sha256 {
             let _ = std::fs::remove_file(self.record_path(real_path));
             return Err(Self::mismatch(real_path));
         }
-        self.record(real_path, expected_sha256, &before);
+        self.record(real_path, expected_sha256, &held);
         Ok(SourceVerification::Hashed)
     }
 
@@ -277,8 +274,8 @@ impl VerifiedSourceCache {
         if let Some(sha256) = self.recorded_sha256(real_path, &before) {
             return Ok((sha256, SourceVerification::Reused));
         }
-        let digest = Self::hash(real_path, &before, check)?;
-        self.record(real_path, &digest, &before);
+        let (digest, held) = Self::hash(real_path, before, check)?;
+        self.record(real_path, &digest, &held);
         Ok((digest, SourceVerification::Hashed))
     }
 
@@ -547,6 +544,41 @@ mod tests {
         );
         // A different expected digest never reuses another ledger's verdict.
         assert!(cache.verify(&path, &sha(b"other"), &ok).is_err());
+    }
+
+    /// Two workers verifying one blob: the first to finish hard-links it into its snapshot while
+    /// the second is still reading. The second verifies it too, and records the linked file's
+    /// stamp, so the next check reads nothing.
+    #[test]
+    fn a_file_hard_linked_while_it_is_verified_is_verified_and_recorded() {
+        let temp = tempfile::tempdir().unwrap();
+        let cache = VerifiedSourceCache::new(temp.path().join("verified"));
+        let path = temp.path().join("blob");
+        std::fs::write(&path, b"weights").unwrap();
+        settle(&path);
+        let path = std::fs::canonicalize(&path).unwrap();
+        // Past one timestamp tick, so the link is certain to move the change time.
+        std::thread::sleep(std::time::Duration::from_millis(30));
+        let entry = temp.path().join("entry");
+        let link_once = || {
+            if !entry.exists() {
+                std::fs::hard_link(&path, &entry)?;
+            }
+            Ok(())
+        };
+        let before = SourceStampV1::of(&path, clock()).unwrap();
+        assert_eq!(
+            cache.verify(&path, &sha(b"weights"), &link_once).unwrap(),
+            SourceVerification::Hashed
+        );
+        assert!(
+            !before.identifies_same_entry(&SourceStampV1::of(&path, clock()).unwrap()),
+            "the link moved the stamp"
+        );
+        assert_eq!(
+            cache.verify(&path, &sha(b"weights"), &|| Ok(())).unwrap(),
+            SourceVerification::Reused
+        );
     }
 
     #[test]
