@@ -55,7 +55,10 @@ use super::*;
 #[path = "batch_describe_condense.rs"]
 pub(crate) mod condense;
 #[cfg(native_lane)]
-use condense::{condense_fields, CondenseFuture, CondenseReply, Condensed, FitTarget};
+use condense::{
+    condense_fields, condense_fields_batch, CondenseBatchFuture, CondenseBatchInput,
+    CondenseFuture, CondenseReply, Condensed, FitTarget,
+};
 
 #[cfg(native_lane)]
 use futures_util::future::BoxFuture;
@@ -90,6 +93,13 @@ const JOYCAPTION_MAX_NEW_TOKENS: u32 = 1024;
 /// samples (temperature 0.6, a fresh seed per call), so a second attempt is a different reply.
 #[cfg(native_lane)]
 pub(crate) const JOYCAPTION_PARSE_RETRIES: usize = 2;
+
+/// Maximum images/rows submitted together to `TextLlm::generate_batch` for batch-capable
+/// describers (`SW-7359`: Qwen3.8-27B hybrid continuous batching). The engine's own per-slot
+/// memory admission (`select_qwen35_batch_concurrency`) admits up to `B <= 8` concurrent slots
+/// when memory allows and clamps cleanly down to `B = 1` on tight cards without refusal.
+#[cfg(native_lane)]
+pub(crate) const BATCH_DESCRIBE_CHUNK_SIZE: usize = 8;
 
 /// Longest error kept on a failed item (an engine error can embed a long backtrace).
 #[cfg(native_lane)]
@@ -144,12 +154,13 @@ impl DescribeModel {
     }
 
     /// The speculative option this model's describe and condense requests carry. The Qwen3.8
-    /// 27B asks for `auto`: the engine runs a resident block draft on MLX's q4 and q8 tiers (where
-    /// SW-7200 measured it faster than MTP) and its native MTP head otherwise, and its monitor
-    /// demotes either to plain decoding when it measures slower (on CUDA the q8 tier keeps MTP —
-    /// t=0.4 + JSON 50.4 vs 39.4 tok/s plain — and the q4 tier drops it under the JSON
-    /// constraint). Loop also asks for `auto` with its admitted companion MTP head.
-    /// `None` keeps the backend's default for the other describers.
+    /// 27B asks for `auto`: the engine runs a resident block draft on MLX's q4 and q8 tiers and on
+    /// Candle/CUDA's unquantized bf16 tier (where SW-7200 and SW-F391 measured DFlash2 faster than
+    /// MTP) and its native MTP head otherwise, and its monitor demotes either to plain decoding
+    /// when it measures slower (on CUDA the q8 tier keeps MTP — t=0.4 + JSON 50.4 vs 39.4 tok/s
+    /// plain — and the q4 tier drops it under the JSON constraint). Loop also asks for `auto` with
+    /// its admitted companion MTP head. `None` keeps the backend's default for the other
+    /// describers.
     pub(crate) fn speculative(self) -> Option<gen_core::core_llm::Speculative> {
         match self {
             Self::Qwen38 | Self::Loop => Some(gen_core::core_llm::Speculative::Auto),
@@ -1000,6 +1011,9 @@ fn next_json_value(text: &str) -> NextValue {
 #[cfg(native_lane)]
 pub(crate) type DescribeFuture = BoxFuture<'static, WorkerResult<Result<String, String>>>;
 
+#[cfg(native_lane)]
+pub(crate) type DescribeBatchFuture = BoxFuture<'static, WorkerResult<Vec<Result<String, String>>>>;
+
 /// One image describer behind the batch job (the SW-7083 JoyCaption seam).
 #[cfg(native_lane)]
 pub(crate) trait BatchDescriber: Send + Sync {
@@ -1012,6 +1026,34 @@ pub(crate) trait BatchDescriber: Send + Sync {
         prompt: &DescribePrompt,
         cancel: CancelFlag,
     ) -> DescribeFuture;
+
+    /// Preferred chunk size for [`Self::describe_batch`] and [`Self::condense_batch`] (`SW-7359`).
+    /// `1` (the default) keeps the single-item loop unchanged; a continuous-batching describer
+    /// returns `4..=8` so the engine decodes admitted chunks together.
+    fn batch_chunk_size(&self) -> usize {
+        1
+    }
+
+    /// Describe a chunk of decoded images with `prompt`, returning one raw reply per image in
+    /// input order. The default runs [`Self::describe`] sequentially.
+    fn describe_batch(
+        &self,
+        images: Vec<image::DynamicImage>,
+        prompt: &DescribePrompt,
+        cancel: CancelFlag,
+    ) -> DescribeBatchFuture {
+        let mut futures = Vec::with_capacity(images.len());
+        for image in images {
+            futures.push(self.describe(image, prompt, cancel.clone()));
+        }
+        Box::pin(async move {
+            let mut replies = Vec::with_capacity(futures.len());
+            for fut in futures {
+                replies.push(fut.await?);
+            }
+            Ok(replies)
+        })
+    }
 
     /// Turn a raw reply into the description fields. The default is the strict JSON-object parse the
     /// constrained Vision Captioner needs; a describer without constrained decoding overrides it.
@@ -1049,6 +1091,32 @@ pub(crate) trait BatchDescriber: Send + Sync {
         _exclusions: Vec<sceneworks_core::options::prompt_content::PromptExclusion>,
     ) -> CondenseFuture {
         Box::pin(async { Ok(Err("This describer does not condense.".to_owned())) })
+    }
+
+    /// Condense a chunk of items in input order (`SW-7359`). The default runs [`Self::condense`]
+    /// sequentially.
+    fn condense_batch(
+        &self,
+        items: Vec<CondenseBatchInput>,
+        cancel: CancelFlag,
+    ) -> CondenseBatchFuture {
+        let mut futures = Vec::with_capacity(items.len());
+        for item in items {
+            futures.push(self.condense(
+                item.system,
+                item.user,
+                item.source,
+                cancel.clone(),
+                item.exclusions,
+            ));
+        }
+        Box::pin(async move {
+            let mut replies = Vec::with_capacity(futures.len());
+            for fut in futures {
+                replies.push(fut.await?);
+            }
+            Ok(replies)
+        })
     }
 
     /// The job record's `decode` block: what the job's generations decoded with (SW-7204). `None`
@@ -1329,6 +1397,32 @@ struct VisionGenerationTelemetry<'a> {
 }
 
 #[cfg(native_lane)]
+fn record_vision_generation_telemetry(
+    model: &dyn gen_core::core_llm::TextLlm,
+    request: &gen_core::core_llm::TextLlmRequest,
+    generation: &gen_core::core_llm::Result<gen_core::core_llm::TextLlmOutput>,
+    telemetry: &VisionGenerationTelemetry<'_>,
+) {
+    crate::llm_kv_cache::KvCacheRecord::of(
+        crate::llm_kv_cache::NATIVE_LLM_ENGINE,
+        request.kv_compression,
+        generation,
+        |output| output.kv_cache.as_ref(),
+    )
+    .emit(telemetry.job_id);
+    if let Ok(output) = generation {
+        emit_generation_stats(telemetry.job_id, telemetry.phase, output);
+        note_decode(
+            telemetry.tally,
+            telemetry.decode_phase,
+            model,
+            output,
+            telemetry.block_draft,
+        );
+    }
+}
+
+#[cfg(native_lane)]
 fn run_vision_text_generation<F: FnMut()>(
     model: &dyn gen_core::core_llm::TextLlm,
     request: &gen_core::core_llm::TextLlmRequest,
@@ -1341,23 +1435,7 @@ fn run_vision_text_generation<F: FnMut()>(
             cache_bound.note_event();
         }
     });
-    crate::llm_kv_cache::KvCacheRecord::of(
-        crate::llm_kv_cache::NATIVE_LLM_ENGINE,
-        request.kv_compression,
-        &generation,
-        |output| output.kv_cache.as_ref(),
-    )
-    .emit(telemetry.job_id);
-    if let Ok(output) = &generation {
-        emit_generation_stats(telemetry.job_id, telemetry.phase, output);
-        note_decode(
-            telemetry.tally,
-            telemetry.decode_phase,
-            model,
-            output,
-            telemetry.block_draft,
-        );
-    }
+    record_vision_generation_telemetry(model, request, &generation, telemetry);
     generation.map_err(|error| map_text_generation_error(error, &request.cancel))
 }
 
@@ -1390,6 +1468,93 @@ pub(crate) fn run_vision_describe_on_model(
         |request| run_vision_text_generation(model, request, &telemetry, &mut cache_bound),
     );
     map_checked_generation_result(name, checked, |output| output.text)
+}
+
+#[cfg(native_lane)]
+fn batch_generation_canceled(
+    requests: &[gen_core::core_llm::TextLlmRequest],
+    outputs: &[gen_core::core_llm::Result<gen_core::core_llm::TextLlmOutput>],
+) -> bool {
+    use gen_core::core_llm::{Error as CoreError, FinishReason};
+    requests.iter().zip(outputs).any(|(req, res)| {
+        req.cancel.is_cancelled()
+            || matches!(res, Err(CoreError::Canceled))
+            || matches!(
+                res,
+                Ok(out) if out.finish_reason == Some(FinishReason::Cancelled)
+            )
+    })
+}
+
+#[cfg(native_lane)]
+#[allow(clippy::too_many_arguments)]
+pub(crate) fn run_vision_describe_batch_on_model(
+    model: &dyn gen_core::core_llm::TextLlm,
+    name: &str,
+    job_id: &str,
+    requests: &mut [gen_core::core_llm::TextLlmRequest],
+    exclusions: &[sceneworks_core::options::prompt_content::PromptExclusion],
+    review_pose: bool,
+    tally: &crate::qwen38_block_draft::SharedDecodeTally,
+    block_draft: Option<&crate::qwen38_block_draft::BlockDraftChoice>,
+) -> WorkerResult<Vec<Result<String, String>>> {
+    use gen_core::core_llm::{FinishReason, StreamEvent};
+    if requests.is_empty() {
+        return Ok(Vec::new());
+    }
+    let mut cache_bound = crate::mlx_decode_cache::DecodeCacheBound::mlx();
+    let telemetry = VisionGenerationTelemetry {
+        job_id,
+        phase: "describe",
+        decode_phase: crate::qwen38_block_draft::DecodePhase::Describe,
+        tally,
+        block_draft,
+    };
+    let batch_outputs =
+        crate::load_progress::generate_text_batch(model, requests, &mut |_, event| {
+            if matches!(event, StreamEvent::Token { .. }) {
+                cache_bound.note_event();
+            }
+        });
+    if batch_outputs.len() != requests.len() {
+        return Err(WorkerError::Engine(format!(
+            "{name} batch generation returned {} result(s) for {} request(s).",
+            batch_outputs.len(),
+            requests.len()
+        )));
+    }
+    // Check full-batch cancellation before recording telemetry or running per-slot content-guard
+    // passes so canceled/partial slots never pollute `SharedDecodeTally` or trigger extra model
+    // calls.
+    if batch_generation_canceled(requests, &batch_outputs) {
+        return Err(WorkerError::Canceled(CANCEL_MESSAGE.to_owned()));
+    }
+    let mut results = Vec::with_capacity(requests.len());
+    for (request, generation) in requests.iter_mut().zip(batch_outputs) {
+        record_vision_generation_telemetry(model, request, &generation, &telemetry);
+        let initial = generation.map_err(|error| map_text_generation_error(error, &request.cancel));
+        let checked = crate::prompt_content_guard::generate_checked_with_initial(
+            request,
+            exclusions,
+            job_id,
+            review_pose,
+            None,
+            Some(initial),
+            |request| run_vision_text_generation(model, request, &telemetry, &mut cache_bound),
+        );
+        if request.cancel.is_cancelled()
+            || matches!(
+                &checked,
+                Ok(out) if out.finish_reason == Some(FinishReason::Cancelled)
+            )
+        {
+            return Err(WorkerError::Canceled(CANCEL_MESSAGE.to_owned()));
+        }
+        results.push(map_checked_generation_result(name, checked, |output| {
+            output.text
+        })?);
+    }
+    Ok(results)
 }
 
 #[cfg(native_lane)]
@@ -1426,6 +1591,77 @@ pub(crate) fn run_vision_condense_on_model(
         cut_off: output.finish_reason == Some(FinishReason::Length),
         text: output.text,
     })
+}
+
+#[cfg(native_lane)]
+#[allow(clippy::too_many_arguments)]
+pub(crate) fn run_vision_condense_batch_on_model(
+    model: &dyn gen_core::core_llm::TextLlm,
+    name: &str,
+    job_id: &str,
+    requests: &mut [gen_core::core_llm::TextLlmRequest],
+    items: &[CondenseBatchInput],
+    tally: &crate::qwen38_block_draft::SharedDecodeTally,
+    block_draft: Option<&crate::qwen38_block_draft::BlockDraftChoice>,
+) -> WorkerResult<Vec<Result<CondenseReply, String>>> {
+    use gen_core::core_llm::{FinishReason, StreamEvent};
+    if requests.is_empty() {
+        return Ok(Vec::new());
+    }
+    let mut cache_bound = crate::mlx_decode_cache::DecodeCacheBound::mlx();
+    let telemetry = VisionGenerationTelemetry {
+        job_id,
+        phase: "condense",
+        decode_phase: crate::qwen38_block_draft::DecodePhase::Condense,
+        tally,
+        block_draft,
+    };
+    let batch_outputs =
+        crate::load_progress::generate_text_batch(model, requests, &mut |_, event| {
+            if matches!(event, StreamEvent::Token { .. }) {
+                cache_bound.note_event();
+            }
+        });
+    if batch_outputs.len() != requests.len() {
+        return Err(WorkerError::Engine(format!(
+            "{name} batch condense returned {} result(s) for {} request(s).",
+            batch_outputs.len(),
+            requests.len()
+        )));
+    }
+    if batch_generation_canceled(requests, &batch_outputs) {
+        return Err(WorkerError::Canceled(CANCEL_MESSAGE.to_owned()));
+    }
+    let mut results = Vec::with_capacity(requests.len());
+    for ((request, item), generation) in requests.iter_mut().zip(items).zip(batch_outputs) {
+        record_vision_generation_telemetry(model, request, &generation, &telemetry);
+        let initial = generation.map_err(|error| map_text_generation_error(error, &request.cancel));
+        let checked = crate::prompt_content_guard::generate_checked_with_initial(
+            request,
+            &item.exclusions,
+            job_id,
+            false,
+            Some(&item.source),
+            Some(initial),
+            |request| run_vision_text_generation(model, request, &telemetry, &mut cache_bound),
+        );
+        if request.cancel.is_cancelled()
+            || matches!(
+                &checked,
+                Ok(out) if out.finish_reason == Some(FinishReason::Cancelled)
+            )
+        {
+            return Err(WorkerError::Canceled(CANCEL_MESSAGE.to_owned()));
+        }
+        results.push(map_checked_generation_result(name, checked, |output| {
+            CondenseReply {
+                generated_tokens: output.usage.generated_tokens as usize,
+                cut_off: output.finish_reason == Some(FinishReason::Length),
+                text: output.text,
+            }
+        })?);
+    }
+    Ok(results)
 }
 
 #[cfg(native_lane)]
@@ -1484,6 +1720,89 @@ impl BatchDescriber for VisionCaptionerDescriber {
         ))
     }
 
+    fn batch_chunk_size(&self) -> usize {
+        if self.model == DescribeModel::Qwen38 {
+            BATCH_DESCRIBE_CHUNK_SIZE
+        } else {
+            1
+        }
+    }
+
+    fn describe_batch(
+        &self,
+        images: Vec<image::DynamicImage>,
+        prompt: &DescribePrompt,
+        cancel: CancelFlag,
+    ) -> DescribeBatchFuture {
+        if images.is_empty() {
+            return Box::pin(async { Ok(Vec::new()) });
+        }
+        let (mut spec, requirements) = self.load_key();
+        spec.cancel = Some(cancel.clone());
+        let system = prompt.system();
+        let user = prompt.user();
+        let exclusions = prompt.exclusions.clone();
+        let review_pose = prompt.reviews_pose();
+        let review_mode = prompt.review_mode;
+        let job_id = self.job_id.clone();
+        let kv_compression = crate::llm_kv_cache::worker_default_policy();
+        let name = self.model.display_name();
+        let product_speculative = self.model.speculative();
+        let block_draft = self.block_draft.clone();
+        let tally = self.decode.clone();
+        Box::pin(crate::refine_model_cache::with_cached_refiner(
+            spec,
+            requirements,
+            format!("{name} load failed"),
+            move |model| -> WorkerResult<Vec<Result<String, String>>> {
+                let supports_thinking = model.descriptor().capabilities.supports_thinking;
+                let mut outcomes: Vec<Option<Result<String, String>>> = vec![None; images.len()];
+                let mut request_slots = Vec::with_capacity(images.len());
+                let mut requests = Vec::with_capacity(images.len());
+                for (slot, image) in images.into_iter().enumerate() {
+                    match crate::prompt_refine_jobs::vision_image_ref(image) {
+                        Ok(image_ref) => {
+                            request_slots.push(slot);
+                            requests.push(describe_request(
+                                product_speculative,
+                                system.clone(),
+                                user.clone(),
+                                image_ref,
+                                supports_thinking,
+                                review_mode,
+                                cancel.clone(),
+                                kv_compression,
+                            ));
+                        }
+                        Err(error) => {
+                            outcomes[slot] =
+                                Some(Err(format!("The image could not be prepared: {error}")));
+                        }
+                    }
+                }
+                if !requests.is_empty() {
+                    let generated = run_vision_describe_batch_on_model(
+                        model,
+                        name,
+                        &job_id,
+                        &mut requests,
+                        &exclusions,
+                        review_pose,
+                        &tally,
+                        block_draft.as_ref(),
+                    )?;
+                    for (slot, result) in request_slots.into_iter().zip(generated) {
+                        outcomes[slot] = Some(result);
+                    }
+                }
+                Ok(outcomes
+                    .into_iter()
+                    .map(|outcome| outcome.expect("every batch image slot resolved"))
+                    .collect())
+            },
+        ))
+    }
+
     fn condenses(&self) -> bool {
         true
     }
@@ -1531,6 +1850,52 @@ impl BatchDescriber for VisionCaptionerDescriber {
                     &mut request,
                     &exclusions,
                     &source,
+                    &tally,
+                    block_draft.as_ref(),
+                )
+            },
+        ))
+    }
+
+    fn condense_batch(
+        &self,
+        items: Vec<CondenseBatchInput>,
+        cancel: CancelFlag,
+    ) -> CondenseBatchFuture {
+        if items.is_empty() {
+            return Box::pin(async { Ok(Vec::new()) });
+        }
+        let (mut spec, requirements) = self.load_key();
+        spec.cancel = Some(cancel.clone());
+        let job_id = self.job_id.clone();
+        let kv_compression = crate::llm_kv_cache::worker_default_policy();
+        let name = self.model.display_name();
+        let product_speculative = self.model.speculative();
+        let block_draft = self.block_draft.clone();
+        let tally = self.decode.clone();
+        Box::pin(crate::refine_model_cache::with_cached_refiner(
+            spec,
+            requirements,
+            format!("{name} load failed"),
+            move |model| -> WorkerResult<Vec<Result<CondenseReply, String>>> {
+                let mut requests: Vec<gen_core::core_llm::TextLlmRequest> = items
+                    .iter()
+                    .map(|item| {
+                        condense_request(
+                            product_speculative,
+                            item.system.clone(),
+                            item.user.clone(),
+                            cancel.clone(),
+                            kv_compression,
+                        )
+                    })
+                    .collect();
+                run_vision_condense_batch_on_model(
+                    model,
+                    name,
+                    &job_id,
+                    &mut requests,
+                    &items,
                     &tally,
                     block_draft.as_ref(),
                 )
@@ -2224,6 +2589,29 @@ impl BatchDescriber for NoDescriber {
     }
 }
 
+/// Apply the final exclusion-leak backstop to a condensed prompt (shared by single-item and
+/// batched condense paths).
+#[cfg(native_lane)]
+fn sanitize_condensed(
+    mut condensed: Condensed,
+    exclusions: &[sceneworks_core::options::prompt_content::PromptExclusion],
+) -> Condensed {
+    if !crate::prompt_content_guard::known_leaks(&condensed.text, exclusions).is_empty() {
+        // Preserve the already checked fields as the existing failure fallback.
+        condensed.text.clear();
+        condensed.tokens = None;
+        condensed.characters = 0;
+        condensed.mentions = 0;
+        condensed.over = false;
+        condensed.failed = true;
+        condensed.notice = Some(
+            "The condensed prompt included excluded content; use the description fields instead."
+                .to_owned(),
+        );
+    }
+    condensed
+}
+
 /// The job loop, describer injected so a test drives the real progress/cancel/result path with a
 /// stub describer and no model.
 #[cfg(native_lane)]
@@ -2253,159 +2641,323 @@ async fn run_batch_describe(
 
     let mut described: Vec<DescribedItem> = Vec::with_capacity(total);
     let mut canceled = false;
-    for (index, item) in request.items.iter().enumerate() {
-        // Honour a cancel between images promptly, not only on the supervisor's heartbeat tick.
-        if cancel_requested_peek(api, &job.id).await {
-            canceled = true;
-            break;
-        }
-        let condensing = request.fit.as_ref().filter(|_| describer.condenses());
-        let verb = match request.mode {
-            RunMode::Describe => "Describing",
-            RunMode::CondenseOnly => "Condensing",
-            RunMode::MeasureOnly => "Measuring",
-        };
-        update_job(
-            api,
-            &job.id,
-            progress_payload_for_backend(
-                JobStatus::Running,
-                ProgressStage::Running,
-                image_progress(index, total),
-                &format!("{verb} image {} of {total}.", index + 1),
-                None,
-                backend,
-            ),
-        )
-        .await?;
+    let chunk_size = if request.mode == RunMode::MeasureOnly {
+        1
+    } else {
+        describer.batch_chunk_size().max(1)
+    };
+    let condensing = request.fit.as_ref().filter(|_| describer.condenses());
+    let verb = match request.mode {
+        RunMode::Describe => "Describing",
+        RunMode::CondenseOnly => "Condensing",
+        RunMode::MeasureOnly => "Measuring",
+    };
+    let finished = match request.mode {
+        RunMode::Describe => "Described",
+        RunMode::CondenseOnly => "Condensed",
+        RunMode::MeasureOnly => "Measured",
+    };
 
-        let mut outcome = if let Some(given) = &item.given {
-            // Condense- or measure-only: the row as the dialog holds it; no image is opened.
-            DescribedItem {
-                item: item.clone(),
-                size: given.size,
-                outcome: Ok(given.fields.clone()),
-                condensed: match (&request.fit, &given.edited_text) {
-                    (Some(fit), Some(text)) => {
-                        Some(condense::measure_edited(fit, text, &given.fields.fields))
-                    }
-                    _ => None,
-                },
-            }
-        } else {
-            let Some(outcome) = describe_item(
-                api,
-                settings,
-                job,
-                &request,
-                describer,
-                item,
-                (index, total),
-            )
-            .await?
-            else {
+    if chunk_size > 1 && total > 1 {
+        for chunk in request.items.chunks(chunk_size) {
+            let chunk_start = described.len();
+            let chunk_end = chunk_start + chunk.len();
+            if cancel_requested_peek(api, &job.id).await {
                 canceled = true;
                 break;
-            };
-            outcome
-        };
-        let condense_now = request.mode != RunMode::MeasureOnly && outcome.outcome.is_ok();
-        if let (Some(fit), true) = (condensing, condense_now) {
-            if request.mode == RunMode::Describe {
-                // Store the description first: a model that fails while condensing (and so
-                // fails the job) must not lose the image just described. The condensed item
-                // replaces it below (the store keys items by id); until then it is provisional.
-                append_result_item(api, &job.id, described.len(), &outcome, true).await?;
-                update_job(
-                    api,
-                    &job.id,
-                    progress_payload_for_backend(
-                        JobStatus::Running,
-                        ProgressStage::Running,
-                        image_progress(index, total),
-                        &format!(
-                            "Condensing image {} of {total} for {}.",
-                            index + 1,
-                            fit.name
-                        ),
-                        None,
-                        backend,
-                    ),
-                )
-                .await?;
             }
-            let fields = outcome
-                .outcome
-                .as_ref()
-                .map(|fields| fields.fields.clone())
-                .unwrap_or_default();
-            match condense_fields(
+            let message = if chunk.len() == 1 {
+                format!("{verb} image {} of {total}.", chunk_start + 1)
+            } else {
+                format!("{verb} images {}–{chunk_end} of {total}.", chunk_start + 1)
+            };
+            update_job(
                 api,
-                settings,
-                job,
-                describer,
-                fit,
-                &fields,
-                &request.prompt.exclusions,
-                (index, total),
+                &job.id,
+                progress_payload_for_backend(
+                    JobStatus::Running,
+                    ProgressStage::Running,
+                    image_progress(chunk_start, total),
+                    &message,
+                    None,
+                    backend,
+                ),
             )
-            .await?
-            {
-                Some(mut condensed) => {
-                    if !crate::prompt_content_guard::known_leaks(
-                        &condensed.text,
-                        &request.prompt.exclusions,
-                    )
-                    .is_empty()
-                    {
-                        // Preserve the already checked fields as the existing failure fallback.
-                        condensed.text.clear();
-                        condensed.tokens = None;
-                        condensed.characters = 0;
-                        condensed.mentions = 0;
-                        condensed.over = false;
-                        condensed.failed = true;
-                        condensed.notice = Some("The condensed prompt included excluded content; use the description fields instead.".to_owned());
-                    }
-                    outcome.condensed = Some(condensed);
-                }
-                None => {
-                    // Canceled while condensing: a newly described image is already stored
-                    // with its fields; a condense-only row is unchanged.
-                    if request.mode == RunMode::Describe {
-                        described.push(outcome);
-                    }
+            .await?;
+
+            let mut chunk_outcomes: Vec<DescribedItem> = if request.mode == RunMode::CondenseOnly {
+                chunk
+                    .iter()
+                    .map(|item| {
+                        let given = item
+                            .given
+                            .as_ref()
+                            .expect("condense-only items carry given rows");
+                        DescribedItem {
+                            item: item.clone(),
+                            size: given.size,
+                            outcome: Ok(given.fields.clone()),
+                            condensed: None,
+                        }
+                    })
+                    .collect()
+            } else {
+                let Some(outcomes) = describe_chunk(
+                    api,
+                    settings,
+                    job,
+                    &request,
+                    describer,
+                    chunk,
+                    (chunk_start, total),
+                )
+                .await?
+                else {
                     canceled = true;
                     break;
+                };
+                outcomes
+            };
+
+            if let Some(fit) = condensing {
+                let ok_indices: Vec<usize> = chunk_outcomes
+                    .iter()
+                    .enumerate()
+                    .filter_map(|(i, item)| item.outcome.is_ok().then_some(i))
+                    .collect();
+                if !ok_indices.is_empty() {
+                    if request.mode == RunMode::Describe {
+                        // Store every described image provisionally before condensing so a model
+                        // failure while condensing cannot lose images just described.
+                        for (offset, outcome) in chunk_outcomes.iter().enumerate() {
+                            append_result_item(
+                                api,
+                                &job.id,
+                                chunk_start + offset,
+                                outcome,
+                                outcome.outcome.is_ok(),
+                            )
+                            .await?;
+                        }
+                        let condense_msg = if chunk.len() == 1 {
+                            format!(
+                                "Condensing image {} of {total} for {}.",
+                                chunk_start + 1,
+                                fit.name
+                            )
+                        } else {
+                            format!(
+                                "Condensing images {}–{chunk_end} of {total} for {}.",
+                                chunk_start + 1,
+                                fit.name
+                            )
+                        };
+                        update_job(
+                            api,
+                            &job.id,
+                            progress_payload_for_backend(
+                                JobStatus::Running,
+                                ProgressStage::Running,
+                                image_progress(chunk_start, total),
+                                &condense_msg,
+                                None,
+                                backend,
+                            ),
+                        )
+                        .await?;
+                    }
+                    let fields_refs: Vec<&[String; DESCRIBE_FIELDS.len()]> = ok_indices
+                        .iter()
+                        .map(|&i| {
+                            &chunk_outcomes[i]
+                                .outcome
+                                .as_ref()
+                                .expect("ok index holds fields")
+                                .fields
+                        })
+                        .collect();
+                    match condense_fields_batch(
+                        api,
+                        settings,
+                        job,
+                        describer,
+                        fit,
+                        &fields_refs,
+                        &request.prompt.exclusions,
+                        (chunk_start, chunk_end, total),
+                    )
+                    .await?
+                    {
+                        Some(condensed_list) => {
+                            for (i, condensed) in ok_indices.into_iter().zip(condensed_list) {
+                                chunk_outcomes[i].condensed =
+                                    Some(sanitize_condensed(condensed, &request.prompt.exclusions));
+                            }
+                        }
+                        None => {
+                            if request.mode == RunMode::Describe {
+                                described.extend(chunk_outcomes);
+                            }
+                            canceled = true;
+                            break;
+                        }
+                    }
                 }
             }
+
+            // Store each final item in exact dataset order before updating processedCount.
+            for outcome in chunk_outcomes {
+                append_result_item(api, &job.id, described.len(), &outcome, false).await?;
+                described.push(outcome);
+            }
+            let done = described.len();
+            update_job(
+                api,
+                &job.id,
+                progress_payload_for_backend(
+                    JobStatus::Running,
+                    ProgressStage::Running,
+                    image_progress(done, total),
+                    &format!("{finished} {done} of {total} images."),
+                    Some(with_decode_record(
+                        batch_describe_result(&request, &described, false),
+                        describer,
+                    )),
+                    backend,
+                ),
+            )
+            .await?;
         }
-        // Store the item before the post that counts it, so a reader that sees `processedCount`
-        // reach N can always read N items.
-        append_result_item(api, &job.id, described.len(), &outcome, false).await?;
-        described.push(outcome);
-        let done = described.len();
-        let finished = match request.mode {
-            RunMode::Describe => "Described",
-            RunMode::CondenseOnly => "Condensed",
-            RunMode::MeasureOnly => "Measured",
-        };
-        update_job(
-            api,
-            &job.id,
-            progress_payload_for_backend(
-                JobStatus::Running,
-                ProgressStage::Running,
-                image_progress(done, total),
-                &format!("{finished} {done} of {total} images."),
-                Some(with_decode_record(
-                    batch_describe_result(&request, &described, false),
+    } else {
+        for (index, item) in request.items.iter().enumerate() {
+            // Honour a cancel between images promptly, not only on the supervisor's heartbeat tick.
+            if cancel_requested_peek(api, &job.id).await {
+                canceled = true;
+                break;
+            }
+            update_job(
+                api,
+                &job.id,
+                progress_payload_for_backend(
+                    JobStatus::Running,
+                    ProgressStage::Running,
+                    image_progress(index, total),
+                    &format!("{verb} image {} of {total}.", index + 1),
+                    None,
+                    backend,
+                ),
+            )
+            .await?;
+
+            let mut outcome = if let Some(given) = &item.given {
+                // Condense- or measure-only: the row as the dialog holds it; no image is opened.
+                DescribedItem {
+                    item: item.clone(),
+                    size: given.size,
+                    outcome: Ok(given.fields.clone()),
+                    condensed: match (&request.fit, &given.edited_text) {
+                        (Some(fit), Some(text)) => {
+                            Some(condense::measure_edited(fit, text, &given.fields.fields))
+                        }
+                        _ => None,
+                    },
+                }
+            } else {
+                let Some(outcome) = describe_item(
+                    api,
+                    settings,
+                    job,
+                    &request,
                     describer,
-                )),
-                backend,
-            ),
-        )
-        .await?;
+                    item,
+                    (index, total),
+                )
+                .await?
+                else {
+                    canceled = true;
+                    break;
+                };
+                outcome
+            };
+            let condense_now = request.mode != RunMode::MeasureOnly && outcome.outcome.is_ok();
+            if let (Some(fit), true) = (condensing, condense_now) {
+                if request.mode == RunMode::Describe {
+                    // Store the description first: a model that fails while condensing (and so
+                    // fails the job) must not lose the image just described. The condensed item
+                    // replaces it below (the store keys items by id); until then it is provisional.
+                    append_result_item(api, &job.id, described.len(), &outcome, true).await?;
+                    update_job(
+                        api,
+                        &job.id,
+                        progress_payload_for_backend(
+                            JobStatus::Running,
+                            ProgressStage::Running,
+                            image_progress(index, total),
+                            &format!(
+                                "Condensing image {} of {total} for {}.",
+                                index + 1,
+                                fit.name
+                            ),
+                            None,
+                            backend,
+                        ),
+                    )
+                    .await?;
+                }
+                let fields = outcome
+                    .outcome
+                    .as_ref()
+                    .map(|fields| fields.fields.clone())
+                    .unwrap_or_default();
+                match condense_fields(
+                    api,
+                    settings,
+                    job,
+                    describer,
+                    fit,
+                    &fields,
+                    &request.prompt.exclusions,
+                    (index, total),
+                )
+                .await?
+                {
+                    Some(condensed) => {
+                        outcome.condensed =
+                            Some(sanitize_condensed(condensed, &request.prompt.exclusions));
+                    }
+                    None => {
+                        // Canceled while condensing: a newly described image is already stored
+                        // with its fields; a condense-only row is unchanged.
+                        if request.mode == RunMode::Describe {
+                            described.push(outcome);
+                        }
+                        canceled = true;
+                        break;
+                    }
+                }
+            }
+            // Store the item before the post that counts it, so a reader that sees `processedCount`
+            // reach N can always read N items.
+            append_result_item(api, &job.id, described.len(), &outcome, false).await?;
+            described.push(outcome);
+            let done = described.len();
+            update_job(
+                api,
+                &job.id,
+                progress_payload_for_backend(
+                    JobStatus::Running,
+                    ProgressStage::Running,
+                    image_progress(done, total),
+                    &format!("{finished} {done} of {total} images."),
+                    Some(with_decode_record(
+                        batch_describe_result(&request, &described, false),
+                        describer,
+                    )),
+                    backend,
+                ),
+            )
+            .await?;
+        }
     }
 
     let result = with_decode_record(
@@ -2458,6 +3010,126 @@ async fn run_batch_describe(
     )
     .await?;
     Ok(())
+}
+
+/// Decode and describe a chunk of images through [`BatchDescriber::describe_batch`] (`SW-7359`).
+/// Unreadable images are isolated as per-item failures without failing healthy images in the
+/// chunk; returns `None` if the job was canceled mid-chunk.
+#[cfg(native_lane)]
+async fn describe_chunk(
+    api: &ApiClient,
+    settings: &Settings,
+    job: &JobSnapshot,
+    request: &BatchDescribeRequest,
+    describer: &dyn BatchDescriber,
+    chunk: &[DescribeItem],
+    (chunk_start, total): (usize, usize),
+) -> WorkerResult<Option<Vec<DescribedItem>>> {
+    let retries = describer.parse_retries();
+    let mut outcomes: Vec<Option<DescribedItem>> = vec![None; chunk.len()];
+    let mut valid_indices = Vec::with_capacity(chunk.len());
+    let mut valid_sizes = Vec::with_capacity(chunk.len());
+    let mut valid_images = Vec::with_capacity(chunk.len());
+    let mut retry_images: Vec<Option<image::DynamicImage>> = Vec::with_capacity(chunk.len());
+
+    for (offset, item) in chunk.iter().enumerate() {
+        let path = item.image_path.clone();
+        // Record the original pixel dimensions before immediately downscaling to the vision
+        // pixel budget so a multi-image chunk never retains full-resolution source buffers in RAM.
+        let decoded = crate::load_progress::spawn_blocking(move || {
+            crate::image_decode::decode_image_any(&path).map(|image| {
+                let size = (image.width(), image.height());
+                let capped = crate::prompt_refine_jobs::cap_vision_image_to_pixel_budget(image);
+                (size, capped)
+            })
+        })
+        .await
+        .map_err(|error| task_join_error("batch describe image decode", error))?;
+        match decoded {
+            Err(error) => {
+                outcomes[offset] = Some(DescribedItem {
+                    item: item.clone(),
+                    size: None,
+                    outcome: Err(format!("The image could not be read: {error}")),
+                    condensed: None,
+                });
+            }
+            Ok((size, image)) => {
+                valid_indices.push(offset);
+                valid_sizes.push(size);
+                if retries > 0 {
+                    retry_images.push(Some(image.clone()));
+                } else {
+                    retry_images.push(None);
+                }
+                valid_images.push(image);
+            }
+        }
+    }
+
+    if !valid_images.is_empty() {
+        let cancel = CancelFlag::new();
+        let generation = describer.describe_batch(valid_images, &request.prompt, cancel.clone());
+        let (was_canceled, replies) =
+            StreamSupervisor::new(cancel, generation, progress_report_interval(settings), None)
+                .wait(api, settings, &job.id)
+                .await?;
+        if let Some(fatal) = crate::process_fault(&replies) {
+            return Err(fatal);
+        }
+        if was_canceled || matches!(&replies, Err(WorkerError::Canceled(_))) {
+            return Ok(None);
+        }
+        let replies = replies?;
+        if replies.len() != valid_indices.len() {
+            return Err(WorkerError::Engine(format!(
+                "Batch describe returned {} result(s) for {} image(s).",
+                replies.len(),
+                valid_indices.len()
+            )));
+        }
+
+        for (((offset, size), retry_image), reply) in valid_indices
+            .into_iter()
+            .zip(valid_sizes)
+            .zip(retry_images)
+            .zip(replies)
+        {
+            let outcome = match reply {
+                Err(error) => Err(error),
+                Ok(raw) => {
+                    let Some(resolved) = describe_with_retries_from(
+                        api,
+                        settings,
+                        job,
+                        describer,
+                        &request.prompt,
+                        retry_image,
+                        (chunk_start + offset, total),
+                        Some(raw),
+                    )
+                    .await?
+                    else {
+                        return Ok(None);
+                    };
+                    resolved
+                }
+            };
+            outcomes[offset] = Some(DescribedItem {
+                item: chunk[offset].clone(),
+                size: Some(size),
+                outcome,
+                condensed: None,
+            });
+        }
+    }
+
+    Ok(Some(
+        outcomes
+            .into_iter()
+            .map(|outcome| outcome.expect("every chunk item resolved"))
+            .collect(),
+    ))
 }
 
 /// Decode and describe one image. `None` when the job was canceled mid-description (the image has
@@ -2518,34 +3190,66 @@ async fn describe_with_retries(
     describer: &dyn BatchDescriber,
     prompt: &DescribePrompt,
     image: image::DynamicImage,
+    position: (usize, usize),
+) -> WorkerResult<Option<Result<DescribedFields, String>>> {
+    describe_with_retries_from(
+        api,
+        settings,
+        job,
+        describer,
+        prompt,
+        Some(image),
+        position,
+        None,
+    )
+    .await
+}
+
+/// Shared parse, recovery, exclusion-check, and retry loop accepting an optional `initial_raw`
+/// reply already produced by attempt 0 (e.g. from [`BatchDescriber::describe_batch`]). Callers
+/// that already have `initial_raw` and `parse_retries() == 0` may pass `image = None` so no
+/// decoded buffer is retained when no retries can run.
+#[cfg(native_lane)]
+#[allow(clippy::too_many_arguments)]
+async fn describe_with_retries_from(
+    api: &ApiClient,
+    settings: &Settings,
+    job: &JobSnapshot,
+    describer: &dyn BatchDescriber,
+    prompt: &DescribePrompt,
+    mut image: Option<image::DynamicImage>,
     (index, total): (usize, usize),
+    mut initial_raw: Option<String>,
 ) -> WorkerResult<Option<Result<DescribedFields, String>>> {
     let retries = describer.parse_retries();
-    let mut image = Some(image);
     let mut attempt = 0;
     loop {
-        // Keep a copy only while another attempt may need the image.
-        let input = if attempt < retries {
-            image.clone()
+        let raw = if attempt == 0 && initial_raw.is_some() {
+            initial_raw.take().expect("checked is_some")
         } else {
-            image.take()
-        }
-        .expect("the image is kept until the last attempt");
-        let cancel = CancelFlag::new();
-        let generation = describer.describe(input, prompt, cancel.clone());
-        let (was_canceled, reply) =
-            StreamSupervisor::new(cancel, generation, progress_report_interval(settings), None)
-                .wait(api, settings, &job.id)
-                .await?;
-        if let Some(fatal) = crate::process_fault(&reply) {
-            return Err(fatal);
-        }
-        if was_canceled || matches!(&reply, Err(WorkerError::Canceled(_))) {
-            return Ok(None);
-        }
-        let raw = match reply? {
-            Ok(raw) => raw,
-            Err(error) => return Ok(Some(Err(error))),
+            // Keep a copy only while another attempt may need the image.
+            let input = if attempt < retries {
+                image.clone()
+            } else {
+                image.take()
+            }
+            .expect("the image is kept until the last attempt");
+            let cancel = CancelFlag::new();
+            let generation = describer.describe(input, prompt, cancel.clone());
+            let (was_canceled, reply) =
+                StreamSupervisor::new(cancel, generation, progress_report_interval(settings), None)
+                    .wait(api, settings, &job.id)
+                    .await?;
+            if let Some(fatal) = crate::process_fault(&reply) {
+                return Err(fatal);
+            }
+            if was_canceled || matches!(&reply, Err(WorkerError::Canceled(_))) {
+                return Ok(None);
+            }
+            match reply? {
+                Ok(raw) => raw,
+                Err(error) => return Ok(Some(Err(error))),
+            }
         };
         match describer.parse(&raw) {
             Ok(fields) => return Ok(Some(check_described_exclusions(fields, &prompt.exclusions))),

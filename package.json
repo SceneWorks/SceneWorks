@@ -47,7 +47,7 @@
     "bump:inference:self-test": "node scripts/bump-inference.mjs --self-test",
     "rust:fmt": "cargo fmt --all -- --check",
     "rust:lint": "cargo clippy --all-targets -- -D warnings",
-    "rust:test": "cargo test",
+    "rust:test": "cargo test && cargo test -p sceneworks-options-wasm",
     "rust:build": "cargo build",
     "rust:check": "npm run check:rust-derived-docs && npm run rust:fmt && npm run rust:lint && npm run rust:test && npm run rust:build",
     "rust:check:neither": "node scripts/check-neither-build.mjs",

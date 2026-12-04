@@ -9,14 +9,16 @@
 //! loaded nor priced, and the job record says why.
 //!
 //! Every describe, condense and expansion request sends `speculative: auto`, checked linearly
-//! ([`request_speculation`]). Since SW-7200 the engine's `auto` chooses the proposer from measured
-//! decisions (`core_llm::AUTO_BLOCK_DRAFT_DECISIONS`): on MLX it runs a resident block draft ahead
-//! of the native MTP head on the q4 and q8 tiers, where the paths campaign measured it faster; on
-//! Candle/CUDA (block draft measured slower there) and on unmeasured tiers it keeps MTP. Only
-//! `auto` arms the engine's acceptance monitor, which demotes a proposer to plain decoding on a
-//! request where it measures slower. Tree checking is never requested: it measured slower than
-//! linear checking on both backends (MLX 0.67-1.18x plain against linear 1.6-2.1x; CUDA
-//! 0.45-0.70x).
+//! ([`request_speculation`]). Since SW-7200 and SW-F391 the engine's `auto` chooses the proposer
+//! from measured decisions (`core_llm::AUTO_BLOCK_DRAFT_DECISIONS`): on MLX it runs a resident
+//! block draft ahead of the native MTP head on the q4 and q8 tiers, and on Candle/CUDA it runs
+//! DFlash2 ahead of MTP on the unquantized `bf16` tier (RTX PRO 6000 campaign `47280977455`:
+//! `60.1 tok/s` linear vs `41.8 tok/s` MTP, beating MTP on every prompt); on Candle/CUDA `q4`/`q8`
+//! and unmeasured tiers it keeps MTP. Only `auto` arms the engine's acceptance monitor, which
+//! demotes a proposer to plain decoding on a request where it measures slower. Linear checking
+//! remains the default: even with SW-F391's fused GDN tree kernels and bucketed CUDA graphs,
+//! linear DFlash2 (`60.1 tok/s`) still outperformed adaptive tree verification (`49.1 tok/s`) on
+//! RTX PRO 6000 BF16; callers can still opt into adaptive tree checking explicitly where needed.
 //!
 //! Memory: the engine's own load admission prices the draft beside the target (its weights at
 //! that precision and the draft cache) and, when they do not fit, loads the target alone and names

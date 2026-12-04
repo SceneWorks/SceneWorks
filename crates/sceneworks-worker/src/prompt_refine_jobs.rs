@@ -910,6 +910,13 @@ pub(crate) fn load_vision_reference(
     Ok((image, source_size))
 }
 
+/// Shrink `image` (aspect-preserving) to [`VISION_REFERENCE_MAX_PIXELS`] (1024²). Shared by
+/// [`vision_image_ref`] and chunked batch description so multi-image chunks never retain
+/// full-resolution source pixel buffers across slots.
+pub(crate) fn cap_vision_image_to_pixel_budget(image: image::DynamicImage) -> image::DynamicImage {
+    downscale_to_pixel_budget(image, VISION_REFERENCE_MAX_PIXELS)
+}
+
 /// An already-decoded image as the vision contract's `ImageRef` (RGB8), capped to
 /// [`VISION_REFERENCE_MAX_PIXELS`] first so it cannot OOM the dense ViT attention. Shared by
 /// [`load_caption_image_ref`] and the dataset batch describer (SW-7082), which decodes the image
@@ -917,7 +924,7 @@ pub(crate) fn load_vision_reference(
 pub(crate) fn vision_image_ref(
     decoded: image::DynamicImage,
 ) -> Result<gen_core::core_llm::ImageRef, String> {
-    let decoded = downscale_to_pixel_budget(decoded, VISION_REFERENCE_MAX_PIXELS).to_rgb8();
+    let decoded = cap_vision_image_to_pixel_budget(decoded).to_rgb8();
     let (width, height) = (decoded.width(), decoded.height());
     gen_core::core_llm::ImageRef::new(width, height, decoded.into_raw())
         .map_err(|error| error.to_string())
