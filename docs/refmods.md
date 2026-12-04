@@ -519,9 +519,9 @@ only installed RefMods; a project RefMod is marked "This project".
 Each RefMod row in **RefMod composition** says how many blocks it packs ("2 blocks
 packed") or "not packed (zero strength, or off its axis side)".
 
-Each request records the file digest (`artifactSha256`) and the name of every RefMod it
-used. Drafts, history and **Use this recipe** restore the RefMods, those pins and every
-composition setting; a restored row says "Pinned to file …" with the first 12
+Each request records the file digest (`artifactSha256`), the latent digest and the name of
+every RefMod it used. Drafts, history and **Use this recipe** restore the RefMods, those
+pins and every composition setting; a restored row says "Pinned to file …" with the first 12
 characters of the digest. A saved request whose RefMod was re-created since is
 refused until you choose **Use its current file**. Presets never keep pins: a preset
 restores the RefMods by id, and RefMods the catalog no longer lists are left out with
@@ -673,22 +673,36 @@ names the RefMod, when it is **no longer saved** (remove it) or **has changed si
 image was made** (choose **Use its current file**, or remove it). Images made before
 RefMod names were recorded show the id of a deleted RefMod.
 
-## Sharing a workflow with RefMods
-
-An image or video that carries its workflow records each RefMod's strength, options and
-file digest, and the composition. It never records the RefMod's name, its id, the file
-itself, a path, or anything about the pictures it was made from.
-
-When someone opens that workflow, SceneWorks looks for a saved RefMod whose file has the
-same digest, in the active project and the global library. A match is restored and pinned
-to that file. One that is not there is listed as missing with the start of its digest, the
-rest of the recipe still loads without it, and no other RefMod is used in its place. To
-pass a RefMod on, **Export** it and send the file; importing it on the other machine makes
-the workflow resolve.
-
 The API and MCP also take `refModComposition` for still images (retention, copies, axes,
 scramble and frame curves). The denoising-step curve is refused on MiniMax-H3-Image
 unless it is flat.
+
+## Sharing a workflow with RefMods
+
+An image or video that carries its workflow records each RefMod's strength, options and
+two digests, and the composition. One digest is of the RefMod file; the other is of the
+latent inside it. The workflow never records the RefMod's name, its id, the file itself, a
+path, or anything about the pictures it was made from.
+
+When someone opens that workflow, SceneWorks looks in the active project and the global
+library for a saved RefMod with the same file, then for one with the same latent. Export
+and import rewrite the file's metadata, so on another machine it is the latent that
+matches. That is enough: a render reads nothing else from the file. A match is restored
+and pinned to the file saved on that machine.
+
+To pass a RefMod on, **Export** it and send the file. Once it is imported, the workflow
+finds it, also when it was renamed or exported without provenance.
+
+Nothing is used in place of a RefMod that is not found. It is listed as missing and the
+rest of the recipe loads without it. If none of the recipe's RefMods is found, its
+retention, axes and scrambling are left out too, so they cannot change a RefMod you add
+later. Two cases need a step from you:
+
+- The recipe uses the same content twice and you have one copy. A render can use each
+  saved RefMod once, so export yours and import it again.
+- The workflow was saved by a version that recorded only the file digest. It finds the
+  RefMod only on the machine that made it. Elsewhere, import the RefMod and select it
+  yourself.
 
 ## Tokens, capacity and refusals
 
@@ -740,6 +754,7 @@ The REST routes are under `/api/v1/ref-mods` (catalog, import, export, relink),
 presets), `/api/v1/projects/:project_id/ref-mods/…` (preview, create, batch), and
 `/api/v1/video/ref-mods/…` (composition preview, curve import and export). A video
 request, and an image request on `minimax_h3_image`, carries
-`refModIds: [{id, strength, options?, artifactSha256?, name?}]` and `refModComposition`.
-The API records `artifactSha256` and `name` on the job; `name` is only a label. The MCP tools are described in [the MCP server
-guide](mcp-server.md#refmods).
+`refModIds: [{id, strength, options?, artifactSha256?, name?, latentSha256?}]` and
+`refModComposition`. The API records the last three on the job. `name` is only a label, and
+`latentSha256` is what a shared workflow is matched by on another machine. The MCP tools are
+described in [the MCP server guide](mcp-server.md#refmods).

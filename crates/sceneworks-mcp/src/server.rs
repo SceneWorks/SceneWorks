@@ -279,6 +279,11 @@ pub struct RefModSelectionArg {
         description = "Optional label from a previous job's record, used only to name a RefMod that is no longer in the catalog. The API records the current name on the job."
     )]
     pub name: Option<String>,
+    /// SW-7369: accepted for the same reason.
+    #[schemars(
+        description = "Recorded by the API on a previous job. Ignored on submission: the API records the current value."
+    )]
+    pub latent_sha256: Option<String>,
 }
 
 impl RefModSelectionArg {
@@ -292,6 +297,7 @@ impl RefModSelectionArg {
             options: self.options.clone(),
             artifact_sha256: self.artifact_sha256.clone(),
             name: self.name.clone(),
+            latent_sha256: self.latent_sha256.clone(),
         }
     }
 }
@@ -316,6 +322,9 @@ fn ref_mod_ids_json(selections: &[RefModSelectionArg]) -> Value {
                 }
                 if let Some(name) = &selection.name {
                     entry["name"] = json!(name);
+                }
+                if let Some(sha) = &selection.latent_sha256 {
+                    entry["latentSha256"] = json!(sha);
                 }
                 entry
             })
@@ -5091,7 +5100,8 @@ mod tests {
     #[test]
     fn image_job_body_carries_ref_mods_and_their_composition_like_video() {
         let ref_mods = json!([
-            {"id": "refmod_a", "strength": 0.5, "options": {"copies": 2}, "artifactSha256": "ab".repeat(32)},
+            {"id": "refmod_a", "strength": 0.5, "options": {"copies": 2}, "artifactSha256": "ab".repeat(32),
+             "name": "Ada", "latentSha256": "cd".repeat(32)},
             {"id": "refmod_b"}
         ]);
         let composition = json!({"retention": 0.7, "axes": [{"id": "look", "value": -0.5}]});

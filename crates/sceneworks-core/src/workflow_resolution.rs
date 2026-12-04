@@ -57,11 +57,13 @@
 //! - **No local row claims the repo** (or the envelope carries no repo). Nothing has been narrowed,
 //!   so the name is the only key there is and it runs over the whole catalog.
 //!
-//! # RefMods match by file digest only
+//! # RefMods match by content only
 //!
 //! A RefMod's id and name are local to the sender's install and never travel, and two RefMods made
 //! with the same settings are still different latents. So a shared RefMod resolves to an installed
-//! catalog entry whose file has exactly the recorded SHA-256, or to nothing.
+//! catalog entry with the same file SHA-256, else one with the same latent SHA-256, else to
+//! nothing. Export and import rewrite the file's metadata, so on another install only the latent
+//! can match; it is also all of the file a render reads.
 //!
 //! # "In the catalog" and "on disk" are different answers
 //!
@@ -162,8 +164,10 @@ pub struct CatalogEntry {
     /// match; a lazier implementation may leave it unset and answer
     /// [`WorkflowCatalogs::lora_by_repo`] however it likes.
     pub repo: Option<String>,
-    /// Exact adapter SHA-256 when this install has worker-verified it.
+    /// Exact adapter SHA-256 when this install has worker-verified it; for a RefMod, its file's.
     pub hash: Option<String>,
+    /// A RefMod's latent SHA-256.
+    pub latent_hash: Option<String>,
     /// Whether it is usable RIGHT NOW — not merely known. See the module docs.
     pub installed: bool,
     /// The flow that fetches it when `installed` is false. `None` means this install has no way
@@ -276,9 +280,8 @@ pub trait WorkflowCatalogs {
     /// resolves; zero hits, or a name two of the tied rows share, stays unresolved and is named.
     fn lora_by_name_in_repo(&self, name: &str, repo: &str) -> Option<CatalogEntry>;
 
-    /// The installed RefMods whose file has this exact SHA-256. Several may: the same file can be
-    /// saved more than once, and those rows are interchangeable.
-    fn ref_mods_by_hash(&self, _hash: &str) -> Vec<CatalogEntry> {
+    /// The installed RefMods.
+    fn installed_ref_mods(&self) -> Vec<CatalogEntry> {
         Vec::new()
     }
 
@@ -483,16 +486,10 @@ impl WorkflowCatalogs for StaticCatalogs {
         })
     }
 
-    fn ref_mods_by_hash(&self, hash: &str) -> Vec<CatalogEntry> {
+    fn installed_ref_mods(&self) -> Vec<CatalogEntry> {
         self.ref_mods
             .iter()
-            .filter(|entry| {
-                entry.installed
-                    && entry
-                        .hash
-                        .as_deref()
-                        .is_some_and(|candidate| candidate.eq_ignore_ascii_case(hash))
-            })
+            .filter(|entry| entry.installed)
             .cloned()
             .collect()
     }
@@ -603,6 +600,10 @@ pub struct RefModRequirement {
     pub state: RequirementState,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub catalog_id: Option<String>,
+    /// The match's own file digest, which is the one a render here is pinned to. It differs from
+    /// `artifact_sha256`, the sender's, when only the latent matched.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub catalog_sha256: Option<String>,
     /// This install's own name for the match; the sender's never travels.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub name: Option<String>,
@@ -1087,56 +1088,132 @@ fn classify_ref_mods(
             .min(crate::workflow_share::MAX_SHARE_REF_MODS)
             .saturating_sub(share.ref_mods.len())
     };
-    let recorded = share.ref_mods.len();
-    let mut taken = std::collections::HashSet::new();
+    let total = share.ref_mods.len() + unrecorded;
+    let installed = if share.ref_mods.is_empty() {
+        Vec::new()
+    } else {
+        catalogs.installed_ref_mods()
+    };
+    let matches = match_ref_mods(&share.ref_mods, &installed);
     share
         .ref_mods
         .iter()
-        .map(Some)
-        .chain(std::iter::repeat_n(None, unrecorded))
+        .zip(matches)
+        .map(|(ref_mod, matched)| (Some(ref_mod), matched))
+        .chain(std::iter::repeat_n((None, RefModMatch::None), unrecorded))
         .enumerate()
-        .map(|(index, ref_mod)| {
-            let hash = ref_mod.and_then(|ref_mod| ref_mod.artifact_sha256.as_deref());
-            // A request lists each RefMod once, so one row never answers for two entries.
-            let entry = hash.and_then(|hash| {
-                catalogs
-                    .ref_mods_by_hash(hash)
-                    .into_iter()
-                    .find(|entry| !taken.contains(&entry.id))
-            });
-            if let Some(entry) = &entry {
-                taken.insert(entry.id.clone());
-            }
-            classify_ref_mod(index + 1, recorded + unrecorded, ref_mod, entry)
-        })
+        .map(|(index, (ref_mod, matched))| classify_ref_mod(index + 1, total, ref_mod, matched))
         .collect()
+}
+
+#[derive(Clone, Copy)]
+enum RefModMatch<'a> {
+    File(&'a CatalogEntry),
+    Latent(&'a CatalogEntry),
+    /// The only saved copies already answer for another entry of the recipe.
+    Taken(&'a CatalogEntry),
+    None,
+}
+
+/// Match each shared RefMod to an installed one. A request may list a saved RefMod once, so one row
+/// never answers for two entries. Every file match is made before any latent match, so a latent
+/// match cannot take the row another entry names exactly.
+fn match_ref_mods<'a>(
+    ref_mods: &[WorkflowRefMod],
+    installed: &'a [CatalogEntry],
+) -> Vec<RefModMatch<'a>> {
+    let same = |wanted: &Option<String>, have: &Option<String>| match (wanted, have) {
+        (Some(wanted), Some(have)) => wanted.eq_ignore_ascii_case(have),
+        _ => false,
+    };
+    let same_file = |ref_mod: &WorkflowRefMod, entry: &CatalogEntry| {
+        same(&ref_mod.artifact_sha256, &entry.hash)
+    };
+    let same_latent = |ref_mod: &WorkflowRefMod, entry: &CatalogEntry| {
+        same(&ref_mod.latent_sha256, &entry.latent_hash)
+    };
+    let mut taken = std::collections::HashSet::new();
+    let mut matches = vec![RefModMatch::None; ref_mods.len()];
+    for (slot, ref_mod) in matches.iter_mut().zip(ref_mods) {
+        if let Some(entry) = installed
+            .iter()
+            .find(|entry| same_file(ref_mod, entry) && !taken.contains(entry.id.as_str()))
+        {
+            taken.insert(entry.id.as_str());
+            *slot = RefModMatch::File(entry);
+        }
+    }
+    for (slot, ref_mod) in matches.iter_mut().zip(ref_mods) {
+        if matches!(slot, RefModMatch::File(_)) {
+            continue;
+        }
+        if let Some(entry) = installed
+            .iter()
+            .find(|entry| same_latent(ref_mod, entry) && !taken.contains(entry.id.as_str()))
+        {
+            taken.insert(entry.id.as_str());
+            *slot = RefModMatch::Latent(entry);
+        } else if let Some(entry) = installed
+            .iter()
+            .find(|entry| same_file(ref_mod, entry) || same_latent(ref_mod, entry))
+        {
+            *slot = RefModMatch::Taken(entry);
+        }
+    }
+    matches
 }
 
 fn classify_ref_mod(
     position: usize,
     total: usize,
     ref_mod: Option<&WorkflowRefMod>,
-    entry: Option<CatalogEntry>,
+    matched: RefModMatch<'_>,
 ) -> RefModRequirement {
+    let label = |entry: &CatalogEntry| {
+        entry
+            .name
+            .as_deref()
+            .map_or_else(|| format!("`{}`", entry.id), |name| format!("“{name}”"))
+    };
     let hash = ref_mod.and_then(|ref_mod| ref_mod.artifact_sha256.clone());
-    let detail = match (&entry, &hash) {
-        (Some(entry), _) => format!(
-            "RefMod {} has the exact file this recipe used.",
-            entry
-                .name
-                .as_deref()
-                .map_or_else(|| format!("`{}`", entry.id), |name| format!("“{name}”"))
+    let latent = ref_mod.and_then(|ref_mod| ref_mod.latent_sha256.as_ref());
+    let detail = match (matched, hash.as_ref().or(latent)) {
+        (RefModMatch::File(entry), _) => {
+            format!(
+                "RefMod {} has the exact file this recipe used.",
+                label(entry)
+            )
+        }
+        (RefModMatch::Latent(entry), _) => format!(
+            "RefMod {} has the same content as the one this recipe used.",
+            label(entry)
         ),
-        (None, Some(hash)) => format!(
+        (RefModMatch::Taken(entry), _) => format!(
+            "RefMod {position} of {total} has the same content as another RefMod in this recipe, \
+             and a render can use each saved RefMod once. Export {}, then import it in Training \
+             Studio → RefMod to save a second copy.",
+            label(entry)
+        ),
+        (RefModMatch::None, Some(digest)) => format!(
             "RefMod {position} of {total} (file {}…) is not saved on this install, and no other \
-             RefMod is used in its place. Ask the sender to export it, then import it in Training \
-             Studio → RefMod.",
-            hash.get(..12).unwrap_or(hash)
+             RefMod is used in its place. {}",
+            digest.get(..12).unwrap_or(digest),
+            if latent.is_some() {
+                "Ask the sender to export it, then import it in Training Studio → RefMod."
+            } else {
+                // Importing rewrites the file, so its digest can only match where it was made.
+                "This recipe was saved before imported copies could be recognized: ask the sender \
+                 to export it, import it in Training Studio → RefMod, then select it yourself."
+            }
         ),
-        (None, None) => format!(
+        (RefModMatch::None, None) => format!(
             "RefMod {position} of {total} was recorded without its file's digest, so it cannot be \
              matched to a RefMod on this install."
         ),
+    };
+    let entry = match matched {
+        RefModMatch::File(entry) | RefModMatch::Latent(entry) => Some(entry),
+        RefModMatch::Taken(_) | RefModMatch::None => None,
     };
     RefModRequirement {
         artifact_sha256: hash,
@@ -1147,8 +1224,9 @@ fn classify_ref_mod(
         } else {
             RequirementState::Missing
         },
-        catalog_id: entry.as_ref().map(|entry| entry.id.clone()),
-        name: entry.and_then(|entry| entry.name),
+        catalog_id: entry.map(|entry| entry.id.clone()),
+        catalog_sha256: entry.and_then(|entry| entry.hash.clone()),
+        name: entry.and_then(|entry| entry.name.clone()),
         detail,
     }
 }

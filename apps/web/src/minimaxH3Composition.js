@@ -69,7 +69,7 @@ const RETENTION_PRESETS = {
   weak_reference: 0.15,
 };
 const AXIS_DEAD_ZONE = 1e-6;
-const SELECTION_KEYS = new Set(["id", "strength", "options", "artifactSha256", "name"]);
+const SELECTION_KEYS = new Set(["id", "strength", "options", "artifactSha256", "name", "latentSha256"]);
 
 // A `refModIds` entry as the Rust rule parses it (`RefModSelection`, deny_unknown_fields): an
 // object with a string id, a numeric strength (default 1) and no unknown key — else not a row.

@@ -200,8 +200,9 @@ pub const INPUT_KIND_REFERENCE_AUDIO: &str = "referenceAudio";
 pub const INPUT_KIND_REF_MOD: &str = "refMod";
 
 /// A saved MiniMax-H3 RefMod a shared recipe composes (SW-6059), reduced to what another install
-/// can act on: never the local catalog id or the name the user gave it — only the content identity of the RefMod file
-/// (`artifactSha256`, which a recipient can match against their own catalog), the strength and the
+/// can act on: never the local catalog id or the name the user gave it — only its content identity
+/// (the digests of the file and of the latent inside it, which a recipient can match against their
+/// own catalog; only the latent's survives an export and import, SW-7369), the strength and the
 /// per-RefMod composition options (copies, axis membership, frame curve), re-serialized from the
 /// engine's own type so a stranger's file cannot smuggle an unknown option through.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
@@ -213,6 +214,12 @@ pub struct WorkflowRefMod {
         deserialize_with = "deserialize_optional_sha256"
     )]
     pub artifact_sha256: Option<String>,
+    #[serde(
+        default,
+        skip_serializing_if = "Option::is_none",
+        deserialize_with = "deserialize_optional_sha256"
+    )]
+    pub latent_sha256: Option<String>,
     #[serde(default = "full_ref_mod_strength")]
     pub strength: f64,
     #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -2433,6 +2440,10 @@ fn share_ref_mods(value: Option<&Value>) -> Vec<WorkflowRefMod> {
                         .get("artifactSha256")
                         .and_then(Value::as_str)
                         .map(str::to_owned),
+                    latent_sha256: entry
+                        .get("latentSha256")
+                        .and_then(Value::as_str)
+                        .map(str::to_owned),
                     strength: entry
                         .get("strength")
                         .and_then(Value::as_f64)
@@ -2481,6 +2492,7 @@ fn reduce_ref_mod(ref_mod: WorkflowRefMod) -> Option<WorkflowRefMod> {
             .artifact_sha256
             .as_deref()
             .and_then(normalize_sha256),
+        latent_sha256: ref_mod.latent_sha256.as_deref().and_then(normalize_sha256),
         strength: ref_mod.strength,
         options,
     })
@@ -3348,10 +3360,12 @@ mod tests {
     #[test]
     fn shares_carry_ref_mod_composition_by_content_identity() {
         let sha = "ab".repeat(32);
+        let latent = "cd".repeat(32);
         let payload = json!({
             "model": "minimax_h3_ref", "mode": "reference_to_video", "prompt": "rain",
             "refModIds": [
                 {"id": "refmod_local_a", "name": "Private label", "strength": 0.5, "artifactSha256": sha,
+                 "latentSha256": latent,
                  "options": {"copies": 2, "axis": {"axis": "mood", "side": "a"}}},
                 {"id": "refmod_local_b"}
             ],
@@ -3363,7 +3377,7 @@ mod tests {
         assert_eq!(
             serde_json::to_value(&share.ref_mods).unwrap(),
             json!([
-                {"artifactSha256": sha, "strength": 0.5,
+                {"artifactSha256": sha, "latentSha256": latent, "strength": 0.5,
                  "options": {"copies": 2, "axis": {"axis": "mood", "side": "a"}}},
                 {"strength": 1.0}
             ])

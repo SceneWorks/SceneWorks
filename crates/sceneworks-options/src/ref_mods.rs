@@ -1,7 +1,8 @@
 //! MiniMax-H3 RefMod selections on a video (SW-F281, SW-6056) or H3-Image (SW-F389, SW-7367)
 //! request.
 //!
-//! A request names saved RefMods as `refModIds: [{ id, strength, options?, artifactSha256?, name? }]`
+//! A request names saved RefMods as `refModIds: [{ id, strength, options?,
+//! artifactSha256?, name?, latentSha256? }]`
 //! and may carry a request-level `refModComposition` (SW-6059). The list is pure request data: the
 //! API resolves each id against the RefMod catalog, validates the file, pins its `artifactSha256`
 //! and resolves the composition through the engine before execution, and the worker maps each
@@ -64,6 +65,11 @@ pub struct RefModSelection {
     /// since been removed from the catalog.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub name: Option<String>,
+    /// The digest of the RefMod's latent, recorded by the API beside the file digest (SW-7369).
+    /// Exporting and importing rewrite the file but not the latent, so a shared recipe finds its
+    /// RefMod on another install by this. The API replaces whatever a request carries.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub latent_sha256: Option<String>,
 }
 
 impl RefModSelection {
@@ -75,6 +81,7 @@ impl RefModSelection {
             options: None,
             artifact_sha256: None,
             name: None,
+            latent_sha256: None,
         }
     }
 }

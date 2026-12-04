@@ -659,14 +659,15 @@ async fn inspect_catalogs(
     })
 }
 
-/// One RefMod catalog row. `artifactSha256` is the cataloged digest and `installState` says the
-/// file on disk still has it.
+/// One RefMod catalog row. `artifactSha256` and `latentSha256` are the cataloged digests and
+/// `installState` says the file on disk is still that file.
 fn ref_mod_catalog_entry(entry: &Value) -> Option<CatalogEntry> {
     Some(CatalogEntry {
         id: entry_str(entry, "id")?,
         name: entry_str(entry, "name"),
         repo: None,
         hash: entry_str(entry, "artifactSha256"),
+        latent_hash: entry_str(entry, "latentSha256"),
         installed: is_installed(entry),
         install: None,
     })
@@ -686,6 +687,7 @@ fn moss_edit_component_entry(entry: &Value) -> Option<CatalogEntry> {
         name: Some("MOSS Image Edit adapter".to_owned()),
         repo: None,
         hash: None,
+        latent_hash: None,
         installed: !blocked
             && state.get("installState").and_then(Value::as_str) == Some("installed"),
         install: (!blocked).then(|| InstallAction {
@@ -716,6 +718,7 @@ fn named_entry(entry: &Value) -> Option<CatalogEntry> {
         name: entry_str(entry, "name"),
         repo: None,
         hash: None,
+        latent_hash: None,
         installed: false,
         install: None,
     })
@@ -742,6 +745,7 @@ fn model_catalog_entry(entry: &Value) -> Option<CatalogEntry> {
         name: entry_str(entry, "name"),
         repo: None,
         hash: None,
+        latent_hash: None,
         installed,
         install,
     })
@@ -782,6 +786,7 @@ fn lora_catalog_entry(entry: &Value) -> Option<CatalogEntry> {
         name: entry_str(entry, "name"),
         repo,
         hash: entry_str(entry, "sha256"),
+        latent_hash: None,
         installed,
         install,
     })

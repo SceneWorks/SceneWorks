@@ -81,7 +81,7 @@ constant `minimax_h3_ref` and informational only: `minimax_h3`, `minimax_h3_ref`
 `minimax_h3_image` accept every RefMod.
 
 **`refModIds` on `submit_video_job` and `generate_image`.** Each entry is `{id, strength, options?,
-artifactSha256?, name?}`:
+artifactSha256?, name?, latentSha256?}`:
 
 | Field | Meaning |
 | --- | --- |
@@ -92,6 +92,7 @@ artifactSha256?, name?}`:
 | `options.frameCurve` | A video RefMod's per-frame weighting: `{type: "envelope", direction, shape, value}`, `{type: "controlPoints", points: [[x, y], …]}` or `{type: "perFrame", values: [one per latent frame]}`. An image RefMod ignores it; a `perFrame` length that is not the RefMod's latent frame count is refused |
 | `artifactSha256` | Set by the API on an accepted request. A replayed request that carries one must match the current file, or it is refused ("changed since this request was saved"); drop the field to use the current file |
 | `name` | The RefMod's name, set by the API on an accepted request. A label only: a refusal uses it to name a RefMod that is no longer in the catalog |
+| `latentSha256` | The digest of the RefMod's latent, set by the API on an accepted request; a value you send is replaced. A shared workflow finds the RefMod by it on another install |
 
 Unknown fields are refused. A model takes up to its `limits.maxRefMods` (`maxRefMods`
 in `list_models`: 8 on both MiniMax-H3 video entries, 16 on `minimax_h3_image`).

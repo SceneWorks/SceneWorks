@@ -130,7 +130,7 @@ fn unavailable_engine() -> Option<Arc<dyn RefModEngine>> {
 
 struct Fixture {
     _temp: tempfile::TempDir,
-    _hf: HfCacheEnvGuard,
+    _hf: Option<HfCacheEnvGuard>,
     app: axum::Router,
     state: crate::AppState,
     project_id: String,
@@ -140,7 +140,12 @@ struct Fixture {
 /// 1280x720 clip whose header a stand-in ffmpeg reports, an animated GIF, a mask image, an image
 /// whose header exceeds the source edge bound, and a media folder.
 async fn fixture() -> Fixture {
-    let hf = isolate_hf_cache();
+    install(Some(isolate_hf_cache())).await
+}
+
+/// [`fixture`]'s app on its own data dir. A test that needs a second install passes `None`: the
+/// first one holds the Hugging Face cache guard.
+async fn install(hf: Option<HfCacheEnvGuard>) -> Fixture {
     let temp = tempfile::tempdir().expect("temp dir");
     std::env::set_var("SCENEWORKS_DISABLE_MODEL_SIZE_ESTIMATE", "1");
     let settings = test_settings(&temp);
@@ -2246,10 +2251,12 @@ fn artifact_pins_are_stamped_by_id() {
     let pin = |digit: &str, name: Option<&str>| crate::refmods::RefModPin {
         artifact_sha256: digit.repeat(64),
         name: name.map(str::to_owned),
+        latent_sha256: name.map(|_| "c".repeat(64)),
     };
     let pins = vec![pin("b", None), pin("a", Some("Ada"))];
     let mut payload =
-        json!({"refModIds": [{"id": "refmod_a"}, {"id": "refmod_b", "strength": 0.5, "name": "stale label"}]})
+        json!({"refModIds": [{"id": "refmod_a", "latentSha256": "d".repeat(64)},
+                              {"id": "refmod_b", "strength": 0.5, "name": "stale label", "latentSha256": "d".repeat(64)}]})
             .as_object()
             .cloned()
             .unwrap();
@@ -2262,9 +2269,14 @@ fn artifact_pins_are_stamped_by_id() {
         payload["refModIds"][1]["artifactSha256"],
         json!("b".repeat(64))
     );
-    // The recorded name is the catalog's, never the caller's.
+    // The recorded name and latent digest are the catalog's, never the caller's.
     assert_eq!(payload["refModIds"][0]["name"], "Ada");
     assert_eq!(payload["refModIds"][1].get("name"), None);
+    assert_eq!(
+        payload["refModIds"][0]["latentSha256"],
+        json!("c".repeat(64))
+    );
+    assert_eq!(payload["refModIds"][1].get("latentSha256"), None);
     let mut extra = json!({"refModIds": [{"id": "refmod_a"}, {"id": "refmod_b"}, "junk"]})
         .as_object()
         .cloned()
@@ -2283,7 +2295,7 @@ fn artifact_pins_are_stamped_by_id() {
 }
 
 /// SW-6059 E4: a Reference -> Video composition preset saves on the reference entry, keeps the
-/// RefMods by id (pins stripped), the composition and the H3 reference sizing, and refuses bad
+/// RefMods by id (what an accepted request records about them stripped), the composition and the H3 reference sizing, and refuses bad
 /// sizing.
 #[tokio::test]
 async fn reference_to_video_composition_presets_save_on_the_reference_entry() {
@@ -2297,6 +2309,7 @@ async fn reference_to_video_composition_presets_save_on_the_reference_entry() {
             "defaults": {
                 "mode": "reference_to_video",
                 "refModIds": [{"id": "refmod_a", "strength": 0.5, "artifactSha256": "ab".repeat(32),
+                               "name": "Ada", "latentSha256": "cd".repeat(32),
                                "options": {"copies": 2}}],
                 "refModComposition": {"retention": 0.7},
                 "referenceImageShortEdge": 1536, "referenceImageResizeMode": "max"

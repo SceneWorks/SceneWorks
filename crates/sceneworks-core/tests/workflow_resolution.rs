@@ -868,7 +868,7 @@ fn ref_mod(id: &str, digit: &str) -> CatalogEntry {
 }
 
 #[test]
-fn ref_mods_resolve_by_exact_file_digest_and_keep_their_settings() {
+fn ref_mods_resolve_by_content_and_keep_their_settings() {
     for kind in ["image", "video"] {
         let share = envelope(json!({
             "sceneworksWorkflow": kind,
@@ -915,6 +915,41 @@ fn ref_mods_resolve_by_exact_file_digest_and_keep_their_settings() {
 }
 
 #[test]
+fn ref_mods_fall_back_to_the_latent_and_leave_exact_files_to_their_own_entry() {
+    let share = envelope(json!({
+        "refMods": [
+            {"artifactSha256": "a".repeat(64), "latentSha256": "e".repeat(64), "strength": 0.4},
+            {"artifactSha256": "b".repeat(64), "latentSha256": "e".repeat(64), "strength": 1.0},
+            {"artifactSha256": "c".repeat(64), "latentSha256": "f".repeat(64), "strength": 1.0},
+        ],
+    }));
+    let with_latent = |id: &str, file: &str, latent: &str| CatalogEntry {
+        latent_hash: Some(latent.repeat(64)),
+        ..ref_mod(id, file)
+    };
+    let mut catalogs = model_installed();
+    catalogs.ref_mods = vec![
+        // Listed first and the same latent as entry 1, but exactly entry 2's file.
+        with_latent("exact", "b", "e"),
+        with_latent("imported", "d", "e"),
+        // A file digest is never compared with a latent digest.
+        ref_mod("unrelated", "f"),
+    ];
+    let report = build_resolution_report(&share, &catalogs);
+    let found = |index: usize| {
+        let entry = &report.ref_mods[index];
+        (entry.catalog_id.as_deref(), entry.catalog_sha256.clone())
+    };
+    assert_eq!(found(0), (Some("imported"), Some("d".repeat(64))));
+    assert_eq!(found(1), (Some("exact"), Some("b".repeat(64))));
+    assert_eq!(found(2), (None, None));
+    assert_eq!(report.ref_mods[0].artifact_sha256, Some("a".repeat(64)));
+    assert!(report.ref_mods[2]
+        .detail
+        .contains("is not saved on this install"));
+}
+
+#[test]
 fn identical_ref_mod_files_answer_for_one_entry_each() {
     let twice = envelope(json!({
         "refMods": [
@@ -933,6 +968,12 @@ fn identical_ref_mod_files_answer_for_one_entry_each() {
     };
     // A request may list each RefMod once, so one row cannot stand in for both.
     assert_eq!(ids(&catalogs), vec![Some("first".to_owned()), None]);
+    let detail = &build_resolution_report(&twice, &catalogs).ref_mods[1].detail;
+    assert!(
+        detail.contains("“first name”") && detail.contains("second copy"),
+        "{detail}"
+    );
+    assert!(!detail.contains("not saved"), "{detail}");
     catalogs.ref_mods.push(ref_mod("second", "a"));
     assert_eq!(
         ids(&catalogs),
