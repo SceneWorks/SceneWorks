@@ -15,7 +15,7 @@ import { AspectResolutionPicker } from "./AspectResolutionPicker.jsx";
 import { LossyAttentionControl } from "../../components/LossyAttentionControl.jsx";
 import { MossOrdinaryControls } from "./MossOrdinaryControls.jsx";
 import { MultiPhaseEditor } from "../../components/MultiPhaseEditor.jsx";
-import { PoseLibraryPicker } from "../../components/PoseLibraryPicker.jsx";
+import { IrisRestoreControls } from "../../components/IrisRestoreControls.jsx";
 import { MossImageEditControls } from "../../components/MossImageEditControls.jsx";
 import StructuredPromptBuilder from "../../components/StructuredPromptBuilder.jsx";
 import BatchPromptPanel from "../../components/BatchPromptPanel.jsx";
@@ -24,9 +24,9 @@ import BatchPromptPanel from "../../components/BatchPromptPanel.jsx";
 const LazyFlux3LayoutEditor = React.lazy(() =>
   import("../../components/Flux3LayoutEditor.jsx").then((mod) => ({ default: mod.Flux3LayoutEditor })),
 );
-// Only mounted on the Finish tab when Iris restoration is selected.
-const LazyIrisRestoreControls = React.lazy(() =>
-  import("../../components/IrisRestoreControls.jsx").then((mod) => ({ default: mod.IrisRestoreControls })),
+// Only mounted when a pose-control drawer is opened; lazy-loaded to keep Image Studio under its route budget.
+const LazyPoseLibraryPicker = React.lazy(() =>
+  import("../../components/PoseLibraryPicker.jsx").then((mod) => ({ default: mod.PoseLibraryPicker })),
 );
 import { StyleAxisRow } from "../../components/generationStudio.jsx";
 import { InfoTip } from "../../components/InfoTip.jsx";
@@ -329,10 +329,10 @@ function SuspendedFlux3LayoutEditor(props) {
   );
 }
 
-function SuspendedIrisRestoreControls(props) {
+function SuspendedPoseLibraryPicker(props) {
   return (
     <React.Suspense fallback={null}>
-      <LazyIrisRestoreControls {...props} />
+      <LazyPoseLibraryPicker {...props} />
     </React.Suspense>
   );
 }
@@ -349,12 +349,12 @@ export const IMAGE_CUSTOM_RENDERERS = createStructuredRendererRegistry({
   h3ImageSampler: H3ImageSamplerRenderer,
   mossOrdinary: MossOrdinaryRenderer,
   phaseEditor: createPhaseEditorRenderer(MultiPhaseEditor, InfoTip),
-  poseEditor: createPoseEditorRenderer(PoseLibraryPicker),
+  poseEditor: createPoseEditorRenderer(SuspendedPoseLibraryPicker),
   layoutEditor: createLayoutEditorRenderer(SuspendedFlux3LayoutEditor),
   structuredPrompt: StructuredPromptRenderer,
   ideogramCaption: StructuredPromptRenderer,
   mossImageEdit: createMossImageEditRenderer(MossImageEditControls),
   promptBatch: createPromptBatchRenderer(BatchPromptPanel),
-  irisRestore: createIrisRestoreRenderer(SuspendedIrisRestoreControls),
+  irisRestore: createIrisRestoreRenderer(IrisRestoreControls),
   appearanceMenu: AppearanceMenuRenderer,
 });

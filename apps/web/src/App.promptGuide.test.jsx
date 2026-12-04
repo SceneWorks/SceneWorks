@@ -29,9 +29,10 @@ describe("prompt guide popup (sc-1817)", () => {
   async function openGuide() {
     await act(async () => {
       guideButton().click();
-      await vi.waitFor(() => {
-        expect(document.body.querySelector("[role=dialog]")).not.toBeNull();
-      });
+    });
+    await vi.waitFor(async () => {
+      await act(async () => {});
+      expect(document.body.querySelector("[role=dialog]")).not.toBeNull();
     });
     await settle();
   }
