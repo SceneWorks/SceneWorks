@@ -817,10 +817,14 @@ impl TrainingDatasetStore {
         }
         let mut dataset = self.read_dataset_by_id(dataset_id)?;
         ensure_dataset_project(project_id, &dataset)?;
+        let updates: HashMap<&str, &CachedTier0Scalars> = updates
+            .iter()
+            .map(|(id, entry)| (id.as_str(), entry))
+            .collect();
         let mut changed = false;
         for item in &mut dataset.items {
-            if let Some(entry) = updates.iter().find(|(id, _)| id == &item.id) {
-                item.tier0_scalars = Some(entry.1.clone());
+            if let Some(entry) = updates.get(item.id.as_str()) {
+                item.tier0_scalars = Some((*entry).clone());
                 changed = true;
             }
         }

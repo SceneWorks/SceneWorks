@@ -16,6 +16,7 @@ use std::borrow::Cow;
 use std::collections::{HashMap, HashSet};
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
+use std::time::{Duration, Instant};
 
 use image::{imageops::FilterType, DynamicImage, GrayImage, Luma, RgbImage};
 use image_hasher::{HashAlg, Hasher, HasherConfig};
@@ -181,9 +182,12 @@ impl MeasureProgress {
     }
 }
 
-/// Measurements handed to the caller per save: small enough that a stopped pass loses little work,
-/// large enough that the dataset manifest is not rewritten per image.
-const MEASURE_BATCH: usize = 32;
+/// The shortest time between saves. Only a pass that is killed outright loses the work since the last.
+const CHECKPOINT_INTERVAL: Duration = Duration::from_secs(5);
+
+/// A save rewrites the whole dataset manifest, so its cost grows with the dataset. Waiting this many
+/// times as long as the last save took keeps saving to about 2% of a pass of any size.
+const CHECKPOINT_COST_RATIO: u32 = 50;
 
 /// Decoding threads for one pass. Half the cores leaves the API responsive, and the ceiling bounds
 /// memory: a 45-megapixel photo is about 135 MB once decoded.
@@ -194,8 +198,8 @@ fn measure_workers() -> usize {
 }
 
 /// Decode and measure every item that has an image but no reusable scalars, several at a time.
-/// Results land in `cached_scalars` and reach `persist` in batches, so a pass that is stopped or
-/// fails keeps the work it finished. Returns the ids whose image could not be decoded.
+/// Results land in `cached_scalars` and reach `persist` every few seconds, so a pass that is stopped
+/// or fails keeps the work it finished. Returns the ids whose image could not be decoded.
 ///
 /// A cancelled pass returns early with the remaining items unmeasured; the caller checks
 /// [`MeasureProgress::is_cancelled`] before using them.
@@ -203,6 +207,16 @@ pub fn measure_readiness_items<E>(
     items: &mut [ReadinessItem],
     bucket_edge: u32,
     progress: &MeasureProgress,
+    persist: impl FnMut(&[(String, Tier0Scalars)]) -> Result<(), E>,
+) -> Result<HashSet<String>, E> {
+    measure_with_checkpoints(items, bucket_edge, progress, CHECKPOINT_INTERVAL, persist)
+}
+
+fn measure_with_checkpoints<E>(
+    items: &mut [ReadinessItem],
+    bucket_edge: u32,
+    progress: &MeasureProgress,
+    min_interval: Duration,
     mut persist: impl FnMut(&[(String, Tier0Scalars)]) -> Result<(), E>,
 ) -> Result<HashSet<String>, E> {
     let pending: Vec<(usize, PathBuf)> = items
@@ -236,7 +250,9 @@ pub fn measure_readiness_items<E>(
         }
         drop(sender);
 
-        let mut batch = Vec::with_capacity(MEASURE_BATCH);
+        let mut batch = Vec::new();
+        let mut last_save = Instant::now();
+        let mut interval = min_interval;
         let mut save = |batch: &mut Vec<(String, Tier0Scalars)>| {
             let saved = if batch.is_empty() {
                 Ok(())
@@ -252,8 +268,11 @@ pub fn measure_readiness_items<E>(
                 Ok(scalars) => {
                     batch.push((item.item_id.clone(), scalars.clone()));
                     item.cached_scalars = Some(scalars);
-                    if batch.len() >= MEASURE_BATCH {
+                    if last_save.elapsed() >= interval {
+                        let started = Instant::now();
                         save(&mut batch)?;
+                        last_save = Instant::now();
+                        interval = min_interval.max((last_save - started) * CHECKPOINT_COST_RATIO);
                     }
                 }
                 Err(error) => {
@@ -624,9 +643,9 @@ mod tests {
     }
 
     #[test]
-    fn measuring_keeps_each_result_with_its_item_and_saves_in_batches() {
+    fn measuring_keeps_each_result_with_its_item_and_saves_once_when_quick() {
         let dir = tempfile::tempdir().unwrap();
-        let count = MEASURE_BATCH * 2 + 5;
+        let count = 69;
         let mut items = unmeasured(dir.path(), count);
         std::fs::remove_file(dir.path().join("3.png")).unwrap();
         let known = scalars_from_image(&solid(16, 16, [200, 200, 200]), 16);
@@ -634,14 +653,14 @@ mod tests {
 
         let progress = MeasureProgress::default();
         let mut batches = Vec::new();
-        let failed = measure_readiness_items(&mut items, 16, &progress, |batch| {
+        let failed = measure_with_checkpoints(&mut items, 16, &progress, Duration::MAX, |batch| {
             batches.push(batch.len());
             Ok::<_, ()>(())
         })
         .unwrap();
 
         assert_eq!(failed, HashSet::from(["3".to_owned()]));
-        assert_eq!(batches, [MEASURE_BATCH, MEASURE_BATCH, 3]);
+        assert_eq!(batches, [count - 2]);
         assert_eq!(progress.counts(), (count - 1, count - 1));
         assert_eq!(items[4].cached_scalars.as_ref(), Some(&known));
         for (index, item) in items
@@ -658,13 +677,47 @@ mod tests {
         }
     }
 
+    /// Every save rewrites the whole manifest, so the number of saves must follow how long a pass
+    /// takes, not how many images it has.
+    #[test]
+    fn slow_saves_are_spaced_out_however_many_images_there_are() {
+        let dir = tempfile::tempdir().unwrap();
+        let count = 1000;
+        let mut items = unmeasured(dir.path(), count);
+        let save_time = Duration::from_millis(20);
+        let (mut saves, mut saved) = (0, 0);
+        let started = Instant::now();
+        measure_with_checkpoints(
+            &mut items,
+            16,
+            &MeasureProgress::default(),
+            Duration::ZERO,
+            |batch| {
+                saves += 1;
+                saved += batch.len();
+                std::thread::sleep(save_time);
+                Ok::<_, ()>(())
+            },
+        )
+        .unwrap();
+        // The first save, one per elapsed interval after it, and the final one.
+        let intervals =
+            started.elapsed().as_millis() / (save_time * CHECKPOINT_COST_RATIO).as_millis();
+        assert!(
+            saves <= 2 + intervals,
+            "{saves} saves in {intervals} intervals"
+        );
+        assert_eq!(saved, count, "each measurement is written exactly once");
+    }
+
     #[test]
     fn a_stopped_pass_saves_what_it_finished_and_leaves_the_rest() {
         let dir = tempfile::tempdir().unwrap();
-        let mut items = unmeasured(dir.path(), MEASURE_BATCH * 8);
+        let count = 256;
+        let mut items = unmeasured(dir.path(), count);
         let progress = MeasureProgress::default();
         let mut saved = 0;
-        measure_readiness_items(&mut items, 16, &progress, |batch| {
+        measure_with_checkpoints(&mut items, 16, &progress, Duration::ZERO, |batch| {
             saved += batch.len();
             progress.cancel();
             Ok::<_, ()>(())
@@ -675,19 +728,19 @@ mod tests {
             saved, measured,
             "every finished measurement was handed over"
         );
-        assert!(saved >= MEASURE_BATCH);
+        assert!(saved >= 1);
 
         // The next pass only has the remainder to do.
         let resumed = MeasureProgress::default();
         measure_readiness_items(&mut items, 16, &resumed, |_| Ok::<_, ()>(())).unwrap();
-        assert_eq!(resumed.counts().1, MEASURE_BATCH * 8 - saved);
+        assert_eq!(resumed.counts().1, count - saved);
         assert!(items.iter().all(|i| i.cached_scalars.is_some()));
     }
 
     #[test]
     fn a_failed_save_stops_the_pass_and_is_reported() {
         let dir = tempfile::tempdir().unwrap();
-        let mut items = unmeasured(dir.path(), MEASURE_BATCH * 2);
+        let mut items = unmeasured(dir.path(), 8);
         let result = measure_readiness_items(&mut items, 16, &MeasureProgress::default(), |_| {
             Err("disk full")
         });
