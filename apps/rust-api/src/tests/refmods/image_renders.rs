@@ -175,6 +175,8 @@ async fn invalid_ref_mods_are_refused_before_an_image_job_is_queued() {
         let (status, error) = submit_image(&fixture, body.clone()).await;
         assert!(status.is_client_error(), "{body}: {status} {error}");
         assert!(error.to_string().contains(needle), "{body}: {error}");
+        let data_dir = fixture.state.settings.data_dir.to_string_lossy();
+        assert!(!error.to_string().contains(&*data_dir), "{body}: {error}");
     }
     assert_eq!(queued_images(&fixture), 0);
     let (status, job) = submit_image(

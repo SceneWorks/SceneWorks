@@ -728,7 +728,7 @@ async fn generate_candle_registry_stream_using(
         resolve_candle_lane_inputs(request, settings, project_path, is_ideogram)?;
     // The RefMods a MiniMax-H3-Image request conditions on (SW-7367), read and checked against the
     // reference slots the native references leave before anything loads.
-    let ref_mods = crate::ref_mod_conditioning::load_image_ref_mods(
+    let (ref_mods, ref_mod_workspace_bytes) = crate::ref_mod_conditioning::load_image_ref_mods(
         &settings.data_dir,
         project_path,
         request,
@@ -1003,10 +1003,7 @@ async fn generate_candle_registry_stream_using(
             .as_ref()
             .map_or(1, lane_controls::NativePromptBatch::images),
     ))
-    .saturating_add(ref_mods.as_ref().map_or(
-        0,
-        crate::ref_mod_conditioning::ImageRefMods::workspace_bytes,
-    ))
+    .saturating_add(ref_mod_workspace_bytes)
     .saturating_add({
         let native_batch_images = native_batch
             .as_ref()

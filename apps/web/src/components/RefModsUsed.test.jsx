@@ -36,8 +36,10 @@ async function show(type, normalizedSettings) {
 }
 
 it.each(["image", "video"])("names the RefMods an %s was rendered with, and their strengths", async (type) => {
-  const refModIds = [{ id: "refmod_ada", strength: 0.5 }, { id: "refmod_deleted", strength: 1 }];
-  expect(await show(type, { refModIds })).toBe("RefMods: Ada (strength 0.50), refmod_deleted (strength 1.00)");
+  const refModIds = [{ id: "refmod_ada", strength: 0.5 }, { id: "refmod_deleted" }, { id: "refmod_zero", strength: 0 }];
+  expect(await show(type, { refModIds })).toBe(
+    "RefMods: Ada (strength 0.50), refmod_deleted (strength 1.00), refmod_zero (off, strength 0)",
+  );
 });
 
 it("shows and reads nothing for an asset rendered without RefMods", async () => {

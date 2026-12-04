@@ -546,11 +546,13 @@ pub(super) fn build_render_request(
     if let Some(h3_sampler) = surface.controls.h3_image_sampler {
         request.extensions.h3_mut().image_sampler = Some(h3_sampler);
     }
-    if let Some(ref_mods) = surface.ref_mods {
-        request
-            .conditioning
-            .extend(ref_mods.conditioning.iter().cloned());
-        request.extensions.h3_mut().refmods = ref_mods.composition.clone();
+    let conditioned = crate::ref_mod_conditioning::condition_on_ref_mods(
+        std::mem::take(&mut request.conditioning),
+        surface.ref_mods,
+    );
+    request.conditioning = conditioned.conditioning;
+    if let Some(composition) = conditioned.composition {
+        request.extensions.h3_mut().refmods = Some(composition);
     }
     enhance.apply(&mut request, prompt_enhancement);
     if let Some(layout) = surface.flux3_layout {

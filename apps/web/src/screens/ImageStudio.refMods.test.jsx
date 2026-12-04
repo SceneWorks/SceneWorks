@@ -193,7 +193,12 @@ describe("RefMods in Image Studio (SW-7367)", () => {
     expect(generateButton().disabled).toBe(false);
 
     await add("refmod_ada");
-    expect(picker().textContent).toContain("RefMod Ada needs 1 slot, but 16 of 16 are already taken.");
+    const refusal = "RefMod Ada needs 1 slot, but 16 of 16 are already taken.";
+    expect(picker().textContent).toContain(refusal);
+    // The new total is announced, and the refusal exactly once: by the studio's error list.
+    expect(picker().querySelector('[role="status"]').textContent).toContain("17 of 16 reference slots used");
+    const announced = [...container.querySelectorAll('[role="status"], [role="alert"], [aria-live]')];
+    expect(announced.filter((node) => node.textContent.includes(refusal)).map((node) => node.getAttribute("aria-label"))).toEqual(["Generate errors"]);
     expect(generateButton().disabled).toBe(true);
 
     await click([...row("Ada").querySelectorAll("button")].find((button) => button.textContent === "Remove"));

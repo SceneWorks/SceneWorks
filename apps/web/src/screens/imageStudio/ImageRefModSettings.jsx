@@ -15,15 +15,14 @@ export default function ImageRefModSettings({ cap, catalog, error, selections, s
       selections={selections}
       slotCounts={byId}
     >
-      <p className="refmod-slot-total" data-over={total > slots.cap || undefined}>
+      <p className="field-hint refmod-slot-total" data-over={total > slots.cap || undefined} role="status">
         <strong>
           {total} of {slots.cap} reference slots used
         </strong>{" "}
-        <span className="muted">
-          {`${slotLabel(native)} for reference images, ${slotLabel(refMods)} for RefMods. ` +
-            "Each RefMod takes one slot per latent frame."}
-        </span>
+        {`${slotLabel(native)} for reference images, ${slotLabel(refMods)} for RefMods. ` +
+          "Each RefMod takes one slot per latent frame."}
       </p>
+      {/* Not a live region: the studio's "Generate errors" list already announces this message. */}
       {error ? <p className="inline-warning">{error}</p> : null}
     </RefModPicker>
   );

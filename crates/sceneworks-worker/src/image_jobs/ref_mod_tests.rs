@@ -3,8 +3,10 @@
 
 use super::render::{build_render_request, LaneRgbaSurface};
 use super::*;
-use crate::ref_mod_conditioning::load_image_ref_mods;
 use crate::ref_mod_conditioning::test_support::{pinned_ref_mod, write_test_ref_mod};
+use crate::ref_mod_conditioning::{
+    condition_on_ref_mods, load_image_ref_mods, minimax_h3_ref_mod_composition,
+};
 use gen_core::Conditioning;
 use serde_json::json;
 
@@ -82,17 +84,12 @@ fn ref_mods_follow_the_native_references_and_carry_the_composition() {
         "refModComposition": { "retention": 0.5, "scrambleSeed": 12 },
     }));
     ref_mod_preflight(&request).unwrap();
-    let ref_mods = load_image_ref_mods(data.path(), project.path(), &request, 2)
-        .unwrap()
-        .expect("two RefMods contribute");
-    // Three frames twice, then one; each 2x4 latent frame is two rows.
-    assert_eq!((ref_mods.slots, ref_mods.tokens), (7, 14));
-    assert_eq!(
-        ref_mods.workspace_bytes() % ref_mods.tokens as u64,
-        0,
-        "the charge is per row"
-    );
-    assert!(ref_mods.workspace_bytes() > 0);
+    let (ref_mods, charged) =
+        load_image_ref_mods(data.path(), project.path(), &request, 2).unwrap();
+    let ref_mods = ref_mods.expect("two RefMods contribute");
+    // Three frames twice, then one; each 2x4 latent frame is two rows of 253,824 bytes.
+    assert_eq!(ref_mods.slots, 7);
+    assert_eq!(charged, 14 * 253_824);
 
     let native = Image {
         width: 64,
@@ -122,10 +119,27 @@ fn ref_mods_follow_the_native_references_and_carry_the_composition() {
         .collect();
     assert_eq!(carried, vec![(video, 0.25, 2), (still, 1.0, 1)]);
     let composition = built.extensions.h3.as_ref().unwrap().refmods.as_ref();
-    assert_eq!(composition, ref_mods.composition.as_ref());
-    assert!(composition.is_some());
+    let authored = minimax_h3_ref_mod_composition(&request).unwrap();
+    assert!(authored.is_some());
+    assert_eq!(composition, authored.as_ref());
     // The request keeps its own output size.
     assert_eq!((built.width, built.height), (1024, 768));
+
+    // The shared function both lanes use returns the same list, composition and charge.
+    let shared = condition_on_ref_mods(
+        vec![Conditioning::MultiReference { images: Vec::new() }],
+        Some(&ref_mods),
+    );
+    assert!(matches!(
+        shared.conditioning.as_slice(),
+        [
+            Conditioning::MultiReference { .. },
+            Conditioning::RefModLatent { .. },
+            Conditioning::RefModLatent { .. }
+        ]
+    ));
+    assert_eq!(shared.composition.as_ref(), composition);
+    assert_eq!(shared.workspace_bytes, charged);
 
     // Without a native reference the RefMods stand alone.
     let alone = engine_request(
@@ -144,9 +158,9 @@ fn zero_strength_ref_mods_are_text_to_image() {
     let data = tempfile::tempdir().unwrap();
     let request = h3(json!({ "refModIds": [{ "id": "refmod_gone", "strength": 0 }] }));
     ref_mod_preflight(&request).unwrap();
-    assert!(load_image_ref_mods(data.path(), data.path(), &request, 0)
-        .unwrap()
-        .is_none());
+    let (ref_mods, charged) = load_image_ref_mods(data.path(), data.path(), &request, 0).unwrap();
+    assert!(ref_mods.is_none());
+    assert_eq!(charged, 0);
     let built = engine_request(&[], &LaneRgbaSurface::default());
     assert!(built.conditioning.is_empty());
     assert!(built.extensions.h3.is_none());
@@ -163,7 +177,7 @@ fn ref_mods_that_do_not_fit_or_changed_are_refused_before_a_load() {
     let load = |request: &ImageRequest, native| {
         load_image_ref_mods(data.path(), data.path(), request, native)
     };
-    assert_eq!(load(&long, 3).unwrap().unwrap().slots, 13);
+    assert_eq!(load(&long, 3).unwrap().0.unwrap().slots, 13);
     let over = message(load(&long, 4));
     assert!(
         over.contains("refmod_long") && over.contains("needs 13 of minimax_h3_image's 16"),
@@ -187,7 +201,14 @@ fn ref_mods_that_do_not_fit_or_changed_are_refused_before_a_load() {
     let path = sceneworks_core::refmod::refmod_artifact_path(data.path(), "refmod_long").unwrap();
     std::fs::remove_file(path).unwrap();
     let missing = message(load(&long, 0));
-    assert!(missing.contains("missing its file"), "{missing}");
+    assert!(
+        missing.contains("refmod_long.safetensors does not exist"),
+        "{missing}"
+    );
+    assert!(
+        !missing.contains(&*data.path().to_string_lossy()),
+        "{missing}"
+    );
 }
 
 /// The gate every image job passes, whichever path queued it.
@@ -212,21 +233,6 @@ fn the_job_gate_refuses_other_models_and_the_step_curve() {
         } },
     }))));
     assert!(curve.contains("refModComposition.stepCurve"), "{curve}");
-}
-
-/// Both lanes read the RefMods, charge them and hand them to the render surface. The Candle lane is
-/// not compiled on macOS, so its source is read.
-#[test]
-fn both_lanes_load_charge_and_render_ref_mods() {
-    for (lane, source) in [
-        ("mlx", include_str!("mlx.rs")),
-        ("candle", include_str!("candle.rs")),
-    ] {
-        let load = source.find("load_image_ref_mods(").expect(lane);
-        let charge = source.find("ImageRefMods::workspace_bytes").expect(lane);
-        let render = source.find("ref_mods: ref_mods.as_ref()").expect(lane);
-        assert!(load < charge && charge < render, "{lane}");
-    }
 }
 
 /// The saved fact records the RefMods and composition exactly as the job ran them, and an image

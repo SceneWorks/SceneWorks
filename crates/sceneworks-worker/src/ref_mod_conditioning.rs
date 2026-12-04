@@ -125,16 +125,14 @@ pub(crate) fn load_minimax_h3_ref_mods<'a>(
 /// A MiniMax-H3-Image request's contributing RefMods (SW-7367).
 #[derive(Debug)]
 pub(crate) struct ImageRefMods {
-    /// Appended after every native reference, which is where the engine packs them.
-    pub(crate) conditioning: Vec<Conditioning>,
-    /// The request-level composition for `H3Extension::refmods`.
-    pub(crate) composition: Option<gen_core::refmod::RefModComposition>,
+    conditioning: Vec<Conditioning>,
+    composition: Option<gen_core::refmod::RefModComposition>,
     /// The reference slots they take: one per latent frame per copy. Only the MLX memory request
     /// names them; Candle's has no overlay list.
     #[cfg_attr(not(target_os = "macos"), allow(dead_code))]
     pub(crate) slots: usize,
     /// The DiT rows those slots add.
-    pub(crate) tokens: usize,
+    tokens: usize,
 }
 
 /// Peak device bytes one more reference row costs the H3-Image DiT, for the memory ladder. It is
@@ -147,19 +145,45 @@ const IMAGE_REF_MOD_BYTES_PER_TOKEN: u64 = (6 * 5376 + 5 * 7168 + 3 * 14336) * 2
     + 2 * 7168 * 2 // attention keys and values
     + 4 * 24 * 4; // latent
 
-impl ImageRefMods {
+/// What one image render conditions on, and what its RefMods cost.
+pub(crate) struct ImageConditioning {
+    /// The native references, then every RefMod in request order: the engine packs them that way.
+    pub(crate) conditioning: Vec<Conditioning>,
+    /// The request-level composition for `H3Extension::refmods`.
+    pub(crate) composition: Option<gen_core::refmod::RefModComposition>,
     /// What the RefMod rows add to the peak the memory ladder prices. `MemoryGeometry` counts only
     /// native references (the engine checks that count against the request), so the rows are
     /// charged as request workspace. The engine then prices the exact request against the admitted
     /// strategy before it runs.
-    pub(crate) fn workspace_bytes(&self) -> u64 {
-        u64::try_from(self.tokens)
+    pub(crate) workspace_bytes: u64,
+}
+
+/// The one place an image request's RefMods join its native references: both lanes charge the
+/// `workspace_bytes` and render the `conditioning` and `composition` it returns.
+pub(crate) fn condition_on_ref_mods(
+    native: Vec<Conditioning>,
+    ref_mods: Option<&ImageRefMods>,
+) -> ImageConditioning {
+    let mut conditioning = native;
+    let Some(ref_mods) = ref_mods else {
+        return ImageConditioning {
+            conditioning,
+            composition: None,
+            workspace_bytes: 0,
+        };
+    };
+    conditioning.extend(ref_mods.conditioning.iter().cloned());
+    ImageConditioning {
+        conditioning,
+        composition: ref_mods.composition.clone(),
+        workspace_bytes: u64::try_from(ref_mods.tokens)
             .unwrap_or(u64::MAX)
-            .saturating_mul(IMAGE_REF_MOD_BYTES_PER_TOKEN)
+            .saturating_mul(IMAGE_REF_MOD_BYTES_PER_TOKEN),
     }
 }
 
-/// Load an image request's RefMods beside `native` ordered reference images, or `None` when none
+/// Load an image request's RefMods beside `native` ordered reference images, with the workspace
+/// bytes the lane charges for them ([`condition_on_ref_mods`]). `None` and no charge when none
 /// contributes, so a request whose RefMods are all at strength 0 is exactly text-to-image. Refuses
 /// a missing, changed or corrupt artifact and more than the model's combined reference slots before
 /// any model loads.
@@ -168,9 +192,9 @@ pub(crate) fn load_image_ref_mods(
     project_path: &Path,
     request: &sceneworks_core::image_request::ImageRequest,
     native: usize,
-) -> WorkerResult<Option<ImageRefMods>> {
+) -> WorkerResult<(Option<ImageRefMods>, u64)> {
     if request.ref_mod_ids.is_empty() {
-        return Ok(None);
+        return Ok((None, 0));
     }
     let loaded = load_ref_mods(data_dir, Some(project_path), request.into())?;
     let slots = sceneworks_core::refmod::image_slots::image_ref_mod_slots(
@@ -186,7 +210,7 @@ pub(crate) fn load_image_ref_mods(
     .map_err(WorkerError::InvalidPayload)?;
     let total = slots.total();
     if total == 0 {
-        return Ok(None);
+        return Ok((None, 0));
     }
     let tokens = slots
         .per_ref_mod
@@ -194,12 +218,14 @@ pub(crate) fn load_image_ref_mods(
         .zip(&loaded.geometries)
         .map(|(slots, geometry)| slots * (geometry.height / 2) * (geometry.width / 2))
         .sum();
-    Ok(Some(ImageRefMods {
+    let ref_mods = ImageRefMods {
         conditioning: loaded.conditioning,
         composition: loaded.resolved.composition,
         slots: total,
         tokens,
-    }))
+    };
+    let workspace_bytes = condition_on_ref_mods(Vec::new(), Some(&ref_mods)).workspace_bytes;
+    Ok((Some(ref_mods), workspace_bytes))
 }
 
 /// The library holding RefMod `id`: the job's project when its directory is there, else the global

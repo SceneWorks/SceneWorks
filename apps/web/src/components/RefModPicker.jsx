@@ -169,7 +169,7 @@ export function RefModPicker({
           })}
         </ul>
       ) : (
-        <p className="muted">
+        <p className="field-hint">
           No RefMods selected.{" "}
           {status === "ready" && !refMods.length && openRefModCreation ? (
             <button className="link-button" onClick={() => openRefModCreation()} type="button">
@@ -179,7 +179,7 @@ export function RefModPicker({
         </p>
       )}
       {children}
-      <p className="muted">
+      <p className="field-hint">
         A RefMod is a saved reference built from your images; it can be the only reference. Strength 0
         removes its contribution.
       </p>

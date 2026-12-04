@@ -14,7 +14,10 @@ export default function RefModsUsed({ asset }) {
   return (
     <div aria-label="RefMods used" className="refmods-used" role="note">
       {`RefMods: ${recorded
-        .map(({ id, strength }) => `${names.get(id) || id} (strength ${Number(strength ?? 1).toFixed(2)})`)
+        .map(({ id, strength }) => {
+          const value = Number(strength ?? 1);
+          return `${names.get(id) || id} (${value === 0 ? "off, strength 0" : `strength ${value.toFixed(2)}`})`;
+        })
         .join(", ")}`}
     </div>
   );
