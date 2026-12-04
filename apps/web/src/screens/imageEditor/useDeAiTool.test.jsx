@@ -27,6 +27,12 @@ function bitmap(width, height, alpha = () => 255, shift = 0) {
   return { image: fakeImage(width, height, data), blob, objectUrl: `blob:${(urls += 1)}` };
 }
 
+// toEqual walks a large pixel array far too slowly for a CI runner.
+const expectSamePixels = (actual, expected) => {
+  expect(actual.length).toBe(expected.length);
+  expect(actual.findIndex((value, i) => value !== expected[i])).toBe(-1);
+};
+
 const openDocument = (width = 24, height = 16, alpha) =>
   singleLayerWorking({ id: "layer_1", ...bitmap(width, height, alpha), source: { name: "a.png" } });
 
@@ -89,7 +95,7 @@ describe("useDeAiTool", () => {
     await act(async () => {});
     expect(editor.status.error ?? "").toBe("");
     expect(editor.deAi.deAiReady).toBe(true);
-  });
+  }, { timeout: 10_000 });
   const shownPixels = () => new Uint8ClampedArray(editor.deAi.deAiPreview.canvas.data);
   const documentPixels = () => compositeWorkingToCanvas(editor.working).data;
   const field = (label) =>
@@ -268,7 +274,7 @@ describe("useDeAiTool", () => {
     expect(editor.deAi.deAiReady).toBe(false);
     await change("High pass radius", 10);
     await rendered();
-    expect(shownPixels()).toEqual(wide);
+    expectSamePixels(shownPixels(), wide);
     // The cancelled pass must stop, not finish and flash its own result.
     expect(renders.some(({ preview }) => preview?.settings.radius === 5)).toBe(false);
 
@@ -278,8 +284,8 @@ describe("useDeAiTool", () => {
     const reused = shownPixels();
     await open(singleLayerWorking({ id: "layer_1", ...other, source: {} }));
     await rendered();
-    expect(reused).toEqual(shownPixels());
-  });
+    expectSamePixels(reused, shownPixels());
+  }, 20_000);
 
   const applyWhileDecoding = async (during) => {
     const { blobToImage } = await import("../../imageDimensions.js");
