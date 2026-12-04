@@ -13,7 +13,7 @@ import { EditPromptTemplates } from "../components/EditPromptTemplates.jsx";
 import { useAppContext } from "../context/AppContext.js";
 import { usePortableFeedback } from "../hooks/usePortableFeedback.js";
 import { portableFeedbackBlocks, portableFeedbackStatus } from "../portableFeedbackState.js";
-import { imageModelServesMode } from "../modelEligibility.js";
+import { imageModelServesMode, servedBackend } from "../modelEligibility.js";
 import { findModelEditLora, loraIsInstalled } from "../presetUtils.js";
 import { fitsResolutionOptions } from "../resolutionMemory.js";
 import { parseResolution, pickClosestResolution } from "../resolutionMatch.js";
@@ -136,7 +136,7 @@ export function SimpleImageStudio() {
   const { breakpoint, openSheet, closeSheet, openGuide, toast, referenceRequest, clearReferenceRequest } =
     useSimpleUi();
   const hostMemory = useHostMemory();
-  const memoryBackend = macCapabilities?.macGatingActive ? "mlx" : "candle";
+  const memoryBackend = servedBackend(macCapabilities);
   const unifiedMemoryGb = hostMemoryGbForBackend(hostMemory, memoryBackend);
   const refine = useSimpleRefine("image");
 

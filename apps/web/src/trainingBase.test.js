@@ -20,15 +20,24 @@ describe("trainingBaseTier", () => {
     expect(trainingBaseTier(krea)).toBe("bf16");
   });
 
-  it("uses each LTX generation's packed q4 QLoRA tier instead of its dense bf16 inference tier", () => {
-    for (const id of ["ltx_2_3", "ltx_2_5"]) {
+  it("uses each LTX generation's packed q4 QLoRA tier via served family metadata (no model-id literals)", () => {
+    for (const generation of ["2.3", "2.5"]) {
       const ltx = {
         ...base([v("q4", "installed"), v("q8", "missing"), v("bf16", "missing")]),
-        id,
+        id: `custom_ltx_${generation}`,
+        family: "ltx-video",
+        loraCompatibility: { generation },
       };
       expect(trainingBaseTier(ltx)).toBe("q4");
       expect(trainingBaseState(ltx)).toBe("installed");
     }
+    // Id alone without `family: "ltx-video"` falls back to the standard bf16 rule.
+    expect(
+      trainingBaseTier({
+        ...base([v("q4", "installed"), v("bf16", "missing")]),
+        id: "ltx_2_3",
+      }),
+    ).toBe("bf16");
   });
 
   it("returns undefined for a non-matrix base (z-image / sdxl — trains on its default tier)", () => {

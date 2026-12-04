@@ -15,7 +15,7 @@
 import { useEffect } from "react";
 import { UPSCALE_ENGINES, upscaleFactorsForEngine } from "./imageJobs.js";
 import { IRIS_RESTORE_ENGINE, irisRestoreRunnable } from "./irisRestore.js";
-import { macUpscaleEngineBlocked } from "./modelEligibility.js";
+import { upscaleEngineBlocked } from "./modelEligibility.js";
 
 export {
   UPSCALE_ENGINES,
@@ -39,7 +39,7 @@ export const DEFAULT_UPSCALE_ENGINE = "real-esrgan";
 export function availableUpscaleEngines(macCapabilities, models) {
   return UPSCALE_ENGINES.filter(
     (engine) =>
-      !macUpscaleEngineBlocked(macCapabilities, engine.key) &&
+      !upscaleEngineBlocked(macCapabilities, engine.key) &&
       (engine.key !== IRIS_RESTORE_ENGINE || irisRestoreRunnable(models)),
   );
 }
@@ -65,7 +65,7 @@ export function useUpscaleEngineFallback({
   setUpscaleFactor,
 }) {
   useEffect(() => {
-    if (!macUpscaleEngineBlocked(macCapabilities, upscaleEngine) && !irisSelectionUninstalled(upscaleEngine, models)) return;
+    if (!upscaleEngineBlocked(macCapabilities, upscaleEngine) && !irisSelectionUninstalled(upscaleEngine, models)) return;
     setUpscaleEngine(DEFAULT_UPSCALE_ENGINE);
     const factors = upscaleFactorsForEngine(DEFAULT_UPSCALE_ENGINE);
     if (!factors.includes(upscaleFactor)) setUpscaleFactor(factors[0]);

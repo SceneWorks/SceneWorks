@@ -19,8 +19,13 @@ import { extractFamilies } from "../presetUtils.js";
 import { loadStudioSettings, useStudioSettingsWriter } from "../hooks/useStudioSettings.js";
 import { useAppContext } from "../context/AppContext.js";
 import { ModelAvailabilityGate } from "../components/ModelAvailabilityGate.jsx";
-import { angleModelUsable, downloadOffersFor, poseModelUsable } from "../modelEligibility.js";
-import { DEFAULT_MAC_CAPABILITIES, macAvailableModels } from "../modelEligibility.js";
+import {
+  DEFAULT_CAPABILITIES,
+  angleModelUsable,
+  availableModels,
+  downloadOffersFor,
+  poseModelUsable,
+} from "../modelEligibility.js";
 import { usePortableFeedback } from "../hooks/usePortableFeedback.js";
 import { usePageLeaveGuard } from "../hooks/usePageLeaveGuard.js";
 import { GeneratedOptionControl } from "../optionPanels/GeneratedOptionControl.jsx";
@@ -255,13 +260,13 @@ export function CharacterStudio() {
     trainingDatasetsProjectId,
     createTrainingDataset,
     openDatasetInLibrary,
-    macCapabilities = DEFAULT_MAC_CAPABILITIES,
+    macCapabilities = DEFAULT_CAPABILITIES,
     preferencesHydrated,
   } = useAppContext();
   const latestAssets = latestImageAssets;
-  // Mac UI gating (sc-3486): hide torch-only models from the angle/pose/test pickers.
+  // Served platform availability: hide models blocked on the active backend.
   const macImageModels = useMemo(
-    () => macAvailableModels(imageModels, macCapabilities),
+    () => availableModels(imageModels, macCapabilities),
     [imageModels, macCapabilities],
   );
   const onPreview = setPreviewAsset;

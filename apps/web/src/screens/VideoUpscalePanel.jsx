@@ -7,7 +7,7 @@ import React, { useMemo, useState } from "react";
 
 import { VideoSourcePickerField } from "../components/AssetPicker.jsx";
 import { usePortableFeedback } from "../hooks/usePortableFeedback.js";
-import { DEFAULT_MAC_CAPABILITIES, macFeatureBlock } from "../modelEligibility.js";
+import { DEFAULT_CAPABILITIES, featureBlock } from "../modelEligibility.js";
 import { portableFeedbackBlocks, portableFeedbackStatus } from "../portableFeedbackState.js";
 import { GeneratedOptionControl } from "../optionPanels/GeneratedOptionControl.jsx";
 import { VIDEO_OPTION_REGISTRY } from "../optionPanels/videoSchema.js";
@@ -24,7 +24,7 @@ export function VideoUpscalePanel({
   selectedAsset = null,
   createVideoUpscaleJob,
   importAsset,
-  macCapabilities = DEFAULT_MAC_CAPABILITIES,
+  macCapabilities = DEFAULT_CAPABILITIES,
   onSubmitted,
   projectId,
 }) {
@@ -36,7 +36,7 @@ export function VideoUpscalePanel({
   const [softness, setSoftness] = useState(0);
   const [submitting, setSubmitting] = useState(false);
 
-  const block = macFeatureBlock(macCapabilities, "videoUpscale");
+  const block = featureBlock(macCapabilities, "videoUpscale");
   const source = useMemo(
     () => videoAssets.find((asset) => asset.id === sourceAssetId) ?? null,
     [videoAssets, sourceAssetId],

@@ -1,8 +1,8 @@
 import { sourcePrecisionLabel } from "../../quantTier.js";
 import {
   humanizedNumberMenu,
-  ltxVideoModelId,
-  ltx25VideoModelId,
+  isLtx23PipelineModel,
+  isLtx25VideoModel,
   LTX25_AUTO_DURATION_MIN_SECONDS,
   LTX25_AUTO_DURATION_MAX_SECONDS,
   clampLtx25AutoDurationSeconds,
@@ -23,8 +23,8 @@ import { VIDEO_CUSTOM_RENDERERS } from "./videoOptionRenderers.jsx";
 // Whether the "For this model" group under Sampling has anything to show — the model-specific
 // blocks (Wan Lightning, MiniMax-H3 Turbo + Veda, LTX-2.3, LTX-2.5). The group is omitted when
 // none apply.
-export function videoModelSpecificSettingsApply({ showLightning, showTurbo, veda, model }) {
-  return Boolean(showLightning || showTurbo || veda?.enabled || model === ltxVideoModelId || model === ltx25VideoModelId);
+export function videoModelSpecificSettingsApply({ showLightning, showTurbo, veda, selectedModel }) {
+  return Boolean(showLightning || showTurbo || veda?.enabled || isLtx23PipelineModel(selectedModel) || isLtx25VideoModel(selectedModel));
 }
 
 // Settings tab › Sampling: the sampling overrides that lived in Advanced (seed, steps, guidance,
@@ -42,7 +42,6 @@ export function VideoSamplingSettings({
   selectTurboVariant,
   activeTurboVariant,
   selectedModel,
-  model,
   setLtxPipeline,
   ltxPipeline,
   setDistilledVariant,
@@ -104,7 +103,9 @@ export function VideoSamplingSettings({
   negativePrompt,
   validationSummary,
 }) {
-  const modelSpecific = videoModelSpecificSettingsApply({ showLightning, showTurbo, veda, model });
+  const isLtx23 = isLtx23PipelineModel(selectedModel);
+  const isLtx25 = isLtx25VideoModel(selectedModel);
+  const modelSpecific = videoModelSpecificSettingsApply({ showLightning, showTurbo, veda, selectedModel });
   const optionContext = buildOptionContext({
     operation: mode,
     model: selectedModel ?? { type: "video" },
@@ -194,7 +195,7 @@ export function VideoSamplingSettings({
     },
     {
       id: "advanced.ltxPipeline",
-      visible: model === ltxVideoModelId,
+      visible: isLtx23,
       skipPredicate: true,
       binding: {
         value: ltxPipeline,
@@ -208,7 +209,7 @@ export function VideoSamplingSettings({
     },
     {
       id: "advanced.distilledVariant",
-      visible: model === ltxVideoModelId,
+      visible: isLtx23,
       skipPredicate: true,
       binding: {
         value: distilledVariant,
@@ -221,7 +222,7 @@ export function VideoSamplingSettings({
     },
     {
       id: "advanced.precision",
-      visible: model === ltxVideoModelId && !sourcePrecisionLabel(selectedModel),
+      visible: isLtx23 && !sourcePrecisionLabel(selectedModel),
       skipPredicate: true,
       binding: {
         value: precision,
@@ -234,7 +235,7 @@ export function VideoSamplingSettings({
     },
     {
       id: "advanced.transformerVariant",
-      visible: model === ltx25VideoModelId,
+      visible: isLtx25,
       skipPredicate: true,
       binding: {
         ariaLabel: "LTX-2.5 transformer",
@@ -258,7 +259,7 @@ export function VideoSamplingSettings({
     },
     {
       id: "advanced.vaeDecoder",
-      visible: model === ltx25VideoModelId,
+      visible: isLtx25,
       skipPredicate: true,
       binding: {
         ariaLabel: "LTX-2.5 VAE decoder",
@@ -281,7 +282,7 @@ export function VideoSamplingSettings({
     },
     {
       key: "ltx25-auto-duration-wrap",
-      visible: model === ltx25VideoModelId,
+      visible: isLtx25,
       render: () => (
         <div className="lightning-toggle studio-field span-2">
           <GeneratedOptionPanel
@@ -313,7 +314,7 @@ export function VideoSamplingSettings({
     },
     {
       id: "advanced.autoDurationMinSeconds",
-      visible: model === ltx25VideoModelId,
+      visible: isLtx25,
       skipPredicate: true,
       binding: {
         ariaLabel: "LTX-2.5 auto duration minimum",
@@ -331,7 +332,7 @@ export function VideoSamplingSettings({
     },
     {
       id: "advanced.autoDurationMaxSeconds",
-      visible: model === ltx25VideoModelId,
+      visible: isLtx25,
       skipPredicate: true,
       binding: {
         ariaLabel: "LTX-2.5 auto duration maximum",
@@ -349,7 +350,7 @@ export function VideoSamplingSettings({
     },
     {
       id: "advanced.temporalUpsampleRounds",
-      visible: model === ltx25VideoModelId,
+      visible: isLtx25,
       skipPredicate: true,
       binding: {
         ariaLabel: "LTX-2.5 temporal upsampling",

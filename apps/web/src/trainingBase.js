@@ -23,7 +23,7 @@ export function trainingBaseTier(base) {
   if (variants.some((variant) => variant?.variant === "training")) {
     return "training";
   }
-  if (["ltx_2_3", "ltx_2_5"].includes(base?.id) && variants.some((variant) => variant?.variant === "q4")) {
+  if (base?.family === "ltx-video" && variants.some((variant) => variant?.variant === "q4")) {
     return "q4";
   }
   if (variants.some((variant) => variant?.variant === "bf16")) {

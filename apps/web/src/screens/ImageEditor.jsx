@@ -48,7 +48,7 @@ import { useAppContext } from "../context/AppContext.js";
 import { useScreenActive } from "../context/ScreenActiveContext.js";
 import { appConfirm } from "../appConfirm.jsx";
 
-import { DEFAULT_MAC_CAPABILITIES, macFeatureBlock } from "../modelEligibility.js";
+import { DEFAULT_CAPABILITIES, featureBlock } from "../modelEligibility.js";
 import { assetUrl, assetCanRenderAsImage } from "../components/assetMedia.jsx";
 // sc-24113 — the per-model ordered-reference ceiling. See `imageReferenceLimits.js`.
 import { maxReferencesForModel } from "../imageReferenceLimits.js";
@@ -216,7 +216,7 @@ export function ImageEditor() {
     createModelDownloadJob,
     editorLaunch = null,
     clearEditorLaunch,
-    macCapabilities = DEFAULT_MAC_CAPABILITIES,
+    macCapabilities = DEFAULT_CAPABILITIES,
     // Project LoRA catalog (sc-10254): fed to the AI Edit LoRA picker, gated to the
     // edit model's compatible families.
     loras = [],
@@ -235,7 +235,7 @@ export function ImageEditor() {
   // Mac UI gating (sc-3486): the upscale tool itself runs in-process on Rust (Real-ESRGAN,
   // sc-3489), so it is available on a gated Mac — this block is a defensive guard that stays
   // null. The second engine (AuraSR) is dropped on Mac (sc-3668) and gated per-engine below.
-  const macUpscaleBlock = macFeatureBlock(macCapabilities, "imageUpscale");
+  const macUpscaleBlock = featureBlock(macCapabilities, "imageUpscale");
   // Smart-select is cache-only at job time: backend capability and a complete
   // Model-Manager SAM3 install are both required before the UI offers a run.
   const smartSelectCapabilitySupported = macCapabilities?.features?.imageSegment?.supported === true;

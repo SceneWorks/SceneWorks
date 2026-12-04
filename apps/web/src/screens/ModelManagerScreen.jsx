@@ -24,7 +24,12 @@ import {
   presetLoras,
 } from "../presetUtils.js";
 import { useAppContext } from "../context/AppContext.js";
-import { DEFAULT_MAC_CAPABILITIES, macModelBlock, wanPairedLoraAvailable } from "../modelEligibility.js";
+import {
+  DEFAULT_CAPABILITIES,
+  modelBlock,
+  servedBackend,
+  wanPairedLoraAvailable,
+} from "../modelEligibility.js";
 import { appConfirm } from "../appConfirm.jsx";
 import { formatBytes, formatTierBytes, downloadSizeText } from "../formatting.js";
 import {
@@ -595,7 +600,7 @@ export function ModelManagerScreen() {
     fetchLoraEmbeddedTags,
     createModelImportJob,
     presets: recipePresets = [],
-    macCapabilities = DEFAULT_MAC_CAPABILITIES,
+    macCapabilities = DEFAULT_CAPABILITIES,
   } = useAppContext();
   const staleCatalog = modelCatalogStatus === "error" ? cachedModelCatalog() : null;
   const staleCatalogAgeMinutes = Number.isFinite(staleCatalog?.savedAt)
@@ -696,7 +701,7 @@ export function ModelManagerScreen() {
     }
   };
   const hostMemory = useHostMemory();
-  const memoryBackend = macCapabilities?.macGatingActive ? "mlx" : "candle";
+  const memoryBackend = servedBackend(macCapabilities);
   const unifiedMemoryGb = hostMemoryGbForBackend(hostMemory, memoryBackend);
   // "Update" orchestration for convert-at-install models (epic 10285): re-download the newer
   // source checkpoint, then auto-fire the re-convert once that download completes. Maps a model id
@@ -1217,7 +1222,7 @@ export function ModelManagerScreen() {
       linkedStatus={linkedStatus}
       localCopiesEnabled={localCopiesEnabled}
       macCapabilities={macCapabilities}
-      macModelBlock={macModelBlock}
+      modelBlock={modelBlock}
       memoryBackend={memoryBackend}
       memoryLane={memoryLane}
       mlxStatusText={mlxStatusText}

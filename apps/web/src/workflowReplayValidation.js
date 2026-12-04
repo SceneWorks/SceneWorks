@@ -28,8 +28,12 @@
 // will not carry, or where the missing piece is supplied. Nothing is silent either way.
 
 import { issue } from "./validation/issues.js";
-import { macModelBlock, macModelFeatureBlock } from "./modelEligibility.js";
-import { imageModelServesMode, supportedControlModes } from "./modelEligibility.js";
+import {
+  imageModelServesMode,
+  modelBlock,
+  modelFeatureBlock,
+  supportedControlModes,
+} from "./modelEligibility.js";
 import { workflowInputSlots } from "./workflowShare.js";
 import { isMossEdit } from "./mossImage.js";
 import { mossTensorMatches } from "./mossImageAdvanced.js";
@@ -66,9 +70,9 @@ export function modelSupportsWorkflowPoseReplay(
 ) {
   if (
     !model ||
-    macModelBlock(model, macCapabilities) ||
+    modelBlock(model, macCapabilities) ||
     !imageModelServesMode(model, mode, macCapabilities) ||
-    macModelFeatureBlock(model, macCapabilities, "pose")
+    modelFeatureBlock(model, macCapabilities, "pose")
   ) {
     return false;
   }

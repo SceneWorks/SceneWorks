@@ -1,8 +1,8 @@
 import { describe, expect, it } from "vitest";
-import { isMossImage, modelPolicyId } from "./mossImageIdentity.js";
+import { isMossImage, isMossImageCatalogEntry, isMossImageReplayId, modelPolicyId } from "./mossImageIdentity.js";
 import { buildImageJobRequest } from "./imageJobRequest.js";
 
-describe("imported model policy identity", () => {
+describe("MOSS image identity: served ModelSpec metadata vs isolated replay identity", () => {
   const selectedModel = { id: "serenity", policyModel: "moss_image_base" };
   it("uses the bound base for controls while preserving the imported id", () => {
     expect(modelPolicyId(selectedModel)).toBe("moss_image_base");
@@ -16,5 +16,19 @@ describe("imported model policy identity", () => {
     });
     expect(request.model).toBe("serenity");
     expect(request.advanced.mossImage).toEqual({ acceleration: "off", max_sequence_length: 2048 });
+  });
+
+  it("derives live catalog checks from served family/adapter metadata rather than id literals", () => {
+    expect(isMossImageCatalogEntry({ id: "future_moss_v2", family: "moss_image", type: "image" })).toBe(true);
+    expect(isMossImage({ id: "future_moss_v2", family: "moss_image", type: "image" })).toBe(true);
+    expect(isMossImageCatalogEntry({ id: "imported_moss", adapter: "moss_image_sft" })).toBe(true);
+    // An object carrying only a historical id without served family/adapter/policyModel is not matched.
+    expect(isMossImageCatalogEntry({ id: "moss_image_base" })).toBe(false);
+    expect(isMossImage({ id: "moss_image_base" })).toBe(false);
+    // Offline recipe replay with bare recorded string ids remains supported.
+    expect(isMossImageReplayId("moss_image_base")).toBe(true);
+    expect(isMossImageReplayId("moss_image_sft")).toBe(true);
+    expect(isMossImage("moss_image_sft")).toBe(true);
+    expect(isMossImage("z_image_turbo")).toBe(false);
   });
 });

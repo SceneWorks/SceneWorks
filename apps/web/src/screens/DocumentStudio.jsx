@@ -25,8 +25,7 @@ import {
 import { useAppContext } from "../context/AppContext.js";
 import { usePortableFeedback } from "../hooks/usePortableFeedback.js";
 import { portableFeedbackBlocks, portableFeedbackStatus } from "../portableFeedbackState.js";
-import { DEFAULT_MAC_CAPABILITIES } from "../modelEligibility.js";
-import { documentModelUsable, downloadOffersFor } from "../modelEligibility.js";
+import { DEFAULT_CAPABILITIES, documentModelUsable, downloadOffersFor } from "../modelEligibility.js";
 import { selectStackedJobs } from "../components/generationStudio.jsx";
 import { issue, summarize } from "../validation/issues.js";
 
@@ -160,7 +159,7 @@ export function DocumentStudio() {
     importAsset,
     jobs = [],
     jobAction,
-    macCapabilities = DEFAULT_MAC_CAPABILITIES,
+    macCapabilities = DEFAULT_CAPABILITIES,
     models = [],
     modelCatalogStatus = "ready",
     rememberLocalGenerationJob,
