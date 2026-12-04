@@ -78,7 +78,7 @@ export function buildEditJobBody({
   mossImageEdit,
   mossEditSettings = {},
 }) {
-  if (isMossEdit(model, "edit_image")) {
+  if (isMossEdit(modelEntry ?? model, "edit_image")) {
     if (maskAssetId || (Array.isArray(loras) && loras.length) || editLora) throw new Error("MOSS editing does not support masks or generic LoRAs.");
     const refs = mossEditReferenceIds({ referenceAssetIds: referenceAssetIds ?? [], sourceAssetId });
     return {

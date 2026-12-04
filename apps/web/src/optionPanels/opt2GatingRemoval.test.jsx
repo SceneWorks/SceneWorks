@@ -163,9 +163,14 @@ describe("OPT-2 / HOOK-4: backend-neutral served availability and legacy gating 
             Array.isArray(model.capabilities) &&
             model.capabilities.includes("interleave"),
         );
+        const expectedPoseBlocked = active && expectedSupport?.features?.pose === false;
+        expect(
+          Boolean(modelFeatureBlock(model, caps, "pose")),
+          `${stateName}/${model.id} feature pose`,
+        ).toBe(expectedPoseBlocked);
         expect(characterModelUsable(model, caps)).toBe(
           (!expectedBlocked && Array.isArray(model.ui?.viewAngles) && model.ui.viewAngles.length > 0) ||
-            (!expectedBlocked && !modelFeatureBlock(model, caps, "pose") && Boolean(model.ui?.poseLibrary)),
+            (!expectedBlocked && !expectedPoseBlocked && Boolean(model.ui?.poseLibrary)),
         );
         const vectorBackend = caps.platform === "macos" || caps.platform === "darwin" ? "mlx" : "candle";
         expect(vectorModelUsable(model, caps)).toBe(

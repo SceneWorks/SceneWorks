@@ -1717,6 +1717,7 @@ export function ImageStudio() {
   }, [model, imageModels, resolutionOptions, samplerOptions, schedulerOptions, samplerDefault, schedulerDefault, guidanceMethodOptions, selectedModel, mossEdit, setMossImage, setMossDmdSteps, setMossOrdinarySampling, setSampler, setScheduler, setSchedulerShift, setStepsOverride, setGuidanceOverride]);
   useMossImageTransition({
     model,
+    selectedModel,
     mossEditTransition,
   mossEdit,
   mossImage,
@@ -2357,7 +2358,7 @@ export function ImageStudio() {
   } = useSavePreset({
     saved,
     selectedPreset: normalizedSelectedPreset,
-    presetApplicationId: isMossImage(launchRequest?.presetModel) && launchRequest?.presetId ? launchRequest.id : null,
+    presetApplicationId: isMossImage(imageModels.find((entry) => entry.id === launchRequest?.presetModel) ?? launchRequest?.presetModel) && launchRequest?.presetId ? launchRequest.id : null,
     setSelectedPresetId,
     presets,
     mode,

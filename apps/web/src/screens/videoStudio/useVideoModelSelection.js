@@ -48,11 +48,12 @@ export function useVideoModelSelection({
 
   useEffect(() => {
     if (macVideoModels.length && !macVideoModels.some((item) => item.id === model)) {
-      setModel(macVideoModels[0].id);
+      setModel(defaultVideoModelIdFor(macVideoModels));
     }
   }, [macVideoModels, model]);
 
-  const selectedModel = videoModels.find((item) => item.id === model) ?? videoModels[0];
+  const selectedModel =
+    videoModels.find((item) => item.id === (model || defaultVideoModelId)) ?? videoModels[0];
 
   // Imported catalog entries carry their explicit task partition; an id prefix/family alone
   // cannot prove FL2VA support (Ref2VA shares the same architecture).

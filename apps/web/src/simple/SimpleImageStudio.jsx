@@ -400,9 +400,10 @@ export function SimpleImageStudio() {
         referenceAssetId,
         mode,
         model,
+        selectedModel,
         supportsImg2img,
       }),
-    [supportsOrderedReferences, orderedReferenceIds, referenceAssetId, mode, model, supportsImg2img],
+    [supportsOrderedReferences, orderedReferenceIds, referenceAssetId, mode, model, selectedModel, supportsImg2img],
   );
   const qwenRewriteModel = useMemo(() => {
     if (!qwenRewriterAppliesTo(selectedModel)) return null;

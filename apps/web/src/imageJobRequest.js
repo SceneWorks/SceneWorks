@@ -86,7 +86,7 @@ export function imageRewriteReferenceIds(references, mode) {
 }
 
 export function buildImageJobRequest(state) {
-  const mossEdit = isMossEdit(state.model, state.mode);
+  const mossEdit = isMossEdit(state.selectedModel ?? state.model, state.mode);
   const mossReferences = mossEdit ? mossEditReferenceIds(state) : null;
   const {
     // Prompt / resolution overrides — the one legitimate single-vs-batch difference.

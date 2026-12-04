@@ -2538,6 +2538,24 @@ describe("VideoStudio Lightning toggle (sc-10048)", () => {
     expect(container.querySelector('[aria-label="LTX-2.5 temporal upsampling"]')).toBeNull();
   });
 
+  it("settles on LTX-2.3 when the video catalog loads asynchronously after an empty mount", async () => {
+    await render(
+      baseContext({
+        videoModels: [],
+        macCapabilities: LTX25_MAC_CAPS,
+      }),
+    );
+
+    await render(
+      baseContext({
+        videoModels: [LTX25, DISTILLED_LTX],
+        macCapabilities: LTX25_MAC_CAPS,
+      }),
+    );
+
+    expect(container.querySelector(".settings-field-model select").value).toBe("ltx_2_3");
+  });
+
   it("submits LTX-2.5 decoder, duration-head bounds, and temporal upsampling without a manual duration", async () => {
     const context = baseContext({ videoModels: [LTX25], macCapabilities: LTX25_MAC_CAPS });
     await render(context);

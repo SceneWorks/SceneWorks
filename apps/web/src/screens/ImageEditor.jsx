@@ -371,7 +371,9 @@ export function ImageEditor() {
   const [editGuidance, setEditGuidance] = useState("");
   const [mossImageEdit, setMossImageEdit] = useState(mossEditDefaults);
   const [mossEditSettings, setMossEditSettings] = useState(() => ({ ...mossEditGenerationDefaults(), max_sequence_length: 4096, training_shift: 1, negativePrompt: "", mossImageAdvanced: mossAdvancedDefaults() }));
-  const mossEdit = isMossImage(editModel);
+  // The chosen edit model + whether it accepts an inpaint mask (gates the mask tool).
+  const selectedEditModel = editModels.find((model) => model.id === editModel) ?? null;
+  const mossEdit = isMossImage(selectedEditModel ?? editModel);
   // Canvas-extend / outpaint (sc-2556): target output aspect (default "match" = the
   // working size) and how to fill it (crop trims, pad bars, outpaint generates).
   const [editAspect, setEditAspect] = useState("match");
@@ -435,8 +437,6 @@ export function ImageEditor() {
     if (caps.length && !caps.some((model) => model.id === detailModel)) setDetailModel(caps[0].id);
   }, [imageModels, detailModel]);
 
-  // The chosen edit model + whether it accepts an inpaint mask (gates the mask tool).
-  const selectedEditModel = editModels.find((model) => model.id === editModel) ?? null;
   const mossEditReady = !mossEdit || mossComponentState(selectedEditModel, null, "edit_image").ready;
   let mossEditError = "";
   if (mossEdit) {
@@ -1586,6 +1586,7 @@ export function ImageEditor() {
           mossEditSettings,
           referenceAssetIds: mossEdit ? [scratch.id, ...refAssetIds] : null,
           model: editModel,
+          modelEntry: selectedEditModel,
           prompt,
           seed: editSeed,
           width: working.width,

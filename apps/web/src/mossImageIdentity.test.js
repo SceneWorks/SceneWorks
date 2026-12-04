@@ -31,4 +31,34 @@ describe("MOSS image identity: served ModelSpec metadata vs isolated replay iden
     expect(isMossImage("moss_image_sft")).toBe(true);
     expect(isMossImage("z_image_turbo")).toBe(false);
   });
+
+  it("builds consistent MOSS edit payloads for unseen catalog entries identified by selectedModel metadata", () => {
+    const unseenMoss = { id: "moss_image_nextgen", family: "moss_image", type: "image" };
+    const request = buildImageJobRequest({
+      selectedModel: unseenMoss,
+      model: unseenMoss.id,
+      mode: "edit_image",
+      promptToSend: "change the sky to twilight",
+      resolution: "512x512",
+      width: 512,
+      height: 512,
+      count: 1,
+      seed: "11",
+      posePayload: [],
+      sourceAssetId: "ref_1",
+      referenceAssetIds: ["ref_1"],
+      fitMode: "crop",
+      loras: [{ id: "some_lora", weight: 1 }],
+      sampler: "default",
+      scheduler: "default",
+      mossImageEdit: { reference_max_edge: 1024, use_kv_cache: true },
+      mossImage: { max_sequence_length: 4096, training_shift: 1 },
+    });
+    expect(request.model).toBe("moss_image_nextgen");
+    expect(request.sourceAssetId).toBeUndefined();
+    expect(request.referenceAssetIds).toEqual(["ref_1"]);
+    expect(request.fitMode).toBeUndefined();
+    expect(request.loras).toEqual([]);
+    expect(request.advanced.mossImageEdit).toEqual({ reference_max_edge: 1024, use_kv_cache: true });
+  });
 });
