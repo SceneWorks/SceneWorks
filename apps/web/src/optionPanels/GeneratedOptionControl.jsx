@@ -209,7 +209,7 @@ export function GeneratedOptionControl({
         className={binding.inputClassName}
         disabled={disabled}
         id={binding.id}
-        onChange={(event) => handleChange(event.target.checked, event)}
+        onChange={(event) => handleChange(event.target.checked)}
         type="checkbox"
         {...invalidAttrs}
         {...binding.inputProps}
@@ -299,7 +299,7 @@ export function GeneratedOptionControl({
         onChange={(event) => {
           const raw = event.target.value;
           const next = binding.parse ? binding.parse(raw) : raw;
-          handleChange(next, event);
+          handleChange(next);
         }}
         value={binding.value ?? ""}
         {...invalidAttrs}
@@ -367,7 +367,7 @@ export function GeneratedOptionControl({
         onChange={(event) => {
           const raw = event.target.value;
           const next = binding.parse ? binding.parse(raw) : Number(raw);
-          handleChange(next, event);
+          handleChange(next);
         }}
         step={step}
         type="range"
@@ -434,7 +434,7 @@ export function GeneratedOptionControl({
         className={binding.inputClassName}
         disabled={disabled}
         id={binding.id}
-        onChange={(event) => handleChange(event.target.value, event)}
+        onChange={(event) => handleChange(event.target.value)}
         placeholder={placeholder}
         value={binding.value ?? ""}
         {...invalidAttrs}
@@ -487,7 +487,7 @@ export function GeneratedOptionControl({
       onChange={(event) => {
         const raw = event.target.value;
         const next = binding.parse ? binding.parse(raw) : raw;
-        handleChange(next, event);
+        handleChange(next);
       }}
       placeholder={placeholder}
       step={step}
