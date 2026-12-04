@@ -13,6 +13,7 @@ const jobsDir = dir("jobs"), workersDir = dir("workers"), dbFile = path.join(dat
 const sha = (value) => createHash("sha256").update(typeof value === "string" || Buffer.isBuffer(value) ? value : JSON.stringify(value)).digest("hex");
 const readJson = (file) => JSON.parse(fs.readFileSync(file, "utf8"));
 const writeJson = (file, value) => { fs.writeFileSync(`${file}.tmp`, JSON.stringify(value)); fs.renameSync(`${file}.tmp`, file); };
+const STEP_MIXES = [1, 0.9, 0.7, 0.5, 0.3, 0.1];
 const sleep = (ms) => new Promise((resolve) => setTimeout(resolve, ms));
 
 /** A 1024x1024 PNG of coloured blocks from `key`, carrying a request chunk as the app's PNGs do. */
@@ -52,8 +53,26 @@ function run(job, restarted) {
     writeJson(path.join(project.path, "refmods", id, "entry.json"), { id, name: p.recipe.name, installState: "installed", artifactSha256: sha(bytes), tokenCount: 1024 * t, latent: { t, h: 64, w: 64 }, recipe: { ...p.recipe, mode: "encode" } });
     return { status: "completed", result: { refModId: id } };
   }
-  const used = (p.refModIds ?? []).filter((r) => r.strength !== 0 && fault !== "refmod-ignored");
-  const key = sha([p.prompt, p.seed, p.loras ?? [], used, used.length ? p.refModComposition ?? null : null, p.referenceAssetIds ?? [], fault === "replay-differs" && restarted]);
+  // What this worker hands its engine; each fault loses one thing on the way there.
+  let used = (p.refModIds ?? []).filter((r) => r.strength !== 0), natives = p.referenceAssetIds ?? [], applied = p.loras ?? [];
+  if (fault === "drops-refmod" || (fault === "drops-refmod-beside-natives" && natives.length) || (fault === "drops-refmod-beside-lora" && applied.length)) used = [];
+  if (fault === "drops-natives" && used.length) natives = [];
+  if (fault === "drops-lora" || (fault === "drops-lora-beside-refmod" && used.length)) applied = [];
+  if (fault === "drops-copies") used = used.map((r) => ({ ...r, options: undefined }));
+  const composition = used.length ? { ...p.refModComposition } : {};
+  if (fault === "drops-retention") delete composition.retention;
+  if (fault === "drops-step-curve") delete composition.stepCurve;
+  const bits = (value) => new Uint32Array(new Float32Array([value]).buffer)[0];
+  const slots = natives.map((_, index) => ({ source: "image", index }));
+  for (const [index, r] of used.entries()) {
+    const { latent } = readJson(path.join(project.path, "refmods", r.id, "entry.json")), frames = fault === "drops-frames" ? 1 : latent.t;
+    for (let copy = 0; copy < (r.options?.copies ?? 1); copy += 1) for (let frame = 0; frame < frames; frame += 1) slots.push({ source: "refmod", index, copy, frame, latent: [latent.h, latent.w], strength_bits: bits(r.strength * (composition.retention ?? 1)) });
+  }
+  const fact = { slots, augmentation_seeds: [], step_mix_bits: (composition.stepCurve ? STEP_MIXES : Array(6).fill(1)).map(bits) };
+  // Candle's shape, and its missing report when a LoRA is loaded.
+  const execution = applied.length || fault === "no-report" ? { state: "unavailable", reason: { code: "candle_execution_observation_incomplete" } }
+    : { state: "resolved", identity: { quality_policy: { value: { operations: slots.length ? { h3_image_reference_slots: [{ value: fact, repetitions: 1 }] } : {} } } } };
+  const key = sha([p.prompt, p.seed, applied, slots, fact.step_mix_bits, used.map((r) => r.id), natives, fault === "replay-differs" && restarted]);
   const video = job.type === "video_generate", asset = `asset_${job.number}`, rel = path.join("assets", `${asset}.${video ? "mp4" : "png"}`), file = path.join(project.path, rel);
   fs.mkdirSync(path.dirname(file), { recursive: true });
   // The test hands a ready clip for the one video case: this process runs no encoder.
@@ -64,7 +83,7 @@ function run(job, restarted) {
   const tokens = used.length * 1024;
   console.log(JSON.stringify({ level: "INFO", fields: { message: "unrelated" } }));
   console.log(JSON.stringify({ message: "memory selection uses an estimate-backed candidate", strategy: "staged", basis: "derived", raw_peak_bytes: 50e9 + tokens * 1e5, widened_peak_bytes: 60e9 + tokens * 1e5 }));
-  return { status: "completed", result: { assetIds: [asset] }, output: { id: asset, file: { path: rel } }, metrics: { peakMemoryBytes: 52e9 + tokens * 2e5, totalMs: 1200, loadMs: 400, sampleMs: 700, decodeMs: 100 } };
+  return { status: "completed", result: { assetIds: [asset] }, execution, output: { id: asset, file: { path: rel } }, metrics: { peakMemoryBytes: 52e9 + tokens * 2e5, totalMs: 1200, loadMs: 400, sampleMs: 700, decodeMs: 100 } };
 }
 
 function api() {
@@ -90,7 +109,7 @@ function api() {
       if (used + need > 16) throw refuse(400, `RefMod '${e.name}' (${ref.id}) needs ${need} of minimax_h3_image's 16 reference slots, but ${used} are already taken (${native} by reference images, ${used - native} by RefMods).`);
       used += need; perRefMod.push(need);
     }
-    return { total: used, cap: 16, native, perRefMod, stepMixes: body.refModComposition?.stepCurve ? [1, 0.9, 0.7, 0.5, 0.3, 0.1] : null };
+    return { total: used, cap: 16, native, perRefMod, stepMixes: body.refModComposition?.stepCurve ? STEP_MIXES : null };
   };
   const pin = (body) => (body.refModIds ?? []).map((ref) => {
     const e = entry(ref.id), now = sha(fs.readFileSync(path.join(refModDir(ref.id), `${ref.id}.safetensors`)));
@@ -118,15 +137,19 @@ function api() {
     ["POST", /^\/video\/ref-mods\/compose$/, (_m, body) => { const imageSlots = slots(body); return { imageSlots, refModTokens: (imageSlots.total - imageSlots.native) * 1024 }; }],
     ["POST", /^\/image\/jobs$/, (_m, body) => {
       if (!db.licensed) throw refuse(403, "the model's licence is not acknowledged");
+      if (fault === "refusal-queues" && body.model !== "minimax_h3_image") { const id = randomUUID(); writeJson(path.join(jobsDir, `${id}.json`), { id, number: (db.jobs += 1), type: "model_download", payload: {}, status: "completed" }); }
       if (body.refModIds?.length) slots(body);
       const refModIds = pin(body);
       if (body.referenceAssetIds?.some((id) => !db.assets.some((a) => a.id === id))) throw refuse(404, "a reference image is missing");
+      // A slow first check of the model files: cut off once, done by the next request.
+      if (fault === "slow-model-check" && !db.checked) { db.checked = true; throw Object.assign(refuse(409, "Model-file verification timed out. Check that the model library is reachable, then retry Generate."), { code: "model_artifact_incomplete" }); }
       if (body.loras?.length && db.unadvertised) { db.unadvertised = false; throw refuse(409, "no eligible worker advertises the complete LoRA set"); }
       return enqueue(body.mode === "edit_image" ? "image_edit" : "image_generate", { ...body, refModIds });
     }],
     ["POST", /^\/video\/jobs$/, (_m, body) => enqueue("video_generate", { ...body, refModIds: pin(body) })],
     ["GET", /^\/jobs$/, () => jobs()],
     ["GET", /^\/jobs\/([^/]+)$/, ([, id]) => { const job = readJson(path.join(jobsDir, `${id}.json`)); if (job.output && !db.assets.some((a) => a.id === job.output.id)) db.assets.push(job.output); return job; }],
+    ["GET", /^\/jobs\/([^/]+)\/execution-receipt$/, ([, id]) => { const { execution } = readJson(path.join(jobsDir, `${id}.json`)); if (!execution) throw refuse(409, "This job has no complete execution receipt."); return { version: 1, jobId: id, execution, outputs: [{ outputIndex: 0, execution }] }; }],
     ["GET", /^\/jobs\/([^/]+)\/metrics$/, ([, id]) => readJson(path.join(jobsDir, `${id}.json`)).metrics ?? null],
   ];
   db.loras.length || db.loras.push({ id: "minimax_h3_ref2v_turbo_4step", family: "minimax-h3", installState: "missing" });

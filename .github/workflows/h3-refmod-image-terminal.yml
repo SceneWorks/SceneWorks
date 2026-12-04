@@ -165,7 +165,8 @@ jobs:
         working-directory: sceneworks
         run: node scripts/h3-refmod-terminal-image.mjs preflight
       # Before the build, so a model that cannot be fetched fails in minutes. On the Mac this also
-      # copies ~135 GB off the network share, hash-checked, when there is room for it.
+      # copies ~135 GB off the network share, hash-checked. Without room for that plus 50 GB the step
+      # fails; it never falls back to rendering from the share.
       - name: Fetch missing model files and make them local
         if: ${{ inputs.phase == 'campaign' }}
         timeout-minutes: 280

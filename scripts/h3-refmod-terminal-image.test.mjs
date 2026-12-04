@@ -10,8 +10,8 @@ import test from "node:test";
 import { fileURLToPath } from "node:url";
 import { captureProducer, DEFAULT_RENDER, h3FrameCount } from "./h3-refmod-terminal-plan.mjs";
 import {
-  CHARGE_BYTES_PER_TOKEN, IMAGE_MODEL, ImageApp, LORA, MLX_CAP_GIB, admissionFromLog, assertHistory, buildImagePlan, evidenceViolations, expectedSlots,
-  imageVerdict, memoryReport, missingFiles, models, normalizeImageRequest, readInputs, requiredSnapshots, selectImageCases, stopLeftovers, webReplayRequest,
+  CHARGE_BYTES_PER_TOKEN, IMAGE_MODEL, ImageApp, LORA, MLX_CAP_GIB, admissionFromLog, assertHistory, buildImagePlan, engineSlots, evidenceViolations, expectedPackedSlots, expectedSlots,
+  imageVerdict, memoryReport, missingFiles, models, normalizeImageRequest, readInputs, requiredSnapshots, selectImageCases, stopLeftovers, submitJob, webReplayRequest,
 } from "./h3-refmod-terminal-image.mjs";
 import { sha256 } from "./lib/file-sha256.mjs";
 import { snapshotDir } from "./tier2-ab.mjs";
@@ -26,20 +26,20 @@ const temp = (t) => mkdtemp(path.join(tmpdir(), "sw7371-")).then((dir) => { t.af
 const freePort = () => new Promise((resolve) => { const server = net.createServer().listen(0, "127.0.0.1", () => { const { port } = server.address(); server.close(() => resolve(port)); }); });
 
 // ── the plan ─────────────────────────────────────────────────────────────────────────────────
-test("the plan renders ten images per backend, plus one video on CUDA, and reads only earlier cases it names", () => {
+test("the plan renders twelve images per backend, plus one video on CUDA, and reads only earlier cases it names", () => {
   for (const backend of ["mlx", "cuda"]) {
     const plan = buildImagePlan(backend), ids = plan.map((c) => c.id);
     assert.equal(new Set(ids).size, ids.length);
-    assert.equal(plan.filter((c) => c.kind === "render" || c.kind === "replay").length, 10);
+    assert.equal(plan.filter((c) => c.kind === "render" || c.kind === "replay").length, 12);
     assert.equal(plan.filter((c) => c.kind === "video").length, backend === "cuda" ? 1 : 0);
     for (const [i, c] of plan.entries()) {
-      for (const id of [...c.needs, c.samePixelsAs, c.differsFrom].filter(Boolean)) assert.ok(ids.indexOf(id) >= 0 && ids.indexOf(id) < i, `${c.id} reads ${id} before it ran`);
+      for (const id of [...c.needs, c.samePixelsAs, c.differsFrom].flat().filter(Boolean)) assert.ok(ids.indexOf(id) >= 0 && ids.indexOf(id) < i, `${c.id} reads ${id} before it ran`);
       const reach = selectImageCases(plan, [c.id]);
       for (const [, ref] of JSON.stringify(c.request ?? {}).matchAll(/"\$cap":"([^"]+)"/g)) {
         const producer = captureProducer(ref, new Set(ids)) ?? "image.setup";
         assert.ok(reach.has(producer) || ref.startsWith("env."), `${c.id} reads ${ref} without needing ${producer}`);
       }
-      for (const id of [c.samePixelsAs, c.differsFrom].filter(Boolean)) assert.ok(c.needs.includes(id), `${c.id} compares with ${id}`);
+      for (const id of [c.samePixelsAs, c.differsFrom].flat().filter(Boolean)) assert.ok(c.needs.includes(id), `${c.id} compares with ${id}`);
     }
     for (const at of ["AT1", "AT2", "AT3", "AT4"]) assert.ok(plan.some((c) => c.at.includes(at)), at);
   }
@@ -65,6 +65,31 @@ test("slots: one per native image, then a RefMod's frames per copy, none at stre
   const frames = { still: 1, clip: 5 }, of = (id) => frames[id];
   assert.deepEqual(expectedSlots({ referenceAssetIds: ["a", "b"], refModIds: [{ id: "still", strength: 1 }, { id: "clip", strength: 0.5, options: { copies: 2 } }, { id: "clip", strength: 0 }] }, of), { native: 2, perRefMod: [1, 10, 0], total: 13 });
   assert.deepEqual(expectedSlots({}, of), { native: 0, perRefMod: [], total: 0 });
+});
+
+test("the engine's report is read in both backends' shapes and holds the same slots the request asks for", () => {
+  const request = { referenceAssetIds: ["a"], refModIds: [{ id: "off", strength: 0 }, { id: "clip", strength: 0.7, options: { copies: 2 } }], refModComposition: { retention: 0.4 } };
+  const want = expectedPackedSlots(request, () => ({ t: 2, h: 8, w: 4 })), strength = Math.fround(Math.fround(0.7) * Math.fround(0.4)), strengthBits = new Uint32Array(new Float32Array([strength]).buffer)[0];
+  const slot = (copy, frame) => ({ source: "refmod", index: 0, copy, frame, latent: [8, 4] });
+  assert.deepEqual(want, [{ source: "image", index: 0 }, ...[[0, 0], [0, 1], [1, 0], [1, 1]].map((at) => ({ ...slot(...at), strength }))]);
+  const fact = { slots: want.map(({ strength: s, ...rest }) => (s === undefined ? rest : { ...rest, strength_bits: strengthBits })), augmentation_seeds: [[1]], step_mix_bits: [0x3f800000, 0x3f000000] };
+  for (const value of [{ h3_image_reference_slots: fact }, { operations: { h3_image_reference_slots: [{ value: fact, repetitions: 1 }] } }]) {
+    assert.deepEqual(engineSlots({ jobId: "x", execution: { state: "resolved", identity: { quality_policy: { state: "resolved", value } } } }), { slots: want, step_mixes: [1, 0.5] });
+  }
+  assert.deepEqual(engineSlots({ execution: { identity: { quality_policy: { value: {} } } } }), { slots: [], step_mixes: [] });
+  assert.equal(engineSlots({ execution: { state: "unavailable", reason: {} } }), null);
+});
+
+test("a submission waits for a slow model-file check, within a limit, and gives up on any other refusal", async () => {
+  const slow = { status: 409, value: { detail: "Model-file verification timed out. Check that the model library is reachable, then retry Generate." } };
+  const app = (...answers) => ({ calls: 0, assertRunning() {}, async call() { this.calls += 1; return answers[Math.min(this.calls, answers.length) - 1]; } });
+  const recovers = app(slow, slow, { status: 201, value: { id: "j" } });
+  assert.deepEqual(await submitJob(recovers, "/r", {}, { pauseMs: 1 }), { id: "j" });
+  assert.deepEqual([recovers.calls, recovers.submitting], [3, null]);
+  await assert.rejects(submitJob(app(slow), "/r", {}, { pauseMs: 1, modelCheckSeconds: 0 }), /refused after 0 s \(HTTP 409\).*verification timed out/);
+  const refused = app({ status: 409, value: { detail: "changed on disk" } });
+  await assert.rejects(submitJob(refused, "/r", {}, { pauseMs: 1 }), /changed on disk/);
+  assert.equal(refused.calls, 1);
 });
 
 // ── measurements and the report ──────────────────────────────────────────────────────────────
@@ -136,6 +161,8 @@ test("model files: the image model at bf16 and the LoRA on a Mac, the video mode
   assert.ok(!mac.some((s) => s.repo === "MiniMaxAI/MiniMax-H3" && s.files.some((f) => f.startsWith("vae/"))), "a staged Mac has no H3 video encoder, so creation uses H3-Image's");
   const bare = await need("cuda");
   assert.ok(bare.length > mac.length);
+  assert.ok(bare.some((s) => s.files.includes("minimax_h3_ref2v_turbo_4step_v0.1_bf16.safetensors")), "the video case's turbo LoRA is fetched before the build");
+  assert.ok(!mac.some((s) => s.files.some((f) => f.includes("turbo"))));
   assert.deepEqual(await missingFiles(hub, mac), mac);
   await fill(hub, mac);
   assert.deepEqual(await missingFiles(hub, mac), []);
@@ -214,21 +241,31 @@ registerHooks({ load(url, context, next) { const r = next(url, context); return 
 }
 
 test("dry run: every CUDA case through the real command line, with the restart, the refusals and the replay", dryRun, async (t) => {
-  const s = await scene(t, { request: { cuda_uuid: UUID } });
+  const s = await scene(t, { request: { cuda_uuid: UUID }, fault: "slow-model-check" });
   const run = await s.start("campaign").done;
   const receipt = await s.evidence("receipt.json"), by = Object.fromEntries(receipt.cases.map((c) => [c.id, c]));
   assert.equal(run.code, 0, `${run.text}\n${JSON.stringify(receipt.cases.filter((c) => c.status !== "passed"), null, 1)}`);
   assert.deepEqual([receipt.status, receipt.verdict.complete, receipt.cases.length], ["passed", true, buildImagePlan("cuda").length]);
   // What each acceptance test rests on.
-  assert.ok(by["image.zero-strength"].compared.same_pixels && by["image.replay"].compared.same_pixels);
-  assert.equal(by["image.replay"].compared.same_file_bytes, false, "file bytes are reported, not required: the PNG carries its own job");
+  assert.ok(by["image.zero-strength"].compared[0].same_pixels && by["image.replay"].compared[0].same_pixels);
+  assert.equal(by["image.replay"].compared[0].same_file_bytes, false, "file bytes are reported, not required: the PNG carries its own job");
   assert.deepEqual([by["image.refmod-natives"].slots.total, by["image.refmod-frames"].slots.total, by["image.composition"].slots.total, by["image.zero-strength"].slots.total], [3, 2, 2, 0]);
   assert.equal(by["image.step-curve"].slots.step_mixes.length, 6);
   assert.deepEqual(by["image.refusals"].refused.map((r) => r.status), [400, 400, 409]);
   assert.equal(by["image.create-still"].made_without_h3_video_encoder, true);
   assert.equal(by["image.restart"].app_start, 2);
   assert.equal(by["image.replay"].request.refModIds[0].artifactSha256, by["image.create-still"].artifact_sha256);
-  assert.ok(by["image.refmod-lora"].submits.some((x) => x.status === 409), "the claim-convergence answer was retried");
+  assert.ok(by["image.lora"].submits.some((x) => x.status === 409), "the claim-convergence answer was retried");
+  assert.deepEqual(by["image.subject"].submits.map((x) => x.status), [409, 201], "a model-file check cut off by the API was asked for again");
+  assert.equal(by["image.refusals"].queued_by_refusals, 0);
+  // What the engine reported, per setting.
+  const packed = (id) => by[id].engine.slots.map((x) => (x.source === "image" ? `image ${x.index}` : `copy ${x.copy} frame ${x.frame} at ${x.strength}`));
+  assert.deepEqual(packed("image.refmod-natives"), ["image 0", "image 1", "copy 0 frame 0 at 1"]);
+  assert.deepEqual(packed("image.refmod-frames"), ["copy 0 frame 0 at 1", "copy 0 frame 1 at 1"]);
+  for (const id of ["image.composition", "image.replay"]) assert.deepEqual(packed(id), ["copy 0 frame 0 at 0.5", "copy 1 frame 0 at 0.5"]);
+  assert.deepEqual([packed("image.zero-strength"), packed("image.natives"), new Set(by["image.step-curve"].engine.step_mixes).size], [[], ["image 0", "image 1"], 6]);
+  assert.equal(by["image.refmod-lora"].engine.available, false, "Candle reports nothing with a LoRA");
+  assert.deepEqual(by["image.refmod-lora"].compared.map((x) => [x.with, x.minimum, x.mean_abs_delta > x.minimum]), [["image.refmod", 2, true], ["image.lora", 2, true]]);
   // Timings and memory for every render, and the derived charge beside them.
   for (const c of receipt.cases.filter((x) => ["render", "replay", "video"].includes(x.kind))) assert.ok(c.seconds >= 0 && c.measured.peak_memory_bytes > 0 && c.measured.admitted_peak_bytes > 0, c.id);
   const row = receipt.memory.find((r) => r.case === "image.refmod");
@@ -237,7 +274,7 @@ test("dry run: every CUDA case through the real command line, with the restart, 
   const files = await readdir(s.env.H3RM_EVIDENCE);
   assert.deepEqual(files.filter((f) => f.endsWith(".png")).sort(), [...receipt.cases.filter((c) => c.image).map((c) => c.image), "contact-sheet.png"].sort());
   assert.deepEqual(files.filter((f) => !f.endsWith(".png")).sort(), ["contact-sheet.html", "preflight.json", "receipt.json", "summary.json"]);
-  assert.equal(receipt.contact_sheet.order.length, 11);
+  assert.equal(receipt.contact_sheet.order.length, 13);
   assert.deepEqual(await evidenceViolations(s.env.H3RM_EVIDENCE, [s.root]), []);
   const summary = await s.evidence("summary.json");
   assert.equal(summary.by_acceptance_test.AT1["image.replay"], "passed");
@@ -247,19 +284,39 @@ test("dry run: every CUDA case through the real command line, with the restart, 
   assert.deepEqual((await s.evidence("receipt.json")).status, "passed");
 });
 
-test("dry run: a replay that differs, or a RefMod that never reaches the render, fails its case and the run", dryRun, async (t) => {
+test("dry run: a replay that differs fails its case and the run", dryRun, async (t) => {
   const s = await scene(t, { request: { cases: ["image.replay"] }, fault: "replay-differs" });
   assert.equal((await s.start("campaign").done).code, 1);
   const receipt = await s.evidence("receipt.json"), replay = receipt.cases.find((c) => c.id === "image.replay");
   assert.deepEqual([receipt.status, receipt.verdict.failed, receipt.verdict.complete], ["failed", ["image.replay"], false]);
   assert.match(replay.error, /the pixels differ from image.composition/);
   assert.ok(replay.image && replay.seconds >= 0, "the failed render is still reported");
-  const ignored = await scene(t, { request: { cases: ["image.composition"] }, fault: "refmod-ignored" });
-  assert.equal((await ignored.start("campaign").done).code, 1);
-  const cases = Object.fromEntries((await ignored.evidence("receipt.json")).cases.map((c) => [c.id, c]));
-  assert.match(cases["image.refmod"].error, /did not reach the render/);
-  assert.deepEqual([cases["image.composition"].status, cases["image.composition"].error], ["blocked", "needs image.refmod"]);
 });
+
+// A worker that loses one thing between the request and the engine. The named case must fail, and no case before it.
+const PACKED = /the reference slots the engine packed/;
+for (const [fault, id, error] of [
+  ["drops-refmod", "image.refmod", PACKED],
+  ["drops-refmod-beside-natives", "image.refmod-natives", PACKED],
+  ["drops-natives", "image.refmod-natives", PACKED],
+  ["drops-refmod-beside-lora", "image.refmod-lora", /the pixels equal image\.lora/],
+  ["drops-lora-beside-refmod", "image.refmod-lora", /the pixels equal image\.refmod/],
+  ["drops-lora", "image.lora", /the pixels equal image\.plain/],
+  ["drops-copies", "image.composition", PACKED],
+  ["drops-retention", "image.composition", PACKED],
+  ["drops-frames", "image.refmod-frames", PACKED],
+  ["drops-step-curve", "image.step-curve", /the engine's step mixes are 1, 1, 1, 1, 1, 1, not 1, 0\.9/],
+  ["no-report", "image.subject", /the engine gave no execution report/],
+  ["refusal-queues", "image.refusals", /queued 1 job\(s\): model_download/],
+]) {
+  test(`dry run: ${fault} fails ${id}`, dryRun, async (t) => {
+    const s = await scene(t, { request: { cases: [id] }, fault });
+    assert.equal((await s.start("campaign").done).code, 1);
+    const receipt = await s.evidence("receipt.json"), failed = receipt.cases.filter((c) => c.status === "failed");
+    assert.deepEqual([receipt.status, failed.map((c) => c.id)], ["failed", [id]]);
+    assert.match(failed[0].error, error);
+  });
+}
 
 test("dry run: a worker that dies is reported with its last lines, without runner paths", dryRun, async (t) => {
   const s = await scene(t, { request: { cases: ["image.plain"] }, fault: "crash:2" });

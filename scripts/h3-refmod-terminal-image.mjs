@@ -6,6 +6,7 @@
 //                                                         model files this runner lacks
 //   node scripts/h3-refmod-terminal-image.mjs models      download the missing model files and, when
 //                                                         a Mac's cache is a network share, copy them to local disk
+//                                                         (the phase fails when the disk has no room)
 //   node scripts/h3-refmod-terminal-image.mjs campaign    build the app and run the cases
 //   node scripts/h3-refmod-terminal-image.mjs stop        after a cancel: stop what is still running
 //                                                         and finish the report
@@ -37,6 +38,7 @@ import {
 } from "./h3-refmod-terminal.mjs";
 import { enterMacMetalExecution } from "./lib/apple-metal-execution-lock.mjs";
 import { fileSha256, sha256 } from "./lib/file-sha256.mjs";
+import { stripJsoncComments } from "./lib/jsonc.mjs";
 import { expandSelector, readCatalog, readPatternEvidence, routeDownloadRows, snapshotDir } from "./tier2-ab.mjs";
 
 const execFile = promisify(execFileCallback);
@@ -67,6 +69,11 @@ export const MLX_CAP_GIB = 80;
 const MLX_HEADROOM_GIB = 10;
 const MLX_WALL_SECONDS = 6 * 3600;
 const RENDER_SECONDS = 3600;
+// One submission can take the API's 300 s model-file check plus 180 s for the worker to prove a source
+// (portable_admission.rs). A check cut off at 300 s goes on in the background and keeps every file it
+// finished, so the same request is sent again, for at most this long.
+const SUBMIT_REQUEST_MS = 600_000;
+const MODEL_CHECK_SECONDS = 1800;
 // Mean difference (0..255, decoded at 64x36) a RefMod must make to the same request without it.
 const REFMOD_CONTRAST_MIN = 2;
 
@@ -83,7 +90,7 @@ export const EXISTING_EVIDENCE = Object.freeze({
   AT3: "Full strength and retention use the stored latent unchanged: shared gen-core fixtures in ordinary CI. The product half (zero strength equals text to image) is image.zero-strength.",
   AT4: "Slot expansion, RoPE, row classes, PAG prefix, admission counts and the 16-slot error on both backends: unit tests in ordinary CI. The product half (the refusal a user sees) is image.refusals.",
   AT5: "Existing text-to-image, edit and LoRA behaviour, CI and the merge order: the final pull requests.",
-  ENCODER: "A RefMod made with only MiniMax-H3-Image installed is byte-identical to one made with the H3 video encoder: runs 47226904190 (MLX) and 47226899847 (CUDA). create.json records which encoder this run used.",
+  ENCODER: "A RefMod made with only MiniMax-H3-Image installed is byte-identical to one made with the H3 video encoder: runs 47226904190 (CUDA) and 47226899847 (MLX). create.json records which encoder this run used.",
 });
 
 // ── the plan ─────────────────────────────────────────────────────────────────────────────────
@@ -96,8 +103,11 @@ const refMod = (of, strength = 1, options) => ({ id: cap(`${of}.refModId`), stre
 
 /**
  * The ordered cases. `needs` are the cases whose results one reads. A render states what it must
- * equal (`samePixelsAs`) or differ from (`differsFrom`), and how many reference slots it packs:
- * `slots` per native image and per RefMod latent frame, read from the RefMod the app created.
+ * equal (`samePixelsAs`) or differ from (`differsFrom`, one case or several; `contrastMin` applies to
+ * each). Every render is also held to the engine's own execution report: the reference slots it
+ * packed must be exactly the request's images, RefMod copies and latent frames, at its strength and
+ * step mixes. That proves each setting arrived without another render. Candle makes no report with a
+ * LoRA loaded, so the LoRA cases rest on pixels.
  */
 export function buildImagePlan(backend) {
   const STILL = "image.create-still", CLIP = "image.create-clip";
@@ -114,16 +124,21 @@ export function buildImagePlan(backend) {
       { refModIds: [refMod(STILL, 0)] }, { needs: [STILL, "image.plain"], samePixelsAs: "image.plain" }),
     render("image.refmod", ["AT1"], "a RefMod alone, with no reference image",
       { refModIds: [refMod(STILL)] }, { needs: [STILL, "image.plain"], differsFrom: "image.plain", contrastMin: REFMOD_CONTRAST_MIN }),
-    render("image.refmod-natives", ["AT1"], "a RefMod beside two ordered reference images, one slot each",
+    render("image.natives", ["AT1"], "the same two reference images without a RefMod",
+      { mode: "edit_image", prompt: PROMPTS.pictures, referenceAssetIds: [cap("asset.disc"), cap("asset.square")] }, { needs: ["image.setup"], jobType: "image_edit" }),
+    render("image.refmod-natives", ["AT1"], "a RefMod beside two reference images: the engine packed both images and then the RefMod, and the RefMod changes the picture",
       { mode: "edit_image", prompt: PROMPTS.pictures, referenceAssetIds: [cap("asset.disc"), cap("asset.square")], refModIds: [refMod(STILL)] },
-      { needs: [STILL, "image.refmod"], jobType: "image_edit", differsFrom: "image.refmod" }),
-    render("image.refmod-lora", ["AT1"], "a RefMod with a MiniMax-H3-Image LoRA; the same request without the LoRA is image.refmod",
-      { refModIds: [refMod(STILL)], loras: [{ id: cap("lora.id"), weight: 1 }] }, { needs: [STILL, "image.refmod"], differsFrom: "image.refmod" }),
-    render("image.refmod-frames", ["AT1", "AT2"], "a multi-frame RefMod takes one slot per latent frame",
-      { refModIds: [refMod(CLIP)] }, { needs: [CLIP, "image.plain"], differsFrom: "image.plain" }),
-    render("image.composition", ["AT1"], "copies and retention through the app: two copies take two slots",
+      { needs: [STILL, "image.natives"], jobType: "image_edit", differsFrom: "image.natives", contrastMin: REFMOD_CONTRAST_MIN }),
+    render("image.lora", ["AT1"], "the same MiniMax-H3-Image LoRA without a RefMod",
+      { loras: [{ id: cap("lora.id"), weight: 1 }] }, { needs: ["image.plain"], differsFrom: "image.plain", contrastMin: REFMOD_CONTRAST_MIN }),
+    render("image.refmod-lora", ["AT1"], "a RefMod with a LoRA: different from the RefMod alone and from the LoRA alone",
+      { refModIds: [refMod(STILL)], loras: [{ id: cap("lora.id"), weight: 1 }] },
+      { needs: [STILL, "image.refmod", "image.lora"], differsFrom: ["image.refmod", "image.lora"], contrastMin: REFMOD_CONTRAST_MIN }),
+    render("image.refmod-frames", ["AT1", "AT2"], "a multi-frame RefMod: the engine packed every latent frame, one slot each",
+      { refModIds: [refMod(CLIP)] }, { needs: [CLIP, "image.plain"], differsFrom: "image.plain", contrastMin: REFMOD_CONTRAST_MIN }),
+    render("image.composition", ["AT1"], "copies and retention through the app: the engine packed two copies, each at strength 0.5",
       { refModIds: [refMod(STILL, 1, { copies: 2 })], refModComposition: { retention: 0.5 } }, { needs: [STILL, "image.refmod"], differsFrom: "image.refmod" }),
-    render("image.step-curve", ["AT1"], "a denoising-step curve through the app: one mix per step, changing over the render",
+    render("image.step-curve", ["AT1"], "a denoising-step curve through the app: the engine used the previewed mix at each step, and it changes over the render",
       { refModIds: [refMod(STILL)], refModComposition: { stepCurve: { direction: "concept_at_end", shape: "linear", value: 1 } } },
       { needs: [STILL, "image.refmod"], differsFrom: "image.refmod", stepMixes: STEPS }),
     { id: "image.refusals", at: ["AT4"], kind: "refusals", needs: [STILL, CLIP], proves: "more than 16 slots, another image model and a changed file are refused by name and queue nothing" },
@@ -170,6 +185,44 @@ export function expectedSlots(request, framesOf) {
   return { native, perRefMod, total: native + perRefMod.reduce((a, b) => a + b, 0) };
 }
 
+/**
+ * The slots the engine must report, in packed order: each native image, then each contributing
+ * RefMod's copies and their latent frames at strength times retention (32-bit floats, as the engine
+ * computes them). `latentOf` gives a RefMod's `{t, h, w}`.
+ */
+export function expectedPackedSlots(request, latentOf) {
+  const slots = (request.referenceAssetIds ?? []).map((_, index) => ({ source: "image", index }));
+  const retention = Math.fround(request.refModComposition?.retention ?? 1);
+  for (const [index, entry] of (request.refModIds ?? []).filter((e) => e.strength !== 0).entries()) {
+    const { t, h, w } = latentOf(entry.id), strength = Math.fround(Math.fround(entry.strength) * retention);
+    for (let copy = 0; copy < (entry.options?.copies ?? 1); copy += 1) for (let frame = 0; frame < t; frame += 1) slots.push({ source: "refmod", index, copy, frame, latent: [h, w], strength });
+  }
+  return slots;
+}
+
+const findKey = (value, key) => {
+  if (!value || typeof value !== "object") return undefined;
+  if (!Array.isArray(value) && key in value) return value[key];
+  for (const child of Object.values(value)) { const found = findKey(child, key); if (found !== undefined) return found; }
+  return undefined;
+};
+const fromBits = (bits) => new Float32Array(new Uint32Array([bits]).buffer)[0];
+
+/**
+ * The reference slots and step mixes in a job's execution receipt, which the engine writes from the
+ * request it received. MLX and Candle nest the same fact differently. Null when the engine gave no
+ * report; no slots when it reported a render without references.
+ */
+export function engineSlots(receipt) {
+  const policy = findKey(receipt, "quality_policy");
+  if (policy === undefined) return null;
+  const fact = findKey(policy, "h3_image_reference_slots");
+  return {
+    slots: (findKey(fact, "slots") ?? []).map(({ strength_bits: bits, ...slot }) => (bits === undefined ? slot : { ...slot, strength: fromBits(bits) })),
+    step_mixes: (findKey(fact, "step_mix_bits") ?? []).map(fromBits),
+  };
+}
+
 export function readInputs(env, platform = process.platform) {
   const backend = env.H3RM_BACKEND;
   const dispatch = { sceneworksSha: env.H3RM_SCENEWORKS_SHA, inferenceSha: env.H3RM_INFERENCE_SHA, backend, expectedRunner: env.H3RM_EXPECTED_RUNNER, runnerName: env.RUNNER_NAME };
@@ -203,6 +256,9 @@ export async function requiredSnapshots({ backend, selected, hub, root = ROOT, p
     let tier = "q4";
     for (const candidate of ["q4", "q8", "bf16"]) if (!(await missingFiles(hub, merge(rowsOf(REFERENCE_MODEL, candidate)))).length) { tier = candidate; break; }
     rows.push(...rowsOf(REFERENCE_MODEL, tier));
+    const { loras } = JSON.parse(stripJsoncComments(await readFile(path.join(root, "config", "manifests", "builtin.loras.jsonc"), "utf8")));
+    const { repo, revision, file } = loras.find((l) => l.id === TURBO.id).source;
+    rows.push({ repo, revision, files: [file] });
   }
   return merge(rows);
 }
@@ -233,8 +289,9 @@ function runTool(command, args, { env = process.env, capture = false, spawnImpl 
 /**
  * Fetch the files this runner's Hugging Face cache lacks, then make them local. The Mac's cache can be
  * a network share, where every render would read ~125 GB again, so inference's
- * stage_snapshots_locally.py copies them to H3RM_STAGE, hash-checked and only with room to spare. It
- * copies only what the image suite reads, so a staged Mac holds no H3 video encoder and creates its
+ * stage_snapshots_locally.py copies them to H3RM_STAGE, hash-checked. Without room for them plus 50 GB
+ * the script fails, and so does this phase: it never falls back to rendering from the share. It copies
+ * only what the image suite reads, so a staged Mac holds no H3 video encoder and creates its
  * RefMods with H3-Image's own.
  */
 export async function models(env, { run = runTool } = {}) {
@@ -303,7 +360,7 @@ const recordProcess = (work, pid, match) => appendFileSync(processLog(work), `${
 
 export class ImageApp extends OwnedApp {
   constructor({ freeMemoryGib = freeMacMemoryGib, ...options }) {
-    super(options);
+    super({ submitTimeoutMs: SUBMIT_REQUEST_MS, ...options });
     this.freeMemoryGib = freeMemoryGib;
     const spawnPlain = this.spawnImpl;
     // Every child is recorded, so `stop` can find what a cancelled job left running.
@@ -578,7 +635,7 @@ export async function campaign(env, { App = ImageApp } = {}) {
   const progress = (text) => { doing = text; since = Date.now(); console.log(`${new Date().toISOString()} ${text}`); };
   const ticker = setInterval(async () => {
     const job = app.currentJob ? (await app.call("GET", `/api/v1/jobs/${encodeURIComponent(app.currentJob)}`)).value : null;
-    console.log(`${new Date().toISOString()} ${doing}: ${Math.round((Date.now() - since) / 1000)} s${job?.status ? `, job ${job.status}, ${stripPaths(String(job.message ?? ""), secrets)}` : ""}`);
+    console.log(`${new Date().toISOString()} ${doing}: ${Math.round((Date.now() - since) / 1000)} s${job?.status ? `, job ${job.status}, ${stripPaths(String(job.message ?? ""), secrets)}` : app.submitting ? `, ${app.submitting}` : ""}`);
   }, 60_000);
   ticker.unref();
   try {
@@ -631,16 +688,49 @@ async function writeFailureLogs(work, evidence, secrets) {
   if (parts.length) await writeFile(path.join(evidence, "failure-logs.txt"), parts.join("\n"));
 }
 
-async function submitImage(app, body) {
-  // A worker advertises a newly imported LoRA on its next heartbeat; until then the API answers 409.
-  for (let attempt = 0; ; attempt += 1) {
-    const response = await app.call("POST", "/api/v1/image/jobs", body);
-    if (response.status >= 200 && response.status < 300) return response.value;
-    if (response.status !== 409 || attempt === 30 || !JSON.stringify(response.value).includes("no eligible worker advertises")) {
-      throw new Error(`the image request was refused (HTTP ${response.status}): ${JSON.stringify(response.value).slice(0, 2000)}`);
+/**
+ * Queue a render. Two refusals pass with time, and only those are tried again: the API's check of the
+ * model files reached its 300 s limit (a first render of ~135 GB on a slow disk; the check goes on and
+ * resumes), or the worker has not yet advertised a newly imported LoRA.
+ */
+export async function submitJob(app, route, body, { modelCheckSeconds = MODEL_CHECK_SECONDS, pauseMs = 2000 } = {}) {
+  const started = Date.now();
+  let unadvertised = 0;
+  app.submitting = "waiting for the API, which checks the model files before it queues a job";
+  try {
+    for (;;) {
+      app.assertRunning();
+      const response = await app.call("POST", route, body);
+      if (response.status >= 200 && response.status < 300) return response.value;
+      const answer = JSON.stringify(response.value), seconds = Math.round((Date.now() - started) / 1000);
+      const checking = response.status === 409 && answer.includes("Model-file verification timed out");
+      const again = checking ? seconds < modelCheckSeconds : response.status === 409 && answer.includes("no eligible worker advertises") && (unadvertised += 1) <= 30;
+      if (!again) throw new Error(`the request was refused after ${seconds} s (HTTP ${response.status}): ${answer.slice(0, 2000)}`);
+      if (checking) console.log(`${new Date().toISOString()} the API is still checking the model files after ${seconds} s; asking again, for at most ${modelCheckSeconds} s`);
+      await new Promise((resolve) => setTimeout(resolve, pauseMs));
     }
-    await new Promise((resolve) => setTimeout(resolve, 2000));
+  } finally { app.submitting = null; }
+}
+
+/** What the engine says it packed, held to the request. `stepMixes` are the preview's, or null. */
+async function checkEngineSlots(app, jobId, body, latentOf, stepMixes) {
+  let response;
+  // The API serves the receipt once it has finished filing the job's outputs.
+  for (let i = 0; i < 20; i += 1) {
+    if (i) await new Promise((resolve) => setTimeout(resolve, 500));
+    response = await app.call("GET", `/api/v1/jobs/${encodeURIComponent(jobId)}/execution-receipt`);
+    if (response.status !== 409) break;
   }
+  const reported = response.status === 200 ? engineSlots(response.value) : null;
+  if (!reported) {
+    assert.ok(body.loras?.length, `the engine gave no execution report (HTTP ${response.status}), so nothing shows which references it used`);
+    return { available: false };
+  }
+  const want = expectedPackedSlots(body, latentOf);
+  assert.deepEqual(reported.slots, want, "the reference slots the engine packed, against the request");
+  const mixes = want.length ? stepMixes ?? Array(STEPS).fill(1) : [];
+  assert.ok(reported.step_mixes.length === mixes.length && mixes.every((m, i) => Math.abs(m - reported.step_mixes[i]) < 1e-4), `the engine's step mixes are ${reported.step_mixes.join(", ") || "none"}, not ${mixes.join(", ") || "none"}`);
+  return { available: true, ...reported };
 }
 
 export async function runImageCase(c, { app, captures, work, evidence, record, backend }) {
@@ -651,7 +741,7 @@ export async function runImageCase(c, { app, captures, work, evidence, record, b
   async function renderImage(body, jobType) {
     const logFile = app.workerLog, logStart = logFile ? (await stat(logFile).catch(() => ({ size: 0 }))).size : 0;
     const started = Date.now();
-    const job = await submitImage(app, body);
+    const job = await submitJob(app, "/api/v1/image/jobs", body);
     assert.equal(job.type, jobType, "the job type");
     const done = await app.waitJob(job.id);
     record.seconds = Number(((Date.now() - started) / 1000).toFixed(1));
@@ -668,16 +758,22 @@ export async function runImageCase(c, { app, captures, work, evidence, record, b
     const sidecar = JSON.parse(await readFile(sidecarOf(output.file), "utf8"));
     record.history_record = historyRefMods(sidecar);
     assertHistory(sidecar, body, (id) => entryOf(id)?.artifact_sha256);
+    record.engine = await checkEngineSlots(app, done.id, body, (id) => entryOf(id).latent, record.slots?.step_mixes);
+    record.compared = [];
+    const compare = async (id, facts) => {
+      const other = captures[id];
+      const row = { with: id, same_pixels: other.pixels === record.output.pixels_sha256, same_file_bytes: other.sha256 === output.sha256, mean_abs_delta: await clipDelta(output.file, other.file), ...facts };
+      record.compared.push(row);
+      return row;
+    };
     if (c.samePixelsAs) {
-      const other = captures[c.samePixelsAs];
-      record.compared = { with: c.samePixelsAs, same_pixels: other.pixels === record.output.pixels_sha256, same_file_bytes: other.sha256 === output.sha256, mean_abs_delta: await clipDelta(output.file, other.file) };
-      assert.ok(record.compared.same_pixels, `the pixels differ from ${c.samePixelsAs} (mean difference ${record.compared.mean_abs_delta.toFixed(4)} of 255)`);
+      const row = await compare(c.samePixelsAs);
+      assert.ok(row.same_pixels, `the pixels differ from ${row.with} (mean difference ${row.mean_abs_delta.toFixed(4)} of 255)`);
     }
-    if (c.differsFrom) {
-      const other = captures[c.differsFrom];
-      record.compared = { with: c.differsFrom, same_pixels: other.pixels === record.output.pixels_sha256, mean_abs_delta: await clipDelta(output.file, other.file), minimum: c.contrastMin ?? null };
-      assert.ok(!record.compared.same_pixels, `the pixels equal ${c.differsFrom}: what this case adds did not reach the render`);
-      if (c.contrastMin) assert.ok(record.compared.mean_abs_delta > c.contrastMin, `it moved only ${record.compared.mean_abs_delta.toFixed(3)} from ${c.differsFrom} (needs more than ${c.contrastMin})`);
+    for (const id of [c.differsFrom ?? []].flat()) {
+      const row = await compare(id, { minimum: c.contrastMin ?? null });
+      assert.ok(!row.same_pixels, `the pixels equal ${id}: what this case adds did not reach the render`);
+      if (c.contrastMin) assert.ok(row.mean_abs_delta > c.contrastMin, `it moved only ${row.mean_abs_delta.toFixed(3)} from ${id} (needs more than ${c.contrastMin})`);
     }
   }
 
@@ -734,7 +830,7 @@ export async function runImageCase(c, { app, captures, work, evidence, record, b
       const body = resolveCaptures(c.request, captures);
       const logFile = app.workerLog, logStart = logFile ? (await stat(logFile).catch(() => ({ size: 0 }))).size : 0;
       const started = Date.now();
-      const done = await app.waitJob((await app.must("POST", "/api/v1/video/jobs", body)).id);
+      const done = await app.waitJob((await submitJob(app, "/api/v1/video/jobs", body)).id);
       record.seconds = Number(((Date.now() - started) / 1000).toFixed(1));
       const output = await outputOf(app, done, captures);
       record.output = { file_sha256: output.sha256, bytes: output.bytes, frames: await clipFrames(output.file) };
@@ -783,8 +879,7 @@ export async function runImageCase(c, { app, captures, work, evidence, record, b
   }
 
   async function refusals() {
-    const jobs = async () => new Set((await app.must("GET", "/api/v1/jobs")).map((j) => j.id));
-    const before = await jobs();
+    const before = new Set((await app.must("GET", "/api/v1/jobs")).map((j) => j.id));
     const still = captures["image.create-still"], clip = captures["image.create-clip"];
     record.refused = [];
     const refuse = async (what, body, needles) => {
@@ -808,9 +903,10 @@ export async function runImageCase(c, { app, captures, work, evidence, record, b
     bytes[bytes.length - 2] ^= 1;
     await writeFile(file, bytes);
     await refuse("a RefMod whose file changed", body({ refModIds: [{ id, strength: 1 }] }), ["changed"]);
-    const added = [...(await jobs())].filter((j) => !before.has(j));
-    for (const j of added) assert.notEqual((await app.must("GET", `/api/v1/jobs/${j}`)).payload?.model, IMAGE_MODEL, "a refused request queued a render");
-    record.queued_by_refusals = 0;
+    // Importing a local RefMod file queues nothing, so any new job came from a refused request.
+    const added = (await app.must("GET", "/api/v1/jobs")).filter((j) => !before.has(j.id));
+    record.queued_by_refusals = added.length;
+    assert.equal(added.length, 0, `the refused requests queued ${added.length} job(s): ${added.map((j) => j.type).join(", ")}`);
   }
 }
 
