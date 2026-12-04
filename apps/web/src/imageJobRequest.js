@@ -280,6 +280,7 @@ export function buildImageJobRequest(state) {
     loras: mossEdit ? [] : loras,
     // SW-7367: the saved RefMods, only on a model that takes them (the caller sends none otherwise).
     ...(state.refModIds?.length ? { refModIds: state.refModIds } : {}),
+    ...(state.refModComposition ? { refModComposition: state.refModComposition } : {}),
     ...(upscaleEnabled
       ? {
           upscale: upscaleEngineIsRestoration(upscaleEngine)

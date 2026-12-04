@@ -231,7 +231,7 @@ pub(crate) async fn inspect_workflow(
 
     match read {
         Ok(Some(share)) => {
-            let catalogs = inspect_catalogs(&state, project_id.as_deref())
+            let catalogs = inspect_catalogs(&state, project_id.as_deref(), &share)
                 .await
                 .map_err(|error| coded(error, INSPECT_CODE_CATALOG_FAILED))?;
             let resolution = build_resolution_report(&share, &catalogs);
@@ -328,7 +328,7 @@ pub(crate) async fn get_asset_workflow(
             })
             .await
             .map_err(|e| ApiError::internal(e.to_string()))??;
-            let catalogs = inspect_catalogs(&state, Some(&project_id)).await?;
+            let catalogs = inspect_catalogs(&state, Some(&project_id), &share).await?;
             return Ok(Json(WorkflowInspectResponse {
                 status: INSPECT_STATUS_WORKFLOW,
                 workflow: Some(share.clone()),
@@ -408,7 +408,7 @@ pub(crate) async fn get_asset_workflow(
             code: Some(ASSET_WORKFLOW_CODE_UNREADABLE),
         });
     }
-    let catalogs = inspect_catalogs(&state, Some(&project_id))
+    let catalogs = inspect_catalogs(&state, Some(&project_id), &share)
         .await
         .map_err(|error| coded(error, INSPECT_CODE_CATALOG_FAILED))?;
     let resolution = build_resolution_report(&share, &catalogs);
@@ -614,7 +614,7 @@ fn inspect_error(error: &WorkflowChunkError) -> ApiError {
 
 /// Build the injected catalog lookup from this install's real catalogs.
 ///
-/// Every read here is one the existing endpoints already do, and all four are read-only:
+/// Every read here is one the existing endpoints already do, and all of them are read-only:
 /// `model_catalog` is the shared install-state snapshot behind `GET /models`, `lora_catalog` is the
 /// builtin → global → external → project merge, `styles_catalog` reads `builtin.styles.jsonc`, and
 /// `recipe_preset_catalog_with` is the three-scope preset merge.
@@ -626,6 +626,7 @@ fn inspect_error(error: &WorkflowChunkError) -> ApiError {
 async fn inspect_catalogs(
     state: &AppState,
     project_id: Option<&str>,
+    share: &WorkflowShare,
 ) -> Result<StaticCatalogs, ApiError> {
     let snapshot = crate::generation::JobCatalogSnapshot::default();
     let models = snapshot.models(state).await?;
@@ -634,6 +635,12 @@ async fn inspect_catalogs(
     let presets =
         crate::recipe_presets::recipe_preset_catalog_with(state, project_id, Some(&snapshot))
             .await?;
+    // Reading the RefMod catalog digests every saved file, so only a recipe that used one asks.
+    let ref_mods = if share.ref_mods.is_empty() {
+        Vec::new()
+    } else {
+        crate::refmods::refmod_catalog(state, project_id).await?
+    };
     Ok(StaticCatalogs {
         // `filter_map`, not `map`: a row with no usable `id` is DROPPED rather than reduced to a
         // matchable `id: ""`. A manifest may omit `id` entirely (`load_manifest_entries` validates
@@ -648,6 +655,20 @@ async fn inspect_catalogs(
         loras: loras.iter().filter_map(lora_catalog_entry).collect(),
         styles: style_catalog_entries(&styles),
         recipe_presets: presets.iter().filter_map(named_entry).collect(),
+        ref_mods: ref_mods.iter().filter_map(ref_mod_catalog_entry).collect(),
+    })
+}
+
+/// One RefMod catalog row. `artifactSha256` is the cataloged digest and `installState` says the
+/// file on disk still has it.
+fn ref_mod_catalog_entry(entry: &Value) -> Option<CatalogEntry> {
+    Some(CatalogEntry {
+        id: entry_str(entry, "id")?,
+        name: entry_str(entry, "name"),
+        repo: None,
+        hash: entry_str(entry, "artifactSha256"),
+        installed: is_installed(entry),
+        install: None,
     })
 }
 

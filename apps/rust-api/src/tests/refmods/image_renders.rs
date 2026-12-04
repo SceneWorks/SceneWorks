@@ -39,9 +39,9 @@ async fn a_ref_mod_alone_is_a_text_to_image_request_pinned_and_typed_like_video(
         job["payload"]["refModIds"],
         json!([
             {"id": still, "strength": 0.6,
-             "artifactSha256": sceneworks_core::hashing::sha256_bytes(b"RMOD-still")},
+             "artifactSha256": sceneworks_core::hashing::sha256_bytes(b"RMOD-still"), "name": "Ada"},
             {"id": video, "strength": 1.0, "options": {"axis": {"axis": "look", "side": "b"}},
-             "artifactSha256": sceneworks_core::hashing::sha256_bytes(b"RMOD-13f")},
+             "artifactSha256": sceneworks_core::hashing::sha256_bytes(b"RMOD-13f"), "name": "Shaped"},
         ])
     );
     assert_eq!(job["payload"]["refModComposition"], composition);
@@ -136,14 +136,19 @@ async fn invalid_ref_mods_are_refused_before_an_image_job_is_queued() {
     for (body, needle) in [
         (
             json!({"refModIds": [{"id": "refmod_unknown"}]}),
-            "was not found",
+            "RefMod 'refmod_unknown' was not found",
+        ),
+        // A replay of a deleted RefMod names it by the name the request recorded.
+        (
+            json!({"refModIds": [{"id": "refmod_unknown", "name": "Blue coat"}]}),
+            "RefMod “Blue coat” (refmod_unknown) was not found",
         ),
         (json!({"refModIds": [{"id": bad}]}), "failed validation"),
         (json!({"refModIds": [{"id": gone}]}), "missing"),
         (json!({"refModIds": [{"id": changed}]}), "changed"),
         (
             json!({"refModIds": [{"id": good, "artifactSha256": "ab".repeat(32)}]}),
-            "changed since this request was saved",
+            ") changed since this request was saved",
         ),
         (
             json!({"refModIds": [{"id": good, "strength": 1.5}]}),
@@ -191,6 +196,72 @@ async fn invalid_ref_mods_are_refused_before_an_image_job_is_queued() {
     let (status, error) = submit_image(&fixture, json!({"refModIds": [{"id": good}]})).await;
     assert_eq!(status, StatusCode::SERVICE_UNAVAILABLE, "{error}");
     assert_eq!(error["code"], "refmod_engine_unavailable");
+}
+
+/// SW-7369: the workflow an image carries finds its RefMods on the install that opens it by file
+/// digest alone, and says so when one is not there.
+#[tokio::test]
+async fn a_shared_image_workflow_finds_its_ref_mods_by_file_digest() {
+    let (fixture, still, _) = image_fixture().await;
+    let composition = json!({"retention": 0.5});
+    let (status, job) = submit_image(
+        &fixture,
+        json!({"refModIds": [{"id": still, "strength": 0.6, "options": {"copies": 2}}],
+               "refModComposition": composition}),
+    )
+    .await;
+    assert_eq!(status, StatusCode::CREATED, "{job}");
+    let share = sceneworks_core::workflow_share::build_workflow_share_from(
+        &sceneworks_core::workflow_share::WorkflowAssetFacts {
+            mode: "text_to_image".to_owned(),
+            model: "minimax_h3_image".to_owned(),
+            prompt: "rain".to_owned(),
+            negative_prompt: String::new(),
+            seed: 7,
+            width: Some(1024),
+            height: Some(768),
+        },
+        job["payload"].as_object().unwrap(),
+    );
+    let scratch = tempfile::tempdir().unwrap();
+    let png = crate::tests::workflows::sceneworks_png(&scratch, Some(&share));
+    for private in [still.as_str(), "Ada"] {
+        assert!(
+            !png.windows(private.len())
+                .any(|window| window == private.as_bytes()),
+            "{private} is in the file"
+        );
+    }
+    let project = fixture.project_id.clone();
+    let open = || async {
+        crate::tests::workflows::inspect(
+            fixture.app.clone(),
+            "shared.png",
+            &png,
+            &[("projectId", project.as_str())],
+        )
+        .await
+    };
+    let (status, body) = open().await;
+    assert_eq!(status, StatusCode::OK, "{body}");
+    let found = &body["resolution"]["refMods"][0];
+    assert_eq!(
+        (&found["state"], &found["catalogId"], &found["name"]),
+        (&json!("resolved"), &json!(still), &json!("Ada")),
+        "{body}"
+    );
+    assert_eq!(found["strength"], 0.6);
+    assert_eq!(found["options"], json!({"copies": 2}));
+    assert_eq!(body["workflow"]["refModComposition"], composition);
+    assert_eq!(body["resolution"]["inputImagesRequired"], 0);
+
+    // The same id with another file is not the RefMod the image used.
+    publish(&fixture, &still, b"RMOD-recreated");
+    let (_, body) = open().await;
+    let missing = &body["resolution"]["refMods"][0];
+    assert_eq!(missing["state"], "missing", "{body}");
+    assert_eq!(missing.get("catalogId"), None);
+    assert_eq!(body["resolution"]["runnable"], false);
 }
 
 #[tokio::test]

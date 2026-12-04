@@ -1300,7 +1300,7 @@ async fn video_submission_carries_ref_mods_and_rejects_unknown_or_invalid_ones()
     let good_sha = sceneworks_core::hashing::sha256_bytes(b"RMOD-latent");
     assert_eq!(
         job["payload"]["refModIds"],
-        json!([{"id": good, "strength": 0.6, "artifactSha256": good_sha}])
+        json!([{"id": good, "strength": 0.6, "artifactSha256": good_sha, "name": "Ada"}])
     );
     let stored = fixture
         .state
@@ -2023,7 +2023,7 @@ async fn video_submission_pins_artifacts_and_resolves_the_composition() {
     assert_eq!(status, StatusCode::CREATED, "{job}");
     assert_eq!(
         job["payload"]["refModIds"],
-        json!([{"id": good, "strength": 0.6, "artifactSha256": sha,
+        json!([{"id": good, "strength": 0.6, "artifactSha256": sha, "name": "Ada",
                 "options": {"copies": 2, "axis": {"axis": "mood", "side": "a"}}}])
     );
     assert_eq!(job["payload"]["refModComposition"], composition);
@@ -2243,9 +2243,13 @@ async fn compose_prices_keyframes_and_the_continuation_guide() {
 fn artifact_pins_are_stamped_by_id() {
     let selections: Vec<sceneworks_core::refmod::RefModSelection> =
         serde_json::from_value(json!([{"id": "refmod_b"}, {"id": "refmod_a"}])).unwrap();
-    let pins = vec!["b".repeat(64), "a".repeat(64)];
+    let pin = |digit: &str, name: Option<&str>| crate::refmods::RefModPin {
+        artifact_sha256: digit.repeat(64),
+        name: name.map(str::to_owned),
+    };
+    let pins = vec![pin("b", None), pin("a", Some("Ada"))];
     let mut payload =
-        json!({"refModIds": [{"id": "refmod_a"}, {"id": "refmod_b", "strength": 0.5}]})
+        json!({"refModIds": [{"id": "refmod_a"}, {"id": "refmod_b", "strength": 0.5, "name": "stale label"}]})
             .as_object()
             .cloned()
             .unwrap();
@@ -2258,6 +2262,9 @@ fn artifact_pins_are_stamped_by_id() {
         payload["refModIds"][1]["artifactSha256"],
         json!("b".repeat(64))
     );
+    // The recorded name is the catalog's, never the caller's.
+    assert_eq!(payload["refModIds"][0]["name"], "Ada");
+    assert_eq!(payload["refModIds"][1].get("name"), None);
     let mut extra = json!({"refModIds": [{"id": "refmod_a"}, {"id": "refmod_b"}, "junk"]})
         .as_object()
         .cloned()

@@ -253,6 +253,11 @@ export function workflowReplayValidation({
       );
     }
   }
+  for (const refMod of report.refMods ?? []) {
+    if (refMod.state !== "resolved") {
+      issues.push(issue.advisory("refMod", `${refMod.detail} The image will differ from the one you were sent.`));
+    }
+  }
   for (const style of report.styles ?? []) {
     if (style.state !== "resolved") {
       issues.push(issue.advisory("style", style.detail));

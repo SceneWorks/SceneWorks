@@ -1288,3 +1288,28 @@ describe("Low Res Start share versioning and portable import revalidation (SW-69
     });
   });
 });
+
+describe("shared RefMods (SW-7369)", () => {
+  const sha = (digit) => digit.repeat(64);
+  const refMods = [
+    { artifactSha256: sha("a"), strength: 0.4, options: { copies: 2 }, state: "resolved", catalogId: "refmod_here", name: "Here", detail: "ok" },
+    { artifactSha256: sha("b"), strength: 1, state: "missing", detail: "RefMod 2 of 2 (file bbbbbbbbbbbb…) is not saved on this install." },
+  ];
+  const refModComposition = { retention: 0.5 };
+
+  it.each(["image", "video"])("restores the %s recipe's matched RefMods, pinned to the shared file, and names the missing one", (kind) => {
+    const source = share({ sceneworksWorkflow: kind, model: "minimax_h3_image", refModComposition });
+    const recipe = recipeFromWorkflowShare(source, report({ refMods }));
+    expect(recipe.normalizedSettings).toMatchObject({
+      refModIds: [{ id: "refmod_here", strength: 0.4, options: { copies: 2 }, artifactSha256: sha("a"), name: "Here" }],
+      refModComposition,
+    });
+    expect(workflowUnresolved(report({ refMods }))).toEqual([{ kind: "refMod", state: "missing", detail: refMods[1].detail }]);
+  });
+
+  it("restores none for a workflow without RefMods", () => {
+    const { normalizedSettings } = recipeFromWorkflowShare(share(), report());
+    expect(normalizedSettings).not.toHaveProperty("refModIds");
+    expect(normalizedSettings).not.toHaveProperty("refModComposition");
+  });
+});

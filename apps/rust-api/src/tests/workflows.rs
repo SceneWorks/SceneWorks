@@ -73,7 +73,10 @@ fn video_envelope(model: &str, prompt: &str) -> Value {
 
 /// PNG bytes carrying `share` in a `sceneworks:workflow` iTXt chunk (or none at all), written
 /// through the ONE writer (sc-15947) rather than a hand-rolled chunk.
-fn sceneworks_png(temp_dir: &tempfile::TempDir, share: Option<&WorkflowShare>) -> Vec<u8> {
+pub(super) fn sceneworks_png(
+    temp_dir: &tempfile::TempDir,
+    share: Option<&WorkflowShare>,
+) -> Vec<u8> {
     let path = temp_dir
         .path()
         .join(format!("fixture-{}.png", uuid::Uuid::new_v4().simple()));
@@ -83,7 +86,7 @@ fn sceneworks_png(temp_dir: &tempfile::TempDir, share: Option<&WorkflowShare>) -
 }
 
 /// POST a multipart body to the inspect route with the given `file` bytes and optional fields.
-async fn inspect(
+pub(super) async fn inspect(
     app: axum::Router,
     filename: &str,
     bytes: &[u8],

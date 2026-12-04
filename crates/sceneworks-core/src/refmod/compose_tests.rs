@@ -427,6 +427,7 @@ fn the_ref_mod_token_ceiling_is_the_engines_and_its_refusal_is_actionable() {
         strength: 1.0,
         options: Some(json!({"copies": 7}).as_object().unwrap().clone()),
         artifact_sha256: None,
+        name: None,
     }];
     let geometry = RefModGeometry {
         frames: 16,

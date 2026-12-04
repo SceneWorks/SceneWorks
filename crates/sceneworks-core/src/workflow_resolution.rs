@@ -57,6 +57,12 @@
 //! - **No local row claims the repo** (or the envelope carries no repo). Nothing has been narrowed,
 //!   so the name is the only key there is and it runs over the whole catalog.
 //!
+//! # RefMods match by file digest only
+//!
+//! A RefMod's id and name are local to the sender's install and never travel, and two RefMods made
+//! with the same settings are still different latents. So a shared RefMod resolves to an installed
+//! catalog entry whose file has exactly the recorded SHA-256, or to nothing.
+//!
 //! # "In the catalog" and "on disk" are different answers
 //!
 //! A cache-only resolver never auto-downloads, so a model the catalog knows perfectly well can
@@ -77,9 +83,10 @@ use serde::{Deserialize, Serialize};
 
 use crate::image_request::DEFAULT_STYLE_PRESET;
 use crate::workflow_share::{
-    WorkflowInput, WorkflowLora, WorkflowShare, INPUT_KIND_CONTROL, INPUT_KIND_MASK,
-    INPUT_KIND_REFERENCE, INPUT_KIND_SOURCE, OMITTED_INPUTS, OMITTED_LORAS, OMITTED_PHASES,
-    OMITTED_PHASE_LORAS, OMITTED_POSES, OMITTED_REF_MODS, OMITTED_REF_MOD_COMPOSITION,
+    WorkflowInput, WorkflowLora, WorkflowRefMod, WorkflowShare, INPUT_KIND_CONTROL,
+    INPUT_KIND_MASK, INPUT_KIND_REFERENCE, INPUT_KIND_REF_MOD, INPUT_KIND_SOURCE, OMITTED_INPUTS,
+    OMITTED_LORAS, OMITTED_PHASES, OMITTED_PHASE_LORAS, OMITTED_POSES, OMITTED_REF_MODS,
+    OMITTED_REF_MOD_COMPOSITION,
 };
 
 // ---------------------------------------------------------------------------
@@ -269,6 +276,12 @@ pub trait WorkflowCatalogs {
     /// resolves; zero hits, or a name two of the tied rows share, stays unresolved and is named.
     fn lora_by_name_in_repo(&self, name: &str, repo: &str) -> Option<CatalogEntry>;
 
+    /// The installed RefMods whose file has this exact SHA-256. Several may: the same file can be
+    /// saved more than once, and those rows are interchangeable.
+    fn ref_mods_by_hash(&self, _hash: &str) -> Vec<CatalogEntry> {
+        Vec::new()
+    }
+
     /// The Style catalog row for a `styleId` — a group id or a sub-style id, one flat id-space.
     fn style(&self, id: &str) -> Option<CatalogEntry>;
 
@@ -289,6 +302,7 @@ pub struct StaticCatalogs {
     pub loras: Vec<CatalogEntry>,
     pub styles: Vec<CatalogEntry>,
     pub recipe_presets: Vec<CatalogEntry>,
+    pub ref_mods: Vec<CatalogEntry>,
 }
 
 /// The outcome of one matching pass over a catalog.
@@ -469,6 +483,20 @@ impl WorkflowCatalogs for StaticCatalogs {
         })
     }
 
+    fn ref_mods_by_hash(&self, hash: &str) -> Vec<CatalogEntry> {
+        self.ref_mods
+            .iter()
+            .filter(|entry| {
+                entry.installed
+                    && entry
+                        .hash
+                        .as_deref()
+                        .is_some_and(|candidate| candidate.eq_ignore_ascii_case(hash))
+            })
+            .cloned()
+            .collect()
+    }
+
     fn style(&self, id: &str) -> Option<CatalogEntry> {
         find_by_id(&self.styles, id)
     }
@@ -560,6 +588,27 @@ pub struct LoraRequirement {
     pub detail: String,
 }
 
+/// One RefMod the recipe composed, classified (SW-7369): [`RequirementState::Resolved`] or
+/// [`RequirementState::Missing`], since a RefMod cannot be downloaded. Never dropped.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct RefModRequirement {
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub artifact_sha256: Option<String>,
+    /// `None` when the file recorded only that a RefMod was used.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub strength: Option<f64>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub options: Option<serde_json::Value>,
+    pub state: RequirementState,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub catalog_id: Option<String>,
+    /// This install's own name for the match; the sender's never travels.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub name: Option<String>,
+    pub detail: String,
+}
+
 /// Which style axis a [`StyleRequirement`] came from.
 ///
 /// Two fields, two catalogs, and they are not interchangeable: `styleId` is the live Style-catalog
@@ -636,13 +685,16 @@ pub struct ResolutionReport {
     /// The style axes the envelope carried, live axis (`styleId`) first. Empty when it carried
     /// neither, or only the inert `stylePreset` default (see [`INERT_STYLE_PRESETS`]).
     pub styles: Vec<StyleRequirement>,
-    /// The input images the user must supply, by shape.
+    /// Every RefMod the recipe composed, in request order. Unresolvable entries are listed.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub ref_mods: Vec<RefModRequirement>,
+    /// The input images the user must supply, by shape. RefMods are in [`ref_mods`](Self::ref_mods).
     pub inputs: Vec<InputRequirement>,
     /// Collections the envelope declared but did not record.
     pub omitted: Vec<OmittedCollection>,
     /// **Nothing is missing or omitted — this install can run it.** Every requirement this report
-    /// had to look UP ([`model`](Self::model), [`loras`](Self::loras), [`styles`](Self::styles)) is
-    /// [`RequirementState::Resolved`], and no collection was dropped on the way into the envelope.
+    /// had to look UP ([`model`](Self::model), [`loras`](Self::loras), [`styles`](Self::styles),
+    /// [`ref_mods`](Self::ref_mods)) is [`RequirementState::Resolved`], and no collection was dropped on the way into the envelope.
     ///
     /// Deliberately says nothing about input images. They are not a resolution failure — nothing
     /// on this machine could ever have supplied them — so folding them in here would report every
@@ -706,6 +758,12 @@ impl ResolutionReport {
                 .iter()
                 .filter(|style| style.state.blocks_replay())
                 .map(|style| style.detail.as_str()),
+        );
+        out.extend(
+            self.ref_mods
+                .iter()
+                .filter(|ref_mod| ref_mod.state.blocks_replay())
+                .map(|ref_mod| ref_mod.detail.as_str()),
         );
         out.extend(self.inputs.iter().map(|input| input.detail.as_str()));
         out.extend(self.omitted.iter().map(|entry| entry.detail.as_str()));
@@ -792,7 +850,13 @@ pub fn build_resolution_report(
             ));
         }
     }
-    let inputs = share.inputs.iter().map(classify_input).collect::<Vec<_>>();
+    let ref_mods = classify_ref_mods(share, catalogs);
+    let inputs = share
+        .inputs
+        .iter()
+        .filter(|input| input.kind != INPUT_KIND_REF_MOD)
+        .map(classify_input)
+        .collect::<Vec<_>>();
     let omitted = share
         .omitted
         .iter()
@@ -810,6 +874,9 @@ pub fn build_resolution_report(
             .all(|component| !component.state.blocks_replay())
         && loras.iter().all(|lora| !lora.state.blocks_replay())
         && styles.iter().all(|style| !style.state.blocks_replay())
+        && ref_mods
+            .iter()
+            .all(|ref_mod| !ref_mod.state.blocks_replay())
         && omitted.is_empty();
     // `classify_input` floors a zero/absent count at 1, and the same floor is used here so the
     // total never says "0 images" for an input the report is simultaneously describing.
@@ -828,6 +895,7 @@ pub fn build_resolution_report(
         components,
         loras,
         styles,
+        ref_mods,
         inputs,
         omitted,
         runnable,
@@ -994,6 +1062,93 @@ fn classify_lora(lora: &WorkflowLora, catalogs: &dyn WorkflowCatalogs) -> LoraRe
         matched_by: matched.as_ref().map(|(how, _)| *how),
         catalog_id: entry.map(|entry| entry.id.clone()),
         install,
+        detail,
+    }
+}
+
+/// The RefMods `share` composed. The `refMod` input count covers older files, which recorded only
+/// how many there were.
+fn classify_ref_mods(
+    share: &WorkflowShare,
+    catalogs: &dyn WorkflowCatalogs,
+) -> Vec<RefModRequirement> {
+    let counted = share
+        .inputs
+        .iter()
+        .filter(|input| input.kind == INPUT_KIND_REF_MOD)
+        .map(|input| input.count.max(1))
+        .fold(0u32, u32::saturating_add) as usize;
+    // A dropped list is reported by its `omitted` marker; its count would name entries the file
+    // may hold settings for.
+    let unrecorded = if share.omitted.iter().any(|field| field == OMITTED_REF_MODS) {
+        0
+    } else {
+        counted
+            .min(crate::workflow_share::MAX_SHARE_REF_MODS)
+            .saturating_sub(share.ref_mods.len())
+    };
+    let recorded = share.ref_mods.len();
+    let mut taken = std::collections::HashSet::new();
+    share
+        .ref_mods
+        .iter()
+        .map(Some)
+        .chain(std::iter::repeat_n(None, unrecorded))
+        .enumerate()
+        .map(|(index, ref_mod)| {
+            let hash = ref_mod.and_then(|ref_mod| ref_mod.artifact_sha256.as_deref());
+            // A request lists each RefMod once, so one row never answers for two entries.
+            let entry = hash.and_then(|hash| {
+                catalogs
+                    .ref_mods_by_hash(hash)
+                    .into_iter()
+                    .find(|entry| !taken.contains(&entry.id))
+            });
+            if let Some(entry) = &entry {
+                taken.insert(entry.id.clone());
+            }
+            classify_ref_mod(index + 1, recorded + unrecorded, ref_mod, entry)
+        })
+        .collect()
+}
+
+fn classify_ref_mod(
+    position: usize,
+    total: usize,
+    ref_mod: Option<&WorkflowRefMod>,
+    entry: Option<CatalogEntry>,
+) -> RefModRequirement {
+    let hash = ref_mod.and_then(|ref_mod| ref_mod.artifact_sha256.clone());
+    let detail = match (&entry, &hash) {
+        (Some(entry), _) => format!(
+            "RefMod {} has the exact file this recipe used.",
+            entry
+                .name
+                .as_deref()
+                .map_or_else(|| format!("`{}`", entry.id), |name| format!("“{name}”"))
+        ),
+        (None, Some(hash)) => format!(
+            "RefMod {position} of {total} (file {}…) is not saved on this install, and no other \
+             RefMod is used in its place. Ask the sender to export it, then import it in Training \
+             Studio → RefMod.",
+            hash.get(..12).unwrap_or(hash)
+        ),
+        (None, None) => format!(
+            "RefMod {position} of {total} was recorded without its file's digest, so it cannot be \
+             matched to a RefMod on this install."
+        ),
+    };
+    RefModRequirement {
+        artifact_sha256: hash,
+        strength: ref_mod.map(|ref_mod| ref_mod.strength),
+        options: ref_mod.and_then(|ref_mod| ref_mod.options.clone()),
+        state: if entry.is_some() {
+            RequirementState::Resolved
+        } else {
+            RequirementState::Missing
+        },
+        catalog_id: entry.as_ref().map(|entry| entry.id.clone()),
+        name: entry.and_then(|entry| entry.name),
         detail,
     }
 }

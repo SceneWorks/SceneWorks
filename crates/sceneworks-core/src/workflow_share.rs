@@ -194,13 +194,13 @@ pub const INPUT_KIND_REFERENCE_CLIP: &str = "referenceClip";
 /// for the same reason [`INPUT_KIND_SOURCE_CLIP`] is: "this recipe needs a voice or a piece of
 /// music" is a different ask of whoever replays it than "this recipe needs a picture".
 pub const INPUT_KIND_REFERENCE_AUDIO: &str = "referenceAudio";
-/// A saved MiniMax-H3 RefMod a video run conditions on (`refModIds`, SW-6056). A RefMod is a
-/// local catalog artifact (a stored reference latent), so the envelope records only HOW MANY the
-/// recipe needs, never their ids — the recipient builds or selects their own.
+/// A saved MiniMax-H3 RefMod a run conditions on (`refModIds`, SW-6056; image runs since SW-7367).
+/// A RefMod is a local catalog artifact (a stored reference latent), so the envelope records how
+/// many the recipe needs and each file's digest ([`WorkflowRefMod`]), never their local ids.
 pub const INPUT_KIND_REF_MOD: &str = "refMod";
 
-/// A saved MiniMax-H3 RefMod a shared video recipe composes (SW-6059), reduced to what another
-/// install can act on: never the local catalog id — only the content identity of the RefMod file
+/// A saved MiniMax-H3 RefMod a shared recipe composes (SW-6059), reduced to what another install
+/// can act on: never the local catalog id or the name the user gave it — only the content identity of the RefMod file
 /// (`artifactSha256`, which a recipient can match against their own catalog), the strength and the
 /// per-RefMod composition options (copies, axis membership, frame curve), re-serialized from the
 /// engine's own type so a stranger's file cannot smuggle an unknown option through.
@@ -349,11 +349,11 @@ pub struct WorkflowShare {
     /// Input images by shape, never by id.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub inputs: Vec<WorkflowInput>,
-    /// **Video lane** (SW-6059): the RefMods the run composed, in request order, by content
+    /// The RefMods the run composed (SW-6059, images SW-7369), in request order, by content
     /// identity — see [`WorkflowRefMod`]. The `refMod` input count says how many the recipe needs.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub ref_mods: Vec<WorkflowRefMod>,
-    /// **Video lane** (SW-6059): the request-level RefMod composition (retention, axes, scramble
+    /// The request-level RefMod composition (SW-6059, images SW-7369) (retention, axes, scramble
     /// seed, step curve), re-serialized from the engine's own type.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub ref_mod_composition: Option<Value>,
@@ -1793,8 +1793,7 @@ fn build_share_of_kind(
     let inputs = describe_inputs(job_payload, moss_edit);
     // SW-6062: a `refModIds` entry the run's typed parse could not read is not carried silently
     // as a shorter list; the share says RefMods were omitted.
-    let unreadable_ref_mods =
-        is_video && crate::video_request::ref_mod_ids_payload_error(job_payload).is_some();
+    let unreadable_ref_mods = crate::refmod::ref_mod_ids_payload_error(job_payload).is_some();
     let mut omitted = Vec::new();
     if invalid_moss_references {
         omitted.push(OMITTED_INPUTS.to_owned());
@@ -1835,14 +1834,10 @@ fn build_share_of_kind(
         upscale: sanitize_upscale(job_payload.get("upscale")),
         loras: sanitize_loras(job_payload.get("loras")),
         inputs,
-        ref_mods: if is_video {
-            share_ref_mods(job_payload.get("refModIds"))
-        } else {
-            Vec::new()
-        },
-        ref_mod_composition: is_video
-            .then(|| job_payload.get("refModComposition").cloned())
-            .flatten()
+        ref_mods: share_ref_mods(job_payload.get("refModIds")),
+        ref_mod_composition: job_payload
+            .get("refModComposition")
+            .cloned()
             .filter(|value| !value.is_null()),
         advanced,
         // Nothing to carry in: the marker is derived by `reduce_workflow_share` from what the
@@ -3347,16 +3342,16 @@ mod tests {
             .any(|marker| marker == OMITTED_REF_MODS));
     }
 
-    /// SW-6059: a shared video recipe carries every RefMod's strength, composition options and
-    /// content identity (never its local id) and the request-level composition — re-serialized from
+    /// SW-6059, SW-7369: a shared image or video recipe carries every RefMod's strength, composition options and
+    /// content identity (never its local id or name) and the request-level composition — re-serialized from
     /// the engine types, so it survives a parse round trip unchanged.
     #[test]
-    fn video_shares_carry_ref_mod_composition_by_content_identity() {
+    fn shares_carry_ref_mod_composition_by_content_identity() {
         let sha = "ab".repeat(32);
         let payload = json!({
             "model": "minimax_h3_ref", "mode": "reference_to_video", "prompt": "rain",
             "refModIds": [
-                {"id": "refmod_local_a", "strength": 0.5, "artifactSha256": sha,
+                {"id": "refmod_local_a", "name": "Private label", "strength": 0.5, "artifactSha256": sha,
                  "options": {"copies": 2, "axis": {"axis": "mood", "side": "a"}}},
                 {"id": "refmod_local_b"}
             ],
@@ -3383,13 +3378,21 @@ mod tests {
         );
         let text = serde_json::to_string(&share).unwrap();
         assert!(
-            !text.contains("refmod_local"),
-            "local ids never travel: {text}"
+            !text.contains("refmod_local") && !text.contains("Private label"),
+            "local ids and names never travel: {text}"
         );
         assert_eq!(parse_workflow_share_json(&text).unwrap(), share);
-        // An image share never carries them.
+        // An image share carries the same two fields, reduced the same way.
         let image = build_workflow_share_from(&video_facts(), payload.as_object().unwrap());
-        assert!(image.ref_mods.is_empty() && image.ref_mod_composition.is_none());
+        assert_eq!(image.kind, WORKFLOW_KIND_IMAGE);
+        assert_eq!(image.ref_mods, share.ref_mods);
+        assert_eq!(image.ref_mod_composition, share.ref_mod_composition);
+        let text = serde_json::to_string(&image).unwrap();
+        assert!(
+            !text.contains("refmod_local") && !text.contains("Private label"),
+            "{text}"
+        );
+        assert_eq!(parse_workflow_share_json(&text).unwrap(), image);
     }
 
     /// A stranger's envelope cannot smuggle an unknown option or an out-of-range composition: the

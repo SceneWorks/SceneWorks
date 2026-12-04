@@ -371,6 +371,11 @@ export function workflowUnresolved(report) {
       rows.push({ kind: "lora", state: lora.state, detail: lora.detail });
     }
   }
+  for (const refMod of report.refMods ?? []) {
+    if (refMod.state !== "resolved") {
+      rows.push({ kind: "refMod", state: refMod.state, detail: refMod.detail });
+    }
+  }
   for (const style of report.styles ?? []) {
     if (style.state !== "resolved") {
       rows.push({ kind: "style", state: style.state, detail: style.detail });
@@ -693,6 +698,18 @@ export function workflowReplaySeed(share) {
   return seed === null || seed === undefined || seed === "" ? null : String(seed);
 }
 
+// The RefMods this install holds the exact files for, as `refModIds` (SW-7369). Each is pinned to the
+// file the shared run used, so a RefMod re-created later is refused rather than rendered in its place.
+function workflowRefMods(report) {
+  return (report?.refMods ?? []).filter((refMod) => resolvedCatalogId(refMod)).map((refMod) => ({
+    id: refMod.catalogId,
+    strength: refMod.strength,
+    artifactSha256: refMod.artifactSha256,
+    ...(refMod.options ? { options: refMod.options } : {}),
+    ...(refMod.name ? { name: refMod.name } : {}),
+  }));
+}
+
 // A `WorkflowShare` (plus this install's resolution report) as a studio recipe.
 //
 // The shape is the one `crates/sceneworks-core/src/project_store/asset_sidecars.rs` writes for a generated
@@ -794,6 +811,10 @@ export function recipeFromWorkflowShare(
   // therefore always asks for one, and the panel states the file was one of a batch of N so the
   // fact is reported rather than lost.
   normalizedSettings.count = share.advanced?.mossImageAdvanced ? Number(share.count ?? 1) : 1;
+
+  const refModIds = workflowRefMods(report);
+  if (refModIds.length) normalizedSettings.refModIds = refModIds;
+  if (share.refModComposition) normalizedSettings.refModComposition = share.refModComposition;
 
   const recipe = {
     mode: share.mode ?? "text_to_image",

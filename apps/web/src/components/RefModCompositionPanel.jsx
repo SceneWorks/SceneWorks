@@ -2,6 +2,7 @@ import React, { useMemo, useRef, useState } from "react";
 import { useAppContext } from "../context/AppContext.js";
 import { refModCompositionApi } from "../api/refModCompositionResources.js";
 import { errorMessage } from "../errorMessage.js";
+import { refModDisplayName } from "../refMods.js";
 import { InfoTip } from "./InfoTip.jsx";
 import { RefModGuideLink } from "./RefModGuide.jsx";
 import {
@@ -305,14 +306,12 @@ function FrameCurveEditor({ curve, onChange, label, token, exportName }) {
   );
 }
 
-function RefModRow({ entry, index, refMod, catalogReady, axes, preview, onOptions, onUnpin, token }) {
+function RefModRow({ entry, index, refMod, axes, preview, onOptions, token }) {
   const options = entry.options ?? {};
-  const name = refMod?.name || entry.id;
+  const name = refModDisplayName(refMod, entry);
   const frameCurve = preview?.frameCurves?.find((curve) => curve.entry === index);
   const blocks = preview?.blocks?.filter((block) => block.entry === index) ?? [];
   const active = preview?.activeEntries?.includes(index);
-  const stale =
-    catalogReady && entry.artifactSha256 && refMod?.artifactSha256 && refMod.artifactSha256 !== entry.artifactSha256;
   const update = (patch) => onOptions(editableRefModOptions({ ...options, ...patch }));
   // Membership is by axis index; an axis the composition does not define stays listed by name.
   const axisIndex = refModAxisIndex(options.axis, axes);
@@ -335,16 +334,6 @@ function RefModRow({ entry, index, refMod, catalogReady, axes, preview, onOption
           </span>
         ) : null}
       </div>
-      {entry.artifactSha256 ? (
-        <p className={stale ? "inline-warning" : "muted"}>
-          {stale
-            ? "This RefMod was re-created since this request was made; the saved request names its earlier file and will be refused. "
-            : `Pinned to file ${entry.artifactSha256.slice(0, 12)}… from the saved request. `}
-          <button className="link-button" onClick={onUnpin} type="button">
-            Use its current file
-          </button>
-        </p>
-      ) : null}
       <label>
         Copies
         <InfoTip label="About Copies">{HELP.copies}</InfoTip>
@@ -417,7 +406,7 @@ export function RefModCompositionPanel({
   notice = "",
 }) {
   const { token } = useAppContext();
-  const { refMods, status } = catalog;
+  const { refMods } = catalog;
   const byId = useMemo(() => new Map(refMods.map((refMod) => [refMod.id, refMod])), [refMods]);
   const current = composition ?? {};
   const axes = current.axes ?? [];
@@ -522,12 +511,10 @@ export function RefModCompositionPanel({
         {selections.map((entry, index) => (
           <RefModRow
             axes={axes}
-            catalogReady={status === "ready"}
             entry={entry}
             index={index}
             key={entry.id}
             onOptions={(options) => setEntry(index, { options })}
-            onUnpin={() => setEntry(index, { artifactSha256: undefined })}
             preview={resolved}
             refMod={byId.get(entry.id)}
             token={token}

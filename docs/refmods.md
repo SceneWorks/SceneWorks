@@ -76,8 +76,8 @@ recovery](#batch-creation-and-recovery)). Add sources, choose a preset or edit t
 recipe, check the preview, then **Create RefMod**. Creation is an ordinary
 `ref_mod_create` job in the Queue. Its card shows "Extracting the RefMod: step N of
 M", where the steps are the VAE encoder clips across the plan plus any refinement
-steps. When it completes, the RefMod appears under **Saved RefMods** and in Video
-Studio's picker.
+steps. When it completes, the RefMod appears under **Saved RefMods** and in the Video
+Studio and Image Studio pickers.
 
 ### Which model you need
 
@@ -519,8 +519,8 @@ only installed RefMods; a project RefMod is marked "This project".
 Each RefMod row in **RefMod composition** says how many blocks it packs ("2 blocks
 packed") or "not packed (zero strength, or off its axis side)".
 
-Each request records the file digest (`artifactSha256`) of every RefMod it used.
-Drafts, history and **Use this recipe** restore the RefMods, those pins and every
+Each request records the file digest (`artifactSha256`) and the name of every RefMod it
+used. Drafts, history and **Use this recipe** restore the RefMods, those pins and every
 composition setting; a restored row says "Pinned to file …" with the first 12
 characters of the digest. A saved request whose RefMod was re-created since is
 refused until you choose **Use its current file**. Presets never keep pins: a preset
@@ -649,7 +649,42 @@ RefMods need no reference image. The output size is always the one you set, neve
 RefMod's. RefMods combine with reference images and with MiniMax-H3-Image LoRAs.
 
 If you switch to another image model, the draft keeps your RefMods but does not send
-them; they return when you switch back. A saved image's details list the RefMods it used.
+them; they return when you switch back. A saved image's details list the RefMods it used,
+and mark one that is no longer saved or has changed since.
+
+**From Training Studio.** **Use in Image Studio** on a saved RefMod adds it to the Image
+Studio draft at full strength and opens the RefMods tab. The rest of the draft stays as it
+is, with two exceptions:
+
+- If the selected model takes no RefMods, MiniMax-H3-Image is selected. If it is not
+  installed, the RefMod still joins the draft and a message says what to download.
+- If the draft's mode is one MiniMax-H3-Image does not have, the mode becomes text to image.
+
+A RefMod already in the draft keeps its strength and settings. One that does not fit in the 16 slots is added anyway. Generate stays off, and the
+message names it, until you remove something.
+
+**Reusing an image's recipe.** **Use this recipe** on an image, from its details, the
+fullscreen preview or the gallery, replaces the draft's RefMods with the image's: the same
+RefMods, strengths, options, composition and pinned files. An image made without RefMods
+clears them. Replay reads the saved RefMod file only, never the pictures it was made from.
+
+Nothing replaces a RefMod that is gone or different. Generate stays off, and the message
+names the RefMod, when it is **no longer saved** (remove it) or **has changed since this
+image was made** (choose **Use its current file**, or remove it). Images made before
+RefMod names were recorded show the id of a deleted RefMod.
+
+## Sharing a workflow with RefMods
+
+An image or video that carries its workflow records each RefMod's strength, options and
+file digest, and the composition. It never records the RefMod's name, its id, the file
+itself, a path, or anything about the pictures it was made from.
+
+When someone opens that workflow, SceneWorks looks for a saved RefMod whose file has the
+same digest, in the active project and the global library. A match is restored and pinned
+to that file. One that is not there is listed as missing with the start of its digest, the
+rest of the recipe still loads without it, and no other RefMod is used in its place. To
+pass a RefMod on, **Export** it and send the file; importing it on the other machine makes
+the workflow resolve.
 
 The API and MCP also take `refModComposition` for still images (retention, copies, axes,
 scramble and frame curves). The denoising-step curve is refused on MiniMax-H3-Image
@@ -704,6 +739,7 @@ The REST routes are under `/api/v1/ref-mods` (catalog, import, export, relink),
 `/api/v1/ref-mod-options` and `/api/v1/ref-mod-presets` (creation options and
 presets), `/api/v1/projects/:project_id/ref-mods/…` (preview, create, batch), and
 `/api/v1/video/ref-mods/…` (composition preview, curve import and export). A video
-request, and an image request on `minimax_h3_image`, carries `refModIds: [{id, strength, options?, artifactSha256?}]` and
-`refModComposition`. The MCP tools are described in [the MCP server
+request, and an image request on `minimax_h3_image`, carries
+`refModIds: [{id, strength, options?, artifactSha256?, name?}]` and `refModComposition`.
+The API records `artifactSha256` and `name` on the job; `name` is only a label. The MCP tools are described in [the MCP server
 guide](mcp-server.md#refmods).

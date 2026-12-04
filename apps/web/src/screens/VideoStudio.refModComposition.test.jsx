@@ -306,7 +306,7 @@ describe("RefMod composition in the Video Studio (SW-6059)", () => {
     expect(byLabel("Scramble seed").value).toBe("9");
     expect(byLabel("Master retention").value).toBe("0.15");
     // Bo's file changed since the recipe ran (the catalog's sha differs): say so, offer the fix.
-    const bo = panel().querySelector('[aria-label="Composition for Bo"]');
+    const bo = [...container.querySelectorAll(".refmod-selection")].find((row) => row.textContent.includes("Bo"));
     expect(bo.textContent).toContain("re-created since this request was made");
     await click(generate());
     const request = context.createVideoJob.mock.calls.at(-1)[0];

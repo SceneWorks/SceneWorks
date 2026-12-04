@@ -676,6 +676,7 @@ fn nothing_resolves_to_something_the_envelope_did_not_name() {
         styles: vec![CatalogEntry::new("ghibli-style").with_name("Ghibli Style")],
         recipe_presets: vec![CatalogEntry::new("preset_noir").with_name("Ghibli Style")],
         conditional_components: vec![],
+        ref_mods: vec![],
     };
 
     // A model slug differing only in case or separator is a DIFFERENT slug: the catalogs are
@@ -853,6 +854,112 @@ fn input_images_are_user_supplied_and_named_by_shape() {
         !report.one_click_replayable(),
         "an input image the user must pick is not a one-click replay"
     );
+}
+
+// ---------------------------------------------------------------------------
+// RefMods (SW-7369)
+// ---------------------------------------------------------------------------
+
+fn ref_mod(id: &str, digit: &str) -> CatalogEntry {
+    CatalogEntry::new(id)
+        .with_name(format!("{id} name"))
+        .with_hash(digit.repeat(64))
+        .installed()
+}
+
+#[test]
+fn ref_mods_resolve_by_exact_file_digest_and_keep_their_settings() {
+    for kind in ["image", "video"] {
+        let share = envelope(json!({
+            "sceneworksWorkflow": kind,
+            "inputs": [{"kind": "refMod", "count": 2}],
+            "refMods": [
+                {"artifactSha256": "a".repeat(64), "strength": 0.4, "options": {"copies": 2}},
+                {"artifactSha256": "c".repeat(64), "strength": 1.0},
+            ],
+        }));
+        let mut catalogs = model_installed();
+        catalogs.ref_mods = vec![
+            ref_mod("other", "b"),
+            ref_mod("local", "a"),
+            // The right file, but no longer on disk.
+            CatalogEntry {
+                installed: false,
+                ..ref_mod("gone", "c")
+            },
+        ];
+        let report = build_resolution_report(&share, &catalogs);
+        let [found, missing] = report.ref_mods.as_slice() else {
+            panic!("{:?}", report.ref_mods)
+        };
+        assert_eq!(found.state, RequirementState::Resolved);
+        assert_eq!(found.catalog_id.as_deref(), Some("local"));
+        assert_eq!(found.name.as_deref(), Some("local name"));
+        assert_eq!(found.strength, Some(0.4));
+        assert_eq!(found.options, Some(json!({"copies": 2})));
+        assert_eq!(missing.state, RequirementState::Missing);
+        assert_eq!(missing.catalog_id, None, "nothing is substituted");
+        assert!(missing
+            .detail
+            .contains("RefMod 2 of 2 (file cccccccccccc…)"));
+        assert!(!report.runnable);
+        assert_eq!(report.unresolved(), vec![missing.detail.as_str()]);
+        // A RefMod is not an image the user has to supply.
+        assert_eq!(report.input_images_required, 0);
+        assert!(report.inputs.is_empty());
+
+        catalogs.ref_mods[2].installed = true;
+        let report = build_resolution_report(&share, &catalogs);
+        assert!(report.one_click_replayable(), "{report:?}");
+    }
+}
+
+#[test]
+fn identical_ref_mod_files_answer_for_one_entry_each() {
+    let twice = envelope(json!({
+        "refMods": [
+            {"artifactSha256": "a".repeat(64), "strength": 1.0},
+            {"artifactSha256": "a".repeat(64), "strength": 0.5},
+        ],
+    }));
+    let mut catalogs = model_installed();
+    catalogs.ref_mods = vec![ref_mod("first", "a")];
+    let ids = |catalogs: &StaticCatalogs| {
+        build_resolution_report(&twice, catalogs)
+            .ref_mods
+            .into_iter()
+            .map(|entry| entry.catalog_id)
+            .collect::<Vec<_>>()
+    };
+    // A request may list each RefMod once, so one row cannot stand in for both.
+    assert_eq!(ids(&catalogs), vec![Some("first".to_owned()), None]);
+    catalogs.ref_mods.push(ref_mod("second", "a"));
+    assert_eq!(
+        ids(&catalogs),
+        vec![Some("first".to_owned()), Some("second".to_owned())]
+    );
+}
+
+#[test]
+fn ref_mods_an_older_file_only_counted_are_reported_missing() {
+    let counted = |extra: Value| {
+        let mut body = json!({"inputs": [{"kind": "refMod", "count": 2}]});
+        body.as_object_mut()
+            .unwrap()
+            .extend(extra.as_object().unwrap().clone());
+        build_resolution_report(&envelope(body), &model_installed())
+    };
+    let report = counted(json!({}));
+    assert_eq!(report.ref_mods.len(), 2);
+    assert!(report
+        .ref_mods
+        .iter()
+        .all(|entry| entry.state == RequirementState::Missing));
+    assert!(!report.runnable);
+    // A dropped list says so through its marker instead.
+    let report = counted(json!({"omitted": ["refMods"]}));
+    assert!(report.ref_mods.is_empty());
+    assert_eq!(report.omitted.len(), 1);
 }
 
 #[test]

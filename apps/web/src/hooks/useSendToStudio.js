@@ -318,22 +318,25 @@ export function useSendToStudio({
   // (the only model that takes RefMods) in Reference to Video with this RefMod preselected at full
   // strength. Hydrates the Video route's domains first, like a preset launch, so the studio can
   // resolve the model before it consumes the launch.
-  const sendRefModToVideo = useCallback(async (refMod) => {
+  const launchRefMod = useCallback(async (view, refMod, launch) => {
     if (!refMod?.id) {
       return;
     }
     const projectId = activeProjectRef.current?.id;
-    setActiveView("Video");
-    const hydration = await stableHydrateLaunchDomains("Video", projectId);
+    setActiveView(view);
+    const hydration = await stableHydrateLaunchDomains(view, projectId);
     if (hydration?.ok !== true || activeProjectRef.current?.id !== projectId) return;
-    setStudioLaunch({
-      id: crypto.randomUUID(),
-      view: "Video",
-      refModId: refMod.id,
-      model: refMod.baseModel || "minimax_h3_ref",
-      mode: "reference_to_video",
-    });
+    setStudioLaunch({ id: crypto.randomUUID(), view, refModId: refMod.id, ...launch });
   }, [activeProjectRef, setActiveView, setStudioLaunch, stableHydrateLaunchDomains]);
+  const sendRefModToVideo = useCallback((refMod) => launchRefMod("Video", refMod, {
+    model: refMod?.baseModel || "minimax_h3_ref",
+    mode: "reference_to_video",
+  }), [launchRefMod]);
+  // SW-7369: Image Studio picks the model itself (the draft's, when it takes RefMods) and keeps the
+  // draft; the name lets it say which RefMod is waiting when no installed model can use one.
+  const sendRefModToImage = useCallback((refMod) => launchRefMod("Image", refMod, {
+    refModName: refMod?.name,
+  }), [launchRefMod]);
 
   // sc-2022: open a specific dataset in the Dataset editor (Character Studio's
   // "Open" action on an associated dataset). The editor consumes studioLaunch.
@@ -362,6 +365,7 @@ export function useSendToStudio({
     sendCharacterToImage,
     sendCharacterToVideo,
     sendRefModToVideo,
+    sendRefModToImage,
     openDatasetInLibrary,
     openRefModCreation
   });

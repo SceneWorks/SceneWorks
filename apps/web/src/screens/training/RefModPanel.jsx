@@ -167,6 +167,7 @@ export function RefModPanel() {
     createRefModJob,
     createRefModBatchJob,
     sendRefModToVideo,
+    sendRefModToImage,
     setPreviewAsset,
     setActiveView,
     trainingDatasets = [],
@@ -938,6 +939,7 @@ export function RefModPanel() {
                       job={job}
                       onCreated={reload}
                       onUse={sendRefModToVideo ? (refMod) => sendRefModToVideo(refMod) : undefined}
+                      onUseInImage={sendRefModToImage}
                       refMods={refMods}
                       token={token}
                     />
@@ -965,6 +967,7 @@ export function RefModPanel() {
             if (refMod.load) setLoad({ ...defaultLoadOptions(), ...refMod.load });
           }}
           onUse={sendRefModToVideo ? (refMod) => sendRefModToVideo(refMod) : undefined}
+          onUseInImage={sendRefModToImage}
           projectId={projectId ?? ""}
           refMods={refMods}
           reload={reload}

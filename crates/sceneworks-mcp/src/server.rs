@@ -274,6 +274,11 @@ pub struct RefModSelectionArg {
         description = "Optional SHA-256 of the RefMod file to render (artifactSha256 from list_ref_mods or a previous job). The job is refused if the RefMod's file no longer matches; omit to use its current file (the API records the pin on the job)."
     )]
     pub artifact_sha256: Option<String>,
+    /// SW-7369: accepted so a previous job's `refModIds` can be sent back unchanged.
+    #[schemars(
+        description = "Optional label from a previous job's record, used only to name a RefMod that is no longer in the catalog. The API records the current name on the job."
+    )]
+    pub name: Option<String>,
 }
 
 impl RefModSelectionArg {
@@ -286,6 +291,7 @@ impl RefModSelectionArg {
                 .unwrap_or(sceneworks_core::refmod::DEFAULT_REF_MOD_STRENGTH),
             options: self.options.clone(),
             artifact_sha256: self.artifact_sha256.clone(),
+            name: self.name.clone(),
         }
     }
 }
@@ -307,6 +313,9 @@ fn ref_mod_ids_json(selections: &[RefModSelectionArg]) -> Value {
                 }
                 if let Some(sha) = &selection.artifact_sha256 {
                     entry["artifactSha256"] = json!(sha);
+                }
+                if let Some(name) = &selection.name {
+                    entry["name"] = json!(name);
                 }
                 entry
             })
