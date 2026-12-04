@@ -1555,10 +1555,15 @@ async fn a_recipe_using_the_same_ref_mod_content_twice_asks_for_a_second_copy() 
     )
     .await;
     let first = first["imported"][0]["id"].as_str().unwrap().to_owned();
+    // Either entry may get the one copy: an import stamps its time in seconds, so this copy can be
+    // the exact file of the sender's second RefMod.
     let found = open().await;
-    assert_eq!(found[0]["catalogId"], json!(first));
-    assert_eq!(found[1]["state"], "missing");
-    let detail = found[1]["detail"].as_str().unwrap();
+    let (resolved, missing): (Vec<_>, Vec<_>) = found
+        .iter()
+        .partition(|ref_mod| ref_mod["state"] == "resolved");
+    assert_eq!((resolved.len(), missing.len()), (1, 1), "{found:?}");
+    assert_eq!(resolved[0]["catalogId"], json!(first));
+    let detail = missing[0]["detail"].as_str().unwrap();
     assert!(detail.contains("second copy"), "{detail}");
 
     let (_, _, exported) = export(&recipient, &first, "").await;
@@ -1569,6 +1574,8 @@ async fn a_recipe_using_the_same_ref_mod_content_twice_asks_for_a_second_copy() 
     )
     .await;
     let found = open().await;
-    assert_eq!(found[1]["state"], "resolved", "{found:?}");
+    for ref_mod in &found {
+        assert_eq!(ref_mod["state"], "resolved", "{found:?}");
+    }
     assert_ne!(found[0]["catalogId"], found[1]["catalogId"]);
 }
