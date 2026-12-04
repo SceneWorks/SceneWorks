@@ -83,7 +83,15 @@ import {
 } from "./structuredRenderers.jsx";
 import { IMAGE_CUSTOM_RENDERERS } from "../screens/imageStudio/imageOptionRenderers.jsx";
 import { IMAGE_OPTION_REGISTRY } from "./imageSchema.js";
-import { CHARACTER_OPTION_REGISTRY, PRESET_OPTION_REGISTRY } from "./characterSchema.js";
+import {
+  CHARACTER_OPTION_REGISTRY,
+  CHARACTER_UI_ONLY_SPECS,
+  PRESET_EXTRA_SPECS,
+  PRESET_OPTION_REGISTRY,
+} from "./characterSchema.js";
+import { FILM_RENDER_OPTION_REGISTRY, SAMPLE_INDEX_SPEC } from "./structuredSpecs.js";
+import characterPanelSchema from "./characterPanelSchema.json";
+import fullOptionPanelSchema from "./optionPanelSchema.json";
 import { fromPromptBatchImport } from "../promptBatchIO.js";
 import { parseCaption } from "../ideogramCaption.js";
 import { MossTensorControls } from "../components/MossTensorControls.jsx";
@@ -240,6 +248,36 @@ describe("PAT-8 pre-SW-7042 baseline preservation for Character Studio and struc
     expect(PRESET_OPTION_REGISTRY.byId("preset.order")?.ui?.label).toBe("Sort order");
     expect(IMAGE_OPTION_REGISTRY.byId("advanced.flux3_layout")?.ui?.renderer).toBe("layoutEditor");
     expect(IMAGE_OPTION_REGISTRY.byId("advanced.structuredPrompt")?.ui?.renderer).toBe("ideogramCaption");
+
+    // Native characterTest.* specs come straight from generated characterPanelSchema.json
+    expect(characterPanelSchema.character.length).toBeGreaterThan(0);
+    for (const nativeSpec of characterPanelSchema.character) {
+      const hydrated = CHARACTER_OPTION_REGISTRY.require(nativeSpec.id);
+      expect(hydrated.shape).toEqual(nativeSpec.shape);
+      expect(hydrated.default).toEqual(nativeSpec.default);
+      expect(hydrated.appliesWhen).toEqual(nativeSpec.appliesWhen);
+      expect(hydrated.intent).toBe(nativeSpec.intent ?? "whatToMake");
+      expect(hydrated.ui).toEqual(nativeSpec.ui);
+    }
+
+    // No handwritten UI-only spec may duplicate a native option exported in optionPanelSchema.json
+    const nativeOptionIds = new Set(
+      ["shared", "image", "video", "audio", "training", "character", "other"]
+        .flatMap((bucket) => fullOptionPanelSchema[bucket] ?? [])
+        .map((spec) => spec.id),
+    );
+    const uiOnlySpecs = [
+      ...CHARACTER_UI_ONLY_SPECS,
+      ...PRESET_EXTRA_SPECS,
+      SAMPLE_INDEX_SPEC,
+      ...FILM_RENDER_OPTION_REGISTRY.all(),
+    ];
+    for (const spec of uiOnlySpecs) {
+      expect(
+        nativeOptionIds.has(spec.id),
+        `UI-only spec "${spec.id}" duplicates a native OptionSpec in optionPanelSchema.json`,
+      ).toBe(false);
+    }
   });
 
   it("renders every structuredRenderers.jsx factory through GeneratedOptionControl with prop forwarding and callbacks", async () => {

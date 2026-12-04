@@ -35,6 +35,11 @@ fn main() {
             serde_json::to_string_pretty(&sceneworks_options::panel_schema::document_schema())
                 .unwrap()
         ),
+        ["--domain", "character"] => println!(
+            "{}",
+            serde_json::to_string_pretty(&sceneworks_options::panel_schema::character_schema())
+                .unwrap()
+        ),
         other => panic!("unsupported panel_schema arguments: {other:?}"),
     }
 }

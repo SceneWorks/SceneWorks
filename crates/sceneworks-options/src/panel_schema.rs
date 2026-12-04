@@ -144,6 +144,14 @@ pub struct DocumentPanelSchema {
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize)]
 #[serde(rename_all = "camelCase")]
+pub struct CharacterPanelSchema {
+    pub schema_version: u32,
+    pub custom_renderers: &'static [&'static str],
+    pub character: Vec<PanelOptionSpec>,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+#[serde(rename_all = "camelCase")]
 pub struct PanelSchema {
     pub schema_version: u32,
     pub custom_renderers: &'static [&'static str],
@@ -364,5 +372,14 @@ pub fn document_schema() -> DocumentPanelSchema {
         custom_renderers: full.custom_renderers,
         shared: full.shared,
         document,
+    }
+}
+
+pub fn character_schema() -> CharacterPanelSchema {
+    let full = schema();
+    CharacterPanelSchema {
+        schema_version: full.schema_version,
+        custom_renderers: full.custom_renderers,
+        character: full.character,
     }
 }

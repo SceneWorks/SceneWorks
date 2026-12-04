@@ -13825,8 +13825,8 @@
         "modality": "image"
       },
       "ui": {
-        "label": "prompt",
-        "renderer": "text"
+        "label": "Prompt",
+        "renderer": "textarea"
       }
     },
     {
@@ -13839,8 +13839,8 @@
         "modality": "image"
       },
       "ui": {
-        "label": "model",
-        "renderer": "text"
+        "label": "Model",
+        "renderer": "select"
       }
     },
     {
@@ -13853,8 +13853,10 @@
         "modality": "image"
       },
       "ui": {
-        "label": "count",
-        "renderer": "number"
+        "label": "Count",
+        "renderer": "number",
+        "min": "1",
+        "max": "8"
       }
     },
     {
@@ -13867,8 +13869,10 @@
         "modality": "image"
       },
       "ui": {
-        "label": "width",
-        "renderer": "number"
+        "label": "Width",
+        "renderer": "number",
+        "min": "256",
+        "max": "4096"
       }
     },
     {
@@ -13881,8 +13885,10 @@
         "modality": "image"
       },
       "ui": {
-        "label": "height",
-        "renderer": "number"
+        "label": "Height",
+        "renderer": "number",
+        "min": "256",
+        "max": "4096"
       }
     },
     {
@@ -13896,7 +13902,7 @@
       },
       "intent": "machineBudget",
       "ui": {
-        "label": "requestedGpu",
+        "label": "GPU",
         "renderer": "text"
       }
     },
@@ -13907,8 +13913,8 @@
         "modality": "image"
       },
       "ui": {
-        "label": "lookId",
-        "renderer": "text"
+        "label": "Look",
+        "renderer": "select"
       }
     }
   ],

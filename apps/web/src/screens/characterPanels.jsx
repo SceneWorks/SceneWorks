@@ -464,8 +464,6 @@ export function CharacterTest({
       id: "characterTest.count",
       skipPredicate: true,
       binding: {
-        min: "1",
-        max: "8",
         parse: Number,
         value: testCount,
         onChange: setTestCount,

@@ -62,6 +62,16 @@ fn browser_panel_schema_is_generated_from_the_native_registry() {
         browser_document, expected_document,
         "cargo run -p sceneworks-options --example panel_schema -- --domain document > apps/web/src/optionPanels/documentPanelSchema.json"
     );
+
+    let browser_character: Value = serde_json::from_str(include_str!(
+        "../../../apps/web/src/optionPanels/characterPanelSchema.json"
+    ))
+    .unwrap();
+    let expected_character = serde_json::to_value(panel_schema::character_schema()).unwrap();
+    assert_eq!(
+        browser_character, expected_character,
+        "cargo run -p sceneworks-options --example panel_schema -- --domain character > apps/web/src/optionPanels/characterPanelSchema.json"
+    );
 }
 
 #[test]
@@ -135,4 +145,17 @@ fn panel_schema_covers_all_user_settable_options_and_enforces_collapsed_disclosu
         .effects
         .iter()
         .any(|effect| effect.when == "DMD" && effect.target == "image.negativePrompt"));
+
+    let char_prompt = find("characterTest.prompt");
+    assert_eq!(char_prompt.ui.label, "Prompt");
+    assert_eq!(char_prompt.ui.renderer, "textarea");
+
+    let char_count = find("characterTest.count");
+    assert_eq!(char_count.ui.label, "Count");
+    assert_eq!(char_count.ui.renderer, "number");
+    assert_eq!(char_count.ui.min, Some("1"));
+    assert_eq!(char_count.ui.max, Some("8"));
+
+    let char_slice = panel_schema::character_schema();
+    assert_eq!(char_slice.character, exported.character);
 }
