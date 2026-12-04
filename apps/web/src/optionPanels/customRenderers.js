@@ -37,7 +37,7 @@ export const ENUMERATED_CUSTOM_RENDERERS = Object.freeze(
 );
 
 export const PRIMITIVE_RENDERERS = Object.freeze(
-  new Set(["checkbox", "toggle", "number", "range", "select", "text", "textarea", "list", "chips", "sheetSelect"]),
+  new Set(["checkbox", "toggle", "number", "range", "select", "radioGroup", "text", "textarea", "list", "chips", "sheetSelect"]),
 );
 
 export function isEnumeratedCustomRenderer(name) {

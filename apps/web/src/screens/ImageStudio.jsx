@@ -17,7 +17,13 @@ import { ImageFinishSettings } from "./imageStudio/ImageFinishSettings.jsx";
 import { imageSettingsTabFromSnapshot, imageSettingsTabSummaries } from "./imageStudio/imageSettingsTabs.js";
 import { StudioSettingsTabs } from "../components/StudioSettingsTabs.jsx";
 import { EditPromptTemplates } from "../components/EditPromptTemplates.jsx";
-import { Flux3LayoutEditor } from "../components/Flux3LayoutEditor.jsx";
+import {
+  GeneratedOptionControl,
+  GeneratedOptionDisclosure,
+} from "../optionPanels/GeneratedOptionControl.jsx";
+import { GeneratedOptionPanel } from "../optionPanels/GeneratedOptionPanel.jsx";
+import { IMAGE_OPTION_REGISTRY } from "../optionPanels/imageSchema.js";
+import { IMAGE_CUSTOM_RENDERERS } from "./imageStudio/imageOptionRenderers.jsx";
 import "./imageStudio/ImageStudioLayout.css";
 import { ImageReviewPanel } from "./imageStudio/ImageReviewPanel.jsx";
 import { useStructuredPrompt } from "./imageStudio/useStructuredPrompt.js";
@@ -28,7 +34,6 @@ import { useImageBatchRun } from "./imageStudio/useImageBatchRun.js";
 
 import { mossAdvancedIssue, mossPositivePromptIssue } from "../mossImageAdvancedValidation.js";
 import { isMossImage, mossDefaults, mossEightStep, mossFlowSampling, mossWireOptions, mossPresetWithOrdinarySettings, mossEditWireOptions, mossEditReferenceIds, mossEditControlsError } from "../mossImage.js";
-import { MossImageEditControls } from "../components/MossImageEditControls.jsx";
 import { MossReferencePicker } from "../components/MossReferencePicker.jsx";
 import React, { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { ImageEditSourcePickerField } from "../components/AssetPicker.jsx";
@@ -37,8 +42,6 @@ import { AssetMedia, assetUrl } from "../components/assetMedia.jsx";
 import { Icon } from "../components/Icons.jsx";
 import { acceleratorLora, buildTurboFinishPhases, modelSupportsMultiPhase, multiPhaseIssues as computeMultiPhaseIssues, serializePhases } from "../imageMultiPhase.js";
 import { WorkPanel } from "../components/WorkPanel.jsx";
-
-import { PoseLibraryPicker } from "../components/PoseLibraryPicker.jsx";
 
 import { iterateBatch, leadingResolutionTemplate, linkedGroupIssues, missingKeys, parsePromptResolution } from "../promptBatch.js";
 import {
@@ -3435,7 +3438,27 @@ export function ImageStudio() {
               <>
                 {mossEdit ? <>
                   <div className="span-full"><MossReferencePicker assets={editImageAssets} characters={characters} projectId={activeProject?.id} importAsset={importAsset} assetIds={referenceAssetIds} onChange={setReferenceAssetIds} max={maxStudioReferences} /></div>
-                  <div className="span-full"><MossImageEditControls model={selectedModel} token={token} jobs={jobs} options={mossImageEdit} onChange={setMossImageEdit} advanced={mossImageAdvanced} onAdvancedChange={setMossImageAdvanced} assets={assets} importAsset={importAsset} promptBatch={mossPromptBatch} onPromptBatchChange={(batch) => { setMossPromptBatch(batch); if (batch.length) setPrompt(batch[0]); }} /></div>
+                  <GeneratedOptionControl
+                    binding={{
+                      className: "span-full",
+                      model: selectedModel,
+                      token,
+                      jobs,
+                      options: mossImageEdit,
+                      onChange: setMossImageEdit,
+                      mossAdvanced: mossImageAdvanced,
+                      onAdvancedChange: setMossImageAdvanced,
+                      assets,
+                      importAsset,
+                      promptBatch: mossPromptBatch,
+                      onPromptBatchChange: (batch) => {
+                        setMossPromptBatch(batch);
+                        if (batch.length) setPrompt(batch[0]);
+                      },
+                    }}
+                    customRenderers={IMAGE_CUSTOM_RENDERERS}
+                    spec={IMAGE_OPTION_REGISTRY.require("advanced.mossImageEdit")}
+                  />
                   {mossEditError ? <p role="alert">{mossEditError}</p> : null}
                 </> : multiReference ? (
                   // sc-6211: FLUX.2-dev multi-reference edit — pick 1–N reference images that the
@@ -3652,32 +3675,45 @@ export function ImageStudio() {
                       {poseLibrary && macPoseBlock ? (
                         <p className="mac-gating-note">{macPoseBlock.text}</p>
                       ) : poseLibrary ? (
-                        <details
+                        <GeneratedOptionDisclosure
                           className="pose-library-details"
                           onToggle={(event) => setPoseLibraryReplayOpen(event.currentTarget.open)}
                           open={poseLibraryReplayOpen || undefined}
+                          summary={`Pose library${selectedPoseIds.length ? ` · ${selectedPoseIds.length} selected` : ""}`}
                         >
-                          <summary>
-                            Pose library{selectedPoseIds.length ? ` · ${selectedPoseIds.length} selected` : ""}
-                          </summary>
-                          <PoseLibraryPicker
-                            extraPoses={workflowPoses}
-                            loadUserPoses={loadUserPoses}
-                            onClear={() => setSelectedPoseIds([])}
-                            onToggle={(id) =>
-                              setSelectedPoseIds((ids) =>
-                                ids.includes(id) ? ids.filter((value) => value !== id) : [...ids, id],
-                              )
-                            }
-                            selectedIds={selectedPoseIds}
-                            preferredCategory={workflowPoses.length ? WORKFLOW_POSE_CATEGORY : null}
+                          <GeneratedOptionPanel
+                            as={React.Fragment}
+                            customRenderers={IMAGE_CUSTOM_RENDERERS}
+                            items={[
+                              {
+                                id: "advanced.poses",
+                                skipPredicate: true,
+                                binding: {
+                                  extraPoses: workflowPoses,
+                                  loadUserPoses,
+                                  onClear: () => setSelectedPoseIds([]),
+                                  onToggle: (id) =>
+                                    setSelectedPoseIds((ids) =>
+                                      ids.includes(id) ? ids.filter((value) => value !== id) : [...ids, id],
+                                    ),
+                                  selectedIds: selectedPoseIds,
+                                  preferredCategory: workflowPoses.length ? WORKFLOW_POSE_CATEGORY : null,
+                                },
+                              },
+                              {
+                                id: "advanced.faceRestore",
+                                skipPredicate: true,
+                                binding: {
+                                  label: "Restore face (sharper identity; off keeps the raw render)",
+                                  value: faceRestore,
+                                  onChange: setFaceRestore,
+                                },
+                              },
+                            ]}
+                            registry={IMAGE_OPTION_REGISTRY}
                           />
-                          <label className="checkline">
-                            <input checked={faceRestore} onChange={(event) => setFaceRestore(event.target.checked)} type="checkbox" />
-                            Restore face (sharper identity; off keeps the raw render)
-                          </label>
                           <p className="muted">Selecting poses generates one image per pose (overrides Variations).</p>
-                        </details>
+                        </GeneratedOptionDisclosure>
                       ) : null}
                       <div className="guidance-strip">
                         <strong>Identity from reference</strong>
@@ -3714,19 +3750,22 @@ export function ImageStudio() {
               </div>
             ) : null}
             {flux3LayoutAvailable ? (
-              <div className="span-full studio-flux3-layout">
-                <Flux3LayoutEditor
-                  value={flux3Layout}
-                  onChange={setFlux3Layout}
-                  width={width || 1024}
-                  height={height || 1024}
-                  references={layoutReferences.map((slot) => {
+              <GeneratedOptionControl
+                binding={{
+                  className: "span-full studio-flux3-layout",
+                  value: flux3Layout,
+                  onChange: setFlux3Layout,
+                  width: width || 1024,
+                  height: height || 1024,
+                  references: layoutReferences.map((slot) => {
                     const asset = assets.find(({ id }) => id === slot.assetId);
                     return { ...slot, label: asset?.displayName ?? asset?.name ?? slot.assetId,
                       url: asset ? assetUrl(asset) : null, width: asset?.width, height: asset?.height };
-                  })}
-                />
-              </div>
+                  }),
+                }}
+                customRenderers={IMAGE_CUSTOM_RENDERERS}
+                spec={IMAGE_OPTION_REGISTRY.require("advanced.flux3_layout")}
+              />
             ) : null}
           </section>
         ) : null}

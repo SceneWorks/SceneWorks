@@ -1,4 +1,5 @@
 import React from "react";
+import { AdvancedSection } from "../components/AdvancedSection.jsx";
 import { invalidProps } from "../validation/Validation.jsx";
 import { applyOptionEffects } from "./effects.js";
 import { resolveCustomRenderer } from "./customRenderers.js";
@@ -55,10 +56,20 @@ function resolveInvalidAttrs(validationSummary, fields) {
 /**
  * Shared disclosure wrapper for generated option panels.
  * Enforces OPT-5: disclosures ALWAYS default collapsed (`defaultOpen = false`).
+ *
+ * Supports two presentation variants:
+ * - `variant = "details"` (default): native `<details><summary>` disclosure.
+ * - `variant = "section"`: canonical page-frame `.advanced-section` disclosure whose body
+ *   unmounts while collapsed (preserving `.advanced-section-toggle` / `aria-expanded` contracts).
  */
 export function GeneratedOptionDisclosure({
   ariaLabel,
+  variant = "details",
   summary,
+  label,
+  hint,
+  actions,
+  leading,
   summaryClassName,
   summaryTitle,
   className,
@@ -68,6 +79,29 @@ export function GeneratedOptionDisclosure({
   children,
 }) {
   const controlled = open !== undefined;
+  const [uncontrolledOpen, setUncontrolledOpen] = React.useState(Boolean(defaultOpen));
+  const isOpen = controlled ? Boolean(open) : uncontrolledOpen;
+
+  if (variant === "section") {
+    const toggle = () => {
+      if (!controlled) setUncontrolledOpen((prev) => !prev);
+      onToggle?.();
+    };
+    return (
+      <AdvancedSection
+        actions={actions}
+        className={className}
+        hint={hint}
+        label={summary ?? label ?? "Advanced"}
+        leading={leading}
+        onToggle={toggle}
+        open={isOpen}
+      >
+        {children}
+      </AdvancedSection>
+    );
+  }
+
   return (
     <details
       aria-label={ariaLabel}
@@ -193,6 +227,66 @@ export function GeneratedOptionControl({
     );
   }
 
+  // Primitive: radioGroup
+  if (renderer === "radioGroup") {
+    const options = binding.options ?? [];
+    const radios = options.map((option) => {
+      const optValue = typeof option === "object" && option !== null ? option.value : option;
+      const optLabel =
+        typeof option === "object" && option !== null
+          ? (option.label ?? String(optValue))
+          : String(optValue);
+      const optDisabled =
+        typeof option === "object" && option !== null ? Boolean(option.disabled) : false;
+      const checked = binding.value === optValue;
+      const input = (
+        <input
+          checked={checked}
+          disabled={disabled || optDisabled}
+          name={binding.name ?? spec.id}
+          onChange={() => handleChange(optValue)}
+          type="radio"
+          {...invalidAttrs}
+        />
+      );
+      if (typeof binding.renderOption === "function") {
+        return (
+          <React.Fragment key={String(optValue)}>
+            {binding.renderOption({ option, checked, disabled: disabled || optDisabled, input })}
+          </React.Fragment>
+        );
+      }
+      return (
+        <label
+          className={binding.optionClassName ?? "checkline"}
+          key={String(optValue)}
+          title={typeof option === "object" && option !== null ? option.tooltip : undefined}
+        >
+          {input}
+          {optLabel}
+        </label>
+      );
+    });
+
+    if (binding.as === "fieldset") {
+      return (
+        <fieldset className={binding.className} disabled={disabled}>
+          <legend>{binding.labelNode ?? label}</legend>
+          {radios}
+        </fieldset>
+      );
+    }
+    return (
+      <div
+        aria-label={binding.ariaLabel ?? label}
+        className={binding.className}
+        role="radiogroup"
+      >
+        {radios}
+      </div>
+    );
+  }
+
   // Primitive: select / oneOf
   if (renderer === "select") {
     const options = binding.options ?? [];
@@ -261,9 +355,10 @@ export function GeneratedOptionControl({
     const min = resolvedBound(binding.min, spec.ui?.min);
     const max = resolvedBound(binding.max, spec.ui?.max);
     const step = resolvedBound(binding.step, spec.ui?.step);
+    const ariaLabel = binding.ariaLabel ?? (binding.layout === "field" && !binding.id ? label : undefined);
     const input = (
       <input
-        aria-label={binding.ariaLabel}
+        aria-label={ariaLabel}
         className={binding.inputClassName}
         disabled={disabled}
         id={binding.id}
@@ -281,15 +376,49 @@ export function GeneratedOptionControl({
         {...binding.inputProps}
       />
     );
+    const valueNode =
+      binding.valueDisplay !== undefined ? (
+        <span className={binding.valueClassName}>{binding.valueDisplay}</span>
+      ) : null;
+
+    if (binding.layout === "field") {
+      const labelEl = binding.id ? (
+        <label htmlFor={binding.id}>{binding.labelNode ?? label}</label>
+      ) : (
+        binding.labelNode ?? <span>{label}</span>
+      );
+      return (
+        <>
+          <div className={binding.className ?? "su-field"} title={tooltip}>
+            {binding.rowClassName ? (
+              <div className={binding.rowClassName}>
+                {labelEl}
+                {input}
+                {valueNode}
+              </div>
+            ) : (
+              <>
+                {labelEl}
+                {input}
+                {valueNode}
+              </>
+            )}
+            {binding.hint ?? null}
+            {binding.error ? <span className="field-hint" role="alert">{binding.error}</span> : null}
+          </div>
+          {binding.after ?? null}
+        </>
+      );
+    }
+
     return (
       <>
         <label className={binding.className} title={tooltip}>
           {binding.labelNode ?? label}
           {input}
-          {binding.valueDisplay !== undefined ? (
-            <span>{binding.valueDisplay}</span>
-          ) : null}
+          {valueNode}
           {binding.hint ?? null}
+          {binding.error ? <span className="field-hint" role="alert">{binding.error}</span> : null}
         </label>
         {binding.after ?? null}
       </>
