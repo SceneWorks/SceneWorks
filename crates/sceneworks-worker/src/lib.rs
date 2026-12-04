@@ -390,6 +390,9 @@ mod mlx_worker_recovery;
 // provider declares. Backend-neutral and typed entirely against `gen_core::*`, so it links on all
 // targets exactly like `generator_cache`; off macOS its production callers are cfg'd out.
 mod execution_planner;
+// A request's saved RefMods as engine conditioning, shared by the H3 video and image lanes.
+#[cfg(native_lane)]
+mod ref_mod_conditioning;
 // Resident-model cache for the native prompt-refine / caption / describe LLM (sc-8840, F-038): the
 // text-LLM sibling of `generator_cache`. Typed entirely against the tensor-free
 // `gen_core::core_llm::*` contract, so it links on ALL targets — the production seam

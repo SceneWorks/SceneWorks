@@ -55,7 +55,8 @@ fn animated_gif(width: u32, height: u32) -> Vec<u8> {
     out
 }
 
-/// Validates artifacts that start with `RMOD`; never extracts (the API does not extract).
+/// Validates artifacts that start with `RMOD`, 13 latent frames for `RMOD-13f` and one otherwise;
+/// never extracts (the API does not extract).
 struct FakeValidator;
 
 impl RefModEngine for FakeValidator {
@@ -65,12 +66,17 @@ impl RefModEngine for FakeValidator {
 
     fn validate_artifact(&self, bytes: &[u8]) -> Result<RefModArtifactFacts, RefModEngineError> {
         if bytes.starts_with(b"RMOD") {
+            let frames = if bytes.starts_with(b"RMOD-13f") {
+                13
+            } else {
+                1
+            };
             Ok(RefModArtifactFacts {
                 kind: RefModKind::Image,
-                latent_t: 1,
+                latent_t: frames,
                 latent_h: 20,
                 latent_w: 20,
-                token_count: 100,
+                token_count: u64::from(frames) * 100,
                 mode: "encode".to_owned(),
                 concept_type: "identity".to_owned(),
                 name: "Ada".to_owned(),
@@ -959,6 +965,15 @@ async fn completion_registers_a_verified_entry_idempotently() {
 /// file only when no queued or running render pinned it, and a failed swap keeps the earlier entry.
 #[tokio::test]
 async fn a_retried_creation_swaps_its_file_in_only_when_no_render_uses_it() {
+    a_staged_swap_waits_for_renders("minimax_h3_ref").await;
+}
+
+#[tokio::test]
+async fn a_retried_creation_swaps_its_file_in_only_when_no_image_render_uses_it() {
+    a_staged_swap_waits_for_renders("minimax_h3_image").await;
+}
+
+async fn a_staged_swap_waits_for_renders(render_model: &str) {
     let fixture = fixture().await;
     let (_, job) = create_job(
         &fixture,
@@ -1012,8 +1027,7 @@ async fn a_retried_creation_swaps_its_file_in_only_when_no_render_uses_it() {
     let disk_sha = || sceneworks_core::hashing::sha256_file(&artifact).unwrap();
 
     // A queued render pinned the current file.
-    let (status, render) =
-        submit_video(&fixture, "minimax_h3_ref", json!([{"id": ref_mod_id}])).await;
+    let (status, render) = submit_render(&fixture, render_model, json!([{"id": ref_mod_id}])).await;
     assert_eq!(status, StatusCode::CREATED, "{render}");
     let (retry, _) = retried(b"RMOD-second").await;
     let status = crate::refmods::register_completed_ref_mod(&fixture.state, &retry)
@@ -1061,10 +1075,19 @@ async fn a_retried_creation_swaps_its_file_in_only_when_no_render_uses_it() {
 /// replacement of their files, for a new render, a retry and a duplicate.
 #[tokio::test]
 async fn a_render_is_never_queued_while_its_ref_mod_is_being_changed() {
+    queuing_and_changing_exclude_each_other("minimax_h3_ref").await;
+}
+
+#[tokio::test]
+async fn an_image_render_is_never_queued_while_its_ref_mod_is_being_changed() {
+    queuing_and_changing_exclude_each_other("minimax_h3_image").await;
+}
+
+async fn queuing_and_changing_exclude_each_other(render_model: &str) {
     let fixture = fixture().await;
     let ref_mod_id = registered_ref_mod(&fixture, b"RMOD-first").await;
     let (status, earlier) =
-        submit_video(&fixture, "minimax_h3_ref", json!([{"id": ref_mod_id}])).await;
+        submit_render(&fixture, render_model, json!([{"id": ref_mod_id}])).await;
     assert_eq!(status, StatusCode::CREATED, "{earlier}");
     let earlier_id = earlier["id"].as_str().unwrap().to_owned();
     end_creation_job(&fixture, &earlier_id).await;
@@ -1085,9 +1108,9 @@ async fn a_render_is_never_queued_while_its_ref_mod_is_being_changed() {
 
     // A change is between its "no render uses this file" check and the file itself.
     let changing = crate::refmods::REFMOD_LOCK.lock().await;
-    let mut submit = Box::pin(submit_video(
+    let mut submit = Box::pin(submit_render(
         &fixture,
-        "minimax_h3_ref",
+        render_model,
         json!([{"id": ref_mod_id}]),
     ));
     let mut retry = Box::pin(replay("retry"));
@@ -1097,7 +1120,7 @@ async fn a_render_is_never_queued_while_its_ref_mod_is_being_changed() {
     assert!(tokio::time::timeout(wait, &mut duplicate).await.is_err());
     assert_eq!(renders(), 1, "nothing was queued meanwhile");
     // A render that selects no RefMod does not wait for it.
-    let plain = submit_video(&fixture, "minimax_h3_ref", json!([]));
+    let plain = submit_render(&fixture, render_model, json!([]));
     tokio::time::timeout(std::time::Duration::from_secs(30), plain)
         .await
         .expect("a render without RefMods takes no lock");
@@ -1232,6 +1255,30 @@ async fn submit_video(fixture: &Fixture, model: &str, ref_mods: Value) -> (Statu
         }),
     )
     .await
+}
+
+/// A still-image render on MiniMax-H3-Image, with `extra` merged into the request (SW-7367). Its
+/// licence is accepted on first use.
+async fn submit_image(fixture: &Fixture, extra: Value) -> (StatusCode, Value) {
+    binding::accept_image_license(fixture);
+    let mut body = json!({
+        "projectId": fixture.project_id,
+        "model": "minimax_h3_image",
+        "prompt": "the subject stands in rain",
+        "width": 1024, "height": 768, "count": 1,
+    });
+    let object = body.as_object_mut().unwrap();
+    object.extend(extra.as_object().unwrap().clone());
+    request(fixture.app.clone(), "POST", "/api/v1/image/jobs", body).await
+}
+
+/// A render with `ref_mods` on whichever route serves `model`.
+async fn submit_render(fixture: &Fixture, model: &str, ref_mods: Value) -> (StatusCode, Value) {
+    if model == "minimax_h3_image" {
+        submit_image(fixture, json!({"refModIds": ref_mods})).await
+    } else {
+        submit_video(fixture, model, ref_mods).await
+    }
 }
 
 #[tokio::test]
@@ -1556,6 +1603,7 @@ async fn the_startup_sweep_keeps_catalogued_and_owned_refmods() {
 
 mod batch;
 mod binding;
+mod image_renders;
 mod portable;
 /// SW-6060: the API accepts and refuses exactly the MiniMax-H3 compositions the shared table does
 /// — the table the scheduler's claim predicates, the MCP tool, the worker and the Video Studio also

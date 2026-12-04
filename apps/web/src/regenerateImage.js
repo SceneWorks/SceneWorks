@@ -56,6 +56,9 @@ export function imageRecipeRequest(asset, models = []) {
     count: settings.count ?? 1,
     ...(width && height ? { width, height } : {}),
     loras: recipe.loras ?? [],
+    // SW-7367: the saved RefMods, pinned to the files this image used, and their composition.
+    ...(settings.refModIds?.length ? { refModIds: settings.refModIds } : {}),
+    ...(settings.refModComposition ? { refModComposition: settings.refModComposition } : {}),
     characterId: settings.characterId ?? null,
     characterLookId: settings.characterLookId ?? null,
     sourceAssetId: raw.sourceAssetId ?? settings.sourceAssetId ?? (isMossEdit(selectedModel, recipe.mode) ? null : asset.lineage?.sourceAssetId ?? null),

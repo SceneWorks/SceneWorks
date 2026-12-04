@@ -23,7 +23,7 @@ fn catalog_vae(
         .expect("the catalog declares the encoder source")
 }
 
-fn catalog_entry(model_id: &str) -> Value {
+pub(super) fn catalog_entry(model_id: &str) -> Value {
     let manifest =
         sceneworks_core::builtin_manifests::builtin_manifest("builtin.models.jsonc").unwrap();
     manifest["models"]
@@ -299,7 +299,7 @@ async fn ref_mod_batch_creation_binds_the_h3_video_vae_alone_and_the_worker_guar
 }
 
 /// Accept MiniMax-H3-Image's license, as the Models screen does before it downloads the model.
-fn accept_image_license(fixture: &Fixture) {
+pub(super) fn accept_image_license(fixture: &Fixture) {
     sceneworks_core::license_acknowledgments::record_acknowledgment(
         &sceneworks_core::license_acknowledgments::acknowledgments_file(
             &fixture.state.settings.config_dir,

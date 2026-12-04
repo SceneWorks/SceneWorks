@@ -3,12 +3,13 @@ import { useAppContext } from "../context/AppContext.js";
 import { refModsApi } from "../api/refModsResources.js";
 import { errorMessage } from "../errorMessage.js";
 import { refModAvailability, refModImportForm } from "../refMods.js";
+import { refModFrameCount, slotLabel } from "../imageRefModSlots.js";
 import { DEFAULT_REF_MOD_STRENGTH } from "../videoModelLimits.js";
 import { RefModLibrary } from "./RefModLibrary.jsx";
 import { InfoTip } from "./InfoTip.jsx";
 import { RefModGuideLink } from "./RefModGuide.jsx";
 
-// Saved MiniMax-H3 RefMod picker for Video Studio (SW-6056). Deliberately separate from the LoRA
+// Saved MiniMax-H3 RefMod picker for Video Studio (SW-6056) and Image Studio (SW-7367). Deliberately separate from the LoRA
 // picker: a RefMod is reference conditioning from its own catalog (GET /api/v1/ref-mods), applied as
 // `refModIds: [{ id, strength }]`. Rendered only where the model declares `limits.maxRefMods`.
 //
@@ -19,7 +20,18 @@ import { RefModGuideLink } from "./RefModGuide.jsx";
 //
 // `catalog` is the studio's one `useRefModCatalog` instance (the global library plus the active
 // project's), shared with the composition panel so both always read the same list.
-export function RefModPicker({ selections, onChange, cap, catalog }) {
+//
+// `slotCounts` (Image Studio) maps a selected id to the reference slots it takes, shown on its row;
+// `children` render under the selection.
+export function RefModPicker({
+  selections,
+  onChange,
+  cap,
+  catalog,
+  guideSection = "using-refmods-in-video-studio",
+  slotCounts = null,
+  children = null,
+}) {
   const { token, activeProject, openRefModCreation } = useAppContext();
   const projectId = activeProject?.id ?? "";
   const { refMods, status, error, reload } = catalog;
@@ -71,7 +83,7 @@ export function RefModPicker({ selections, onChange, cap, catalog }) {
     <div className="refmod-picker" aria-label="RefMods">
       <div className="asset-picker-head">
         <span className="asset-picker-label">
-          RefMods <RefModGuideLink section="using-refmods-in-video-studio" />
+          RefMods <RefModGuideLink section={guideSection} />
         </span>
         <select
           aria-label="Add a RefMod"
@@ -86,7 +98,13 @@ export function RefModPicker({ selections, onChange, cap, catalog }) {
             <option key={refMod.id} value={refMod.id}>
               {refMod.name || refMod.id}
               {refMod.scope === "project" ? " · This project" : ""}
-              {Number.isFinite(refMod.tokenCount) ? ` (${refMod.tokenCount.toLocaleString()} tokens)` : ""}
+              {slotCounts
+                ? refModFrameCount(refMod) === null
+                  ? ""
+                  : ` (${slotLabel(refModFrameCount(refMod))})`
+                : Number.isFinite(refMod.tokenCount)
+                  ? ` (${refMod.tokenCount.toLocaleString()} tokens)`
+                  : ""}
             </option>
           ))}
         </select>
@@ -109,6 +127,9 @@ export function RefModPicker({ selections, onChange, cap, catalog }) {
                 <span className="refmod-selection-name">
                   {refMod?.name || entry.id}
                   {refMod?.scope === "project" ? <span className="refmod-badge">This project</span> : null}
+                  {slotCounts && refMod && slotCounts.get(entry.id) != null ? (
+                    <span className="refmod-badge">{slotLabel(slotCounts.get(entry.id))}</span>
+                  ) : null}
                   {gone ? <span className="inline-warning"> — no longer saved; remove it</span> : null}
                   {unusable ? (
                     <>
@@ -148,7 +169,7 @@ export function RefModPicker({ selections, onChange, cap, catalog }) {
           })}
         </ul>
       ) : (
-        <p className="muted">
+        <p className="field-hint">
           No RefMods selected.{" "}
           {status === "ready" && !refMods.length && openRefModCreation ? (
             <button className="link-button" onClick={() => openRefModCreation()} type="button">
@@ -157,7 +178,8 @@ export function RefModPicker({ selections, onChange, cap, catalog }) {
           ) : null}
         </p>
       )}
-      <p className="muted">
+      {children}
+      <p className="field-hint">
         A RefMod is a saved reference built from your images; it can be the only reference. Strength 0
         removes its contribution.
       </p>

@@ -4,7 +4,7 @@ A **RefMod** is a saved MiniMax-H3 reference: SceneWorks runs your stills, video
 GIFs, training datasets or project folders through the H3 VAE once, stores the
 result as a small latent file, and reuses that file as reference conditioning on later
 MiniMax-H3 renders. You build RefMods in **Training Studio → RefMod**, keep them in a
-RefMod library, and select them in **Video Studio** beside the prompt.
+RefMod library, and select them in **Video Studio** or **Image Studio** beside the prompt.
 
 This guide covers what a RefMod is, every creation setting, how to choose between
 the three extraction methods, batch creation, importing and exporting files, the
@@ -31,9 +31,12 @@ RefMods never appear in the LoRA picker, and LoRAs never appear in the RefMod pi
 
 ### Which models accept RefMods
 
-Both MiniMax-H3 catalog entries accept RefMods: up to **8 RefMods per request**
+Both MiniMax-H3 video entries accept RefMods: up to **8 RefMods per request**
 (`limits.maxRefMods`). These do not count toward the 12-file native reference limit.
-Each entry keeps its own checkpoint, and a request never moves to the other one.
+**MiniMax-H3-Image** (`minimax_h3_image`) accepts the same files for still images,
+within its 16 reference slots: see [Using RefMods in Image
+Studio](#using-refmods-in-image-studio). The rest of this section is about video.
+Each video entry keeps its own checkpoint, and a request never moves to the other one.
 
 | Entry | Checkpoint | Modes that take RefMods | Native references |
 | --- | --- | --- | --- |
@@ -63,7 +66,7 @@ Each entry keeps its own checkpoint, and a request never moves to the other one.
   above strength 0), and takes no keyframes or continuation.
 
 Every other model refuses a request that carries RefMods. The refusal names the model
-and lists the two MiniMax-H3 entries.
+and lists the MiniMax-H3 entries that take them.
 
 ## Creating a RefMod
 
@@ -625,6 +628,33 @@ axes, copies, scramble and zero strengths, copies counted in full. The engine co
 A draft whose RefMod tokens exceed the 429,408-token limit is refused here, before
 Generate.
 
+## Using RefMods in Image Studio
+
+Choose **MiniMax-H3-Image**, then open the **RefMods** settings tab. It is separate from
+the LoRAs tab and appears for no other image model. Every installed RefMod works: encode,
+pooled or refined, from stills or from video. Each one has its own **Strength**.
+
+MiniMax-H3-Image has **16 reference slots**, shared by two things:
+
+- each reference image takes one slot;
+- each RefMod takes one slot per latent frame. A RefMod made from a still has one
+  frame. A video RefMod has several, so a long one can fill every slot by itself.
+
+Each RefMod shows its slots, and the panel shows the total. Over 16, Generate is off
+until you remove reference images or RefMods; the message names the RefMod that does not
+fit. A RefMod at strength **0** takes no slots, and a request whose RefMods are all at 0
+is the same as text to image.
+
+RefMods need no reference image. The output size is always the one you set, never the
+RefMod's. RefMods combine with reference images and with MiniMax-H3-Image LoRAs.
+
+If you switch to another image model, the draft keeps your RefMods but does not send
+them; they return when you switch back. A saved image's details list the RefMods it used.
+
+The API and MCP also take `refModComposition` for still images (retention, copies, axes,
+scramble and frame curves). The denoising-step curve is refused on MiniMax-H3-Image
+unless it is flat.
+
 ## Tokens, capacity and refusals
 
 Every reference token is one more row in the H3 DiT's packed sequence, attended at
@@ -648,8 +678,11 @@ smaller token budget.
 Before anything is queued, a render is refused when:
 
 - its RefMod tokens exceed the 429,408-token limit (above);
-- it carries more RefMods than the model takes (8). Remove some;
-- the model takes no RefMods. Choose MiniMax-H3 or MiniMax-H3 References;
+- it carries more RefMods than the model takes (8 for video, 16 for MiniMax-H3-Image).
+  Remove some;
+- on MiniMax-H3-Image, its reference images and RefMods need more than 16 slots;
+- the model takes no RefMods. Choose MiniMax-H3, MiniMax-H3 References or, for a still,
+  MiniMax-H3-Image;
 - a RefMod is missing, changed, or no longer in the library. Relink or remove it;
 - a composition is invalid (copies out of range, an axis that is not defined, a
   per-frame curve whose length does not match). The message names the entry;
@@ -671,6 +704,6 @@ The REST routes are under `/api/v1/ref-mods` (catalog, import, export, relink),
 `/api/v1/ref-mod-options` and `/api/v1/ref-mod-presets` (creation options and
 presets), `/api/v1/projects/:project_id/ref-mods/…` (preview, create, batch), and
 `/api/v1/video/ref-mods/…` (composition preview, curve import and export). A video
-request carries `refModIds: [{id, strength, options?, artifactSha256?}]` and
+request, and an image request on `minimax_h3_image`, carries `refModIds: [{id, strength, options?, artifactSha256?}]` and
 `refModComposition`. The MCP tools are described in [the MCP server
 guide](mcp-server.md#refmods).

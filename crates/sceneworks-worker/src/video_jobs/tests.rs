@@ -24466,55 +24466,8 @@ fn video_workspace_pricing_borrows_multi_clip_conditioning_without_cloning_pixel
     );
 }
 
-/// The selection the API pins for RefMod `id` stored under `base` (SW-6058): its id, the strength
-/// and the verified digest of its file.
 #[cfg(native_lane)]
-fn pinned_ref_mod(base: &Path, id: &str, strength: Option<f64>) -> Value {
-    let path = sceneworks_core::refmod::refmod_artifact_path(base, id).unwrap();
-    let mut selection = json!({
-        "id": id,
-        "artifactSha256": sceneworks_core::hashing::sha256_bytes(&std::fs::read(path).unwrap()),
-    });
-    if let Some(strength) = strength {
-        selection["strength"] = json!(strength);
-    }
-    selection
-}
-
-/// A real RefMod file (written by the inference writer) at `<base>/refmods/<id>/<id>.safetensors`
-/// (`base` = the data dir for the global library, a project root for a project library),
-/// returning the latent a reader gets back.
-#[cfg(native_lane)]
-fn write_test_ref_mod(
-    data_dir: &Path,
-    id: &str,
-    fill: f32,
-) -> gen_core::refmod::RefModLatentTensor {
-    const SHAPE: [usize; 4] = [24, 1, 2, 4];
-    let latent = gen_core::refmod::RefModLatentTensor::new(
-        SHAPE,
-        (0..SHAPE.iter().product::<usize>())
-            .map(|i| fill + i as f32 / 256.0)
-            .collect(),
-        gen_core::refmod::RefModSourceDtype::F16,
-    )
-    .unwrap();
-    let meta = gen_core::refmod::RefModMeta::from_json_object(
-        json!({"name": id, "kind": "image", "mode": "encode"})
-            .as_object()
-            .unwrap(),
-        id,
-        [SHAPE[1], SHAPE[2], SHAPE[3]],
-    )
-    .unwrap();
-    let artifact = gen_core::refmod::RefModArtifact::new(latent, meta).unwrap();
-    let path = sceneworks_core::refmod::refmod_artifact_path(data_dir, id).unwrap();
-    std::fs::create_dir_all(path.parent().unwrap()).unwrap();
-    std::fs::write(&path, artifact.to_safetensors_bytes()).unwrap();
-    sceneworks_core::refmod::read_refmod_artifact(&std::fs::read(&path).unwrap())
-        .unwrap()
-        .latent
-}
+use crate::ref_mod_conditioning::test_support::{pinned_ref_mod, write_test_ref_mod};
 
 /// SW-6056 / SW-6060: a RefMod is a latent-only reference that composes on EITHER entry's
 /// checkpoint — alone, beside keyframes, or beside native references on the reference entry — and
@@ -24569,7 +24522,7 @@ fn zero_strength_ref_mods_are_not_references() {
     // A zero-strength selection is dropped before mapping (its file is not even read), and the
     // recorded task follows what the engine runs.
     let data = tempfile::tempdir().unwrap();
-    write_test_ref_mod(data.path(), "refmod_b", 0.5);
+    write_test_ref_mod(data.path(), "refmod_b", 1, 0.5);
     let mixed = minimax_h3_request(
         "minimax_h3_ref",
         json!({ "refModIds": [
@@ -24614,8 +24567,8 @@ fn selected_ref_mods_reach_the_generation_request_as_stored_latents() {
     let data = tempfile::tempdir().unwrap();
     let project = tempfile::tempdir().unwrap();
     // `refmod_b` lives in the job's project library, `refmod_a` in the global one.
-    let stored_b = write_test_ref_mod(project.path(), "refmod_b", 0.5);
-    let stored_a = write_test_ref_mod(data.path(), "refmod_a", -0.5);
+    let stored_b = write_test_ref_mod(project.path(), "refmod_b", 1, 0.5);
+    let stored_a = write_test_ref_mod(data.path(), "refmod_a", 1, -0.5);
     let request = minimax_h3_request(
         "minimax_h3_ref",
         json!({
@@ -25017,7 +24970,7 @@ fn a_ref_mod_composition_needs_a_ref_mod_model() {
 fn the_worker_reads_only_the_pinned_artifact() {
     use crate::video_jobs::minimax_h3::load_minimax_h3_ref_mods;
     let data = tempfile::tempdir().unwrap();
-    write_test_ref_mod(data.path(), "refmod_s", 0.25);
+    write_test_ref_mod(data.path(), "refmod_s", 1, 0.25);
     let pinned = pinned_ref_mod(data.path(), "refmod_s", None);
     let request = minimax_h3_request("minimax_h3_ref", json!({ "refModIds": [pinned] }));
     load_minimax_h3_ref_mods(data.path(), None, &request).unwrap();
@@ -25025,7 +24978,7 @@ fn the_worker_reads_only_the_pinned_artifact() {
     assert!(!data.path().join("config").exists());
     // Replaced by a different (still valid) RefMod: refused as changed, never silently used.
     let path = sceneworks_core::refmod::refmod_artifact_path(data.path(), "refmod_s").unwrap();
-    write_test_ref_mod(data.path(), "refmod_other", -0.75);
+    write_test_ref_mod(data.path(), "refmod_other", 1, -0.75);
     let other = sceneworks_core::refmod::refmod_artifact_path(data.path(), "refmod_other").unwrap();
     std::fs::copy(&other, &path).unwrap();
     let Err(WorkerError::InvalidPayload(message)) =

@@ -19558,6 +19558,46 @@ pre.yue2-abc,
   justify-content: space-between;
 }
 
+/* One row — label and Guide, the picker, Manage — that wraps as whole controls when it's narrow. */
+.refmod-picker > .asset-picker-head {
+  flex-wrap: wrap;
+}
+
+.refmod-picker > .asset-picker-head > .asset-picker-label {
+  display: inline-flex;
+  flex: none;
+  gap: 8px;
+  align-items: center;
+}
+
+.refmod-picker > .asset-picker-head > select {
+  flex: 1 1 220px;
+  width: auto;
+  min-width: 0;
+}
+
+.refmod-picker > .asset-picker-head > button {
+  flex: none;
+  white-space: nowrap;
+}
+
+.refmod-picker > .field-hint {
+  margin: 0;
+}
+
+.refmod-slot-total strong {
+  color: var(--text);
+}
+
+.refmod-slot-total[data-over] strong {
+  color: var(--danger);
+}
+
+.refmods-used {
+  color: var(--text-muted);
+  overflow-wrap: anywhere;
+}
+
 .refmod-strength {
   display: flex;
   gap: 8px;

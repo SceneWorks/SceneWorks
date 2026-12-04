@@ -44575,6 +44575,7 @@
         "hardMinSteps": 6,
         "maxDimension": 9408,
         "maxPixels": 25165824,
+        "maxRefMods": 16,
         "maxReferenceAssets": 16,
         "minDimension": 16,
         "resolutions": [

@@ -19,6 +19,7 @@ fn main() {
         ("supra2_img", "text_to_image"),
         ("minimax_h3", "extend_clip"),
         ("minimax_h3_ref", "reference_to_video"),
+        ("minimax_h3_image", "text_to_image"),
     ] {
         models.insert(
             model.into(),
@@ -183,6 +184,30 @@ fn main() {
         "video",
         json!({"projectId":"p","model":"ltx_2_5","mode":"text_to_video","prompt":"tree","refModIds":[{"id":"refmod_a","strength":2}]}),
     );
+    // SW-7367: the same rules on an image request, which only MiniMax-H3-Image takes.
+    for (name, model, ref_mods) in [
+        (
+            "image RefMods on MiniMax-H3-Image",
+            "minimax_h3_image",
+            json!([{"id":"refmod_a","strength":0.5}]),
+        ),
+        (
+            "image RefMods on a model without maxRefMods",
+            "flux_dev",
+            json!([{"id":"refmod_a"}]),
+        ),
+        (
+            "image RefMod strength out of range",
+            "minimax_h3_image",
+            json!([{"id":"refmod_a","strength":2}]),
+        ),
+    ] {
+        add(
+            name,
+            "image",
+            json!({"projectId":"p","model":model,"prompt":"tree","refModIds":ref_mods}),
+        );
+    }
     // SW-6060: the MiniMax-H3 composition rule (continuation guide, keyframes beside references,
     // RefMods on either entry, text-only on the reference entry) is shared by every layer.
     add(

@@ -223,6 +223,9 @@ pub(crate) struct LaneRgbaSurface<'a> {
     /// Request-local completed provider report; a caller forwards it with the
     /// output instead of reading mutable generator state after another render.
     pub(crate) execution_report: Option<&'a std::cell::RefCell<Option<WorkerExecutionReport>>>,
+    /// The saved RefMods a MiniMax-H3-Image render conditions on (SW-7367), appended after every
+    /// native reference. `None` for a request without a contributing RefMod.
+    pub(crate) ref_mods: Option<&'a crate::ref_mod_conditioning::ImageRefMods>,
     /// A native prompt batch (sc-25681): the request carries `prompt_batch` + `count` instead of
     /// one prompt, and the engine returns every image of the batch. `None` everywhere else.
     pub(crate) prompt_batch: Option<&'a lane_controls::NativePromptBatch>,
@@ -542,6 +545,14 @@ pub(super) fn build_render_request(
     }
     if let Some(h3_sampler) = surface.controls.h3_image_sampler {
         request.extensions.h3_mut().image_sampler = Some(h3_sampler);
+    }
+    let conditioned = crate::ref_mod_conditioning::condition_on_ref_mods(
+        std::mem::take(&mut request.conditioning),
+        surface.ref_mods,
+    );
+    request.conditioning = conditioned.conditioning;
+    if let Some(composition) = conditioned.composition {
+        request.extensions.h3_mut().refmods = Some(composition);
     }
     enhance.apply(&mut request, prompt_enhancement);
     if let Some(layout) = surface.flux3_layout {
@@ -1232,6 +1243,7 @@ pub(super) fn render_hires_multi_pass_on_surface(
         low_res_start_report: Some(&base_low_res_report),
         source_image: surface.source_image,
         execution_report: Some(&base_execution_report),
+        ref_mods: surface.ref_mods,
         prompt_batch: None,
         render_plan: first_plan,
     };
@@ -1252,6 +1264,7 @@ pub(super) fn render_hires_multi_pass_on_surface(
         low_res_start_report: None,
         source_image: None,
         execution_report: Some(&refine_execution_report),
+        ref_mods: surface.ref_mods,
         prompt_batch: None,
         render_plan: refine_plan,
     };

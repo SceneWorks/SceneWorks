@@ -2,6 +2,10 @@
 use super::prelude::*;
 #[cfg(native_lane)]
 use super::wan::{generate_video_using, resolved_video_f32, resolved_video_u32, VideoGenInput};
+#[cfg(native_lane)]
+pub(crate) use crate::ref_mod_conditioning::{
+    load_minimax_h3_ref_mods, minimax_h3_ref_mod_composition,
+};
 #[cfg(all(not(target_os = "macos"), feature = "backend-candle"))]
 use runtime_cuda as platform_runtime;
 #[cfg(target_os = "macos")]
@@ -1764,129 +1768,6 @@ pub(super) fn minimax_h3_conditioning(
     conditioning.extend(reference_clips);
     conditioning.extend(reference_audio);
     conditioning
-}
-
-/// The selected RefMods as MiniMax-H3 conditioning (SW-6056, SW-6059), in request order — the PURE
-/// half of [`load_minimax_h3_ref_mods`].
-///
-/// Each becomes one `Conditioning::RefModLatent` carrying the stored latent, the selection's
-/// strength and its per-RefMod options (copies, axis membership, frame curve) exactly as the
-/// request authored them — the engine resolver composes them with the request-level composition
-/// ([`minimax_h3_ref_mod_composition`]); nothing is pre-applied here. The engine packs RefMod rows
-/// after every native reference in list order, so appending these after
-/// [`minimax_h3_conditioning`]'s output matches what it packs.
-#[cfg(native_lane)]
-pub(super) fn minimax_h3_ref_mod_conditioning(
-    ref_mods: Vec<(
-        gen_core::refmod::RefModLatentTensor,
-        f64,
-        gen_core::refmod::RefModEntryOptions,
-    )>,
-) -> Vec<Conditioning> {
-    ref_mods
-        .into_iter()
-        .map(|(latent, strength, options)| Conditioning::RefModLatent {
-            latent,
-            strength: strength as f32,
-            options,
-        })
-        .collect()
-}
-
-/// The request-level RefMod composition (SW-6059) for `H3Extension::refmods`, parsed from this
-/// job's own payload into the engine type and passed through unchanged. `None` when the request
-/// carries none (the identity composition). Pure: derived from the request alone, so no job can
-/// inherit another job's composition.
-#[cfg(native_lane)]
-pub(super) fn minimax_h3_ref_mod_composition(
-    request: &VideoRequest,
-) -> WorkerResult<Option<gen_core::refmod::RefModComposition>> {
-    sceneworks_core::refmod::compose::request_composition(request.ref_mod_composition.as_ref())
-        .map_err(WorkerError::InvalidPayload)
-}
-
-/// Load and validate every contributing RefMod the API pinned (SW-6058), then build its
-/// conditioning. The worker never reads a RefMod catalog: each selection carries the id and the
-/// `artifactSha256` the API verified at submission, and the artifact is located by id in the job's
-/// project library (`<project>/refmods/<id>/<id>.safetensors`) or the global one
-/// (`<data>/refmods/<id>/<id>.safetensors`) — ids are unique across both. The file's digest must
-/// equal the pin (the one digest the worker computes), then the shared engine validator must
-/// accept it. A RefMod deleted, moved, changed or corrupted since submission (or a selection the
-/// API never pinned) is refused by id before any model load. A zero-strength selection is dropped
-/// here, as the engine's resolver drops it first (before axes, copies and scrambling, so its
-/// absence changes no other block), so the request, the partition check and the recorded task all
-/// describe the same reference set. Each kept selection's per-RefMod options (SW-6059) ride on its
-/// conditioning unchanged, and the composition is resolved once by the engine over the loaded
-/// geometry, so a request the engine would refuse (an undefined axis, a per-frame curve of the
-/// wrong length) is refused before any model load.
-#[cfg(native_lane)]
-pub(super) fn load_minimax_h3_ref_mods(
-    data_dir: &Path,
-    project_path: Option<&Path>,
-    request: &VideoRequest,
-) -> WorkerResult<Vec<Conditioning>> {
-    let engine = sceneworks_core::refmod::linked_refmod_engine();
-    let mut ref_mods = Vec::with_capacity(request.ref_mod_ids.len());
-    let mut kept = Vec::with_capacity(request.ref_mod_ids.len());
-    let mut geometries = Vec::with_capacity(request.ref_mod_ids.len());
-    for (index, selection) in request.ref_mod_ids.iter().enumerate() {
-        if !sceneworks_core::refmod::ref_mod_contributes(selection.strength) {
-            continue;
-        }
-        let refuse = |detail: String| {
-            WorkerError::InvalidPayload(format!(
-                "RefMod {}: {detail} Remove it from refModIds to render without it.",
-                selection.id
-            ))
-        };
-        let options = sceneworks_core::refmod::compose::entry_options(index, selection)
-            .map_err(WorkerError::InvalidPayload)?;
-        let pin = selection
-            .artifact_sha256
-            .as_deref()
-            .filter(|sha| sceneworks_core::refmod::is_artifact_sha256(sha))
-            .ok_or_else(|| {
-                refuse(
-                    "the request carries no verified artifact digest (it was not submitted \
-                     through the SceneWorks API); resubmit the render."
-                        .to_owned(),
-                )
-            })?;
-        let base = ref_mod_base_dir(data_dir, project_path, &selection.id);
-        let loaded = sceneworks_core::refmod::load_catalogued_refmod_artifact(
-            engine.as_ref(),
-            base,
-            &selection.id,
-            &format!("'{}'", selection.id),
-            Some(pin),
-        )
-        .map_err(|error| refuse(error.to_string()))?;
-        let artifact = sceneworks_core::refmod::read_refmod_artifact(&loaded.bytes)
-            .map_err(|error| refuse(format!("{error}.")))?;
-        geometries.push(sceneworks_core::refmod::compose::RefModGeometry::from(
-            &loaded.facts,
-        ));
-        kept.push(selection.clone());
-        ref_mods.push((artifact.latent, selection.strength, options));
-    }
-    sceneworks_core::refmod::compose::resolve_ref_mods(
-        &kept,
-        &geometries,
-        request.ref_mod_composition.as_ref(),
-    )
-    .map_err(WorkerError::InvalidPayload)?;
-    Ok(minimax_h3_ref_mod_conditioning(ref_mods))
-}
-
-/// The library holding RefMod `id`: the job's project when its directory is there, else the global
-/// library (whose missing artifact is then reported).
-#[cfg(native_lane)]
-fn ref_mod_base_dir<'a>(data_dir: &'a Path, project_path: Option<&'a Path>, id: &str) -> &'a Path {
-    project_path
-        .filter(|project| {
-            sceneworks_core::refmod::refmod_artifact_dir(project, id).is_ok_and(|dir| dir.exists())
-        })
-        .unwrap_or(data_dir)
 }
 
 /// The explicit index of the LAST output frame for a `frames`-long render — see

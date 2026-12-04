@@ -1506,13 +1506,62 @@ pub(crate) async fn validate_video_ref_mods(
     state: &AppState,
     payload: &mut JsonObject,
 ) -> Result<(), ApiError> {
-    let request = sceneworks_core::video_request::VideoRequest::from_payload(payload);
-    // SW-6062: submission and replay refuse an entry the typed parse cannot read, by index.
-    if let Some(message) = request.ref_mod_ids_error {
+    validate_ref_mods(state, payload, None).await
+}
+
+/// [`validate_video_ref_mods`] for an image request (SW-7367), plus MiniMax-H3-Image's own rules:
+/// the RefMods and the native references share the model's reference slots
+/// (`limits.maxReferenceAssets`), and a denoising-step curve is refused. Any other image model
+/// refuses RefMods and a composition here by `limits.maxRefMods`, whichever route built the payload.
+pub(crate) async fn validate_image_ref_mods(
+    state: &AppState,
+    payload: &mut JsonObject,
+    model: &str,
+    entry: &JsonObject,
+) -> Result<(), ApiError> {
+    let selections = sceneworks_core::refmod::payload_ref_mod_selections(payload);
+    let selections_error = sceneworks_core::refmod::ref_mod_ids_payload_error(payload);
+    let composition = sceneworks_core::refmod::payload_ref_mod_composition(payload);
+    if let Some(message) = sceneworks_core::refmod::image_slots::image_ref_mod_request_error(
+        sceneworks_core::refmod::RefModRequest {
+            model,
+            model_manifest_entry: entry,
+            selections: &selections,
+            selections_error: selections_error.as_deref(),
+            composition: composition.as_ref(),
+        },
+    ) {
         return Err(ApiError::bad_request(message));
     }
-    let selections = request.ref_mod_ids;
-    let composition = request.ref_mod_composition;
+    let slots = ImageReferenceSlots {
+        model: model.to_owned(),
+        native: sceneworks_core::image_request::ordered_image_reference_ids_for_model(
+            model, payload,
+        )
+        .map_or(0, |ids| ids.len()),
+        cap: sceneworks_core::refmod::image_slots::image_reference_slot_cap(entry),
+    };
+    validate_ref_mods(state, payload, Some(slots)).await
+}
+
+/// The reference slots an image request's RefMods must fit beside its native references.
+struct ImageReferenceSlots {
+    model: String,
+    native: usize,
+    cap: usize,
+}
+
+async fn validate_ref_mods(
+    state: &AppState,
+    payload: &mut JsonObject,
+    image_slots: Option<ImageReferenceSlots>,
+) -> Result<(), ApiError> {
+    // SW-6062: submission and replay refuse an entry the typed parse cannot read, by index.
+    if let Some(message) = sceneworks_core::refmod::ref_mod_ids_payload_error(payload) {
+        return Err(ApiError::bad_request(message));
+    }
+    let selections = sceneworks_core::refmod::payload_ref_mod_selections(payload);
+    let composition = sceneworks_core::refmod::payload_ref_mod_composition(payload);
     // The composition is typed even without RefMods (it may still carry a step curve).
     sceneworks_core::refmod::compose::request_composition(composition.as_ref())
         .map_err(ApiError::bad_request)?;
@@ -1531,17 +1580,19 @@ pub(crate) async fn validate_video_ref_mods(
     let pins = tokio::task::spawn_blocking(move || -> Result<Vec<String>, ApiError> {
         let mut pins = Vec::with_capacity(checked.len());
         let mut geometries = Vec::with_capacity(checked.len());
+        let mut labels = Vec::with_capacity(checked.len());
         for (selection, (library, entry)) in checked.iter().zip(resolved) {
+            let label = refmod_entry_label(&entry, &selection.id);
             // The catalog gate: installed, unchanged since cataloged, engine-valid. The loader
             // computes the file's digest once; it is the pin.
             let loaded = load_catalogued_refmod_artifact(
                 engine.as_ref(),
                 &library.base_dir,
                 &selection.id,
-                &refmod_entry_label(&entry, &selection.id),
+                &label,
                 entry.get("artifactSha256").and_then(Value::as_str),
             )
-            .map_err(video_ref_mod_refusal)?;
+            .map_err(ref_mod_refusal)?;
             let actual = loaded.sha256.clone().ok_or_else(|| {
                 ApiError::internal("the catalogued RefMod load returned no digest")
             })?;
@@ -1558,6 +1609,7 @@ pub(crate) async fn validate_video_ref_mods(
             geometries.push(sceneworks_core::refmod::compose::RefModGeometry::from(
                 &loaded.facts,
             ));
+            labels.push(label);
             pins.push(actual);
         }
         let resolved = sceneworks_core::refmod::compose::resolve_ref_mods(
@@ -1571,6 +1623,17 @@ pub(crate) async fn validate_video_ref_mods(
             resolved.resolution.total_tokens,
         ) {
             return Err(ApiError::bad_request(message));
+        }
+        if let Some(slots) = image_slots {
+            sceneworks_core::refmod::image_slots::image_ref_mod_slots(
+                &slots.model,
+                &resolved,
+                &geometries,
+                &labels,
+                slots.native,
+                slots.cap,
+            )
+            .map_err(ApiError::bad_request)?;
         }
         Ok(pins)
     })
@@ -1632,7 +1695,7 @@ pub(crate) async fn resolve_ref_mod_entries(
         let found = find_ref_mod(state, &selection.id, project_id)
             .await?
             .ok_or_else(|| {
-                video_ref_mod_refusal(RefModCatalogRefusal::NotCatalogued {
+                ref_mod_refusal(RefModCatalogRefusal::NotCatalogued {
                     id: selection.id.clone(),
                 })
             })?;
@@ -1642,7 +1705,7 @@ pub(crate) async fn resolve_ref_mod_entries(
 }
 
 /// A submission-time catalog refusal: the request is wrong (`400`) unless no engine is linked.
-fn video_ref_mod_refusal(refusal: RefModCatalogRefusal) -> ApiError {
+fn ref_mod_refusal(refusal: RefModCatalogRefusal) -> ApiError {
     match refusal {
         RefModCatalogRefusal::EngineUnavailable(detail) => {
             ApiError::service_unavailable("refmod_engine_unavailable", detail)

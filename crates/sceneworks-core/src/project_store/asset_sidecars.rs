@@ -328,6 +328,18 @@ pub(super) fn build_image_sidecar_parts(job_id: &str, fact: &Value) -> (Value, V
         },
         "rawAdapterSettings": fact.get("rawAdapterSettings").cloned().unwrap_or_else(|| json!({})),
     });
+    // SW-7367: the RefMods a MiniMax-H3-Image render used, in the video recipe's shape (id, strength,
+    // options and the pinned artifactSha256) beside their composition. Catalog artifacts, not project
+    // assets, so they are replay settings rather than lineage parents. Only on an image that used
+    // them: no other image's recipe changes.
+    if let Some(normalized) = recipe["normalizedSettings"].as_object_mut() {
+        if let Some(ref_mods) = fact.get("refModIds").filter(|value| value.is_array()) {
+            normalized.insert("refModIds".to_owned(), ref_mods.clone());
+        }
+        if let Some(composition) = fact.get("refModComposition").filter(|v| v.is_object()) {
+            normalized.insert("refModComposition".to_owned(), composition.clone());
+        }
+    }
     stamp_imported_model_ref(&mut recipe, fact);
     let lineage = json!({
         "parents": parents,

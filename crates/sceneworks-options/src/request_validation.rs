@@ -103,6 +103,19 @@ fn check(field: &str, error: Option<String>) -> Result<(), ValidationRefusal> {
     error.map_or(Ok(()), |detail| Err(ValidationRefusal::new(field, detail)))
 }
 
+/// The per-model RefMod admission (`limits.maxRefMods`) every video and image request runs.
+fn check_ref_mods(
+    model: &str,
+    selections: &[crate::ref_mods::RefModSelection],
+    composition: Option<&Value>,
+    entry: &JsonObject,
+) -> Result<(), ValidationRefusal> {
+    match crate::ref_mods::ref_mod_admission_error(model, selections.len(), composition, entry) {
+        Some((field, message)) => check(field, Some(message)),
+        None => Ok(()),
+    }
+}
+
 /// Shape policy runs on raw JSON, before any tolerant historical request parser. This is also
 /// the HTTP extractor's gate before DTO deserialization can erase malformed advanced carriers.
 pub fn validate_shape(kind: &str, payload: &JsonObject) -> Result<(), ValidationRefusal> {
@@ -502,6 +515,12 @@ pub fn validate(
                     "referenceAssetIds",
                     crate::image_limits::image_reference_limit_error(model, references, entry),
                 )?;
+                check_ref_mods(
+                    model,
+                    &request.ref_mod_ids,
+                    request.ref_mod_composition.as_ref(),
+                    entry,
+                )?;
                 if let (Some(w), Some(h)) = (request.width, request.height) {
                     check(
                         "width",
@@ -576,17 +595,11 @@ pub fn validate(
                         entry,
                     ),
                 )?;
-                check(
-                    "refModIds",
-                    crate::ref_mods::ref_mod_limit_error(model, request.ref_mod_ids.len(), entry),
-                )?;
-                check(
-                    crate::ref_mods::REF_MOD_COMPOSITION_FIELD,
-                    crate::ref_mods::ref_mod_composition_limit_error(
-                        model,
-                        request.ref_mod_composition.as_ref(),
-                        entry,
-                    ),
+                check_ref_mods(
+                    model,
+                    &request.ref_mod_ids,
+                    request.ref_mod_composition.as_ref(),
+                    entry,
                 )?;
                 // SW-6060: the MiniMax-H3 composition rule (keyframes, continuation guide, native
                 // references, RefMods) on the entry's own checkpoint, at the frame count this
