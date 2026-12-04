@@ -170,14 +170,19 @@ shared code) when it drops its resident generator after the idle timeout: `engin
 level. It correlates with the worker releasing cached GPU allocations (Metal/MLX or
 CUDA) before the next generation cold-loads weights again.
 
-### Generator cache reuse — `generator_cache_hit` and `generator_cache_adapters_reconfigured`
+### Generator cache reuse — `generator_cache_hit`, `generator_cache_adapters_reconfigured` and `generator_cache_sources_reconfigured`
 
 `generator_cache_hit` records a warm request with `engine` and `adapter_count`; it does not
 imply that prompt encoding or request workspace preparation was skipped.
 `generator_cache_adapters_reconfigured` records that an adapter change retained the base
-model through the shared provider interface. Both events run on the serialized cache owner.
-A changed immutable base source or unsupported/nonfitting composition still follows the
-ordinary miss/admission path. File seals are checked on reuse without rehashing unchanged
+model through the shared provider interface. `generator_cache_sources_reconfigured` records a
+switch to another load of the same engine (for example another MOSS-Image acceleration mode or
+an imported MOSS-Image transformer) that kept the components both loads read from identical
+sealed files: `changed` is the same field list a miss logs, and `retainedBytes` is what stayed on
+the device. The kept weights are still the one cache entry, so the idle timeout, another model's
+load and memory admission treat them as before. A `generator_cache_hit` follows either event,
+which run on the serialized cache owner. An engine without this support, a different execution
+policy or an unsupported/nonfitting composition still follows the ordinary miss/admission path. File seals are checked on reuse without rehashing unchanged
 model payloads.
 
 ### Generator cache miss — `generator_cache_miss` (Rust worker, sc-27985)

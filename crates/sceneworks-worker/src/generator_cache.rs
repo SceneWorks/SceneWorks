@@ -1859,21 +1859,37 @@ where
         key,
         prepare,
         move |resident_key, cached| {
-            if !cached.generator.supports_adapter_reconfiguration()
-                || cached.loaded_policy != requested_policy
-                || !resident_key.same_base_as(&reuse_key)
-            {
+            // The slot is one serialized generator, so a provider may keep its shared components and
+            // become the incoming load in place. They stay this entry's weights: charged through the
+            // provider's census and freed with the entry by any later eviction.
+            let adapters = cached.generator.supports_adapter_reconfiguration()
+                && resident_key.same_base_as(&reuse_key);
+            let sources = cached.generator.supports_source_reconfiguration()
+                && resident_key.engine_id == reuse_key.engine_id;
+            if cached.loaded_policy != requested_policy || !(adapters || sources) {
                 return Ok(false);
             }
             reuse_spec.validate_prepared_file_pins().map_err(|e| {
-                crate::classify_engine_error("Adapter reconfiguration source validation failed", e)
+                crate::classify_engine_error("Reconfiguration source validation failed", e)
             })?;
             let _context = bind_backend_load_context()?;
-            let budget = adapter_reconfiguration_budget(engine_id)?;
-            if !cached
-                .generator
-                .try_reconfigure_adapters(&reuse_spec, budget)
-                .map_err(|e| crate::classify_engine_error("Adapter reconfiguration failed", e))?
+            let adapters = adapters && {
+                let budget = adapter_reconfiguration_budget(engine_id)?;
+                cached
+                    .generator
+                    .try_reconfigure_adapters(&reuse_spec, budget)
+                    .map_err(|e| {
+                        crate::classify_engine_error("Adapter reconfiguration failed", e)
+                    })?
+            };
+            if !adapters
+                && !(sources
+                    && cached
+                        .generator
+                        .try_reconfigure_sources(&reuse_spec)
+                        .map_err(|e| {
+                            crate::classify_engine_error("Source reconfiguration failed", e)
+                        })?)
             {
                 return Ok(false);
             }
@@ -1885,11 +1901,21 @@ where
                 OffloadPolicy::Resident => incoming_reclaimable_weight_bytes,
                 OffloadPolicy::Sequential => 0,
             };
-            tracing::info!(
-                event = "generator_cache_adapters_reconfigured",
-                engine = engine_id,
-                "Retained base model and replaced only its adapter stack"
-            );
+            if adapters {
+                tracing::info!(
+                    event = "generator_cache_adapters_reconfigured",
+                    engine = engine_id,
+                    "Retained base model and replaced only its adapter stack"
+                );
+            } else {
+                tracing::info!(
+                    event = "generator_cache_sources_reconfigured",
+                    engine = engine_id,
+                    changed = %resident_key.changed_fields(&reuse_key).join(","),
+                    retainedBytes = cached.generator.retained_weight_bytes(),
+                    "Kept the components both loads share and replaced the rest"
+                );
+            }
             Ok(true)
         },
         move |resident| {
@@ -5463,6 +5489,154 @@ mod tests {
         assert_eq!(cached_generator_resident_bytes_on(&tx).await.unwrap(), None);
         drop(tx);
         worker.join().expect("cache worker exits");
+    }
+
+    /// A provider that keeps its shared components across loads: 60 GiB of them while it accepts.
+    struct Reconfigurable {
+        stub: StubGenerator,
+        accept: bool,
+        log: std::sync::Arc<std::sync::Mutex<Vec<String>>>,
+    }
+    impl Generator for Reconfigurable {
+        fn descriptor(&self) -> &gen_core::ModelDescriptor {
+            self.stub.descriptor()
+        }
+        fn validate(&self, req: &gen_core::GenerationRequest) -> gen_core::Result<()> {
+            self.stub.validate(req)
+        }
+        fn generate(
+            &self,
+            req: &gen_core::GenerationRequest,
+            on_progress: &mut dyn FnMut(gen_core::Progress),
+        ) -> gen_core::Result<gen_core::GenerationOutput> {
+            self.stub.generate(req, on_progress)
+        }
+        fn retained_weight_bytes(&self) -> Option<u64> {
+            Some(60 << 30)
+        }
+        fn supports_source_reconfiguration(&self) -> bool {
+            true
+        }
+        fn try_reconfigure_sources(&mut self, spec: &LoadSpec) -> gen_core::Result<bool> {
+            let source = match &spec.weights {
+                WeightsSource::Dir(path) | WeightsSource::File(path) => path,
+            };
+            let name = source.file_name().unwrap().to_string_lossy().into_owned();
+            self.log.lock().unwrap().push(format!("reconfigure {name}"));
+            Ok(self.accept)
+        }
+    }
+    impl Drop for Reconfigurable {
+        fn drop(&mut self) {
+            self.log.lock().unwrap().push("drop".into());
+        }
+    }
+
+    /// One request through the production cache seam, against a resident [`Reconfigurable`]
+    /// `engine_a`/`/models/a`. Returns the access state, what the run closure was told the cold load
+    /// had allocated, and the ordered provider and admission log, then whether an entry was left.
+    async fn request_against_reconfigurable(
+        accept: bool,
+        engine: &'static str,
+        spec: LoadSpec,
+    ) -> (MemoryCacheState, u64, Vec<String>, bool) {
+        let (tx, rx) = mpsc::channel::<GeneratorJob>();
+        let worker = thread::spawn(move || run_generator_cache_worker(rx, None));
+        let log = std::sync::Arc::new(std::sync::Mutex::new(Vec::new()));
+        let resident = Reconfigurable {
+            stub: StubGenerator {
+                descriptor: stub_descriptor(),
+                contract: None,
+            },
+            accept,
+            log: log.clone(),
+        };
+        let (seed_tx, seed_rx) = mpsc::channel();
+        tx.send(Box::new(move |cache: &mut GeneratorCache| {
+            let spec = LoadSpec::new(WeightsSource::Dir(PathBuf::from("/models/a")));
+            cache.install(
+                LoadIdentity::from_load_spec("engine_a", &spec),
+                CachedGenerator {
+                    generator: Box::new(resident),
+                    loaded_policy: ExecutionPolicy::from_load_spec(&spec),
+                    external_committed_bytes: 0,
+                    reclaimable_weight_bytes: 1 << 30,
+                    provider_resident_bytes: 2 << 30,
+                },
+            );
+            seed_tx.send(()).expect("ack cache seed");
+        }))
+        .expect("seed cache entry");
+        seed_rx.recv().expect("cache seed ack");
+        let (admission, load) = (log.clone(), log.clone());
+        let (state, allocated) =
+            with_cached_generator_for_request_after_cold_admission_using_on_with_h3_prepared(
+                &tx,
+                async { Ok(false) },
+                engine,
+                GeneratorRequestLoad {
+                    spec,
+                    prepared_h3: None,
+                    #[cfg(target_os = "macos")]
+                    scail2_fit: None,
+                },
+                "reconfiguration test",
+                0,
+                move |credit| {
+                    let gib = credit >> 30;
+                    admission.lock().unwrap().push(format!("admit {gib}"));
+                    Ok(())
+                },
+                || Ok(()),
+                move |_, spec| {
+                    load.lock().unwrap().push("load".into());
+                    stub_load(spec)
+                },
+                |_, state, _, _, _, allocated, ()| Ok((state, allocated)),
+            )
+            .await
+            .expect("request");
+        let left = evict_cached_generator_on(&tx).await.unwrap();
+        drop(tx);
+        worker.join().expect("cache worker exits");
+        let log = log.lock().unwrap().clone();
+        (state, allocated, log, left)
+    }
+
+    fn model_spec(path: &str) -> LoadSpec {
+        LoadSpec::new(WeightsSource::Dir(PathBuf::from(path)))
+    }
+
+    #[tokio::test]
+    async fn a_mode_switch_reuses_the_provider_and_keeps_its_weights_evictable() {
+        let (state, allocated, log, left) =
+            request_against_reconfigurable(true, "engine_a", model_spec("/models/b")).await;
+        assert_eq!(state, MemoryCacheState::Warm);
+        assert_eq!(
+            allocated, 0,
+            "the first load's allocation no longer describes the entry"
+        );
+        // No cold admission and no load; the kept weights go when the slot is evicted.
+        assert_eq!(log, ["reconfigure b", "drop"]);
+        assert!(left);
+    }
+
+    #[tokio::test]
+    async fn a_refused_switch_or_another_model_evicts_the_kept_weights_before_loading() {
+        let mut staged = model_spec("/models/b");
+        staged.offload_policy = OffloadPolicy::Sequential;
+        for (accept, engine, spec, asked) in [
+            (false, "engine_a", model_spec("/models/b"), true),
+            (true, "engine_b", model_spec("/models/b"), false),
+            (true, "engine_a", staged, false),
+        ] {
+            let (state, _, log, left) = request_against_reconfigurable(accept, engine, spec).await;
+            assert_eq!(state, MemoryCacheState::Cold);
+            let asked: &[&str] = if asked { &["reconfigure b"] } else { &[] };
+            // Admission credits the whole census, because eviction frees it before the load.
+            assert_eq!(log, [asked, &["admit 60", "drop", "load"]].concat());
+            assert!(left);
+        }
     }
 
     /// A resident provider's warm set (`Generator::retained_weight_bytes`) is what the pre-load
