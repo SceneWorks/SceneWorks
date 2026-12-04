@@ -69180,6 +69180,300 @@
     },
     "routes": {}
   },
+  "vision_describe_qwen4_35b_a3b": {
+    "downloadEvidence": [
+      {
+        "files": [
+          "q4/config.json",
+          "q4/generation_config.json",
+          "q4/processor_config.json",
+          "q4/tokenizer.json",
+          "q4/tokenizer_config.json",
+          "q4/model.safetensors.index.json",
+          "q4/model-*.safetensors",
+          "q4/ngram-table-*.safetensors"
+        ],
+        "footprint": {
+          "residentMemoryBytes": 22100000000
+        },
+        "provider": "huggingface",
+        "repo": "SceneWorks/qwen4-35b-a3b-heretic-mlx",
+        "revision": "0000000000000000000000000000000000000000",
+        "variant": "q4"
+      },
+      {
+        "files": [
+          "q8/config.json",
+          "q8/generation_config.json",
+          "q8/processor_config.json",
+          "q8/tokenizer.json",
+          "q8/tokenizer_config.json",
+          "q8/model.safetensors.index.json",
+          "q8/model-*.safetensors",
+          "q8/ngram-table-*.safetensors"
+        ],
+        "footprint": {
+          "residentMemoryBytes": 39400000000
+        },
+        "provider": "huggingface",
+        "repo": "SceneWorks/qwen4-35b-a3b-heretic-mlx",
+        "revision": "0000000000000000000000000000000000000000",
+        "variant": "q8"
+      },
+      {
+        "files": [
+          "bf16/config.json",
+          "bf16/generation_config.json",
+          "bf16/processor_config.json",
+          "bf16/tokenizer.json",
+          "bf16/tokenizer_config.json",
+          "bf16/model.safetensors.index.json",
+          "bf16/model-*.safetensors"
+        ],
+        "footprint": {
+          "residentMemoryBytes": 72700000000
+        },
+        "provider": "huggingface",
+        "repo": "SceneWorks/qwen4-35b-a3b-heretic-mlx",
+        "revision": "0000000000000000000000000000000000000000",
+        "variant": "bf16"
+      }
+    ],
+    "evidence": {
+      "candle": {
+        "measured": false,
+        "minMemoryGb": 85,
+        "minMemoryGbByTier": {
+          "bf16": 85,
+          "q4": 26,
+          "q8": 42
+        }
+      },
+      "mlx": {
+        "minMemoryGb": 84,
+        "minMemoryGbByTier": {
+          "bf16": 84,
+          "q4": 32,
+          "q8": 50
+        }
+      }
+    },
+    "modelEvidence": {
+      "minMemoryGb": 32
+    },
+    "product": {
+      "adapter": "prompt-refine",
+      "autoDownload": false,
+      "candle": {},
+      "capabilities": [],
+      "defaults": {},
+      "downloads": [
+        {
+          "estimatedSizeBytes": 34000000000,
+          "files": [
+            "q4/config.json",
+            "q4/generation_config.json",
+            "q4/processor_config.json",
+            "q4/tokenizer.json",
+            "q4/tokenizer_config.json",
+            "q4/model.safetensors.index.json",
+            "q4/model-*.safetensors",
+            "q4/ngram-table-*.safetensors"
+          ],
+          "footprint": {
+            "diskSizeBytes": 34000000000
+          },
+          "license": "Apache-2.0",
+          "pendingArtifact": true,
+          "platforms": [
+            "macos"
+          ],
+          "provider": "huggingface",
+          "repo": "SceneWorks/qwen4-35b-a3b-heretic-mlx",
+          "revision": "0000000000000000000000000000000000000000",
+          "variant": "q4"
+        },
+        {
+          "estimatedSizeBytes": 61000000000,
+          "files": [
+            "q8/config.json",
+            "q8/generation_config.json",
+            "q8/processor_config.json",
+            "q8/tokenizer.json",
+            "q8/tokenizer_config.json",
+            "q8/model.safetensors.index.json",
+            "q8/model-*.safetensors",
+            "q8/ngram-table-*.safetensors"
+          ],
+          "footprint": {
+            "diskSizeBytes": 61000000000
+          },
+          "license": "Apache-2.0",
+          "pendingArtifact": true,
+          "platforms": [
+            "macos"
+          ],
+          "provider": "huggingface",
+          "repo": "SceneWorks/qwen4-35b-a3b-heretic-mlx",
+          "revision": "0000000000000000000000000000000000000000",
+          "variant": "q8"
+        },
+        {
+          "estimatedSizeBytes": 114000000000,
+          "files": [
+            "bf16/config.json",
+            "bf16/generation_config.json",
+            "bf16/processor_config.json",
+            "bf16/tokenizer.json",
+            "bf16/tokenizer_config.json",
+            "bf16/model.safetensors.index.json",
+            "bf16/model-*.safetensors"
+          ],
+          "footprint": {
+            "diskSizeBytes": 114000000000
+          },
+          "license": "Apache-2.0",
+          "pendingArtifact": true,
+          "platforms": [
+            "macos"
+          ],
+          "provider": "huggingface",
+          "repo": "SceneWorks/qwen4-35b-a3b-heretic-mlx",
+          "revision": "0000000000000000000000000000000000000000",
+          "variant": "bf16"
+        },
+        {
+          "estimatedSizeBytes": 34000000000,
+          "files": [
+            "q4/config.json",
+            "q4/generation_config.json",
+            "q4/processor_config.json",
+            "q4/tokenizer.json",
+            "q4/tokenizer_config.json",
+            "q4/model.safetensors.index.json",
+            "q4/model-*.safetensors",
+            "q4/ngram-table-*.safetensors"
+          ],
+          "footprint": {
+            "diskSizeBytes": 34000000000
+          },
+          "license": "Apache-2.0",
+          "pendingArtifact": true,
+          "platforms": [
+            "windows",
+            "linux"
+          ],
+          "provider": "huggingface",
+          "repo": "SceneWorks/qwen4-35b-a3b-heretic-candle",
+          "revision": "0000000000000000000000000000000000000000",
+          "variant": "q4"
+        },
+        {
+          "estimatedSizeBytes": 61000000000,
+          "files": [
+            "q8/config.json",
+            "q8/generation_config.json",
+            "q8/processor_config.json",
+            "q8/tokenizer.json",
+            "q8/tokenizer_config.json",
+            "q8/model.safetensors.index.json",
+            "q8/model-*.safetensors",
+            "q8/ngram-table-*.safetensors"
+          ],
+          "footprint": {
+            "diskSizeBytes": 61000000000
+          },
+          "license": "Apache-2.0",
+          "pendingArtifact": true,
+          "platforms": [
+            "windows",
+            "linux"
+          ],
+          "provider": "huggingface",
+          "repo": "SceneWorks/qwen4-35b-a3b-heretic-candle",
+          "revision": "0000000000000000000000000000000000000000",
+          "variant": "q8"
+        },
+        {
+          "estimatedSizeBytes": 114000000000,
+          "files": [
+            "bf16/config.json",
+            "bf16/generation_config.json",
+            "bf16/processor_config.json",
+            "bf16/tokenizer.json",
+            "bf16/tokenizer_config.json",
+            "bf16/model.safetensors.index.json",
+            "bf16/model-*.safetensors"
+          ],
+          "footprint": {
+            "diskSizeBytes": 114000000000
+          },
+          "license": "Apache-2.0",
+          "pendingArtifact": true,
+          "platforms": [
+            "windows",
+            "linux"
+          ],
+          "provider": "huggingface",
+          "repo": "SceneWorks/qwen4-35b-a3b-heretic-candle",
+          "revision": "0000000000000000000000000000000000000000",
+          "variant": "bf16"
+        },
+        {
+          "coRequisite": true,
+          "estimatedSizeBytes": 790328424,
+          "files": [
+            "config.json",
+            "model.safetensors"
+          ],
+          "footprint": {
+            "diskSizeBytes": 790328424
+          },
+          "license": "unspecified",
+          "provider": "huggingface",
+          "repo": "RadixArk/Qwen4-35B-A3B-Dflash2",
+          "required": "soft",
+          "revision": "cb9d9b21871526620506c9a6fb4d3f5ffff1bdc7"
+        }
+      ],
+      "family": "vision-caption",
+      "id": "vision_describe_qwen4_35b_a3b",
+      "limits": {},
+      "loraCompatibility": {
+        "families": [],
+        "types": []
+      },
+      "macOnly": false,
+      "mlx": {},
+      "name": "Vision Describer (Qwen4-35B-A3B)",
+      "paths": {
+        "model": "${HF_CACHE}/SceneWorks/qwen4-35b-a3b-heretic-mlx"
+      },
+      "type": "utility",
+      "ui": {
+        "description": "Large mixture-of-experts vision-language model for Create Prompt Batch from Dataset and Prompt from image. Optional download; each tier downloads on its own. Part of the model is a lookup table that stays on disk and is read while it runs, so keep it on a fast drive: a slow external drive slows every description. Runs in-process on the native worker.",
+        "label": "Vision Describer (Qwen4-35B-A3B)",
+        "promptGuide": {
+          "path": "/prompt-guides/vision-caption.md",
+          "sources": [
+            {
+              "label": "Qwen4-35B-A3B-heretic model card",
+              "url": "https://huggingface.co/aimeri/Qwen4-35B-A3B-heretic"
+            },
+            {
+              "label": "Qwen4-35B-A3B (base) model card",
+              "url": "https://huggingface.co/Qwen/Qwen4-35B-A3B"
+            }
+          ],
+          "title": "Vision Captioner Guide"
+        },
+        "recommendedFor": [
+          "dataset_batch_describe"
+        ]
+      }
+    },
+    "routes": {}
+  },
   "vision_sensenova_loop_9b": {
     "evidence": {
       "candle": {

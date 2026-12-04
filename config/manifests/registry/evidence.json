@@ -38935,6 +38935,86 @@
       "measured": false
     }
   },
+  "vision_describe_qwen4_35b_a3b": {
+    "model": {
+      "minMemoryGb": 32
+    },
+    "mlx": {
+      "minMemoryGb": 84,
+      "minMemoryGbByTier": {
+        "bf16": 84,
+        "q8": 50,
+        "q4": 32
+      }
+    },
+    "candle": {
+      "minMemoryGb": 85,
+      "minMemoryGbByTier": {
+        "bf16": 85,
+        "q8": 42,
+        "q4": 26
+      },
+      "measured": false
+    },
+    "downloads": [
+      {
+        "provider": "huggingface",
+        "repo": "SceneWorks/qwen4-35b-a3b-heretic-mlx",
+        "revision": "0000000000000000000000000000000000000000",
+        "variant": "q4",
+        "files": [
+          "q4/config.json",
+          "q4/generation_config.json",
+          "q4/processor_config.json",
+          "q4/tokenizer.json",
+          "q4/tokenizer_config.json",
+          "q4/model.safetensors.index.json",
+          "q4/model-*.safetensors",
+          "q4/ngram-table-*.safetensors"
+        ],
+        "footprint": {
+          "residentMemoryBytes": 22100000000
+        }
+      },
+      {
+        "provider": "huggingface",
+        "repo": "SceneWorks/qwen4-35b-a3b-heretic-mlx",
+        "revision": "0000000000000000000000000000000000000000",
+        "variant": "q8",
+        "files": [
+          "q8/config.json",
+          "q8/generation_config.json",
+          "q8/processor_config.json",
+          "q8/tokenizer.json",
+          "q8/tokenizer_config.json",
+          "q8/model.safetensors.index.json",
+          "q8/model-*.safetensors",
+          "q8/ngram-table-*.safetensors"
+        ],
+        "footprint": {
+          "residentMemoryBytes": 39400000000
+        }
+      },
+      {
+        "provider": "huggingface",
+        "repo": "SceneWorks/qwen4-35b-a3b-heretic-mlx",
+        "revision": "0000000000000000000000000000000000000000",
+        "variant": "bf16",
+        "files": [
+          "bf16/config.json",
+          "bf16/generation_config.json",
+          "bf16/processor_config.json",
+          "bf16/tokenizer.json",
+          "bf16/tokenizer_config.json",
+          "bf16/model.safetensors.index.json",
+          "bf16/model-*.safetensors"
+        ],
+        "footprint": {
+          "residentMemoryBytes": 72700000000
+        }
+      }
+    ]
+  },
   "kokoro_82m": {
     "candle": {
       "minMemoryGb": 2,

@@ -15830,6 +15830,212 @@
       }
     },
     {
+      // Qwen4 35B-A3B describer (SW-F394, SW-7384): an optional describer with tiers for Create Prompt
+      // Batch from Dataset, Prompt from image and Ideogram's structured caption, beside Qwen3.8-27B. It
+      // does not serve Refine prompt, the film planner or the MiniMax-H3-Image expander (D5).
+      //
+      // WEIGHTS. `aimeri/Qwen4-35B-A3B-heretic` @ 589cbbc5b9ca330aaed92a76742048c4614c4059, an uncensored
+      // build of `Qwen/Qwen4-35B-A3B` @ 849378c8db0d4537b7c6731738147378729d8920 (both Apache-2.0).
+      // SceneWorks hosts every tier itself, bf16 included, one repository per engine. So no row
+      // downloads from the source repository, and the API finds this entry for a job through
+      // sceneworks-core's `TIERED_DESCRIBERS`.
+      //
+      // LOOKUP TABLE. Part of each download is Qwen4's n-gram lookup table, which the engine reads from
+      // disk a few rows at a time and never loads: in files of its own (`ngram-table-*`) in q4 and q8,
+      // among the shards in bf16. Memory is therefore not the download size.
+      //
+      // VALUES THAT PUBLISHING SETTLES (SW-7383 publishes the tiers, SW-7385 measures them). Until then
+      // every tier row is `pendingArtifact` with the forty-zero revision, so nothing can queue it, and
+      // no row may be the `default`. Publishing replaces, on each of the six tier rows, the revision
+      // (and drops `pendingArtifact` with it), the file list, the two sizes, and puts `default: true` on
+      // the two q4 rows. The same revision and file list identify the MLX rows in registry
+      // evidence.json. The sizes below are rounded estimates from the source's tensor headers.
+      //
+      // MEMORY (registry evidence.json), all CALCULATED, none measured:
+      //   weights kept in memory: q4 22.1 GB (20.6 GiB), q8 39.4 GB (36.7 GiB), bf16 72.7 GB (67.7 GiB),
+      //   from the source's tensor headers without the lookup table. The MLX rows carry them as
+      //   `footprint.residentMemoryBytes`, so the Model Manager's host-size quote does not count the
+      //   table.
+      //   mlx floors: those weights plus the 7.54 GiB of working memory Qwen3.8-27B q4 was measured to
+      //   need, / 0.9 (the catalog's MLX fit rule), rounded up: q4 32, q8 50, bf16 84.
+      //   candle floors: q4 26 and q8 42 are those weights plus the 4.7 GiB Qwen3.8-27B q8 was measured
+      //   to need above its files, rounded up; bf16 85 is the engine's rule for a dense source, the
+      //   weights plus 25%. The scalar of each lane is its bf16 floor.
+      "id": "vision_describe_qwen4_35b_a3b",
+      "autoDownload": false,
+      "macOnly": false,
+
+      "name": "Vision Describer (Qwen4-35B-A3B)",
+      "family": "vision-caption",
+      "type": "utility",
+      "adapter": "prompt-refine",
+      "capabilities": [],
+      "downloads": [
+        {
+          "provider": "huggingface",
+          "repo": "SceneWorks/qwen4-35b-a3b-heretic-mlx",
+          "revision": "0000000000000000000000000000000000000000",
+          "pendingArtifact": true,
+          "variant": "q4",
+          "license": "Apache-2.0",
+          "files": [
+            "q4/config.json",
+            "q4/generation_config.json",
+            "q4/processor_config.json",
+            "q4/tokenizer.json",
+            "q4/tokenizer_config.json",
+            "q4/model.safetensors.index.json",
+            "q4/model-*.safetensors",
+            "q4/ngram-table-*.safetensors"
+          ],
+          "platforms": ["macos"],
+          "estimatedSizeBytes": 34000000000,
+          "footprint": { "diskSizeBytes": 34000000000 }
+        },
+        {
+          "provider": "huggingface",
+          "repo": "SceneWorks/qwen4-35b-a3b-heretic-mlx",
+          "revision": "0000000000000000000000000000000000000000",
+          "pendingArtifact": true,
+          "variant": "q8",
+          "license": "Apache-2.0",
+          "files": [
+            "q8/config.json",
+            "q8/generation_config.json",
+            "q8/processor_config.json",
+            "q8/tokenizer.json",
+            "q8/tokenizer_config.json",
+            "q8/model.safetensors.index.json",
+            "q8/model-*.safetensors",
+            "q8/ngram-table-*.safetensors"
+          ],
+          "platforms": ["macos"],
+          "estimatedSizeBytes": 61000000000,
+          "footprint": { "diskSizeBytes": 61000000000 }
+        },
+        {
+          "provider": "huggingface",
+          "repo": "SceneWorks/qwen4-35b-a3b-heretic-mlx",
+          "revision": "0000000000000000000000000000000000000000",
+          "pendingArtifact": true,
+          "variant": "bf16",
+          "license": "Apache-2.0",
+          "files": [
+            "bf16/config.json",
+            "bf16/generation_config.json",
+            "bf16/processor_config.json",
+            "bf16/tokenizer.json",
+            "bf16/tokenizer_config.json",
+            "bf16/model.safetensors.index.json",
+            "bf16/model-*.safetensors"
+          ],
+          "platforms": ["macos"],
+          "estimatedSizeBytes": 114000000000,
+          "footprint": { "diskSizeBytes": 114000000000 }
+        },
+        {
+          "provider": "huggingface",
+          "repo": "SceneWorks/qwen4-35b-a3b-heretic-candle",
+          "revision": "0000000000000000000000000000000000000000",
+          "pendingArtifact": true,
+          "variant": "q4",
+          "license": "Apache-2.0",
+          "files": [
+            "q4/config.json",
+            "q4/generation_config.json",
+            "q4/processor_config.json",
+            "q4/tokenizer.json",
+            "q4/tokenizer_config.json",
+            "q4/model.safetensors.index.json",
+            "q4/model-*.safetensors",
+            "q4/ngram-table-*.safetensors"
+          ],
+          "platforms": ["windows", "linux"],
+          "estimatedSizeBytes": 34000000000,
+          "footprint": { "diskSizeBytes": 34000000000 }
+        },
+        {
+          "provider": "huggingface",
+          "repo": "SceneWorks/qwen4-35b-a3b-heretic-candle",
+          "revision": "0000000000000000000000000000000000000000",
+          "pendingArtifact": true,
+          "variant": "q8",
+          "license": "Apache-2.0",
+          "files": [
+            "q8/config.json",
+            "q8/generation_config.json",
+            "q8/processor_config.json",
+            "q8/tokenizer.json",
+            "q8/tokenizer_config.json",
+            "q8/model.safetensors.index.json",
+            "q8/model-*.safetensors",
+            "q8/ngram-table-*.safetensors"
+          ],
+          "platforms": ["windows", "linux"],
+          "estimatedSizeBytes": 61000000000,
+          "footprint": { "diskSizeBytes": 61000000000 }
+        },
+        {
+          "provider": "huggingface",
+          "repo": "SceneWorks/qwen4-35b-a3b-heretic-candle",
+          "revision": "0000000000000000000000000000000000000000",
+          "pendingArtifact": true,
+          "variant": "bf16",
+          "license": "Apache-2.0",
+          "files": [
+            "bf16/config.json",
+            "bf16/generation_config.json",
+            "bf16/processor_config.json",
+            "bf16/tokenizer.json",
+            "bf16/tokenizer_config.json",
+            "bf16/model.safetensors.index.json",
+            "bf16/model-*.safetensors"
+          ],
+          "platforms": ["windows", "linux"],
+          "estimatedSizeBytes": 114000000000,
+          "footprint": { "diskSizeBytes": 114000000000 }
+        },
+        // The DFlash2 block draft (D6), published. RadixArk's repository declares no licence, so it
+        // downloads from there and SceneWorks must not re-host it. Soft: the model runs without it.
+        {
+          "provider": "huggingface",
+          "repo": "RadixArk/Qwen4-35B-A3B-Dflash2",
+          "revision": "cb9d9b21871526620506c9a6fb4d3f5ffff1bdc7",
+          "coRequisite": true,
+          "required": "soft",
+          "license": "unspecified",
+          "files": ["config.json", "model.safetensors"],
+          "estimatedSizeBytes": 790328424,
+          "footprint": { "diskSizeBytes": 790328424 }
+        }
+      ],
+      "paths": {
+        "model": "${HF_CACHE}/SceneWorks/qwen4-35b-a3b-heretic-mlx"
+      },
+      "defaults": {},
+      "limits": {},
+      // Both lanes run it; their per-tier memory floors are registry evidence (see above).
+      "mlx": {},
+      "candle": {},
+      "loraCompatibility": {
+        "families": [],
+        "types": []
+      },
+      "ui": {
+        "label": "Vision Describer (Qwen4-35B-A3B)",
+        "description": "Large mixture-of-experts vision-language model for Create Prompt Batch from Dataset and Prompt from image. Optional download; each tier downloads on its own. Part of the model is a lookup table that stays on disk and is read while it runs, so keep it on a fast drive: a slow external drive slows every description. Runs in-process on the native worker.",
+        "recommendedFor": ["dataset_batch_describe"],
+        "promptGuide": {
+          "title": "Vision Captioner Guide",
+          "path": "/prompt-guides/vision-caption.md",
+          "sources": [
+            { "label": "Qwen4-35B-A3B-heretic model card", "url": "https://huggingface.co/aimeri/Qwen4-35B-A3B-heretic" },
+            { "label": "Qwen4-35B-A3B (base) model card", "url": "https://huggingface.co/Qwen/Qwen4-35B-A3B" }
+          ]
+        }
+      }
+    },
+    {
       "id": "kokoro_82m",
       "name": "Kokoro 82M (Speech)",
       "family": "kokoro",
