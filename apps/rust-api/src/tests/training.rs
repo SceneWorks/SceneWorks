@@ -2208,6 +2208,17 @@ async fn training_dataset_readiness_fixture(execute_aesthetic: bool) -> Option<f
         .expect("phash array")
         .is_empty());
 
+    // Progress is listed only while a check is running.
+    let (status, progress) = request(
+        app.clone(),
+        "GET",
+        &format!("/api/v1/projects/{project_id}/training/datasets/{dataset_id}/readiness/progress"),
+        Value::Null,
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK);
+    assert_eq!(progress, json!({ "checked": 0, "total": 0 }));
+
     // sc-6535 read-back: once the analysis worker POSTs an embedding sidecar (keyed by content hash),
     // the readiness report folds the Tier-1 diversity sub-score in. This is the seam that lights up
     // the Variety meter + embedding findings in the UI. Ordinary tests use a 2-d vector: the

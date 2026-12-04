@@ -2189,8 +2189,26 @@ fn incomplete(message: impl Into<String>) -> ApiError {
     ApiError::model_artifact_conflict(message.into(), "model_artifact_incomplete")
 }
 
-/// The refusal for a request no authorized route could bind. One failed route keeps its own error
-/// exactly. Several keep the last route's status and code (what clients branch on) but name every
+/// The refusal for an installed model whose snapshot lost files its receipt or pinned source names.
+fn missing_installed_files(repo: &str, revision: &str, missing: &[String]) -> ApiError {
+    const NAMED: usize = 3;
+    let mut names = missing
+        .iter()
+        .take(NAMED)
+        .map(String::as_str)
+        .collect::<Vec<_>>()
+        .join(", ");
+    if missing.len() > NAMED {
+        names.push_str(&format!(" and {} more", missing.len() - NAMED));
+    }
+    incomplete(format!(
+        "installed {repo}@{revision} is missing files: {names}. Download the model again in Model \
+         Manager to repair it"
+    ))
+}
+
+/// The refusal for a request no authorized route could bind. One failed route, or several that
+/// failed for the same reason, keeps its own error exactly. Otherwise several keep the last route's status and code (what clients branch on) but name every
 /// route's reason, so the operator sees the route their host actually serves.
 fn combined_route_failure(failures: Vec<(String, ApiError)>) -> ApiError {
     let count = failures.len();
@@ -2198,7 +2216,12 @@ fn combined_route_failure(failures: Vec<(String, ApiError)>) -> ApiError {
     let Some((first_route, first)) = failures.next() else {
         return incomplete("no authorized worker route has an exact source binding");
     };
-    if count == 1 {
+    if count == 1
+        || failures
+            .as_slice()
+            .iter()
+            .all(|(_, error)| error.detail == first.detail && error.code == first.code)
+    {
         return first;
     }
     let mut details = vec![format!("{first_route}: {}", first.detail)];
@@ -4171,16 +4194,34 @@ fn capture_receipted_local_files(
         Ok(snapshot) => snapshot,
         Err(_) => return Ok(None),
     };
-    let cache = verified_source_cache(state);
-    let mut files = Vec::with_capacity(selected.len());
+    // Find every missing file before hashing any: the refusal can then name the model and what it
+    // lacks, and a torn multi-gigabyte install is refused without reading it.
+    let mut present = Vec::with_capacity(selected.len());
+    let mut missing = Vec::new();
     for relative in selected {
         let path = confine_artifact_path(&root.join(&relative), &allowed)
             .map_err(|error| incomplete(error.to_string()))?;
-        let metadata = std::fs::metadata(&path)
-            .map_err(|error| incomplete(format!("receipted model file is unavailable: {error}")))?;
-        if !metadata.is_file() {
-            return Err(incomplete("receipted model source is not a regular file"));
+        match std::fs::metadata(&path) {
+            Ok(metadata) if metadata.is_file() => present.push((relative, path, metadata)),
+            Ok(_) => {
+                return Err(incomplete(format!(
+                    "installed {repo}@{revision} file {relative} is not a regular file"
+                )))
+            }
+            Err(error) if error.kind() == std::io::ErrorKind::NotFound => missing.push(relative),
+            Err(error) => {
+                return Err(incomplete(format!(
+                    "installed {repo}@{revision} file {relative} is unavailable: {error}"
+                )))
+            }
         }
+    }
+    if !missing.is_empty() {
+        return Err(missing_installed_files(repo, revision, &missing));
+    }
+    let cache = verified_source_cache(state);
+    let mut files = Vec::with_capacity(present.len());
+    for (relative, path, metadata) in present {
         let cannot_hash =
             |error| incomplete(format!("receipted model file cannot be hashed: {error}"));
         let expected = pinned
@@ -5521,6 +5562,33 @@ mod tests {
         )
     }
 
+    #[test]
+    fn routes_that_fail_for_one_reason_report_it_once() {
+        let missing = || {
+            missing_installed_files(
+                "owner/model",
+                "abc",
+                &["a", "b", "c", "d", "e"].map(str::to_owned),
+            )
+        };
+        let shared = combined_route_failure(vec![
+            ("mlx:macos".to_owned(), missing()),
+            ("candle:windows".to_owned(), missing()),
+        ]);
+        assert_eq!(shared.detail, missing().detail);
+        assert_eq!(shared.code, Some("model_artifact_incomplete"));
+        assert!(shared.detail.contains("a, b, c and 2 more"));
+
+        let mixed = combined_route_failure(vec![
+            ("mlx:macos".to_owned(), incomplete("no worker")),
+            ("candle:windows".to_owned(), missing()),
+        ]);
+        assert!(mixed.detail.contains("mlx:macos: no worker"));
+        assert!(mixed
+            .detail
+            .contains("candle:windows: installed owner/model@abc"));
+    }
+
     #[tokio::test]
     async fn receipted_install_verifies_pinned_files_omitted_by_legacy_receipt() {
         let _hf_cache = crate::tests::support::isolate_hf_cache();
@@ -5572,7 +5640,12 @@ mod tests {
         let error = capture_download_member(&state, &download, ArtifactMemberRole::Primary, None)
             .await
             .expect_err("a missing pinned file must not be excused by an old receipt");
-        assert!(error.detail.contains("receipted model file is unavailable"));
+        assert!(
+            error.detail.contains("owner/hash-once@")
+                && error.detail.contains("is missing files: .gitattributes."),
+            "the refusal names the model and the missing file: {}",
+            error.detail
+        );
 
         std::fs::write(&omitted, b"metadata").unwrap();
         std::fs::write(path.parent().unwrap().join("unexpected.json"), b"extra").unwrap();

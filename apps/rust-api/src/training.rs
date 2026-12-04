@@ -327,6 +327,59 @@ pub(crate) async fn get_training_dataset(
     ))
 }
 
+/// Running readiness checks by `(project id, dataset id)`.
+pub(crate) type ReadinessPasses =
+    Arc<Mutex<HashMap<(String, String), Arc<sceneworks_image_quality::MeasureProgress>>>>;
+
+/// One running readiness check. It is owned by the request, so a client that navigates away, or asks
+/// again for a newer dataset version, drops it and stops the blocking decode pass it started.
+struct ReadinessPass {
+    passes: ReadinessPasses,
+    key: (String, String),
+    progress: Arc<sceneworks_image_quality::MeasureProgress>,
+}
+
+impl ReadinessPass {
+    fn begin(passes: &ReadinessPasses, project_id: &str, dataset_id: &str) -> Self {
+        let key = (project_id.to_owned(), dataset_id.to_owned());
+        let progress = Arc::<sceneworks_image_quality::MeasureProgress>::default();
+        passes.lock().insert(key.clone(), progress.clone());
+        Self {
+            passes: passes.clone(),
+            key,
+            progress,
+        }
+    }
+}
+
+impl Drop for ReadinessPass {
+    fn drop(&mut self) {
+        self.progress.cancel();
+        let mut passes = self.passes.lock();
+        // A newer check of the same dataset may already have taken the slot.
+        if passes
+            .get(&self.key)
+            .is_some_and(|current| Arc::ptr_eq(current, &self.progress))
+        {
+            passes.remove(&self.key);
+        }
+    }
+}
+
+/// How far the running readiness check of a dataset has got: `total` images need decoding and
+/// `checked` are done. Both are zero when no check is running.
+pub(crate) async fn get_training_dataset_readiness_progress(
+    State(state): State<AppState>,
+    Path(key): Path<(String, String)>,
+) -> Json<Value> {
+    let (checked, total) = state
+        .readiness_passes
+        .lock()
+        .get(&key)
+        .map_or((0, 0), |progress| progress.counts());
+    Json(json!({ "checked": checked, "total": total }))
+}
+
 /// Tier-0 readiness report for a dataset (sc-6533). Computed server-side and returned as one
 /// structured payload the training screens render; replaces the client-only `datasetHealth`.
 pub(crate) async fn get_training_dataset_readiness(
@@ -334,9 +387,11 @@ pub(crate) async fn get_training_dataset_readiness(
     Path((project_id, dataset_id)): Path<(String, String)>,
     Query(query): Query<ReadinessQuery>,
 ) -> Result<Json<sceneworks_core::dataset_quality::DatasetReadinessReport>, ApiError> {
+    let pass = ReadinessPass::begin(&state.readiness_passes, &project_id, &dataset_id);
+    let progress = pass.progress.clone();
     Ok(Json(
         project_call(state, move |store| {
-            dataset_readiness_report(&store, &project_id, &dataset_id, &query)
+            dataset_readiness_report(&store, &project_id, &dataset_id, &query, &progress)
         })
         .await?,
     ))
@@ -375,6 +430,7 @@ fn dataset_readiness_report(
     project_id: &str,
     dataset_id: &str,
     query: &ReadinessQuery,
+    progress: &sceneworks_image_quality::MeasureProgress,
 ) -> Result<sceneworks_core::dataset_quality::DatasetReadinessReport, ProjectStoreError> {
     use sceneworks_core::dataset_quality::{
         caption_hash, dataset_text_embedding_key, evaluate_aesthetic, evaluate_caption_alignment,
@@ -382,7 +438,9 @@ fn dataset_readiness_report(
         CachedTier0Scalars, CaptionAlignmentThresholds, DatasetKind, FaceItem, IdentityThresholds,
         ItemCaptionAlignment, ItemEmbedding, Tier1Thresholds,
     };
-    use sceneworks_image_quality::{aesthetic_predictor, compute_readiness, ReadinessItem};
+    use sceneworks_image_quality::{
+        aesthetic_predictor, compute_readiness, measure_readiness_items, ReadinessItem,
+    };
 
     let (dataset, root, _project_stem) = store.training_dataset_for_plan(project_id, dataset_id)?;
 
@@ -403,7 +461,7 @@ fn dataset_readiness_report(
         query.min_items,
     );
 
-    let items: Vec<ReadinessItem> = dataset
+    let mut items: Vec<ReadinessItem> = dataset
         .items
         .iter()
         .map(|item| {
@@ -436,6 +494,41 @@ fn dataset_readiness_report(
             }
         })
         .collect();
+
+    // Measure what the cache does not cover, saving as it goes: a check the user interrupts resumes
+    // where it stopped instead of decoding a large dataset from the start again.
+    let content_hashes: HashMap<&str, &str> = dataset
+        .items
+        .iter()
+        .filter_map(|item| Some((item.id.as_str(), item.content_hash.as_deref()?)))
+        .collect();
+    let decode_failed =
+        measure_readiness_items(&mut items, context.bucket_edge, progress, |measured| {
+            // Key the cache by the item's content hash; skip items without one (they can't be
+            // validated on reuse, so they're recomputed each time).
+            let updates: Vec<(String, CachedTier0Scalars)> = measured
+                .iter()
+                .filter_map(|(item_id, scalars)| {
+                    Some((
+                        item_id.clone(),
+                        CachedTier0Scalars {
+                            content_hash: (*content_hashes.get(item_id.as_str())?).to_owned(),
+                            bucket_edge: context.bucket_edge,
+                            metrics_version:
+                                sceneworks_core::dataset_quality::TIER0_METRICS_VERSION,
+                            scalars: scalars.clone(),
+                        },
+                    ))
+                })
+                .collect();
+            store.cache_dataset_tier0_scalars(project_id, dataset_id, &updates)
+        })?;
+    if progress.is_cancelled() {
+        // Nobody is waiting for this report any more.
+        return Err(ProjectStoreError::BadRequest(
+            "The dataset check was stopped".to_owned(),
+        ));
+    }
 
     // Tier-1 (sc-6535): if the analysis worker has persisted an embedding sidecar, fold its findings
     // (embedding near-duplicates + low set diversity) into the report. Each item's dismissed checks
@@ -570,8 +663,9 @@ fn dataset_readiness_report(
         None
     };
 
-    let (mut report, extracted) = compute_readiness(
+    let mut report = compute_readiness(
         &items,
+        &decode_failed,
         context.bucket_edge,
         context.min_items,
         &context.thresholds,
@@ -583,32 +677,6 @@ fn dataset_readiness_report(
     // Echo the resolved kind so the client branches its kind-aware recommendations on the same
     // source of truth that already shaped the gate/flags (sc-6540).
     report.kind = Some(context.kind.clone());
-
-    if !extracted.is_empty() {
-        let updates: Vec<(String, CachedTier0Scalars)> = extracted
-            .into_iter()
-            .filter_map(|(item_id, scalars)| {
-                // Key the cache by the item's current content hash; skip items without one (they
-                // can't be validated on reuse, so they're recomputed each time).
-                let content_hash = dataset
-                    .items
-                    .iter()
-                    .find(|item| item.id == item_id)?
-                    .content_hash
-                    .clone()?;
-                Some((
-                    item_id,
-                    CachedTier0Scalars {
-                        content_hash,
-                        bucket_edge: context.bucket_edge,
-                        metrics_version: sceneworks_core::dataset_quality::TIER0_METRICS_VERSION,
-                        scalars,
-                    },
-                ))
-            })
-            .collect();
-        store.cache_dataset_tier0_scalars(project_id, dataset_id, &updates)?;
-    }
 
     Ok(report)
 }
@@ -4456,4 +4524,29 @@ pub(crate) fn trusted_adapter_files(
 pub(crate) fn is_plain_relative_file(name: &str) -> bool {
     // Export filenames originate on the native trainer, so keep Windows native separators.
     sceneworks_core::safe_path::path_normal_components(FsPath::new(name)).is_ok()
+}
+
+#[cfg(test)]
+mod readiness_pass_tests {
+    use super::*;
+
+    #[test]
+    fn dropping_a_check_stops_it_without_hiding_the_one_that_replaced_it() {
+        let passes = ReadinessPasses::default();
+        let key = ("project".to_owned(), "dataset".to_owned());
+        let first = ReadinessPass::begin(&passes, &key.0, &key.1);
+        let first_progress = first.progress.clone();
+        let second = ReadinessPass::begin(&passes, &key.0, &key.1);
+
+        drop(first);
+        assert!(first_progress.is_cancelled());
+        assert!(!second.progress.is_cancelled());
+        assert!(Arc::ptr_eq(
+            passes.lock().get(&key).expect("the newer check is listed"),
+            &second.progress
+        ));
+
+        drop(second);
+        assert!(passes.lock().is_empty());
+    }
 }

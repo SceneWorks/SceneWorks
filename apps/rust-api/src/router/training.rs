@@ -57,6 +57,10 @@ pub(super) fn routes() -> Router<AppState> {
             get(get_training_dataset_readiness),
         )
         .route(
+            "/api/v1/projects/:project_id/training/datasets/:dataset_id/readiness/progress",
+            get(get_training_dataset_readiness_progress),
+        )
+        .route(
             "/api/v1/projects/:project_id/training/datasets/:dataset_id/items/:item_id/quality-ack",
             post(set_training_dataset_item_quality_ack),
         )

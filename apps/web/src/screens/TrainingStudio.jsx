@@ -441,6 +441,7 @@ export function TrainingStudio({ mode = "training" } = {}) {
     refreshTrainingDatasets,
     loadTrainingDataset,
     loadTrainingDatasetReadiness,
+    loadTrainingDatasetReadinessProgress,
     setTrainingDatasetItemQualityAck,
     createTrainingDataset,
     uploadTrainingDatasetItem,
@@ -565,6 +566,7 @@ export function TrainingStudio({ mode = "training" } = {}) {
   // a neutral "not assessed" state rather than flashing green while a fetch is in flight.
   const [readiness, setReadiness] = useState(null);
   const [readinessLoading, setReadinessLoading] = useState(false);
+  const [readinessProgress, setReadinessProgress] = useState(null);
   // Bumped after a per-image override write (sc-6534) to re-fetch readiness — an ack is a metadata
   // write that doesn't change the dataset version, so it isn't caught by the version-keyed effect.
   const [readinessRefreshTick, setReadinessRefreshTick] = useState(0);
@@ -991,6 +993,8 @@ export function TrainingStudio({ mode = "training" } = {}) {
       }),
     [configDraft.resolution, selectedTarget?.recommendedFor, selectedPreset?.recommendedFor, datasetCharacterType],
   );
+  // A report describes one dataset; never leave the previous one's on screen while the next loads.
+  useEffect(() => setReadiness(null), [activeDataset?.id]);
   // Fetch the readiness report for the SAVED dataset whenever the saved version or the
   // training context changes. Kept entirely off the save-gate path: the first (uncached)
   // pass decodes every image, so a slow assessment must never block editing or saving.
@@ -1030,6 +1034,35 @@ export function TrainingStudio({ mode = "training" } = {}) {
     readinessRefreshTick,
     loadTrainingDatasetReadiness,
   ]);
+
+  // While a check runs, poll how far it has got. A dataset that was measured before answers well
+  // inside the first interval and never polls.
+  useEffect(() => {
+    const projectId = activeProject?.id;
+    const datasetId = activeDataset?.id;
+    setReadinessProgress(null);
+    if (
+      !readinessLoading || !projectId || !datasetId ||
+      typeof loadTrainingDatasetReadinessProgress !== "function"
+    ) {
+      return undefined;
+    }
+    const controller = new AbortController();
+    const timer = setInterval(() => {
+      loadTrainingDatasetReadinessProgress(datasetId, projectId, { signal: controller.signal })
+        .then((progress) => {
+          if (!controller.signal.aborted) {
+            setReadinessProgress(progress);
+          }
+        })
+        // Progress is decoration on a check that reports its own outcome.
+        .catch(() => {});
+    }, 1000);
+    return () => {
+      clearInterval(timer);
+      controller.abort();
+    };
+  }, [activeProject?.id, activeDataset?.id, readinessLoading, loadTrainingDatasetReadinessProgress]);
 
   // Subject-mask report for the SAVED dataset (sc-2126). Advisory like readiness: a failed fetch
   // drops back to "no masks yet" rather than blocking editing.
@@ -2429,6 +2462,7 @@ export function TrainingStudio({ mode = "training" } = {}) {
     () => ({
       report: readiness,
       loading: readinessLoading,
+      progress: readinessProgress,
       onRemoveDuplicates: (...args) => doctorHandlersRef.current.onRemoveDuplicates(...args),
       onDeleteSelected: (...args) => doctorHandlersRef.current.onDeleteSelected(...args),
       onUpscaleLowRes: (...args) => doctorHandlersRef.current.onUpscaleLowRes(...args),
@@ -2438,8 +2472,8 @@ export function TrainingStudio({ mode = "training" } = {}) {
       onAnalyzeFaces: (...args) => doctorHandlersRef.current.onAnalyzeFaces(...args),
     }),
     // The wrappers are stable (they only read the ref); the bundle need only change when the
-    // report or its loading flag changes.
-    [readiness, readinessLoading],
+    // report, its loading flag or its progress changes.
+    [readiness, readinessLoading, readinessProgress],
   );
 
   const sessionHandlers = useLatestHandlers({

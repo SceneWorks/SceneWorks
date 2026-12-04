@@ -78,6 +78,18 @@ export function useTraining({ token, activeProject, activeProjectRef, setError, 
     [token, activeProject],
   );
 
+  // How far the running readiness check has got ({ checked, total }, both 0 when idle). The first
+  // check of a large dataset decodes every image, so the Doctor shows this while it waits.
+  const loadTrainingDatasetReadinessProgress = useCallback(
+    async (datasetId, projectId = activeProject?.id, { signal } = {}) => {
+      if (!projectId || !datasetId) {
+        return null;
+      }
+      return trainingApi.readinessProgress(projectId, datasetId, token, { signal });
+    },
+    [token, activeProject],
+  );
+
   // Persist (or clear) a per-image quality override (sc-6534). `checks` is the full set of dismissed
   // findings for the item (the endpoint replaces the stored set); an empty array clears it. A
   // metadata write — it does not bump the dataset version — so callers refetch readiness, not the
@@ -407,6 +419,7 @@ export function useTraining({ token, activeProject, activeProjectRef, setError, 
     refreshTrainingDatasets,
     loadTrainingDataset,
     loadTrainingDatasetReadiness,
+    loadTrainingDatasetReadinessProgress,
     setTrainingDatasetItemQualityAck,
     createTrainingDataset,
     uploadTrainingDatasetItem,
