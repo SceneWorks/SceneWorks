@@ -264,11 +264,8 @@ describe("RefMods in the Video Studio (SW-6056)", () => {
     expect(container.textContent).toContain(`takes up to ${MINIMAX_REF.limits.maxRefMods} RefMods — remove 1`);
   });
 
-  it("adds nothing from a launch when the selection is already at the model's cap", async () => {
-    const full = Array.from({ length: MINIMAX_REF.limits.maxRefMods }, (_, index) => ({
-      id: `refmod_${index}`,
-      strength: 1,
-    }));
+  it("keeps every RefMod of a launch or replay past the model's cap and says how many to remove", async () => {
+    const full = Array.from({ length: MINIMAX_REF.limits.maxRefMods }, (_, index) => ({ id: `refmod_${index}`, strength: 1 }));
     window.localStorage.setItem(
       "sceneworks-studio-video-project_1",
       JSON.stringify({ mode: "reference_to_video", model: MINIMAX_REF.id, prompt: "A cellist", refModIds: full }),
@@ -277,10 +274,15 @@ describe("RefMods in the Video Studio (SW-6056)", () => {
       studioLaunch: { id: "launch-full", view: "Video", refModId: "refmod_bo", model: "minimax_h3_ref", mode: "reference_to_video" },
     });
     await render(context);
-    await click(generate());
-    const sent = context.createVideoJob.mock.calls.at(-1)[0].refModIds;
-    expect(sent).toHaveLength(MINIMAX_REF.limits.maxRefMods);
-    expect(sent.some((entry) => entry.id === "refmod_bo")).toBe(false);
+    expect(picker().textContent).toContain("Bo");
+    expect(container.textContent).toContain(`takes up to ${full.length} RefMods — remove 1`);
+    expect(generate().disabled).toBe(true);
+
+    const refModIds = [...full, { id: "refmod_ada", strength: 1 }, { id: "refmod_bo", strength: 1 }];
+    const recipe = { mode: "reference_to_video", model: "minimax_h3_ref", prompt: "A cellist", normalizedSettings: { refModIds } };
+    await render({ ...context, studioLaunch: { id: "replay-over", view: "Video", recipe } });
+    expect(container.textContent).toContain(`takes up to ${full.length} RefMods — remove 2`);
+    expect(generate().disabled).toBe(true);
   });
 
   it("restores a recipe's RefMods and strengths on replay", async () => {

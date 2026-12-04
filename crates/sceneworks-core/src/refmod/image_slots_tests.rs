@@ -345,14 +345,17 @@ fn the_step_curve_previews_the_mix_of_every_denoising_step() {
     }
     let native = mixes(&json!([]), &[], "concept_at_end", 2, None);
     assert_eq!(native.as_ref(), Some(&end), "native references alone");
-    assert_eq!(
-        mixes(&one, &[1], "concept_at_end", 0, Some("default")),
-        Some(end.clone())
-    );
-    assert_ne!(
-        mixes(&one, &[1], "concept_at_end", 0, Some("beta")),
-        Some(end)
-    );
+    // The worker reads a blank name as absent and ignores surrounding spaces, so the preview does.
+    for unset in ["default", "", "  ", " default "] {
+        assert_eq!(
+            mixes(&one, &[1], "concept_at_end", 0, Some(unset)),
+            Some(end.clone()),
+            "{unset:?}"
+        );
+    }
+    let beta = mixes(&one, &[1], "concept_at_end", 0, Some("beta"));
+    assert_ne!(beta, Some(end));
+    assert_eq!(mixes(&one, &[1], "concept_at_end", 0, Some(" beta ")), beta);
     assert!(preview(&one, &[1], &fade("concept_at_end"), 0, Some("nope")).is_err());
 
     let none = preview(&json!([]), &[], &fade("concept_at_end"), 0, None).unwrap();

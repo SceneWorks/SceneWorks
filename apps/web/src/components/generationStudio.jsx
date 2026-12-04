@@ -35,7 +35,7 @@ import { defaultTierSelection, sourcePrecisionLabel, tierQuantize } from "../qua
 import { readLastTier, writeLastTier } from "../lastTierStore.js";
 import { readDefaultGenerationQuality } from "../generationQuality.js";
 import { errorMessage } from "../errorMessage.js";
-import { carriedRefModPreset } from "../hooks/useRefModPreset.js";
+import { appliedPresetDefaults, carriedRefModPreset } from "../hooks/useRefModPreset.js";
 
 const completedResultFallbackMs = 30000;
 
@@ -854,7 +854,7 @@ export function useSavePreset({
       }
       return;
     }
-    const defaults = selectedPreset.defaults ?? {};
+    const defaults = appliedPresetDefaults(selectedPreset.defaults);
     for (const [key, setter] of presetDefaultFields) {
       if (Object.prototype.hasOwnProperty.call(defaults, key)) {
         applyPresetDefault(presetDefaultSnapshots, key, setter, defaults[key]);

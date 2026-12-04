@@ -350,13 +350,13 @@ describe("RefMod composition in the Video Studio (SW-6059)", () => {
   });
 
   it("blocks Render with the engine's refusal when the composition cannot resolve", async () => {
-    const { apiFetch } = await import("../api.js");
+    const { ApiError, apiFetch } = await import("../api.js");
     const original = apiFetch.getMockImplementation();
     onTestFinished(() => apiFetch.mockImplementation(original));
     apiFetch.mockImplementation(async (path) => {
       const url = String(path);
       if (url === "/api/v1/video/ref-mods/compose") {
-        throw new Error("refmod composition: RefMod 0 is on axis \"mood\", which the composition does not define");
+        throw new ApiError("refmod composition: RefMod 0 is on axis \"mood\", which the composition does not define", { status: 400 });
       }
       if (url.startsWith("/api/v1/ref-mods")) return REF_MODS;
       return {};
@@ -365,6 +365,38 @@ describe("RefMod composition in the Video Studio (SW-6059)", () => {
     await render(baseContext());
     expect(generate().disabled).toBe(true);
     expect(container.textContent).toContain("does not define");
+  });
+
+  it("doesn't block Render while the API can't answer, and checks again when it can or a RefMod is relinked (SW-7368)", async () => {
+    const { ApiError, apiFetch } = await import("../api.js");
+    const original = apiFetch.getMockImplementation();
+    onTestFinished(() => apiFetch.mockImplementation(original));
+    let refMods = REF_MODS;
+    let failure = new TypeError("Failed to fetch");
+    apiFetch.mockImplementation(async (path, ...rest) => {
+      if (String(path) === "/api/v1/video/ref-mods/compose" && failure) throw failure;
+      return String(path).startsWith("/api/v1/ref-mods") ? refMods : original(path, ...rest);
+    });
+    seed({ refModIds: [{ id: "refmod_ada", strength: 1 }] });
+    const context = baseContext();
+    await render(context);
+    expect(panel().textContent).toContain("Couldn't check the composition just now");
+    expect(generate().disabled).toBe(false);
+    failure = null;
+    await act(async () => new Promise((done) => setTimeout(done, 2100)));
+    expect(panel().textContent).not.toContain("Couldn't check the composition");
+    expect(panel().textContent).toContain("8,192 reference tokens");
+
+    // A refusal stands until the selected RefMod's catalog entry changes, with the draft untouched.
+    failure = new ApiError("RefMod “Ada” is missing its file", { status: 400 });
+    refMods = [{ ...REF_MODS[0], installState: "missing" }, REF_MODS[1]];
+    const finished = (id) => ({ id, type: "ref_mod_import", status: "completed" });
+    await render({ ...context, jobs: [finished("job_1")] });
+    expect(generate().disabled).toBe(true);
+    failure = null;
+    refMods = REF_MODS;
+    await render({ ...context, jobs: [finished("job_1"), finished("job_2")] });
+    expect(generate().disabled).toBe(false);
   });
 
   it("blocks Render while a RefMod sits on an axis with no name (SW-6062)", async () => {
@@ -554,5 +586,52 @@ describe("RefMod composition presets in Reference → Video (SW-6059)", () => {
     expect(request.refModIds).toEqual(preset.defaults.refModIds);
     expect(request.refModComposition).toEqual(preset.defaults.refModComposition);
     expect(request).toMatchObject({ mode: "reference_to_video", prompt: "A cellist", recipePresetId: null });
+  });
+
+  const still = (id, name, defaults) => ({
+    id, name, scope: "global", workflow: "text_to_image", model: "minimax_h3_image", defaults: { mode: "text_to_image", ...defaults },
+  });
+
+  it("keeps every RefMod of a carried preset past this studio's cap, less the deleted ones (SW-7368)", async () => {
+    const { apiFetch } = await import("../api.js");
+    const original = apiFetch.getMockImplementation();
+    onTestFinished(() => apiFetch.mockImplementation(original));
+    const cap = MINIMAX_REF.limits.maxRefMods;
+    const saved = Array.from({ length: cap + 1 }, (_, at) => ({ ...REF_MODS[1], id: `refmod_${at}`, name: `Person ${at}` }));
+    apiFetch.mockImplementation(async (path, ...rest) =>
+      String(path).startsWith("/api/v1/ref-mods") ? saved : original(path, ...rest));
+    const preset = still("crowd", "Crowd", {
+      refModIds: ["refmod_gone", ...saved.map(({ id }) => id)].map((id) => ({ id, strength: 1 })),
+    });
+    window.localStorage.setItem(DRAFT_KEY, JSON.stringify({ mode: "reference_to_video", model: MINIMAX_REF.id, prompt: "A crowd" }));
+    const context = baseContext({ presets: [preset], studioLaunch: { id: "crowd-launch", view: "Video", presetId: preset.id } });
+    await render(context);
+    const rows = () => [...container.querySelectorAll(".refmod-selection")];
+    const renderClip = () => [...container.querySelectorAll("button")].find((b) => b.textContent.includes("Render clip"));
+    expect(rows()).toHaveLength(cap + 1);
+    expect(container.textContent).toContain("left out: refmod_gone");
+    expect(container.textContent).toContain(`takes up to ${cap} RefMods — remove 1`);
+    expect(renderClip().disabled).toBe(true);
+    await click([...rows()[0].querySelectorAll("button")].find((b) => b.textContent === "Remove"));
+    await act(async () => new Promise((done) => setTimeout(done, 300)));
+    await click(renderClip());
+    expect(context.createVideoJob.mock.calls.at(-1)[0].refModIds.map(({ id }) => id)).toEqual(saved.slice(1).map(({ id }) => id));
+  });
+
+  it("drops the previous preset's composition when the next one has RefMods and none (SW-7368)", async () => {
+    const presets = [
+      still("mix_a", "Mix A", { refModIds: [{ id: "refmod_ada", strength: 1 }], refModComposition: { retention: 0.4 } }),
+      still("mix_b", "Mix B", { refModIds: [{ id: "refmod_bo", strength: 1 }] }),
+    ];
+    window.localStorage.setItem(DRAFT_KEY, JSON.stringify({ mode: "reference_to_video", model: MINIMAX_REF.id, prompt: "A cellist" }));
+    const context = baseContext({ presets });
+    await render({ ...context, studioLaunch: { id: "a", view: "Video", presetId: "mix_a" } });
+    expect(panelLabel("Master retention").value).toBe("0.4");
+    await render({ ...context, studioLaunch: { id: "b", view: "Video", presetId: "mix_b" } });
+    expect(panelLabel("Master retention").value).toBe("1");
+    await click([...container.querySelectorAll("button")].find((b) => b.textContent.includes("Render clip")));
+    const request = context.createVideoJob.mock.calls.at(-1)[0];
+    expect(request.refModIds).toEqual([{ id: "refmod_bo", strength: 1 }]);
+    expect(request).not.toHaveProperty("refModComposition");
   });
 });

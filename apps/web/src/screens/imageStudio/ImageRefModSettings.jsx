@@ -46,6 +46,7 @@ export default function ImageRefModSettings({
             "Each RefMod takes one slot per latent frame."}
         </p>
       )}
+      {preview.status === "unavailable" ? <p className="muted">{preview.error}</p> : null}
       {/* Not a live region: the studio's "Generate errors" list already announces this message. */}
       {error ? <p className="inline-warning">{error}</p> : null}
       {selections.length || native || composition ? (

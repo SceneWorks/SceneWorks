@@ -83,7 +83,8 @@ pub struct ImageCompositionDraft<'a> {
     pub native: usize,
     /// What they add, or `None` while an image's size is not known.
     pub native_tokens: Option<u64>,
-    /// The request's scheduler name (`advanced.scheduler`); absent or `default` is the published grid.
+    /// The request's scheduler name (`advanced.scheduler`); absent, blank or `default` is the
+    /// published grid. Surrounding spaces are ignored, as the worker ignores them.
     pub scheduler: Option<&'a str>,
 }
 
@@ -106,7 +107,10 @@ pub fn preview_image_composition(
         .step_curve()
         .map(|_| {
             let scheduler = gen_core::h3_image::resolve_scheduler(
-                draft.scheduler.filter(|name| *name != "default"),
+                draft
+                    .scheduler
+                    .map(str::trim)
+                    .filter(|name| !name.is_empty() && *name != "default"),
             )
             .map_err(|error| error.to_string())?;
             SigmaSchedule::h3_image(scheduler)

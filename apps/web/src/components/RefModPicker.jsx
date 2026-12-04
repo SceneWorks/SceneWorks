@@ -50,7 +50,8 @@ export function RefModPicker({
   const atCap = selections.length >= cap;
 
   function add(id) {
-    if (!id || selectedIds.has(id) || atCap) return;
+    // The library can add past the cap, as a handoff can: the studio then says how many to remove.
+    if (!id || selectedIds.has(id)) return;
     onChange([...selections, { id, strength: DEFAULT_REF_MOD_STRENGTH }]);
   }
   function setStrength(id, strength) {

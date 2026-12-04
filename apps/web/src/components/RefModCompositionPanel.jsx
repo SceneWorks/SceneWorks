@@ -696,6 +696,7 @@ export function RefModCompositionPanel({
       {showStepCurve ? stepCurveFields : null}
       {image ? null : <div aria-live="polite" className="refmod-composition-totals">
         {preview.status === "error" ? <p className="inline-warning">{preview.error}</p> : null}
+        {preview.status === "unavailable" ? <p className="muted">{preview.error}</p> : null}
         {Array.isArray(resolved?.blocks) ? (
           <p>
             <strong>{Number(resolved.totalTokens).toLocaleString()} reference tokens</strong>

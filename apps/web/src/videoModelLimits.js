@@ -66,15 +66,14 @@ export const DEFAULT_REF_MOD_STRENGTH = 1;
 /**
  * Canonical `refModIds` selections ([{ id, strength, options?, artifactSha256?, name? }]) from saved/replayed state: drops entries
  * without an id, de-duplicates by id (first wins), clamps strength into 0..1 (default 1 when absent
- * or not a number) and keeps at most `cap` (the model's `limits.maxRefMods` when known), so a
- * restored draft or recipe can never submit a selection the server's shared rule refuses.
+ * or not a number). It never cuts the list to the model's `limits.maxRefMods`: both studios refuse a
+ * longer one and say how many to remove, so the user chooses which.
  */
-export function normalizeRefModSelections(value, cap = Infinity, { editing = false } = {}) {
+export function normalizeRefModSelections(value, { editing = false } = {}) {
   if (!Array.isArray(value)) return [];
   const seen = new Set();
   const out = [];
   for (const entry of value) {
-    if (out.length >= cap) break;
     const id = typeof entry?.id === "string" ? entry.id.trim() : "";
     if (!id || seen.has(id)) continue;
     seen.add(id);

@@ -512,8 +512,9 @@ while an unfinished job renders the RefMod or is creating or importing it.
 Choose **MiniMax-H3** or **MiniMax-H3 References** and a mode that takes RefMods (see
 [Which models accept RefMods](#which-models-accept-refmods)). Then add saved RefMods
 from the **RefMods** picker, or use **Use in Video Studio** on a saved RefMod, which
-opens MiniMax-H3 References in Reference to Video with it selected; when the
-selection is already at the model's limit, the launch adds nothing. The picker lists
+opens MiniMax-H3 References in Reference to Video with it selected. A launch, preset or
+saved request that goes over the model's limit keeps every RefMod, and Render stays off
+until you remove the number the message names. The picker lists
 only installed RefMods; a project RefMod is marked "This project".
 
 Each RefMod row in **RefMod composition** says how many blocks it packs ("2 blocks
@@ -700,7 +701,8 @@ not sent. **Reset composition** clears them all.
 
 Presets carry over between the studios. Image Studio lists a Video Studio preset that has
 RefMods or a composition as "(RefMods only)", and the reverse: choosing it applies those
-and leaves the size, steps, prompt and LoRAs as they are.
+and leaves the size, steps, prompt and LoRAs as they are. A preset with RefMods and no
+composition sets the default composition.
 
 A saved image's or video's details list its RefMods and their composition, and mark a RefMod
 that is no longer saved or has changed since.
