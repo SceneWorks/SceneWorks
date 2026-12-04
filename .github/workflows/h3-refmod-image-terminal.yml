@@ -1,0 +1,257 @@
+name: H3-Image RefMod terminal campaign (SW-7371)
+
+# Feature SW-F389's one real-weight run through the app: MiniMax-H3 RefMods on MiniMax-H3-Image, one
+# backend per call, driven by scripts/h3-refmod-terminal-image.mjs. It shares the owned app with the
+# H3 video campaign (h3-refmod-terminal.yml), whose suite and defaults it does not touch.
+# No pull_request/push/schedule trigger: real models never belong to ordinary CI.
+#
+# Called from the registered server-candle-linux.yml dispatcher at the same caller ref (operations
+# h3-refmod-image-mlx and h3-refmod-image-cuda), so this file need not exist on main.
+#
+# Every picture is synthetic (rendered or drawn by the run), so the artifact holds the images. The
+# driver still refuses to finish when a runner path is in it.
+on:
+  workflow_call:
+    inputs:
+      sceneworks_sha:
+        description: Exact SceneWorks commit (must equal the caller ref)
+        required: true
+        type: string
+      inference_sha:
+        description: Exact inference commit every pin in that checkout resolves
+        required: true
+        type: string
+      backend:
+        description: mlx | cuda
+        required: true
+        type: string
+      expected_runner:
+        description: 'MLX: nax-macos-2 (the only Mac allowed); CUDA: the listener name'
+        required: true
+        type: string
+      request:
+        description: 'JSON {cuda_uuid (CUDA, required), cases (a list of case ids; default all)}'
+        required: false
+        type: string
+        default: '{}'
+      model_library:
+        description: The Hugging Face home; missing model files are downloaded into it
+        required: false
+        type: string
+        default: ''
+      work_root:
+        description: Runner-local work root; this run's directory under it is deleted at the end
+        required: false
+        type: string
+        default: ''
+      phase:
+        description: preflight (no model, no download) | campaign
+        required: false
+        type: string
+        default: campaign
+permissions:
+  contents: read
+concurrency:
+  group: h3-refmod-image-terminal-${{ github.run_id }}-${{ github.run_attempt }}
+  cancel-in-progress: false
+jobs:
+  terminal:
+    if: ${{ github.event_name == 'workflow_dispatch' && (inputs.phase == 'preflight' || inputs.phase == 'campaign') && ((inputs.backend == 'mlx' && inputs.expected_runner == 'nax-macos-2') || (inputs.backend == 'cuda' && startsWith(inputs.expected_runner, 'cuda-'))) }}
+    # MLX: `cv-validation` is the label only nax-macos-2 carries, so the developer's Mac never takes
+    # this job; the driver also checks RUNNER_NAME. CUDA: a listener carries its own name as a label.
+    runs-on: ${{ inputs.backend == 'mlx' && fromJSON('["self-hosted","macOS","ARM64","real-weights","cv-validation"]') || fromJSON(format('["self-hosted","windows","cuda","real-weights","{0}"]', inputs.expected_runner)) }}
+    concurrency:
+      group: ${{ inputs.backend == 'cuda' && 'windows-candle-gpu-real-weights' || 'h3-refmod-mlx-nax-macos-2' }}
+      cancel-in-progress: false
+    timeout-minutes: 850
+    env:
+      H3RM_BACKEND: ${{ inputs.backend }}
+      H3RM_SCENEWORKS_SHA: ${{ inputs.sceneworks_sha }}
+      H3RM_INFERENCE_SHA: ${{ inputs.inference_sha }}
+      H3RM_EXPECTED_RUNNER: ${{ inputs.expected_runner }}
+      H3RM_REQUEST: ${{ inputs.request }}
+      CUDA_COMPUTE_CAP: ${{ inputs.backend == 'cuda' && '120' || '' }}
+      CARGO_PROFILE_RELEASE_STRIP: none
+    defaults:
+      run:
+        shell: bash
+    steps:
+      - name: Select Git Bash
+        timeout-minutes: 2
+        if: ${{ inputs.backend == 'cuda' }}
+        shell: cmd
+        run: |
+          if not exist "C:\Program Files\Git\bin\bash.exe" exit /b 1
+          echo C:\Program Files\Git\bin>>"%GITHUB_PATH%"
+      - name: Activate the MSVC host compiler for nvcc
+        timeout-minutes: 5
+        if: ${{ inputs.backend == 'cuda' && inputs.phase != 'preflight' }}
+        shell: cmd
+        run: |
+          call "C:\Program Files (x86)\Microsoft Visual Studio\2022\BuildTools\VC\Auxiliary\Build\vcvars64.bat" || exit /b 1
+          set "NVCC_CCBIN=%VCToolsInstallDir%bin\Hostx64\x64"
+          if not exist "%NVCC_CCBIN%\cl.exe" exit /b 1
+          set "CARGO_TARGET_X86_64_PC_WINDOWS_MSVC_LINKER=%NVCC_CCBIN%\link.exe"
+          powershell -NoProfile -Command "foreach ($n in 'PATH','INCLUDE','LIB','LIBPATH','VCToolsInstallDir','VCINSTALLDIR','VCToolsVersion','WindowsSdkDir','WindowsSDKVersion','WindowsSdkBinPath','UCRTVersion','UniversalCRTSdkDir','VSCMD_ARG_TGT_ARCH','VSCMD_ARG_HOST_ARCH','NVCC_CCBIN','CARGO_TARGET_X86_64_PC_WINDOWS_MSVC_LINKER') { $v = [Environment]::GetEnvironmentVariable($n); if ($v) { ($n + '=' + $v) | Out-File -FilePath $env:GITHUB_ENV -Encoding utf8 -Append } }" || exit /b 1
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v5
+        timeout-minutes: 15
+        with:
+          ref: ${{ inputs.sceneworks_sha }}
+          path: sceneworks
+          persist-credentials: false
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v5
+        timeout-minutes: 10
+        with:
+          repository: SceneWorks/inference
+          ref: ${{ inputs.inference_sha }}
+          path: inference
+          # One file, not a directory: cone mode accepts directories only.
+          sparse-checkout: |
+            scripts/ci/stage_snapshots_locally.py
+          sparse-checkout-cone-mode: false
+          persist-credentials: false
+      # 24: the replay case loads the web app's own module through node:module registerHooks.
+      - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
+        timeout-minutes: 10
+        with:
+          node-version: "24"
+      - name: Resolve the runner-local directories
+        timeout-minutes: 5
+        working-directory: sceneworks
+        env:
+          WORK_INPUT: ${{ inputs.work_root }}
+          LIBRARY_INPUT: ${{ inputs.model_library }}
+        run: |
+          set -euo pipefail
+          node --input-type=module <<'NODE'
+          import assert from "node:assert/strict";
+          import {appendFile, mkdir} from "node:fs/promises";
+          import path from "node:path";
+          const env = process.env, win = process.platform === "win32";
+          assert.equal(env.GITHUB_SHA, env.H3RM_SCENEWORKS_SHA, "dispatch the caller at the exact sceneworks_sha");
+          const home = (p) => p.startsWith("~/") ? path.join(env.HOME || env.USERPROFILE, p.slice(2)) : p;
+          const library = home(env.LIBRARY_INPUT || (win ? "E:\\huggingface" : "/Volumes/Models/huggingface"));
+          const work = home(env.WORK_INPUT || (win ? "C:\\sw-work\\sw6062-refmod-run" : "~/sw6062-refmod-campaign"));
+          if (win) assert.ok(!/^e:/i.test(path.resolve(work)), "work_root must not be on the weights volume E:");
+          assert.ok(!path.resolve(work).startsWith(path.resolve(library)), "work_root must not be inside the model library");
+          const id = `${env.GITHUB_RUN_ID}-${env.GITHUB_RUN_ATTEMPT}`;
+          const run = path.join(work, `${id}-image`), evidence = path.join(env.RUNNER_TEMP, `h3-refmod-image-evidence-${id}`);
+          for (const value of [run, library]) for (const spelling of new Set([value, JSON.stringify(value).slice(1, -1)])) console.log(`::add-mask::${spelling}`);
+          await mkdir(run, {recursive: true});
+          await mkdir(evidence, {recursive: true});
+          await appendFile(env.GITHUB_ENV, `H3RM_MODEL_LIBRARY=${library}\nH3RM_WORK=${run}\nH3RM_EVIDENCE=${evidence}\nH3RM_STAGE=${path.join(env.RUNNER_TEMP, `h3-refmod-image-weights-${id}`)}\nH3RM_INFERENCE_CHECKOUT=${path.join(env.GITHUB_WORKSPACE, "inference")}\n`);
+          NODE
+      - name: Select the campaign CUDA card by UUID
+        timeout-minutes: 5
+        if: ${{ inputs.backend == 'cuda' && inputs.phase != 'preflight' }}
+        run: |
+          set -euo pipefail
+          node --input-type=module <<'NODE'
+          import assert from "node:assert/strict";
+          import {execFileSync} from "node:child_process";
+          import {appendFile, writeFile} from "node:fs/promises";
+          import path from "node:path";
+          const env = process.env, uuid = JSON.parse(env.H3RM_REQUEST || "{}").cuda_uuid ?? "";
+          assert.match(uuid, /^GPU-[0-9a-fA-F]{8}(?:-[0-9a-fA-F]{4}){3}-[0-9a-fA-F]{12}$/, "request.cuda_uuid must name the campaign card");
+          const smi = path.join(env.SystemRoot || "C:\\Windows", "System32", "nvidia-smi.exe");
+          const rows = execFileSync(smi, ["--query-gpu=index,uuid,pci.bus_id,name,memory.total,memory.used", "--format=csv,noheader,nounits"], {encoding: "utf8"}).trim().split(/\r?\n/).map((l) => l.split(",").map((v) => v.trim()));
+          const card = rows.filter((r) => r[1] === uuid);
+          assert.equal(card.length, 1, "exactly one card must carry request.cuda_uuid");
+          await writeFile(path.join(env.H3RM_EVIDENCE, "cuda-selected-device.json"), JSON.stringify({index: card[0][0], uuid, pci_bus_id: card[0][2], name: card[0][3], memory_total_mib: card[0][4], memory_used_mib: card[0][5]}, null, 2));
+          await appendFile(env.GITHUB_ENV, `CUDA_DEVICE_ORDER=PCI_BUS_ID\nCUDA_VISIBLE_DEVICES=${uuid}\n`);
+          NODE
+      - name: Preflight (identity, runner, pins, case plan, missing model files; no model runs)
+        timeout-minutes: 10
+        working-directory: sceneworks
+        run: node scripts/h3-refmod-terminal-image.mjs preflight
+      # Before the build, so a model that cannot be fetched fails in minutes. On the Mac this also
+      # copies ~135 GB off the network share, hash-checked. Without room for that plus 50 GB the step
+      # fails; it never falls back to rendering from the share.
+      - name: Fetch missing model files and make them local
+        if: ${{ inputs.phase == 'campaign' }}
+        timeout-minutes: 280
+        working-directory: sceneworks
+        run: |
+          set -euo pipefail
+          if [ "${RUNNER_OS:-}" = "macOS" ]; then caffeinate -dimsu -w "$$" </dev/null >/dev/null 2>&1 & fi
+          node scripts/h3-refmod-terminal-image.mjs models
+      - name: Read the checked-out root Rust pin
+        timeout-minutes: 20
+        if: ${{ inputs.phase != 'preflight' }}
+        working-directory: sceneworks
+        run: |
+          set -euo pipefail
+          pin="$(sed -nE 's/^channel *= *"([0-9]+\.[0-9]+\.[0-9]+)" *$/\1/p' rust-toolchain.toml)"
+          [ -n "$pin" ]
+          echo "RUSTUP_TOOLCHAIN=$pin" >> "$GITHUB_ENV"
+          rustup toolchain install "$pin" --profile minimal --no-self-update
+      - name: Fetch Release libmlx or use its source build
+        timeout-minutes: 30
+        if: ${{ inputs.backend == 'mlx' && inputs.phase != 'preflight' }}
+        working-directory: sceneworks
+        run: |
+          set +e
+          scripts/fetch-prebuilt-mlx.sh --build-type Release --github-env
+          rc=$?
+          set -e
+          if [ "$rc" = 1 ]; then
+            echo "PMETAL_MLX_PREBUILT_DIR=" >> "$GITHUB_ENV"
+            echo "PMETAL_METALLIB_PATH=" >> "$GITHUB_ENV"
+          elif [ "$rc" != 0 ]; then
+            exit "$rc"
+          fi
+      - name: Run the cases through the app
+        if: ${{ inputs.phase == 'campaign' }}
+        timeout-minutes: 400
+        working-directory: sceneworks
+        run: |
+          set -euo pipefail
+          if [ "${RUNNER_OS:-}" = "macOS" ]; then caffeinate -dimsu -w "$$" </dev/null >/dev/null 2>&1 & fi
+          node scripts/h3-refmod-terminal-image.mjs campaign
+      # After a cancel or a timeout the driver or the app can still be running: stop them before
+      # their files are deleted, and finish the report.
+      - name: Stop what is still running and finish the report
+        if: ${{ always() && inputs.phase == 'campaign' }}
+        timeout-minutes: 10
+        working-directory: sceneworks
+        run: |
+          if [ -n "${H3RM_WORK:-}" ]; then node scripts/h3-refmod-terminal-image.mjs stop; fi
+      # Only the two directories this run created, by the exact names it gave them.
+      - name: Remove the local weight copy and this run's directory
+        if: always()
+        timeout-minutes: 20
+        run: |
+          set -euo pipefail
+          id="$GITHUB_RUN_ID-$GITHUB_RUN_ATTEMPT"
+          case "${H3RM_STAGE:-}" in *"h3-refmod-image-weights-$id") rm -rf -- "$H3RM_STAGE" ;; esac
+          case "${H3RM_WORK:-}" in *"$id-image") rm -rf -- "$H3RM_WORK" ;; esac
+      - name: Check whether the driver refused the evidence
+        id: evidence_gate
+        if: always()
+        timeout-minutes: 2
+        run: |
+          if [ -n "${H3RM_EVIDENCE:-}" ] && [ -e "$H3RM_EVIDENCE/evidence-refused" ]; then
+            echo "refused=true" >> "$GITHUB_OUTPUT"
+            echo "::error::the privacy check refused the evidence; nothing is uploaded"
+          else
+            echo "refused=false" >> "$GITHUB_OUTPUT"
+          fi
+      - name: Write the job summary
+        if: ${{ always() && steps.evidence_gate.outputs.refused != 'true' }}
+        timeout-minutes: 2
+        run: |
+          f="${H3RM_EVIDENCE:-}/summary.json"; [ -f "$f" ] || f="${H3RM_EVIDENCE:-}/preflight.json"
+          { echo "### H3-Image RefMod terminal ($H3RM_BACKEND)"; echo '```json'; head -c 60000 "$f" 2>/dev/null || echo '{}'; echo; echo '```'; } >> "$GITHUB_STEP_SUMMARY"
+      - name: Retain the report, the images and the contact sheet
+        if: ${{ always() && steps.evidence_gate.outputs.refused != 'true' }}
+        timeout-minutes: 15
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: h3-refmod-image-${{ inputs.backend }}-${{ inputs.phase }}-${{ github.run_id }}-${{ github.run_attempt }}
+          path: |
+            ${{ runner.temp }}/h3-refmod-image-evidence-${{ github.run_id }}-${{ github.run_attempt }}/*.json
+            ${{ runner.temp }}/h3-refmod-image-evidence-${{ github.run_id }}-${{ github.run_attempt }}/*.png
+            ${{ runner.temp }}/h3-refmod-image-evidence-${{ github.run_id }}-${{ github.run_attempt }}/*.html
+            ${{ runner.temp }}/h3-refmod-image-evidence-${{ github.run_id }}-${{ github.run_attempt }}/*.txt
+          if-no-files-found: error
+          retention-days: 90

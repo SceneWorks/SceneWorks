@@ -27,7 +27,7 @@ on:
         required: true
         default: standard
         type: choice
-        options: [standard, source, provision, readiness, campaign, diagnostic-candle-1b, h3-import-mlx, h3-import-cuda, h3-import-both, h3-admission-proof, h3-ui-proof, h3-terminal-mlx, h3-terminal-cuda, h3-cuda-memory, h3-refmod-mlx, h3-refmod-cuda, h3-refmod-comfy]
+        options: [standard, source, provision, readiness, campaign, diagnostic-candle-1b, h3-import-mlx, h3-import-cuda, h3-import-both, h3-admission-proof, h3-ui-proof, h3-terminal-mlx, h3-terminal-cuda, h3-cuda-memory, h3-refmod-mlx, h3-refmod-cuda, h3-refmod-comfy, h3-refmod-image-mlx, h3-refmod-image-cuda]
       inference_revision:
         description: Exact merged inference commit for terminal provisioning.
         required: false
@@ -746,6 +746,22 @@ jobs:
       campaign_run_dir: ${{ fromJSON(inputs.campaign_run_id).campaign_run_dir || '' }}
       baseline_sceneworks_sha: ${{ fromJSON(inputs.campaign_run_id).baseline_sceneworks_sha || '' }}
       baseline_run: ${{ fromJSON(inputs.campaign_run_id).baseline_run || '' }}
+
+  # SW-7371: the SW-F389 H3-Image RefMod campaign, the same bridge. campaign_run_id carries
+  # {sceneworks_sha, inference_sha, expected_runner, phase?, request?, model_library?, work_root?}.
+  # It needs no private file: every picture it uses is synthetic.
+  h3-refmod-image:
+    if: ${{ github.event_name == 'workflow_dispatch' && (inputs.starvector_terminal_operation == 'h3-refmod-image-mlx' || inputs.starvector_terminal_operation == 'h3-refmod-image-cuda') }}
+    uses: ./.github/workflows/h3-refmod-image-terminal.yml
+    with:
+      sceneworks_sha: ${{ fromJSON(inputs.campaign_run_id).sceneworks_sha }}
+      inference_sha: ${{ fromJSON(inputs.campaign_run_id).inference_sha }}
+      backend: ${{ inputs.starvector_terminal_operation == 'h3-refmod-image-mlx' && 'mlx' || 'cuda' }}
+      expected_runner: ${{ fromJSON(inputs.campaign_run_id).expected_runner }}
+      request: ${{ toJSON(fromJSON(inputs.campaign_run_id).request || fromJSON('{}')) }}
+      model_library: ${{ fromJSON(inputs.campaign_run_id).model_library || '' }}
+      work_root: ${{ fromJSON(inputs.campaign_run_id).work_root || '' }}
+      phase: ${{ fromJSON(inputs.campaign_run_id).phase || 'campaign' }}
 
   # GitHub exposes workflow_dispatch only for files that already exist on the
   # default branch. This standing manual workflow is therefore the narrow
