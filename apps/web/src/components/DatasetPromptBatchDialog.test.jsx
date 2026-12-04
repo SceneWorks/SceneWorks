@@ -26,7 +26,8 @@ const { promptBatchesRequest } = await import("../api/scopedCatalogs.js");
 const { abortableDelay } = await import("../pollJob.js");
 const { saveExportFile } = await import("../saveExportFile.js");
 const { appConfirm } = await import("../appConfirm.jsx");
-const { DESCRIBE_MODELS, DatasetPromptBatchDialog, RESTORE_JOBS_PAGE, rowsNotFitted, VISION_DESCRIBE_MODEL_REPO } = await import("./DatasetPromptBatchDialog.jsx");
+const { DESCRIBE_MODELS, DatasetPromptBatchDialog, RESTORE_JOBS_PAGE, rowsNotFitted } = await import("./DatasetPromptBatchDialog.jsx");
+const { QWEN38_DESCRIBER: { repo: VISION_DESCRIBE_MODEL_REPO } } = await import("../tieredDescribers.js");
 const { default: candidateCatalog } = await import("../testUtils/catalogBaseline/candidate-catalog.json");
 const { readFileSync } = await import("node:fs");
 

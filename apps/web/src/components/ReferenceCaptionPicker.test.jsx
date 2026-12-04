@@ -107,7 +107,7 @@ describe("ReferenceCaptionPicker", () => {
   it.each(["q4", "q8", "bf16"])("describes with the installed Qwen3.8-27B %s tier when the 8B is missing", async (tier) => {
     const onCaption = vi.fn(async () => "A posed subject on a bed");
     await mount({ onCaption, showPromptOptions: true, visionCaptionReady: false,
-      qwenModel: { variants: [{ variant: tier, installState: "installed" }] } });
+      models: [{ id: "vision_describe_qwen3_8_27b", variants: [{ variant: tier, installState: "installed" }] }] });
     await act(async () => {
       const select = container.querySelector("select"); select.value = `qwen38:${tier}`;
       select.dispatchEvent(new Event("change", { bubbles: true }));

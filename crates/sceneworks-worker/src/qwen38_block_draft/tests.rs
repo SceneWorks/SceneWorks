@@ -8,7 +8,7 @@ use gen_core::core_llm::{
     ProposerKind, Quantize, TreeVerifyReport, AUTO_BLOCK_DRAFT_NOT_ADMITTED,
 };
 use sceneworks_core::dataset_batch_describe::{
-    qwen38_block_draft_rows, QWEN38_27B_BLOCK_DRAFT_REPOS, QWEN38_27B_DESCRIBER_MODEL_ID,
+    block_draft_rows, QWEN38_27B_BLOCK_DRAFT_REPOS, QWEN38_27B_DESCRIBER_MODEL_ID,
 };
 
 use super::*;
@@ -32,7 +32,7 @@ fn isolated() -> (
 /// Write `repo`'s catalog draft snapshot at its pinned revision, every file its row names except
 /// `skip`.
 fn install(data: &Path, repo: &str, skip: Option<&str>) -> PathBuf {
-    let row = qwen38_block_draft_rows(QWEN38_27B_DESCRIBER_MODEL_ID)
+    let row = block_draft_rows(QWEN38_27B_DESCRIBER_MODEL_ID)
         .into_iter()
         .find(|row| row.repo == repo)
         .expect("the describer ships the draft");
@@ -557,6 +557,22 @@ fn describe_and_condense_are_recorded_as_separate_blocks() {
     assert_eq!(mixed["proposer"], "mixed");
     assert_eq!(mixed["proposers"], json!(["block_draft", "mtp"]));
     assert_eq!(mixed["verify"], "mixed");
+}
+
+#[test]
+fn a_describer_without_an_installed_draft_records_its_own_rows_reason() {
+    let shared = DescribeDecode::shared("block draft: this describer has none");
+    let mut job = shared.lock().expect("tally");
+    for (phase, key) in [
+        (DecodePhase::Describe, "describe"),
+        (DecodePhase::Condense, "condense"),
+    ] {
+        job.note(phase, Some(&linear_draft_report("q8")), None, None);
+        assert_eq!(
+            job.record()[key]["draftFallback"],
+            "block draft: this describer has none"
+        );
+    }
 }
 
 #[test]

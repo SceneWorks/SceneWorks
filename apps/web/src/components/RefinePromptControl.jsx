@@ -1,7 +1,7 @@
 import { LOOP_UTILITY_NAME, loopPromptSource, loopTierInstalled, loopUtilityTier } from "../loopUtility.js";
 import { LoopUtilityTier } from "./LoopUtilityTier.jsx";
 import { PromptContentOptions } from "./PromptContentOptions.jsx";
-import { installedQwen38Tiers, QWEN38_MODEL_ID, qwen38PromptSource } from "../qwen38Utility.js";
+import { describerChoice, installedDescriberTiers, parseDescriberChoice, QWEN38_DESCRIBER } from "../tieredDescribers.js";
 import { useAppContextOptional } from "../context/AppContext.js";
 import { portableFeedbackBlocks, portableFeedbackStatus } from "../portableFeedbackState.js";
 import { formatDecimalGb } from "../formatting.js";
@@ -46,17 +46,18 @@ export function RefinePromptControl({
   autoStart = false,
 }) {
   const app = useAppContextOptional();
-  const qwenModel = suppliedQwenModel ?? app?.models?.find((entry) => entry.id === QWEN38_MODEL_ID);
-  const installedQwenTiers = installedQwen38Tiers(qwenModel);
+  const qwenModel = suppliedQwenModel ?? app?.models?.find((entry) => entry.id === QWEN38_DESCRIBER.id);
+  const installedQwenTiers = installedDescriberTiers(QWEN38_DESCRIBER, qwenModel);
   const [sourceChoice, setSourceChoice] = useState("default");
   const useLoop = sourceChoice === "loop";
-  const qwenTier = sourceChoice.startsWith("qwen38:") ? sourceChoice.slice(7) : null;
+  // Of the tiered describers, only Qwen3.8 also refines prompts.
+  const qwenTier = parseDescriberChoice(sourceChoice, [QWEN38_DESCRIBER])?.tier ?? null;
   const useQwen = Boolean(qwenTier);
   const [promptExclusions, setPromptExclusions] = useState([]);
   const exclusions = promptExclusions.length ? { promptExclusions } : {};
   const [loopVariant, setLoopVariant] = useState(null);
   const selectedTier = loopUtilityTier(loopModel, loopVariant);
-  const source = useQwen ? qwen38PromptSource(qwenTier) : loopPromptSource(useLoop ? selectedTier : null);
+  const source = useQwen ? { model: QWEN38_DESCRIBER.repo, variant: qwenTier } : loopPromptSource(useLoop ? selectedTier : null);
   const sourceReady = useQwen ? installedQwenTiers.some(([key]) => key === qwenTier) : !useLoop || loopTierInstalled(loopModel, selectedTier);
 
   const [status, setStatus] = useState("idle"); // idle | loading | review | error
@@ -179,7 +180,7 @@ export function RefinePromptControl({
             <option value="default">{modelName}</option>
             {loopModel || useLoop ? <option value="loop">{LOOP_UTILITY_NAME}</option> : null}
             {useQwen && !sourceReady ? <option value={sourceChoice}>Qwen3.8-27B {qwenTier} — not installed</option> : null}
-            {installedQwenTiers.map(([tier, label]) => <option key={tier} value={`qwen38:${tier}`}>Qwen3.8-27B — {label}</option>)}
+            {installedQwenTiers.map(([tier, label]) => <option key={tier} value={describerChoice(QWEN38_DESCRIBER, tier)}>Qwen3.8-27B — {label}</option>)}
           </select>
         </label>
       ) : null}

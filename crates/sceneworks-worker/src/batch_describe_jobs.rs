@@ -66,8 +66,7 @@ use futures_util::future::BoxFuture;
 use gen_core::core_llm::CancelFlag;
 #[cfg(native_lane)]
 pub(crate) use sceneworks_core::dataset_batch_describe::{
-    DescribeReviewMode, DESCRIBE_FIELDS, JOYCAPTION_REPO, QWEN38_27B_DESCRIBER_REPO,
-    VISION_CAPTIONER_REPO,
+    DescribeReviewMode, TieredDescriber, DESCRIBE_FIELDS, JOYCAPTION_REPO, VISION_CAPTIONER_REPO,
 };
 
 /// The batch describer prompt asset: `[SYSTEM]` is the default editable instruction, `[OUTPUT]` the
@@ -119,9 +118,9 @@ pub(crate) const MAX_DESCRIBE_FIELD_CHARS: usize =
 pub(crate) enum DescribeModel {
     VisionCaptioner,
     JoyCaption,
-    /// The Qwen3.8 27B describer (SW-F365): the Vision Captioner's describing path (same prompt,
-    /// output contract and review policy) over a larger model that comes in tiers.
-    Qwen38,
+    /// A describer that comes in tiers (SW-F365): the Vision Captioner's describing path (same
+    /// prompt, output contract and review policy) over a larger model.
+    Tiered(&'static TieredDescriber),
     Loop,
 }
 
@@ -130,15 +129,19 @@ impl DescribeModel {
     /// Resolve the payload's `model`. Absent or blank means the Vision Captioner; a value that is
     /// neither describer is refused (the API refuses the same request with a 400 before queuing it).
     pub(crate) fn from_payload(model: Option<&str>) -> WorkerResult<Self> {
+        use sceneworks_core::dataset_batch_describe::{tiered_describer, tiered_describer_names};
+        if let Some(describer) = tiered_describer(model) {
+            return Ok(Self::Tiered(describer));
+        }
         match model.map(str::trim).filter(|value| !value.is_empty()) {
             None | Some(VISION_CAPTIONER_REPO) => Ok(Self::VisionCaptioner),
             Some(JOYCAPTION_REPO) => Ok(Self::JoyCaption),
-            Some(QWEN38_27B_DESCRIBER_REPO) => Ok(Self::Qwen38),
             Some(sceneworks_core::loop_utility::MODEL_REPO) => Ok(Self::Loop),
             Some(other) => Err(WorkerError::InvalidPayload(format!(
                 "Dataset batch describe does not support model {other:?}; use the Vision Captioner \
-                 ({VISION_CAPTIONER_REPO}), JoyCaption ({JOYCAPTION_REPO}) or the Qwen3.8 27B \
-                 describer ({QWEN38_27B_DESCRIBER_REPO}), or SenseNova-Loop-9B ({}).",
+                 ({VISION_CAPTIONER_REPO}), JoyCaption ({JOYCAPTION_REPO}) or {}, or \
+                 SenseNova-Loop-9B ({}).",
+                tiered_describer_names(),
                 sceneworks_core::loop_utility::MODEL_REPO
             ))),
         }
@@ -148,95 +151,94 @@ impl DescribeModel {
         match self {
             Self::VisionCaptioner => VISION_CAPTIONER_REPO,
             Self::JoyCaption => JOYCAPTION_REPO,
-            Self::Qwen38 => QWEN38_27B_DESCRIBER_REPO,
+            Self::Tiered(describer) => describer.repo,
             Self::Loop => sceneworks_core::loop_utility::MODEL_REPO,
         }
     }
 
-    /// The speculative option this model's describe and condense requests carry. The Qwen3.8
-    /// 27B asks for `auto`: the engine runs a resident block draft on MLX's q4 and q8 tiers and on
-    /// Candle/CUDA's unquantized bf16 tier (where SW-7200 and SW-F391 measured DFlash2 faster than
-    /// MTP) and its native MTP head otherwise, and its monitor demotes either to plain decoding
-    /// when it measures slower (on CUDA the q8 tier keeps MTP — t=0.4 + JSON 50.4 vs 39.4 tok/s
-    /// plain — and the q4 tier drops it under the JSON constraint). Loop also asks for `auto` with
-    /// its admitted companion MTP head. `None` keeps the backend's default for the other
+    /// The speculative option this model's describe and condense requests carry. A tiered describer
+    /// asks for `auto`: for Qwen3.8 27B the engine runs a resident block draft on MLX's q4 and q8
+    /// tiers and on Candle/CUDA's unquantized bf16 tier (where SW-7200 and SW-F391 measured DFlash2
+    /// faster than MTP) and its native MTP head otherwise, and its monitor demotes either to plain
+    /// decoding when it measures slower (on CUDA the q8 tier keeps MTP — t=0.4 + JSON 50.4 vs 39.4
+    /// tok/s plain — and the q4 tier drops it under the JSON constraint). Loop also asks for `auto`
+    /// with its admitted companion MTP head. `None` keeps the backend's default for the other
     /// describers.
     pub(crate) fn speculative(self) -> Option<gen_core::core_llm::Speculative> {
         match self {
-            Self::Qwen38 | Self::Loop => Some(gen_core::core_llm::Speculative::Auto),
+            Self::Tiered(_) | Self::Loop => Some(gen_core::core_llm::Speculative::Auto),
             Self::VisionCaptioner | Self::JoyCaption => None,
         }
     }
 
     /// The name a failure message gives this model.
-    pub(crate) fn display_name(self) -> &'static str {
+    pub(crate) fn display_name(self) -> String {
         match self {
-            Self::VisionCaptioner => "Vision Captioner",
-            Self::JoyCaption => "JoyCaption",
-            Self::Qwen38 => "Qwen3.8 27B describer",
-            Self::Loop => sceneworks_core::loop_utility::MODEL_NAME,
+            Self::VisionCaptioner => "Vision Captioner".to_owned(),
+            Self::JoyCaption => "JoyCaption".to_owned(),
+            Self::Tiered(describer) => describer.display_name(),
+            Self::Loop => sceneworks_core::loop_utility::MODEL_NAME.to_owned(),
         }
     }
 
     /// The asset section holding this model's fixed output contract: the Vision Captioner's asks
     /// for pose as named slots, JoyCaption's (shorter, to fit its prompt limit) as plain text. The
-    /// Qwen3.8 27B describer is a Vision Captioner-class describer and uses the slot contract.
+    /// tiered describers are Vision Captioner-class describers and use the slot contract.
     pub(crate) fn output_section(self) -> &'static str {
         match self {
-            Self::VisionCaptioner | Self::Qwen38 | Self::Loop => "OUTPUT",
+            Self::VisionCaptioner | Self::Tiered(_) | Self::Loop => "OUTPUT",
             Self::JoyCaption => "JOYCAPTION_OUTPUT",
         }
     }
 }
 
-/// Where a Qwen3.8 27B tier's snapshot lives. Full precision (`bf16`) is the upstream repository's
-/// snapshot. A quantised tier is a folder of this engine's re-host repository (the one its catalog
+/// Where a tiered describer's `tier` snapshot lives: the repository this platform's catalog row
+/// names. Qwen3.8 27B's full precision (`bf16`) is the upstream repository's snapshot; a quantised
+/// tier is a folder of this engine's re-host repository (the one its catalog
 /// row's files name, e.g. `q4-full/`): it was quantised ahead of time, so loading it never reads
 /// or load-quantises the full-precision files. Either way the snapshot is the exact revision the
 /// tier's catalog row pins, never another cached revision of the same repository (an older pin's
 /// plain `q4/` folder beside the shipped `q4-full/` one is not this tier).
 #[cfg(native_lane)]
-pub(crate) fn qwen38_describer_weights_dir(
+pub(crate) fn tiered_describer_weights_dir(
     settings: &Settings,
+    describer: &TieredDescriber,
     tier: &str,
 ) -> WorkerResult<PathBuf> {
-    use sceneworks_core::dataset_batch_describe::{
-        qwen38_snapshot_holds, qwen38_tier_dir, qwen38_tier_files, qwen38_tier_revision,
-        QWEN38_27B_DESCRIBER_CANDLE_REPO, QWEN38_27B_DESCRIBER_MLX_REPO,
-    };
     let not_installed = || {
         WorkerError::InvalidPayload(format!(
-            "The {tier} tier of the Qwen3.8 27B describer is not installed. Download that tier \
-             in the Model Manager, or choose a tier that is installed."
+            "The {tier} tier of the {} is not installed. Download that tier in the Model Manager, \
+             or choose a tier that is installed.",
+            describer.display_name()
         ))
     };
-    let repo = if tier == "bf16" {
-        QWEN38_27B_DESCRIBER_REPO
-    } else if cfg!(target_os = "macos") {
-        QWEN38_27B_DESCRIBER_MLX_REPO
-    } else {
-        QWEN38_27B_DESCRIBER_CANDLE_REPO
-    };
-    let revision = qwen38_tier_revision(repo, tier).ok_or_else(not_installed)?;
+    let repo = describer
+        .tier_repo(std::env::consts::OS, tier)
+        .ok_or_else(not_installed)?;
+    let revision = describer
+        .tier_revision(repo, tier)
+        .ok_or_else(not_installed)?;
     let snapshot =
         crate::model_jobs::huggingface_pinned_snapshot_dir(&settings.data_dir, repo, &revision)
             .ok_or_else(not_installed)?;
     // Installed means every file the catalog row pins is in this snapshot, the same rule the API's
     // install state and the job's tier check apply: a cancelled download leaves a folder with
     // some of them, never an install.
-    let files = qwen38_tier_files(repo, tier);
-    if files.is_empty() || !qwen38_snapshot_holds(&snapshot, &files) {
+    let files = describer.tier_files(repo, tier);
+    if files.is_empty()
+        || !sceneworks_core::dataset_batch_describe::tier_snapshot_holds(&snapshot, &files)
+    {
         return Err(not_installed());
     }
     // A quantised tier loads from the folder its catalog row's files name (`q4-full/`), never a
     // folder guessed from the tier's name.
-    Ok(match qwen38_tier_dir(repo, tier) {
+    Ok(match describer.tier_dir(repo, tier) {
         Some(dir) => snapshot.join(dir),
         None => snapshot,
     })
 }
 
-/// The catalog's pinned snapshot of a Qwen3.8 27B tier, as [`qwen38_describer_weights_dir`]
+/// The catalog's pinned snapshot of a Qwen3.8 27B tier, as [`tiered_describer_weights_dir`]
 /// resolves it on a platform whose quantised tiers come from `rehost_repo`.
 #[cfg(all(test, native_lane))]
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -258,7 +260,7 @@ pub(crate) fn qwen38_pinned_snapshot(
     rehost_repo: &str,
 ) -> Option<Qwen38PinnedSnapshot> {
     let repo = if tier == "bf16" {
-        QWEN38_27B_DESCRIBER_REPO
+        sceneworks_core::dataset_batch_describe::QWEN38_27B_DESCRIBER_REPO
     } else {
         rehost_repo
     };
@@ -287,14 +289,19 @@ pub(crate) fn qwen38_pinned_snapshot(
     })
 }
 
-/// The memory (GB) a Qwen3.8 27B tier needs on `lane` (`mlx` or `candle`): that lane's
+/// The memory (GB) a tiered describer's `tier` needs on `lane` (`mlx` or `candle`): that lane's
 /// `minMemoryGbByTier[tier]` floor in the catalog entry the job carries, else the lane's
 /// `minMemoryGb`. `None` when the job carries no such entry or floor (then nothing is refused).
 /// The MLX lane reads it; the Candle lane reads its floor through the CUDA fit gate instead.
 #[cfg(native_lane)]
 #[cfg_attr(not(target_os = "macos"), allow(dead_code))]
-pub(crate) fn qwen38_tier_floor_gb(payload: &JsonObject, lane: &str, tier: &str) -> Option<f64> {
-    let block = qwen38_catalog_entry(payload)?.get(lane)?;
+pub(crate) fn describer_tier_floor_gb(
+    payload: &JsonObject,
+    describer: &TieredDescriber,
+    lane: &str,
+    tier: &str,
+) -> Option<f64> {
+    let block = describer_catalog_entry(payload, describer)?.get(lane)?;
     block
         .get("minMemoryGbByTier")
         .and_then(|floors| floors.get(tier))
@@ -302,24 +309,25 @@ pub(crate) fn qwen38_tier_floor_gb(payload: &JsonObject, lane: &str, tier: &str)
         .or_else(|| block.get("minMemoryGb").and_then(Value::as_f64))
 }
 
-/// The Qwen3.8 27B catalog entry the API attached to the job.
+/// The describer's catalog entry the API attached to the job.
 #[cfg(native_lane)]
-fn qwen38_catalog_entry(payload: &JsonObject) -> Option<&JsonObject> {
-    use sceneworks_core::dataset_batch_describe::QWEN38_27B_DESCRIBER_MODEL_ID;
+fn describer_catalog_entry<'a>(
+    payload: &'a JsonObject,
+    describer: &TieredDescriber,
+) -> Option<&'a JsonObject> {
     payload
         .get("modelManifestEntries")?
         .as_array()?
         .iter()
         .filter_map(Value::as_object)
-        .find(|entry| {
-            entry.get("id").and_then(Value::as_str) == Some(QWEN38_27B_DESCRIBER_MODEL_ID)
-        })
+        .find(|entry| entry.get("id").and_then(Value::as_str) == Some(describer.model_id))
 }
 
 /// Refuse a tier whose memory floor exceeds what this worker has, with the two numbers. A missing
 /// floor or budget refuses nothing, like every other fit gate.
 #[cfg(native_lane)]
-pub(crate) fn qwen38_fit_refusal(
+pub(crate) fn describer_fit_refusal(
+    describer: &TieredDescriber,
     tier: &str,
     needed_gb: Option<f64>,
     available_gb: Option<f64>,
@@ -329,8 +337,9 @@ pub(crate) fn qwen38_fit_refusal(
             needed_gb,
             available_gb,
         } => Err(WorkerError::InvalidPayload(format!(
-            "The {tier} tier of the Qwen3.8 27B describer needs {needed_gb:.1} GB of memory, but \
-             this worker has {available_gb:.1} GB for it. Choose a smaller tier."
+            "The {tier} tier of the {} needs {needed_gb:.1} GB of memory, but this worker has \
+             {available_gb:.1} GB for it. Choose a smaller tier.",
+            describer.display_name()
         ))),
         _ => Ok(()),
     }
@@ -345,15 +354,18 @@ pub(crate) fn qwen38_fit_refusal(
     not(all(not(target_os = "macos"), feature = "backend-candle")),
     allow(dead_code)
 )]
-pub(crate) fn qwen38_cached_fit_refusal(
+pub(crate) fn describer_cached_fit_refusal(
     access: crate::cache_thread::CacheAccess,
+    describer: &TieredDescriber,
     tier: &str,
     needed_gb: Option<f64>,
     available_gb: Option<f64>,
 ) -> WorkerResult<()> {
     match access {
         crate::cache_thread::CacheAccess::Warm => Ok(()),
-        crate::cache_thread::CacheAccess::Cold => qwen38_fit_refusal(tier, needed_gb, available_gb),
+        crate::cache_thread::CacheAccess::Cold => {
+            describer_fit_refusal(describer, tier, needed_gb, available_gb)
+        }
     }
 }
 
@@ -369,9 +381,10 @@ pub(crate) fn qwen38_cached_fit_refusal(
 /// credited, because the load's own evict-before-load drops it. A cold load evicts the cached
 /// image/video generator before free VRAM is read fresh ([`crate::refine_model_cache::refiner_cold_load_free_gb`]).
 #[cfg(native_lane)]
-async fn qwen38_memory_admission(
+async fn tiered_describer_memory_admission(
     settings: &Settings,
     payload: &JsonObject,
+    describer: &TieredDescriber,
     tier: &str,
     weights_dir: &Path,
     block_draft: Option<&crate::qwen38_block_draft::BlockDraftChoice>,
@@ -379,16 +392,17 @@ async fn qwen38_memory_admission(
     #[cfg(target_os = "macos")]
     {
         let _ = (settings, weights_dir, block_draft);
-        qwen38_fit_refusal(
+        describer_fit_refusal(
+            describer,
             tier,
-            qwen38_tier_floor_gb(payload, "mlx", tier),
+            describer_tier_floor_gb(payload, describer, "mlx", tier),
             crate::fit_gate::unified_total_gb(),
         )
     }
     #[cfg(all(not(target_os = "macos"), feature = "backend-candle"))]
     {
         let (spec, requirements) = vision_describer_load(weights_dir, block_draft);
-        let needed_gb = qwen38_catalog_entry(payload)
+        let needed_gb = describer_catalog_entry(payload, describer)
             .and_then(|entry| crate::vram_gate::predicted_peak_gb(entry, tier));
         let (access, available_gb) = crate::refine_model_cache::candle_refiner_budget(
             &spec,
@@ -396,7 +410,7 @@ async fn qwen38_memory_admission(
             &settings.gpu_id,
         )
         .await?;
-        qwen38_cached_fit_refusal(access, tier, needed_gb, available_gb)
+        describer_cached_fit_refusal(access, describer, tier, needed_gb, available_gb)
     }
 }
 
@@ -1130,13 +1144,13 @@ pub(crate) trait BatchDescriber: Send + Sync {
 /// cache, the model loaded once and reused across the dataset's images.
 #[cfg(native_lane)]
 pub(crate) struct VisionCaptionerDescriber {
-    /// Which model is loaded: the Vision Captioner or the Qwen3.8 27B describer. Its name leads the
+    /// Which model is loaded: the Vision Captioner, a tiered describer or Loop. Its name leads the
     /// load and generation failure messages.
     pub(crate) model: DescribeModel,
     pub(crate) weights_dir: PathBuf,
     pub(crate) job_id: String,
-    /// The installed block draft the Qwen3.8 27B load names (SW-7204); `None` for the Vision
-    /// Captioner and when no draft is installed.
+    /// The installed block draft a tiered describer's load names (SW-7204); `None` for the other
+    /// models and when no draft is installed.
     pub(crate) block_draft: Option<crate::qwen38_block_draft::BlockDraftChoice>,
     /// The companion declared by this Loop job's frozen manifest; engine admission is optional.
     mtp_head_source: Option<String>,
@@ -1154,7 +1168,12 @@ impl VisionCaptionerDescriber {
             job_id,
             block_draft: None,
             mtp_head_source: None,
-            decode: Default::default(),
+            decode: match model {
+                DescribeModel::Tiered(describer) => {
+                    crate::qwen38_block_draft::DescribeDecode::shared(describer.no_block_draft)
+                }
+                _ => Default::default(),
+            },
         }
     }
 
@@ -1222,9 +1241,9 @@ fn note_decode(
         );
 }
 
-/// The refine-cache load a Vision Captioner-class describer makes for `weights_dir` (naming the
-/// Qwen3.8 27B's installed block draft, SW-7204): its spec and requirements, which together are
-/// the cache key. Shared with the 27B's memory check so that check asks the cache about exactly
+/// The refine-cache load a Vision Captioner-class describer makes for `weights_dir` (naming a
+/// tiered describer's installed block draft, SW-7204): its spec and requirements, which together
+/// are the cache key. Shared with the tier memory check so that check asks the cache about exactly
 /// the model the describe call loads.
 #[cfg(native_lane)]
 pub(crate) fn vision_describer_load(
@@ -1255,7 +1274,7 @@ pub(crate) fn vision_describer_load(
 #[cfg(native_lane)]
 impl VisionCaptionerDescriber {
     /// The cache key both generations use: the condensing step must hit the model the describe
-    /// call loaded, so its spec and requirements are the describe call's exactly. The Qwen3.8 27B
+    /// call loaded, so its spec and requirements are the describe call's exactly. The tier
     /// memory admission asks the refine cache about the same key ([`vision_describer_load`]).
     fn load_key(
         &self,
@@ -1277,8 +1296,8 @@ impl VisionCaptionerDescriber {
 
 /// One image describe request: the system and user prompts with the image, the JSON constraint,
 /// reasoning only in thorough mode, and the describer's speculative option (`product`; `auto` on
-/// Qwen3.8 27B and Loop), checked linearly (SW-7204). The engine selects an admitted proposer and
-/// can demote it to plain decoding.
+/// the tiered describers and Loop), checked linearly (SW-7204). The engine selects an admitted
+/// proposer and can demote it to plain decoding.
 #[cfg(native_lane)]
 #[allow(clippy::too_many_arguments)]
 pub(crate) fn describe_request(
@@ -1708,7 +1727,7 @@ impl BatchDescriber for VisionCaptionerDescriber {
                 );
                 run_vision_describe_on_model(
                     model,
-                    name,
+                    &name,
                     &job_id,
                     &mut request,
                     &exclusions,
@@ -1721,7 +1740,7 @@ impl BatchDescriber for VisionCaptionerDescriber {
     }
 
     fn batch_chunk_size(&self) -> usize {
-        if self.model == DescribeModel::Qwen38 {
+        if matches!(self.model, DescribeModel::Tiered(_)) {
             BATCH_DESCRIBE_CHUNK_SIZE
         } else {
             1
@@ -1783,7 +1802,7 @@ impl BatchDescriber for VisionCaptionerDescriber {
                 if !requests.is_empty() {
                     let generated = run_vision_describe_batch_on_model(
                         model,
-                        name,
+                        &name,
                         &job_id,
                         &mut requests,
                         &exclusions,
@@ -1807,10 +1826,10 @@ impl BatchDescriber for VisionCaptionerDescriber {
         true
     }
 
-    /// The Qwen3.8 27B's decode record (SW-7204): one block per phase (describe, condense) with
-    /// its proposer, block draft and per-pass counts. The Vision Captioner records none.
+    /// A tiered describer's decode record (SW-7204): one block per phase (describe, condense) with
+    /// its proposer, block draft and per-pass counts. The others record none.
     fn decode_record(&self) -> Option<Value> {
-        (self.model == DescribeModel::Qwen38).then(|| {
+        matches!(self.model, DescribeModel::Tiered(_)).then(|| {
             self.decode
                 .lock()
                 .unwrap_or_else(std::sync::PoisonError::into_inner)
@@ -1845,7 +1864,7 @@ impl BatchDescriber for VisionCaptionerDescriber {
                     condense_request(product_speculative, system, user, cancel, kv_compression);
                 run_vision_condense_on_model(
                     model,
-                    name,
+                    &name,
                     &job_id,
                     &mut request,
                     &exclusions,
@@ -1892,7 +1911,7 @@ impl BatchDescriber for VisionCaptionerDescriber {
                     .collect();
                 run_vision_condense_batch_on_model(
                     model,
-                    name,
+                    &name,
                     &job_id,
                     &mut requests,
                     &items,
@@ -2213,7 +2232,7 @@ async fn append_result_item(
 #[cfg(native_lane)]
 struct BatchDescribeRequest {
     model: DescribeModel,
-    /// The model tier described with: `Some` for the Qwen3.8 27B describer only.
+    /// The model tier described with: `Some` for a describer with tiers only.
     tier: Option<&'static str>,
     prompt: DescribePrompt,
     default_prompt: bool,
@@ -2526,29 +2545,28 @@ pub(crate) async fn run_dataset_batch_describe_job(
             )?,
             job.id.clone(),
         )),
-        DescribeModel::Qwen38 => {
+        DescribeModel::Tiered(tiered) => {
             // Both refusals come before any image: the tier must be installed and fit here.
-            let tier = request.tier.unwrap_or(
-                sceneworks_core::dataset_batch_describe::QWEN38_27B_DESCRIBER_DEFAULT_TIER,
-            );
-            let weights_dir = qwen38_describer_weights_dir(settings, tier)?;
+            let tier = request.tier.unwrap_or(tiered.default_tier);
+            let weights_dir = tiered_describer_weights_dir(settings, tiered, tier)?;
             // SW-7204: the installed block draft rides the load where `auto` prefers it; the
             // engine prices it beside the target and drops it (never the tier) when it does not fit.
             let block_draft = crate::qwen38_block_draft::installed_block_draft(
                 &settings.data_dir,
-                sceneworks_core::dataset_batch_describe::QWEN38_27B_DESCRIBER_MODEL_ID,
+                tiered.model_id,
                 Some(tier),
             );
-            qwen38_memory_admission(
+            tiered_describer_memory_admission(
                 settings,
                 &job.payload,
+                tiered,
                 tier,
                 &weights_dir,
                 block_draft.as_ref(),
             )
             .await?;
             Box::new(
-                VisionCaptionerDescriber::new(DescribeModel::Qwen38, weights_dir, job.id.clone())
+                VisionCaptionerDescriber::new(request.model, weights_dir, job.id.clone())
                     .with_block_draft(block_draft),
             )
         }

@@ -54,49 +54,169 @@ pub const QWEN38_27B_DESCRIBER_TIERS: [&str; 3] = ["q4", "q8", "bf16"];
 /// The tier a Qwen3.8 27B request without a `tier` describes with.
 pub const QWEN38_27B_DESCRIBER_DEFAULT_TIER: &str = "q4";
 
-/// The shipped catalog row of the Qwen3.8 27B `tier` served from `repo`, when the catalog has one.
-fn qwen38_tier_row(repo: &str, tier: &str) -> Option<Value> {
-    crate::builtin_manifests::builtin_model_entry(QWEN38_27B_DESCRIBER_MODEL_ID)?
-        .get("downloads")?
-        .as_array()?
+/// One describer that comes in tiers. [`TIERED_DESCRIBERS`] is the one table the API validates a
+/// request and checks an install against, and the worker loads, admits and drafts from; the web
+/// app's `tieredDescribers.js` is the matching list. What a tier downloads (its repository on each
+/// platform, revision and files) and the memory it needs on each backend is catalog data, in the
+/// entry `model_id` names.
+#[derive(Debug, PartialEq, Eq)]
+pub struct TieredDescriber {
+    /// The catalog id.
+    pub model_id: &'static str,
+    /// The request's `model` value on every tier. One of the catalog entry's download
+    /// repositories, since the API finds the job's entry by it.
+    pub repo: &'static str,
+    /// The model family, as messages name it (`Qwen3.8`).
+    pub family: &'static str,
+    /// The model size, as messages name it (`27B`).
+    pub size: &'static str,
+    /// The tiers, smallest first, each a `variant` of the catalog entry.
+    pub tiers: &'static [&'static str],
+    /// The tier of a request that names none.
+    pub default_tier: &'static str,
+    /// The catalog entry's block drafts, most preferred first; empty for a describer without one.
+    pub block_draft_repos: &'static [&'static str],
+    /// What the job record says when no block draft is installed.
+    pub no_block_draft: &'static str,
+}
+
+/// The Qwen3.8 27B describer. Refine prompt, the film planner and the MiniMax-H3-Image expander
+/// run this checkpoint too, and name this row.
+pub const QWEN38_27B_DESCRIBER: TieredDescriber = TieredDescriber {
+    model_id: QWEN38_27B_DESCRIBER_MODEL_ID,
+    repo: QWEN38_27B_DESCRIBER_REPO,
+    family: "Qwen3.8",
+    size: "27B",
+    tiers: &QWEN38_27B_DESCRIBER_TIERS,
+    default_tier: QWEN38_27B_DESCRIBER_DEFAULT_TIER,
+    block_draft_repos: &QWEN38_27B_BLOCK_DRAFT_REPOS,
+    no_block_draft:
+        "block draft: none installed (the DFlash2 and DSpine drafts download with the model's tiers)",
+};
+
+/// Every describer that comes in tiers.
+pub const TIERED_DESCRIBERS: &[TieredDescriber] = &[QWEN38_27B_DESCRIBER];
+
+/// The tiered describer `model` (a request's `model` value) selects.
+pub fn tiered_describer(model: Option<&str>) -> Option<&'static TieredDescriber> {
+    let model = model?.trim();
+    TIERED_DESCRIBERS
         .iter()
-        .find(|row| {
-            row.get("repo").and_then(Value::as_str) == Some(repo)
-                && row.get("variant").and_then(Value::as_str) == Some(tier)
-        })
-        .cloned()
+        .find(|describer| describer.repo == model)
 }
 
-/// The file selectors the shipped catalog row of the Qwen3.8 27B `tier` served from `repo` names:
-/// a quantised tier's folder files (the MLX folder's one `model.safetensors`, or the Candle
-/// folder's shard index plus its `model-*.safetensors` shard glob), or full precision's named
-/// files plus its shard glob. Empty when the catalog has no such row. The API's install state, the
-/// job's tier check and the worker all require every one of these to be present.
-pub fn qwen38_tier_files(repo: &str, tier: &str) -> Vec<String> {
-    qwen38_tier_row(repo, tier)
-        .and_then(|row| row.get("files")?.as_array().cloned())
-        .into_iter()
-        .flatten()
-        .filter_map(|file| file.as_str().map(str::to_owned))
-        .collect()
+/// The tiered describer whose catalog id is `model_id`.
+pub fn tiered_describer_by_id(model_id: &str) -> Option<&'static TieredDescriber> {
+    TIERED_DESCRIBERS
+        .iter()
+        .find(|describer| describer.model_id == model_id)
 }
 
-/// The revision the shipped catalog row of the Qwen3.8 27B `tier` served from `repo` pins: the
-/// one snapshot of `repo` that tier is loaded from, whatever other revisions the cache holds.
-/// `None` when the catalog has no such row or the row pins no revision.
-pub fn qwen38_tier_revision(repo: &str, tier: &str) -> Option<String> {
-    qwen38_tier_row(repo, tier)?
-        .get("revision")?
-        .as_str()
-        .map(str::to_owned)
+/// The tiered describers as a refusal lists them: `the Qwen3.8 27B describer (<repo>)`, joined by
+/// commas.
+pub fn tiered_describer_names() -> String {
+    TIERED_DESCRIBERS
+        .iter()
+        .map(|describer| format!("the {} ({})", describer.display_name(), describer.repo))
+        .collect::<Vec<_>>()
+        .join(", ")
 }
 
-/// Whether `snapshot` holds every file in `files` (a tier's [`qwen38_tier_files`]). A shard glob
-/// (`model-*.safetensors`, or `q4-full/model-*.safetensors`) is satisfied by the shards the
-/// `model.safetensors.index.json` in the glob's own folder names, every one of them present in
+impl TieredDescriber {
+    /// The name messages give this describer (`Qwen3.8 27B describer`).
+    pub fn display_name(&self) -> String {
+        format!("{} {} describer", self.family, self.size)
+    }
+
+    /// The tier a request describes with: an absent or blank `tier` is the default and an unknown
+    /// one is refused, so a typo never silently runs a different model size.
+    pub fn resolve_tier(&self, tier: Option<&str>) -> Result<&'static str, String> {
+        let Some(tier) = tier.map(str::trim).filter(|tier| !tier.is_empty()) else {
+            return Ok(self.default_tier);
+        };
+        self.tiers
+            .iter()
+            .copied()
+            .find(|known| *known == tier)
+            .ok_or_else(|| {
+                format!(
+                    "Unsupported describe tier {tier:?}. Use one of {}.",
+                    self.tiers.join(", ")
+                )
+            })
+    }
+
+    /// The shipped catalog rows of `tier`, one per repository it is served from.
+    fn tier_rows<'a>(&self, tier: &'a str) -> impl Iterator<Item = &'static Value> + 'a {
+        crate::builtin_manifests::builtin_model_entry(self.model_id)
+            .and_then(|entry| entry.get("downloads")?.as_array())
+            .into_iter()
+            .flatten()
+            .filter(move |row| row.get("variant").and_then(Value::as_str) == Some(tier))
+    }
+
+    /// The shipped catalog row of `tier` served from `repo`.
+    fn tier_row(&self, repo: &str, tier: &str) -> Option<&'static Value> {
+        self.tier_rows(tier)
+            .find(|row| row.get("repo").and_then(Value::as_str) == Some(repo))
+    }
+
+    /// The repository `tier` is served from on `platform` (`macos`, `windows`, `linux`): each
+    /// engine stores a quantised tier in its own format, in its own repository. `None` when the
+    /// shipped catalog has no such row.
+    pub fn tier_repo(&self, platform: &str, tier: &str) -> Option<&'static str> {
+        self.tier_rows(tier)
+            .find(|row| {
+                crate::model_artifacts::artifact_selection::download_matches_os(row, platform)
+            })?
+            .get("repo")?
+            .as_str()
+    }
+
+    /// The file selectors the shipped catalog row of `tier` served from `repo` names: a quantised
+    /// tier's folder files (the MLX folder's one `model.safetensors`, or the Candle folder's shard
+    /// index plus its `model-*.safetensors` shard glob), or full precision's named files plus its
+    /// shard glob. Empty when the catalog has no such row. The API's install state, the job's tier
+    /// check and the worker all require every one of these to be present.
+    pub fn tier_files(&self, repo: &str, tier: &str) -> Vec<String> {
+        self.tier_row(repo, tier)
+            .and_then(|row| row.get("files")?.as_array())
+            .into_iter()
+            .flatten()
+            .filter_map(|file| file.as_str().map(str::to_owned))
+            .collect()
+    }
+
+    /// The revision the shipped catalog row of `tier` served from `repo` pins: the one snapshot of
+    /// `repo` that tier is loaded from, whatever other revisions the cache holds. `None` when the
+    /// catalog has no such row or the row pins no revision.
+    pub fn tier_revision(&self, repo: &str, tier: &str) -> Option<String> {
+        self.tier_row(repo, tier)?
+            .get("revision")?
+            .as_str()
+            .map(str::to_owned)
+    }
+
+    /// The folder of the re-host snapshot that holds `tier` served from `repo`: the first path
+    /// segment the catalog row's files share (`q4-full/config.json` ⇒ `q4-full`), so the folder a
+    /// tier loads from is whatever the catalog pins, not the tier's name. `None` for a row whose
+    /// files sit at the snapshot root (full precision) or when the catalog has no such row.
+    pub fn tier_dir(&self, repo: &str, tier: &str) -> Option<String> {
+        let files = self.tier_files(repo, tier);
+        let (head, _) = files.first()?.split_once('/')?;
+        files
+            .iter()
+            .all(|file| file.split_once('/').is_some_and(|(dir, _)| dir == head))
+            .then(|| head.to_owned())
+    }
+}
+
+/// Whether `snapshot` holds every file in `files` (a tier's [`TieredDescriber::tier_files`]). A
+/// shard glob (`model-*.safetensors`, or `q4-full/model-*.safetensors`) is satisfied by the shards
+/// the `model.safetensors.index.json` in the glob's own folder names, every one of them present in
 /// that folder ([`crate::safetensors::missing_indexed_shards`]): one shard on disk never stands for
 /// a sharded checkpoint.
-pub fn qwen38_snapshot_holds(snapshot: &std::path::Path, files: &[String]) -> bool {
+pub fn tier_snapshot_holds(snapshot: &std::path::Path, files: &[String]) -> bool {
     files.iter().all(|file| {
         if !file.contains('*') {
             return snapshot.join(file).is_file();
@@ -116,19 +236,6 @@ pub fn qwen38_snapshot_holds(snapshot: &std::path::Path, files: &[String]) -> bo
     })
 }
 
-/// The folder of the re-host snapshot that holds the Qwen3.8 27B `tier` served from `repo`: the
-/// first path segment the catalog row's files share (`q4-full/config.json` ⇒ `q4-full`), so the
-/// folder a tier loads from is whatever the catalog pins, not the tier's name. `None` for a row
-/// whose files sit at the snapshot root (full precision) or when the catalog has no such row.
-pub fn qwen38_tier_dir(repo: &str, tier: &str) -> Option<String> {
-    let files = qwen38_tier_files(repo, tier);
-    let (head, _) = files.first()?.split_once('/')?;
-    files
-        .iter()
-        .all(|file| file.split_once('/').is_some_and(|(dir, _)| dir == head))
-        .then(|| head.to_owned())
-}
-
 /// The Qwen3.8-27B block drafts (SW-F374 E1, E13), in the order the worker prefers them when more
 /// than one is installed: DFlash2 first (it led the measured linear-check runs: against MTP on MLX
 /// it decoded 1.33x cold / 1.84x reused on the 4-bit tier where DSpine managed 1.29x / 1.07x,
@@ -139,20 +246,28 @@ pub const QWEN38_27B_BLOCK_DRAFT_REPOS: [&str; 2] = [
     "SceneWorks/qwen3.8-27b-dspine-b16",
 ];
 
-/// One block-draft co-requisite of a Qwen3.8-27B catalog entry: its repository, pinned revision and
-/// the files its row names.
+/// One block-draft co-requisite of a catalog entry: its repository, pinned revision and the files
+/// its row names.
 #[derive(Clone, Debug, PartialEq, Eq)]
-pub struct Qwen38BlockDraftRow {
+pub struct BlockDraftRow {
     pub repo: String,
     pub revision: String,
     pub files: Vec<String>,
 }
 
-/// The block-draft co-requisite rows of the shipped catalog entry `model_id` (the describer or the
-/// prompt expander), in [`QWEN38_27B_BLOCK_DRAFT_REPOS`] preference order. Empty when the entry
-/// ships none.
-pub fn qwen38_block_draft_rows(model_id: &str) -> Vec<Qwen38BlockDraftRow> {
-    let Some(entry) = crate::builtin_manifests::builtin_model_entry(model_id) else {
+/// The block-draft co-requisite rows of the shipped catalog entry `model_id`, in its describer's
+/// [`block_draft_repos`](TieredDescriber::block_draft_repos) preference order. The MiniMax-H3-Image
+/// expander is a Qwen3.8-27B fine-tune and runs that describer's drafts. Empty when the entry ships
+/// none.
+pub fn block_draft_rows(model_id: &str) -> Vec<BlockDraftRow> {
+    let describer = match model_id {
+        crate::contracts::MINIMAX_H3_IMAGE_PE_MODEL_ID => Some(&QWEN38_27B_DESCRIBER),
+        _ => tiered_describer_by_id(model_id),
+    };
+    let (Some(describer), Some(entry)) = (
+        describer,
+        crate::builtin_manifests::builtin_model_entry(model_id),
+    ) else {
         return Vec::new();
     };
     let rows = entry
@@ -160,14 +275,15 @@ pub fn qwen38_block_draft_rows(model_id: &str) -> Vec<Qwen38BlockDraftRow> {
         .and_then(Value::as_array)
         .cloned()
         .unwrap_or_default();
-    QWEN38_27B_BLOCK_DRAFT_REPOS
+    describer
+        .block_draft_repos
         .iter()
         .filter_map(|repo| {
             let row = rows.iter().find(|row| {
                 row.get("coRequisite").and_then(Value::as_bool) == Some(true)
                     && row.get("repo").and_then(Value::as_str) == Some(*repo)
             })?;
-            Some(Qwen38BlockDraftRow {
+            Some(BlockDraftRow {
                 repo: (*repo).to_owned(),
                 revision: row.get("revision")?.as_str()?.to_owned(),
                 files: row
@@ -181,23 +297,17 @@ pub fn qwen38_block_draft_rows(model_id: &str) -> Vec<Qwen38BlockDraftRow> {
         .collect()
 }
 
-/// The load precision of the block draft beside a Qwen3.8-27B `tier` (SW-F374 E3): the 4-bit tier
+/// The load precision of the block draft beside a target's `tier` (SW-F374 E3): the 4-bit tier
 /// runs a 4-bit draft, every other tier (and an unnamed one) the default 8-bit draft.
-pub fn qwen38_block_draft_precision(tier: Option<&str>) -> &'static str {
+pub fn block_draft_precision(tier: Option<&str>) -> &'static str {
     match tier {
         Some("q4") => "q4",
         _ => "q8",
     }
 }
 
-/// Whether `model` (the request's `model` value) selects the Qwen3.8 27B describer.
-pub fn is_qwen38_27b_describer(model: Option<&str>) -> bool {
-    model.map(str::trim) == Some(QWEN38_27B_DESCRIBER_REPO)
-}
-
-/// The tier a request describes with. Only the Qwen3.8 27B describer has tiers: for it an absent
-/// or blank `tier` is the default and an unknown one is refused; for every other model the answer
-/// is `None` and naming a tier is refused, so a typo never silently runs a different model size.
+/// The tier a request describes with ([`TieredDescriber::resolve_tier`]). For a model without tiers
+/// the answer is `None` and naming a tier is refused.
 pub fn resolve_describe_tier(
     model: Option<&str>,
     tier: Option<&str>,
@@ -205,29 +315,20 @@ pub fn resolve_describe_tier(
     if model.map(str::trim) == Some(crate::loop_utility::MODEL_REPO) {
         return crate::loop_utility::tier(tier).map(Some);
     }
-    let tier = tier.map(str::trim).filter(|tier| !tier.is_empty());
-    if !is_qwen38_27b_describer(model) {
-        return match tier {
-            None => Ok(None),
-            Some(tier) => Err(format!(
-                "Describe tier {tier:?} is not available for this model; only the Qwen3.8 27B \
-                 describer ({QWEN38_27B_DESCRIBER_REPO}) has tiers."
-            )),
-        };
+    if let Some(describer) = tiered_describer(model) {
+        return describer.resolve_tier(tier).map(Some);
     }
-    match tier {
-        None => Ok(Some(QWEN38_27B_DESCRIBER_DEFAULT_TIER)),
-        Some(tier) => QWEN38_27B_DESCRIBER_TIERS
-            .iter()
-            .copied()
-            .find(|known| *known == tier)
-            .map(Some)
-            .ok_or_else(|| {
-                format!(
-                    "Unsupported describe tier {tier:?}. Use one of {}.",
-                    QWEN38_27B_DESCRIBER_TIERS.join(", ")
-                )
-            }),
+    match tier.map(str::trim).filter(|tier| !tier.is_empty()) {
+        None => Ok(None),
+        Some(tier) => Err(format!(
+            "Describe tier {tier:?} is not available for this model; only {} {} tiers.",
+            tiered_describer_names(),
+            if TIERED_DESCRIBERS.len() == 1 {
+                "has"
+            } else {
+                "have"
+            }
+        )),
     }
 }
 
@@ -547,6 +648,68 @@ mod tests {
         assert_eq!(default_instruction_section(big), "SYSTEM");
     }
 
+    /// Every row of the table is backed by the catalog entry it names: the same tiers, and for each
+    /// tier one pinned download per platform, a memory floor per backend, and the block drafts.
+    #[test]
+    fn every_tiered_describer_matches_its_catalog_entry() {
+        for describer in TIERED_DESCRIBERS {
+            let id = describer.model_id;
+            assert_eq!(tiered_describer_by_id(id), Some(describer), "{id}");
+            assert_eq!(tiered_describer(Some(describer.repo)), Some(describer));
+            assert!(describer.tiers.contains(&describer.default_tier), "{id}");
+            let entry = crate::builtin_manifests::builtin_model_entry(id)
+                .unwrap_or_else(|| panic!("{id} is a builtin"));
+            let downloads = entry["downloads"].as_array().expect("downloads");
+            // The API finds a job's entry by a download that names the request's `model`.
+            assert!(
+                downloads.iter().any(|row| row["repo"] == describer.repo),
+                "{id}: {} is no download repository",
+                describer.repo
+            );
+            let variants: std::collections::BTreeSet<_> = downloads
+                .iter()
+                .filter_map(|row| row.get("variant")?.as_str())
+                .collect();
+            assert_eq!(variants, describer.tiers.iter().copied().collect(), "{id}");
+            for tier in describer.tiers {
+                for platform in ["macos", "windows", "linux"] {
+                    let repo = describer
+                        .tier_repo(platform, tier)
+                        .unwrap_or_else(|| panic!("{id} {tier} has no {platform} row"));
+                    assert!(!describer.tier_files(repo, tier).is_empty());
+                    let revision = describer.tier_revision(repo, tier).expect("revision");
+                    assert_eq!(revision.len(), 40, "{id} {tier} {platform}: {revision}");
+                }
+                for lane in ["mlx", "candle"] {
+                    assert!(
+                        entry[lane]["minMemoryGbByTier"][*tier].is_number(),
+                        "{id} {tier} has no {lane} memory floor"
+                    );
+                }
+            }
+            let drafts = block_draft_rows(id);
+            assert!(
+                drafts
+                    .iter()
+                    .map(|row| row.repo.as_str())
+                    .eq(describer.block_draft_repos.iter().copied()),
+                "{id}: {drafts:?}"
+            );
+        }
+    }
+
+    #[test]
+    fn a_refusal_names_the_tiered_describers() {
+        let names = "the Qwen3.8 27B describer (huihui-ai/Huihui-Qwen3.8-27B-abliterated)";
+        assert!(tiered_describer_names().contains(names));
+        let refusal = resolve_describe_tier(Some(VISION_CAPTIONER_REPO), Some("q4")).unwrap_err();
+        assert!(refusal.contains(names), "{refusal}");
+        assert_eq!(
+            QWEN38_27B_DESCRIBER.resolve_tier(Some("q2")).unwrap_err(),
+            "Unsupported describe tier \"q2\". Use one of q4, q8, bf16."
+        );
+    }
+
     /// The source a describe job is admitted against is the tier it loads: the catalog row the
     /// model-source seam selects for the job's `variant` is the re-host's tier folder on macOS and
     /// the upstream repository for full precision, never a sibling tier.
@@ -586,8 +749,9 @@ mod tests {
                 assert_eq!(repo, rehost, "{platform} {tier}");
                 // The shipped tiers are the fully quantized `q4-full/` and `q8-full/` folders
                 // (SW-7202); the plain `q4/` / `q8/` folders stay in the re-host for older pins.
-                let folder =
-                    qwen38_tier_dir(rehost, tier).expect("a quantised row names its folder");
+                let folder = QWEN38_27B_DESCRIBER
+                    .tier_dir(rehost, tier)
+                    .expect("a quantised row names its folder");
                 assert_eq!(folder, format!("{tier}-full"), "{platform} {tier}");
                 // Every file of the tier's folder, named one by one (never a `<folder>/*` glob,
                 // which one file satisfies), the list every install check requires. The MLX
@@ -611,9 +775,11 @@ mod tests {
                 .map(|name| format!("{folder}/{name}"))
                 .collect::<Vec<_>>();
                 assert_eq!(files, expected, "{platform} {tier}");
-                assert_eq!(files, qwen38_tier_files(rehost, tier));
+                assert_eq!(files, QWEN38_27B_DESCRIBER.tier_files(rehost, tier));
                 // Each tier is pinned to one exact revision of its re-host.
-                let revision = qwen38_tier_revision(rehost, tier).expect("a pinned revision");
+                let revision = QWEN38_27B_DESCRIBER
+                    .tier_revision(rehost, tier)
+                    .expect("a pinned revision");
                 assert!(
                     revision.len() == 40 && revision.bytes().all(|byte| byte.is_ascii_hexdigit()),
                     "{platform} {tier}: {revision}"
@@ -658,7 +824,7 @@ mod tests {
         std::fs::write(root.join("q4-full/config.json"), "{}").expect("config");
         std::fs::write(root.join("q4-full/model-00001-of-00002.safetensors"), "").expect("shard 1");
         // A shard but no index: not installed.
-        assert!(!qwen38_snapshot_holds(root, &files));
+        assert!(!tier_snapshot_holds(root, &files));
         std::fs::write(
             root.join("q4-full/model.safetensors.index.json"),
             serde_json::json!({ "weight_map": {
@@ -669,12 +835,12 @@ mod tests {
         )
         .expect("index");
         // The index names a shard that is missing: torn.
-        assert!(!qwen38_snapshot_holds(root, &files));
+        assert!(!tier_snapshot_holds(root, &files));
         // The missing shard at the snapshot root does not count for the folder's index.
         std::fs::write(root.join("model-00002-of-00002.safetensors"), "").expect("stray shard");
-        assert!(!qwen38_snapshot_holds(root, &files));
+        assert!(!tier_snapshot_holds(root, &files));
         std::fs::write(root.join("q4-full/model-00002-of-00002.safetensors"), "").expect("shard 2");
-        assert!(qwen38_snapshot_holds(root, &files));
+        assert!(tier_snapshot_holds(root, &files));
         let index = |weight_map: serde_json::Value| {
             std::fs::write(
                 root.join("q4-full/model.safetensors.index.json"),
@@ -688,22 +854,22 @@ mod tests {
             "b": "model-00002-of-00002.safetensors",
             "c": 7,
         }));
-        assert!(!qwen38_snapshot_holds(root, &files));
+        assert!(!tier_snapshot_holds(root, &files));
         // A shard name that escapes the folder (`../`) is never held, though the file it names
         // exists at the snapshot root.
         index(serde_json::json!({
             "a": "model-00001-of-00002.safetensors",
             "b": "../model-00002-of-00002.safetensors",
         }));
-        assert!(!qwen38_snapshot_holds(root, &files));
+        assert!(!tier_snapshot_holds(root, &files));
         index(serde_json::json!({
             "a": "model-00001-of-00002.safetensors",
             "b": "model-00002-of-00002.safetensors",
         }));
-        assert!(qwen38_snapshot_holds(root, &files));
+        assert!(tier_snapshot_holds(root, &files));
         // A named file still has to be present.
         std::fs::remove_file(root.join("q4-full/config.json")).expect("drop config");
-        assert!(!qwen38_snapshot_holds(root, &files));
+        assert!(!tier_snapshot_holds(root, &files));
     }
 
     #[test]
@@ -747,7 +913,7 @@ mod tests {
             QWEN38_27B_DESCRIBER_MODEL_ID,
             crate::contracts::MINIMAX_H3_IMAGE_PE_MODEL_ID,
         ] {
-            let rows = qwen38_block_draft_rows(model_id);
+            let rows = block_draft_rows(model_id);
             let repos: Vec<&str> = rows.iter().map(|row| row.repo.as_str()).collect();
             assert_eq!(repos, QWEN38_27B_BLOCK_DRAFT_REPOS, "{model_id}");
             for row in &rows {
@@ -756,11 +922,11 @@ mod tests {
                 assert!(row.files.iter().any(|file| file == "model.safetensors"));
             }
         }
-        assert!(qwen38_block_draft_rows("not_a_model").is_empty());
-        assert_eq!(qwen38_block_draft_precision(Some("q4")), "q4");
-        assert_eq!(qwen38_block_draft_precision(Some("q8")), "q8");
-        assert_eq!(qwen38_block_draft_precision(Some("bf16")), "q8");
-        assert_eq!(qwen38_block_draft_precision(None), "q8");
+        assert!(block_draft_rows("not_a_model").is_empty());
+        assert_eq!(block_draft_precision(Some("q4")), "q4");
+        assert_eq!(block_draft_precision(Some("q8")), "q8");
+        assert_eq!(block_draft_precision(Some("bf16")), "q8");
+        assert_eq!(block_draft_precision(None), "q8");
     }
 
     #[test]
