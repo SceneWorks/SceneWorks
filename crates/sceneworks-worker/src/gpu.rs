@@ -1594,13 +1594,15 @@ mod bounded_probe_tests {
         let pid = dir.path().join("pid");
         let command = fake_probe(&pid);
         let job = tokio::spawn(run_bounded_command(command, Duration::from_secs(30)));
+        // The shell creates the file before it writes the pid.
+        let written = || std::fs::read_to_string(&pid).is_ok_and(|text| text.ends_with('\n'));
         for _ in 0..100 {
-            if pid.exists() {
+            if written() {
                 break;
             }
             tokio::time::sleep(Duration::from_millis(10)).await;
         }
-        assert!(pid.exists());
+        assert!(written());
         job.abort();
         assert!(job.await.unwrap_err().is_cancelled());
         assert_reaped(&pid).await;
