@@ -54,6 +54,14 @@ pub const QWEN38_27B_DESCRIBER_TIERS: [&str; 3] = ["q4", "q8", "bf16"];
 /// The tier a Qwen3.8 27B request without a `tier` describes with.
 pub const QWEN38_27B_DESCRIBER_DEFAULT_TIER: &str = "q4";
 
+/// The Qwen4 35B-A3B describer's source repository (SW-F394 D1): an uncensored Qwen4-35B-A3B that
+/// keeps its vision encoder. The request's `model` value for this describer on every tier and
+/// platform. SceneWorks hosts every tier itself, so nothing downloads from this repository.
+pub const QWEN4_35B_A3B_DESCRIBER_REPO: &str = "aimeri/Qwen4-35B-A3B-heretic";
+
+/// The Qwen4 35B-A3B describer's catalog id.
+pub const QWEN4_35B_A3B_DESCRIBER_MODEL_ID: &str = "vision_describe_qwen4_35b_a3b";
+
 /// One describer that comes in tiers. [`TIERED_DESCRIBERS`] is the one table the API validates a
 /// request and checks an install against, and the worker loads, admits and drafts from; the web
 /// app's `tieredDescribers.js` is the matching list. What a tier downloads (its repository on each
@@ -63,8 +71,9 @@ pub const QWEN38_27B_DESCRIBER_DEFAULT_TIER: &str = "q4";
 pub struct TieredDescriber {
     /// The catalog id.
     pub model_id: &'static str,
-    /// The request's `model` value on every tier. One of the catalog entry's download
-    /// repositories, since the API finds the job's entry by it.
+    /// The request's `model` value on every tier and platform: the repository of the weights the
+    /// tiers are made from. The API finds the job's catalog entry by it, through this table, so it
+    /// need not be one of the repositories the tiers download from.
     pub repo: &'static str,
     /// The model family, as messages name it (`Qwen3.8`).
     pub family: &'static str,
@@ -78,6 +87,22 @@ pub struct TieredDescriber {
     pub block_draft_repos: &'static [&'static str],
     /// What the job record says when no block draft is installed.
     pub no_block_draft: &'static str,
+    /// Whether the engine's recorded speed decisions (`core_llm::AUTO_BLOCK_DRAFT_DECISIONS`) were
+    /// measured on this model. They name a backend, a draft format and a tier but no model, so a
+    /// describer that was not measured must not be answered from them: its `auto` runs the
+    /// model's own MTP head.
+    pub block_draft_measured: bool,
+    /// The tiers beside which a block draft loads at 4-bit; beside every other tier it loads at
+    /// 8-bit.
+    pub four_bit_draft_tiers: &'static [&'static str],
+    /// Whether "Prompt from image" refuses a tier whose catalog memory floor does not fit, as Create
+    /// Prompt Batch from Dataset does for every describer. Without it only the engine's own load
+    /// check decides there.
+    pub floor_checked_from_image: bool,
+    /// Whether the floor check on Windows or Linux refuses a tier that needs more than the card's
+    /// total memory before it unloads a cached image or video model. Any other tier is checked
+    /// against the memory that is free once that model is unloaded.
+    pub refused_before_unloading: bool,
 }
 
 /// The Qwen3.8 27B describer. Refine prompt, the film planner and the MiniMax-H3-Image expander
@@ -92,10 +117,33 @@ pub const QWEN38_27B_DESCRIBER: TieredDescriber = TieredDescriber {
     block_draft_repos: &QWEN38_27B_BLOCK_DRAFT_REPOS,
     no_block_draft:
         "block draft: none installed (the DFlash2 and DSpine drafts download with the model's tiers)",
+    block_draft_measured: true,
+    four_bit_draft_tiers: &["q4"],
+    floor_checked_from_image: false,
+    refused_before_unloading: false,
+};
+
+/// The Qwen4 35B-A3B describer (SW-F394). It describes images only: Refine prompt, the film planner
+/// and the MiniMax-H3-Image expander stay on Qwen3.8 (D5). Its DFlash2 draft has not been measured
+/// beside any tier.
+pub const QWEN4_35B_A3B_DESCRIBER: TieredDescriber = TieredDescriber {
+    model_id: QWEN4_35B_A3B_DESCRIBER_MODEL_ID,
+    repo: QWEN4_35B_A3B_DESCRIBER_REPO,
+    family: "Qwen4",
+    size: "35B-A3B",
+    tiers: &["q4", "q8", "bf16"],
+    default_tier: "q4",
+    block_draft_repos: &["RadixArk/Qwen4-35B-A3B-Dflash2"],
+    no_block_draft:
+        "block draft: none installed (the DFlash2 draft downloads with the model's tiers)",
+    block_draft_measured: false,
+    four_bit_draft_tiers: &[],
+    floor_checked_from_image: true,
+    refused_before_unloading: true,
 };
 
 /// Every describer that comes in tiers.
-pub const TIERED_DESCRIBERS: &[TieredDescriber] = &[QWEN38_27B_DESCRIBER];
+pub const TIERED_DESCRIBERS: &[TieredDescriber] = &[QWEN38_27B_DESCRIBER, QWEN4_35B_A3B_DESCRIBER];
 
 /// The tiered describer `model` (a request's `model` value) selects.
 pub fn tiered_describer(model: Option<&str>) -> Option<&'static TieredDescriber> {
@@ -144,6 +192,17 @@ impl TieredDescriber {
                     self.tiers.join(", ")
                 )
             })
+    }
+
+    /// The load precision of a block draft beside `tier` (SW-F374 E3): 4-bit beside the
+    /// [`four_bit_draft_tiers`](Self::four_bit_draft_tiers), 8-bit beside every other tier and an
+    /// unnamed one.
+    pub fn block_draft_precision(&self, tier: Option<&str>) -> &'static str {
+        if tier.is_some_and(|tier| self.four_bit_draft_tiers.contains(&tier)) {
+            "q4"
+        } else {
+            "q8"
+        }
     }
 
     /// The shipped catalog rows of `tier`, one per repository it is served from.
@@ -255,17 +314,21 @@ pub struct BlockDraftRow {
     pub files: Vec<String>,
 }
 
-/// The block-draft co-requisite rows of the shipped catalog entry `model_id`, in its describer's
-/// [`block_draft_repos`](TieredDescriber::block_draft_repos) preference order. The MiniMax-H3-Image
-/// expander is a Qwen3.8-27B fine-tune and runs that describer's drafts. Empty when the entry ships
-/// none.
-pub fn block_draft_rows(model_id: &str) -> Vec<BlockDraftRow> {
-    let describer = match model_id {
+/// The describer whose block drafts the catalog entry `model_id` runs: its own row, or Qwen3.8-27B's
+/// for the MiniMax-H3-Image expander, which is a Qwen3.8-27B fine-tune.
+pub fn block_draft_describer(model_id: &str) -> Option<&'static TieredDescriber> {
+    match model_id {
         crate::contracts::MINIMAX_H3_IMAGE_PE_MODEL_ID => Some(&QWEN38_27B_DESCRIBER),
         _ => tiered_describer_by_id(model_id),
-    };
+    }
+}
+
+/// The block-draft co-requisite rows of the shipped catalog entry `model_id`, in its describer's
+/// ([`block_draft_describer`]) [`block_draft_repos`](TieredDescriber::block_draft_repos) preference
+/// order. Empty when the entry ships none.
+pub fn block_draft_rows(model_id: &str) -> Vec<BlockDraftRow> {
     let (Some(describer), Some(entry)) = (
-        describer,
+        block_draft_describer(model_id),
         crate::builtin_manifests::builtin_model_entry(model_id),
     ) else {
         return Vec::new();
@@ -297,15 +360,6 @@ pub fn block_draft_rows(model_id: &str) -> Vec<BlockDraftRow> {
         .collect()
 }
 
-/// The load precision of the block draft beside a target's `tier` (SW-F374 E3): the 4-bit tier
-/// runs a 4-bit draft, every other tier (and an unnamed one) the default 8-bit draft.
-pub fn block_draft_precision(tier: Option<&str>) -> &'static str {
-    match tier {
-        Some("q4") => "q4",
-        _ => "q8",
-    }
-}
-
 /// The tier a request describes with ([`TieredDescriber::resolve_tier`]). For a model without tiers
 /// the answer is `None` and naming a tier is refused.
 pub fn resolve_describe_tier(
@@ -321,13 +375,8 @@ pub fn resolve_describe_tier(
     match tier.map(str::trim).filter(|tier| !tier.is_empty()) {
         None => Ok(None),
         Some(tier) => Err(format!(
-            "Describe tier {tier:?} is not available for this model; only {} {} tiers.",
-            tiered_describer_names(),
-            if TIERED_DESCRIBERS.len() == 1 {
-                "has"
-            } else {
-                "have"
-            }
+            "Describe tier {tier:?} is not available for this model. The models with tiers are {}.",
+            tiered_describer_names()
         )),
     }
 }
@@ -632,20 +681,22 @@ mod tests {
     }
 
     #[test]
-    fn only_the_qwen38_27b_describer_has_tiers() {
-        let big = Some(QWEN38_27B_DESCRIBER_REPO);
-        assert_eq!(resolve_describe_tier(big, None), Ok(Some("q4")));
-        assert_eq!(resolve_describe_tier(big, Some("  ")), Ok(Some("q4")));
-        for tier in QWEN38_27B_DESCRIBER_TIERS {
-            assert_eq!(resolve_describe_tier(big, Some(tier)), Ok(Some(tier)));
+    fn only_the_tiered_describers_have_tiers() {
+        for repo in [QWEN38_27B_DESCRIBER_REPO, QWEN4_35B_A3B_DESCRIBER_REPO] {
+            let big = Some(repo);
+            assert_eq!(resolve_describe_tier(big, None), Ok(Some("q4")));
+            assert_eq!(resolve_describe_tier(big, Some("  ")), Ok(Some("q4")));
+            for tier in ["q4", "q8", "bf16"] {
+                assert_eq!(resolve_describe_tier(big, Some(tier)), Ok(Some(tier)));
+            }
+            assert!(resolve_describe_tier(big, Some("q2")).is_err());
+            // Vision Captioner-class describers: full prompt, full limit.
+            assert_eq!(max_describe_prompt_chars(big), MAX_DESCRIBE_PROMPT_CHARS);
+            assert_eq!(default_instruction_section(big), "SYSTEM");
         }
-        assert!(resolve_describe_tier(big, Some("q2")).is_err());
         assert_eq!(resolve_describe_tier(None, None), Ok(None));
         assert_eq!(resolve_describe_tier(Some(JOYCAPTION_REPO), None), Ok(None));
         assert!(resolve_describe_tier(Some(VISION_CAPTIONER_REPO), Some("q4")).is_err());
-        // The 27B is a Vision Captioner-class describer: full prompt, full limit.
-        assert_eq!(max_describe_prompt_chars(big), MAX_DESCRIBE_PROMPT_CHARS);
-        assert_eq!(default_instruction_section(big), "SYSTEM");
     }
 
     /// Every row of the table is backed by the catalog entry it names: the same tiers, and for each
@@ -660,12 +711,6 @@ mod tests {
             let entry = crate::builtin_manifests::builtin_model_entry(id)
                 .unwrap_or_else(|| panic!("{id} is a builtin"));
             let downloads = entry["downloads"].as_array().expect("downloads");
-            // The API finds a job's entry by a download that names the request's `model`.
-            assert!(
-                downloads.iter().any(|row| row["repo"] == describer.repo),
-                "{id}: {} is no download repository",
-                describer.repo
-            );
             let variants: std::collections::BTreeSet<_> = downloads
                 .iter()
                 .filter_map(|row| row.get("variant")?.as_str())
@@ -700,8 +745,9 @@ mod tests {
 
     #[test]
     fn a_refusal_names_the_tiered_describers() {
-        let names = "the Qwen3.8 27B describer (huihui-ai/Huihui-Qwen3.8-27B-abliterated)";
-        assert!(tiered_describer_names().contains(names));
+        let names = "the Qwen3.8 27B describer (huihui-ai/Huihui-Qwen3.8-27B-abliterated), \
+                     the Qwen4 35B-A3B describer (aimeri/Qwen4-35B-A3B-heretic)";
+        assert_eq!(tiered_describer_names(), names);
         let refusal = resolve_describe_tier(Some(VISION_CAPTIONER_REPO), Some("q4")).unwrap_err();
         assert!(refusal.contains(names), "{refusal}");
         assert_eq!(
@@ -806,6 +852,45 @@ mod tests {
                 assert_eq!(closure["downloads"][0]["variant"], tier, "{platform}");
             }
         }
+    }
+
+    /// Qwen4 is an image describer only: each of its tiers selects its own folder of the platform's
+    /// repository, and its one draft is RadixArk's own repository (it declares no licence, so
+    /// SceneWorks must not re-host it).
+    #[test]
+    fn each_qwen4_tier_selects_its_own_catalog_download() {
+        use crate::model_artifacts::artifact_selection::selected_model_artifact_closure;
+
+        let entry = Value::Object(
+            crate::builtin_manifests::builtin_model_entry(QWEN4_35B_A3B_DESCRIBER_MODEL_ID)
+                .expect("the Qwen4 describer is a builtin")
+                .clone(),
+        );
+        for (platform, repo) in [
+            ("macos", "SceneWorks/qwen4-35b-a3b-heretic-mlx"),
+            ("windows", "SceneWorks/qwen4-35b-a3b-heretic-candle"),
+            ("linux", "SceneWorks/qwen4-35b-a3b-heretic-candle"),
+        ] {
+            for tier in QWEN4_35B_A3B_DESCRIBER.tiers {
+                let closure = selected_model_artifact_closure(&entry, platform, Some(tier));
+                let rows = closure["downloads"].as_array().expect("downloads");
+                assert_eq!(rows.len(), 1, "{platform} {tier}: {rows:?}");
+                assert_eq!(rows[0]["repo"], repo, "{platform} {tier}");
+                assert_eq!(rows[0]["variant"], *tier, "{platform} {tier}");
+                assert_eq!(
+                    QWEN4_35B_A3B_DESCRIBER.tier_dir(repo, tier).as_deref(),
+                    Some(*tier),
+                    "{platform}: every file of a tier is in that tier's folder"
+                );
+            }
+        }
+        let drafts = block_draft_rows(QWEN4_35B_A3B_DESCRIBER_MODEL_ID);
+        assert_eq!(drafts.len(), 1);
+        assert_eq!(drafts[0].repo, "RadixArk/Qwen4-35B-A3B-Dflash2");
+        assert_eq!(
+            drafts[0].revision,
+            "cb9d9b21871526620506c9a6fb4d3f5ffff1bdc7"
+        );
     }
 
     /// A shard glob is satisfied only by every shard the index in the glob's own folder names:
@@ -923,10 +1008,11 @@ mod tests {
             }
         }
         assert!(block_draft_rows("not_a_model").is_empty());
-        assert_eq!(block_draft_precision(Some("q4")), "q4");
-        assert_eq!(block_draft_precision(Some("q8")), "q8");
-        assert_eq!(block_draft_precision(Some("bf16")), "q8");
-        assert_eq!(block_draft_precision(None), "q8");
+        let precision = |tier| QWEN38_27B_DESCRIBER.block_draft_precision(tier);
+        assert_eq!(precision(Some("q4")), "q4");
+        assert_eq!(precision(Some("q8")), "q8");
+        assert_eq!(precision(Some("bf16")), "q8");
+        assert_eq!(precision(None), "q8");
     }
 
     #[test]

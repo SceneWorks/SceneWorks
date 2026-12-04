@@ -9,6 +9,7 @@ use std::sync::{Arc, Mutex};
 
 use sceneworks_core::dataset_batch_describe::{
     MAX_JOYCAPTION_DESCRIBE_PROMPT_CHARS, QWEN38_27B_DESCRIBER, QWEN38_27B_DESCRIBER_REPO,
+    QWEN4_35B_A3B_DESCRIBER,
 };
 
 const DRAFT_OUTPUT_HEADING: &str = "## OUTPUT — one JSON object, no other text";
@@ -861,6 +862,10 @@ fn the_describe_and_condense_requests_send_auto_checked_linearly() {
             DescribeModel::Tiered(&QWEN38_27B_DESCRIBER),
             Some(Speculative::Auto),
         ),
+        (
+            DescribeModel::Tiered(&QWEN4_35B_A3B_DESCRIBER),
+            Some(Speculative::Auto),
+        ),
         (DescribeModel::VisionCaptioner, None),
     ] {
         let describe = describe_request(
@@ -868,7 +873,7 @@ fn the_describe_and_condense_requests_send_auto_checked_linearly() {
             "system".to_owned(),
             "user".to_owned(),
             image.clone(),
-            model == DescribeModel::Tiered(&QWEN38_27B_DESCRIBER),
+            matches!(model, DescribeModel::Tiered(_)),
             DescribeReviewMode::Fast,
             CancelFlag::new(),
             KvCompressionPolicy::default(),
@@ -1758,7 +1763,7 @@ fn a_qwen38_request_carries_its_tier_into_the_result_and_shares_the_vision_promp
 /// Vision Captioner's names none), and the job result carries the describer's `decode` block.
 #[test]
 fn the_qwen38_load_names_its_block_draft_and_the_result_carries_the_decode_record() {
-    use crate::qwen38_block_draft::BlockDraftChoice;
+    use crate::block_draft::BlockDraftChoice;
     let draft = BlockDraftChoice {
         repo: "SceneWorks/qwen3.8-27b-dflash2".to_owned(),
         revision: "9030fabfb5e3ca0c5c180f84927af86aa9f9a2e9".to_owned(),
@@ -1796,7 +1801,7 @@ fn the_qwen38_load_names_its_block_draft_and_the_result_carries_the_decode_recor
     )
     .with_block_draft(Some(draft.clone()));
     qwen.decode.lock().unwrap().note(
-        crate::qwen38_block_draft::DecodePhase::Describe,
+        crate::block_draft::DecodePhase::Describe,
         None,
         None,
         Some(&draft),
@@ -2014,14 +2019,16 @@ fn a_qwen38_tier_loads_its_pinned_revision_not_a_fuller_older_one() {
 
 /// The shipped 27B catalog entry, as the API attaches it to a describe job.
 fn qwen38_job_payload(stage: &Stage, tier: &str) -> Value {
-    use sceneworks_core::dataset_batch_describe::QWEN38_27B_DESCRIBER_MODEL_ID;
+    tiered_job_payload(stage, &QWEN38_27B_DESCRIBER, tier)
+}
+
+/// A describe job on `describer`'s `tier`, carrying its shipped catalog entry as the API attaches it.
+fn tiered_job_payload(stage: &Stage, describer: &TieredDescriber, tier: &str) -> Value {
     let mut job = payload(stage, None);
-    job["model"] = json!(QWEN38_27B_DESCRIBER_REPO);
+    job["model"] = json!(describer.repo);
     job["variant"] = json!(tier);
-    job["modelManifestEntries"] = json!([sceneworks_core::builtin_manifests::builtin_model_entry(
-        QWEN38_27B_DESCRIBER_MODEL_ID
-    )
-    .expect("the 27B describer is a builtin")]);
+    job["modelManifestEntries"] =
+        json!([crate::test_env::shipped_catalog_entry(describer.model_id)]);
     job
 }
 
@@ -2076,7 +2083,7 @@ fn a_qwen38_tier_that_cannot_fit_is_refused_by_its_lane_floor() {
     assert!(
         error.to_string().ends_with(
             "The q4 tier of the Qwen3.8 27B describer needs 22.0 GB of memory, but this worker \
-             has 21.7 GB for it. Choose a smaller tier."
+             has 21.7 GB for it. It is the smallest tier, so choose another describer."
         ),
         "{error}"
     );
@@ -2269,10 +2276,15 @@ async fn a_cold_refiner_load_evicts_the_generator_and_a_warm_load_skips_the_prob
 
     // A generator left cached by an image job: dropped first, so the reading sees its memory free.
     generators.lock().unwrap().install("txt2img", ());
-    let free =
-        crate::refine_model_cache::refiner_cold_load_free_gb(CacheAccess::Cold, 0.0, evict, probe)
-            .await
-            .expect("evict and probe succeed");
+    let free = crate::refine_model_cache::refiner_cold_load_free_gb(
+        CacheAccess::Cold,
+        None,
+        0.0,
+        evict,
+        probe,
+    )
+    .await
+    .expect("evict and probe succeed");
     assert_eq!(*steps.lock().unwrap(), ["evict", "probe"]);
     assert_eq!(free, Some(32.0));
     describer_cached_fit_refusal(CacheAccess::Cold, &QWEN38_27B_DESCRIBER, "q4", floor, free)
@@ -2283,10 +2295,15 @@ async fn a_cold_refiner_load_evicts_the_generator_and_a_warm_load_skips_the_prob
     // A warm tier reuses the resident describer: no eviction, no reading, admitted.
     steps.lock().unwrap().clear();
     generators.lock().unwrap().install("txt2img", ());
-    let free =
-        crate::refine_model_cache::refiner_cold_load_free_gb(CacheAccess::Warm, 0.0, evict, probe)
-            .await
-            .expect("warm needs nothing");
+    let free = crate::refine_model_cache::refiner_cold_load_free_gb(
+        CacheAccess::Warm,
+        None,
+        0.0,
+        evict,
+        probe,
+    )
+    .await
+    .expect("warm needs nothing");
     assert_eq!(free, None);
     assert!(steps.lock().unwrap().is_empty());
     assert!(
@@ -2297,6 +2314,7 @@ async fn a_cold_refiner_load_evicts_the_generator_and_a_warm_load_skips_the_prob
     // A failed eviction fails the admission rather than reading a stale card.
     let error = crate::refine_model_cache::refiner_cold_load_free_gb(
         CacheAccess::Cold,
+        None,
         0.0,
         || async {
             Err::<bool, _>(WorkerError::Engine(
@@ -2312,6 +2330,62 @@ async fn a_cold_refiner_load_evicts_the_generator_and_a_warm_load_skips_the_prob
         steps.lock().unwrap().is_empty(),
         "no probe after a failed eviction"
     );
+}
+
+/// Qwen4 q4 beside a cached 12 GB image model whose size nobody recorded. A card that could never hold
+/// the tier refuses it and keeps the image model; any other card unloads that model and decides on
+/// what is free then. No GPU: the generator is a unit model in a cache, and the probe reports what
+/// the card would.
+#[tokio::test]
+async fn a_qwen4_job_unloads_the_cached_generator_only_on_a_card_that_could_hold_it() {
+    use crate::cache_thread::{CacheAccess, CacheThread};
+    let qwen4 = &QWEN4_35B_A3B_DESCRIBER;
+    assert!(qwen4.refused_before_unloading && !QWEN38_27B_DESCRIBER.refused_before_unloading);
+    let floor = Some(26.0);
+    let generators = Mutex::new(CacheThread::<&str, ()>::new(false));
+    let generators = &generators;
+    for (card_gb, other_programs_gb, refused_with_gb, still_loaded) in [
+        (32.0, 1.0, None, false),
+        (16.0, 1.0, Some("16.0"), true),
+        (32.0, 10.0, Some("22.0"), false),
+    ] {
+        generators.lock().unwrap().install("txt2img", ());
+        let free = crate::refine_model_cache::refiner_cold_load_free_gb(
+            CacheAccess::Cold,
+            floor,
+            0.0,
+            || async move { Ok(generators.lock().unwrap().evict().is_some()) },
+            || async move {
+                let loaded = !generators.lock().unwrap().is_empty();
+                Ok(Some(crate::fit_gate::VramBudget {
+                    free_gb: card_gb - other_programs_gb - if loaded { 12.0 } else { 0.0 },
+                    total_gb: card_gb,
+                }))
+            },
+        )
+        .await
+        .expect("probe");
+        let refusal = describer_cached_fit_refusal(CacheAccess::Cold, qwen4, "q4", floor, free)
+            .err()
+            .map(|error| error.to_string());
+        let case = format!("{card_gb} GB card, {other_programs_gb} GB held by other programs");
+        assert_eq!(refusal.is_some(), refused_with_gb.is_some(), "{case}");
+        if let (Some(refusal), Some(available_gb)) = (refusal, refused_with_gb) {
+            assert!(
+                refusal.ends_with(&format!(
+                    "The q4 tier of the Qwen4 35B-A3B describer needs 26.0 GB of memory, but this \
+                     worker has {available_gb} GB for it. It is the smallest tier, so choose \
+                     another describer."
+                )),
+                "{case}: {refusal}"
+            );
+        }
+        assert_eq!(
+            !generators.lock().unwrap().is_empty(),
+            still_loaded,
+            "{case}"
+        );
+    }
 }
 
 /// A refused job evicts nothing beyond the generator: with the 8B Vision Captioner resident, a
@@ -2341,6 +2415,7 @@ async fn a_refused_qwen38_job_leaves_the_cached_refiner_resident() {
     for (card_gb, admitted) in [(24_564.0 / 1024.0, false), (97_887.0 / 1024.0, true)] {
         let free = crate::refine_model_cache::refiner_cold_load_free_gb(
             access,
+            None,
             eight_b_gb,
             || async { Ok(false) },
             || async move {
@@ -2478,15 +2553,22 @@ async fn a_qwen38_condense_only_job_uses_its_tier_and_refuses_one_not_installed(
     );
 }
 
+/// The tiered describer whose catalog entry serves `tier` from `repo`.
+#[cfg(test)]
+fn describer_served_from(repo: &str, tier: &str) -> &'static TieredDescriber {
+    sceneworks_core::dataset_batch_describe::TIERED_DESCRIBERS
+        .iter()
+        .find(|describer| !describer.tier_files(repo, tier).is_empty())
+        .unwrap_or_else(|| panic!("{repo} {tier} has a catalog row"))
+}
+
 /// Stage every file the catalog row of `repo`'s `tier` pins in `snapshot`, as a finished tier
 /// download leaves it: a shard glob becomes one shard, named by the index in its own folder (the
 /// snapshot root for bf16, the tier folder for a sharded Candle tier). Marked `cfg(test)` so the
 /// model-artifact inventory scan reads it as a test-only item.
 #[cfg(test)]
 fn stage_tier_files(snapshot: &Path, repo: &str, tier: &str) {
-    let files = QWEN38_27B_DESCRIBER.tier_files(repo, tier);
-    assert!(!files.is_empty(), "{repo} {tier} has a catalog row");
-    for file in files {
+    for file in describer_served_from(repo, tier).tier_files(repo, tier) {
         let file = file.replace('*', "fixture");
         let path = snapshot.join(&file);
         std::fs::create_dir_all(path.parent().expect("parent")).expect("snapshot dir");
@@ -2503,7 +2585,7 @@ fn stage_tier_files(snapshot: &Path, repo: &str, tier: &str) {
 /// the worker loads that tier from. Marked `cfg(test)` like the above.
 #[cfg(test)]
 fn pinned_tier_snapshot(hf_cache: &Path, repo: &str, tier: &str) -> std::path::PathBuf {
-    let revision = QWEN38_27B_DESCRIBER
+    let revision = describer_served_from(repo, tier)
         .tier_revision(repo, tier)
         .unwrap_or_else(|| panic!("{repo} {tier} pins a revision"));
     hf_cache
@@ -2602,12 +2684,90 @@ async fn a_qwen38_job_refuses_an_uninstalled_or_oversized_tier_before_any_image(
         assert!(
             error.to_string().ends_with(
                 "The q4 tier of the Qwen3.8 27B describer needs 27.0 GB of memory, but this \
-                 worker has 16.0 GB for it. Choose a smaller tier."
+                 worker has 16.0 GB for it. It is the smallest tier, so choose another \
+                 describer."
             ),
             "{error}"
         );
     }
 
+    assert!(posts(&api).is_empty(), "no progress was posted");
+    assert!(stored_items(&api).is_empty(), "no image was described");
+}
+
+/// Qwen4 runs through the same steps as Qwen3.8-27B: a tier that is not installed, is installed in
+/// part (one lookup-table file missing) or cannot fit ends the job before any image, by name.
+#[tokio::test]
+async fn a_qwen4_job_refuses_an_uninstalled_or_oversized_tier_before_any_image() {
+    let (url, api) = spawn_stub_api().await;
+    let stage = stage(url);
+    let qwen4 = &QWEN4_35B_A3B_DESCRIBER;
+    let run = |tier: &'static str| {
+        let api_client = ApiClient::new(&stage.settings);
+        let mut job: JobSnapshot =
+            serde_json::from_value(job_value("describe-job", false)).expect("job");
+        job.payload = tiered_job_payload(&stage, qwen4, tier)
+            .as_object()
+            .expect("payload object")
+            .clone();
+        let settings = stage.settings.clone();
+        async move { run_dataset_batch_describe_job(&api_client, &settings, &job).await }
+    };
+    for tier in qwen4.tiers.iter().copied() {
+        let not_installed = format!(
+            "The {tier} tier of the Qwen4 35B-A3B describer is not installed. Download that tier \
+             in the Model Manager, or choose a tier that is installed."
+        );
+        let error = run(tier).await.expect_err("nothing is installed");
+        assert!(error.to_string().ends_with(&not_installed), "{error}");
+
+        let repo = qwen4.tier_repo(std::env::consts::OS, tier).expect("a repo");
+        stage_installed_tier(stage.hub.path(), repo, tier);
+        let folder = pinned_tier_snapshot(stage.hub.path(), repo, tier)
+            .join(qwen4.tier_dir(repo, tier).expect("a folder"));
+        assert_eq!(
+            tiered_describer_weights_dir(&stage.settings, qwen4, tier)
+                .expect("installed")
+                .canonicalize()
+                .unwrap(),
+            folder.canonicalize().unwrap()
+        );
+        // The shard index also names a lookup-table file, and that one is not there.
+        std::fs::write(
+            folder.join("model.safetensors.index.json"),
+            json!({ "weight_map": {
+                "w": "model-fixture.safetensors", "table": "ngram-table-missing.safetensors"
+            }})
+            .to_string(),
+        )
+        .unwrap();
+        let error = run(tier).await.expect_err("a part is missing");
+        assert!(error.to_string().ends_with(&not_installed), "{error}");
+        stage_installed_tier(stage.hub.path(), repo, tier);
+
+        #[cfg(target_os = "macos")]
+        {
+            let error = {
+                let _env = crate::test_env::EnvVars::set(&[(
+                    crate::mlx_fit_gate::MLX_MEMORY_CAP_ENV,
+                    "16",
+                )]);
+                run(tier).await
+            }
+            .expect_err("a tier above the machine is refused");
+            let error = error.to_string();
+            assert!(
+                error.contains(&format!(
+                    "The {tier} tier of the Qwen4 35B-A3B describer needs "
+                )) && error.ends_with(if tier == "q4" {
+                    "16.0 GB for it. It is the smallest tier, so choose another describer."
+                } else {
+                    "16.0 GB for it. Choose a smaller tier."
+                }),
+                "{error}"
+            );
+        }
+    }
     assert!(posts(&api).is_empty(), "no progress was posted");
     assert!(stored_items(&api).is_empty(), "no image was described");
 }
@@ -4130,7 +4290,7 @@ fn vision_describe_and_condense_propagate_cancellation_instead_of_coercing_to_it
         }
     }
 
-    let tally = crate::qwen38_block_draft::SharedDecodeTally::default();
+    let tally = crate::block_draft::SharedDecodeTally::default();
     let image = gen_core::core_llm::ImageRef {
         width: 2,
         height: 2,
@@ -4420,7 +4580,7 @@ fn vision_batch_describe_and_condense_dispatch_generate_batch_with_content_guard
         ])),
     };
 
-    let tally = crate::qwen38_block_draft::SharedDecodeTally::default();
+    let tally = crate::block_draft::SharedDecodeTally::default();
     let image = gen_core::core_llm::ImageRef {
         width: 2,
         height: 2,

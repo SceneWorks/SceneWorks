@@ -557,7 +557,7 @@ pub(crate) struct DatasetBatchDescribeJobRequest {
     #[serde(default)]
     pub(crate) model: Option<String>,
     /// The model tier (`q4`, `q8`, `bf16`), named `variant` like every other request that picks a
-    /// tier. Absent is a tiered describer's default (`q4` for Qwen3.8 27B), and naming one for a
+    /// tier. Absent is a tiered describer's default (`q4`), and naming one for a
     /// describer without tiers is refused.
     #[serde(default)]
     pub(crate) variant: Option<String>,

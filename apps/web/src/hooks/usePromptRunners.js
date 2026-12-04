@@ -3,8 +3,9 @@ import { JOB_PATHS } from "../api/jobs.js";
 import { useCallback } from "react";
 import { pollJobToCompletion } from "../pollJob.js";
 
-// Refine and describe run whichever model the user picked, up to the Qwen3.8 27B: a cold load of up
-// to ~55 GB, then a description that reasons, checks itself against the image and edits its draft.
+// Refine, describe and caption run whichever model the user picked, up to the largest describer: a
+// cold load of up to ~70 GB, then a description that reasons, checks itself against the image and
+// edits its draft.
 // That is minutes of steady work, so the limit is on time without progress, not on the total, and
 // giving up cancels the job: one left running holds the GPU memory a retry needs.
 const LONG_PROMPT_JOB = { deadlineMs: 300000, restartDeadlineOnProgress: true, cancelOnExit: true };
@@ -171,7 +172,7 @@ export function usePromptRunners({
         // A mood board (epic 8588, sc-8595) sends `sourceAssetIds` (plural); the API synthesizes ONE
         // caption from the shared aesthetic. A single reference keeps the scalar `sourceAssetId`.
         body: { task: "image_caption", sourceAssetId, sourceAssetIds, projectId, model, variant },
-        deadlineMs: 180000,
+        ...LONG_PROMPT_JOB,
         resolveResult: (job) => {
           const caption = job.result?.refinedPrompt;
           if (!caption) {

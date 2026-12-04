@@ -569,9 +569,14 @@ async fn batch_describe_jobs_list_the_datasets_runs_newest_first() {
 
 /// The catalog row of the 27B's `tier` on `platform`.
 fn qwen38_tier_row(platform: &str, tier: &str) -> Value {
+    describer_tier_row(QWEN38_27B_DESCRIBER_MODEL_ID, platform, tier)
+}
+
+/// The catalog row of the `model_id` describer's `tier` on `platform`.
+fn describer_tier_row(model_id: &str, platform: &str, tier: &str) -> Value {
     let mut entry = Value::Object(
-        sceneworks_core::builtin_manifests::builtin_model_entry(QWEN38_27B_DESCRIBER_MODEL_ID)
-            .expect("the 27B describer is a builtin")
+        sceneworks_core::builtin_manifests::builtin_model_entry(model_id)
+            .expect("the describer is a builtin")
             .clone(),
     );
     crate::models::retain_downloads_for_os(&mut entry, platform);
@@ -603,7 +608,12 @@ fn private_hub(state: &crate::AppState) -> sceneworks_core::hf_home::test_suppor
 /// Stage `tier` of the 27B in this host's Hugging Face cache, one file per selector of its row,
 /// exactly where a finished download of that tier leaves it.
 fn seed_qwen38_tier(data_dir: &std::path::Path, tier: &str) {
-    let row = qwen38_tier_row(std::env::consts::OS, tier);
+    seed_describer_tier(QWEN38_27B_DESCRIBER_MODEL_ID, data_dir, tier);
+}
+
+/// [`seed_qwen38_tier`] for the `model_id` describer.
+fn seed_describer_tier(model_id: &str, data_dir: &std::path::Path, tier: &str) {
+    let row = describer_tier_row(model_id, std::env::consts::OS, tier);
     let repo = row["repo"].as_str().expect("repo");
     let revision = row["revision"].as_str().expect("revision");
     let cache = huggingface_repo_cache_path(data_dir, repo).expect("cache path");
@@ -623,13 +633,30 @@ fn seed_qwen38_tier(data_dir: &std::path::Path, tier: &str) {
     }
 }
 
-/// The pinned source the job's binding froze for the describer on `backend:platform`:
+/// The pinned source the job's binding froze for the 27B on `backend:platform`:
 /// (repository, revision, variant, every frozen file).
 fn bound_describer_source(
     state: &crate::AppState,
     job_id: &str,
     backend: &str,
     platform: &str,
+) -> (String, String, String, Vec<String>) {
+    bound_source(
+        state,
+        job_id,
+        backend,
+        platform,
+        QWEN38_27B_DESCRIBER_MODEL_ID,
+    )
+}
+
+/// [`bound_describer_source`] for the `model_id` describer.
+fn bound_source(
+    state: &crate::AppState,
+    job_id: &str,
+    backend: &str,
+    platform: &str,
+    model_id: &str,
 ) -> (String, String, String, Vec<String>) {
     use sceneworks_core::model_artifacts::portable_binding::{
         PortableJobBinding, PortableSourceIdentity,
@@ -647,7 +674,7 @@ fn bound_describer_source(
         .unwrap_or_else(|error| panic!("{backend}:{platform} is admitted: {error}"));
     assert_eq!(route.models.len(), 1, "{backend}:{platform}");
     let model = &route.models[0];
-    assert_eq!(model.model_id, QWEN38_27B_DESCRIBER_MODEL_ID);
+    assert_eq!(model.model_id, model_id);
     assert_eq!(model.members.len(), 1, "one source: the tier's own row");
     let member = &model.members[0];
     let PortableSourceIdentity::Revision { identity } = &member.source else {
@@ -1289,6 +1316,144 @@ async fn a_qwen38_condense_only_job_carries_its_tier_and_needs_it_installed() {
         .expect("a model-free job captures no binding"),
         None
     );
+}
+
+// ── Every tiered describer, in both image-to-prompt features (SW-7384) ──────────────────────
+
+/// Create Prompt Batch from Dataset, Prompt from image and Ideogram's caption run every tier of
+/// every tiered describer: each job names the describer and tier, and binds that tier's own row on
+/// each platform. Qwen4's `model` value is no download repository, so this is also where its
+/// catalog entry must be found through the describer table.
+#[tokio::test]
+async fn every_tiered_describer_runs_in_both_image_to_prompt_features() {
+    let temp_dir = tempfile::tempdir().expect("temp dir creates");
+    let (app, project_id, dataset_id, _, _, state) = dataset_fixture(&temp_dir).await;
+    let _hub = private_hub(&state);
+    let (status, asset) = request_multipart_upload(
+        app.clone(),
+        &format!("/api/v1/projects/{project_id}/assets"),
+        "photo.png",
+        "image/png",
+        &png_rgb(16, 8, 80),
+    )
+    .await;
+    assert_eq!(status, StatusCode::CREATED);
+    let batch =
+        format!("/api/v1/projects/{project_id}/training/datasets/{dataset_id}/batch-describe-jobs");
+    for describer in sceneworks_core::dataset_batch_describe::TIERED_DESCRIBERS {
+        for tier in describer.tiers {
+            let source = json!({ "model": describer.repo, "variant": tier });
+            let from_image = |task: &str| {
+                let mut body = source.clone();
+                body["task"] = json!(task);
+                body["sourceAssetId"] = asset["id"].clone();
+                body["projectId"] = json!(project_id);
+                body
+            };
+            let requests = [
+                (batch.as_str(), source.clone()),
+                ("/api/v1/prompts/refine", from_image("image_describe")),
+                ("/api/v1/prompts/refine", from_image("image_caption")),
+            ];
+            // Not installed: refused before a job exists, whatever other tiers are installed.
+            for (route, body) in &requests {
+                let (status, refused) = request(app.clone(), "POST", route, body.clone()).await;
+                assert_eq!(status, StatusCode::CONFLICT, "{body}: {refused}");
+                let detail = refused["detail"].as_str().expect("detail");
+                assert!(
+                    detail.starts_with(&format!("The {tier} tier of Vision Describer ("))
+                        && detail.contains("is not installed. Download that tier"),
+                    "{detail}"
+                );
+            }
+            seed_describer_tier(describer.model_id, &state.settings.data_dir, tier);
+            for (route, body) in &requests {
+                let (status, job) = request(app.clone(), "POST", route, body.clone()).await;
+                assert_eq!(status, StatusCode::CREATED, "{body}: {job}");
+                assert_eq!(job["payload"]["model"], describer.repo);
+                assert_eq!(job["payload"]["variant"], *tier);
+                // The worker reads the tier's memory floor from the entry the job carries.
+                let stored = state
+                    .jobs_store
+                    .get_job(job["id"].as_str().expect("job id"))
+                    .expect("job reads");
+                let carried = stored.payload["modelManifestEntries"]
+                    .as_array()
+                    .expect("entries")
+                    .iter()
+                    .find(|entry| entry["id"] == describer.model_id)
+                    .unwrap_or_else(|| panic!("{body} carries {}", describer.model_id));
+                for lane in ["mlx", "candle"] {
+                    assert!(
+                        carried[lane]["minMemoryGbByTier"][*tier].is_number(),
+                        "{body}: {lane}"
+                    );
+                }
+                for (backend, platform) in
+                    [("mlx", "macos"), ("candle", "linux"), ("candle", "windows")]
+                {
+                    let (repo, revision, variant, _) = bound_source(
+                        &state,
+                        job["id"].as_str().expect("job id"),
+                        backend,
+                        platform,
+                        describer.model_id,
+                    );
+                    let row = describer_tier_row(describer.model_id, platform, tier);
+                    assert_eq!(repo, row["repo"], "{body} on {platform}");
+                    assert_eq!(revision, row["revision"], "{body} on {platform}");
+                    assert_eq!(variant, *tier, "{body} on {platform}");
+                }
+            }
+        }
+    }
+}
+
+/// D5: Refine prompt, the film planner and the MiniMax-H3-Image expander stay on Qwen3.8, even with
+/// every Qwen4 tier installed.
+#[tokio::test]
+async fn qwen4_only_describes_images() {
+    use sceneworks_core::dataset_batch_describe::QWEN4_35B_A3B_DESCRIBER;
+    let temp_dir = tempfile::tempdir().expect("temp dir creates");
+    let (app, _, _, _, _, state) = dataset_fixture(&temp_dir).await;
+    let _hub = private_hub(&state);
+    for tier in QWEN4_35B_A3B_DESCRIBER.tiers {
+        seed_describer_tier(
+            QWEN4_35B_A3B_DESCRIBER.model_id,
+            &state.settings.data_dir,
+            tier,
+        );
+    }
+    for task in [
+        None,
+        Some("refine"),
+        Some("film_plan"),
+        Some("magic_prompt"),
+    ] {
+        // With no tier named, the request was once accepted and ran another model, or failed later.
+        for variant in [Some("q4"), None] {
+            let mut body = json!({
+                "prompt": "a scene", "workflow": "image", "model": QWEN4_35B_A3B_DESCRIBER.repo,
+            });
+            if let Some(task) = task {
+                body["task"] = json!(task);
+            }
+            if let Some(variant) = variant {
+                body["variant"] = json!(variant);
+            }
+            let (status, refused) =
+                request(app.clone(), "POST", "/api/v1/prompts/refine", body).await;
+            assert_eq!(
+                status,
+                StatusCode::BAD_REQUEST,
+                "{task:?} {variant:?}: {refused}"
+            );
+            assert_eq!(
+                refused["detail"], "This prompt task cannot use the Qwen4 35B-A3B describer.",
+                "{task:?} {variant:?}"
+            );
+        }
+    }
 }
 
 /// Serve exactly these shipped builtin entries as this app's model catalog.

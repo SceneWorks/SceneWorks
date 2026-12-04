@@ -336,11 +336,18 @@ pub(crate) fn describer_fit_refusal(
         crate::fit_gate::FitDecision::TooBig {
             needed_gb,
             available_gb,
-        } => Err(WorkerError::InvalidPayload(format!(
-            "The {tier} tier of the {} needs {needed_gb:.1} GB of memory, but this worker has \
-             {available_gb:.1} GB for it. Choose a smaller tier.",
-            describer.display_name()
-        ))),
+        } => {
+            let advice = if describer.tiers.first() == Some(&tier) {
+                "It is the smallest tier, so choose another describer."
+            } else {
+                "Choose a smaller tier."
+            };
+            Err(WorkerError::InvalidPayload(format!(
+                "The {tier} tier of the {} needs {needed_gb:.1} GB of memory, but this worker has \
+                 {available_gb:.1} GB for it. {advice}",
+                describer.display_name()
+            )))
+        }
         _ => Ok(()),
     }
 }
@@ -379,19 +386,25 @@ pub(crate) fn describer_cached_fit_refusal(
 /// So the refine cache is asked first, without evicting: the same tier resident there is reused
 /// (admitted with no check); a different cached refiner stays resident and its weights are
 /// credited, because the load's own evict-before-load drops it. A cold load evicts the cached
-/// image/video generator before free VRAM is read fresh ([`crate::refine_model_cache::refiner_cold_load_free_gb`]).
+/// image/video generator before free VRAM is read fresh ([`crate::refine_model_cache::refiner_cold_load_free_gb`]);
+/// a describer that is [refused before unloading](TieredDescriber::refused_before_unloading) is
+/// first checked against the card's total.
+///
+/// `spec` and `requirements` are the ones the job loads with: together they are the refine cache's
+/// key. "Prompt from image" makes the same check for a describer whose
+/// [floor it checks](TieredDescriber::floor_checked_from_image).
 #[cfg(native_lane)]
-async fn tiered_describer_memory_admission(
+pub(crate) async fn tiered_describer_memory_admission(
     settings: &Settings,
     payload: &JsonObject,
     describer: &TieredDescriber,
     tier: &str,
-    weights_dir: &Path,
-    block_draft: Option<&crate::qwen38_block_draft::BlockDraftChoice>,
+    spec: &gen_core::core_llm::LoadSpec,
+    requirements: &gen_core::core_llm::ModelRequirements,
 ) -> WorkerResult<()> {
     #[cfg(target_os = "macos")]
     {
-        let _ = (settings, weights_dir, block_draft);
+        let _ = (settings, spec, requirements);
         describer_fit_refusal(
             describer,
             tier,
@@ -401,13 +414,13 @@ async fn tiered_describer_memory_admission(
     }
     #[cfg(all(not(target_os = "macos"), feature = "backend-candle"))]
     {
-        let (spec, requirements) = vision_describer_load(weights_dir, block_draft);
         let needed_gb = describer_catalog_entry(payload, describer)
             .and_then(|entry| crate::vram_gate::predicted_peak_gb(entry, tier));
         let (access, available_gb) = crate::refine_model_cache::candle_refiner_budget(
-            &spec,
-            &requirements,
+            spec,
+            requirements,
             &settings.gpu_id,
+            needed_gb.filter(|_| describer.refused_before_unloading),
         )
         .await?;
         describer_cached_fit_refusal(access, describer, tier, needed_gb, available_gb)
@@ -1151,11 +1164,11 @@ pub(crate) struct VisionCaptionerDescriber {
     pub(crate) job_id: String,
     /// The installed block draft a tiered describer's load names (SW-7204); `None` for the other
     /// models and when no draft is installed.
-    pub(crate) block_draft: Option<crate::qwen38_block_draft::BlockDraftChoice>,
+    pub(crate) block_draft: Option<crate::block_draft::BlockDraftChoice>,
     /// The companion declared by this Loop job's frozen manifest; engine admission is optional.
     mtp_head_source: Option<String>,
     /// What this job's generations decoded with, for the job record's `decode` block.
-    pub(crate) decode: crate::qwen38_block_draft::SharedDecodeTally,
+    pub(crate) decode: crate::block_draft::SharedDecodeTally,
 }
 
 #[cfg(native_lane)]
@@ -1170,7 +1183,7 @@ impl VisionCaptionerDescriber {
             mtp_head_source: None,
             decode: match model {
                 DescribeModel::Tiered(describer) => {
-                    crate::qwen38_block_draft::DescribeDecode::shared(describer.no_block_draft)
+                    crate::block_draft::DescribeDecode::shared(describer.no_block_draft)
                 }
                 _ => Default::default(),
             },
@@ -1180,7 +1193,7 @@ impl VisionCaptionerDescriber {
     /// The same describer naming `draft` in its load.
     pub(crate) fn with_block_draft(
         mut self,
-        draft: Option<crate::qwen38_block_draft::BlockDraftChoice>,
+        draft: Option<crate::block_draft::BlockDraftChoice>,
     ) -> Self {
         self.block_draft = draft;
         self
@@ -1224,11 +1237,11 @@ fn emit_generation_stats(job_id: &str, phase: &str, output: &gen_core::core_llm:
 /// Add one generation on `model` to the job's decode tally (SW-7204).
 #[cfg(native_lane)]
 fn note_decode(
-    tally: &crate::qwen38_block_draft::SharedDecodeTally,
-    phase: crate::qwen38_block_draft::DecodePhase,
+    tally: &crate::block_draft::SharedDecodeTally,
+    phase: crate::block_draft::DecodePhase,
     model: &dyn gen_core::core_llm::TextLlm,
     output: &gen_core::core_llm::TextLlmOutput,
-    block_draft: Option<&crate::qwen38_block_draft::BlockDraftChoice>,
+    block_draft: Option<&crate::block_draft::BlockDraftChoice>,
 ) {
     tally
         .lock()
@@ -1248,13 +1261,13 @@ fn note_decode(
 #[cfg(native_lane)]
 pub(crate) fn vision_describer_load(
     weights_dir: &Path,
-    block_draft: Option<&crate::qwen38_block_draft::BlockDraftChoice>,
+    block_draft: Option<&crate::block_draft::BlockDraftChoice>,
 ) -> (
     gen_core::core_llm::LoadSpec,
     gen_core::core_llm::ModelRequirements,
 ) {
     use gen_core::core_llm::{Constraint, ModelRequirements};
-    let spec = crate::qwen38_block_draft::with_block_draft(
+    let spec = crate::block_draft::with_block_draft(
         gen_core::core_llm::LoadSpec {
             source: weights_dir.to_string_lossy().into_owned(),
             // A snapshot directory carries its own projector (see `catalog_semantic_jobs`).
@@ -1321,7 +1334,7 @@ pub(crate) fn describe_request(
     };
     let constraint =
         crate::prompt_refine_jobs::json_decode_constraint(true, supports_thinking, thinking);
-    let (speculative, speculative_verify) = crate::qwen38_block_draft::request_speculation(product);
+    let (speculative, speculative_verify) = crate::block_draft::request_speculation(product);
     TextLlmRequest {
         progress: Some(crate::load_progress::text_observer()),
         messages: vec![
@@ -1364,7 +1377,7 @@ pub(crate) fn condense_request(
     kv_compression: gen_core::core_llm::KvCompressionPolicy,
 ) -> gen_core::core_llm::TextLlmRequest {
     use gen_core::core_llm::{Message, Sampling, TextLlmRequest, ThinkingMode};
-    let (speculative, speculative_verify) = crate::qwen38_block_draft::request_speculation(product);
+    let (speculative, speculative_verify) = crate::block_draft::request_speculation(product);
     TextLlmRequest {
         progress: Some(crate::load_progress::text_observer()),
         messages: vec![Message::system(system), Message::user(user)],
@@ -1410,9 +1423,9 @@ fn map_checked_generation_result<T, U>(
 struct VisionGenerationTelemetry<'a> {
     job_id: &'a str,
     phase: &'a str,
-    decode_phase: crate::qwen38_block_draft::DecodePhase,
-    tally: &'a crate::qwen38_block_draft::SharedDecodeTally,
-    block_draft: Option<&'a crate::qwen38_block_draft::BlockDraftChoice>,
+    decode_phase: crate::block_draft::DecodePhase,
+    tally: &'a crate::block_draft::SharedDecodeTally,
+    block_draft: Option<&'a crate::block_draft::BlockDraftChoice>,
 }
 
 #[cfg(native_lane)]
@@ -1467,15 +1480,15 @@ pub(crate) fn run_vision_describe_on_model(
     request: &mut gen_core::core_llm::TextLlmRequest,
     exclusions: &[sceneworks_core::options::prompt_content::PromptExclusion],
     review_pose: bool,
-    tally: &crate::qwen38_block_draft::SharedDecodeTally,
-    block_draft: Option<&crate::qwen38_block_draft::BlockDraftChoice>,
+    tally: &crate::block_draft::SharedDecodeTally,
+    block_draft: Option<&crate::block_draft::BlockDraftChoice>,
 ) -> WorkerResult<Result<String, String>> {
     // sc-24029: bound MLX's process-global freed-buffer cache across the decode.
     let mut cache_bound = crate::mlx_decode_cache::DecodeCacheBound::mlx();
     let telemetry = VisionGenerationTelemetry {
         job_id,
         phase: "describe",
-        decode_phase: crate::qwen38_block_draft::DecodePhase::Describe,
+        decode_phase: crate::block_draft::DecodePhase::Describe,
         tally,
         block_draft,
     };
@@ -1514,8 +1527,8 @@ pub(crate) fn run_vision_describe_batch_on_model(
     requests: &mut [gen_core::core_llm::TextLlmRequest],
     exclusions: &[sceneworks_core::options::prompt_content::PromptExclusion],
     review_pose: bool,
-    tally: &crate::qwen38_block_draft::SharedDecodeTally,
-    block_draft: Option<&crate::qwen38_block_draft::BlockDraftChoice>,
+    tally: &crate::block_draft::SharedDecodeTally,
+    block_draft: Option<&crate::block_draft::BlockDraftChoice>,
 ) -> WorkerResult<Vec<Result<String, String>>> {
     use gen_core::core_llm::{FinishReason, StreamEvent};
     if requests.is_empty() {
@@ -1525,7 +1538,7 @@ pub(crate) fn run_vision_describe_batch_on_model(
     let telemetry = VisionGenerationTelemetry {
         job_id,
         phase: "describe",
-        decode_phase: crate::qwen38_block_draft::DecodePhase::Describe,
+        decode_phase: crate::block_draft::DecodePhase::Describe,
         tally,
         block_draft,
     };
@@ -1585,15 +1598,15 @@ pub(crate) fn run_vision_condense_on_model(
     request: &mut gen_core::core_llm::TextLlmRequest,
     exclusions: &[sceneworks_core::options::prompt_content::PromptExclusion],
     source: &str,
-    tally: &crate::qwen38_block_draft::SharedDecodeTally,
-    block_draft: Option<&crate::qwen38_block_draft::BlockDraftChoice>,
+    tally: &crate::block_draft::SharedDecodeTally,
+    block_draft: Option<&crate::block_draft::BlockDraftChoice>,
 ) -> WorkerResult<Result<CondenseReply, String>> {
     use gen_core::core_llm::FinishReason;
     let mut cache_bound = crate::mlx_decode_cache::DecodeCacheBound::mlx();
     let telemetry = VisionGenerationTelemetry {
         job_id,
         phase: "condense",
-        decode_phase: crate::qwen38_block_draft::DecodePhase::Condense,
+        decode_phase: crate::block_draft::DecodePhase::Condense,
         tally,
         block_draft,
     };
@@ -1620,8 +1633,8 @@ pub(crate) fn run_vision_condense_batch_on_model(
     job_id: &str,
     requests: &mut [gen_core::core_llm::TextLlmRequest],
     items: &[CondenseBatchInput],
-    tally: &crate::qwen38_block_draft::SharedDecodeTally,
-    block_draft: Option<&crate::qwen38_block_draft::BlockDraftChoice>,
+    tally: &crate::block_draft::SharedDecodeTally,
+    block_draft: Option<&crate::block_draft::BlockDraftChoice>,
 ) -> WorkerResult<Vec<Result<CondenseReply, String>>> {
     use gen_core::core_llm::{FinishReason, StreamEvent};
     if requests.is_empty() {
@@ -1631,7 +1644,7 @@ pub(crate) fn run_vision_condense_batch_on_model(
     let telemetry = VisionGenerationTelemetry {
         job_id,
         phase: "condense",
-        decode_phase: crate::qwen38_block_draft::DecodePhase::Condense,
+        decode_phase: crate::block_draft::DecodePhase::Condense,
         tally,
         block_draft,
     };
@@ -2551,18 +2564,19 @@ pub(crate) async fn run_dataset_batch_describe_job(
             let weights_dir = tiered_describer_weights_dir(settings, tiered, tier)?;
             // SW-7204: the installed block draft rides the load where `auto` prefers it; the
             // engine prices it beside the target and drops it (never the tier) when it does not fit.
-            let block_draft = crate::qwen38_block_draft::installed_block_draft(
+            let block_draft = crate::block_draft::installed_block_draft(
                 &settings.data_dir,
                 tiered.model_id,
                 Some(tier),
             );
+            let (spec, requirements) = vision_describer_load(&weights_dir, block_draft.as_ref());
             tiered_describer_memory_admission(
                 settings,
                 &job.payload,
                 tiered,
                 tier,
-                &weights_dir,
-                block_draft.as_ref(),
+                &spec,
+                &requirements,
             )
             .await?;
             Box::new(

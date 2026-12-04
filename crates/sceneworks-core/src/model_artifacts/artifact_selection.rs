@@ -2016,6 +2016,49 @@ mod tests {
         }
     }
 
+    /// Installing one Qwen4 tier plans, on every OS, that tier's own row and the DFlash2 draft, which
+    /// is optional: never another tier's row.
+    #[test]
+    fn installing_a_qwen4_tier_plans_only_that_tier_and_the_optional_draft_on_every_os() {
+        let describer = crate::dataset_batch_describe::QWEN4_35B_A3B_DESCRIBER;
+        for (os, repo) in [
+            ("macos", "SceneWorks/qwen4-35b-a3b-heretic-mlx"),
+            ("windows", "SceneWorks/qwen4-35b-a3b-heretic-candle"),
+            ("linux", "SceneWorks/qwen4-35b-a3b-heretic-candle"),
+        ] {
+            let mut model = Value::Object(
+                crate::builtin_manifests::builtin_model_entry(describer.model_id)
+                    .expect("Qwen4 ships")
+                    .clone(),
+            );
+            retain_downloads_for_os(&mut model, os);
+            for tier in describer.tiers {
+                let primary = model_download_for_variant(&model, tier)
+                    .unwrap_or_else(|| panic!("{os}: a {tier} row"));
+                assert_eq!(primary["repo"], repo, "{os} {tier}");
+                assert_eq!(primary["variant"], *tier, "{os}");
+                let files = primary["files"].as_array().expect("the row names files");
+                let folder = format!("{tier}/");
+                assert!(
+                    files
+                        .iter()
+                        .all(|file| file.as_str().is_some_and(|file| file.starts_with(&folder))),
+                    "{os} {tier}: {files:?}"
+                );
+                let choices = resolve_co_requisite_choices(&model, Some(tier), &BTreeMap::new())
+                    .expect("no choice groups to resolve");
+                let co_requisites =
+                    model_co_requisite_downloads_for_selection(&model, Some(tier), &choices);
+                assert_eq!(co_requisites.len(), 1, "{os} {tier}");
+                assert_eq!(co_requisites[0]["repo"], describer.block_draft_repos[0]);
+                assert_eq!(
+                    co_requisites[0]["required"], "soft",
+                    "the draft is optional"
+                );
+            }
+        }
+    }
+
     /// SW-F363 audit: for MiniMax-H3-Image (render and training) and its prompt expander, the tier
     /// a job is admitted with ([`admitted_runtime_variant`], read by BOTH the API's portable
     /// admission and the worker's portable guard) rebuilds an artifact closure whose primary row

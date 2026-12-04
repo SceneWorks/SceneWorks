@@ -317,8 +317,9 @@ pub(crate) async fn refiner_admission_access(
 /// card, and `refiner_credit_gb` (the weights of a different cached refiner, which the load's own
 /// evict-before-load drops) is added, capped at the card's total. The refiner itself is not
 /// evicted here, so a job this check refuses leaves it resident. A warm tier is reused and needs
-/// no reading, so nothing is evicted for it. The evict and the probe are injected so the order is
-/// testable without a GPU.
+/// no reading, so nothing is evicted for it. With `needed_gb`, a load that needs more than the card's
+/// total is answered with that total and nothing is evicted: no eviction could make it fit. The evict
+/// and the probe are injected so the order is testable without a GPU.
 #[cfg(native_lane)]
 #[cfg_attr(
     not(all(not(target_os = "macos"), feature = "backend-candle")),
@@ -326,9 +327,10 @@ pub(crate) async fn refiner_admission_access(
 )]
 pub(crate) async fn refiner_cold_load_free_gb<Evict, Probe>(
     access: crate::cache_thread::CacheAccess,
+    needed_gb: Option<f64>,
     refiner_credit_gb: f64,
     evict_generator: impl FnOnce() -> Evict,
-    probe_budget: impl FnOnce() -> Probe,
+    probe_budget: impl Fn() -> Probe,
 ) -> WorkerResult<Option<f64>>
 where
     Evict: std::future::Future<Output = WorkerResult<bool>>,
@@ -336,6 +338,13 @@ where
 {
     if access == crate::cache_thread::CacheAccess::Warm {
         return Ok(None);
+    }
+    if let Some(needed_gb) = needed_gb {
+        if let Some(card) = probe_budget().await? {
+            if crate::fit_gate::exceeds_budget(needed_gb, card.total_gb) {
+                return Ok(Some(card.total_gb));
+            }
+        }
     }
     if evict_generator().await? {
         tracing::info!(
@@ -348,44 +357,155 @@ where
         .map(|budget| crate::fit_gate::with_reclaimable(budget, refiner_credit_gb).free_gb))
 }
 
-/// The weights (GB) a cached refiner at `source` holds: the bytes of its safetensors payload, what
-/// dropping it releases. 0 when it cannot be read, so an unreadable entry is never over-credited.
-#[cfg(all(not(target_os = "macos"), feature = "backend-candle"))]
-fn cached_refiner_weights_gb(source: &std::path::Path) -> f64 {
+/// The weights (GB) a cached refiner at `source` holds, what dropping it releases: the bytes of its
+/// safetensors payload, less Qwen4's n-gram lookup table, which the engine reads from disk and never
+/// loads. 0 when it cannot be read, so an unreadable entry is never over-credited.
+#[cfg(native_lane)]
+#[cfg_attr(
+    not(all(not(target_os = "macos"), feature = "backend-candle")),
+    allow(dead_code)
+)]
+pub(crate) fn cached_refiner_weights_gb(source: &std::path::Path) -> f64 {
     gen_core::core_llm::checkpoint_payload_bytes(source)
-        .map(|bytes| bytes as f64 / (1u64 << 30) as f64)
-        .unwrap_or(0.0)
+        .ok()
+        .zip(on_disk_table_bytes(source))
+        .map_or(0.0, |(payload, table)| {
+            payload.saturating_sub(table) as f64 / (1u64 << 30) as f64
+        })
 }
 
-/// Query the same cache key execution will use. A warm refiner needs no new memory.
+/// The bytes of the safetensors payload at `source` (a snapshot folder or one file) that belong to a
+/// Qwen4 lookup table, from the file headers; `None` when one cannot be read. The tensor name is the
+/// engine's `core_llm::qwen4::is_table_tensor`, which the pinned engine does not have yet.
+#[cfg(native_lane)]
+#[cfg_attr(
+    not(all(not(target_os = "macos"), feature = "backend-candle")),
+    allow(dead_code)
+)]
+fn on_disk_table_bytes(source: &std::path::Path) -> Option<u64> {
+    use sceneworks_core::safetensors::{read_file_header, HeaderJsonPolicy, MAX_HEADER_BYTES};
+    let files = if source.is_dir() {
+        std::fs::read_dir(source)
+            .ok()?
+            .map(|entry| entry.map(|entry| entry.path()))
+            .collect::<Result<Vec<_>, _>>()
+            .ok()?
+    } else {
+        vec![source.to_path_buf()]
+    };
+    let mut table = 0;
+    for file in files {
+        if file.extension().is_none_or(|kind| kind != "safetensors") {
+            continue;
+        }
+        let header = read_file_header(&file, MAX_HEADER_BYTES, HeaderJsonPolicy::Standard).ok()?;
+        for (name, tensor) in header.value.as_object()? {
+            if name.contains(".ple.ple_embedding.") {
+                let range = tensor.get("data_offsets")?;
+                table += range
+                    .get(1)?
+                    .as_u64()?
+                    .checked_sub(range.get(0)?.as_u64()?)?;
+            }
+        }
+    }
+    Some(table)
+}
+
+/// Query the same cache key execution will use. A warm refiner needs no new memory. `needed_gb` is
+/// [`refiner_cold_load_free_gb`]'s: `None` always unloads the cached generator before reading.
 #[cfg(all(not(target_os = "macos"), feature = "backend-candle"))]
 pub(crate) async fn candle_refiner_budget(
     spec: &LoadSpec,
     requirements: &ModelRequirements,
     gpu_id: &str,
+    needed_gb: Option<f64>,
 ) -> WorkerResult<(cache_thread::CacheAccess, Option<f64>)> {
     let (access, cached) = refiner_admission_access(spec, requirements).await?;
     let credit_gb = cached.as_deref().map_or(0.0, cached_refiner_weights_gb);
-    let gpu_id = gpu_id.to_owned();
     let available = refiner_cold_load_free_gb(
         access,
+        needed_gb,
         credit_gb,
         crate::generator_cache::evict_cached_generator,
-        || async move {
-            crate::load_progress::spawn_blocking(move || {
-                crate::vram_gate::live_capped_budget_fresh_blocking(&gpu_id)
-            })
-            .await
-            .map_err(|error| crate::task_join_error("refiner VRAM probe", error))
-        },
+        || fresh_card_budget(gpu_id),
     )
     .await?;
     Ok((access, available))
 }
 
+/// A fresh reading of the card, off the async runtime.
+#[cfg(all(not(target_os = "macos"), feature = "backend-candle"))]
+async fn fresh_card_budget(gpu_id: &str) -> WorkerResult<Option<crate::fit_gate::VramBudget>> {
+    let gpu_id = gpu_id.to_owned();
+    crate::load_progress::spawn_blocking(move || {
+        crate::vram_gate::live_capped_budget_fresh_blocking(&gpu_id)
+    })
+    .await
+    .map_err(|error| crate::task_join_error("refiner VRAM probe", error))
+}
+
 #[cfg(test)]
 pub(crate) mod tests {
     use super::*;
+
+    /// A safetensors file of `(tensor, bytes)` entries.
+    #[cfg(native_lane)]
+    fn write_safetensors(path: &std::path::Path, tensors: &[(&str, usize)]) {
+        let mut header = serde_json::Map::new();
+        let mut end = 0;
+        for (name, bytes) in tensors {
+            header.insert(
+                (*name).to_owned(),
+                serde_json::json!({
+                    "dtype": "U8", "shape": [bytes], "data_offsets": [end, end + bytes]
+                }),
+            );
+            end += bytes;
+        }
+        let header = serde_json::to_vec(&header).unwrap();
+        let mut file = (header.len() as u64).to_le_bytes().to_vec();
+        file.extend(header);
+        file.resize(file.len() + end, 0);
+        std::fs::write(path, file).unwrap();
+    }
+
+    /// Dropping a cached Qwen4 frees its weights, never the lookup table it reads from disk: not
+    /// where the table has its own files (the quantised tiers), nor where it shares a shard with
+    /// weights (the published checkpoint). Other models are credited in full.
+    #[cfg(native_lane)]
+    #[test]
+    fn a_cached_refiner_is_credited_without_the_lookup_table_it_leaves_on_disk() {
+        const KIB: usize = 1024;
+        // Whole KiB: the small file headers count as payload.
+        let credited_kib = |dir: &std::path::Path| {
+            (cached_refiner_weights_gb(dir) * (1u64 << 20) as f64).floor() as usize
+        };
+        let shard =
+            "model.language_model.layers.1.ple.ple_embedding.ngram_embedding.shard_0.weight";
+        let temp = tempfile::tempdir().unwrap();
+        write_safetensors(
+            &temp.path().join("model-00001-of-00001.safetensors"),
+            &[("model.language_model.embed_tokens.weight", 3 * KIB)],
+        );
+        assert_eq!(credited_kib(temp.path()), 3, "a model with no table");
+        write_safetensors(
+            &temp.path().join("ngram-table-00001-of-00001.safetensors"),
+            &[(shard, 64 * KIB)],
+        );
+        assert_eq!(credited_kib(temp.path()), 3, "a table in its own file");
+        write_safetensors(
+            &temp.path().join("model-00002-of-00002.safetensors"),
+            &[("lm_head.weight", 2 * KIB), (shard, 16 * KIB)],
+        );
+        assert_eq!(credited_kib(temp.path()), 5, "a table inside a shard");
+        std::fs::write(temp.path().join("model-broken.safetensors"), b"x").unwrap();
+        assert_eq!(
+            credited_kib(temp.path()),
+            0,
+            "unreadable: nothing is credited"
+        );
+    }
 
     /// Make a stub model resident in the PROCESS-WIDE refine cache, the one the image route
     /// stages out (SW-7102). Returns once the cache thread has installed it.

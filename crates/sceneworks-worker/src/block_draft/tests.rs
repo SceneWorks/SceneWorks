@@ -1,4 +1,4 @@
-//! Request construction, admission fallback and record fields of the Qwen3.8-27B block drafter
+//! Request construction, admission fallback and record fields of the describers' block drafter
 //! (SW-7204). No model runs: the snapshots are empty files in a private hub cache.
 
 use std::path::{Path, PathBuf};
@@ -8,7 +8,8 @@ use gen_core::core_llm::{
     ProposerKind, Quantize, TreeVerifyReport, AUTO_BLOCK_DRAFT_NOT_ADMITTED,
 };
 use sceneworks_core::dataset_batch_describe::{
-    block_draft_rows, QWEN38_27B_BLOCK_DRAFT_REPOS, QWEN38_27B_DESCRIBER_MODEL_ID,
+    block_draft_rows, QWEN38_27B_BLOCK_DRAFT_REPOS, QWEN38_27B_DESCRIBER,
+    QWEN38_27B_DESCRIBER_MODEL_ID, QWEN4_35B_A3B_DESCRIBER,
 };
 
 use super::*;
@@ -32,8 +33,9 @@ fn isolated() -> (
 /// Write `repo`'s catalog draft snapshot at its pinned revision, every file its row names except
 /// `skip`.
 fn install(data: &Path, repo: &str, skip: Option<&str>) -> PathBuf {
-    let row = block_draft_rows(QWEN38_27B_DESCRIBER_MODEL_ID)
-        .into_iter()
+    let row = [QWEN38_27B_DESCRIBER, QWEN4_35B_A3B_DESCRIBER]
+        .iter()
+        .flat_map(|describer| block_draft_rows(describer.model_id))
         .find(|row| row.repo == repo)
         .expect("the describer ships the draft");
     let dir = crate::huggingface_hub_cache_dir(data)
@@ -41,10 +43,10 @@ fn install(data: &Path, repo: &str, skip: Option<&str>) -> PathBuf {
         .join("snapshots")
         .join(&row.revision);
     std::fs::create_dir_all(&dir).unwrap();
-    let architecture = if repo == DFLASH2 {
-        BlockDraftFormat::DFlash2
-    } else {
+    let architecture = if repo == DSPINE {
         BlockDraftFormat::DSpine
+    } else {
+        BlockDraftFormat::DFlash2
     }
     .architecture();
     for file in row.files.iter().filter(|file| Some(file.as_str()) != skip) {
@@ -391,6 +393,8 @@ fn a_draft_auto_withdrew_for_the_requests_memory_is_recorded_with_the_engines_re
 #[test]
 fn auto_keeps_mtp_except_where_the_engine_recorded_the_draft_faster() {
     let dflash2 = Some(BlockDraftFormat::DFlash2);
+    let auto_keeps_mtp =
+        |backend, format, tier| auto_keeps_mtp(&QWEN38_27B_DESCRIBER, backend, format, tier);
     assert_eq!(
         auto_keeps_mtp(DecodeBackend::Mlx, dflash2, Some("q4")),
         None
@@ -424,6 +428,41 @@ fn auto_keeps_mtp_except_where_the_engine_recorded_the_draft_faster() {
     }
     assert!(auto_keeps_mtp(DecodeBackend::Mlx, dflash2, None).is_some());
     assert!(auto_keeps_mtp(DecodeBackend::Mlx, None, Some("q4")).is_some());
+}
+
+/// The engine's recorded decisions are measurements of Qwen3.8-27B. Qwen4 has its own draft and no
+/// measurement, so `auto` keeps its MTP head on every tier and backend, also where Qwen3.8-27B runs
+/// its draft, and the record says why.
+#[test]
+fn qwen4_keeps_its_mtp_head_where_qwen38_runs_its_draft() {
+    let (data, _guard) = isolated();
+    let qwen4 = QWEN4_35B_A3B_DESCRIBER;
+    let repo = qwen4.block_draft_repos[0];
+    let dir = install(data.path(), repo, None);
+    install(data.path(), DFLASH2, None);
+    for (backend, tier) in [
+        (DecodeBackend::Mlx, "q4"),
+        (DecodeBackend::Mlx, "q8"),
+        (DecodeBackend::CandleCuda, "bf16"),
+    ] {
+        let on = |describer: &TieredDescriber| {
+            installed_block_draft_on(backend, data.path(), describer.model_id, Some(tier)).unwrap()
+        };
+        assert!(on(&QWEN38_27B_DESCRIBER).auto_runs(), "{backend:?} {tier}");
+        let draft = on(&qwen4);
+        assert_eq!((draft.repo.as_str(), &draft.dir), (repo, &dir));
+        // Qwen3.8's 4-bit draft beside its q4 tier is a measurement of that model too.
+        assert_eq!(draft.precision, "q8", "{backend:?} {tier}");
+        let expected = format!(
+            "block draft: auto keeps MTP on {backend:?} {tier} (not measured on Qwen4 35B-A3B)"
+        );
+        assert_eq!(draft_fallback(Some(&draft), None, None), Some(expected));
+        // The load neither names the draft nor pays for it.
+        assert_eq!(
+            with_block_draft(LoadSpec::default(), Some(&draft)).draft_source,
+            None
+        );
+    }
 }
 
 /// The installed draft carries `auto`'s decision for the backend, read from its config's format:

@@ -1148,6 +1148,20 @@
       ]
     },
     {
+      "key": "RadixArk/Qwen4-35B-A3B-Dflash2@cb9d9b21871526620506c9a6fb4d3f5ffff1bdc7",
+      "repo": "RadixArk/Qwen4-35B-A3B-Dflash2",
+      "revision": "cb9d9b21871526620506c9a6fb4d3f5ffff1bdc7",
+      "resolvedSha": "cb9d9b21871526620506c9a6fb4d3f5ffff1bdc7",
+      "servedRepo": "RadixArk/Qwen4-35B-A3B-Dflash2",
+      "gated": false,
+      "files": [
+        ".gitattributes",
+        "README.md",
+        "config.json",
+        "model.safetensors"
+      ]
+    },
+    {
       "key": "ResembleAI/chatterbox@5bb1f6ee58e50c3b8d408bc82a6d3740c2db6e18",
       "repo": "ResembleAI/chatterbox",
       "revision": "5bb1f6ee58e50c3b8d408bc82a6d3740c2db6e18",

@@ -1,0 +1,14 @@
+Qwen4-35B-A3B-Dflash2: no licence declared
+
+Publisher: RadixArk
+Frozen revision: cb9d9b21871526620506c9a6fb4d3f5ffff1bdc7
+Source: https://huggingface.co/RadixArk/Qwen4-35B-A3B-Dflash2/tree/cb9d9b21871526620506c9a6fb4d3f5ffff1bdc7
+README SHA-256: dce531bc72d258a325776ff616c6f74fcb790dc8a4f66a6fc18218dabb4c420a
+
+At this revision the repository holds no licence file, and its model card
+declares no licence. The Apache License 2.0 of Qwen4-35B-A3B, the model this
+draft was made for, does not establish terms for the draft's own weights.
+
+SceneWorks does not include or re-host these files. They are downloaded from
+RadixArk's repository at the frozen revision, together with a tier of the
+Qwen4 35B-A3B describer.

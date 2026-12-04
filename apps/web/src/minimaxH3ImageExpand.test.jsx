@@ -507,7 +507,8 @@ describe("the expander model choice (SW-7208)", () => {
     const missingDescriber = withState("vision_describe_qwen3_8_27b", "missing");
     const states = (models) =>
       Object.fromEntries(h3ExpanderChoices(models).map((choice) => [choice.id, choice.missing]));
-    expect(states([withPrompts(PE, "installed"), DESCRIBER])).toEqual({
+    // An installed Qwen4 is not a choice: it describes images only.
+    expect(states([withPrompts(PE, "installed"), DESCRIBER, withState("vision_describe_qwen4_35b_a3b", "installed")])).toEqual({
       minimax_h3_image_pe: null,
       vision_describe_qwen3_8_27b: null,
     });

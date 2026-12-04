@@ -1,6 +1,7 @@
 // The image describers that come in tiers, one row each: the web copy of sceneworks-core's
 // `TIERED_DESCRIBERS` (tieredDescribers.test.js keeps the two equal). Create Prompt Batch from
-// Dataset and "Prompt from image" both offer every row.
+// Dataset and "Prompt from image" both offer every row. Refine prompt and the MiniMax-H3-Image
+// expander run only QWEN38_DESCRIBER.
 //   id, repo   the catalog id, and the request's `model` value on every tier
 //   tiers      [`variant`, label], the first is the default; sizes come from the catalog
 //   label      the describer's name in Create Prompt Batch from Dataset
@@ -17,7 +18,17 @@ export const QWEN38_DESCRIBER = {
   tierHint: "q4 is the fastest tier. Full precision takes about twice as long per image.",
 };
 
-export const TIERED_DESCRIBERS = [QWEN38_DESCRIBER];
+export const QWEN4_DESCRIBER = {
+  id: "vision_describe_qwen4_35b_a3b",
+  repo: "aimeri/Qwen4-35B-A3B-heretic",
+  tiers: [["q4", "q4"], ["q8", "q8"], ["bf16", "Full precision"]],
+  label: "Vision Describer (Qwen4-35B-A3B)",
+  name: "Qwen4-35B-A3B",
+  choiceKey: "qwen4",
+  tierHint: "Sizes are downloads. Part of each is a lookup table that stays on disk and is read while the model runs, so a slow external drive slows every image.",
+};
+
+export const TIERED_DESCRIBERS = [QWEN38_DESCRIBER, QWEN4_DESCRIBER];
 
 // The describer's tiers installed on this host; `model` is its catalog entry.
 export function installedDescriberTiers(describer, model) {

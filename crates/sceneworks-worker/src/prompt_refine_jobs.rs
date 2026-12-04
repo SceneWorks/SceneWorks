@@ -132,8 +132,7 @@ pub(crate) fn prepare_expansion_request(
     kv_compression: gen_core::core_llm::KvCompressionPolicy,
 ) -> gen_core::core_llm::TextLlmRequest {
     let mut request = adopt_prepared_request(request, cancel, kv_compression);
-    (request.speculative, request.speculative_verify) =
-        crate::qwen38_block_draft::expansion_speculation();
+    (request.speculative, request.speculative_verify) = crate::block_draft::expansion_speculation();
     request
 }
 
@@ -970,6 +969,7 @@ pub(crate) async fn run_prompt_refine_job(
         prompt_exclusions,
         h3_expand,
         describer_block_draft,
+        floor_check,
     } = parse_refine_request(settings, job).await?;
     // SW-7102: an expansion runs the request the engine assembled; only its reply contract travels
     // on to the completion.
@@ -1021,7 +1021,7 @@ pub(crate) async fn run_prompt_refine_job(
     // `generator_cache`). `with_cached_refiner` runs the closure ON that thread, so the `!Send`
     // provider never crosses a thread boundary; only the `String` result comes back. Wrapping it in a
     // The spawned task is joined by the shared stream supervisor, including on cancel/API failure.
-    let refine_spec = crate::qwen38_block_draft::with_block_draft(
+    let refine_spec = crate::block_draft::with_block_draft(
         gen_core::core_llm::LoadSpec {
             source: weights_dir.to_string_lossy().into_owned(),
             cancel: Some(cancel.clone()),
@@ -1031,9 +1031,9 @@ pub(crate) async fn run_prompt_refine_job(
             // existing behaviour; every other load option keeps its default as well.
             ..Default::default()
         },
-        // SW-7204: a Qwen3.8-27B load (an expansion, or a refine/describe/plan on the describer)
-        // names the installed block draft; the engine prices it beside the target and loads the
-        // target alone when it does not fit.
+        // SW-7204: a load of a tiered describer (or of the expander, a Qwen3.8-27B fine-tune) names
+        // the installed block draft where `auto` runs it; the engine prices it beside the target
+        // and loads the target alone when it does not fit.
         block_draft.as_ref(),
     );
     let refine_spec = if model == sceneworks_core::loop_utility::MODEL_REPO {
@@ -1077,6 +1077,17 @@ pub(crate) async fn run_prompt_refine_job(
     } else {
         gen_core::core_llm::ModelRequirements::default()
     };
+    if let Some((describer, tier)) = floor_check {
+        crate::batch_describe_jobs::tiered_describer_memory_admission(
+            settings,
+            &job.payload,
+            describer,
+            tier,
+            &refine_spec,
+            &refine_reqs,
+        )
+        .await?;
+    }
     // SW-7102: render then expand. The MiniMax-H3-Image generator a render just used stays in the
     // generator cache for its idle window, and the 27B expander does not fit beside it on most
     // hosts; a cold expander load stages it out first (the render stages the expander out the
@@ -1252,7 +1263,7 @@ pub(crate) async fn run_prompt_refine_job(
                 };
                 if let Some(speculative) = refine_speculation(&engine_label) {
                     (request.speculative, request.speculative_verify) =
-                        crate::qwen38_block_draft::request_speculation(Some(speculative));
+                        crate::block_draft::request_speculation(Some(speculative));
                 }
                 emit_event(
                     "prompt_refine_load_complete",
@@ -1314,7 +1325,7 @@ pub(crate) async fn run_prompt_refine_job(
                 )?;
                 // SW-7204: an expansion records what it decoded with.
                 let decode = if is_h3_expand {
-                    crate::qwen38_block_draft::decode_record(
+                    crate::block_draft::decode_record(
                         output.decode.as_ref(),
                         refiner.load_report().as_ref(),
                         block_draft.as_ref(),
