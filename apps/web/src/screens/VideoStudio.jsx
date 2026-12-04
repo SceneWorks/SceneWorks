@@ -48,7 +48,7 @@ import { useValidation } from "../validation/useValidation.js";
 import { usePortableFeedback } from "../hooks/usePortableFeedback.js";
 import { portableFeedbackBlocks, portableFeedbackStatus } from "../portableFeedbackState.js";
 import { ValidationSummary } from "../validation/Validation.jsx";
-import { issue } from "../validation/issues.js";
+import { issue, summarize } from "../validation/issues.js";
 
 import { PROMPT_REFINE_MODEL_ID } from "../constants.js";
 import { DEFAULT_MAC_CAPABILITIES, wanLightningAvailable } from "../modelEligibility.js";
@@ -1474,6 +1474,11 @@ export function VideoStudio() {
     schedulerShiftExplicit ||
     (supportsNegativePrompt && Boolean(negativePrompt?.trim()));
 
+  const panelValidationIssues = portableRefusal
+    ? [...videoValidity.surfaced, issue.error(portableRefusal.field, portableRefusal.detail)]
+    : videoValidity.surfaced;
+  const panelValidationSummary = summarize(panelValidationIssues);
+
   return (
     <ModelAvailabilityGate
       ready={modelReady}
@@ -1520,9 +1525,7 @@ export function VideoStudio() {
                 {/* Every reason Generate is dead — mode/preset/LoRA/worker problems — in one chip
                     row, from the same summary that gates the button (sc-10650). Project, prompt
                     and inputs are silent requirements: their empty fields show it. */}
-                <ValidationSummary issues={portableRefusal
-                  ? [...videoValidity.surfaced, issue.error(portableRefusal.field, portableRefusal.detail)]
-                  : videoValidity.surfaced} label="Generate errors" />
+                <ValidationSummary issues={panelValidationIssues} label="Generate errors" />
                 {portableFeedbackStatus(portableFeedback) ? <p className="video-status-line" role="status">{portableFeedbackStatus(portableFeedback)}</p> : null}
                 <VedaOutcome
                   label="Recorded recipe attention"
@@ -1691,6 +1694,7 @@ export function VideoStudio() {
                     textEncoderOptions={textEncoderOptions}
                     selectedTextEncoderAvailable={selectedTextEncoderAvailable}
                     defaultTextEncoderId={defaultTextEncoderId}
+                    validationSummary={panelValidationSummary}
                   />
                 ),
               },
@@ -1721,6 +1725,7 @@ export function VideoStudio() {
                     activeProject={activeProject}
                     createLoraImportJob={createLoraImportJob}
                     models={models}
+                    validationSummary={panelValidationSummary}
                   />
                 ),
               },
@@ -1731,6 +1736,7 @@ export function VideoStudio() {
                 changed: styleTabParts.length > 0 || Boolean(appearance.active),
                 content: (
                   <VideoStyleSettings
+                    selectedModel={selectedModel}
                     mode={mode}
                     activeProject={activeProject}
                     appearance={appearance}
@@ -1760,6 +1766,7 @@ export function VideoStudio() {
                     composedStack={composedStack}
                     stackAddsNegative={supportsNegativePrompt && stackAddsNegative}
                     stackAddsCount={stackAddsCount}
+                    validationSummary={panelValidationSummary}
                   />
                 ),
               },
@@ -1841,6 +1848,7 @@ export function VideoStudio() {
                     supportsNegativePrompt={supportsNegativePrompt}
                     setNegativePrompt={setNegativePrompt}
                     negativePrompt={negativePrompt}
+                    validationSummary={panelValidationSummary}
                   />
                 ),
               },

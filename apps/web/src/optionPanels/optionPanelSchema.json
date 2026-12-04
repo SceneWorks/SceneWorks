@@ -344,8 +344,12 @@
         ]
       },
       "ui": {
-        "label": "imageGuidanceScale",
-        "renderer": "number"
+        "label": "Reference guidance",
+        "renderer": "range",
+        "group": "document",
+        "min": "0.5",
+        "max": "2.5",
+        "step": "0.1"
       }
     },
     {
@@ -4307,8 +4311,9 @@
         "modelField": "resources.distilledCheckpoint"
       },
       "ui": {
-        "label": "ltxPipeline",
-        "renderer": "text"
+        "label": "LTX pipeline",
+        "renderer": "select",
+        "group": "sampling"
       }
     },
     {
@@ -4321,8 +4326,9 @@
         "modelField": "resources.distilledCheckpoint"
       },
       "ui": {
-        "label": "distilledVariant",
-        "renderer": "text"
+        "label": "Distilled variant",
+        "renderer": "select",
+        "group": "sampling"
       }
     },
     {
@@ -4336,8 +4342,9 @@
       },
       "intent": "machineBudget",
       "ui": {
-        "label": "precision",
-        "renderer": "text"
+        "label": "Precision",
+        "renderer": "select",
+        "group": "sampling"
       }
     },
     {
@@ -4351,8 +4358,9 @@
       },
       "intent": "machineBudget",
       "ui": {
-        "label": "quantization",
-        "renderer": "text"
+        "label": "Quantization",
+        "renderer": "select",
+        "group": "model"
       }
     },
     {
@@ -4381,8 +4389,9 @@
         }
       ],
       "ui": {
-        "label": "transformerVariant",
-        "renderer": "select"
+        "label": "Transformer",
+        "renderer": "select",
+        "group": "sampling"
       }
     },
     {
@@ -4404,8 +4413,9 @@
         ]
       },
       "ui": {
-        "label": "vaeDecoder",
-        "renderer": "select"
+        "label": "VAE decoder",
+        "renderer": "select",
+        "group": "sampling"
       }
     },
     {
@@ -4437,8 +4447,9 @@
         }
       ],
       "ui": {
-        "label": "autoDuration",
-        "renderer": "checkbox"
+        "label": "Choose duration from the prompt",
+        "renderer": "checkbox",
+        "group": "sampling"
       }
     },
     {
@@ -4455,8 +4466,12 @@
         ]
       },
       "ui": {
-        "label": "autoDurationMinSeconds",
-        "renderer": "number"
+        "label": "Auto duration minimum (seconds)",
+        "renderer": "number",
+        "group": "sampling",
+        "min": "4",
+        "max": "15",
+        "step": "1"
       }
     },
     {
@@ -4473,8 +4488,12 @@
         ]
       },
       "ui": {
-        "label": "autoDurationMaxSeconds",
-        "renderer": "number"
+        "label": "Auto duration maximum (seconds)",
+        "renderer": "number",
+        "group": "sampling",
+        "min": "4",
+        "max": "15",
+        "step": "1"
       }
     },
     {
@@ -4494,8 +4513,9 @@
         ]
       },
       "ui": {
-        "label": "temporalUpsampleRounds",
-        "renderer": "number"
+        "label": "Temporal upsampling",
+        "renderer": "select",
+        "group": "sampling"
       }
     },
     {
@@ -4597,8 +4617,9 @@
         }
       ],
       "ui": {
-        "label": "lightning",
-        "renderer": "checkbox"
+        "label": "Lightning (fast 4-step)",
+        "renderer": "checkbox",
+        "group": "sampling"
       }
     },
     {
@@ -4608,8 +4629,13 @@
         "family": "ltx-video"
       },
       "ui": {
-        "label": "videoCfgGuidanceScale",
-        "renderer": "number"
+        "label": "Video CFG",
+        "renderer": "number",
+        "group": "sampling",
+        "min": "0",
+        "max": "30",
+        "step": "0.1",
+        "placeholder": "4.0"
       }
     },
     {
@@ -4619,8 +4645,12 @@
         "family": "ltx-video"
       },
       "ui": {
-        "label": "videoStgGuidanceScale",
-        "renderer": "number"
+        "label": "Video STG",
+        "renderer": "number",
+        "group": "sampling",
+        "min": "0",
+        "step": "0.1",
+        "placeholder": "0.0"
       }
     },
     {
@@ -4630,8 +4660,13 @@
         "family": "ltx-video"
       },
       "ui": {
-        "label": "videoRescaleScale",
-        "renderer": "number"
+        "label": "Video rescale",
+        "renderer": "number",
+        "group": "sampling",
+        "min": "0",
+        "max": "2",
+        "step": "0.05",
+        "placeholder": "0.7"
       }
     },
     {
@@ -4654,8 +4689,13 @@
         ]
       },
       "ui": {
-        "label": "videoConditioningStrength",
-        "renderer": "number"
+        "label": "Clip strength",
+        "renderer": "number",
+        "group": "sampling",
+        "min": "0",
+        "max": "1",
+        "step": "0.05",
+        "placeholder": "1.0"
       }
     },
     {
@@ -4668,8 +4708,13 @@
         "capability": "video_bridge"
       },
       "ui": {
-        "label": "bridgeRightVideoConditioningStrength",
-        "renderer": "number"
+        "label": "Right clip strength",
+        "renderer": "number",
+        "group": "sampling",
+        "min": "0",
+        "max": "1",
+        "step": "0.05",
+        "placeholder": "1.0"
       }
     },
     {
@@ -4811,7 +4856,8 @@
       },
       "ui": {
         "label": "Veda sparse attention",
-        "renderer": "h3Veda"
+        "renderer": "h3Veda",
+        "group": "sampling"
       }
     },
     {
@@ -5076,7 +5122,8 @@
       },
       "ui": {
         "label": "Negative prompt",
-        "renderer": "text"
+        "renderer": "textarea",
+        "group": "sampling"
       }
     },
     {
@@ -5090,7 +5137,8 @@
       },
       "ui": {
         "label": "Model",
-        "renderer": "text"
+        "renderer": "select",
+        "group": "model"
       }
     },
     {
@@ -5139,8 +5187,9 @@
         "modality": "video"
       },
       "ui": {
-        "label": "Fps",
-        "renderer": "number"
+        "label": "Frames",
+        "renderer": "select",
+        "group": "model"
       }
     },
     {
@@ -5616,7 +5665,11 @@
       },
       "ui": {
         "label": "Softness",
-        "renderer": "number"
+        "renderer": "range",
+        "group": "upscale",
+        "min": "0",
+        "max": "1",
+        "step": "0.05"
       }
     },
     {
@@ -5853,7 +5906,8 @@
       ],
       "ui": {
         "label": "Language",
-        "renderer": "text"
+        "renderer": "select",
+        "group": "audio"
       }
     },
     {
@@ -5894,8 +5948,11 @@
         "modelField": "audio.supportsGuidance"
       },
       "ui": {
-        "label": "Guidance",
-        "renderer": "number"
+        "label": "Guidance (CFG)",
+        "renderer": "number",
+        "group": "audioAdvanced",
+        "step": "any",
+        "placeholder": "Model default"
       }
     },
     {
@@ -5908,8 +5965,11 @@
         "modelField": "audio.supportsSchedulerShift"
       },
       "ui": {
-        "label": "Scheduler shift",
-        "renderer": "number"
+        "label": "Schedule shift",
+        "renderer": "number",
+        "group": "audioAdvanced",
+        "min": "0",
+        "step": "any"
       }
     },
     {
@@ -5923,7 +5983,11 @@
       },
       "ui": {
         "label": "Steps",
-        "renderer": "number"
+        "renderer": "number",
+        "group": "audioAdvanced",
+        "min": "1",
+        "step": "1",
+        "placeholder": "Model default"
       }
     },
     {
@@ -5934,7 +5998,9 @@
       },
       "ui": {
         "label": "Negative prompt",
-        "renderer": "text"
+        "renderer": "textarea",
+        "group": "audioAdvanced",
+        "placeholder": "Traits to avoid"
       }
     },
     {
@@ -5947,8 +6013,12 @@
         "modality": "audio"
       },
       "ui": {
-        "label": "Bpm",
-        "renderer": "number"
+        "label": "BPM",
+        "renderer": "number",
+        "group": "audio",
+        "min": "1",
+        "step": "1",
+        "placeholder": "Optional"
       }
     },
     {
@@ -5961,8 +6031,10 @@
         "modality": "audio"
       },
       "ui": {
-        "label": "Musical key",
-        "renderer": "text"
+        "label": "Key",
+        "renderer": "text",
+        "group": "audio",
+        "placeholder": "e.g. C minor"
       }
     },
     {
@@ -5976,7 +6048,9 @@
       },
       "ui": {
         "label": "Lyrics",
-        "renderer": "text"
+        "renderer": "textarea",
+        "group": "audio",
+        "placeholder": "Optional — [verse] / [chorus] tags supported; leave empty for instrumental"
       }
     },
     {
@@ -6013,8 +6087,11 @@
         "modelField": "audio.editModes"
       },
       "ui": {
-        "label": "Edit region start secs",
-        "renderer": "number"
+        "label": "Region start (s)",
+        "renderer": "number",
+        "group": "audio",
+        "min": "0",
+        "step": "0.1"
       }
     },
     {
@@ -6027,8 +6104,12 @@
         "modelField": "audio.editModes"
       },
       "ui": {
-        "label": "Edit region end secs",
-        "renderer": "number"
+        "label": "Region end (s)",
+        "renderer": "number",
+        "group": "audio",
+        "min": "0",
+        "step": "0.1",
+        "placeholder": "To clip end"
       }
     },
     {
@@ -6042,7 +6123,12 @@
       },
       "ui": {
         "label": "Edit strength",
-        "renderer": "number"
+        "renderer": "number",
+        "group": "audio",
+        "min": "0",
+        "max": "1",
+        "step": "0.05",
+        "placeholder": "Model default"
       }
     },
     {
@@ -6155,8 +6241,13 @@
         "modelField": "audio.supportsSegmentedLyrics"
       },
       "ui": {
-        "label": "Segments",
-        "renderer": "number"
+        "label": "Sections",
+        "renderer": "number",
+        "group": "audio",
+        "min": "1",
+        "max": "100",
+        "step": "1",
+        "placeholder": "2 (default)"
       }
     },
     {
@@ -6169,8 +6260,13 @@
         "modelField": "audio.supportsSegmentedLyrics"
       },
       "ui": {
-        "label": "Max new tokens per segment",
-        "renderer": "number"
+        "label": "Max tokens per section",
+        "renderer": "number",
+        "group": "audioAdvanced",
+        "min": "1",
+        "max": "16382",
+        "step": "100",
+        "placeholder": "3000 (default)"
       }
     },
     {
@@ -6184,7 +6280,12 @@
       },
       "ui": {
         "label": "Repetition penalty",
-        "renderer": "number"
+        "renderer": "number",
+        "group": "audioAdvanced",
+        "min": "0.05",
+        "max": "10",
+        "step": "any",
+        "placeholder": "1.1 (default)"
       }
     },
     {
@@ -6204,8 +6305,9 @@
         }
       ],
       "ui": {
-        "label": "Guidance enabled",
-        "renderer": "toggle"
+        "label": "Guidance (CFG)",
+        "renderer": "checkbox",
+        "group": "audioAdvanced"
       }
     },
     {
@@ -6343,7 +6445,8 @@
       },
       "ui": {
         "label": "Output limiter",
-        "renderer": "select"
+        "renderer": "select",
+        "group": "audioAdvanced"
       }
     },
     {
@@ -6354,7 +6457,9 @@
       },
       "ui": {
         "label": "Seed",
-        "renderer": "number"
+        "renderer": "number",
+        "group": "audioAdvanced",
+        "placeholder": "Random"
       }
     },
     {
@@ -13789,8 +13894,12 @@
         "capability": "interleave"
       },
       "ui": {
-        "label": "numInferenceSteps",
-        "renderer": "number"
+        "label": "Steps",
+        "renderer": "number",
+        "group": "document",
+        "min": "1",
+        "max": "100",
+        "step": "1"
       }
     },
     {
@@ -13803,8 +13912,9 @@
         "capability": "interleave"
       },
       "ui": {
-        "label": "systemMessage",
-        "renderer": "text"
+        "label": "System prompt",
+        "renderer": "textarea",
+        "group": "document"
       }
     },
     {
@@ -13817,8 +13927,12 @@
         "capability": "interleave"
       },
       "ui": {
-        "label": "maxImages",
-        "renderer": "number"
+        "label": "Max images",
+        "renderer": "number",
+        "group": "document",
+        "min": "1",
+        "max": "10",
+        "step": "1"
       }
     },
     {
@@ -13831,8 +13945,12 @@
         "capability": "interleave"
       },
       "ui": {
-        "label": "maxNewTokens",
-        "renderer": "number"
+        "label": "Max new tokens",
+        "renderer": "number",
+        "group": "document",
+        "min": "64",
+        "max": "8192",
+        "step": "1"
       }
     },
     {
@@ -13845,8 +13963,9 @@
         "capability": "interleave"
       },
       "ui": {
-        "label": "thinkMode",
-        "renderer": "checkbox"
+        "label": "Think mode",
+        "renderer": "checkbox",
+        "group": "document"
       }
     },
     {
@@ -14376,7 +14495,8 @@
       },
       "ui": {
         "label": "Model",
-        "renderer": "text"
+        "renderer": "select",
+        "group": "document"
       }
     },
     {
@@ -14390,7 +14510,10 @@
       },
       "ui": {
         "label": "Max images",
-        "renderer": "number"
+        "renderer": "number",
+        "group": "document",
+        "min": "1",
+        "max": "10"
       }
     },
     {
@@ -14450,8 +14573,9 @@
       ],
       "intent": "machineBudget",
       "ui": {
-        "label": "Requested gpu",
-        "renderer": "text"
+        "label": "GPU",
+        "renderer": "select",
+        "group": "document"
       }
     },
     {

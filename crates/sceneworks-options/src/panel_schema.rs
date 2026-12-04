@@ -110,6 +110,40 @@ pub struct ImagePanelSchema {
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize)]
 #[serde(rename_all = "camelCase")]
+pub struct VideoPanelSchema {
+    pub schema_version: u32,
+    pub custom_renderers: &'static [&'static str],
+    pub shared: Vec<PanelOptionSpec>,
+    pub video: Vec<PanelOptionSpec>,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct AudioPanelSchema {
+    pub schema_version: u32,
+    pub custom_renderers: &'static [&'static str],
+    pub audio: Vec<PanelOptionSpec>,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct TrainingPanelSchema {
+    pub schema_version: u32,
+    pub custom_renderers: &'static [&'static str],
+    pub training: Vec<PanelOptionSpec>,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct DocumentPanelSchema {
+    pub schema_version: u32,
+    pub custom_renderers: &'static [&'static str],
+    pub shared: Vec<PanelOptionSpec>,
+    pub document: Vec<PanelOptionSpec>,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+#[serde(rename_all = "camelCase")]
 pub struct PanelSchema {
     pub schema_version: u32,
     pub custom_renderers: &'static [&'static str],
@@ -287,5 +321,48 @@ pub fn image_schema() -> ImagePanelSchema {
         custom_renderers: full.custom_renderers,
         shared: full.shared,
         image: full.image,
+    }
+}
+
+pub fn video_schema() -> VideoPanelSchema {
+    let full = schema();
+    VideoPanelSchema {
+        schema_version: full.schema_version,
+        custom_renderers: full.custom_renderers,
+        shared: full.shared,
+        video: full.video,
+    }
+}
+
+pub fn audio_schema() -> AudioPanelSchema {
+    let full = schema();
+    AudioPanelSchema {
+        schema_version: full.schema_version,
+        custom_renderers: full.custom_renderers,
+        audio: full.audio,
+    }
+}
+
+pub fn training_schema() -> TrainingPanelSchema {
+    let full = schema();
+    TrainingPanelSchema {
+        schema_version: full.schema_version,
+        custom_renderers: full.custom_renderers,
+        training: full.training,
+    }
+}
+
+pub fn document_schema() -> DocumentPanelSchema {
+    let full = schema();
+    let document = full
+        .other
+        .into_iter()
+        .filter(|spec| spec.id.starts_with("interleave.") || spec.id.starts_with("advanced."))
+        .collect();
+    DocumentPanelSchema {
+        schema_version: full.schema_version,
+        custom_renderers: full.custom_renderers,
+        shared: full.shared,
+        document,
     }
 }

@@ -63,6 +63,7 @@ function resolveInvalidAttrs(validationSummary, fields) {
  *   unmounts while collapsed (preserving `.advanced-section-toggle` / `aria-expanded` contracts).
  */
 export function GeneratedOptionDisclosure({
+  ariaLabel,
   variant = "details",
   summary,
   label,
@@ -103,6 +104,7 @@ export function GeneratedOptionDisclosure({
 
   return (
     <details
+      aria-label={ariaLabel}
       className={className}
       open={controlled ? open : defaultOpen ? true : undefined}
       onToggle={onToggle}

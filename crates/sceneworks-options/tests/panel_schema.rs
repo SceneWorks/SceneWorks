@@ -22,6 +22,46 @@ fn browser_panel_schema_is_generated_from_the_native_registry() {
         browser_image, expected_image,
         "cargo run -p sceneworks-options --example panel_schema -- --domain image > apps/web/src/optionPanels/imagePanelSchema.json"
     );
+
+    let browser_video: Value = serde_json::from_str(include_str!(
+        "../../../apps/web/src/optionPanels/videoPanelSchema.json"
+    ))
+    .unwrap();
+    let expected_video = serde_json::to_value(panel_schema::video_schema()).unwrap();
+    assert_eq!(
+        browser_video, expected_video,
+        "cargo run -p sceneworks-options --example panel_schema -- --domain video > apps/web/src/optionPanels/videoPanelSchema.json"
+    );
+
+    let browser_audio: Value = serde_json::from_str(include_str!(
+        "../../../apps/web/src/optionPanels/audioPanelSchema.json"
+    ))
+    .unwrap();
+    let expected_audio = serde_json::to_value(panel_schema::audio_schema()).unwrap();
+    assert_eq!(
+        browser_audio, expected_audio,
+        "cargo run -p sceneworks-options --example panel_schema -- --domain audio > apps/web/src/optionPanels/audioPanelSchema.json"
+    );
+
+    let browser_training: Value = serde_json::from_str(include_str!(
+        "../../../apps/web/src/optionPanels/trainingPanelSchema.json"
+    ))
+    .unwrap();
+    let expected_training = serde_json::to_value(panel_schema::training_schema()).unwrap();
+    assert_eq!(
+        browser_training, expected_training,
+        "cargo run -p sceneworks-options --example panel_schema -- --domain training > apps/web/src/optionPanels/trainingPanelSchema.json"
+    );
+
+    let browser_document: Value = serde_json::from_str(include_str!(
+        "../../../apps/web/src/optionPanels/documentPanelSchema.json"
+    ))
+    .unwrap();
+    let expected_document = serde_json::to_value(panel_schema::document_schema()).unwrap();
+    assert_eq!(
+        browser_document, expected_document,
+        "cargo run -p sceneworks-options --example panel_schema -- --domain document > apps/web/src/optionPanels/documentPanelSchema.json"
+    );
 }
 
 #[test]

@@ -344,8 +344,12 @@
         ]
       },
       "ui": {
-        "label": "imageGuidanceScale",
-        "renderer": "number"
+        "label": "Reference guidance",
+        "renderer": "range",
+        "group": "document",
+        "min": "0.5",
+        "max": "2.5",
+        "step": "0.1"
       }
     },
     {
