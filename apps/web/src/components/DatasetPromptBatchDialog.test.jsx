@@ -26,7 +26,8 @@ const { promptBatchesRequest } = await import("../api/scopedCatalogs.js");
 const { abortableDelay } = await import("../pollJob.js");
 const { saveExportFile } = await import("../saveExportFile.js");
 const { appConfirm } = await import("../appConfirm.jsx");
-const { DESCRIBE_MODELS, DatasetPromptBatchDialog, RESTORE_JOBS_PAGE, rowsNotFitted, VISION_DESCRIBE_MODEL_REPO } = await import("./DatasetPromptBatchDialog.jsx");
+const { DESCRIBE_MODELS, DatasetPromptBatchDialog, RESTORE_JOBS_PAGE, rowsNotFitted } = await import("./DatasetPromptBatchDialog.jsx");
+const { QWEN38_DESCRIBER: { repo: VISION_DESCRIBE_MODEL_REPO } } = await import("../tieredDescribers.js");
 const { default: candidateCatalog } = await import("../testUtils/catalogBaseline/candidate-catalog.json");
 const { readFileSync } = await import("node:fs");
 
@@ -1205,6 +1206,35 @@ describe("DatasetPromptBatchDialog", () => {
     expect(button("Download").disabled).toBe(false);
     await click(button("Download"));
     expect(context.createModelDownloadJob).toHaveBeenLastCalledWith(entry, { variant: "q8" });
+  });
+
+  it("keeps one describer's failed download off another describer at the same tier (SW-7382 review)", async () => {
+    const other = { id: "other_describer", repo: "org/other-describer", label: "Other Describer", tiers: [["q4", "q4"]] };
+    DESCRIBE_MODELS.push(other);
+    DEFAULTS[other.repo] = { prompt: DEFAULT_PROMPT, maxChars: 32000 };
+    try {
+      const otherEntry = { ...describerWithTiers(), id: other.id, name: other.label };
+      context.models = [...context.models, describerWithTiers(), otherEntry];
+      context.createModelDownloadJob.mockRejectedValueOnce(new Error("The disk is full."));
+      const notice = () => document.body.querySelector(".required-models-notice").textContent;
+      await render();
+      await chooseModel("vision_describe_qwen3_8_27b");
+      await settle();
+      await click(button("Download"));
+      await settle();
+      expect(notice()).toContain("The disk is full.");
+
+      await chooseModel(other.id);
+      await settle();
+      expect(tierInput("q4").checked).toBe(true);
+      expect(notice()).toContain("Other Describer q4");
+      expect(notice()).not.toContain("The disk is full.");
+      await click(button("Download"));
+      expect(context.createModelDownloadJob).toHaveBeenLastCalledWith(otherEntry, { variant: "q4" });
+    } finally {
+      DESCRIBE_MODELS.splice(DESCRIBE_MODELS.indexOf(other), 1);
+      delete DEFAULTS[other.repo];
+    }
   });
 
   it("records each image's tier from the live job result in the saved batch (SW-7122 review)", async () => {

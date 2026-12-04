@@ -239,7 +239,7 @@ pub fn retain_downloads_for_os(model: &mut Value, os: &str) {
     downloads.retain(|entry| download_matches_os(entry, os));
 }
 
-fn download_matches_os(download: &Value, os: &str) -> bool {
+pub(crate) fn download_matches_os(download: &Value, os: &str) -> bool {
     download
         .get("platforms")
         .and_then(Value::as_array)

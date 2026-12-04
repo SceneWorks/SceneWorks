@@ -5,7 +5,7 @@
 //! Runs ONLY from the dispatch-only `qwen38-describer-validation.yml` workflow (backend=cuda), under the exact-UUID
 //! CUDA guard (`scripts/ci/windows_cuda_execution.py`); it is never part of ordinary PR or push CI.
 //! It resolves a Candle tier (pre-quantised q4/q8 from the re-host, or full-precision bf16 from the
-//! upstream repository) through the production path (`qwen38_describer_weights_dir`), checks it is
+//! upstream repository) through the production path (`tiered_describer_weights_dir`), checks it is
 //! the catalog's pinned snapshot for that tier, describes one synthetic scene generated here with the production
 //! describer (`VisionCaptionerDescriber`, the same one a `dataset_batch_describe` job runs), and
 //! requires the described fields to be filled (`pose` and `camera` may be empty: the scene has no
@@ -52,11 +52,13 @@ use sceneworks_core::dataset_batch_describe::DESCRIBE_FIELDS;
 
 use super::*;
 use crate::batch_describe_jobs::{
-    qwen38_describer_weights_dir, BatchDescriber, DescribeModel, DescribePrompt,
+    tiered_describer_weights_dir, BatchDescriber, DescribeModel, DescribePrompt,
     VisionCaptionerDescriber,
 };
 use crate::qwen38_block_draft::SmokeDraftCheck;
-use sceneworks_core::dataset_batch_describe::QWEN38_27B_DESCRIBER_MODEL_ID;
+use sceneworks_core::dataset_batch_describe::{
+    QWEN38_27B_DESCRIBER, QWEN38_27B_DESCRIBER_MODEL_ID,
+};
 
 /// The block draft the describe names, as a job resolves it, and (`no_fit`) the load-budget cap
 /// that keeps it from fitting, held for the describe.
@@ -228,7 +230,7 @@ async fn qwen38_describer_describes_a_synthetic_scene_on_cuda() {
     // another cached revision.
     let temp = tempfile::tempdir().expect("smoke tempdir creates");
     let settings = Settings::for_test(temp.path().join("data"));
-    let weights_dir = qwen38_describer_weights_dir(&settings, &tier)
+    let weights_dir = tiered_describer_weights_dir(&settings, &QWEN38_27B_DESCRIBER, &tier)
         .unwrap_or_else(|error| panic!("the {tier} tier resolves from HF_HUB_CACHE: {error}"));
     let pinned = pinned_snapshot(&tier);
     let pinned_suffix = &pinned.relative_dir;
@@ -269,12 +271,13 @@ async fn qwen38_describer_describes_a_synthetic_scene_on_cuda() {
     let (scene_width, scene_height) = scene_size();
     let scene = synthetic_scene(scene_width, scene_height);
     let describer = VisionCaptionerDescriber::new(
-        DescribeModel::Qwen38,
+        DescribeModel::Tiered(&QWEN38_27B_DESCRIBER),
         weights_dir.clone(),
         "sw-7120-qwen38-describer-smoke".to_owned(),
     )
     .with_block_draft(draft);
-    let (prompt, _) = DescribePrompt::for_instruction(DescribeModel::Qwen38, None);
+    let (prompt, _) =
+        DescribePrompt::for_instruction(DescribeModel::Tiered(&QWEN38_27B_DESCRIBER), None);
     let started = std::time::Instant::now();
     let reply = describer.describe(scene, &prompt, CancelFlag::new()).await;
     let wall_seconds = started.elapsed().as_secs_f64();
@@ -416,9 +419,10 @@ async fn qwen38_describer_throughput_on_cuda() {
 
     let temp = tempfile::tempdir().expect("bench tempdir creates");
     let settings = Settings::for_test(temp.path().join("data"));
-    let weights_dir = qwen38_describer_weights_dir(&settings, &tier)
+    let weights_dir = tiered_describer_weights_dir(&settings, &QWEN38_27B_DESCRIBER, &tier)
         .unwrap_or_else(|error| panic!("the {tier} tier resolves from HF_HUB_CACHE: {error}"));
-    let (prompt, _) = DescribePrompt::for_instruction(DescribeModel::Qwen38, None);
+    let (prompt, _) =
+        DescribePrompt::for_instruction(DescribeModel::Tiered(&QWEN38_27B_DESCRIBER), None);
     // As a job does: the installed block draft rides the load (SW-7204).
     let draft = crate::qwen38_block_draft::installed_block_draft(
         &settings.data_dir,
@@ -426,7 +430,7 @@ async fn qwen38_describer_throughput_on_cuda() {
         Some(&tier),
     );
     let describer = VisionCaptionerDescriber::new(
-        DescribeModel::Qwen38,
+        DescribeModel::Tiered(&QWEN38_27B_DESCRIBER),
         weights_dir,
         "qwen38-describer-bench".to_owned(),
     )
@@ -517,7 +521,7 @@ async fn qwen38_decode_paths_on_cuda() {
             crate::loop_utility::requirements(),
         )
     } else {
-        let weights_dir = qwen38_describer_weights_dir(&settings, &tier)
+        let weights_dir = tiered_describer_weights_dir(&settings, &QWEN38_27B_DESCRIBER, &tier)
             .unwrap_or_else(|error| panic!("the {tier} tier resolves from HF_HUB_CACHE: {error}"));
         crate::batch_describe_jobs::vision_describer_load(&weights_dir, None)
     };
@@ -619,7 +623,7 @@ async fn qwen38_describer_describes_a_synthetic_scene_on_mlx() {
     );
     let temp = tempfile::tempdir().expect("smoke tempdir creates");
     let settings = Settings::for_test(temp.path().join("data"));
-    let weights_dir = qwen38_describer_weights_dir(&settings, &tier)
+    let weights_dir = tiered_describer_weights_dir(&settings, &QWEN38_27B_DESCRIBER, &tier)
         .unwrap_or_else(|error| panic!("the {tier} tier resolves from HF_HUB_CACHE: {error}"));
     let pinned = pinned_snapshot(&tier);
     assert!(
@@ -633,12 +637,13 @@ async fn qwen38_describer_describes_a_synthetic_scene_on_mlx() {
 
     let (scene_width, scene_height) = scene_size();
     let describer = VisionCaptionerDescriber::new(
-        DescribeModel::Qwen38,
+        DescribeModel::Tiered(&QWEN38_27B_DESCRIBER),
         weights_dir.clone(),
         "sw-7202-qwen38-describer-mlx-smoke".to_owned(),
     )
     .with_block_draft(draft);
-    let (prompt, _) = DescribePrompt::for_instruction(DescribeModel::Qwen38, None);
+    let (prompt, _) =
+        DescribePrompt::for_instruction(DescribeModel::Tiered(&QWEN38_27B_DESCRIBER), None);
     let started = std::time::Instant::now();
     let reply = describer
         .describe(

@@ -1,5 +1,5 @@
 import { LOOP_UTILITY_ID, loopPromptSource } from "../../loopUtility.js";
-import { QWEN38_MODEL_ID, QWEN38_MODEL_REPO } from "../../qwen38Utility.js";
+import { TIERED_DESCRIBERS } from "../../tieredDescribers.js";
 import { useCallback } from "react";
 import { parseMagicPromptCaption, parseVisionCaption } from "../../ideogramCaption.js";
 import { PROMPT_REFINE_MODEL_ID, VISION_CAPTION_MODEL_ID, VISION_CAPTION_MODEL_REPO } from "../../constants.js";
@@ -105,7 +105,8 @@ export function useStructuredPrompt({
       if (!trimmed) {
         throw new Error("The image did not produce a usable description.");
       }
-      setMagicPromptBackend(utilitySource.model === QWEN38_MODEL_REPO ? QWEN38_MODEL_ID : variant ? LOOP_UTILITY_ID : VISION_CAPTION_MODEL_ID);
+      const tieredDescriber = TIERED_DESCRIBERS.find((entry) => entry.repo === utilitySource.model);
+      setMagicPromptBackend(tieredDescriber?.id ?? (variant ? LOOP_UTILITY_ID : VISION_CAPTION_MODEL_ID));
       return trimmed;
     },
     [imageDescribe, activeProject?.id, describeCaptionStyle, setMagicPromptBackend],

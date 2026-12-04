@@ -1,5 +1,7 @@
-//! The Qwen3.8-27B block drafter on the describer and the H3 prompt expander (SW-7204, feature
-//! SW-F374 E1 and E4).
+//! The block drafter of the tiered describers and the H3 prompt expander (SW-7204, feature SW-F374
+//! E1 and E4). Which drafts a describer has is its row in
+//! [`sceneworks_core::dataset_batch_describe::TIERED_DESCRIBERS`]; the measurements below are
+//! Qwen3.8-27B's.
 //!
 //! Both products load a Qwen3.8-27B tier through the refine cache. When one of the catalog's block
 //! drafts (DFlash2, DSpine; soft co-requisites of both entries, SW-7203) is installed at its pinned
@@ -37,18 +39,19 @@ use gen_core::core_llm::{
 };
 use serde_json::{json, Value};
 
-/// The `draftFallback` reason when no block draft is installed.
+/// The `draftFallback` reason when no Qwen3.8-27B block draft is installed.
 pub(crate) const NO_DRAFT_INSTALLED: &str =
-    "block draft: none installed (the DFlash2 and DSpine drafts download with the model's tiers)";
+    sceneworks_core::dataset_batch_describe::QWEN38_27B_DESCRIBER.no_block_draft;
 
-/// The decode backend this build's Qwen3.8-27B loads run on: MLX on macOS, Candle/CUDA elsewhere.
+/// The decode backend this build's describer and expander loads run on: MLX on macOS, Candle/CUDA
+/// elsewhere.
 const DRAFT_BACKEND: DecodeBackend = if cfg!(target_os = "macos") {
     DecodeBackend::Mlx
 } else {
     DecodeBackend::CandleCuda
 };
 
-/// An installed block draft of a Qwen3.8-27B entry, and whether `auto` runs it here.
+/// An installed block draft of a catalog entry, and whether `auto` runs it here.
 #[derive(Clone, Debug, PartialEq, Eq, Hash)]
 pub(crate) struct BlockDraftChoice {
     /// The draft's repository (`SceneWorks/qwen3.8-27b-dflash2`).
@@ -112,7 +115,7 @@ pub(crate) fn auto_keeps_mtp(
 }
 
 /// The first of `model_id`'s catalog block drafts (preference order:
-/// [`sceneworks_core::dataset_batch_describe::QWEN38_27B_BLOCK_DRAFT_REPOS`]) whose pinned snapshot
+/// [`sceneworks_core::dataset_batch_describe::block_draft_rows`]) whose pinned snapshot
 /// holds every file its row names, at the precision `tier` runs it at, with `auto`'s decision for
 /// it on this build's backend. `None` when none is installed.
 pub(crate) fn installed_block_draft(
@@ -130,29 +133,22 @@ pub(crate) fn installed_block_draft_on(
     model_id: &str,
     tier: Option<&str>,
 ) -> Option<BlockDraftChoice> {
-    use sceneworks_core::dataset_batch_describe::{
-        qwen38_block_draft_precision, qwen38_block_draft_rows,
-    };
-    qwen38_block_draft_rows(model_id)
-        .into_iter()
-        .find_map(|row| {
-            let dir = crate::model_jobs::huggingface_pinned_snapshot_dir(
-                data_dir,
-                &row.repo,
-                &row.revision,
-            )?;
-            row.files
-                .iter()
-                .all(|file| dir.join(file).is_file())
-                .then(|| BlockDraftChoice {
-                    auto_keeps_mtp: auto_keeps_mtp(backend, BlockDraftFormat::of_dir(&dir), tier),
-                    decided_for: format!("{backend:?} {}", tier.unwrap_or("(no tier)")),
-                    repo: row.repo,
-                    revision: row.revision,
-                    dir,
-                    precision: qwen38_block_draft_precision(tier),
-                })
-        })
+    use sceneworks_core::dataset_batch_describe::{block_draft_precision, block_draft_rows};
+    block_draft_rows(model_id).into_iter().find_map(|row| {
+        let dir =
+            crate::model_jobs::huggingface_pinned_snapshot_dir(data_dir, &row.repo, &row.revision)?;
+        row.files
+            .iter()
+            .all(|file| dir.join(file).is_file())
+            .then(|| BlockDraftChoice {
+                auto_keeps_mtp: auto_keeps_mtp(backend, BlockDraftFormat::of_dir(&dir), tier),
+                decided_for: format!("{backend:?} {}", tier.unwrap_or("(no tier)")),
+                repo: row.repo,
+                revision: row.revision,
+                dir,
+                precision: block_draft_precision(tier),
+            })
+    })
 }
 
 /// `spec` naming `draft` at its precision when there is one and `auto` runs it; a draft `auto`
@@ -166,9 +162,9 @@ pub(crate) fn with_block_draft(mut spec: LoadSpec, draft: Option<&BlockDraftChoi
 }
 
 /// The speculative option and verify layout a describe, condense or expansion request carries: the
-/// product's option (`auto` for every Qwen3.8-27B request, so the engine picks the proposer and its
-/// monitor can demote it; `None` keeps the backend default for the other describers), always
-/// checked linearly.
+/// product's option (`auto` for every tiered describer and expander request, so the engine picks
+/// the proposer and its monitor can demote it; `None` keeps the backend default for the other
+/// describers), always checked linearly.
 pub(crate) fn request_speculation(
     product: Option<Speculative>,
 ) -> (Option<Speculative>, SpeculativeVerify) {
@@ -212,6 +208,9 @@ pub(crate) fn draft_fallback(
 /// summed: one `decode` block (E1).
 #[derive(Clone, Debug, Default)]
 pub(crate) struct DecodeTally {
+    /// Why a generation without an installed draft ran none, for a describer whose drafts are not
+    /// Qwen3.8-27B's; absent is [`NO_DRAFT_INSTALLED`].
+    no_draft: Option<&'static str>,
     generations: u64,
     proposers: Vec<String>,
     draft: Option<Value>,
@@ -242,6 +241,18 @@ pub(crate) struct DescribeDecode {
 }
 
 impl DescribeDecode {
+    /// An empty record for a describer whose row gives `no_draft` as the reason no draft ran.
+    pub(crate) fn shared(no_draft: &'static str) -> SharedDecodeTally {
+        let tally = DecodeTally {
+            no_draft: Some(no_draft),
+            ..Default::default()
+        };
+        Arc::new(Mutex::new(Self {
+            describe: tally.clone(),
+            condense: tally,
+        }))
+    }
+
     /// Add one generation of `phase` ([`DecodeTally::note`]).
     pub(crate) fn note(
         &mut self,
@@ -279,7 +290,10 @@ impl DecodeTally {
         // The phase's first fallback stays: a later generation never erases why an earlier one ran
         // without the draft.
         if self.draft_fallback.is_none() {
-            self.draft_fallback = draft_fallback(draft, load, decode);
+            self.draft_fallback = match self.no_draft {
+                Some(reason) if draft.is_none() => Some(reason.to_owned()),
+                _ => draft_fallback(draft, load, decode),
+            };
         }
         let Some(decode) = decode else {
             return;

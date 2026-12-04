@@ -1536,17 +1536,13 @@ pub(crate) fn installed_variant_keys(model: &Value, data_dir: &FsPath) -> Vec<St
         .collect()
 }
 
-/// The models whose jobs load a tier at its row's pinned revision and nowhere else: the Qwen3.8
-/// describer and the MiniMax-H3-Image prompt expander. For these, the Model Manager badge, the
+/// Whether `model_id`'s jobs load a tier at its row's pinned revision and nowhere else: a tiered
+/// describer or the MiniMax-H3-Image prompt expander. For these, the Model Manager badge, the
 /// job-admission check and the worker agree on that one snapshot, so a re-pin never leaves an
 /// older cached revision reading "Installed" while the job refuses it.
-const PIN_EXACT_MODEL_IDS: [&str; 2] = [
-    sceneworks_core::dataset_batch_describe::QWEN38_27B_DESCRIBER_MODEL_ID,
-    sceneworks_core::contracts::MINIMAX_H3_IMAGE_PE_MODEL_ID,
-];
-
 fn is_pin_exact_model(model_id: &str) -> bool {
-    PIN_EXACT_MODEL_IDS.contains(&model_id)
+    sceneworks_core::dataset_batch_describe::tiered_describer_by_id(model_id).is_some()
+        || model_id == sceneworks_core::contracts::MINIMAX_H3_IMAGE_PE_MODEL_ID
 }
 
 /// The cache health of a tier row's own files at the exact revision the row pins: every file the

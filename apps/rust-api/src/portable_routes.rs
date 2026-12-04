@@ -1209,7 +1209,7 @@ fn entries_support_route(
                 && slot == "modelManifestEntries/0"
                 && entry.get("adapter").and_then(Value::as_str) == Some("prompt-refine"))
             // A dataset batch describe likewise carries the describer its `model` repository
-            // selects (the Vision Captioner, JoyCaption or the Qwen3.8 27B) in that first slot.
+            // selects (the Vision Captioner, JoyCaption or a tiered describer) in that first slot.
             && !(*job_type == JobType::DatasetBatchDescribe
                 && slot == "modelManifestEntries/0"
                 && payload.get("model").is_some_and(|model| {
