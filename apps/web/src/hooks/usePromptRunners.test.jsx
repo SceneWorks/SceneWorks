@@ -16,6 +16,38 @@ describe("prompt option transport", () => {
     vi.clearAllMocks();
   });
 
+  it.each([
+    ["the Vision Captioner", [], { model: "huihui-ai/Huihui-Qwen3-VL-8B-Instruct-abliterated", variant: undefined }, "vision_caption_qwen3vl_8b"],
+    ["Loop", ["q8"], { model: "sensenova/SenseNova-Loop-9B", variant: "q8" }, "vision_sensenova_loop_9b"],
+    ["Qwen3.8", [undefined, [], { model: "huihui-ai/Huihui-Qwen3.8-27B-abliterated", variant: "q4" }],
+      { model: "huihui-ai/Huihui-Qwen3.8-27B-abliterated", variant: "q4" }, "vision_describe_qwen3_8_27b"],
+    ["Qwen4", [undefined, [], { model: "aimeri/Qwen4-35B-A3B-heretic", variant: "bf16" }],
+      { model: "aimeri/Qwen4-35B-A3B-heretic", variant: "bf16" }, "vision_describe_qwen4_35b_a3b"],
+  ])("writes Ideogram's caption with %s and records it", async (_name, args, source, backend) => {
+    global.IS_REACT_ACT_ENVIRONMENT = true;
+    container = document.createElement("div");
+    document.body.appendChild(container);
+    root = createRoot(container);
+    pollJobToCompletion.mockResolvedValueOnce(JSON.stringify({
+      high_level_description: "A fox", compositional_deconstruction: { background: "snow", elements: [] },
+    }));
+    const setMagicPromptBackend = vi.fn();
+    let callbacks;
+    function Harness() {
+      const { imageCaption } = usePromptRunners({ token: "test-token" });
+      callbacks = useStructuredPrompt({ imageCaption, activeProject: { id: "project-1" }, setMagicPromptBackend });
+      return null;
+    }
+    await act(async () => root.render(<Harness />));
+    await callbacks.onImageCaption("ref-1", ...args);
+    expect(pollJobToCompletion).toHaveBeenLastCalledWith(expect.objectContaining({
+      body: expect.objectContaining({ task: "image_caption", sourceAssetId: "ref-1", ...source }),
+      // A large describer loads and writes for minutes: limited by lack of progress, not by the total.
+      restartDeadlineOnProgress: true, cancelOnExit: true,
+    }));
+    expect(setMagicPromptBackend).toHaveBeenCalledWith(backend);
+  });
+
   it.each([undefined, "q8"])("carries exclusions from the reference callback to the API, tier %s", async (variant) => {
     global.IS_REACT_ACT_ENVIRONMENT = true;
     container = document.createElement("div");

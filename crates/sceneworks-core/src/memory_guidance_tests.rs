@@ -59,6 +59,35 @@ fn mlx_fit_threshold_follows_the_peak_priority() {
     assert_eq!(order, ["bf16", "q8", "q4"]);
 }
 
+/// Qwen4 reads its n-gram lookup table from disk, so its download is far larger than what it holds
+/// in memory: the host size quoted for a tier comes from its resident weights.
+#[test]
+fn qwen4_host_sizes_leave_out_the_lookup_table_it_reads_from_disk() {
+    let model = Value::Object(
+        crate::builtin_manifests::builtin_model_entry(
+            crate::dataset_batch_describe::QWEN4_35B_A3B_DESCRIBER_MODEL_ID,
+        )
+        .expect("Qwen4 ships")
+        .clone(),
+    );
+    let served = guidance(&model);
+    for name in ["q4", "q8", "bf16"] {
+        let row = model["downloads"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .find(|row| row["variant"] == name)
+            .unwrap();
+        let disk = row["footprint"]["diskSizeBytes"].as_f64().unwrap();
+        let quoted = tier(&served, "mlx", name)["minHostGb"].as_f64().unwrap();
+        let with_table = dense_peak_bytes(disk) / GIB / MEMORY_HEADROOM_FRACTION;
+        assert!(
+            quoted < with_table - 10.0,
+            "{name}: {quoted} GB quoted, {with_table} GB if the table were loaded"
+        );
+    }
+}
+
 #[test]
 fn a_measured_sibling_extrapolates_only_when_declared_and_calibrated() {
     let q4 = hf(

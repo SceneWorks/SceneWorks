@@ -25,7 +25,13 @@ pub(super) struct RefineRequest {
     pub(super) h3_expand: Option<H3Expand>,
     /// The installed block draft a refine, describe or film plan on a tiered describer
     /// loads with, at its tier's precision. An expansion carries its own in `h3_expand`.
-    pub(super) describer_block_draft: Option<crate::qwen38_block_draft::BlockDraftChoice>,
+    pub(super) describer_block_draft: Option<crate::block_draft::BlockDraftChoice>,
+    /// The tiered describer, and its tier, a "Prompt from image" task runs: its memory floor is
+    /// checked before the load. `None` for every other model and task.
+    pub(super) image_describer: Option<(
+        &'static sceneworks_core::dataset_batch_describe::TieredDescriber,
+        &'static str,
+    )>,
 }
 
 /// A MiniMax-H3-Image expansion: the request `core_llm::minimax_h3_image_pe` assembled from the
@@ -35,7 +41,7 @@ pub(super) struct H3Expand {
     pub(super) reply: H3ExpandReply,
     /// The installed Qwen3.8-27B block draft the expander's load names (SW-7204), at its tier's
     /// precision; `None` when none is installed.
-    pub(super) block_draft: Option<crate::qwen38_block_draft::BlockDraftChoice>,
+    pub(super) block_draft: Option<crate::block_draft::BlockDraftChoice>,
 }
 
 /// What an expansion reply is parsed against.
@@ -279,11 +285,12 @@ pub(super) async fn parse_refine_request(
         None
     };
     let mut describer_block_draft = None;
-    // "Prompt from image" runs any tiered describer. The film planner and the refiner share only
-    // the Qwen3.8 27B checkpoint.
+    let mut image_describer = None;
+    // "Prompt from image" (a prose prompt, or Ideogram's caption) runs any tiered describer. The
+    // film planner and the refiner run only the Qwen3.8 27B checkpoint.
     let describer = sceneworks_core::dataset_batch_describe::tiered_describer(Some(&model)).filter(
         |describer| match task {
-            RefineTask::ImageDescribe => true,
+            RefineTask::ImageDescribe | RefineTask::ImageCaption => true,
             RefineTask::FilmPlan | RefineTask::Rewrite => {
                 **describer == sceneworks_core::dataset_batch_describe::QWEN38_27B_DESCRIBER
             }
@@ -296,7 +303,8 @@ pub(super) async fn parse_refine_request(
         // repository's snapshot root, so it loads through the describer's tier resolution (the API
         // froze the tier as `variant`).
         (None, Some(describer)) => {
-            if task == RefineTask::Rewrite {
+            // A caption is decoded under the JSON mask, which needs thinking off.
+            if matches!(task, RefineTask::Rewrite | RefineTask::ImageCaption) {
                 thinking_mode = gen_core::core_llm::ThinkingMode::Disabled;
             } else if task == RefineTask::ImageDescribe {
                 thinking_mode = gen_core::core_llm::ThinkingMode::Enabled;
@@ -317,7 +325,10 @@ pub(super) async fn parse_refine_request(
             let tier = describer
                 .resolve_tier(requested)
                 .map_err(WorkerError::InvalidPayload)?;
-            describer_block_draft = crate::qwen38_block_draft::installed_block_draft(
+            if task.is_vision() {
+                image_describer = Some((describer, tier));
+            }
+            describer_block_draft = crate::block_draft::installed_block_draft(
                 &settings.data_dir,
                 describer.model_id,
                 Some(tier),
@@ -418,7 +429,7 @@ pub(super) async fn parse_refine_request(
                     decode: Value::Null,
                     recovery: expand::Recovery::None,
                 },
-                block_draft: crate::qwen38_block_draft::installed_block_draft(
+                block_draft: crate::block_draft::installed_block_draft(
                     &settings.data_dir,
                     dirs.model_id,
                     dirs.tier,
@@ -508,5 +519,6 @@ pub(super) async fn parse_refine_request(
         user_message,
         h3_expand,
         describer_block_draft,
+        image_describer,
     })
 }

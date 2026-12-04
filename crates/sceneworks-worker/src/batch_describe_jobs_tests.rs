@@ -9,6 +9,7 @@ use std::sync::{Arc, Mutex};
 
 use sceneworks_core::dataset_batch_describe::{
     MAX_JOYCAPTION_DESCRIBE_PROMPT_CHARS, QWEN38_27B_DESCRIBER, QWEN38_27B_DESCRIBER_REPO,
+    QWEN4_35B_A3B_DESCRIBER,
 };
 
 const DRAFT_OUTPUT_HEADING: &str = "## OUTPUT — one JSON object, no other text";
@@ -861,6 +862,10 @@ fn the_describe_and_condense_requests_send_auto_checked_linearly() {
             DescribeModel::Tiered(&QWEN38_27B_DESCRIBER),
             Some(Speculative::Auto),
         ),
+        (
+            DescribeModel::Tiered(&QWEN4_35B_A3B_DESCRIBER),
+            Some(Speculative::Auto),
+        ),
         (DescribeModel::VisionCaptioner, None),
     ] {
         let describe = describe_request(
@@ -868,7 +873,7 @@ fn the_describe_and_condense_requests_send_auto_checked_linearly() {
             "system".to_owned(),
             "user".to_owned(),
             image.clone(),
-            model == DescribeModel::Tiered(&QWEN38_27B_DESCRIBER),
+            matches!(model, DescribeModel::Tiered(_)),
             DescribeReviewMode::Fast,
             CancelFlag::new(),
             KvCompressionPolicy::default(),
@@ -1758,7 +1763,7 @@ fn a_qwen38_request_carries_its_tier_into_the_result_and_shares_the_vision_promp
 /// Vision Captioner's names none), and the job result carries the describer's `decode` block.
 #[test]
 fn the_qwen38_load_names_its_block_draft_and_the_result_carries_the_decode_record() {
-    use crate::qwen38_block_draft::BlockDraftChoice;
+    use crate::block_draft::BlockDraftChoice;
     let draft = BlockDraftChoice {
         repo: "SceneWorks/qwen3.8-27b-dflash2".to_owned(),
         revision: "9030fabfb5e3ca0c5c180f84927af86aa9f9a2e9".to_owned(),
@@ -1796,7 +1801,7 @@ fn the_qwen38_load_names_its_block_draft_and_the_result_carries_the_decode_recor
     )
     .with_block_draft(Some(draft.clone()));
     qwen.decode.lock().unwrap().note(
-        crate::qwen38_block_draft::DecodePhase::Describe,
+        crate::block_draft::DecodePhase::Describe,
         None,
         None,
         Some(&draft),
@@ -2014,14 +2019,16 @@ fn a_qwen38_tier_loads_its_pinned_revision_not_a_fuller_older_one() {
 
 /// The shipped 27B catalog entry, as the API attaches it to a describe job.
 fn qwen38_job_payload(stage: &Stage, tier: &str) -> Value {
-    use sceneworks_core::dataset_batch_describe::QWEN38_27B_DESCRIBER_MODEL_ID;
+    tiered_job_payload(stage, &QWEN38_27B_DESCRIBER, tier)
+}
+
+/// A describe job on `describer`'s `tier`, carrying its shipped catalog entry as the API attaches it.
+fn tiered_job_payload(stage: &Stage, describer: &TieredDescriber, tier: &str) -> Value {
     let mut job = payload(stage, None);
-    job["model"] = json!(QWEN38_27B_DESCRIBER_REPO);
+    job["model"] = json!(describer.repo);
     job["variant"] = json!(tier);
-    job["modelManifestEntries"] = json!([sceneworks_core::builtin_manifests::builtin_model_entry(
-        QWEN38_27B_DESCRIBER_MODEL_ID
-    )
-    .expect("the 27B describer is a builtin")]);
+    job["modelManifestEntries"] =
+        json!([crate::test_env::shipped_catalog_entry(describer.model_id)]);
     job
 }
 
@@ -2478,15 +2485,22 @@ async fn a_qwen38_condense_only_job_uses_its_tier_and_refuses_one_not_installed(
     );
 }
 
+/// The tiered describer whose catalog entry serves `tier` from `repo`.
+#[cfg(test)]
+fn describer_served_from(repo: &str, tier: &str) -> &'static TieredDescriber {
+    sceneworks_core::dataset_batch_describe::TIERED_DESCRIBERS
+        .iter()
+        .find(|describer| !describer.tier_files(repo, tier).is_empty())
+        .unwrap_or_else(|| panic!("{repo} {tier} has a catalog row"))
+}
+
 /// Stage every file the catalog row of `repo`'s `tier` pins in `snapshot`, as a finished tier
 /// download leaves it: a shard glob becomes one shard, named by the index in its own folder (the
 /// snapshot root for bf16, the tier folder for a sharded Candle tier). Marked `cfg(test)` so the
 /// model-artifact inventory scan reads it as a test-only item.
 #[cfg(test)]
 fn stage_tier_files(snapshot: &Path, repo: &str, tier: &str) {
-    let files = QWEN38_27B_DESCRIBER.tier_files(repo, tier);
-    assert!(!files.is_empty(), "{repo} {tier} has a catalog row");
-    for file in files {
+    for file in describer_served_from(repo, tier).tier_files(repo, tier) {
         let file = file.replace('*', "fixture");
         let path = snapshot.join(&file);
         std::fs::create_dir_all(path.parent().expect("parent")).expect("snapshot dir");
@@ -2503,7 +2517,7 @@ fn stage_tier_files(snapshot: &Path, repo: &str, tier: &str) {
 /// the worker loads that tier from. Marked `cfg(test)` like the above.
 #[cfg(test)]
 fn pinned_tier_snapshot(hf_cache: &Path, repo: &str, tier: &str) -> std::path::PathBuf {
-    let revision = QWEN38_27B_DESCRIBER
+    let revision = describer_served_from(repo, tier)
         .tier_revision(repo, tier)
         .unwrap_or_else(|| panic!("{repo} {tier} pins a revision"));
     hf_cache
@@ -2608,6 +2622,79 @@ async fn a_qwen38_job_refuses_an_uninstalled_or_oversized_tier_before_any_image(
         );
     }
 
+    assert!(posts(&api).is_empty(), "no progress was posted");
+    assert!(stored_items(&api).is_empty(), "no image was described");
+}
+
+/// Qwen4 runs through the same steps as Qwen3.8-27B: a tier that is not installed, is installed in
+/// part (one lookup-table file missing) or cannot fit ends the job before any image, by name.
+#[tokio::test]
+async fn a_qwen4_job_refuses_an_uninstalled_or_oversized_tier_before_any_image() {
+    let (url, api) = spawn_stub_api().await;
+    let stage = stage(url);
+    let qwen4 = &QWEN4_35B_A3B_DESCRIBER;
+    let run = |tier: &'static str| {
+        let api_client = ApiClient::new(&stage.settings);
+        let mut job: JobSnapshot =
+            serde_json::from_value(job_value("describe-job", false)).expect("job");
+        job.payload = tiered_job_payload(&stage, qwen4, tier)
+            .as_object()
+            .expect("payload object")
+            .clone();
+        let settings = stage.settings.clone();
+        async move { run_dataset_batch_describe_job(&api_client, &settings, &job).await }
+    };
+    for tier in qwen4.tiers.iter().copied() {
+        let not_installed = format!(
+            "The {tier} tier of the Qwen4 35B-A3B describer is not installed. Download that tier \
+             in the Model Manager, or choose a tier that is installed."
+        );
+        let error = run(tier).await.expect_err("nothing is installed");
+        assert!(error.to_string().ends_with(&not_installed), "{error}");
+
+        let repo = qwen4.tier_repo(std::env::consts::OS, tier).expect("a repo");
+        stage_installed_tier(stage.hub.path(), repo, tier);
+        let folder = pinned_tier_snapshot(stage.hub.path(), repo, tier)
+            .join(qwen4.tier_dir(repo, tier).expect("a folder"));
+        assert_eq!(
+            tiered_describer_weights_dir(&stage.settings, qwen4, tier)
+                .expect("installed")
+                .canonicalize()
+                .unwrap(),
+            folder.canonicalize().unwrap()
+        );
+        // The shard index also names a lookup-table file, and that one is not there.
+        std::fs::write(
+            folder.join("model.safetensors.index.json"),
+            json!({ "weight_map": {
+                "w": "model-fixture.safetensors", "table": "ngram-table-missing.safetensors"
+            }})
+            .to_string(),
+        )
+        .unwrap();
+        let error = run(tier).await.expect_err("a part is missing");
+        assert!(error.to_string().ends_with(&not_installed), "{error}");
+        stage_installed_tier(stage.hub.path(), repo, tier);
+
+        #[cfg(target_os = "macos")]
+        {
+            let error = {
+                let _env = crate::test_env::EnvVars::set(&[(
+                    crate::mlx_fit_gate::MLX_MEMORY_CAP_ENV,
+                    "16",
+                )]);
+                run(tier).await
+            }
+            .expect_err("a tier above the machine is refused");
+            let error = error.to_string();
+            assert!(
+                error.contains(&format!(
+                    "The {tier} tier of the Qwen4 35B-A3B describer needs "
+                )) && error.ends_with("but this worker has 16.0 GB for it. Choose a smaller tier."),
+                "{error}"
+            );
+        }
+    }
     assert!(posts(&api).is_empty(), "no progress was posted");
     assert!(stored_items(&api).is_empty(), "no image was described");
 }
@@ -4130,7 +4217,7 @@ fn vision_describe_and_condense_propagate_cancellation_instead_of_coercing_to_it
         }
     }
 
-    let tally = crate::qwen38_block_draft::SharedDecodeTally::default();
+    let tally = crate::block_draft::SharedDecodeTally::default();
     let image = gen_core::core_llm::ImageRef {
         width: 2,
         height: 2,
@@ -4420,7 +4507,7 @@ fn vision_batch_describe_and_condense_dispatch_generate_batch_with_content_guard
         ])),
     };
 
-    let tally = crate::qwen38_block_draft::SharedDecodeTally::default();
+    let tally = crate::block_draft::SharedDecodeTally::default();
     let image = gen_core::core_llm::ImageRef {
         width: 2,
         height: 2,

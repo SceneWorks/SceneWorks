@@ -3012,6 +3012,79 @@ async fn an_expansion_runs_only_the_named_expander_model_under_its_own_entry() {
     );
 }
 
+/// "Prompt from image" and Ideogram's caption run the installed tier of every tiered describer: the
+/// prompt with thinking on (Qwen4's `high` level), the caption with thinking off, which its JSON
+/// constraint needs. Both carry the describer and its tier to the memory check.
+#[cfg(native_lane)]
+#[tokio::test]
+async fn both_image_tasks_run_every_tiered_describers_installed_tier() {
+    use gen_core::core_llm::ThinkingMode;
+    use sceneworks_core::dataset_batch_describe::TIERED_DESCRIBERS;
+    let temp = tempfile::tempdir().unwrap();
+    let data = temp.path().to_path_buf();
+    let _cache =
+        sceneworks_core::hf_home::test_support::CacheRootGuard::new(data.clone(), data.join("hub"));
+    let settings = Settings::for_test(data.clone());
+    let job = |model: &str, tier: &str, task: &str, entry: &str| -> JobSnapshot {
+        serde_json::from_value(serde_json::json!({
+            "id": "job_image_prompt", "type": "prompt_refine", "status": "running",
+            "payload": {
+                "task": task, "model": model, "variant": tier, "prompt": "a lighthouse",
+                "imagePath": data.join("image.png"),
+                "modelManifestEntry": crate::test_env::shipped_catalog_entry(entry),
+            },
+            "result": {}, "requestedGpu": "auto", "workerId": "w", "progress": 0,
+            "stage": "running", "message": "", "attempts": 1, "cancelRequested": false,
+            "createdAt": "2026-12-04T00:00:00Z", "updatedAt": "2026-12-04T00:00:00Z"
+        }))
+        .unwrap()
+    };
+    image::RgbImage::new(8, 8)
+        .save(data.join("image.png"))
+        .unwrap();
+    for describer in TIERED_DESCRIBERS {
+        for tier in describer.tiers {
+            let repo = describer.tier_repo(std::env::consts::OS, tier).unwrap();
+            let row = serde_json::json!({
+                "repo": repo, "revision": describer.tier_revision(repo, tier).unwrap()
+            });
+            let snapshot = pinned_row_snapshot(&data, &row);
+            for file in describer.tier_files(repo, tier) {
+                let path = snapshot.join(file.replace('*', "fixture"));
+                std::fs::create_dir_all(path.parent().unwrap()).unwrap();
+                let body = if file.ends_with("model.safetensors.index.json") {
+                    r#"{"weight_map": {"w": "model-fixture.safetensors"}}"#
+                } else {
+                    "{}"
+                };
+                std::fs::write(path, body).unwrap();
+            }
+            let folder = describer
+                .tier_dir(repo, tier)
+                .map_or(snapshot.clone(), |dir| snapshot.join(dir));
+            for (task, thinking) in [
+                ("image_describe", ThinkingMode::Enabled),
+                ("image_caption", ThinkingMode::Disabled),
+            ] {
+                let case = format!("{} {tier} {task}", describer.model_id);
+                let request = parse::parse_refine_request(
+                    &settings,
+                    &job(describer.repo, tier, task, describer.model_id),
+                )
+                .await
+                .unwrap_or_else(|error| panic!("{case}: {error}"));
+                assert_eq!(
+                    request.weights_dir.canonicalize().unwrap(),
+                    folder.canonicalize().unwrap(),
+                    "{case}"
+                );
+                assert_eq!(request.thinking_mode, thinking, "{case}");
+                assert_eq!(request.image_describer, Some((describer, *tier)), "{case}");
+            }
+        }
+    }
+}
+
 /// The pinned snapshot of catalog download `row` (its repo at its revision) in `data`'s hub cache.
 /// Gated `cfg(all(test, native_lane))` like its only caller; the `test` predicate keeps the
 /// model-artifact inventory reading it as a test fixture rather than a production model root.

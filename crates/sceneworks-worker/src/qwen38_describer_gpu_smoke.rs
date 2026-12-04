@@ -55,7 +55,7 @@ use crate::batch_describe_jobs::{
     tiered_describer_weights_dir, BatchDescriber, DescribeModel, DescribePrompt,
     VisionCaptionerDescriber,
 };
-use crate::qwen38_block_draft::SmokeDraftCheck;
+use crate::block_draft::SmokeDraftCheck;
 use sceneworks_core::dataset_batch_describe::{
     QWEN38_27B_DESCRIBER, QWEN38_27B_DESCRIBER_MODEL_ID,
 };
@@ -68,8 +68,8 @@ async fn smoke_block_draft(
     tier: &str,
     weights_dir: &std::path::Path,
 ) -> (
-    Option<crate::qwen38_block_draft::BlockDraftChoice>,
-    Option<crate::qwen38_block_draft::EnvOverride>,
+    Option<crate::block_draft::BlockDraftChoice>,
+    Option<crate::block_draft::EnvOverride>,
 ) {
     let draft = check.installed_draft(
         &settings.data_dir,
@@ -78,7 +78,7 @@ async fn smoke_block_draft(
     );
     let cap = match (check, &draft) {
         (SmokeDraftCheck::NoFit, Some(draft)) => {
-            Some(crate::qwen38_block_draft::force_draft_no_fit(weights_dir, draft).await)
+            Some(crate::block_draft::force_draft_no_fit(weights_dir, draft).await)
         }
         _ => None,
     };
@@ -339,7 +339,7 @@ async fn qwen38_describer_describes_a_synthetic_scene_on_cuda() {
             "block_draft": {
                 "check": draft_check.label(),
                 "decode": decode,
-                "auto": crate::qwen38_block_draft::auto_evidence(describer.block_draft.as_ref()),
+                "auto": crate::block_draft::auto_evidence(describer.block_draft.as_ref()),
             },
             "wall_seconds": wall_seconds,
             "wall_time_scope": "one describe call on a cold process: model load plus one image",
@@ -424,7 +424,7 @@ async fn qwen38_describer_throughput_on_cuda() {
     let (prompt, _) =
         DescribePrompt::for_instruction(DescribeModel::Tiered(&QWEN38_27B_DESCRIBER), None);
     // As a job does: the installed block draft rides the load (SW-7204).
-    let draft = crate::qwen38_block_draft::installed_block_draft(
+    let draft = crate::block_draft::installed_block_draft(
         &settings.data_dir,
         QWEN38_27B_DESCRIBER_MODEL_ID,
         Some(&tier),
@@ -703,7 +703,7 @@ async fn qwen38_describer_describes_a_synthetic_scene_on_mlx() {
             "block_draft": {
                 "check": draft_check.label(),
                 "decode": decode,
-                "auto": crate::qwen38_block_draft::auto_evidence(describer.block_draft.as_ref()),
+                "auto": crate::block_draft::auto_evidence(describer.block_draft.as_ref()),
             },
             "wall_seconds": wall_seconds,
             "wall_time_scope": "one describe call on a cold process: model load plus one image",

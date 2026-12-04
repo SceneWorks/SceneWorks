@@ -1,14 +1,14 @@
 //! The block drafter of the tiered describers and the H3 prompt expander (SW-7204, feature SW-F374
 //! E1 and E4). Which drafts a describer has is its row in
-//! [`sceneworks_core::dataset_batch_describe::TIERED_DESCRIBERS`]; the measurements below are
-//! Qwen3.8-27B's.
+//! [`sceneworks_core::dataset_batch_describe::TIERED_DESCRIBERS`], and so is whether the engine's
+//! speed decisions were measured on that model; the measurements below are Qwen3.8-27B's.
 //!
-//! Both products load a Qwen3.8-27B tier through the refine cache. When one of the catalog's block
-//! drafts (DFlash2, DSpine; soft co-requisites of both entries, SW-7203) is installed at its pinned
-//! revision and `auto` prefers it on this backend and tier ([`auto_keeps_mtp`]), the load names it
-//! in [`LoadSpec::draft_source`] at the tier's precision (the 4-bit tier runs a 4-bit draft, every
-//! other an 8-bit one). Where `auto` keeps MTP the load leaves the draft out, so it is neither
-//! loaded nor priced, and the job record says why.
+//! Both products load a tier through the refine cache. When one of the catalog entry's block drafts
+//! (soft co-requisites, SW-7203) is installed at its pinned revision and `auto` prefers it for this
+//! model on this backend and tier ([`auto_keeps_mtp`]), the load names it in
+//! [`LoadSpec::draft_source`] at the precision the describer's row gives for the tier. Where `auto`
+//! keeps MTP the load leaves the draft out, so it is neither loaded nor priced, and the job record
+//! says why. A model the engine's decisions were not measured on (Qwen4) always keeps MTP.
 //!
 //! Every describe, condense and expansion request sends `speculative: auto`, checked linearly
 //! ([`request_speculation`]). Since SW-7200 and SW-F391 the engine's `auto` chooses the proposer
@@ -37,6 +37,7 @@ use gen_core::core_llm::{
     auto_block_draft_decision, BlockDraftFormat, DecodeBackend, DecodeReport, LoadReport, LoadSpec,
     Quantize, Speculative, SpeculativeVerify, AUTO_BLOCK_DRAFT_NOT_ADMITTED,
 };
+use sceneworks_core::dataset_batch_describe::TieredDescriber;
 use serde_json::{json, Value};
 
 /// The `draftFallback` reason when no Qwen3.8-27B block draft is installed.
@@ -84,10 +85,13 @@ impl BlockDraftChoice {
     }
 }
 
-/// Why `auto` keeps MTP instead of a resident `format` draft beside a `tier` target on `backend`, or
-/// `None` when the engine's measured decision (`core_llm::auto_block_draft_decision`, SW-7200)
-/// prefers the draft.
+/// Why `auto` keeps MTP instead of a resident `format` draft beside `describer`'s `tier` on
+/// `backend`, or `None` when the engine's measured decision (`core_llm::auto_block_draft_decision`,
+/// SW-7200) prefers the draft. The engine's decisions name no model, so they answer only for a
+/// describer they were measured on
+/// ([`block_draft_measured`](TieredDescriber::block_draft_measured)).
 pub(crate) fn auto_keeps_mtp(
+    describer: &TieredDescriber,
     backend: DecodeBackend,
     format: Option<BlockDraftFormat>,
     tier: Option<&str>,
@@ -102,6 +106,12 @@ pub(crate) fn auto_keeps_mtp(
             "block draft: auto keeps MTP on {backend:?} (no target tier named)"
         ));
     };
+    if !describer.block_draft_measured {
+        return Some(format!(
+            "block draft: auto keeps MTP on {backend:?} {tier} (not measured on {} {})",
+            describer.family, describer.size
+        ));
+    }
     match auto_block_draft_decision(backend, format, tier) {
         Some(decision) if decision.prefer => None,
         Some(decision) => Some(format!(
@@ -133,7 +143,8 @@ pub(crate) fn installed_block_draft_on(
     model_id: &str,
     tier: Option<&str>,
 ) -> Option<BlockDraftChoice> {
-    use sceneworks_core::dataset_batch_describe::{block_draft_precision, block_draft_rows};
+    use sceneworks_core::dataset_batch_describe::{block_draft_describer, block_draft_rows};
+    let describer = block_draft_describer(model_id)?;
     block_draft_rows(model_id).into_iter().find_map(|row| {
         let dir =
             crate::model_jobs::huggingface_pinned_snapshot_dir(data_dir, &row.repo, &row.revision)?;
@@ -141,12 +152,17 @@ pub(crate) fn installed_block_draft_on(
             .iter()
             .all(|file| dir.join(file).is_file())
             .then(|| BlockDraftChoice {
-                auto_keeps_mtp: auto_keeps_mtp(backend, BlockDraftFormat::of_dir(&dir), tier),
+                auto_keeps_mtp: auto_keeps_mtp(
+                    describer,
+                    backend,
+                    BlockDraftFormat::of_dir(&dir),
+                    tier,
+                ),
                 decided_for: format!("{backend:?} {}", tier.unwrap_or("(no tier)")),
                 repo: row.repo,
                 revision: row.revision,
                 dir,
-                precision: block_draft_precision(tier),
+                precision: describer.block_draft_precision(tier),
             })
     })
 }
@@ -623,5 +639,5 @@ pub(crate) async fn force_draft_no_fit(
 }
 
 #[cfg(test)]
-#[path = "qwen38_block_draft/tests.rs"]
+#[path = "block_draft/tests.rs"]
 mod tests;

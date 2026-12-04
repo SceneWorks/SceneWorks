@@ -74,11 +74,9 @@ export default function ReferenceCaptionPicker({
   const app = useAppContextOptional();
   const models = suppliedModels ?? app?.models;
   // One option per installed tier of each tiered describer.
-  const tieredOptions = showPromptOptions
-    ? TIERED_DESCRIBERS.flatMap((describer) =>
-      installedDescriberTiers(describer, models?.find((entry) => entry.id === describer.id))
-        .map(([tier, label]) => ({ value: describerChoice(describer, tier), label: `${describer.name} — ${label}` })))
-    : [];
+  const tieredOptions = TIERED_DESCRIBERS.flatMap((describer) =>
+    installedDescriberTiers(describer, models?.find((entry) => entry.id === describer.id))
+      .map(([tier, label]) => ({ value: describerChoice(describer, tier), label: `${describer.name} — ${label}` })));
   const [sourceChoice, setSourceChoice] = useState("default");
   const useLoop = sourceChoice === "loop";
   const tieredChoice = parseDescriberChoice(sourceChoice);

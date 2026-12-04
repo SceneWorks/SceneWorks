@@ -348,13 +348,59 @@ where
         .map(|budget| crate::fit_gate::with_reclaimable(budget, refiner_credit_gb).free_gb))
 }
 
-/// The weights (GB) a cached refiner at `source` holds: the bytes of its safetensors payload, what
-/// dropping it releases. 0 when it cannot be read, so an unreadable entry is never over-credited.
-#[cfg(all(not(target_os = "macos"), feature = "backend-candle"))]
-fn cached_refiner_weights_gb(source: &std::path::Path) -> f64 {
+/// The weights (GB) a cached refiner at `source` holds, what dropping it releases: the bytes of its
+/// safetensors payload, less Qwen4's n-gram lookup table, which the engine reads from disk and never
+/// loads. 0 when it cannot be read, so an unreadable entry is never over-credited.
+#[cfg(native_lane)]
+#[cfg_attr(
+    not(all(not(target_os = "macos"), feature = "backend-candle")),
+    allow(dead_code)
+)]
+pub(crate) fn cached_refiner_weights_gb(source: &std::path::Path) -> f64 {
     gen_core::core_llm::checkpoint_payload_bytes(source)
-        .map(|bytes| bytes as f64 / (1u64 << 30) as f64)
-        .unwrap_or(0.0)
+        .ok()
+        .zip(on_disk_table_bytes(source))
+        .map_or(0.0, |(payload, table)| {
+            payload.saturating_sub(table) as f64 / (1u64 << 30) as f64
+        })
+}
+
+/// The bytes of the safetensors payload at `source` (a snapshot folder or one file) that belong to a
+/// Qwen4 lookup table, from the file headers; `None` when one cannot be read. The tensor name is the
+/// engine's `core_llm::qwen4::is_table_tensor`, which the pinned engine does not have yet.
+#[cfg(native_lane)]
+#[cfg_attr(
+    not(all(not(target_os = "macos"), feature = "backend-candle")),
+    allow(dead_code)
+)]
+fn on_disk_table_bytes(source: &std::path::Path) -> Option<u64> {
+    use sceneworks_core::safetensors::{read_file_header, HeaderJsonPolicy, MAX_HEADER_BYTES};
+    let files = if source.is_dir() {
+        std::fs::read_dir(source)
+            .ok()?
+            .map(|entry| entry.map(|entry| entry.path()))
+            .collect::<Result<Vec<_>, _>>()
+            .ok()?
+    } else {
+        vec![source.to_path_buf()]
+    };
+    let mut table = 0;
+    for file in files {
+        if file.extension().is_none_or(|kind| kind != "safetensors") {
+            continue;
+        }
+        let header = read_file_header(&file, MAX_HEADER_BYTES, HeaderJsonPolicy::Standard).ok()?;
+        for (name, tensor) in header.value.as_object()? {
+            if name.contains(".ple.ple_embedding.") {
+                let range = tensor.get("data_offsets")?;
+                table += range
+                    .get(1)?
+                    .as_u64()?
+                    .checked_sub(range.get(0)?.as_u64()?)?;
+            }
+        }
+    }
+    Some(table)
 }
 
 /// Query the same cache key execution will use. A warm refiner needs no new memory.
@@ -386,6 +432,64 @@ pub(crate) async fn candle_refiner_budget(
 #[cfg(test)]
 pub(crate) mod tests {
     use super::*;
+
+    /// A safetensors file of `(tensor, bytes)` entries.
+    #[cfg(native_lane)]
+    fn write_safetensors(path: &std::path::Path, tensors: &[(&str, usize)]) {
+        let mut header = serde_json::Map::new();
+        let mut end = 0;
+        for (name, bytes) in tensors {
+            header.insert(
+                (*name).to_owned(),
+                serde_json::json!({
+                    "dtype": "U8", "shape": [bytes], "data_offsets": [end, end + bytes]
+                }),
+            );
+            end += bytes;
+        }
+        let header = serde_json::to_vec(&header).unwrap();
+        let mut file = (header.len() as u64).to_le_bytes().to_vec();
+        file.extend(header);
+        file.resize(file.len() + end, 0);
+        std::fs::write(path, file).unwrap();
+    }
+
+    /// Dropping a cached Qwen4 frees its weights, never the lookup table it reads from disk: not
+    /// where the table has its own files (the quantised tiers), nor where it shares a shard with
+    /// weights (the published checkpoint). Other models are credited in full.
+    #[cfg(native_lane)]
+    #[test]
+    fn a_cached_refiner_is_credited_without_the_lookup_table_it_leaves_on_disk() {
+        const KIB: usize = 1024;
+        // Whole KiB: the small file headers count as payload.
+        let credited_kib = |dir: &std::path::Path| {
+            (cached_refiner_weights_gb(dir) * (1u64 << 20) as f64).floor() as usize
+        };
+        let shard =
+            "model.language_model.layers.1.ple.ple_embedding.ngram_embedding.shard_0.weight";
+        let temp = tempfile::tempdir().unwrap();
+        write_safetensors(
+            &temp.path().join("model-00001-of-00001.safetensors"),
+            &[("model.language_model.embed_tokens.weight", 3 * KIB)],
+        );
+        assert_eq!(credited_kib(temp.path()), 3, "a model with no table");
+        write_safetensors(
+            &temp.path().join("ngram-table-00001-of-00001.safetensors"),
+            &[(shard, 64 * KIB)],
+        );
+        assert_eq!(credited_kib(temp.path()), 3, "a table in its own file");
+        write_safetensors(
+            &temp.path().join("model-00002-of-00002.safetensors"),
+            &[("lm_head.weight", 2 * KIB), (shard, 16 * KIB)],
+        );
+        assert_eq!(credited_kib(temp.path()), 5, "a table inside a shard");
+        std::fs::write(temp.path().join("model-broken.safetensors"), b"x").unwrap();
+        assert_eq!(
+            credited_kib(temp.path()),
+            0,
+            "unreadable: nothing is credited"
+        );
+    }
 
     /// Make a stub model resident in the PROCESS-WIDE refine cache, the one the image route
     /// stages out (SW-7102). Returns once the cache thread has installed it.

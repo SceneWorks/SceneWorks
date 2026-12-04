@@ -2543,6 +2543,27 @@ describe("ImageStudio reference-image → JSON caption (epic 8102, sc-8108)", ()
     expect(document.body.querySelector('[aria-label="Caption preview"]').textContent).toContain("100");
   });
 
+  it("writes Ideogram's caption with an installed Qwen4 tier (SW-7384)", async () => {
+    const imageCaption = vi.fn(async () => VISION_REPLY);
+    const qwen4 = { id: "vision_describe_qwen4_35b_a3b", type: "utility", variants: [{ variant: "q4", installState: "installed" }] };
+    await render(baseContext({ imageModels: [IDEOGRAM], models: [VISION_MODEL_INSTALLED, qwen4], assets: [REF_ASSET], imageCaption }));
+    await openPlainTab();
+    const select = document.body.querySelector(".structured-reference select");
+    expect(select.value).toBe("default");
+    await act(async () => {
+      select.value = "qwen4:q4";
+      select.dispatchEvent(new Event("change", { bubbles: true }));
+    });
+    await click(buttonByText("Select reference image"));
+    await click(document.body.querySelector(".asset-picker-card"));
+    await click(buttonByText("Use Selection"));
+    await click(buttonByText("✨ Generate JSON from image"));
+    expect(imageCaption).toHaveBeenCalledWith(expect.objectContaining({
+      sourceAssetId: REF_ASSET.id, model: "aimeri/Qwen4-35B-A3B-heretic", variant: "q4",
+    }));
+    expect(document.body.querySelector('[aria-label="Caption preview"]').textContent).toContain("a red fox");
+  });
+
   it.each([[undefined, "A fox sits in the snow."], ["tags", "fox, sitting, snow"]])(
     "selects Loop and preserves the target's %s description style", async (captionStyle, text) => {
       const imageDescribe = vi.fn(async () => text);
