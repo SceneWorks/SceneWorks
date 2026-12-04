@@ -56,7 +56,6 @@ it("switches to the RefMod panel and back to the training configuration", async 
   await click("RefMod");
   expect(container.querySelector(".refmod-studio")).toBeTruthy();
   expect(container.textContent).toContain("Create a RefMod");
-  expect(container.textContent).toContain("Saved RefMods");
   expect(container.textContent).not.toContain("Configure the run");
 
   await click("New training");

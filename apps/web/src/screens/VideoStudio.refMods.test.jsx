@@ -31,6 +31,7 @@ vi.mock("../hooks/usePortableFeedback.js", () => ({
 
 import { AppContext } from "../context/AppContext.js";
 import { VideoStudio } from "./VideoStudio.jsx";
+import { addRefMod, openRefModTab } from "../testUtils/refMods.js";
 import { servedCatalogFacts } from "../testUtils/servedCatalogFacts.js";
 
 const HERE = dirname(fileURLToPath(import.meta.url));
@@ -105,7 +106,7 @@ describe("RefMods in the Video Studio (SW-6056)", () => {
     vi.clearAllMocks();
   });
 
-  async function render(context) {
+  async function render(context, { openTab = true } = {}) {
     await act(async () => {
       root.render(
         <AppContext.Provider value={context}>
@@ -115,20 +116,15 @@ describe("RefMods in the Video Studio (SW-6056)", () => {
     });
     // Let the picker's catalog fetch resolve.
     await act(async () => {});
+    if (openTab) await openRefModTab(container);
+    await act(async () => {});
   }
 
   const picker = () => container.querySelector(".refmod-picker");
-  const addSelect = () => picker()?.querySelector('select[aria-label="Add a RefMod"]');
   const generate = () =>
     [...container.querySelectorAll("button")].find((button) => button.textContent.includes("Render clip"));
   const modeTab = (label) =>
     [...container.querySelectorAll('.studio-mode-tabs [role="tab"]')].find((b) => b.textContent.trim() === label);
-  async function choose(select, value) {
-    await act(async () => {
-      select.value = value;
-      select.dispatchEvent(new Event("change", { bubbles: true }));
-    });
-  }
 
   it("lets a RefMod alone condition a Ref2VA render and sends it as refModIds", async () => {
     const context = baseContext();
@@ -143,7 +139,7 @@ describe("RefMods in the Video Studio (SW-6056)", () => {
     // SW-6060: with nothing selected this is a text render on the reference checkpoint.
     expect(generate().disabled).toBe(false);
 
-    await choose(addSelect(), "refmod_ada");
+    await addRefMod(picker(), "Ada");
     expect(picker().textContent).toContain("Ada");
     expect(generate().disabled).toBe(false);
 
@@ -164,14 +160,14 @@ describe("RefMods in the Video Studio (SW-6056)", () => {
     ]);
 
     // Remove clears it; the request is then the plain reference-checkpoint render.
-    const remove = [...picker().querySelectorAll("button")].find((b) => b.textContent === "Remove");
+    const remove = [...picker().querySelectorAll("button")].find((b) => b.title === "Remove");
     await click(remove);
     expect(generate().disabled).toBe(false);
     await click(generate());
     expect(context.createVideoJob.mock.calls.at(-1)[0].refModIds).toEqual([]);
   });
 
-  it("reads one RefMod catalog for the picker and the composition panel (SW-6062)", async () => {
+  it("reads one RefMod catalog for the picker and its composition (SW-6062)", async () => {
     const { apiFetch } = await import("../api.js");
     window.localStorage.setItem(
       "sceneworks-studio-video-project_1",
@@ -187,6 +183,26 @@ describe("RefMods in the Video Studio (SW-6056)", () => {
     expect(container.querySelector('[aria-label="RefMod composition"]')).toBeTruthy();
     const listCalls = apiFetch.mock.calls.filter(([path]) => /^\/api\/v1\/ref-mods(\?|$)/.test(String(path)));
     expect(listCalls).toHaveLength(1);
+  });
+
+  it("keeps RefMods in their own settings tab, whose header says what is selected", async () => {
+    window.localStorage.setItem(
+      "sceneworks-studio-video-project_1",
+      JSON.stringify({
+        mode: "reference_to_video",
+        model: MINIMAX_REF.id,
+        prompt: "A cellist",
+        refModIds: [{ id: "refmod_ada", strength: 1 }],
+      }),
+    );
+    const context = baseContext();
+    await render(context, { openTab: false });
+    expect(picker(), "closed until its tab is opened").toBeNull();
+    // Sent with the tab closed, too.
+    await click(generate());
+    expect(context.createVideoJob.mock.calls.at(-1)[0].refModIds).toEqual([{ id: "refmod_ada", strength: 1 }]);
+    expect((await openRefModTab(container)).textContent).toContain("1 selected");
+    expect(picker()).toBeTruthy();
   });
 
   it("never offers or sends RefMods on a model that declares none", async () => {
@@ -219,7 +235,7 @@ describe("RefMods in the Video Studio (SW-6056)", () => {
     );
     await render(context);
     expect(picker(), "the RefMod picker renders for minimax_h3").toBeTruthy();
-    await choose(addSelect(), "refmod_bo");
+    await addRefMod(picker(), "Bo");
     await click(generate());
     expect(context.createVideoJob.mock.calls.at(-1)[0]).toMatchObject({
       model: "minimax_h3",
@@ -240,7 +256,8 @@ describe("RefMods in the Video Studio (SW-6056)", () => {
         mode: "reference_to_video",
       },
     });
-    await render(context);
+    // The launch opens the RefMods tab itself.
+    await render(context, { openTab: false });
     expect(modeTab("Reference → Video")?.getAttribute("aria-selected")).toBe("true");
     expect(picker()?.textContent).toContain("Bo");
     await click(generate());

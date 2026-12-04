@@ -632,6 +632,7 @@ fn the_sources_spec_is_checked_before_any_filesystem_access() {
         "inputs": [
             {"kind": "asset", "assetId": "asset_a"},
             {"kind": "dataset", "datasetId": "ds_1"},
+            {"kind": "dataset", "datasetId": "ds_2", "itemIds": ["item_3", "item_1"]},
             {"kind": "folder", "path": "refs/ada"},
         ],
         "mask": {"kind": "perSource", "assetIds": ["m1", "m2"]},
@@ -669,6 +670,19 @@ fn the_sources_spec_is_checked_before_any_filesystem_access() {
         (json!({"inputs": []}), "inputs"),
         (
             json!({"inputs": [{"kind": "asset", "assetId": " "}]}),
+            "inputs",
+        ),
+        // No chosen item is not "every item"; a repeated one would not be encoded twice.
+        (
+            json!({"inputs": [{"kind": "dataset", "datasetId": "ds_1", "itemIds": []}]}),
+            "inputs",
+        ),
+        (
+            json!({"inputs": [{"kind": "dataset", "datasetId": "ds_1", "itemIds": [" "]}]}),
+            "inputs",
+        ),
+        (
+            json!({"inputs": [{"kind": "dataset", "datasetId": "ds_1", "itemIds": ["a", "a"]}]}),
             "inputs",
         ),
         (

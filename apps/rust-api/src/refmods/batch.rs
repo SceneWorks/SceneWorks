@@ -41,6 +41,9 @@ pub(crate) struct RefModBatchBody {
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
 pub(crate) struct RefModBatchItemBody {
     pub dataset_id: String,
+    /// The dataset items to use; every one when omitted.
+    #[serde(default)]
+    pub item_ids: Option<Vec<String>>,
     /// The RefMod's name; the dataset's name when omitted or blank.
     #[serde(default)]
     pub name: Option<String>,
@@ -49,6 +52,7 @@ pub(crate) struct RefModBatchItemBody {
 /// One planned item: its dataset, its effective recipe and its plan or refusal.
 struct PlannedItem {
     dataset_id: String,
+    item_ids: Option<Vec<String>>,
     dataset_name: String,
     recipe: RefModRecipe,
     outcome: Result<RefModPreview, ApiError>,
@@ -147,6 +151,7 @@ async fn plan_batch(
             let spec = RefModSourcesSpec {
                 inputs: vec![RefModInput::Dataset {
                     dataset_id: item.dataset_id.clone(),
+                    item_ids: item.item_ids.clone(),
                 }],
                 mask: body.mask.clone(),
                 load,
@@ -165,6 +170,7 @@ async fn plan_batch(
         .await;
         planned.push(PlannedItem {
             dataset_id: item.dataset_id.clone(),
+            item_ids: item.item_ids.clone(),
             dataset_name,
             recipe,
             outcome,
@@ -233,7 +239,7 @@ pub(crate) async fn create_ref_mod_batch_job(
         .iter()
         .map(|item| {
             let preview = item.outcome.as_ref().ok();
-            json!({
+            let mut queued = json!({
                 "refModId": new_refmod_id(),
                 "datasetId": item.dataset_id,
                 "datasetName": item.dataset_name,
@@ -247,7 +253,11 @@ pub(crate) async fn create_ref_mod_batch_job(
                     "skipped": preview.skipped,
                     "warnings": preview.plan.warnings,
                 })),
-            })
+            });
+            if let Some(item_ids) = &item.item_ids {
+                queued["itemIds"] = json!(item_ids);
+            }
+            queued
         })
         .collect();
     let mut payload = JsonObject::new();

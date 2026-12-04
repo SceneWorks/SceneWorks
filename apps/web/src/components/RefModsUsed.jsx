@@ -3,6 +3,7 @@ import { useAppStatic } from "../context/AppContext.js";
 import { useRefModCatalog } from "../hooks/useRefModCatalog.js";
 import { CURVE_DIRECTIONS, retentionValue } from "../refModComposition.js";
 import { refModChangedSincePin, refModDisplayName } from "../refMods.js";
+import "./RefMods.css";
 
 const curveText = ({ direction, shape, value }) =>
   `${(CURVE_DIRECTIONS.find(([id]) => id === direction)?.[1] ?? direction).toLowerCase()}, ${shape}, ${Number(value ?? 1).toFixed(2)}`;

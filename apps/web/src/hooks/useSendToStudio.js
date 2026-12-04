@@ -348,11 +348,17 @@ export function useSendToStudio({
     setActiveView("LibraryDataSets");
   }, [setActiveView, setStudioLaunch]);
 
-  // SW-6062: open Training Studio on its RefMod action (Video Studio's "create one" link). The
-  // studio consumes the launch once, by id.
-  const openRefModCreation = useCallback(() => {
-    setStudioLaunch({ id: crypto.randomUUID(), view: "Train", action: "refmod" });
+  // SW-6062: open Training Studio on its RefMod action (the studios' "create one" link). The
+  // studio consumes the launch once, by id. `recipeOf` is a saved RefMod whose recipe starts the form
+  // (the Models page's "Reuse recipe").
+  const openRefModCreation = useCallback((recipeOf = null) => {
+    setStudioLaunch({ id: crypto.randomUUID(), view: "Train", action: "refmod", recipeOf });
     setActiveView("Train");
+  }, [setActiveView, setStudioLaunch]);
+  // The Models page on its RefMods tab, where saved RefMods are managed.
+  const openRefModLibrary = useCallback(() => {
+    setStudioLaunch({ id: crypto.randomUUID(), view: "Models", tab: "refmod" });
+    setActiveView("Models");
   }, [setActiveView, setStudioLaunch]);
   const context = useAppDomainValue({
     sendAssetToImage,
@@ -367,7 +373,8 @@ export function useSendToStudio({
     sendRefModToVideo,
     sendRefModToImage,
     openDatasetInLibrary,
-    openRefModCreation
+    openRefModCreation,
+    openRefModLibrary
   });
   const guardedContext = useMemo(() => Object.fromEntries(Object.entries(context).map(([key, action]) =>
     [key, key === "clearEditorLaunch" ? action : guardAction(requestPageExit, action)])), [context, requestPageExit]);

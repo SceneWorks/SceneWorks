@@ -147,7 +147,7 @@ function projectMatches(asset, projectId) {
   return Boolean(projectId) && asset?.projectId === projectId;
 }
 
-function activeProjectMediaAsset(asset, projectId, mediaKind) {
+export function activeProjectMediaAsset(asset, projectId, mediaKind) {
   return (
     projectMatches(asset, projectId) &&
     assetMatchesMediaKind(asset, mediaKind) &&

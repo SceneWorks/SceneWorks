@@ -2,7 +2,7 @@
 // datasets, folders), masks and load caps, every engine extraction control, the server's plan
 // preview with exclusions and frame/crop decisions, creation presets (apply/save/rename/delete),
 // queueing a `ref_mod_create` job, the job's cancel/retry through the shared job actions, and the
-// separate saved-RefMod catalog with the actual geometry and tokens.
+// handoffs to and from the saved-RefMod library on the Models page.
 
 import React, { act } from "react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
@@ -105,6 +105,7 @@ vi.mock("../../api.js", async (importOriginal) => {
 
 import { apiFetch } from "../../api.js";
 import { AppContext } from "../../context/AppContext.js";
+import { chooseDatasetImages, chooseMenuItem } from "../../testUtils/refMods.js";
 import { RefModPanel } from "./RefModPanel.jsx";
 
 const image = (id) => ({
@@ -125,7 +126,12 @@ function baseContext(overrides = {}) {
     sendRefModToVideo: vi.fn(),
     sendRefModToImage: vi.fn(),
     setPreviewAsset: vi.fn(),
-    trainingDatasets: [{ id: "ds_1", name: "Ada set" }],
+    trainingDatasets: [{ id: "ds_1", name: "Ada set", itemCount: 3 }],
+    loadTrainingDataset: vi.fn(async (id) => ({
+      id,
+      name: "Ada set",
+      items: ["first", "second", "third"].map((name, at) => ({ id: `i${at + 1}`, path: `images/${name}.png`, displayName: name })),
+    })),
     trainingDatasetsProjectId: "project_1",
     ...overrides,
   };
@@ -161,13 +167,23 @@ describe("Training Studio RefMod panel (SW-6056, SW-6057)", () => {
   const button = (text) => [...container.querySelectorAll("button")].find((b) => b.textContent.trim() === text);
   const labelled = (text) =>
     [...container.querySelectorAll("label")].find((label) => label.textContent.trim().startsWith(text))?.querySelector("input, select");
+  // The settings live in tabs, one open at a time; open one and leave it open.
+  async function openTab(text) {
+    const tab = [...container.querySelectorAll('[role="tab"]')].find((node) => node.textContent.startsWith(text));
+    if (tab.getAttribute("aria-selected") !== "true") await click(tab);
+    return tab;
+  }
+  async function addDataset() {
+    await chooseMenuItem(container, "Add dataset", "Ada set");
+    await chooseDatasetImages("all");
+  }
+  const source = (text) => [...container.querySelectorAll(".refmod-source")].find((row) => row.textContent.includes(text));
   const status = () => container.querySelector('[aria-label="Expected token count"]');
   const lastPreviewBody = () =>
     JSON.parse(apiCalls.filter((call) => call.path.endsWith("/ref-mods/preview")).at(-1).options.body);
 
   async function pickImages(ids) {
-    const field = [...container.querySelectorAll(".asset-picker-field")][0];
-    await click(field.querySelector('button[aria-haspopup="dialog"]'));
+    await click(button("Add images or GIFs"));
     for (const id of ids) {
       const card = [...document.querySelectorAll(".asset-picker-card")].find((node) => node.textContent.includes(id));
       await click(card);
@@ -236,10 +252,10 @@ describe("Training Studio RefMod panel (SW-6056, SW-6057)", () => {
     expect(button("Create RefMod").disabled).toBe(true);
 
     await pickImages(["img_a", "img_b"]);
-    await act(async () => setSelect(labelled("Training dataset"), "ds_1"));
-    await click(button("Add dataset"));
-    await act(async () => setInput(labelled("Project folder"), "assets/refs/"));
+    await addDataset();
     await click(button("Add folder"));
+    await act(async () => setInput(container.querySelector('[aria-label="Project folder"]'), "assets/refs/"));
+    await click(button("Add this folder"));
     await flushPreview();
     expect(lastPreviewBody()).toEqual({
       inputs: [
@@ -253,12 +269,13 @@ describe("Training Studio RefMod panel (SW-6056, SW-6057)", () => {
     });
     // The plan: tokens (an upper bound while frame counts are estimated), exclusions, skips, decisions.
     expect(status().textContent).toContain("3,072 tokens (upper bound)");
-    const planned = container.querySelector('[aria-label="Planned sources"]');
-    expect(planned.textContent).toContain("broken.mp4 excluded — unreadable: no video stream");
-    expect(planned.textContent).toContain("3 frames → center-crop 720×720 → 1024×1024; latent 2×64×64");
-    expect(container.querySelector('[aria-label="Skipped folder entries"]').textContent).toContain(
-      "assets/refs/notes.txt: not an image or video",
-    );
+    // Each source's plan sits on that source's row; a dataset or folder says how many of its files are used.
+    expect(source("img_a").textContent).toContain("1024×1024 — still → own size → 1024×1024; latent 1×64×64");
+    const dataset = source("Ada set");
+    expect(dataset.querySelector("summary").textContent).toBe("1 of 3 files used · 1 excluded · 1 skipped");
+    expect(dataset.textContent).toContain("broken.mp4 Excluded: unreadable: no video stream");
+    expect(dataset.textContent).toContain("3 frames → center-crop 720×720 → 1024×1024; latent 2×64×64");
+    expect(dataset.textContent).toContain("notes.txt Skipped: not an image or video");
     expect(container.textContent).toContain("Tags written: 1 img, 1 vid");
     expect(container.textContent).toContain("refineSteps 5 only applies to training mode");
 
@@ -267,7 +284,7 @@ describe("Training Studio RefMod panel (SW-6056, SW-6057)", () => {
     await act(async () => setInput(labelled("Name"), "Ada"));
     await act(async () => setInput(labelled("Tags"), "face, studio"));
     await click(container.querySelector('button[aria-label="Move img_b earlier"]'));
-    await click(container.querySelector('button[aria-label="Remove Dataset: Ada set"]'));
+    await click(container.querySelector('button[aria-label="Remove Ada set"]'));
     await flushPreview();
     await click(button("Create RefMod"));
     expect(context.createRefModJob).toHaveBeenCalledWith({
@@ -304,9 +321,11 @@ describe("Training Studio RefMod panel (SW-6056, SW-6057)", () => {
     expect(button("Create RefMod").disabled).toBe(false);
     expect(container.textContent).toContain("Tags written: 1 img, 1 vid · face");
     // A plan change hides the stale plan and disables Create until the new preview lands.
+    expect(source("img_a").textContent).toContain("own size");
+    await openTab("Method");
     await act(async () => setInput(labelled("Short edge"), "768"));
     expect(status().textContent).toContain("Planning the RefMod");
-    expect(container.querySelector('[aria-label="Planned sources"]')).toBeNull();
+    expect(source("img_a").textContent).not.toContain("own size");
     expect(button("Create RefMod").disabled).toBe(true);
     await flushPreview();
     expect(previews()).toBe(2);
@@ -318,8 +337,8 @@ describe("Training Studio RefMod panel (SW-6056, SW-6057)", () => {
     vi.useFakeTimers({ shouldAdvanceTime: true });
     const context = baseContext();
     await render(context);
-    await act(async () => setSelect(labelled("Training dataset"), "ds_1"));
-    await click(button("Add dataset"));
+    await addDataset();
+    await openTab("Mask");
     await act(async () => setSelect(labelled("Mask"), "datasetSubjectMasks"));
     PREVIEW.maskWarnings = ["img_b is extracted unmasked: it is not a dataset item"];
     await flushPreview();
@@ -341,14 +360,20 @@ describe("Training Studio RefMod panel (SW-6056, SW-6057)", () => {
       "an outfit / garment, decoupled from who's wearing it",
     );
     // Encode controls: fixed canvas and fit.
+    const methodTab = await openTab("Method");
+    expect(methodTab.querySelector('[aria-label="Changed from default"]')).toBeNull();
     await act(async () => setSelect(labelled("Canvas"), "fixed"));
     await act(async () => setInput(labelled("Canvas width"), "1024"));
     await act(async () => setInput(labelled("Canvas height"), "576"));
     await act(async () => setSelect(labelled("Fit"), "stretch"));
     await act(async () => setInput(labelled("Repetition"), "2"));
+    expect(methodTab.querySelector('[aria-label="Changed from default"]'), "the tab says it differs from the preset").toBeTruthy();
+    await openTab("Video frames");
     await act(async () => setSelect(labelled("Frame snap"), "clip17k5"));
     // Mask and load caps.
+    await openTab("Mask");
     await act(async () => setSelect(labelled("Mask"), "broadcast"));
+    await openTab("Loading");
     await act(async () => setInput(labelled("Max frames per video"), "48"));
     await act(async () => setSelect(labelled("GIFs"), "all"));
     await flushPreview();
@@ -362,12 +387,15 @@ describe("Training Studio RefMod panel (SW-6056, SW-6057)", () => {
     expect(body.mask).toBeUndefined();
 
     // Refined training mode: pool grid and refinement controls appear; the fixed canvas is dropped.
+    await openTab("Method");
     await act(async () => setSelect(labelled("Method"), "refined"));
     expect(labelled("Canvas")).toBeUndefined();
     await act(async () => setInput(labelled("Pool height"), "8"));
     await act(async () => setInput(labelled("Refinement steps"), "250"));
     await act(async () => setInput(labelled("Refinement learning rate"), "0.05"));
+    await openTab("Mask");
     await act(async () => setInput(labelled("Background retention"), "0.4"));
+    await openTab("Video frames");
     await act(async () => setInput(labelled("Near-duplicate threshold"), "0.1"));
     await flushPreview();
     body = lastPreviewBody();
@@ -377,11 +405,14 @@ describe("Training Studio RefMod panel (SW-6056, SW-6057)", () => {
     });
 
     // An out-of-range value is refused before the server is asked.
+    await openTab("Method");
     await act(async () => setInput(labelled("Pool height"), "3"));
     expect(container.textContent).toContain("Pool height must be an even number");
     await act(async () => setInput(labelled("Name"), "Ada"));
     expect(button("Create RefMod").disabled).toBe(true);
+    await openTab("Preset");
     await click(button("Reset to identity preset"));
+    await openTab("Method");
     expect(labelled("Short edge").value).toBe("1024");
     expect(labelled("Name").value).toBe("Ada");
     expect(labelled("Method").value).toBe("encode");
@@ -392,18 +423,24 @@ describe("Training Studio RefMod panel (SW-6056, SW-6057)", () => {
     const context = baseContext();
     await render(context);
     await act(async () => setInput(labelled("Name"), "Walker"));
+    const presetTab = await openTab("Preset");
     await act(async () => setSelect(labelled("Creation preset"), "refmodpreset_walk"));
+    expect(presetTab.textContent).toContain("Walk");
+    expect(presetTab.textContent).not.toContain("edited");
+    await openTab("Method");
     expect(labelled("Method").value).toBe("refined");
     expect(labelled("Pool width").value).toBe("12");
+    await openTab("Loading");
     expect(labelled("Max frames per video").value).toBe("96");
     expect(labelled("GIFs").value).toBe("all");
     // An unnamed preset keeps the RefMod's name.
     expect(labelled("Name").value).toBe("Walker");
-    expect(labelled("Preset name").value).toBe("Walk");
-
-    await act(async () => setInput(labelled("Preset name"), "Walk 2"));
     // An edited load field is sent as a number (the API refuses a string).
     await act(async () => setInput(labelled("Max frames per video"), "64"));
+    expect(presetTab.textContent).toContain("Walk · edited");
+    await openTab("Preset");
+    expect(labelled("Preset name").value).toBe("Walk");
+    await act(async () => setInput(labelled("Preset name"), "Walk 2"));
     await click(button("Save as new preset"));
     const created = apiCalls.find((call) => call.path === "/api/v1/ref-mod-presets" && call.options.method === "POST");
     expect(JSON.parse(created.options.body)).toEqual({
@@ -426,37 +463,75 @@ describe("Training Studio RefMod panel (SW-6056, SW-6057)", () => {
     // Built-ins are read-only.
     await act(async () => setSelect(labelled("Creation preset"), "builtin_pooled"));
     expect(button("Delete preset").disabled).toBe(true);
+    await openTab("Method");
     expect(labelled("Method").value).toBe("pooled");
     confirm.mockRestore();
   });
 
-  it("lists saved RefMods with their actual geometry, Reuse recipe, Use in Video Studio and Delete", async () => {
-    const confirm = vi.spyOn(window, "confirm").mockReturnValue(true);
-    const context = baseContext();
+  it("says when the RefMod it queued is saved, and offers it to both studios", async () => {
+    vi.useFakeTimers({ shouldAdvanceTime: true });
+    const openRefModLibrary = vi.fn();
+    const context = baseContext({ openRefModLibrary });
+    // The catalog already lists Ada, so queue a job that creates her.
+    context.createRefModJob.mockResolvedValue({ id: "job_1", payload: { refModId: "refmod_ada" } });
     await render(context);
-    const catalog = container.querySelector('[aria-label="Saved RefMods"]');
-    expect(catalog.textContent).toContain("Ada");
-    expect(catalog.textContent).toContain("latent 8×64×64 · 8,192 tokens");
-    expect(catalog.textContent).toContain("encode");
-    expect(catalog.textContent).toContain("The saved file is missing.");
-
-    const items = [...catalog.querySelectorAll(".refmod-catalog-item")];
-    const action = (item, text) => [...item.querySelectorAll("button")].find((b) => b.textContent === text);
-    expect(action(items[1], "Use in Video Studio").disabled).toBe(true);
-    expect(action(items[1], "Reuse recipe").disabled).toBe(true);
-    await click(action(items[0], "Use in Video Studio"));
+    expect(container.querySelector(".refmod-catalog"), "saved RefMods are managed on the Models page").toBeNull();
+    await pickImages(["img_a"]);
+    await flushPreview();
+    await act(async () => setInput(labelled("Name"), "Ada"));
+    expect(container.querySelector(".refmod-created")).toBeNull();
+    await click(button("Create RefMod"));
+    const ready = container.querySelector(".refmod-created");
+    expect(ready.textContent).toContain("“Ada” is ready.");
+    await click(button("Use in Video Studio"));
     expect(context.sendRefModToVideo).toHaveBeenCalledWith(SAVED[0]);
-    expect(action(items[1], "Use in Image Studio").disabled).toBe(true);
-    await click(action(items[0], "Use in Image Studio"));
+    await click(button("Use in Image Studio"));
     expect(context.sendRefModToImage).toHaveBeenCalledWith(SAVED[0]);
-    await click(action(items[0], "Reuse recipe"));
-    expect(labelled("Short edge").value).toBe("768");
+    await click(button("Saved RefMods are on the Models page"));
+    expect(openRefModLibrary).toHaveBeenCalledTimes(1);
+  });
 
-    await click(action(items[0], "Delete"));
-    expect(confirm).toHaveBeenCalled();
-    const removal = apiCalls.find((call) => call.options.method === "DELETE");
-    expect(removal.path).toBe("/api/v1/ref-mods/refmod_ada");
-    confirm.mockRestore();
+  it("starts from the recipe of a RefMod the Models page hands over, once", async () => {
+    const context = baseContext({ studioLaunch: { id: "launch-recipe", view: "Train", action: "refmod", recipeOf: SAVED[0] } });
+    await render(context);
+    expect(container.textContent).toContain("Loaded the recipe of “Ada”");
+    await openTab("Method");
+    expect(labelled("Short edge").value).toBe("768");
+    // The launch stays in app state; opening Training Studio again must not repeat it.
+    await unmountRoot(root, container);
+    ({ container, root } = mountRoot());
+    await render(context);
+    expect(container.textContent).not.toContain("Loaded the recipe");
+  });
+
+  it("uses only the chosen images of a dataset, and lets them be changed", async () => {
+    vi.useFakeTimers({ shouldAdvanceTime: true });
+    await render(baseContext());
+    const sent = () => lastPreviewBody().inputs;
+    // Nothing is selected on the way in, so a large dataset never arrives whole by accident.
+    await chooseMenuItem(container, "Add dataset", "Ada set");
+    const dialog = () => document.querySelector(".refmod-items-modal");
+    expect(dialog().textContent).toContain("0 of 3 selected");
+    expect([...dialog().querySelectorAll(".detail-actions button")].at(-1).disabled).toBe(true);
+    await chooseDatasetImages(["third", "first"]);
+    expect(dialog()).toBeNull();
+    await flushPreview();
+    expect(sent()).toEqual([{ kind: "dataset", datasetId: "ds_1", itemIds: ["i1", "i3"] }]);
+    expect(source("Ada set").textContent).toContain("Dataset · 2 of 3 images");
+
+    // Opened again it holds that choice; clicking a chosen image takes it out.
+    await click(button("Choose images"));
+    expect(dialog().textContent).toContain("2 of 3 selected");
+    await chooseDatasetImages(["first"]);
+    await flushPreview();
+    expect(sent()).toEqual([{ kind: "dataset", datasetId: "ds_1", itemIds: ["i3"] }]);
+
+    // Every image is the whole dataset, which also follows later additions.
+    await click(button("Choose images"));
+    await chooseDatasetImages("all");
+    await flushPreview();
+    expect(sent()).toEqual([{ kind: "dataset", datasetId: "ds_1" }]);
+    expect(source("Ada set").textContent).toContain("Dataset · 3 images");
   });
 
   it("checks the API's bounds, accepts any whole token budget and leaves an emptied field unset (SW-6062)", async () => {
@@ -466,6 +541,7 @@ describe("Training Studio RefMod panel (SW-6056, SW-6057)", () => {
       await render(baseContext());
       await pickImages(["img_a"]);
       await flushPreview();
+      await openTab("Method");
       expect(labelled("Token budget").getAttribute("max")).toBe("6000");
       // 5000 is no multiple of 512, and the API takes it.
       await act(async () => setInput(labelled("Token budget"), "5000"));
@@ -480,7 +556,9 @@ describe("Training Studio RefMod panel (SW-6056, SW-6057)", () => {
       expect(apiCalls.filter((call) => call.path.endsWith("/ref-mods/preview")).length).toBe(previews);
       // Emptied fields are unset: left out, so the server's defaults apply (never 0).
       await act(async () => setInput(labelled("Token budget"), ""));
+      await openTab("Video frames");
       await act(async () => setInput(labelled("Near-duplicate threshold"), ""));
+      await openTab("Loading");
       await act(async () => setInput(labelled("Max edge"), ""));
       await flushPreview();
       const body = lastPreviewBody();
@@ -495,12 +573,24 @@ describe("Training Studio RefMod panel (SW-6056, SW-6057)", () => {
 
   it("explains each recipe field and links each group to its guide section (SW-6062)", async () => {
     await render(baseContext());
-    for (const label of ["Method", "Short edge (px)", "Token budget", "Frame snap", "Mask", "Creation preset", "GIFs"]) {
-      const tip = container.querySelector(`button[aria-label="About ${label}"]`);
-      expect(tip, `${label} has an InfoTip`).toBeTruthy();
+    const sections = new Set();
+    const collect = () => {
+      for (const node of container.querySelectorAll("[data-guide-section]")) sections.add(node.dataset.guideSection);
+    };
+    for (const [tab, labels] of Object.entries({
+      Preset: ["Creation preset"],
+      Method: ["Method", "Short edge (px)", "Token budget"],
+      "Video frames": ["Frame snap"],
+      Mask: ["Mask"],
+      Loading: ["GIFs"],
+    })) {
+      await openTab(tab);
+      for (const label of labels) {
+        expect(container.querySelector(`button[aria-label="About ${label}"]`), `${label} has an InfoTip`).toBeTruthy();
+      }
+      collect();
     }
-    const sections = [...container.querySelectorAll("[data-guide-section]")].map((node) => node.dataset.guideSection);
-    expect(sections).toEqual(
+    expect([...sections]).toEqual(
       expect.arrayContaining([
         "sources-and-their-order",
         "subject-masks",
@@ -508,7 +598,6 @@ describe("Training Studio RefMod panel (SW-6056, SW-6057)", () => {
         "method-encode-pooled-or-refined",
         "choosing-a-method-extraction-tradeoffs",
         "loading-caps",
-        "importing-and-exporting",
       ]),
     );
   });

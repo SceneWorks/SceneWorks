@@ -132,7 +132,7 @@ async fn batch_tools_forward_the_api_body_and_refuse_bad_shapes_first() {
     };
     let args = json!({
         "projectId": "project_1",
-        "items": [{"datasetId": "ds_a"}, {"datasetId": "ds_b", "name": "Bea"}],
+        "items": [{"datasetId": "ds_a", "itemIds": ["i1"]}, {"datasetId": "ds_b", "name": "Bea"}],
         "mask": {"kind": "datasetSubjectMasks"},
         "recipe": {"name": "ignored", "shortEdge": 512},
         "scope": "project",
@@ -151,7 +151,7 @@ async fn batch_tools_forward_the_api_body_and_refuse_bad_shapes_first() {
     let log = calls.lock().unwrap().clone();
     assert_eq!(log.len(), 2);
     let expected = json!({
-        "items": [{"datasetId": "ds_a"}, {"datasetId": "ds_b", "name": "Bea"}],
+        "items": [{"datasetId": "ds_a", "itemIds": ["i1"]}, {"datasetId": "ds_b", "name": "Bea"}],
         "mask": {"kind": "datasetSubjectMasks"},
         "recipe": {"shortEdge": 512},
         "scope": "project",

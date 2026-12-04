@@ -4,7 +4,8 @@
 //! A creation request names an **ordered** list of [`RefModInput`]s:
 //!
 //! * a project **asset** — a still, a video or a GIF from the library;
-//! * a training **dataset** — every item of a dataset built in the dataset editor, in dataset order;
+//! * a training **dataset** — the items of a dataset built in the dataset editor, in dataset order:
+//!   every one, or only those named by `itemIds`;
 //! * a project **folder** — a project-relative directory expanded exactly as upstream's folder
 //!   loader expands one ([`gen_core::refmod::plan_folder`]: top-level files sorted by name, images
 //!   then videos, truncated to `maxItems`), confined to the project.
@@ -41,9 +42,13 @@ pub enum RefModInput {
     /// A project library asset (still, video or GIF).
     #[serde(rename_all = "camelCase")]
     Asset { asset_id: String },
-    /// Every item of a project training dataset, in dataset order.
+    /// The items of a project training dataset, in dataset order: every one, or only `item_ids`.
     #[serde(rename_all = "camelCase")]
-    Dataset { dataset_id: String },
+    Dataset {
+        dataset_id: String,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        item_ids: Option<Vec<String>>,
+    },
     /// A project-relative folder, expanded as upstream's folder loader does.
     #[serde(rename_all = "camelCase")]
     Folder { path: String },
@@ -115,6 +120,29 @@ fn blank_or_padded(value: &str) -> bool {
     value.trim().is_empty() || value.trim() != value
 }
 
+/// A dataset's chosen items: 1 to [`REFMOD_MAX_SOURCES`] distinct item ids. An empty list is refused
+/// rather than read as "every item"; leave `itemIds` out for that. `what` names the dataset's place
+/// in the request.
+fn validate_dataset_item_ids(item_ids: &[String], what: &str) -> Result<(), RefModError> {
+    let problem = if item_ids.is_empty() || item_ids.len() > REFMOD_MAX_SOURCES {
+        format!(
+            "{what}.itemIds must list 1 to {REFMOD_MAX_SOURCES} dataset items; omit it to use every \
+             item"
+        )
+    } else if item_ids.iter().any(|id| blank_or_padded(id)) {
+        format!("{what}.itemIds must be non-blank values without padding")
+    } else if let Some(id) = item_ids
+        .iter()
+        .enumerate()
+        .find_map(|(at, id)| item_ids[..at].contains(id).then_some(id))
+    {
+        format!("{what}.itemIds lists item {id} more than once")
+    } else {
+        return Ok(());
+    };
+    Err(RefModError::new(INPUTS_FIELD, problem))
+}
+
 impl RefModSourcesSpec {
     /// The request shape every layer checks before touching the filesystem.
     pub fn validate(&self) -> Result<(), RefModError> {
@@ -133,7 +161,7 @@ impl RefModSourcesSpec {
         for (index, input) in self.inputs.iter().enumerate() {
             let (what, value) = match input {
                 RefModInput::Asset { asset_id } => ("assetId", asset_id),
-                RefModInput::Dataset { dataset_id } => ("datasetId", dataset_id),
+                RefModInput::Dataset { dataset_id, .. } => ("datasetId", dataset_id),
                 RefModInput::Folder { path } => ("path", path),
             };
             if blank_or_padded(value) {
@@ -141,6 +169,13 @@ impl RefModSourcesSpec {
                     INPUTS_FIELD,
                     format!("inputs[{index}].{what} must be a non-blank value without padding"),
                 ));
+            }
+            if let RefModInput::Dataset {
+                item_ids: Some(item_ids),
+                ..
+            } = input
+            {
+                validate_dataset_item_ids(item_ids, &format!("inputs[{index}]"))?;
             }
             if let RefModInput::Folder { path } = input {
                 if !crate::store_util::is_safe_relative_path(path)
@@ -413,8 +448,11 @@ pub fn resolve_refmod_inputs(
                     },
                 });
             }
-            RefModInput::Dataset { dataset_id } => {
-                let items = store
+            RefModInput::Dataset {
+                dataset_id,
+                item_ids,
+            } => {
+                let mut items = store
                     .training_dataset_item_files(project_id, dataset_id)
                     .map_err(|error| {
                         refuse(format!(
@@ -426,6 +464,18 @@ pub fn resolve_refmod_inputs(
                     return Err(refuse(format!(
                         "inputs[{input_index}]: dataset {dataset_id} has no items"
                     )));
+                }
+                if let Some(chosen) = item_ids {
+                    if let Some(gone) = chosen
+                        .iter()
+                        .find(|id| !items.iter().any(|item| item.item_id == **id))
+                    {
+                        return Err(refuse(format!(
+                            "inputs[{input_index}]: dataset {dataset_id} no longer has item {gone}; \
+                             choose its images again"
+                        )));
+                    }
+                    items.retain(|item| chosen.contains(&item.item_id));
                 }
                 for item in items {
                     let origin = RefModSourceOrigin::DatasetItem {

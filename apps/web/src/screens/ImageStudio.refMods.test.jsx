@@ -73,6 +73,7 @@ vi.mock("../hooks/usePortableFeedback.js", () => ({
 import { ApiError } from "../api.js";
 import { AppContext } from "../context/AppContext.js";
 import { ImageStudio } from "./ImageStudio.jsx";
+import { addRefMod, openRefModList } from "../testUtils/refMods.js";
 import { generateButton, openSettingsTab, settingsTab } from "./imageStudio/studioTestUtils.js";
 import { regenerateImage } from "../regenerateImage.js";
 import { recipeFromWorkflowShare } from "../workflowShare.js";
@@ -174,7 +175,10 @@ describe("RefMods in Image Studio (SW-7367)", () => {
     await act(async () => {});
   };
   const picker = () => container.querySelector(".refmod-picker");
-  const add = (id) => choose(picker().querySelector('select[aria-label="Add a RefMod"]'), id);
+  const add = async (name) => {
+    await addRefMod(picker(), name);
+    await settlePreview();
+  };
   const row = (name) => [...picker().querySelectorAll(".refmod-selection")].find((li) => li.textContent.includes(name));
   const pickModel = async (id) => {
     await openSettingsTab("Model & output");
@@ -189,12 +193,13 @@ describe("RefMods in Image Studio (SW-7367)", () => {
     expect(picker(), "the panel starts closed").toBeNull();
     await openRefMods();
 
-    const options = [...picker().querySelectorAll("option")].map((option) => option.textContent);
-    expect(options).toEqual(expect.arrayContaining(["Ada (1 slot)", "Dance (13 slots)"]));
-    expect(options.join()).not.toContain("Gone");
+    const listed = (await openRefModList(picker())).map((item) => item.querySelector(".lora-slot-meta").textContent);
+    expect(listed).toHaveLength(2);
+    expect(listed[0]).toMatch(/^Ada.*1 slot$/);
+    expect(listed[1]).toMatch(/^Dance.*13 slots$/);
 
-    await add("refmod_ada");
-    await add("refmod_dance");
+    await add("Ada");
+    await add("Dance");
     expect(row("Ada").textContent).toContain("1 slot");
     expect(row("Dance").textContent).toContain("13 slots");
     expect(picker().querySelector(".refmod-slot-total").textContent).toContain("14 of 16 reference slots used");
@@ -230,7 +235,7 @@ describe("RefMods in Image Studio (SW-7367)", () => {
     expect(picker().querySelector(".refmod-slot-total").textContent).toContain("3 slots for reference images, 13 slots for RefMods");
     expect(generateButton().disabled).toBe(false);
 
-    await add("refmod_ada");
+    await add("Ada");
     const refusal = "RefMod “Ada” (refmod_ada) needs 1 of minimax_h3_image's 16 reference slots, but 16 are already taken";
     expect(picker().textContent).toContain(refusal);
     // A refused draft has no slot total, and the refusal is announced once: by the studio's error list.
@@ -239,7 +244,7 @@ describe("RefMods in Image Studio (SW-7367)", () => {
     expect(announced.filter((node) => node.textContent.includes(refusal)).map((node) => node.getAttribute("aria-label"))).toEqual(["Generate errors"]);
     expect(generateButton().disabled).toBe(true);
 
-    await click([...row("Ada").querySelectorAll("button")].find((button) => button.textContent === "Remove"));
+    await click([...row("Ada").querySelectorAll("button")].find((button) => button.title === "Remove"));
     await click(generateButton());
     expect(context.createImageJob.mock.calls[0][0]).toMatchObject({
       mode: "edit_image",
@@ -291,6 +296,7 @@ describe("RefMods in Image Studio (SW-7367)", () => {
   const button = (text) => [...container.querySelectorAll("button")].find((item) => item.textContent.trim() === text);
   const drafts = () => api.fetch.mock.calls.filter(([path]) => path === "/api/v1/video/ref-mods/compose")
     .map(([, , options]) => JSON.parse(options.body));
+  const compositionButton = () => container.querySelector(".refmod-picker-foot > .refmod-disclosure");
   const slotTotal = () => picker().querySelector(".refmod-slot-total").textContent;
 
   it("edits every composition control, previews the draft and sends exactly that", async () => {
@@ -300,7 +306,7 @@ describe("RefMods in Image Studio (SW-7367)", () => {
     });
     const context = baseContext();
     await render(context);
-    expect(container.querySelector(".refmod-composition-disclosure").open, "closed until wanted").toBe(false);
+    expect(compositionButton().getAttribute("aria-expanded"), "closed until wanted").toBe("false");
     expect(slotTotal()).toContain("14,336 reference tokens");
 
     // Ada and Dance on opposite sides: only Dance's side is on, and the count follows the engine.
@@ -365,9 +371,9 @@ describe("RefMods in Image Studio (SW-7367)", () => {
 
     // Without a RefMod or a reference image nothing is left to compose, so nothing is sent; what the
     // draft keeps stays visible, and one button clears it.
-    await click([...row("Ada").querySelectorAll("button")].find((item) => item.textContent === "Remove"));
+    await click([...row("Ada").querySelectorAll("button")].find((item) => item.title === "Remove"));
     await settlePreview();
-    expect(container.querySelector(".refmod-composition-disclosure > summary").textContent).toContain("Customized");
+    expect(compositionButton().textContent).toContain("Retention 0.50 · Step curve");
     expect(label("Master retention").value).toBe("0.5");
     expect(label("Use a step curve").checked).toBe(true);
     expect(label("Scramble RefMods")).toBeNull();
@@ -584,7 +590,7 @@ describe("RefMods in Image Studio (SW-7367)", () => {
     expect(row("Dance")).toBeDefined();
     expect(picker().textContent).toContain("RefMod “Dance” (refmod_dance) needs 13 of minimax_h3_image's 16 reference slots, but 5 are already taken");
     expect(generateButton().disabled).toBe(true);
-    await click([...row("Dance").querySelectorAll("button")].find((button) => button.textContent === "Remove"));
+    await click([...row("Dance").querySelectorAll("button")].find((button) => button.title === "Remove"));
     expect(generateButton().disabled).toBe(false);
   });
 
@@ -688,7 +694,7 @@ describe("RefMods in Image Studio (SW-7367)", () => {
     const button = (name, text) => [...row(name).querySelectorAll("button")].find((node) => node.textContent === text);
     expect(picker().textContent).toContain("RefMod Blue coat is no longer saved. Remove it to generate.");
     expect(generateButton().disabled).toBe(true);
-    await click(button("Blue coat", "Remove"));
+    await click(label("Remove Blue coat"));
     expect(picker().textContent).toContain("RefMod Ada has changed since this image was made.");
     expect(row("Ada").textContent).toContain("re-created since this request was made");
     expect(generateButton().disabled).toBe(true);
@@ -717,7 +723,7 @@ describe("RefMods in Image Studio (SW-7367)", () => {
     await openRefMods();
     expect(picker().textContent).toContain("RefMod Blue coat is no longer saved. Remove it to generate.");
     expect(generateButton().disabled).toBe(true);
-    await click([...row("Blue coat").querySelectorAll("button")].find((node) => node.textContent === "Remove"));
+    await click([...row("Blue coat").querySelectorAll("button")].find((node) => node.title === "Remove"));
     expect((await sent(context)).refModIds).toEqual([pinned]);
   });
 

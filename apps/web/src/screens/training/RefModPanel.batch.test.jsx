@@ -30,6 +30,7 @@ vi.mock("../../api.js", async (importOriginal) => {
 });
 
 import { AppContext } from "../../context/AppContext.js";
+import { chooseDatasetImages } from "../../testUtils/refMods.js";
 import { RefModPanel } from "./RefModPanel.jsx";
 
 const planned = (datasetId, datasetName, name = datasetName) => ({
@@ -51,11 +52,15 @@ function baseContext(overrides = {}) {
     sendRefModToImage: vi.fn(),
     setPreviewAsset: vi.fn(),
     trainingDatasets: [
-      { id: "ds_ada", name: "Ada set" },
+      { id: "ds_ada", name: "Ada set", itemCount: 2 },
       { id: "ds_bea", name: "Bea set" },
       { id: "ds_cy", name: "Cy set" },
     ],
     trainingDatasetsProjectId: "project_1",
+    loadTrainingDataset: vi.fn(async (id) => ({
+      id,
+      items: ["front", "back"].map((name) => ({ id: `item_${name}`, path: `images/${name}.png`, displayName: name })),
+    })),
     ...overrides,
   };
 }
@@ -94,10 +99,11 @@ describe("Training Studio RefMod batch mode (SW-6061)", () => {
     });
     await act(async () => {});
   }
-  const radio = (text) =>
-    [...container.querySelectorAll('[aria-label="RefMod creation mode"] label')].find((label) => label.textContent.includes(text)).querySelector("input");
+  const modeButton = (text) =>
+    [...container.querySelectorAll('[aria-label="RefMod creation mode"] button')].find((node) => node.textContent.includes(text));
+  const tab = (text) => [...container.querySelectorAll('[role="tab"]')].find((node) => node.textContent.startsWith(text));
   const checkbox = (text) =>
-    [...container.querySelectorAll(".refmod-batch-datasets label")].find((label) => label.textContent.includes(text)).querySelector("input");
+    [...container.querySelectorAll(".refmod-batch-row label")].find((label) => label.textContent.includes(text)).querySelector("input");
   const button = (text) => [...container.querySelectorAll("button")].find((b) => b.textContent.trim().startsWith(text));
   const lastPreviewBody = () =>
     JSON.parse(state.calls.filter((call) => call.path.endsWith("/ref-mods/batch/preview")).at(-1).options.body);
@@ -106,9 +112,11 @@ describe("Training Studio RefMod batch mode (SW-6061)", () => {
     vi.useFakeTimers({ shouldAdvanceTime: true });
     const context = baseContext();
     await render(context);
-    await click(radio("Batch"));
+    await click(modeButton("Batch"));
     // The single-RefMod name and the per-source mask do not apply to a batch.
     expect(container.querySelector('[aria-label="RefMod sources"]')).toBeNull();
+    await click(tab("Mask"));
+    expect([...container.querySelectorAll("option")].some((option) => option.value === "datasetSubjectMasks")).toBe(true);
     expect([...container.querySelectorAll("option")].some((option) => option.value === "perSource")).toBe(false);
     expect(button("Create 0 RefMods").disabled).toBe(true);
 
@@ -129,8 +137,8 @@ describe("Training Studio RefMod batch mode (SW-6061)", () => {
       mask: { kind: "datasetSubjectMasks" },
       recipe: { name: "", shortEdge: 1024 },
     });
-    const plans = container.querySelector('[aria-label="Planned RefMods"]');
-    expect(plans.textContent).toContain("2,048 tokens");
+    // Each dataset's own row says what it becomes.
+    for (const row of [...container.querySelectorAll(".refmod-batch-row")].slice(0, 2)) expect(row.textContent).toContain("2,048 tokens");
     expect(container.textContent).toContain("2 of 2 datasets planned.");
 
     await click(button("Create 2 RefMods"));
@@ -144,10 +152,28 @@ describe("Training Studio RefMod batch mode (SW-6061)", () => {
     expect(container.textContent).toContain("Queued 2 RefMods in one batch.");
   });
 
+  it("takes only the chosen images of a batched dataset", async () => {
+    vi.useFakeTimers({ shouldAdvanceTime: true });
+    const context = baseContext();
+    await render(context);
+    await click(modeButton("Batch"));
+    await click(checkbox("Ada set"));
+    const row = container.querySelector(".refmod-batch-row");
+    expect(row.textContent, "a ticked dataset starts with every image").toContain("2 images");
+    await click(container.querySelector('button[aria-label="Choose images from Ada set"]'));
+    await chooseDatasetImages(["front"]);
+    expect(row.textContent).toContain("1 of 2 images");
+    state.preview = { items: [planned("ds_ada", "Ada set")], planned: 1, refused: 0 };
+    await flushPreview();
+    expect(lastPreviewBody().items).toEqual([{ datasetId: "ds_ada", itemIds: ["item_back"] }]);
+    await click(button("Create 1 RefMod"));
+    expect(context.createRefModBatchJob.mock.calls[0][0].items).toEqual([{ datasetId: "ds_ada", itemIds: ["item_back"] }]);
+  });
+
   it("keeps the batch disabled while any dataset is refused", async () => {
     vi.useFakeTimers({ shouldAdvanceTime: true });
     await render(baseContext());
-    await click(radio("Batch"));
+    await click(modeButton("Batch"));
     await click(checkbox("Ada set"));
     await click(checkbox("Cy set"));
     state.preview = {
@@ -156,7 +182,7 @@ describe("Training Studio RefMod batch mode (SW-6061)", () => {
       planned: 1, refused: 1,
     };
     await flushPreview();
-    expect(container.textContent).toContain("cannot be created — none of the sources has a subject mask");
+    expect(container.textContent).toContain("Can’t be created: none of the sources has a subject mask");
     expect(container.textContent).toContain("1 dataset cannot be made into a RefMod");
     expect(button("Create 2 RefMods").disabled).toBe(true);
     // Deselecting the refused dataset re-plans and enables the batch.
@@ -188,9 +214,9 @@ describe("Training Studio RefMod batch mode (SW-6061)", () => {
     expect(list.textContent).toContain("does not fit in memory");
     expect(container.textContent).toContain("1 of 3 created · 1 failed");
     expect(state.calls.some((call) => call.path === "/api/v1/jobs/job_b/result-items?offset=0&limit=100")).toBe(true);
-    await click(button("Use Ada set in Video Studio"));
+    await click(list.querySelector('[aria-label="Use Ada set in Video Studio"]'));
     expect(context.sendRefModToVideo).toHaveBeenCalledWith(SAVED[0]);
-    await click(button("Use Ada set in Image Studio"));
+    await click(list.querySelector('[aria-label="Use Ada set in Image Studio"]'));
     expect(context.sendRefModToImage).toHaveBeenCalledWith(SAVED[0]);
     // Cancel goes through the shared job action.
     const cancel = [...container.querySelectorAll("button")].find((b) => /cancel/i.test(b.textContent));
