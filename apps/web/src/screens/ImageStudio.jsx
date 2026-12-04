@@ -158,7 +158,7 @@ import { usePortableBatchFeedback, usePortableFeedback } from "../hooks/usePorta
 import { portableFeedbackBlocks, portableFeedbackStatus } from "../portableFeedbackState.js";
 import { useValidation } from "../validation/useValidation.js";
 import { ValidationSummary } from "../validation/Validation.jsx";
-import { issue } from "../validation/issues.js";
+import { issue, summarize } from "../validation/issues.js";
 import {
   downloadOffersFor,
   imageModelUsable,
@@ -3226,6 +3226,11 @@ export function ImageStudio() {
     />
   ) : null;
 
+  const panelValidationIssues = portableRefusal
+    ? [...generateValidity.surfaced, issue.error(portableRefusal.field, portableRefusal.detail)]
+    : generateValidity.surfaced;
+  const panelValidationSummary = summarize(panelValidationIssues);
+
   // Screen-level status lines, shown with the composer's own directly under the prompt box.
   const composerStatusLines = (
     <>
@@ -3254,9 +3259,7 @@ export function ImageStudio() {
         </div>
       ) : null}
 
-      <ValidationSummary issues={portableRefusal
-        ? [...generateValidity.surfaced, issue.error(portableRefusal.field, portableRefusal.detail)]
-        : generateValidity.surfaced} label="Generate errors" />
+      <ValidationSummary issues={panelValidationIssues} label="Generate errors" />
       {portableFeedbackStatus(portableFeedback) ? <p role="status">{portableFeedbackStatus(portableFeedback)}</p> : null}
       {portableFeedbackStatus(portableBatchFeedback?.result) ? <p role="status">{portableFeedbackStatus(portableBatchFeedback.result)}</p> : null}
     </>
@@ -3796,9 +3799,7 @@ export function ImageStudio() {
                     promptEnhance={promptEnhance}
                     enhancePrompt={enhancePrompt}
                     setEnhancePrompt={setEnhancePrompt}
-
-
-
+                    validationSummary={panelValidationSummary}
                   />
                 ),
               },
@@ -3832,6 +3833,7 @@ export function ImageStudio() {
                 changed: settingsSummaries.styleChanged,
                 content: (
                   <ImageStyleSettings
+                    selectedModel={selectedModel}
                     appearance={appearance}
                     styleAxisAvailable={styleAxisAvailable}
                     styleId={styleId}
@@ -3948,6 +3950,7 @@ export function ImageStudio() {
                     setMultiPhaseEnabled={setMultiPhaseEnabled}
                     multiPhasePhases={multiPhasePhases}
                     selectedLoras={selectedLoras}
+                    validationSummary={panelValidationSummary}
                   />
                 ),
               },
@@ -4007,6 +4010,7 @@ export function ImageStudio() {
                     hiresFixTargetHeight={hiresFixTargetHeight}
                     setHiresFixCfgScale={setHiresFixCfgScale}
                     hiresFixCfgScale={hiresFixCfgScale}
+                    validationSummary={panelValidationSummary}
                   />
                 ),
               },

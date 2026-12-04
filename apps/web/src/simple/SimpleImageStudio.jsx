@@ -80,6 +80,31 @@ import {
   jobIsRunning,
   newestLocalJob,
 } from "./studioParts.jsx";
+import { GeneratedOptionPanel } from "../optionPanels/GeneratedOptionPanel.jsx";
+import { GeneratedOptionDisclosure } from "../optionPanels/GeneratedOptionControl.jsx";
+import { SIMPLE_IMAGE_OPTION_REGISTRY } from "../optionPanels/simpleSchema.js";
+import { buildOptionContext } from "../optionPanels/predicates.js";
+import { createCustomRendererRegistry } from "../optionPanels/customRenderers.js";
+import { issue, summarize } from "../validation/issues.js";
+
+const SIMPLE_IMAGE_COMPONENTS = Object.freeze({ Chips, SheetSelect });
+const SIMPLE_IMAGE_CUSTOM_RENDERERS = createCustomRendererRegistry({
+  mossImageEdit: ({ binding }) => (
+    <MossImageEditControls
+      advanced={binding.mossAdvanced}
+      assets={binding.assets}
+      importAsset={binding.importAsset}
+      jobs={binding.jobs}
+      model={binding.model}
+      onAdvancedChange={binding.onAdvancedChange}
+      onChange={binding.onChange}
+      onPromptBatchChange={binding.onPromptBatchChange}
+      options={binding.options}
+      promptBatch={binding.promptBatch}
+      token={binding.token}
+    />
+  ),
+});
 
 // Simple Image Studio (design handoff): mode tabs → prompt → tool tiles → settings bar →
 // style strip → Generate → results. Every control is backed by the real catalog and the
@@ -582,6 +607,340 @@ export function SimpleImageStudio() {
   }
 
   const resolutionText = resolution ? resolutionSummary(resolution) : "—";
+  const optionContext = buildOptionContext({
+    operation: mode,
+    model: selectedModel ?? { type: "image" },
+  });
+  const panelValidationSummary = portableRefusal
+    ? summarize([issue.error(portableRefusal.field, portableRefusal.detail)])
+    : undefined;
+
+  const settingsRowItems = [
+    {
+      id: "image.model",
+      skipPredicate: true,
+      binding: {
+        renderer: "sheetSelect",
+        onChange: setModel,
+        options: models.map((entry) => ({
+          value: entry.id,
+          label: entry.name ?? entry.id,
+          active: entry.id === model,
+        })),
+        value: selectedModel?.name ?? selectedModel?.id ?? "No image model installed",
+      },
+    },
+    {
+      key: "model-meta",
+      render: () => (
+        <>
+          {/* sc-17162 — see the note in `studioParts.jsx`. `ui.description` had one reader in the
+              whole app (the advanced Models card), so Simple identified a model by NAME ALONE. */}
+          {/* Licence-required attribution (MiniMax-H3-Image §IV.2, SW-7100) — the same manifest
+              field Video Studio renders; Simple users must see it too. */}
+          <ModelAttribution model={selectedModel} />
+          <ModelDescription model={selectedModel} />
+          <SourcePrecisionField model={selectedModel} className="su-field" labelClassName="su-field-label" />
+        </>
+      ),
+    },
+    {
+      id: "advanced.resolution",
+      skipPredicate: true,
+      binding: {
+        renderer: "sheetSelect",
+        kind: "grid",
+        title: "Size & aspect",
+        onChange: setResolution,
+        options: resolutions.map((option) => ({
+          value: option,
+          ...describeResolution(option),
+          active: option === resolution,
+        })),
+        value: resolutionText,
+        after: (
+          <>
+            {/* sc-25681: the same informational patch-grid hint Image Studio shows — never a limit. */}
+            {patchGridNotice ? (
+              <span className="field-hint patch-grid-hint" role="note">
+                {patchGridNotice}
+              </span>
+            ) : null}
+            {nativeResolutionNotice ? (
+              <span className="field-hint" role="note">
+                {nativeResolutionNotice}
+              </span>
+            ) : null}
+          </>
+        ),
+      },
+    },
+  ];
+
+  const settingsBarItems = [
+    {
+      key: "settings-row",
+      render: () => (
+        <GeneratedOptionPanel
+          className="su-settings-row"
+          components={SIMPLE_IMAGE_COMPONENTS}
+          context={optionContext}
+          items={settingsRowItems}
+          registry={SIMPLE_IMAGE_OPTION_REGISTRY}
+          validationSummary={panelValidationSummary}
+        />
+      ),
+    },
+    {
+      id: "image.count",
+      skipPredicate: true,
+      binding: {
+        renderer: "chips",
+        onChange: setVariations,
+        options: variationOptions,
+        value: variations,
+      },
+    },
+    /* sc-24113 — native transparency. Simple exposes the model, so it exposes the toggle; it
+       renders only for a model that advertises four-channel decode, so the reduced surface
+       stays reduced for every other model in the catalog. */
+    {
+      id: "advanced.transparentBackground",
+      visible: showTransparencyToggle(selectedModel),
+      binding: {
+        className: "su-checkline su-transparency-toggle",
+        tooltip: undefined,
+        value: transparentBackground,
+        onChange: setTransparentBackground,
+        labelNode: <span>Transparent background (RGBA)</span>,
+        /* The other half, and the non-obvious one: this model has no transparency MODE — the
+           toggle only keeps the alpha channel, and whether it holds a cut-out is decided by the
+           PROMPT. Offered as a button that edits the visible prompt, never applied silently; it
+           disappears once the prompt already says it. */
+        after: transparencyPromptSuggestion(prompt, transparentBackground) ? (
+          <button
+            className="su-pill-btn su-transparency-hint"
+            onClick={() =>
+              setPrompt(transparencyPromptSuggestion(prompt, transparentBackground))
+            }
+            type="button"
+          >
+            Ask for transparency in the prompt
+          </button>
+        ) : null,
+      },
+    },
+    /* Last child of the settings bar, so LoRAs read as a peer of Model / Resolution /
+       Variations rather than a card of their own (sc-15370's call, applied to Simple). */
+    {
+      key: "simple-loras",
+      render: () => (
+        <SimpleLoraField
+          atLimit={lora.atLimit}
+          availableLoras={lora.availableLoras}
+          effectiveLoraWeight={lora.effectiveLoraWeight}
+          onAddKeyword={(keyword) => setPrompt((current) => promptWithKeyword(current, keyword))}
+          onOpenPicker={openLoraPicker}
+          onRemove={lora.removeLora}
+          onWeightChange={lora.setLoraWeight}
+          pendingImports={lora.pendingImports}
+          selectedLoras={lora.selectedLoras}
+          selectedModel={selectedModel}
+        />
+      ),
+    },
+  ];
+
+  const advancedItems = [
+    {
+      id: "advanced.mossImage.training_shift",
+      visible: Boolean(mossEdit),
+      binding: {
+        value: mossTrainingShift,
+        parse: Number,
+        onChange: setMossTrainingShift,
+      },
+    },
+    {
+      id: "advanced.schedulerShift",
+      visible: Boolean(mossEdit),
+      skipPredicate: true,
+      binding: {
+        value: mossShift,
+        parse: Number,
+        placeholder: undefined,
+        onChange: setMossShift,
+      },
+    },
+    {
+      id: "advanced.mossImage.max_sequence_length",
+      visible: Boolean(mossEdit),
+      binding: {
+        value: mossContext,
+        parse: Number,
+        onChange: setMossContext,
+        after: mossEditError ? <p role="alert">{mossEditError}</p> : null,
+      },
+    },
+    {
+      key: "ordered-references",
+      visible: !mossEdit && supportsOrderedReferences,
+      render: () => (
+        <div className="su-field">
+          <label htmlFor="su-image-add-reference">
+            References (up to {maxSimpleReferences}, in order)
+          </label>
+          {/* The ORDER is part of the request for this family — the template numbers the images
+              and each is visible only to what follows — so the rail shows it and edits it. The
+              reference armed on the tile above is always image 1. */}
+          <OrderedReferenceList
+            assetIds={orderedReferenceIds}
+            labelFor={(id) => assets.find((asset) => asset.id === id)?.name ?? id}
+            // SW-7101: MiniMax-H3-Image names each reference `<Picture N>` in its prompt.
+            tokenFor={(index) => referencePromptToken(selectedModel, index)}
+            onInsertToken={promptTokenInsertion.insert}
+            onChange={writeOrderedReferences}
+            // Removing image 1 promotes image 2 onto the tile, exactly as a reorder would.
+            onRemove={(index) =>
+              writeOrderedReferences(orderedReferenceIds.filter((_, at) => at !== index))
+            }
+          />
+          <SheetSelect
+            kind="grid"
+            label="Add a reference"
+            onSelect={(id) =>
+              setExtraReferenceIds((current) =>
+                current.includes(id) || id === referenceAssetId
+                  ? current
+                  : [...current, id].slice(0, maxSimpleReferences - 1),
+              )
+            }
+            options={recentImageAssets
+              .filter(
+                (asset) =>
+                  asset.id !== referenceAssetId && !extraReferenceIds.includes(asset.id),
+              )
+              .map((asset) => ({ value: asset.id, label: asset.name ?? asset.id }))}
+            title="Add a reference"
+            value=""
+          />
+          {extraReferenceIds.length ? (
+            <button
+              className="su-pill-btn"
+              onClick={() => setExtraReferenceIds([])}
+              type="button"
+            >
+              Clear extra references
+            </button>
+          ) : null}
+        </div>
+      ),
+    },
+    {
+      id: "advanced.steps",
+      visible: fixedStepsForModel(selectedModel) == null,
+      skipPredicate: true,
+      binding: {
+        layout: "field",
+        id: "su-image-steps",
+        inputClassName: "su-input",
+        // The MODEL's floor, not a hardcoded 1 — the enqueue gate refuses below it.
+        min: String(minStepsForModel(selectedModel)),
+        max: String(maxStepsForModel(selectedModel)),
+        placeholder: String(mossEdit ? 30 : (selectedModel?.defaults?.steps ?? "")),
+        value: steps,
+        onChange: setSteps,
+      },
+    },
+    {
+      id: "image.seed",
+      skipPredicate: true,
+      binding: {
+        layout: "field",
+        id: "su-image-seed",
+        inputClassName: "su-input",
+        placeholder: "Random",
+        disabled: mossEdit && Boolean(mossImageAdvanced.noise),
+        value: seed,
+        onChange: setSeed,
+      },
+    },
+    {
+      id: "advanced.guidanceScale",
+      visible: supportsGuidance,
+      skipPredicate: true,
+      binding: {
+        layout: "field",
+        id: "su-image-guidance",
+        inputClassName: "su-input",
+        min: "0",
+        max: "30",
+        step: "0.1",
+        placeholder: String(mossEdit ? 4 : (selectedModel?.defaults?.guidanceScale ?? "")),
+        value: guidance,
+        onChange: setGuidance,
+      },
+    },
+    {
+      id: "image.negativePrompt",
+      visible: supportsNegativePrompt,
+      skipPredicate: true,
+      binding: {
+        layout: "field",
+        id: "su-image-negative",
+        inputClassName: "su-textarea",
+        disabled: negativePromptCfgOff,
+        placeholder: negativePromptCfgOff
+          ? "Applies only with guidance above 1.0 for this model"
+          : "What must NOT appear",
+        value: negativePrompt,
+        onChange: setNegativePrompt,
+        hint: negativePromptCfgOff ? (
+          // The same visible reason Image Studio gives: a disabled box holding text the user
+          // typed is otherwise a silent drop.
+          <span className="field-hint">
+            The negative prompt only applies with guidance above 1.0 for this model.
+          </span>
+        ) : null,
+      },
+    },
+    {
+      key: "custom-size",
+      render: () => (
+        <div className="su-field su-free-size">
+          <label htmlFor="su-image-width">
+            Custom size ({dimensionConstraints.min}–{dimensionConstraints.max} px
+            {dimensionConstraints.step > 1 ? `, in steps of ${dimensionConstraints.step}` : ""})
+          </label>
+          <div className="su-free-size-row">
+            <input
+              aria-label="Custom width"
+              className="su-input"
+              id="su-image-width"
+              max={dimensionConstraints.max}
+              min={dimensionConstraints.min}
+              onChange={(event) => setWidthOverride(event.target.value)}
+              placeholder={String(dimensionEval.width || "")}
+              step={dimensionConstraints.step}
+              type="number"
+              value={widthOverride}
+            />
+            <input
+              aria-label="Custom height"
+              className="su-input"
+              max={dimensionConstraints.max}
+              min={dimensionConstraints.min}
+              onChange={(event) => setHeightOverride(event.target.value)}
+              placeholder={String(dimensionEval.height || "")}
+              step={dimensionConstraints.step}
+              type="number"
+              value={heightOverride}
+            />
+          </div>
+        </div>
+      ),
+    },
+  ];
 
   return (
     <div className="su-screen">
@@ -684,7 +1043,35 @@ export function SimpleImageStudio() {
 
       {mossEdit ? <MossReferencePicker assets={assets} characters={characters} projectId={activeProject?.id} importAsset={importAsset} max={maxSimpleReferences} assetIds={orderedReferenceIds} onChange={([first, ...rest]) => { setReferenceAssetId(first ?? null); setExtraReferenceIds(rest); }} /> : null}
 
-      {mossEdit ? <MossImageEditControls model={selectedModel} token={token} jobs={jobs} options={mossImageEdit} onChange={setMossImageEdit} advanced={mossImageAdvanced} onAdvancedChange={setMossImageAdvanced} assets={assets} importAsset={importAsset} promptBatch={mossPromptBatch} onPromptBatchChange={(batch) => { setMossPromptBatch(batch); if (batch.length) setPrompt(batch[0]); }} /> : null}
+      {mossEdit ? (
+        <GeneratedOptionPanel
+          as={React.Fragment}
+          context={optionContext}
+          customRenderers={SIMPLE_IMAGE_CUSTOM_RENDERERS}
+          items={[
+            {
+              id: "advanced.mossImageEdit",
+              binding: {
+                model: selectedModel,
+                token,
+                jobs,
+                options: mossImageEdit,
+                onChange: setMossImageEdit,
+                mossAdvanced: mossImageAdvanced,
+                onAdvancedChange: setMossImageAdvanced,
+                assets,
+                importAsset,
+                promptBatch: mossPromptBatch,
+                onPromptBatchChange: (batch) => {
+                  setMossPromptBatch(batch);
+                  if (batch.length) setPrompt(batch[0]);
+                },
+              },
+            },
+          ]}
+          registry={SIMPLE_IMAGE_OPTION_REGISTRY}
+        />
+      ) : null}
 
       <div className="su-tiles">
         {mossEdit ? null : <ReferenceTile
@@ -750,260 +1137,36 @@ export function SimpleImageStudio() {
         </button>
       </div>
 
-      <div className="su-settings-bar">
-        <div className="su-settings-row">
-          <SheetSelect
-            label="Model"
-            onSelect={setModel}
-            options={models.map((entry) => ({
-              value: entry.id,
-              label: entry.name ?? entry.id,
-              active: entry.id === model,
-            }))}
-            value={selectedModel?.name ?? selectedModel?.id ?? "No image model installed"}
-          />
-          {/* sc-17162 — see the note in `studioParts.jsx`. `ui.description` had one reader in the
-              whole app (the advanced Models card), so Simple identified a model by NAME ALONE. */}
-          {/* Licence-required attribution (MiniMax-H3-Image §IV.2, SW-7100) — the same manifest
-              field Video Studio renders; Simple users must see it too. */}
-          <ModelAttribution model={selectedModel} />
-          <ModelDescription model={selectedModel} />
-          <SourcePrecisionField model={selectedModel} className="su-field" labelClassName="su-field-label" />
-          <SheetSelect
-            kind="grid"
-            label="Resolution"
-            onSelect={setResolution}
-            options={resolutions.map((option) => ({
-              value: option,
-              ...describeResolution(option),
-              active: option === resolution,
-            }))}
-            title="Size & aspect"
-            value={resolutionText}
-          />
-          {/* sc-25681: the same informational patch-grid hint Image Studio shows — never a limit. */}
-          {patchGridNotice ? (
-            <span className="field-hint patch-grid-hint" role="note">
-              {patchGridNotice}
-            </span>
-          ) : null}
-          {nativeResolutionNotice ? (
-            <span className="field-hint" role="note">
-              {nativeResolutionNotice}
-            </span>
-          ) : null}
-        </div>
-        <Chips label="Variations" onChange={setVariations} options={variationOptions} value={variations} />
-        {/* sc-24113 — native transparency. Simple exposes the model, so it exposes the toggle; it
-            renders only for a model that advertises four-channel decode, so the reduced surface
-            stays reduced for every other model in the catalog. */}
-        {showTransparencyToggle(selectedModel) ? (
-          <label className="su-checkline su-transparency-toggle">
-            <input
-              checked={transparentBackground}
-              onChange={(event) => setTransparentBackground(event.target.checked)}
-              type="checkbox"
-            />
-            <span>Transparent background (RGBA)</span>
-          </label>
-        ) : null}
-        {/* The other half, and the non-obvious one: this model has no transparency MODE — the
-            toggle only keeps the alpha channel, and whether it holds a cut-out is decided by the
-            PROMPT. Offered as a button that edits the visible prompt, never applied silently; it
-            disappears once the prompt already says it. */}
-        {transparencyPromptSuggestion(prompt, transparentBackground) ? (
-          <button
-            className="su-pill-btn su-transparency-hint"
-            onClick={() =>
-              setPrompt(transparencyPromptSuggestion(prompt, transparentBackground))
-            }
-            type="button"
-          >
-            Ask for transparency in the prompt
-          </button>
-        ) : null}
-        {/* Last child of the settings bar, so LoRAs read as a peer of Model / Resolution /
-            Variations rather than a card of their own (sc-15370's call, applied to Simple). */}
-        <SimpleLoraField
-          atLimit={lora.atLimit}
-          availableLoras={lora.availableLoras}
-          effectiveLoraWeight={lora.effectiveLoraWeight}
-          onAddKeyword={(keyword) => setPrompt((current) => promptWithKeyword(current, keyword))}
-          onOpenPicker={openLoraPicker}
-          onRemove={lora.removeLora}
-          onWeightChange={lora.setLoraWeight}
-          pendingImports={lora.pendingImports}
-          selectedLoras={lora.selectedLoras}
-          selectedModel={selectedModel}
-        />
-      </div>
+      <GeneratedOptionPanel
+        className="su-settings-bar"
+        components={SIMPLE_IMAGE_COMPONENTS}
+        context={optionContext}
+        items={settingsBarItems}
+        registry={SIMPLE_IMAGE_OPTION_REGISTRY}
+        validationSummary={panelValidationSummary}
+      />
 
       {/* sc-24113 — the controls Simple was missing, behind a disclosure that is COLLAPSED by
           default. Simple's contract is a reduced SURFACE, not a reduced payload (simpleJobs.js runs
           the same builder the full studio does), so the right shape for "this model declares these
           controls" is one fold rather than eight more rows in the settings bar. */}
       {nativeControls ? (
-      <details
-        className="su-advanced"
-        onToggle={(event) => setAdvancedOpen(event.currentTarget.open)}
-        open={advancedOpen}
-      >
-        <summary className="su-advanced-summary">Advanced</summary>
-        <div className="su-advanced-body">
-          {mossEdit ? <>
-            <label>Training shift<input type="number" min="0" step="any" value={mossTrainingShift} onChange={(event) => setMossTrainingShift(Number(event.target.value))} /></label>
-            <label>Schedule shift<input type="number" min="0" step="any" value={mossShift} onChange={(event) => setMossShift(Number(event.target.value))} /></label>
-            <label>Context limit<input type="number" min="1" max="4096" value={mossContext} onChange={(event) => setMossContext(Number(event.target.value))} /></label>
-            {mossEditError ? <p role="alert">{mossEditError}</p> : null}
-          </> : supportsOrderedReferences ? (
-            <div className="su-field">
-              <label htmlFor="su-image-add-reference">
-                References (up to {maxSimpleReferences}, in order)
-              </label>
-              {/* The ORDER is part of the request for this family — the template numbers the images
-                  and each is visible only to what follows — so the rail shows it and edits it. The
-                  reference armed on the tile above is always image 1. */}
-              <OrderedReferenceList
-                assetIds={orderedReferenceIds}
-                labelFor={(id) => assets.find((asset) => asset.id === id)?.name ?? id}
-                // SW-7101: MiniMax-H3-Image names each reference `<Picture N>` in its prompt.
-                tokenFor={(index) => referencePromptToken(selectedModel, index)}
-                onInsertToken={promptTokenInsertion.insert}
-                onChange={writeOrderedReferences}
-                // Removing image 1 promotes image 2 onto the tile, exactly as a reorder would.
-                onRemove={(index) =>
-                  writeOrderedReferences(orderedReferenceIds.filter((_, at) => at !== index))
-                }
-              />
-              <SheetSelect
-                kind="grid"
-                label="Add a reference"
-                onSelect={(id) =>
-                  setExtraReferenceIds((current) =>
-                    current.includes(id) || id === referenceAssetId
-                      ? current
-                      : [...current, id].slice(0, maxSimpleReferences - 1),
-                  )
-                }
-                options={recentImageAssets
-                  .filter(
-                    (asset) =>
-                      asset.id !== referenceAssetId && !extraReferenceIds.includes(asset.id),
-                  )
-                  .map((asset) => ({ value: asset.id, label: asset.name ?? asset.id }))}
-                title="Add a reference"
-                value=""
-              />
-              {extraReferenceIds.length ? (
-                <button
-                  className="su-pill-btn"
-                  onClick={() => setExtraReferenceIds([])}
-                  type="button"
-                >
-                  Clear extra references
-                </button>
-              ) : null}
-            </div>
-          ) : null}
-          {fixedStepsForModel(selectedModel) == null ? <div className="su-field">
-            <label htmlFor="su-image-steps">Steps</label>
-            <input
-              className="su-input"
-              id="su-image-steps"
-              // The MODEL's floor, not a hardcoded 1 — the enqueue gate refuses below it.
-              min={String(minStepsForModel(selectedModel))}
-              max={String(maxStepsForModel(selectedModel))}
-              onChange={(event) => setSteps(event.target.value)}
-              placeholder={String(mossEdit ? 30 : selectedModel?.defaults?.steps ?? "")}
-              type="number"
-              value={steps}
-            />
-          </div> : null}
-          <div className="su-field">
-            <label htmlFor="su-image-seed">Seed</label>
-            <input
-              className="su-input"
-              id="su-image-seed"
-              onChange={(event) => setSeed(event.target.value)}
-              placeholder="Random"
-              type="number"
-              value={seed}
-              disabled={mossEdit && Boolean(mossImageAdvanced.noise)}
-            />
-          </div>
-          {supportsGuidance ? (
-            <div className="su-field">
-              <label htmlFor="su-image-guidance">Guidance</label>
-              <input
-                className="su-input"
-                id="su-image-guidance"
-                min="0"
-                max="30"
-                onChange={(event) => setGuidance(event.target.value)}
-                placeholder={String(mossEdit ? 4 : selectedModel?.defaults?.guidanceScale ?? "")}
-                step="0.1"
-                type="number"
-                value={guidance}
-              />
-            </div>
-          ) : null}
-          {supportsNegativePrompt ? (
-            <div className="su-field">
-              <label htmlFor="su-image-negative">Negative prompt</label>
-              <textarea
-                className="su-textarea"
-                disabled={negativePromptCfgOff}
-                id="su-image-negative"
-                onChange={(event) => setNegativePrompt(event.target.value)}
-                placeholder={
-                  negativePromptCfgOff
-                    ? "Applies only with guidance above 1.0 for this model"
-                    : "What must NOT appear"
-                }
-                value={negativePrompt}
-              />
-              {negativePromptCfgOff ? (
-                // The same visible reason Image Studio gives: a disabled box holding text the user
-                // typed is otherwise a silent drop.
-                <span className="field-hint">
-                  The negative prompt only applies with guidance above 1.0 for this model.
-                </span>
-              ) : null}
-            </div>
-          ) : null}
-          <div className="su-field su-free-size">
-            <label htmlFor="su-image-width">
-              Custom size ({dimensionConstraints.min}–{dimensionConstraints.max} px
-              {dimensionConstraints.step > 1 ? `, in steps of ${dimensionConstraints.step}` : ""})
-            </label>
-            <div className="su-free-size-row">
-              <input
-                aria-label="Custom width"
-                className="su-input"
-                id="su-image-width"
-                max={dimensionConstraints.max}
-                min={dimensionConstraints.min}
-                onChange={(event) => setWidthOverride(event.target.value)}
-                placeholder={String(dimensionEval.width || "")}
-                step={dimensionConstraints.step}
-                type="number"
-                value={widthOverride}
-              />
-              <input
-                aria-label="Custom height"
-                className="su-input"
-                max={dimensionConstraints.max}
-                min={dimensionConstraints.min}
-                onChange={(event) => setHeightOverride(event.target.value)}
-                placeholder={String(dimensionEval.height || "")}
-                step={dimensionConstraints.step}
-                type="number"
-                value={heightOverride}
-              />
-            </div>
-          </div>
-        </div>
-      </details>
+        <GeneratedOptionDisclosure
+          className="su-advanced"
+          onToggle={(event) => setAdvancedOpen(event.currentTarget.open)}
+          open={advancedOpen}
+          summary="Advanced"
+          summaryClassName="su-advanced-summary"
+        >
+          <GeneratedOptionPanel
+            className="su-advanced-body"
+            components={SIMPLE_IMAGE_COMPONENTS}
+            context={optionContext}
+            items={advancedItems}
+            registry={SIMPLE_IMAGE_OPTION_REGISTRY}
+            validationSummary={panelValidationSummary}
+          />
+        </GeneratedOptionDisclosure>
       ) : null}
 
       <StyleStrip onChange={setStyleId} value={styleId} />
