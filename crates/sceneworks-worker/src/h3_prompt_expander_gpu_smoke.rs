@@ -42,8 +42,8 @@
 //! SW-7204: the job names the installed block draft (DFlash2 / DSpine, provisioned with the tier)
 //! and its result's `executionIdentity.decode` records the proposer, draft, precision, target
 //! passes, rows checked and accepted tokens per pass. The expansion sends `speculative: auto`,
-//! checked linearly. The job loads the draft only where `auto` prefers it (MLX q4/q8,
-//! SW-7200). `SCENEWORKS_QWEN38_BLOCK_DRAFT=on` requires linear checking; where `auto` prefers the
+//! checked linearly. The job loads the draft only where `auto` prefers it (MLX q4/q8 and
+//! Candle/CUDA bf16, SW-7200 / SW-F391). `SCENEWORKS_QWEN38_BLOCK_DRAFT=on` requires linear checking; where `auto` prefers the
 //! draft it must run (block draft, the tier's draft precision, more than one accepted token per
 //! pass, no fallback), and elsewhere it must not run and the record must say why; `no_fit` caps the engine's load budget so the draft
 //! cannot fit beside the target and requires the job to complete without it, its record saying

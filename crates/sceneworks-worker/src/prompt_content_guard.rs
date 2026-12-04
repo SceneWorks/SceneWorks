@@ -995,10 +995,33 @@ pub(crate) fn generate_checked_with_source(
     job_id: &str,
     review_pose: bool,
     source: Option<&str>,
+    generate: impl FnMut(&TextLlmRequest) -> WorkerResult<TextLlmOutput>,
+) -> WorkerResult<TextLlmOutput> {
+    generate_checked_with_initial(
+        request,
+        exclusions,
+        job_id,
+        review_pose,
+        source,
+        None,
+        generate,
+    )
+}
+
+/// Shared checked-generation loop that optionally consumes an already-computed `initial` output
+/// (e.g. from `TextLlm::generate_batch`) for attempt 0, running any required visual review,
+/// content edit, or repair passes through `generate`.
+pub(crate) fn generate_checked_with_initial(
+    request: &mut TextLlmRequest,
+    exclusions: &[PromptExclusion],
+    job_id: &str,
+    review_pose: bool,
+    source: Option<&str>,
+    mut initial: Option<WorkerResult<TextLlmOutput>>,
     mut generate: impl FnMut(&TextLlmRequest) -> WorkerResult<TextLlmOutput>,
 ) -> WorkerResult<TextLlmOutput> {
     if exclusions.is_empty() && !review_pose {
-        return generate(request);
+        return initial.unwrap_or_else(|| generate(request));
     }
     let mut total = Usage::default();
     let mut corrections = 0;
@@ -1015,7 +1038,11 @@ pub(crate) fn generate_checked_with_source(
                     "Prompt generation canceled.".to_owned(),
                 ));
             }
-            let output = generate(request)?;
+            let output = if attempt == 0 {
+                initial.take().unwrap_or_else(|| generate(request))?
+            } else {
+                generate(request)?
+            };
             // Preserve empty/reasoning-only replies for the caller's existing budget-recovery
             // and empty-output handling. A text editor must not invent a scene from no draft.
             if crate::text_clean::strip_reasoning_and_fence(&output.text)
