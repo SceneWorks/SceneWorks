@@ -15849,13 +15849,13 @@
       // no row may be the `default`. Publishing replaces, on each of the six tier rows, the revision
       // (and drops `pendingArtifact` with it), the file list, the two sizes, and puts `default: true` on
       // the two q4 rows. The same revision and file list identify the MLX rows in registry
-      // evidence.json. The sizes below are rounded estimates from the source's tensor headers.
+      // evidence.json. The sizes below are the ones the tier writer produced for MLX (the Candle tiers
+      // are the same size to within rounding), pending the publication report.
       //
-      // MEMORY (registry evidence.json), all CALCULATED, none measured:
-      //   weights kept in memory: q4 22.1 GB (20.6 GiB), q8 39.4 GB (36.7 GiB), bf16 72.7 GB (67.7 GiB),
-      //   from the source's tensor headers without the lookup table. The MLX rows carry them as
-      //   `footprint.residentMemoryBytes`, so the Model Manager's host-size quote does not count the
-      //   table.
+      // MEMORY (registry evidence.json). The floors are calculated; no tier has been run and measured:
+      //   weights kept in memory: q4 20.67 GiB, q8 36.72 GiB, bf16 67.69 GiB, the tier writer's totals
+      //   without the lookup table. The MLX rows carry them as `footprint.residentMemoryBytes`, so the
+      //   Model Manager's host-size quote does not count the table.
       //   mlx floors: those weights plus the 7.54 GiB of working memory Qwen3.8-27B q4 was measured to
       //   need, / 0.9 (the catalog's MLX fit rule), rounded up: q4 32, q8 50, bf16 84.
       //   candle floors: q4 26 and q8 42 are those weights plus the 4.7 GiB Qwen3.8-27B q8 was measured
@@ -15889,8 +15889,8 @@
             "q4/ngram-table-*.safetensors"
           ],
           "platforms": ["macos"],
-          "estimatedSizeBytes": 34000000000,
-          "footprint": { "diskSizeBytes": 34000000000 }
+          "estimatedSizeBytes": 33713980920,
+          "footprint": { "diskSizeBytes": 33713980920 }
         },
         {
           "provider": "huggingface",
@@ -15910,8 +15910,8 @@
             "q8/ngram-table-*.safetensors"
           ],
           "platforms": ["macos"],
-          "estimatedSizeBytes": 61000000000,
-          "footprint": { "diskSizeBytes": 61000000000 }
+          "estimatedSizeBytes": 61184935416,
+          "footprint": { "diskSizeBytes": 61184935416 }
         },
         {
           "provider": "huggingface",
@@ -15930,8 +15930,8 @@
             "bf16/model-*.safetensors"
           ],
           "platforms": ["macos"],
-          "estimatedSizeBytes": 114000000000,
-          "footprint": { "diskSizeBytes": 114000000000 }
+          "estimatedSizeBytes": 113646523896,
+          "footprint": { "diskSizeBytes": 113646523896 }
         },
         {
           "provider": "huggingface",
@@ -15951,8 +15951,8 @@
             "q4/ngram-table-*.safetensors"
           ],
           "platforms": ["windows", "linux"],
-          "estimatedSizeBytes": 34000000000,
-          "footprint": { "diskSizeBytes": 34000000000 }
+          "estimatedSizeBytes": 33713980920,
+          "footprint": { "diskSizeBytes": 33713980920 }
         },
         {
           "provider": "huggingface",
@@ -15972,8 +15972,8 @@
             "q8/ngram-table-*.safetensors"
           ],
           "platforms": ["windows", "linux"],
-          "estimatedSizeBytes": 61000000000,
-          "footprint": { "diskSizeBytes": 61000000000 }
+          "estimatedSizeBytes": 61184935416,
+          "footprint": { "diskSizeBytes": 61184935416 }
         },
         {
           "provider": "huggingface",
@@ -15992,8 +15992,8 @@
             "bf16/model-*.safetensors"
           ],
           "platforms": ["windows", "linux"],
-          "estimatedSizeBytes": 114000000000,
-          "footprint": { "diskSizeBytes": 114000000000 }
+          "estimatedSizeBytes": 113646523896,
+          "footprint": { "diskSizeBytes": 113646523896 }
         },
         // The DFlash2 block draft (D6), published. RadixArk's repository declares no licence, so it
         // downloads from there and SceneWorks must not re-host it. Soft: the model runs without it.

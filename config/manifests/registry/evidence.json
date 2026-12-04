@@ -38973,7 +38973,7 @@
           "q4/ngram-table-*.safetensors"
         ],
         "footprint": {
-          "residentMemoryBytes": 22100000000
+          "residentMemoryBytes": 22190000000
         }
       },
       {
@@ -38992,7 +38992,7 @@
           "q8/ngram-table-*.safetensors"
         ],
         "footprint": {
-          "residentMemoryBytes": 39400000000
+          "residentMemoryBytes": 39430000000
         }
       },
       {
@@ -39010,7 +39010,7 @@
           "bf16/model-*.safetensors"
         ],
         "footprint": {
-          "residentMemoryBytes": 72700000000
+          "residentMemoryBytes": 72680000000
         }
       }
     ]
