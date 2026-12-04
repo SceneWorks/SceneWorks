@@ -513,8 +513,11 @@ export class OwnedApp {
   }
   async kill(child, { force, graceMs = 30_000 }) {
     const exited = () => child.exitCode !== null || child.signalCode !== null;
-    // Unreferenced: the child itself keeps the driver waiting, and the timer must not outlive it.
-    const within = (ms) => Promise.race([child.done.then(() => true), new Promise((resolve) => setTimeout(resolve, ms, false).unref())]);
+    // Cleared when the child ends, so the timer never outlives it.
+    const within = (ms) => new Promise((resolve) => {
+      const timer = setTimeout(resolve, ms, false);
+      child.done.then(() => { clearTimeout(timer); resolve(true); });
+    });
     if (child && !exited()) {
       // Graceful first: close the held stdin (a Windows worker child's shutdown request) and give it
       // a bounded wait; Unix workers take SIGTERM, so they go straight to the signal below.

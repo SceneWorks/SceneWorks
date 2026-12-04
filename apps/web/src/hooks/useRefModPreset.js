@@ -62,11 +62,18 @@ export function carriedRefModPreset(preset, model) {
 }
 
 /**
- * `defaults` as a studio applies them. A preset saved with RefMods and no composition means the
- * default one, not whatever the preset or draft before it left behind.
+ * `defaults` as a studio applies them: its RefMods without pins, even from a preset file that has
+ * some. A preset saved with RefMods and no composition means the default one, not whatever the
+ * preset or draft before it left behind.
  */
 export const appliedPresetDefaults = (defaults = {}) =>
-  defaults.refModIds && !defaults.refModComposition ? { ...defaults, refModComposition: null } : defaults;
+  defaults.refModIds
+    ? {
+        ...defaults,
+        refModIds: presetRefModSelections(normalizeRefModSelections(defaults.refModIds, { editing: true })),
+        refModComposition: defaults.refModComposition ?? null,
+      }
+    : defaults;
 
 /**
  * The preset a job names. A carried preset is not named: the API would merge the rest of it, which
@@ -85,15 +92,18 @@ export function useRefModPreset({ catalog, setSelections, setComposition }) {
   const [check, setCheck] = useState(0);
   useEffect(() => {
     if (!check || catalog.status !== "ready") return;
+    // A pinned RefMod came back with "None" from a replay, not from the preset. The studio itself
+    // refuses it when it is gone or changed.
     const listed = new Set(catalog.refMods.map((refMod) => refMod.id));
+    const kept = (entry) => entry.artifactSha256 || listed.has(entry.id);
     setSelections((current) => {
-      const dropped = current.filter((entry) => !listed.has(entry.id)).map((entry) => entry.id);
+      const dropped = current.filter((entry) => !kept(entry)).map((entry) => entry.id);
       setNotice(
         dropped.length
           ? `This preset names RefMods that are not in your catalog, so they were left out: ${dropped.join(", ")}.`
           : "",
       );
-      return dropped.length ? current.filter((entry) => listed.has(entry.id)) : current;
+      return dropped.length ? current.filter(kept) : current;
     });
     setCheck(0);
   }, [check, catalog.status, catalog.refMods, setSelections]);
@@ -102,8 +112,9 @@ export function useRefModPreset({ catalog, setSelections, setComposition }) {
       "refModIds",
       canonicalSetter(setSelections, (value) => {
         setCheck((n) => n + 1);
-        // Editing form: "None" restores an in-progress edit, unnamed-axis membership included.
-        return presetRefModSelections(normalizeRefModSelections(value, { editing: true }));
+        // Editing form: "None" restores an in-progress edit, unnamed-axis membership and a replay's
+        // pins included. A preset's own pins are already gone (`appliedPresetDefaults`).
+        return normalizeRefModSelections(value, { editing: true });
       }),
     ],
     ["refModComposition", canonicalSetter(setComposition, editableRefModComposition)],

@@ -696,6 +696,31 @@ describe("RefMods in Image Studio (SW-7367)", () => {
     expect((await sent(context)).refModIds).toEqual([{ id: "refmod_ada", strength: 0.5, name: "Ada" }]);
   });
 
+  it("gives a replay's pinned RefMods back, deleted ones included, when a preset is applied and then cleared", async () => {
+    draft({ mode: "text_to_image", model: H3_IMAGE.id, prompt: "Old", selectedPresetId: "none" });
+    const preset = {
+      id: "dance_mix", name: "Dance mix", scope: "global", workflow: "text_to_image", model: H3_IMAGE.id, modes: ["text_to_image"], loras: [],
+      defaults: { refModIds: [{ id: "refmod_dance", strength: 1, artifactSha256: "d".repeat(64) }] },
+    };
+    const context = baseContext({ presets: [preset] });
+    const chip = async (name) => {
+      await openSettingsTab("Style");
+      await click([...container.querySelectorAll(".preset-chips button")].find((node) => node.textContent.includes(name)));
+      await settlePreview();
+    };
+    const pinned = { id: "refmod_ada", strength: 0.5, artifactSha256: SHA, name: "Ada" };
+    const deleted = { id: "refmod_deleted", strength: 1, artifactSha256: SHA, name: "Blue coat" };
+    await render({ ...context, studioLaunch: launchRecipe({ refModIds: [pinned, deleted] }) });
+    await chip("Dance mix");
+    expect((await sent(context)).refModIds).toEqual([{ id: "refmod_dance", strength: 1 }]);
+    await chip("None");
+    await openRefMods();
+    expect(picker().textContent).toContain("RefMod Blue coat is no longer saved. Remove it to generate.");
+    expect(generateButton().disabled).toBe(true);
+    await click([...row("Blue coat").querySelectorAll("button")].find((node) => node.textContent === "Remove"));
+    expect((await sent(context)).refModIds).toEqual([pinned]);
+  });
+
   it("sends a batch's prompts with the same RefMods and composition", async () => {
     const refModIds = [{ id: "refmod_ada", strength: 0.5 }];
     draft({
