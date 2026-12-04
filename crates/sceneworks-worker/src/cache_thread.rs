@@ -551,6 +551,8 @@ pub(crate) struct SeamMessages {
 /// A panic from inside load/run fails this request with the original diagnostic. Ordinary caches
 /// evict and continue; the MLX generator owner returns [`WorkerError::ProcessPoisoned`] and retires
 /// without backend cleanup.
+/// [`run_cached`] plus the true cold/warm access state for request-scoped policy evaluation.
+#[cfg(test)]
 pub(crate) async fn run_cached<K, M, R>(
     worker: &mpsc::Sender<CacheJob<K, M>>,
     key: K,
@@ -567,6 +569,7 @@ where
 }
 
 /// [`run_cached`] plus the true cold/warm access state for request-scoped policy evaluation.
+#[cfg(test)]
 pub(crate) async fn run_cached_with_access<K, M, R>(
     worker: &mpsc::Sender<CacheJob<K, M>>,
     key: K,

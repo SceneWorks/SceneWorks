@@ -642,6 +642,7 @@ async fn generate_vision_json(
     let blocking_cancel = cancel.clone();
     let spec = gen_core::core_llm::LoadSpec {
         source: weights_dir.to_string_lossy().into_owned(),
+        cancel: Some(cancel.clone()),
         // Only a separable Prism GGUF load needs an explicit projector artifact. Every SceneWorks
         // vision model is a snapshot directory whose projector is part of the model, so the
         // default `projector_source: None` is the load this code has always performed — it does
@@ -693,7 +694,7 @@ async fn generate_vision_json(
     if let Some(fatal) = crate::process_fault(&result) {
         return Err(fatal);
     }
-    if canceled {
+    if canceled || matches!(&result, Err(WorkerError::Canceled(_))) {
         crate::mark_job_canceled(api, &job.id, CANCEL_MESSAGE).await?;
         return Err(WorkerError::Canceled(CANCEL_MESSAGE.to_owned()));
     }

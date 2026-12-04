@@ -1017,6 +1017,7 @@ pub(crate) async fn run_prompt_refine_job(
     let refine_spec = crate::qwen38_block_draft::with_block_draft(
         gen_core::core_llm::LoadSpec {
             source: weights_dir.to_string_lossy().into_owned(),
+            cancel: Some(cancel.clone()),
             // See `catalog_semantic_jobs`: an explicit projector artifact is only for a separable
             // Prism GGUF load. The refiners (including the vision tasks) load snapshot directories
             // that carry their own projector, so the default `projector_source: None` preserves the
@@ -1350,7 +1351,11 @@ pub(crate) async fn run_prompt_refine_job(
     if let Some(fatal) = result.as_ref().ok().and_then(crate::process_fault) {
         return Err(fatal);
     }
-    if canceled {
+    if canceled
+        || result
+            .as_ref()
+            .is_ok_and(|inner| matches!(inner, Err(WorkerError::Canceled(_))))
+    {
         mark_job_canceled(api, &job.id, CANCEL_MESSAGE).await?;
         return Err(WorkerError::Canceled(CANCEL_MESSAGE.to_owned()));
     }
