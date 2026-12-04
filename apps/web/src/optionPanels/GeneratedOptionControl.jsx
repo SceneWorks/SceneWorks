@@ -57,6 +57,7 @@ function resolveInvalidAttrs(validationSummary, fields) {
  * Enforces OPT-5: disclosures ALWAYS default collapsed (`defaultOpen = false`).
  */
 export function GeneratedOptionDisclosure({
+  ariaLabel,
   summary,
   summaryClassName,
   summaryTitle,
@@ -69,6 +70,7 @@ export function GeneratedOptionDisclosure({
   const controlled = open !== undefined;
   return (
     <details
+      aria-label={ariaLabel}
       className={className}
       open={controlled ? open : defaultOpen ? true : undefined}
       onToggle={onToggle}

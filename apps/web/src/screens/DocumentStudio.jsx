@@ -1,7 +1,6 @@
 import { usePageDraft, usePageDraftWriter } from "../hooks/usePageDraft.js";
 import { formatResolutionLabel } from "../studioDefaults.js";
 import React, { useEffect, useMemo, useRef, useState } from "react";
-import { AdvancedSection } from "../components/AdvancedSection.jsx";
 import { MediaSourcePickerModal } from "../components/AssetPicker.jsx";
 import { AssetThumbnail, assetCanRenderAsImage } from "../components/assetMedia.jsx";
 import { DocumentView } from "../components/DocumentView.jsx";
@@ -10,6 +9,10 @@ import { ModelAvailabilityGate } from "../components/ModelAvailabilityGate.jsx";
 import { StudioUpdateBadge, StudioUpdateNotice, updateOptionLabel } from "../components/StudioUpdateNotice.jsx";
 import { WorkerProgressCard } from "../components/WorkerProgressCard.jsx";
 import { WorkPanel } from "../components/WorkPanel.jsx";
+import { GeneratedOptionControl, GeneratedOptionDisclosure } from "../optionPanels/GeneratedOptionControl.jsx";
+import { GeneratedOptionPanel } from "../optionPanels/GeneratedOptionPanel.jsx";
+import { DOCUMENT_OPTION_REGISTRY } from "../optionPanels/documentSchema.js";
+import { buildOptionContext } from "../optionPanels/predicates.js";
 import {
   DEFAULT_INTERLEAVE_IMAGE_GUIDANCE,
   DEFAULT_INTERLEAVE_RESOLUTION,
@@ -196,7 +199,6 @@ export function DocumentStudio() {
   const [maxImages, setMaxImages] = useState(saved.maxImages ?? MAX_IMAGES_DEFAULT);
   const [resolution, setResolution] = useState(saved.resolution ?? DEFAULT_INTERLEAVE_RESOLUTION);
   const [systemMessage, setSystemMessage] = useState(saved.systemMessage ?? DEFAULT_INTERLEAVE_SYSTEM_MESSAGE);
-  const [advancedOpen, setAdvancedOpen] = useState(false);
   const [pickerFrameId, setPickerFrameId] = useState(null);
   const [dragIndex, setDragIndex] = useState(null);
   const [dragOverIndex, setDragOverIndex] = useState(null);
@@ -248,6 +250,10 @@ export function DocumentStudio() {
 
   const referencedFrameCount = storyboardFrames.filter((frame) => frame.assetId).length;
   const pickerFrame = storyboardFrames.find((frame) => frame.id === pickerFrameId) ?? null;
+  const optionContext = useMemo(
+    () => buildOptionContext({ operation: "interleave", model: selectedModel ?? { type: "image", capabilities: ["interleave"] } }),
+    [selectedModel],
+  );
 
   function applyQuickStart(entry) {
     setQuickStart(entry.id);
@@ -560,15 +566,21 @@ export function DocumentStudio() {
               </span>
               <span className="doc-refguidance-value">{referenceGuidance.toFixed(1)}</span>
             </div>
-            <input
-              aria-label="Reference guidance"
-              className="doc-refguidance-slider"
-              max={INTERLEAVE_IMAGE_GUIDANCE_MAX}
-              min={INTERLEAVE_IMAGE_GUIDANCE_MIN}
-              onChange={(event) => setReferenceGuidance(Number(event.target.value))}
-              step={INTERLEAVE_IMAGE_GUIDANCE_STEP}
-              type="range"
-              value={referenceGuidance}
+            <GeneratedOptionControl
+              binding={{
+                ariaLabel: "Reference guidance",
+                className: "doc-refguidance-control",
+                inputClassName: "doc-refguidance-slider",
+                labelNode: "",
+                max: INTERLEAVE_IMAGE_GUIDANCE_MAX,
+                min: INTERLEAVE_IMAGE_GUIDANCE_MIN,
+                onChange: setReferenceGuidance,
+                parse: Number,
+                step: INTERLEAVE_IMAGE_GUIDANCE_STEP,
+                value: referenceGuidance,
+              }}
+              ctx={optionContext}
+              spec={DOCUMENT_OPTION_REGISTRY.require("advanced.imageGuidanceScale")}
             />
             <div className="doc-refguidance-ends">
               <span>Follow the prompt</span>
@@ -584,83 +596,123 @@ export function DocumentStudio() {
 
         {/* Settings strip — Model / Size / Max images (GPU lives in Advanced now). */}
         <div className="settings-bar">
-          <div className="settings-bar-row">
-            <label className="settings-field settings-field-model">
-              Model
-              <StudioUpdateBadge item={selectedModel} />
-              <select onChange={(event) => setModel(event.target.value)} value={model}>
-                {interleaveModels.map((item) => (
-                  <option key={item.id} value={item.id}>
-                    {updateOptionLabel(item)}
-                  </option>
-                ))}
-              </select>
-              <StudioUpdateNotice item={selectedModel} onUpdate={createModelDownloadJob} />
-            </label>
-            <label className="settings-field settings-field-aspect">
-              Size
-              <select onChange={(event) => setResolution(event.target.value)} value={resolution}>
-                {INTERLEAVE_RESOLUTION_OPTIONS.map((option) => (
-                  <option key={option} value={option}>
-                    {formatResolutionLabel(option)}
-                  </option>
-                ))}
-              </select>
-            </label>
-            <label className="settings-field settings-field-count">
-              Max images
-              <input
-                max={MAX_IMAGES_LIMIT}
-                min={1}
-                onChange={(event) => setMaxImages(event.target.value)}
-                type="number"
-                value={maxImages}
-              />
-            </label>
-          </div>
+          <GeneratedOptionPanel
+            className="settings-bar-row"
+            context={optionContext}
+            items={[
+              {
+                id: "interleave.model",
+                skipPredicate: true,
+                binding: {
+                  className: "settings-field settings-field-model",
+                  labelNode: (
+                    <>
+                      Model
+                      <StudioUpdateBadge item={selectedModel} />
+                    </>
+                  ),
+                  onChange: setModel,
+                  options: interleaveModels.map((item) => ({
+                    value: item.id,
+                    label: updateOptionLabel(item),
+                  })),
+                  value: model,
+                  hint: <StudioUpdateNotice item={selectedModel} onUpdate={createModelDownloadJob} />,
+                },
+              },
+              {
+                key: "size",
+                render: () => (
+                  <label className="settings-field settings-field-aspect">
+                    Size
+                    <select onChange={(event) => setResolution(event.target.value)} value={resolution}>
+                      {INTERLEAVE_RESOLUTION_OPTIONS.map((option) => (
+                        <option key={option} value={option}>
+                          {formatResolutionLabel(option)}
+                        </option>
+                      ))}
+                    </select>
+                  </label>
+                ),
+              },
+              {
+                id: "interleave.maxImages",
+                skipPredicate: true,
+                binding: {
+                  className: "settings-field settings-field-count",
+                  max: MAX_IMAGES_LIMIT,
+                  min: 1,
+                  onChange: setMaxImages,
+                  value: maxImages,
+                },
+              },
+            ]}
+            registry={DOCUMENT_OPTION_REGISTRY}
+          />
         </div>
 
-        {/* Advanced — GPU + system prompt, collapsed by default. */}
-        <AdvancedSection
-          hint="GPU · system prompt"
-          onToggle={() => setAdvancedOpen((value) => !value)}
-          open={advancedOpen}
+        {/* Advanced — GPU + system prompt, collapsed by default (OPT-5). */}
+        <GeneratedOptionDisclosure
+          className="advanced-section"
+          summary={
+            <>
+              <span className="eyebrow advanced-section-label">Advanced</span>
+              <span className="advanced-section-hint">GPU · system prompt</span>
+            </>
+          }
+          summaryClassName="advanced-section-head"
         >
-          <div className="advanced-panel">
-            {gpuOptions?.length ? (
-              <label className="doc-advanced-gpu">
-                GPU
-                <select onChange={(event) => setRequestedGpu?.(event.target.value)} value={requestedGpu}>
-                  {gpuOptions.map((option) => (
-                    <option key={option} value={option}>
-                      {option === "auto" ? "Auto" : option}
-                    </option>
-                  ))}
-                </select>
-              </label>
-            ) : null}
-            <label className="field document-system-prompt">
-              <span>System prompt</span>
-              <small>
-                Steers the model's think / no-think composition. Prefilled with the default — edit to change behavior.
-              </small>
-              <textarea
-                onChange={(event) => setSystemMessage(event.target.value)}
-                rows={6}
-                value={systemMessage}
-              />
-              {systemMessage !== DEFAULT_INTERLEAVE_SYSTEM_MESSAGE ? (
-                <button
-                  className="secondary-action"
-                  onClick={() => setSystemMessage(DEFAULT_INTERLEAVE_SYSTEM_MESSAGE)}
-                  type="button"
-                >
-                  Reset to default
-                </button>
-              ) : null}
-            </label>
+          <div className="advanced-section-body">
+            <GeneratedOptionPanel
+              className="advanced-panel"
+              context={optionContext}
+              items={[
+                {
+                  id: "interleave.requestedGpu",
+                  skipPredicate: true,
+                  visible: Boolean(gpuOptions?.length),
+                  binding: {
+                    className: "doc-advanced-gpu",
+                    onChange: (value) => setRequestedGpu?.(value),
+                    options: (gpuOptions ?? []).map((option) => ({
+                      value: option,
+                      label: option === "auto" ? "Auto" : option,
+                    })),
+                    value: requestedGpu,
+                  },
+                },
+                {
+                  id: "advanced.systemMessage",
+                  skipPredicate: true,
+                  binding: {
+                    className: "field document-system-prompt",
+                    inputProps: { rows: 6 },
+                    labelNode: (
+                      <>
+                        <span>System prompt</span>
+                        <small>
+                          Steers the model&apos;s think / no-think composition. Prefilled with the default — edit to change behavior.
+                        </small>
+                      </>
+                    ),
+                    onChange: setSystemMessage,
+                    value: systemMessage,
+                    hint: systemMessage !== DEFAULT_INTERLEAVE_SYSTEM_MESSAGE ? (
+                      <button
+                        className="secondary-action"
+                        onClick={() => setSystemMessage(DEFAULT_INTERLEAVE_SYSTEM_MESSAGE)}
+                        type="button"
+                      >
+                        Reset to default
+                      </button>
+                    ) : null,
+                  },
+                },
+              ]}
+              registry={DOCUMENT_OPTION_REGISTRY}
+            />
           </div>
-        </AdvancedSection>
+        </GeneratedOptionDisclosure>
 
         {portableRefusal ? <p role="alert">{portableRefusal.detail}</p> : null}
         {portableFeedbackStatus(portableFeedback) ? <p role="status">{portableFeedbackStatus(portableFeedback)}</p> : null}

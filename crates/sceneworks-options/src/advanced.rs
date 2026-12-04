@@ -260,7 +260,11 @@ pub(crate) const SPECS: &[OptionSpec] = &[
         .ui_group("sampling")
         .compat("Empty/default use native method; CFG is the studio default."),
     opt!("numInferenceSteps", Integer, Literal("50"), INTERLEAVE, WhatToMake, "InterleaveParams.steps")
-        .limits(&["clamp 1..=100"]).compat("Interleave accepts numeric strings; image completion also records its measured step count under this name."),
+        .limits(&["clamp 1..=100"])
+        .ui("Steps", "number")
+        .ui_group("document")
+        .ui_bounds(Some("1"), Some("100"), Some("1"))
+        .compat("Interleave accepts numeric strings; image completion also records its measured step count under this name."),
     opt!("enhancePrompt", Bool, Literal("false"), ENHANCER, WhatToMake, "GenerationRequest.enhance_prompt")
         .ui("Enhance prompt", "checkbox")
         .ui_group("model"),
@@ -328,11 +332,29 @@ pub(crate) const SPECS: &[OptionSpec] = &[
     opt!("openPoseScale", Number, Literal("0.7"), POSE, WhatToMake, "OpenPose conditioning strength").limits(&["clamp 0..=2"]).compat(NUMBER_INPUT),
     opt!("angleSet", Bool, Literal("false"), ModelField("ui.viewAngles"), WhatToMake, "character turnaround batch").compat(LEGACY_FLAG),
     opt!("keypointCollectionId", Text, Inherit("active angle collection"), ModelField("ui.viewAngles"), WhatToMake, "Key Point Library selection"),
-    opt!("systemMessage", Text, Provider("INTERLEAVE_SYSTEM_MESSAGE"), INTERLEAVE, WhatToMake, "InterleaveParams.system_message"),
-    opt!("imageGuidanceScale", Number, Provider("mode-specific image conditioning default"), Any(&[INTERLEAVE, Family("sensenova-u1"), Family("qwen-image")]), WhatToMake, "InterleaveParams.img_cfg_scale / reference conditioning image CFG").compat(NUMBER_INPUT),
-    opt!("maxImages", Integer, Literal("6"), INTERLEAVE, WhatToMake, "InterleaveParams.max_images").limits(&["clamp 1..=10"]).compat(NUMBER_INPUT),
-    opt!("maxNewTokens", Integer, Literal("2048"), INTERLEAVE, WhatToMake, "InterleaveParams.max_new_tokens").limits(&["clamp 64..=8192"]).compat(NUMBER_INPUT),
-    opt!("thinkMode", Bool, Literal("false"), INTERLEAVE, WhatToMake, "InterleaveParams.think_mode"),
+    opt!("systemMessage", Text, Provider("INTERLEAVE_SYSTEM_MESSAGE"), INTERLEAVE, WhatToMake, "InterleaveParams.system_message")
+        .ui("System prompt", "textarea")
+        .ui_group("document"),
+    opt!("imageGuidanceScale", Number, Provider("mode-specific image conditioning default"), Any(&[INTERLEAVE, Family("sensenova-u1"), Family("qwen-image")]), WhatToMake, "InterleaveParams.img_cfg_scale / reference conditioning image CFG")
+        .ui("Reference guidance", "range")
+        .ui_group("document")
+        .ui_bounds(Some("0.5"), Some("2.5"), Some("0.1"))
+        .compat(NUMBER_INPUT),
+    opt!("maxImages", Integer, Literal("6"), INTERLEAVE, WhatToMake, "InterleaveParams.max_images")
+        .limits(&["clamp 1..=10"])
+        .ui("Max images", "number")
+        .ui_group("document")
+        .ui_bounds(Some("1"), Some("10"), Some("1"))
+        .compat(NUMBER_INPUT),
+    opt!("maxNewTokens", Integer, Literal("2048"), INTERLEAVE, WhatToMake, "InterleaveParams.max_new_tokens")
+        .limits(&["clamp 64..=8192"])
+        .ui("Max new tokens", "number")
+        .ui_group("document")
+        .ui_bounds(Some("64"), Some("8192"), Some("1"))
+        .compat(NUMBER_INPUT),
+    opt!("thinkMode", Bool, Literal("false"), INTERLEAVE, WhatToMake, "InterleaveParams.think_mode")
+        .ui("Think mode", "checkbox")
+        .ui_group("document"),
     opt!("phases", List("steps, guidance, ordered LoRA indices/weights"), Absent, PHASES, WhatToMake, "multi-phase denoise plan")
         .limits(&["image_request phase plan"])
         .effects(&[effect("enabled", "override with phase step sum", "advanced.steps"), effect("enabled", "override with per-phase guidance", "advanced.guidanceScale"), effect("enabled", "exclude", "advanced.usePid"), effect("enabled", "exclude", "image.hiresFix"), effect("enabled", "exclude", "image.sourceAssetId"), effect("enabled", "exclude", "image.referenceAssetIds"), effect("enabled", "exclude", "advanced.poses")])
@@ -403,27 +425,79 @@ pub(crate) const SPECS: &[OptionSpec] = &[
     opt!("promptBatch", Strings, Absent, IMAGE, WhatToMake, "ordered native prompt batch").limits(&["image.maxPromptBatchImages"]).ui("Prompt batch", "promptBatch"),
     // LTX-2.3's checkpoint table and LTX-2.5's backend-specific native routes are different declarations.
     opt!("motion", Text, Literal("\"slow push-in\""), VIDEO, WhatToMake, "motion preset in video recipe"),
-    opt!("ltxPipeline", Text, Literal("\"auto\""), ModelField("resources.distilledCheckpoint"), WhatToMake, "legacy LTX pipeline selection"),
-    opt!("distilledVariant", Text, Literal("\"1.1\""), ModelField("resources.distilledCheckpoint"), WhatToMake, "legacy LTX distilled checkpoint"),
-    opt!("precision", Text, Literal("\"fp8\""), ModelField("resources.distilledCheckpoint"), MachineBudget, "legacy LTX weight precision"),
-    opt!("quantization", Text, Literal("\"auto\""), VIDEO, MachineBudget, "video weight quantization"),
-    opt!("transformerVariant", OneOf("distilled | dev"), Literal("\"distilled\""), LTX25, WhatToMake, "Ltx25TransformerVariant").effects(&[effect("dev", "require", "advanced.useDistillLora")]),
-    opt!("vaeDecoder", OneOf("conv | diffusion"), Literal("\"conv\""), LTX25, WhatToMake, "Ltx25GenerationOptions.use_diffusion_decoder"),
-    opt!("autoDuration", Bool, Literal("false"), LTX25, WhatToMake, "Ltx25GenerationOptions.auto_duration").effects(&[effect("enabled", "require", "advanced.autoDurationMinSeconds"),effect("enabled", "require", "advanced.autoDurationMaxSeconds")]),
-    opt!("autoDurationMinSeconds", Number, Absent, LTX25, WhatToMake, "VideoAutoDurationRange.min_seconds").limits(&["positive finite, <= autoDurationMaxSeconds"]),
-    opt!("autoDurationMaxSeconds", Number, Absent, LTX25, WhatToMake, "VideoAutoDurationRange.max_seconds").limits(&["positive finite, >= autoDurationMinSeconds"]),
-    opt!("temporalUpsampleRounds", Integer, Literal("0"), LTX25, WhatToMake, "Ltx25GenerationOptions.temporal_upsample_rounds").limits(&["0..=LTX25_MAX_TEMPORAL_UPSAMPLE_ROUNDS"]),
+    opt!("ltxPipeline", Text, Literal("\"auto\""), ModelField("resources.distilledCheckpoint"), WhatToMake, "legacy LTX pipeline selection")
+        .ui("LTX pipeline", "select")
+        .ui_group("sampling"),
+    opt!("distilledVariant", Text, Literal("\"1.1\""), ModelField("resources.distilledCheckpoint"), WhatToMake, "legacy LTX distilled checkpoint")
+        .ui("Distilled variant", "select")
+        .ui_group("sampling"),
+    opt!("precision", Text, Literal("\"fp8\""), ModelField("resources.distilledCheckpoint"), MachineBudget, "legacy LTX weight precision")
+        .ui("Precision", "select")
+        .ui_group("sampling"),
+    opt!("quantization", Text, Literal("\"auto\""), VIDEO, MachineBudget, "video weight quantization")
+        .ui("Quantization", "select")
+        .ui_group("model"),
+    opt!("transformerVariant", OneOf("distilled | dev"), Literal("\"distilled\""), LTX25, WhatToMake, "Ltx25TransformerVariant")
+        .effects(&[effect("dev", "require", "advanced.useDistillLora")])
+        .ui("Transformer", "select")
+        .ui_group("sampling"),
+    opt!("vaeDecoder", OneOf("conv | diffusion"), Literal("\"conv\""), LTX25, WhatToMake, "Ltx25GenerationOptions.use_diffusion_decoder")
+        .ui("VAE decoder", "select")
+        .ui_group("sampling"),
+    opt!("autoDuration", Bool, Literal("false"), LTX25, WhatToMake, "Ltx25GenerationOptions.auto_duration")
+        .effects(&[effect("enabled", "require", "advanced.autoDurationMinSeconds"),effect("enabled", "require", "advanced.autoDurationMaxSeconds")])
+        .ui("Choose duration from the prompt", "checkbox")
+        .ui_group("sampling"),
+    opt!("autoDurationMinSeconds", Number, Absent, LTX25, WhatToMake, "VideoAutoDurationRange.min_seconds")
+        .limits(&["positive finite, <= autoDurationMaxSeconds"])
+        .ui("Auto duration minimum (seconds)", "number")
+        .ui_group("sampling")
+        .ui_bounds(Some("4"), Some("15"), Some("1")),
+    opt!("autoDurationMaxSeconds", Number, Absent, LTX25, WhatToMake, "VideoAutoDurationRange.max_seconds")
+        .limits(&["positive finite, >= autoDurationMinSeconds"])
+        .ui("Auto duration maximum (seconds)", "number")
+        .ui_group("sampling")
+        .ui_bounds(Some("4"), Some("15"), Some("1")),
+    opt!("temporalUpsampleRounds", Integer, Literal("0"), LTX25, WhatToMake, "Ltx25GenerationOptions.temporal_upsample_rounds")
+        .limits(&["0..=LTX25_MAX_TEMPORAL_UPSAMPLE_ROUNDS"])
+        .ui("Temporal upsampling", "select")
+        .ui_group("sampling"),
     opt!("useDistillLora", Bool, Literal("true"), LTX, WhatToMake, "LTX distillation adapter"),
     opt!("distillStage1Strength", Number, Model("mlx.autoDistillLora.stage1Strength"), LTX, WhatToMake, "LTX distillation first-pass scale").limits(&["ltx25 dev fixes pass scales"]).compat(NUMBER_INPUT),
     opt!("distillStage2Strength", Number, Model("mlx.autoDistillLora.stage2Strength"), LTX, WhatToMake, "LTX distillation second-pass scale").limits(&["ltx25 dev fixes pass scales"]).compat(NUMBER_INPUT),
     opt!("useUncensoredEnhancer", Bool, Literal("false"), LTX, WhatToMake, "legacy LTX Gemma enhancer selection").effects(&[effect("true", "require", "advanced.enhancePrompt")]),
     opt!("noAudio", Bool, Literal("false"), LTX, WhatToMake, "VideoGenInput.video_mode=no_audio"),
-    opt!("lightning", Bool, Model("video.supportsLightning"), ModelField("video.supportsLightning"), WhatToMake, "Wan Lightning 4-step recipe").effects(&[effect("enabled","override","advanced.steps"),effect("enabled","override","advanced.guidanceScale")]),
-    opt!("videoCfgGuidanceScale", Number, Absent, LTX, WhatToMake, "legacy LTX adapter settings: video CFG"),
-    opt!("videoStgGuidanceScale", Number, Absent, LTX, WhatToMake, "legacy LTX adapter settings: video STG"),
-    opt!("videoRescaleScale", Number, Absent, LTX, WhatToMake, "legacy LTX adapter settings: video guidance rescale"),
-    opt!("videoConditioningStrength", Number, Literal("1"), CLIP, WhatToMake, "source VideoClip conditioning strength").compat(NUMBER_INPUT),
-    opt!("bridgeRightVideoConditioningStrength", Number, Literal("1"), Capability("video_bridge"), WhatToMake, "right VideoClip conditioning strength").compat(NUMBER_INPUT),
+    opt!("lightning", Bool, Model("video.supportsLightning"), ModelField("video.supportsLightning"), WhatToMake, "Wan Lightning 4-step recipe")
+        .effects(&[effect("enabled","override","advanced.steps"),effect("enabled","override","advanced.guidanceScale")])
+        .ui("Lightning (fast 4-step)", "checkbox")
+        .ui_group("sampling"),
+    opt!("videoCfgGuidanceScale", Number, Absent, LTX, WhatToMake, "legacy LTX adapter settings: video CFG")
+        .ui("Video CFG", "number")
+        .ui_group("sampling")
+        .ui_bounds(Some("0"), Some("30"), Some("0.1"))
+        .ui_placeholder("4.0"),
+    opt!("videoStgGuidanceScale", Number, Absent, LTX, WhatToMake, "legacy LTX adapter settings: video STG")
+        .ui("Video STG", "number")
+        .ui_group("sampling")
+        .ui_bounds(Some("0"), None, Some("0.1"))
+        .ui_placeholder("0.0"),
+    opt!("videoRescaleScale", Number, Absent, LTX, WhatToMake, "legacy LTX adapter settings: video guidance rescale")
+        .ui("Video rescale", "number")
+        .ui_group("sampling")
+        .ui_bounds(Some("0"), Some("2"), Some("0.05"))
+        .ui_placeholder("0.7"),
+    opt!("videoConditioningStrength", Number, Literal("1"), CLIP, WhatToMake, "source VideoClip conditioning strength")
+        .ui("Clip strength", "number")
+        .ui_group("sampling")
+        .ui_bounds(Some("0"), Some("1"), Some("0.05"))
+        .ui_placeholder("1.0")
+        .compat(NUMBER_INPUT),
+    opt!("bridgeRightVideoConditioningStrength", Number, Literal("1"), Capability("video_bridge"), WhatToMake, "right VideoClip conditioning strength")
+        .ui("Right clip strength", "number")
+        .ui_group("sampling")
+        .ui_bounds(Some("0"), Some("1"), Some("0.05"))
+        .ui_placeholder("1.0")
+        .compat(NUMBER_INPUT),
     opt!("imageConditioningStrength", Number, Literal("1"), LTX, WhatToMake, "first reference frame conditioning strength").compat(NUMBER_INPUT),
     opt!("lastFrameConditioningStrength", Number, Literal("1"), LTX, WhatToMake, "last reference frame conditioning strength").compat(NUMBER_INPUT),
     opt!("imageFrameIndex", Integer, Literal("0"), LTX, WhatToMake, "keyframe conditioning frame_idx").compat(NUMBER_INPUT),
@@ -431,7 +505,10 @@ pub(crate) const SPECS: &[OptionSpec] = &[
     opt!("conditioningScale", Number, Literal("1"), VIDEO, WhatToMake, "video control scale").compat(NUMBER_INPUT),
     opt!("motionAnchorFrames", Integer, Provider("one third of output frames divided between boundaries"), CLIP, WhatToMake, "VACE retained boundary frames").limits(&["extend_anchor_frames: reserve five generated frames"]).compat(NUMBER_INPUT),
     opt!("trimOverlap", Bool, Literal("true"), All(&[H3, Capability("extend_clip")]), WhatToMake, "GuideClip.trim_overlap").limits(&["h3_composition::minimax_h3_continuation"]),
-    opt!("veda", Object("H3VedaSettings"), Absent, H3, WhatToMake, "GenerationRequest.h3_veda").limits(&["h3_veda::requested_h3_veda"]).ui("Veda sparse attention", "h3Veda"),
+    opt!("veda", Object("H3VedaSettings"), Absent, H3, WhatToMake, "GenerationRequest.h3_veda")
+        .limits(&["h3_veda::requested_h3_veda"])
+        .ui("Veda sparse attention", "h3Veda")
+        .ui_group("sampling"),
     opt!("referenceImageShortEdge", Integer, Literal("2048"), H3, WhatToMake, "reference-image encoding short edge").limits(&["REFERENCE_IMAGE_SHORT_EDGE_MIN..=REFERENCE_IMAGE_SHORT_EDGE_MAX"]),
     opt!("referenceImageResizeMode", OneOf("match | max | diffusers"), Literal("\"match\""), H3, WhatToMake, "ReferenceImageResizeMode")
         .compat("New omission resolves to match; a historical attempt without a recorded mode replays as diffusers."),

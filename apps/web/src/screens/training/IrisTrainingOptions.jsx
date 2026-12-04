@@ -1,7 +1,10 @@
 import React from "react";
 
-import { invalidProps } from "../../validation/Validation.jsx";
 import { irisOptionInPlay, irisRunLabel, irisRunOutcome } from "../../training/irisOptions.js";
+import { GeneratedOptionControl, GeneratedOptionDisclosure } from "../../optionPanels/GeneratedOptionControl.jsx";
+import { TRAINING_OPTION_REGISTRY } from "../../optionPanels/trainingSchema.js";
+import { buildOptionContext } from "../../optionPanels/predicates.js";
+import { TRAINING_CUSTOM_RENDERERS } from "./trainingOptionRenderers.jsx";
 
 // Iris-3B training options (sc-25685 / sc-25686). Rendered inside the Configure panel's Advanced
 // disclosure only for the `iris_train` kernel, as its own collapsed disclosure (busy page →
@@ -54,64 +57,90 @@ export function IrisTrainingOptions({
   const isFull = String(configDraft.networkType ?? "").trim().toLowerCase() === "full";
   const emaOff = iris.ema_enabled === false;
   const resuming = Boolean(String(configDraft.resumeFromJobId ?? "").trim());
+  const optionContext = buildOptionContext({ target: { kernel: "iris_train" } });
+
+  const irisSpec = (key) => TRAINING_OPTION_REGISTRY.require(`training.advanced.iris.${key}`);
 
   const numberField = (key, label, { step = "any", min, max, placeholder, title } = {}) => (
-    <label key={key} title={title}>
-      {label}
-      <input
-        max={max}
-        min={min}
-        onChange={(event) => setIris(key, event.target.value)}
-        placeholder={placeholder}
-        step={step}
-        type="number"
-        value={iris[key] ?? ""}
-        {...invalidProps(configValidity, `iris.${key}`)}
-      />
-    </label>
+    <GeneratedOptionControl
+      binding={{
+        label,
+        max,
+        min,
+        onChange: (value) => setIris(key, value),
+        placeholder,
+        renderer: "number",
+        step,
+        tooltip: title,
+        validationField: `iris.${key}`,
+        value: iris[key] ?? "",
+      }}
+      ctx={optionContext}
+      key={key}
+      spec={irisSpec(key)}
+      validationSummary={configValidity}
+    />
   );
-  const selectField = (key, label, values, { defaultLabel, title, disabledValue } = {}) => {
-    const current = iris[key] ?? "";
-    return (
-      <label key={key} title={title}>
-        {label}
-        <select
-          onChange={(event) => setIris(key, event.target.value)}
-          value={current}
-          {...invalidProps(configValidity, `iris.${key}`)}
-        >
-          {defaultLabel ? <option value="">{defaultLabel}</option> : null}
-          {values.map((value) => (
-            <option disabled={disabledValue?.(value)} key={value} value={value}>
-              {choiceLabel(value)}
-            </option>
-          ))}
-        </select>
-      </label>
-    );
-  };
+
+  const selectField = (key, label, values, { defaultLabel, title, disabledValue } = {}) => (
+    <GeneratedOptionControl
+      binding={{
+        label,
+        leadingOptions: defaultLabel ? <option value="">{defaultLabel}</option> : null,
+        onChange: (value) => setIris(key, value),
+        options: values.map((value) => ({
+          disabled: Boolean(disabledValue?.(value)),
+          label: choiceLabel(value),
+          value,
+        })),
+        renderer: "select",
+        tooltip: title,
+        validationField: `iris.${key}`,
+        value: iris[key] ?? "",
+      }}
+      ctx={optionContext}
+      key={key}
+      spec={irisSpec(key)}
+      validationSummary={configValidity}
+    />
+  );
+
   const triStateField = (key, label) => (
-    <label key={key}>
-      {label}
-      <select
-        onChange={(event) => setIris(key, event.target.value === "" ? "" : event.target.value === "true")}
-        value={typeof iris[key] === "boolean" ? String(iris[key]) : ""}
-      >
-        <option value="">Trainer default</option>
-        <option value="true">On</option>
-        <option value="false">Off</option>
-      </select>
-    </label>
+    <GeneratedOptionControl
+      binding={{
+        label,
+        onChange: (value) => setIris(key, value === "" ? "" : value === "true"),
+        options: [
+          { value: "", label: "Trainer default" },
+          { value: "true", label: "On" },
+          { value: "false", label: "Off" },
+        ],
+        renderer: "select",
+        validationField: `iris.${key}`,
+        value: typeof iris[key] === "boolean" ? String(iris[key]) : "",
+      }}
+      ctx={optionContext}
+      key={key}
+      spec={irisSpec(key)}
+      validationSummary={configValidity}
+    />
   );
+
   const checkboxField = (key, label) => (
-    <label className="training-checkbox-field" key={key}>
-      <input
-        checked={iris[key] === true}
-        onChange={(event) => setIris(key, event.target.checked)}
-        type="checkbox"
-      />
-      {label}
-    </label>
+    <GeneratedOptionControl
+      binding={{
+        className: "training-checkbox-field",
+        label,
+        onChange: (checked) => setIris(key, checked),
+        renderer: "checkbox",
+        validationField: `iris.${key}`,
+        value: iris[key] === true,
+      }}
+      ctx={optionContext}
+      key={key}
+      spec={irisSpec(key)}
+      validationSummary={configValidity}
+    />
   );
 
   const captionFields = Array.isArray(iris.caption_fields) ? iris.caption_fields : [];
@@ -133,9 +162,11 @@ export function IrisTrainingOptions({
   const runWarnings = (job) => (Array.isArray(job?.result?.warnings) ? job.result.warnings : []);
 
   return (
-    <details className="training-iris-options" aria-label="Iris training options">
-      <summary>Iris training options</summary>
-
+    <GeneratedOptionDisclosure
+      ariaLabel="Iris training options"
+      className="training-iris-options"
+      summary="Iris training options"
+    >
       <div className="training-advanced-grid">
         {inPlay("init")
           ? selectField("init", "Initialization", ["weights", "random"], {
@@ -201,13 +232,18 @@ export function IrisTrainingOptions({
           disabledValue: emaChoiceBlocked,
           title: "Trainer default: EMA for a full run with EMA on, raw for adapters.",
         })}
-        <label>
-          Preview negative prompt
-          <input
-            onChange={(event) => setIris("preview_negative_prompt", event.target.value)}
-            value={iris.preview_negative_prompt ?? ""}
-          />
-        </label>
+        <GeneratedOptionControl
+          binding={{
+            label: "Preview negative prompt",
+            onChange: (value) => setIris("preview_negative_prompt", value),
+            renderer: "text",
+            validationField: "iris.preview_negative_prompt",
+            value: iris.preview_negative_prompt ?? "",
+          }}
+          ctx={optionContext}
+          spec={irisSpec("preview_negative_prompt")}
+          validationSummary={configValidity}
+        />
       </div>
       <div className="training-advanced-toggles">
         {checkboxField("upstream_validation_prompts", "Use Iris' seven built-in validation prompts")}
@@ -220,15 +256,20 @@ export function IrisTrainingOptions({
           step: "1",
           title: "0 keeps every checkpoint. A full-model checkpoint is ~48 GB.",
         })}
-        <label title="Optimizer steps (not micro-steps) whose checkpoints are always kept, comma-separated.">
-          Milestone optimizer steps
-          <input
-            onChange={(event) => setIris("milestone_steps", event.target.value)}
-            placeholder="e.g. 1000, 5000"
-            value={iris.milestone_steps ?? ""}
-            {...invalidProps(configValidity, "iris.milestone_steps")}
-          />
-        </label>
+        <GeneratedOptionControl
+          binding={{
+            label: "Milestone optimizer steps",
+            onChange: (value) => setIris("milestone_steps", value),
+            placeholder: "e.g. 1000, 5000",
+            renderer: "text",
+            tooltip: "Optimizer steps (not micro-steps) whose checkpoints are always kept, comma-separated.",
+            validationField: "iris.milestone_steps",
+            value: iris.milestone_steps ?? "",
+          }}
+          ctx={optionContext}
+          spec={irisSpec("milestone_steps")}
+          validationSummary={configValidity}
+        />
         {selectField("export_weights", "Export weights", ["raw", "ema"], {
           defaultLabel: "Trainer default",
           disabledValue: emaChoiceBlocked,
@@ -238,30 +279,22 @@ export function IrisTrainingOptions({
 
       <p className="training-field-hint"><strong>Optimizer</strong></p>
       <div className="training-advanced-grid">
-        <label>
-          Beta 1
-          <input
-            max="1"
-            min="0"
-            onChange={(event) => setIris("betas", [event.target.value, (iris.betas ?? ["", ""])[1]])}
-            step="0.01"
-            type="number"
-            value={(iris.betas ?? ["", ""])[0]}
-            {...invalidProps(configValidity, "iris.betas")}
-          />
-        </label>
-        <label>
-          Beta 2
-          <input
-            max="1"
-            min="0"
-            onChange={(event) => setIris("betas", [(iris.betas ?? ["", ""])[0], event.target.value])}
-            step="0.001"
-            type="number"
-            value={(iris.betas ?? ["", ""])[1]}
-            {...invalidProps(configValidity, "iris.betas")}
-          />
-        </label>
+        <GeneratedOptionControl
+          binding={{
+            entries: [
+              { key: "beta-1", label: "Beta 1", min: "0", max: "1", step: "0.01" },
+              { key: "beta-2", label: "Beta 2", min: "0", max: "1", step: "0.001" },
+            ],
+            onChange: (next) => setIris("betas", next),
+            renderer: "numberPair",
+            validationField: "iris.betas",
+            value: iris.betas ?? ["", ""],
+          }}
+          ctx={optionContext}
+          customRenderers={TRAINING_CUSTOM_RENDERERS}
+          spec={irisSpec("betas")}
+          validationSummary={configValidity}
+        />
         {inPlay("muon_momentum") ? numberField("muon_momentum", "Muon momentum", { min: 0, max: 1, step: "0.01", placeholder: "Trainer default" }) : null}
         {inPlay("muon_nesterov") ? triStateField("muon_nesterov", "Muon Nesterov") : null}
         {inPlay("muon_adjust_lr")
@@ -273,9 +306,8 @@ export function IrisTrainingOptions({
         {inPlay("base_batch_size") ? numberField("base_batch_size", "Base batch size", { min: 1, step: "1" }) : null}
       </div>
 
-      <details className="training-iris-subsection">
-        <summary>Flow objective (advanced)</summary>
-        <p className="training-field-hint">Empty fields use the backbone's own config.</p>
+      <GeneratedOptionDisclosure className="training-iris-subsection" summary="Flow objective (advanced)">
+        <p className="training-field-hint">Empty fields use the backbone&apos;s own config.</p>
         <div className="training-advanced-grid">
           {selectField("prediction", "Prediction target", ["v", "x"], { defaultLabel: "Backbone default" })}
           {numberField("flow_shift", "Flow shift", { min: 0, step: "0.1", placeholder: "Backbone default" })}
@@ -285,43 +317,43 @@ export function IrisTrainingOptions({
           {inPlay("logit_std") ? numberField("logit_std", "Logit-normal std", { step: "0.1", placeholder: "Backbone default" }) : null}
           {numberField("x_pred_sigma_min", "x-prediction sigma floor", { step: "0.01", placeholder: "Backbone default" })}
         </div>
-      </details>
+      </GeneratedOptionDisclosure>
 
-      <details className="training-iris-subsection">
-        <summary>Resume / continue</summary>
+      <GeneratedOptionDisclosure className="training-iris-subsection" summary="Resume / continue">
         <div className="training-advanced-grid">
-          <label title="Continue a previous Iris run from its newest durable checkpoint.">
-            Resume a previous run
-            <select
-              onChange={(event) => updateConfigDraft("resumeFromJobId", event.target.value)}
-              value={configDraft.resumeFromJobId ?? ""}
-            >
-              <option value="">Start a new run</option>
-              {previousRuns.map((job) => (
-                <option key={job.id} value={job.id}>
-                  {irisRunLabel(job)}
-                </option>
-              ))}
-            </select>
-          </label>
+          <GeneratedOptionControl
+            binding={{
+              label: "Resume a previous run",
+              leadingOptions: <option value="">Start a new run</option>,
+              onChange: (value) => updateConfigDraft("resumeFromJobId", value),
+              options: previousRuns.map((job) => ({ value: job.id, label: irisRunLabel(job) })),
+              renderer: "select",
+              tooltip: "Continue a previous Iris run from its newest durable checkpoint.",
+              validationField: "resumeFromJobId",
+              value: configDraft.resumeFromJobId ?? "",
+            }}
+            ctx={optionContext}
+            spec={TRAINING_OPTION_REGISTRY.require("training.advanced.resumeFromJobId")}
+            validationSummary={configValidity}
+          />
           {resuming ? selectField("resume_data_policy", "Data policy", ["exact", "new_phase"], { defaultLabel: "Trainer default" }) : null}
           {isFull ? (
-            <label title="Start this full run from a previous full run's trained weights (fresh optimizer state).">
-              Start from a previous full run's weights
-              <select
-                disabled={resuming || iris.init === "random"}
-                onChange={(event) => updateConfigDraft("loadFromJobId", event.target.value)}
-                value={configDraft.loadFromJobId ?? ""}
-                {...invalidProps(configValidity, "loadFromJobId")}
-              >
-                <option value="">Released weights</option>
-                {fullRuns.map((job) => (
-                  <option key={job.id} value={job.id}>
-                    {irisRunLabel(job)}
-                  </option>
-                ))}
-              </select>
-            </label>
+            <GeneratedOptionControl
+              binding={{
+                disabled: resuming || iris.init === "random",
+                label: "Start from a previous full run's weights",
+                leadingOptions: <option value="">Released weights</option>,
+                onChange: (value) => updateConfigDraft("loadFromJobId", value),
+                options: fullRuns.map((job) => ({ value: job.id, label: irisRunLabel(job) })),
+                renderer: "select",
+                tooltip: "Start this full run from a previous full run's trained weights (fresh optimizer state).",
+                validationField: "loadFromJobId",
+                value: configDraft.loadFromJobId ?? "",
+              }}
+              ctx={optionContext}
+              spec={TRAINING_OPTION_REGISTRY.require("training.advanced.loadFromJobId")}
+              validationSummary={configValidity}
+            />
           ) : null}
         </div>
         {resuming ? (
@@ -340,7 +372,7 @@ export function IrisTrainingOptions({
             ))}
           </p>
         ))}
-      </details>
-    </details>
+      </GeneratedOptionDisclosure>
+    </GeneratedOptionDisclosure>
   );
 }

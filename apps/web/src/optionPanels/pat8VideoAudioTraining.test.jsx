@@ -146,7 +146,7 @@ describe("PAT-8 pre-SW-7041 baseline preservation for Video, Audio, YuE2, Traini
       await trainMounted.close();
     }
 
-    // Video Studio: invalid Veda sparse attention input blocks submission with ValidationSummary / role=alert
+    // Video Studio: H3 Veda custom renderer toggles fields and emits advanced.veda on submit
     const videoMounted = await mount(catalog, {
       platform: "linux",
       studio: "video",
@@ -166,8 +166,87 @@ describe("PAT-8 pre-SW-7041 baseline preservation for Video, Audio, YuE2, Traini
       expect(vedaToggle).toBeTruthy();
       await click(vedaToggle);
       expect(vedaToggle.checked).toBe(true);
+      const generatedInput = panel?.querySelector('input[name="generated"]');
+      expect(generatedInput).toBeTruthy();
+      await change(generatedInput, "85%");
+      videoMounted.calls.length = 0;
+      await click(submissionButton(videoMounted.container, "video"));
+      expect(videoMounted.calls[0]?.payload?.advanced?.veda?.enabled).toBe(true);
+      expect(videoMounted.calls[0]?.payload?.advanced?.veda?.generated).toBe("85%");
     } finally {
       await videoMounted.close();
+    }
+
+    // Video Studio: restored Veda on a non-H3 model surfaces ValidationSummary refusal and disables submit
+    const vedaRefusalMounted = await mount(catalog, {
+      platform: "linux",
+      studio: "video",
+      model: "wan_2_2",
+      mode: "text_to_video",
+    }, { advancedOpen: false, veda: { enabled: true } });
+    try {
+      const summary = vedaRefusalMounted.container.querySelector('.validation-chips[aria-label="Generate errors"]');
+      expect(summary?.textContent).toContain("Veda requires MiniMax-H3");
+      expect(submissionButton(vedaRefusalMounted.container, "video")?.disabled).toBe(true);
+    } finally {
+      await vedaRefusalMounted.close();
+    }
+
+    // Video Studio: Wan Lightning toggle governs Steps (disables manual Steps input)
+    const wanMounted = await mount(catalog, {
+      platform: "linux",
+      studio: "video",
+      model: "wan_2_2_t2v_14b",
+      mode: "text_to_video",
+    }, { advancedOpen: false });
+    try {
+      const samplingTab = [...wanMounted.container.querySelectorAll('.studio-settings-tabs [role="tab"]')].find(
+        (node) => node.textContent.trim().startsWith("Sampling"),
+      );
+      await click(samplingTab);
+      const panel = wanMounted.container.querySelector('.studio-settings-tabs [role="tabpanel"]:not([hidden])');
+      const lightningBox = [...(panel?.querySelectorAll('input[type="checkbox"]') ?? [])].find((el) =>
+        el.closest("label")?.textContent?.includes("Lightning"),
+      );
+      const stepsInput = [...(panel?.querySelectorAll('input[type="number"]') ?? [])].find((el) =>
+        el.closest("label")?.textContent?.trim().startsWith("Steps"),
+      );
+      expect(lightningBox && stepsInput).toBeTruthy();
+      if (!lightningBox.checked) await click(lightningBox);
+      expect(stepsInput.disabled).toBe(true);
+      await click(lightningBox);
+      expect(stepsInput.disabled).toBe(false);
+    } finally {
+      await wanMounted.close();
+    }
+
+    // Document Studio: collapsed GeneratedOptionDisclosure + omit-when-default systemMessage
+    const docMounted = await mount(catalog, {
+      platform: "linux",
+      studio: "document",
+      model: "sensenova_u1_8b",
+      mode: "interleave",
+    }, { advancedOpen: false });
+    try {
+      const disclosure = docMounted.container.querySelector("details.advanced-section");
+      expect(disclosure).toBeTruthy();
+      expect(disclosure.open).toBe(false);
+
+      const promptBox = docMounted.container.querySelector("textarea");
+      await change(promptBox, "A lighthouse storyboard");
+      await click(submissionButton(docMounted.container, "document"));
+      expect(docMounted.calls[0].payload.advanced.systemMessage).toBeUndefined();
+
+      await click(disclosure.querySelector("summary"));
+      expect(disclosure.open).toBe(true);
+      const systemBox = disclosure.querySelector("textarea");
+      expect(systemBox).toBeTruthy();
+      await change(systemBox, "Custom concise system prompt");
+      docMounted.calls.length = 0;
+      await click(submissionButton(docMounted.container, "document"));
+      expect(docMounted.calls[0].payload.advanced.systemMessage).toBe("Custom concise system prompt");
+    } finally {
+      await docMounted.close();
     }
   });
 });
