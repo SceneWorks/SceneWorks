@@ -1372,6 +1372,23 @@ async fn every_tiered_describer_runs_in_both_image_to_prompt_features() {
                 assert_eq!(status, StatusCode::CREATED, "{body}: {job}");
                 assert_eq!(job["payload"]["model"], describer.repo);
                 assert_eq!(job["payload"]["variant"], *tier);
+                // The worker reads the tier's memory floor from the entry the job carries.
+                let stored = state
+                    .jobs_store
+                    .get_job(job["id"].as_str().expect("job id"))
+                    .expect("job reads");
+                let carried = stored.payload["modelManifestEntries"]
+                    .as_array()
+                    .expect("entries")
+                    .iter()
+                    .find(|entry| entry["id"] == describer.model_id)
+                    .unwrap_or_else(|| panic!("{body} carries {}", describer.model_id));
+                for lane in ["mlx", "candle"] {
+                    assert!(
+                        carried[lane]["minMemoryGbByTier"][*tier].is_number(),
+                        "{body}: {lane}"
+                    );
+                }
                 for (backend, platform) in
                     [("mlx", "macos"), ("candle", "linux"), ("candle", "windows")]
                 {
@@ -1407,16 +1424,35 @@ async fn qwen4_only_describes_images() {
             tier,
         );
     }
-    for task in [None, Some("refine"), Some("film_plan")] {
-        let mut body = json!({
-            "prompt": "a scene", "workflow": "image",
-            "model": QWEN4_35B_A3B_DESCRIBER.repo, "variant": "q4",
-        });
-        if let Some(task) = task {
-            body["task"] = json!(task);
+    for task in [
+        None,
+        Some("refine"),
+        Some("film_plan"),
+        Some("magic_prompt"),
+    ] {
+        // With no tier named, the request was once accepted and ran another model, or failed later.
+        for variant in [Some("q4"), None] {
+            let mut body = json!({
+                "prompt": "a scene", "workflow": "image", "model": QWEN4_35B_A3B_DESCRIBER.repo,
+            });
+            if let Some(task) = task {
+                body["task"] = json!(task);
+            }
+            if let Some(variant) = variant {
+                body["variant"] = json!(variant);
+            }
+            let (status, refused) =
+                request(app.clone(), "POST", "/api/v1/prompts/refine", body).await;
+            assert_eq!(
+                status,
+                StatusCode::BAD_REQUEST,
+                "{task:?} {variant:?}: {refused}"
+            );
+            assert_eq!(
+                refused["detail"], "This prompt task cannot use the Qwen4 35B-A3B describer.",
+                "{task:?} {variant:?}"
+            );
         }
-        let (status, refused) = request(app.clone(), "POST", "/api/v1/prompts/refine", body).await;
-        assert_eq!(status, StatusCode::BAD_REQUEST, "{task:?}: {refused}");
     }
 }
 

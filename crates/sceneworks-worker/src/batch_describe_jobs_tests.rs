@@ -2083,7 +2083,7 @@ fn a_qwen38_tier_that_cannot_fit_is_refused_by_its_lane_floor() {
     assert!(
         error.to_string().ends_with(
             "The q4 tier of the Qwen3.8 27B describer needs 22.0 GB of memory, but this worker \
-             has 21.7 GB for it. Choose a smaller tier."
+             has 21.7 GB for it. It is the smallest tier, so choose another describer."
         ),
         "{error}"
     );
@@ -2319,6 +2319,52 @@ async fn a_cold_refiner_load_evicts_the_generator_and_a_warm_load_skips_the_prob
         steps.lock().unwrap().is_empty(),
         "no probe after a failed eviction"
     );
+}
+
+/// A Qwen4 tier that does not fit is refused with the cached image model still loaded; one that fits
+/// once that model is dropped evicts it. No GPU: the generator is a unit model in a cache, and the
+/// probe reports what the card holding it would report.
+#[tokio::test]
+async fn a_refused_qwen4_job_leaves_the_cached_generator_loaded() {
+    use crate::cache_thread::{CacheAccess, CacheThread};
+    let qwen4 = &QWEN4_35B_A3B_DESCRIBER;
+    assert!(qwen4.refused_before_unloading && !QWEN38_27B_DESCRIBER.refused_before_unloading);
+    let generator_gb = 12.0;
+    let generators = Mutex::new(CacheThread::<&str, ()>::new(false));
+    let generators = &generators;
+    for (access, card_gb, needed_gb, admitted, still_loaded) in [
+        (CacheAccess::Cold, 32.0, 42.0, false, true),
+        (CacheAccess::Cold, 32.0, 26.0, true, false),
+        // A warm tier is reused: nothing is read or dropped.
+        (CacheAccess::Warm, 32.0, 26.0, true, true),
+    ] {
+        generators.lock().unwrap().install("txt2img", ());
+        let free = crate::refine_model_cache::refiner_cold_load_free_gb_unloading_if_it_fits(
+            access,
+            Some(needed_gb),
+            generator_gb,
+            || async move { Ok(generators.lock().unwrap().evict().is_some()) },
+            || async move {
+                Ok(Some(crate::fit_gate::VramBudget {
+                    free_gb: card_gb - generator_gb - 1.0,
+                    total_gb: card_gb,
+                }))
+            },
+        )
+        .await
+        .expect("probe");
+        let case = format!("{access:?} {needed_gb} GB on {card_gb} GB");
+        assert_eq!(
+            describer_cached_fit_refusal(access, qwen4, "q4", Some(needed_gb), free).is_ok(),
+            admitted,
+            "{case}"
+        );
+        assert_eq!(
+            !generators.lock().unwrap().is_empty(),
+            still_loaded,
+            "{case}"
+        );
+    }
 }
 
 /// A refused job evicts nothing beyond the generator: with the 8B Vision Captioner resident, a
@@ -2616,7 +2662,8 @@ async fn a_qwen38_job_refuses_an_uninstalled_or_oversized_tier_before_any_image(
         assert!(
             error.to_string().ends_with(
                 "The q4 tier of the Qwen3.8 27B describer needs 27.0 GB of memory, but this \
-                 worker has 16.0 GB for it. Choose a smaller tier."
+                 worker has 16.0 GB for it. It is the smallest tier, so choose another \
+                 describer."
             ),
             "{error}"
         );
@@ -2690,7 +2737,11 @@ async fn a_qwen4_job_refuses_an_uninstalled_or_oversized_tier_before_any_image()
             assert!(
                 error.contains(&format!(
                     "The {tier} tier of the Qwen4 35B-A3B describer needs "
-                )) && error.ends_with("but this worker has 16.0 GB for it. Choose a smaller tier."),
+                )) && error.ends_with(if tier == "q4" {
+                    "16.0 GB for it. It is the smallest tier, so choose another describer."
+                } else {
+                    "16.0 GB for it. Choose a smaller tier."
+                }),
                 "{error}"
             );
         }

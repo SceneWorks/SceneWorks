@@ -95,6 +95,13 @@ pub struct TieredDescriber {
     /// The tiers beside which a block draft loads at 4-bit; beside every other tier it loads at
     /// 8-bit.
     pub four_bit_draft_tiers: &'static [&'static str],
+    /// Whether "Prompt from image" refuses a tier whose catalog memory floor does not fit, as Create
+    /// Prompt Batch from Dataset does for every describer. Without it only the engine's own load
+    /// check decides there.
+    pub floor_checked_from_image: bool,
+    /// Whether a cached image or video model stays loaded when the floor check refuses a tier on
+    /// Windows or Linux. Without it the check unloads that model first and then reads free memory.
+    pub refused_before_unloading: bool,
 }
 
 /// The Qwen3.8 27B describer. Refine prompt, the film planner and the MiniMax-H3-Image expander
@@ -111,6 +118,8 @@ pub const QWEN38_27B_DESCRIBER: TieredDescriber = TieredDescriber {
         "block draft: none installed (the DFlash2 and DSpine drafts download with the model's tiers)",
     block_draft_measured: true,
     four_bit_draft_tiers: &["q4"],
+    floor_checked_from_image: false,
+    refused_before_unloading: false,
 };
 
 /// The Qwen4 35B-A3B describer (SW-F394). It describes images only: Refine prompt, the film planner
@@ -128,6 +137,8 @@ pub const QWEN4_35B_A3B_DESCRIBER: TieredDescriber = TieredDescriber {
         "block draft: none installed (the DFlash2 draft downloads with the model's tiers)",
     block_draft_measured: false,
     four_bit_draft_tiers: &[],
+    floor_checked_from_image: true,
+    refused_before_unloading: true,
 };
 
 /// Every describer that comes in tiers.

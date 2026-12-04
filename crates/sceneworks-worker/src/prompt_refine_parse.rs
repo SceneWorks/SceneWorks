@@ -26,9 +26,11 @@ pub(super) struct RefineRequest {
     /// The installed block draft a refine, describe or film plan on a tiered describer
     /// loads with, at its tier's precision. An expansion carries its own in `h3_expand`.
     pub(super) describer_block_draft: Option<crate::block_draft::BlockDraftChoice>,
-    /// The tiered describer, and its tier, a "Prompt from image" task runs: its memory floor is
-    /// checked before the load. `None` for every other model and task.
-    pub(super) image_describer: Option<(
+    /// The tiered describer, and its tier, whose memory floor a "Prompt from image" task checks before
+    /// its load ([`floor_checked_from_image`]). `None` for every other model and task.
+    ///
+    /// [`floor_checked_from_image`]: sceneworks_core::dataset_batch_describe::TieredDescriber::floor_checked_from_image
+    pub(super) floor_check: Option<(
         &'static sceneworks_core::dataset_batch_describe::TieredDescriber,
         &'static str,
     )>,
@@ -285,7 +287,7 @@ pub(super) async fn parse_refine_request(
         None
     };
     let mut describer_block_draft = None;
-    let mut image_describer = None;
+    let mut floor_check = None;
     // "Prompt from image" (a prose prompt, or Ideogram's caption) runs any tiered describer. The
     // film planner and the refiner run only the Qwen3.8 27B checkpoint.
     let describer = sceneworks_core::dataset_batch_describe::tiered_describer(Some(&model)).filter(
@@ -325,8 +327,8 @@ pub(super) async fn parse_refine_request(
             let tier = describer
                 .resolve_tier(requested)
                 .map_err(WorkerError::InvalidPayload)?;
-            if task.is_vision() {
-                image_describer = Some((describer, tier));
+            if task.is_vision() && describer.floor_checked_from_image {
+                floor_check = Some((describer, tier));
             }
             describer_block_draft = crate::block_draft::installed_block_draft(
                 &settings.data_dir,
@@ -519,6 +521,6 @@ pub(super) async fn parse_refine_request(
         user_message,
         h3_expand,
         describer_block_draft,
-        image_describer,
+        floor_check,
     })
 }

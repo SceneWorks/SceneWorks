@@ -270,16 +270,23 @@ pub(crate) async fn create_prompt_refine_job(
     let source = payload.model.as_deref().map(str::trim);
     // "Prompt from image" (prose, or Ideogram's caption) runs any tiered describer; Refine prompt
     // runs only Qwen3.8 27B.
-    let describer =
-        sceneworks_core::dataset_batch_describe::tiered_describer(source).filter(|describer| {
-            match task {
-                Some("image_describe" | "image_caption") => true,
-                None | Some("refine") => {
-                    **describer == sceneworks_core::dataset_batch_describe::QWEN38_27B_DESCRIBER
-                }
-                _ => false,
-            }
-        });
+    let named = sceneworks_core::dataset_batch_describe::tiered_describer(source);
+    let describer = named.filter(|describer| match task {
+        Some("image_describe" | "image_caption") => true,
+        None | Some("refine") => {
+            **describer == sceneworks_core::dataset_batch_describe::QWEN38_27B_DESCRIBER
+        }
+        _ => false,
+    });
+    // The film planner runs Qwen3.8 27B too, on the installed tier frozen above.
+    let plans_film = task == Some("film_plan")
+        && source == Some(sceneworks_core::film_workspace::NATIVE_FILM_PLANNER_REPO);
+    if let (Some(named), None, false) = (named, describer, plans_film) {
+        return Err(ApiError::bad_request(format!(
+            "This prompt task cannot use the {}.",
+            named.display_name()
+        )));
+    }
     if let Some(describer) = describer {
         let tier = describer
             .resolve_tier(payload.variant.as_deref())

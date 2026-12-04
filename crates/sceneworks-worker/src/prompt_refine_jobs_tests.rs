@@ -3012,9 +3012,63 @@ async fn an_expansion_runs_only_the_named_expander_model_under_its_own_entry() {
     );
 }
 
+/// Stage every file the catalog row of `describer`'s `tier` pins for this platform (placeholders: no
+/// model can load from them), and return the folder the tier loads from.
+#[cfg(all(test, native_lane))]
+fn stage_describer_tier(
+    data: &Path,
+    describer: &sceneworks_core::dataset_batch_describe::TieredDescriber,
+    tier: &str,
+) -> std::path::PathBuf {
+    let repo = describer.tier_repo(std::env::consts::OS, tier).unwrap();
+    let row = serde_json::json!({
+        "repo": repo, "revision": describer.tier_revision(repo, tier).unwrap()
+    });
+    let snapshot = pinned_row_snapshot(data, &row);
+    for file in describer.tier_files(repo, tier) {
+        let path = snapshot.join(file.replace('*', "fixture"));
+        std::fs::create_dir_all(path.parent().unwrap()).unwrap();
+        let body = if file.ends_with("model.safetensors.index.json") {
+            r#"{"weight_map": {"w": "model-fixture.safetensors"}}"#
+        } else {
+            "{}"
+        };
+        std::fs::write(path, body).unwrap();
+    }
+    match describer.tier_dir(repo, tier) {
+        Some(dir) => snapshot.join(dir),
+        None => snapshot,
+    }
+}
+
+/// A "Prompt from image" job on `describer`'s `tier`, carrying its shipped catalog entry in the slot
+/// the API attaches it in.
+#[cfg(native_lane)]
+fn image_prompt_job(
+    data: &Path,
+    describer: &sceneworks_core::dataset_batch_describe::TieredDescriber,
+    tier: &str,
+    task: &str,
+) -> Value {
+    image::RgbImage::new(8, 8)
+        .save(data.join("image.png"))
+        .unwrap();
+    serde_json::json!({
+        "id": "job_image_prompt", "type": "prompt_refine", "status": "running",
+        "payload": {
+            "task": task, "model": describer.repo, "variant": tier, "prompt": "a lighthouse",
+            "imagePath": data.join("image.png"),
+            "modelManifestEntries": [crate::test_env::shipped_catalog_entry(describer.model_id)],
+        },
+        "result": {}, "requestedGpu": "auto", "workerId": "w", "progress": 0,
+        "stage": "running", "message": "", "attempts": 1, "cancelRequested": false,
+        "createdAt": "2026-12-04T00:00:00Z", "updatedAt": "2026-12-04T00:00:00Z"
+    })
+}
+
 /// "Prompt from image" and Ideogram's caption run the installed tier of every tiered describer: the
 /// prompt with thinking on (Qwen4's `high` level), the caption with thinking off, which its JSON
-/// constraint needs. Both carry the describer and its tier to the memory check.
+/// constraint needs. Only a describer whose row says so has its memory floor checked here.
 #[cfg(native_lane)]
 #[tokio::test]
 async fn both_image_tasks_run_every_tiered_describers_installed_tier() {
@@ -3025,61 +3079,88 @@ async fn both_image_tasks_run_every_tiered_describers_installed_tier() {
     let _cache =
         sceneworks_core::hf_home::test_support::CacheRootGuard::new(data.clone(), data.join("hub"));
     let settings = Settings::for_test(data.clone());
-    let job = |model: &str, tier: &str, task: &str, entry: &str| -> JobSnapshot {
-        serde_json::from_value(serde_json::json!({
-            "id": "job_image_prompt", "type": "prompt_refine", "status": "running",
-            "payload": {
-                "task": task, "model": model, "variant": tier, "prompt": "a lighthouse",
-                "imagePath": data.join("image.png"),
-                "modelManifestEntry": crate::test_env::shipped_catalog_entry(entry),
-            },
-            "result": {}, "requestedGpu": "auto", "workerId": "w", "progress": 0,
-            "stage": "running", "message": "", "attempts": 1, "cancelRequested": false,
-            "createdAt": "2026-12-04T00:00:00Z", "updatedAt": "2026-12-04T00:00:00Z"
-        }))
-        .unwrap()
-    };
-    image::RgbImage::new(8, 8)
-        .save(data.join("image.png"))
-        .unwrap();
     for describer in TIERED_DESCRIBERS {
         for tier in describer.tiers {
-            let repo = describer.tier_repo(std::env::consts::OS, tier).unwrap();
-            let row = serde_json::json!({
-                "repo": repo, "revision": describer.tier_revision(repo, tier).unwrap()
-            });
-            let snapshot = pinned_row_snapshot(&data, &row);
-            for file in describer.tier_files(repo, tier) {
-                let path = snapshot.join(file.replace('*', "fixture"));
-                std::fs::create_dir_all(path.parent().unwrap()).unwrap();
-                let body = if file.ends_with("model.safetensors.index.json") {
-                    r#"{"weight_map": {"w": "model-fixture.safetensors"}}"#
-                } else {
-                    "{}"
-                };
-                std::fs::write(path, body).unwrap();
-            }
-            let folder = describer
-                .tier_dir(repo, tier)
-                .map_or(snapshot.clone(), |dir| snapshot.join(dir));
+            let folder = stage_describer_tier(&data, describer, tier);
             for (task, thinking) in [
                 ("image_describe", ThinkingMode::Enabled),
                 ("image_caption", ThinkingMode::Disabled),
             ] {
                 let case = format!("{} {tier} {task}", describer.model_id);
-                let request = parse::parse_refine_request(
-                    &settings,
-                    &job(describer.repo, tier, task, describer.model_id),
-                )
-                .await
-                .unwrap_or_else(|error| panic!("{case}: {error}"));
+                let job =
+                    serde_json::from_value(image_prompt_job(&data, describer, tier, task)).unwrap();
+                let request = parse::parse_refine_request(&settings, &job)
+                    .await
+                    .unwrap_or_else(|error| panic!("{case}: {error}"));
                 assert_eq!(
                     request.weights_dir.canonicalize().unwrap(),
                     folder.canonicalize().unwrap(),
                     "{case}"
                 );
                 assert_eq!(request.thinking_mode, thinking, "{case}");
-                assert_eq!(request.image_describer, Some((describer, *tier)), "{case}");
+                assert_eq!(
+                    request.floor_check,
+                    describer
+                        .floor_checked_from_image
+                        .then_some((describer, *tier)),
+                    "{case}"
+                );
+            }
+        }
+    }
+}
+
+/// "Prompt from image" on a Mac emulated at 16 GB: every Qwen4 tier is refused by its catalog floor
+/// before its load. Qwen3.8-27B is not: it reaches its load, where only the engine decides (here it
+/// fails on the placeholder weights). No model runs.
+#[cfg(target_os = "macos")]
+#[tokio::test]
+async fn prompt_from_image_refuses_a_qwen4_tier_that_cannot_fit_and_leaves_qwen38_to_the_engine() {
+    use sceneworks_core::dataset_batch_describe::{QWEN38_27B_DESCRIBER, QWEN4_35B_A3B_DESCRIBER};
+    let temp = tempfile::tempdir().unwrap();
+    let data = temp.path().to_path_buf();
+    let _cache =
+        sceneworks_core::hf_home::test_support::CacheRootGuard::new(data.clone(), data.join("hub"));
+    let _env = crate::test_env::EnvVars::set(&[(crate::mlx_fit_gate::MLX_MEMORY_CAP_ENV, "16")]);
+    let app = crate::test_api_stub::routes(
+        |job: &Value, _, _| job.clone(),
+        |_, _, _| {},
+        |_, _| serde_json::json!({}),
+    );
+    for (describer, refused) in [
+        (&QWEN4_35B_A3B_DESCRIBER, true),
+        (&QWEN38_27B_DESCRIBER, false),
+    ] {
+        for tier in describer.tiers {
+            stage_describer_tier(&data, describer, tier);
+            for task in ["image_describe", "image_caption"] {
+                let job = image_prompt_job(&data, describer, tier, task);
+                let mut settings = crate::test_env::offline_settings();
+                settings.api_url =
+                    crate::test_api_stub::serve(app.clone().with_state(job.clone())).await;
+                settings.data_dir = data.clone();
+                let error = run_prompt_refine_job(
+                    &ApiClient::new(&settings),
+                    &settings,
+                    &serde_json::from_value(job).unwrap(),
+                )
+                .await
+                .expect_err("placeholder weights never load")
+                .to_string();
+                let floor_refusal =
+                    format!("The {tier} tier of the {} needs ", describer.display_name());
+                assert_eq!(
+                    error.contains(&floor_refusal) && error.contains("this worker has 16.0 GB"),
+                    refused,
+                    "{} {tier} {task}: {error}",
+                    describer.model_id
+                );
+                assert_eq!(
+                    error.contains("prompt-refine load failed"),
+                    !refused,
+                    "{} {tier} {task}: {error}",
+                    describer.model_id
+                );
             }
         }
     }

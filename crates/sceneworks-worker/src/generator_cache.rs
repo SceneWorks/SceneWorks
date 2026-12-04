@@ -2081,13 +2081,14 @@ async fn cached_generator_retained_bytes_on(
 }
 
 /// The bytes the cached generator's own cold load added (its `provider_resident_bytes`), or `None`
-/// when nothing is cached — what evicting it gives back to the unified working set (sc-23001).
-#[cfg(target_os = "macos")]
+/// when nothing is cached — what evicting it gives back: to the unified working set on macOS
+/// (sc-23001), to the card on CUDA.
+#[cfg(native_lane)]
 pub(crate) async fn cached_generator_resident_bytes() -> WorkerResult<Option<u64>> {
     cached_generator_resident_bytes_on(generator_worker()).await
 }
 
-#[cfg(target_os = "macos")]
+#[cfg(native_lane)]
 async fn cached_generator_resident_bytes_on(
     worker: &mpsc::Sender<GeneratorJob>,
 ) -> WorkerResult<Option<u64>> {

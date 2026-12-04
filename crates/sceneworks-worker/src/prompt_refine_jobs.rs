@@ -969,7 +969,7 @@ pub(crate) async fn run_prompt_refine_job(
         prompt_exclusions,
         h3_expand,
         describer_block_draft,
-        image_describer,
+        floor_check,
     } = parse_refine_request(settings, job).await?;
     // SW-7102: an expansion runs the request the engine assembled; only its reply contract travels
     // on to the completion.
@@ -1077,9 +1077,7 @@ pub(crate) async fn run_prompt_refine_job(
     } else {
         gen_core::core_llm::ModelRequirements::default()
     };
-    // Before the first image: the tier must fit this computer, as in Create Prompt Batch from
-    // Dataset.
-    if let Some((describer, tier)) = image_describer {
+    if let Some((describer, tier)) = floor_check {
         crate::batch_describe_jobs::tiered_describer_memory_admission(
             settings,
             &job.payload,

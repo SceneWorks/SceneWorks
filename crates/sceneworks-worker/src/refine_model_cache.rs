@@ -348,6 +348,41 @@ where
         .map(|budget| crate::fit_gate::with_reclaimable(budget, refiner_credit_gb).free_gb))
 }
 
+/// [`refiner_cold_load_free_gb`] for a load that must not cost the user the cached image/video
+/// generator when it is refused: `credit_gb` (the generator's own memory and a different cached
+/// refiner's weights) is added to the fresh reading, capped at the card's total, and the generator is
+/// evicted only when `needed_gb` then fits. Injected like the above.
+#[cfg(native_lane)]
+#[cfg_attr(
+    not(all(not(target_os = "macos"), feature = "backend-candle")),
+    allow(dead_code)
+)]
+pub(crate) async fn refiner_cold_load_free_gb_unloading_if_it_fits<Evict, Probe>(
+    access: crate::cache_thread::CacheAccess,
+    needed_gb: Option<f64>,
+    credit_gb: f64,
+    evict_generator: impl FnOnce() -> Evict,
+    probe_budget: impl FnOnce() -> Probe,
+) -> WorkerResult<Option<f64>>
+where
+    Evict: std::future::Future<Output = WorkerResult<bool>>,
+    Probe: std::future::Future<Output = WorkerResult<Option<crate::fit_gate::VramBudget>>>,
+{
+    if access == crate::cache_thread::CacheAccess::Warm {
+        return Ok(None);
+    }
+    let free_gb = probe_budget()
+        .await?
+        .map(|budget| crate::fit_gate::with_reclaimable(budget, credit_gb).free_gb);
+    if !matches!(
+        crate::fit_gate::fit_decision(needed_gb, free_gb),
+        crate::fit_gate::FitDecision::TooBig { .. }
+    ) {
+        evict_generator().await?;
+    }
+    Ok(free_gb)
+}
+
 /// The weights (GB) a cached refiner at `source` holds, what dropping it releases: the bytes of its
 /// safetensors payload, less Qwen4's n-gram lookup table, which the engine reads from disk and never
 /// loads. 0 when it cannot be read, so an unreadable entry is never over-credited.
@@ -412,21 +447,53 @@ pub(crate) async fn candle_refiner_budget(
 ) -> WorkerResult<(cache_thread::CacheAccess, Option<f64>)> {
     let (access, cached) = refiner_admission_access(spec, requirements).await?;
     let credit_gb = cached.as_deref().map_or(0.0, cached_refiner_weights_gb);
-    let gpu_id = gpu_id.to_owned();
     let available = refiner_cold_load_free_gb(
         access,
         credit_gb,
         crate::generator_cache::evict_cached_generator,
-        || async move {
-            crate::load_progress::spawn_blocking(move || {
-                crate::vram_gate::live_capped_budget_fresh_blocking(&gpu_id)
-            })
-            .await
-            .map_err(|error| crate::task_join_error("refiner VRAM probe", error))
-        },
+        || fresh_card_budget(gpu_id),
     )
     .await?;
     Ok((access, available))
+}
+
+/// [`candle_refiner_budget`] for a load that leaves the cached generator in place when `needed_gb`
+/// does not fit. The generator is credited with what its own load added, or with the weights it
+/// retains when that is more (an adapter change resets the first).
+#[cfg(all(not(target_os = "macos"), feature = "backend-candle"))]
+pub(crate) async fn candle_refiner_budget_unloading_if_it_fits(
+    spec: &LoadSpec,
+    requirements: &ModelRequirements,
+    gpu_id: &str,
+    needed_gb: Option<f64>,
+) -> WorkerResult<(cache_thread::CacheAccess, Option<f64>)> {
+    let (access, cached) = refiner_admission_access(spec, requirements).await?;
+    let generator_bytes = crate::generator_cache::cached_generator_resident_bytes()
+        .await?
+        .max(crate::generator_cache::cached_generator_retained_bytes().await?)
+        .unwrap_or(0);
+    let credit_gb = cached.as_deref().map_or(0.0, cached_refiner_weights_gb)
+        + generator_bytes as f64 / (1u64 << 30) as f64;
+    let available = refiner_cold_load_free_gb_unloading_if_it_fits(
+        access,
+        needed_gb,
+        credit_gb,
+        crate::generator_cache::evict_cached_generator,
+        || fresh_card_budget(gpu_id),
+    )
+    .await?;
+    Ok((access, available))
+}
+
+/// A fresh reading of the card, off the async runtime.
+#[cfg(all(not(target_os = "macos"), feature = "backend-candle"))]
+async fn fresh_card_budget(gpu_id: &str) -> WorkerResult<Option<crate::fit_gate::VramBudget>> {
+    let gpu_id = gpu_id.to_owned();
+    crate::load_progress::spawn_blocking(move || {
+        crate::vram_gate::live_capped_budget_fresh_blocking(&gpu_id)
+    })
+    .await
+    .map_err(|error| crate::task_join_error("refiner VRAM probe", error))
 }
 
 #[cfg(test)]

@@ -336,11 +336,18 @@ pub(crate) fn describer_fit_refusal(
         crate::fit_gate::FitDecision::TooBig {
             needed_gb,
             available_gb,
-        } => Err(WorkerError::InvalidPayload(format!(
-            "The {tier} tier of the {} needs {needed_gb:.1} GB of memory, but this worker has \
-             {available_gb:.1} GB for it. Choose a smaller tier.",
-            describer.display_name()
-        ))),
+        } => {
+            let advice = if describer.tiers.first() == Some(&tier) {
+                "It is the smallest tier, so choose another describer."
+            } else {
+                "Choose a smaller tier."
+            };
+            Err(WorkerError::InvalidPayload(format!(
+                "The {tier} tier of the {} needs {needed_gb:.1} GB of memory, but this worker has \
+                 {available_gb:.1} GB for it. {advice}",
+                describer.display_name()
+            )))
+        }
         _ => Ok(()),
     }
 }
@@ -379,10 +386,13 @@ pub(crate) fn describer_cached_fit_refusal(
 /// So the refine cache is asked first, without evicting: the same tier resident there is reused
 /// (admitted with no check); a different cached refiner stays resident and its weights are
 /// credited, because the load's own evict-before-load drops it. A cold load evicts the cached
-/// image/video generator before free VRAM is read fresh ([`crate::refine_model_cache::refiner_cold_load_free_gb`]).
+/// image/video generator before free VRAM is read fresh ([`crate::refine_model_cache::refiner_cold_load_free_gb`]);
+/// for a describer that is [refused before unloading](TieredDescriber::refused_before_unloading)
+/// that model is credited instead, and evicted only once the tier fits.
 ///
 /// `spec` and `requirements` are the ones the job loads with: together they are the refine cache's
-/// key. "Prompt from image" makes the same check before its load.
+/// key. "Prompt from image" makes the same check for a describer whose
+/// [floor it checks](TieredDescriber::floor_checked_from_image).
 #[cfg(native_lane)]
 pub(crate) async fn tiered_describer_memory_admission(
     settings: &Settings,
@@ -406,9 +416,18 @@ pub(crate) async fn tiered_describer_memory_admission(
     {
         let needed_gb = describer_catalog_entry(payload, describer)
             .and_then(|entry| crate::vram_gate::predicted_peak_gb(entry, tier));
-        let (access, available_gb) =
+        let (access, available_gb) = if describer.refused_before_unloading {
+            crate::refine_model_cache::candle_refiner_budget_unloading_if_it_fits(
+                spec,
+                requirements,
+                &settings.gpu_id,
+                needed_gb,
+            )
+            .await?
+        } else {
             crate::refine_model_cache::candle_refiner_budget(spec, requirements, &settings.gpu_id)
-                .await?;
+                .await?
+        };
         describer_cached_fit_refusal(access, describer, tier, needed_gb, available_gb)
     }
 }
