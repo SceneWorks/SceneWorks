@@ -203,7 +203,7 @@ export function ImageModelSettings({
       {!moss ? (
         <FlashAttentionToggle backend={activeBackend} checked={flashAttn} onChange={setFlashAttn} />
       ) : null}
-      {setLossyAttention ? (
+      {setLossyAttention && !mossEdit ? (
         <LossyAttentionControl
           backend={activeBackend}
           error={lossyAttentionError}

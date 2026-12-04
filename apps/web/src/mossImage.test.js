@@ -34,6 +34,7 @@ describe("MOSS product transport", () => {
    const result=buildImageJobRequest(input); expect(result.negativePrompt).toBe(input.negativePrompt); expect(result.advanced.guidanceScale).toBe(0); expect(result.advanced.mossImage.uncond_skip_layers).toEqual(layers); expect(result.advanced.mossImage.slg.layers).toEqual([]); expect(buildImageJobRequest({...input,promptToSend:"batch row"}).advanced).toEqual(result.advanced);
   }
  });
+ it("sends an INT8 attention opt-in for text-to-image, and nothing when it is off", () => { const lossyAttention={int8:{}}; expect(buildImageJobRequest(state({lossyAttention})).advanced.lossyAttention).toEqual(lossyAttention); expect(buildImageJobRequest(state()).advanced).not.toHaveProperty("lossyAttention"); });
  it("never emits stale MOSS options for another model", () => { expect(buildImageJobRequest(state({model:"iris_3b",mossImage:{acceleration:"full_fp32"}})).advanced).not.toHaveProperty("mossImage"); });
  it("keeps the integrated FLUX3 and MOSS transports independent without dropping reference or nullable-axis intent", () => {
   const layout={version:1,boxes:[{id:"remove",desc:"vase",from:"ref_image_0",reference_id:"slot-a",src_bbox:[0,0,0.5,0.5],tgt_bbox:null}]};

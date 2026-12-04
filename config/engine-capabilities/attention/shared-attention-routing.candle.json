@@ -360,10 +360,24 @@
       }
     },
     "moss_image_base": {
-      "routing": "bespoke"
+      "routing": "shared_helpers",
+      "int8": {
+        "served": true
+      },
+      "sol": {
+        "served": false,
+        "reason": "loses fine detail to square mosaics under Sol-Attn's block routing at the production 2304x1728 size"
+      }
     },
     "moss_image_sft": {
-      "routing": "bespoke"
+      "routing": "shared_helpers",
+      "int8": {
+        "served": true
+      },
+      "sol": {
+        "served": false,
+        "reason": "loses fine detail to square mosaics under Sol-Attn's block routing at the production 2304x1728 size"
+      }
     },
     "pulid_flux": {
       "routing": "shared_helpers",

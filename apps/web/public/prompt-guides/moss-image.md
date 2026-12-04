@@ -15,3 +15,7 @@ Neither model supports reference images, edits, masks, poses, character conditio
 Ordinary SFT also offers ER-SDE alongside Euler, with Simple, Beta, Normal and SGM Uniform schedules. Euler with the MOSS training grid remains the default. Choose an output preset up to 2048x2048 (4MP).
 
 SFT acceleration offers Off, 8-step, or 4-step. The 4-step mode uses CFG 1 and the release Euler schedule. **Acceleration precision** chooses its download: Standard adds a 1.2 GB LoRA to the installed SFT transformer, and Full replaces the transformer with a 20 GB FP32 one that needs more memory and takes longer per step. Start with four steps at 1024 square; use six around 1536 wide or eight at 2048 square, as recommended by the distilled model author. Switching Off restores ordinary sampling choices.
+
+You can also import a MOSS-Image transformer file, including INT8 ones, which render faster and use less GPU memory than the standard BF16 weights on NVIDIA cards. Base and SFT files look the same to SceneWorks, so choose the MOSS-Image family and the right version when you import. Choosing SFT adds the sampler and scheduler menus and the Standard-precision 4-step and 8-step modes. Full precision is not available for imported files. To change the version of a file you already imported, import it again.
+
+On NVIDIA cards, **Experimental: lossy attention** offers INT8 attention for text-to-image. It is off by default, makes each step a little faster and changes small details.

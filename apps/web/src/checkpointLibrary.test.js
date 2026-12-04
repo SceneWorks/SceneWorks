@@ -397,4 +397,13 @@ describe("the refusal-action contract", () => {
       expect(described.action, reason).toBe(action);
     }
   });
+
+  it("needs an explicit MOSS-Image version only when the MOSS-Image family is named", () => {
+    const input = { kind: "huggingFace", repo: "owner/custom", family: "moss-image", type: "image" };
+    expect(managedSourceProblem(input)).toContain("Base or SFT");
+    expect(managedSourceProblem({ ...input, baseModel: "krea_2_raw" })).toContain("Base or SFT");
+    expect(managedSourceProblem({ ...input, baseModel: "moss_image_sft" })).toBe("");
+    expect(managedImportBody({ ...input, baseModel: "moss_image_sft" }).baseModel).toBe("moss_image_sft");
+    expect(managedSourceProblem({ ...input, family: "" })).toBe("");
+  });
 });

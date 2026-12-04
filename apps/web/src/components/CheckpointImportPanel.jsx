@@ -18,12 +18,14 @@ import {
   duplicateWarningText,
   fetchLibraryRoots,
   isLocalOnlyRefusal,
+  isMossFamily,
   linkedCorrection,
   linkedImportBody,
   managedImportBody,
   managedSourceProblem,
   modelCheckpointId,
   modelCompatibilityProblem,
+  MOSS_IMPORT_BASES,
   removeLibraryRoot,
   rescanLibraryCheckpoint,
   rootRemovalCopy,
@@ -178,6 +180,8 @@ export function CheckpointImportPanel({
     [families, models],
   );
   const isH3Import = managed.family === "minimax-h3";
+  const isMossImport = isMossFamily(managed.family);
+  const compatibleMossBases = models.filter((model) => MOSS_IMPORT_BASES.includes(model.id));
   const compatibleH3Bases = models.filter((model) => ["minimax_h3", "minimax_h3_ref"].includes(model.id));
 
   const modelsByCheckpoint = useMemo(() => {
@@ -400,9 +404,11 @@ export function CheckpointImportPanel({
   function submitLinked(candidate) {
     const rootId = scan?.root?.rootId ?? "";
     const relativePath = candidate.candidate.relativePath;
-    const declaration = candidate.candidate.headerFamily === "minimax-h3"
-      ? { family: "minimax-h3", type: "video", ...linkedDeclarations[JSON.stringify([rootId, relativePath])] }
-      : {};
+    const headerFamily = candidate.candidate.headerFamily;
+    const declared = linkedDeclarations[JSON.stringify([rootId, relativePath])];
+    const declaration = headerFamily === "minimax-h3"
+      ? { family: "minimax-h3", type: "video", ...declared }
+      : isMossFamily(headerFamily) ? { family: headerFamily, ...declared } : {};
     const problem = modelCompatibilityProblem(declaration);
     if (problem) {
       setImportMessage({ ...NEUTRAL, tone: "error", text: problem });
@@ -726,6 +732,11 @@ export function CheckpointImportPanel({
           })),
           `${candidate.relativePath} compatibility`,
         ) : null}
+        {isMossFamily(candidate.headerFamily) ? renderMossDeclaration(
+          linkedDeclarations[declarationKey]?.baseModel,
+          (baseModel) => setLinkedDeclarations((current) => ({ ...current, [declarationKey]: { baseModel } })),
+          `${candidate.relativePath} compatibility`,
+        ) : null}
         {entry.selectable ? (
           <button disabled={importBusy} onClick={() => submitLinked(entry)} type="button">
             Use this checkpoint
@@ -768,6 +779,27 @@ export function CheckpointImportPanel({
           Declare the fine-tune’s trained compatibility; tensor shapes identify architecture only.
           fl2va and hybrid require baseModel minimax_h3; ref2va requires minimax_h3_ref.
           Hybrid supports either operation, not simultaneous keyframes and references.
+        </p>
+      </div>
+    );
+  }
+
+  // Base and SFT checkpoints have identical tensors, so only the user can say which one a file is.
+  function renderMossDeclaration(baseModel, onChange, label = "MOSS-Image compatibility") {
+    return (
+      <div aria-label={label} className="models-import-grid" role="group">
+        <label>
+          MOSS-Image version
+          <select onChange={(event) => onChange(event.target.value)} value={baseModel ?? ""}>
+            <option value="">Select Base or SFT</option>
+            {compatibleMossBases.map((model) => (
+              <option key={model.id} value={model.id}>{model.name ?? model.id}</option>
+            ))}
+          </select>
+        </label>
+        <p className="inline-note">
+          Pick the version this file was made from. SFT adds the sampler, scheduler and fast-step choices;
+          Base does not have them.
         </p>
       </div>
     );
@@ -947,6 +979,14 @@ export function CheckpointImportPanel({
           ) : null}
           {isH3Import ? renderH3Declaration(managed, (field, value) =>
             setManaged((current) => ({ ...current, [field]: value })),
+          ) : null}
+          {managed.type === "image" && !managed.family ? (
+            <p className="inline-note">
+              Auto-detect adds a MOSS-Image file as Base. For an SFT file, choose the MOSS-Image family first.
+            </p>
+          ) : null}
+          {isMossImport ? renderMossDeclaration(managed.baseModel, (baseModel) =>
+            setManaged((current) => ({ ...current, baseModel })),
           ) : null}
           <label>
             Name
