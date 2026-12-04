@@ -85,6 +85,7 @@ export function useImageRefMods({
           refModIds: outgoing, refModComposition: outgoingComposition,
         }
       : null,
+    refMods,
   });
   const slots = imageRefModSlots({ model, selections: outgoing, refMods, nativeCount, resolved: preview });
   const error = changed
@@ -92,7 +93,7 @@ export function useImageRefMods({
       unnamedAxisRefModMessage(selections, composition, new Map(refMods.map((refMod) => [refMod.id, refMod.name]))) ||
       (preview.status === "error" ? preview.error : null)
     : null;
-  const preset = useRefModPreset({ catalog, cap, setSelections, setComposition });
+  const preset = useRefModPreset({ catalog, setSelections, setComposition });
   return {
     available,
     cap,

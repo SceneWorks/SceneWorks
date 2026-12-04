@@ -411,7 +411,6 @@ export function VideoStudio() {
   });
   const refModPreset = useRefModPreset({
     catalog: refModCatalog,
-    cap: referenceCaps(selectedModel).refMods,
     setSelections: setRefModSelections,
     setComposition: setRefModComposition,
   });
@@ -680,7 +679,6 @@ export function VideoStudio() {
   setReferenceAssetIds,
   setSourceClipAssetIds,
   setRefModSelections,
-  videoModels,
   personTracks,
   setPersonTrackId,
   selectedModel,
@@ -1399,6 +1397,7 @@ export function VideoStudio() {
       showRefMods && outgoingRefModIds.length
         ? { ...refModPreviewRequest, projectId: activeProject?.id }
         : null,
+    refMods: refModCatalog.refMods,
     enabled: showRefMods,
   });
   useEffect(() => {

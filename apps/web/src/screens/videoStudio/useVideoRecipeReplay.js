@@ -8,7 +8,7 @@ import { quantizeTier, sourcePrecisionLabel } from "../../quantTier.js";
 import { finiteRecipeNumber, recipeLoraSelection, recipeRequestedResolution } from "../../recipeFields.js";
 import { restoreVedaSettings } from "../../vedaControls.js";
 import { lossyAttentionFromRecipe } from "../../lossyAttention.js";
-import { maxRefModsForModel, normalizeRefModSelections } from "../../videoModelLimits.js";
+import { normalizeRefModSelections } from "../../videoModelLimits.js";
 import { normalizeRefModComposition } from "../../refModComposition.js";
 import { MINIMAX_H3_CONTINUATION_DEFAULT_ANCHOR_FRAMES } from "../../minimaxH3Composition.js";
 
@@ -250,14 +250,7 @@ export function useVideoRecipeReplay({
     );
     // SW-6056: the recipe's saved RefMods and their strengths. A RefMod deleted since is left to
     // the picker (which shows it as missing) and the server's catalog check.
-    // Capped at the recipe model's declared `limits.maxRefMods` when that model is in the catalog.
-    const recipeVideoModel = videoModels.find((item) => item.id === recipe.model);
-    setRefModSelections(
-      normalizeRefModSelections(
-        settings.refModIds,
-        recipeVideoModel ? maxRefModsForModel(recipeVideoModel) : Infinity,
-      ),
-    );
+    setRefModSelections(normalizeRefModSelections(settings.refModIds));
     // SW-6059: the recipe's composition (retention, axes, scramble seed, step curve). The
     // per-RefMod options and the pinned artifact identities ride in `refModIds` above.
     setRefModComposition?.(normalizeRefModComposition(settings.refModComposition));

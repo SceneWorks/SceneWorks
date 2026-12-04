@@ -12,7 +12,7 @@ import { fileURLToPath } from "node:url";
 
 import React, { act } from "react";
 import JSON5 from "json5";
-import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { afterEach, beforeEach, describe, expect, it, onTestFinished, vi } from "vitest";
 import { click, mountRoot, unmountRoot } from "../testUtils/dom.js";
 
 const refMod = (id, name, frames, extra = {}) => ({
@@ -35,7 +35,7 @@ function composed(draft) {
     const axis = draft.refModComposition?.axes?.find((item) => item.id === options?.axis?.axis);
     const off = strength === 0 || (options?.axis && Math.sign(axis?.value ?? 0) !== (options.axis.side === "a" ? -1 : 1));
     const slots = off ? 0 : entry.latent.t * (options?.copies ?? 1);
-    if (total + slots > 16) throw new Error(`RefMod “${entry.name}” (${id}) needs ${slots} of minimax_h3_image's 16 reference slots, but ${total} are already taken`);
+    if (total + slots > 16) throw new ApiError(`RefMod “${entry.name}” (${id}) needs ${slots} of minimax_h3_image's 16 reference slots, but ${total} are already taken`, { status: 400 });
     total += slots;
     return slots;
   });
@@ -70,6 +70,7 @@ vi.mock("../hooks/usePortableFeedback.js", () => ({
   usePortableBatchFeedback: vi.fn(() => null),
 }));
 
+import { ApiError } from "../api.js";
 import { AppContext } from "../context/AppContext.js";
 import { ImageStudio } from "./ImageStudio.jsx";
 import { generateButton, openSettingsTab, settingsTab } from "./imageStudio/studioTestUtils.js";
@@ -410,6 +411,41 @@ describe("RefMods in Image Studio (SW-7367)", () => {
     expect(picker().textContent).toContain("“Ada” is on axis 1, which has no name");
   });
 
+  it("doesn't block Generate while the API can't answer, and checks again when it can or a RefMod is relinked", async () => {
+    const original = api.fetch.getMockImplementation();
+    onTestFinished(() => api.fetch.mockImplementation(original));
+    let refMods = REF_MODS;
+    let failure = new ApiError("Bad gateway", { status: 502 });
+    api.fetch.mockImplementation(async (path, ...rest) => {
+      if (path === "/api/v1/video/ref-mods/compose" && failure) throw failure;
+      return String(path).startsWith("/api/v1/ref-mods") ? refMods : original(path, ...rest);
+    });
+    draft({
+      mode: "text_to_image", model: H3_IMAGE.id, prompt: "A cellist", settingsTab: "refmods",
+      refModIds: [{ id: "refmod_ada", strength: 1 }],
+    });
+    const context = baseContext();
+    await render(context);
+    expect(picker().textContent).toContain("Couldn't check the composition just now");
+    expect(generateButton().disabled).toBe(false);
+    failure = null;
+    await act(async () => new Promise((done) => setTimeout(done, 2100)));
+    expect(picker().textContent).not.toContain("Couldn't check the composition");
+    expect(slotTotal()).toContain("1,024 reference tokens");
+
+    // A refusal stands until the selected RefMod's catalog entry changes; relinking changes no draft.
+    failure = new ApiError("RefMod “Ada” is missing its file", { status: 400 });
+    refMods = [{ ...REF_MODS[0], installState: "missing" }];
+    const finished = (id) => ({ id, type: "ref_mod_import", status: "completed" });
+    await render({ ...context, jobs: [finished("job_1")] });
+    await type(row("Ada").querySelector('input[type="range"]'), "0.5");
+    expect(generateButton().disabled).toBe(true);
+    failure = null;
+    refMods = REF_MODS;
+    await render({ ...context, jobs: [finished("job_1"), finished("job_2")] });
+    expect(generateButton().disabled).toBe(false);
+  });
+
   describe("presets (SW-7368)", () => {
     const VIDEO_PRESET = {
       id: "cellist_mix", name: "Cellist mix", scope: "global", workflow: "reference_to_video", model: "minimax_h3_ref",
@@ -437,6 +473,20 @@ describe("RefMods in Image Studio (SW-7367)", () => {
       expect(request.refModIds).toEqual([{ id: "refmod_ada", strength: 0.7, options: { copies: 3 } }]);
       expect(request.refModComposition).toEqual(VIDEO_PRESET.defaults.refModComposition);
       expect(request).toMatchObject({ mode: "text_to_image", model: H3_IMAGE.id, prompt: "A cellist", recipePresetId: null, loras: [] });
+    });
+
+    it("drops the previous preset's composition when the next one has RefMods and none", async () => {
+      const next = { ...VIDEO_PRESET, id: "plain_mix", name: "Plain mix", defaults: { refModIds: [{ id: "refmod_dance", strength: 1 }] } };
+      draft({ mode: "text_to_image", model: H3_IMAGE.id, prompt: "A cellist", settingsTab: "refmods", selectedPresetId: "none" });
+      const context = baseContext({ presets: [VIDEO_PRESET, next] });
+      await render({ ...context, studioLaunch: { id: "a", view: "Image", presetId: VIDEO_PRESET.id } });
+      expect(label("Master retention").value).toBe("0.4");
+      await render({ ...context, studioLaunch: { id: "b", view: "Image", presetId: next.id } });
+      expect(label("Master retention").value).toBe("1");
+      await click(generateButton());
+      const request = context.createImageJob.mock.calls[0][0];
+      expect(request.refModIds).toEqual([{ id: "refmod_dance", strength: 1 }]);
+      expect(request).not.toHaveProperty("refModComposition");
     });
 
     it("offers no Video Studio preset to a model without RefMods", async () => {

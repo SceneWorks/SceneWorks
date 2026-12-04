@@ -62,6 +62,13 @@ export function carriedRefModPreset(preset, model) {
 }
 
 /**
+ * `defaults` as a studio applies them. A preset saved with RefMods and no composition means the
+ * default one, not whatever the preset or draft before it left behind.
+ */
+export const appliedPresetDefaults = (defaults = {}) =>
+  defaults.refModIds && !defaults.refModComposition ? { ...defaults, refModComposition: null } : defaults;
+
+/**
  * The preset a job names. A carried preset is not named: the API would merge the rest of it, which
  * belongs to the other studio's model.
  */
@@ -69,11 +76,11 @@ export const jobPresetId = (preset) => (preset && !preset.refModsOnly ? preset.i
 
 /**
  * How a studio restores the RefMods and composition of a saved preset (SW-6059; both studios since
- * SW-7368). `fields` are its `presetDefaultFields`. The RefMods are capped at `cap` (the model's
- * `limits.maxRefMods`) and, once the catalog has loaded, reduced to the ones it lists; `notice` then
- * names the ones left out.
+ * SW-7368). `fields` are its `presetDefaultFields`. Once the catalog has loaded, the RefMods
+ * are reduced to the ones it lists, and `notice` names the ones left out. More than the model takes are
+ * all kept: the studio says how many to remove, and the user chooses which.
  */
-export function useRefModPreset({ catalog, cap, setSelections, setComposition }) {
+export function useRefModPreset({ catalog, setSelections, setComposition }) {
   const [notice, setNotice] = useState("");
   const [check, setCheck] = useState(0);
   useEffect(() => {
@@ -96,7 +103,7 @@ export function useRefModPreset({ catalog, cap, setSelections, setComposition })
       canonicalSetter(setSelections, (value) => {
         setCheck((n) => n + 1);
         // Editing form: "None" restores an in-progress edit, unnamed-axis membership included.
-        return presetRefModSelections(normalizeRefModSelections(value, cap, { editing: true }));
+        return presetRefModSelections(normalizeRefModSelections(value, { editing: true }));
       }),
     ],
     ["refModComposition", canonicalSetter(setComposition, editableRefModComposition)],

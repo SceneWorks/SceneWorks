@@ -132,7 +132,7 @@ describe("editing forms survive a preset undo", () => {
     expect(editableRefModComposition(composition)).toEqual(composition);
     expect(normalizeRefModComposition(composition)).toEqual({ retention: 0.7, axes: [{ id: "tone", value: 0.5 }] });
     const selections = [{ id: "refmod_ada", strength: 1, options: { axis: { axis: "", side: "b", index: 0 } } }];
-    expect(normalizeRefModSelections(selections, Infinity, { editing: true })).toEqual(selections);
+    expect(normalizeRefModSelections(selections, { editing: true })).toEqual(selections);
     expect(normalizeRefModSelections(selections)).toEqual([{ id: "refmod_ada", strength: 1 }]);
   });
 
