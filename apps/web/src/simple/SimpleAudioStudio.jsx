@@ -10,6 +10,11 @@ import { SimpleAudioDeck, SimpleTakeCard, takeGridColumns } from "./simpleAudioP
 import { useSimpleUi } from "./SimpleUiContext.js";
 import { useStudioState } from "./useStudioState.js";
 import { Chips, ModelDescription, SheetSelect, StudioRunStatus, jobIsRunning, newestLocalJob } from "./studioParts.jsx";
+import { GeneratedOptionPanel } from "../optionPanels/GeneratedOptionPanel.jsx";
+import { SIMPLE_AUDIO_OPTION_REGISTRY } from "../optionPanels/simpleSchema.js";
+import { buildOptionContext } from "../optionPanels/predicates.js";
+
+const SIMPLE_AUDIO_COMPONENTS = Object.freeze({ Chips, SheetSelect });
 
 // Simple Audio Studio (design handoff → Audio Studio redesign, epic 14361 / sc-14365).
 //
@@ -154,6 +159,58 @@ export function SimpleAudioStudio() {
     }
   }
 
+  const optionContext = buildOptionContext({
+    operation: mode,
+    model: selectedModel ?? { type: "audio" },
+  });
+
+  const settingsBarItems = [
+    {
+      id: "audio.model",
+      skipPredicate: true,
+      binding: {
+        renderer: "sheetSelect",
+        onChange: setModel,
+        options: models.map((entry) => ({
+          value: entry.id,
+          label: entry.name ?? entry.id,
+          active: entry.id === model,
+        })),
+        value: selectedModel?.name ?? selectedModel?.id ?? "No audio model installed",
+      },
+    },
+    /* sc-17162 — see the note in `studioParts.jsx`. `ui.description` had one reader in the
+       whole app (the advanced Models card), so Simple identified a model by NAME ALONE. */
+    {
+      key: "audio-model-description",
+      render: () => <ModelDescription model={selectedModel} />,
+    },
+    {
+      id: "audio.voice",
+      visible: mode === "speech" && voices.length > 0,
+      binding: {
+        renderer: "sheetSelect",
+        onChange: setVoice,
+        options: voices.map((entry) => ({
+          value: voiceId(entry),
+          label: voiceLabel(entry),
+          active: voiceId(entry) === voice,
+        })),
+        value: voiceLabel(voices.find((entry) => voiceId(entry) === voice)) ?? "—",
+      },
+    },
+    {
+      id: "audio.targetDurationSecs",
+      visible: showDuration,
+      binding: {
+        renderer: "chips",
+        onChange: setDuration,
+        options: durations.map((value) => ({ value, label: `${value}s` })),
+        value: duration,
+      },
+    },
+  ];
+
   return (
     <div className="su-screen">
       <div className="su-tabs" role="tablist">
@@ -185,41 +242,13 @@ export function SimpleAudioStudio() {
         />
       </div>
 
-      <div className="su-settings-bar">
-        <SheetSelect
-          label="Model"
-          onSelect={setModel}
-          options={models.map((entry) => ({
-            value: entry.id,
-            label: entry.name ?? entry.id,
-            active: entry.id === model,
-          }))}
-          value={selectedModel?.name ?? selectedModel?.id ?? "No audio model installed"}
-        />
-        {/* sc-17162 — see the note in `studioParts.jsx`. `ui.description` had one reader in the
-            whole app (the advanced Models card), so Simple identified a model by NAME ALONE. */}
-        <ModelDescription model={selectedModel} />
-        {mode === "speech" && voices.length ? (
-          <SheetSelect
-            label="Voice"
-            onSelect={setVoice}
-            options={voices.map((entry) => ({
-              value: voiceId(entry),
-              label: voiceLabel(entry),
-              active: voiceId(entry) === voice,
-            }))}
-            value={voiceLabel(voices.find((entry) => voiceId(entry) === voice)) ?? "—"}
-          />
-        ) : null}
-        {showDuration ? (
-          <Chips
-            label="Duration"
-            onChange={setDuration}
-            options={durations.map((value) => ({ value, label: `${value}s` }))}
-            value={duration}
-          />
-        ) : null}
-      </div>
+      <GeneratedOptionPanel
+        className="su-settings-bar"
+        components={SIMPLE_AUDIO_COMPONENTS}
+        context={optionContext}
+        items={settingsBarItems}
+        registry={SIMPLE_AUDIO_OPTION_REGISTRY}
+      />
 
       <button
         className={busy ? "su-generate busy" : "su-generate"}

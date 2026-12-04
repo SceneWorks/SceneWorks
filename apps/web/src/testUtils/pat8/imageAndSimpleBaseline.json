@@ -1,0 +1,5463 @@
+{
+  "baseCommit": "9813a8f28afadb64c6fd1add0609aa1a1d475c46",
+  "surfaces": {
+    "image:z_image_turbo:linux:t2i": {
+      "id": "image:z_image_turbo:linux:t2i",
+      "studio": "image",
+      "platform": "linux",
+      "model": "z_image_turbo",
+      "mode": "text_to_image",
+      "persistenceKey": "sceneworks-studio-image-baseline-project",
+      "defaultDisclosuresCollapsed": true,
+      "defaultPayload": {
+        "mode": "text_to_image",
+        "prompt": "A lighthouse in heavy fog",
+        "negativePrompt": "",
+        "model": "z_image_turbo",
+        "count": 1,
+        "seed": 42,
+        "width": 1024,
+        "height": 1024,
+        "recipePresetId": null,
+        "characterId": null,
+        "characterLookId": null,
+        "sourceAssetId": null,
+        "referenceAssetId": null,
+        "loras": [],
+        "advanced": {
+          "resolution": "1024x1024",
+          "mlxQuantize": 0,
+          "controlScale": 0.9
+        }
+      },
+      "tabs": {
+        "Model": [
+          {
+            "role": "combobox",
+            "label": "ModelZ-Image-Turbo",
+            "value": "z_image_turbo",
+            "disabled": false,
+            "persistenceKey": "sceneworks-studio-image-baseline-project",
+            "options": [
+              {
+                "id": "z_image_turbo",
+                "label": "Z-Image-Turbo"
+              }
+            ]
+          },
+          {
+            "role": "combobox",
+            "label": "Aspect1:1 (Square)2:3 (Portrait Photo)3:2 (Photo)3:4 (Portrait Standard)4:3 (Standard)9:16 (Portrait Widescreen)16:9 (Widescreen)21:9 (Ultrawide) — not on this model",
+            "value": "1:1",
+            "disabled": false,
+            "persistenceKey": "sceneworks-studio-image-baseline-project",
+            "options": [
+              {
+                "id": "1:1",
+                "label": "1:1 (Square)"
+              },
+              {
+                "id": "2:3",
+                "label": "2:3 (Portrait Photo)"
+              },
+              {
+                "id": "3:2",
+                "label": "3:2 (Photo)"
+              },
+              {
+                "id": "3:4",
+                "label": "3:4 (Portrait Standard)"
+              },
+              {
+                "id": "4:3",
+                "label": "4:3 (Standard)"
+              },
+              {
+                "id": "9:16",
+                "label": "9:16 (Portrait Widescreen)"
+              },
+              {
+                "id": "16:9",
+                "label": "16:9 (Widescreen)"
+              },
+              {
+                "id": "21:9",
+                "label": "21:9 (Ultrawide) — not on this model",
+                "disabled": true
+              }
+            ]
+          },
+          {
+            "role": "number",
+            "label": "Megapixels",
+            "value": "1.00",
+            "disabled": false,
+            "persistenceKey": "sceneworks-studio-image-baseline-project",
+            "step": "any"
+          },
+          {
+            "role": "number",
+            "label": "Variations",
+            "value": "1",
+            "disabled": false,
+            "persistenceKey": "sceneworks-studio-image-baseline-project",
+            "min": "1",
+            "max": "8"
+          },
+          {
+            "role": "combobox",
+            "label": "Quant tier",
+            "value": "bf16",
+            "disabled": false,
+            "persistenceKey": "sceneworks-studio-image-baseline-project",
+            "tooltip": "Suggested · Keep",
+            "options": [
+              {
+                "id": "q4",
+                "label": "Q4 (smallest)"
+              },
+              {
+                "id": "q8",
+                "label": "Q8 (balanced)"
+              },
+              {
+                "id": "bf16",
+                "label": "Full precision (bf16)"
+              }
+            ]
+          },
+          {
+            "role": "combobox",
+            "label": "GPU",
+            "value": "",
+            "disabled": false,
+            "persistenceKey": "sceneworks-studio-image-baseline-project",
+            "options": []
+          },
+          {
+            "role": "checkbox",
+            "label": "Flash attention",
+            "value": true,
+            "disabled": false,
+            "persistenceKey": "sceneworks-studio-image-baseline-project",
+            "disabledReason": "FlashAttention-2 for this model's attention on CUDA (candle) — faster and lower VRAM. Calls the kernel can't take (masked text encoders, f32 paths) stay on the standard path."
+          },
+          {
+            "role": "checkbox",
+            "label": "Lossy attention (experimental)",
+            "value": false,
+            "disabled": false,
+            "persistenceKey": "sceneworks-studio-image-baseline-project",
+            "disabledReason": "Experimental and lossy: replaces exact attention with an approximate CUDA kernel for this job. INT8 QK attention is the recommended one (near-identical output); Sol-Attn sparse attention skips blocks and changes the result. Calls a kernel can't take stay on the exact path; the asset's recipe records how many calls each kernel actually ran."
+          }
+        ],
+        "Sampling": [
+          {
+            "role": "number",
+            "label": "Seed",
+            "value": "42",
+            "disabled": false,
+            "persistenceKey": "sceneworks-studio-image-baseline-project"
+          },
+          {
+            "role": "number",
+            "label": "Steps",
+            "value": "",
+            "disabled": false,
+            "persistenceKey": "sceneworks-studio-image-baseline-project",
+            "min": "1",
+            "max": "80"
+          },
+          {
+            "role": "number",
+            "label": "Guidance",
+            "value": "",
+            "disabled": false,
+            "persistenceKey": "sceneworks-studio-image-baseline-project",
+            "step": "any"
+          },
+          {
+            "role": "number",
+            "label": "Schedule shift",
+            "value": "",
+            "disabled": false,
+            "persistenceKey": "sceneworks-studio-image-baseline-project",
+            "min": "0",
+            "step": "any"
+          },
+          {
+            "role": "combobox",
+            "label": "SamplerModel defaultEulerEuler ancestralHeun (2nd-order)DPM++ (2M)DPM++ SDEUniPCLCMDDIM",
+            "value": "default",
+            "disabled": false,
+            "persistenceKey": "sceneworks-studio-image-baseline-project",
+            "options": [
+              {
+                "id": "default",
+                "label": "Model default"
+              },
+              {
+                "id": "euler",
+                "label": "Euler"
+              },
+              {
+                "id": "euler_ancestral",
+                "label": "Euler ancestral"
+              },
+              {
+                "id": "heun",
+                "label": "Heun (2nd-order)"
+              },
+              {
+                "id": "dpmpp_2m",
+                "label": "DPM++ (2M)"
+              },
+              {
+                "id": "dpmpp_sde",
+                "label": "DPM++ SDE"
+              },
+              {
+                "id": "uni_pc",
+                "label": "UniPC"
+              },
+              {
+                "id": "lcm",
+                "label": "LCM"
+              },
+              {
+                "id": "ddim",
+                "label": "DDIM"
+              }
+            ]
+          },
+          {
+            "role": "combobox",
+            "label": "SchedulerModel defaultNormalSimple (uniform)KarrasExponentialSGM uniformBetaDDIM uniform",
+            "value": "default",
+            "disabled": false,
+            "persistenceKey": "sceneworks-studio-image-baseline-project",
+            "options": [
+              {
+                "id": "default",
+                "label": "Model default"
+              },
+              {
+                "id": "normal",
+                "label": "Normal"
+              },
+              {
+                "id": "simple",
+                "label": "Simple (uniform)"
+              },
+              {
+                "id": "karras",
+                "label": "Karras"
+              },
+              {
+                "id": "exponential",
+                "label": "Exponential"
+              },
+              {
+                "id": "sgm_uniform",
+                "label": "SGM uniform"
+              },
+              {
+                "id": "beta",
+                "label": "Beta"
+              },
+              {
+                "id": "ddim_uniform",
+                "label": "DDIM uniform"
+              }
+            ]
+          },
+          {
+            "role": "number",
+            "label": "Width override",
+            "value": "",
+            "disabled": false,
+            "persistenceKey": "sceneworks-studio-image-baseline-project",
+            "min": "256",
+            "max": "4096",
+            "step": "1"
+          },
+          {
+            "role": "number",
+            "label": "Height override",
+            "value": "",
+            "disabled": false,
+            "persistenceKey": "sceneworks-studio-image-baseline-project",
+            "min": "256",
+            "max": "4096",
+            "step": "1"
+          },
+          {
+            "role": "checkbox",
+            "label": "Low-res start",
+            "value": false,
+            "disabled": false,
+            "persistenceKey": "sceneworks-studio-image-baseline-project",
+            "disabledReason": "Denoise the first K steps on a reduced latent grid, then resize and re-noise onto the full target resolution for steps K..M."
+          },
+          {
+            "role": "checkbox",
+            "label": "Normalized Attention Guidance (NAG)",
+            "value": false,
+            "disabled": false,
+            "persistenceKey": "sceneworks-studio-image-baseline-project"
+          },
+          {
+            "role": "number",
+            "label": "PAG scale",
+            "value": "",
+            "disabled": false,
+            "persistenceKey": "sceneworks-studio-image-baseline-project",
+            "step": "any"
+          },
+          {
+            "role": "text",
+            "label": "PAG blocks",
+            "value": "",
+            "disabled": false,
+            "persistenceKey": "sceneworks-studio-image-baseline-project"
+          },
+          {
+            "role": "number",
+            "label": "PAG adaptive scale",
+            "value": "",
+            "disabled": false,
+            "persistenceKey": "sceneworks-studio-image-baseline-project",
+            "step": "any"
+          },
+          {
+            "role": "number",
+            "label": "PAG window start",
+            "value": "",
+            "disabled": false,
+            "persistenceKey": "sceneworks-studio-image-baseline-project",
+            "step": "any"
+          },
+          {
+            "role": "number",
+            "label": "PAG window stop",
+            "value": "",
+            "disabled": false,
+            "persistenceKey": "sceneworks-studio-image-baseline-project",
+            "step": "any"
+          }
+        ],
+        "Upscale & finish": [
+          {
+            "role": "checkbox",
+            "label": "Upscale",
+            "value": false,
+            "disabled": false,
+            "persistenceKey": "sceneworks-studio-image-baseline-project"
+          },
+          {
+            "role": "combobox",
+            "label": "Scale2x4x",
+            "value": "2",
+            "disabled": true,
+            "persistenceKey": "sceneworks-studio-image-baseline-project",
+            "options": [
+              {
+                "id": "2",
+                "label": "2x"
+              },
+              {
+                "id": "4",
+                "label": "4x"
+              }
+            ]
+          },
+          {
+            "role": "combobox",
+            "label": "EngineReal-ESRGANSeedVR2Iris restore",
+            "value": "real-esrgan",
+            "disabled": true,
+            "persistenceKey": "sceneworks-studio-image-baseline-project",
+            "options": [
+              {
+                "id": "real-esrgan",
+                "label": "Real-ESRGAN"
+              },
+              {
+                "id": "seedvr2",
+                "label": "SeedVR2"
+              },
+              {
+                "id": "iris",
+                "label": "Iris restore"
+              }
+            ]
+          },
+          {
+            "role": "checkbox",
+            "label": "Hires.fix",
+            "value": false,
+            "disabled": false,
+            "persistenceKey": "sceneworks-studio-image-baseline-project"
+          },
+          {
+            "role": "checkbox",
+            "label": "PiD decoder Non-Commercial",
+            "value": false,
+            "disabled": false,
+            "persistenceKey": "sceneworks-studio-image-baseline-project",
+            "disabledReason": "Decode this generation through NVIDIA's PiD pixel-diffusion decoder instead of the model's VAE: it decodes and super-resolves in one pass to 2K or 4K (pick the tier at right — sharper detail, but slower and more memory). Non-commercial use only — PiD output is licensed for research/evaluation, unlike the rest of the pipeline. Off = the model's native VAE at the selected resolution."
+          }
+        ]
+      },
+      "mutations": {
+        "steps": {
+          "set": "12",
+          "emittedSteps": 12
+        }
+      }
+    },
+    "image:z_image_turbo:macos:t2i": {
+      "id": "image:z_image_turbo:macos:t2i",
+      "studio": "image",
+      "platform": "macos",
+      "model": "z_image_turbo",
+      "mode": "text_to_image",
+      "persistenceKey": "sceneworks-studio-image-baseline-project",
+      "defaultDisclosuresCollapsed": true,
+      "defaultPayload": {
+        "mode": "text_to_image",
+        "prompt": "A lighthouse in heavy fog",
+        "negativePrompt": "",
+        "model": "z_image_turbo",
+        "count": 1,
+        "seed": 42,
+        "width": 1024,
+        "height": 1024,
+        "recipePresetId": null,
+        "characterId": null,
+        "characterLookId": null,
+        "sourceAssetId": null,
+        "referenceAssetId": null,
+        "loras": [],
+        "advanced": {
+          "resolution": "1024x1024",
+          "mlxQuantize": 0,
+          "controlScale": 0.9
+        }
+      },
+      "tabs": {
+        "Model": [
+          {
+            "role": "combobox",
+            "label": "ModelZ-Image-Turbo",
+            "value": "z_image_turbo",
+            "disabled": false,
+            "persistenceKey": "sceneworks-studio-image-baseline-project",
+            "options": [
+              {
+                "id": "z_image_turbo",
+                "label": "Z-Image-Turbo"
+              }
+            ]
+          },
+          {
+            "role": "combobox",
+            "label": "Aspect1:1 (Square)2:3 (Portrait Photo)3:2 (Photo)3:4 (Portrait Standard)4:3 (Standard)9:16 (Portrait Widescreen)16:9 (Widescreen)21:9 (Ultrawide) — not on this model",
+            "value": "1:1",
+            "disabled": false,
+            "persistenceKey": "sceneworks-studio-image-baseline-project",
+            "options": [
+              {
+                "id": "1:1",
+                "label": "1:1 (Square)"
+              },
+              {
+                "id": "2:3",
+                "label": "2:3 (Portrait Photo)"
+              },
+              {
+                "id": "3:2",
+                "label": "3:2 (Photo)"
+              },
+              {
+                "id": "3:4",
+                "label": "3:4 (Portrait Standard)"
+              },
+              {
+                "id": "4:3",
+                "label": "4:3 (Standard)"
+              },
+              {
+                "id": "9:16",
+                "label": "9:16 (Portrait Widescreen)"
+              },
+              {
+                "id": "16:9",
+                "label": "16:9 (Widescreen)"
+              },
+              {
+                "id": "21:9",
+                "label": "21:9 (Ultrawide) — not on this model",
+                "disabled": true
+              }
+            ]
+          },
+          {
+            "role": "number",
+            "label": "Megapixels",
+            "value": "1.00",
+            "disabled": false,
+            "persistenceKey": "sceneworks-studio-image-baseline-project",
+            "step": "any"
+          },
+          {
+            "role": "number",
+            "label": "Variations",
+            "value": "1",
+            "disabled": false,
+            "persistenceKey": "sceneworks-studio-image-baseline-project",
+            "min": "1",
+            "max": "8"
+          },
+          {
+            "role": "combobox",
+            "label": "Quant tier",
+            "value": "bf16",
+            "disabled": false,
+            "persistenceKey": "sceneworks-studio-image-baseline-project",
+            "tooltip": "Suggested · Keep",
+            "options": [
+              {
+                "id": "q4",
+                "label": "Q4 (smallest)"
+              },
+              {
+                "id": "q8",
+                "label": "Q8 (balanced)"
+              },
+              {
+                "id": "bf16",
+                "label": "Full precision (bf16)"
+              }
+            ]
+          },
+          {
+            "role": "combobox",
+            "label": "GPU",
+            "value": "",
+            "disabled": false,
+            "persistenceKey": "sceneworks-studio-image-baseline-project",
+            "options": []
+          }
+        ],
+        "Sampling": [
+          {
+            "role": "number",
+            "label": "Seed",
+            "value": "42",
+            "disabled": false,
+            "persistenceKey": "sceneworks-studio-image-baseline-project"
+          },
+          {
+            "role": "number",
+            "label": "Steps",
+            "value": "",
+            "disabled": false,
+            "persistenceKey": "sceneworks-studio-image-baseline-project",
+            "min": "1",
+            "max": "80"
+          },
+          {
+            "role": "number",
+            "label": "Guidance",
+            "value": "",
+            "disabled": false,
+            "persistenceKey": "sceneworks-studio-image-baseline-project",
+            "step": "any"
+          },
+          {
+            "role": "number",
+            "label": "Schedule shift",
+            "value": "",
+            "disabled": false,
+            "persistenceKey": "sceneworks-studio-image-baseline-project",
+            "min": "0",
+            "step": "any"
+          },
+          {
+            "role": "combobox",
+            "label": "SamplerModel defaultEulerEuler ancestralHeun (2nd-order)DPM++ (2M)DPM++ SDEUniPCLCMDDIM",
+            "value": "default",
+            "disabled": false,
+            "persistenceKey": "sceneworks-studio-image-baseline-project",
+            "options": [
+              {
+                "id": "default",
+                "label": "Model default"
+              },
+              {
+                "id": "euler",
+                "label": "Euler"
+              },
+              {
+                "id": "euler_ancestral",
+                "label": "Euler ancestral"
+              },
+              {
+                "id": "heun",
+                "label": "Heun (2nd-order)"
+              },
+              {
+                "id": "dpmpp_2m",
+                "label": "DPM++ (2M)"
+              },
+              {
+                "id": "dpmpp_sde",
+                "label": "DPM++ SDE"
+              },
+              {
+                "id": "uni_pc",
+                "label": "UniPC"
+              },
+              {
+                "id": "lcm",
+                "label": "LCM"
+              },
+              {
+                "id": "ddim",
+                "label": "DDIM"
+              }
+            ]
+          },
+          {
+            "role": "combobox",
+            "label": "SchedulerModel defaultNormalSimple (uniform)KarrasExponentialSGM uniformBetaDDIM uniform",
+            "value": "default",
+            "disabled": false,
+            "persistenceKey": "sceneworks-studio-image-baseline-project",
+            "options": [
+              {
+                "id": "default",
+                "label": "Model default"
+              },
+              {
+                "id": "normal",
+                "label": "Normal"
+              },
+              {
+                "id": "simple",
+                "label": "Simple (uniform)"
+              },
+              {
+                "id": "karras",
+                "label": "Karras"
+              },
+              {
+                "id": "exponential",
+                "label": "Exponential"
+              },
+              {
+                "id": "sgm_uniform",
+                "label": "SGM uniform"
+              },
+              {
+                "id": "beta",
+                "label": "Beta"
+              },
+              {
+                "id": "ddim_uniform",
+                "label": "DDIM uniform"
+              }
+            ]
+          },
+          {
+            "role": "number",
+            "label": "Width override",
+            "value": "",
+            "disabled": false,
+            "persistenceKey": "sceneworks-studio-image-baseline-project",
+            "min": "256",
+            "max": "4096",
+            "step": "1"
+          },
+          {
+            "role": "number",
+            "label": "Height override",
+            "value": "",
+            "disabled": false,
+            "persistenceKey": "sceneworks-studio-image-baseline-project",
+            "min": "256",
+            "max": "4096",
+            "step": "1"
+          },
+          {
+            "role": "checkbox",
+            "label": "Low-res start",
+            "value": false,
+            "disabled": false,
+            "persistenceKey": "sceneworks-studio-image-baseline-project",
+            "disabledReason": "Denoise the first K steps on a reduced latent grid, then resize and re-noise onto the full target resolution for steps K..M."
+          },
+          {
+            "role": "checkbox",
+            "label": "Normalized Attention Guidance (NAG)",
+            "value": false,
+            "disabled": false,
+            "persistenceKey": "sceneworks-studio-image-baseline-project"
+          },
+          {
+            "role": "number",
+            "label": "PAG scale",
+            "value": "",
+            "disabled": false,
+            "persistenceKey": "sceneworks-studio-image-baseline-project",
+            "step": "any"
+          },
+          {
+            "role": "text",
+            "label": "PAG blocks",
+            "value": "",
+            "disabled": false,
+            "persistenceKey": "sceneworks-studio-image-baseline-project"
+          },
+          {
+            "role": "number",
+            "label": "PAG adaptive scale",
+            "value": "",
+            "disabled": false,
+            "persistenceKey": "sceneworks-studio-image-baseline-project",
+            "step": "any"
+          },
+          {
+            "role": "number",
+            "label": "PAG window start",
+            "value": "",
+            "disabled": false,
+            "persistenceKey": "sceneworks-studio-image-baseline-project",
+            "step": "any"
+          },
+          {
+            "role": "number",
+            "label": "PAG window stop",
+            "value": "",
+            "disabled": false,
+            "persistenceKey": "sceneworks-studio-image-baseline-project",
+            "step": "any"
+          }
+        ],
+        "Upscale & finish": [
+          {
+            "role": "checkbox",
+            "label": "Upscale",
+            "value": false,
+            "disabled": false,
+            "persistenceKey": "sceneworks-studio-image-baseline-project"
+          },
+          {
+            "role": "combobox",
+            "label": "Scale2x4x",
+            "value": "2",
+            "disabled": true,
+            "persistenceKey": "sceneworks-studio-image-baseline-project",
+            "options": [
+              {
+                "id": "2",
+                "label": "2x"
+              },
+              {
+                "id": "4",
+                "label": "4x"
+              }
+            ]
+          },
+          {
+            "role": "combobox",
+            "label": "EngineReal-ESRGANSeedVR2Iris restore",
+            "value": "real-esrgan",
+            "disabled": true,
+            "persistenceKey": "sceneworks-studio-image-baseline-project",
+            "options": [
+              {
+                "id": "real-esrgan",
+                "label": "Real-ESRGAN"
+              },
+              {
+                "id": "seedvr2",
+                "label": "SeedVR2"
+              },
+              {
+                "id": "iris",
+                "label": "Iris restore"
+              }
+            ]
+          },
+          {
+            "role": "checkbox",
+            "label": "Hires.fix",
+            "value": false,
+            "disabled": false,
+            "persistenceKey": "sceneworks-studio-image-baseline-project"
+          },
+          {
+            "role": "checkbox",
+            "label": "PiD decoder Non-Commercial",
+            "value": false,
+            "disabled": false,
+            "persistenceKey": "sceneworks-studio-image-baseline-project",
+            "disabledReason": "Decode this generation through NVIDIA's PiD pixel-diffusion decoder instead of the model's VAE: it decodes and super-resolves in one pass to 2K or 4K (pick the tier at right — sharper detail, but slower and more memory). Non-commercial use only — PiD output is licensed for research/evaluation, unlike the rest of the pipeline. Off = the model's native VAE at the selected resolution."
+          }
+        ]
+      },
+      "mutations": {
+        "steps": {
+          "set": "12",
+          "emittedSteps": 12
+        }
+      }
+    },
+    "image:krea_2_raw:linux:t2i": {
+      "id": "image:krea_2_raw:linux:t2i",
+      "studio": "image",
+      "platform": "linux",
+      "model": "krea_2_raw",
+      "mode": "text_to_image",
+      "persistenceKey": "sceneworks-studio-image-baseline-project",
+      "defaultDisclosuresCollapsed": true,
+      "defaultPayload": {
+        "mode": "text_to_image",
+        "prompt": "A lighthouse in heavy fog",
+        "negativePrompt": "",
+        "model": "krea_2_raw",
+        "count": 1,
+        "seed": 42,
+        "width": 1024,
+        "height": 1024,
+        "recipePresetId": null,
+        "characterId": null,
+        "characterLookId": null,
+        "sourceAssetId": null,
+        "referenceAssetId": null,
+        "loras": [],
+        "advanced": {
+          "resolution": "1024x1024",
+          "mlxQuantize": 0
+        }
+      },
+      "tabs": {
+        "Model": [
+          {
+            "role": "combobox",
+            "label": "ModelKrea 2 Raw",
+            "value": "krea_2_raw",
+            "disabled": false,
+            "persistenceKey": "sceneworks-studio-image-baseline-project",
+            "options": [
+              {
+                "id": "krea_2_raw",
+                "label": "Krea 2 Raw"
+              }
+            ]
+          },
+          {
+            "role": "combobox",
+            "label": "Aspect1:1 (Square)2:3 (Portrait Photo)3:2 (Photo)3:4 (Portrait Standard)4:3 (Standard)9:16 (Portrait Widescreen)16:9 (Widescreen)21:9 (Ultrawide)",
+            "value": "1:1",
+            "disabled": false,
+            "persistenceKey": "sceneworks-studio-image-baseline-project",
+            "options": [
+              {
+                "id": "1:1",
+                "label": "1:1 (Square)"
+              },
+              {
+                "id": "2:3",
+                "label": "2:3 (Portrait Photo)"
+              },
+              {
+                "id": "3:2",
+                "label": "3:2 (Photo)"
+              },
+              {
+                "id": "3:4",
+                "label": "3:4 (Portrait Standard)"
+              },
+              {
+                "id": "4:3",
+                "label": "4:3 (Standard)"
+              },
+              {
+                "id": "9:16",
+                "label": "9:16 (Portrait Widescreen)"
+              },
+              {
+                "id": "16:9",
+                "label": "16:9 (Widescreen)"
+              },
+              {
+                "id": "21:9",
+                "label": "21:9 (Ultrawide)"
+              }
+            ]
+          },
+          {
+            "role": "number",
+            "label": "Megapixels",
+            "value": "1.00",
+            "disabled": false,
+            "persistenceKey": "sceneworks-studio-image-baseline-project",
+            "step": "any"
+          },
+          {
+            "role": "number",
+            "label": "Variations",
+            "value": "1",
+            "disabled": false,
+            "persistenceKey": "sceneworks-studio-image-baseline-project",
+            "min": "1",
+            "max": "8"
+          },
+          {
+            "role": "combobox",
+            "label": "Quant tier",
+            "value": "bf16",
+            "disabled": false,
+            "persistenceKey": "sceneworks-studio-image-baseline-project",
+            "tooltip": "Suggested · Keep",
+            "options": [
+              {
+                "id": "q4",
+                "label": "Q4 (smallest)"
+              },
+              {
+                "id": "q8",
+                "label": "Q8 (balanced)"
+              },
+              {
+                "id": "bf16",
+                "label": "Full precision (bf16)"
+              }
+            ]
+          },
+          {
+            "role": "combobox",
+            "label": "GPU",
+            "value": "",
+            "disabled": false,
+            "persistenceKey": "sceneworks-studio-image-baseline-project",
+            "options": []
+          },
+          {
+            "role": "checkbox",
+            "label": "Flash attention",
+            "value": true,
+            "disabled": false,
+            "persistenceKey": "sceneworks-studio-image-baseline-project",
+            "disabledReason": "FlashAttention-2 for this model's attention on CUDA (candle) — faster and lower VRAM. Calls the kernel can't take (masked text encoders, f32 paths) stay on the standard path."
+          },
+          {
+            "role": "checkbox",
+            "label": "Lossy attention (experimental)",
+            "value": false,
+            "disabled": false,
+            "persistenceKey": "sceneworks-studio-image-baseline-project",
+            "disabledReason": "Experimental and lossy: replaces exact attention with an approximate CUDA kernel for this job. INT8 QK attention is the recommended one (near-identical output); Sol-Attn sparse attention skips blocks and changes the result. Calls a kernel can't take stay on the exact path; the asset's recipe records how many calls each kernel actually ran."
+          }
+        ],
+        "Sampling": [
+          {
+            "role": "number",
+            "label": "Seed",
+            "value": "42",
+            "disabled": false,
+            "persistenceKey": "sceneworks-studio-image-baseline-project"
+          },
+          {
+            "role": "number",
+            "label": "Steps",
+            "value": "",
+            "disabled": false,
+            "persistenceKey": "sceneworks-studio-image-baseline-project",
+            "min": "1",
+            "max": "80"
+          },
+          {
+            "role": "number",
+            "label": "Guidance",
+            "value": "",
+            "disabled": false,
+            "persistenceKey": "sceneworks-studio-image-baseline-project",
+            "step": "any"
+          },
+          {
+            "role": "number",
+            "label": "Schedule shift",
+            "value": "",
+            "disabled": false,
+            "persistenceKey": "sceneworks-studio-image-baseline-project",
+            "min": "0",
+            "step": "any"
+          },
+          {
+            "role": "combobox",
+            "label": "SamplerModel defaultEulerEuler ancestralHeun (2nd-order)DPM++ (2M)DPM++ SDEUniPCLCMDDIM",
+            "value": "default",
+            "disabled": false,
+            "persistenceKey": "sceneworks-studio-image-baseline-project",
+            "options": [
+              {
+                "id": "default",
+                "label": "Model default"
+              },
+              {
+                "id": "euler",
+                "label": "Euler"
+              },
+              {
+                "id": "euler_ancestral",
+                "label": "Euler ancestral"
+              },
+              {
+                "id": "heun",
+                "label": "Heun (2nd-order)"
+              },
+              {
+                "id": "dpmpp_2m",
+                "label": "DPM++ (2M)"
+              },
+              {
+                "id": "dpmpp_sde",
+                "label": "DPM++ SDE"
+              },
+              {
+                "id": "uni_pc",
+                "label": "UniPC"
+              },
+              {
+                "id": "lcm",
+                "label": "LCM"
+              },
+              {
+                "id": "ddim",
+                "label": "DDIM"
+              }
+            ]
+          },
+          {
+            "role": "combobox",
+            "label": "SchedulerModel defaultNormalSimple (uniform)KarrasExponentialSGM uniformBetaDDIM uniform",
+            "value": "default",
+            "disabled": false,
+            "persistenceKey": "sceneworks-studio-image-baseline-project",
+            "options": [
+              {
+                "id": "default",
+                "label": "Model default"
+              },
+              {
+                "id": "normal",
+                "label": "Normal"
+              },
+              {
+                "id": "simple",
+                "label": "Simple (uniform)"
+              },
+              {
+                "id": "karras",
+                "label": "Karras"
+              },
+              {
+                "id": "exponential",
+                "label": "Exponential"
+              },
+              {
+                "id": "sgm_uniform",
+                "label": "SGM uniform"
+              },
+              {
+                "id": "beta",
+                "label": "Beta"
+              },
+              {
+                "id": "ddim_uniform",
+                "label": "DDIM uniform"
+              }
+            ]
+          },
+          {
+            "role": "number",
+            "label": "Width override",
+            "value": "",
+            "disabled": false,
+            "persistenceKey": "sceneworks-studio-image-baseline-project",
+            "min": "256",
+            "max": "4096",
+            "step": "1"
+          },
+          {
+            "role": "number",
+            "label": "Height override",
+            "value": "",
+            "disabled": false,
+            "persistenceKey": "sceneworks-studio-image-baseline-project",
+            "min": "256",
+            "max": "4096",
+            "step": "1"
+          },
+          {
+            "role": "range",
+            "label": "Text style1.00",
+            "value": "1",
+            "disabled": false,
+            "persistenceKey": "sceneworks-studio-image-baseline-project",
+            "min": "0.25",
+            "max": "1.75",
+            "step": "0.05"
+          },
+          {
+            "role": "textbox",
+            "label": "Negative prompt",
+            "value": "",
+            "disabled": false,
+            "persistenceKey": "sceneworks-studio-image-baseline-project"
+          },
+          {
+            "role": "checkbox",
+            "label": "Normalized Attention Guidance (NAG)",
+            "value": false,
+            "disabled": false,
+            "persistenceKey": "sceneworks-studio-image-baseline-project"
+          },
+          {
+            "role": "number",
+            "label": "PAG scale",
+            "value": "",
+            "disabled": false,
+            "persistenceKey": "sceneworks-studio-image-baseline-project",
+            "step": "any"
+          },
+          {
+            "role": "text",
+            "label": "PAG blocks",
+            "value": "",
+            "disabled": false,
+            "persistenceKey": "sceneworks-studio-image-baseline-project"
+          },
+          {
+            "role": "number",
+            "label": "PAG adaptive scale",
+            "value": "",
+            "disabled": false,
+            "persistenceKey": "sceneworks-studio-image-baseline-project",
+            "step": "any"
+          },
+          {
+            "role": "number",
+            "label": "PAG window start",
+            "value": "",
+            "disabled": false,
+            "persistenceKey": "sceneworks-studio-image-baseline-project",
+            "step": "any"
+          },
+          {
+            "role": "number",
+            "label": "PAG window stop",
+            "value": "",
+            "disabled": false,
+            "persistenceKey": "sceneworks-studio-image-baseline-project",
+            "step": "any"
+          },
+          {
+            "role": "checkbox",
+            "label": "Enable multi-phase denoise",
+            "value": false,
+            "disabled": false,
+            "persistenceKey": "sceneworks-studio-image-baseline-project"
+          }
+        ],
+        "Upscale & finish": [
+          {
+            "role": "checkbox",
+            "label": "Upscale",
+            "value": false,
+            "disabled": false,
+            "persistenceKey": "sceneworks-studio-image-baseline-project"
+          },
+          {
+            "role": "combobox",
+            "label": "Scale2x4x",
+            "value": "2",
+            "disabled": true,
+            "persistenceKey": "sceneworks-studio-image-baseline-project",
+            "options": [
+              {
+                "id": "2",
+                "label": "2x"
+              },
+              {
+                "id": "4",
+                "label": "4x"
+              }
+            ]
+          },
+          {
+            "role": "combobox",
+            "label": "EngineReal-ESRGANSeedVR2Iris restore",
+            "value": "real-esrgan",
+            "disabled": true,
+            "persistenceKey": "sceneworks-studio-image-baseline-project",
+            "options": [
+              {
+                "id": "real-esrgan",
+                "label": "Real-ESRGAN"
+              },
+              {
+                "id": "seedvr2",
+                "label": "SeedVR2"
+              },
+              {
+                "id": "iris",
+                "label": "Iris restore"
+              }
+            ]
+          },
+          {
+            "role": "checkbox",
+            "label": "Hires.fix",
+            "value": false,
+            "disabled": false,
+            "persistenceKey": "sceneworks-studio-image-baseline-project"
+          },
+          {
+            "role": "checkbox",
+            "label": "PiD decoder Non-Commercial",
+            "value": false,
+            "disabled": false,
+            "persistenceKey": "sceneworks-studio-image-baseline-project",
+            "disabledReason": "Decode this generation through NVIDIA's PiD pixel-diffusion decoder instead of the model's VAE: it decodes and super-resolves in one pass to 2K or 4K (pick the tier at right — sharper detail, but slower and more memory). Non-commercial use only — PiD output is licensed for research/evaluation, unlike the rest of the pipeline. Off = the model's native VAE at the selected resolution."
+          }
+        ]
+      },
+      "mutations": {
+        "steps": {
+          "set": "12",
+          "emittedSteps": 12
+        }
+      }
+    },
+    "image:iris_3b:linux:t2i": {
+      "id": "image:iris_3b:linux:t2i",
+      "studio": "image",
+      "platform": "linux",
+      "model": "iris_3b",
+      "mode": "text_to_image",
+      "persistenceKey": "sceneworks-studio-image-baseline-project",
+      "defaultDisclosuresCollapsed": true,
+      "defaultPayload": {
+        "mode": "text_to_image",
+        "prompt": "A lighthouse in heavy fog",
+        "negativePrompt": "",
+        "model": "iris_3b",
+        "count": 1,
+        "seed": 42,
+        "width": 1024,
+        "height": 1024,
+        "recipePresetId": null,
+        "characterId": null,
+        "characterLookId": null,
+        "sourceAssetId": null,
+        "referenceAssetId": null,
+        "loras": [],
+        "advanced": {
+          "resolution": "1024x1024",
+          "sampler": "dpmpp_2m",
+          "schedulerShift": 4,
+          "mlxQuantize": 0
+        }
+      },
+      "tabs": {
+        "Model": [
+          {
+            "role": "combobox",
+            "label": "ModelIris 3B",
+            "value": "iris_3b",
+            "disabled": false,
+            "persistenceKey": "sceneworks-studio-image-baseline-project",
+            "options": [
+              {
+                "id": "iris_3b",
+                "label": "Iris 3B"
+              }
+            ]
+          },
+          {
+            "role": "combobox",
+            "label": "Aspect1:1 (Square)2:3 (Portrait Photo)3:2 (Photo)3:4 (Portrait Standard)4:3 (Standard)9:16 (Portrait Widescreen)16:9 (Widescreen)21:9 (Ultrawide)",
+            "value": "1:1",
+            "disabled": false,
+            "persistenceKey": "sceneworks-studio-image-baseline-project",
+            "options": [
+              {
+                "id": "1:1",
+                "label": "1:1 (Square)"
+              },
+              {
+                "id": "2:3",
+                "label": "2:3 (Portrait Photo)"
+              },
+              {
+                "id": "3:2",
+                "label": "3:2 (Photo)"
+              },
+              {
+                "id": "3:4",
+                "label": "3:4 (Portrait Standard)"
+              },
+              {
+                "id": "4:3",
+                "label": "4:3 (Standard)"
+              },
+              {
+                "id": "9:16",
+                "label": "9:16 (Portrait Widescreen)"
+              },
+              {
+                "id": "16:9",
+                "label": "16:9 (Widescreen)"
+              },
+              {
+                "id": "21:9",
+                "label": "21:9 (Ultrawide)"
+              }
+            ]
+          },
+          {
+            "role": "number",
+            "label": "Megapixels",
+            "value": "1.00",
+            "disabled": false,
+            "persistenceKey": "sceneworks-studio-image-baseline-project",
+            "step": "any"
+          },
+          {
+            "role": "number",
+            "label": "Variations",
+            "value": "1",
+            "disabled": false,
+            "persistenceKey": "sceneworks-studio-image-baseline-project",
+            "min": "1",
+            "max": "8"
+          },
+          {
+            "role": "combobox",
+            "label": "Quant tier",
+            "value": "bf16",
+            "disabled": false,
+            "persistenceKey": "sceneworks-studio-image-baseline-project",
+            "tooltip": "Suggested · Keep",
+            "options": [
+              {
+                "id": "q4",
+                "label": "Q4 (smallest)"
+              },
+              {
+                "id": "q8",
+                "label": "Q8 (balanced)"
+              },
+              {
+                "id": "bf16",
+                "label": "Full precision (bf16)"
+              }
+            ]
+          },
+          {
+            "role": "combobox",
+            "label": "GPU",
+            "value": "",
+            "disabled": false,
+            "persistenceKey": "sceneworks-studio-image-baseline-project",
+            "options": []
+          },
+          {
+            "role": "checkbox",
+            "label": "Flash attention",
+            "value": true,
+            "disabled": false,
+            "persistenceKey": "sceneworks-studio-image-baseline-project",
+            "disabledReason": "FlashAttention-2 for this model's attention on CUDA (candle) — faster and lower VRAM. Calls the kernel can't take (masked text encoders, f32 paths) stay on the standard path."
+          },
+          {
+            "role": "checkbox",
+            "label": "Lossy attention (experimental)",
+            "value": false,
+            "disabled": false,
+            "persistenceKey": "sceneworks-studio-image-baseline-project",
+            "disabledReason": "Experimental and lossy: replaces exact attention with an approximate CUDA kernel for this job. INT8 QK attention is the recommended one (near-identical output); Sol-Attn sparse attention skips blocks and changes the result. Calls a kernel can't take stay on the exact path; the asset's recipe records how many calls each kernel actually ran."
+          }
+        ],
+        "Sampling": [
+          {
+            "role": "number",
+            "label": "Seed",
+            "value": "42",
+            "disabled": false,
+            "persistenceKey": "sceneworks-studio-image-baseline-project"
+          },
+          {
+            "role": "number",
+            "label": "Steps",
+            "value": "",
+            "disabled": false,
+            "persistenceKey": "sceneworks-studio-image-baseline-project",
+            "min": "1",
+            "max": "100"
+          },
+          {
+            "role": "number",
+            "label": "Guidance",
+            "value": "",
+            "disabled": false,
+            "persistenceKey": "sceneworks-studio-image-baseline-project",
+            "step": "any"
+          },
+          {
+            "role": "number",
+            "label": "Schedule shift",
+            "value": "4",
+            "disabled": false,
+            "persistenceKey": "sceneworks-studio-image-baseline-project",
+            "min": "0",
+            "step": "any"
+          },
+          {
+            "role": "combobox",
+            "label": "SamplerEulerDPM++ (2M)",
+            "value": "dpmpp_2m",
+            "disabled": false,
+            "persistenceKey": "sceneworks-studio-image-baseline-project",
+            "options": [
+              {
+                "id": "euler",
+                "label": "Euler"
+              },
+              {
+                "id": "dpmpp_2m",
+                "label": "DPM++ (2M)"
+              }
+            ]
+          },
+          {
+            "role": "combobox",
+            "label": "SchedulerModel default",
+            "value": "default",
+            "disabled": false,
+            "persistenceKey": "sceneworks-studio-image-baseline-project",
+            "options": [
+              {
+                "id": "default",
+                "label": "Model default"
+              }
+            ]
+          },
+          {
+            "role": "number",
+            "label": "Width override",
+            "value": "",
+            "disabled": false,
+            "persistenceKey": "sceneworks-studio-image-baseline-project",
+            "min": "16",
+            "max": "2048",
+            "step": "16"
+          },
+          {
+            "role": "number",
+            "label": "Height override",
+            "value": "",
+            "disabled": false,
+            "persistenceKey": "sceneworks-studio-image-baseline-project",
+            "min": "16",
+            "max": "2048",
+            "step": "16"
+          },
+          {
+            "role": "text",
+            "label": "Guidance intervalstart, end: guidance runs only between (1 = noise).",
+            "value": "",
+            "disabled": false,
+            "persistenceKey": "sceneworks-studio-image-baseline-project"
+          },
+          {
+            "role": "combobox",
+            "label": "Caption overflow",
+            "value": "default",
+            "disabled": false,
+            "persistenceKey": "sceneworks-studio-image-baseline-project",
+            "options": [
+              {
+                "id": "default",
+                "label": "Default"
+              },
+              {
+                "id": "warn",
+                "label": "Truncate + warn"
+              },
+              {
+                "id": "error",
+                "label": "Refuse"
+              },
+              {
+                "id": "silent",
+                "label": "Truncate"
+              }
+            ]
+          },
+          {
+            "role": "textbox",
+            "label": "Negative prompt",
+            "value": "",
+            "disabled": false,
+            "persistenceKey": "sceneworks-studio-image-baseline-project"
+          }
+        ]
+      },
+      "mutations": {
+        "steps": {
+          "set": "12",
+          "emittedSteps": 12
+        }
+      }
+    },
+    "image:minimax_h3_image:linux:t2i": {
+      "id": "image:minimax_h3_image:linux:t2i",
+      "studio": "image",
+      "platform": "linux",
+      "model": "minimax_h3_image",
+      "mode": "text_to_image",
+      "persistenceKey": "sceneworks-studio-image-baseline-project",
+      "defaultDisclosuresCollapsed": true,
+      "defaultPayload": {
+        "mode": "text_to_image",
+        "prompt": "A lighthouse in heavy fog",
+        "negativePrompt": "",
+        "model": "minimax_h3_image",
+        "count": 1,
+        "seed": 42,
+        "width": 2048,
+        "height": 2048,
+        "recipePresetId": null,
+        "characterId": null,
+        "characterLookId": null,
+        "sourceAssetId": null,
+        "referenceAssetId": null,
+        "loras": [],
+        "advanced": {
+          "resolution": "2048x2048",
+          "h3ImageSampler": {
+            "sampler": "lcm",
+            "sNoise": 1.1,
+            "sNoiseEnd": 0.9,
+            "noiseClipStd": 0
+          },
+          "mlxQuantize": 0
+        }
+      },
+      "tabs": {
+        "Model": [
+          {
+            "role": "combobox",
+            "label": "ModelMiniMax-H3-ImagePowered by MiniMax-H3-Image",
+            "value": "minimax_h3_image",
+            "disabled": false,
+            "persistenceKey": "sceneworks-studio-image-baseline-project",
+            "options": [
+              {
+                "id": "minimax_h3_image",
+                "label": "MiniMax-H3-Image"
+              }
+            ]
+          },
+          {
+            "role": "combobox",
+            "label": "Aspect1:1 (Square)2:3 (Portrait Photo)3:2 (Photo)3:4 (Portrait Standard)4:3 (Standard)9:16 (Portrait Widescreen)16:9 (Widescreen)21:9 (Ultrawide)",
+            "value": "1:1",
+            "disabled": false,
+            "persistenceKey": "sceneworks-studio-image-baseline-project",
+            "options": [
+              {
+                "id": "1:1",
+                "label": "1:1 (Square)"
+              },
+              {
+                "id": "2:3",
+                "label": "2:3 (Portrait Photo)"
+              },
+              {
+                "id": "3:2",
+                "label": "3:2 (Photo)"
+              },
+              {
+                "id": "3:4",
+                "label": "3:4 (Portrait Standard)"
+              },
+              {
+                "id": "4:3",
+                "label": "4:3 (Standard)"
+              },
+              {
+                "id": "9:16",
+                "label": "9:16 (Portrait Widescreen)"
+              },
+              {
+                "id": "16:9",
+                "label": "16:9 (Widescreen)"
+              },
+              {
+                "id": "21:9",
+                "label": "21:9 (Ultrawide)"
+              }
+            ]
+          },
+          {
+            "role": "number",
+            "label": "Megapixels",
+            "value": "4.00",
+            "disabled": false,
+            "persistenceKey": "sceneworks-studio-image-baseline-project",
+            "step": "any"
+          },
+          {
+            "role": "number",
+            "label": "Variations",
+            "value": "1",
+            "disabled": false,
+            "persistenceKey": "sceneworks-studio-image-baseline-project",
+            "min": "1",
+            "max": "8"
+          },
+          {
+            "role": "combobox",
+            "label": "Quant tier",
+            "value": "bf16",
+            "disabled": false,
+            "persistenceKey": "sceneworks-studio-image-baseline-project",
+            "tooltip": "Suggested · Keep",
+            "options": [
+              {
+                "id": "q4",
+                "label": "Q4 (smallest)"
+              },
+              {
+                "id": "q8",
+                "label": "Q8 (balanced)"
+              },
+              {
+                "id": "bf16",
+                "label": "Full precision (bf16)"
+              }
+            ]
+          },
+          {
+            "role": "combobox",
+            "label": "GPU",
+            "value": "",
+            "disabled": false,
+            "persistenceKey": "sceneworks-studio-image-baseline-project",
+            "options": []
+          },
+          {
+            "role": "checkbox",
+            "label": "Flash attention",
+            "value": true,
+            "disabled": false,
+            "persistenceKey": "sceneworks-studio-image-baseline-project",
+            "disabledReason": "FlashAttention-2 for this model's attention on CUDA (candle) — faster and lower VRAM. Calls the kernel can't take (masked text encoders, f32 paths) stay on the standard path."
+          },
+          {
+            "role": "checkbox",
+            "label": "Lossy attention (experimental)",
+            "value": false,
+            "disabled": false,
+            "persistenceKey": "sceneworks-studio-image-baseline-project",
+            "disabledReason": "Experimental and lossy: replaces exact attention with an approximate CUDA kernel for this job. INT8 QK attention is the recommended one (near-identical output); Sol-Attn sparse attention skips blocks and changes the result. Calls a kernel can't take stay on the exact path; the asset's recipe records how many calls each kernel actually ran."
+          }
+        ],
+        "Sampling": [
+          {
+            "role": "number",
+            "label": "Seed",
+            "value": "42",
+            "disabled": false,
+            "persistenceKey": "sceneworks-studio-image-baseline-project"
+          },
+          {
+            "role": "number",
+            "label": "Schedule shift",
+            "value": "",
+            "disabled": true,
+            "persistenceKey": "sceneworks-studio-image-baseline-project",
+            "min": "0",
+            "step": "any",
+            "disabledReason": "This model has no native flow schedule shift.",
+            "tooltip": "This model has no native flow schedule shift."
+          },
+          {
+            "role": "combobox",
+            "label": "SchedulerModel defaultNormalSimple (uniform)SGM uniformBetaBeta 1/1 (α = β = 1)",
+            "value": "default",
+            "disabled": false,
+            "persistenceKey": "sceneworks-studio-image-baseline-project",
+            "options": [
+              {
+                "id": "default",
+                "label": "Model default"
+              },
+              {
+                "id": "normal",
+                "label": "Normal"
+              },
+              {
+                "id": "simple",
+                "label": "Simple (uniform)"
+              },
+              {
+                "id": "sgm_uniform",
+                "label": "SGM uniform"
+              },
+              {
+                "id": "beta",
+                "label": "Beta"
+              },
+              {
+                "id": "beta_1_1",
+                "label": "Beta 1/1 (α = β = 1)"
+              }
+            ]
+          },
+          {
+            "role": "number",
+            "label": "Width override",
+            "value": "",
+            "disabled": false,
+            "persistenceKey": "sceneworks-studio-image-baseline-project",
+            "min": "16",
+            "max": "9408",
+            "step": "1"
+          },
+          {
+            "role": "number",
+            "label": "Height override",
+            "value": "",
+            "disabled": false,
+            "persistenceKey": "sceneworks-studio-image-baseline-project",
+            "min": "16",
+            "max": "9408",
+            "step": "1"
+          },
+          {
+            "role": "combobox",
+            "label": "MiniMax-H3-Image sampler",
+            "value": "lcm",
+            "disabled": false,
+            "persistenceKey": "sceneworks-studio-image-baseline-project",
+            "options": [
+              {
+                "id": "euler",
+                "label": "Euler (official)"
+              },
+              {
+                "id": "euler_ancestral",
+                "label": "Euler ancestral"
+              },
+              {
+                "id": "lcm",
+                "label": "LCM (stochastic re-noise)"
+              }
+            ]
+          },
+          {
+            "role": "number",
+            "label": "Noise scale start",
+            "value": "1.1",
+            "disabled": false,
+            "persistenceKey": "sceneworks-studio-image-baseline-project",
+            "min": "0.01",
+            "max": "2",
+            "step": "0.01"
+          },
+          {
+            "role": "number",
+            "label": "Noise scale end",
+            "value": "0.9",
+            "disabled": false,
+            "persistenceKey": "sceneworks-studio-image-baseline-project",
+            "min": "0",
+            "max": "2",
+            "step": "0.01"
+          },
+          {
+            "role": "number",
+            "label": "Noise clip (std, 0 = off)",
+            "value": "0",
+            "disabled": false,
+            "persistenceKey": "sceneworks-studio-image-baseline-project",
+            "min": "0",
+            "max": "4",
+            "step": "0.1"
+          },
+          {
+            "role": "number",
+            "label": "PAG scale",
+            "value": "",
+            "disabled": false,
+            "persistenceKey": "sceneworks-studio-image-baseline-project",
+            "step": "any"
+          },
+          {
+            "role": "text",
+            "label": "PAG blocks",
+            "value": "",
+            "disabled": false,
+            "persistenceKey": "sceneworks-studio-image-baseline-project"
+          },
+          {
+            "role": "number",
+            "label": "PAG adaptive scale",
+            "value": "",
+            "disabled": false,
+            "persistenceKey": "sceneworks-studio-image-baseline-project",
+            "step": "any"
+          },
+          {
+            "role": "number",
+            "label": "PAG window start",
+            "value": "",
+            "disabled": false,
+            "persistenceKey": "sceneworks-studio-image-baseline-project",
+            "step": "any"
+          },
+          {
+            "role": "number",
+            "label": "PAG window stop",
+            "value": "",
+            "disabled": false,
+            "persistenceKey": "sceneworks-studio-image-baseline-project",
+            "step": "any"
+          }
+        ]
+      },
+      "mutations": {}
+    },
+    "image:moss_image_sft:linux:t2i": {
+      "id": "image:moss_image_sft:linux:t2i",
+      "studio": "image",
+      "platform": "linux",
+      "model": "moss_image_sft",
+      "mode": "text_to_image",
+      "persistenceKey": "sceneworks-studio-image-baseline-project",
+      "defaultDisclosuresCollapsed": true,
+      "defaultPayload": {
+        "mode": "text_to_image",
+        "prompt": "A lighthouse in heavy fog",
+        "negativePrompt": "",
+        "model": "moss_image_sft",
+        "count": 1,
+        "seed": 42,
+        "width": 1024,
+        "height": 1024,
+        "recipePresetId": null,
+        "characterId": null,
+        "characterLookId": null,
+        "sourceAssetId": null,
+        "referenceAssetId": null,
+        "loras": [],
+        "advanced": {
+          "mossImage": {
+            "acceleration": "off",
+            "max_sequence_length": 4096
+          },
+          "resolution": "1024x1024",
+          "sampler": "euler",
+          "scheduler": "moss_training_grid",
+          "schedulerShift": 5
+        }
+      },
+      "tabs": {
+        "Model": [
+          {
+            "role": "combobox",
+            "label": "ModelMOSS-Image SFT",
+            "value": "moss_image_sft",
+            "disabled": false,
+            "persistenceKey": "sceneworks-studio-image-baseline-project",
+            "options": [
+              {
+                "id": "moss_image_sft",
+                "label": "MOSS-Image SFT"
+              }
+            ]
+          },
+          {
+            "role": "combobox",
+            "label": "Aspect1:1 (Square)2:3 (Portrait Photo)3:2 (Photo)3:4 (Portrait Standard)4:3 (Standard)9:16 (Portrait Widescreen)16:9 (Widescreen)21:9 (Ultrawide)",
+            "value": "1:1",
+            "disabled": false,
+            "persistenceKey": "sceneworks-studio-image-baseline-project",
+            "options": [
+              {
+                "id": "1:1",
+                "label": "1:1 (Square)"
+              },
+              {
+                "id": "2:3",
+                "label": "2:3 (Portrait Photo)"
+              },
+              {
+                "id": "3:2",
+                "label": "3:2 (Photo)"
+              },
+              {
+                "id": "3:4",
+                "label": "3:4 (Portrait Standard)"
+              },
+              {
+                "id": "4:3",
+                "label": "4:3 (Standard)"
+              },
+              {
+                "id": "9:16",
+                "label": "9:16 (Portrait Widescreen)"
+              },
+              {
+                "id": "16:9",
+                "label": "16:9 (Widescreen)"
+              },
+              {
+                "id": "21:9",
+                "label": "21:9 (Ultrawide)"
+              }
+            ]
+          },
+          {
+            "role": "number",
+            "label": "Megapixels",
+            "value": "1.00",
+            "disabled": false,
+            "persistenceKey": "sceneworks-studio-image-baseline-project",
+            "step": "any"
+          },
+          {
+            "role": "number",
+            "label": "Variations",
+            "value": "1",
+            "disabled": false,
+            "persistenceKey": "sceneworks-studio-image-baseline-project",
+            "min": "1",
+            "max": "8"
+          },
+          {
+            "role": "combobox",
+            "label": "AccelerationOff8-step4-step",
+            "value": "off",
+            "disabled": false,
+            "persistenceKey": "sceneworks-studio-image-baseline-project",
+            "options": [
+              {
+                "id": "off",
+                "label": "Off"
+              },
+              {
+                "id": "turbo8_bf16",
+                "label": "8-step"
+              },
+              {
+                "id": "turbo4_bf16",
+                "label": "4-step"
+              }
+            ]
+          },
+          {
+            "role": "combobox",
+            "label": "GPU",
+            "value": "",
+            "disabled": false,
+            "persistenceKey": "sceneworks-studio-image-baseline-project",
+            "options": []
+          }
+        ],
+        "Sampling": [
+          {
+            "role": "number",
+            "label": "Seed",
+            "value": "42",
+            "disabled": false,
+            "persistenceKey": "sceneworks-studio-image-baseline-project"
+          },
+          {
+            "role": "number",
+            "label": "Steps",
+            "value": "",
+            "disabled": false,
+            "persistenceKey": "sceneworks-studio-image-baseline-project",
+            "min": "1"
+          },
+          {
+            "role": "number",
+            "label": "Guidance",
+            "value": "",
+            "disabled": false,
+            "persistenceKey": "sceneworks-studio-image-baseline-project",
+            "step": "any"
+          },
+          {
+            "role": "number",
+            "label": "Schedule shift",
+            "value": "5",
+            "disabled": false,
+            "persistenceKey": "sceneworks-studio-image-baseline-project",
+            "min": "0",
+            "step": "any"
+          },
+          {
+            "role": "combobox",
+            "label": "SamplerEulerER-SDE",
+            "value": "euler",
+            "disabled": false,
+            "persistenceKey": "sceneworks-studio-image-baseline-project",
+            "options": [
+              {
+                "id": "euler",
+                "label": "Euler"
+              },
+              {
+                "id": "er_sde",
+                "label": "ER-SDE"
+              }
+            ]
+          },
+          {
+            "role": "combobox",
+            "label": "SchedulerNormalSimple (uniform)SGM uniformBetaMOSS training grid",
+            "value": "moss_training_grid",
+            "disabled": false,
+            "persistenceKey": "sceneworks-studio-image-baseline-project",
+            "options": [
+              {
+                "id": "normal",
+                "label": "Normal"
+              },
+              {
+                "id": "simple",
+                "label": "Simple (uniform)"
+              },
+              {
+                "id": "sgm_uniform",
+                "label": "SGM uniform"
+              },
+              {
+                "id": "beta",
+                "label": "Beta"
+              },
+              {
+                "id": "moss_training_grid",
+                "label": "MOSS training grid"
+              }
+            ]
+          },
+          {
+            "role": "number",
+            "label": "Width override",
+            "value": "",
+            "disabled": false,
+            "persistenceKey": "sceneworks-studio-image-baseline-project",
+            "min": "16",
+            "max": "4096",
+            "step": "16"
+          },
+          {
+            "role": "number",
+            "label": "Height override",
+            "value": "",
+            "disabled": false,
+            "persistenceKey": "sceneworks-studio-image-baseline-project",
+            "min": "16",
+            "max": "4096",
+            "step": "16"
+          },
+          {
+            "role": "textbox",
+            "label": "Negative prompt",
+            "value": "",
+            "disabled": false,
+            "persistenceKey": "sceneworks-studio-image-baseline-project"
+          },
+          {
+            "role": "number",
+            "label": "Context limit",
+            "value": "4096",
+            "disabled": false,
+            "persistenceKey": "sceneworks-studio-image-baseline-project",
+            "min": "1",
+            "max": "4096"
+          },
+          {
+            "role": "number",
+            "label": "Training shift",
+            "value": "1",
+            "disabled": false,
+            "persistenceKey": "sceneworks-studio-image-baseline-project",
+            "min": "0",
+            "step": "any"
+          },
+          {
+            "role": "text",
+            "label": "Unconditional skip layers",
+            "value": "",
+            "disabled": false,
+            "persistenceKey": "sceneworks-studio-image-baseline-project"
+          },
+          {
+            "role": "checkbox",
+            "label": "Skip-layer guidance",
+            "value": false,
+            "disabled": false,
+            "persistenceKey": "sceneworks-studio-image-baseline-project"
+          },
+          {
+            "role": "number",
+            "label": "PAG scale",
+            "value": "",
+            "disabled": false,
+            "persistenceKey": "sceneworks-studio-image-baseline-project",
+            "step": "any"
+          },
+          {
+            "role": "text",
+            "label": "PAG blocks",
+            "value": "",
+            "disabled": false,
+            "persistenceKey": "sceneworks-studio-image-baseline-project"
+          },
+          {
+            "role": "number",
+            "label": "PAG adaptive scale",
+            "value": "",
+            "disabled": false,
+            "persistenceKey": "sceneworks-studio-image-baseline-project",
+            "step": "any"
+          },
+          {
+            "role": "number",
+            "label": "PAG window start",
+            "value": "",
+            "disabled": false,
+            "persistenceKey": "sceneworks-studio-image-baseline-project",
+            "step": "any"
+          },
+          {
+            "role": "number",
+            "label": "PAG window stop",
+            "value": "",
+            "disabled": false,
+            "persistenceKey": "sceneworks-studio-image-baseline-project",
+            "step": "any"
+          }
+        ]
+      },
+      "mutations": {
+        "steps": {
+          "set": "12",
+          "emittedSteps": 12
+        }
+      }
+    },
+    "image:moss_image_base:linux:edit": {
+      "id": "image:moss_image_base:linux:edit",
+      "studio": "image",
+      "platform": "linux",
+      "model": "moss_image_base",
+      "mode": "edit_image",
+      "persistenceKey": "sceneworks-studio-image-baseline-project",
+      "defaultDisclosuresCollapsed": true,
+      "defaultPayload": {
+        "mode": "edit_image",
+        "prompt": "A lighthouse in heavy fog",
+        "negativePrompt": "",
+        "model": "moss_image_base",
+        "count": 1,
+        "seed": 42,
+        "width": 512,
+        "height": 512,
+        "recipePresetId": null,
+        "characterId": null,
+        "characterLookId": null,
+        "referenceAssetIds": [
+          "baseline-image"
+        ],
+        "loras": [],
+        "advanced": {
+          "resolution": "512x512",
+          "mossImage": {
+            "acceleration": "off",
+            "max_sequence_length": 4096,
+            "training_shift": 1,
+            "uncond_skip_layers": []
+          },
+          "mossImageEdit": {
+            "reference_max_edge": 512,
+            "use_kv_cache": true
+          },
+          "mossImageAdvanced": {
+            "output": "images"
+          },
+          "steps": 30,
+          "guidanceScale": 4,
+          "schedulerShift": 5
+        }
+      },
+      "tabs": {
+        "Model": [
+          {
+            "role": "combobox",
+            "label": "ModelMOSS-Image Base",
+            "value": "moss_image_base",
+            "disabled": false,
+            "persistenceKey": "sceneworks-studio-image-baseline-project",
+            "options": [
+              {
+                "id": "moss_image_base",
+                "label": "MOSS-Image Base"
+              }
+            ]
+          },
+          {
+            "role": "combobox",
+            "label": "Aspect1:1 (Square)2:3 (Portrait Photo)3:2 (Photo)3:4 (Portrait Standard)4:3 (Standard)9:16 (Portrait Widescreen)16:9 (Widescreen)21:9 (Ultrawide)",
+            "value": "1:1",
+            "disabled": false,
+            "persistenceKey": "sceneworks-studio-image-baseline-project",
+            "options": [
+              {
+                "id": "1:1",
+                "label": "1:1 (Square)"
+              },
+              {
+                "id": "2:3",
+                "label": "2:3 (Portrait Photo)"
+              },
+              {
+                "id": "3:2",
+                "label": "3:2 (Photo)"
+              },
+              {
+                "id": "3:4",
+                "label": "3:4 (Portrait Standard)"
+              },
+              {
+                "id": "4:3",
+                "label": "4:3 (Standard)"
+              },
+              {
+                "id": "9:16",
+                "label": "9:16 (Portrait Widescreen)"
+              },
+              {
+                "id": "16:9",
+                "label": "16:9 (Widescreen)"
+              },
+              {
+                "id": "21:9",
+                "label": "21:9 (Ultrawide)"
+              }
+            ]
+          },
+          {
+            "role": "number",
+            "label": "Megapixels",
+            "value": "0.25",
+            "disabled": false,
+            "persistenceKey": "sceneworks-studio-image-baseline-project",
+            "step": "any"
+          },
+          {
+            "role": "number",
+            "label": "Variations",
+            "value": "1",
+            "disabled": false,
+            "persistenceKey": "sceneworks-studio-image-baseline-project",
+            "min": "1",
+            "max": "8"
+          },
+          {
+            "role": "combobox",
+            "label": "GPU",
+            "value": "",
+            "disabled": false,
+            "persistenceKey": "sceneworks-studio-image-baseline-project",
+            "options": []
+          }
+        ],
+        "Sampling": [
+          {
+            "role": "number",
+            "label": "Seed",
+            "value": "42",
+            "disabled": false,
+            "persistenceKey": "sceneworks-studio-image-baseline-project"
+          },
+          {
+            "role": "number",
+            "label": "Steps",
+            "value": "30",
+            "disabled": false,
+            "persistenceKey": "sceneworks-studio-image-baseline-project",
+            "min": "1"
+          },
+          {
+            "role": "number",
+            "label": "Guidance",
+            "value": "4",
+            "disabled": false,
+            "persistenceKey": "sceneworks-studio-image-baseline-project",
+            "step": "any"
+          },
+          {
+            "role": "number",
+            "label": "Schedule shift",
+            "value": "5",
+            "disabled": false,
+            "persistenceKey": "sceneworks-studio-image-baseline-project",
+            "min": "0",
+            "step": "any"
+          },
+          {
+            "role": "combobox",
+            "label": "SamplerModel default",
+            "value": "default",
+            "disabled": true,
+            "persistenceKey": "sceneworks-studio-image-baseline-project",
+            "options": [
+              {
+                "id": "default",
+                "label": "Model default"
+              }
+            ]
+          },
+          {
+            "role": "combobox",
+            "label": "SchedulerModel default",
+            "value": "default",
+            "disabled": true,
+            "persistenceKey": "sceneworks-studio-image-baseline-project",
+            "options": [
+              {
+                "id": "default",
+                "label": "Model default"
+              }
+            ]
+          },
+          {
+            "role": "number",
+            "label": "Width override",
+            "value": "",
+            "disabled": false,
+            "persistenceKey": "sceneworks-studio-image-baseline-project",
+            "min": "16",
+            "max": "4096",
+            "step": "16"
+          },
+          {
+            "role": "number",
+            "label": "Height override",
+            "value": "",
+            "disabled": false,
+            "persistenceKey": "sceneworks-studio-image-baseline-project",
+            "min": "16",
+            "max": "4096",
+            "step": "16"
+          },
+          {
+            "role": "textbox",
+            "label": "Negative prompt",
+            "value": "",
+            "disabled": false,
+            "persistenceKey": "sceneworks-studio-image-baseline-project"
+          },
+          {
+            "role": "number",
+            "label": "Context limit",
+            "value": "4096",
+            "disabled": false,
+            "persistenceKey": "sceneworks-studio-image-baseline-project",
+            "min": "1",
+            "max": "4096"
+          },
+          {
+            "role": "number",
+            "label": "Training shift",
+            "value": "1",
+            "disabled": false,
+            "persistenceKey": "sceneworks-studio-image-baseline-project",
+            "min": "0",
+            "step": "any"
+          },
+          {
+            "role": "number",
+            "label": "PAG scale",
+            "value": "",
+            "disabled": false,
+            "persistenceKey": "sceneworks-studio-image-baseline-project",
+            "step": "any"
+          },
+          {
+            "role": "text",
+            "label": "PAG blocks",
+            "value": "",
+            "disabled": false,
+            "persistenceKey": "sceneworks-studio-image-baseline-project"
+          },
+          {
+            "role": "number",
+            "label": "PAG adaptive scale",
+            "value": "",
+            "disabled": false,
+            "persistenceKey": "sceneworks-studio-image-baseline-project",
+            "step": "any"
+          },
+          {
+            "role": "number",
+            "label": "PAG window start",
+            "value": "",
+            "disabled": false,
+            "persistenceKey": "sceneworks-studio-image-baseline-project",
+            "step": "any"
+          },
+          {
+            "role": "number",
+            "label": "PAG window stop",
+            "value": "",
+            "disabled": false,
+            "persistenceKey": "sceneworks-studio-image-baseline-project",
+            "step": "any"
+          }
+        ]
+      },
+      "mutations": {
+        "steps": {
+          "set": "12",
+          "emittedSteps": 12
+        }
+      }
+    },
+    "image:qwen_image_2_1:linux:t2i": {
+      "id": "image:qwen_image_2_1:linux:t2i",
+      "studio": "image",
+      "platform": "linux",
+      "model": "qwen_image_2_1",
+      "mode": "text_to_image",
+      "persistenceKey": "sceneworks-studio-image-baseline-project",
+      "defaultDisclosuresCollapsed": true,
+      "defaultPayload": {
+        "mode": "text_to_image",
+        "prompt": "A lighthouse in heavy fog",
+        "negativePrompt": "",
+        "model": "qwen_image_2_1",
+        "count": 1,
+        "seed": 42,
+        "width": 2048,
+        "height": 2048,
+        "recipePresetId": null,
+        "characterId": null,
+        "characterLookId": null,
+        "sourceAssetId": null,
+        "referenceAssetId": null,
+        "loras": [],
+        "advanced": {
+          "resolution": "2048x2048",
+          "mlxQuantize": 0
+        }
+      },
+      "tabs": {
+        "Model": [
+          {
+            "role": "combobox",
+            "label": "ModelQwen Image 2.1",
+            "value": "qwen_image_2_1",
+            "disabled": false,
+            "persistenceKey": "sceneworks-studio-image-baseline-project",
+            "options": [
+              {
+                "id": "qwen_image_2_1",
+                "label": "Qwen Image 2.1"
+              }
+            ]
+          },
+          {
+            "role": "combobox",
+            "label": "Aspect1:1 (Square)2:3 (Portrait Photo)3:2 (Photo)3:4 (Portrait Standard)4:3 (Standard)9:16 (Portrait Widescreen)16:9 (Widescreen)21:9 (Ultrawide)",
+            "value": "1:1",
+            "disabled": false,
+            "persistenceKey": "sceneworks-studio-image-baseline-project",
+            "options": [
+              {
+                "id": "1:1",
+                "label": "1:1 (Square)"
+              },
+              {
+                "id": "2:3",
+                "label": "2:3 (Portrait Photo)"
+              },
+              {
+                "id": "3:2",
+                "label": "3:2 (Photo)"
+              },
+              {
+                "id": "3:4",
+                "label": "3:4 (Portrait Standard)"
+              },
+              {
+                "id": "4:3",
+                "label": "4:3 (Standard)"
+              },
+              {
+                "id": "9:16",
+                "label": "9:16 (Portrait Widescreen)"
+              },
+              {
+                "id": "16:9",
+                "label": "16:9 (Widescreen)"
+              },
+              {
+                "id": "21:9",
+                "label": "21:9 (Ultrawide)"
+              }
+            ]
+          },
+          {
+            "role": "number",
+            "label": "Megapixels",
+            "value": "4.00",
+            "disabled": false,
+            "persistenceKey": "sceneworks-studio-image-baseline-project",
+            "step": "any"
+          },
+          {
+            "role": "number",
+            "label": "Variations",
+            "value": "1",
+            "disabled": false,
+            "persistenceKey": "sceneworks-studio-image-baseline-project",
+            "min": "1",
+            "max": "8"
+          },
+          {
+            "role": "combobox",
+            "label": "Quant tier",
+            "value": "bf16",
+            "disabled": false,
+            "persistenceKey": "sceneworks-studio-image-baseline-project",
+            "tooltip": "Suggested · Keep",
+            "options": [
+              {
+                "id": "q4",
+                "label": "Q4 (smallest)"
+              },
+              {
+                "id": "q8",
+                "label": "Q8 (balanced)"
+              },
+              {
+                "id": "bf16",
+                "label": "Full precision (bf16)"
+              }
+            ]
+          },
+          {
+            "role": "combobox",
+            "label": "GPU",
+            "value": "",
+            "disabled": false,
+            "persistenceKey": "sceneworks-studio-image-baseline-project",
+            "options": []
+          },
+          {
+            "role": "checkbox",
+            "label": "Flash attention",
+            "value": true,
+            "disabled": false,
+            "persistenceKey": "sceneworks-studio-image-baseline-project",
+            "disabledReason": "FlashAttention-2 for this model's attention on CUDA (candle) — faster and lower VRAM. Calls the kernel can't take (masked text encoders, f32 paths) stay on the standard path."
+          },
+          {
+            "role": "checkbox",
+            "label": "Lossy attention (experimental)",
+            "value": false,
+            "disabled": false,
+            "persistenceKey": "sceneworks-studio-image-baseline-project",
+            "disabledReason": "Experimental and lossy: replaces exact attention with an approximate CUDA kernel for this job. INT8 QK attention is the recommended one (near-identical output); Sol-Attn sparse attention skips blocks and changes the result. Calls a kernel can't take stay on the exact path; the asset's recipe records how many calls each kernel actually ran."
+          }
+        ],
+        "Sampling": [
+          {
+            "role": "number",
+            "label": "Seed",
+            "value": "42",
+            "disabled": false,
+            "persistenceKey": "sceneworks-studio-image-baseline-project"
+          },
+          {
+            "role": "number",
+            "label": "Steps",
+            "value": "",
+            "disabled": false,
+            "persistenceKey": "sceneworks-studio-image-baseline-project",
+            "min": "2",
+            "max": "80"
+          },
+          {
+            "role": "number",
+            "label": "Guidance",
+            "value": "",
+            "disabled": false,
+            "persistenceKey": "sceneworks-studio-image-baseline-project",
+            "step": "any"
+          },
+          {
+            "role": "number",
+            "label": "Schedule shift",
+            "value": "",
+            "disabled": false,
+            "persistenceKey": "sceneworks-studio-image-baseline-project",
+            "min": "0",
+            "step": "any"
+          },
+          {
+            "role": "combobox",
+            "label": "SamplerModel defaultEulerEuler ancestralHeun (2nd-order)DPM++ (2M)DPM++ SDEUniPCLCMDDIMdpmpp_2m_sdeER-SDE",
+            "value": "default",
+            "disabled": false,
+            "persistenceKey": "sceneworks-studio-image-baseline-project",
+            "options": [
+              {
+                "id": "default",
+                "label": "Model default"
+              },
+              {
+                "id": "euler",
+                "label": "Euler"
+              },
+              {
+                "id": "euler_ancestral",
+                "label": "Euler ancestral"
+              },
+              {
+                "id": "heun",
+                "label": "Heun (2nd-order)"
+              },
+              {
+                "id": "dpmpp_2m",
+                "label": "DPM++ (2M)"
+              },
+              {
+                "id": "dpmpp_sde",
+                "label": "DPM++ SDE"
+              },
+              {
+                "id": "uni_pc",
+                "label": "UniPC"
+              },
+              {
+                "id": "lcm",
+                "label": "LCM"
+              },
+              {
+                "id": "ddim",
+                "label": "DDIM"
+              },
+              {
+                "id": "dpmpp_2m_sde",
+                "label": "dpmpp_2m_sde"
+              },
+              {
+                "id": "er_sde",
+                "label": "ER-SDE"
+              }
+            ]
+          },
+          {
+            "role": "combobox",
+            "label": "SchedulerModel defaultNormalSimple (uniform)KarrasExponentialSGM uniformBetaDDIM uniformbeta57",
+            "value": "default",
+            "disabled": false,
+            "persistenceKey": "sceneworks-studio-image-baseline-project",
+            "options": [
+              {
+                "id": "default",
+                "label": "Model default"
+              },
+              {
+                "id": "normal",
+                "label": "Normal"
+              },
+              {
+                "id": "simple",
+                "label": "Simple (uniform)"
+              },
+              {
+                "id": "karras",
+                "label": "Karras"
+              },
+              {
+                "id": "exponential",
+                "label": "Exponential"
+              },
+              {
+                "id": "sgm_uniform",
+                "label": "SGM uniform"
+              },
+              {
+                "id": "beta",
+                "label": "Beta"
+              },
+              {
+                "id": "ddim_uniform",
+                "label": "DDIM uniform"
+              },
+              {
+                "id": "beta57",
+                "label": "beta57"
+              }
+            ]
+          },
+          {
+            "role": "number",
+            "label": "Width override",
+            "value": "",
+            "disabled": false,
+            "persistenceKey": "sceneworks-studio-image-baseline-project",
+            "min": "32",
+            "max": "2752",
+            "step": "32"
+          },
+          {
+            "role": "number",
+            "label": "Height override",
+            "value": "",
+            "disabled": false,
+            "persistenceKey": "sceneworks-studio-image-baseline-project",
+            "min": "32",
+            "max": "2752",
+            "step": "32"
+          },
+          {
+            "role": "checkbox",
+            "label": "Low-res start",
+            "value": false,
+            "disabled": false,
+            "persistenceKey": "sceneworks-studio-image-baseline-project",
+            "disabledReason": "Denoise the first K steps on a reduced latent grid, then resize and re-noise onto the full target resolution for steps K..M."
+          },
+          {
+            "role": "textbox",
+            "label": "Negative prompt",
+            "value": "",
+            "disabled": false,
+            "persistenceKey": "sceneworks-studio-image-baseline-project"
+          },
+          {
+            "role": "number",
+            "label": "PAG scale",
+            "value": "",
+            "disabled": false,
+            "persistenceKey": "sceneworks-studio-image-baseline-project",
+            "step": "any"
+          },
+          {
+            "role": "text",
+            "label": "PAG blocks",
+            "value": "",
+            "disabled": false,
+            "persistenceKey": "sceneworks-studio-image-baseline-project"
+          },
+          {
+            "role": "number",
+            "label": "PAG adaptive scale",
+            "value": "",
+            "disabled": false,
+            "persistenceKey": "sceneworks-studio-image-baseline-project",
+            "step": "any"
+          },
+          {
+            "role": "number",
+            "label": "PAG window start",
+            "value": "",
+            "disabled": false,
+            "persistenceKey": "sceneworks-studio-image-baseline-project",
+            "step": "any"
+          },
+          {
+            "role": "number",
+            "label": "PAG window stop",
+            "value": "",
+            "disabled": false,
+            "persistenceKey": "sceneworks-studio-image-baseline-project",
+            "step": "any"
+          }
+        ],
+        "Upscale & finish": [
+          {
+            "role": "checkbox",
+            "label": "Upscale",
+            "value": false,
+            "disabled": false,
+            "persistenceKey": "sceneworks-studio-image-baseline-project"
+          },
+          {
+            "role": "combobox",
+            "label": "Scale2x4x",
+            "value": "2",
+            "disabled": true,
+            "persistenceKey": "sceneworks-studio-image-baseline-project",
+            "options": [
+              {
+                "id": "2",
+                "label": "2x"
+              },
+              {
+                "id": "4",
+                "label": "4x"
+              }
+            ]
+          },
+          {
+            "role": "combobox",
+            "label": "EngineReal-ESRGANSeedVR2Iris restore",
+            "value": "real-esrgan",
+            "disabled": true,
+            "persistenceKey": "sceneworks-studio-image-baseline-project",
+            "options": [
+              {
+                "id": "real-esrgan",
+                "label": "Real-ESRGAN"
+              },
+              {
+                "id": "seedvr2",
+                "label": "SeedVR2"
+              },
+              {
+                "id": "iris",
+                "label": "Iris restore"
+              }
+            ]
+          },
+          {
+            "role": "checkbox",
+            "label": "Hires.fix",
+            "value": false,
+            "disabled": true,
+            "persistenceKey": "sceneworks-studio-image-baseline-project",
+            "disabledReason": "The selected model does not support the img2img second pass required by Hires.fix."
+          },
+          {
+            "role": "checkbox",
+            "label": "Transparent background (RGBA)",
+            "value": false,
+            "disabled": false,
+            "persistenceKey": "sceneworks-studio-image-baseline-project",
+            "disabledReason": "Keep the model's alpha channel instead of compositing the render onto white, and save the result as an RGBA PNG — so cut-outs, logos and stickers keep real transparency through editing, layering and export. The model has no transparency mode: ASK for a transparent background in the prompt, and use this to keep it."
+          }
+        ]
+      },
+      "mutations": {
+        "steps": {
+          "set": "12",
+          "emittedSteps": 12
+        }
+      }
+    },
+    "image:flux3_klein:linux:t2i": {
+      "id": "image:flux3_klein:linux:t2i",
+      "studio": "image",
+      "platform": "linux",
+      "model": "flux3_klein",
+      "mode": "text_to_image",
+      "persistenceKey": "sceneworks-studio-image-baseline-project",
+      "defaultDisclosuresCollapsed": true,
+      "defaultPayload": {
+        "mode": "text_to_image",
+        "prompt": "A lighthouse in heavy fog",
+        "negativePrompt": "",
+        "model": "flux3_klein",
+        "count": 1,
+        "seed": 42,
+        "width": 1024,
+        "height": 1024,
+        "recipePresetId": null,
+        "characterId": null,
+        "characterLookId": null,
+        "sourceAssetId": null,
+        "referenceAssetId": null,
+        "loras": [],
+        "advanced": {
+          "resolution": "1024x1024",
+          "sampler": "euler",
+          "mlxQuantize": 0
+        }
+      },
+      "tabs": {
+        "Model": [
+          {
+            "role": "combobox",
+            "label": "ModelFLUX 3 Image Klein",
+            "value": "flux3_klein",
+            "disabled": false,
+            "persistenceKey": "sceneworks-studio-image-baseline-project",
+            "options": [
+              {
+                "id": "flux3_klein",
+                "label": "FLUX 3 Image Klein"
+              }
+            ]
+          },
+          {
+            "role": "combobox",
+            "label": "Aspect1:1 (Square)2:3 (Portrait Photo)3:2 (Photo)3:4 (Portrait Standard)4:3 (Standard)9:16 (Portrait Widescreen)16:9 (Widescreen)21:9 (Ultrawide)",
+            "value": "1:1",
+            "disabled": false,
+            "persistenceKey": "sceneworks-studio-image-baseline-project",
+            "options": [
+              {
+                "id": "1:1",
+                "label": "1:1 (Square)"
+              },
+              {
+                "id": "2:3",
+                "label": "2:3 (Portrait Photo)"
+              },
+              {
+                "id": "3:2",
+                "label": "3:2 (Photo)"
+              },
+              {
+                "id": "3:4",
+                "label": "3:4 (Portrait Standard)"
+              },
+              {
+                "id": "4:3",
+                "label": "4:3 (Standard)"
+              },
+              {
+                "id": "9:16",
+                "label": "9:16 (Portrait Widescreen)"
+              },
+              {
+                "id": "16:9",
+                "label": "16:9 (Widescreen)"
+              },
+              {
+                "id": "21:9",
+                "label": "21:9 (Ultrawide)"
+              }
+            ]
+          },
+          {
+            "role": "number",
+            "label": "Megapixels",
+            "value": "1.00",
+            "disabled": false,
+            "persistenceKey": "sceneworks-studio-image-baseline-project",
+            "step": "any"
+          },
+          {
+            "role": "number",
+            "label": "Variations",
+            "value": "1",
+            "disabled": false,
+            "persistenceKey": "sceneworks-studio-image-baseline-project",
+            "min": "1",
+            "max": "8"
+          },
+          {
+            "role": "combobox",
+            "label": "Quant tier",
+            "value": "bf16",
+            "disabled": false,
+            "persistenceKey": "sceneworks-studio-image-baseline-project",
+            "tooltip": "Suggested · Keep",
+            "options": [
+              {
+                "id": "q4",
+                "label": "Q4 (smallest)"
+              },
+              {
+                "id": "q8",
+                "label": "Q8 (balanced)"
+              },
+              {
+                "id": "bf16",
+                "label": "Full precision (bf16)"
+              }
+            ]
+          },
+          {
+            "role": "combobox",
+            "label": "GPU",
+            "value": "",
+            "disabled": false,
+            "persistenceKey": "sceneworks-studio-image-baseline-project",
+            "options": []
+          },
+          {
+            "role": "checkbox",
+            "label": "Flash attention",
+            "value": true,
+            "disabled": false,
+            "persistenceKey": "sceneworks-studio-image-baseline-project",
+            "disabledReason": "FlashAttention-2 for this model's attention on CUDA (candle) — faster and lower VRAM. Calls the kernel can't take (masked text encoders, f32 paths) stay on the standard path."
+          },
+          {
+            "role": "checkbox",
+            "label": "Lossy attention (experimental)",
+            "value": false,
+            "disabled": false,
+            "persistenceKey": "sceneworks-studio-image-baseline-project",
+            "disabledReason": "Experimental and lossy: replaces exact attention with an approximate CUDA kernel for this job. INT8 QK attention is the recommended one (near-identical output); Sol-Attn sparse attention skips blocks and changes the result. Calls a kernel can't take stay on the exact path; the asset's recipe records how many calls each kernel actually ran."
+          },
+          {
+            "role": "checkbox",
+            "label": "Enhance promptHave the model's native prompt enhancer rewrite your prompt before generating. FLUX 3 uses its separately installed optional upsampler. The saved recipe records the original and effective prompts, including any safe fallback. Distinct from Refine; off by default.",
+            "value": false,
+            "disabled": false,
+            "persistenceKey": "sceneworks-studio-image-baseline-project"
+          }
+        ],
+        "Sampling": [
+          {
+            "role": "number",
+            "label": "Seed",
+            "value": "42",
+            "disabled": false,
+            "persistenceKey": "sceneworks-studio-image-baseline-project"
+          },
+          {
+            "role": "number",
+            "label": "Steps",
+            "value": "",
+            "disabled": false,
+            "persistenceKey": "sceneworks-studio-image-baseline-project",
+            "min": "1",
+            "max": "80"
+          },
+          {
+            "role": "number",
+            "label": "Schedule shift",
+            "value": "",
+            "disabled": false,
+            "persistenceKey": "sceneworks-studio-image-baseline-project",
+            "min": "0",
+            "step": "any"
+          },
+          {
+            "role": "combobox",
+            "label": "SamplerEuler",
+            "value": "euler",
+            "disabled": false,
+            "persistenceKey": "sceneworks-studio-image-baseline-project",
+            "options": [
+              {
+                "id": "euler",
+                "label": "Euler"
+              }
+            ]
+          },
+          {
+            "role": "combobox",
+            "label": "SchedulerModel default",
+            "value": "default",
+            "disabled": false,
+            "persistenceKey": "sceneworks-studio-image-baseline-project",
+            "options": [
+              {
+                "id": "default",
+                "label": "Model default"
+              }
+            ]
+          },
+          {
+            "role": "number",
+            "label": "Width override",
+            "value": "",
+            "disabled": false,
+            "persistenceKey": "sceneworks-studio-image-baseline-project",
+            "min": "64",
+            "max": "4096",
+            "step": "16"
+          },
+          {
+            "role": "number",
+            "label": "Height override",
+            "value": "",
+            "disabled": false,
+            "persistenceKey": "sceneworks-studio-image-baseline-project",
+            "min": "64",
+            "max": "4096",
+            "step": "16"
+          },
+          {
+            "role": "number",
+            "label": "PAG scale",
+            "value": "",
+            "disabled": false,
+            "persistenceKey": "sceneworks-studio-image-baseline-project",
+            "step": "any"
+          },
+          {
+            "role": "text",
+            "label": "PAG blocks",
+            "value": "",
+            "disabled": false,
+            "persistenceKey": "sceneworks-studio-image-baseline-project"
+          },
+          {
+            "role": "number",
+            "label": "PAG adaptive scale",
+            "value": "",
+            "disabled": false,
+            "persistenceKey": "sceneworks-studio-image-baseline-project",
+            "step": "any"
+          },
+          {
+            "role": "number",
+            "label": "PAG window start",
+            "value": "",
+            "disabled": false,
+            "persistenceKey": "sceneworks-studio-image-baseline-project",
+            "step": "any"
+          },
+          {
+            "role": "number",
+            "label": "PAG window stop",
+            "value": "",
+            "disabled": false,
+            "persistenceKey": "sceneworks-studio-image-baseline-project",
+            "step": "any"
+          }
+        ]
+      },
+      "mutations": {
+        "steps": {
+          "set": "12",
+          "emittedSteps": 12
+        }
+      }
+    },
+    "image:sdxl:linux:t2i": {
+      "id": "image:sdxl:linux:t2i",
+      "studio": "image",
+      "platform": "linux",
+      "model": "sdxl",
+      "mode": "text_to_image",
+      "persistenceKey": "sceneworks-studio-image-baseline-project",
+      "defaultDisclosuresCollapsed": true,
+      "defaultPayload": {
+        "mode": "text_to_image",
+        "prompt": "A lighthouse in heavy fog",
+        "negativePrompt": "",
+        "model": "sdxl",
+        "count": 1,
+        "seed": 42,
+        "width": 1024,
+        "height": 1024,
+        "recipePresetId": null,
+        "characterId": null,
+        "characterLookId": null,
+        "sourceAssetId": null,
+        "referenceAssetId": null,
+        "loras": [],
+        "advanced": {
+          "resolution": "1024x1024",
+          "mlxQuantize": 0,
+          "controlScale": 1
+        }
+      },
+      "tabs": {
+        "Model": [
+          {
+            "role": "combobox",
+            "label": "ModelStable Diffusion XL",
+            "value": "sdxl",
+            "disabled": false,
+            "persistenceKey": "sceneworks-studio-image-baseline-project",
+            "options": [
+              {
+                "id": "sdxl",
+                "label": "Stable Diffusion XL"
+              }
+            ]
+          },
+          {
+            "role": "combobox",
+            "label": "Aspect1:1 (Square)2:3 (Portrait Photo)3:2 (Photo)3:4 (Portrait Standard)4:3 (Standard)9:16 (Portrait Widescreen)16:9 (Widescreen)21:9 (Ultrawide) — not on this model",
+            "value": "1:1",
+            "disabled": false,
+            "persistenceKey": "sceneworks-studio-image-baseline-project",
+            "options": [
+              {
+                "id": "1:1",
+                "label": "1:1 (Square)"
+              },
+              {
+                "id": "2:3",
+                "label": "2:3 (Portrait Photo)"
+              },
+              {
+                "id": "3:2",
+                "label": "3:2 (Photo)"
+              },
+              {
+                "id": "3:4",
+                "label": "3:4 (Portrait Standard)"
+              },
+              {
+                "id": "4:3",
+                "label": "4:3 (Standard)"
+              },
+              {
+                "id": "9:16",
+                "label": "9:16 (Portrait Widescreen)"
+              },
+              {
+                "id": "16:9",
+                "label": "16:9 (Widescreen)"
+              },
+              {
+                "id": "21:9",
+                "label": "21:9 (Ultrawide) — not on this model",
+                "disabled": true
+              }
+            ]
+          },
+          {
+            "role": "number",
+            "label": "Megapixels",
+            "value": "1.00",
+            "disabled": false,
+            "persistenceKey": "sceneworks-studio-image-baseline-project",
+            "step": "any"
+          },
+          {
+            "role": "number",
+            "label": "Variations",
+            "value": "1",
+            "disabled": false,
+            "persistenceKey": "sceneworks-studio-image-baseline-project",
+            "min": "1",
+            "max": "8"
+          },
+          {
+            "role": "combobox",
+            "label": "Quant tier",
+            "value": "bf16",
+            "disabled": false,
+            "persistenceKey": "sceneworks-studio-image-baseline-project",
+            "tooltip": "Suggested · Keep",
+            "options": [
+              {
+                "id": "q4",
+                "label": "Q4 (smallest)"
+              },
+              {
+                "id": "q8",
+                "label": "Q8 (balanced)"
+              },
+              {
+                "id": "bf16",
+                "label": "Full precision (bf16)"
+              }
+            ]
+          },
+          {
+            "role": "combobox",
+            "label": "GPU",
+            "value": "",
+            "disabled": false,
+            "persistenceKey": "sceneworks-studio-image-baseline-project",
+            "options": []
+          },
+          {
+            "role": "checkbox",
+            "label": "Flash attention",
+            "value": true,
+            "disabled": false,
+            "persistenceKey": "sceneworks-studio-image-baseline-project",
+            "disabledReason": "FlashAttention-2 for this model's attention on CUDA (candle) — faster and lower VRAM. Calls the kernel can't take (masked text encoders, f32 paths) stay on the standard path."
+          },
+          {
+            "role": "checkbox",
+            "label": "Lossy attention (experimental)",
+            "value": false,
+            "disabled": false,
+            "persistenceKey": "sceneworks-studio-image-baseline-project",
+            "disabledReason": "Experimental and lossy: replaces exact attention with an approximate CUDA kernel for this job. INT8 QK attention is the recommended one (near-identical output); Sol-Attn sparse attention skips blocks and changes the result. Calls a kernel can't take stay on the exact path; the asset's recipe records how many calls each kernel actually ran."
+          }
+        ],
+        "Sampling": [
+          {
+            "role": "number",
+            "label": "Seed",
+            "value": "42",
+            "disabled": false,
+            "persistenceKey": "sceneworks-studio-image-baseline-project"
+          },
+          {
+            "role": "number",
+            "label": "Steps",
+            "value": "",
+            "disabled": false,
+            "persistenceKey": "sceneworks-studio-image-baseline-project",
+            "min": "1",
+            "max": "80"
+          },
+          {
+            "role": "number",
+            "label": "Guidance",
+            "value": "",
+            "disabled": false,
+            "persistenceKey": "sceneworks-studio-image-baseline-project",
+            "step": "any"
+          },
+          {
+            "role": "number",
+            "label": "Schedule shift",
+            "value": "",
+            "disabled": true,
+            "persistenceKey": "sceneworks-studio-image-baseline-project",
+            "min": "0",
+            "step": "any",
+            "disabledReason": "This model has no native flow schedule shift.",
+            "tooltip": "This model has no native flow schedule shift."
+          },
+          {
+            "role": "combobox",
+            "label": "SamplerModel defaultEulerEuler ancestralHeun (2nd-order)DPM++ (2M)DPM++ SDEUniPCLCMDDIM",
+            "value": "default",
+            "disabled": false,
+            "persistenceKey": "sceneworks-studio-image-baseline-project",
+            "options": [
+              {
+                "id": "default",
+                "label": "Model default"
+              },
+              {
+                "id": "euler",
+                "label": "Euler"
+              },
+              {
+                "id": "euler_ancestral",
+                "label": "Euler ancestral"
+              },
+              {
+                "id": "heun",
+                "label": "Heun (2nd-order)"
+              },
+              {
+                "id": "dpmpp_2m",
+                "label": "DPM++ (2M)"
+              },
+              {
+                "id": "dpmpp_sde",
+                "label": "DPM++ SDE"
+              },
+              {
+                "id": "uni_pc",
+                "label": "UniPC"
+              },
+              {
+                "id": "lcm",
+                "label": "LCM"
+              },
+              {
+                "id": "ddim",
+                "label": "DDIM"
+              }
+            ]
+          },
+          {
+            "role": "combobox",
+            "label": "SchedulerModel defaultNormalSimple (uniform)KarrasExponentialSGM uniformBetaDDIM uniform",
+            "value": "default",
+            "disabled": false,
+            "persistenceKey": "sceneworks-studio-image-baseline-project",
+            "options": [
+              {
+                "id": "default",
+                "label": "Model default"
+              },
+              {
+                "id": "normal",
+                "label": "Normal"
+              },
+              {
+                "id": "simple",
+                "label": "Simple (uniform)"
+              },
+              {
+                "id": "karras",
+                "label": "Karras"
+              },
+              {
+                "id": "exponential",
+                "label": "Exponential"
+              },
+              {
+                "id": "sgm_uniform",
+                "label": "SGM uniform"
+              },
+              {
+                "id": "beta",
+                "label": "Beta"
+              },
+              {
+                "id": "ddim_uniform",
+                "label": "DDIM uniform"
+              }
+            ]
+          },
+          {
+            "role": "number",
+            "label": "Width override",
+            "value": "",
+            "disabled": false,
+            "persistenceKey": "sceneworks-studio-image-baseline-project",
+            "min": "256",
+            "max": "4096",
+            "step": "1"
+          },
+          {
+            "role": "number",
+            "label": "Height override",
+            "value": "",
+            "disabled": false,
+            "persistenceKey": "sceneworks-studio-image-baseline-project",
+            "min": "256",
+            "max": "4096",
+            "step": "1"
+          },
+          {
+            "role": "checkbox",
+            "label": "Low-res start",
+            "value": false,
+            "disabled": false,
+            "persistenceKey": "sceneworks-studio-image-baseline-project",
+            "disabledReason": "Denoise the first K steps on a reduced latent grid, then resize and re-noise onto the full target resolution for steps K..M."
+          },
+          {
+            "role": "textbox",
+            "label": "Negative prompt",
+            "value": "",
+            "disabled": false,
+            "persistenceKey": "sceneworks-studio-image-baseline-project"
+          }
+        ],
+        "Upscale & finish": [
+          {
+            "role": "checkbox",
+            "label": "Upscale",
+            "value": false,
+            "disabled": false,
+            "persistenceKey": "sceneworks-studio-image-baseline-project"
+          },
+          {
+            "role": "combobox",
+            "label": "Scale2x4x",
+            "value": "2",
+            "disabled": true,
+            "persistenceKey": "sceneworks-studio-image-baseline-project",
+            "options": [
+              {
+                "id": "2",
+                "label": "2x"
+              },
+              {
+                "id": "4",
+                "label": "4x"
+              }
+            ]
+          },
+          {
+            "role": "combobox",
+            "label": "EngineReal-ESRGANSeedVR2Iris restore",
+            "value": "real-esrgan",
+            "disabled": true,
+            "persistenceKey": "sceneworks-studio-image-baseline-project",
+            "options": [
+              {
+                "id": "real-esrgan",
+                "label": "Real-ESRGAN"
+              },
+              {
+                "id": "seedvr2",
+                "label": "SeedVR2"
+              },
+              {
+                "id": "iris",
+                "label": "Iris restore"
+              }
+            ]
+          },
+          {
+            "role": "checkbox",
+            "label": "Hires.fix",
+            "value": false,
+            "disabled": false,
+            "persistenceKey": "sceneworks-studio-image-baseline-project"
+          },
+          {
+            "role": "checkbox",
+            "label": "PiD decoder Non-Commercial",
+            "value": false,
+            "disabled": false,
+            "persistenceKey": "sceneworks-studio-image-baseline-project",
+            "disabledReason": "Decode this generation through NVIDIA's PiD pixel-diffusion decoder instead of the model's VAE: it decodes and super-resolves in one pass to 2K or 4K (pick the tier at right — sharper detail, but slower and more memory). Non-commercial use only — PiD output is licensed for research/evaluation, unlike the rest of the pipeline. Off = the model's native VAE at the selected resolution."
+          }
+        ]
+      },
+      "mutations": {
+        "steps": {
+          "set": "12",
+          "emittedSteps": 12
+        }
+      }
+    },
+    "simpleImage:z_image_turbo:linux:t2i": {
+      "id": "simpleImage:z_image_turbo:linux:t2i",
+      "studio": "simpleImage",
+      "platform": "linux",
+      "model": "z_image_turbo",
+      "mode": "text_to_image",
+      "persistenceKey": "sceneworks-simple-studio",
+      "defaultDisclosuresCollapsed": true,
+      "defaultPayload": {
+        "mode": "text_to_image",
+        "prompt": "A lighthouse in heavy fog",
+        "negativePrompt": "",
+        "model": "z_image_turbo",
+        "count": 1,
+        "seed": null,
+        "width": 1024,
+        "height": 1024,
+        "recipePresetId": null,
+        "characterId": null,
+        "characterLookId": null,
+        "sourceAssetId": null,
+        "referenceAssetId": "baseline-image",
+        "loras": [],
+        "advanced": {
+          "resolution": "1024x1024",
+          "mlxQuantize": 0,
+          "strength": 0.5
+        }
+      },
+      "tabs": {
+        "main": [
+          {
+            "role": "tab",
+            "label": "Text",
+            "value": "",
+            "disabled": false,
+            "persistenceKey": "sceneworks-simple-studio"
+          },
+          {
+            "role": "tab",
+            "label": "Edit",
+            "value": "",
+            "disabled": false,
+            "persistenceKey": "sceneworks-simple-studio"
+          },
+          {
+            "role": "textbox",
+            "label": "Prompt",
+            "value": "A lighthouse in heavy fog",
+            "disabled": false,
+            "persistenceKey": "sceneworks-simple-studio"
+          },
+          {
+            "role": "button",
+            "label": "Model",
+            "value": "Z-Image-Turbo",
+            "disabled": false,
+            "persistenceKey": "sceneworks-simple-studio"
+          },
+          {
+            "role": "button",
+            "label": "Resolution",
+            "value": "1:1 · 1024×1024",
+            "disabled": false,
+            "persistenceKey": "sceneworks-simple-studio"
+          },
+          {
+            "role": "radio",
+            "label": "1",
+            "value": "",
+            "disabled": false,
+            "persistenceKey": "sceneworks-simple-studio"
+          },
+          {
+            "role": "radio",
+            "label": "2",
+            "value": "",
+            "disabled": false,
+            "persistenceKey": "sceneworks-simple-studio"
+          },
+          {
+            "role": "radio",
+            "label": "4",
+            "value": "",
+            "disabled": false,
+            "persistenceKey": "sceneworks-simple-studio"
+          },
+          {
+            "role": "radio",
+            "label": "6",
+            "value": "",
+            "disabled": false,
+            "persistenceKey": "sceneworks-simple-studio"
+          },
+          {
+            "role": "radio",
+            "label": "None",
+            "value": "",
+            "disabled": false,
+            "persistenceKey": "sceneworks-simple-studio"
+          },
+          {
+            "role": "radio",
+            "label": "Anime Style",
+            "value": "",
+            "disabled": false,
+            "persistenceKey": "sceneworks-simple-studio"
+          },
+          {
+            "role": "radio",
+            "label": "Cartoon Style",
+            "value": "",
+            "disabled": false,
+            "persistenceKey": "sceneworks-simple-studio"
+          },
+          {
+            "role": "radio",
+            "label": "Comics Style",
+            "value": "",
+            "disabled": false,
+            "persistenceKey": "sceneworks-simple-studio"
+          },
+          {
+            "role": "radio",
+            "label": "Drawing",
+            "value": "",
+            "disabled": false,
+            "persistenceKey": "sceneworks-simple-studio"
+          },
+          {
+            "role": "radio",
+            "label": "Photography",
+            "value": "",
+            "disabled": false,
+            "persistenceKey": "sceneworks-simple-studio"
+          },
+          {
+            "role": "radio",
+            "label": "Design",
+            "value": "",
+            "disabled": false,
+            "persistenceKey": "sceneworks-simple-studio"
+          },
+          {
+            "role": "radio",
+            "label": "Digital Painting",
+            "value": "",
+            "disabled": false,
+            "persistenceKey": "sceneworks-simple-studio"
+          },
+          {
+            "role": "radio",
+            "label": "Painting",
+            "value": "",
+            "disabled": false,
+            "persistenceKey": "sceneworks-simple-studio"
+          }
+        ]
+      },
+      "mutations": {
+        "variations": {
+          "set": "2",
+          "emittedCount": 2
+        }
+      }
+    },
+    "simpleImage:qwen_image_2_1:linux:t2i": {
+      "id": "simpleImage:qwen_image_2_1:linux:t2i",
+      "studio": "simpleImage",
+      "platform": "linux",
+      "model": "qwen_image_2_1",
+      "mode": "text_to_image",
+      "persistenceKey": "sceneworks-simple-studio",
+      "defaultDisclosuresCollapsed": true,
+      "defaultPayload": {
+        "mode": "text_to_image",
+        "prompt": "A lighthouse in heavy fog",
+        "negativePrompt": "",
+        "model": "qwen_image_2_1",
+        "count": 1,
+        "seed": 42,
+        "width": 2048,
+        "height": 2048,
+        "recipePresetId": null,
+        "characterId": null,
+        "characterLookId": null,
+        "sourceAssetId": null,
+        "referenceAssetId": null,
+        "loras": [],
+        "advanced": {
+          "resolution": "2048x2048",
+          "mlxQuantize": 0
+        }
+      },
+      "tabs": {
+        "main": [
+          {
+            "role": "tab",
+            "label": "Text",
+            "value": "",
+            "disabled": false,
+            "persistenceKey": "sceneworks-simple-studio"
+          },
+          {
+            "role": "tab",
+            "label": "Edit",
+            "value": "",
+            "disabled": false,
+            "persistenceKey": "sceneworks-simple-studio"
+          },
+          {
+            "role": "textbox",
+            "label": "Prompt",
+            "value": "A lighthouse in heavy fog",
+            "disabled": false,
+            "persistenceKey": "sceneworks-simple-studio"
+          },
+          {
+            "role": "button",
+            "label": "Model",
+            "value": "Qwen Image 2.1",
+            "disabled": false,
+            "persistenceKey": "sceneworks-simple-studio"
+          },
+          {
+            "role": "button",
+            "label": "Resolution",
+            "value": "1:1 · 2048×2048",
+            "disabled": false,
+            "persistenceKey": "sceneworks-simple-studio"
+          },
+          {
+            "role": "radio",
+            "label": "1",
+            "value": "",
+            "disabled": false,
+            "persistenceKey": "sceneworks-simple-studio"
+          },
+          {
+            "role": "radio",
+            "label": "2",
+            "value": "",
+            "disabled": false,
+            "persistenceKey": "sceneworks-simple-studio"
+          },
+          {
+            "role": "radio",
+            "label": "4",
+            "value": "",
+            "disabled": false,
+            "persistenceKey": "sceneworks-simple-studio"
+          },
+          {
+            "role": "radio",
+            "label": "8",
+            "value": "",
+            "disabled": false,
+            "persistenceKey": "sceneworks-simple-studio"
+          },
+          {
+            "role": "checkbox",
+            "label": "Transparent background (RGBA)",
+            "value": false,
+            "disabled": false,
+            "persistenceKey": "sceneworks-simple-studio"
+          },
+          {
+            "role": "button",
+            "label": "Add a reference",
+            "value": "",
+            "disabled": true,
+            "persistenceKey": "sceneworks-simple-studio"
+          },
+          {
+            "role": "number",
+            "label": "Steps",
+            "value": "",
+            "disabled": false,
+            "persistenceKey": "sceneworks-simple-studio",
+            "min": "2",
+            "max": "80"
+          },
+          {
+            "role": "number",
+            "label": "Seed",
+            "value": "42",
+            "disabled": false,
+            "persistenceKey": "sceneworks-simple-studio"
+          },
+          {
+            "role": "number",
+            "label": "Guidance",
+            "value": "",
+            "disabled": false,
+            "persistenceKey": "sceneworks-simple-studio",
+            "min": "0",
+            "max": "30",
+            "step": "0.1"
+          },
+          {
+            "role": "textbox",
+            "label": "Negative prompt",
+            "value": "",
+            "disabled": false,
+            "persistenceKey": "sceneworks-simple-studio"
+          },
+          {
+            "role": "number",
+            "label": "Custom width",
+            "value": "",
+            "disabled": false,
+            "persistenceKey": "sceneworks-simple-studio",
+            "min": "32",
+            "max": "2752",
+            "step": "32"
+          },
+          {
+            "role": "number",
+            "label": "Custom height",
+            "value": "",
+            "disabled": false,
+            "persistenceKey": "sceneworks-simple-studio",
+            "min": "32",
+            "max": "2752",
+            "step": "32"
+          },
+          {
+            "role": "radio",
+            "label": "None",
+            "value": "",
+            "disabled": false,
+            "persistenceKey": "sceneworks-simple-studio"
+          },
+          {
+            "role": "radio",
+            "label": "Anime Style",
+            "value": "",
+            "disabled": false,
+            "persistenceKey": "sceneworks-simple-studio"
+          },
+          {
+            "role": "radio",
+            "label": "Cartoon Style",
+            "value": "",
+            "disabled": false,
+            "persistenceKey": "sceneworks-simple-studio"
+          },
+          {
+            "role": "radio",
+            "label": "Comics Style",
+            "value": "",
+            "disabled": false,
+            "persistenceKey": "sceneworks-simple-studio"
+          },
+          {
+            "role": "radio",
+            "label": "Drawing",
+            "value": "",
+            "disabled": false,
+            "persistenceKey": "sceneworks-simple-studio"
+          },
+          {
+            "role": "radio",
+            "label": "Photography",
+            "value": "",
+            "disabled": false,
+            "persistenceKey": "sceneworks-simple-studio"
+          },
+          {
+            "role": "radio",
+            "label": "Design",
+            "value": "",
+            "disabled": false,
+            "persistenceKey": "sceneworks-simple-studio"
+          },
+          {
+            "role": "radio",
+            "label": "Digital Painting",
+            "value": "",
+            "disabled": false,
+            "persistenceKey": "sceneworks-simple-studio"
+          },
+          {
+            "role": "radio",
+            "label": "Painting",
+            "value": "",
+            "disabled": false,
+            "persistenceKey": "sceneworks-simple-studio"
+          }
+        ]
+      },
+      "mutations": {
+        "variations": {
+          "set": "2",
+          "emittedCount": 2
+        }
+      }
+    },
+    "simpleImage:iris_3b:linux:t2i": {
+      "id": "simpleImage:iris_3b:linux:t2i",
+      "studio": "simpleImage",
+      "platform": "linux",
+      "model": "iris_3b",
+      "mode": "text_to_image",
+      "persistenceKey": "sceneworks-simple-studio",
+      "defaultDisclosuresCollapsed": true,
+      "defaultPayload": {
+        "mode": "text_to_image",
+        "prompt": "A lighthouse in heavy fog",
+        "negativePrompt": "",
+        "model": "iris_3b",
+        "count": 1,
+        "seed": 42,
+        "width": 1024,
+        "height": 1024,
+        "recipePresetId": null,
+        "characterId": null,
+        "characterLookId": null,
+        "sourceAssetId": null,
+        "referenceAssetId": null,
+        "loras": [],
+        "advanced": {
+          "resolution": "1024x1024",
+          "mlxQuantize": 0
+        }
+      },
+      "tabs": {
+        "main": [
+          {
+            "role": "tab",
+            "label": "Text",
+            "value": "",
+            "disabled": false,
+            "persistenceKey": "sceneworks-simple-studio"
+          },
+          {
+            "role": "tab",
+            "label": "Edit",
+            "value": "",
+            "disabled": false,
+            "persistenceKey": "sceneworks-simple-studio"
+          },
+          {
+            "role": "textbox",
+            "label": "Prompt",
+            "value": "A lighthouse in heavy fog",
+            "disabled": false,
+            "persistenceKey": "sceneworks-simple-studio"
+          },
+          {
+            "role": "button",
+            "label": "Model",
+            "value": "Iris 3B",
+            "disabled": false,
+            "persistenceKey": "sceneworks-simple-studio"
+          },
+          {
+            "role": "button",
+            "label": "Resolution",
+            "value": "1:1 · 1024×1024",
+            "disabled": false,
+            "persistenceKey": "sceneworks-simple-studio"
+          },
+          {
+            "role": "radio",
+            "label": "1",
+            "value": "",
+            "disabled": false,
+            "persistenceKey": "sceneworks-simple-studio"
+          },
+          {
+            "role": "radio",
+            "label": "2",
+            "value": "",
+            "disabled": false,
+            "persistenceKey": "sceneworks-simple-studio"
+          },
+          {
+            "role": "radio",
+            "label": "4",
+            "value": "",
+            "disabled": false,
+            "persistenceKey": "sceneworks-simple-studio"
+          },
+          {
+            "role": "radio",
+            "label": "8",
+            "value": "",
+            "disabled": false,
+            "persistenceKey": "sceneworks-simple-studio"
+          },
+          {
+            "role": "number",
+            "label": "Steps",
+            "value": "",
+            "disabled": false,
+            "persistenceKey": "sceneworks-simple-studio",
+            "min": "1",
+            "max": "100"
+          },
+          {
+            "role": "number",
+            "label": "Seed",
+            "value": "42",
+            "disabled": false,
+            "persistenceKey": "sceneworks-simple-studio"
+          },
+          {
+            "role": "number",
+            "label": "Guidance",
+            "value": "",
+            "disabled": false,
+            "persistenceKey": "sceneworks-simple-studio",
+            "min": "0",
+            "max": "30",
+            "step": "0.1"
+          },
+          {
+            "role": "textbox",
+            "label": "Negative prompt",
+            "value": "",
+            "disabled": false,
+            "persistenceKey": "sceneworks-simple-studio"
+          },
+          {
+            "role": "number",
+            "label": "Custom width",
+            "value": "",
+            "disabled": false,
+            "persistenceKey": "sceneworks-simple-studio",
+            "min": "16",
+            "max": "2048",
+            "step": "16"
+          },
+          {
+            "role": "number",
+            "label": "Custom height",
+            "value": "",
+            "disabled": false,
+            "persistenceKey": "sceneworks-simple-studio",
+            "min": "16",
+            "max": "2048",
+            "step": "16"
+          },
+          {
+            "role": "radio",
+            "label": "None",
+            "value": "",
+            "disabled": false,
+            "persistenceKey": "sceneworks-simple-studio"
+          },
+          {
+            "role": "radio",
+            "label": "Anime Style",
+            "value": "",
+            "disabled": false,
+            "persistenceKey": "sceneworks-simple-studio"
+          },
+          {
+            "role": "radio",
+            "label": "Cartoon Style",
+            "value": "",
+            "disabled": false,
+            "persistenceKey": "sceneworks-simple-studio"
+          },
+          {
+            "role": "radio",
+            "label": "Comics Style",
+            "value": "",
+            "disabled": false,
+            "persistenceKey": "sceneworks-simple-studio"
+          },
+          {
+            "role": "radio",
+            "label": "Drawing",
+            "value": "",
+            "disabled": false,
+            "persistenceKey": "sceneworks-simple-studio"
+          },
+          {
+            "role": "radio",
+            "label": "Photography",
+            "value": "",
+            "disabled": false,
+            "persistenceKey": "sceneworks-simple-studio"
+          },
+          {
+            "role": "radio",
+            "label": "Design",
+            "value": "",
+            "disabled": false,
+            "persistenceKey": "sceneworks-simple-studio"
+          },
+          {
+            "role": "radio",
+            "label": "Digital Painting",
+            "value": "",
+            "disabled": false,
+            "persistenceKey": "sceneworks-simple-studio"
+          },
+          {
+            "role": "radio",
+            "label": "Painting",
+            "value": "",
+            "disabled": false,
+            "persistenceKey": "sceneworks-simple-studio"
+          }
+        ]
+      },
+      "mutations": {
+        "variations": {
+          "set": "2",
+          "emittedCount": 2
+        }
+      }
+    },
+    "simpleImage:moss_image_base:linux:edit": {
+      "id": "simpleImage:moss_image_base:linux:edit",
+      "studio": "simpleImage",
+      "platform": "linux",
+      "model": "moss_image_base",
+      "mode": "edit_image",
+      "persistenceKey": "sceneworks-simple-studio",
+      "defaultDisclosuresCollapsed": true,
+      "defaultPayload": {
+        "mode": "edit_image",
+        "prompt": "A lighthouse in heavy fog",
+        "negativePrompt": "",
+        "model": "moss_image_base",
+        "count": 1,
+        "seed": 42,
+        "width": 512,
+        "height": 512,
+        "recipePresetId": null,
+        "characterId": null,
+        "characterLookId": null,
+        "referenceAssetIds": [
+          "baseline-image"
+        ],
+        "loras": [],
+        "advanced": {
+          "resolution": "512x512",
+          "mossImage": {
+            "acceleration": "off",
+            "max_sequence_length": 4096,
+            "training_shift": 1,
+            "uncond_skip_layers": []
+          },
+          "mossImageEdit": {
+            "reference_max_edge": 512,
+            "use_kv_cache": true
+          },
+          "mossImageAdvanced": {
+            "output": "images"
+          },
+          "steps": 30,
+          "guidanceScale": 4,
+          "schedulerShift": 5
+        }
+      },
+      "tabs": {
+        "main": [
+          {
+            "role": "tab",
+            "label": "Text",
+            "value": "",
+            "disabled": false,
+            "persistenceKey": "sceneworks-simple-studio"
+          },
+          {
+            "role": "tab",
+            "label": "Edit",
+            "value": "",
+            "disabled": false,
+            "persistenceKey": "sceneworks-simple-studio"
+          },
+          {
+            "role": "textbox",
+            "label": "Prompt",
+            "value": "A lighthouse in heavy fog",
+            "disabled": false,
+            "persistenceKey": "sceneworks-simple-studio"
+          },
+          {
+            "role": "number",
+            "label": "Reference maximum edge",
+            "value": "512",
+            "disabled": false,
+            "persistenceKey": "sceneworks-simple-studio",
+            "min": "16",
+            "max": "4096",
+            "step": "1"
+          },
+          {
+            "role": "checkbox",
+            "label": "Cache reference K/V",
+            "value": true,
+            "disabled": false,
+            "persistenceKey": "sceneworks-simple-studio"
+          },
+          {
+            "role": "file",
+            "label": "Import tensor NPY (optional)",
+            "value": "",
+            "disabled": false,
+            "persistenceKey": "sceneworks-simple-studio"
+          },
+          {
+            "role": "combobox",
+            "label": "Positive embeddingsNone",
+            "value": "",
+            "disabled": false,
+            "persistenceKey": "sceneworks-simple-studio",
+            "options": [
+              {
+                "id": "",
+                "label": "None"
+              }
+            ]
+          },
+          {
+            "role": "combobox",
+            "label": "Positive attention maskNone",
+            "value": "",
+            "disabled": true,
+            "persistenceKey": "sceneworks-simple-studio",
+            "options": [
+              {
+                "id": "",
+                "label": "None"
+              }
+            ]
+          },
+          {
+            "role": "checkbox",
+            "label": "Native text prompt batch",
+            "value": false,
+            "disabled": false,
+            "persistenceKey": "sceneworks-simple-studio"
+          },
+          {
+            "role": "combobox",
+            "label": "Negative embeddingsNone",
+            "value": "",
+            "disabled": false,
+            "persistenceKey": "sceneworks-simple-studio",
+            "options": [
+              {
+                "id": "",
+                "label": "None"
+              }
+            ]
+          },
+          {
+            "role": "combobox",
+            "label": "Negative attention maskNone",
+            "value": "",
+            "disabled": true,
+            "persistenceKey": "sceneworks-simple-studio",
+            "options": [
+              {
+                "id": "",
+                "label": "None"
+              }
+            ]
+          },
+          {
+            "role": "checkbox",
+            "label": "Per-prompt negative strings",
+            "value": false,
+            "disabled": false,
+            "persistenceKey": "sceneworks-simple-studio"
+          },
+          {
+            "role": "combobox",
+            "label": "Explicit initial noiseNone",
+            "value": "",
+            "disabled": false,
+            "persistenceKey": "sceneworks-simple-studio",
+            "options": [
+              {
+                "id": "",
+                "label": "None"
+              }
+            ]
+          },
+          {
+            "role": "combobox",
+            "label": "Native outputDecoded imagesFP32 sampled latents (NPY)",
+            "value": "images",
+            "disabled": false,
+            "persistenceKey": "sceneworks-simple-studio",
+            "options": [
+              {
+                "id": "images",
+                "label": "Decoded images"
+              },
+              {
+                "id": "latents",
+                "label": "FP32 sampled latents (NPY)"
+              }
+            ]
+          },
+          {
+            "role": "button",
+            "label": "Model",
+            "value": "MOSS-Image Base",
+            "disabled": false,
+            "persistenceKey": "sceneworks-simple-studio"
+          },
+          {
+            "role": "button",
+            "label": "Resolution",
+            "value": "1:1 · 512×512",
+            "disabled": false,
+            "persistenceKey": "sceneworks-simple-studio"
+          },
+          {
+            "role": "radio",
+            "label": "1",
+            "value": "",
+            "disabled": false,
+            "persistenceKey": "sceneworks-simple-studio"
+          },
+          {
+            "role": "radio",
+            "label": "2",
+            "value": "",
+            "disabled": false,
+            "persistenceKey": "sceneworks-simple-studio"
+          },
+          {
+            "role": "radio",
+            "label": "4",
+            "value": "",
+            "disabled": false,
+            "persistenceKey": "sceneworks-simple-studio"
+          },
+          {
+            "role": "radio",
+            "label": "8",
+            "value": "",
+            "disabled": false,
+            "persistenceKey": "sceneworks-simple-studio"
+          },
+          {
+            "role": "number",
+            "label": "Training shift",
+            "value": "1",
+            "disabled": false,
+            "persistenceKey": "sceneworks-simple-studio",
+            "min": "0",
+            "step": "any"
+          },
+          {
+            "role": "number",
+            "label": "Schedule shift",
+            "value": "5",
+            "disabled": false,
+            "persistenceKey": "sceneworks-simple-studio",
+            "min": "0",
+            "step": "any"
+          },
+          {
+            "role": "number",
+            "label": "Context limit",
+            "value": "4096",
+            "disabled": false,
+            "persistenceKey": "sceneworks-simple-studio",
+            "min": "1",
+            "max": "4096"
+          },
+          {
+            "role": "number",
+            "label": "Steps",
+            "value": "",
+            "disabled": false,
+            "persistenceKey": "sceneworks-simple-studio",
+            "min": "1",
+            "max": "80"
+          },
+          {
+            "role": "number",
+            "label": "Seed",
+            "value": "42",
+            "disabled": false,
+            "persistenceKey": "sceneworks-simple-studio"
+          },
+          {
+            "role": "number",
+            "label": "Guidance",
+            "value": "",
+            "disabled": false,
+            "persistenceKey": "sceneworks-simple-studio",
+            "min": "0",
+            "max": "30",
+            "step": "0.1"
+          },
+          {
+            "role": "textbox",
+            "label": "Negative prompt",
+            "value": "",
+            "disabled": false,
+            "persistenceKey": "sceneworks-simple-studio"
+          },
+          {
+            "role": "number",
+            "label": "Custom width",
+            "value": "",
+            "disabled": false,
+            "persistenceKey": "sceneworks-simple-studio",
+            "min": "16",
+            "max": "4096",
+            "step": "16"
+          },
+          {
+            "role": "number",
+            "label": "Custom height",
+            "value": "",
+            "disabled": false,
+            "persistenceKey": "sceneworks-simple-studio",
+            "min": "16",
+            "max": "4096",
+            "step": "16"
+          },
+          {
+            "role": "radio",
+            "label": "None",
+            "value": "",
+            "disabled": false,
+            "persistenceKey": "sceneworks-simple-studio"
+          },
+          {
+            "role": "radio",
+            "label": "Anime Style",
+            "value": "",
+            "disabled": false,
+            "persistenceKey": "sceneworks-simple-studio"
+          },
+          {
+            "role": "radio",
+            "label": "Cartoon Style",
+            "value": "",
+            "disabled": false,
+            "persistenceKey": "sceneworks-simple-studio"
+          },
+          {
+            "role": "radio",
+            "label": "Comics Style",
+            "value": "",
+            "disabled": false,
+            "persistenceKey": "sceneworks-simple-studio"
+          },
+          {
+            "role": "radio",
+            "label": "Drawing",
+            "value": "",
+            "disabled": false,
+            "persistenceKey": "sceneworks-simple-studio"
+          },
+          {
+            "role": "radio",
+            "label": "Photography",
+            "value": "",
+            "disabled": false,
+            "persistenceKey": "sceneworks-simple-studio"
+          },
+          {
+            "role": "radio",
+            "label": "Design",
+            "value": "",
+            "disabled": false,
+            "persistenceKey": "sceneworks-simple-studio"
+          },
+          {
+            "role": "radio",
+            "label": "Digital Painting",
+            "value": "",
+            "disabled": false,
+            "persistenceKey": "sceneworks-simple-studio"
+          },
+          {
+            "role": "radio",
+            "label": "Painting",
+            "value": "",
+            "disabled": false,
+            "persistenceKey": "sceneworks-simple-studio"
+          }
+        ]
+      },
+      "mutations": {
+        "variations": {
+          "set": "2",
+          "emittedCount": 2
+        }
+      }
+    },
+    "simpleVideo:wan_2_2:linux:t2v": {
+      "id": "simpleVideo:wan_2_2:linux:t2v",
+      "studio": "simpleVideo",
+      "platform": "linux",
+      "model": "wan_2_2",
+      "mode": "text_to_video",
+      "persistenceKey": "sceneworks-simple-studio",
+      "defaultDisclosuresCollapsed": true,
+      "defaultPayload": {
+        "mode": "text_to_video",
+        "prompt": "A lighthouse in heavy fog",
+        "negativePrompt": "",
+        "model": "wan_2_2",
+        "duration": 5,
+        "width": 832,
+        "height": 480,
+        "quality": "balanced",
+        "seed": null,
+        "recipePresetId": null,
+        "characterId": null,
+        "characterLookId": null,
+        "sourceAssetId": null,
+        "lastFrameAssetId": null,
+        "sourceClipAssetId": null,
+        "sourceClipAssetIds": [],
+        "bridgeRightClipAssetId": null,
+        "referenceAssetIds": [],
+        "referenceClipAssetId": null,
+        "personTrackId": null,
+        "replacementMode": "face_only",
+        "loras": [],
+        "advanced": {
+          "resolution": "832x480"
+        }
+      },
+      "tabs": {
+        "main": [
+          {
+            "role": "tab",
+            "label": "Text → Video",
+            "value": "",
+            "disabled": false,
+            "persistenceKey": "sceneworks-simple-studio"
+          },
+          {
+            "role": "tab",
+            "label": "Image → Video",
+            "value": "",
+            "disabled": false,
+            "persistenceKey": "sceneworks-simple-studio"
+          },
+          {
+            "role": "textbox",
+            "label": "Prompt",
+            "value": "A lighthouse in heavy fog",
+            "disabled": false,
+            "persistenceKey": "sceneworks-simple-studio"
+          },
+          {
+            "role": "button",
+            "label": "Model",
+            "value": "Wan2.2",
+            "disabled": false,
+            "persistenceKey": "sceneworks-simple-studio"
+          },
+          {
+            "role": "button",
+            "label": "Resolution",
+            "value": "16:9 · 832×480",
+            "disabled": false,
+            "persistenceKey": "sceneworks-simple-studio"
+          },
+          {
+            "role": "radio",
+            "label": "4s",
+            "value": "",
+            "disabled": false,
+            "persistenceKey": "sceneworks-simple-studio"
+          },
+          {
+            "role": "radio",
+            "label": "5s",
+            "value": "",
+            "disabled": false,
+            "persistenceKey": "sceneworks-simple-studio"
+          },
+          {
+            "role": "radio",
+            "label": "6s",
+            "value": "",
+            "disabled": false,
+            "persistenceKey": "sceneworks-simple-studio"
+          },
+          {
+            "role": "radio",
+            "label": "7s",
+            "value": "",
+            "disabled": false,
+            "persistenceKey": "sceneworks-simple-studio"
+          },
+          {
+            "role": "radio",
+            "label": "8s",
+            "value": "",
+            "disabled": false,
+            "persistenceKey": "sceneworks-simple-studio"
+          },
+          {
+            "role": "radio",
+            "label": "None",
+            "value": "",
+            "disabled": false,
+            "persistenceKey": "sceneworks-simple-studio"
+          },
+          {
+            "role": "radio",
+            "label": "Anime Style",
+            "value": "",
+            "disabled": false,
+            "persistenceKey": "sceneworks-simple-studio"
+          },
+          {
+            "role": "radio",
+            "label": "Cartoon Style",
+            "value": "",
+            "disabled": false,
+            "persistenceKey": "sceneworks-simple-studio"
+          },
+          {
+            "role": "radio",
+            "label": "Comics Style",
+            "value": "",
+            "disabled": false,
+            "persistenceKey": "sceneworks-simple-studio"
+          },
+          {
+            "role": "radio",
+            "label": "Drawing",
+            "value": "",
+            "disabled": false,
+            "persistenceKey": "sceneworks-simple-studio"
+          },
+          {
+            "role": "radio",
+            "label": "Photography",
+            "value": "",
+            "disabled": false,
+            "persistenceKey": "sceneworks-simple-studio"
+          },
+          {
+            "role": "radio",
+            "label": "Design",
+            "value": "",
+            "disabled": false,
+            "persistenceKey": "sceneworks-simple-studio"
+          },
+          {
+            "role": "radio",
+            "label": "Digital Painting",
+            "value": "",
+            "disabled": false,
+            "persistenceKey": "sceneworks-simple-studio"
+          },
+          {
+            "role": "radio",
+            "label": "Painting",
+            "value": "",
+            "disabled": false,
+            "persistenceKey": "sceneworks-simple-studio"
+          }
+        ]
+      },
+      "mutations": {
+        "duration": {
+          "set": "4s",
+          "emittedDuration": 4
+        }
+      }
+    },
+    "simpleVideo:ltx_2_3:macos:i2v": {
+      "id": "simpleVideo:ltx_2_3:macos:i2v",
+      "studio": "simpleVideo",
+      "platform": "macos",
+      "model": "ltx_2_3",
+      "mode": "image_to_video",
+      "persistenceKey": "sceneworks-simple-studio",
+      "defaultDisclosuresCollapsed": true,
+      "defaultPayload": {
+        "mode": "image_to_video",
+        "prompt": "A lighthouse in heavy fog",
+        "negativePrompt": "",
+        "model": "ltx_2_3",
+        "duration": 6,
+        "width": 768,
+        "height": 512,
+        "quality": "balanced",
+        "seed": null,
+        "recipePresetId": null,
+        "characterId": null,
+        "characterLookId": null,
+        "sourceAssetId": "baseline-image",
+        "lastFrameAssetId": null,
+        "sourceClipAssetId": null,
+        "sourceClipAssetIds": [],
+        "bridgeRightClipAssetId": null,
+        "referenceAssetIds": [],
+        "referenceClipAssetId": null,
+        "personTrackId": null,
+        "replacementMode": "face_only",
+        "loras": [],
+        "advanced": {
+          "resolution": "768x512"
+        }
+      },
+      "tabs": {
+        "main": [
+          {
+            "role": "tab",
+            "label": "Text → Video",
+            "value": "",
+            "disabled": false,
+            "persistenceKey": "sceneworks-simple-studio"
+          },
+          {
+            "role": "tab",
+            "label": "Image → Video",
+            "value": "",
+            "disabled": false,
+            "persistenceKey": "sceneworks-simple-studio"
+          },
+          {
+            "role": "textbox",
+            "label": "Prompt",
+            "value": "A lighthouse in heavy fog",
+            "disabled": false,
+            "persistenceKey": "sceneworks-simple-studio"
+          },
+          {
+            "role": "button",
+            "label": "Model",
+            "value": "LTX-2.3",
+            "disabled": false,
+            "persistenceKey": "sceneworks-simple-studio"
+          },
+          {
+            "role": "button",
+            "label": "Resolution",
+            "value": "3:2 · 768×512",
+            "disabled": false,
+            "persistenceKey": "sceneworks-simple-studio"
+          },
+          {
+            "role": "radio",
+            "label": "4s",
+            "value": "",
+            "disabled": false,
+            "persistenceKey": "sceneworks-simple-studio"
+          },
+          {
+            "role": "radio",
+            "label": "6s",
+            "value": "",
+            "disabled": false,
+            "persistenceKey": "sceneworks-simple-studio"
+          },
+          {
+            "role": "radio",
+            "label": "8s",
+            "value": "",
+            "disabled": false,
+            "persistenceKey": "sceneworks-simple-studio"
+          },
+          {
+            "role": "radio",
+            "label": "10s",
+            "value": "",
+            "disabled": false,
+            "persistenceKey": "sceneworks-simple-studio"
+          },
+          {
+            "role": "radio",
+            "label": "12s",
+            "value": "",
+            "disabled": false,
+            "persistenceKey": "sceneworks-simple-studio"
+          },
+          {
+            "role": "radio",
+            "label": "15s",
+            "value": "",
+            "disabled": false,
+            "persistenceKey": "sceneworks-simple-studio"
+          },
+          {
+            "role": "radio",
+            "label": "None",
+            "value": "",
+            "disabled": false,
+            "persistenceKey": "sceneworks-simple-studio"
+          },
+          {
+            "role": "radio",
+            "label": "Anime Style",
+            "value": "",
+            "disabled": false,
+            "persistenceKey": "sceneworks-simple-studio"
+          },
+          {
+            "role": "radio",
+            "label": "Cartoon Style",
+            "value": "",
+            "disabled": false,
+            "persistenceKey": "sceneworks-simple-studio"
+          },
+          {
+            "role": "radio",
+            "label": "Comics Style",
+            "value": "",
+            "disabled": false,
+            "persistenceKey": "sceneworks-simple-studio"
+          },
+          {
+            "role": "radio",
+            "label": "Drawing",
+            "value": "",
+            "disabled": false,
+            "persistenceKey": "sceneworks-simple-studio"
+          },
+          {
+            "role": "radio",
+            "label": "Photography",
+            "value": "",
+            "disabled": false,
+            "persistenceKey": "sceneworks-simple-studio"
+          },
+          {
+            "role": "radio",
+            "label": "Design",
+            "value": "",
+            "disabled": false,
+            "persistenceKey": "sceneworks-simple-studio"
+          },
+          {
+            "role": "radio",
+            "label": "Digital Painting",
+            "value": "",
+            "disabled": false,
+            "persistenceKey": "sceneworks-simple-studio"
+          },
+          {
+            "role": "radio",
+            "label": "Painting",
+            "value": "",
+            "disabled": false,
+            "persistenceKey": "sceneworks-simple-studio"
+          }
+        ]
+      },
+      "mutations": {
+        "duration": {
+          "set": "4s",
+          "emittedDuration": 4
+        }
+      }
+    },
+    "simpleVideo:minimax_h3:linux:t2v": {
+      "id": "simpleVideo:minimax_h3:linux:t2v",
+      "studio": "simpleVideo",
+      "platform": "linux",
+      "model": "minimax_h3",
+      "mode": "text_to_video",
+      "persistenceKey": "sceneworks-simple-studio",
+      "defaultDisclosuresCollapsed": true,
+      "defaultPayload": {
+        "mode": "text_to_video",
+        "prompt": "A lighthouse in heavy fog",
+        "negativePrompt": "",
+        "model": "minimax_h3",
+        "duration": 5.1667,
+        "width": 1344,
+        "height": 768,
+        "quality": "balanced",
+        "seed": null,
+        "recipePresetId": null,
+        "characterId": null,
+        "characterLookId": null,
+        "sourceAssetId": null,
+        "lastFrameAssetId": null,
+        "sourceClipAssetId": null,
+        "sourceClipAssetIds": [],
+        "bridgeRightClipAssetId": null,
+        "referenceAssetIds": [],
+        "referenceClipAssetId": null,
+        "personTrackId": null,
+        "replacementMode": "face_only",
+        "loras": [],
+        "advanced": {
+          "resolution": "1344x768"
+        }
+      },
+      "tabs": {
+        "main": [
+          {
+            "role": "tab",
+            "label": "Text → Video",
+            "value": "",
+            "disabled": false,
+            "persistenceKey": "sceneworks-simple-studio"
+          },
+          {
+            "role": "tab",
+            "label": "Image → Video",
+            "value": "",
+            "disabled": false,
+            "persistenceKey": "sceneworks-simple-studio"
+          },
+          {
+            "role": "textbox",
+            "label": "Prompt",
+            "value": "A lighthouse in heavy fog",
+            "disabled": false,
+            "persistenceKey": "sceneworks-simple-studio"
+          },
+          {
+            "role": "button",
+            "label": "Model",
+            "value": "MiniMax-H3",
+            "disabled": false,
+            "persistenceKey": "sceneworks-simple-studio"
+          },
+          {
+            "role": "button",
+            "label": "Resolution",
+            "value": "16:9 · 1344×768",
+            "disabled": false,
+            "persistenceKey": "sceneworks-simple-studio"
+          },
+          {
+            "role": "radio",
+            "label": "5.17s",
+            "value": "",
+            "disabled": false,
+            "persistenceKey": "sceneworks-simple-studio"
+          },
+          {
+            "role": "radio",
+            "label": "5.88s",
+            "value": "",
+            "disabled": false,
+            "persistenceKey": "sceneworks-simple-studio"
+          },
+          {
+            "role": "radio",
+            "label": "6.58s",
+            "value": "",
+            "disabled": false,
+            "persistenceKey": "sceneworks-simple-studio"
+          },
+          {
+            "role": "radio",
+            "label": "7.29s",
+            "value": "",
+            "disabled": false,
+            "persistenceKey": "sceneworks-simple-studio"
+          },
+          {
+            "role": "radio",
+            "label": "8s",
+            "value": "",
+            "disabled": false,
+            "persistenceKey": "sceneworks-simple-studio"
+          },
+          {
+            "role": "radio",
+            "label": "8.71s",
+            "value": "",
+            "disabled": false,
+            "persistenceKey": "sceneworks-simple-studio"
+          },
+          {
+            "role": "radio",
+            "label": "9.42s",
+            "value": "",
+            "disabled": false,
+            "persistenceKey": "sceneworks-simple-studio"
+          },
+          {
+            "role": "radio",
+            "label": "10.13s",
+            "value": "",
+            "disabled": false,
+            "persistenceKey": "sceneworks-simple-studio"
+          },
+          {
+            "role": "radio",
+            "label": "10.83s",
+            "value": "",
+            "disabled": false,
+            "persistenceKey": "sceneworks-simple-studio"
+          },
+          {
+            "role": "radio",
+            "label": "11.54s",
+            "value": "",
+            "disabled": false,
+            "persistenceKey": "sceneworks-simple-studio"
+          },
+          {
+            "role": "radio",
+            "label": "12.25s",
+            "value": "",
+            "disabled": false,
+            "persistenceKey": "sceneworks-simple-studio"
+          },
+          {
+            "role": "radio",
+            "label": "12.96s",
+            "value": "",
+            "disabled": false,
+            "persistenceKey": "sceneworks-simple-studio"
+          },
+          {
+            "role": "radio",
+            "label": "13.67s",
+            "value": "",
+            "disabled": false,
+            "persistenceKey": "sceneworks-simple-studio"
+          },
+          {
+            "role": "radio",
+            "label": "14.38s",
+            "value": "",
+            "disabled": false,
+            "persistenceKey": "sceneworks-simple-studio"
+          },
+          {
+            "role": "radio",
+            "label": "15.08s",
+            "value": "",
+            "disabled": false,
+            "persistenceKey": "sceneworks-simple-studio"
+          },
+          {
+            "role": "radio",
+            "label": "15.79s",
+            "value": "",
+            "disabled": false,
+            "persistenceKey": "sceneworks-simple-studio"
+          },
+          {
+            "role": "radio",
+            "label": "16.5s",
+            "value": "",
+            "disabled": false,
+            "persistenceKey": "sceneworks-simple-studio"
+          },
+          {
+            "role": "radio",
+            "label": "17.21s",
+            "value": "",
+            "disabled": false,
+            "persistenceKey": "sceneworks-simple-studio"
+          },
+          {
+            "role": "radio",
+            "label": "17.92s",
+            "value": "",
+            "disabled": false,
+            "persistenceKey": "sceneworks-simple-studio"
+          },
+          {
+            "role": "radio",
+            "label": "18.63s",
+            "value": "",
+            "disabled": false,
+            "persistenceKey": "sceneworks-simple-studio"
+          },
+          {
+            "role": "radio",
+            "label": "19.33s",
+            "value": "",
+            "disabled": false,
+            "persistenceKey": "sceneworks-simple-studio"
+          },
+          {
+            "role": "radio",
+            "label": "20.04s",
+            "value": "",
+            "disabled": false,
+            "persistenceKey": "sceneworks-simple-studio"
+          },
+          {
+            "role": "radio",
+            "label": "None",
+            "value": "",
+            "disabled": false,
+            "persistenceKey": "sceneworks-simple-studio"
+          },
+          {
+            "role": "radio",
+            "label": "Anime Style",
+            "value": "",
+            "disabled": false,
+            "persistenceKey": "sceneworks-simple-studio"
+          },
+          {
+            "role": "radio",
+            "label": "Cartoon Style",
+            "value": "",
+            "disabled": false,
+            "persistenceKey": "sceneworks-simple-studio"
+          },
+          {
+            "role": "radio",
+            "label": "Comics Style",
+            "value": "",
+            "disabled": false,
+            "persistenceKey": "sceneworks-simple-studio"
+          },
+          {
+            "role": "radio",
+            "label": "Drawing",
+            "value": "",
+            "disabled": false,
+            "persistenceKey": "sceneworks-simple-studio"
+          },
+          {
+            "role": "radio",
+            "label": "Photography",
+            "value": "",
+            "disabled": false,
+            "persistenceKey": "sceneworks-simple-studio"
+          },
+          {
+            "role": "radio",
+            "label": "Design",
+            "value": "",
+            "disabled": false,
+            "persistenceKey": "sceneworks-simple-studio"
+          },
+          {
+            "role": "radio",
+            "label": "Digital Painting",
+            "value": "",
+            "disabled": false,
+            "persistenceKey": "sceneworks-simple-studio"
+          },
+          {
+            "role": "radio",
+            "label": "Painting",
+            "value": "",
+            "disabled": false,
+            "persistenceKey": "sceneworks-simple-studio"
+          }
+        ]
+      },
+      "mutations": {
+        "duration": {
+          "set": "5.88s",
+          "emittedDuration": 5.875
+        }
+      }
+    },
+    "simpleAudio:acestep_v15_turbo:linux:music": {
+      "id": "simpleAudio:acestep_v15_turbo:linux:music",
+      "studio": "simpleAudio",
+      "platform": "linux",
+      "model": "acestep_v15_turbo",
+      "mode": "music",
+      "persistenceKey": "sceneworks-simple-studio",
+      "defaultDisclosuresCollapsed": true,
+      "defaultPayload": {
+        "model": "acestep_v15_turbo",
+        "prompt": "A lighthouse in heavy fog",
+        "targetDurationSecs": 8,
+        "seed": null
+      },
+      "tabs": {
+        "main": [
+          {
+            "role": "tab",
+            "label": "Music",
+            "value": "",
+            "disabled": false,
+            "persistenceKey": "sceneworks-simple-studio"
+          },
+          {
+            "role": "tab",
+            "label": "Speech",
+            "value": "",
+            "disabled": false,
+            "persistenceKey": "sceneworks-simple-studio"
+          },
+          {
+            "role": "tab",
+            "label": "SFX",
+            "value": "",
+            "disabled": false,
+            "persistenceKey": "sceneworks-simple-studio"
+          },
+          {
+            "role": "textbox",
+            "label": "Prompt",
+            "value": "A lighthouse in heavy fog",
+            "disabled": false,
+            "persistenceKey": "sceneworks-simple-studio"
+          },
+          {
+            "role": "button",
+            "label": "Model",
+            "value": "ACE-Step v1.5 XL Turbo (Music)",
+            "disabled": false,
+            "persistenceKey": "sceneworks-simple-studio"
+          },
+          {
+            "role": "radio",
+            "label": "4s",
+            "value": "",
+            "disabled": false,
+            "persistenceKey": "sceneworks-simple-studio"
+          },
+          {
+            "role": "radio",
+            "label": "8s",
+            "value": "",
+            "disabled": false,
+            "persistenceKey": "sceneworks-simple-studio"
+          },
+          {
+            "role": "radio",
+            "label": "15s",
+            "value": "",
+            "disabled": false,
+            "persistenceKey": "sceneworks-simple-studio"
+          },
+          {
+            "role": "radio",
+            "label": "30s",
+            "value": "",
+            "disabled": false,
+            "persistenceKey": "sceneworks-simple-studio"
+          }
+        ]
+      },
+      "mutations": {
+        "duration": {
+          "set": "4s",
+          "emittedDuration": 4
+        }
+      }
+    },
+    "simpleAudio:kokoro_82m:linux:speech": {
+      "id": "simpleAudio:kokoro_82m:linux:speech",
+      "studio": "simpleAudio",
+      "platform": "linux",
+      "model": "kokoro_82m",
+      "mode": "speech",
+      "persistenceKey": "sceneworks-simple-studio",
+      "defaultDisclosuresCollapsed": true,
+      "defaultPayload": {
+        "model": "kokoro_82m",
+        "prompt": "A lighthouse in heavy fog",
+        "targetDurationSecs": 8,
+        "seed": null,
+        "voice": "af_alloy"
+      },
+      "tabs": {
+        "main": [
+          {
+            "role": "tab",
+            "label": "Music",
+            "value": "",
+            "disabled": false,
+            "persistenceKey": "sceneworks-simple-studio"
+          },
+          {
+            "role": "tab",
+            "label": "Speech",
+            "value": "",
+            "disabled": false,
+            "persistenceKey": "sceneworks-simple-studio"
+          },
+          {
+            "role": "tab",
+            "label": "SFX",
+            "value": "",
+            "disabled": false,
+            "persistenceKey": "sceneworks-simple-studio"
+          },
+          {
+            "role": "textbox",
+            "label": "Script",
+            "value": "A lighthouse in heavy fog",
+            "disabled": false,
+            "persistenceKey": "sceneworks-simple-studio"
+          },
+          {
+            "role": "button",
+            "label": "Model",
+            "value": "Kokoro 82M (Speech)",
+            "disabled": false,
+            "persistenceKey": "sceneworks-simple-studio"
+          },
+          {
+            "role": "button",
+            "label": "Voice",
+            "value": "Alloy · american female",
+            "disabled": false,
+            "persistenceKey": "sceneworks-simple-studio"
+          },
+          {
+            "role": "radio",
+            "label": "4s",
+            "value": "",
+            "disabled": false,
+            "persistenceKey": "sceneworks-simple-studio"
+          },
+          {
+            "role": "radio",
+            "label": "8s",
+            "value": "",
+            "disabled": false,
+            "persistenceKey": "sceneworks-simple-studio"
+          },
+          {
+            "role": "radio",
+            "label": "15s",
+            "value": "",
+            "disabled": false,
+            "persistenceKey": "sceneworks-simple-studio"
+          },
+          {
+            "role": "radio",
+            "label": "30s",
+            "value": "",
+            "disabled": false,
+            "persistenceKey": "sceneworks-simple-studio"
+          }
+        ]
+      },
+      "mutations": {
+        "duration": {
+          "set": "4s",
+          "emittedDuration": 4
+        }
+      }
+    },
+    "simpleAudio:moss_sfx_v2:linux:sfx": {
+      "id": "simpleAudio:moss_sfx_v2:linux:sfx",
+      "studio": "simpleAudio",
+      "platform": "linux",
+      "model": "moss_sfx_v2",
+      "mode": "sfx",
+      "persistenceKey": "sceneworks-simple-studio",
+      "defaultDisclosuresCollapsed": true,
+      "defaultPayload": {
+        "model": "moss_sfx_v2",
+        "prompt": "A lighthouse in heavy fog",
+        "targetDurationSecs": 8,
+        "seed": null
+      },
+      "tabs": {
+        "main": [
+          {
+            "role": "tab",
+            "label": "Music",
+            "value": "",
+            "disabled": false,
+            "persistenceKey": "sceneworks-simple-studio"
+          },
+          {
+            "role": "tab",
+            "label": "Speech",
+            "value": "",
+            "disabled": false,
+            "persistenceKey": "sceneworks-simple-studio"
+          },
+          {
+            "role": "tab",
+            "label": "SFX",
+            "value": "",
+            "disabled": false,
+            "persistenceKey": "sceneworks-simple-studio"
+          },
+          {
+            "role": "textbox",
+            "label": "Prompt",
+            "value": "A lighthouse in heavy fog",
+            "disabled": false,
+            "persistenceKey": "sceneworks-simple-studio"
+          },
+          {
+            "role": "button",
+            "label": "Model",
+            "value": "MOSS SoundEffect v2 (SFX)",
+            "disabled": false,
+            "persistenceKey": "sceneworks-simple-studio"
+          },
+          {
+            "role": "radio",
+            "label": "4s",
+            "value": "",
+            "disabled": false,
+            "persistenceKey": "sceneworks-simple-studio"
+          },
+          {
+            "role": "radio",
+            "label": "8s",
+            "value": "",
+            "disabled": false,
+            "persistenceKey": "sceneworks-simple-studio"
+          },
+          {
+            "role": "radio",
+            "label": "15s",
+            "value": "",
+            "disabled": false,
+            "persistenceKey": "sceneworks-simple-studio"
+          },
+          {
+            "role": "radio",
+            "label": "30s",
+            "value": "",
+            "disabled": false,
+            "persistenceKey": "sceneworks-simple-studio"
+          }
+        ]
+      },
+      "mutations": {
+        "duration": {
+          "set": "4s",
+          "emittedDuration": 4
+        }
+      }
+    }
+  }
+}
