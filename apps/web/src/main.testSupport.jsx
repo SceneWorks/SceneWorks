@@ -138,6 +138,7 @@ export function withTrainingDataSetsLibraryContext(p) {
       refreshTrainingDatasets: p.onRefreshDatasets ? () => p.onRefreshDatasets() : () => {},
       loadTrainingDataset: p.loadDataset,
       loadTrainingDatasetReadiness: p.loadReadiness,
+      loadTrainingDatasetReadinessProgress: p.loadReadinessProgress,
       createTrainingDataset: p.createDataset,
       uploadTrainingDatasetItem: p.uploadDatasetItem,
       updateTrainingDataset: p.updateDataset,

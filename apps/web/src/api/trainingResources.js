@@ -13,6 +13,8 @@ export const trainingApi = {
     apiFetch(`/api/v1/projects/${encodeURIComponent(projectId)}/training/datasets/${encodeURIComponent(datasetId)}`, token, options),
   readiness: (projectId, datasetId, querySuffix, token, options = {}) =>
     apiFetch(`/api/v1/projects/${encodeURIComponent(projectId)}/training/datasets/${encodeURIComponent(datasetId)}/readiness${querySuffix}`, token, options),
+  readinessProgress: (projectId, datasetId, token, options = {}) =>
+    apiFetch(`/api/v1/projects/${encodeURIComponent(projectId)}/training/datasets/${encodeURIComponent(datasetId)}/readiness/progress`, token, options),
   qualityAck: (projectId, datasetId, itemId, token, options = {}) =>
     apiFetch(`/api/v1/projects/${encodeURIComponent(projectId)}/training/datasets/${encodeURIComponent(datasetId)}/items/${encodeURIComponent(itemId)}/quality-ack`, token, options),
   uploads: (projectId, token, options = {}) =>

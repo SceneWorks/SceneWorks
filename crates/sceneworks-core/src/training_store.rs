@@ -1,5 +1,7 @@
+use std::collections::HashMap;
 use std::fs;
 use std::path::{Path, PathBuf};
+use std::time::{Duration, Instant};
 
 use rusqlite::{params, Connection};
 use serde::{Deserialize, Serialize};
@@ -456,7 +458,9 @@ impl TrainingDatasetStore {
                 }
             }
             let dataset_root = dataset_root(&self.project_path, &dataset.id);
-            let temp_media_dir = dataset_root.join(format!("images.tmp-{}", random_hex(8)?));
+            remove_abandoned_media_copies(&dataset_root);
+            let temp_media_dir =
+                dataset_root.join(format!("{TEMP_MEDIA_PREFIX}{}", random_hex(8)?));
             fs::create_dir_all(&temp_media_dir)?;
             let now = utc_now();
             let next_items = match materialize_items(
@@ -473,8 +477,12 @@ impl TrainingDatasetStore {
                     return Err(error);
                 }
             };
-            let backup_media_dir = replace_dataset_media_dir(&dataset_root, &temp_media_dir)?;
-            dataset.items = next_items;
+            let backup_media_dir = replace_dataset_media_dir(&dataset_root, &temp_media_dir)
+                .inspect_err(|_| {
+                    let _ = fs::remove_dir_all(&temp_media_dir);
+                })?;
+            let previous_items = std::mem::replace(&mut dataset.items, next_items);
+            carry_over_quality_records(&previous_items, &mut dataset.items);
             dataset.version = dataset.version.saturating_add(1);
             dataset.updated_at = utc_now();
             let manifest_path = dataset_manifest_path(&self.project_path, &dataset.id);
@@ -482,7 +490,17 @@ impl TrainingDatasetStore {
                 rollback_dataset_media_dir(&dataset_root, backup_media_dir.as_deref());
                 return Err(error);
             }
-            remove_optional_dir(backup_media_dir)?;
+            // The save is already committed; a backup that cannot be removed must not report it failed.
+            if let Some(backup) = backup_media_dir {
+                if let Err(error) = when_unlocked(|| fs::remove_dir_all(&backup)) {
+                    tracing::warn!(
+                        event = "dataset_media_backup_not_removed",
+                        path = %backup.display(),
+                        error = %error,
+                        "a replaced dataset image folder could not be removed"
+                    );
+                }
+            }
             index_dataset(&self.project_path, &dataset, &manifest_path)?;
             return Ok(dataset);
         }
@@ -2078,6 +2096,29 @@ fn forward_compatible_item_extra(mut extra: ExtraFields) -> ExtraFields {
     extra
 }
 
+/// Keep what the Dataset Doctor already knows about images a save did not change. A save
+/// re-materializes every item, so without this one caption edit discards every measurement (the next
+/// readiness check then decodes the whole dataset again) and every finding the user dismissed.
+///
+/// Both records are only valid for the bytes they were made on, so they follow an item only when its
+/// freshly computed content hash matches.
+fn carry_over_quality_records(previous: &[TrainingDatasetItem], items: &mut [TrainingDatasetItem]) {
+    let previous: HashMap<&str, &TrainingDatasetItem> = previous
+        .iter()
+        .map(|item| (item.id.as_str(), item))
+        .collect();
+    for item in items {
+        let Some(saved) = previous.get(item.id.as_str()) else {
+            continue;
+        };
+        if item.content_hash.is_none() || item.content_hash != saved.content_hash {
+            continue;
+        }
+        item.tier0_scalars = saved.tier0_scalars.clone();
+        item.quality_ack = saved.quality_ack.clone();
+    }
+}
+
 /// The derived image to re-point a dataset item at (sc-6539 one-tap fixes). Produced by a fix that
 /// transforms an item's image (e.g. Real-ESRGAN upscale) and persists the result as a new child asset
 /// with lineage back to the original; the item is then re-pointed here. The original asset/upload is
@@ -2537,6 +2578,60 @@ fn dataset_faces_path(project_path: &Path, dataset_id: &str) -> PathBuf {
     dataset_root(project_path, dataset_id).join(DATASET_FACES_NAME)
 }
 
+const TEMP_MEDIA_PREFIX: &str = "images.tmp-";
+
+/// How long a save waits for whoever is reading the dataset's images.
+const MEDIA_UNLOCK_TIMEOUT: Duration = Duration::from_secs(10);
+
+/// Run a directory operation, waiting out readers of the files inside it. Windows refuses to rename a
+/// directory while any file in it is open, and a large dataset always has some: the Dataset Doctor,
+/// thumbnails, a worker job, antivirus.
+fn when_unlocked(operation: impl Fn() -> std::io::Result<()>) -> std::io::Result<()> {
+    let deadline = Instant::now() + MEDIA_UNLOCK_TIMEOUT;
+    loop {
+        match operation() {
+            Err(error) if is_locked_by_reader(&error) && Instant::now() < deadline => {
+                std::thread::sleep(Duration::from_millis(20));
+            }
+            result => return result,
+        }
+    }
+}
+
+/// `ERROR_ACCESS_DENIED` (what a directory rename reports) or `ERROR_SHARING_VIOLATION`. Elsewhere open
+/// files do not block these operations, so a refusal is a real one.
+fn is_locked_by_reader(error: &std::io::Error) -> bool {
+    cfg!(windows) && matches!(error.raw_os_error(), Some(5 | 32))
+}
+
+/// Remove image copies that earlier failed saves left behind; each is as large as the dataset. The
+/// caller holds the project lock, so no other save is still filling one.
+fn remove_abandoned_media_copies(dataset_root: &Path) {
+    let Ok(entries) = fs::read_dir(dataset_root) else {
+        return;
+    };
+    for entry in entries.flatten() {
+        if entry
+            .file_name()
+            .to_str()
+            .is_some_and(|name| name.starts_with(TEMP_MEDIA_PREFIX))
+        {
+            let _ = fs::remove_dir_all(entry.path());
+        }
+    }
+}
+
+fn media_swap_error(error: std::io::Error) -> ProjectStoreError {
+    if is_locked_by_reader(&error) {
+        return ProjectStoreError::Conflict(
+            "The dataset was not saved because its images are in use. Wait for any running dataset \
+             check or job to finish, then save again."
+                .to_owned(),
+        );
+    }
+    ProjectStoreError::Io(error)
+}
+
 fn replace_dataset_media_dir(
     dataset_root: &Path,
     temp_media_dir: &Path,
@@ -2544,32 +2639,25 @@ fn replace_dataset_media_dir(
     let media_dir = dataset_root.join("images");
     let backup_dir = dataset_root.join(format!("images.backup-{}", random_hex(8)?));
     if media_dir.exists() {
-        fs::rename(&media_dir, &backup_dir)?;
+        when_unlocked(|| fs::rename(&media_dir, &backup_dir)).map_err(media_swap_error)?;
     }
-    match fs::rename(temp_media_dir, &media_dir) {
+    match when_unlocked(|| fs::rename(temp_media_dir, &media_dir)) {
         Ok(()) => Ok(backup_dir.exists().then_some(backup_dir)),
         Err(error) => {
             if backup_dir.exists() {
-                let _ = fs::rename(&backup_dir, &media_dir);
+                let _ = when_unlocked(|| fs::rename(&backup_dir, &media_dir));
             }
-            Err(ProjectStoreError::Io(error))
+            Err(media_swap_error(error))
         }
     }
 }
 
 fn rollback_dataset_media_dir(dataset_root: &Path, backup_media_dir: Option<&Path>) {
     let media_dir = dataset_root.join("images");
-    let _ = fs::remove_dir_all(&media_dir);
+    let _ = when_unlocked(|| fs::remove_dir_all(&media_dir));
     if let Some(backup_media_dir) = backup_media_dir {
-        let _ = fs::rename(backup_media_dir, media_dir);
+        let _ = when_unlocked(|| fs::rename(backup_media_dir, &media_dir));
     }
-}
-
-fn remove_optional_dir(path: Option<PathBuf>) -> ProjectStoreResult<()> {
-    if let Some(path) = path {
-        fs::remove_dir_all(path)?;
-    }
-    Ok(())
 }
 
 fn read_dataset(path: &Path) -> ProjectStoreResult<TrainingDataset> {
@@ -2817,6 +2905,94 @@ mod tests {
             .unwrap();
         assert!(cleared.items[0].caption.text.is_empty());
         assert!(!images.join("item_1.txt").exists());
+    }
+
+    #[test]
+    fn dataset_save_keeps_quality_records_only_for_unchanged_images() {
+        let dir = tempfile::tempdir().unwrap();
+        ensure_training_dataset_table(dir.path()).unwrap();
+        let store = saved_dataset(dir.path());
+        let images = dataset_root(dir.path(), "ds_test").join("images");
+        fs::create_dir_all(&images).unwrap();
+        fs::write(images.join("item_1.png"), b"first").unwrap();
+        fs::write(images.join("item_2.png"), b"second").unwrap();
+        let save = || {
+            let payload = json!({ "items": [
+                { "id": "item_1", "path": "training/datasets/ds_test/images/item_1.png",
+                  "caption": { "text": "edited", "source": "manual" } },
+                { "id": "item_2", "path": "training/datasets/ds_test/images/item_2.png" },
+            ]});
+            store
+                .update_dataset("proj", "ds_test", serde_json::from_value(payload).unwrap())
+                .unwrap()
+        };
+        let hashes = save()
+            .items
+            .iter()
+            .map(|item| item.content_hash.clone().unwrap())
+            .collect::<Vec<_>>();
+        store
+            .cache_tier0_scalars(
+                "proj",
+                "ds_test",
+                &[
+                    ("item_1".to_owned(), cache_entry(&hashes[0], 512)),
+                    ("item_2".to_owned(), cache_entry(&hashes[1], 512)),
+                ],
+            )
+            .unwrap();
+        let mut dataset = store.get_dataset("proj", "ds_test").unwrap();
+        for item in &mut dataset.items {
+            item.quality_ack = Some(QualityAck {
+                content_hash: item.content_hash.clone().unwrap(),
+                caption_hash: None,
+                checks: vec![QualityCheck::Blur],
+            });
+        }
+        store.save_dataset(&dataset).unwrap();
+
+        fs::write(images.join("item_2.png"), b"replaced").unwrap();
+        let saved = save();
+        assert!(saved.items[0].tier0_scalars.is_some());
+        assert!(saved.items[0].quality_ack.is_some());
+        assert!(saved.items[1].tier0_scalars.is_none());
+        assert!(saved.items[1].quality_ack.is_none());
+    }
+
+    /// Windows refuses to rename a directory while any file inside it is open, so a save that lands
+    /// while something reads the images has to wait for it rather than fail.
+    #[test]
+    fn dataset_save_waits_for_a_reader_and_leaves_no_copies_behind() {
+        let dir = tempfile::tempdir().unwrap();
+        ensure_training_dataset_table(dir.path()).unwrap();
+        let store = saved_dataset(dir.path());
+        let root = dataset_root(dir.path(), "ds_test");
+        let images = root.join("images");
+        fs::create_dir_all(&images).unwrap();
+        fs::write(images.join("item_1.png"), b"first").unwrap();
+        fs::create_dir_all(root.join("images.tmp-0000000000000000")).unwrap();
+
+        let reader = fs::File::open(images.join("item_1.png")).unwrap();
+        let release = std::thread::spawn(move || {
+            std::thread::sleep(std::time::Duration::from_millis(400));
+            drop(reader);
+        });
+        let payload = json!({ "items": [
+            { "id": "item_1", "path": "training/datasets/ds_test/images/item_1.png" },
+        ]});
+        let saved = store
+            .update_dataset("proj", "ds_test", serde_json::from_value(payload).unwrap())
+            .expect("the save waits for the reader");
+        release.join().unwrap();
+
+        assert_eq!(saved.items.len(), 1);
+        assert_eq!(fs::read(images.join("item_1.png")).unwrap(), b"first");
+        let copies: Vec<_> = fs::read_dir(&root)
+            .unwrap()
+            .map(|entry| entry.unwrap().file_name().into_string().unwrap())
+            .filter(|name| name.starts_with("images."))
+            .collect();
+        assert!(copies.is_empty(), "{copies:?}");
     }
 
     fn id_input(id: Option<&str>) -> TrainingDatasetItemInput {
