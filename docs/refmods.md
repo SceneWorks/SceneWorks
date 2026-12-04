@@ -690,7 +690,9 @@ Open **Composition** under the RefMods for the controls Video Studio has: [copie
   is zero everywhere) takes none. The slot count and tokens come from the same engine
   code as the render.
 - **Frame curves** weight a video RefMod's slots, first frame to last. A RefMod with one
-  latent frame has no frame curve control, and one saved in a preset is not sent.
+  latent frame has no frame curve control, and one saved in a preset is not sent. A curve
+  that came with a replayed image or a shared workflow is sent: if it is zero everywhere,
+  that RefMod stays off. **Remove the curve** turns it back on.
 - **The denoising-step curve also changes your reference images**, not only the RefMods:
   every slot is mixed toward its blurred form by the same amount at each step. It
   works with reference images and no RefMod, and the panel lists the strength of every

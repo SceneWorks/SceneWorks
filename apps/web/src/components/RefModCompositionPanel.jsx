@@ -5,7 +5,7 @@ import { errorMessage } from "../errorMessage.js";
 import { refModDisplayName } from "../refMods.js";
 import { InfoTip } from "./InfoTip.jsx";
 import { RefModGuideLink } from "./RefModGuide.jsx";
-import { refModFrameCount, slotLabel } from "../imageRefModSlots.js";
+import { frameCurveUnsent, refModFrameCount, slotLabel } from "../imageRefModSlots.js";
 import {
   CURVE_DIRECTIONS,
   CURVE_SHAPES,
@@ -327,7 +327,7 @@ function RefModRow({ entry, index, refMod, axes, preview, onOptions, token, imag
   const frameCurve = preview?.frameCurves?.find((curve) => curve.entry === index);
   const blocks = preview?.blocks?.filter((block) => block.entry === index) ?? [];
   const active = preview?.activeEntries?.includes(index);
-  // A still image never uses the frame curve of a one-frame RefMod, so it isn't offered or sent.
+  // On a still, a one-frame RefMod has no frame to weight, so no curve is offered.
   const singleFrame = image && refModFrameCount(refMod) === 1;
   const packed = image ? slotLabel(preview?.imageSlots?.perRefMod?.[index] ?? 0) : `${blocks.length} block${blocks.length === 1 ? "" : "s"} packed`;
   const update = (patch) => onOptions(editableRefModOptions({ ...options, ...patch }));
@@ -398,7 +398,9 @@ function RefModRow({ entry, index, refMod, axes, preview, onOptions, token, imag
       {singleFrame ? (
         options.frameCurve ? (
           <p className="muted">
-            Its frame curve isn't sent: this RefMod has one latent frame.{" "}
+            {frameCurveUnsent(entry, refMod)
+              ? "Its frame curve isn't sent: this RefMod has one latent frame."
+              : "Its frame curve came with the saved request. This RefMod has one latent frame, so the curve only turns it off if it is zero everywhere."}{" "}
             <button className="link-button" onClick={() => update({ frameCurve: undefined })} type="button">
               Remove the curve
             </button>

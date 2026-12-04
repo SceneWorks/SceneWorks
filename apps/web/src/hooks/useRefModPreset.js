@@ -1,4 +1,4 @@
-import { useEffect, useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import { editableRefModComposition, outgoingRefModComposition } from "../refModComposition.js";
 import { workflowModelType } from "../presetUtils.js";
 import { maxRefModsForModel, normalizeRefModSelections } from "../videoModelLimits.js";
@@ -90,6 +90,9 @@ export const jobPresetId = (preset) => (preset && !preset.refModsOnly ? preset.i
 export function useRefModPreset({ catalog, setSelections, setComposition }) {
   const [notice, setNotice] = useState("");
   const [check, setCheck] = useState(0);
+  // The preset's value and what the catalog left of it. While the studio still holds the latter, preset
+  // setters are given the former, which is the value "None" and the next preset compare against.
+  const reduced = useRef(null);
   useEffect(() => {
     if (!check || catalog.status !== "ready") return;
     // A pinned RefMod came back with "None" from a replay, not from the preset. The studio itself
@@ -103,14 +106,22 @@ export function useRefModPreset({ catalog, setSelections, setComposition }) {
           ? `This preset names RefMods that are not in your catalog, so they were left out: ${dropped.join(", ")}.`
           : "",
       );
-      return dropped.length ? current.filter(kept) : current;
+      if (!dropped.length) return current;
+      reduced.current = { applied: current, left: current.filter(kept) };
+      return reduced.current.left;
     });
     setCheck(0);
   }, [check, catalog.status, catalog.refMods, setSelections]);
+  const setPresetSelections = (updater) =>
+    setSelections((current) => {
+      const applied = reduced.current?.left === current ? reduced.current.applied : current;
+      const next = updater(applied);
+      return next === applied ? current : next;
+    });
   const fields = [
     [
       "refModIds",
-      canonicalSetter(setSelections, (value) => {
+      canonicalSetter(setPresetSelections, (value) => {
         setCheck((n) => n + 1);
         // Editing form: "None" restores an in-progress edit, unnamed-axis membership and a replay's
         // pins included. A preset's own pins are already gone (`appliedPresetDefaults`).

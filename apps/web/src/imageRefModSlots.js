@@ -24,14 +24,23 @@ function expectedSlots(selection, refMod) {
 
 export const slotLabel = (count) => `${count} slot${count === 1 ? "" : "s"}`;
 
+// Whether an accepted request recorded this selection: a replay or a shared workflow, not a pick or a
+// preset (which keeps neither field). The name stays when the user moves to the RefMod's current file.
+const fromRequest = (selection) => Boolean(selection.artifactSha256 || selection.name);
+
+// Whether the selection's frame curve is left out: on one latent frame the engine only uses a curve to
+// turn the RefMod off, when it is zero everywhere. A replay keeps that; a Video Studio preset's curve,
+// which video ignores on one frame, must not turn a still's RefMod off.
+export const frameCurveUnsent = (selection, refMod) => refModFrameCount(refMod) === 1 && !fromRequest(selection);
+
 // What an image request sends for the edited `selections` (canonical) and `composition`. A setting
 // with nothing to act on is left out, whichever preset or recipe put it there: the frame curve of a
-// one-frame RefMod, everything but the step curve without a RefMod, and the step curve too without a
+// one-frame RefMod (`frameCurveUnsent`), everything but the step curve without a RefMod, and the step curve too without a
 // reference image.
 export function imageRefModRequest({ selections, composition, refMods, nativeCount }) {
   const catalog = new Map(refMods.map((refMod) => [refMod.id, refMod]));
   const outgoing = selections.map((selection) => {
-    if (!selection.options?.frameCurve || refModFrameCount(catalog.get(selection.id)) !== 1) return selection;
+    if (!selection.options?.frameCurve || !frameCurveUnsent(selection, catalog.get(selection.id))) return selection;
     const { options: { frameCurve: _unused, ...rest }, ...bare } = selection;
     const options = normalizeRefModOptions(rest);
     return options ? { ...bare, options } : bare;

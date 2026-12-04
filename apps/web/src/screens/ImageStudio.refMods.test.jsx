@@ -721,6 +721,46 @@ describe("RefMods in Image Studio (SW-7367)", () => {
     expect((await sent(context)).refModIds).toEqual([pinned]);
   });
 
+  it("gives the draft's RefMods back with None after presets that name a deleted RefMod", async () => {
+    const held = { id: "refmod_ada", strength: 0.4 };
+    draft({ mode: "text_to_image", model: H3_IMAGE.id, prompt: "A cellist", selectedPresetId: "none", refModIds: [held] });
+    const preset = (id, strength) => ({
+      id, name: id, scope: "global", workflow: "text_to_image", model: H3_IMAGE.id, modes: ["text_to_image"], loras: [],
+      defaults: { refModIds: [{ id: "refmod_dance", strength }, { id: "refmod_deleted", strength: 1 }] },
+    });
+    const context = baseContext({ presets: [preset("first_mix", 1), preset("second_mix", 0.5)] });
+    await render(context);
+    const chip = async (name) => {
+      await openSettingsTab("Style");
+      await click([...container.querySelectorAll(".preset-chips button")].find((node) => node.textContent.includes(name)));
+      await settlePreview();
+    };
+    await chip("first_mix");
+    expect((await sent(context)).refModIds).toEqual([{ id: "refmod_dance", strength: 1 }]);
+    await chip("None");
+    expect((await sent(context)).refModIds).toEqual([held]);
+    await chip("first_mix");
+    await chip("second_mix");
+    expect((await sent(context)).refModIds).toEqual([{ id: "refmod_dance", strength: 0.5 }]);
+    await chip("None");
+    expect((await sent(context)).refModIds).toEqual([held]);
+  });
+
+  it("keeps a replayed one-frame RefMod's curve, which can turn it off, also on its current file", async () => {
+    draft({ mode: "text_to_image", model: H3_IMAGE.id, prompt: "Old", settingsTab: "refmods" });
+    const context = baseContext();
+    const off = { id: "refmod_ada", strength: 1, options: { frameCurve: { type: "perFrame", values: [0] } }, name: "Ada" };
+    await render({ ...context, studioLaunch: launchRecipe({ refModIds: [{ ...off, artifactSha256: SHA }] }) });
+    await act(() => vi.dynamicImportSettled());
+    expect(label("Composition for Ada").textContent).toContain("Its frame curve came with the saved request");
+    expect((await sent(context)).refModIds).toEqual([{ ...off, artifactSha256: SHA }]);
+    await render({ ...context, studioLaunch: launchRecipe({ refModIds: [{ ...off, artifactSha256: "b".repeat(64) }] }, "replay_2") });
+    await click([...row("Ada").querySelectorAll("button")].find((node) => node.textContent === "Use its current file"));
+    expect((await sent(context)).refModIds).toEqual([off]);
+    await click([...label("Composition for Ada").querySelectorAll("button")].find((node) => node.textContent === "Remove the curve"));
+    expect((await sent(context)).refModIds).toEqual([{ id: "refmod_ada", strength: 1, name: "Ada" }]);
+  });
+
   it("sends a batch's prompts with the same RefMods and composition", async () => {
     const refModIds = [{ id: "refmod_ada", strength: 0.5 }];
     draft({
