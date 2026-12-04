@@ -306,31 +306,40 @@ fn render_report(output: &OutputExecutionBinding) -> Option<&Value> {
         .or(output.execution.as_ref())
 }
 
-/// How many outputs the provider call behind each output rendered.
+/// Where one output sits in the provider call that rendered it.
+#[derive(Clone, Copy)]
+struct RenderCall {
+    /// How many outputs the call rendered.
+    units: usize,
+    /// This output's position among them, which is how the call's own report indexes its draws.
+    index: usize,
+}
+
+/// The provider call behind each output, in output order.
 ///
 /// A native batch that does not fit in memory is split into consecutive calls, so one report may
 /// cover several outputs without covering all of them. Such a report must be named by exactly the
 /// run of outputs it declares, from the first to the last, so no output can borrow another call's
 /// report and no call can claim an output it did not render.
-fn render_call_units(outputs: &[OutputExecutionBinding]) -> Result<Vec<usize>, ReplayUnavailable> {
-    let mut units = Vec::with_capacity(outputs.len());
-    while let Some(output) = outputs.get(units.len()) {
+fn render_calls(outputs: &[OutputExecutionBinding]) -> Result<Vec<RenderCall>, ReplayUnavailable> {
+    let mut calls = Vec::with_capacity(outputs.len());
+    while let Some(output) = outputs.get(calls.len()) {
         let report = render_report(output);
-        let covered = report
+        let units = report
             .and_then(|report| report.pointer("/identity/output_units"))
             .and_then(Value::as_u64)
-            .and_then(|covered| usize::try_from(covered).ok())
+            .and_then(|units| usize::try_from(units).ok())
             .unwrap_or(1)
             .max(1);
-        let start = units.len();
-        let call = start
-            .checked_add(covered)
+        let start = calls.len();
+        start
+            .checked_add(units)
             .and_then(|end| outputs.get(start..end))
             .filter(|call| call.iter().all(|output| render_report(output) == report))
             .ok_or_else(|| ReplayUnavailable::new("invalid_execution_identity", "outputs"))?;
-        units.extend(std::iter::repeat_n(covered, call.len()));
+        calls.extend((0..units).map(|index| RenderCall { units, index }));
     }
-    Ok(units)
+    Ok(calls)
 }
 
 /// Validate the worker's output association against the terminal result. This
@@ -350,10 +359,10 @@ pub fn validate_worker_receipt(
         return Err(ReplayUnavailable::new("missing_outputs", "outputs"));
     }
     validate_execution_identity(&submitted.execution, submitted.outputs.len())?;
-    let call_units = render_call_units(&submitted.outputs)?;
-    for (output, &call_units) in submitted.outputs.iter().zip(&call_units) {
+    let calls = render_calls(&submitted.outputs)?;
+    for (output, call) in submitted.outputs.iter().zip(calls) {
         if let Some(execution) = &output.execution {
-            validate_execution_identity(execution, call_units)?;
+            validate_execution_identity(execution, call.units)?;
         }
         let child_transform_stages = output.stages.len() == 2
             && output.stages[0].stage == "base_render"
@@ -378,7 +387,7 @@ pub fn validate_worker_receipt(
         }
         for stage in &output.stages {
             let units = if stage.stage == "base_render" {
-                call_units
+                call.units
             } else {
                 1
             };
@@ -657,13 +666,13 @@ pub fn require_deterministic_scope(
             "stages",
         ));
     }
-    let call_units = render_call_units(&receipt.outputs)?;
-    for (output, &call_units) in receipt.outputs.iter().zip(&call_units) {
+    let calls = render_calls(&receipt.outputs)?;
+    for (output, call) in receipt.outputs.iter().zip(calls) {
         let execution = output.execution.as_ref().unwrap_or(&receipt.execution);
         let report = parse_execution_identity(
             execution,
             if output.execution.is_some() {
-                call_units
+                call.units
             } else {
                 receipt.outputs.len()
             },
@@ -729,13 +738,13 @@ pub fn require_provider_route_binding(
     if expected.operation != receipt.job_type {
         return Err(ReplayUnavailable::new("provider_route_changed", "source"));
     }
-    let call_units = render_call_units(&receipt.outputs)?;
-    for (output, &call_units) in receipt.outputs.iter().zip(&call_units) {
+    let calls = render_calls(&receipt.outputs)?;
+    for (output, call) in receipt.outputs.iter().zip(calls) {
         let execution = output.execution.as_ref().unwrap_or(&receipt.execution);
         let report = parse_execution_identity(
             execution,
             if output.execution.is_some() {
-                call_units
+                call.units
             } else {
                 receipt.outputs.len()
             },
@@ -1061,8 +1070,21 @@ pub fn require_image_seed_binding(
     }
     let base = payload.get("seed").and_then(Value::as_i64);
     let seeds = payload.get("seeds").and_then(Value::as_array);
-    for (index, output) in receipt.outputs.iter().enumerate() {
+    let calls = render_calls(&receipt.outputs)?;
+    for (index, (output, call)) in receipt.outputs.iter().zip(calls).enumerate() {
         let execution = output.execution.as_ref().unwrap_or(&receipt.execution);
+        // A report hoisted to the receipt is one call that rendered every output.
+        let RenderCall {
+            units: unit_count,
+            index: provider_index,
+        } = if output.execution.is_some() {
+            call
+        } else {
+            RenderCall {
+                units: count,
+                index,
+            }
+        };
         let randomness = execution
             .pointer("/identity/randomness")
             .ok_or_else(|| ReplayUnavailable::new("missing_randomness", "execution.randomness"))?;
@@ -1072,7 +1094,6 @@ pub fn require_image_seed_binding(
             .ok_or_else(|| {
                 ReplayUnavailable::new("unsupported_draw_mapping", "execution.randomness")
             })?;
-        let provider_index = if output.execution.is_some() { 0 } else { index };
         let expected = base
             .map(|seed| seed.wrapping_add(index as i64))
             .or_else(|| seeds?.get(index)?.as_i64())
@@ -1116,7 +1137,6 @@ pub fn require_image_seed_binding(
             }
             continue;
         }
-        let unit_count = if output.execution.is_some() { 1 } else { count };
         if let Some(low_res) = &receipt.low_res_start {
             if draws.len() == unit_count * 2 {
                 let initial_draw = &draws[provider_index * 2];
@@ -1732,6 +1752,21 @@ mod tests {
             ..receipt.clone()
         };
         assert!(require_deterministic_scope(&split, "same-device").is_ok());
+        // Each call numbers its own draws from zero; the seeds still follow the whole batch.
+        let payload = json!({"count":5,"seed":41});
+        require_image_seed_binding(&split, payload.as_object().unwrap()).unwrap();
+        let listed = json!({"count":5,"seeds":[41,42,43,44,45]});
+        require_image_seed_binding(&split, listed.as_object().unwrap()).unwrap();
+        let mut reseeded = split.clone();
+        for output in &mut reseeded.outputs[2..4] {
+            output.execution = Some(call_report(2, 41));
+        }
+        assert_eq!(
+            require_image_seed_binding(&reseeded, payload.as_object().unwrap())
+                .unwrap_err()
+                .reason,
+            "seed_draw_binding_changed"
+        );
         assert_eq!(
             require_deterministic_scope(&receipt, "other-device")
                 .unwrap_err()
