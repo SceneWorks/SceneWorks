@@ -159,7 +159,8 @@ pub(super) fn receipt_files_present(
 ///
 /// Empty when there is nothing to contradict: no pinned revision, no receipt for it, or no snapshot.
 fn receipted_files_missing_from_pin(
-    cache_path: Option<&FsPath>,
+    data_dir: &FsPath,
+    repo: &str,
     download: Option<&Value>,
     files: &[String],
     receipts: &[ReceiptFileSet],
@@ -172,9 +173,9 @@ fn receipted_files_missing_from_pin(
     else {
         return Vec::new();
     };
-    let Some(snapshot) = cache_path
-        .map(|root| root.join("snapshots").join(revision))
-        .filter(|snapshot| snapshot.is_dir())
+    // The resolver admission uses, so both judge the same directory.
+    let Ok((_, snapshot)) = sceneworks_core::hf_home::model_source_library(data_dir)
+        .discover_snapshot(repo, Some(revision))
     else {
         return Vec::new();
     };
@@ -823,7 +824,8 @@ pub(super) fn install_state_for(
             && model_id != sceneworks_core::loop_utility::MODEL_ID
         {
             let missing = receipted_files_missing_from_pin(
-                cache_path.as_deref(),
+                data_dir,
+                &download_context.repo,
                 selected_download.as_ref(),
                 &download_context.files,
                 &receipt_file_sets,
