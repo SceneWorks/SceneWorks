@@ -216,9 +216,8 @@ crates/media/candle-gen/candle-gen-flux2/src/pipeline.rs	7f2b671a90aaa54fb0db300
 crates/media/candle-gen/candle-gen-flux2/src/pos_embed.rs	0032a5f98c7b5c021dbf4f6fbfa8fe44a7e5ed77	b9feb93c33722d4c8b76f9967e6ab633761786e4d96ebb8ead98af2627697b3d	architecture:crates/media/candle-gen/candle-gen-flux2
 crates/media/candle-gen/candle-gen-flux2/src/preview.rs	534b6b23f27a49040236ffea3a2f6d29beae2c3b	e747639ba32f40b73a882227d9b245a1d975eaaad9e8a00f9e442830e4425b4e	architecture:crates/media/candle-gen/candle-gen-flux2
 crates/media/candle-gen/candle-gen-flux2/src/transformer.rs	e01b068e98d2720e808afa86f6f08d4ed9191642	d276668b3eb67ed9ae232216e8949613798425a670d9e8c589f0236e61091709	architecture:crates/media/candle-gen/candle-gen-flux2
-crates/media/candle-gen/candle-gen-flux3/src/dit.rs	cae4da04e44932d0bbf9ec379beccaeea0dd0ec0	910878e75ca8409a9dd3a394390a5c0e1da61bc561deebd1001970600a6fe36f	architecture:crates/media/candle-gen/candle-gen-flux3
 crates/media/candle-gen/candle-gen-flux3/src/lib.rs	c9bf2d1352ff1683c1f783338f523d3f396ab33e	b9feb93c33722d4c8b76f9967e6ab633761786e4d96ebb8ead98af2627697b3d	architecture:crates/media/candle-gen/candle-gen-flux3
-crates/media/candle-gen/candle-gen-flux3/src/nn.rs	a6147201f06e6835d0ef9e8ffac62c70e5f58c1d	6050c5379accf6820344a4c91f6afe317863534c9627ec3800511a67be2bd8c4	architecture:crates/media/candle-gen/candle-gen-flux3
+crates/media/candle-gen/candle-gen-flux3/src/nn.rs	20919127b16d82576aad4cbc9e413f31e073f34d	6050c5379accf6820344a4c91f6afe317863534c9627ec3800511a67be2bd8c4	architecture:crates/media/candle-gen/candle-gen-flux3
 crates/media/candle-gen/candle-gen-flux3/src/text_encoder.rs	0a4ee38da035a9ad104028f9ab2b750061ed7c0d	b9feb93c33722d4c8b76f9967e6ab633761786e4d96ebb8ead98af2627697b3d	architecture:crates/media/candle-gen/candle-gen-flux3
 crates/media/candle-gen/candle-gen-ideogram/src/config.rs	09b76bef0cbcd5ecf34a53a699d4df41afe68d36	70f427fc0619e543dce66011fd374852735fc48a6e9303d99965a50f9da8fca7	architecture:crates/media/candle-gen/candle-gen-ideogram
 crates/media/candle-gen/candle-gen-ideogram/src/lib.rs	ecfe66594b5889eb5b5d1e62060dd62b9ece1b05	9c818179f6e7c32e3059e827fc2bdd521ee00670593abb1879d30dd71709a695	architecture:crates/media/candle-gen/candle-gen-ideogram
@@ -378,7 +377,6 @@ crates/media/candle-gen/candle-gen-sensenova/src/runtime.rs	35130d135520a908a2d4
 crates/media/candle-gen/candle-gen-sensenova/src/t2i.rs	02457c6a860468ac97f95e8f7c79bdbf0340206b	b867a03ce3a95597fa3bdb62ef396ee86b2e524d2971b9d7559226289cf7e5cc	architecture:crates/media/candle-gen/candle-gen-sensenova
 crates/media/candle-gen/candle-gen-sensenova/src/text.rs	65edf2ccc5be2e87851a9519a6a034e18d5bbc55	89386ba6988d2ec53fcc406d129f1f1a77e43251714317b62d02b4fe8b3efdb0	architecture:crates/media/candle-gen/candle-gen-sensenova
 crates/media/candle-gen/candle-gen-sensenova/src/vision.rs	c5433e4962ab551da7a1d76d50f77fcb4195fc14	b9feb93c33722d4c8b76f9967e6ab633761786e4d96ebb8ead98af2627697b3d	architecture:crates/media/candle-gen/candle-gen-sensenova
-crates/media/candle-gen/candle-gen-supra2/src/dit.rs	5299c50e1722147892a720cc89434a3348ca4828	7294eafc9437a5221982512bb13f41304314efd7b09946be9ef98bfe2d42d1b4	architecture:crates/media/candle-gen/candle-gen-supra2
 crates/media/candle-gen/candle-gen-supra2/src/lib.rs	4c49958a03c5000cf4f93801e3e89c34623159a7	8ad51957e3b505e1e512f6c58b3edddd8ee36f9f9b968b8d0877aa7cbcf65dda	architecture:crates/media/candle-gen/candle-gen-supra2
 crates/media/candle-gen/candle-gen-svd/src/config.rs	95312b4aebfbabc2520d240d0fa3f8736df14483	2e01018e65f8f1e279bc16e89359022da0def06ad8320585036a0e3180e26aa5	architecture:crates/media/candle-gen/candle-gen-svd
 crates/media/candle-gen/candle-gen-svd/src/conv3d.rs	9e09cd9f41264d056c51c8ab3f632a77747f989b	a28439eb0298f408a26647e5803a372f77c570888d688f001b92ba16cfc92f46	architecture:crates/media/candle-gen/candle-gen-svd
@@ -473,7 +471,6 @@ crates/media/mlx-gen/mlx-gen-flux2/src/vision/patch_embed.rs	64187063a1db1242510
 crates/media/mlx-gen/mlx-gen-flux2/src/vision/projector.rs	f4281f86296a55c63b1f93bb21a93776218c7732	b9feb93c33722d4c8b76f9967e6ab633761786e4d96ebb8ead98af2627697b3d	architecture:crates/media/mlx-gen/mlx-gen-flux2
 crates/media/mlx-gen/mlx-gen-flux2/src/vision/rope_2d.rs	3fb942a069c2e7a9d67fa5c528d2cf0fc0e616db	b9feb93c33722d4c8b76f9967e6ab633761786e4d96ebb8ead98af2627697b3d	architecture:crates/media/mlx-gen/mlx-gen-flux2
 crates/media/mlx-gen/mlx-gen-flux2/src/vision/transformer.rs	663634d7609a140fee289a201d94c2227836ead1	b9feb93c33722d4c8b76f9967e6ab633761786e4d96ebb8ead98af2627697b3d	architecture:crates/media/mlx-gen/mlx-gen-flux2
-crates/media/mlx-gen/mlx-gen-flux3/src/dit.rs	7fdc033f082e1246a82f6eb01ac382c201e7f327	910878e75ca8409a9dd3a394390a5c0e1da61bc561deebd1001970600a6fe36f	architecture:crates/media/mlx-gen/mlx-gen-flux3
 crates/media/mlx-gen/mlx-gen-flux3/src/lib.rs	344676510c638463d9f11e66ba79f0b9189e052c	b9feb93c33722d4c8b76f9967e6ab633761786e4d96ebb8ead98af2627697b3d	architecture:crates/media/mlx-gen/mlx-gen-flux3
 crates/media/mlx-gen/mlx-gen-flux3/src/nn.rs	fdfbf189d566be999b2dbb09c6a57548be2c7e0d	4fef4f2f7b0a30255c93470cd1b02a7642010608966a627fcea34b24d4ce4110	architecture:crates/media/mlx-gen/mlx-gen-flux3
 crates/media/mlx-gen/mlx-gen-flux3/src/text_encoder.rs	b68ff3fa8b710aadc16b1ff2f0315e92f6c4f075	b9feb93c33722d4c8b76f9967e6ab633761786e4d96ebb8ead98af2627697b3d	architecture:crates/media/mlx-gen/mlx-gen-flux3
@@ -651,7 +648,6 @@ crates/media/mlx-gen/mlx-gen-sensenova/src/runtime.rs	df51f22b401253fcda9d33f842
 crates/media/mlx-gen/mlx-gen-sensenova/src/t2i.rs	c6aac0375765fcbc49e9a21f38862d4a84df4595	65ebe7d6c166619ab84e7ab78340713eee5f1c85a2a1a4d41c04d5b41f5f2c1c	architecture:crates/media/mlx-gen/mlx-gen-sensenova
 crates/media/mlx-gen/mlx-gen-sensenova/src/text.rs	dc486c4d8621546aa6c6a1e04a5b207da65e07d8	c7c792d228e59d633dc56287d23aca1c77c1355b357e36cbbef4f37663a987b4	architecture:crates/media/mlx-gen/mlx-gen-sensenova
 crates/media/mlx-gen/mlx-gen-sensenova/src/vision.rs	6f0613f2a99811b03eaf883348712f8c0cfdc152	b9feb93c33722d4c8b76f9967e6ab633761786e4d96ebb8ead98af2627697b3d	architecture:crates/media/mlx-gen/mlx-gen-sensenova
-crates/media/mlx-gen/mlx-gen-supra2/src/dit.rs	7ebe1dc45e5c9ef0ed16d376bfaca2c549ef8bc7	7294eafc9437a5221982512bb13f41304314efd7b09946be9ef98bfe2d42d1b4	architecture:crates/media/mlx-gen/mlx-gen-supra2
 crates/media/mlx-gen/mlx-gen-svd/src/config.rs	8ce7ae6f8c5b8e8fd0536906b5d2c32c278bfbf9	2e01018e65f8f1e279bc16e89359022da0def06ad8320585036a0e3180e26aa5	architecture:crates/media/mlx-gen/mlx-gen-svd
 crates/media/mlx-gen/mlx-gen-svd/src/lib.rs	c9741d00313d614471c2ae4a421a3186c6738fc8	b9feb93c33722d4c8b76f9967e6ab633761786e4d96ebb8ead98af2627697b3d	architecture:crates/media/mlx-gen/mlx-gen-svd
 crates/media/mlx-gen/mlx-gen-svd/src/model.rs	9f89b3d04339cc9dada777089df6b416ef4cfbf6	fe76651ef79e086e2ec01efcac41ecc05bedd4a2e698c3821d6ffb451beda164	architecture:crates/media/mlx-gen/mlx-gen-svd

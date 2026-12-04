@@ -27,6 +27,7 @@ crates/bundles/runtime-ios
 crates/bundles/runtime-macos
 crates/contracts/core-llm
 crates/contracts/core-llm/core-llm-testkit
+crates/contracts/gen-backend
 crates/contracts/gen-core
 crates/contracts/gen-core-checkpoint
 crates/contracts/gen-core-dist
@@ -98,6 +99,8 @@ crates/media/candle-gen/vendor/candle-kernels
 crates/media/candle-gen/vendor/candle-metal-kernels
 crates/media/candle-gen/vendor/candle-nn
 crates/media/gen-cv
+crates/media/gen-model-flux3
+crates/media/gen-model-supra2
 crates/media/mlx-gen
 crates/media/mlx-gen/mlx-gen-anima
 crates/media/mlx-gen/mlx-gen-bernini
