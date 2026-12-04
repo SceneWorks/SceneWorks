@@ -32,7 +32,7 @@ export function readStoredEditorLayout() {
 }
 
 // Tool identity for the rail / accordion headers / inspector header (epic 10243).
-export const EDITOR_TOOL_ORDER = ["move", "transform", "crop", "upscale", "detail", "color", "cutout", "edit", "boxes", "depth"];
+export const EDITOR_TOOL_ORDER = ["move", "transform", "crop", "upscale", "detail", "color", "deai", "cutout", "edit", "boxes", "depth"];
 
 export const EDITOR_TOOL_META = {
   move: { label: "Move", desc: "Pan and inspect the canvas" },
@@ -41,6 +41,7 @@ export const EDITOR_TOOL_META = {
   upscale: { label: "Upscale", desc: "Increase resolution with AI" },
   detail: { label: "Detail", desc: "Refine texture with tile ControlNet" },
   color: { label: "Color grade", desc: "Adjust tone, levels & curves" },
+  deai: { label: "De-AI", desc: "Add natural texture, grain & color" },
   cutout: { label: "Cutout", desc: "Remove a color-keyed background" },
   edit: { label: "AI Edit", desc: "Prompt-driven edit & inpaint" },
   boxes: { label: "Boxes", desc: "Region layout & color-keyed edit" },
@@ -77,6 +78,12 @@ export const EDITOR_TOOL_ICONS = {
   ]),
   color: strokeSvg({ key: "color" }, [
     <circle key="a" cx="12" cy="12" r="9" />, <path key="b" d="M12 3a9 9 0 0 1 0 18z" fill="currentColor" stroke="none" />,
+  ]),
+  deai: strokeSvg({ key: "deai" }, [
+    <circle key="a" cx="12" cy="12" r="9" />,
+    ...[[8, 9], [12, 7], [15.5, 10], [10, 12.5], [14, 14], [8.5, 15.5], [12, 17]].map(([cx, cy]) => (
+      <circle cx={cx} cy={cy} fill="currentColor" key={`${cx}-${cy}`} r="0.9" stroke="none" />
+    )),
   ]),
   cutout: strokeSvg({ key: "cutout" }, [
     <path key="a" d="M4 5h16v14H4z" />, <path key="b" d="M7 15l3-4 2 2 2-3 3 5" />,
