@@ -46,7 +46,7 @@ export function modeForGroupPick(group, currentMode, isBlocked = () => false) {
 // Settings tab strip (replaces the Advanced disclosure). The open tab is persisted UI state; a
 // snapshot written before the strip existed carries `advancedOpen` instead, and an open Advanced
 // most closely corresponds to the Sampling tab (seed / steps / guidance / sampler lived there).
-export const VIDEO_SETTINGS_TABS = ["model", "loras", "style", "sampling"];
+export const VIDEO_SETTINGS_TABS = ["model", "loras", "refmods", "style", "sampling"];
 export const DEFAULT_VIDEO_SETTINGS_TAB = "model";
 
 export function initialVideoSettingsTab(saved) {

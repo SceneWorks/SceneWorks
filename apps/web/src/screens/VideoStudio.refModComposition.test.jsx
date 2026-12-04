@@ -67,6 +67,7 @@ vi.mock("../hooks/usePortableFeedback.js", () => ({
 
 import { AppContext } from "../context/AppContext.js";
 import { VideoStudio } from "./VideoStudio.jsx";
+import { chooseMenuItem, openRefModTab } from "../testUtils/refMods.js";
 import { servedCatalogFacts } from "../testUtils/servedCatalogFacts.js";
 
 const HERE = dirname(fileURLToPath(import.meta.url));
@@ -150,6 +151,7 @@ describe("RefMod composition in the Video Studio (SW-6059)", () => {
       );
     });
     await settlePreview();
+    await openRefModTab(container);
   }
   // The preview is debounced; let it resolve.
   async function settlePreview() {
@@ -158,7 +160,9 @@ describe("RefMod composition in the Video Studio (SW-6059)", () => {
     });
   }
 
-  const panel = () => container.querySelector('[aria-label="RefMod composition"]');
+  // The picker holds the whole composition: each RefMod's options in its card, the request's below.
+  const panel = () => container.querySelector(".refmod-picker");
+  const requestComposition = () => container.querySelector('[aria-label="RefMod composition"]');
   const byLabel = (label) => panel()?.querySelector(`[aria-label="${label}"]`);
   const button = (text) => [...(panel()?.querySelectorAll("button") ?? [])].find((b) => b.textContent.trim() === text);
   const generate = () => [...container.querySelectorAll("button")].find((b) => b.textContent.includes("Render clip"));
@@ -185,7 +189,7 @@ describe("RefMod composition in the Video Studio (SW-6059)", () => {
     seed({ refModIds: [{ id: "refmod_ada", strength: 0.5 }] });
     const context = baseContext();
     await render(context);
-    expect(panel(), "the composition panel renders with a selected RefMod").toBeTruthy();
+    expect(requestComposition(), "the composition renders with a selected RefMod").toBeTruthy();
 
     await type(byLabel("Copies of Ada"), "2");
     await click(button("Add axis"));
@@ -240,7 +244,7 @@ describe("RefMod composition in the Video Studio (SW-6059)", () => {
     await render(baseContext());
     expect(panel().textContent).toContain("8,192 reference tokens");
     expect(panel().textContent).toContain("2 blocks, copies included");
-    expect(panel().textContent).toContain("2 blocks packed");
+    expect(panel().textContent).toContain("4,096 tokens × 2 copies");
     expect(byLabel("Step curve preview")).toBeTruthy();
     expect(byLabel("Step curve preview").querySelector("polyline").getAttribute("points")).not.toBe("");
   });
@@ -269,13 +273,13 @@ describe("RefMod composition in the Video Studio (SW-6059)", () => {
     URL.createObjectURL = created;
     URL.revokeObjectURL = revoked;
     await render(baseContext());
-    await choose(byLabel("Step curve legacy curve"), "fade_in");
+    await chooseMenuItem(panel(), "Step curve presets", "Use legacy curve: fade_in");
     expect(calls.find((call) => call.url.endsWith("/curves/import")).body).toEqual({ legacyName: "fade_in" });
     expect(byLabel("Step curve direction").value).toBe("concept_at_start");
     expect(byLabel("Step curve shape").value).toBe("linear");
     await settlePreview();
     expect(lastCompose().refModComposition.stepCurve).toEqual(IMPORTED_CURVE);
-    await click(button("Export JSON"));
+    await chooseMenuItem(panel(), "Step curve presets", "Export JSON");
     expect(calls.find((call) => call.url.endsWith("/curves/export")).body).toEqual({
       curve: IMPORTED_CURVE,
       format: "json",
@@ -346,7 +350,7 @@ describe("RefMod composition in the Video Studio (SW-6059)", () => {
     await click(generate());
     expect(context.createVideoJob.mock.calls.at(-1)[0].refModComposition).toBeUndefined();
     await click([...panel().querySelectorAll("button")].find((node) => node.textContent === "Reset composition"));
-    expect(panel()).toBeNull();
+    expect(requestComposition()).toBeNull();
   });
 
   it("blocks Render with the engine's refusal when the composition cannot resolve", async () => {
@@ -482,8 +486,9 @@ describe("RefMod composition presets in Reference → Video (SW-6059)", () => {
     await act(async () => {
       await new Promise((resolveTimer) => setTimeout(resolveTimer, 300));
     });
+    await openRefModTab(container);
   }
-  const panelLabel = (label) => container.querySelector(`[aria-label="RefMod composition"] [aria-label="${label}"]`);
+  const panelLabel = (label) => container.querySelector(`.refmod-picker [aria-label="${label}"]`);
 
   it("saves the composition, RefMods (unpinned) and H3 reference sizing — never reference media", async () => {
     const recipe = {
@@ -612,7 +617,7 @@ describe("RefMod composition presets in Reference → Video (SW-6059)", () => {
     expect(container.textContent).toContain("left out: refmod_gone");
     expect(container.textContent).toContain(`takes up to ${cap} RefMods — remove 1`);
     expect(renderClip().disabled).toBe(true);
-    await click([...rows()[0].querySelectorAll("button")].find((b) => b.textContent === "Remove"));
+    await click([...rows()[0].querySelectorAll("button")].find((b) => b.title === "Remove"));
     await act(async () => new Promise((done) => setTimeout(done, 300)));
     await click(renderClip());
     expect(context.createVideoJob.mock.calls.at(-1)[0].refModIds.map(({ id }) => id)).toEqual(saved.slice(1).map(({ id }) => id));

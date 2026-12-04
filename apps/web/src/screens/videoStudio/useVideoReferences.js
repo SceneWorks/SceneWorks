@@ -26,6 +26,7 @@ export function useVideoReferences({
   setReferenceAssetIds,
   setSourceClipAssetIds,
   setRefModSelections,
+  setSettingsTab,
   personTracks,
   setPersonTrackId,
   selectedModel,
@@ -125,6 +126,7 @@ export function useVideoReferences({
           ? current
           : [...current, { id: launchRequest.refModId, strength: DEFAULT_REF_MOD_STRENGTH }],
       );
+      setSettingsTab?.("refmods");
       return;
     }
     if (launchRequest.characterId) {

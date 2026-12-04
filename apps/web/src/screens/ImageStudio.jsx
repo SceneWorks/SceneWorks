@@ -3877,7 +3877,7 @@ export function ImageStudio() {
                 label: "RefMods",
                 summary: refModState.summary,
                 changed: refModState.changed,
-                attention: Boolean(refModError),
+                attention: Boolean(refModError || refModState.presetNotice),
                 attentionLabel: "RefMods need attention",
                 content: (
                   <React.Suspense fallback={<p className="muted">Loading RefMods…</p>}>

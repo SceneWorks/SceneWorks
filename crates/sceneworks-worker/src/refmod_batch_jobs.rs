@@ -81,6 +81,7 @@ impl RefModBatchJob {
             spec: RefModSourcesSpec {
                 inputs: vec![sceneworks_core::refmod::RefModInput::Dataset {
                     dataset_id: item.dataset_id.clone(),
+                    item_ids: item.item_ids.clone(),
                 }],
                 mask: self.mask.clone(),
                 load: self.load,

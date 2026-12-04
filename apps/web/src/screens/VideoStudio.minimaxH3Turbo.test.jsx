@@ -232,8 +232,8 @@ describe("MiniMax-H3 turbo control (sc-18726 / sc-18727)", () => {
   // turbo control these tests compare it against lives.
   const addFromPicker = async (name) => {
     await openSettingsTab("LoRAs");
-    await click(container.querySelector("button.lora-add"));
-    const row = [...container.querySelectorAll("button.lora-pick-row")].find((node) =>
+    await click(container.querySelector(".lora-picker button.lora-add"));
+    const row = [...container.querySelectorAll(".lora-picker button.lora-pick-row")].find((node) =>
       node.textContent.includes(name),
     );
     if (!row) throw new Error(`the generic picker does not offer ${name}`);

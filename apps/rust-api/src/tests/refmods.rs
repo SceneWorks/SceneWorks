@@ -626,6 +626,37 @@ async fn a_training_dataset_is_a_source_in_dataset_order() {
     assert_eq!(sources[0]["origin"]["assetId"], "img_b");
     assert_eq!(body["plan"]["stackedFrames"], 2);
 
+    // Only the chosen items, still in dataset order; the queued job carries the choice.
+    let items: Vec<&str> = dataset["items"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|item| item["id"].as_str().unwrap())
+        .collect();
+    let chosen = |item_ids: Value| json!({"inputs": [{"kind": "dataset", "datasetId": dataset_id, "itemIds": item_ids}], "recipe": {"name": "Ada"}});
+    let (status, body) = preview(&fixture, chosen(json!([items[1], items[0]]))).await;
+    assert_eq!(status, StatusCode::OK, "{body}");
+    assert_eq!(body["sources"][0]["origin"]["itemId"], items[0]);
+    assert_eq!(body["sources"][1]["origin"]["itemId"], items[1]);
+    let (status, body) = preview(&fixture, chosen(json!([items[1]]))).await;
+    assert_eq!(status, StatusCode::OK, "{body}");
+    assert_eq!(body["sources"].as_array().unwrap().len(), 1);
+    assert_eq!(body["sources"][0]["origin"]["assetId"], "img_a");
+    assert_eq!(body["plan"]["stackedFrames"], 1);
+    let (status, job) = create_job(&fixture, chosen(json!([items[1]]))).await;
+    assert_eq!(status, StatusCode::CREATED, "{job}");
+    assert_eq!(
+        job["payload"]["inputs"],
+        chosen(json!([items[1]]))["inputs"]
+    );
+    // An item removed from the dataset since is named, not skipped.
+    let (status, error) = preview(&fixture, chosen(json!([items[0], "item_gone"]))).await;
+    assert_eq!(status, StatusCode::BAD_REQUEST, "{error}");
+    assert!(error["detail"]
+        .as_str()
+        .unwrap()
+        .contains("no longer has item item_gone"));
+
     // Dataset subject masks: with no mask stored anywhere the request is refused.
     let masked_body = json!({
         "inputs": [{"kind": "dataset", "datasetId": dataset_id}, asset("img_a")],

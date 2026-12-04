@@ -15,6 +15,7 @@ import { VideoStyleSettings } from "./videoStudio/VideoStyleSettings.jsx";
 import { VideoSamplingSettings } from "./videoStudio/VideoSamplingSettings.jsx";
 import { initialVideoSettingsTab } from "./videoStudio/videoModeGroups.js";
 import { VideoUpscalePanel } from "./VideoUpscalePanel.jsx";
+import { RefModPicker } from "../components/RefModPicker.jsx";
 import { StudioSettingsTabs } from "../components/StudioSettingsTabs.jsx";
 import "./videoStudio/VideoStudioLayout.css";
 import { useVideoSubmission } from "./videoStudio/useVideoSubmission.js";
@@ -58,7 +59,6 @@ import { loadStudioSettings } from "../hooks/useStudioSettings.js";
 import { stepsMenuFromModel } from "../samplerOptions.js";
 import { minStepsForModel, normalizeRefModSelections, referenceCaps } from "../videoModelLimits.js";
 import { applyPromptHint, normalizeRefModComposition, outgoingRefModComposition as composeOutgoingRefMods, unnamedAxisRefModMessage } from "../refModComposition.js";
-import { RefModCompositionPanel } from "../components/RefModCompositionPanel.jsx";
 import { useRefModCompositionPreview } from "../hooks/useRefModCompositionPreview.js";
 import { useRefModCatalog } from "../hooks/useRefModCatalog.js";
 import { useRefModPreset } from "../hooks/useRefModPreset.js";
@@ -679,6 +679,7 @@ export function VideoStudio() {
   setReferenceAssetIds,
   setSourceClipAssetIds,
   setRefModSelections,
+  setSettingsTab,
   personTracks,
   setPersonTrackId,
   selectedModel,
@@ -1436,6 +1437,12 @@ export function VideoStudio() {
     selectedCharacter?.name ?? "No character",
     loraCount === 0 ? "No LoRAs" : loraCount === 1 ? "1 LoRA" : `${loraCount} LoRAs`,
   ].join(" · ");
+  const refModTokens = refModCompositionPreview.preview?.totalTokens;
+  const refModTabSummary = outgoingRefModIds.length
+    ? `${outgoingRefModIds.length} selected${refModTokens === undefined ? "" : ` · ${Number(refModTokens).toLocaleString()} tokens`}`
+    : outgoingRefModComposition
+      ? "Step curve"
+      : "None";
   const styleName = styleAxisAvailable ? findStyleById(styleId)?.name : null;
   const styleTabParts = [
     styleName,
@@ -1559,7 +1566,6 @@ export function VideoStudio() {
             audioAssets={audioAssets}
             setReferenceAudioAssetIds={setReferenceAudioAssetIds}
             referenceAudioAssetIds={referenceAudioAssetIds}
-            showRefMods={showRefMods}
             h3Keyframes={h3Keyframes}
             h3EndFrame={h3Continuing}
             showReferenceImages={takesReferences}
@@ -1574,21 +1580,6 @@ export function VideoStudio() {
                     notice: h3ContinuationNotice,
                   }
                 : null
-            }
-            refModCatalog={refModCatalog}
-            refModSelections={refModSelections}
-            setRefModSelections={setRefModSelections}
-            refModComposer={
-              <RefModCompositionPanel
-                composition={refModComposition}
-                onApplyPromptHint={applyRefModPromptHint}
-                onCompositionChange={setRefModComposition}
-                onSelectionsChange={setRefModSelections}
-                catalog={refModCatalog}
-                notice={refModPreset.notice}
-                preview={refModCompositionPreview}
-                selections={refModSelections}
-              />
             }
             scail2MultiReferenceEnabled={scail2MultiReferenceEnabled}
             scail2ReferenceOverflow={scail2ReferenceOverflow}
@@ -1708,6 +1699,29 @@ export function VideoStudio() {
                     models={models}
                   />
                 ),
+              },
+              {
+                // Saved RefMods (SW-6056): their own catalog and picker, never the LoRA picker. Gated on
+                // the model's declared `limits.maxRefMods` — both MiniMax-H3 entries (SW-6060).
+                id: "refmods",
+                label: "RefMods",
+                summary: refModTabSummary,
+                changed: outgoingRefModIds.length > 0 || Boolean(outgoingRefModComposition),
+                attention: Boolean(refModBlockMessage || refModPreset.notice),
+                attentionLabel: "RefMods need attention",
+                content: showRefMods ? (
+                  <RefModPicker
+                    cap={refCaps.refMods}
+                    catalog={refModCatalog}
+                    composition={refModComposition}
+                    notice={refModPreset.notice}
+                    onApplyPromptHint={applyRefModPromptHint}
+                    onChange={setRefModSelections}
+                    onCompositionChange={setRefModComposition}
+                    preview={refModCompositionPreview}
+                    selections={refModSelections}
+                  />
+                ) : null,
               },
               {
                 id: "style",
