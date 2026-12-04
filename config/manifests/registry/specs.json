@@ -44643,7 +44643,8 @@
         "backend": "candle",
         "conditioning": [
           "reference",
-          "multiReference"
+          "multiReference",
+          "refModLatent"
         ],
         "family": "minimax_h3_image",
         "id": "minimax_h3_image",
@@ -44685,7 +44686,8 @@
         "backend": "mlx",
         "conditioning": [
           "reference",
-          "multiReference"
+          "multiReference",
+          "refModLatent"
         ],
         "family": "minimax_h3_image",
         "id": "minimax_h3_image",
