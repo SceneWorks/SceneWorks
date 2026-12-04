@@ -3097,37 +3097,23 @@ async fn describe_chunk(
         {
             let outcome = match reply {
                 Err(error) => Err(error),
-                Ok(raw) => match describer.parse(&raw) {
-                    Ok(fields) => check_described_exclusions(fields, &request.prompt.exclusions),
-                    Err(error) => {
-                        if retries > 0 {
-                            if cancel_requested_peek(api, &job.id).await {
-                                return Ok(None);
-                            }
-                            let Some(retried) = describe_with_retries_from(
-                                api,
-                                settings,
-                                job,
-                                describer,
-                                &request.prompt,
-                                retry_image.expect("retry image retained when retries > 0"),
-                                (chunk_start + offset, total),
-                                Some(raw),
-                            )
-                            .await?
-                            else {
-                                return Ok(None);
-                            };
-                            retried
-                        } else if let Some(recovered) = describer.recover(&raw) {
-                            recovered.and_then(|fields| {
-                                check_described_exclusions(fields, &request.prompt.exclusions)
-                            })
-                        } else {
-                            Err(error)
-                        }
-                    }
-                },
+                Ok(raw) => {
+                    let Some(resolved) = describe_with_retries_from(
+                        api,
+                        settings,
+                        job,
+                        describer,
+                        &request.prompt,
+                        retry_image,
+                        (chunk_start + offset, total),
+                        Some(raw),
+                    )
+                    .await?
+                    else {
+                        return Ok(None);
+                    };
+                    resolved
+                }
             };
             outcomes[offset] = Some(DescribedItem {
                 item: chunk[offset].clone(),
@@ -3206,12 +3192,23 @@ async fn describe_with_retries(
     image: image::DynamicImage,
     position: (usize, usize),
 ) -> WorkerResult<Option<Result<DescribedFields, String>>> {
-    describe_with_retries_from(api, settings, job, describer, prompt, image, position, None).await
+    describe_with_retries_from(
+        api,
+        settings,
+        job,
+        describer,
+        prompt,
+        Some(image),
+        position,
+        None,
+    )
+    .await
 }
 
-/// Shared retry loop accepting an optional `initial_raw` reply already produced by attempt 0
-/// (e.g. from [`BatchDescriber::describe_batch`]), so total attempts never exceed `1 + retries`
-/// and retry progress messages keep exact attempt numbering.
+/// Shared parse, recovery, exclusion-check, and retry loop accepting an optional `initial_raw`
+/// reply already produced by attempt 0 (e.g. from [`BatchDescriber::describe_batch`]). Callers
+/// that already have `initial_raw` and `parse_retries() == 0` may pass `image = None` so no
+/// decoded buffer is retained when no retries can run.
 #[cfg(native_lane)]
 #[allow(clippy::too_many_arguments)]
 async fn describe_with_retries_from(
@@ -3220,12 +3217,11 @@ async fn describe_with_retries_from(
     job: &JobSnapshot,
     describer: &dyn BatchDescriber,
     prompt: &DescribePrompt,
-    image: image::DynamicImage,
+    mut image: Option<image::DynamicImage>,
     (index, total): (usize, usize),
     mut initial_raw: Option<String>,
 ) -> WorkerResult<Option<Result<DescribedFields, String>>> {
     let retries = describer.parse_retries();
-    let mut image = Some(image);
     let mut attempt = 0;
     loop {
         let raw = if attempt == 0 && initial_raw.is_some() {
