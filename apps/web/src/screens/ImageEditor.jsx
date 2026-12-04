@@ -10,6 +10,7 @@ import {
   useDetailToolPanel,
   useColorToolPanel,
   useCutoutToolPanel,
+  useDeAiToolPanel,
   useEditToolPanel,
   useBoxesToolPanel
 } from "./imageEditor/useImageEditorPanels.js";
@@ -78,6 +79,7 @@ import { IRIS_RESTORE_DEFAULTS } from "../irisRestore.js";
 // helpers are re-exported here so this module's public surface (and ImageEditor.test.jsx's
 // imports) stay byte-for-byte unchanged.
 import { useColorGradeTool } from "./imageEditor/useColorGradeTool.js";
+import { useDeAiTool } from "./imageEditor/useDeAiTool.js";
 import { useBoxesTool } from "./imageEditor/useBoxesTool.js";
 import { useMaskTool } from "./imageEditor/useMaskTool.js";
 
@@ -895,6 +897,22 @@ export function ImageEditor() {
   setStatus,
   aiOpRef
   });
+
+  const deAiTool = useDeAiTool({
+    working,
+    workingRef,
+    tool,
+    checkpoint,
+    nextLayerId,
+    setWorking,
+    setTool,
+    setEdits,
+    setDirty,
+    setStatus,
+  });
+  // Every render lands in the same canvas, so Konva has to be told its pixels changed.
+  const deAiNodeRef = useRef(null);
+  useEffect(() => { deAiNodeRef.current?.getLayer()?.batchDraw(); }, [deAiTool.deAiPreview]);
 
   // ── Keyboard shortcuts (sc-6111) ───────────────────────────────────────────
   // One editor-scoped window keydown handler. Held behind a ref so the listener is
@@ -1876,6 +1894,7 @@ export function ImageEditor() {
     upscale: "Pick an engine and factor, then run",
     detail: "Tune detail & structure, then enhance",
     color: "Grade with adjust, levels or curves",
+    deai: "Adjust the look, then apply it as a new layer",
     cutout: maskMode
       ? (maskSubTool === "select" ? "Drag a box to select an object with SAM3" : "Paint to refine the cutout selection")
       : (colorKeySeed ? "Adjust the key, then apply the alpha cutout" : "Click the background color to preview a cutout"),
@@ -1980,6 +1999,11 @@ export function ImageEditor() {
     setCurves,
     resetActiveColorMode,
     applyColorGrade
+  });
+  const deAiPanel = useDeAiToolPanel({
+    working,
+    actualSize,
+    ...deAiTool
   });
   const cutoutPanel = useCutoutToolPanel({
     colorKeySeed,
@@ -2127,7 +2151,7 @@ export function ImageEditor() {
     setSelectedBoxId,
     importTensorAsset: importAsset
   });
-  const toolPanels = { move: movePanel, transform: transformPanel, crop: cropPanel, upscale: upscalePanel, detail: detailPanel, color: colorPanel, cutout: cutoutPanel, edit: editPanel, boxes: boxesPanel };
+  const toolPanels = { move: movePanel, transform: transformPanel, crop: cropPanel, upscale: upscalePanel, detail: detailPanel, color: colorPanel, deai: deAiPanel, cutout: cutoutPanel, edit: editPanel, boxes: boxesPanel };
   const renderToolPanel = (key) =>
     key === "depth" ? (
       <EditorDepthPanel dirty={dirty} working={working} />
@@ -2570,7 +2594,7 @@ export function ImageEditor() {
                     rotation={t.rotation}
                     scaleX={t.scaleX}
                     scaleY={t.scaleY}
-                    visible={layer.visible}
+                    visible={layer.visible && !deAiTool.deAiPreview?.replaced.includes(layer)}
                     width={layer.image.naturalWidth}
                     x={t.x}
                     y={t.y}
@@ -2590,6 +2614,14 @@ export function ImageEditor() {
                   />
                 );
               })}
+              {deAiTool.deAiPreview ? (
+                <KonvaImage
+                  globalCompositeOperation={deAiTool.deAiPreview.blendMode}
+                  image={deAiTool.deAiPreview.canvas}
+                  listening={false}
+                  ref={deAiNodeRef}
+                />
+              ) : null}
               {tool === "transform" ? (
                 // Per-layer transform (sc-6120): move / scale / rotate the active layer.
                 <Transformer anchorSize={8} borderStroke="#ffffff" ref={layerTransformerRef} rotateEnabled />

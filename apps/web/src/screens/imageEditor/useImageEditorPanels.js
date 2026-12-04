@@ -108,6 +108,22 @@ export function useColorToolPanel({
   return { colorMode, colorAdjust, colorChannel, histogramRef, levels, curves, channelStroke, activeGradeIsIdentity, ...actions };
 }
 
+export function useDeAiToolPanel({
+  working,
+  deAiSettings,
+  deAiResolved,
+  deAiIdentity,
+  deAiReady,
+  deAiApplying,
+  setDeAiValue,
+  resetDeAi,
+  applyDeAi,
+  actualSize
+}) {
+  const actions = useEditorPanelActions({ setDeAiValue, resetDeAi, applyDeAi, actualSize });
+  return { working, deAiSettings, deAiResolved, deAiIdentity, deAiReady, deAiApplying, ...actions };
+}
+
 export function useCutoutToolPanel({
   colorKeySeed,
   colorKeyGlobal,

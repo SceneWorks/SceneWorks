@@ -10,7 +10,7 @@
 // Shapes:
 //   working = { width, height, source, layers: [Layer, …], activeLayerId }
 //   Layer   = { id, name, image, objectUrl, blob,
-//               visible, opacity, blendMode, transform }
+//               visible, opacity, blendMode, transform, deAi? }
 //   transform = { x, y, scaleX, scaleY, rotation }  // rotation in degrees
 //
 // `image`/`objectUrl` are the LIVE decoded representation (a layer's object URL is
@@ -43,6 +43,8 @@ export const BLEND_MODES = [
   { value: "saturation", label: "Saturation" },
   { value: "color", label: "Color" },
   { value: "luminosity", label: "Luminosity" },
+  // Normal, but limited to what is already painted below: the layers beneath keep their alpha.
+  { value: "source-atop", label: "Keep transparency" },
 ];
 
 // Identity transform for a layer that sits 1:1 over the document (the only kind
@@ -69,6 +71,7 @@ export function createLayer({
   opacity = 1,
   blendMode = DEFAULT_BLEND_MODE,
   transform = null,
+  deAi = false,
 }) {
   return {
     id,
@@ -80,6 +83,9 @@ export function createLayer({
     opacity: clampOpacity(opacity),
     blendMode: blendMode || DEFAULT_BLEND_MODE,
     transform: transform ? { ...identityTransform(), ...transform } : identityTransform(),
+    // Set while the bitmap is still exactly what the De-AI tool produced, so running the tool
+    // again replaces the layer instead of adding grain on top of grain.
+    ...(deAi ? { deAi: true } : null),
   };
 }
 
@@ -154,6 +160,7 @@ export function duplicateLayer(working, id, { id: cloneId, image, objectUrl }) {
     opacity: src.opacity,
     blendMode: src.blendMode,
     transform: { ...src.transform },
+    deAi: src.deAi,
   });
   const layers = [...working.layers.slice(0, index + 1), clone, ...working.layers.slice(index + 1)];
   return withLayers(working, layers, clone.id);
@@ -195,7 +202,7 @@ export function setActiveLayer(working, id) {
 // back to the layer instead of flattening. Pure — the caller revokes the old URL.
 export function replaceLayerBitmap(working, id, { image, objectUrl, blob }) {
   const layers = working.layers.map((layer) =>
-    layer.id === id ? { ...layer, image, objectUrl, blob } : layer,
+    layer.id === id ? { ...layer, image, objectUrl, blob, deAi: undefined } : layer,
   );
   return withLayers(working, layers);
 }
@@ -212,6 +219,7 @@ export function snapshotLayer(layer) {
     opacity: layer.opacity,
     blendMode: layer.blendMode,
     transform: { ...layer.transform },
+    ...(layer.deAi ? { deAi: true } : null),
   };
 }
 
@@ -246,6 +254,15 @@ export function sameLayerStack(a, b) {
     }
   }
   return true;
+}
+
+// What the De-AI tool works on: `source`, the visible layers it reads, and `replaced`, the
+// visible results of an earlier run, which a new run supersedes. A document where only such
+// results are visible is treated as ordinary content.
+export function deAiLayers(layers) {
+  const visible = (layers ?? []).filter((layer) => layer.visible && layer.opacity > 0);
+  const source = visible.filter((layer) => !layer.deAi);
+  return source.length ? { source, replaced: visible.filter((layer) => layer.deAi) } : { source: visible, replaced: [] };
 }
 
 // Composite a layer stack into a 2D-canvas context, bottom→top, honoring
