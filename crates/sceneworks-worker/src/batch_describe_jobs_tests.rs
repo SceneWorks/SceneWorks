@@ -2276,10 +2276,15 @@ async fn a_cold_refiner_load_evicts_the_generator_and_a_warm_load_skips_the_prob
 
     // A generator left cached by an image job: dropped first, so the reading sees its memory free.
     generators.lock().unwrap().install("txt2img", ());
-    let free =
-        crate::refine_model_cache::refiner_cold_load_free_gb(CacheAccess::Cold, 0.0, evict, probe)
-            .await
-            .expect("evict and probe succeed");
+    let free = crate::refine_model_cache::refiner_cold_load_free_gb(
+        CacheAccess::Cold,
+        None,
+        0.0,
+        evict,
+        probe,
+    )
+    .await
+    .expect("evict and probe succeed");
     assert_eq!(*steps.lock().unwrap(), ["evict", "probe"]);
     assert_eq!(free, Some(32.0));
     describer_cached_fit_refusal(CacheAccess::Cold, &QWEN38_27B_DESCRIBER, "q4", floor, free)
@@ -2290,10 +2295,15 @@ async fn a_cold_refiner_load_evicts_the_generator_and_a_warm_load_skips_the_prob
     // A warm tier reuses the resident describer: no eviction, no reading, admitted.
     steps.lock().unwrap().clear();
     generators.lock().unwrap().install("txt2img", ());
-    let free =
-        crate::refine_model_cache::refiner_cold_load_free_gb(CacheAccess::Warm, 0.0, evict, probe)
-            .await
-            .expect("warm needs nothing");
+    let free = crate::refine_model_cache::refiner_cold_load_free_gb(
+        CacheAccess::Warm,
+        None,
+        0.0,
+        evict,
+        probe,
+    )
+    .await
+    .expect("warm needs nothing");
     assert_eq!(free, None);
     assert!(steps.lock().unwrap().is_empty());
     assert!(
@@ -2304,6 +2314,7 @@ async fn a_cold_refiner_load_evicts_the_generator_and_a_warm_load_skips_the_prob
     // A failed eviction fails the admission rather than reading a stale card.
     let error = crate::refine_model_cache::refiner_cold_load_free_gb(
         CacheAccess::Cold,
+        None,
         0.0,
         || async {
             Err::<bool, _>(WorkerError::Engine(
@@ -2321,44 +2332,54 @@ async fn a_cold_refiner_load_evicts_the_generator_and_a_warm_load_skips_the_prob
     );
 }
 
-/// A Qwen4 tier that does not fit is refused with the cached image model still loaded; one that fits
-/// once that model is dropped evicts it. No GPU: the generator is a unit model in a cache, and the
-/// probe reports what the card holding it would report.
+/// Qwen4 q4 beside a cached 12 GB image model whose size nobody recorded. A card that could never hold
+/// the tier refuses it and keeps the image model; any other card unloads that model and decides on
+/// what is free then. No GPU: the generator is a unit model in a cache, and the probe reports what
+/// the card would.
 #[tokio::test]
-async fn a_refused_qwen4_job_leaves_the_cached_generator_loaded() {
+async fn a_qwen4_job_unloads_the_cached_generator_only_on_a_card_that_could_hold_it() {
     use crate::cache_thread::{CacheAccess, CacheThread};
     let qwen4 = &QWEN4_35B_A3B_DESCRIBER;
     assert!(qwen4.refused_before_unloading && !QWEN38_27B_DESCRIBER.refused_before_unloading);
-    let generator_gb = 12.0;
+    let floor = Some(26.0);
     let generators = Mutex::new(CacheThread::<&str, ()>::new(false));
     let generators = &generators;
-    for (access, card_gb, needed_gb, admitted, still_loaded) in [
-        (CacheAccess::Cold, 32.0, 42.0, false, true),
-        (CacheAccess::Cold, 32.0, 26.0, true, false),
-        // A warm tier is reused: nothing is read or dropped.
-        (CacheAccess::Warm, 32.0, 26.0, true, true),
+    for (card_gb, other_programs_gb, refused_with_gb, still_loaded) in [
+        (32.0, 1.0, None, false),
+        (16.0, 1.0, Some("16.0"), true),
+        (32.0, 10.0, Some("22.0"), false),
     ] {
         generators.lock().unwrap().install("txt2img", ());
-        let free = crate::refine_model_cache::refiner_cold_load_free_gb_unloading_if_it_fits(
-            access,
-            Some(needed_gb),
-            generator_gb,
+        let free = crate::refine_model_cache::refiner_cold_load_free_gb(
+            CacheAccess::Cold,
+            floor,
+            0.0,
             || async move { Ok(generators.lock().unwrap().evict().is_some()) },
             || async move {
+                let loaded = !generators.lock().unwrap().is_empty();
                 Ok(Some(crate::fit_gate::VramBudget {
-                    free_gb: card_gb - generator_gb - 1.0,
+                    free_gb: card_gb - other_programs_gb - if loaded { 12.0 } else { 0.0 },
                     total_gb: card_gb,
                 }))
             },
         )
         .await
         .expect("probe");
-        let case = format!("{access:?} {needed_gb} GB on {card_gb} GB");
-        assert_eq!(
-            describer_cached_fit_refusal(access, qwen4, "q4", Some(needed_gb), free).is_ok(),
-            admitted,
-            "{case}"
-        );
+        let refusal = describer_cached_fit_refusal(CacheAccess::Cold, qwen4, "q4", floor, free)
+            .err()
+            .map(|error| error.to_string());
+        let case = format!("{card_gb} GB card, {other_programs_gb} GB held by other programs");
+        assert_eq!(refusal.is_some(), refused_with_gb.is_some(), "{case}");
+        if let (Some(refusal), Some(available_gb)) = (refusal, refused_with_gb) {
+            assert!(
+                refusal.ends_with(&format!(
+                    "The q4 tier of the Qwen4 35B-A3B describer needs 26.0 GB of memory, but this \
+                     worker has {available_gb} GB for it. It is the smallest tier, so choose \
+                     another describer."
+                )),
+                "{case}: {refusal}"
+            );
+        }
         assert_eq!(
             !generators.lock().unwrap().is_empty(),
             still_loaded,
@@ -2394,6 +2415,7 @@ async fn a_refused_qwen38_job_leaves_the_cached_refiner_resident() {
     for (card_gb, admitted) in [(24_564.0 / 1024.0, false), (97_887.0 / 1024.0, true)] {
         let free = crate::refine_model_cache::refiner_cold_load_free_gb(
             access,
+            None,
             eight_b_gb,
             || async { Ok(false) },
             || async move {

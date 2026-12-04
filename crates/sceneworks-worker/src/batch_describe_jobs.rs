@@ -387,8 +387,8 @@ pub(crate) fn describer_cached_fit_refusal(
 /// (admitted with no check); a different cached refiner stays resident and its weights are
 /// credited, because the load's own evict-before-load drops it. A cold load evicts the cached
 /// image/video generator before free VRAM is read fresh ([`crate::refine_model_cache::refiner_cold_load_free_gb`]);
-/// for a describer that is [refused before unloading](TieredDescriber::refused_before_unloading)
-/// that model is credited instead, and evicted only once the tier fits.
+/// a describer that is [refused before unloading](TieredDescriber::refused_before_unloading) is
+/// first checked against the card's total.
 ///
 /// `spec` and `requirements` are the ones the job loads with: together they are the refine cache's
 /// key. "Prompt from image" makes the same check for a describer whose
@@ -416,18 +416,13 @@ pub(crate) async fn tiered_describer_memory_admission(
     {
         let needed_gb = describer_catalog_entry(payload, describer)
             .and_then(|entry| crate::vram_gate::predicted_peak_gb(entry, tier));
-        let (access, available_gb) = if describer.refused_before_unloading {
-            crate::refine_model_cache::candle_refiner_budget_unloading_if_it_fits(
-                spec,
-                requirements,
-                &settings.gpu_id,
-                needed_gb,
-            )
-            .await?
-        } else {
-            crate::refine_model_cache::candle_refiner_budget(spec, requirements, &settings.gpu_id)
-                .await?
-        };
+        let (access, available_gb) = crate::refine_model_cache::candle_refiner_budget(
+            spec,
+            requirements,
+            &settings.gpu_id,
+            needed_gb.filter(|_| describer.refused_before_unloading),
+        )
+        .await?;
         describer_cached_fit_refusal(access, describer, tier, needed_gb, available_gb)
     }
 }

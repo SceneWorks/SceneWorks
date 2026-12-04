@@ -96,6 +96,7 @@ pub(crate) async fn weights_dir(
             &spec,
             &requirements(),
             &settings.gpu_id,
+            None,
         )
         .await?;
         if access == crate::cache_thread::CacheAccess::Warm {

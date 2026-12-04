@@ -317,8 +317,9 @@ pub(crate) async fn refiner_admission_access(
 /// card, and `refiner_credit_gb` (the weights of a different cached refiner, which the load's own
 /// evict-before-load drops) is added, capped at the card's total. The refiner itself is not
 /// evicted here, so a job this check refuses leaves it resident. A warm tier is reused and needs
-/// no reading, so nothing is evicted for it. The evict and the probe are injected so the order is
-/// testable without a GPU.
+/// no reading, so nothing is evicted for it. With `needed_gb`, a load that needs more than the card's
+/// total is answered with that total and nothing is evicted: no eviction could make it fit. The evict
+/// and the probe are injected so the order is testable without a GPU.
 #[cfg(native_lane)]
 #[cfg_attr(
     not(all(not(target_os = "macos"), feature = "backend-candle")),
@@ -326,9 +327,10 @@ pub(crate) async fn refiner_admission_access(
 )]
 pub(crate) async fn refiner_cold_load_free_gb<Evict, Probe>(
     access: crate::cache_thread::CacheAccess,
+    needed_gb: Option<f64>,
     refiner_credit_gb: f64,
     evict_generator: impl FnOnce() -> Evict,
-    probe_budget: impl FnOnce() -> Probe,
+    probe_budget: impl Fn() -> Probe,
 ) -> WorkerResult<Option<f64>>
 where
     Evict: std::future::Future<Output = WorkerResult<bool>>,
@@ -336,6 +338,13 @@ where
 {
     if access == crate::cache_thread::CacheAccess::Warm {
         return Ok(None);
+    }
+    if let Some(needed_gb) = needed_gb {
+        if let Some(card) = probe_budget().await? {
+            if crate::fit_gate::exceeds_budget(needed_gb, card.total_gb) {
+                return Ok(Some(card.total_gb));
+            }
+        }
     }
     if evict_generator().await? {
         tracing::info!(
@@ -346,41 +355,6 @@ where
     Ok(probe_budget()
         .await?
         .map(|budget| crate::fit_gate::with_reclaimable(budget, refiner_credit_gb).free_gb))
-}
-
-/// [`refiner_cold_load_free_gb`] for a load that must not cost the user the cached image/video
-/// generator when it is refused: `credit_gb` (the generator's own memory and a different cached
-/// refiner's weights) is added to the fresh reading, capped at the card's total, and the generator is
-/// evicted only when `needed_gb` then fits. Injected like the above.
-#[cfg(native_lane)]
-#[cfg_attr(
-    not(all(not(target_os = "macos"), feature = "backend-candle")),
-    allow(dead_code)
-)]
-pub(crate) async fn refiner_cold_load_free_gb_unloading_if_it_fits<Evict, Probe>(
-    access: crate::cache_thread::CacheAccess,
-    needed_gb: Option<f64>,
-    credit_gb: f64,
-    evict_generator: impl FnOnce() -> Evict,
-    probe_budget: impl FnOnce() -> Probe,
-) -> WorkerResult<Option<f64>>
-where
-    Evict: std::future::Future<Output = WorkerResult<bool>>,
-    Probe: std::future::Future<Output = WorkerResult<Option<crate::fit_gate::VramBudget>>>,
-{
-    if access == crate::cache_thread::CacheAccess::Warm {
-        return Ok(None);
-    }
-    let free_gb = probe_budget()
-        .await?
-        .map(|budget| crate::fit_gate::with_reclaimable(budget, credit_gb).free_gb);
-    if !matches!(
-        crate::fit_gate::fit_decision(needed_gb, free_gb),
-        crate::fit_gate::FitDecision::TooBig { .. }
-    ) {
-        evict_generator().await?;
-    }
-    Ok(free_gb)
 }
 
 /// The weights (GB) a cached refiner at `source` holds, what dropping it releases: the bytes of its
@@ -438,43 +412,18 @@ fn on_disk_table_bytes(source: &std::path::Path) -> Option<u64> {
     Some(table)
 }
 
-/// Query the same cache key execution will use. A warm refiner needs no new memory.
+/// Query the same cache key execution will use. A warm refiner needs no new memory. `needed_gb` is
+/// [`refiner_cold_load_free_gb`]'s: `None` always unloads the cached generator before reading.
 #[cfg(all(not(target_os = "macos"), feature = "backend-candle"))]
 pub(crate) async fn candle_refiner_budget(
-    spec: &LoadSpec,
-    requirements: &ModelRequirements,
-    gpu_id: &str,
-) -> WorkerResult<(cache_thread::CacheAccess, Option<f64>)> {
-    let (access, cached) = refiner_admission_access(spec, requirements).await?;
-    let credit_gb = cached.as_deref().map_or(0.0, cached_refiner_weights_gb);
-    let available = refiner_cold_load_free_gb(
-        access,
-        credit_gb,
-        crate::generator_cache::evict_cached_generator,
-        || fresh_card_budget(gpu_id),
-    )
-    .await?;
-    Ok((access, available))
-}
-
-/// [`candle_refiner_budget`] for a load that leaves the cached generator in place when `needed_gb`
-/// does not fit. The generator is credited with what its own load added, or with the weights it
-/// retains when that is more (an adapter change resets the first).
-#[cfg(all(not(target_os = "macos"), feature = "backend-candle"))]
-pub(crate) async fn candle_refiner_budget_unloading_if_it_fits(
     spec: &LoadSpec,
     requirements: &ModelRequirements,
     gpu_id: &str,
     needed_gb: Option<f64>,
 ) -> WorkerResult<(cache_thread::CacheAccess, Option<f64>)> {
     let (access, cached) = refiner_admission_access(spec, requirements).await?;
-    let generator_bytes = crate::generator_cache::cached_generator_resident_bytes()
-        .await?
-        .max(crate::generator_cache::cached_generator_retained_bytes().await?)
-        .unwrap_or(0);
-    let credit_gb = cached.as_deref().map_or(0.0, cached_refiner_weights_gb)
-        + generator_bytes as f64 / (1u64 << 30) as f64;
-    let available = refiner_cold_load_free_gb_unloading_if_it_fits(
+    let credit_gb = cached.as_deref().map_or(0.0, cached_refiner_weights_gb);
+    let available = refiner_cold_load_free_gb(
         access,
         needed_gb,
         credit_gb,

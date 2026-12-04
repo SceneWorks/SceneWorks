@@ -99,8 +99,9 @@ pub struct TieredDescriber {
     /// Prompt Batch from Dataset does for every describer. Without it only the engine's own load
     /// check decides there.
     pub floor_checked_from_image: bool,
-    /// Whether a cached image or video model stays loaded when the floor check refuses a tier on
-    /// Windows or Linux. Without it the check unloads that model first and then reads free memory.
+    /// Whether the floor check on Windows or Linux refuses a tier that needs more than the card's
+    /// total memory before it unloads a cached image or video model. Any other tier is checked
+    /// against the memory that is free once that model is unloaded.
     pub refused_before_unloading: bool,
 }
 
