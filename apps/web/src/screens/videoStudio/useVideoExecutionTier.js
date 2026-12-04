@@ -1,15 +1,13 @@
 import { SCAIL2_CANDLE_PRODUCT_TIERS, TIER_SCREEN, videoExecutionTierModel, unavailableRecipeTierMessage } from "./videoTierHelpers.js";
-import { candleVideoTierPickerAvailable } from "../../modelEligibility.js";
+import { candleVideoTierPickerAvailable, servedBackend, videoModelServesMode } from "../../modelEligibility.js";
 import { useCallback, useEffect, useMemo } from "react";
 import { useQuantTierPicker } from "../../components/generationStudio.jsx";
-import { videoModelServesMode } from "../../modelEligibility.js";
 import { allPossibleTiers, installedTiers, sourcePrecisionLabel, suggestTier, tierLabel, tierPickerOptions, tierQuantize } from "../../quantTier.js";
 import { useHostMemory } from "../../hooks/useHostMemory.js";
 import { hostMemoryGbForBackend } from "../../hostMemory.js";
 
 // Extracted from VideoStudio along its existing concern boundary.
 export function useVideoExecutionTier({
-  macGating,
   selectedModel,
   model,
   preferencesHydrated,
@@ -23,12 +21,8 @@ export function useVideoExecutionTier({
   setRecipeModelNotice,
   supportsQuantization
 }) {
-  // Sampler / scheduler menus declared by the model. Video Wan torch
-  // declares the full menu; sealed paths (LTX native, MLX) drop to
-  // default-only and the picker hides. Gated to the ACTIVE backend (epic 7114 P5):
-  // `macGating` is the worker `mlx_required` master switch, so the menu reflects the
-  // manifest's `mlx.limits` override on Mac/MLX and `candle.limits` on the candle build.
-  const activeBackend = macGating ? "mlx" : "candle";
+  // Sampler / scheduler menus and execution-tier lanes follow the active served backend.
+  const activeBackend = servedBackend(macCapabilities);
   const fixedSource = Boolean(sourcePrecisionLabel(selectedModel));
   const fixedRecipeSource = Boolean(savedRecipeTierRequest && sourcePrecisionLabel(
     videoModels.find((item) => item.id === savedRecipeTierRequest.modelId),

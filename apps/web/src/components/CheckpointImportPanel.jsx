@@ -4,7 +4,7 @@ import { appConfirm } from "../appConfirm.jsx";
 import { formatBytes } from "../formatting.js";
 import { hasPresentCredential } from "../credentials.js";
 import { isDesktop, tauriInvoke } from "../runtime.js";
-import { macModelBlock } from "../modelEligibility.js";
+import { modelBlock } from "../modelEligibility.js";
 import { modelCapabilityChips } from "../modelCapabilities.js";
 import { normalizeLoraFamily } from "../presetUtils.js";
 import {
@@ -678,7 +678,7 @@ export function CheckpointImportPanel({
     const correction = linkedCorrection(entry.status);
     const model = entry.status ? modelsByCheckpoint.get(entry.status.checkpointId) : null;
     const chips = model ? modelCapabilityChips(model) : [];
-    const block = model ? macModelBlock(model, macCapabilities) : null;
+    const block = model ? modelBlock(model, macCapabilities) : null;
     const declarationKey = JSON.stringify([renderedRootId, candidate.relativePath]);
     return (
       <li className="checkpoint-candidate" key={entry.checkpointId ?? candidate.relativePath}>

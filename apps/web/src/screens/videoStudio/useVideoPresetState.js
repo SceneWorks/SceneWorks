@@ -1,4 +1,4 @@
-import { ltx25VideoModelId, VIDEO_PRESET_MODES } from "./videoTierHelpers.js";
+import { isLtx25VideoModel, VIDEO_PRESET_MODES } from "./videoTierHelpers.js";
 import { finiteNumberOrUndefined } from "../../presetUtils.js";
 import { useSavePreset } from "../../components/generationStudio.jsx";
 import { useStudioSettingsWriter } from "../../hooks/useStudioSettings.js";
@@ -29,6 +29,7 @@ export function useVideoPresetState({
   presets,
   mode,
   model,
+  selectedModel,
   selectedLoras,
   effectiveLoraWeight,
   createPreset,
@@ -226,7 +227,7 @@ export function useVideoPresetState({
       ltxPipeline,
       distilledVariant,
       transformerVariant,
-      ...(model === ltx25VideoModelId
+      ...(isLtx25VideoModel(selectedModel)
         ? {
             vaeDecoder,
             autoDuration,

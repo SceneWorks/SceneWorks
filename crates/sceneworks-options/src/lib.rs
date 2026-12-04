@@ -157,9 +157,44 @@ pub struct Effect {
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
+#[serde(rename_all = "camelCase")]
 pub struct UiMeta {
     pub label: &'static str,
     pub renderer: &'static str,
+    #[serde(skip_serializing_if = "str::is_empty")]
+    pub group: &'static str,
+    #[serde(skip_serializing_if = "str::is_empty")]
+    pub tooltip: &'static str,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub min: Option<&'static str>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub max: Option<&'static str>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub step: Option<&'static str>,
+    #[serde(skip_serializing_if = "str::is_empty")]
+    pub placeholder: &'static str,
+    #[serde(skip_serializing_if = "std::ops::Not::not")]
+    pub emit_when_default: bool,
+    /// Disclosures default collapsed (OPT-5).
+    #[serde(skip_serializing_if = "std::ops::Not::not")]
+    pub default_open: bool,
+}
+
+impl UiMeta {
+    pub const fn new(label: &'static str, renderer: &'static str) -> Self {
+        Self {
+            label,
+            renderer,
+            group: "",
+            tooltip: "",
+            min: None,
+            max: None,
+            step: None,
+            placeholder: "",
+            emit_when_default: false,
+            default_open: false,
+        }
+    }
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
@@ -210,10 +245,7 @@ impl OptionSpec {
             applies_when: Predicate::Always,
             effects: &[],
             intent,
-            ui: UiMeta {
-                label: key,
-                renderer: shape.renderer(),
-            },
+            ui: UiMeta::new(key, shape.renderer()),
             binding,
             user_settable: true,
             recorded: false,
@@ -238,7 +270,35 @@ impl OptionSpec {
         self
     }
     pub const fn ui(mut self, label: &'static str, renderer: &'static str) -> Self {
-        self.ui = UiMeta { label, renderer };
+        self.ui.label = label;
+        self.ui.renderer = renderer;
+        self
+    }
+    pub const fn ui_group(mut self, group: &'static str) -> Self {
+        self.ui.group = group;
+        self
+    }
+    pub const fn ui_tooltip(mut self, tooltip: &'static str) -> Self {
+        self.ui.tooltip = tooltip;
+        self
+    }
+    pub const fn ui_bounds(
+        mut self,
+        min: Option<&'static str>,
+        max: Option<&'static str>,
+        step: Option<&'static str>,
+    ) -> Self {
+        self.ui.min = min;
+        self.ui.max = max;
+        self.ui.step = step;
+        self
+    }
+    pub const fn ui_placeholder(mut self, placeholder: &'static str) -> Self {
+        self.ui.placeholder = placeholder;
+        self
+    }
+    pub const fn emit_when_default(mut self) -> Self {
+        self.ui.emit_when_default = true;
         self
     }
     pub const fn internal(mut self) -> Self {
@@ -384,3 +444,4 @@ pub mod moss_advanced;
 pub mod moss_validation;
 pub mod nag;
 pub mod pag;
+pub mod panel_schema;

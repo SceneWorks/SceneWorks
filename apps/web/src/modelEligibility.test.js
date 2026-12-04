@@ -3,29 +3,43 @@ import { fileURLToPath } from "node:url";
 import { dirname, resolve } from "node:path";
 import JSON5 from "json5";
 import { describe, expect, it } from "vitest";
-import { DEFAULT_MAC_CAPABILITIES } from "./modelEligibility.js";
 import {
   AUDIO_MODES,
+  DEFAULT_CAPABILITIES,
   VIDEO_MODES,
   VECTOR_MODES,
+  activeGatingBackend,
   angleModelUsable,
   audioModelServesMode,
   audioModelUsable,
+  availableModels,
+  blockedModels,
   characterModelUsable,
   candleVideoTierPickerAvailable,
   documentModelUsable,
+  featureBlock,
+  gatingActive,
   generationModelsForType,
   downloadOffersFor,
   hasUsableModelFor,
   imageModelServesMode,
   imageModelUsable,
+  isValidCapabilitiesPayload,
+  lokrOnWanBlocked,
   ltxIcLoraRequired,
   hiresFixUnsupported,
   isFlux3ImageModel,
   missingRequiredModels,
+  modelBlock,
+  modelFeatureBlock,
   poseModelUsable,
+  reasonText,
+  servedBackend,
   supportedControlModes,
   controlOverlayBaseModelFor,
+  trainingKernelBlocked,
+  upscaleEngineBlocked,
+  videoModeBlock,
   videoModelServesMode,
   videoModelUsable,
   visionCaptionModelUsable,
@@ -38,7 +52,7 @@ import {
 import { VISION_CAPTION_MODEL_ID } from "./constants.js";
 import { fallbackModels } from "./testSupport/builtinModels.js";
 
-const caps = DEFAULT_MAC_CAPABILITIES; // gating off → Mac blocks are no-ops
+const caps = DEFAULT_CAPABILITIES; // gating off → Mac blocks are no-ops
 
 it("derives Wan A14B Lightning and paired-LoRA controls from shipped catalog facts", () => {
   const expected = ["wan_2_2_i2v_14b", "wan_2_2_t2v_14b"];
@@ -263,7 +277,7 @@ describe("modelEligibility predicates", () => {
   });
 
   it("re-lights an imported pose picker when any active MLX provider route serves pose", () => {
-    const activeMac = { ...DEFAULT_MAC_CAPABILITIES, macGatingActive: true, platform: "macos" };
+    const activeMac = { ...DEFAULT_CAPABILITIES, macGatingActive: true, platform: "macos" };
     const importedKrea = {
       id: "user_kreamania",
       type: "image",
@@ -328,7 +342,7 @@ describe("modelEligibility predicates", () => {
   // without an MLX engine, or any model off-Mac) is blocked from the picker; with gating off the Mac
   // blocks are no-ops so they always surface (Image Studio is the macOnly-aware path).
   it("imageModelUsable surfaces the SD3.5 variants and respects Mac gating", () => {
-    const activeCaps = { ...DEFAULT_MAC_CAPABILITIES, macGatingActive: true, platform: "macos" };
+    const activeCaps = { ...DEFAULT_CAPABILITIES, macGatingActive: true, platform: "macos" };
     for (const id of ["sd3_5_large", "sd3_5_large_turbo", "sd3_5_medium"]) {
       const supported = {
         id,
@@ -365,7 +379,7 @@ describe("modelEligibility predicates", () => {
     // A different model id is never the captioner.
     expect(visionCaptionModelUsable({ id: "some_other_model", macOnly: false }, { ...caps, platform: "macos" })).toBe(false);
     // Active Mac gating with the model's MLX oracle reporting unsupported → blocked.
-    const blockedCaps = { ...DEFAULT_MAC_CAPABILITIES, macGatingActive: true, platform: "macos" };
+    const blockedCaps = { ...DEFAULT_CAPABILITIES, macGatingActive: true, platform: "macos" };
     const unsupported = { ...captioner, macSupport: { supported: false } };
     expect(visionCaptionModelUsable(unsupported, blockedCaps)).toBe(false);
   });
@@ -748,7 +762,7 @@ describe("declared video capabilities are all offerable", () => {
     expect(entry.ui?.recommendedFor ?? []).not.toContain("first_last_frame");
 
     // Off-Mac: gating inactive, so this is `capabilities` speaking for itself.
-    const offMac = { ...DEFAULT_MAC_CAPABILITIES, macGatingActive: false, platform: "win32" };
+    const offMac = { ...DEFAULT_CAPABILITIES, macGatingActive: false, platform: "win32" };
     expect(videoModelServesMode(entry, "first_last_frame", offMac)).toBe(false);
     // …and the modes a lane really does serve are untouched, so the withdrawal narrowed one
     // capability rather than the model. Without this the assertion above would pass on an entry
@@ -777,8 +791,8 @@ describe("declared video capabilities are all offerable", () => {
       supported: served.length > 0,
       features: { videoModes: Object.fromEntries(VIDEO_MODES.map((m) => [m, served.includes(m)])) },
     });
-    const offMac = { ...DEFAULT_MAC_CAPABILITIES, candleGatingActive: true, platform: "linux" };
-    const onMac = { ...DEFAULT_MAC_CAPABILITIES, macGatingActive: true, platform: "darwin" };
+    const offMac = { ...DEFAULT_CAPABILITIES, candleGatingActive: true, platform: "linux" };
+    const onMac = { ...DEFAULT_CAPABILITIES, macGatingActive: true, platform: "darwin" };
 
     // LTX-2.3: candle serves `text_to_video` and nothing else, and the Mac serves all six.
     const ltx = shipped.find((model) => model.id === "ltx_2_3");
@@ -842,13 +856,13 @@ describe("declared video capabilities are all offerable", () => {
       candleSupport: { supported: false, features: { videoModes: { image_to_video: false } } },
     };
     for (const inert of [
-      DEFAULT_MAC_CAPABILITIES,
-      { ...DEFAULT_MAC_CAPABILITIES, macGatingActive: true, platform: "darwin" },
+      DEFAULT_CAPABILITIES,
+      { ...DEFAULT_CAPABILITIES, macGatingActive: true, platform: "darwin" },
     ]) {
       expect(videoModelServesMode(model, "image_to_video", inert)).toBe(true);
       expect(videoModelUsable(model, inert)).toBe(true);
     }
-    const offMac = { ...DEFAULT_MAC_CAPABILITIES, candleGatingActive: true, platform: "win32" };
+    const offMac = { ...DEFAULT_CAPABILITIES, candleGatingActive: true, platform: "win32" };
     expect(videoModelServesMode(model, "image_to_video", offMac)).toBe(false);
     expect(videoModelUsable(model, offMac)).toBe(false);
   });
@@ -857,7 +871,7 @@ describe("declared video capabilities are all offerable", () => {
     // The regression this pins: the family installs on macOS ONLY, so if the server ever answers
     // `macSupport.supported: false` for it again (it did until sc-17159 added the VIDEO_MODEL_CAPS
     // rows), `macModelBlock` drops it from the picker on the only platform it runs on.
-    const gating = { ...DEFAULT_MAC_CAPABILITIES, macGatingActive: true, platform: "darwin" };
+    const gating = { ...DEFAULT_CAPABILITIES, macGatingActive: true, platform: "darwin" };
     for (const [id, served] of [
       ["minimax_h3", ["text_to_video", "image_to_video", "first_last_frame"]],
       ["minimax_h3_ref", ["reference_to_video"]],
@@ -910,5 +924,197 @@ describe("a symbolic-song model serves no existing Audio Studio mode (sc-22998)"
   it("the same block without the flag is picked up as sfx, so the flag is what keeps it out", () => {
     const { supportsSymbolicSong: _flag, ...withoutFlag } = yue2.audio;
     expect(audioModelServesMode({ ...yue2, audio: withoutFlag }, "sfx")).toBe(true);
+  });
+});
+
+// Unified backend-neutral served-availability helpers (migrated from deleted macGating.test.js
+// and candleGating.test.js in APP-3 / SW-7043).
+describe("unified served-availability helpers", () => {
+  const mlxGating = {
+    macGatingActive: true,
+    candleGatingActive: false,
+    platform: "macos",
+    notAvailableLabel: "Not available on Mac (MLX only)",
+    features: {
+      imageUpscale: {
+        supported: false,
+        reason: { feature: "image_upscale (Real-ESRGAN)", detail: "torch path.", suggestedEpic: "sc-3489" },
+      },
+      imageUpscaleAuraSr: {
+        supported: false,
+        reason: { feature: "image_upscale (AuraSR)", detail: "dropped on Mac.", suggestedEpic: "sc-3668" },
+      },
+      imageUpscaleSeedvr2: { supported: true },
+    },
+    training: {
+      supportedKernels: ["z_image_lora", "sdxl_lora", "ltx_mlx_lora"],
+      lokrOnWanSupported: false,
+    },
+  };
+
+  const candleGating = {
+    macGatingActive: false,
+    candleGatingActive: true,
+    platform: "linux",
+    notAvailableLabel: "Not available on Mac (MLX only)",
+    features: {
+      imageUpscale: { supported: true },
+      imageUpscaleAuraSr: { supported: false },
+      imageUpscaleSeedvr2: { supported: true },
+      imageUpscaleIris: { supported: true },
+    },
+    training: {
+      supportedKernels: ["z_image_lora", "qwen_image_2_1_lora"],
+      candleSupportedKernels: ["qwen_image_2_1_lora", "z_image_lora"],
+      lokrOnWanSupported: false,
+    },
+  };
+
+  const mlxBlockedModel = {
+    id: "kolors",
+    macSupport: { supported: false, reason: { detail: "no MLX engine.", suggestedEpic: "epic 3532" } },
+    candleSupport: { supported: true },
+  };
+  const candleBlockedModel = {
+    id: "ltx_2_3_eros",
+    macSupport: { supported: true },
+    candleSupport: { supported: false, reason: { detail: "no candle engine." } },
+  };
+  const mlxModel = {
+    id: "z_image_turbo",
+    macSupport: { supported: true, features: { pose: true, reference: false, edit: false, lycoris: true } },
+    candleSupport: { supported: true, features: {} },
+  };
+
+  it("stays completely inert pre-load and in observe mode", () => {
+    for (const inert of [
+      DEFAULT_CAPABILITIES,
+      { ...mlxGating, macGatingActive: false, candleGatingActive: false },
+    ]) {
+      expect(gatingActive(inert)).toBe(false);
+      expect(activeGatingBackend(inert)).toBeNull();
+      expect(modelBlock(mlxBlockedModel, inert)).toBeNull();
+      expect(modelBlock(candleBlockedModel, inert)).toBeNull();
+      expect(modelFeatureBlock(mlxModel, inert, "reference")).toBeNull();
+      expect(featureBlock(inert, "imageUpscale")).toBeNull();
+      expect(trainingKernelBlocked(inert, "kolors_lora")).toBe(false);
+      expect(availableModels([mlxBlockedModel, candleBlockedModel, mlxModel], inert)).toHaveLength(3);
+      expect(blockedModels([mlxBlockedModel, candleBlockedModel, mlxModel], inert)).toHaveLength(0);
+    }
+  });
+
+  it("identifies active gating backend, served backend, and valid capability payloads", () => {
+    expect(activeGatingBackend(mlxGating)).toBe("mlx");
+    expect(activeGatingBackend(candleGating)).toBe("candle");
+    expect(servedBackend(mlxGating)).toBe("mlx");
+    expect(servedBackend(candleGating)).toBe("candle");
+    expect(servedBackend(DEFAULT_CAPABILITIES)).toBe("candle");
+    expect(isValidCapabilitiesPayload(mlxGating)).toBe(true);
+    expect(isValidCapabilitiesPayload(candleGating)).toBe(true);
+    expect(isValidCapabilitiesPayload({ candleGatingActive: true })).toBe(true);
+    expect(isValidCapabilitiesPayload(null)).toBe(false);
+    expect(isValidCapabilitiesPayload([])).toBe(false);
+    expect(isValidCapabilitiesPayload({})).toBe(false);
+  });
+
+  it("blocks unsupported models and partitions available/blocked lists per active backend", () => {
+    const macBlock = modelBlock(mlxBlockedModel, mlxGating);
+    expect(macBlock?.blocked).toBe(true);
+    expect(macBlock?.backend).toBe("mlx");
+    expect(macBlock?.text).toContain("Not available on Mac (MLX only)");
+    expect(macBlock?.text).toContain("epic 3532");
+    expect(modelBlock(mlxModel, mlxGating)).toBeNull();
+    expect(modelBlock(candleBlockedModel, mlxGating)).toBeNull();
+
+    const offMacBlock = modelBlock(candleBlockedModel, candleGating);
+    expect(offMacBlock?.blocked).toBe(true);
+    expect(offMacBlock?.backend).toBe("candle");
+    expect(offMacBlock?.text).toContain("Not available on this platform (macOS/MLX only)");
+    expect(offMacBlock?.text).toContain("no candle engine.");
+    expect(modelBlock(mlxBlockedModel, candleGating)).toBeNull();
+
+    expect(availableModels([mlxBlockedModel, mlxModel], mlxGating).map((m) => m.id)).toEqual(["z_image_turbo"]);
+    expect(blockedModels([mlxBlockedModel, mlxModel], mlxGating).map((m) => m.id)).toEqual(["kolors"]);
+    expect(availableModels([candleBlockedModel, mlxModel], candleGating).map((m) => m.id)).toEqual(["z_image_turbo"]);
+    expect(blockedModels([candleBlockedModel, mlxModel], candleGating).map((m) => m.id)).toEqual(["ltx_2_3_eros"]);
+  });
+
+  it("blocks per-model features only when the active backend marks the flag false", () => {
+    expect(modelFeatureBlock(mlxModel, mlxGating, "pose")).toBeNull();
+    const refBlock = modelFeatureBlock(mlxModel, mlxGating, "reference");
+    expect(refBlock?.blocked).toBe(true);
+    expect(refBlock?.text).toContain("not available in the native flow on Mac");
+    expect(modelFeatureBlock(mlxModel, candleGating, "reference")).toBeNull();
+    const candleFeatureBlocked = {
+      id: "custom_image",
+      candleSupport: { supported: true, features: { edit: false } },
+    };
+    expect(modelFeatureBlock(candleFeatureBlocked, candleGating, "edit")?.blocked).toBe(true);
+  });
+
+  it("blocks global features from served capability flags and surfaces reason text", () => {
+    const block = featureBlock(mlxGating, "imageUpscale");
+    expect(block?.blocked).toBe(true);
+    expect(block?.text).toContain("sc-3489");
+    expect(featureBlock(mlxGating, "lycoris")).toBeNull();
+    expect(featureBlock(candleGating, "imageUpscale")).toBeNull();
+    expect(
+      featureBlock({ ...candleGating, features: { videoUpscale: { supported: false, reason: { detail: "disabled" } } } }, "videoUpscale")?.blocked,
+    ).toBe(true);
+    expect(reasonText(mlxGating, null)).toBe("Not available on Mac (MLX only)");
+  });
+
+  it("gates upscale engines off platform-intrinsic capability flags independent of gating switches", () => {
+    expect(upscaleEngineBlocked(mlxGating, "aura-sr")).toBe(true);
+    expect(upscaleEngineBlocked(mlxGating, "real-esrgan")).toBe(false);
+    expect(upscaleEngineBlocked(DEFAULT_CAPABILITIES, "aura-sr")).toBe(true);
+    expect(upscaleEngineBlocked(candleGating, "aura-sr")).toBe(true);
+    expect(upscaleEngineBlocked(candleGating, "real-esrgan")).toBe(false);
+
+    expect(upscaleEngineBlocked(mlxGating, "seedvr2")).toBe(false);
+    expect(upscaleEngineBlocked(DEFAULT_CAPABILITIES, "seedvr2")).toBe(true);
+    expect(upscaleEngineBlocked(candleGating, "seedvr2")).toBe(false);
+
+    expect(upscaleEngineBlocked(DEFAULT_CAPABILITIES, "iris")).toBe(true);
+    expect(upscaleEngineBlocked(candleGating, "iris")).toBe(false);
+    expect(upscaleEngineBlocked({ ...DEFAULT_CAPABILITIES, features: { imageUpscaleIris: { supported: false } } }, "iris")).toBe(true);
+  });
+
+  it("blocks unsupported training kernels per active backend and unblocks immediately when served", () => {
+    expect(trainingKernelBlocked(mlxGating, "kolors_lora")).toBe(true);
+    expect(trainingKernelBlocked(mlxGating, "z_image_lora")).toBe(false);
+    expect(trainingKernelBlocked(mlxGating, "ltx_mlx_lora")).toBe(false);
+
+    expect(trainingKernelBlocked(candleGating, "qwen_image_2_1_edit_lora")).toBe(true);
+    expect(trainingKernelBlocked(candleGating, "qwen_image_2_1_lora")).toBe(false);
+    expect(trainingKernelBlocked({ candleGatingActive: true, training: {} }, "qwen_image_2_1_edit_lora")).toBe(false);
+    expect(trainingKernelBlocked(candleGating, "")).toBe(false);
+
+    const withEdit = {
+      ...candleGating,
+      training: { candleSupportedKernels: [...candleGating.training.candleSupportedKernels, "qwen_image_2_1_edit_lora"] },
+    };
+    expect(trainingKernelBlocked(withEdit, "qwen_image_2_1_edit_lora")).toBe(false);
+
+    expect(lokrOnWanBlocked(mlxGating, "wan_lora")).toBe(true);
+    expect(lokrOnWanBlocked(mlxGating, "z_image_lora")).toBe(false);
+    expect(lokrOnWanBlocked(candleGating, "wan_lora")).toBe(false);
+  });
+
+  it("blocks unsupported video modes per active backend without claiming torch-only on Mac", () => {
+    const video = {
+      id: "wan_2_2",
+      macSupport: { features: { videoModes: { image_to_video: true, replace_person: false } } },
+      candleSupport: { features: { videoModes: { image_to_video: false, replace_person: true } } },
+    };
+    expect(videoModeBlock(video, mlxGating, "image_to_video")).toBeNull();
+    const macBlock = videoModeBlock(video, mlxGating, "replace_person");
+    expect(macBlock?.blocked).toBe(true);
+    expect(macBlock?.text).not.toMatch(/torch/i);
+
+    expect(videoModeBlock(video, candleGating, "replace_person")).toBeNull();
+    const offMacBlock = videoModeBlock(video, candleGating, "image_to_video");
+    expect(offMacBlock?.blocked).toBe(true);
+    expect(offMacBlock?.text).toContain("Not available on this platform");
   });
 });

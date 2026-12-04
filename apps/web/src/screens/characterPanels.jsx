@@ -29,6 +29,25 @@ import { resolveJobResultAssets } from "../jobResultAssets.js";
 import { ValidationSummary } from "../validation/Validation.jsx";
 import { issue } from "../validation/issues.js";
 import { usePortableFeedback } from "../hooks/usePortableFeedback.js";
+import { GeneratedOptionControl } from "../optionPanels/GeneratedOptionControl.jsx";
+import { GeneratedOptionPanel } from "../optionPanels/GeneratedOptionPanel.jsx";
+import { CHARACTER_OPTION_REGISTRY } from "../optionPanels/characterSchema.js";
+import { buildOptionContext } from "../optionPanels/predicates.js";
+import {
+  createPoseEditorRenderer,
+  createStructuredRendererRegistry,
+} from "../optionPanels/structuredRenderers.jsx";
+
+const CHARACTER_PANEL_CUSTOM_RENDERERS = createStructuredRendererRegistry({
+  poseEditor: createPoseEditorRenderer(PoseLibraryPicker),
+});
+
+const CHARACTER_TEST_RESOLUTIONS = [
+  { value: "768x768", label: "768 x 768" },
+  { value: "1024x1024", label: "1024 x 1024" },
+  { value: "1280x720", label: "1280 x 720" },
+  { value: "720x1280", label: "720 x 1280" },
+];
 
 // Curated negative prompts seeded into the advanced panel for each Character
 // Studio flow (sc-3857). These are the baseline the editable Negative prompt
@@ -403,6 +422,63 @@ export function CharacterTest({
   const trashedAssets = scopedAssets.filter((asset) => asset.status?.trashed);
   const showingTrash = viewMode === "trashed";
   const characterAssets = showingTrash ? trashedAssets : activeAssets;
+  const selectedTestModel = imageModels.find((item) => item.id === testModel) ?? imageModels[0] ?? null;
+  const testOptionContext = buildOptionContext({
+    operation: "character_test",
+    model: selectedTestModel ?? { type: "image" },
+  });
+  const testGridItems = [
+    {
+      id: "characterTest.lookId",
+      skipPredicate: true,
+      binding: {
+        value: testLookId,
+        onChange: setTestLookId,
+        leadingOptions: <option value="">Character defaults</option>,
+        options: (selectedCharacter.looks ?? []).map((look) => ({
+          value: look.id,
+          label: look.name,
+        })),
+      },
+    },
+    {
+      id: "characterTest.model",
+      skipPredicate: true,
+      binding: {
+        labelNode: (
+          <>
+            Model
+            <StudioUpdateBadge item={selectedTestModel} />
+            <StudioUpdateNotice item={selectedTestModel} onUpdate={createModelDownloadJob} />
+          </>
+        ),
+        value: testModel,
+        onChange: setTestModel,
+        options: imageModels.map((model) => ({
+          value: model.id,
+          label: updateOptionLabel(model),
+        })),
+      },
+    },
+    {
+      id: "characterTest.count",
+      skipPredicate: true,
+      binding: {
+        parse: Number,
+        value: testCount,
+        onChange: setTestCount,
+      },
+    },
+    {
+      id: "characterTest.resolution",
+      skipPredicate: true,
+      binding: {
+        value: testResolution,
+        onChange: setTestResolution,
+        options: CHARACTER_TEST_RESOLUTIONS,
+      },
+    },
+  ];
   return (
     <section className="character-section test-character-panel">
       <div className="section-heading">
@@ -410,50 +486,21 @@ export function CharacterTest({
         <h2>Sample outputs</h2>
       </div>
       <form className="test-character-form" onSubmit={(event) => { if (portableFeedbackBlocks(testFeedback)) event.preventDefault(); else submitTest(event); }}>
-        <label className="prompt-field">
-          Prompt
-          <textarea onChange={(event) => setTestPrompt(event.target.value)} value={testPrompt} />
-        </label>
-        <div className="control-grid">
-          <label>
-            Look
-            <select onChange={(event) => setTestLookId(event.target.value)} value={testLookId}>
-              <option value="">Character defaults</option>
-              {(selectedCharacter.looks ?? []).map((look) => (
-                <option key={look.id} value={look.id}>
-                  {look.name}
-                </option>
-              ))}
-            </select>
-          </label>
-          <label>
-            Model
-            {(() => {
-              const selected = imageModels.find((item) => item.id === testModel) ?? imageModels[0] ?? null;
-              return <><StudioUpdateBadge item={selected} /><StudioUpdateNotice item={selected} onUpdate={createModelDownloadJob} /></>;
-            })()}
-            <select onChange={(event) => setTestModel(event.target.value)} value={testModel}>
-              {imageModels.map((model) => (
-                <option key={model.id} value={model.id}>
-                  {updateOptionLabel(model)}
-                </option>
-              ))}
-            </select>
-          </label>
-          <label>
-            Count
-            <input min="1" max="8" onChange={(event) => setTestCount(Number(event.target.value))} type="number" value={testCount} />
-          </label>
-          <label>
-            Resolution
-            <select onChange={(event) => setTestResolution(event.target.value)} value={testResolution}>
-              <option value="768x768">768 x 768</option>
-              <option value="1024x1024">1024 x 1024</option>
-              <option value="1280x720">1280 x 720</option>
-              <option value="720x1280">720 x 1280</option>
-            </select>
-          </label>
-        </div>
+        <GeneratedOptionControl
+          binding={{
+            className: "prompt-field",
+            value: testPrompt,
+            onChange: setTestPrompt,
+          }}
+          ctx={testOptionContext}
+          spec={CHARACTER_OPTION_REGISTRY.require("characterTest.prompt")}
+        />
+        <GeneratedOptionPanel
+          className="control-grid"
+          context={testOptionContext}
+          items={testGridItems}
+          registry={CHARACTER_OPTION_REGISTRY}
+        />
         <div className="guidance-strip">
           <strong>Preset-only test</strong>
           <span>Outputs use the prompt and record this character in metadata; image-reference conditioning and LoRA loading are not active yet.</span>
@@ -740,10 +787,14 @@ export function CharacterGenerationPanel({
       </div>
       {portableFeedbackStatus(imageFeedback) ? <p role="status">{portableFeedbackStatus(imageFeedback)}</p> : null}
       <ValidationSummary issues={imageRefusal ? [issue.error(imageRefusal.field, imageRefusal.detail)] : []} label="Character image errors" />
-      <label>
-        Prompt
-        <textarea onChange={(event) => setPrompt(event.target.value)} rows={2} value={prompt} />
-      </label>
+      <GeneratedOptionControl
+        binding={{
+          value: prompt,
+          onChange: setPrompt,
+          inputProps: { rows: 2 },
+        }}
+        spec={CHARACTER_OPTION_REGISTRY.require("characterTest.prompt")}
+      />
       <CharacterAdvancedOptions
         state={advanced}
         baseWidth={CHARACTER_PANEL_BASE_DIMENSION}
@@ -1316,46 +1367,84 @@ function usePoseController({ activeModel, loraSelection, createLoraDownloadJob }
     ...(pose.face ? { face: pose.face } : {}),
   }));
 
+  const poseOptionContext = buildOptionContext({
+    operation: "character_image",
+    model: activeModel ?? { type: "image" },
+  });
+  const poseOptionItems = [
+    {
+      key: "control-overlay",
+      visible: Boolean(overlayBaseModel),
+      render: () => (
+        <ControlOverlayPicker
+          baseModel={overlayBaseModel}
+          onOverlayChange={setOverlayId}
+          selectedOverlayId={overlayId}
+        />
+      ),
+    },
+    {
+      id: "advanced.poses",
+      skipPredicate: true,
+      binding: {
+        categoryFilter: true,
+        loadUserPoses,
+        onClear: () => setSelectedPoseIds([]),
+        onToggle: togglePose,
+        selectedIds: selectedPoseIds,
+      },
+    },
+    {
+      id: "advanced.faceRestore",
+      skipPredicate: true,
+      binding: {
+        label: "Restore face (sharper identity; off keeps the raw render — fewer blend artifacts)",
+        value: faceRestore,
+        onChange: setFaceRestore,
+      },
+    },
+    {
+      id: "advanced.controlScale",
+      visible: supportsControlScale,
+      skipPredicate: true,
+      binding: {
+        renderer: "range",
+        layout: "field",
+        className: "control-scale-field",
+        rowClassName: "lora-weight-row",
+        valueClassName: "lora-weight-value",
+        labelNode: <span>Pose lock strength</span>,
+        ariaLabel: "Pose lock strength",
+        min: scaleConfig?.min ?? 0.5,
+        max: scaleConfig?.max ?? 1.5,
+        step: scaleConfig?.step ?? 0.05,
+        parse: Number,
+        value: controlScale,
+        onChange: setControlScale,
+        valueDisplay: controlScale.toFixed(2),
+        hint: (
+          <p className="field-hint">
+            How strongly the ControlNet locks the pose. Lower values allow more variation;
+            higher values follow the pose more closely.
+          </p>
+        ),
+      },
+    },
+    {
+      key: "lora-picker",
+      render: () => <LoraPickerField selection={loraSelection} onUpdateLora={createLoraDownloadJob} />,
+    },
+  ];
+
   return {
     controls: (
-      <>
-        {overlayBaseModel ? (
-          <ControlOverlayPicker baseModel={overlayBaseModel} selectedOverlayId={overlayId} onOverlayChange={setOverlayId} />
-        ) : null}
-        <PoseLibraryPicker
-          categoryFilter
-          loadUserPoses={loadUserPoses}
-          onClear={() => setSelectedPoseIds([])}
-          onToggle={togglePose}
-          selectedIds={selectedPoseIds}
-        />
-        <label className="checkline">
-          <input checked={faceRestore} onChange={(event) => setFaceRestore(event.target.checked)} type="checkbox" />
-          Restore face (sharper identity; off keeps the raw render — fewer blend artifacts)
-        </label>
-        {supportsControlScale ? (
-          <div className="control-scale-field">
-            <div className="lora-weight-row">
-              <span>Pose lock strength</span>
-              <input
-                aria-label="Pose lock strength"
-                max={scaleConfig?.max ?? 1.5}
-                min={scaleConfig?.min ?? 0.5}
-                onChange={(event) => setControlScale(Number(event.target.value))}
-                step={scaleConfig?.step ?? 0.05}
-                type="range"
-                value={controlScale}
-              />
-              <span className="lora-weight-value">{controlScale.toFixed(2)}</span>
-            </div>
-            <p className="field-hint">
-              How strongly the ControlNet locks the pose. Lower values allow more variation;
-              higher values follow the pose more closely.
-            </p>
-          </div>
-        ) : null}
-        <LoraPickerField selection={loraSelection} onUpdateLora={createLoraDownloadJob} />
-      </>
+      <GeneratedOptionPanel
+        as={React.Fragment}
+        context={poseOptionContext}
+        customRenderers={CHARACTER_PANEL_CUSTOM_RENDERERS}
+        items={poseOptionItems}
+        registry={CHARACTER_OPTION_REGISTRY}
+      />
     ),
     advancedExtras: {
       poses,

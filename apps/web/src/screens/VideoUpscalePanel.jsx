@@ -7,8 +7,12 @@ import React, { useMemo, useState } from "react";
 
 import { VideoSourcePickerField } from "../components/AssetPicker.jsx";
 import { usePortableFeedback } from "../hooks/usePortableFeedback.js";
-import { DEFAULT_MAC_CAPABILITIES, macFeatureBlock } from "../modelEligibility.js";
+import { DEFAULT_CAPABILITIES, featureBlock } from "../modelEligibility.js";
 import { portableFeedbackBlocks, portableFeedbackStatus } from "../portableFeedbackState.js";
+import { GeneratedOptionControl } from "../optionPanels/GeneratedOptionControl.jsx";
+import { VIDEO_OPTION_REGISTRY } from "../optionPanels/videoSchema.js";
+import { buildOptionContext } from "../optionPanels/predicates.js";
+import { issue, summarize } from "../validation/issues.js";
 
 // SeedVR2 is the only Mac engine (no torch path). 7B (sc-5197) / int8 (sc-5198) are
 // tracked engine follow-ups, so the variant is fixed to 3B here.
@@ -20,7 +24,7 @@ export function VideoUpscalePanel({
   selectedAsset = null,
   createVideoUpscaleJob,
   importAsset,
-  macCapabilities = DEFAULT_MAC_CAPABILITIES,
+  macCapabilities = DEFAULT_CAPABILITIES,
   onSubmitted,
   projectId,
 }) {
@@ -32,7 +36,7 @@ export function VideoUpscalePanel({
   const [softness, setSoftness] = useState(0);
   const [submitting, setSubmitting] = useState(false);
 
-  const block = macFeatureBlock(macCapabilities, "videoUpscale");
+  const block = featureBlock(macCapabilities, "videoUpscale");
   const source = useMemo(
     () => videoAssets.find((asset) => asset.id === sourceAssetId) ?? null,
     [videoAssets, sourceAssetId],
@@ -52,6 +56,10 @@ export function VideoUpscalePanel({
   };
   const portableFeedback = usePortableFeedback("videoUpscale", portableDraft, null, canSubmit);
   const portableRefusal = portableFeedback?.state === "invalid" ? portableFeedback.refusal : null;
+  const validationSummary = portableRefusal
+    ? summarize([issue.error(portableRefusal.field, portableRefusal.detail)])
+    : null;
+  const optionContext = buildOptionContext({ operation: "videoUpscale", model: { type: "video" } });
 
   // A `function` declaration rather than an arrow: this is the video lane's `buildUpscaleJobBody`
   // — the one place a `video_upscale` knob would be added — and it is registered in
@@ -100,18 +108,19 @@ export function VideoUpscalePanel({
           ))}
         </div>
       </div>
-      <label className="upscale-field">
-        <span className="upscale-field-label">Softness {softness.toFixed(2)}</span>
-        <input
-          disabled={Boolean(block)}
-          max="1"
-          min="0"
-          onChange={(event) => setSoftness(Number(event.target.value))}
-          step="0.05"
-          type="range"
-          value={softness}
-        />
-      </label>
+      <GeneratedOptionControl
+        binding={{
+          className: "upscale-field",
+          disabled: Boolean(block),
+          labelNode: <span className="upscale-field-label">Softness {softness.toFixed(2)}</span>,
+          onChange: setSoftness,
+          parse: Number,
+          value: softness,
+        }}
+        ctx={optionContext}
+        spec={VIDEO_OPTION_REGISTRY.require("videoUpscale.softness")}
+        validationSummary={validationSummary}
+      />
       {targetLabel ? <p className="upscale-card-sub">Output ≈ {targetLabel}</p> : null}
       {portableRefusal ? <p role="alert">{portableRefusal.detail}</p> : null}
       {portableFeedbackStatus(portableFeedback) ? <p role="status">{portableFeedbackStatus(portableFeedback)}</p> : null}

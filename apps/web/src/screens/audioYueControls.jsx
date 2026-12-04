@@ -1,6 +1,10 @@
 import React, { useMemo, useState } from "react";
 import { Icon } from "../components/Icons.jsx";
 import { MediaSourcePickerField } from "../components/AssetPicker.jsx";
+import { GeneratedOptionDisclosure } from "../optionPanels/GeneratedOptionControl.jsx";
+import { GeneratedOptionPanel } from "../optionPanels/GeneratedOptionPanel.jsx";
+import { AUDIO_OPTION_REGISTRY } from "../optionPanels/audioSchema.js";
+import { buildOptionContext } from "../optionPanels/predicates.js";
 import {
   YUE_SECTION_LABELS,
   YUE_TAG_CATEGORIES,
@@ -164,8 +168,7 @@ export function YueSuggestedTags({ chosen, onToggle }) {
   const [category, setCategory] = useState(YUE_TAG_CATEGORIES[0].id);
   const suggestions = useMemo(() => yueTagSuggestions(category), [category]);
   return (
-    <details className="yue-genre-tags__suggested">
-      <summary>Suggested tags</summary>
+    <GeneratedOptionDisclosure className="yue-genre-tags__suggested" summary="Suggested tags">
       <div className="preset-chips" role="group" aria-label="Tag category">
         {YUE_TAG_CATEGORIES.map((item) => (
           <button
@@ -195,7 +198,7 @@ export function YueSuggestedTags({ chosen, onToggle }) {
       <span className="field-hint" role="note">
         Suggestions: YuE&apos;s published top-200 tags (M-A-P / HKUST, Apache-2.0).
       </span>
-    </details>
+    </GeneratedOptionDisclosure>
   );
 }
 
@@ -287,30 +290,39 @@ export function YueReferenceBand({
         />
       )}
       {showRegion ? (
-        <div className="settings-bar-row">
-          <label className="settings-field settings-field-icl-start">
-            Reference start (s)
-            <input
-              min="0"
-              onChange={(event) => onStartChange(event.target.value)}
-              placeholder="0"
-              step="0.1"
-              type="number"
-              value={startSecs}
-            />
-          </label>
-          <label className="settings-field settings-field-icl-end">
-            Reference end (s)
-            <input
-              min="0"
-              onChange={(event) => onEndChange(event.target.value)}
-              placeholder="30"
-              step="0.1"
-              type="number"
-              value={endSecs}
-            />
-          </label>
-        </div>
+        <GeneratedOptionPanel
+          className="settings-bar-row"
+          context={buildOptionContext({ model: { type: "audio" } })}
+          items={[
+            {
+              id: "audio.iclStartSecs",
+              skipPredicate: true,
+              binding: {
+                className: "settings-field settings-field-icl-start",
+                label: "Reference start (s)",
+                min: "0",
+                placeholder: "0",
+                step: "0.1",
+                value: startSecs,
+                onChange: onStartChange,
+              },
+            },
+            {
+              id: "audio.iclEndSecs",
+              skipPredicate: true,
+              binding: {
+                className: "settings-field settings-field-icl-end",
+                label: "Reference end (s)",
+                min: "0",
+                placeholder: "30",
+                step: "0.1",
+                value: endSecs,
+                onChange: onEndChange,
+              },
+            },
+          ]}
+          registry={AUDIO_OPTION_REGISTRY}
+        />
       ) : null}
       {showRegion && windowError ? (
         <p className="inline-warning" data-testid="yue-icl-window-error" role="status">

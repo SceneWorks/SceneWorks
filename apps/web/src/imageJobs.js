@@ -78,7 +78,7 @@ export function buildEditJobBody({
   mossImageEdit,
   mossEditSettings = {},
 }) {
-  if (isMossEdit(model, "edit_image")) {
+  if (isMossEdit(modelEntry ?? model, "edit_image")) {
     if (maskAssetId || (Array.isArray(loras) && loras.length) || editLora) throw new Error("MOSS editing does not support masks or generic LoRAs.");
     const refs = mossEditReferenceIds({ referenceAssetIds: referenceAssetIds ?? [], sourceAssetId });
     return {
@@ -163,7 +163,7 @@ export function buildEditJobBody({
 // upscaler (native MLX on Mac / candle off-Mac, epic 4811 / sc-5928 / sc-5160) and exposes a
 // detail/softness control (`softness: true`). `aura-sr` is kept here only so a stale saved selection
 // gracefully falls back — it is hidden on every platform (dropped, sc-3668 / sc-5499) via
-// `macUpscaleEngineBlocked`.
+// `upscaleEngineBlocked`.
 //
 // `iris` (sc-25683) is the Iris-3B restoration transform. It is NOT sized by `factors`: it takes any
 // positive `scale` (default 4×; 1× restores without resizing) plus input sizing and colour fix, and

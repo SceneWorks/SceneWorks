@@ -31,7 +31,11 @@ import { useQuantTierPicker } from "../components/generationStudio.jsx";
 import { installedTiers, tierPickerOptions } from "../quantTier.js";
 import { YueReferenceBand } from "./audioYueControls.jsx";
 import { genreTagsPrompt, isIclSongModel, isSegmentedSongModel, yueLyricsForSubmit } from "../yueSong.js";
-import { Yue2SongLab } from "./audioYue2Lab.jsx";
+import { GeneratedOptionPanel } from "../optionPanels/GeneratedOptionPanel.jsx";
+import { AUDIO_OPTION_REGISTRY } from "../optionPanels/audioSchema.js";
+import { buildOptionContext } from "../optionPanels/predicates.js";
+import { AUDIO_CUSTOM_RENDERERS } from "./audioStudio/audioOptionRenderers.jsx";
+import { issue, summarize } from "../validation/issues.js";
 
 export function AudioStudio() {
   const {
@@ -512,6 +516,13 @@ export function AudioStudio() {
   });
   const portableFeedback = usePortableFeedback("audio", portableDraft, selectedModel, canGenerate);
   const portableRefusal = portableFeedback?.state === "invalid" ? portableFeedback.refusal : null;
+  const panelValidationSummary = portableRefusal
+    ? summarize([issue.error(portableRefusal.field, portableRefusal.detail)])
+    : null;
+  const yue2OptionContext = buildOptionContext({
+    operation: "create",
+    model: songLabModel ?? { type: "audio", family: "yue2" },
+  });
 
   // The picker must contain only models that can generate in the active mode. Utility-only or
   // incompatible reduced catalogs are handled by the availability gate / mode snap above.
@@ -686,6 +697,7 @@ export function AudioStudio() {
             editRegionEndSecs={editRegionEndSecs}
             setEditStrength={setEditStrength}
             editStrength={editStrength}
+            validationSummary={panelValidationSummary}
           />
 
             {/* Voice Clone (sc-13411 C4 → sc-13412): reference-voice band + (conversion-only) match
@@ -791,6 +803,7 @@ export function AudioStudio() {
             setNegativePrompt={setNegativePrompt}
             negativePrompt={negativePrompt}
             sampleRates={sampleRates}
+            validationSummary={panelValidationSummary}
           />
             </AdvancedSection>
           </WorkPanel>
@@ -816,7 +829,22 @@ export function AudioStudio() {
           />
         </form>
         {surface === "yue2" ? (
-          <Yue2SongLab header={<div className="prompt-hero-top">{modeTabs}</div>} />
+          <GeneratedOptionPanel
+            as={React.Fragment}
+            context={yue2OptionContext}
+            customRenderers={AUDIO_CUSTOM_RENDERERS}
+            items={[
+              {
+                id: "yue2.kind",
+                skipPredicate: true,
+                binding: {
+                  renderer: "yue2Lab",
+                  header: <div className="prompt-hero-top">{modeTabs}</div>,
+                },
+              },
+            ]}
+            registry={AUDIO_OPTION_REGISTRY}
+          />
         ) : null}
         {guideOpen ? (
           <PromptGuideModal

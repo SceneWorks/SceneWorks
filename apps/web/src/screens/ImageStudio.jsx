@@ -16,8 +16,13 @@ import { ImageSamplingSettings } from "./imageStudio/ImageSamplingSettings.jsx";
 import { ImageFinishSettings } from "./imageStudio/ImageFinishSettings.jsx";
 import { imageSettingsTabFromSnapshot, imageSettingsTabSummaries } from "./imageStudio/imageSettingsTabs.js";
 import { StudioSettingsTabs } from "../components/StudioSettingsTabs.jsx";
-import { EditPromptTemplates } from "../components/EditPromptTemplates.jsx";
-import { Flux3LayoutEditor } from "../components/Flux3LayoutEditor.jsx";
+import {
+  GeneratedOptionControl,
+  GeneratedOptionDisclosure,
+} from "../optionPanels/GeneratedOptionControl.jsx";
+import { GeneratedOptionPanel } from "../optionPanels/GeneratedOptionPanel.jsx";
+import { IMAGE_OPTION_REGISTRY } from "../optionPanels/imageSchema.js";
+import { IMAGE_CUSTOM_RENDERERS } from "./imageStudio/imageOptionRenderers.jsx";
 import "./imageStudio/ImageStudioLayout.css";
 import { ImageReviewPanel } from "./imageStudio/ImageReviewPanel.jsx";
 import { useStructuredPrompt } from "./imageStudio/useStructuredPrompt.js";
@@ -28,7 +33,6 @@ import { useImageBatchRun } from "./imageStudio/useImageBatchRun.js";
 
 import { mossAdvancedIssue, mossPositivePromptIssue } from "../mossImageAdvancedValidation.js";
 import { isMossImage, mossDefaults, mossEightStep, mossFlowSampling, mossWireOptions, mossPresetWithOrdinarySettings, mossEditWireOptions, mossEditReferenceIds, mossEditControlsError } from "../mossImage.js";
-import { MossImageEditControls } from "../components/MossImageEditControls.jsx";
 import { MossReferencePicker } from "../components/MossReferencePicker.jsx";
 import React, { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { ImageEditSourcePickerField } from "../components/AssetPicker.jsx";
@@ -37,8 +41,6 @@ import { AssetMedia, assetUrl } from "../components/assetMedia.jsx";
 import { Icon } from "../components/Icons.jsx";
 import { acceleratorLora, buildTurboFinishPhases, modelSupportsMultiPhase, multiPhaseIssues as computeMultiPhaseIssues, serializePhases } from "../imageMultiPhase.js";
 import { WorkPanel } from "../components/WorkPanel.jsx";
-
-import { PoseLibraryPicker } from "../components/PoseLibraryPicker.jsx";
 
 import { iterateBatch, leadingResolutionTemplate, linkedGroupIssues, missingKeys, parsePromptResolution } from "../promptBatch.js";
 import {
@@ -162,7 +164,7 @@ import { usePortableBatchFeedback, usePortableFeedback } from "../hooks/usePorta
 import { portableFeedbackBlocks, portableFeedbackStatus } from "../portableFeedbackState.js";
 import { useValidation } from "../validation/useValidation.js";
 import { ValidationSummary } from "../validation/Validation.jsx";
-import { issue } from "../validation/issues.js";
+import { issue, summarize } from "../validation/issues.js";
 import {
   downloadOffersFor,
   imageModelUsable,
@@ -182,12 +184,15 @@ import { fitResolutionToEnvelope, resolutionEnvelope, resolutionFitsEnvelope } f
 import { fitsResolutionOptions } from "../resolutionMemory.js";
 
 import {
-  DEFAULT_MAC_CAPABILITIES,
-  macAvailableModels,
-  macGatingActive,
+  DEFAULT_CAPABILITIES,
+  activeGatingBackend,
+  availableModels as availableModelsForBackend,
+  gatingActive,
   hiresFixUnsupported,
+  imageModelServesMode as catalogImageModelServesMode,
   isFlux3ImageModel,
-  macModelFeatureBlock,
+  modelFeatureBlock,
+  servedBackend,
 } from "../modelEligibility.js";
 import { loadStudioSettings, useStudioSettingsWriter } from "../hooks/useStudioSettings.js";
 import { resolutionUniverseKey, useReferenceAspectSnap } from "../hooks/useReferenceAspectSnap.js";
@@ -203,6 +208,10 @@ import { fixedStepsForModel, guidanceDefaultFromModel, guidanceMethodDefaultFrom
 
 // Fetched when its settings tab is first opened (SW-7367): only MiniMax-H3-Image shows it.
 const ImageRefModSettings = React.lazy(() => import("./imageStudio/ImageRefModSettings.jsx"));
+// Fetched only when Edit mode is active; keeps template corpus out of the initial Image Studio route chunk.
+const EditPromptTemplates = React.lazy(() =>
+  import("../components/EditPromptTemplates.jsx").then((mod) => ({ default: mod.EditPromptTemplates })),
+);
 
 // Used only for models that don't declare limits.resolutions (e.g. user-imported).
 const DEFAULT_RESOLUTION_OPTIONS = ["768x768", "1024x1024", "1280x720", "720x1280"];
@@ -329,7 +338,7 @@ export function ImageStudio() {
     selectedAsset,
     setRequestedGpu,
     updateAssetStatus,
-    macCapabilities = DEFAULT_MAC_CAPABILITIES,
+    macCapabilities = DEFAULT_CAPABILITIES,
     // App supplies false until GET /capabilities/mac has returned real platform facts.
     // Legacy/test providers omit the field and already pass authoritative fixtures.
     macCapabilitiesAuthoritative = true,
@@ -913,38 +922,17 @@ export function ImageStudio() {
     setFlux3ReferenceSlots(reconcileLayoutReferences([], [pending.sourceId]));
   }, [launchTargetPending, launchTargetsFlux3, launchRequest?.id, model, mode, sourceAssetId]);
 
-  // Mac UI gating (sc-3486): on a Mac in MLX-required mode, hide torch-only models from the
-  // picker so the user can't select something that would only error. Inert elsewhere.
+  // Served platform availability: hide models blocked on the active backend. Inert pre-load /
+  // observe mode.
   const macImageModels = useMemo(
-    () => macAvailableModels(imageModels, macCapabilities),
+    () => availableModelsForBackend(imageModels, macCapabilities),
     [imageModels, macCapabilities],
   );
-  const macGating = macGatingActive(macCapabilities);
-  const imageModelServesMode = useCallback((item, value) => {
-    const capabilitiesDeclared = Array.isArray(item?.capabilities);
-    const caps = capabilitiesDeclared ? item.capabilities : [];
-    if (value === "edit_image") {
-      return (
-        (caps.includes("edit_image") || caps.includes("image_edit")) &&
-        !macModelFeatureBlock(item, macCapabilities, "edit")
-      );
-    }
-    if (value === "character_image") {
-      // Only models with a reference-image (IP-Adapter) engine can preserve a
-      // character's identity from one reference; gate the picker to them.
-      return caps.includes("character_image") && !macModelFeatureBlock(item, macCapabilities, "reference");
-    }
-    // text_to_image: only models that declare a real sourceless T2I path (sc-5549).
-    // Without this gate the Text tab leaked edit-only models (run a degraded
-    // sourceless edit) and reference-only identity models (MLX-ineligible without a
-    // reference → strand on "Waiting for an available worker"); both classes lack
-    // text_to_image. Mirrors the per-capability gating the other three modes use.
-    // Older installed-model records predate the capability array and historically
-    // represented the Text workflow. Preserve that compatibility, while treating
-    // every explicit capability list — including [] — as authoritative (so
-    // unsupported, edit-only, and reference-only models can never leak into Text).
-    return !capabilitiesDeclared || caps.includes("text_to_image");
-  }, [macCapabilities]);
+  const platformGating = gatingActive(macCapabilities);
+  const imageModelServesMode = useCallback(
+    (item, value) => catalogImageModelServesMode(item, value, macCapabilities),
+    [macCapabilities],
+  );
   const modelsForMode = useCallback(
     (value) => macImageModels.filter((item) => imageModelServesMode(item, value)),
     [imageModelServesMode, macImageModels],
@@ -1146,7 +1134,7 @@ export function ImageStudio() {
   // fits — instead of a flat q8. `null` memory (probe pending / unavailable) leans to the highest tier;
   // the worker's capability downtier (sc-10733) still clamps a non-explicit pick to what actually fits.
   const hostMemory = useHostMemory();
-  const activeBackend = macCapabilities?.macGatingActive ? "mlx" : "candle";
+  const activeBackend = servedBackend(macCapabilities);
   const decoderOptions = useMemo(
     () =>
       macCapabilitiesAuthoritative
@@ -1278,21 +1266,24 @@ export function ImageStudio() {
       setEditSecondAssetId("");
     }
   }, [editReferences]);
-  // Mac UI gating (sc-3486): disable the per-model feature controls the selected model can't run
-  // in the Rust/MLX flow on Mac, so the user never reaches a `mlx_unsupported` error after submit.
-  const macEditBlock = macModelFeatureBlock(selectedModel, macCapabilities, "edit");
-  const macReferenceBlock = macModelFeatureBlock(selectedModel, macCapabilities, "reference");
-  const macPoseBlock = macModelFeatureBlock(selectedModel, macCapabilities, "pose");
+  // Served per-model feature gating: disable controls the selected model can't run on the active
+  // backend.
+  const macEditBlock = modelFeatureBlock(selectedModel, macCapabilities, "edit");
+  const macReferenceBlock = modelFeatureBlock(selectedModel, macCapabilities, "reference");
+  const macPoseBlock = modelFeatureBlock(selectedModel, macCapabilities, "pose");
   const macActiveModeBlock = (() => {
     if (mode === "edit_image") return macEditBlock;
     if (mode === "character_image") return macReferenceBlock;
     return null;
   })();
   const macModeTabBlock = (value) => {
-    if (!macGating || value === mode || modelsForMode(value).length) return null;
+    if (!platformGating || value === mode || modelsForMode(value).length) return null;
     return {
       blocked: true,
-      text: "No available Mac model supports this mode.",
+      text:
+        activeGatingBackend(macCapabilities) === "candle"
+          ? "No available model supports this mode on this platform."
+          : "No available Mac model supports this mode.",
     };
   };
   // Variation slider spec (FLUX / Qwen). When declared, the model exposes a
@@ -1736,6 +1727,7 @@ export function ImageStudio() {
   }, [model, imageModels, resolutionOptions, samplerOptions, schedulerOptions, samplerDefault, schedulerDefault, guidanceMethodOptions, selectedModel, mossEdit, setMossImage, setMossDmdSteps, setMossOrdinarySampling, setSampler, setScheduler, setSchedulerShift, setStepsOverride, setGuidanceOverride]);
   useMossImageTransition({
     model,
+    selectedModel,
     mossEditTransition,
   mossEdit,
   mossImage,
@@ -2397,7 +2389,7 @@ export function ImageStudio() {
   } = useSavePreset({
     saved,
     selectedPreset: normalizedSelectedPreset,
-    presetApplicationId: isMossImage(launchRequest?.presetModel) && launchRequest?.presetId ? launchRequest.id : null,
+    presetApplicationId: isMossImage(imageModels.find((entry) => entry.id === launchRequest?.presetModel) ?? launchRequest?.presetModel) && launchRequest?.presetId ? launchRequest.id : null,
     setSelectedPresetId,
     presets,
     mode,
@@ -3266,6 +3258,11 @@ export function ImageStudio() {
     />
   ) : null;
 
+  const panelValidationIssues = portableRefusal
+    ? [...generateValidity.surfaced, issue.error(portableRefusal.field, portableRefusal.detail)]
+    : generateValidity.surfaced;
+  const panelValidationSummary = summarize(panelValidationIssues);
+
   // Screen-level status lines, shown with the composer's own directly under the prompt box.
   const composerStatusLines = (
     <>
@@ -3294,9 +3291,7 @@ export function ImageStudio() {
         </div>
       ) : null}
 
-      <ValidationSummary issues={portableRefusal
-        ? [...generateValidity.surfaced, issue.error(portableRefusal.field, portableRefusal.detail)]
-        : generateValidity.surfaced} label="Generate errors" />
+      <ValidationSummary issues={panelValidationIssues} label="Generate errors" />
       {portableFeedbackStatus(portableFeedback) ? <p role="status">{portableFeedbackStatus(portableFeedback)}</p> : null}
       {portableFeedbackStatus(portableBatchFeedback?.result) ? <p role="status">{portableFeedbackStatus(portableBatchFeedback.result)}</p> : null}
     </>
@@ -3479,7 +3474,27 @@ export function ImageStudio() {
               <>
                 {mossEdit ? <>
                   <div className="span-full"><MossReferencePicker assets={editImageAssets} characters={characters} projectId={activeProject?.id} importAsset={importAsset} assetIds={referenceAssetIds} onChange={setReferenceAssetIds} max={maxStudioReferences} /></div>
-                  <div className="span-full"><MossImageEditControls model={selectedModel} token={token} jobs={jobs} options={mossImageEdit} onChange={setMossImageEdit} advanced={mossImageAdvanced} onAdvancedChange={setMossImageAdvanced} assets={assets} importAsset={importAsset} promptBatch={mossPromptBatch} onPromptBatchChange={(batch) => { setMossPromptBatch(batch); if (batch.length) setPrompt(batch[0]); }} /></div>
+                  <GeneratedOptionControl
+                    binding={{
+                      className: "span-full",
+                      model: selectedModel,
+                      token,
+                      jobs,
+                      options: mossImageEdit,
+                      onChange: setMossImageEdit,
+                      mossAdvanced: mossImageAdvanced,
+                      onAdvancedChange: setMossImageAdvanced,
+                      assets,
+                      importAsset,
+                      promptBatch: mossPromptBatch,
+                      onPromptBatchChange: (batch) => {
+                        setMossPromptBatch(batch);
+                        if (batch.length) setPrompt(batch[0]);
+                      },
+                    }}
+                    customRenderers={IMAGE_CUSTOM_RENDERERS}
+                    spec={IMAGE_OPTION_REGISTRY.require("advanced.mossImageEdit")}
+                  />
                   {mossEditError ? <p role="alert">{mossEditError}</p> : null}
                 </> : multiReference ? (
                   // sc-6211: FLUX.2-dev multi-reference edit — pick 1–N reference images that the
@@ -3696,32 +3711,45 @@ export function ImageStudio() {
                       {poseLibrary && macPoseBlock ? (
                         <p className="mac-gating-note">{macPoseBlock.text}</p>
                       ) : poseLibrary ? (
-                        <details
+                        <GeneratedOptionDisclosure
                           className="pose-library-details"
                           onToggle={(event) => setPoseLibraryReplayOpen(event.currentTarget.open)}
                           open={poseLibraryReplayOpen || undefined}
+                          summary={`Pose library${selectedPoseIds.length ? ` · ${selectedPoseIds.length} selected` : ""}`}
                         >
-                          <summary>
-                            Pose library{selectedPoseIds.length ? ` · ${selectedPoseIds.length} selected` : ""}
-                          </summary>
-                          <PoseLibraryPicker
-                            extraPoses={workflowPoses}
-                            loadUserPoses={loadUserPoses}
-                            onClear={() => setSelectedPoseIds([])}
-                            onToggle={(id) =>
-                              setSelectedPoseIds((ids) =>
-                                ids.includes(id) ? ids.filter((value) => value !== id) : [...ids, id],
-                              )
-                            }
-                            selectedIds={selectedPoseIds}
-                            preferredCategory={workflowPoses.length ? WORKFLOW_POSE_CATEGORY : null}
+                          <GeneratedOptionPanel
+                            as={React.Fragment}
+                            customRenderers={IMAGE_CUSTOM_RENDERERS}
+                            items={[
+                              {
+                                id: "advanced.poses",
+                                skipPredicate: true,
+                                binding: {
+                                  extraPoses: workflowPoses,
+                                  loadUserPoses,
+                                  onClear: () => setSelectedPoseIds([]),
+                                  onToggle: (id) =>
+                                    setSelectedPoseIds((ids) =>
+                                      ids.includes(id) ? ids.filter((value) => value !== id) : [...ids, id],
+                                    ),
+                                  selectedIds: selectedPoseIds,
+                                  preferredCategory: workflowPoses.length ? WORKFLOW_POSE_CATEGORY : null,
+                                },
+                              },
+                              {
+                                id: "advanced.faceRestore",
+                                skipPredicate: true,
+                                binding: {
+                                  label: "Restore face (sharper identity; off keeps the raw render)",
+                                  value: faceRestore,
+                                  onChange: setFaceRestore,
+                                },
+                              },
+                            ]}
+                            registry={IMAGE_OPTION_REGISTRY}
                           />
-                          <label className="checkline">
-                            <input checked={faceRestore} onChange={(event) => setFaceRestore(event.target.checked)} type="checkbox" />
-                            Restore face (sharper identity; off keeps the raw render)
-                          </label>
                           <p className="muted">Selecting poses generates one image per pose (overrides Variations).</p>
-                        </details>
+                        </GeneratedOptionDisclosure>
                       ) : null}
                       <div className="guidance-strip">
                         <strong>Identity from reference</strong>
@@ -3754,23 +3782,28 @@ export function ImageStudio() {
                 an instruction, so Edit swaps the Try: suggestions for these. Free-text models only. */}
             {mode === "edit_image" && !structuredPromptModel ? (
               <div className="span-full studio-quick-edits">
-                <EditPromptTemplates onApply={setPromptFromUser} variant="studio" />
+                <React.Suspense fallback={null}>
+                  <EditPromptTemplates onApply={setPromptFromUser} variant="studio" />
+                </React.Suspense>
               </div>
             ) : null}
             {flux3LayoutAvailable ? (
-              <div className="span-full studio-flux3-layout">
-                <Flux3LayoutEditor
-                  value={flux3Layout}
-                  onChange={setFlux3Layout}
-                  width={width || 1024}
-                  height={height || 1024}
-                  references={layoutReferences.map((slot) => {
+              <GeneratedOptionControl
+                binding={{
+                  className: "span-full studio-flux3-layout",
+                  value: flux3Layout,
+                  onChange: setFlux3Layout,
+                  width: width || 1024,
+                  height: height || 1024,
+                  references: layoutReferences.map((slot) => {
                     const asset = assets.find(({ id }) => id === slot.assetId);
                     return { ...slot, label: asset?.displayName ?? asset?.name ?? slot.assetId,
                       url: asset ? assetUrl(asset) : null, width: asset?.width, height: asset?.height };
-                  })}
-                />
-              </div>
+                  }),
+                }}
+                customRenderers={IMAGE_CUSTOM_RENDERERS}
+                spec={IMAGE_OPTION_REGISTRY.require("advanced.flux3_layout")}
+              />
             ) : null}
           </section>
         ) : null}
@@ -3843,9 +3876,7 @@ export function ImageStudio() {
                     promptEnhance={promptEnhance}
                     enhancePrompt={enhancePrompt}
                     setEnhancePrompt={setEnhancePrompt}
-
-
-
+                    validationSummary={panelValidationSummary}
                   />
                 ),
               },
@@ -3895,6 +3926,7 @@ export function ImageStudio() {
                 changed: settingsSummaries.styleChanged,
                 content: (
                   <ImageStyleSettings
+                    selectedModel={selectedModel}
                     appearance={appearance}
                     styleAxisAvailable={styleAxisAvailable}
                     styleId={styleId}
@@ -4011,6 +4043,7 @@ export function ImageStudio() {
                     setMultiPhaseEnabled={setMultiPhaseEnabled}
                     multiPhasePhases={multiPhasePhases}
                     selectedLoras={selectedLoras}
+                    validationSummary={panelValidationSummary}
                   />
                 ),
               },
@@ -4070,6 +4103,7 @@ export function ImageStudio() {
                     hiresFixTargetHeight={hiresFixTargetHeight}
                     setHiresFixCfgScale={setHiresFixCfgScale}
                     hiresFixCfgScale={hiresFixCfgScale}
+                    validationSummary={panelValidationSummary}
                   />
                 ),
               },

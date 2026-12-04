@@ -17,7 +17,7 @@ import { Modal } from "./components/Modal.jsx";
 import { lazyInteraction } from "./components/LazyScreen.jsx";
 import { useAppContextOptional } from "./context/AppContext.js";
 import { detailCapableModels, editCapableModels } from "./imageJobs.js";
-import { DEFAULT_MAC_CAPABILITIES } from "./modelEligibility.js";
+import { DEFAULT_CAPABILITIES } from "./modelEligibility.js";
 import { availableUpscaleEngines as upscaleEnginesForPlatform } from "./upscaleEngines.js";
 import { defaultDepthModel as defaultDepthModelFor, depthAvailability as depthAvailabilityFor } from "./depthJobs.js";
 
@@ -68,7 +68,7 @@ export function useAssetBatch({ selectionScope } = {}) {
     updateAssetTags,
     token = "",
     requestedGpu = "auto",
-    macCapabilities = DEFAULT_MAC_CAPABILITIES,
+    macCapabilities = DEFAULT_CAPABILITIES,
   } = useAppContextOptional() ?? {};
 
   const [selectedAssetIds, setSelectedAssetIds] = useState(() => new Set());
