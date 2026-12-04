@@ -48,6 +48,14 @@ describe("optionPanels predicate, default, and effect engine", () => {
     expect(evaluatePredicate({ feature: "low_res_start" }, ctx)).toBe(true);
     expect(evaluatePredicate({ feature: "supports_lora" }, ctx)).toBe(true);
     expect(evaluatePredicate({ feature: "missing" }, ctx)).toBe(false);
+    // Explicit disable in ctx.features (false or []) must not fall back to model.features.
+    const disabledFeatureCtx = {
+      ...ctx,
+      model: { ...ctx.model, features: { low_res_start: true, decoders: ["alt"] } },
+      features: { id: "moss_image", low_res_start: false, decoders: [] },
+    };
+    expect(evaluatePredicate({ feature: "low_res_start" }, disabledFeatureCtx)).toBe(false);
+    expect(evaluatePredicate({ feature: "decoders" }, disabledFeatureCtx)).toBe(false);
     expect(evaluatePredicate({ trainingKernel: "moss_lora" }, ctx)).toBe(true);
     expect(evaluatePredicate({ trainingId: "moss_image_lora" }, ctx)).toBe(true);
     expect(evaluatePredicate({ trainingTarget: "limits.supportsWeightNoise" }, ctx)).toBe(false);
@@ -186,5 +194,144 @@ describe("GeneratedOptionPanel and GeneratedOptionDisclosure rendering", () => {
     await act(async () => upscaleCheckbox.click());
     expect(onUpscaleChange).toHaveBeenCalledWith(true);
     expect(onClearHires).toHaveBeenCalledWith(false);
+  });
+
+  it("matches canonical validation field paths for advanced.* and nested request options, and honors explicit overrides", async () => {
+    const validationSummary = summarize([
+      issue.error("advanced.steps", "Steps must be positive"),
+      issue.error("hiresFix.steps", "Hires steps out of range"),
+      issue.error("advanced.nag", "NAG alpha out of range"),
+      issue.error("upscale.factor", "Factor must be 2 or 4"),
+      issue.error("custom.alias", "Custom error"),
+    ]);
+    const customRenderers = createCustomRendererRegistry({
+      nag: ({ invalidProps: attrs }) => <input data-testid="nag-control" {...attrs} />,
+    });
+
+    await act(async () => {
+      root.render(
+        <GeneratedOptionPanel
+          className="studio-grid"
+          context={{
+            operation: "text_to_image",
+            model: { type: "image", supportsHiresFix: true, nag: true },
+          }}
+          customRenderers={customRenderers}
+          items={[
+            {
+              id: "advanced.steps",
+              skipPredicate: true,
+              binding: { id: "opt-steps", value: 0, onChange: () => {} },
+            },
+            {
+              id: "image.hiresFix.steps",
+              skipPredicate: true,
+              binding: { id: "opt-hires-steps", value: 999, onChange: () => {} },
+            },
+            {
+              id: "advanced.nag",
+              skipPredicate: true,
+              binding: { value: {}, onChange: () => {} },
+            },
+            {
+              id: "image.upscale.factor",
+              skipPredicate: true,
+              binding: { id: "opt-upscale-factor", options: [2, 4], value: 2, onChange: () => {} },
+            },
+            {
+              id: "advanced.guidanceScale",
+              skipPredicate: true,
+              binding: { id: "opt-guidance-ok", value: 4, onChange: () => {} },
+            },
+            {
+              id: "image.seed",
+              skipPredicate: true,
+              binding: {
+                id: "opt-explicit-array",
+                validationField: ["unrelated.field", "custom.alias"],
+                value: "",
+                onChange: () => {},
+              },
+            },
+            {
+              id: "advanced.steps",
+              key: "override-nonmatching",
+              skipPredicate: true,
+              binding: {
+                id: "opt-explicit-override",
+                validationField: "no.match",
+                value: "",
+                onChange: () => {},
+              },
+            },
+          ]}
+          registry={IMAGE_OPTION_REGISTRY}
+          validationSummary={validationSummary}
+        />,
+      );
+    });
+
+    expect(container.querySelector("#opt-steps").getAttribute("aria-invalid")).toBe("true");
+    expect(container.querySelector("#opt-hires-steps").getAttribute("aria-invalid")).toBe("true");
+    expect(container.querySelector('[data-testid="nag-control"]').getAttribute("aria-invalid")).toBe("true");
+    expect(container.querySelector("#opt-upscale-factor").getAttribute("aria-invalid")).toBe("true");
+    expect(container.querySelector("#opt-guidance-ok").getAttribute("aria-invalid")).toBeNull();
+    expect(container.querySelector("#opt-explicit-array").getAttribute("aria-invalid")).toBe("true");
+    expect(container.querySelector("#opt-explicit-override").getAttribute("aria-invalid")).toBeNull();
+
+    // Ensure hiresFix.steps error alone does not bleed onto advanced.steps (and vice versa).
+    const hiresOnlySummary = summarize([issue.error("hiresFix.steps", "Hires steps out of range")]);
+    await act(async () => {
+      root.render(
+        <GeneratedOptionPanel
+          className="studio-grid"
+          context={{ operation: "text_to_image", model: { type: "image" } }}
+          items={[
+            { id: "advanced.steps", skipPredicate: true, binding: { id: "only-steps", value: 20, onChange: () => {} } },
+            { id: "image.hiresFix.steps", skipPredicate: true, binding: { id: "only-hires", value: 999, onChange: () => {} } },
+          ]}
+          registry={IMAGE_OPTION_REGISTRY}
+          validationSummary={hiresOnlySummary}
+        />,
+      );
+    });
+    expect(container.querySelector("#only-steps").getAttribute("aria-invalid")).toBeNull();
+    expect(container.querySelector("#only-hires").getAttribute("aria-invalid")).toBe("true");
+  });
+
+  it("suppresses spec.ui.placeholder when binding explicitly passes placeholder: undefined", async () => {
+    await act(async () => {
+      root.render(
+        <GeneratedOptionPanel
+          className="studio-grid"
+          context={{ operation: "text_to_image", model: { type: "image" } }}
+          items={[
+            {
+              id: "advanced.schedulerShift",
+              key: "default-placeholder",
+              skipPredicate: true,
+              binding: { id: "shift-default", value: "", onChange: () => {} },
+            },
+            {
+              id: "advanced.schedulerShift",
+              key: "suppressed-placeholder",
+              skipPredicate: true,
+              binding: { id: "shift-suppressed", value: "", placeholder: undefined, onChange: () => {} },
+            },
+            {
+              id: "advanced.schedulerShift",
+              key: "custom-placeholder",
+              skipPredicate: true,
+              binding: { id: "shift-custom", value: "", placeholder: "Custom shift", onChange: () => {} },
+            },
+          ]}
+          registry={IMAGE_OPTION_REGISTRY}
+        />,
+      );
+    });
+
+    expect(container.querySelector("#shift-default").getAttribute("placeholder")).toBe("Model default");
+    expect(container.querySelector("#shift-suppressed").getAttribute("placeholder")).toBeNull();
+    expect(container.querySelector("#shift-custom").getAttribute("placeholder")).toBe("Custom shift");
   });
 });

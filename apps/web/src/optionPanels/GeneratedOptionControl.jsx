@@ -8,9 +8,48 @@ function resolvedTooltip(spec, binding) {
   return spec?.ui?.tooltip || undefined;
 }
 
+function resolvedPlaceholder(spec, binding) {
+  if ("placeholder" in binding) return binding.placeholder ?? undefined;
+  return spec?.ui?.placeholder || undefined;
+}
+
 function resolvedBound(bindingValue, specValue) {
   if (bindingValue !== undefined) return bindingValue;
   return specValue ?? undefined;
+}
+
+const REQUEST_KIND_PREFIX =
+  /^(?:image|video|audio|character|characterTest|training|document|interleave|vector|vectorPrompt|videoUpscale|promptRefine|vqa|yue2|yue2Version)\./;
+
+function wirePath(spec) {
+  if (!spec?.id) return spec?.key;
+  if (spec.id.startsWith("advanced.")) return spec.id;
+  return spec.id.replace(REQUEST_KIND_PREFIX, "");
+}
+
+function resolveValidationFields(spec, binding) {
+  if (binding.validationField !== undefined) {
+    if (Array.isArray(binding.validationField)) {
+      return binding.validationField.filter(Boolean);
+    }
+    return binding.validationField ? [binding.validationField] : [];
+  }
+  const candidates = [];
+  for (const field of [spec?.id, wirePath(spec), spec?.key]) {
+    if (field && !candidates.includes(field)) {
+      candidates.push(field);
+    }
+  }
+  return candidates;
+}
+
+function resolveInvalidAttrs(validationSummary, fields) {
+  if (!validationSummary || !fields.length) return {};
+  for (const field of fields) {
+    const attrs = invalidProps(validationSummary, field);
+    if (attrs["aria-invalid"]) return attrs;
+  }
+  return {};
 }
 
 /**
@@ -62,8 +101,8 @@ export function GeneratedOptionControl({
   const label = binding.label ?? spec.ui?.label ?? spec.key;
   const tooltip = resolvedTooltip(spec, binding);
   const disabled = Boolean(binding.disabled);
-  const validationField = binding.validationField ?? spec.key;
-  const invalidAttrs = binding.invalid ?? (validationSummary ? invalidProps(validationSummary, validationField) : {});
+  const validationFields = resolveValidationFields(spec, binding);
+  const invalidAttrs = binding.invalid ?? resolveInvalidAttrs(validationSummary, validationFields);
 
   const handleChange = (nextValue) => {
     binding.onChange?.(nextValue);
@@ -257,7 +296,7 @@ export function GeneratedOptionControl({
 
   // Primitive: textarea
   if (renderer === "textarea") {
-    const placeholder = resolvedBound(binding.placeholder, spec.ui?.placeholder || undefined);
+    const placeholder = resolvedPlaceholder(spec, binding);
     const textarea = (
       <textarea
         aria-label={binding.ariaLabel}
@@ -304,7 +343,7 @@ export function GeneratedOptionControl({
   const min = resolvedBound(binding.min, spec.ui?.min);
   const max = resolvedBound(binding.max, spec.ui?.max);
   const step = resolvedBound(binding.step, spec.ui?.step);
-  const placeholder = resolvedBound(binding.placeholder, spec.ui?.placeholder || undefined);
+  const placeholder = resolvedPlaceholder(spec, binding);
 
   const input = (
     <input

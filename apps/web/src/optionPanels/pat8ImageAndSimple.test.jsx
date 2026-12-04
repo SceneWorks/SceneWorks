@@ -39,6 +39,19 @@ describe("PAT-8 pre-APP-3 baseline preservation for Image Studio and Simple Stud
       const actual = await captureSurface(surface, catalog);
       captured[surface.id] = actual;
       expect(actual.defaultDisclosuresCollapsed).toBe(true);
+      if (surface.studio === "simpleAudio") {
+        expect(actual.mutations.duration?.emittedDuration).toBeGreaterThan(0);
+      }
+      if (surface.studio.startsWith("simple")) {
+        const labels = actual.tabs.main.map((c) => c.label);
+        expect(labels).toContain("Model");
+        if (surface.studio === "simpleImage" || surface.studio === "simpleVideo") {
+          expect(labels).toContain("Resolution");
+        }
+        if (surface.model === "kokoro_82m") {
+          expect(labels).toContain("Voice");
+        }
+      }
       if (!UPDATE && baseline) {
         const expected = baseline.surfaces[surface.id];
         expect(expected, `Missing baseline surface ${surface.id}`).toBeDefined();

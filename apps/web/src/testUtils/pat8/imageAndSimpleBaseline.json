@@ -3580,6 +3580,20 @@
             "persistenceKey": "sceneworks-simple-studio"
           },
           {
+            "role": "button",
+            "label": "Model",
+            "value": "Z-Image-Turbo",
+            "disabled": false,
+            "persistenceKey": "sceneworks-simple-studio"
+          },
+          {
+            "role": "button",
+            "label": "Resolution",
+            "value": "1:1 · 1024×1024",
+            "disabled": false,
+            "persistenceKey": "sceneworks-simple-studio"
+          },
+          {
             "role": "radio",
             "label": "1",
             "value": "",
@@ -3731,6 +3745,20 @@
             "persistenceKey": "sceneworks-simple-studio"
           },
           {
+            "role": "button",
+            "label": "Model",
+            "value": "Qwen Image 2.1",
+            "disabled": false,
+            "persistenceKey": "sceneworks-simple-studio"
+          },
+          {
+            "role": "button",
+            "label": "Resolution",
+            "value": "1:1 · 2048×2048",
+            "disabled": false,
+            "persistenceKey": "sceneworks-simple-studio"
+          },
+          {
             "role": "radio",
             "label": "1",
             "value": "",
@@ -3763,6 +3791,13 @@
             "label": "Transparent background (RGBA)",
             "value": false,
             "disabled": false,
+            "persistenceKey": "sceneworks-simple-studio"
+          },
+          {
+            "role": "button",
+            "label": "Add a reference",
+            "value": "",
+            "disabled": true,
             "persistenceKey": "sceneworks-simple-studio"
           },
           {
@@ -3938,6 +3973,20 @@
             "role": "textbox",
             "label": "Prompt",
             "value": "A lighthouse in heavy fog",
+            "disabled": false,
+            "persistenceKey": "sceneworks-simple-studio"
+          },
+          {
+            "role": "button",
+            "label": "Model",
+            "value": "Iris 3B",
+            "disabled": false,
+            "persistenceKey": "sceneworks-simple-studio"
+          },
+          {
+            "role": "button",
+            "label": "Resolution",
+            "value": "1:1 · 1024×1024",
             "disabled": false,
             "persistenceKey": "sceneworks-simple-studio"
           },
@@ -4282,6 +4331,20 @@
             ]
           },
           {
+            "role": "button",
+            "label": "Model",
+            "value": "MOSS-Image Base",
+            "disabled": false,
+            "persistenceKey": "sceneworks-simple-studio"
+          },
+          {
+            "role": "button",
+            "label": "Resolution",
+            "value": "1:1 · 512×512",
+            "disabled": false,
+            "persistenceKey": "sceneworks-simple-studio"
+          },
+          {
             "role": "radio",
             "label": "1",
             "value": "",
@@ -4520,6 +4583,20 @@
             "persistenceKey": "sceneworks-simple-studio"
           },
           {
+            "role": "button",
+            "label": "Model",
+            "value": "Wan2.2",
+            "disabled": false,
+            "persistenceKey": "sceneworks-simple-studio"
+          },
+          {
+            "role": "button",
+            "label": "Resolution",
+            "value": "16:9 · 832×480",
+            "disabled": false,
+            "persistenceKey": "sceneworks-simple-studio"
+          },
+          {
             "role": "radio",
             "label": "4s",
             "value": "",
@@ -4681,6 +4758,20 @@
             "role": "textbox",
             "label": "Prompt",
             "value": "A lighthouse in heavy fog",
+            "disabled": false,
+            "persistenceKey": "sceneworks-simple-studio"
+          },
+          {
+            "role": "button",
+            "label": "Model",
+            "value": "LTX-2.3",
+            "disabled": false,
+            "persistenceKey": "sceneworks-simple-studio"
+          },
+          {
+            "role": "button",
+            "label": "Resolution",
+            "value": "3:2 · 768×512",
             "disabled": false,
             "persistenceKey": "sceneworks-simple-studio"
           },
@@ -4853,6 +4944,20 @@
             "role": "textbox",
             "label": "Prompt",
             "value": "A lighthouse in heavy fog",
+            "disabled": false,
+            "persistenceKey": "sceneworks-simple-studio"
+          },
+          {
+            "role": "button",
+            "label": "Model",
+            "value": "MiniMax-H3",
+            "disabled": false,
+            "persistenceKey": "sceneworks-simple-studio"
+          },
+          {
+            "role": "button",
+            "label": "Resolution",
+            "value": "16:9 · 1344×768",
             "disabled": false,
             "persistenceKey": "sceneworks-simple-studio"
           },
@@ -5127,6 +5232,13 @@
             "persistenceKey": "sceneworks-simple-studio"
           },
           {
+            "role": "button",
+            "label": "Model",
+            "value": "ACE-Step v1.5 XL Turbo (Music)",
+            "disabled": false,
+            "persistenceKey": "sceneworks-simple-studio"
+          },
+          {
             "role": "radio",
             "label": "4s",
             "value": "",
@@ -5159,7 +5271,7 @@
       "mutations": {
         "duration": {
           "set": "4s",
-          "emittedDuration": null
+          "emittedDuration": 4
         }
       }
     },
@@ -5209,6 +5321,20 @@
             "persistenceKey": "sceneworks-simple-studio"
           },
           {
+            "role": "button",
+            "label": "Model",
+            "value": "Kokoro 82M (Speech)",
+            "disabled": false,
+            "persistenceKey": "sceneworks-simple-studio"
+          },
+          {
+            "role": "button",
+            "label": "Voice",
+            "value": "Alloy · american female",
+            "disabled": false,
+            "persistenceKey": "sceneworks-simple-studio"
+          },
+          {
             "role": "radio",
             "label": "4s",
             "value": "",
@@ -5241,7 +5367,7 @@
       "mutations": {
         "duration": {
           "set": "4s",
-          "emittedDuration": null
+          "emittedDuration": 4
         }
       }
     },
@@ -5290,6 +5416,13 @@
             "persistenceKey": "sceneworks-simple-studio"
           },
           {
+            "role": "button",
+            "label": "Model",
+            "value": "MOSS SoundEffect v2 (SFX)",
+            "disabled": false,
+            "persistenceKey": "sceneworks-simple-studio"
+          },
+          {
             "role": "radio",
             "label": "4s",
             "value": "",
@@ -5322,7 +5455,7 @@
       "mutations": {
         "duration": {
           "set": "4s",
-          "emittedDuration": null
+          "emittedDuration": 4
         }
       }
     }

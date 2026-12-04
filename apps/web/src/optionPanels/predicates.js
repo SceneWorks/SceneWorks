@@ -54,7 +54,8 @@ export function evaluatePredicate(predicate, ctx = {}) {
   if ("feature" in predicate) {
     const key = predicate.feature;
     if (Array.isArray(features)) return features.includes(key);
-    return isEnabledValue(readField(features, key)) || isEnabledValue(readField(model?.features, key));
+    const value = readField(features, key);
+    return isEnabledValue(value !== undefined ? value : readField(model?.features, key));
   }
   if ("trainingTarget" in predicate) return isEnabledValue(readField(target, predicate.trainingTarget));
   if ("trainingKernel" in predicate) return target?.kernel === predicate.trainingKernel;

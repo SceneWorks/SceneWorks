@@ -57,13 +57,45 @@ function summarizeControl(control) {
   return entry;
 }
 
+const clean = (value) => String(value ?? "").replace(/\s+/g, " ").trim();
+
 // Filters to interactive input/select/textarea/radiogroup controls relevant to option panels
 // (excludes noisy InfoTip "?" disclosure buttons while keeping tooltips/labels on inputs).
+// Simple Studio SheetSelect buttons render `<button class="su-select">` inside `.su-field`
+// beside an unlinked `<label>`, so resolve their field label from `.su-field > label` and
+// retain their displayed selection value.
 function optionControls(container, persistenceKey) {
+  const nodes = [...container.querySelectorAll("input,textarea,select,button,[role=tab],[role=slider]")]
+    .filter((node) => !node.closest("[hidden]"));
   return controls(container, persistenceKey)
-    .filter((control) => control.role !== "button" || control.label.startsWith("Model") || control.label.startsWith("Resolution") || control.label.startsWith("Voice") || control.role === "radio")
-    .filter((control) => !control.label.startsWith("About "))
-    .map(summarizeControl);
+    .map((control, index) => {
+      const node = nodes[index];
+      if (!node?.classList?.contains("su-select")) {
+        return { control, isSheetSelect: false };
+      }
+      const field = node.closest(".su-field");
+      const fieldLabelEl = field ? [...field.children].find((child) => child.tagName === "LABEL") : null;
+      const fieldLabel = clean(fieldLabelEl?.textContent);
+      const displayedValue = clean(node.querySelector("span")?.textContent ?? node.textContent);
+      return {
+        control: {
+          ...control,
+          label: fieldLabel || control.label,
+          value: displayedValue || control.value,
+        },
+        isSheetSelect: true,
+      };
+    })
+    .filter(({ control, isSheetSelect }) =>
+      isSheetSelect ||
+      control.role !== "button" ||
+      control.label.startsWith("Model") ||
+      control.label.startsWith("Resolution") ||
+      control.label.startsWith("Voice") ||
+      control.role === "radio",
+    )
+    .filter(({ control }) => !control.label.startsWith("About "))
+    .map(({ control }) => summarizeControl(control));
 }
 
 export async function captureSurface(surface, catalog = currentCandidate()) {
@@ -140,7 +172,11 @@ export async function captureSurface(surface, catalog = currentCandidate()) {
         if (calls.length) {
           mutations.duration = {
             set: alt.textContent.trim(),
-            emittedDuration: calls[0].payload?.durationSecs ?? calls[0].payload?.duration ?? null,
+            emittedDuration:
+              calls[0].payload?.targetDurationSecs ??
+              calls[0].payload?.durationSecs ??
+              calls[0].payload?.duration ??
+              null,
           };
         }
       }
