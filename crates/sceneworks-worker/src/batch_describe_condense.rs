@@ -52,6 +52,20 @@ pub(crate) struct CondenseReply {
 /// model could not load); the inner `Err` is this image's condensing failure.
 pub(crate) type CondenseFuture = BoxFuture<'static, WorkerResult<Result<CondenseReply, String>>>;
 
+/// One item in a batched condensing call (`SW-7359`).
+#[derive(Clone, Debug)]
+pub(crate) struct CondenseBatchInput {
+    pub(crate) system: String,
+    pub(crate) user: String,
+    pub(crate) source: String,
+    pub(crate) exclusions: Vec<sceneworks_core::options::prompt_content::PromptExclusion>,
+}
+
+/// What a describer returns for a batched condensing chunk (in input order). The outer `Err`
+/// fails or cancels the whole job; each inner `Err` is that item's condensing failure.
+pub(crate) type CondenseBatchFuture =
+    BoxFuture<'static, WorkerResult<Vec<Result<CondenseReply, String>>>>;
+
 /// Counts a prompt's tokens exactly as the target image model's engine does.
 pub(crate) trait PromptTokenCounter: Send + Sync {
     fn count(&self, text: &str) -> Result<usize, String>;
@@ -548,6 +562,191 @@ pub(crate) async fn condense_fields(
         last.expect("at least one attempt ran"),
         true,
     )))
+}
+
+/// Condense a chunk of items in batch (`SW-7359`), using `BatchDescriber::condense_batch` for the
+/// initial pass and retrying only the items that failed shape, label, or length checks in a single
+/// smaller retry batch. Returns `None` when the job was canceled mid-chunk.
+#[allow(clippy::too_many_arguments)]
+pub(crate) async fn condense_fields_batch(
+    api: &ApiClient,
+    settings: &Settings,
+    job: &JobSnapshot,
+    describer: &dyn BatchDescriber,
+    fit: &FitTarget,
+    items: &[&[String; DESCRIBE_FIELDS.len()]],
+    exclusions: &[sceneworks_core::options::prompt_content::PromptExclusion],
+    (chunk_start, chunk_end, total): (usize, usize, usize),
+) -> WorkerResult<Option<Vec<Condensed>>> {
+    if items.is_empty() {
+        return Ok(Some(Vec::new()));
+    }
+    let token_bound = condense_token_bound(fit.limit, fit.counter.is_some());
+    let policy = sceneworks_core::options::prompt_content::exclusion_instruction(exclusions);
+
+    struct Slot<'a> {
+        labels: std::collections::BTreeSet<&'a str>,
+        words: usize,
+        source: String,
+        user: String,
+        last: Option<Measured>,
+        failed: Option<Condensed>,
+    }
+
+    let mut slots: Vec<Slot<'_>> = items
+        .iter()
+        .map(|fields| {
+            let labels = field_labels(fields);
+            let words = condense_word_target(token_bound, condense_char_bound(), labels.len() * 3);
+            let source = condense_user(fields);
+            let user = if policy.is_empty() {
+                source.clone()
+            } else {
+                format!("{source}\n\n{policy}")
+            };
+            Slot {
+                labels,
+                words,
+                source,
+                user,
+                last: None,
+                failed: None,
+            }
+        })
+        .collect();
+
+    let mut pending: Vec<usize> = (0..slots.len()).collect();
+    for attempt in 0..2 {
+        if pending.is_empty() {
+            break;
+        }
+        if attempt > 0 {
+            if cancel_requested_peek(api, &job.id).await {
+                return Ok(None);
+            }
+            for &idx in &pending {
+                let slot = &mut slots[idx];
+                if let Some(previous) = &slot.last {
+                    let retry = condense_word_target(
+                        previous.token_bound,
+                        condense_char_bound(),
+                        previous.mentions.max(slot.labels.len() * 3),
+                    );
+                    slot.words = retry.min(slot.words) * CONDENSE_RETRY_PERCENT / 100;
+                }
+            }
+            let chunk_end = chunk_end.min(total);
+            update_job(
+                api,
+                &job.id,
+                progress_payload_for_backend(
+                    JobStatus::Running,
+                    ProgressStage::Running,
+                    super::image_progress(chunk_start, total),
+                    &format!(
+                        "Condensing {} image(s) in {}–{chunk_end} of {total} for {} again (attempt {}): the first prompt did not fit.",
+                        pending.len(),
+                        chunk_start + 1,
+                        fit.name,
+                        attempt + 1
+                    ),
+                    None,
+                    backend_label(&settings.gpu_id),
+                ),
+            )
+            .await?;
+        }
+
+        let inputs: Vec<CondenseBatchInput> = pending
+            .iter()
+            .map(|&idx| {
+                let slot = &slots[idx];
+                let system = if policy.is_empty() {
+                    condense_system(slot.words)
+                } else {
+                    format!("{}\n\n{policy}", condense_system(slot.words))
+                };
+                CondenseBatchInput {
+                    system,
+                    user: slot.user.clone(),
+                    source: slot.source.clone(),
+                    exclusions: exclusions.to_vec(),
+                }
+            })
+            .collect();
+
+        let cancel = CancelFlag::new();
+        let generation = describer.condense_batch(inputs, cancel.clone());
+        let (was_canceled, replies) =
+            StreamSupervisor::new(cancel, generation, progress_report_interval(settings), None)
+                .wait(api, settings, &job.id)
+                .await?;
+        if let Some(fatal) = crate::process_fault(&replies) {
+            return Err(fatal);
+        }
+        if was_canceled || matches!(&replies, Err(WorkerError::Canceled(_))) {
+            return Ok(None);
+        }
+        let replies = replies?;
+        if replies.len() != pending.len() {
+            return Err(WorkerError::Engine(format!(
+                "Batch condense returned {} result(s) for {} request(s).",
+                replies.len(),
+                pending.len()
+            )));
+        }
+
+        let mut next_pending = Vec::new();
+        for (idx, reply) in pending.into_iter().zip(replies) {
+            let slot = &mut slots[idx];
+            match reply {
+                Ok(reply) => {
+                    let measured = measure(
+                        fit,
+                        &reply.text,
+                        Some(reply.generated_tokens),
+                        reply.cut_off,
+                        &slot.labels,
+                    );
+                    let done = measured.usable() && !measured.over();
+                    slot.last = Some(measured);
+                    if !done {
+                        next_pending.push(idx);
+                    }
+                }
+                Err(error) => {
+                    slot.failed = Some(Condensed {
+                        target: fit.model_id.clone(),
+                        limit: fit.limit,
+                        text: String::new(),
+                        tokens: None,
+                        exact: fit.counter.is_some(),
+                        estimate_reason: fit.estimate_reason.clone(),
+                        characters: 0,
+                        mentions: 0,
+                        over: false,
+                        failed: true,
+                        notice: Some(super::bounded_error(&format!(
+                            "Condensing failed, so the seven fields are used: {error}"
+                        ))),
+                    });
+                }
+            }
+        }
+        pending = next_pending;
+    }
+
+    let results = slots
+        .into_iter()
+        .map(|slot| {
+            if let Some(failed) = slot.failed {
+                failed
+            } else {
+                condensed_from(fit, slot.last.expect("at least one attempt ran"), true)
+            }
+        })
+        .collect();
+    Ok(Some(results))
 }
 
 /// The exact counter for a target, keyed on its catalog entry's `adapter` (data, not a model id):

@@ -379,6 +379,38 @@ pub(crate) fn generate_text(
     })
 }
 
+/// Batched universal text execution (`SW-7359`): dispatches admitted multi-item chunks through
+/// `TextLlm::generate_batch` while keeping the worker's live progress slot moving on every
+/// streamed token across slots.
+#[cfg(native_lane)]
+pub(crate) fn generate_text_batch(
+    model: &dyn gen_core::core_llm::TextLlm,
+    requests: &[gen_core::core_llm::TextLlmRequest],
+    on_event: &mut dyn FnMut(usize, gen_core::core_llm::StreamEvent),
+) -> Vec<gen_core::core_llm::Result<gen_core::core_llm::TextLlmOutput>> {
+    note_compute(
+        format!(
+            "Preparing batch text generation ({} items).",
+            requests.len()
+        ),
+        ProgressStage::Generating,
+    );
+    let mut total_tokens = 0_u64;
+    model.generate_batch(requests, &mut |slot, event| {
+        if matches!(event, gen_core::core_llm::StreamEvent::Token { .. }) {
+            total_tokens += 1;
+            note_compute(
+                format!(
+                    "Generating batch ({} items, {total_tokens} tokens).",
+                    requests.len()
+                ),
+                ProgressStage::Generating,
+            );
+        }
+        on_event(slot, event);
+    })
+}
+
 /// Captures both the inference floor callback and the worker's progress-ordering session.
 #[derive(Clone)]
 pub(crate) struct Context {
