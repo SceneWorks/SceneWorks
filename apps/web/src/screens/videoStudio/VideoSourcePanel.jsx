@@ -3,7 +3,6 @@ import React from "react";
 import { AssetPickerField, ImageEditSourcePickerField, VideoSourcePickerField } from "../../components/AssetPicker.jsx";
 import { FitModeControl, effectiveFitMode } from "../../components/FitModeControl.jsx";
 import { ReplacePersonPanel } from "../ReplacePersonPanel.jsx";
-import { RefModPicker } from "../../components/RefModPicker.jsx";
 
 export function VideoSourcePanel({
   mode,
@@ -38,12 +37,6 @@ export function VideoSourcePanel({
   audioAssets,
   setReferenceAudioAssetIds,
   referenceAudioAssetIds,
-  showRefMods = false,
-  refModSelections = [],
-  refModCatalog,
-  setRefModSelections,
-  // SW-6059: the RefMod composition controls, rendered under the picker.
-  refModComposer = null,
   // SW-6060: MiniMax-H3 compositions. `h3Keyframes` offers optional first/last keyframes beside
   // references on the reference entry, `h3EndFrame` an optional end frame for a continuation,
   // `showReferenceImages` the reference-image picker outside Reference to Video (a continuation
@@ -77,7 +70,7 @@ export function VideoSourcePanel({
 }) {
   return (
 <>
-{mode !== "text_to_video" || showRefMods ? (
+{mode !== "text_to_video" ? (
           // The current mode's inputs on the shared studio grid (studio layout simplification).
           // Which pickers show, and what each one writes, is unchanged.
           <div className="studio-grid video-inputs">
@@ -317,18 +310,6 @@ export function VideoSourcePanel({
                 values={referenceAudioAssetIds}
               />
             ) : null}
-
-            {/* Saved RefMods (SW-6056): their own catalog and picker, never the LoRA picker. Gated on
-                the model's declared `limits.maxRefMods` — both MiniMax-H3 entries (SW-6060). */}
-            {showRefMods ? (
-              <RefModPicker
-                cap={refCaps.refMods}
-                catalog={refModCatalog}
-                onChange={setRefModSelections}
-                selections={refModSelections}
-              />
-            ) : null}
-            {showRefMods ? refModComposer : null}
 
             {mode === "animate_character" ? (
               <>

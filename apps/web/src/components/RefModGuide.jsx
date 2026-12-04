@@ -131,7 +131,13 @@ export function RefModGuideLink({ section, children = "Guide" }) {
       >
         {children}
       </button>
-      {open ? <RefModGuideDialog anchor={section} onClose={() => setOpen(false)} /> : null}
+      {/* The guide can open over another dialog (the RefMod library): its keys stay its own, so Escape
+          closes only the guide. */}
+      {open ? (
+        <span onKeyDown={(event) => event.stopPropagation()}>
+          <RefModGuideDialog anchor={section} onClose={() => setOpen(false)} />
+        </span>
+      ) : null}
     </>
   );
 }

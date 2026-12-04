@@ -1,4 +1,4 @@
-// SW-6062 — the Video Studio RefMod composition panel's editing state: RefMods stay on their axis
+// SW-6062 — the RefMod composition's editing state in the studio picker: RefMods stay on their axis
 // by position while the axis is renamed (even through an empty name) and leave it when it is
 // removed; the curve text boxes follow a curve restored from a preset or a replayed recipe.
 
@@ -6,7 +6,7 @@ import React, { act, useState } from "react";
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
 import { click, mountRoot, setInput, unmountRoot } from "../testUtils/dom.js";
 import { AppContext } from "../context/AppContext.js";
-import { RefModCompositionPanel } from "./RefModCompositionPanel.jsx";
+import { RefModPicker } from "./RefModPicker.jsx";
 import { editableRefModOptions, normalizeRefModOptions, refModAxisIndex } from "../refModComposition.js";
 import { normalizeRefModSelections } from "../videoModelLimits.js";
 
@@ -27,19 +27,20 @@ function Studio({ initialSelections, initialComposition = null }) {
   latest.composition = composition;
   latest.restore = (next) => setSelections(next);
   return (
-    <RefModCompositionPanel
+    <RefModPicker
+      cap={4}
       catalog={CATALOG}
       composition={composition}
       onApplyPromptHint={() => {}}
+      onChange={setSelections}
       onCompositionChange={setComposition}
-      onSelectionsChange={setSelections}
       preview={{ status: "idle", preview: null, error: "" }}
       selections={selections}
     />
   );
 }
 
-describe("RefMod composition panel editing state (SW-6062)", () => {
+describe("RefMod composition editing state (SW-6062)", () => {
   let container;
   let root;
 
@@ -104,7 +105,7 @@ describe("RefMod composition panel editing state (SW-6062)", () => {
       ],
       initialComposition: { axes: [{ id: "first", value: -0.5 }, { id: "second", value: 0.5 }] },
     });
-    const remove = [...container.querySelectorAll(".refmod-axis")][0].querySelector("button");
+    const remove = byLabel("Remove axis first");
     await click(remove);
     expect(latest.composition.axes).toEqual([{ id: "second", value: 0.5 }]);
     expect(wire()).toEqual([

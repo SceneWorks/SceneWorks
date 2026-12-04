@@ -3,7 +3,7 @@ import { isAudioGenerationJob, isImageGenerationJob, isInterleaveJob, isVideoGen
 import { isEditorJob, terminalStatuses } from "./jobTypes.js";
 
 const EMPTY_DETAIL = Object.freeze({});
-const DOWNLOAD_TYPES = new Set(["model_download", "model_import", "model_convert", "lora_download", "lora_import"]);
+const DOWNLOAD_TYPES = new Set(["model_download", "model_import", "model_convert", "lora_download", "lora_import", "ref_mod_import"]);
 
 function shellPayload(job) {
   const action = job.payload?.advanced?.timelineAction;
@@ -25,7 +25,7 @@ function pageUsesJob(job, route, simple) {
   if (route === "Editor") return isEditorJob(job) || DOWNLOAD_TYPES.has(job.type);
   if (route === "ImageEditor") return job.type?.startsWith("image_") || job.type?.startsWith("mask_");
   if (route === "Characters") return isImageGenerationJob(job) || job.type === "lora_train" || DOWNLOAD_TYPES.has(job.type);
-  if (route === "Train" || route === "LibraryDataSets") return ["lora_train", "control_training", "ref_mod_create", "ref_mod_batch_create", "ref_mod_import"].includes(job.type) || job.type?.startsWith("training_") || job.type?.startsWith("dataset_") || DOWNLOAD_TYPES.has(job.type);
+  if (route === "Train" || route === "LibraryDataSets") return ["lora_train", "control_training", "ref_mod_create", "ref_mod_batch_create"].includes(job.type) || job.type?.startsWith("training_") || job.type?.startsWith("dataset_") || DOWNLOAD_TYPES.has(job.type);
   if (route === "Poses") return job.type === "pose_detect";
   if (route === "Keypoints") return job.type === "kps_extract";
   if (route === "VectorStudio") return job.type?.startsWith("vector_") || DOWNLOAD_TYPES.has(job.type);

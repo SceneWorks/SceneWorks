@@ -127,5 +127,13 @@ describe("openRefModCreation (SW-6062)", () => {
       expect.objectContaining({ view: "Train", action: "refmod", id: expect.any(String) }),
     );
     expect(props.setActiveView).toHaveBeenCalledWith("Train");
+
+    // "Reuse recipe" carries the RefMod; "Manage RefMods" opens the Models page on its RefMods tab.
+    const ada = { id: "refmod_ada", recipe: { shortEdge: 768 } };
+    await act(async () => actions.openRefModCreation(ada));
+    expect(props.setStudioLaunch).toHaveBeenLastCalledWith(expect.objectContaining({ view: "Train", recipeOf: ada }));
+    await act(async () => actions.openRefModLibrary());
+    expect(props.setStudioLaunch).toHaveBeenLastCalledWith(expect.objectContaining({ view: "Models", tab: "refmod" }));
+    expect(props.setActiveView).toHaveBeenLastCalledWith("Models");
   });
 });

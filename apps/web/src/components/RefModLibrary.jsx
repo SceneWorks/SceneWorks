@@ -1,91 +1,34 @@
-import React, { useEffect, useMemo, useRef, useState } from "react";
+import React, { useRef, useState } from "react";
 import { refModsApi } from "../api/refModsResources.js";
-import { useAppContextOptional } from "../context/AppContext.js";
+import { appConfirm } from "../appConfirm.jsx";
 import { errorMessage } from "../errorMessage.js";
-import { LICENSE_ACK_ERROR_CODE, licenseAcknowledgmentBlocked } from "../licenseAcknowledgment.js";
 import { saveExportFile } from "../saveExportFile.js";
 import {
   describeRefModMode,
   describeRefModResult,
-  licenseGateModelFor,
-  licenseRefusalModel,
   refModAvailability,
+  refModConceptLabel,
   refModExportFileName,
   refModImportForm,
-  remoteImportBody,
-  remoteImportError,
-  remoteImportRepoKey,
 } from "../refMods.js";
-import { LicenseGateNotice, gatedRepoUrl } from "./LicenseGateNotice.jsx";
+import { OverflowMenu } from "./OverflowMenu.jsx";
+import "./RefMods.css";
 
-// The saved MiniMax-H3 RefMod library (SW-6058), shared by Training Studio → RefMod and the Video
-// Studio RefMod picker: import portable files (upstream / community `.safetensors`, with legacy
-// `.json` sidecars) by upload, from a folder on the SceneWorks host, from explicit files of a Hugging
-// Face repo or from a URL (those two download in a `ref_mod_import` job) into the global library or
-// the active project's; inspect every metadata field; export an upstream-loadable file (with or
-// without SceneWorks provenance) or its legacy sidecar; rename, delete, and relink an entry whose
-// file was removed, moved or changed. A missing or stale RefMod is badged and cannot be used until
-// it is relinked. `projectId` is the active project, whose library is listed with the global one.
-export function RefModLibrary({
-  token,
-  projectId = "",
-  refMods,
-  status,
-  error,
-  reload,
-  onUse,
-  useLabel = "Use in Video Studio",
-  onUseInImage,
-  onReuseRecipe,
-}) {
-  const [importing, setImporting] = useState(false);
-  const [scope, setScope] = useState("global");
-  const [remote, setRemote] = useState({ kind: "hf", repo: "", revision: "", files: "", url: "" });
+// The saved MiniMax-H3 RefMods (SW-6058) on the Models page: inspect every metadata field; export an
+// upstream-loadable file (with or without SceneWorks provenance) or its legacy sidecar; rename, delete,
+// and relink an entry whose file was removed, moved or changed. A missing or stale RefMod is badged and
+// cannot be used until it is relinked. `RefModImport` adds new files.
+//
+// A row shows what the RefMod is and how to use it; everything else is in its More menu. `refMods` are
+// the ones to list, and `emptyLabel` says why there are none.
+export function RefModLibrary({ token, refMods, status, error, reload, onUse, onUseInImage, onReuseRecipe, emptyLabel }) {
   const [notice, setNotice] = useState("");
   const [problems, setProblems] = useState([]);
-  const [sourcePath, setSourcePath] = useState("");
   const [busy, setBusy] = useState(new Set());
   const [renaming, setRenaming] = useState(null); // { id, value }
   const [inspected, setInspected] = useState({}); // id → { status, data, error }
   const relinkInput = useRef(null);
   const relinkTarget = useRef(null);
-
-  // Licence gate for the download sources (the Models screen's pre-download gate): a repo or URL
-  // that supplies a licence-gated model's weights shows that model's licence notice and an explicit
-  // acknowledgment checkbox, and the download is sent with `licenseAcknowledged: true` only once it
-  // is ticked. A licence the user already accepted on the Models screen needs no checkbox. The API
-  // is the authority: if it refuses a source this catalog does not know as gated, the same gate
-  // opens for that source from the refusal.
-  const app = useAppContextOptional();
-  const models = app?.models;
-  const gateModel = useMemo(
-    () => licenseGateModelFor({ kind: remote.kind, repo: remote.repo, url: remote.url }, models ?? []),
-    [remote.kind, remote.repo, remote.url, models],
-  );
-  const sourceKey = `${remote.kind}:${remoteImportRepoKey(remote) || (remote.kind === "hf" ? remote.repo : remote.url).trim()}`;
-  const [acceptedLicenses, setAcceptedLicenses] = useState({}); // modelId → stored acknowledgment is current
-  const [licenseTick, setLicenseTick] = useState({ key: "", acknowledged: false });
-  const [licenseRefusal, setLicenseRefusal] = useState(null); // { key, model }
-  useEffect(() => {
-    if (!gateModel || gateModel.id in acceptedLicenses) return undefined;
-    let live = true;
-    licenseAcknowledgmentBlocked(gateModel, token)
-      .then((blocked) => live && setAcceptedLicenses((current) => ({ ...current, [gateModel.id]: !blocked })))
-      .catch(() => live && setAcceptedLicenses((current) => ({ ...current, [gateModel.id]: false })));
-    return () => {
-      live = false;
-    };
-  }, [gateModel, acceptedLicenses, token]);
-  const refusalHere = licenseRefusal?.key === sourceKey ? licenseRefusal : null;
-  const licenseModel = refusalHere ? refusalHere.model : gateModel;
-  const licenseGate = Boolean(refusalHere) || (gateModel !== null && acceptedLicenses[gateModel.id] !== true);
-  const licenseAcknowledged = licenseGate && licenseTick.key === sourceKey && licenseTick.acknowledged;
-
-  function report({ imported = [], rejected = [] }, local = []) {
-    const names = imported.map((entry) => `“${entry.name}”`).join(", ");
-    setNotice(imported.length ? `Imported ${imported.length} RefMod${imported.length === 1 ? "" : "s"}: ${names}.` : "");
-    setProblems([...local, ...rejected].map((item) => `${item.fileName}: ${item.error}`));
-  }
 
   async function withBusy(id, work) {
     setBusy((current) => new Set(current).add(id));
@@ -97,82 +40,6 @@ export function RefModLibrary({
         next.delete(id);
         return next;
       });
-    }
-  }
-
-  async function importFiles(event) {
-    const files = [...(event.target.files ?? [])];
-    event.target.value = "";
-    if (!files.length) return;
-    const { form, accepted, refused } = refModImportForm(files, { scope, projectId });
-    if (!accepted) {
-      report({}, refused);
-      return;
-    }
-    setImporting(true);
-    try {
-      report(await refModsApi.importFiles(form, token), refused);
-      reload?.();
-    } catch (err) {
-      report({ rejected: err.context?.rejected ?? [] }, refused);
-      if (!err.context?.rejected?.length) setProblems((current) => [...current, errorMessage(err, "Couldn't import the RefMods.")]);
-    } finally {
-      setImporting(false);
-    }
-  }
-
-  async function importPath() {
-    const path = sourcePath.trim();
-    if (!path) return;
-    setImporting(true);
-    try {
-      const body = { sources: [{ path }] };
-      if (scope === "project" && projectId) Object.assign(body, { scope: "project", projectId });
-      report(await refModsApi.importFiles(body, token));
-      setSourcePath("");
-      reload?.();
-    } catch (err) {
-      report({ rejected: err.context?.rejected ?? [] });
-      if (!err.context?.rejected?.length) setProblems([errorMessage(err, "Couldn't import from that path.")]);
-    } finally {
-      setImporting(false);
-    }
-  }
-
-  async function importRemote() {
-    const problem = remoteImportError(remote);
-    if (problem) {
-      setProblems([problem]);
-      return;
-    }
-    setImporting(true);
-    try {
-      const response = await refModsApi.importFiles(
-        remoteImportBody({ ...remote, scope, projectId, licenseAcknowledged }),
-        token,
-      );
-      report(response);
-      if (response?.job) {
-        setNotice(
-          `Queued a download import (${response.job.id}); the RefMods appear here once it completes.`,
-        );
-      }
-      setRemote((current) => ({ ...current, files: "", url: "" }));
-    } catch (err) {
-      if (err?.code === LICENSE_ACK_ERROR_CODE) {
-        const model = licenseRefusalModel(err, models) ?? gateModel;
-        const name = model?.name ?? model?.id ?? "This source";
-        setLicenseRefusal({ key: sourceKey, model });
-        setProblems([
-          `${name} requires accepting its license before these files are downloaded. Read the license below, tick ` +
-            "“I have read and accept this model’s license” and choose Download and import again — or accept it on " +
-            "the Models screen.",
-        ]);
-      } else {
-        setProblems([errorMessage(err, "Couldn't queue the download import.")]);
-      }
-    } finally {
-      setImporting(false);
     }
   }
 
@@ -206,7 +73,13 @@ export function RefModLibrary({
   }
 
   async function remove(refMod) {
-    if (!window.confirm(`Delete RefMod “${refMod.name || refMod.id}”? Its saved file is removed.`)) return;
+    const proceed = await appConfirm({
+      title: "Delete RefMod?",
+      message: `Delete RefMod “${refMod.name || refMod.id}”? Its saved file is removed.`,
+      confirmLabel: "Delete",
+      tone: "danger",
+    });
+    if (!proceed) return;
     await withBusy(refMod.id, async () => {
       try {
         await refModsApi.item(refMod.id, token, { method: "DELETE" }, refMod.projectId);
@@ -229,7 +102,12 @@ export function RefModLibrary({
     if (!refMod || !files.length) return;
     const { form, accepted, refused } = refModImportForm(files);
     if (accepted !== 1) {
-      report({}, accepted ? [{ fileName: refMod.name, error: "Choose exactly one .safetensors file to relink." }] : refused);
+      setNotice("");
+      setProblems(
+        accepted
+          ? [`${refMod.name}: Choose exactly one .safetensors file to relink.`]
+          : refused.map((item) => `${item.fileName}: ${item.error}`),
+      );
       return;
     }
     await withBusy(refMod.id, async () => {
@@ -267,163 +145,43 @@ export function RefModLibrary({
 
   return (
     <div className="refmod-library">
-      <div className="refmod-import" aria-label="Import RefMods">
-        <label className="refmod-import-scope">
-          Import into
-          <select
-            aria-label="Import into library"
-            disabled={importing}
-            onChange={(event) => setScope(event.target.value)}
-            value={scope}
-          >
-            <option value="global">Global library (every project)</option>
-            <option disabled={!projectId} value="project">
-              This project only
-            </option>
-          </select>
-        </label>
-        <label className="secondary-action file-picker-row">
-          {importing ? "Importing…" : "Import RefMod files…"}
-          <input
-            accept=".safetensors,.json"
-            aria-label="Import RefMod files"
-            disabled={importing}
-            hidden
-            multiple
-            onChange={importFiles}
-            type="file"
-          />
-        </label>
-        <span className="refmod-import-path">
-          <input
-            aria-label="Import RefMods from a path"
-            disabled={importing}
-            onChange={(event) => setSourcePath(event.target.value)}
-            placeholder="Path to a .safetensors file or folder on the SceneWorks host"
-            type="text"
-            value={sourcePath}
-          />
-          <button className="secondary-action" disabled={importing || !sourcePath.trim()} onClick={importPath} type="button">
-            Import from path
-          </button>
-        </span>
-        <fieldset className="refmod-import-remote" aria-label="Download RefMods">
-          <div className="segmented-control compact-segment">
-            {[
-              ["hf", "Hugging Face"],
-              ["url", "URL"],
-            ].map(([kind, label]) => (
-              <button
-                className={remote.kind === kind ? "active" : ""}
-                disabled={importing}
-                key={kind}
-                onClick={() => setRemote((current) => ({ ...current, kind }))}
-                type="button"
-              >
-                {label}
-              </button>
-            ))}
-          </div>
-          {remote.kind === "hf" ? (
-            <span className="refmod-import-path">
-              <input
-                aria-label="Hugging Face repo"
-                onChange={(event) => setRemote((current) => ({ ...current, repo: event.target.value }))}
-                placeholder="owner/repo"
-                type="text"
-                value={remote.repo}
-              />
-              <input
-                aria-label="Repo revision"
-                onChange={(event) => setRemote((current) => ({ ...current, revision: event.target.value }))}
-                placeholder="main"
-                type="text"
-                value={remote.revision}
-              />
-              <textarea
-                aria-label="Repo RefMod files"
-                onChange={(event) => setRemote((current) => ({ ...current, files: event.target.value }))}
-                placeholder="path/to/name_refmod.safetensors (one per line)"
-                rows={2}
-                value={remote.files}
-              />
-            </span>
-          ) : (
-            <span className="refmod-import-path">
-              <input
-                aria-label="RefMod URL"
-                onChange={(event) => setRemote((current) => ({ ...current, url: event.target.value }))}
-                placeholder="https://…/name_refmod.safetensors"
-                type="text"
-                value={remote.url}
-              />
-            </span>
-          )}
-          {licenseGate ? (
-            <div aria-label="RefMod download license" className="refmod-import-license">
-              {licenseModel ? (
-                <p className="training-field-hint">
-                  These files supply {licenseModel.name ?? licenseModel.id}&rsquo;s weights.
-                </p>
-              ) : null}
-              <LicenseGateNotice
-                acknowledged={licenseAcknowledged}
-                credentialRequired={licenseModel?.gated === true}
-                host={licenseModel?.credentialHost}
-                licenseNotice={licenseModel?.licenseNotice}
-                licenseUrl={licenseModel?.licenseUrl}
-                onAcknowledgeChange={(checked) => setLicenseTick({ key: sourceKey, acknowledged: checked })}
-                onOpenSettings={() => app?.setActiveView?.("Settings")}
-                repoUrl={licenseModel?.gated ? (gatedRepoUrl(licenseModel) ?? licenseModel.licenseUrl ?? null) : null}
-              />
-            </div>
-          ) : null}
-          <button
-            className="secondary-action"
-            disabled={importing || (licenseGate && !licenseAcknowledged)}
-            onClick={importRemote}
-            type="button"
-          >
-            Download and import
-          </button>
-        </fieldset>
-        <p className="training-field-hint">
-          Portable RefMods (upstream ComfyUI-MiniMaxH3Mod or community .safetensors files, with an optional legacy
-          .json sidecar) are checked before anything is saved and copied in — the original file is never moved or
-          changed. Paths must be inside the RefMod data folder or a configured models folder. Downloads list the
-          repo's RefMod files explicitly; RefLoRA bundles are not RefMods.
-        </p>
-        {notice ? <p className="muted" role="status">{notice}</p> : null}
-        {problems.length ? (
-          <ul className="refmod-import-problems" aria-label="RefMod problems">
-            {problems.map((problem) => (
-              <li className="inline-warning" key={problem}>{problem}</li>
-            ))}
-          </ul>
-        ) : null}
-      </div>
+      {notice ? <p className="refmod-note" role="status">{notice}</p> : null}
+      {problems.length ? (
+        <ul className="refmod-import-problems" aria-label="RefMod problems">
+          {problems.map((problem) => (
+            <li className="inline-warning" key={problem}>{problem}</li>
+          ))}
+        </ul>
+      ) : null}
       <input accept=".safetensors,.json" aria-label="Relink RefMod file" hidden multiple onChange={relink} ref={relinkInput} type="file" />
 
       {status === "error" ? <p className="inline-warning">{error}</p> : null}
-      {status === "loading" ? <p className="muted">Loading saved RefMods…</p> : null}
-      {status === "ready" && !refMods.length ? <p className="muted">No RefMods yet.</p> : null}
+      {status === "loading" ? <p className="refmod-note">Loading saved RefMods…</p> : null}
+      {status === "ready" && !refMods.length ? (
+        <p className="models-empty">{emptyLabel}</p>
+      ) : null}
       {refMods.length ? (
         <ul className="refmod-catalog" aria-label="Saved RefMods">
           {refMods.map((refMod) => {
             const availability = refModAvailability(refMod);
             const working = busy.has(refMod.id);
             const inspection = inspected[refMod.id];
+            const name = refMod.name || refMod.id;
             return (
               <li key={refMod.id} className="refmod-catalog-item" data-install-state={refMod.installState}>
                 <div className="refmod-catalog-summary">
                   {renaming?.id === refMod.id ? (
                     <span className="refmod-rename">
                       <input
-                        aria-label={`New name for ${refMod.name || refMod.id}`}
+                        aria-label={`New name for ${name}`}
+                        autoFocus
                         onChange={(event) => setRenaming({ id: refMod.id, value: event.target.value })}
                         onKeyDown={(event) => {
                           if (event.key === "Enter") saveRename();
-                          if (event.key === "Escape") setRenaming(null);
+                          if (event.key === "Escape") {
+                            event.stopPropagation();
+                            setRenaming(null);
+                          }
                         }}
                         type="text"
                         value={renaming.value}
@@ -436,84 +194,62 @@ export function RefModLibrary({
                       </button>
                     </span>
                   ) : (
-                    <strong>{refMod.name || refMod.id}</strong>
+                    <span className="refmod-name">
+                      <strong>{name}</strong>
+                      {availability.usable ? null : <span className="refmod-badge warning">{availability.label}</span>}
+                      {refMod.origin === "import" ? <span className="refmod-badge">Imported</span> : null}
+                      {refMod.scope === "project" ? <span className="refmod-badge">This project</span> : null}
+                    </span>
                   )}
-                  {availability.usable ? null : <span className="refmod-badge warning">{availability.label}</span>}
-                  {refMod.origin === "import" ? <span className="refmod-badge">Imported</span> : null}
-                  {refMod.scope === "project" ? <span className="refmod-badge">This project</span> : null}
-                  <span className="muted">
-                    {" "}
-                    {[refMod.conceptType, describeRefModMode(refMod), refMod.kind, describeRefModResult(refMod)]
+                  {refMod.description ? <span className="refmod-description">{refMod.description}</span> : null}
+                  <span className="refmod-meta">
+                    {[refModConceptLabel(refMod), describeRefModMode(refMod), describeRefModResult(refMod)]
                       .filter(Boolean)
                       .join(" · ")}
                   </span>
-                  {refMod.description ? <p className="training-field-hint">{refMod.description}</p> : null}
-                  {refMod.promptHint ? (
-                    <p className="training-field-hint">
-                      Prompt hint: <code>{refMod.promptHint}</code>
-                    </p>
-                  ) : null}
-                  {availability.usable ? null : (
-                    <p className="inline-warning">
-                      {refMod.installState === "stale" ? "The saved file changed on disk." : "The saved file is missing."}{" "}
-                      {availability.message}
-                    </p>
-                  )}
+                  {availability.usable ? null : <span className="refmod-problem">{availability.message}</span>}
                 </div>
-                <div className="training-run-actions">
-                  <button className="secondary-action" onClick={() => toggleInspect(refMod)} type="button">
-                    {inspection ? "Hide details" : "Details"}
-                  </button>
-                  {onReuseRecipe ? (
-                    <button className="secondary-action" disabled={!refMod.recipe} onClick={() => onReuseRecipe(refMod)} type="button">
-                      Reuse recipe
-                    </button>
-                  ) : null}
-                  {onUse ? (
-                    <button className="primary-action" disabled={!availability.usable} onClick={() => onUse(refMod)} type="button">
-                      {useLabel}
-                    </button>
-                  ) : null}
-                  {onUseInImage ? (
-                    <button className="primary-action" disabled={!availability.usable} onClick={() => onUseInImage(refMod)} type="button">
-                      Use in Image Studio
-                    </button>
-                  ) : null}
-                  <button className="secondary-action" disabled={working || !availability.usable} onClick={() => exportFile(refMod)} type="button">
-                    Export
-                  </button>
-                  <button
-                    className="secondary-action"
-                    disabled={working || !availability.usable}
-                    onClick={() => exportFile(refMod, { stripProvenance: true })}
-                    type="button"
-                  >
-                    Export without provenance
-                  </button>
-                  <button
-                    className="secondary-action"
-                    disabled={working || !availability.usable}
-                    onClick={() => exportFile(refMod, { sidecar: true })}
-                    type="button"
-                  >
-                    Export .json sidecar
-                  </button>
-                  <button
-                    className="secondary-action"
-                    disabled={working}
-                    onClick={() => setRenaming({ id: refMod.id, value: refMod.name ?? "" })}
-                    type="button"
-                  >
-                    Rename
-                  </button>
-                  {availability.usable ? null : (
+                <div className="refmod-catalog-actions">
+                  {availability.usable ? (
+                    <>
+                      {onUse ? (
+                        <button className="secondary-action" onClick={() => onUse(refMod)} type="button">
+                          Use in Video Studio
+                        </button>
+                      ) : null}
+                      {onUseInImage ? (
+                        <button className="secondary-action" onClick={() => onUseInImage(refMod)} type="button">
+                          Use in Image Studio
+                        </button>
+                      ) : null}
+                    </>
+                  ) : (
                     <button className="secondary-action" disabled={working} onClick={() => startRelink(refMod)} type="button">
                       Relink…
                     </button>
                   )}
-                  <button className="secondary-action danger" disabled={working} onClick={() => remove(refMod)} type="button">
-                    {working ? "Working…" : "Delete"}
-                  </button>
+                  <OverflowMenu
+                    disabled={working}
+                    items={[
+                      { label: inspection ? "Hide details" : "Details", onSelect: () => toggleInspect(refMod) },
+                      onReuseRecipe && { label: "Reuse recipe", disabled: !refMod.recipe, onSelect: () => onReuseRecipe(refMod) },
+                      { label: "Rename", onSelect: () => setRenaming({ id: refMod.id, value: refMod.name ?? "" }) },
+                      { label: "Export", disabled: !availability.usable, onSelect: () => exportFile(refMod) },
+                      {
+                        label: "Export without provenance",
+                        disabled: !availability.usable,
+                        onSelect: () => exportFile(refMod, { stripProvenance: true }),
+                      },
+                      {
+                        label: "Export .json sidecar",
+                        disabled: !availability.usable,
+                        onSelect: () => exportFile(refMod, { sidecar: true }),
+                      },
+                      { label: "Delete", danger: true, onSelect: () => remove(refMod) },
+                    ]}
+                    label={working ? "Working…" : "More"}
+                    name={`More actions for ${name}`}
+                  />
                 </div>
                 {inspection ? <RefModInspector inspection={inspection} /> : null}
               </li>
@@ -537,7 +273,7 @@ function Field({ label, children }) {
 
 // Every field the stored file declares (GET /api/v1/ref-mods/:id/inspect).
 function RefModInspector({ inspection }) {
-  if (inspection.status === "loading") return <p className="muted">Reading metadata…</p>;
+  if (inspection.status === "loading") return <p className="refmod-note">Reading metadata…</p>;
   if (inspection.status === "error") return <p className="inline-warning">{inspection.error}</p>;
   const meta = inspection.data?.metadata;
   if (!meta) {

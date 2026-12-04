@@ -1,6 +1,7 @@
 // SW-6058 — the Video Studio RefMod picker's missing-file state: only an installed RefMod can be
 // added; a selected RefMod whose file was removed, moved or changed is badged with the server's
-// reason and offers Relink… or Remove; "Manage RefMods" opens the shared library.
+// reason and offers Relink… or Remove; "Manage RefMods" opens the library on the
+// Models page.
 
 import React, { act } from "react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
@@ -22,6 +23,7 @@ vi.mock("../api.js", async (importOriginal) => {
 });
 
 import { AppContext } from "../context/AppContext.js";
+import { openRefModList } from "../testUtils/refMods.js";
 import { useRefModCatalog } from "../hooks/useRefModCatalog.js";
 import { RefModPicker } from "./RefModPicker.jsx";
 
@@ -77,13 +79,13 @@ describe("Video Studio RefMod picker missing-file state (SW-6058)", () => {
       { id: "refmod_local", name: "Local", installState: "installed", scope: "project", projectId: "p1", tokenCount: 512 },
     ];
     await render([{ id: "refmod_local", strength: 1 }]);
-    const options = [...container.querySelectorAll('select[aria-label="Add a RefMod"] option')].map((o) => o.textContent);
-    expect(options).toEqual(["Add a saved RefMod…", "Global (1,024 tokens)"]);
+    const listed = async () =>
+      (await openRefModList(container)).map((row) => [row.querySelector("strong").textContent, row.querySelector("small").textContent]);
+    expect(await listed()).toEqual([["Global", "1,024 tokens"]]);
     const selected = container.querySelector(".refmod-selection");
     expect(selected.querySelector(".refmod-badge").textContent).toBe("This project");
     await render([]);
-    const listed = [...container.querySelectorAll('select[aria-label="Add a RefMod"] option')].map((o) => o.textContent);
-    expect(listed).toContain("Local · This project (512 tokens)");
+    expect(await listed()).toContainEqual(["Local", "This project · 512 tokens"]);
   });
 
   it("opens Training Studio's RefMod action from the empty-catalog link (SW-6062)", async () => {
@@ -91,6 +93,7 @@ describe("Video Studio RefMod picker missing-file state (SW-6058)", () => {
     const openRefModCreation = vi.fn();
     const setActiveView = vi.fn();
     await render([], { openRefModCreation, setActiveView });
+    await openRefModList(container);
     await click([...container.querySelectorAll("button")].find((b) => b.textContent.includes("Create one")));
     expect(openRefModCreation).toHaveBeenCalledTimes(1);
     expect(setActiveView).not.toHaveBeenCalled();
@@ -101,15 +104,14 @@ describe("Video Studio RefMod picker missing-file state (SW-6058)", () => {
       { id: "refmod_moved", strength: 1 },
       { id: "refmod_edited", strength: 0.5 },
     ]);
-    const options = [...container.querySelectorAll('select[aria-label="Add a RefMod"] option')].map((o) => o.value);
-    expect(options).toEqual(["", "refmod_ok"]);
+    expect((await openRefModList(container)).map((row) => row.querySelector("strong").textContent)).toEqual(["Ok"]);
     const [moved, edited] = [...container.querySelectorAll(".refmod-selection")];
     expect(moved.textContent).toContain("Missing file");
     expect(moved.textContent).toContain("removed or moved");
     expect(edited.textContent).toContain("Changed on disk");
     expect(edited.textContent).toContain("changed on disk since it was saved");
     const button = (item, text) => [...item.querySelectorAll("button")].find((b) => b.textContent === text);
-    await click(button(moved, "Remove"));
+    await click(moved.querySelector('[aria-label="Remove Moved"]'));
     expect(onChange).toHaveBeenCalledWith([{ id: "refmod_edited", strength: 0.5 }]);
 
     await click(button(edited, "Relink…"));
@@ -125,16 +127,15 @@ describe("Video Studio RefMod picker missing-file state (SW-6058)", () => {
     expect(apiCalls.filter((call) => call.path === "/api/v1/ref-mods").length).toBeGreaterThan(1);
   });
 
-  it("opens the shared library to import, export, rename or delete, and adds a RefMod from it", async () => {
-    await render([]);
-    await click([...container.querySelectorAll("button")].find((b) => b.textContent === "Manage RefMods"));
-    const library = container.querySelector('[aria-label="Saved RefMods"]');
-    expect(library).toBeTruthy();
+  it("sends Manage RefMods to the Models page, and imports from the Add list", async () => {
+    const openRefModLibrary = vi.fn();
+    await render([], { openRefModLibrary });
+    const button = (text) => [...container.querySelectorAll("button")].find((b) => b.textContent === text);
+    await click(button("Manage RefMods"));
+    expect(openRefModLibrary).toHaveBeenCalledTimes(1);
+    expect(button("Import RefMods")).toBeUndefined();
+    await openRefModList(container);
+    await click(button("Import RefMods"));
     expect(container.querySelector('input[aria-label="Import RefMod files"]')).toBeTruthy();
-    const [ok, moved] = [...library.querySelectorAll(".refmod-catalog-item")];
-    const add = (item) => [...item.querySelectorAll("button")].find((b) => b.textContent === "Add to render");
-    expect(add(moved).disabled).toBe(true);
-    await click(add(ok));
-    expect(onChange).toHaveBeenCalledWith([{ id: "refmod_ok", strength: 1 }]);
   });
 });

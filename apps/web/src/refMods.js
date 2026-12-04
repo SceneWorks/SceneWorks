@@ -297,9 +297,20 @@ export function loadDraftError(load, bounds = REFMOD_DEFAULT_BOUNDS) {
   return "";
 }
 
+// A dataset's chosen images; without a choice the API uses every one.
+const chosenItems = ({ itemIds }) => (itemIds ? { itemIds } : {});
+
+// Whether a saved RefMod matches what was typed into a search box.
+export function refModMatches(refMod, query) {
+  return [refMod.name, refMod.id, refMod.description, refModConceptLabel(refMod)]
+    .join(" ")
+    .toLowerCase()
+    .includes(query.trim().toLowerCase());
+}
+
 // One ordered input as the API takes it.
 export function inputForApi(input) {
-  if (input.kind === "dataset") return { kind: "dataset", datasetId: input.datasetId };
+  if (input.kind === "dataset") return { kind: "dataset", datasetId: input.datasetId, ...chosenItems(input) };
   if (input.kind === "folder") return { kind: "folder", path: input.path };
   return { kind: "asset", assetId: input.assetId };
 }
@@ -403,8 +414,8 @@ export const REFMOD_BATCH_MAX_ITEMS = 64;
 // A per-source mask cannot apply across datasets, so it is never sent.
 export function batchBody({ items, mask, load, draft, scope }) {
   const body = {
-    items: (items ?? []).map(({ datasetId, name }) => {
-      const item = { datasetId };
+    items: (items ?? []).map(({ datasetId, itemIds, name }) => {
+      const item = { datasetId, ...chosenItems({ itemIds }) };
       if (name?.trim()) item.name = name.trim();
       return item;
     }),
@@ -420,7 +431,7 @@ export function batchBody({ items, mask, load, draft, scope }) {
 // The batch preview request: names, description and tags cannot change a plan.
 export function batchPreviewBody({ items, mask, load, draft }) {
   return batchBody({
-    items: (items ?? []).map(({ datasetId }) => ({ datasetId })),
+    items: (items ?? []).map(({ datasetId, itemIds }) => ({ datasetId, itemIds })),
     mask,
     load,
     draft: { ...draft, description: "", tags: "" },
@@ -544,6 +555,12 @@ export function refModAvailability(refMod) {
 
 export function isRefModUsable(refMod) {
   return refModAvailability(refMod).usable;
+}
+
+// The concept's menu name ("Pose / motion"), or whatever an imported file says.
+export function refModConceptLabel(refMod) {
+  const id = refMod?.conceptType;
+  return REFMOD_CONCEPT_TYPES.find((concept) => concept.id === id)?.label ?? id ?? "";
 }
 
 // `mode`, with the legacy spelling the file was written with (`pooled` → training).

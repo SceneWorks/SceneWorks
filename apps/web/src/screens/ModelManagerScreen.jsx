@@ -3,6 +3,11 @@ import { cachedModelCatalog } from "../portableModelFacts.js";
 import { ModelCard } from "./modelManager/ModelCard.jsx";
 import { LoraRow } from "./modelManager/LoraRow.jsx";
 import { LoraImportPanel } from "./modelManager/LoraImportPanel.jsx";
+import { RefModImport } from "../components/RefModImport.jsx";
+import { RefModLibrary } from "../components/RefModLibrary.jsx";
+import { useRefModCatalog } from "../hooks/useRefModCatalog.js";
+import { useStudioLaunchOnce } from "../hooks/useStudioLaunchOnce.js";
+import { completedRefModJobsKey, refModMatches } from "../refMods.js";
 import React, { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { installJobStatusLabel } from "../yue2Policy.js";
 import { WorkerProgressCard } from "../components/WorkerProgressCard.jsx";
@@ -601,6 +606,10 @@ export function ModelManagerScreen() {
     createModelImportJob,
     presets: recipePresets = [],
     macCapabilities = DEFAULT_CAPABILITIES,
+    studioLaunch,
+    sendRefModToVideo,
+    sendRefModToImage,
+    openRefModCreation,
   } = useAppContext();
   const staleCatalog = modelCatalogStatus === "error" ? cachedModelCatalog() : null;
   const staleCatalogAgeMinutes = Number.isFinite(staleCatalog?.savedAt)
@@ -681,12 +690,23 @@ export function ModelManagerScreen() {
   // action outcome cannot clobber a standing explanation, and vice versa.
   // Tabbed interface (epic 10309): the active tab, the tab to restore when a search
   // clears, and the persistent search query. Every model now renders as an always-open
-  // card, so the old per-row expand state is gone. Tabs: image | video | utility | lora,
+  // card, so the old per-row expand state is gone. Tabs: image | video | utility | lora | refmod,
   // plus a transient "search" tab that only exists while `search` is non-empty.
   const [activeTab, setActiveTab] = useState("image");
   const [checkpointRepairRequest, setCheckpointRepairRequest] = useState(null);
   const [prevTab, setPrevTab] = useState("image");
   const [search, setSearch] = useState("");
+  // "Manage RefMods" in a studio opens this page on its RefMods tab.
+  useStudioLaunchOnce(
+    studioLaunch,
+    (launch) => launch.view === "Models" && Boolean(launch.tab),
+    (launch) => {
+      setSearch("");
+      setActiveTab(launch.tab);
+    },
+  );
+  const projectId = activeProject?.id ?? "";
+  const refModCatalog = useRefModCatalog({ token, refreshKey: completedRefModJobsKey(jobs), projectId });
   // Typing into search auto-switches to the transient Search Results tab (remembering the
   // tab we came from); clearing it restores that tab. Clicking a tab just sets it.
   const handleSearchChange = (event) => {
@@ -1416,7 +1436,15 @@ export function ModelManagerScreen() {
       ),
     [hasSearch, query, visibleLoras],
   );
-  const searchTotalCount = searchModelMatches.length + searchLoraMatches.length;
+  // A RefMod has no family of its own: it belongs to the families of the models that take RefMods.
+  const visibleRefMods =
+    familyFilter === "all" ||
+    models.some((model) => model.limits?.maxRefMods && modelLoraFamilies(model).includes(familyFilter))
+      ? refModCatalog.refMods
+      : [];
+  const searchRefModMatches = visibleRefMods.filter((refMod) => refModMatches(refMod, query));
+  const refModImportJobs = jobs.filter((job) => job.type === "ref_mod_import" && job.status !== "completed");
+  const searchTotalCount = searchModelMatches.length + searchLoraMatches.length + searchRefModMatches.length;
 
   // Tab definitions — counts are TOTALS per type (not the filtered view). The transient Search
   // Results tab is appended only while a search is active; its badge is the live match count.
@@ -1424,16 +1452,18 @@ export function ModelManagerScreen() {
     const definitions = [
       ...MODEL_TAB_TYPES.map(([type, label]) => [type, label, modelTypeCounts[type]]),
       ["lora", "LoRAs", loras.length],
+      ["refmod", "RefMods", refModCatalog.refMods.length],
     ];
     if (hasSearch) {
       definitions.push(["search", "⌕ Search Results", searchTotalCount]);
     }
     return definitions;
-  }, [hasSearch, loras.length, modelTypeCounts, searchTotalCount]);
+  }, [hasSearch, loras.length, modelTypeCounts, refModCatalog.refMods.length, searchTotalCount]);
 
   const isSearchTab = effectiveTab === "search";
   const isLoraTab = effectiveTab === "lora";
-  const isModelTab = !isSearchTab && !isLoraTab;
+  const isRefModTab = effectiveTab === "refmod";
+  const isModelTab = !isSearchTab && !isLoraTab && !isRefModTab;
 
   // A model type panel: an accent Recommended band (when any recommended match) over an
   // "All {type} models" grid of the rest. Both filtered by the active search + family.
@@ -1509,13 +1539,29 @@ export function ModelManagerScreen() {
     );
   }
 
-  // The transient Search Results tab: cross-type model matches grouped by type, then a LoRA
-  // section using the shared row. Only non-empty groups render.
+  function renderRefMods(refMods, emptyLabel) {
+    return (
+      <RefModLibrary
+        emptyLabel={emptyLabel}
+        error={refModCatalog.error}
+        onReuseRecipe={openRefModCreation}
+        onUse={sendRefModToVideo}
+        onUseInImage={sendRefModToImage}
+        refMods={refMods}
+        reload={refModCatalog.reload}
+        status={refModCatalog.status}
+        token={token}
+      />
+    );
+  }
+
+  // The transient Search Results tab: cross-type model matches grouped by type, then the LoRAs and
+  // RefMods that match, in their own rows. Only non-empty groups render.
   function renderSearchTabPanel() {
     const groups = MODEL_TAB_TYPES
       .map(([type, label]) => ({ label, items: modelGroupsByType[type].activeModels }))
       .filter((group) => group.items.length > 0);
-    const isEmpty = groups.length === 0 && searchLoraMatches.length === 0;
+    const isEmpty = searchTotalCount === 0;
     return (
       <div className="models-tab-panel">
         {groups.map((group) => (
@@ -1536,7 +1582,16 @@ export function ModelManagerScreen() {
             <div className="lora-list">{searchLoraMatches.map((lora) => renderLoraRow(lora))}</div>
           </div>
         ) : null}
-        {isEmpty ? <div className="models-empty">No models or LoRAs match &ldquo;{search}&rdquo;.</div> : null}
+        {searchRefModMatches.length ? (
+          <div className="models-section">
+            <div className="models-section-heading">
+              <h3>RefMods</h3>
+              <span>{searchRefModMatches.length}</span>
+            </div>
+            {renderRefMods(searchRefModMatches)}
+          </div>
+        ) : null}
+        {isEmpty ? <div className="models-empty">No models, LoRAs or RefMods match &ldquo;{search}&rdquo;.</div> : null}
       </div>
     );
   }
@@ -1689,6 +1744,44 @@ export function ModelManagerScreen() {
               <div className="models-empty">No user LoRAs match {familyFilter}.</div>
             ) : (
               <div className="models-empty">No user LoRAs yet — import one above.</div>
+            )}
+          </div>
+        </div>
+      ) : null}
+
+      {isRefModTab ? (
+        <div className="models-tab-panel">
+          <div className="models-accent-band">
+            <div className="models-accent-band-head">
+              <span className="models-accent-dot" aria-hidden="true" />
+              <p className="eyebrow">Import RefMods</p>
+              <span className="models-accent-band-caption">Add MiniMax-H3 RefMods from files, a folder, Hugging Face or a URL</span>
+            </div>
+            <RefModImport alwaysOpen projectId={projectId} reload={refModCatalog.reload} token={token} />
+          </div>
+          {refModImportJobs.length ? (
+            <div className="lora-import-progress">
+              <strong>RefMod imports in progress</strong>
+              <div className="local-job-stack">
+                {refModImportJobs.map((job) => (
+                  <WorkerProgressCard job={job} key={job.id} onCancel={onCancelJob} onOpenQueue={stable.onOpenQueue} />
+                ))}
+              </div>
+            </div>
+          ) : null}
+          <div className="models-section">
+            <div className="models-section-heading">
+              <h3>Saved RefMods</h3>
+              <span>{visibleRefMods.length}</span>
+              {openRefModCreation ? (
+                <button className="refmod-text-button" onClick={() => openRefModCreation()} type="button">
+                  Create one in Training Studio
+                </button>
+              ) : null}
+            </div>
+            {renderRefMods(
+              visibleRefMods,
+              refModCatalog.refMods.length ? `No RefMods match ${familyFilter}.` : "No RefMods yet — import one above, or create one in Training Studio.",
             )}
           </div>
         </div>

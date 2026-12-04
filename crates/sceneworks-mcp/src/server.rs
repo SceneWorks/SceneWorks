@@ -339,7 +339,7 @@ pub struct CreateRefModArgs {
     #[schemars(description = "Project id (from list_projects) that owns the sources.")]
     pub project_id: String,
     #[schemars(
-        description = "Ordered sources (1 to 256); order is the RefMod's latent frame order. Each is {\"kind\":\"asset\",\"assetId\"} (a still, video or GIF from the project library), {\"kind\":\"dataset\",\"datasetId\"} (every item of a training dataset, in dataset order) or {\"kind\":\"folder\",\"path\"} (a project folder under assets/ or training/datasets/, expanded like upstream's folder loader: images by name, then videos, up to load.maxItems)."
+        description = "Ordered sources (1 to 256); order is the RefMod's latent frame order. Each is {\"kind\":\"asset\",\"assetId\"} (a still, video or GIF from the project library), {\"kind\":\"dataset\",\"datasetId\",\"itemIds\"?} (the items of a training dataset, in dataset order: every one, or only those in itemIds) or {\"kind\":\"folder\",\"path\"} (a project folder under assets/ or training/datasets/, expanded like upstream's folder loader: images by name, then videos, up to load.maxItems)."
     )]
     pub inputs: Vec<Value>,
     #[schemars(
@@ -370,6 +370,10 @@ pub struct RefModBatchItemArg {
         description = "Training dataset id (from the project's training datasets); each dataset makes one RefMod."
     )]
     pub dataset_id: String,
+    #[schemars(
+        description = "Ids of the dataset items to use, in dataset order; every item when omitted."
+    )]
+    pub item_ids: Option<Vec<String>>,
     #[schemars(description = "RefMod name for this dataset; the dataset's name when omitted.")]
     pub name: Option<String>,
 }
@@ -381,7 +385,7 @@ pub struct CreateRefModBatchArgs {
     #[schemars(description = "Project id (from list_projects) that owns the datasets.")]
     pub project_id: String,
     #[schemars(
-        description = "Datasets to turn into RefMods (1 to 64, each at most once): [{datasetId, name?}]."
+        description = "Datasets to turn into RefMods (1 to 64, each at most once): [{datasetId, itemIds?, name?}]."
     )]
     pub items: Vec<RefModBatchItemArg>,
     #[schemars(
@@ -3650,6 +3654,9 @@ pub(crate) fn ref_mod_batch_request_body(args: &CreateRefModBatchArgs) -> Result
                 .iter()
                 .map(|item| {
                     let mut entry = json!({"datasetId": item.dataset_id});
+                    if let Some(item_ids) = &item.item_ids {
+                        entry["itemIds"] = json!(item_ids);
+                    }
                     if let Some(name) = item.name.as_deref().filter(|name| !name.trim().is_empty())
                     {
                         entry["name"] = json!(name);
