@@ -233,7 +233,8 @@ pub fn find_refmod_entry<'a>(entries: &'a [Value], id: &str) -> Option<&'a Value
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum RefModCatalogRefusal {
     /// No catalog entry has this id (deleted, or never created).
-    NotCatalogued { id: String },
+    /// `label` is the name the request recorded ([`refmod_entry_label`]): no entry is left to ask.
+    NotCatalogued { label: String },
     /// The entry's file is gone or unreachable.
     Missing { id: String, message: String },
     /// The file changed since it was saved.
@@ -260,9 +261,9 @@ impl RefModCatalogRefusal {
 impl fmt::Display for RefModCatalogRefusal {
     fn fmt(&self, formatter: &mut fmt::Formatter<'_>) -> fmt::Result {
         match self {
-            Self::NotCatalogued { id } => write!(
+            Self::NotCatalogued { label } => write!(
                 formatter,
-                "RefMod '{id}' was not found. Choose a saved RefMod (GET /api/v1/ref-mods), or \
+                "RefMod {label} was not found. Choose a saved RefMod (GET /api/v1/ref-mods), or \
                  create or import one in Training Studio → RefMod."
             ),
             Self::Missing { message, .. }

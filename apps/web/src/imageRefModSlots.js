@@ -6,7 +6,7 @@
 // this mirrors the rule so Image Studio can show the count and explain a selection that won't fit.
 
 import { maxReferencesForModel } from "./imageReferenceLimits.js";
-import { refModAvailability } from "./refMods.js";
+import { refModAvailability, refModChangedSincePin, refModDisplayName } from "./refMods.js";
 
 // Latent frames of a catalog entry, or null when the entry does not record them.
 export function refModFrameCount(refMod) {
@@ -38,7 +38,7 @@ export function imageRefModSlots({ model, selections, refMods, nativeCount }) {
     if (!slots) continue;
     if (!error && total + slots > cap) {
       error =
-        `${refMod?.name || selection.id} needs ${slotLabel(slots)}, but ${total} of ${cap} are already taken. ` +
+        `${refModDisplayName(refMod, selection)} needs ${slotLabel(slots)}, but ${total} of ${cap} are already taken. ` +
         "Remove reference images or RefMods, or use a RefMod with fewer frames.";
     }
     total += slots;
@@ -53,11 +53,15 @@ export function imageRefModError({ model, selections, refMods, status, maxRefMod
   }
   if (status === "ready") {
     const catalog = new Map(refMods.map((refMod) => [refMod.id, refMod]));
-    for (const { id } of selections) {
-      const refMod = catalog.get(id);
-      if (!refMod) return `RefMod ${id} is no longer saved. Remove it to generate.`;
+    for (const selection of selections) {
+      const refMod = catalog.get(selection.id);
+      const name = refModDisplayName(refMod, selection);
+      if (!refMod) return `RefMod ${name} is no longer saved. Remove it to generate.`;
       const availability = refModAvailability(refMod);
-      if (!availability.usable) return `RefMod ${refMod.name || id}: ${availability.message}`;
+      if (!availability.usable) return `RefMod ${name}: ${availability.message}`;
+      if (refModChangedSincePin(refMod, selection)) {
+        return `RefMod ${name} has changed since this image was made. Use its current file or remove it to generate.`;
+      }
     }
   }
   return slots.error ? `RefMod ${slots.error}` : null;

@@ -31,14 +31,14 @@ pub fn payload_ref_mod_composition(payload: &JsonObject) -> Option<JsonObject> {
 }
 
 /// The actionable refusal for a `refModIds` value the typed parse cannot read whole: not a list,
-/// or an entry that is not a `{ id, strength?, options?, artifactSha256? }` object. `None` when it
+/// or an entry that is not a `{ id, strength?, options?, artifactSha256?, name? }` object. `None` when it
 /// is absent, `null` or every entry parses (the selection rules themselves — unique ids, strength
 /// range — are [`ref_mod_selections_error`]'s).
 pub fn ref_mod_ids_payload_error(payload: &JsonObject) -> Option<String> {
     let value = payload.get("refModIds").filter(|value| !value.is_null())?;
     let Some(entries) = value.as_array() else {
         return Some(
-            "refModIds must be a list of { id, strength?, options?, artifactSha256? } RefMod \
+            "refModIds must be a list of { id, strength?, options?, artifactSha256?, name? } RefMod \
              selections"
                 .to_owned(),
         );

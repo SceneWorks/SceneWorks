@@ -2,7 +2,7 @@ import React, { act } from "react";
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
 import { mountRoot, unmountRoot } from "../testUtils/dom.js";
 
-const api = vi.hoisted(() => ({ fetch: vi.fn(async () => [{ id: "refmod_ada", name: "Ada" }]) }));
+const api = vi.hoisted(() => ({ fetch: vi.fn(async () => [{ id: "refmod_ada", name: "Ada", artifactSha256: "a".repeat(64) }]) }));
 vi.mock("../api.js", async (importOriginal) => ({ ...(await importOriginal()), apiFetch: api.fetch }));
 
 import { AppContext } from "../context/AppContext.js";
@@ -38,7 +38,17 @@ async function show(type, normalizedSettings) {
 it.each(["image", "video"])("names the RefMods an %s was rendered with, and their strengths", async (type) => {
   const refModIds = [{ id: "refmod_ada", strength: 0.5 }, { id: "refmod_deleted" }, { id: "refmod_zero", strength: 0 }];
   expect(await show(type, { refModIds })).toBe(
-    "RefMods: Ada (strength 0.50), refmod_deleted (strength 1.00), refmod_zero (off, strength 0)",
+    "RefMods: Ada (strength 0.50), refmod_deleted (strength 1.00, no longer saved), refmod_zero (off, strength 0, no longer saved)",
+  );
+});
+
+it("names a deleted RefMod by its recorded name and says when a file changed (SW-7369)", async () => {
+  const refModIds = [
+    { id: "refmod_ada", name: "Old name", artifactSha256: "b".repeat(64) },
+    { id: "refmod_deleted", name: "Blue coat", artifactSha256: "c".repeat(64) },
+  ];
+  expect(await show("image", { refModIds })).toBe(
+    "RefMods: Ada (strength 1.00, changed since), Blue coat (strength 1.00, no longer saved)",
   );
 });
 

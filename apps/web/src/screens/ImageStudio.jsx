@@ -54,6 +54,7 @@ import { OrderedReferenceList } from "../components/OrderedReferenceList.jsx";
 
 import { orderedLayoutAssetIds, reconcileLayoutReferences, moveLayoutReference, bindLayoutReferenceIds } from "../flux3Layout.js";
 import { maxReferencesForModel, referencePromptToken } from "../imageReferenceLimits.js";
+import { normalizeRefModComposition } from "../refModComposition.js";
 import { normalizeRefModSelections } from "../videoModelLimits.js";
 import { usePromptTokenInsertion } from "../hooks/usePromptTokenInsertion.js";
 import { pidDecodeHeadsUp } from "../pidDecodeNotice.js";
@@ -833,7 +834,7 @@ export function ImageStudio() {
     if (launchRequest?.view !== "Image") {
       return;
     }
-    if (launchRequest.recipe || launchRequest.promptBatch) {
+    if (launchRequest.recipe || launchRequest.promptBatch || launchRequest.refModId) {
       return;
     }
     const freshLaunch = nonRecipeLaunchIdRef.current !== launchRequest.id;
@@ -2151,12 +2152,20 @@ export function ImageStudio() {
   const qwenRewriteReferenceIds = imageRewriteReferenceIds(jobReferences, mode);
   // SW-7367: saved RefMods share MiniMax-H3-Image's reference slots with the same emitted references.
   const refModState = useImageRefMods({
-    saved: saved.refModIds,
+    saved,
     model: selectedModel,
     nativeCount: new Set(qwenRewriteReferenceIds).size,
     token,
     jobs,
     projectId: activeProject?.id ?? "",
+    launch: launchRequest,
+    installedModels: macImageModels,
+    models,
+    modelServesMode: imageModelServesMode,
+    mode,
+    setModel,
+    setMode,
+    setSettingsTab,
   });
   const refModError = refModState.error;
   const qwenRewriteModel = useMemo(() => {
@@ -2579,6 +2588,7 @@ export function ImageStudio() {
     loraWeights,
     // SW-7367: kept in the draft whichever model is selected; sent only to one that takes RefMods.
     refModIds: normalizeRefModSelections(refModState.selections),
+    refModComposition: normalizeRefModComposition(refModState.composition),
     // Krea 2 multi-phase denoise (sc-13885): persist the editor toggle, phase list, and disclosure
     // state alongside the rest of the studio snapshot (LoRA refs are by stable id, so they survive
     // reload regardless of the selected-LoRA list's async hydration).
@@ -2818,6 +2828,7 @@ export function ImageStudio() {
       imageReferenceDetails: imageReference.details,
       loras: buildLorasPayload(),
       refModIds: refModState.outgoing,
+      refModComposition: refModState.outgoingComposition,
       upscaleEnabled,
       upscaleFactor,
       upscaleEngine,
@@ -3319,7 +3330,7 @@ export function ImageStudio() {
       ready={modelReady}
       initializing={modelCatalogStatus === "idle" || modelCatalogStatus === "loading"}
       title="Image Studio needs an image model"
-      description="Download a recommended image model to start generating."
+      description={refModState.notice ?? "Download a recommended image model to start generating."}
       offers={modelOffers}
       downloadJobs={modelDownloadJobs}
       onDownload={createModelDownloadJob}
@@ -3328,6 +3339,13 @@ export function ImageStudio() {
       onCancelJob={onCancelJob}
     >
     <section className="page-frame image-studio">
+      {refModState.notice ? (
+        <p className="inline-warning" role="status">
+          {refModState.notice}{" "}
+          <button className="secondary-action" onClick={() => setActiveView("Models")} type="button">Open Models</button>{" "}
+          <button className="secondary-action" onClick={refModState.dismissNotice} type="button">Dismiss</button>
+        </p>
+      ) : null}
       <form className="studio-shell" onSubmit={submit}>
         <WorkPanel className="studio-work-panel image-compose-panel">
           <ImagePromptComposer

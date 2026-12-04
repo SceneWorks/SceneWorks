@@ -306,7 +306,7 @@ describe("RefMod composition in the Video Studio (SW-6059)", () => {
     expect(byLabel("Scramble seed").value).toBe("9");
     expect(byLabel("Master retention").value).toBe("0.15");
     // Bo's file changed since the recipe ran (the catalog's sha differs): say so, offer the fix.
-    const bo = panel().querySelector('[aria-label="Composition for Bo"]');
+    const bo = [...container.querySelectorAll(".refmod-selection")].find((row) => row.textContent.includes("Bo"));
     expect(bo.textContent).toContain("re-created since this request was made");
     await click(generate());
     const request = context.createVideoJob.mock.calls.at(-1)[0];
@@ -398,7 +398,7 @@ describe("RefMod composition in the Video Studio (SW-6059)", () => {
         mode: "text_to_video",
         model: MINIMAX.id,
         prompt: "A fox",
-        refModIds: [{ id: "refmod_ada", strength: 0.5, artifactSha256: SHA, options: { copies: 2 } }],
+        refModIds: [{ id: "refmod_ada", strength: 0.5, artifactSha256: SHA, name: "Ada then", latentSha256: "ab".repeat(32), options: { copies: 2 } }],
         refModComposition: { retention: 0.7, axes: [{ id: "mood", value: -0.5 }] },
       }),
     );
@@ -459,7 +459,7 @@ describe("RefMod composition presets in Reference → Video (SW-6059)", () => {
       rawAdapterSettings: { minimaxH3Tier: "q4", referenceImageResizeMode: "max", referenceImageShortEdge: 1536 },
       normalizedSettings: {
         referenceAssetIds: ["img_project_only"],
-        refModIds: [{ id: "refmod_ada", strength: 0.7, artifactSha256: SHA, options: { copies: 3 } }],
+        refModIds: [{ id: "refmod_ada", strength: 0.7, artifactSha256: SHA, name: "Ada then", latentSha256: "ab".repeat(32), options: { copies: 3 } }],
         refModComposition: { retention: 0.4, scrambleSeed: 9 },
       },
     };

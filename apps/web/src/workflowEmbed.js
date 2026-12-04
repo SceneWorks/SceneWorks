@@ -241,6 +241,7 @@ export const WORKFLOW_FIELDS_IN_FILE = Object.freeze([
   ["advanced.motionAnchorFrames", L_SETTINGS],
   ["advanced.trimOverlap", L_SETTINGS],
   ["refMods[].artifactSha256", L_REF_MODS],
+  ["refMods[].latentSha256", L_REF_MODS],
   ["refMods[].strength", L_REF_MODS],
   ["refMods[].options", L_REF_MODS],
   ["refModComposition", L_REF_MODS],

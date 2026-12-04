@@ -287,11 +287,8 @@ async fn ensure_ref_mods_installed(
             pin.as_deref()
                 .filter(|pinned| !pinned.eq_ignore_ascii_case(&actual))
                 .map(|pinned| {
-                    ApiError::bad_request(format!(
-                        "RefMod '{id}' changed since this request was saved (it named artifact \
-                         {pinned}; the RefMod's file is now {actual}). Remove artifactSha256 to \
-                         render with the current file, or restore the original RefMod."
-                    ))
+                    let label = sceneworks_core::refmod::refmod_entry_label(entry, id);
+                    crate::refmods::ref_mod_pin_refusal(&label, pinned, &actual)
                 })
         })
     })

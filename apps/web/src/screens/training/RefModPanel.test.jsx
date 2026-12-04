@@ -123,6 +123,7 @@ function baseContext(overrides = {}) {
     jobAction: vi.fn(),
     createRefModJob: vi.fn(async () => ({ id: "job_1", payload: { refModId: "refmod_new" } })),
     sendRefModToVideo: vi.fn(),
+    sendRefModToImage: vi.fn(),
     setPreviewAsset: vi.fn(),
     trainingDatasets: [{ id: "ds_1", name: "Ada set" }],
     trainingDatasetsProjectId: "project_1",
@@ -445,6 +446,9 @@ describe("Training Studio RefMod panel (SW-6056, SW-6057)", () => {
     expect(action(items[1], "Reuse recipe").disabled).toBe(true);
     await click(action(items[0], "Use in Video Studio"));
     expect(context.sendRefModToVideo).toHaveBeenCalledWith(SAVED[0]);
+    expect(action(items[1], "Use in Image Studio").disabled).toBe(true);
+    await click(action(items[0], "Use in Image Studio"));
+    expect(context.sendRefModToImage).toHaveBeenCalledWith(SAVED[0]);
     await click(action(items[0], "Reuse recipe"));
     expect(labelled("Short edge").value).toBe("768");
 

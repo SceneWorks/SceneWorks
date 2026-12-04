@@ -19,10 +19,10 @@ async function readAllItems(jobId, token, signal) {
 }
 
 // SW-6061: one RefMod batch's items — each dataset's state, progress, error and, once created, the
-// RefMod itself (Use in Video Studio). The rows are the job's per-item results, re-read whenever the
+// RefMod itself (Use in Video Studio / Image Studio). The rows are the job's per-item results, re-read whenever the
 // job moves; a new created item refreshes the RefMod catalog (`onCreated`), since each item is
 // catalogued the moment it finishes.
-export function RefModBatchItems({ job, token, refMods = [], onUse, onCreated }) {
+export function RefModBatchItems({ job, token, refMods = [], onUse, onUseInImage, onCreated }) {
   const [items, setItems] = useState([]);
   const [error, setError] = useState("");
   const created = useRef(0);
@@ -80,9 +80,16 @@ export function RefModBatchItems({ job, token, refMods = [], onUse, onCreated })
               {item.error ? <p className="inline-warning">{item.error}</p> : null}
               {item.status === "succeeded" ? (
                 refMod && onUse ? (
-                  <button className="secondary-action" onClick={() => onUse(refMod)} type="button">
-                    Use {item.name} in Video Studio
-                  </button>
+                  <>
+                    <button className="secondary-action" onClick={() => onUse(refMod)} type="button">
+                      Use {item.name} in Video Studio
+                    </button>{" "}
+                    {onUseInImage ? (
+                      <button className="secondary-action" onClick={() => onUseInImage(refMod)} type="button">
+                        Use {item.name} in Image Studio
+                      </button>
+                    ) : null}
+                  </>
                 ) : (
                   <span className="muted"> {item.refModId}</span>
                 )

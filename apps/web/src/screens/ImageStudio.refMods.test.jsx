@@ -267,4 +267,148 @@ describe("RefMods in Image Studio (SW-7367)", () => {
     expect(path).toBe("/api/v1/image/jobs");
     expect(JSON.parse(options.body)).toMatchObject({ refModIds, refModComposition });
   });
+
+  // ---- SW-7369: handoff from Training Studio, drafts, replay -------------------------------------
+  const SHA = "a".repeat(64);
+  const launchRefMod = (refModId, refModName, id = "launch_1") => ({ id, view: "Image", refModId, refModName });
+  const launchRecipe = (normalizedSettings, id = "replay_1") => ({
+    id, view: "Image",
+    recipe: { model: H3_IMAGE.id, mode: "text_to_image", prompt: "A cellist", normalizedSettings, rawAdapterSettings: {} },
+  });
+  const savedDraft = async () => {
+    await act(async () => new Promise((done) => setTimeout(done, 600)));
+    return JSON.parse(window.localStorage.getItem(DRAFT));
+  };
+  const sent = async (context) => {
+    await click(generateButton());
+    return context.createImageJob.mock.calls.at(-1)[0];
+  };
+
+  it("takes a RefMod from Training Studio: selects a model that uses it and opens the RefMods tab", async () => {
+    draft({ mode: "character_image", model: OTHER.id, prompt: "A cellist" });
+    const context = baseContext({ studioLaunch: launchRefMod("refmod_ada", "Ada") });
+    await render(context);
+    await act(() => vi.dynamicImportSettled());
+    expect(settingsTab("RefMods").textContent).toContain("1 selected");
+    expect(row("Ada")).toBeDefined();
+    const request = await sent(context);
+    // H3-Image has no character mode, so the launch lands in the mode a RefMod alone can render.
+    expect(request).toMatchObject({
+      model: H3_IMAGE.id, mode: "text_to_image", prompt: "A cellist", refModIds: [{ id: "refmod_ada", strength: 1 }],
+    });
+  });
+
+  it("keeps the draft's other settings, and leaves a RefMod it already holds as it was", async () => {
+    const held = { id: "refmod_ada", strength: 0.4, options: { copies: 2 }, artifactSha256: SHA };
+    draft({ mode: "edit_image", model: H3_IMAGE.id, prompt: "On a stage", referenceAssetIds: ["asset_0"], refModIds: [held] });
+    const context = baseContext({ studioLaunch: launchRefMod("refmod_ada", "Ada") });
+    await render(context);
+    expect(await sent(context)).toMatchObject({ mode: "edit_image", referenceAssetIds: ["asset_0"], refModIds: [held] });
+  });
+
+  it("adds a RefMod that does not fit and names it instead of dropping it", async () => {
+    draft({
+      mode: "edit_image", model: H3_IMAGE.id, prompt: "On a stage",
+      referenceAssetIds: ["asset_0", "asset_1", "asset_2", "asset_3"], refModIds: [{ id: "refmod_ada", strength: 1 }],
+    });
+    await render(baseContext({ studioLaunch: launchRefMod("refmod_dance", "Dance") }));
+    await act(() => vi.dynamicImportSettled());
+    expect(row("Ada")).toBeDefined();
+    expect(row("Dance")).toBeDefined();
+    expect(picker().textContent).toContain("RefMod Dance needs 13 slots, but 5 of 16 are already taken.");
+    expect(generateButton().disabled).toBe(true);
+    await click([...row("Dance").querySelectorAll("button")].find((button) => button.textContent === "Remove"));
+    expect(generateButton().disabled).toBe(false);
+  });
+
+  it("keeps the RefMod in the draft and says what to install when no installed model uses RefMods", async () => {
+    draft({ mode: "text_to_image", model: OTHER.id, prompt: "A cellist" });
+    const context = baseContext({
+      imageModels: [OTHER], models: [{ ...H3_IMAGE, installState: "missing" }, OTHER], studioLaunch: launchRefMod("refmod_ada", "Ada"),
+    });
+    await render(context);
+    const notice = () => [...container.querySelectorAll('[role="status"]')].find((node) => node.textContent.includes("“Ada”"));
+    expect(notice().textContent).toContain("Download MiniMax-H3-Image in Models");
+    const button = (text) => [...notice().querySelectorAll("button")].find((node) => node.textContent === text);
+    await click(button("Open Models"));
+    expect(context.setActiveView).toHaveBeenCalledWith("Models");
+    const request = await sent(context);
+    expect(request.model, "the selected model is left alone").toBe(OTHER.id);
+    expect(request).not.toHaveProperty("refModIds");
+    expect((await savedDraft()).refModIds).toEqual([{ id: "refmod_ada", strength: 1 }]);
+    await click(button("Dismiss"));
+    expect(notice()).toBeUndefined();
+  });
+
+  it("restores a draft's RefMods with their options, pin and composition", async () => {
+    const refModIds = [
+      { id: "refmod_dance", strength: 0.3, options: { axis: { axis: "mood", side: "b" } }, artifactSha256: SHA, name: "Dance" },
+    ];
+    const refModComposition = {
+      retention: 0.4, axes: [{ id: "mood", value: 0.5 }], scrambleSeed: 9,
+      stepCurve: { direction: "concept_at_end", shape: "ease", value: 1 },
+    };
+    draft({ mode: "text_to_image", model: H3_IMAGE.id, prompt: "A cellist", refModIds, refModComposition });
+    const context = baseContext();
+    await render(context);
+    expect(await sent(context)).toMatchObject({ refModIds, refModComposition });
+    expect(await savedDraft()).toMatchObject({ refModIds, refModComposition });
+
+    await pickModel(OTHER.id);
+    const other = await sent(context);
+    expect(other).not.toHaveProperty("refModIds");
+    expect(other).not.toHaveProperty("refModComposition");
+    expect(await savedDraft()).toMatchObject({ refModIds, refModComposition });
+  });
+
+  it("replays an image's RefMods in place of the draft's, and clears them for an image made without any", async () => {
+    draft({
+      mode: "text_to_image", model: H3_IMAGE.id, prompt: "Old",
+      refModIds: [{ id: "refmod_dance", strength: 1 }], refModComposition: { retention: 0.4 },
+    });
+    const refModIds = [{ id: "refmod_ada", strength: 0.6, options: { copies: 2 }, artifactSha256: SHA, name: "Ada" }];
+    const refModComposition = { retention: 0.7, scrambleSeed: 3 };
+    const context = baseContext();
+    await render(context);
+    // The pictures the RefMod was made from are not in this project: a replay never asks for them.
+    await render({ ...context, assets: [], studioLaunch: launchRecipe({ refModIds, refModComposition }) });
+    expect(await sent(context)).toMatchObject({ prompt: "A cellist", refModIds, refModComposition });
+
+    await render({ ...context, studioLaunch: launchRecipe({}, "replay_2") });
+    const plain = await sent(context);
+    expect(plain).not.toHaveProperty("refModIds");
+    expect(plain).not.toHaveProperty("refModComposition");
+    expect(settingsTab("RefMods").textContent).toContain("None");
+    expect((await savedDraft()).refModIds).toEqual([]);
+  });
+
+  it("names a replayed RefMod that was deleted or whose file changed, and renders neither until the user decides", async () => {
+    draft({ mode: "text_to_image", model: H3_IMAGE.id, prompt: "Old", settingsTab: "refmods" });
+    const context = baseContext();
+    const deleted = { id: "refmod_deleted", strength: 1, artifactSha256: SHA, name: "Blue coat" };
+    const changed = { id: "refmod_ada", strength: 0.5, artifactSha256: "b".repeat(64), name: "Ada" };
+    await render({ ...context, studioLaunch: launchRecipe({ refModIds: [deleted, changed] }) });
+    const button = (name, text) => [...row(name).querySelectorAll("button")].find((node) => node.textContent === text);
+    expect(picker().textContent).toContain("RefMod Blue coat is no longer saved. Remove it to generate.");
+    expect(generateButton().disabled).toBe(true);
+    await click(button("Blue coat", "Remove"));
+    expect(picker().textContent).toContain("RefMod Ada has changed since this image was made.");
+    expect(row("Ada").textContent).toContain("re-created since this request was made");
+    expect(generateButton().disabled).toBe(true);
+    await click(button("Ada", "Use its current file"));
+    expect((await sent(context)).refModIds).toEqual([{ id: "refmod_ada", strength: 0.5, name: "Ada" }]);
+  });
+
+  it("sends a batch's prompts with the same RefMods and composition", async () => {
+    const refModIds = [{ id: "refmod_ada", strength: 0.5 }];
+    draft({
+      mode: "text_to_image", model: H3_IMAGE.id, prompt: "", batchMode: true, batchPromptsText: "a fox\n---\nan owl",
+      refModIds, refModComposition: { retention: 0.7 },
+    });
+    const runBatch = vi.fn();
+    await render(baseContext({ backgroundImageBatch: { runBatch, batchRun: null } }));
+    await click([...container.querySelectorAll("button")].find((node) => /Generate 2|Run batch|Generate batch/i.test(node.textContent)));
+    const { buildBatchJobRequest } = runBatch.mock.calls[0][0];
+    expect(buildBatchJobRequest("a fox")).toMatchObject({ prompt: "a fox", refModIds, refModComposition: { retention: 0.7 } });
+  });
 });
