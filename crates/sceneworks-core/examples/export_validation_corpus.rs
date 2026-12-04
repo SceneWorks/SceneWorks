@@ -375,6 +375,11 @@ fn main() {
         json!({"projectId":"p","model":"sensenova_u1_8b","sourceAssetId":"source","question":"What is shown?","maxNewTokens":9999}),
     );
     add(
+        "VQA blank question refusal",
+        "vqa",
+        json!({"projectId":"p","model":"sensenova_u1_8b","sourceAssetId":"source","question":" "}),
+    );
+    add(
         "interleave prompt",
         "interleave",
         json!({"projectId":"p","model":"sensenova_u1_8b","prompt":"a tree"}),
@@ -383,6 +388,11 @@ fn main() {
         "interleave clamped top-level budget",
         "interleave",
         json!({"projectId":"p","model":"sensenova_u1_8b","prompt":"a tree","maxImages":99}),
+    );
+    add(
+        "interleave blank prompt refusal",
+        "interleave",
+        json!({"projectId":"p","model":"sensenova_u1_8b","prompt":" "}),
     );
     for (name, kind, payload) in [
         (
