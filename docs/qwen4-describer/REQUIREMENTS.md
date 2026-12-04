@@ -5,7 +5,9 @@ section 6. Tracked in CodeGraph as SW-F394.
 
 ## 1. Goal
 
-- **inference** runs Qwen4-35B-A3B on MLX and Candle/CUDA: text, image and video input.
+- **inference** runs Qwen4-35B-A3B on MLX and Candle/CUDA: text, image and video input. Qwen's
+  official checkpoint and uncensored builds of it both run. ChatWorks and DevWorks need the
+  official one (added by Michael, 2026-12-04).
 - **SceneWorks** offers it as another optional model wherever an image becomes a prompt: Create
   Prompt Batch from Dataset, and Prompt from image.
 
@@ -81,6 +83,11 @@ Out of scope:
 - **E7. Memory admission.** Each tier is priced at what it keeps resident plus its working
   memory, without the on-disk table. When the MTP head does not fit, the request runs without it.
   A request that cannot fit is refused before weights load.
+- **E13. The official model is first-class.** inference runs `Qwen/Qwen4-35B-A3B` as published, and
+  prepares q4 and q8 snapshots from it with the same tool, on both backends. Nothing in the loader,
+  descriptor, speculative decoding or admission depends on which build is loaded. ChatWorks and
+  DevWorks use it for chat and agent work, so thinking levels, tool calls across turns, prefix
+  reuse and contexts well past 2,048 tokens work, not only describer requests.
 
 ### SceneWorks
 
@@ -103,8 +110,8 @@ Out of scope:
 
 ## 5. Feature acceptance tests
 
-- **AT1. Reference match on real weights.** At bf16, one image prompt over 2,048 tokens gives the
-  same greedy tokens as transformers for the first 64 tokens. Any difference is reported with its
+- **AT1. Reference match on real weights.** With Qwen's official checkpoint at bf16, one image
+  prompt over 2,048 tokens gives the same greedy tokens as transformers for the first 64 tokens. Any difference is reported with its
   position and the logit gap there.
 - **AT2. Describing quality.** Qwen4 and Qwen3.8-27B describe the same 20 images at the same tier,
   with the production request, on both backends. Qwen4's share of valid JSON replies is no lower.
@@ -117,6 +124,9 @@ Out of scope:
   dataset batch and a Prompt from image request. Installing one tier downloads only that tier. A
   tier too large for the machine is refused before any image.
 - **AT6. Nothing else changes.** Existing describers keep their defaults, tiers and saved choices.
+- **AT7. The official model works for chat.** On both backends, the official checkpoint as
+  downloaded, and q4 and q8 snapshots prepared from it, each complete a multi-turn chat with
+  thinking, a tool call whose result is used in the next turn, and a context over 16,000 tokens.
 
 ## 6. Decisions (the recommended option was approved in each)
 
@@ -128,7 +138,9 @@ Sizes below are calculated from the tensor headers, not measured.
 | q8 | 39.4 GB (36.7 GiB) | 51 GB | 61 GB | 80 GB |
 | bf16 | 72.7 GB (67.7 GiB) | 84 GB | 94 GB | 114 GB |
 
-### D1. Which weights
+### D1. Which weights SceneWorks ships
+
+This affects SceneWorks only. inference runs the official weights as well (E13).
 
 Today's Qwen describers are uncensored builds. On one uploader's test of 100 harmful prompts, the
 original Qwen4 refused 98 with thinking off. That test was not about describing images.
