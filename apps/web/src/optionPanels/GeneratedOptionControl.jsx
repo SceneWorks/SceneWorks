@@ -1,4 +1,5 @@
 import React from "react";
+import { AdvancedSection } from "../components/AdvancedSection.jsx";
 import { invalidProps } from "../validation/Validation.jsx";
 import { applyOptionEffects } from "./effects.js";
 import { resolveCustomRenderer } from "./customRenderers.js";
@@ -55,9 +56,19 @@ function resolveInvalidAttrs(validationSummary, fields) {
 /**
  * Shared disclosure wrapper for generated option panels.
  * Enforces OPT-5: disclosures ALWAYS default collapsed (`defaultOpen = false`).
+ *
+ * Supports two presentation variants:
+ * - `variant = "details"` (default): native `<details><summary>` disclosure.
+ * - `variant = "section"`: canonical page-frame `.advanced-section` disclosure whose body
+ *   unmounts while collapsed (preserving `.advanced-section-toggle` / `aria-expanded` contracts).
  */
 export function GeneratedOptionDisclosure({
+  variant = "details",
   summary,
+  label,
+  hint,
+  actions,
+  leading,
   summaryClassName,
   summaryTitle,
   className,
@@ -67,6 +78,29 @@ export function GeneratedOptionDisclosure({
   children,
 }) {
   const controlled = open !== undefined;
+  const [uncontrolledOpen, setUncontrolledOpen] = React.useState(Boolean(defaultOpen));
+  const isOpen = controlled ? Boolean(open) : uncontrolledOpen;
+
+  if (variant === "section") {
+    const toggle = () => {
+      if (!controlled) setUncontrolledOpen((prev) => !prev);
+      onToggle?.();
+    };
+    return (
+      <AdvancedSection
+        actions={actions}
+        className={className}
+        hint={hint}
+        label={summary ?? label ?? "Advanced"}
+        leading={leading}
+        onToggle={toggle}
+        open={isOpen}
+      >
+        {children}
+      </AdvancedSection>
+    );
+  }
+
   return (
     <details
       className={className}
@@ -188,6 +222,66 @@ export function GeneratedOptionControl({
         </label>
         {binding.after ?? null}
       </>
+    );
+  }
+
+  // Primitive: radioGroup
+  if (renderer === "radioGroup") {
+    const options = binding.options ?? [];
+    const radios = options.map((option) => {
+      const optValue = typeof option === "object" && option !== null ? option.value : option;
+      const optLabel =
+        typeof option === "object" && option !== null
+          ? (option.label ?? String(optValue))
+          : String(optValue);
+      const optDisabled =
+        typeof option === "object" && option !== null ? Boolean(option.disabled) : false;
+      const checked = binding.value === optValue;
+      const input = (
+        <input
+          checked={checked}
+          disabled={disabled || optDisabled}
+          name={binding.name ?? spec.id}
+          onChange={() => handleChange(optValue)}
+          type="radio"
+          {...invalidAttrs}
+        />
+      );
+      if (typeof binding.renderOption === "function") {
+        return (
+          <React.Fragment key={String(optValue)}>
+            {binding.renderOption({ option, checked, disabled: disabled || optDisabled, input })}
+          </React.Fragment>
+        );
+      }
+      return (
+        <label
+          className={binding.optionClassName ?? "checkline"}
+          key={String(optValue)}
+          title={typeof option === "object" ? option.tooltip : undefined}
+        >
+          {input}
+          {optLabel}
+        </label>
+      );
+    });
+
+    if (binding.as === "fieldset") {
+      return (
+        <fieldset className={binding.className} disabled={disabled}>
+          <legend>{binding.labelNode ?? label}</legend>
+          {radios}
+        </fieldset>
+      );
+    }
+    return (
+      <div
+        aria-label={binding.ariaLabel ?? label}
+        className={binding.className}
+        role="radiogroup"
+      >
+        {radios}
+      </div>
     );
   }
 

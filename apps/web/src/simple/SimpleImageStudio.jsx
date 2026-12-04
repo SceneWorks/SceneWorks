@@ -84,26 +84,15 @@ import { GeneratedOptionPanel } from "../optionPanels/GeneratedOptionPanel.jsx";
 import { GeneratedOptionDisclosure } from "../optionPanels/GeneratedOptionControl.jsx";
 import { SIMPLE_IMAGE_OPTION_REGISTRY } from "../optionPanels/simpleSchema.js";
 import { buildOptionContext } from "../optionPanels/predicates.js";
-import { createCustomRendererRegistry } from "../optionPanels/customRenderers.js";
+import {
+  createMossImageEditRenderer,
+  createStructuredRendererRegistry,
+} from "../optionPanels/structuredRenderers.jsx";
 import { issue, summarize } from "../validation/issues.js";
 
 const SIMPLE_IMAGE_COMPONENTS = Object.freeze({ Chips, SheetSelect });
-const SIMPLE_IMAGE_CUSTOM_RENDERERS = createCustomRendererRegistry({
-  mossImageEdit: ({ binding }) => (
-    <MossImageEditControls
-      advanced={binding.mossAdvanced}
-      assets={binding.assets}
-      importAsset={binding.importAsset}
-      jobs={binding.jobs}
-      model={binding.model}
-      onAdvancedChange={binding.onAdvancedChange}
-      onChange={binding.onChange}
-      onPromptBatchChange={binding.onPromptBatchChange}
-      options={binding.options}
-      promptBatch={binding.promptBatch}
-      token={binding.token}
-    />
-  ),
+const SIMPLE_IMAGE_CUSTOM_RENDERERS = createStructuredRendererRegistry({
+  mossImageEdit: createMossImageEditRenderer(MossImageEditControls),
 });
 
 // Simple Image Studio (design handoff): mode tabs → prompt → tool tiles → settings bar →

@@ -23,12 +23,94 @@ import { angleModelUsable, downloadOffersFor, poseModelUsable } from "../modelEl
 import { DEFAULT_MAC_CAPABILITIES, macAvailableModels } from "../modelEligibility.js";
 import { usePortableFeedback } from "../hooks/usePortableFeedback.js";
 import { usePageLeaveGuard } from "../hooks/usePageLeaveGuard.js";
+import { GeneratedOptionControl } from "../optionPanels/GeneratedOptionControl.jsx";
+import { GeneratedOptionPanel } from "../optionPanels/GeneratedOptionPanel.jsx";
+import { CHARACTER_OPTION_REGISTRY } from "../optionPanels/characterSchema.js";
+import {
+  createCharacterBuilderRenderer,
+  createStructuredRendererRegistry,
+} from "../optionPanels/structuredRenderers.jsx";
 
 const characterTypes = [
   ["person", "Person"],
   ["creature", "Creature"],
   ["object", "Object"],
 ];
+
+function CharacterIdentityBuilder({
+  draft,
+  setDraft,
+  saveCharacter,
+  handleArchiveSelected,
+  onSendImage,
+  onSendVideo,
+  selectedCharacter,
+  testLookId,
+  approvedReferences,
+}) {
+  const identityItems = [
+    {
+      id: "character.name",
+      skipPredicate: true,
+      binding: {
+        value: draft.name,
+        onChange: (value) => setDraft((item) => ({ ...item, name: value })),
+      },
+    },
+    {
+      id: "character.type",
+      skipPredicate: true,
+      binding: {
+        value: draft.type,
+        onChange: (value) => setDraft((item) => ({ ...item, type: value })),
+        options: characterTypes.map(([value, label]) => ({ value, label })),
+      },
+    },
+  ];
+  return (
+    <form className="character-editor" onSubmit={saveCharacter}>
+      <div className="section-heading">
+        <p className="eyebrow">Identity</p>
+        <h2>Name, type &amp; notes</h2>
+      </div>
+      <GeneratedOptionPanel
+        className="control-grid"
+        items={identityItems}
+        registry={CHARACTER_OPTION_REGISTRY}
+      />
+      <GeneratedOptionControl
+        binding={{
+          className: "prompt-field",
+          value: draft.description,
+          onChange: (value) => setDraft((item) => ({ ...item, description: value })),
+        }}
+        spec={CHARACTER_OPTION_REGISTRY.require("character.description")}
+      />
+      <div className="detail-actions">
+        <button className="primary-action" type="submit">
+          Save
+        </button>
+        <button className="secondary-action" onClick={handleArchiveSelected} type="button">
+          Archive
+        </button>
+        <button
+          className="secondary-action"
+          onClick={() => onSendImage(selectedCharacter, testLookId || null, approvedReferences[0]?.assetId ?? null)}
+          type="button"
+        >
+          Image
+        </button>
+        <button className="secondary-action" onClick={() => onSendVideo(selectedCharacter, testLookId || null)} type="button">
+          Video
+        </button>
+      </div>
+    </form>
+  );
+}
+
+const CHARACTER_STUDIO_RENDERERS = createStructuredRendererRegistry({
+  characterBuilder: createCharacterBuilderRenderer(CharacterIdentityBuilder),
+});
 
 // Tab information architecture (epic 2293): the single stacked column is grouped
 // into five focused workspaces. Order is also the keyboard nav order.
@@ -709,53 +791,23 @@ export function CharacterStudio() {
               id="character-panel-character"
               role="tabpanel"
             >
-              <form className="character-editor" onSubmit={saveCharacter}>
-                <div className="section-heading">
-                  <p className="eyebrow">Identity</p>
-                  <h2>Name, type &amp; notes</h2>
-                </div>
-                <div className="control-grid">
-                  <label>
-                    Name
-                    <input onChange={(event) => setDraft((item) => ({ ...item, name: event.target.value }))} value={draft.name} />
-                  </label>
-                  <label>
-                    Type
-                    <select onChange={(event) => setDraft((item) => ({ ...item, type: event.target.value }))} value={draft.type}>
-                      {characterTypes.map(([value, label]) => (
-                        <option key={value} value={value}>
-                          {label}
-                        </option>
-                      ))}
-                    </select>
-                  </label>
-                </div>
-                <label className="prompt-field">
-                  Notes
-                  <textarea
-                    onChange={(event) => setDraft((item) => ({ ...item, description: event.target.value }))}
-                    value={draft.description}
-                  />
-                </label>
-                <div className="detail-actions">
-                  <button className="primary-action" type="submit">
-                    Save
-                  </button>
-                  <button className="secondary-action" onClick={handleArchiveSelected} type="button">
-                    Archive
-                  </button>
-                  <button
-                    className="secondary-action"
-                    onClick={() => onSendImage(selectedCharacter, testLookId || null, approvedReferences[0]?.assetId ?? null)}
-                    type="button"
-                  >
-                    Image
-                  </button>
-                  <button className="secondary-action" onClick={() => onSendVideo(selectedCharacter, testLookId || null)} type="button">
-                    Video
-                  </button>
-                </div>
-              </form>
+              <GeneratedOptionControl
+                binding={{
+                  builderProps: {
+                    draft,
+                    setDraft,
+                    saveCharacter,
+                    handleArchiveSelected,
+                    onSendImage,
+                    onSendVideo,
+                    selectedCharacter,
+                    testLookId,
+                    approvedReferences,
+                  },
+                }}
+                customRenderers={CHARACTER_STUDIO_RENDERERS}
+                spec={CHARACTER_OPTION_REGISTRY.require("character.builder")}
+              />
               <div className="guidance-strip">
                 <strong>Reference identity</strong>
                 <span>Approve a reference image, then use Generate variations (or the Image button) to create new images that keep this character's appearance with Kolors IP-Adapter. LoRA conditioning activates in a later runtime slice.</span>

@@ -16,7 +16,7 @@ import { downloadSizeText } from "../formatting.js";
 import { slugifyPresetId } from "../presetUtils.js";
 import React, { useEffect, useMemo, useRef, useState } from "react";
 
-import { AdvancedSection } from "../components/AdvancedSection.jsx";
+import { GeneratedOptionDisclosure } from "../optionPanels/GeneratedOptionControl.jsx";
 import { Icon } from "../components/Icons.jsx";
 import { WorkPanel } from "../components/WorkPanel.jsx";
 import { MAX_PRESET_LORAS, loraMatchesModel, loraWeight, presetLoraId, presetLoras, presetSaveValidation, presetValidation, workflowModes } from "../presetUtils.js";
@@ -802,13 +802,14 @@ export function PresetManagerScreen() {
                 {renderDefaults()}
                 {renderLoras()}
                 <div className="preset-form-section">
-                  <AdvancedSection
+                  <GeneratedOptionDisclosure
                     hint="cleared values → model default"
                     onToggle={() => setAdvancedOpen((value) => !value)}
                     open={advancedOpen}
+                    variant="section"
                   >
                     {renderAdvanced()}
-                  </AdvancedSection>
+                  </GeneratedOptionDisclosure>
                 </div>
               </>
             )}
