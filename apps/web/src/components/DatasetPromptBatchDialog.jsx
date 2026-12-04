@@ -1413,8 +1413,9 @@ export function DatasetPromptBatchDialog({ dataset, dirty = false, renderThumbna
         {!selectedAvailable ? (
           missingModels.length ? (
             <RequiredModelsNotice
-              // Every tier's entry shares the model id, so each tier gets its own notice state.
-              key={tier ?? model.id}
+              // Each tier of each model gets its own notice state: a model's tiers share its id, and
+              // two models share tier names.
+              key={`${model.id}:${tier ?? ""}`}
               downloadJobs={downloadJobs}
               feature="Describing the dataset"
               models={missingModels}
