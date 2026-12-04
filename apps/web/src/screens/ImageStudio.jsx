@@ -181,12 +181,15 @@ import { fitResolutionToEnvelope, resolutionEnvelope, resolutionFitsEnvelope } f
 import { fitsResolutionOptions } from "../resolutionMemory.js";
 
 import {
-  DEFAULT_MAC_CAPABILITIES,
-  macAvailableModels,
-  macGatingActive,
+  DEFAULT_CAPABILITIES,
+  activeGatingBackend,
+  availableModels as availableModelsForBackend,
+  gatingActive,
   hiresFixUnsupported,
+  imageModelServesMode as catalogImageModelServesMode,
   isFlux3ImageModel,
-  macModelFeatureBlock,
+  modelFeatureBlock,
+  servedBackend,
 } from "../modelEligibility.js";
 import { loadStudioSettings, useStudioSettingsWriter } from "../hooks/useStudioSettings.js";
 import { resolutionUniverseKey, useReferenceAspectSnap } from "../hooks/useReferenceAspectSnap.js";
@@ -325,7 +328,7 @@ export function ImageStudio() {
     selectedAsset,
     setRequestedGpu,
     updateAssetStatus,
-    macCapabilities = DEFAULT_MAC_CAPABILITIES,
+    macCapabilities = DEFAULT_CAPABILITIES,
     // App supplies false until GET /capabilities/mac has returned real platform facts.
     // Legacy/test providers omit the field and already pass authoritative fixtures.
     macCapabilitiesAuthoritative = true,
@@ -909,38 +912,17 @@ export function ImageStudio() {
     setFlux3ReferenceSlots(reconcileLayoutReferences([], [pending.sourceId]));
   }, [launchTargetPending, launchTargetsFlux3, launchRequest?.id, model, mode, sourceAssetId]);
 
-  // Mac UI gating (sc-3486): on a Mac in MLX-required mode, hide torch-only models from the
-  // picker so the user can't select something that would only error. Inert elsewhere.
+  // Served platform availability: hide models blocked on the active backend. Inert pre-load /
+  // observe mode.
   const macImageModels = useMemo(
-    () => macAvailableModels(imageModels, macCapabilities),
+    () => availableModelsForBackend(imageModels, macCapabilities),
     [imageModels, macCapabilities],
   );
-  const macGating = macGatingActive(macCapabilities);
-  const imageModelServesMode = useCallback((item, value) => {
-    const capabilitiesDeclared = Array.isArray(item?.capabilities);
-    const caps = capabilitiesDeclared ? item.capabilities : [];
-    if (value === "edit_image") {
-      return (
-        (caps.includes("edit_image") || caps.includes("image_edit")) &&
-        !macModelFeatureBlock(item, macCapabilities, "edit")
-      );
-    }
-    if (value === "character_image") {
-      // Only models with a reference-image (IP-Adapter) engine can preserve a
-      // character's identity from one reference; gate the picker to them.
-      return caps.includes("character_image") && !macModelFeatureBlock(item, macCapabilities, "reference");
-    }
-    // text_to_image: only models that declare a real sourceless T2I path (sc-5549).
-    // Without this gate the Text tab leaked edit-only models (run a degraded
-    // sourceless edit) and reference-only identity models (MLX-ineligible without a
-    // reference → strand on "Waiting for an available worker"); both classes lack
-    // text_to_image. Mirrors the per-capability gating the other three modes use.
-    // Older installed-model records predate the capability array and historically
-    // represented the Text workflow. Preserve that compatibility, while treating
-    // every explicit capability list — including [] — as authoritative (so
-    // unsupported, edit-only, and reference-only models can never leak into Text).
-    return !capabilitiesDeclared || caps.includes("text_to_image");
-  }, [macCapabilities]);
+  const platformGating = gatingActive(macCapabilities);
+  const imageModelServesMode = useCallback(
+    (item, value) => catalogImageModelServesMode(item, value, macCapabilities),
+    [macCapabilities],
+  );
   const modelsForMode = useCallback(
     (value) => macImageModels.filter((item) => imageModelServesMode(item, value)),
     [imageModelServesMode, macImageModels],
@@ -1142,7 +1124,7 @@ export function ImageStudio() {
   // fits — instead of a flat q8. `null` memory (probe pending / unavailable) leans to the highest tier;
   // the worker's capability downtier (sc-10733) still clamps a non-explicit pick to what actually fits.
   const hostMemory = useHostMemory();
-  const activeBackend = macCapabilities?.macGatingActive ? "mlx" : "candle";
+  const activeBackend = servedBackend(macCapabilities);
   const decoderOptions = useMemo(
     () =>
       macCapabilitiesAuthoritative
@@ -1274,21 +1256,24 @@ export function ImageStudio() {
       setEditSecondAssetId("");
     }
   }, [editReferences]);
-  // Mac UI gating (sc-3486): disable the per-model feature controls the selected model can't run
-  // in the Rust/MLX flow on Mac, so the user never reaches a `mlx_unsupported` error after submit.
-  const macEditBlock = macModelFeatureBlock(selectedModel, macCapabilities, "edit");
-  const macReferenceBlock = macModelFeatureBlock(selectedModel, macCapabilities, "reference");
-  const macPoseBlock = macModelFeatureBlock(selectedModel, macCapabilities, "pose");
+  // Served per-model feature gating: disable controls the selected model can't run on the active
+  // backend.
+  const macEditBlock = modelFeatureBlock(selectedModel, macCapabilities, "edit");
+  const macReferenceBlock = modelFeatureBlock(selectedModel, macCapabilities, "reference");
+  const macPoseBlock = modelFeatureBlock(selectedModel, macCapabilities, "pose");
   const macActiveModeBlock = (() => {
     if (mode === "edit_image") return macEditBlock;
     if (mode === "character_image") return macReferenceBlock;
     return null;
   })();
   const macModeTabBlock = (value) => {
-    if (!macGating || value === mode || modelsForMode(value).length) return null;
+    if (!platformGating || value === mode || modelsForMode(value).length) return null;
     return {
       blocked: true,
-      text: "No available Mac model supports this mode.",
+      text:
+        activeGatingBackend(macCapabilities) === "candle"
+          ? "No available model supports this mode on this platform."
+          : "No available Mac model supports this mode.",
     };
   };
   // Variation slider spec (FLUX / Qwen). When declared, the model exposes a
@@ -1732,6 +1717,7 @@ export function ImageStudio() {
   }, [model, imageModels, resolutionOptions, samplerOptions, schedulerOptions, samplerDefault, schedulerDefault, guidanceMethodOptions, selectedModel, mossEdit, setMossImage, setMossDmdSteps, setMossOrdinarySampling, setSampler, setScheduler, setSchedulerShift, setStepsOverride, setGuidanceOverride]);
   useMossImageTransition({
     model,
+    selectedModel,
     mossEditTransition,
   mossEdit,
   mossImage,
@@ -2372,7 +2358,7 @@ export function ImageStudio() {
   } = useSavePreset({
     saved,
     selectedPreset: normalizedSelectedPreset,
-    presetApplicationId: isMossImage(launchRequest?.presetModel) && launchRequest?.presetId ? launchRequest.id : null,
+    presetApplicationId: isMossImage(imageModels.find((entry) => entry.id === launchRequest?.presetModel) ?? launchRequest?.presetModel) && launchRequest?.presetId ? launchRequest.id : null,
     setSelectedPresetId,
     presets,
     mode,

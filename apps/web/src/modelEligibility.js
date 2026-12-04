@@ -52,32 +52,67 @@ export function isFlux3ImageModel(model) {
 
 // Platform support is supplied by the catalog projection of typed routes and feature facts.
 // Readiness switches keep all gates inert until capabilities arrive.
-export const MAC_NOT_AVAILABLE_LABEL = "Not available on Mac (MLX only)";
+const MLX_NOT_AVAILABLE_LABEL = "Not available on Mac (MLX only)";
+const CANDLE_NOT_AVAILABLE_LABEL = "Not available on this platform (macOS/MLX only)";
 
 // The inert default used until the capabilities endpoint responds (and the permanent value on
-// non-Mac / observe-mode deployments). Every helper below short-circuits to "not blocked".
-export const DEFAULT_MAC_CAPABILITIES = {
+// observe-mode deployments). Every helper below short-circuits to "not blocked".
+export const DEFAULT_CAPABILITIES = {
   macGatingActive: false,
-  // The off-Mac switch is inert here for the same reason
-  // `macGatingActive` is: until the capabilities endpoint responds, nothing is gated.
   candleGatingActive: false,
   platform: "",
-  notAvailableLabel: MAC_NOT_AVAILABLE_LABEL,
+  notAvailableLabel: MLX_NOT_AVAILABLE_LABEL,
   features: {},
   training: { supportedKernels: [], lokrOnWanSupported: false },
 };
 
-function label(caps) {
-  return caps?.notAvailableLabel || MAC_NOT_AVAILABLE_LABEL;
+// Runtime shape check for the capabilities endpoint payload.
+export function isValidCapabilitiesPayload(value) {
+  return Boolean(
+    value &&
+    typeof value === "object" &&
+    !Array.isArray(value) &&
+    (typeof value.macGatingActive === "boolean" || typeof value.candleGatingActive === "boolean"),
+  );
+}
+
+// Active served backend when platform gating is engaged ("mlx" | "candle"), or null pre-load / in
+// observe mode where every gating helper stays inert.
+export function activeGatingBackend(caps) {
+  if (caps?.macGatingActive) return "mlx";
+  if (caps?.candleGatingActive) return "candle";
+  return null;
+}
+
+// Backend key for served per-backend tables (memoryGuidance, decoders, sampler limits).
+export function servedBackend(caps) {
+  return activeGatingBackend(caps) === "mlx" ? "mlx" : "candle";
+}
+
+// Whether platform gating is engaged at all (inert pre-load and in observe mode).
+export function gatingActive(caps) {
+  return activeGatingBackend(caps) !== null;
+}
+
+function notAvailableLabelFor(caps, backend) {
+  if (backend === "candle") return CANDLE_NOT_AVAILABLE_LABEL;
+  return caps?.notAvailableLabel || MLX_NOT_AVAILABLE_LABEL;
+}
+
+function modelSupportFor(model, backend) {
+  if (backend === "mlx") return model?.macSupport ?? null;
+  if (backend === "candle") return model?.candleSupport ?? null;
+  return null;
 }
 
 // Compose the user-facing affordance text from a backend UnsupportedReason
 // ({ feature, detail, suggestedEpic }).
-export function macReasonText(caps, reason) {
-  const base = label(caps);
+export function reasonText(caps, reason) {
+  const backend = activeGatingBackend(caps);
+  const base = notAvailableLabelFor(caps, backend);
   if (!reason) return base;
   const detail = reason.detail || reason.feature || "";
-  const epic = reason.suggestedEpic ? ` (${reason.suggestedEpic})` : "";
+  const epic = backend !== "candle" && reason.suggestedEpic ? ` (${reason.suggestedEpic})` : "";
   return detail ? `${base} — ${detail}${epic}` : base;
 }
 
@@ -96,82 +131,71 @@ function featureLabel(feature) {
   }
 }
 
-// Whether gating is engaged at all (a Mac in MLX-required mode).
-export function macGatingActive(caps) {
-  return Boolean(caps?.macGatingActive);
-}
-
-// A whole model that can't run in the Rust/MLX flow on Mac (torch-only) → hidden/disabled in
-// pickers. Returns `{ blocked, reason, text }` or `null`.
-export function macModelBlock(model, caps) {
-  if (!macGatingActive(caps)) return null;
-  if (model?.macSupport?.supported === false) {
-    const reason = model.macSupport.reason ?? null;
-    return { blocked: true, reason, text: macReasonText(caps, reason) };
+// A whole model with no lane on the active backend → hidden/disabled in pickers.
+// Returns `{ blocked, backend, reason, text }` or `null`.
+export function modelBlock(model, caps) {
+  const backend = activeGatingBackend(caps);
+  if (!backend) return null;
+  const support = modelSupportFor(model, backend);
+  if (support?.supported === false) {
+    const reason = support.reason ?? null;
+    return { blocked: true, backend, reason, text: reasonText(caps, reason) };
   }
   return null;
 }
 
-// A per-model feature control (pose / reference / edit / lycoris) the model can't run on MLX.
-// Returns `{ blocked, text }` or `null`.
-export function macModelFeatureBlock(model, caps, feature) {
-  if (!macGatingActive(caps)) return null;
-  const features = model?.macSupport?.features;
+// A per-model feature control (pose / reference / edit / lycoris) the model can't run on the
+// active backend. Returns `{ blocked, backend, text }` or `null`.
+export function modelFeatureBlock(model, caps, feature) {
+  const backend = activeGatingBackend(caps);
+  if (!backend) return null;
+  const features = modelSupportFor(model, backend)?.features;
   if (features && features[feature] === false) {
-    return {
-      blocked: true,
-      text: `${label(caps)} — this model's ${featureLabel(feature)} is not available in the native flow on Mac.`,
-    };
+    const base = notAvailableLabelFor(caps, backend);
+    const text =
+      backend === "candle"
+        ? `${base} — this model's ${featureLabel(feature)} is not available on this platform.`
+        : `${base} — this model's ${featureLabel(feature)} is not available in the native flow on Mac.`;
+    return { blocked: true, backend, text };
   }
   return null;
 }
 
-// Whether a video_generate mode routes to MLX for the given (supported) video model.
-export function macVideoModeBlock(model, caps, mode) {
-  if (!macGatingActive(caps)) return null;
-  const modes = model?.macSupport?.features?.videoModes;
+// Whether a `video_generate` mode is unavailable on the active backend for the given video model.
+// Returns `{ blocked, backend, text }` or `null`.
+export function videoModeBlock(model, caps, mode) {
+  const backend = activeGatingBackend(caps);
+  if (!backend) return null;
+  const modes = modelSupportFor(model, backend)?.features?.videoModes;
   if (modes && modes[mode] === false) {
-    return {
-      blocked: true,
-      // On Mac the runtime is MLX-only (epic 3482) — there is no torch fallback, so a
-      // blocked mode simply isn't served for this model here (some modes have no MLX path
-      // on this engine; other specialist surfaces may be exposed under a different catalog
-      // model). Don't call it "torch-only".
-      text: `${label(caps)} — the selected model doesn't support this mode on macOS.`,
-    };
+    const base = notAvailableLabelFor(caps, backend);
+    const text =
+      backend === "candle"
+        ? `${base} — this model only supports this mode on macOS.`
+        : `${base} — the selected model doesn't support this mode on macOS.`;
+    return { blocked: true, backend, text };
   }
   return null;
 }
 
-// A non-model Python surface (imageUpscale, poseFromPhoto, personDetect, datasetCaptioning).
-// Returns `{ blocked, reason, text }` or `null`. Video modes are gated per-model via
-// macVideoModeBlock, not here (sc-3773).
-export function macFeatureBlock(caps, key) {
-  if (!macGatingActive(caps)) return null;
+// A non-model surface (imageUpscale, poseFromPhoto, personDetect, datasetCaptioning, videoUpscale).
+// Returns `{ blocked, backend, reason, text }` or `null`. Video modes are gated per-model via
+// videoModeBlock, not here (sc-3773).
+export function featureBlock(caps, key) {
+  const backend = activeGatingBackend(caps);
+  if (!backend) return null;
   const feature = caps?.features?.[key];
   if (feature && feature.supported === false) {
     const reason = feature.reason ?? null;
-    return { blocked: true, reason, text: macReasonText(caps, reason) };
+    return { blocked: true, backend, reason, text: reasonText(caps, reason) };
   }
   return null;
 }
 
 // Whether a specific image_upscale engine should be hidden from the picker on this platform.
-// Two engines are platform-restricted (ids match the worker):
-//   * `aura-sr` — a torch-only GigaGAN DROPPED on Mac (sc-3668) and now dropped as an offered engine
-//     on EVERY platform (sc-5499): it has no native (MLX/candle) path and the Python torch backend
-//     that served it off-Mac is retired in Phase 7 (epic 5483), so the picker hides it everywhere
-//     (users don't build on a path about to disappear). Gated off the platform-intrinsic
-//     `imageUpscaleAuraSr` capability (`supported: false` on every platform), so — like SeedVR2 — the
-//     check is gating-independent (hidden even pre-load, when caps haven't arrived). Real-ESRGAN is
-//     the cross-platform default upscaler.
-//   * `seedvr2` — the one-step diffusion upscaler (epic 4811 / sc-4815), the INVERSE of AuraSR:
-//     backed by native MLX on Mac and the Candle CUDA/NVIDIA port on Windows (sc-5928) + Linux
-//     (sc-5160 — candle is CPU+CUDA cross-platform, so Linux rides the Windows port). Gated off the
-//     platform-intrinsic `imageUpscaleSeedvr2` capability (true on macOS + Windows + Linux, in any
-//     mode), so it is hidden only pre-load (no caps yet) and shown on every GPU platform —
-//     independent of the gating switch.
-export function macUpscaleEngineBlocked(caps, engine) {
+// Gated directly off the platform-intrinsic capability export flags so the check is
+// gating-independent (hidden pre-load until capabilities confirm support).
+export function upscaleEngineBlocked(caps, engine) {
   if (engine === "seedvr2") {
     return caps?.features?.imageUpscaleSeedvr2?.supported !== true;
   }
@@ -186,85 +210,39 @@ export function macUpscaleEngineBlocked(caps, engine) {
   return false;
 }
 
-// Whether a training kernel has no native Rust trainer (so its base model is gated in Training).
-export function macTrainingKernelBlocked(caps, kernel) {
-  if (!macGatingActive(caps) || !kernel) return false;
-  const supported = caps?.training?.supportedKernels ?? [];
-  return !supported.includes(kernel);
-}
-
-// Partition a model list into the Mac-available ones (for the picker) — a no-op when gating is off.
-export function macAvailableModels(models, caps) {
-  if (!macGatingActive(caps)) return models ?? [];
-  return (models ?? []).filter((model) => model?.macSupport?.supported !== false);
-}
-
-// The models hidden from a picker on Mac, so a screen can show a "N unavailable" affordance.
-export function macBlockedModels(models, caps) {
-  if (!macGatingActive(caps)) return [];
-  return (models ?? []).filter((model) => model?.macSupport?.supported === false);
-}
-
-export const CANDLE_NOT_AVAILABLE_LABEL = "Not available on this platform (macOS/MLX only)";
-
-// Whether off-Mac gating is engaged at all (the API host is Windows/Linux, so candle is the only
-// lane that can register). Inert until the capabilities endpoint responds, mirroring
-// `macGatingActive`.
-export function candleGatingActive(caps) {
-  return Boolean(caps?.candleGatingActive);
-}
-
-// A whole video model with no candle lane at all (no VIDEO_UI_MODES entry is candle-claimable) →
-// hidden/disabled in pickers off-Mac. Returns `{ blocked, reason, text }` or `null`, the same shape
-// `macModelBlock` returns.
-export function candleModelBlock(model, caps) {
-  if (!candleGatingActive(caps)) return null;
-  if (model?.candleSupport?.supported === false) {
-    const reason = model.candleSupport.reason ?? null;
-    const detail = reason?.detail || reason?.feature || "";
-    return {
-      blocked: true,
-      reason,
-      text: detail
-        ? `${CANDLE_NOT_AVAILABLE_LABEL} — ${detail}`
-        : CANDLE_NOT_AVAILABLE_LABEL,
-    };
+// Whether a training kernel has no native trainer on the active backend (so its base model is gated
+// in Training). Keyed on the server's served supported-kernel sets; inert pre-load / observe mode.
+export function trainingKernelBlocked(caps, kernel) {
+  const backend = activeGatingBackend(caps);
+  if (!backend || !kernel) return false;
+  if (backend === "mlx") {
+    const supported = caps?.training?.supportedKernels ?? [];
+    return !supported.includes(kernel);
   }
-  return null;
-}
-
-// Whether a `video_generate` mode has a candle lane for the given video model. The off-Mac twin of
-// `macVideoModeBlock`. Returns `{ blocked, text }` or `null`.
-export function candleVideoModeBlock(model, caps, mode) {
-  if (!candleGatingActive(caps)) return null;
-  const modes = model?.candleSupport?.features?.videoModes;
-  if (modes && modes[mode] === false) {
-    return {
-      blocked: true,
-      // Off-Mac the runtime is candle-only — there is no MLX fallback and no torch fallback
-      // (the Python backend was retired in Phase 7), so a blocked mode simply isn't served for
-      // this model here. Name macOS, because that IS where the pair works: a user who sees this
-      // is being told the combination exists, just not on this machine.
-      text: `${CANDLE_NOT_AVAILABLE_LABEL} — this model only supports this mode on macOS.`,
-    };
-  }
-  return null;
-}
-
-// Partition a model list into the ones with a candle lane (for the picker) — a no-op on Mac.
-// A training target whose kernel no candle worker can run (sc-24161 — an MLX-only kernel) →
-// disabled off-Mac, the twin of
-// `macTrainingKernelBlocked`. Keyed on the server's `training.candleSupportedKernels` (the
-// candle-routed set), never a hardcoded kernel list; inert when the field is absent.
-export function candleTrainingKernelBlocked(caps, kernel) {
-  if (!candleGatingActive(caps) || !kernel) return false;
   const supported = caps?.training?.candleSupportedKernels;
   return Array.isArray(supported) && !supported.includes(kernel);
 }
 
-export function candleAvailableModels(models, caps) {
-  if (!candleGatingActive(caps)) return models ?? [];
-  return (models ?? []).filter((model) => model?.candleSupport?.supported !== false);
+// Whether Kronecker (LoKr) network type is blocked for Wan targets on the active backend.
+export function lokrOnWanBlocked(caps, kernel) {
+  return (
+    activeGatingBackend(caps) === "mlx" &&
+    (kernel ?? "").startsWith("wan") &&
+    caps?.training?.lokrOnWanSupported === false
+  );
+}
+
+// Partition a model list into the active-backend-available ones (for the picker) — a no-op when
+// gating is inactive.
+export function availableModels(models, caps) {
+  if (!gatingActive(caps)) return models ?? [];
+  return (models ?? []).filter((model) => !modelBlock(model, caps));
+}
+
+// The models hidden from a picker on the active backend, so a screen can show an unavailable notice.
+export function blockedModels(models, caps) {
+  if (!gatingActive(caps)) return [];
+  return (models ?? []).filter((model) => Boolean(modelBlock(model, caps)));
 }
 
 // Image generation modes a model can serve (ImageStudio mode tabs).
@@ -329,9 +307,9 @@ export function vectorModelUsable(model, caps) {
 // reference/identity signal. Compared case-insensitively so manifest casing never matters.
 const VOICE_CLONE_CONDITIONING = new Set(["referenceaudio", "voiceembedding"]);
 
-// Image Studio — mirrors ImageStudio.jsx `imageModelServesMode`. A model serves a mode
-// when it declares the capability and, under active Mac gating, that feature is MLX-routed
-// for it (the macModelFeatureBlock calls are no-ops off Mac).
+// Image Studio — single authority for "does this model serve this image mode?". A model serves a
+// mode when it declares the capability and, under active platform gating, the served backend
+// supports that feature for it.
 export function imageModelServesMode(model, mode, caps) {
   // sc-13634 (#1780) taught ImageStudio's local copy that an ABSENT capability array is a
   // legacy installed-model record which historically meant "Text". This mirror kept the old
@@ -346,52 +324,38 @@ export function imageModelServesMode(model, mode, caps) {
   if (mode === "edit_image") {
     return (
       (capabilities.includes("edit_image") || capabilities.includes("image_edit")) &&
-      !macModelFeatureBlock(model, caps, "edit")
+      !modelFeatureBlock(model, caps, "edit")
     );
   }
   if (mode === "character_image") {
-    return capabilities.includes("character_image") && !macModelFeatureBlock(model, caps, "reference");
+    return capabilities.includes("character_image") && !modelFeatureBlock(model, caps, "reference");
   }
   return !capabilitiesDeclared || capabilities.includes("text_to_image");
 }
 
-// Usable on Image Studio: an image-type model that isn't Mac-blocked and serves ≥1 mode.
+// Usable on Image Studio: an image-type model that isn't platform-blocked and serves ≥1 mode.
 export function imageModelUsable(model, caps) {
   return (
     model?.type === "image" &&
-    !macModelBlock(model, caps) &&
+    !modelBlock(model, caps) &&
     IMAGE_MODES.some((mode) => imageModelServesMode(model, mode, caps))
   );
 }
 
 // Video Studio — the ONE authority for "does this model serve this mode?" (VideoStudio.jsx imports
-// it rather than keeping the local copy it used to have; two copies is how one platform's gate got
-// added and the other's did not).
+// it rather than keeping a local copy).
 //
-// Three conjuncts, one per layer of the reachability question (sc-19570):
+// Two conjuncts:
 //   * the model DECLARES the mode (the manifest capability), and
-//   * under active Mac gating, MLX claims it for this model (`macVideoModeBlock`), and
-//   * under active off-Mac gating, candle claims it for this model (`candleVideoModeBlock`).
-// The two platform blocks are mutually exclusive and each is a no-op on the other's platform, so AT
-// MOST one of them can ever fire.
+//   * under active platform gating, the active backend claims it for this model (`videoModeBlock`).
 //
-// ⚠️ NOT "exactly one", and declaration alone is NOT "never again the whole answer" — this comment
-// asserted both and each is false in the same two states, where NEITHER block fires and this
-// function collapses back to `capabilities.includes(mode)`:
-//   1. Before `GET /api/v1/capabilities/mac` responds. `DEFAULT_MAC_CAPABILITIES` sets both
-//      `macGatingActive` and `candleGatingActive` false, so both helpers short-circuit to "not
-//      blocked" on every platform. Every consumer of this predicate renders at least one pass in
-//      that window.
-//   2. On a Mac in observe mode, permanently. `macGatingActive` is the SCENEWORKS_MLX_REQUIRED
-//      rollout flag rather than a fact about the host, and `candleGatingActive` is `!is_mac`, so a
-//      Mac with the flag off has neither.
-// Both are deliberate — a client that has not been told what it is running on must not invent a
-// gate — but a reader who believes the stronger claim will look for a bug that is not there.
+// Pre-load (before `GET /api/v1/capabilities/mac` responds, when `DEFAULT_CAPABILITIES` keeps
+// gating inert) and on a Mac in observe mode, `videoModeBlock` returns `null` so this function
+// collapses back to `capabilities.includes(mode)`.
 export function videoModelServesMode(model, mode, caps) {
   return (
     Boolean(model?.capabilities?.includes(mode)) &&
-    !macVideoModeBlock(model, caps, mode) &&
-    !candleVideoModeBlock(model, caps, mode)
+    !videoModeBlock(model, caps, mode)
   );
 }
 
@@ -400,8 +364,7 @@ export function videoModelUsable(model, caps) {
   const platform = caps?.platform ?? "";
   return (
     model?.type === "video" &&
-    !macModelBlock(model, caps) &&
-    !candleModelBlock(model, caps) &&
+    !modelBlock(model, caps) &&
     !(model?.macOnly === true && platform !== "macos") &&
     VIDEO_MODES.some((mode) => videoModelServesMode(model, mode, caps))
   );
@@ -502,11 +465,11 @@ export function audioModelServesMode(model, mode) {
   return false;
 }
 
-// Usable on Audio Studio: an audio-type model that isn't Mac-blocked and serves ≥1 mode.
+// Usable on Audio Studio: an audio-type model that isn't platform-blocked and serves ≥1 mode.
 export function audioModelUsable(model, caps) {
   return (
     model?.type === "audio" &&
-    !macModelBlock(model, caps) &&
+    !modelBlock(model, caps) &&
     AUDIO_MODES.some((mode) => audioModelServesMode(model, mode))
   );
 }
@@ -515,7 +478,7 @@ export function audioModelUsable(model, caps) {
 export function documentModelUsable(model, caps) {
   return (
     model?.type === "image" &&
-    !macModelBlock(model, caps) &&
+    !modelBlock(model, caps) &&
     Array.isArray(model?.capabilities) &&
     model.capabilities.includes("interleave")
   );
@@ -523,20 +486,12 @@ export function documentModelUsable(model, caps) {
 
 // Reference-image → JSON caption (epic 8102, sc-8110). The vision captioner is a single,
 // catalog-pinned utility model (`vision_caption_qwen3vl_8b`), so usability is "this IS the
-// captioner model AND it can run here", not a capability sweep. Two gates, mirroring the
-// magic-prompt model gate:
-//   * macModelBlock — the active-gating Rust/MLX oracle (a no-op off Mac / in observe mode).
-//   * macOnly — cross-platform as of sc-8116 (epic 8103): the catalog flips `macOnly: false` now that
-//     the candle qwen3_vl vision tower (candle-llm sc-8080) is in the backend-candle graph, so this
-//     branch is a no-op label and the feature lights up on Windows/Linux too. The guard is kept
-//     defensively: if some future catalog entry re-sets `macOnly: true` it still hides off Mac, and
-//     `caps.platform` is the API host's OS (mac_capabilities in workers.rs) — empty (`""`) pre-load
-//     doesn't block, matching the no-op-pre-load convention of the macGating helpers.
+// captioner model AND it can run here", not a capability sweep.
 export function visionCaptionModelUsable(model, caps) {
   if (model?.id !== VISION_CAPTION_MODEL_ID) {
     return false;
   }
-  if (macModelBlock(model, caps)) {
+  if (modelBlock(model, caps)) {
     return false;
   }
   if (model?.macOnly === true) {
@@ -555,21 +510,20 @@ export function visionCaptionModelUsable(model, caps) {
 //
 // No `platforms` / `macOnly` branch, unlike visionCaptionModelUsable: the entry is deliberately
 // unscoped because the `ort` lane runs everywhere (CoreML on macOS, CUDA/CPU off-Mac). Whether the
-// SURFACE is available on a gated Mac is a separate question, answered by the screen's
-// `macFeatureBlock(caps, "poseFromPhoto")` — this predicate is only about the model.
+// SURFACE is available under active gating is answered by `featureBlock(caps, "poseFromPhoto")`.
 export function poseDetectModelUsable(model, caps) {
-  return model?.id === POSE_DETECT_MODEL_ID && !macModelBlock(model, caps);
+  return model?.id === POSE_DETECT_MODEL_ID && !modelBlock(model, caps);
 }
 
 // Character Studio — mirrors CharacterStudio.jsx angle/pose predicates.
 export function angleModelUsable(model, caps) {
-  return !macModelBlock(model, caps) && Array.isArray(model?.ui?.viewAngles) && model.ui.viewAngles.length > 0;
+  return !modelBlock(model, caps) && Array.isArray(model?.ui?.viewAngles) && model.ui.viewAngles.length > 0;
 }
 
 export function poseModelUsable(model, caps) {
   return (
-    !macModelBlock(model, caps) &&
-    !macModelFeatureBlock(model, caps, "pose") &&
+    !modelBlock(model, caps) &&
+    !modelFeatureBlock(model, caps, "pose") &&
     Boolean(model?.ui?.poseLibrary)
   );
 }

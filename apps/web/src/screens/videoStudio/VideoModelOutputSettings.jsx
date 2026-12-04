@@ -1,4 +1,4 @@
-import { ltx25VideoModelId } from "./videoTierHelpers.js";
+import { isLtx25VideoModel } from "./videoTierHelpers.js";
 import React from "react";
 import { flashAttentionAvailable } from "../../components/FlashAttentionToggle.jsx";
 import { GpuSelect } from "../../components/StudioFields.jsx";
@@ -154,7 +154,7 @@ export function VideoModelOutputSettings({
           setDuration(next);
           // A manual selection is an explicit duration request. Disable duration-head
           // selection immediately so the visible value and the submitted payload agree.
-          if (model === ltx25VideoModelId) setAutoDuration(false);
+          if (isLtx25VideoModel(selectedModel)) setAutoDuration(false);
         },
         options: durationOptions.map((value) => ({
           value,

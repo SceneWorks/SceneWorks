@@ -1,6 +1,6 @@
 import { sourcePrecisionLabel } from "../../quantTier.js";
 import { composeNegativePrompt } from "../../data/appearanceCatalog.js";
-import { ltxVideoModelId, ltx25VideoModelId } from "./videoTierHelpers.js";
+import { isLtx23PipelineModel, isLtx25VideoModel } from "./videoTierHelpers.js";
 import { parseResolution } from "../../resolutionMatch.js";
 import { effectiveFitMode } from "../../components/FitModeControl.jsx";
 import { serializeLora } from "../../presetUtils.js";
@@ -245,8 +245,8 @@ export function useVideoSubmission({
         // sc-26691: a replayed H3 recipe's reference sizing, only while an H3 model is active
         // (any other family refuses the key at enqueue).
         ...(replayReferenceResize && isMinimaxH3Entry(selectedModel) ? replayReferenceResize : {}),
-        ...(model === ltxVideoModelId ? { ltxPipeline, distilledVariant, ...(sourcePrecisionLabel(selectedModel) ? {} : { precision }) } : {}),
-        ...(model === ltx25VideoModelId
+        ...(isLtx23PipelineModel(selectedModel) ? { ltxPipeline, distilledVariant, ...(sourcePrecisionLabel(selectedModel) ? {} : { precision }) } : {}),
+        ...(isLtx25VideoModel(selectedModel)
           ? {
               transformerVariant,
               vaeDecoder,

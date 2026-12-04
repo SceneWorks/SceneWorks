@@ -17,6 +17,7 @@ import {
   turboRecipeSummary,
   turboVariantsForModel,
 } from "./minimaxH3Turbo.js";
+import { loraModelForMode } from "./presetUtils.js";
 
 const accelerator = (id, steps, schedulerShift, extra = {}) => ({
   id,
@@ -27,9 +28,18 @@ const accelerator = (id, steps, schedulerShift, extra = {}) => ({
   ...extra,
 });
 
-// The catalog route serves the server's H3 verdict (`supportsMinimaxH3Turbo`, SW-7032).
-const MINIMAX = { id: "minimax_h3", supportsMinimaxH3Turbo: true };
-const MINIMAX_REF = { id: "minimax_h3_ref", supportsMinimaxH3Turbo: true };
+// The catalog route serves the server's H3 verdict (`supportsMinimaxH3Turbo`, SW-7032) and
+// partition capabilities — default turbo selection never keys on model-id literals (APP-3).
+const MINIMAX = {
+  id: "minimax_h3",
+  supportsMinimaxH3Turbo: true,
+  capabilities: ["text_to_video", "image_to_video", "first_last_frame", "extend_clip"],
+};
+const MINIMAX_REF = {
+  id: "minimax_h3_ref",
+  supportsMinimaxH3Turbo: true,
+  capabilities: ["reference_to_video", "extend_clip"],
+};
 
 describe("minimaxH3Turbo", () => {
   it("claims an accelerator only when it also declares a usable recipe", () => {
@@ -91,18 +101,34 @@ describe("minimaxH3Turbo", () => {
     expect(defaultTurboVariant(MINIMAX, [])).toBeNull();
   });
 
-  it("defaults an imported finetune by the partition it declares", () => {
+  it("defaults an imported finetune by its served partition and capabilities (not model-id literals)", () => {
     const p768 = accelerator("minimax_h3_turbo_4step_768p", 4, 6.0);
     const ref2v = accelerator("minimax_h3_ref2v_turbo_4step", 4, 12.0);
-    const finetune = (adapterPartitionModels) => ({
+    const finetune = (minimaxH3Partition, capabilities) => ({
       id: "my_h3_finetune",
       supportsMinimaxH3Turbo: true,
-      adapterPartitionModels,
+      minimaxH3Partition,
+      capabilities,
     });
-    expect(defaultTurboVariant(finetune(["minimax_h3"]), [ref2v, p768])).toBe(p768);
-    expect(defaultTurboVariant(finetune(["minimax_h3_ref"]), [p768, ref2v])).toBe(ref2v);
+    expect(defaultTurboVariant(finetune("fl2va", ["text_to_video", "image_to_video"]), [ref2v, p768])).toBe(p768);
+    expect(defaultTurboVariant(finetune("ref2va", ["reference_to_video", "extend_clip"]), [p768, ref2v])).toBe(ref2v);
     // A hybrid serves both; it defaults like the base partition (its non-reference modes).
-    expect(defaultTurboVariant(finetune(["minimax_h3", "minimax_h3_ref"]), [ref2v, p768])).toBe(p768);
+    expect(defaultTurboVariant(finetune("hybrid", ["text_to_video", "reference_to_video"]), [ref2v, p768])).toBe(p768);
+    // Narrowing a hybrid import to `reference_to_video` via `loraModelForMode` keeps partition
+    // metadata consistent so `defaultTurboVariant` prefers `ref2v` over other ref accelerators.
+    const otherRefAccel = accelerator("minimax_h3_ref2v_custom_accel", 6, 10.0);
+    const hybrid = {
+      ...finetune("hybrid", ["text_to_video", "reference_to_video"]),
+      adapterPartitionModels: ["minimax_h3", "minimax_h3_ref"],
+    };
+    expect(
+      defaultTurboVariant(loraModelForMode(hybrid, "reference_to_video"), [p768, otherRefAccel, ref2v]),
+    ).toBe(ref2v);
+    expect(
+      defaultTurboVariant(loraModelForMode(hybrid, "text_to_video"), [ref2v, otherRefAccel, p768]),
+    ).toBe(p768);
+    // An id literal alone without reference-only capabilities does not flip to ref2v.
+    expect(defaultTurboVariant({ id: "minimax_h3_ref", supportsMinimaxH3Turbo: true }, [p768, ref2v])).toBe(p768);
   });
 
   it("reads the active variant out of the LoRA selection, not a separate flag", () => {

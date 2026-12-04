@@ -58,8 +58,7 @@ import {
 import { useJobEvents } from "./hooks/useJobEvents.js";
 import { AppStaticContext, AppLiveContext } from "./context/AppContext.js";
 
-import { DEFAULT_MAC_CAPABILITIES } from "./modelEligibility.js";
-import { generationModelsForType } from "./modelEligibility.js";
+import { DEFAULT_CAPABILITIES, generationModelsForType } from "./modelEligibility.js";
 import { isAccentId } from "./accents.js";
 import { writeDefaultGenerationQuality } from "./generationQuality.js";
 import { persistNavigationPreferences, putUiPreferences } from "./uiPreferences.js";
@@ -291,10 +290,10 @@ export function App() {
       setStoredQueueSummary(shellQueueSummary(summary));
     }
   }, []);
-  // Mac UI gating (sc-3486): the value is inert until the capabilities endpoint reports
-  // macGatingActive, but keep a separate readiness bit so consumers do not mistake that
-  // temporary fallback for authoritative Candle capability facts.
-  const [macCapabilities, setMacCapabilities] = useState(DEFAULT_MAC_CAPABILITIES);
+  // Platform capability gating: inert until the capabilities endpoint responds, while keeping a
+  // separate readiness bit so consumers do not mistake the temporary fallback for authoritative
+  // capability facts.
+  const [macCapabilities, setMacCapabilities] = useState(DEFAULT_CAPABILITIES);
   const [macCapabilitiesAuthoritative, setMacCapabilitiesAuthoritative] = useState(false);
   const [macCapabilitiesError, setMacCapabilitiesError] = useState("");
   const [macCapabilitiesLoading, setMacCapabilitiesLoading] = useState(false);

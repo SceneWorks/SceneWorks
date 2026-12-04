@@ -348,8 +348,15 @@ export function loraModelForMode(model, mode) {
   if (!Array.isArray(partitions) || partitions.length < 2 || typeof mode !== "string" || !mode.trim()) {
     return model;
   }
-  const partition = mode.trim() === "reference_to_video" ? "minimax_h3_ref" : "minimax_h3";
-  return partitions.includes(partition) ? { ...model, adapterPartitionModels: [partition] } : model;
+  const isRef = mode.trim() === "reference_to_video";
+  const partition = isRef ? "minimax_h3_ref" : "minimax_h3";
+  return partitions.includes(partition)
+    ? {
+        ...model,
+        adapterPartitionModels: [partition],
+        minimaxH3Partition: isRef ? "ref2va" : "fl2va",
+      }
+    : model;
 }
 
 // The exact model ids a LoRA declares it is for (sc-19563), or `[]` when it declares none.

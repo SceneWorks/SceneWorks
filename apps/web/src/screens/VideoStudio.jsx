@@ -26,7 +26,7 @@ import { useVideoReferences } from "./videoStudio/useVideoReferences.js";
 import { useVideoExecutionTier } from "./videoStudio/useVideoExecutionTier.js";
 import { useLtx25Controls } from "./videoStudio/useLtx25Controls.js";
 import { useVideoModelSelection } from "./videoStudio/useVideoModelSelection.js";
-import { DEFAULT_MOTION, ltxVideoModelId, ltx25VideoModelId, MAX_SCAIL2_REFERENCE_CHARACTERS } from "./videoStudio/videoTierHelpers.js";
+import { DEFAULT_MOTION, isLtx25VideoModel, MAX_SCAIL2_REFERENCE_CHARACTERS } from "./videoStudio/videoTierHelpers.js";
 
 import { useSamplerControls } from "../hooks/useSamplerControls.js";
 import { VedaOutcome } from "../components/VedaOutcome.jsx";
@@ -51,7 +51,11 @@ import { ValidationSummary } from "../validation/Validation.jsx";
 import { issue, summarize } from "../validation/issues.js";
 
 import { PROMPT_REFINE_MODEL_ID } from "../constants.js";
-import { DEFAULT_MAC_CAPABILITIES, wanLightningAvailable } from "../modelEligibility.js";
+import {
+  DEFAULT_CAPABILITIES,
+  activeGatingBackend,
+  wanLightningAvailable,
+} from "../modelEligibility.js";
 
 import { loadStudioSettings } from "../hooks/useStudioSettings.js";
 
@@ -125,7 +129,7 @@ export function VideoStudio() {
     videoModels,
     models = [],
     modelCatalogStatus = "ready",
-    macCapabilities = DEFAULT_MAC_CAPABILITIES,
+    macCapabilities = DEFAULT_CAPABILITIES,
     preferencesHydrated,
     token,
   } = useAppContext();
@@ -225,6 +229,7 @@ export function VideoStudio() {
     setGuidanceOverride,
   } = useStudioAdvancedSettings(saved);
   const {
+    defaultVideoModelId,
     model,
     setModel,
     expectedImportedModelRef,
@@ -237,8 +242,7 @@ export function VideoStudio() {
     supportsLastOnly,
     acceptsLastOnly,
     importedLastOnly,
-    macGating,
-    candleGating,
+    platformGating,
     modelsForMode,
     modelReady,
     modelOffers,
@@ -504,9 +508,10 @@ export function VideoStudio() {
   // its fixed native multimodal guider. Other catalog entries retain absent-means-true above.
   const schedulerShift = selectedModel?.video?.supportsSchedulerShift !== false && (schedulerShiftExplicit || Boolean(scheduler && scheduler !== "default"))
     ? rawSchedulerShift ?? selectedModel?.defaults?.schedulerShift ?? "" : "";
+  const isLtx25 = isLtx25VideoModel(selectedModel);
   const supportsGuidance = selectedModel?.video?.supportsGuidance !== false;
   const supportsNegativePrompt =
-    model === ltx25VideoModelId
+    isLtx25
       ? ltx25Dev
       : selectedModel?.video?.supportsNegativePrompt !== false;
   // `limits.steps` — the exact set of step counts the model can render (sc-19502). Distilled models
@@ -522,7 +527,7 @@ export function VideoStudio() {
   // exists to remove.
   const stepsMenu = stepsMenuFromModel(selectedModel);
   const stepsPinnedValue =
-    model === ltx25VideoModelId
+    isLtx25
       ? ltx25Dev
         ? 30
         : 8
@@ -539,7 +544,7 @@ export function VideoStudio() {
   // `checkInMenu` in PresetManagerScreen, gen-core's `supported_steps`) and leaving this one
   // singleton-only would make the studio the single seam that silently reopens the defect.
   const stepsChoice =
-    model !== ltx25VideoModelId && stepsMenu !== null && stepsMenu.length > 1
+    !isLtx25 && stepsMenu !== null && stepsMenu.length > 1
       ? stepsMenu
       : null;
 
@@ -600,7 +605,7 @@ export function VideoStudio() {
     models: videoModels,
     model,
     setModel,
-    fallbackModelId: ltxVideoModelId,
+    fallbackModelId: defaultVideoModelId,
     characters,
     characterId,
     setCharacterId,
@@ -650,7 +655,6 @@ export function VideoStudio() {
     selectedTierQuantize,
     tierHasMemoryRisk
   } = useVideoExecutionTier({
-    macGating,
   selectedModel,
   model,
   preferencesHydrated,
@@ -800,6 +804,7 @@ export function VideoStudio() {
   presets,
   mode,
   model,
+  selectedModel,
   selectedLoras,
   effectiveLoraWeight,
   createPreset,
@@ -942,33 +947,16 @@ export function VideoStudio() {
     // capabilities include it (today: scail2_14b); the same per-model gating as the others.
     ["animate_character", "Animate character"],
   ];
-  // Platform UI gating (sc-3486, sc-3773, sc-5716, sc-19570): mode tabs are gated at the MODE
-  // level, not on the selected model. A tab is disabled only under active platform gating when NO
-  // available model serves the mode (mode-level availability across `macVideoModels`) — never on
-  // the selected model's `videoModes`, which used to trap the user on replace_person /
-  // animate_character with no way back. The active tab is always left enabled so a reduced catalog
-  // can't strand you on a disabled tab; the per-mode block still gates the in-mode model picker +
-  // submit (via `modelsForMode` / `supportsMode`).
-  //
-  // sc-19570 — PLATFORM-AGNOSTIC. This read `macGating &&`, which is false off-Mac, so every
-  // MLX-only tab (LTX 2.3's Image→Video / First-Last-Frame / Extend / Bridge / Replace) stayed
-  // enabled on Windows/Linux and the user only learned at Generate. Either gate disables the tab now.
-  //
-  // The two are mutually exclusive, so AT MOST one is ever true — not "exactly one", which this
-  // comment used to claim and which is false in two ordinary states. `candleGatingActive` is
-  // `!is_mac` and `macGatingActive` is the SCENEWORKS_MLX_REQUIRED rollout flag, so BOTH are false
-  // (a) before `GET /api/v1/capabilities/mac` responds, since `DEFAULT_MAC_CAPABILITIES` sets both
-  // false, and (b) permanently on a Mac still in observe mode. In both windows this predicate is
-  // inert and the tab list falls back to the manifest declaration alone. That is deliberate — a
-  // client that has not yet been told the platform must not invent a gate — but it means the
-  // declaration IS the whole answer there, and copy that says otherwise misdescribes the screen.
+  // Served platform availability: disable mode tabs only under active platform gating when no
+  // available model serves the mode. Inert pre-load (before capabilities arrive) and in observe
+  // mode so tabs fall back to the manifest declaration alone.
   const modeTabBlocked = (value) =>
-    (macGating || candleGating) && modelsForMode(value).length === 0;
-  // The tab tooltip names the platform that is doing the gating — off-Mac the honest sentence is
-  // the inverse of the Mac one (the pair works, just not here).
-  const modeTabBlockedText = candleGating
-    ? "No installed model supports this mode on this platform (macOS/MLX only)."
-    : "No installed model supports this mode on macOS.";
+    platformGating && modelsForMode(value).length === 0;
+  // The tab tooltip names the active gating platform.
+  const modeTabBlockedText =
+    activeGatingBackend(macCapabilities) === "candle"
+      ? "No installed model supports this mode on this platform (macOS/MLX only)."
+      : "No installed model supports this mode on macOS.";
   const matchingTracks = useMemo(
     () =>
       mode === "replace_person"

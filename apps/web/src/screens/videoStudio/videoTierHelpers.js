@@ -32,9 +32,37 @@ export function humanizedNumberMenu(menu) {
   return `${menu.slice(0, -1).join(", ")}, or ${menu[menu.length - 1]}`;
 }
 
-export const ltxVideoModelId = "ltx_2_3";
+// Served ModelSpec predicates for LTX video generations (OPT-2 / APP-3): derived strictly from
+// served product family, type, loraCompatibility generation, and resource metadata rather than
+// model-id literals.
+export function isLtx25VideoModel(model) {
+  return (
+    model?.family === "ltx-video" &&
+    model?.type === "video" &&
+    model?.loraCompatibility?.generation === "2.5"
+  );
+}
 
-export const ltx25VideoModelId = "ltx_2_5";
+export function isLtx23PipelineModel(model) {
+  return (
+    model?.family === "ltx-video" &&
+    model?.type === "video" &&
+    model?.loraCompatibility?.generation === "2.3" &&
+    Boolean(model?.resources?.distilledCheckpoint?.variants)
+  );
+}
+
+// Default video route: prefer the catalog-recommended video model (LTX-2.3 ships `recommended: true`
+// while LTX-2.5 is opt-in `recommended: false`), falling back to the legacy LTX-2.3 pipeline entry
+// or the first available video model.
+export function defaultVideoModelIdFor(videoModels = []) {
+  return (
+    videoModels.find((item) => item?.recommended === true)?.id ??
+    videoModels.find((item) => isLtx23PipelineModel(item))?.id ??
+    videoModels[0]?.id ??
+    ""
+  );
+}
 
 export const LTX25_AUTO_DURATION_MIN_SECONDS = 4;
 
@@ -64,7 +92,7 @@ export function videoExecutionTierModel(model, backend) {
   const acceptedTiers =
     model?.family === "scail2" && model?.type === "video"
       ? SCAIL2_CANDLE_PRODUCT_TIERS
-      : model?.family === "ltx-video" && model?.type === "video" && model?.loraCompatibility?.generation === "2.5"
+      : isLtx25VideoModel(model)
         ? LTX25_CANDLE_PRODUCT_TIERS
         : null;
   if (backend !== "candle" || acceptedTiers === null) {

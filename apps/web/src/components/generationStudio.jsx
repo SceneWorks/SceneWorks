@@ -430,7 +430,11 @@ export function useGenerationStudio({
       return;
     }
     if (!models.some((item) => item.id === model)) {
-      setModel(models[0]?.id ?? fallbackModelId);
+      const nextModelId =
+        !model && fallbackModelId && models.some((item) => item.id === fallbackModelId)
+          ? fallbackModelId
+          : (models[0]?.id ?? fallbackModelId);
+      setModel(nextModelId);
     }
   }, [models, model, setModel, fallbackModelId, preserveMissingModel]);
 

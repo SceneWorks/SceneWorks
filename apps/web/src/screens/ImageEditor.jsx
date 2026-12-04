@@ -48,7 +48,7 @@ import { useAppContext } from "../context/AppContext.js";
 import { useScreenActive } from "../context/ScreenActiveContext.js";
 import { appConfirm } from "../appConfirm.jsx";
 
-import { DEFAULT_MAC_CAPABILITIES, macFeatureBlock } from "../modelEligibility.js";
+import { DEFAULT_CAPABILITIES, featureBlock } from "../modelEligibility.js";
 import { assetUrl, assetCanRenderAsImage } from "../components/assetMedia.jsx";
 // sc-24113 — the per-model ordered-reference ceiling. See `imageReferenceLimits.js`.
 import { maxReferencesForModel } from "../imageReferenceLimits.js";
@@ -216,7 +216,7 @@ export function ImageEditor() {
     createModelDownloadJob,
     editorLaunch = null,
     clearEditorLaunch,
-    macCapabilities = DEFAULT_MAC_CAPABILITIES,
+    macCapabilities = DEFAULT_CAPABILITIES,
     // Project LoRA catalog (sc-10254): fed to the AI Edit LoRA picker, gated to the
     // edit model's compatible families.
     loras = [],
@@ -235,7 +235,7 @@ export function ImageEditor() {
   // Mac UI gating (sc-3486): the upscale tool itself runs in-process on Rust (Real-ESRGAN,
   // sc-3489), so it is available on a gated Mac — this block is a defensive guard that stays
   // null. The second engine (AuraSR) is dropped on Mac (sc-3668) and gated per-engine below.
-  const macUpscaleBlock = macFeatureBlock(macCapabilities, "imageUpscale");
+  const macUpscaleBlock = featureBlock(macCapabilities, "imageUpscale");
   // Smart-select is cache-only at job time: backend capability and a complete
   // Model-Manager SAM3 install are both required before the UI offers a run.
   const smartSelectCapabilitySupported = macCapabilities?.features?.imageSegment?.supported === true;
@@ -371,7 +371,9 @@ export function ImageEditor() {
   const [editGuidance, setEditGuidance] = useState("");
   const [mossImageEdit, setMossImageEdit] = useState(mossEditDefaults);
   const [mossEditSettings, setMossEditSettings] = useState(() => ({ ...mossEditGenerationDefaults(), max_sequence_length: 4096, training_shift: 1, negativePrompt: "", mossImageAdvanced: mossAdvancedDefaults() }));
-  const mossEdit = isMossImage(editModel);
+  // The chosen edit model + whether it accepts an inpaint mask (gates the mask tool).
+  const selectedEditModel = editModels.find((model) => model.id === editModel) ?? null;
+  const mossEdit = isMossImage(selectedEditModel ?? editModel);
   // Canvas-extend / outpaint (sc-2556): target output aspect (default "match" = the
   // working size) and how to fill it (crop trims, pad bars, outpaint generates).
   const [editAspect, setEditAspect] = useState("match");
@@ -435,8 +437,6 @@ export function ImageEditor() {
     if (caps.length && !caps.some((model) => model.id === detailModel)) setDetailModel(caps[0].id);
   }, [imageModels, detailModel]);
 
-  // The chosen edit model + whether it accepts an inpaint mask (gates the mask tool).
-  const selectedEditModel = editModels.find((model) => model.id === editModel) ?? null;
   const mossEditReady = !mossEdit || mossComponentState(selectedEditModel, null, "edit_image").ready;
   let mossEditError = "";
   if (mossEdit) {
@@ -1586,6 +1586,7 @@ export function ImageEditor() {
           mossEditSettings,
           referenceAssetIds: mossEdit ? [scratch.id, ...refAssetIds] : null,
           model: editModel,
+          modelEntry: selectedEditModel,
           prompt,
           seed: editSeed,
           width: working.width,

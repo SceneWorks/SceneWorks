@@ -1,8 +1,12 @@
-import { ltxVideoModelId } from "./videoTierHelpers.js";
+import { defaultVideoModelIdFor } from "./videoTierHelpers.js";
 import { useCallback, useEffect, useMemo, useState } from "react";
-import { downloadOffersFor, videoModelServesMode, videoModelUsable } from "../../modelEligibility.js";
-import { macAvailableModels, macGatingActive } from "../../modelEligibility.js";
-import { candleAvailableModels, candleGatingActive } from "../../modelEligibility.js";
+import {
+  availableModels,
+  downloadOffersFor,
+  gatingActive,
+  videoModelServesMode,
+  videoModelUsable,
+} from "../../modelEligibility.js";
 
 // Extracted from VideoStudio along its existing concern boundary.
 export function useVideoModelSelection({
@@ -14,12 +18,8 @@ export function useVideoModelSelection({
   models,
   jobs
 }) {
-  // LTX-2.3 remains the default video route. LTX-2.5 is deliberately opt-in even though its
-  // catalog entry can arrive first (the manifest groups the shared LTX family together).
-  const defaultVideoModelId =
-    videoModels.find((item) => item.id === ltxVideoModelId)?.id ??
-    videoModels[0]?.id ??
-    ltxVideoModelId;
+  // Prefer the catalog-recommended video model (LTX-2.3 is recommended; LTX-2.5 is opt-in).
+  const defaultVideoModelId = defaultVideoModelIdFor(videoModels);
 
   const [model, setModel] = useState(saved.model ?? defaultVideoModelId);
 
@@ -39,25 +39,21 @@ export function useVideoModelSelection({
     setModel(nextModel);
   }, [setRecipeModelNotice, setRecipeTierRequest]);
 
-  // Platform UI gating: hide whole models with no lane on THIS platform and snap off one if
-  // selected. Two composed partitions, one per platform, each a no-op on the other's platform:
-  //   * `macAvailableModels` (sc-3486) — torch-only models (e.g. SVD) on a gated Mac.
-  //   * `candleAvailableModels` (sc-19570) — models with no candle lane at all off-Mac (e.g.
-  //     `wan_2_2_vace_fun_14b`, whose only advertised mode is candle-unclaimable). Before this the
-  //     export existed and NOTHING imported it, so whole-model hiding was dead in the one screen
-  //     that matters and the picker still listed a model no off-Mac worker can claim.
+  // Served platform availability: hide whole models with no lane on the active backend and snap
+  // off one if selected. Inert pre-load and in observe mode.
   const macVideoModels = useMemo(
-    () => candleAvailableModels(macAvailableModels(videoModels, macCapabilities), macCapabilities),
+    () => availableModels(videoModels, macCapabilities),
     [videoModels, macCapabilities],
   );
 
   useEffect(() => {
     if (macVideoModels.length && !macVideoModels.some((item) => item.id === model)) {
-      setModel(macVideoModels[0].id);
+      setModel(defaultVideoModelIdFor(macVideoModels));
     }
   }, [macVideoModels, model]);
 
-  const selectedModel = videoModels.find((item) => item.id === model) ?? videoModels[0];
+  const selectedModel =
+    videoModels.find((item) => item.id === (model || defaultVideoModelId)) ?? videoModels[0];
 
   // Imported catalog entries carry their explicit task partition; an id prefix/family alone
   // cannot prove FL2VA support (Ref2VA shares the same architecture).
@@ -85,38 +81,9 @@ export function useVideoModelSelection({
   const importedLastOnly = importedLastOnlyModel(selectedModel);
 
   // Models gated on the selected tab, not tabs on the selected model (sc-5716). "Serves" is the
-  // SHARED `videoModelServesMode` from modelEligibility.js — this screen used to keep a local copy
-  // that read the Mac block only, and that is exactly how sc-19570's off-Mac gate got added to the
-  // shared predicate (and so to the Simple studio, the screen gate and the download offers) while
-  // the Advanced shell kept rendering MLX-only tabs off-Mac. One authority, three layers:
-  // declaration + `macVideoModeBlock` + `candleVideoModeBlock`. The mode tabs, the model picker and
-  // the snap-on-mode-switch effect all derive from it so the user is never trapped on a mode whose
-  // model can't serve the others.
-  const macGating = macGatingActive(macCapabilities);
+  // SHARED `videoModelServesMode` from modelEligibility.js.
+  const platformGating = gatingActive(macCapabilities);
 
-  const candleGating = candleGatingActive(macCapabilities);
-
-  // sc-19570 — NO `macVideoModels.length ? macVideoModels : videoModels` FALLBACK, and its removal
-  // is the point rather than a tidy-up. That fallback restored the UNFILTERED catalog precisely when
-  // the platform filter had emptied it — i.e. exactly when every installed video model is blocked on
-  // this host. `modelReady` read off it, so it stayed `true`, the sc-5947 gate never engaged, and
-  // the user got the full Studio with a picker of models that cannot serve any mode: every tab
-  // disabled by `modeTabBlocked`, no download offer, and no statement of why. Degraded rather than
-  // hung, but it hid the one screen that could fix it.
-  //
-  // Pre-existing, and it did not fire before this story because `macAvailableModels` alone empties
-  // the list only for a Mac user whose every video model is torch-only. `candleAvailableModels`
-  // makes it reachable for an ordinary Windows/Linux user with an MLX-only catalog, which is the
-  // common case off-Mac.
-  //
-  // `ImageStudio.jsx:765` is the precedent and settles the semantics: `modelReady =
-  // macImageModels.length > 0`, filtered list, no fallback. This is the video twin.
-  //
-  // Not a behaviour change when no gate is engaged: `macAvailableModels` and `candleAvailableModels`
-  // both return the input list unfiltered when their gate is inactive (and before the capabilities
-  // endpoint responds), so `macVideoModels === videoModels` and the two expressions are identical.
-  // The difference appears only when a gate is active AND has filtered everything out — the case the
-  // gate exists for.
   const modelsForMode = (value) =>
     macVideoModels.filter((item) => videoModelServesMode(item, value, macCapabilities));
 
@@ -134,5 +101,5 @@ export function useVideoModelSelection({
     () => (jobs ?? []).filter((job) => job.type === "model_download"),
     [jobs],
   );
-  return { model, setModel, expectedImportedModelRef, setExpectedImportedModelRef, replayReferenceResize, setReplayReferenceResize, setUserModel, macVideoModels, selectedModel, supportsLastOnly, acceptsLastOnly, importedLastOnly, macGating, candleGating, modelsForMode, modelReady, modelOffers, modelDownloadJobs };
+  return { defaultVideoModelId, model, setModel, expectedImportedModelRef, setExpectedImportedModelRef, replayReferenceResize, setReplayReferenceResize, setUserModel, macVideoModels, selectedModel, supportsLastOnly, acceptsLastOnly, importedLastOnly, platformGating, modelsForMode, modelReady, modelOffers, modelDownloadJobs };
 }
