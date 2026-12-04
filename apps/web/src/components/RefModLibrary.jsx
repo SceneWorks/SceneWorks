@@ -35,6 +35,7 @@ export function RefModLibrary({
   reload,
   onUse,
   useLabel = "Use in Video Studio",
+  onUseInImage,
   onReuseRecipe,
 }) {
   const [importing, setImporting] = useState(false);
@@ -471,6 +472,11 @@ export function RefModLibrary({
                   {onUse ? (
                     <button className="primary-action" disabled={!availability.usable} onClick={() => onUse(refMod)} type="button">
                       {useLabel}
+                    </button>
+                  ) : null}
+                  {onUseInImage ? (
+                    <button className="primary-action" disabled={!availability.usable} onClick={() => onUseInImage(refMod)} type="button">
+                      Use in Image Studio
                     </button>
                   ) : null}
                   <button className="secondary-action" disabled={working || !availability.usable} onClick={() => exportFile(refMod)} type="button">

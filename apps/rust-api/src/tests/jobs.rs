@@ -15568,6 +15568,8 @@ fn interleave_job_validation_bounds_prompt_images_and_assets() {
         seed: None,
         requested_gpu: "auto".to_owned(),
         advanced: serde_json::Map::new(),
+        ref_mod_ids: (),
+        ref_mod_composition: (),
     };
     assert!(crate::validate_interleave_job(&base).is_ok());
 

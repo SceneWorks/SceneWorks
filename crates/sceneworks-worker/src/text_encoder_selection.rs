@@ -332,10 +332,13 @@ fn encoder_route_for_model(model: &Value) -> Option<EncoderRoute> {
         _ if scope == Some("external") => gen_core::ImportedModelSource::ComfyUiTree,
         _ => return None,
     };
-    let descriptor = crate::inference_runtime::imported_model_descriptor(
+    let descriptor = crate::inference_runtime::imported_model_descriptor_as(
         family,
         source,
         gen_core::ImportedModelOperation::Generate,
+        model
+            .as_object()
+            .and_then(sceneworks_core::checkpoint_loader::bound_provider),
     )?;
     Some(EncoderRoute {
         id: descriptor.id.to_owned(),

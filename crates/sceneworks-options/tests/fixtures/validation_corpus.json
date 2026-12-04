@@ -4886,6 +4886,15 @@
         "defaultStop": 1.0,
         "recommendedScale": 2.5,
         "maxScale": 15.0
+      },
+      "lossyAttention": {
+        "int8": {
+          "served": true
+        },
+        "sol": {
+          "served": false,
+          "reason": "loses fine detail to square mosaics under Sol-Attn's block routing at the production 2304x1728 size"
+        }
       }
     },
     "moss_image_sft": {
@@ -5168,6 +5177,15 @@
         "defaultStop": 1.0,
         "recommendedScale": 2.5,
         "maxScale": 15.0
+      },
+      "lossyAttention": {
+        "int8": {
+          "served": true
+        },
+        "sol": {
+          "served": false,
+          "reason": "loses fine detail to square mosaics under Sol-Attn's block routing at the production 2304x1728 size"
+        }
       }
     },
     "supra2_img": {
@@ -8655,6 +8673,381 @@
           "served": true
         }
       }
+    },
+    "minimax_h3_image": {
+      "id": "minimax_h3_image",
+      "name": "MiniMax-H3-Image",
+      "family": "minimax-h3-image",
+      "type": "image",
+      "adapter": "minimax_h3_image",
+      "candle": {
+        "minMemoryGb": 73,
+        "memoryStrategyContract": {
+          "abi": 1,
+          "implementations": [
+            {
+              "engagedRungs": [
+                "resident",
+                "staged_residency"
+              ],
+              "fingerprint": "minimax-h3-image-candle-estimated-ladder-2026-11-10-v2",
+              "modes": [
+                "text_to_image",
+                "edit_image"
+              ],
+              "overlays": [
+                "none",
+                "lora"
+              ],
+              "parameterRanges": {},
+              "parameters": {},
+              "rung": "staged_residency",
+              "source": "inference:crates/media/candle-gen/candle-gen-minimax-h3/src/image_memory_strategy.rs",
+              "tiers": [
+                "bf16",
+                "q8",
+                "q4"
+              ]
+            }
+          ],
+          "provider": "minimax_h3_image"
+        },
+        "measured": false,
+        "minMemoryGbByTier": {
+          "bf16": 73,
+          "q4": 25,
+          "q8": 42
+        }
+      },
+      "capabilities": [
+        "text_to_image",
+        "edit_image"
+      ],
+      "defaults": {
+        "count": 1,
+        "guidanceScale": 1.0,
+        "resolution": "2048x2048",
+        "sampler": "default",
+        "scheduler": "default",
+        "steps": 6
+      },
+      "downloads": [
+        {
+          "default": true,
+          "estimatedSizeBytes": 66301884924,
+          "files": [
+            "transformer_diffusers/*",
+            "pdd_fused_heads.safetensors"
+          ],
+          "footprint": {
+            "diskSizeBytes": 66301884924,
+            "peakMemoryBytes": null,
+            "residentMemoryBytes": null
+          },
+          "provider": "huggingface",
+          "repo": "MiniMaxAI/MiniMax-H3-Image",
+          "revision": "492fd8c4eca666f1085f57e30738c1e0d86b3439",
+          "variant": "bf16"
+        },
+        {
+          "estimatedSizeBytes": 35310991850,
+          "files": [
+            "q8/transformer_diffusers/*"
+          ],
+          "footprint": {
+            "diskSizeBytes": 35310991850,
+            "peakMemoryBytes": null,
+            "residentMemoryBytes": null
+          },
+          "provider": "huggingface",
+          "repo": "SceneWorks/minimax-h3-image-mlx",
+          "revision": "6f62669b919bccdbf51b08c696fbb84542000a87",
+          "variant": "q8"
+        },
+        {
+          "estimatedSizeBytes": 18789037468,
+          "files": [
+            "q4/transformer_diffusers/*"
+          ],
+          "footprint": {
+            "diskSizeBytes": 18789037468,
+            "peakMemoryBytes": null,
+            "residentMemoryBytes": null
+          },
+          "provider": "huggingface",
+          "repo": "SceneWorks/minimax-h3-image-mlx",
+          "revision": "6f62669b919bccdbf51b08c696fbb84542000a87",
+          "variant": "q4"
+        },
+        {
+          "coRequisite": true,
+          "componentId": "image_vae",
+          "estimatedSizeBytes": 2336975375,
+          "files": [
+            "vae_diffusers/*"
+          ],
+          "provider": "huggingface",
+          "repo": "MiniMaxAI/MiniMax-H3-Image",
+          "revision": "492fd8c4eca666f1085f57e30738c1e0d86b3439",
+          "subdir": "vae_diffusers"
+        },
+        {
+          "coRequisite": true,
+          "componentId": "tokenizer",
+          "estimatedSizeBytes": 11492078,
+          "files": [
+            "tokenizer/*"
+          ],
+          "provider": "huggingface",
+          "repo": "MiniMaxAI/MiniMax-H3-Image",
+          "revision": "492fd8c4eca666f1085f57e30738c1e0d86b3439",
+          "subdir": "tokenizer"
+        },
+        {
+          "coRequisite": true,
+          "componentId": "processor",
+          "estimatedSizeBytes": 11498352,
+          "files": [
+            "processor/*"
+          ],
+          "provider": "huggingface",
+          "repo": "MiniMaxAI/MiniMax-H3-Image",
+          "revision": "492fd8c4eca666f1085f57e30738c1e0d86b3439",
+          "subdir": "processor"
+        },
+        {
+          "coRequisite": true,
+          "componentId": "text_encoder",
+          "estimatedSizeBytes": 18722713964,
+          "files": [
+            "q4/text_encoder/*"
+          ],
+          "platforms": [
+            "macos"
+          ],
+          "provider": "huggingface",
+          "repo": "SceneWorks/minimax-h3-mlx",
+          "revision": "137ce668c55a20bc0935fd1cf2a3de8448abb7f4",
+          "subdir": "q4/text_encoder",
+          "variant": "q4"
+        },
+        {
+          "coRequisite": true,
+          "componentId": "text_encoder",
+          "estimatedSizeBytes": 20597623690,
+          "files": [
+            "q4/text_encoder/*"
+          ],
+          "platforms": [
+            "windows",
+            "linux"
+          ],
+          "provider": "huggingface",
+          "repo": "SceneWorks/minimax-h3-candle",
+          "revision": "0ea7911bc8d456a264f20dd1b5821ade49ec8d24",
+          "subdir": "q4/text_encoder",
+          "variant": "q4"
+        },
+        {
+          "coRequisite": true,
+          "componentId": "text_encoder",
+          "estimatedSizeBytes": 33723765614,
+          "files": [
+            "q8/text_encoder/*"
+          ],
+          "platforms": [
+            "macos"
+          ],
+          "provider": "huggingface",
+          "repo": "SceneWorks/minimax-h3-mlx",
+          "revision": "137ce668c55a20bc0935fd1cf2a3de8448abb7f4",
+          "subdir": "q8/text_encoder",
+          "variant": "q8"
+        },
+        {
+          "coRequisite": true,
+          "componentId": "text_encoder",
+          "estimatedSizeBytes": 33723542738,
+          "files": [
+            "q8/text_encoder/*"
+          ],
+          "platforms": [
+            "windows",
+            "linux"
+          ],
+          "provider": "huggingface",
+          "repo": "SceneWorks/minimax-h3-candle",
+          "revision": "0ea7911bc8d456a264f20dd1b5821ade49ec8d24",
+          "subdir": "q8/text_encoder",
+          "variant": "q8"
+        },
+        {
+          "coRequisite": true,
+          "componentId": "text_encoder",
+          "estimatedSizeBytes": 61850519945,
+          "files": [
+            "text_encoder/config.json",
+            "text_encoder/model.safetensors.index.json",
+            "text_encoder/tokenizer.json",
+            "text_encoder/tokenizer_config.json",
+            "text_encoder/vocab.json",
+            "text_encoder/merges.txt",
+            "text_encoder/chat_template.json",
+            "text_encoder/preprocessor_config.json",
+            "text_encoder/video_preprocessor_config.json",
+            "text_encoder/model-00001-of-00014.safetensors",
+            "text_encoder/model-00002-of-00014.safetensors",
+            "text_encoder/model-00003-of-00014.safetensors",
+            "text_encoder/model-00004-of-00014.safetensors",
+            "text_encoder/model-00005-of-00014.safetensors",
+            "text_encoder/model-00006-of-00014.safetensors",
+            "text_encoder/model-00007-of-00014.safetensors",
+            "text_encoder/model-00008-of-00014.safetensors",
+            "text_encoder/model-00009-of-00014.safetensors",
+            "text_encoder/model-00010-of-00014.safetensors",
+            "text_encoder/model-00011-of-00014.safetensors",
+            "text_encoder/model-00012-of-00014.safetensors",
+            "text_encoder/model-00014-of-00014.safetensors"
+          ],
+          "platforms": [
+            "macos"
+          ],
+          "provider": "huggingface",
+          "repo": "MiniMaxAI/MiniMax-H3",
+          "revision": "939557dc319dd91227e30195a763f272ba7f8765",
+          "subdir": "text_encoder",
+          "variant": "bf16"
+        },
+        {
+          "coRequisite": true,
+          "componentId": "text_encoder",
+          "estimatedSizeBytes": 66726510529,
+          "files": [
+            "text_encoder/*"
+          ],
+          "platforms": [
+            "windows",
+            "linux"
+          ],
+          "provider": "huggingface",
+          "repo": "MiniMaxAI/MiniMax-H3",
+          "revision": "939557dc319dd91227e30195a763f272ba7f8765",
+          "subdir": "text_encoder",
+          "variant": "bf16"
+        }
+      ],
+      "gated": false,
+      "image": {
+        "maxPromptTokens": 4096,
+        "supportsGuidance": false,
+        "supportsH3ImageSampler": true,
+        "supportsNegativePrompt": false,
+        "supportsSchedulerShift": false
+      },
+      "licenseNotice": "MiniMax-H3-Image's weights, and the images they produce, are governed by the MiniMax-H3-Image Community License Agreement (dated November 10, 2026) \u2014 not by SceneWorks' own AGPL-3.0 licence, and not by the separate MiniMax H3 Community License that covers the MiniMax-H3 video model. The agreement grants a NON-TRANSFERABLE licence (\u00a7II) and defines a \"Licensee\" as whoever uses the model (\u00a7I.9), so it binds you directly; SceneWorks' own acceptance does not stand in for yours. Five of its terms decide whether and how you may use this model. (1) APPLICABLE TERRITORY (\u00a7I.3, \u00a7I.5, \u00a7V.4): use of the model, its derivatives and their Outputs is authorized only within the Applicable Territory, which is worldwide excluding the European Union, the United Kingdom, the Republic of Korea, and the United States of America. No written authorization from MiniMax for this model is recorded in SceneWorks; questions about your own use go to MiniMax. (2) ACCEPTABLE USE POLICY (\u00a7V.1 and Exhibit A): twenty prohibited uses, of which item 12 requires you to clearly and prominently disclose that content is machine-generated whenever you publish it to a public environment \u2014 SceneWorks does not write that disclosure into your files, so making it is yours to do. (3) ADDITIONAL COMMERCIAL TERMS (\u00a7IV.1): you must obtain separate prior written authorization from MiniMax, requested through https://platform.minimax.io/license, if the annualized revenue of you and your affiliates exceeds 1 million US dollars, or if you provide a Hosted Service to any third party \u2014 a much lower threshold than MiniMax-H3's. (4) ATTRIBUTION (\u00a7IV.2): a commercial product or service that uses the model must prominently display \"MiniMax-H3-Image\" on its user interface. (5) NO IMPROVING OTHER AI MODELS (\u00a7V.3): you may not use the Works or any of their Outputs or results to improve any other artificial intelligence model, other than MiniMax-H3-Image or its Model Derivatives. SceneWorks ships a LoRA trainer, dataset captioning and a training studio, so this is the restriction the product's own features are most likely to reach. The text encoder this model reads is the same Qwen3-VL-32B download MiniMax-H3 uses, under the Apache License 2.0. Read the full text under About \u2192 Licenses before downloading.",
+      "licenseUrl": "https://huggingface.co/MiniMaxAI/MiniMax-H3-Image/blob/492fd8c4eca666f1085f57e30738c1e0d86b3439/LICENSE",
+      "limits": {
+        "count": [
+          1
+        ],
+        "hardMaxSteps": 6,
+        "hardMinSteps": 6,
+        "maxDimension": 9408,
+        "maxPixels": 25165824,
+        "maxRefMods": 16,
+        "maxReferenceAssets": 16,
+        "minDimension": 16,
+        "resolutions": [
+          "2048x2048",
+          "4096x4096",
+          "4736x3552",
+          "3552x4736",
+          "5024x3360",
+          "3360x5024",
+          "5472x3072",
+          "3072x5472",
+          "6272x2688"
+        ],
+        "samplers": [
+          "default"
+        ],
+        "schedulers": [
+          "default",
+          "simple",
+          "sgm_uniform",
+          "beta",
+          "normal",
+          "beta_1_1"
+        ]
+      },
+      "loraCompatibility": {
+        "families": [
+          "minimax-h3-image"
+        ],
+        "types": [
+          "style",
+          "enhance",
+          "character"
+        ]
+      },
+      "mlx": {
+        "minMemoryGb": 73,
+        "minMemoryGbByTier": {
+          "bf16": 73,
+          "q4": 25,
+          "q8": 42
+        }
+      },
+      "paths": {
+        "model": "${HF_CACHE}/MiniMaxAI/MiniMax-H3-Image"
+      },
+      "requiresLicenseAcknowledgment": true,
+      "ui": {
+        "attribution": "Powered by MiniMax-H3-Image",
+        "description": "MiniMax-H3-Image is MiniMax's open-weights text-to-image and image-editing model: the MiniMax-H3 transformer without its audio stream, distilled to a fixed six-step sampler and decoded by its own image VAE. It renders large images natively \u2014 its native size is about 16 megapixels (the model card's presets reach 6272 px on the long edge at 21:9), SceneWorks offers it at any aspect up to 24 megapixels, and smaller sizes are generated at about 4 megapixels and resized back. It edits from up to 16 reference images, named in the prompt as <Picture 1> through <Picture 16> in the order you give them, and it takes MiniMax-H3-Image LoRAs (not MiniMax-H3 video LoRAs). Steps are fixed at six and there is no guidance scale and no negative prompt, so those controls are hidden. It reads the same Qwen3-VL-32B text encoder as MiniMax-H3: with MiniMax-H3 already installed, the text encoder is not downloaded again. It renders through native MLX on Apple Silicon and Candle/CUDA on Windows and Linux. The bf16 tier is MiniMax's own upstream checkpoint; the Q8 and Q4 tiers are SceneWorks conversions published at SceneWorks/minimax-h3-image-mlx. Governed by the MiniMax-H3-Image Community License Agreement, which you must accept before downloading.",
+        "label": "MiniMax-H3-Image",
+        "multiReference": true,
+        "promptGuide": {
+          "path": "/prompt-guides/minimax-h3-image.md",
+          "sources": [
+            {
+              "label": "MiniMax-H3-Image model card",
+              "url": "https://huggingface.co/MiniMaxAI/MiniMax-H3-Image"
+            }
+          ],
+          "title": "MiniMax-H3-Image Prompt Guide"
+        },
+        "recommendedFor": [
+          "text_to_image",
+          "edit_image"
+        ]
+      },
+      "optionRouteFacts": {
+        "videoMlxRouted": false,
+        "candleVideoRouted": false,
+        "candleVideoI2v": false,
+        "candleVideoVace": false,
+        "candleVideoLora": false
+      },
+      "pag": {
+        "numBlocks": 50,
+        "blockDomain": "dit_blocks",
+        "defaultLayers": [
+          25
+        ],
+        "defaultStart": 0.0,
+        "defaultStop": 0.66,
+        "recommendedScale": 1.2,
+        "maxScale": 15.0
+      },
+      "lossyAttention": {
+        "int8": {
+          "served": true
+        },
+        "sol": {
+          "served": true
+        }
+      }
     }
   },
   "cases": [
@@ -9474,7 +9867,7 @@
         "refusal": {
           "code": "invalid_generation_option",
           "field": "refModIds",
-          "detail": "ltx_2_5 takes no RefMods, but this request supplies 1. Remove refModIds, or choose MiniMax-H3 (minimax_h3) or MiniMax-H3 References (minimax_h3_ref).",
+          "detail": "ltx_2_5 takes no RefMods, but this request supplies 1. Remove refModIds, or choose a model that takes them: MiniMax-H3 (minimax_h3) or MiniMax-H3 References (minimax_h3_ref) for video, MiniMax-H3-Image (minimax_h3_image) for images.",
           "context": {
             "kind": "video",
             "model": "ltx_2_5",
@@ -9510,6 +9903,106 @@
             "kind": "video",
             "model": "ltx_2_5",
             "mode": "text_to_video",
+            "field": "refModIds"
+          }
+        }
+      }
+    },
+    {
+      "name": "image RefMods on MiniMax-H3-Image",
+      "kind": "image",
+      "model": "minimax_h3_image",
+      "payload": {
+        "projectId": "p",
+        "model": "minimax_h3_image",
+        "prompt": "tree",
+        "refModIds": [
+          {
+            "id": "refmod_a",
+            "strength": 0.5
+          }
+        ]
+      },
+      "expected": {
+        "ok": true,
+        "resolved": {
+          "projectId": "p",
+          "model": "minimax_h3_image",
+          "prompt": "tree",
+          "refModIds": [
+            {
+              "id": "refmod_a",
+              "strength": 0.5
+            }
+          ],
+          "width": 2048,
+          "height": 2048,
+          "count": 1,
+          "advanced": {
+            "resolution": "2048x2048",
+            "sampler": "default",
+            "scheduler": "default",
+            "steps": 6,
+            "mlxQuantizeExplicit": false,
+            "convRot": false
+          }
+        }
+      }
+    },
+    {
+      "name": "image RefMods on a model without maxRefMods",
+      "kind": "image",
+      "model": "flux_dev",
+      "payload": {
+        "projectId": "p",
+        "model": "flux_dev",
+        "prompt": "tree",
+        "refModIds": [
+          {
+            "id": "refmod_a"
+          }
+        ]
+      },
+      "expected": {
+        "ok": false,
+        "refusal": {
+          "code": "invalid_generation_option",
+          "field": "refModIds",
+          "detail": "flux_dev takes no RefMods, but this request supplies 1. Remove refModIds, or choose a model that takes them: MiniMax-H3 (minimax_h3) or MiniMax-H3 References (minimax_h3_ref) for video, MiniMax-H3-Image (minimax_h3_image) for images.",
+          "context": {
+            "kind": "image",
+            "model": "flux_dev",
+            "mode": "text_to_image",
+            "field": "refModIds"
+          }
+        }
+      }
+    },
+    {
+      "name": "image RefMod strength out of range",
+      "kind": "image",
+      "model": "minimax_h3_image",
+      "payload": {
+        "projectId": "p",
+        "model": "minimax_h3_image",
+        "prompt": "tree",
+        "refModIds": [
+          {
+            "id": "refmod_a",
+            "strength": 2
+          }
+        ]
+      },
+      "expected": {
+        "ok": false,
+        "refusal": {
+          "code": "invalid_generation_option",
+          "field": "refModIds",
+          "detail": "refModIds[0].strength must be between 0 and 1 (0 removes the RefMod's contribution), got 2",
+          "context": {
+            "kind": "image",
+            "model": "minimax_h3_image",
+            "mode": "text_to_image",
             "field": "refModIds"
           }
         }

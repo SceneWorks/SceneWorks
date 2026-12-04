@@ -1,5 +1,5 @@
-//! MiniMax-H3 RefMod **composition** routes (SW-6059): resolve a Video Studio draft's RefMods and
-//! composition into what the render will pack, and import / export portable curve presets.
+//! MiniMax-H3 RefMod **composition** routes (SW-6059, SW-7368): resolve a studio draft's RefMods
+//! and composition into what the render will pack, and import / export portable curve presets.
 //!
 //! * `POST /api/v1/video/ref-mods/compose` — a draft video payload (`refModIds` with per-RefMod
 //!   `options`, `refModComposition`, and the canvas, duration and native references when known)
@@ -7,6 +7,8 @@
 //!   (copies included), the native reference tokens priced by the engine's H3 layout, frame- and
 //!   step-curve preview samples, the effective (normalized) settings and upstream's prompt hint.
 //!   Nothing is queued and no model or RefMod file is loaded: geometry comes from the catalog.
+//!   A draft whose `model` is an image model is a draft image payload: the answer adds `imageSlots`,
+//!   the reference slots H3-Image packs and the mix of each denoising step.
 //! * `POST /api/v1/video/ref-mods/curves/import` — a curve preset from a PNG graph or JSON file
 //!   (`data`, base64) or a legacy single-name curve (`legacyName`).
 //! * `POST /api/v1/video/ref-mods/curves/export` — a curve as upstream's JSON preset or as a
@@ -22,7 +24,8 @@ use sceneworks_core::refmod::compose::{
     RefModGeometry, RefModHintSource, ReferenceCanvas,
 };
 use sceneworks_core::refmod::{
-    raw_ref_mod_composition_error, RefModSelection, REF_MOD_COMPOSITION_FIELD,
+    image_slots, raw_ref_mod_composition_error, refmod_entry_label, RefModSelection,
+    REF_MOD_COMPOSITION_FIELD,
 };
 
 /// The largest base64 body the curve-import route accepts: the engine's preset bound, encoded.
@@ -88,45 +91,94 @@ async fn native_condition_tokens(
         return Ok(None);
     };
     if !images.is_empty() || !clips.is_empty() {
-        let Some(project_id) = payload
-            .get("projectId")
-            .and_then(Value::as_str)
-            .filter(|id| !id.trim().is_empty())
-            .map(str::to_owned)
-        else {
+        let image_count = images.len();
+        let ids = images.into_iter().chain(clips).collect();
+        let Some(sizes) = asset_sizes(state, payload, ids).await? else {
             return Ok(None);
         };
-        let ids: Vec<(String, bool)> = images
-            .into_iter()
-            .map(|id| (id, false))
-            .chain(clips.into_iter().map(|id| (id, true)))
-            .collect();
-        let assets = project_call(state.clone(), move |store| {
-            ids.into_iter()
-                .map(|(id, clip)| store.get_asset(&project_id, &id).map(|asset| (asset, clip)))
-                .collect::<Result<Vec<_>, _>>()
-        })
-        .await?;
-        for (asset, clip) in assets {
-            let size = |key: &str| {
-                asset
-                    .pointer(&format!("/file/{key}"))
-                    .and_then(Value::as_u64)
-                    .and_then(|value| u32::try_from(value).ok())
-            };
-            let (Some(width), Some(height)) = (size("width"), size("height")) else {
-                return Ok(None);
-            };
-            conditions.push(if clip {
-                NativeCondition::Clip { width, height }
-            } else {
+        conditions.extend(sizes.into_iter().enumerate().map(|(i, (width, height))| {
+            if i < image_count {
                 NativeCondition::Image { width, height }
-            });
-        }
+            } else {
+                NativeCondition::Clip { width, height }
+            }
+        }));
     }
     compose::native_condition_tokens(canvas, &conditions)
         .map(|tokens| Some(tokens.iter().sum()))
         .map_err(ApiError::bad_request)
+}
+
+/// The `(width, height)` of each asset of the draft's project: recorded, or read from the image file
+/// (an upload records none). `None` when the draft names no project or a size cannot be read.
+async fn asset_sizes(
+    state: &AppState,
+    payload: &JsonObject,
+    ids: Vec<String>,
+) -> Result<Option<Vec<(u32, u32)>>, ApiError> {
+    let Some(project_id) = payload
+        .get("projectId")
+        .and_then(Value::as_str)
+        .filter(|id| !id.trim().is_empty())
+        .map(str::to_owned)
+    else {
+        return Ok(None);
+    };
+    project_call(state.clone(), move |store| {
+        ids.into_iter()
+            .map(|id| {
+                let asset = store.get_asset(&project_id, &id)?;
+                let size = |key: &str| {
+                    asset
+                        .pointer(&format!("/file/{key}"))
+                        .and_then(Value::as_u64)
+                        .and_then(|value| u32::try_from(value).ok())
+                };
+                Ok(size("width").zip(size("height")).or_else(|| {
+                    let mime = asset.pointer("/file/mimeType").and_then(Value::as_str)?;
+                    if !mime.starts_with("image/") {
+                        return None;
+                    }
+                    let path = store.resolve_asset_media_path(&project_id, &id).ok()?;
+                    sceneworks_worker::iris_restore::oriented_image_dimensions(&path)
+                }))
+            })
+            .collect()
+    })
+    .await
+}
+
+/// A draft image request's native references: how many there are, read and limited as submission
+/// does, and the tokens they add, `None` while a size is not known.
+async fn image_native_references(
+    state: &AppState,
+    payload: &JsonObject,
+    model: &str,
+    entry: &JsonObject,
+) -> Result<(usize, Option<u64>), ApiError> {
+    use sceneworks_core::image_request as requests;
+    let Some(ids) = requests::ordered_image_reference_ids_for_model(model, payload) else {
+        return Err(ApiError::bad_request(
+            requests::ordered_image_reference_error(model, payload, entry)
+                .unwrap_or_else(|| format!("{model}: a reference image id is malformed")),
+        ));
+    };
+    if let Some(message) =
+        sceneworks_core::image_limits::image_reference_limit_error(model, ids.len(), entry)
+    {
+        return Err(ApiError::bad_request(message));
+    }
+    let count = ids.len();
+    if count == 0 {
+        return Ok((0, Some(0)));
+    }
+    let tokens = asset_sizes(state, payload, ids).await?.map(|sizes| {
+        sizes
+            .into_iter()
+            .map(|(width, height)| image_slots::native_reference_tokens(width, height) as u64)
+            .sum()
+    });
+    Ok((count, tokens))
 }
 
 fn string_list(payload: &JsonObject, key: &str) -> Vec<String> {
@@ -162,20 +214,26 @@ pub(crate) async fn compose_ref_mods(
     // SW-6062: the preview judges a draft exactly as submission will: the selected model's
     // RefMod admission (`limits.maxRefMods`, and no composition on a model that takes no RefMods)
     // when the draft names one, every RefMod's artifact state, and the expanded token ceiling.
+    let mut image_model = None;
     if let Some(model) = payload
         .get("model")
         .and_then(Value::as_str)
         .map(str::trim)
         .filter(|model| !model.is_empty())
     {
-        model_ref_mod_admission(&state, model, selections.len(), composition.as_ref()).await?;
+        image_model =
+            model_ref_mod_admission(&state, model, selections.len(), composition.as_ref())
+                .await?
+                .filter(|entry| entry.get("type").and_then(Value::as_str) == Some("image"))
+                .map(|entry| (model.to_owned(), entry));
         // The shared MiniMax-H3 composition rule submission runs (keyframes, continuation guide,
         // native references beside RefMods), at the draft's frame count when it has a canvas —
         // once the draft names its mode (a RefMod-only draft without one is still previewed).
-        let mode_named = payload
-            .get("mode")
-            .and_then(Value::as_str)
-            .is_some_and(|mode| !mode.trim().is_empty());
+        let mode_named = image_model.is_none()
+            && payload
+                .get("mode")
+                .and_then(Value::as_str)
+                .is_some_and(|mode| !mode.trim().is_empty());
         let frames = ReferenceCanvas::from_payload(&payload)
             .ok()
             .flatten()
@@ -198,6 +256,7 @@ pub(crate) async fn compose_ref_mods(
     ensure_ref_mods_installed(&selections, &entries).await?;
     let mut geometries = Vec::with_capacity(selections.len());
     let mut sources = Vec::with_capacity(selections.len());
+    let mut labels = Vec::with_capacity(selections.len());
     for (selection, (_, entry)) in selections.iter().zip(&entries) {
         geometries.push(RefModGeometry::from_catalog_entry(entry).ok_or_else(|| {
             ApiError::bad_request(format!(
@@ -207,15 +266,35 @@ pub(crate) async fn compose_ref_mods(
             ))
         })?);
         sources.push(RefModHintSource::from_catalog_entry(entry));
+        labels.push(refmod_entry_label(entry, &selection.id));
     }
-    let native = native_condition_tokens(&state, &payload).await?;
-    let preview = compose::preview_composition(
-        &selections,
-        &geometries,
-        &sources,
-        composition.as_ref(),
-        native,
-    )
+    let preview = match &image_model {
+        Some((model, entry)) => {
+            let (native, native_tokens) =
+                image_native_references(&state, &payload, model, entry).await?;
+            let request =
+                sceneworks_core::image_request::ImageRequest::from_resolved(&payload, &payload)
+                    .map_err(|error| ApiError::bad_request(error.to_string()))?;
+            image_slots::preview_image_composition(image_slots::ImageCompositionDraft {
+                model,
+                selections: &selections,
+                geometries: &geometries,
+                sources: &sources,
+                labels: &labels,
+                composition: composition.as_ref(),
+                native,
+                native_tokens,
+                scheduler: request.advanced_text("scheduler"),
+            })
+        }
+        None => compose::preview_composition(
+            &selections,
+            &geometries,
+            &sources,
+            composition.as_ref(),
+            native_condition_tokens(&state, &payload).await?,
+        ),
+    }
     .map_err(ApiError::bad_request)?;
     if let Some(message) = compose::ref_mod_token_ceiling_error(preview.ref_mod_tokens) {
         return Err(ApiError::bad_request(message));
@@ -224,16 +303,17 @@ pub(crate) async fn compose_ref_mods(
 }
 
 /// The submit path's per-model RefMod admission for `model`: its declared `limits.maxRefMods`
-/// over `count` selections, and a composition only on a model that takes RefMods.
+/// over `count` selections, and a composition only on a model that takes RefMods. Returns the model's
+/// catalog entry.
 async fn model_ref_mod_admission(
     state: &AppState,
     model: &str,
     count: usize,
     composition: Option<&JsonObject>,
-) -> Result<(), ApiError> {
+) -> Result<Option<JsonObject>, ApiError> {
     let entry = crate::models::resolve_model_manifest_entry(state, model).await?;
     let Some(entry) = entry.as_object() else {
-        return Ok(());
+        return Ok(None);
     };
     let composition = composition.cloned().map(Value::Object);
     if let Some(message) = sceneworks_core::refmod::ref_mod_limit_error(model, count, entry)
@@ -247,7 +327,7 @@ async fn model_ref_mod_admission(
     {
         return Err(ApiError::bad_request(message));
     }
-    Ok(())
+    Ok(Some(entry.clone()))
 }
 
 /// Refuse a RefMod whose artifact is not installed (missing or stale), with the catalog's own
@@ -287,11 +367,8 @@ async fn ensure_ref_mods_installed(
             pin.as_deref()
                 .filter(|pinned| !pinned.eq_ignore_ascii_case(&actual))
                 .map(|pinned| {
-                    ApiError::bad_request(format!(
-                        "RefMod '{id}' changed since this request was saved (it named artifact \
-                         {pinned}; the RefMod's file is now {actual}). Remove artifactSha256 to \
-                         render with the current file, or restore the original RefMod."
-                    ))
+                    let label = sceneworks_core::refmod::refmod_entry_label(entry, id);
+                    crate::refmods::ref_mod_pin_refusal(&label, pinned, &actual)
                 })
         })
     })

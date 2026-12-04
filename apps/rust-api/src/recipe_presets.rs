@@ -975,7 +975,8 @@ pub(crate) fn validate_recipe_preset_defaults(value: Option<&Value>) -> Result<(
 
 /// A preset is a reusable recipe, not a replay: its RefMods name a catalog id, and the API pins
 /// whatever file that id resolves to when a job is submitted. A pin authored into a preset (API or
-/// MCP) is dropped so a later re-created RefMod is not refused as stale (SW-6059).
+/// MCP) is dropped so a later re-created RefMod is not refused as stale (SW-6059), and so are the
+/// name and latent digest an accepted request records beside it (SW-7369).
 pub(crate) fn strip_recipe_preset_ref_mod_pins(object: &mut JsonObject) {
     if let Some(Value::Array(entries)) = object
         .get_mut("defaults")
@@ -983,7 +984,9 @@ pub(crate) fn strip_recipe_preset_ref_mod_pins(object: &mut JsonObject) {
         .and_then(|defaults| defaults.get_mut("refModIds"))
     {
         for entry in entries.iter_mut().filter_map(Value::as_object_mut) {
-            entry.remove("artifactSha256");
+            for recorded in ["artifactSha256", "name", "latentSha256"] {
+                entry.remove(recorded);
+            }
         }
     }
 }

@@ -1,6 +1,10 @@
 import React from "react";
 import { Icon } from "./Icons.jsx";
-import { PromptGuideModal } from "./PromptGuideModal.jsx";
+
+// Modal-only (with Markdown parser); keep out of Image/Video Studio initial route chunks.
+const PromptGuideModal = React.lazy(() =>
+  import("./PromptGuideModal.jsx").then((mod) => ({ default: mod.PromptGuideModal })),
+);
 
 export function CharacterLookFields({ characters, characterId, lookId, onCharacterChange, onLookChange,
   characterPlaceholder = "No character", lookPlaceholder = "Default look" }) {
@@ -39,5 +43,9 @@ export function StudioGuideButton({ onOpen, hint = false }) {
 }
 
 export function StudioPromptGuide({ open, guide, modelName, onClose }) {
-  return open ? <PromptGuideModal guide={guide} modelName={modelName} onClose={onClose} /> : null;
+  return open ? (
+    <React.Suspense fallback={null}>
+      <PromptGuideModal guide={guide} modelName={modelName} onClose={onClose} />
+    </React.Suspense>
+  ) : null;
 }

@@ -26,6 +26,7 @@
 // so a reader branches on `status` rather than on the absence of `workflow`.
 import { isFlux3ImageModel } from "./modelEligibility.js";
 import { reacquireMossTensors } from "./mossImageAdvanced.js";
+import { outgoingRefModComposition } from "./refModComposition.js";
 export const WORKFLOW_STATUS_WORKFLOW = "workflow";
 export const WORKFLOW_STATUS_NO_WORKFLOW = "no_workflow";
 export const WORKFLOW_SHARE_SCHEMA_VERSION = 2;
@@ -371,6 +372,11 @@ export function workflowUnresolved(report) {
       rows.push({ kind: "lora", state: lora.state, detail: lora.detail });
     }
   }
+  for (const refMod of report.refMods ?? []) {
+    if (refMod.state !== "resolved") {
+      rows.push({ kind: "refMod", state: refMod.state, detail: refMod.detail });
+    }
+  }
   for (const style of report.styles ?? []) {
     if (style.state !== "resolved") {
       rows.push({ kind: "style", state: style.state, detail: style.detail });
@@ -693,6 +699,19 @@ export function workflowReplaySeed(share) {
   return seed === null || seed === undefined || seed === "" ? null : String(seed);
 }
 
+// The RefMods this install holds, as `refModIds` (SW-7369). Each is pinned to the matched file here, so
+// a RefMod re-created later is refused rather than rendered in its place. The sender's digest is not
+// that file's when the RefMod was exported and imported.
+function workflowRefMods(report) {
+  return (report?.refMods ?? []).filter((refMod) => resolvedCatalogId(refMod)).map((refMod) => ({
+    id: refMod.catalogId,
+    strength: refMod.strength,
+    artifactSha256: refMod.catalogSha256,
+    ...(refMod.options ? { options: refMod.options } : {}),
+    ...(refMod.name ? { name: refMod.name } : {}),
+  }));
+}
+
 // A `WorkflowShare` (plus this install's resolution report) as a studio recipe.
 //
 // The shape is the one `crates/sceneworks-core/src/project_store/asset_sidecars.rs` writes for a generated
@@ -794,6 +813,13 @@ export function recipeFromWorkflowShare(
   // therefore always asks for one, and the panel states the file was one of a batch of N so the
   // fact is reported rather than lost.
   normalizedSettings.count = share.advanced?.mossImageAdvanced ? Number(share.count ?? 1) : 1;
+
+  const refModIds = workflowRefMods(report);
+  if (refModIds.length) normalizedSettings.refModIds = refModIds;
+  // With no RefMod restored, retention, axes and scrambling have nothing to act on, and left in the
+  // draft they would change whichever RefMod is added next.
+  const refModComposition = outgoingRefModComposition(share.refModComposition, refModIds.length);
+  if (refModComposition) normalizedSettings.refModComposition = refModComposition;
 
   const recipe = {
     mode: share.mode ?? "text_to_image",

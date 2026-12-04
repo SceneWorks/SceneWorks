@@ -15,12 +15,19 @@ import { AspectResolutionPicker } from "./AspectResolutionPicker.jsx";
 import { LossyAttentionControl } from "../../components/LossyAttentionControl.jsx";
 import { MossOrdinaryControls } from "./MossOrdinaryControls.jsx";
 import { MultiPhaseEditor } from "../../components/MultiPhaseEditor.jsx";
-import { IrisRestoreControls } from "../../components/IrisRestoreControls.jsx";
 import { PoseLibraryPicker } from "../../components/PoseLibraryPicker.jsx";
-import { Flux3LayoutEditor } from "../../components/Flux3LayoutEditor.jsx";
 import { MossImageEditControls } from "../../components/MossImageEditControls.jsx";
 import StructuredPromptBuilder from "../../components/StructuredPromptBuilder.jsx";
 import BatchPromptPanel from "../../components/BatchPromptPanel.jsx";
+
+// Only mounted for FLUX.3 layout-enabled models; lazy-loaded with boxGeometry to keep Image Studio under its route budget.
+const LazyFlux3LayoutEditor = React.lazy(() =>
+  import("../../components/Flux3LayoutEditor.jsx").then((mod) => ({ default: mod.Flux3LayoutEditor })),
+);
+// Only mounted on the Finish tab when Iris restoration is selected.
+const LazyIrisRestoreControls = React.lazy(() =>
+  import("../../components/IrisRestoreControls.jsx").then((mod) => ({ default: mod.IrisRestoreControls })),
+);
 import { StyleAxisRow } from "../../components/generationStudio.jsx";
 import { InfoTip } from "../../components/InfoTip.jsx";
 import {
@@ -314,6 +321,22 @@ function AppearanceMenuRenderer({ binding }) {
   return <StyleAxisRow {...binding.styleAxisProps} />;
 }
 
+function SuspendedFlux3LayoutEditor(props) {
+  return (
+    <React.Suspense fallback={null}>
+      <LazyFlux3LayoutEditor {...props} />
+    </React.Suspense>
+  );
+}
+
+function SuspendedIrisRestoreControls(props) {
+  return (
+    <React.Suspense fallback={null}>
+      <LazyIrisRestoreControls {...props} />
+    </React.Suspense>
+  );
+}
+
 const StructuredPromptRenderer = createStructuredPromptRenderer(StructuredPromptBuilder);
 
 export const IMAGE_CUSTOM_RENDERERS = createStructuredRendererRegistry({
@@ -327,11 +350,11 @@ export const IMAGE_CUSTOM_RENDERERS = createStructuredRendererRegistry({
   mossOrdinary: MossOrdinaryRenderer,
   phaseEditor: createPhaseEditorRenderer(MultiPhaseEditor, InfoTip),
   poseEditor: createPoseEditorRenderer(PoseLibraryPicker),
-  layoutEditor: createLayoutEditorRenderer(Flux3LayoutEditor),
+  layoutEditor: createLayoutEditorRenderer(SuspendedFlux3LayoutEditor),
   structuredPrompt: StructuredPromptRenderer,
   ideogramCaption: StructuredPromptRenderer,
   mossImageEdit: createMossImageEditRenderer(MossImageEditControls),
   promptBatch: createPromptBatchRenderer(BatchPromptPanel),
-  irisRestore: createIrisRestoreRenderer(IrisRestoreControls),
+  irisRestore: createIrisRestoreRenderer(SuspendedIrisRestoreControls),
   appearanceMenu: AppearanceMenuRenderer,
 });

@@ -163,6 +163,8 @@ export function workflowPoseReplayCapability({
 }
 
 export function workflowReplayValidation({
+  // The shared recipe itself, read only for whether it makes a video or an image.
+  share = null,
   report = null,
   // The model id the user chose in the substitute picker, or "" for "not chosen". NEVER defaulted
   // to anything: a default here would be the silent substitution the whole epic exists to prevent.
@@ -179,6 +181,7 @@ export function workflowReplayValidation({
   inputPicks = {},
 } = {}) {
   const issues = [];
+  const willDiffer = `the ${share?.sceneworksWorkflow === "video" ? "video" : "image"} will differ from the one you were sent`;
   if (!report) {
     // No report means this install was never checked against the recipe. Prefilling from an
     // unchecked envelope would seed a model id the studio's own picker may drop on the next render,
@@ -206,7 +209,7 @@ export function workflowReplayValidation({
       poseReplayIssue ||
       (model.state === "installable"
         ? `${model.name ?? model.slug} is not downloaded here. Install it, or choose a model to use instead — nothing is substituted for you.`
-        : `This install has no model matching \`${model.slug}\`. Choose one to use instead — nothing is substituted for you, and the image will differ from the one you were sent.`);
+        : `This install has no model matching \`${model.slug}\`. Choose one to use instead — nothing is substituted for you, and ${willDiffer}.`);
     issues.push(
       issue.error("model", modelMessage),
     );
@@ -245,7 +248,7 @@ export function workflowReplayValidation({
       issues.push(
         issue.advisory(
           "lora",
-          `${lora.name ?? lora.repo ?? "An unnamed LoRA"} is not on this install and will not be applied, so the image will differ from the one you were sent.`,
+          `${lora.name ?? lora.repo ?? "An unnamed LoRA"} is not on this install and will not be applied, so ${willDiffer}.`,
         ),
       );
     } else if (lora.state === "installable") {
@@ -255,6 +258,11 @@ export function workflowReplayValidation({
           `${lora.name ?? lora.repo} is not downloaded yet and will not be applied until it is.`,
         ),
       );
+    }
+  }
+  for (const refMod of report.refMods ?? []) {
+    if (refMod.state !== "resolved") {
+      issues.push(issue.advisory("refMod", `${refMod.detail} Without it, ${willDiffer}.`));
     }
   }
   for (const style of report.styles ?? []) {

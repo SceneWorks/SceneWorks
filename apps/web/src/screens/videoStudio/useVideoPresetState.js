@@ -4,29 +4,8 @@ import { useSavePreset } from "../../components/generationStudio.jsx";
 import { useStudioSettingsWriter } from "../../hooks/useStudioSettings.js";
 import { restoreVedaSettings, vedaAdvancedSettings } from "../../vedaControls.js";
 import { normalizeRefModSelections } from "../../videoModelLimits.js";
-import { editableRefModComposition, normalizeRefModComposition, outgoingRefModComposition } from "../../refModComposition.js";
-
-// A RefMod composition preset names each RefMod by its catalog id with its strength and options,
-// never a pinned file: a preset is reused later, and the API pins whatever file the id resolves
-// to when the job is submitted (SW-6059). Replays keep their pins; presets do not.
-function presetRefModSelections(selections) {
-  return selections.map(({ artifactSha256: _pin, ...selection }) => selection);
-}
-
-const sameJson = (a, b) => JSON.stringify(a) === JSON.stringify(b);
-
-// Preset-default setters receive an UPDATER (`applyPresetDefault` / `clearPresetDefault` hand
-// them `current => next`). Each one below canonicalizes `next`, and keeps the very same object
-// when it already is canonical, so "None" can still put the user's earlier value back.
-function canonicalSetter(setState, canonical) {
-  return (updater) =>
-    setState((current) => {
-      const next = typeof updater === "function" ? updater(current) : updater;
-      if (next === current) return current;
-      const value = canonical(next);
-      return sameJson(value, next) ? next : value;
-    });
-}
+import { normalizeRefModComposition } from "../../refModComposition.js";
+import { refModPresetDefaults } from "../../hooks/useRefModPreset.js";
 
 // One key of the H3 reference-sizing object (`referenceImageShortEdge` / `referenceImageResizeMode`).
 function referenceResizeSetter(setReplayReferenceResize, key) {
@@ -139,14 +118,10 @@ export function useVideoPresetState({
   referenceAssetIds,
   referenceAudioAssetIds,
   refModSelections = [],
-  setRefModSelections,
   refModComposition = null,
-  setRefModComposition,
   showRefMods = false,
-  // SW-6059: a restored preset's RefMods are capped at the model's `limits.maxRefMods`, then
-  // checked against the catalog once it is loaded (`requestRefModCatalogCheck`).
-  refModCap = Infinity,
-  requestRefModCatalogCheck,
+  // SW-6059: how a preset's RefMods and composition are restored (`useRefModPreset`).
+  refModPresetFields = [],
   // The H3 reference sizing a Reference → Video preset carries (`null` off MiniMax-H3).
   h3ReferenceResize = null,
   setReplayReferenceResize,
@@ -222,15 +197,7 @@ export function useVideoPresetState({
       ["videoRescaleScale", setLtxVideoRescale],
       // SW-6059: a RefMod composition preset — the RefMods with their per-RefMod options and the
       // request-level composition — restored like every other preset default.
-      [
-        "refModIds",
-        canonicalSetter(setRefModSelections, (value) => {
-          requestRefModCatalogCheck?.();
-          // Editing form: "None" restores an in-progress edit, unnamed-axis membership included.
-          return presetRefModSelections(normalizeRefModSelections(value, refModCap, { editing: true }));
-        }),
-      ],
-      ["refModComposition", canonicalSetter(setRefModComposition, editableRefModComposition)],
+      ...refModPresetFields,
       ["referenceImageShortEdge", referenceResizeSetter(setReplayReferenceResize, "referenceImageShortEdge")],
       ["referenceImageResizeMode", referenceResizeSetter(setReplayReferenceResize, "referenceImageResizeMode")],
     ],
@@ -273,12 +240,7 @@ export function useVideoPresetState({
       // The H3 reference sizing (a replayed recipe's, which a preset keeps reusable); native
       // reference media ids are project-scoped and never saved, like the source frames.
       ...(h3ReferenceResize ?? {}),
-      ...(showRefMods && refModSelections.length
-        ? { refModIds: presetRefModSelections(normalizeRefModSelections(refModSelections)) }
-        : {}),
-      ...(showRefMods && outgoingRefModComposition(refModComposition, refModSelections.length)
-        ? { refModComposition: outgoingRefModComposition(refModComposition, refModSelections.length) }
-        : {}),
+      ...(showRefMods ? refModPresetDefaults(refModSelections, refModComposition) : {}),
       ...(supportsTextEncoderSelection ? { textEncoderModel: selectedTextEncoderModel } : {}),
       motion,
       ...(showsLegacyLtxGuidanceControls

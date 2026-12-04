@@ -216,7 +216,7 @@ export function buildImageJobAdvanced(state) {
     // Only the candle (Windows/CUDA) SDXL backend reads it; every other backend ignores it.
     ...(moss || flashAttn ? {} : { flashAttn: false }),
     // SW-6132: only an explicit opt-in rides the request; absent is the exact attention path.
-    ...(!moss && lossyAttention ? { lossyAttention } : {}),
+    ...(lossyAttention ? { lossyAttention } : {}),
     // FLUX.2-dev caption upsampling (sc-6135): emitted only when the model declares the
     // toggle AND it's on (off-by-default; the worker/engine ignore it for other models).
     ...(promptEnhance && enhancePrompt ? { enhancePrompt: true } : {}),

@@ -653,3 +653,11 @@ export function remoteImportError({ kind, repo = "", files = "", url = "" }) {
   if (!/^https?:\/\/\S+\.safetensors(\?\S*)?$/i.test(url.trim())) return "Enter the URL of one .safetensors RefMod file.";
   return "";
 }
+
+// What a selected or recorded RefMod is called: its catalog name, or for one no longer saved the name
+// the API recorded on the request (SW-7369).
+export const refModDisplayName = (refMod, selection) => refMod?.name || selection.name || selection.id;
+
+// Whether a saved request names an earlier file than the one this RefMod has now.
+export const refModChangedSincePin = (refMod, selection) =>
+  Boolean(selection.artifactSha256 && refMod?.artifactSha256 && refMod.artifactSha256 !== selection.artifactSha256);

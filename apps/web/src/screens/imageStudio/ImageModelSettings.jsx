@@ -263,7 +263,7 @@ export function ImageModelSettings({
     },
     {
       id: "advanced.lossyAttention",
-      visible: Boolean(setLossyAttention),
+      visible: Boolean(setLossyAttention && !mossEdit),
       // Skip static predicate so replayed recipes with lossy attention stay visible with their blocking error.
       skipPredicate: true,
       binding: {

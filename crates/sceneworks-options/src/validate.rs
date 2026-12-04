@@ -69,7 +69,7 @@ pub fn shape(kind: &str, payload: &Value) -> Result<(), ShapeError> {
             }
         }
     }
-    if kind == "video" {
+    if matches!(kind, "video" | "image") {
         if let Some(value) = payload.get("refModIds").filter(|value| !value.is_null()) {
             if let Some(detail) = crate::ref_mods::raw_ref_mod_ids_error(value) {
                 return Err(ShapeError {

@@ -118,7 +118,7 @@ pub use routing::catalog::{
     candle_routed_image_models, checkpoint_plan_checkpoint_id,
     imported_control_intent_is_material_resolved, imported_control_intent_is_material_with_facts,
     imported_entry_honors_legacy_quant, imported_entry_installed_path,
-    imported_entry_loadable_path, imported_entry_source_codec,
+    imported_entry_loadable_path, imported_entry_routes, imported_entry_source_codec,
     imported_image_model_lora_advertisement, imported_image_request_provider_eligible,
     imported_lossy_attention_capability, imported_pose_control_mode_is_supported_resolved,
     imported_provider_routes, imported_video_adapter_surface_claimable,

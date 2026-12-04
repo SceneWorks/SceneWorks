@@ -1,4 +1,4 @@
-// MiniMax-H3 RefMod composition in the Video Studio (SW-6059).
+// MiniMax-H3 RefMod composition in Video Studio (SW-6059) and Image Studio (SW-7368).
 //
 // The studio owns the EDITING state only. The wire objects are the engine's own types —
 // `refModIds[i].options` is `RefModEntryOptions` ({ copies?, axis?: { axis, side }, frameCurve? }),

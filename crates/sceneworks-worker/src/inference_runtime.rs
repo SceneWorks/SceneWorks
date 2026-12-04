@@ -497,10 +497,11 @@ pub(crate) fn load_imported(
     family: &str,
     source: gen_core::ImportedModelSource,
     operation: gen_core::ImportedModelOperation,
+    bound_provider: Option<&str>,
     spec: &LoadSpec,
 ) -> gen_core::Result<Box<dyn Generator>> {
     refuse_unverified_portable_sources(spec)?;
-    media().load_imported(family, source, operation, spec)
+    media().load_imported_as(family, source, operation, bound_provider, spec)
 }
 
 /// Load a non-prompt image→image [`gen_core::Transform`] (restoration / upscaling) by id from the
@@ -533,7 +534,19 @@ pub(crate) fn imported_model_descriptor(
     source: gen_core::ImportedModelSource,
     operation: gen_core::ImportedModelOperation,
 ) -> Option<gen_core::ModelDescriptor> {
-    media().imported_model_descriptor(family, source, operation)
+    imported_model_descriptor_as(family, source, operation, None)
+}
+
+/// [`imported_model_descriptor`] on the base provider the checkpoint names, when its loader accepts
+/// more than one (`sceneworks_core::checkpoint_loader::bound_provider`).
+#[cfg(native_lane)]
+pub(crate) fn imported_model_descriptor_as(
+    family: &str,
+    source: gen_core::ImportedModelSource,
+    operation: gen_core::ImportedModelOperation,
+    bound_provider: Option<&str>,
+) -> Option<gen_core::ModelDescriptor> {
+    media().imported_model_descriptor_as(family, source, operation, bound_provider)
 }
 
 /// The portable checkpoint-adapter authority for one PLAN family spelling (epic 20398, sc-20644).

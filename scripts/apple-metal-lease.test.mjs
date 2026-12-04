@@ -141,7 +141,7 @@ test("real Node lease survives bridge exit, start returns with actual worker PID
   try {
     const lease = await f.acquire()(2);
     assert.equal(f.competitor().status, 17, "Node holds the real kernel flock after metadata bridge exits");
-    const args = ["-I", "-c", "import os,pathlib,sys,time;os.fstat(int(os.environ['SCENEWORKS_METAL_EXECUTION_LOCK_FD']));pathlib.Path(sys.argv[1]).write_text(str(os.getpid()));\nwhile not pathlib.Path(sys.argv[2]).exists():time.sleep(0.01)", ready, release];
+    const args = ["-I", "-c", "import os,pathlib,sys,time;os.fstat(int(os.environ['SCENEWORKS_METAL_EXECUTION_LOCK_FD']));pathlib.Path(sys.argv[1]+'.tmp').write_text(str(os.getpid()));os.replace(sys.argv[1]+'.tmp',sys.argv[1]);\nwhile not pathlib.Path(sys.argv[2]).exists():time.sleep(0.01)", ready, release];
     const worker = spawn(f.pythonPath, args, lease.childOptions({ stdio: ["ignore", "pipe", "pipe"], env: process.env }));
     done = new Promise((resolve, reject) => { worker.once("error", reject); worker.once("close", (code) => resolve(code)); });
     const state = { schema_version: 1, worker_pid: worker.pid, started_at: new Date().toISOString() };
@@ -227,7 +227,7 @@ test("actual start CLI exits while the same real worker PID retains the descript
   const f = await fdLeaseFixture();
   const statePath = path.join(f.directory, "state.json"), ready = path.join(f.directory, "ready-cli"), release = path.join(f.directory, "release-cli");
   const moduleUrl = new URL("./lib/apple-metal-lease.mjs", import.meta.url).href;
-  const workerCode = "import os,pathlib,sys,time;os.fstat(int(os.environ['SCENEWORKS_METAL_EXECUTION_LOCK_FD']));pathlib.Path(sys.argv[1]).write_text(str(os.getpid()));\nwhile not pathlib.Path(sys.argv[2]).exists():time.sleep(0.01)";
+  const workerCode = "import os,pathlib,sys,time;os.fstat(int(os.environ['SCENEWORKS_METAL_EXECUTION_LOCK_FD']));pathlib.Path(sys.argv[1]+'.tmp').write_text(str(os.getpid()));os.replace(sys.argv[1]+'.tmp',sys.argv[1]);\nwhile not pathlib.Path(sys.argv[2]).exists():time.sleep(0.01)";
   const cli = `import {spawn} from 'node:child_process';import {writeFile} from 'node:fs/promises';import {createMacMetalLeaseFactory} from ${JSON.stringify(moduleUrl)};const env={...process.env};delete env.SCENEWORKS_METAL_EXECUTION_LOCK_FD;const lease=await createMacMetalLeaseFactory({platform:'darwin',environment:env,python:${JSON.stringify(f.pythonPath)},canonicalPath:${JSON.stringify(f.canonicalPath)},bridge:${JSON.stringify(f.bridge)}})(2);const child=spawn(${JSON.stringify(f.pythonPath)},['-I','-c',${JSON.stringify(workerCode)},${JSON.stringify(ready)},${JSON.stringify(release)}],lease.childOptions({stdio:'ignore',detached:true,env:process.env}));child.unref();await writeFile(${JSON.stringify(statePath)},JSON.stringify({schema_version:1,worker_pid:child.pid,started_at:new Date().toISOString()}));await lease.close();`;
   try {
     const result = await new Promise((resolve, reject) => {

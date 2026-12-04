@@ -14,8 +14,11 @@
 //! same actionable message, everywhere.
 
 use super::engine::{RefModEngine, RefModEngineError};
-use super::publish::{checked_refmod_dir, LoadedRefModArtifact};
-use super::{refmod_artifact_path, REFMOD_MANIFEST_FILE, REFMOD_PROJECT_MANIFEST_FILE};
+use super::publish::{checked_refmod_dir, LoadedRefModArtifact, RefModPublishError};
+use super::{
+    refmod_artifact_file_name, refmod_artifact_path, REFMOD_MANIFEST_FILE,
+    REFMOD_PROJECT_MANIFEST_FILE,
+};
 use serde::Serialize;
 use serde_json::Value;
 use std::collections::HashMap;
@@ -135,6 +138,18 @@ fn remedy(id: &str) -> String {
     )
 }
 
+/// Why RefMod `id`'s directory is refused, without the machine's own path to it: these messages
+/// reach the browser, MCP clients and job records.
+fn unsafe_dir_detail(id: &str, error: RefModPublishError) -> String {
+    match error {
+        RefModPublishError::UnsafePath(_) => format!(
+            "its library folder is a symbolic link, and {} is only read from a real directory",
+            refmod_artifact_file_name(id)
+        ),
+        other => other.to_string(),
+    }
+}
+
 fn missing_message(label: &str, id: &str, detail: &str) -> String {
     format!(
         "RefMod {label} is missing its file — {detail}. It was removed or moved, so it cannot be \
@@ -162,17 +177,22 @@ pub fn refmod_artifact_state(data_dir: &Path, entry: &Value) -> RefModArtifactSt
         actual_sha256: None,
     };
     if let Err(error) = checked_refmod_dir(data_dir, id) {
-        return missing(error.to_string());
+        return missing(unsafe_dir_detail(id, error));
     }
     let Ok(path) = refmod_artifact_path(data_dir, id) else {
         return missing(format!("'{id}' is not a RefMod id"));
     };
     if !path.is_file() {
-        return missing(format!("{} does not exist", path.display()));
+        return missing(format!("{} does not exist", refmod_artifact_file_name(id)));
     }
     let actual = match cached_sha256(&path) {
         Ok(actual) => actual,
-        Err(error) => return missing(format!("{} cannot be read ({error})", path.display())),
+        Err(error) => {
+            return missing(format!(
+                "{} cannot be read ({error})",
+                refmod_artifact_file_name(id)
+            ))
+        }
     };
     match entry.get("artifactSha256").and_then(Value::as_str) {
         Some(expected) if !expected.eq_ignore_ascii_case(&actual) => RefModArtifactState {
@@ -213,7 +233,8 @@ pub fn find_refmod_entry<'a>(entries: &'a [Value], id: &str) -> Option<&'a Value
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum RefModCatalogRefusal {
     /// No catalog entry has this id (deleted, or never created).
-    NotCatalogued { id: String },
+    /// `label` is the name the request recorded ([`refmod_entry_label`]): no entry is left to ask.
+    NotCatalogued { label: String },
     /// The entry's file is gone or unreachable.
     Missing { id: String, message: String },
     /// The file changed since it was saved.
@@ -240,9 +261,9 @@ impl RefModCatalogRefusal {
 impl fmt::Display for RefModCatalogRefusal {
     fn fmt(&self, formatter: &mut fmt::Formatter<'_>) -> fmt::Result {
         match self {
-            Self::NotCatalogued { id } => write!(
+            Self::NotCatalogued { label } => write!(
                 formatter,
-                "RefMod '{id}' was not found. Choose a saved RefMod (GET /api/v1/ref-mods), or \
+                "RefMod {label} was not found. Choose a saved RefMod (GET /api/v1/ref-mods), or \
                  create or import one in Training Studio → RefMod."
             ),
             Self::Missing { message, .. }
@@ -272,17 +293,20 @@ pub fn load_catalogued_refmod_artifact(
         id: id.to_owned(),
         message: missing_message(label, id, &detail),
     };
-    checked_refmod_dir(base_dir, id).map_err(|error| missing(error.to_string()))?;
+    checked_refmod_dir(base_dir, id).map_err(|error| missing(unsafe_dir_detail(id, error)))?;
     let path = refmod_artifact_path(base_dir, id).map_err(|error| missing(error.message))?;
     let bytes = match std::fs::read(&path) {
         Ok(bytes) => bytes,
         Err(error) if error.kind() == std::io::ErrorKind::NotFound => {
-            return Err(missing(format!("{} does not exist", path.display())))
+            return Err(missing(format!(
+                "{} does not exist",
+                refmod_artifact_file_name(id)
+            )))
         }
         Err(error) => {
             return Err(missing(format!(
                 "{} cannot be read ({error})",
-                path.display()
+                refmod_artifact_file_name(id)
             )))
         }
     };

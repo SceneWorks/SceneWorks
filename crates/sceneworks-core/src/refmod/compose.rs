@@ -1,6 +1,6 @@
-//! RefMod **composition** (SW-6059): the typed half of a video request's per-RefMod options and
-//! request-level composition, every resolution SceneWorks shows or checks, curve previews,
-//! portable curve presets and prompt hints.
+//! RefMod **composition** (SW-6059): the typed half of a video or H3-Image request's per-RefMod
+//! options and request-level composition, every resolution SceneWorks shows or checks, curve
+//! previews, portable curve presets and prompt hints.
 //!
 //! SceneWorks owns none of the composition math. Every rule here is a call into the pinned engine
 //! contract (`gen_core::refmod`):
@@ -161,6 +161,28 @@ pub struct ResolvedRefMods {
     pub resolution: engine::RefModResolution,
 }
 
+/// The engine's stack over `selections`, with `geometries` and `options` indexed like it.
+pub(super) fn stack_entries<'a>(
+    selections: &[RefModSelection],
+    geometries: &[RefModGeometry],
+    options: &'a [RefModEntryOptions],
+) -> Vec<engine::RefModStackEntry<'a>> {
+    selections
+        .iter()
+        .zip(geometries)
+        .zip(options)
+        .map(
+            |((selection, geometry), options)| engine::RefModStackEntry {
+                frames: geometry.frames,
+                height: geometry.height,
+                width: geometry.width,
+                strength: selection.strength as f32,
+                options,
+            },
+        )
+        .collect()
+}
+
 /// Parse every selection's options and the request composition, then run the engine resolver over
 /// `geometries` (indexed like `selections`). Every typed refusal — copies outside `1..=10`, an
 /// axis the composition does not define, a per-frame curve whose length is not the RefMod's `T`,
@@ -179,20 +201,7 @@ pub fn resolve_ref_mods(
     }
     let options = request_entry_options(selections)?;
     let composition = request_composition(composition)?;
-    let entries: Vec<engine::RefModStackEntry<'_>> = selections
-        .iter()
-        .zip(geometries)
-        .zip(&options)
-        .map(
-            |((selection, geometry), options)| engine::RefModStackEntry {
-                frames: geometry.frames,
-                height: geometry.height,
-                width: geometry.width,
-                strength: selection.strength as f32,
-                options,
-            },
-        )
-        .collect();
+    let entries = stack_entries(selections, geometries, &options);
     let resolution = engine::resolve_composition(
         &entries,
         composition
@@ -288,7 +297,24 @@ pub struct RefModPromptHintRow {
     pub description: String,
 }
 
-/// Everything the Video Studio shows for a draft composition, resolved by the engine.
+/// The reference slots an H3-Image draft packs (SW-7368), resolved by the engine.
+#[derive(Debug, Clone, PartialEq, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct RefModImageSlotsPreview {
+    /// Native reference images and RefMod latent frames together.
+    pub total: usize,
+    /// The most slots one image can pack.
+    pub cap: usize,
+    /// The slots native reference images take, one each.
+    pub native: usize,
+    /// The slots each `refModIds` entry takes; zero when it contributes nothing.
+    pub per_ref_mod: Vec<usize>,
+    /// The mix the denoising-step curve gives every slot, native images included, at each denoising
+    /// step: `1` the unchanged reference, `0` its blur. Absent without an effective curve.
+    pub step_mixes: Option<Vec<f32>>,
+}
+
+/// Everything a studio shows for a draft composition, resolved by the engine.
 #[derive(Debug, Clone, PartialEq, Serialize)]
 #[serde(rename_all = "camelCase")]
 pub struct RefModCompositionPreview {
@@ -318,6 +344,9 @@ pub struct RefModCompositionPreview {
     /// the engine: the studio shows it and appends it only on an explicit user action.
     pub prompt_hint: String,
     pub prompt_hint_rows: Vec<RefModPromptHintRow>,
+    /// An H3-Image draft's reference slots; absent for video.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub image_slots: Option<RefModImageSlotsPreview>,
 }
 
 /// Resolve a draft composition into a [`RefModCompositionPreview`]. `sources` is indexed like
@@ -331,6 +360,39 @@ pub fn preview_composition(
     native_condition_tokens: Option<u64>,
 ) -> Result<RefModCompositionPreview, String> {
     let resolved = resolve_ref_mods(selections, geometries, composition)?;
+    preview_resolved(
+        selections,
+        geometries,
+        sources,
+        resolved,
+        native_condition_tokens,
+        None,
+    )
+}
+
+/// [`preview_composition`] over an already resolved draft. `image` is an H3-Image draft's slots:
+/// what takes none (a frame curve that is zero everywhere) is left out, as the engine leaves it out.
+pub(super) fn preview_resolved(
+    selections: &[RefModSelection],
+    geometries: &[RefModGeometry],
+    sources: &[RefModHintSource],
+    mut resolved: ResolvedRefMods,
+    native_condition_tokens: Option<u64>,
+    image: Option<(&super::image_slots::H3ImageSlots, RefModImageSlotsPreview)>,
+) -> Result<RefModCompositionPreview, String> {
+    let mut ref_mod_tokens = resolved.resolution.total_tokens;
+    if let Some((slots, _)) = &image {
+        let packs = |entry: usize| slots.refmods().iter().any(|slot| slot.refmod == entry);
+        resolved
+            .resolution
+            .blocks
+            .retain(|block| packs(block.entry));
+        resolved
+            .resolution
+            .active_entries
+            .retain(|&entry| packs(entry));
+        ref_mod_tokens = slots.refmod_tokens();
+    }
     let id = |entry: usize| {
         selections
             .get(entry)
@@ -374,6 +436,8 @@ pub fn preview_composition(
     let step_curve = composition
         .step_curve
         .as_ref()
+        // With no slot to re-mix the curve does nothing: the request is text-to-image.
+        .filter(|_| image.as_ref().is_none_or(|(slots, _)| !slots.is_empty()))
         .map(|curve| engine::preview_step_curve(curve, STEP_CURVE_PREVIEW_SAMPLES))
         .transpose()
         .map_err(|error| error.to_string())?;
@@ -399,7 +463,6 @@ pub fn preview_composition(
             description: source(entry).description.clone(),
         })
         .collect();
-    let ref_mod_tokens = resolved.resolution.total_tokens;
     Ok(RefModCompositionPreview {
         options: resolved.options,
         composition,
@@ -414,6 +477,7 @@ pub fn preview_composition(
         step_curve,
         prompt_hint,
         prompt_hint_rows,
+        image_slots: image.map(|(_, preview)| preview),
     })
 }
 

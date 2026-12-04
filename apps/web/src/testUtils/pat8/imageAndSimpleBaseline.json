@@ -1,5 +1,5 @@
 {
-  "baseCommit": "9813a8f28afadb64c6fd1add0609aa1a1d475c46",
+  "baseCommit": "72a94e1b563a079ee2861477c7b598066e73d434",
   "surfaces": {
     "image:z_image_turbo:linux:t2i": {
       "id": "image:z_image_turbo:linux:t2i",
@@ -1981,6 +1981,14 @@
             "disabled": false,
             "persistenceKey": "sceneworks-studio-image-baseline-project",
             "options": []
+          },
+          {
+            "role": "checkbox",
+            "label": "Lossy attention (experimental)",
+            "value": false,
+            "disabled": false,
+            "persistenceKey": "sceneworks-studio-image-baseline-project",
+            "disabledReason": "Experimental and lossy: replaces exact attention with an approximate CUDA kernel for this job. INT8 QK attention is the recommended one (near-identical output); Sol-Attn sparse attention skips blocks and changes the result. Calls a kernel can't take stay on the exact path; the asset's recipe records how many calls each kernel actually ran."
           }
         ],
         "Sampling": [

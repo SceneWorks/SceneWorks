@@ -1395,6 +1395,16 @@ fn a_malformed_batch_payload_is_refused_before_anything_runs() {
         &fixture.datasets[..1],
         None,
     );
+    // SW-7370: every item loads the encoder the batch names and records the batch's VAE.
+    job.payload.insert(
+        "encoder".to_owned(),
+        json!({"model": "minimax_h3_image", "repo": "MiniMaxAI/MiniMax-H3-Image", "revision": "492fd8c4"}),
+    );
+    let batch = parse_ref_mod_batch_job(&job, false).unwrap();
+    let item = batch.item_job(&batch.items[0]);
+    assert_eq!(item.encoder.model, "minimax_h3_image");
+    assert_eq!(item.vae.repo, "MiniMaxAI/MiniMax-H3");
+
     job.payload.remove("vae");
     assert!(parse_ref_mod_batch_job(&job, false)
         .unwrap_err()

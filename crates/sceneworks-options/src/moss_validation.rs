@@ -128,27 +128,37 @@ pub fn edit_backend_eligible(model: &str, backend: &str) -> bool {
     is_moss(model) && matches!(backend, "mlx" | "candle")
 }
 
+const MODES: [MossImageAcceleration; 7] = [
+    MossImageAcceleration::Off,
+    MossImageAcceleration::Dmd(MossDmdPrecision::UnmergedBf16),
+    MossImageAcceleration::Dmd(MossDmdPrecision::FullFp32),
+    MossImageAcceleration::Turbo4Bf16,
+    MossImageAcceleration::Turbo4Fp32,
+    MossImageAcceleration::Turbo8Bf16,
+    MossImageAcceleration::Turbo8Fp32,
+];
+
+/// Whether the mode a component purpose belongs to runs on an imported transformer. The FP32 modes
+/// replace it or expand its weights.
+pub fn purpose_runs_on_import(name: &str) -> bool {
+    MODES
+        .into_iter()
+        .any(|mode| !mode.is_full_fp32() && mode_purpose(mode) == Some(name))
+}
+
 /// Discovery metadata only. Request validation always uses the native strict serde + resolver.
 pub fn options_schema() -> Value {
-    let modes = [
-        MossImageAcceleration::Off,
-        MossImageAcceleration::Dmd(MossDmdPrecision::UnmergedBf16),
-        MossImageAcceleration::Dmd(MossDmdPrecision::FullFp32),
-        MossImageAcceleration::Turbo4Bf16,
-        MossImageAcceleration::Turbo4Fp32,
-        MossImageAcceleration::Turbo8Bf16,
-        MossImageAcceleration::Turbo8Fp32,
-    ]
-    .into_iter()
-    .map(|acceleration| {
-        serde_json::to_value(MossImageOptions {
-            acceleration,
-            ..Default::default()
+    let modes = MODES
+        .into_iter()
+        .map(|acceleration| {
+            serde_json::to_value(MossImageOptions {
+                acceleration,
+                ..Default::default()
+            })
+            .expect("options serialize")["acceleration"]
+                .clone()
         })
-        .expect("options serialize")["acceleration"]
-            .clone()
-    })
-    .collect::<Vec<_>>();
+        .collect::<Vec<_>>();
     let layers = json!({"type":"array","items":{"type":"integer","minimum":0,"maximum":41}});
     json!({"type":"object","additionalProperties":false,"properties":{
         "acceleration":{"type":"string","enum":modes,"default":"off"},
@@ -168,7 +178,10 @@ pub fn options(advanced: &JsonObject) -> Result<MossImageOptions, String> {
     }
 }
 pub fn purpose(options: &MossImageOptions) -> Option<&'static str> {
-    match options.acceleration {
+    mode_purpose(options.acceleration)
+}
+fn mode_purpose(mode: MossImageAcceleration) -> Option<&'static str> {
+    match mode {
         MossImageAcceleration::Off => None,
         MossImageAcceleration::Turbo4Bf16 => Some("moss_turbo4_bf16"),
         MossImageAcceleration::Turbo4Fp32 => Some("moss_turbo4_fp32"),
@@ -278,13 +291,13 @@ pub fn native_request(
     if advanced.contains_key("flashAttn") {
         return Err("MOSS-Image does not support advanced.flashAttn".into());
     }
-    // SW-6132: MOSS-Image's DiT attention is its own explicit-f32 path (bespoke), so the lossy
-    // CUDA attention kernels can never reach it.
-    if advanced
-        .get(crate::lossy_attention::LOSSY_ATTENTION_KEY)
-        .is_some_and(|value| !value.is_null())
+    // Edits run the exact rounded attention on every backend; a lossy request would be ignored there.
+    if edit
+        && advanced
+            .get(crate::lossy_attention::LOSSY_ATTENTION_KEY)
+            .is_some_and(|value| !value.is_null())
     {
-        return Err("MOSS-Image does not support advanced.lossyAttention".into());
+        return Err("MOSS-Image editing does not support advanced.lossyAttention".into());
     }
     for key in [
         "poses",
@@ -328,6 +341,9 @@ pub fn native_request(
         crate::image_request::default_resolution(entry).unwrap_or((1024, 1024))
     };
     let opts = options(&advanced)?;
+    if policy_model != model && opts.acceleration.is_full_fp32() {
+        return Err("An imported MOSS-Image checkpoint cannot run an FP32 acceleration mode: it would replace or expand the imported weights. Use turbo4_bf16, turbo8_bf16 or unmerged_bf16".into());
+    }
     let pag = if let Some(raw) = advanced.get(crate::pag::PAG_KEY).filter(|v| !v.is_null()) {
         let cap = crate::pag::capability_from_entry(entry)
             .map_err(|e| e.detail)?
@@ -585,5 +601,37 @@ mod imported_policy_tests {
         let mut invalid = authored;
         invalid["advanced"]["mossImage"]["max_sequence_length"] = json!(0);
         assert!(native_request(&invalid, &entry).is_err());
+    }
+    /// A step mode adds low-rank rows beside the imported weights; an FP32 mode would replace or
+    /// expand them. INT8 attention reaches text to image only, since edits run their own attention.
+    #[test]
+    fn an_sft_import_takes_unmerged_step_modes_and_int8_attention_only_where_they_run() {
+        let entry = json!({"id":"sft-int8","policyModel":"moss_image_sft"})
+            .as_object()
+            .unwrap()
+            .clone();
+        let run = |mode: &str, advanced: Value| {
+            let mut payload = json!({"model":"sft-int8","prompt":"a sign","mode":mode,
+                "width":1024,"height":1024,"advanced":advanced});
+            if mode == "edit_image" {
+                payload["referenceAssetIds"] = json!(["source"]);
+            }
+            native_request(payload.as_object().unwrap(), &entry)
+        };
+        for mode in ["unmerged_bf16", "turbo4_bf16", "turbo8_bf16"] {
+            let request = run("text_to_image", json!({"mossImage":{"acceleration":mode}}));
+            assert!(request.unwrap().is_some(), "{mode}");
+        }
+        for mode in ["full_fp32", "turbo4_fp32", "turbo8_fp32"] {
+            let error = run("text_to_image", json!({"mossImage":{"acceleration":mode}}))
+                .err()
+                .unwrap();
+            assert!(error.contains("FP32 acceleration"), "{mode}: {error}");
+        }
+        let lossy = json!({"lossyAttention":{"int8":{}}});
+        assert!(run("text_to_image", lossy.clone()).is_ok());
+        assert!(run("edit_image", json!({})).is_ok());
+        let error = run("edit_image", lossy).err().unwrap();
+        assert!(error.contains("advanced.lossyAttention"), "{error}");
     }
 }

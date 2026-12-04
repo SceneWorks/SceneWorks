@@ -16,7 +16,6 @@ import { ImageSamplingSettings } from "./imageStudio/ImageSamplingSettings.jsx";
 import { ImageFinishSettings } from "./imageStudio/ImageFinishSettings.jsx";
 import { imageSettingsTabFromSnapshot, imageSettingsTabSummaries } from "./imageStudio/imageSettingsTabs.js";
 import { StudioSettingsTabs } from "../components/StudioSettingsTabs.jsx";
-import { EditPromptTemplates } from "../components/EditPromptTemplates.jsx";
 import {
   GeneratedOptionControl,
   GeneratedOptionDisclosure,
@@ -57,6 +56,8 @@ import { OrderedReferenceList } from "../components/OrderedReferenceList.jsx";
 
 import { orderedLayoutAssetIds, reconcileLayoutReferences, moveLayoutReference, bindLayoutReferenceIds } from "../flux3Layout.js";
 import { maxReferencesForModel, referencePromptToken } from "../imageReferenceLimits.js";
+import { applyPromptHint, normalizeRefModComposition } from "../refModComposition.js";
+import { normalizeRefModSelections } from "../videoModelLimits.js";
 import { usePromptTokenInsertion } from "../hooks/usePromptTokenInsertion.js";
 import { pidDecodeHeadsUp } from "../pidDecodeNotice.js";
 import { showTransparencyToggle } from "../qwenAlpha.js";
@@ -156,6 +157,8 @@ import { usePidState, useStrictControlState } from "./imageStudio/useImageContro
 import { ModelAvailabilityGate } from "../components/ModelAvailabilityGate.jsx";
 import { imageBatchValidation, imageGenerateValidation } from "../imageStudioValidation.js";
 import { useImageReferenceStatus } from "../hooks/useImageReferenceStatus.js";
+import { useImageRefMods } from "./imageStudio/useImageRefMods.js";
+import { jobPresetId } from "../hooks/useRefModPreset.js";
 import { useH3Expander } from "../minimaxH3ImageExpand.js";
 import { usePortableBatchFeedback, usePortableFeedback } from "../hooks/usePortableFeedback.js";
 import { portableFeedbackBlocks, portableFeedbackStatus } from "../portableFeedbackState.js";
@@ -202,6 +205,13 @@ import { lossyAttentionPreference, resolveLossyAttention } from "../lossyAttenti
 import { styleHintForId, styleTextForId } from "../data/styleCatalog.js";
 import { batchClipNotice, fitPromptToLimit, imagePromptCharLimit } from "../imagePromptLimit.js";
 import { fixedStepsForModel, guidanceDefaultFromModel, guidanceMethodDefaultFromModel, guidanceMethodOptionsFromModel, negativePromptInertAtGuidance, guidanceIsOff, patchGridHint, nativeResolutionHint, promptTokenLimitHint } from "../samplerOptions.js";
+
+// Fetched when its settings tab is first opened (SW-7367): only MiniMax-H3-Image shows it.
+const ImageRefModSettings = React.lazy(() => import("./imageStudio/ImageRefModSettings.jsx"));
+// Fetched only when Edit mode is active; keeps template corpus out of the initial Image Studio route chunk.
+const EditPromptTemplates = React.lazy(() =>
+  import("../components/EditPromptTemplates.jsx").then((mod) => ({ default: mod.EditPromptTemplates })),
+);
 
 // Used only for models that don't declare limits.resolutions (e.g. user-imported).
 const DEFAULT_RESOLUTION_OPTIONS = ["768x768", "1024x1024", "1280x720", "720x1280"];
@@ -834,7 +844,7 @@ export function ImageStudio() {
     if (launchRequest?.view !== "Image") {
       return;
     }
-    if (launchRequest.recipe || launchRequest.promptBatch) {
+    if (launchRequest.recipe || launchRequest.promptBatch || launchRequest.refModId) {
       return;
     }
     const freshLaunch = nonRecipeLaunchIdRef.current !== launchRequest.id;
@@ -1848,6 +1858,7 @@ export function ImageStudio() {
     initialSelectedLoraIds: saved.selectedLoraIds ?? [],
     initialLoraWeights: saved.loraWeights ?? {},
     initialGeneralStackIds: saved.generalStackIds ?? [],
+    carryRefModPresets: true,
   });
   const incompatibleLoraCount = selectedLoraValidationResult.incompatible.length;
   useEffect(() => {
@@ -2133,6 +2144,26 @@ export function ImageStudio() {
   // `buildImageJobRequest` emits (`jobReferences`), so a reference retained from another model on a
   // model with no img2img (MiniMax-H3-Image text-to-image) is not offered to the expander either.
   const qwenRewriteReferenceIds = imageRewriteReferenceIds(jobReferences, mode);
+  // SW-7367: saved RefMods share MiniMax-H3-Image's reference slots with the same emitted references.
+  const refModState = useImageRefMods({
+    saved,
+    model: selectedModel,
+    references: jobReferences,
+    nativeCount: new Set(qwenRewriteReferenceIds).size,
+    scheduler,
+    token,
+    jobs,
+    projectId: activeProject?.id ?? "",
+    launch: launchRequest,
+    installedModels: macImageModels,
+    models,
+    modelServesMode: imageModelServesMode,
+    mode,
+    setModel,
+    setMode,
+    setSettingsTab,
+  });
+  const refModError = refModState.error;
   const qwenRewriteModel = useMemo(() => {
     if (!qwenRewriterAppliesTo(selectedModel)) return undefined;
     const id = qwenRewriteReferenceIds.length
@@ -2413,6 +2444,7 @@ export function ImageStudio() {
       ["hiresFixDenoisingStrength", setHiresFixDenoisingStrength],
       ["hiresFixUpscaleBy", setHiresFixUpscaleBy],
       ["hiresFixCfgScale", setHiresFixCfgScale],
+      ...refModState.presetFields,
     ],
     // Restore the saved sub-mode ("type"). Edit presets only surface in edit mode, so
     // this only ever flips between text/character within one workflow.
@@ -2485,6 +2517,7 @@ export function ImageStudio() {
       ...(mode === "character_image"
         ? { ipAdapterScale, controlnetScale, trueCfgScale, viewAngle }
         : {}),
+      ...refModState.presetDefaults,
     }),
   });
 
@@ -2551,6 +2584,9 @@ export function ImageStudio() {
     hiresFixCfgScale,
     selectedLoraIds,
     loraWeights,
+    // SW-7367: kept in the draft whichever model is selected; sent only to one that takes RefMods.
+    refModIds: normalizeRefModSelections(refModState.selections),
+    refModComposition: normalizeRefModComposition(refModState.composition),
     // Krea 2 multi-phase denoise (sc-13885): persist the editor toggle, phase list, and disclosure
     // state alongside the rest of the studio snapshot (LoRA refs are by stable id, so they survive
     // reload regardless of the selected-LoRA list's async hydration).
@@ -2625,6 +2661,7 @@ export function ImageStudio() {
     if (decoderCapabilitiesPending) return "Waiting for engine capabilities before using the restored decoder.";
     if (cfgIntervalError) return cfgIntervalError;
     if (h3ImageSamplerError) return h3ImageSamplerError;
+    if (refModError) return refModError;
     if (pagError) return pagError;
     if (lossyAttentionError) return lossyAttentionError;
     if (lowResStartError) return lowResStartError;
@@ -2761,7 +2798,7 @@ export function ImageStudio() {
       posePayload,
       width,
       height,
-      recipePresetId: selectedPreset?.id ?? null,
+      recipePresetId: jobPresetId(selectedPreset),
       // sc-13130: the selected Style Catalog entry's prompt text (or null for None). The pure
       // builder applies composeStyledPrompt as the LAST wrap — after the preset fold above has
       // produced `promptToSend` — so the style's `Style:` block wraps the already-preset-composed
@@ -2788,6 +2825,8 @@ export function ImageStudio() {
       img2imgReferenceAssetId,
       imageReferenceDetails: imageReference.details,
       loras: buildLorasPayload(),
+      refModIds: refModState.outgoing,
+      refModComposition: refModState.outgoingComposition,
       upscaleEnabled,
       upscaleFactor,
       upscaleEngine,
@@ -2936,6 +2975,7 @@ export function ImageStudio() {
       groupIssues: batchGroupIssues,
       dimensionAdvice: batchDimensionAdvice,
       nagError,
+      refModError,
       decoderCapabilitiesPending,
       restorePlan: irisUpscale ? restorePlanStatus : null,
     }),
@@ -2949,6 +2989,7 @@ export function ImageStudio() {
       batchGroupIssues,
       batchDimensionAdvice,
       nagError,
+      refModError,
       decoderCapabilitiesPending,
       irisUpscale,
       restorePlanStatus,
@@ -3004,6 +3045,7 @@ export function ImageStudio() {
       // Multi-phase denoise problems (sc-13885): an enabled-but-broken phase list blocks Generate.
       multiPhaseIssues: multiPhaseValidationIssues,
       nagError,
+      refModError,
       decoderCapabilitiesPending,
       restorePlan: irisUpscale ? restorePlanStatus : null,
     }),
@@ -3032,6 +3074,7 @@ export function ImageStudio() {
       selectedModel,
       multiPhaseValidationIssues,
       nagError,
+      refModError,
       decoderCapabilitiesPending,
       irisUpscale,
       restorePlanStatus,
@@ -3288,7 +3331,7 @@ export function ImageStudio() {
       ready={modelReady}
       initializing={modelCatalogStatus === "idle" || modelCatalogStatus === "loading"}
       title="Image Studio needs an image model"
-      description="Download a recommended image model to start generating."
+      description={refModState.notice ?? "Download a recommended image model to start generating."}
       offers={modelOffers}
       downloadJobs={modelDownloadJobs}
       onDownload={createModelDownloadJob}
@@ -3297,6 +3340,13 @@ export function ImageStudio() {
       onCancelJob={onCancelJob}
     >
     <section className="page-frame image-studio">
+      {refModState.notice ? (
+        <p className="inline-warning" role="status">
+          {refModState.notice}{" "}
+          <button className="secondary-action" onClick={() => setActiveView("Models")} type="button">Open Models</button>{" "}
+          <button className="secondary-action" onClick={refModState.dismissNotice} type="button">Dismiss</button>
+        </p>
+      ) : null}
       <form className="studio-shell" onSubmit={submit}>
         <WorkPanel className="studio-work-panel image-compose-panel">
           <ImagePromptComposer
@@ -3732,7 +3782,9 @@ export function ImageStudio() {
                 an instruction, so Edit swaps the Try: suggestions for these. Free-text models only. */}
             {mode === "edit_image" && !structuredPromptModel ? (
               <div className="span-full studio-quick-edits">
-                <EditPromptTemplates onApply={setPromptFromUser} variant="studio" />
+                <React.Suspense fallback={null}>
+                  <EditPromptTemplates onApply={setPromptFromUser} variant="studio" />
+                </React.Suspense>
               </div>
             ) : null}
             {flux3LayoutAvailable ? (
@@ -3851,6 +3903,22 @@ export function ImageStudio() {
                   />
                 ),
               },
+              refModState.available ? {
+                id: "refmods",
+                label: "RefMods",
+                summary: refModState.summary,
+                changed: refModState.changed,
+                attention: Boolean(refModError),
+                attentionLabel: "RefMods need attention",
+                content: (
+                  <React.Suspense fallback={<p className="muted">Loading RefMods…</p>}>
+                    <ImageRefModSettings
+                      {...refModState}
+                      onApplyPromptHint={(hint) => setPromptFromUser(applyPromptHint(prompt, hint))}
+                    />
+                  </React.Suspense>
+                ),
+              } : null,
               {
                 id: "style",
                 label: "Style & look",

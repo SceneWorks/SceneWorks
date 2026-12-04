@@ -5,7 +5,7 @@ import { currentCandidate } from "../catalogBaseline/candidate.js";
 import { change, click, controls, mount, submissionButton } from "../catalogBaseline/harness.jsx";
 import { openSettingsTab, settingsPanel } from "../../screens/imageStudio/studioTestUtils.js";
 
-export const PAT8_BASE_COMMIT = "9813a8f28afadb64c6fd1add0609aa1a1d475c46";
+export const PAT8_BASE_COMMIT = "72a94e1b563a079ee2861477c7b598066e73d434";
 
 export const IMAGE_AND_SIMPLE_SURFACES = [
   // Image Studio across distinct capability sets and both backends

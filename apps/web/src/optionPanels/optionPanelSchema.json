@@ -2908,6 +2908,35 @@
       }
     },
     {
+      "id": "image.refModIds",
+      "shape": {
+        "list": "RefMod selection { id, strength }"
+      },
+      "default": {
+        "literal": "[]"
+      },
+      "appliesWhen": {
+        "modality": "image"
+      },
+      "ui": {
+        "label": "RefMods",
+        "renderer": "list"
+      }
+    },
+    {
+      "id": "image.refModComposition",
+      "shape": {
+        "object": "RefModComposition { retention, axes, scrambleSeed, stepCurve }"
+      },
+      "appliesWhen": {
+        "modality": "image"
+      },
+      "ui": {
+        "label": "RefMod composition",
+        "renderer": "object"
+      }
+    },
+    {
       "id": "image.strength",
       "shape": {
         "oneOf": "JSON value retained for family validation; valid numeric strength is model-specific"

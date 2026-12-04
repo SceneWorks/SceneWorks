@@ -82,6 +82,7 @@ export function WorkflowDropPanel({
   // the hook-order violation React refuses at runtime.
   const draft = React.useMemo(
     () => ({
+      share: offer?.share ?? null,
       report: offer?.share ? (offer.report ?? null) : null,
       substituteModelId: missing.substituteModelId ?? "",
       substituteModelIssue: missing.poseSubstituteDetail ?? "",

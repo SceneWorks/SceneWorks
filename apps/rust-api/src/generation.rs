@@ -680,6 +680,17 @@ pub(crate) async fn create_image_job(
     )
     .await?;
     validate_imported_submission(&state, &model_id, &job_payload)?;
+    // SW-7367: the same RefMod gate a video submission passes, for every image model: one that takes
+    // none refuses them, and MiniMax-H3-Image checks each file, pins it and counts its reference
+    // slots. The lock is held until this job is queued, so no RefMod it pins is replaced or deleted
+    // in between.
+    let _refmod_lock = crate::refmods::lock_ref_mods_for_render(&job_payload).await;
+    let ref_mod_entry = model_manifest_entry
+        .as_object()
+        .cloned()
+        .unwrap_or_default();
+    crate::refmods::validate_image_ref_mods(&state, &mut job_payload, &model_id, &ref_mod_entry)
+        .await?;
     if payload.seed.is_none() {
         // `job_payload["count"]` is the resolved count — the block above writes the model's declared
         // `defaults.count` whenever the caller named none, so the seed batch matches what actually
