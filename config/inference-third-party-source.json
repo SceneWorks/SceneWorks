@@ -1,7 +1,7 @@
 {
   "_comment": "Current source inventory re-scanned at inference pin 89c06f33: 716 provenance candidates and 141 production-Rust crate prefixes. This bump integrates SW-F346 ENG-14 audio + LLM adoption (unified CancelFlag, TextLoadSpec source pins, and audio/LLM contract alignment). Existing source classifications remain as reviewed on main; unclassified source areas remain open items reported by check-license-coverage.",
-  "inferenceRevision": "51589996266e49834f090b883a9931a18dbc9b83",
-  "auditDigest": "31dda8bddd2da8892f3e83feb9965f4a7b8e92012762e705d2241ea9b54b0fac",
+  "inferenceRevision": "22891c6af44ea2c5ad89b5a298718603838307d9",
+  "auditDigest": "12bd85b12069b86ce18e6cce14fc70c178d78e17dfcf949b7be54316d1b0d528",
   "artifacts": [
     {
       "id": "cmudict",
@@ -17,7 +17,7 @@
   "provenanceScan": {
     "scanner": "scripts/scan-inference-provenance.mjs",
     "candidateList": "config/inference-provenance-candidates.tsv",
-    "revision": "51589996266e49834f090b883a9931a18dbc9b83",
+    "revision": "22891c6af44ea2c5ad89b5a298718603838307d9",
     "pathFilter": "production .rs; exclude tests, testdata, benches, examples, and _vendor path segments",
     "markerRegex": "faithful ... port(s), ported from, port(s) of, vendor(s)/vendored, transcribed, copied ... verbatim, adapted from, mirror(s|ed|ing) ... <port-object>, derived from ... <port-object>, reimplemented/reimplementation from|of, translated/transliterated from, from the reference (not reference-), original implementation|repo(sitory), based on ... <port-object>, follow(s|ing) ... <port-object>, reimplements ... <port-object>, rewrite of ... <port-object>, model(l)ed after ... <port-object>, ported to ... from, 1:1 with ... <port-object>, line-for-line ... <port-object> (case-insensitive; <port-object> = reference(not followed by -)|upstream|python|pytorch|torch|diffusers|comfy(ui)|transformers|implementation). `original` is NOT a bare port-object and `followed` is excluded: both produced verified false positives on first-party prose (sc-15191 review).",
     "normalization": "matched marker text lowercased, internal whitespace collapsed, sorted, newline joined",
@@ -1055,7 +1055,7 @@
   "crateCoverage": {
     "scanner": "scripts/scan-inference-provenance.mjs",
     "crateList": "config/inference-crate-prefixes.txt",
-    "revision": "51589996266e49834f090b883a9931a18dbc9b83",
+    "revision": "22891c6af44ea2c5ad89b5a298718603838307d9",
     "rule": "Every production-Rust crate prefix in the pinned revision must be covered by a portedSourceAreas entry OR carry an explicit crateDispositions decision. Anything else FAILS check-license-coverage.mjs.",
     "cratePrefixes": 144,
     "cratePopulationSha256": "6ccd8d0bec9505748ac6dfb3cb5d183df2f459a1d17a0d0e3847d15a6d7972a0"
