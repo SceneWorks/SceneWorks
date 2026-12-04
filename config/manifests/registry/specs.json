@@ -136,7 +136,9 @@
             "family": "acestep",
             "id": "acestep_v15_turbo",
             "modality": "audio",
-            "samplers": [],
+            "samplers": [
+              "flow-match-euler"
+            ],
             "schedulers": [],
             "supported_guidance_methods": [],
             "supported_quants": [],
@@ -44641,7 +44643,8 @@
         "backend": "candle",
         "conditioning": [
           "reference",
-          "multiReference"
+          "multiReference",
+          "refModLatent"
         ],
         "family": "minimax_h3_image",
         "id": "minimax_h3_image",
@@ -44683,7 +44686,8 @@
         "backend": "mlx",
         "conditioning": [
           "reference",
-          "multiReference"
+          "multiReference",
+          "refModLatent"
         ],
         "family": "minimax_h3_image",
         "id": "minimax_h3_image",
@@ -46066,7 +46070,9 @@
             "family": "mmaudio",
             "id": "mmaudio_large_44k",
             "modality": "audio",
-            "samplers": [],
+            "samplers": [
+              "mmaudio-euler"
+            ],
             "schedulers": [],
             "supported_guidance_methods": [],
             "supported_quants": [],
@@ -46235,7 +46241,9 @@
             "family": "mmaudio",
             "id": "mmaudio_small_16k",
             "modality": "audio",
-            "samplers": [],
+            "samplers": [
+              "mmaudio-euler"
+            ],
             "schedulers": [],
             "supported_guidance_methods": [],
             "supported_quants": [],
@@ -46953,7 +46961,9 @@
             "family": "moss_soundeffect",
             "id": "moss_sfx_v2",
             "modality": "audio",
-            "samplers": [],
+            "samplers": [
+              "flow-match-euler"
+            ],
             "schedulers": [],
             "supported_guidance_methods": [],
             "supported_quants": [],

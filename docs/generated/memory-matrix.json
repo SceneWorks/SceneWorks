@@ -1,7 +1,7 @@
 {
   "schemaVersion": 11,
   "generatedFrom": {
-    "sceneWorksRevision": "source-tree:a167201cbf24ae4ad55cbd16f68c122422b1bb8127f6b0ea94107112d34ed1ad",
+    "sceneWorksRevision": "source-tree:82546a065512c578561ecd62d643a1d9fe53e94dce59848c16952d84b4c84adc",
     "sources": {
       "manifest": {
         "path": "config/manifests/builtin.models.jsonc",
@@ -17,7 +17,7 @@
       },
       "registrySpecs": {
         "path": "config/manifests/registry/specs.json",
-        "sha256": "bf2c915cc0ca68b11e77355bf989df8c87197ee26db4df7be07388d691e3c47e"
+        "sha256": "336b2b55f312347f73198a19b5bdf076fbe7fe721c3b1433883c72c535fc7624"
       },
       "routingCatalog": {
         "path": "crates/sceneworks-core/src/jobs_store/routing/catalog.rs",
@@ -89,7 +89,7 @@
       },
       "anchorLoaderClosures": {
         "path": "config/anchor-loader-closures.json",
-        "sha256": "838abc429265ef66bb2d41375ddd6a6aeea3a0afc9772c1140eab7661d892344"
+        "sha256": "76f808756b560d93f201b2b8d71dbe1875f4c79a04f951a14338fc3ed58fd8f7"
       },
       "anchorDerivation": {
         "path": "crates/sceneworks-core/src/memory_anchor.rs",
