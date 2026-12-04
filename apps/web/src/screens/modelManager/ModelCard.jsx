@@ -37,7 +37,7 @@ export const ModelCard = React.memo(function ModelCard({
   linkedStatus,
   localCopiesEnabled,
   macCapabilities,
-  macModelBlock,
+  modelBlock,
   memoryBackend,
   memoryLane,
   mlxStatusText,
@@ -149,7 +149,7 @@ export const ModelCard = React.memo(function ModelCard({
     const licenseNoticeVisible = licenseGateApplies || licenseRunGateApplies;
     const firstCapability = capabilities.length ? capabilityLabel(capabilities[0]) : null;
     const familyMeta = [model.family ?? "unassociated", firstCapability].filter(Boolean).join(" · ");
-    const macBlock = macModelBlock(model, macCapabilities);
+    const block = modelBlock(model, macCapabilities);
     // Header install-status badge: warn tones for an incomplete cache, accent for installed,
     // neutral for missing.
     // A linked checkpoint whose library is detached, or whose file drifted, is NOT missing: the
@@ -224,9 +224,9 @@ export const ModelCard = React.memo(function ModelCard({
                 needs family
               </span>
             ) : null}
-            {macBlock ? (
-              <span className="status-badge warning" title={macBlock.text}>
-                not on Mac
+            {block ? (
+              <span className="status-badge warning" title={block.text}>
+                {block.backend === "candle" ? "not on this platform" : "not on Mac"}
               </span>
             ) : null}
           </span>

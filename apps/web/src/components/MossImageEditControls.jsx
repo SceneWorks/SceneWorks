@@ -3,6 +3,25 @@ import React, { useState } from "react";
 
 import { mossComponentState } from "../mossImage.js";
 import { MossTensorControls } from "./MossTensorControls.jsx";
+import { GeneratedOptionControl, GeneratedOptionDisclosure } from "../optionPanels/GeneratedOptionControl.jsx";
+import { IMAGE_OPTION_REGISTRY } from "../optionPanels/imageSchema.js";
+import {
+  createMossTensorRenderer,
+  createStructuredRendererRegistry,
+} from "../optionPanels/structuredRenderers.jsx";
+
+const MOSS_EDIT_RENDERERS = /*#__PURE__*/ createStructuredRendererRegistry({
+  mossImageAdvanced: createMossTensorRenderer(MossTensorControls),
+});
+const GEN_FIELDS = [
+  ["width", "image.width", { label: "Output width", min: 16, max: 4096, step: 16 }],
+  ["height", "image.height", { label: "Output height", min: 16, max: 4096, step: 16 }],
+  ["steps", "advanced.steps", { min: 1, step: 1 }],
+  ["guidanceScale", "advanced.guidanceScale", { min: 0 }],
+  ["schedulerShift", "advanced.schedulerShift", { placeholder: undefined }],
+  ["training_shift", "advanced.mossImage.training_shift", {}],
+  ["max_sequence_length", "advanced.mossImage.max_sequence_length", { step: 1 }],
+];
 
 // The exact conditional edit package is managed independently of generic LoRAs and DMD.
 export function MossImageEditControls({ model, token, jobs = [], options, onChange, generation, onGenerationChange, advanced, onAdvancedChange, assets, importAsset, promptBatch, onPromptBatchChange, sharedGuidance = false }) {
@@ -32,18 +51,29 @@ export function MossImageEditControls({ model, token, jobs = [], options, onChan
     </> : null}
     {download.error || failed ? <p role="alert">{download.error || failed.error || "Edit adapter installation failed. Repair or retry the package before editing."}</p> : null}
     {state.state === "incomplete" || state.state === "blocked" ? <p role="alert">The pinned edit package is incomplete, corrupt, or blocked. Repair it in Models before editing.</p> : null}
-    <details className="moss-edit-advanced">
-      <summary>Advanced (optional)</summary>
+    <GeneratedOptionDisclosure className="moss-edit-advanced" summary="Advanced (optional)">
       {state.ready ? <p className="field-hint">Exact adapter: chinoll/Moss-Image-Edit. Weight license: unspecified; base-model and code licenses do not establish adapter terms.</p> : null}
       <p>Normal editing only needs reference images and a prompt. Tensor files and the settings below are optional.</p>
-      <label>Reference maximum edge<input type="number" min="16" max="4096" step="1" value={options.reference_max_edge} onChange={(event) => onChange({ ...options, reference_max_edge: Number(event.target.value) })} /></label>
-      <label><input type="checkbox" checked={options.use_kv_cache} onChange={(event) => onChange({ ...options, use_kv_cache: event.target.checked })} />Cache reference K/V</label>
+      <GeneratedOptionControl spec={IMAGE_OPTION_REGISTRY.require("advanced.mossImageEdit.reference_max_edge")} binding={{ parse: Number, value: options.reference_max_edge, onChange: (v) => onChange({ ...options, reference_max_edge: v }) }} />
+      <GeneratedOptionControl spec={IMAGE_OPTION_REGISTRY.require("advanced.mossImageEdit.use_kv_cache")} binding={{ className: "", value: options.use_kv_cache, onChange: (v) => onChange({ ...options, use_kv_cache: v }) }} />
       {generation ? <>
-        {[["width", "Output width", 16, 4096, 16], ["height", "Output height", 16, 4096, 16], ["steps", "Steps", 1, undefined, 1], ...(sharedGuidance ? [] : [["guidanceScale", "Guidance", 0, undefined, "any"]]), ["schedulerShift", "Schedule shift", 0, undefined, "any"], ["training_shift", "Training shift", 0, undefined, "any"], ["max_sequence_length", "Context limit", 1, 4096, 1]].map(([key, label, min, max, step]) => <label key={key}>{label}<input type="number" value={generation[key] ?? (key === "training_shift" ? 1 : "")} min={min} max={max} step={step} onChange={(event) => onGenerationChange({ ...generation, [key]: Number(event.target.value) })} /></label>)}
-        <label>Negative prompt<textarea aria-label="Negative prompt" value={generation.negativePrompt} onChange={(event) => onGenerationChange({ ...generation, negativePrompt: event.target.value })} /></label>
+        {GEN_FIELDS.filter(([key]) => !(sharedGuidance && key === "guidanceScale")).map(([key, specId, overrides]) => (
+          <GeneratedOptionControl
+            key={key}
+            spec={IMAGE_OPTION_REGISTRY.require(specId)}
+            binding={{ ...overrides, parse: Number, value: generation[key] ?? (key === "training_shift" ? 1 : ""), onChange: (v) => onGenerationChange({ ...generation, [key]: v }) }}
+          />
+        ))}
+        <GeneratedOptionControl spec={IMAGE_OPTION_REGISTRY.require("image.negativePrompt")} binding={{ ariaLabel: "Negative prompt", value: generation.negativePrompt, onChange: (v) => onGenerationChange({ ...generation, negativePrompt: v }) }} />
       </> : null}
-      {onAdvancedChange ? <MossTensorControls value={advanced} onChange={onAdvancedChange} assets={assets} importAsset={importAsset} promptBatch={promptBatch} onPromptBatchChange={onPromptBatchChange} /> : null}
+      {onAdvancedChange ? (
+        <GeneratedOptionControl
+          customRenderers={MOSS_EDIT_RENDERERS}
+          spec={IMAGE_OPTION_REGISTRY.require("advanced.mossImageAdvanced")}
+          binding={{ assets, importAsset, onChange: onAdvancedChange, onPromptBatchChange, promptBatch, value: advanced }}
+        />
+      ) : null}
       <p>References retain their aspect ratios and are resized without crop, aligned to 16 pixels. Their order and repeated slots are preserved.</p>
-    </details>
+    </GeneratedOptionDisclosure>
   </div>;
 }

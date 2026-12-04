@@ -117,7 +117,7 @@ describe("background image regeneration", () => {
   });
 });
 
-const mossModel = { id: "moss_image_base", conditionalPurposes: { moss_image_edit: { installState: "installed" } } };
+const mossModel = { id: "moss_image_base", family: "moss_image", type: "image", conditionalPurposes: { moss_image_edit: { installState: "installed" } } };
 const mossRefs = Array.from({ length: 4 }, (_, i) => ({ id: `ref-${i}`, type: "image", projectId: "project-1" }));
 const tensor = (id, dtype, shape) => ({ id, type: "tensor", projectId: "project-1", tensor: { dtype, shape, byteLength: shape.reduce((a, b) => a * b, dtype === "float32" ? 4 : 1), sha256: "a".repeat(64) } });
 const positive = tensor("positive", "float32", [2, 2, 4096]), mask = tensor("mask", "uint8", [2, 2]), noise = tensor("noise", "float32", [4, 128, 32, 32]);

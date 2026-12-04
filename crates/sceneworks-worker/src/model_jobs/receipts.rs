@@ -1910,8 +1910,12 @@ fn materialize_snapshot_hardlinks(dir: &Path) {
 
 /// Replace a single snapshot symlink with a hardlink (or, failing that, a copy) to its
 /// blob, so the entry is always present afterward. The symlink target is read **without
-/// traversing it** (`read_link`), so resolving the blob never hits the os-448 path; the
-/// symlink is removed only once its blob is confirmed to exist.
+/// traversing it** (`read_link`), so resolving the blob never hits the os-448 path.
+///
+/// The replacement is staged and renamed over the symlink, so the entry is never missing and
+/// worker processes repairing one snapshot at the same time (one per GPU) leave it in place
+/// whichever finishes last. Staging happens beside the blob, out of sight of snapshot walks,
+/// except for the copy fallback, which must stage on the entry's own volume.
 #[cfg(any(windows, test))]
 fn relink_to_blob(link: &Path) {
     let Ok(target) = std::fs::read_link(link) else {
@@ -1925,12 +1929,24 @@ fn relink_to_blob(link: &Path) {
     let Ok(blob) = std::fs::canonicalize(parent.join(target)) else {
         return;
     };
-    if std::fs::remove_file(link).is_err() {
+    let staged_name = format!(".relink-{}", uuid::Uuid::new_v4().simple());
+    let replace = |staged: PathBuf, stage: &dyn Fn(&Path) -> std::io::Result<()>| {
+        let replaced = stage(&staged).and_then(|()| std::fs::rename(&staged, link));
+        // Also after a success: renaming one hard link over another to the same file may leave both.
+        let _ = std::fs::remove_file(&staged);
+        replaced.is_ok()
+    };
+    if replace(blob.with_file_name(&staged_name), &|staged| {
+        std::fs::hard_link(&blob, staged)
+    }) {
         return;
     }
-    if std::fs::hard_link(&blob, link).is_err() {
-        // Cross-volume or a filesystem without hardlinks: fall back to a real copy so
-        // the entry is never left missing.
-        let _ = std::fs::copy(&blob, link);
+    // Another worker may have replaced the symlink first; its entry needs nothing.
+    if !std::fs::symlink_metadata(link).is_ok_and(|entry| entry.file_type().is_symlink()) {
+        return;
     }
+    // Cross-volume or a filesystem without hardlinks: fall back to a real copy.
+    replace(parent.join(&staged_name), &|staged| {
+        std::fs::copy(&blob, staged).map(|_| ())
+    });
 }

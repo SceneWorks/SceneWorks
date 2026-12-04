@@ -1,0 +1,5571 @@
+{
+  "schemaVersion": 1,
+  "customRenderers": [
+    "phaseEditor",
+    "poseEditor",
+    "layoutEditor",
+    "structuredPrompt",
+    "h3Veda",
+    "mossImage",
+    "mossImageEdit",
+    "mossImageAdvanced",
+    "mossOrdinary",
+    "mossTensor",
+    "promptBatch",
+    "sampleIndex",
+    "numberPair",
+    "yue2Lab",
+    "ideogramCaption",
+    "characterBuilder",
+    "appearanceMenu",
+    "aspectResolution",
+    "h3ImageSampler",
+    "irisRestore",
+    "lossyAttention",
+    "lowResStart",
+    "nag",
+    "pag"
+  ],
+  "training": [
+    {
+      "id": "training.targetId",
+      "shape": "text",
+      "default": "required",
+      "ui": {
+        "label": "targetId",
+        "renderer": "text"
+      }
+    },
+    {
+      "id": "training.datasetId",
+      "shape": "text",
+      "default": "required",
+      "ui": {
+        "label": "datasetId",
+        "renderer": "text"
+      }
+    },
+    {
+      "id": "training.datasetVersion",
+      "shape": "integer",
+      "default": {
+        "inherit": "dataset.version"
+      },
+      "intent": "context",
+      "ui": {
+        "label": "datasetVersion",
+        "renderer": "number"
+      }
+    },
+    {
+      "id": "training.presetId",
+      "shape": "text",
+      "intent": "context",
+      "ui": {
+        "label": "presetId",
+        "renderer": "text"
+      }
+    },
+    {
+      "id": "training.presetVersion",
+      "shape": "integer",
+      "default": {
+        "inherit": "preset.version"
+      },
+      "intent": "context",
+      "ui": {
+        "label": "presetVersion",
+        "renderer": "number"
+      }
+    },
+    {
+      "id": "training.outputName",
+      "shape": "text",
+      "default": "required",
+      "intent": "context",
+      "ui": {
+        "label": "outputName",
+        "renderer": "text"
+      }
+    },
+    {
+      "id": "training.dryRun",
+      "shape": "bool",
+      "default": {
+        "literal": "true"
+      },
+      "effects": [
+        {
+          "when": "true",
+          "action": "validate plan without training",
+          "target": "lora_train"
+        }
+      ],
+      "intent": "context",
+      "ui": {
+        "label": "dryRun",
+        "renderer": "checkbox"
+      }
+    },
+    {
+      "id": "training.config",
+      "shape": {
+        "object": "TrainingConfig"
+      },
+      "default": "required",
+      "ui": {
+        "label": "config",
+        "renderer": "TrainingConfig"
+      }
+    },
+    {
+      "id": "training.licenseAcknowledged",
+      "shape": "bool",
+      "default": {
+        "literal": "false"
+      },
+      "appliesWhen": {
+        "trainingTarget": "ui.requiresLicenseAcknowledgment"
+      },
+      "intent": "context",
+      "ui": {
+        "label": "licenseAcknowledged",
+        "renderer": "checkbox"
+      }
+    },
+    {
+      "id": "training.outputScope",
+      "shape": "text",
+      "intent": "context",
+      "ui": {
+        "label": "outputScope",
+        "renderer": "text"
+      }
+    },
+    {
+      "id": "training.requestedGpu",
+      "shape": "text",
+      "intent": "context",
+      "ui": {
+        "label": "requestedGpu",
+        "renderer": "text"
+      }
+    },
+    {
+      "id": "training.qualityPreset",
+      "shape": "text",
+      "intent": "context",
+      "ui": {
+        "label": "qualityPreset",
+        "renderer": "text"
+      }
+    },
+    {
+      "id": "training.config.rank",
+      "shape": "integer",
+      "default": {
+        "target": "defaults.rank"
+      },
+      "appliesWhen": {
+        "trainingTarget": "id"
+      },
+      "ui": {
+        "label": "rank",
+        "renderer": "number"
+      }
+    },
+    {
+      "id": "training.config.alpha",
+      "shape": "number",
+      "default": {
+        "target": "defaults.alpha"
+      },
+      "appliesWhen": {
+        "trainingTarget": "id"
+      },
+      "ui": {
+        "label": "alpha",
+        "renderer": "number"
+      }
+    },
+    {
+      "id": "training.config.learningRate",
+      "shape": "number",
+      "default": {
+        "target": "defaults.learningRate"
+      },
+      "appliesWhen": {
+        "trainingTarget": "id"
+      },
+      "ui": {
+        "label": "learningRate",
+        "renderer": "number"
+      }
+    },
+    {
+      "id": "training.config.steps",
+      "shape": "integer",
+      "default": {
+        "target": "defaults.steps"
+      },
+      "appliesWhen": {
+        "trainingTarget": "id"
+      },
+      "ui": {
+        "label": "steps",
+        "renderer": "number"
+      }
+    },
+    {
+      "id": "training.config.batchSize",
+      "shape": "integer",
+      "default": {
+        "target": "defaults.batchSize"
+      },
+      "appliesWhen": {
+        "trainingTarget": "id"
+      },
+      "ui": {
+        "label": "batchSize",
+        "renderer": "number"
+      }
+    },
+    {
+      "id": "training.config.gradientAccumulation",
+      "shape": "integer",
+      "default": {
+        "target": "defaults.gradientAccumulation"
+      },
+      "appliesWhen": {
+        "trainingTarget": "id"
+      },
+      "ui": {
+        "label": "gradientAccumulation",
+        "renderer": "number"
+      }
+    },
+    {
+      "id": "training.config.resolution",
+      "shape": "integer",
+      "default": {
+        "target": "defaults.resolution"
+      },
+      "appliesWhen": {
+        "trainingTarget": "id"
+      },
+      "ui": {
+        "label": "resolution",
+        "renderer": "number"
+      }
+    },
+    {
+      "id": "training.config.saveEvery",
+      "shape": "integer",
+      "default": {
+        "target": "defaults.saveEvery"
+      },
+      "appliesWhen": {
+        "trainingTarget": "id"
+      },
+      "intent": "context",
+      "ui": {
+        "label": "saveEvery",
+        "renderer": "number"
+      }
+    },
+    {
+      "id": "training.config.seed",
+      "shape": "integer",
+      "default": {
+        "target": "defaults.seed"
+      },
+      "appliesWhen": {
+        "trainingTarget": "id"
+      },
+      "ui": {
+        "label": "seed",
+        "renderer": "number"
+      }
+    },
+    {
+      "id": "training.config.optimizer",
+      "shape": "text",
+      "default": {
+        "target": "defaults.optimizer"
+      },
+      "appliesWhen": {
+        "trainingTarget": "id"
+      },
+      "ui": {
+        "label": "optimizer",
+        "renderer": "text"
+      }
+    },
+    {
+      "id": "training.config.triggerWord",
+      "shape": "text",
+      "default": {
+        "target": "defaults.triggerWord"
+      },
+      "appliesWhen": {
+        "trainingTarget": "id"
+      },
+      "effects": [
+        {
+          "when": "nonempty",
+          "action": "include trigger in captions and output metadata",
+          "target": "TrainingPlan.output.trigger_words"
+        }
+      ],
+      "ui": {
+        "label": "triggerWord",
+        "renderer": "text"
+      }
+    },
+    {
+      "id": "training.config.advanced",
+      "shape": {
+        "object": "TrainingConfig.advanced"
+      },
+      "default": {
+        "target": "defaults.advanced"
+      },
+      "appliesWhen": {
+        "trainingTarget": "id"
+      },
+      "ui": {
+        "label": "advanced",
+        "renderer": "TrainingConfig.advanced"
+      }
+    },
+    {
+      "id": "training.advanced.baseTier",
+      "location": "training.config.advanced",
+      "key": "baseTier",
+      "shape": "text",
+      "default": {
+        "provider": "densest installed MiniMax-H3-Image tier"
+      },
+      "appliesWhen": {
+        "any": [
+          {
+            "trainingKernel": "minimax_h3_image_lora"
+          },
+          {
+            "trainingKernel": "minimax_h3_image_edit_lora"
+          }
+        ]
+      },
+      "intent": "machineBudget",
+      "ui": {
+        "label": "baseTier",
+        "renderer": "text"
+      }
+    },
+    {
+      "id": "training.advanced.weightDecay",
+      "location": "training.config.advanced",
+      "key": "weightDecay",
+      "shape": "number",
+      "default": {
+        "target": "defaults.advanced.weightDecay"
+      },
+      "appliesWhen": {
+        "trainingTarget": "id"
+      },
+      "ui": {
+        "label": "weightDecay",
+        "renderer": "number"
+      }
+    },
+    {
+      "id": "training.advanced.lrScheduler",
+      "location": "training.config.advanced",
+      "key": "lrScheduler",
+      "shape": "text",
+      "default": {
+        "target": "defaults.advanced.lrScheduler"
+      },
+      "appliesWhen": {
+        "trainingTarget": "id"
+      },
+      "ui": {
+        "label": "lrScheduler",
+        "renderer": "text"
+      }
+    },
+    {
+      "id": "training.advanced.lrWarmupSteps",
+      "location": "training.config.advanced",
+      "key": "lrWarmupSteps",
+      "shape": "integer",
+      "default": {
+        "target": "defaults.advanced.lrWarmupSteps"
+      },
+      "appliesWhen": {
+        "trainingTarget": "id"
+      },
+      "ui": {
+        "label": "lrWarmupSteps",
+        "renderer": "number"
+      }
+    },
+    {
+      "id": "training.advanced.networkType",
+      "location": "training.config.advanced",
+      "key": "networkType",
+      "shape": "text",
+      "default": {
+        "target": "defaults.advanced.networkType"
+      },
+      "appliesWhen": {
+        "trainingTarget": "id"
+      },
+      "effects": [
+        {
+          "when": "full",
+          "action": "set true",
+          "target": "TrainingConfig.full_finetune"
+        },
+        {
+          "when": "full",
+          "action": "select base checkpoint for an adapter target",
+          "target": "TrainingPlan.target.output_kind"
+        }
+      ],
+      "ui": {
+        "label": "networkType",
+        "renderer": "text"
+      }
+    },
+    {
+      "id": "training.advanced.decomposeFactor",
+      "location": "training.config.advanced",
+      "key": "decomposeFactor",
+      "shape": "integer",
+      "default": {
+        "target": "defaults.advanced.decomposeFactor"
+      },
+      "appliesWhen": {
+        "trainingTarget": "id"
+      },
+      "ui": {
+        "label": "decomposeFactor",
+        "renderer": "number"
+      }
+    },
+    {
+      "id": "training.advanced.loraTargetModules",
+      "location": "training.config.advanced",
+      "key": "loraTargetModules",
+      "shape": "strings",
+      "default": {
+        "target": "defaults.advanced.loraTargetModules"
+      },
+      "appliesWhen": {
+        "trainingTarget": "id"
+      },
+      "effects": [
+        {
+          "when": "empty",
+          "action": "use native module selection",
+          "target": "adapter target modules"
+        }
+      ],
+      "ui": {
+        "label": "loraTargetModules",
+        "renderer": "list"
+      }
+    },
+    {
+      "id": "training.advanced.timestepType",
+      "location": "training.config.advanced",
+      "key": "timestepType",
+      "shape": "text",
+      "default": {
+        "target": "defaults.advanced.timestepType"
+      },
+      "appliesWhen": {
+        "trainingTarget": "id"
+      },
+      "ui": {
+        "label": "timestepType",
+        "renderer": "text"
+      }
+    },
+    {
+      "id": "training.advanced.timestepBias",
+      "location": "training.config.advanced",
+      "key": "timestepBias",
+      "shape": "text",
+      "default": {
+        "target": "defaults.advanced.timestepBias"
+      },
+      "appliesWhen": {
+        "trainingTarget": "id"
+      },
+      "ui": {
+        "label": "timestepBias",
+        "renderer": "text"
+      }
+    },
+    {
+      "id": "training.advanced.lossType",
+      "location": "training.config.advanced",
+      "key": "lossType",
+      "shape": "text",
+      "default": {
+        "target": "defaults.advanced.lossType"
+      },
+      "appliesWhen": {
+        "trainingTarget": "id"
+      },
+      "ui": {
+        "label": "lossType",
+        "renderer": "text"
+      }
+    },
+    {
+      "id": "training.advanced.mixedPrecision",
+      "location": "training.config.advanced",
+      "key": "mixedPrecision",
+      "shape": "text",
+      "default": {
+        "target": "defaults.advanced.mixedPrecision"
+      },
+      "appliesWhen": {
+        "trainingTarget": "id"
+      },
+      "effects": [
+        {
+          "when": "Iris fp16",
+          "action": "preserve fp16 after generic dtype normalization",
+          "target": "TrainingConfig.train_dtype"
+        },
+        {
+          "when": "Candle LTX",
+          "action": "set f32",
+          "target": "TrainingConfig.train_dtype"
+        }
+      ],
+      "intent": "machineBudget",
+      "ui": {
+        "label": "mixedPrecision",
+        "renderer": "text"
+      }
+    },
+    {
+      "id": "training.advanced.gradientCheckpointing",
+      "location": "training.config.advanced",
+      "key": "gradientCheckpointing",
+      "shape": "bool",
+      "default": {
+        "target": "defaults.advanced.gradientCheckpointing"
+      },
+      "appliesWhen": {
+        "trainingTarget": "id"
+      },
+      "effects": [
+        {
+          "when": "candle_requires_gradient_checkpointing",
+          "action": "force on",
+          "target": "TrainingConfig.gradient_checkpointing"
+        }
+      ],
+      "intent": "machineBudget",
+      "ui": {
+        "label": "gradientCheckpointing",
+        "renderer": "checkbox"
+      }
+    },
+    {
+      "id": "training.advanced.cacheLatents",
+      "location": "training.config.advanced",
+      "key": "cacheLatents",
+      "shape": "bool",
+      "default": {
+        "target": "defaults.advanced.cacheLatents"
+      },
+      "appliesWhen": {
+        "trainingTarget": "id"
+      },
+      "intent": "machineBudget",
+      "ui": {
+        "label": "cacheLatents",
+        "renderer": "checkbox"
+      }
+    },
+    {
+      "id": "training.advanced.cacheTextEmbeddings",
+      "location": "training.config.advanced",
+      "key": "cacheTextEmbeddings",
+      "shape": "bool",
+      "default": {
+        "target": "defaults.advanced.cacheTextEmbeddings"
+      },
+      "appliesWhen": {
+        "trainingTarget": "id"
+      },
+      "intent": "machineBudget",
+      "ui": {
+        "label": "cacheTextEmbeddings",
+        "renderer": "checkbox"
+      }
+    },
+    {
+      "id": "training.advanced.resume",
+      "location": "training.config.advanced",
+      "key": "resume",
+      "shape": "bool",
+      "default": {
+        "target": "defaults.advanced.resume"
+      },
+      "appliesWhen": {
+        "trainingTarget": "id"
+      },
+      "intent": "context",
+      "ui": {
+        "label": "resume",
+        "renderer": "checkbox"
+      }
+    },
+    {
+      "id": "training.advanced.sampleEvery",
+      "location": "training.config.advanced",
+      "key": "sampleEvery",
+      "shape": "integer",
+      "default": {
+        "target": "defaults.advanced.sampleEvery"
+      },
+      "appliesWhen": {
+        "trainingTarget": "id"
+      },
+      "effects": [
+        {
+          "when": "0",
+          "action": "disable preview sampling",
+          "target": "training previews"
+        }
+      ],
+      "intent": "context",
+      "ui": {
+        "label": "sampleEvery",
+        "renderer": "number"
+      }
+    },
+    {
+      "id": "training.advanced.sampleSteps",
+      "location": "training.config.advanced",
+      "key": "sampleSteps",
+      "shape": "integer",
+      "default": {
+        "target": "defaults.advanced.sampleSteps"
+      },
+      "appliesWhen": {
+        "trainingTarget": "id"
+      },
+      "intent": "context",
+      "ui": {
+        "label": "sampleSteps",
+        "renderer": "number"
+      }
+    },
+    {
+      "id": "training.advanced.sampleGuidanceScale",
+      "location": "training.config.advanced",
+      "key": "sampleGuidanceScale",
+      "shape": "number",
+      "default": {
+        "target": "defaults.advanced.sampleGuidanceScale"
+      },
+      "appliesWhen": {
+        "trainingTarget": "id"
+      },
+      "intent": "context",
+      "ui": {
+        "label": "sampleGuidanceScale",
+        "renderer": "number"
+      }
+    },
+    {
+      "id": "training.advanced.sampleCount",
+      "location": "training.config.advanced",
+      "key": "sampleCount",
+      "shape": "integer",
+      "default": {
+        "target": "defaults.advanced.sampleCount"
+      },
+      "appliesWhen": {
+        "trainingTarget": "id"
+      },
+      "effects": [
+        {
+          "when": "present",
+          "action": "truncate the prompt pool to this count",
+          "target": "training.advanced.samplePrompts"
+        }
+      ],
+      "intent": "context",
+      "ui": {
+        "label": "sampleCount",
+        "renderer": "number"
+      }
+    },
+    {
+      "id": "training.advanced.samplePrompts",
+      "location": "training.config.advanced",
+      "key": "samplePrompts",
+      "shape": "strings",
+      "default": {
+        "target": "defaults.advanced.samplePrompts"
+      },
+      "appliesWhen": {
+        "trainingTarget": "id"
+      },
+      "effects": [
+        {
+          "when": "present",
+          "action": "trim and discard empty prompts before applying sampleCount",
+          "target": "TrainingConfig.sample_prompts"
+        }
+      ],
+      "intent": "context",
+      "ui": {
+        "label": "samplePrompts",
+        "renderer": "list"
+      }
+    },
+    {
+      "id": "training.advanced.controlType",
+      "location": "training.config.advanced",
+      "key": "controlType",
+      "shape": "text",
+      "default": {
+        "target": "defaults.advanced.controlType"
+      },
+      "appliesWhen": {
+        "trainingKernel": "krea_control"
+      },
+      "ui": {
+        "label": "controlType",
+        "renderer": "text"
+      }
+    },
+    {
+      "id": "training.advanced.memoryLimitBytes",
+      "location": "training.config.advanced",
+      "key": "memoryLimitBytes",
+      "shape": "integer",
+      "appliesWhen": {
+        "trainingTarget": "id"
+      },
+      "intent": "machineBudget",
+      "ui": {
+        "label": "memoryLimitBytes",
+        "renderer": "number"
+      }
+    },
+    {
+      "id": "training.advanced.memoryLimitFraction",
+      "location": "training.config.advanced",
+      "key": "memoryLimitFraction",
+      "shape": "number",
+      "appliesWhen": {
+        "trainingTarget": "id"
+      },
+      "intent": "machineBudget",
+      "ui": {
+        "label": "memoryLimitFraction",
+        "renderer": "number"
+      }
+    },
+    {
+      "id": "training.advanced.outputScope",
+      "location": "training.config.advanced",
+      "key": "outputScope",
+      "shape": "text",
+      "default": {
+        "target": "defaults.advanced.outputScope"
+      },
+      "appliesWhen": {
+        "trainingTarget": "id"
+      },
+      "intent": "context",
+      "ui": {
+        "label": "outputScope",
+        "renderer": "text"
+      }
+    },
+    {
+      "id": "training.advanced.requestedGpu",
+      "location": "training.config.advanced",
+      "key": "requestedGpu",
+      "shape": "text",
+      "default": {
+        "target": "defaults.advanced.requestedGpu"
+      },
+      "appliesWhen": {
+        "trainingTarget": "id"
+      },
+      "intent": "machineBudget",
+      "ui": {
+        "label": "requestedGpu",
+        "renderer": "text"
+      }
+    },
+    {
+      "id": "training.advanced.personGate",
+      "location": "training.config.advanced",
+      "key": "personGate",
+      "shape": "bool",
+      "default": {
+        "literal": "false"
+      },
+      "appliesWhen": {
+        "trainingTarget": "limits.controlTypes"
+      },
+      "ui": {
+        "label": "personGate",
+        "renderer": "checkbox"
+      }
+    },
+    {
+      "id": "training.advanced.qualityPreset",
+      "location": "training.config.advanced",
+      "key": "qualityPreset",
+      "shape": "text",
+      "default": {
+        "target": "defaults.advanced.qualityPreset"
+      },
+      "appliesWhen": {
+        "trainingTarget": "id"
+      },
+      "intent": "context",
+      "ui": {
+        "label": "qualityPreset",
+        "renderer": "text"
+      }
+    },
+    {
+      "id": "training.advanced.optimizerDCoef",
+      "location": "training.config.advanced",
+      "key": "optimizerDCoef",
+      "shape": "number",
+      "appliesWhen": {
+        "trainingTarget": "id"
+      },
+      "ui": {
+        "label": "optimizerDCoef",
+        "renderer": "number"
+      }
+    },
+    {
+      "id": "training.advanced.numFrames",
+      "location": "training.config.advanced",
+      "key": "numFrames",
+      "shape": "integer",
+      "default": {
+        "target": "defaults.advanced.numFrames"
+      },
+      "appliesWhen": {
+        "trainingTarget": "defaults.advanced.numFrames"
+      },
+      "ui": {
+        "label": "numFrames",
+        "renderer": "number"
+      }
+    },
+    {
+      "id": "training.advanced.modelOptions",
+      "location": "training.config.advanced",
+      "key": "modelOptions",
+      "shape": {
+        "object": "MOSS training options"
+      },
+      "default": {
+        "target": "defaults.advanced.modelOptions"
+      },
+      "appliesWhen": {
+        "trainingKernel": "moss_image_lora"
+      },
+      "ui": {
+        "label": "modelOptions",
+        "renderer": "MOSS training options"
+      }
+    },
+    {
+      "id": "training.advanced.modelOptions.vae_posterior",
+      "location": "training.config.advanced.modelOptions",
+      "key": "vae_posterior",
+      "shape": "text",
+      "default": {
+        "literal": "\"posterior_mean_v1\""
+      },
+      "appliesWhen": {
+        "trainingKernel": "moss_image_lora"
+      },
+      "ui": {
+        "label": "vae_posterior",
+        "renderer": "text"
+      }
+    },
+    {
+      "id": "training.advanced.flux3",
+      "location": "training.config.advanced",
+      "key": "flux3",
+      "shape": {
+        "object": "FLUX.3 source options"
+      },
+      "default": {
+        "target": "defaults.advanced.flux3"
+      },
+      "appliesWhen": {
+        "any": [
+          {
+            "trainingKernel": "flux3_klein_lora"
+          },
+          {
+            "trainingKernel": "flux3_klein_edit_lora"
+          }
+        ]
+      },
+      "ui": {
+        "label": "flux3",
+        "renderer": "FLUX.3 source options"
+      }
+    },
+    {
+      "id": "training.advanced.flux3.mode",
+      "location": "training.config.advanced.flux3",
+      "key": "mode",
+      "shape": "text",
+      "default": {
+        "target": "defaults.advanced.flux3.mode"
+      },
+      "appliesWhen": {
+        "any": [
+          {
+            "trainingKernel": "flux3_klein_lora"
+          },
+          {
+            "trainingKernel": "flux3_klein_edit_lora"
+          }
+        ]
+      },
+      "ui": {
+        "label": "mode",
+        "renderer": "text"
+      }
+    },
+    {
+      "id": "training.advanced.flux3.caption_dropout",
+      "location": "training.config.advanced.flux3",
+      "key": "caption_dropout",
+      "shape": "number",
+      "default": {
+        "literal": "0"
+      },
+      "appliesWhen": {
+        "any": [
+          {
+            "trainingKernel": "flux3_klein_lora"
+          },
+          {
+            "trainingKernel": "flux3_klein_edit_lora"
+          }
+        ]
+      },
+      "ui": {
+        "label": "caption_dropout",
+        "renderer": "number"
+      }
+    },
+    {
+      "id": "training.advanced.flux3.max_sequence_length",
+      "location": "training.config.advanced.flux3",
+      "key": "max_sequence_length",
+      "shape": "integer",
+      "default": {
+        "literal": "512"
+      },
+      "appliesWhen": {
+        "any": [
+          {
+            "trainingKernel": "flux3_klein_lora"
+          },
+          {
+            "trainingKernel": "flux3_klein_edit_lora"
+          }
+        ]
+      },
+      "ui": {
+        "label": "max_sequence_length",
+        "renderer": "number"
+      }
+    },
+    {
+      "id": "training.advanced.flux3.center_crop",
+      "location": "training.config.advanced.flux3",
+      "key": "center_crop",
+      "shape": "bool",
+      "default": {
+        "literal": "false"
+      },
+      "appliesWhen": {
+        "any": [
+          {
+            "trainingKernel": "flux3_klein_lora"
+          },
+          {
+            "trainingKernel": "flux3_klein_edit_lora"
+          }
+        ]
+      },
+      "ui": {
+        "label": "center_crop",
+        "renderer": "checkbox"
+      }
+    },
+    {
+      "id": "training.advanced.flux3.random_flip",
+      "location": "training.config.advanced.flux3",
+      "key": "random_flip",
+      "shape": "bool",
+      "default": {
+        "literal": "false"
+      },
+      "appliesWhen": {
+        "any": [
+          {
+            "trainingKernel": "flux3_klein_lora"
+          },
+          {
+            "trainingKernel": "flux3_klein_edit_lora"
+          }
+        ]
+      },
+      "ui": {
+        "label": "random_flip",
+        "renderer": "checkbox"
+      }
+    },
+    {
+      "id": "training.advanced.flux3.weighting_scheme",
+      "location": "training.config.advanced.flux3",
+      "key": "weighting_scheme",
+      "shape": "text",
+      "default": {
+        "inherit": "training.advanced.timestepType"
+      },
+      "appliesWhen": {
+        "any": [
+          {
+            "trainingKernel": "flux3_klein_lora"
+          },
+          {
+            "trainingKernel": "flux3_klein_edit_lora"
+          }
+        ]
+      },
+      "ui": {
+        "label": "weighting_scheme",
+        "renderer": "text"
+      }
+    },
+    {
+      "id": "training.advanced.flux3.logit_mean",
+      "location": "training.config.advanced.flux3",
+      "key": "logit_mean",
+      "shape": "number",
+      "default": {
+        "literal": "0"
+      },
+      "appliesWhen": {
+        "any": [
+          {
+            "trainingKernel": "flux3_klein_lora"
+          },
+          {
+            "trainingKernel": "flux3_klein_edit_lora"
+          }
+        ]
+      },
+      "ui": {
+        "label": "logit_mean",
+        "renderer": "number"
+      }
+    },
+    {
+      "id": "training.advanced.flux3.logit_std",
+      "location": "training.config.advanced.flux3",
+      "key": "logit_std",
+      "shape": "number",
+      "default": {
+        "literal": "1"
+      },
+      "appliesWhen": {
+        "any": [
+          {
+            "trainingKernel": "flux3_klein_lora"
+          },
+          {
+            "trainingKernel": "flux3_klein_edit_lora"
+          }
+        ]
+      },
+      "ui": {
+        "label": "logit_std",
+        "renderer": "number"
+      }
+    },
+    {
+      "id": "training.advanced.flux3.mode_scale",
+      "location": "training.config.advanced.flux3",
+      "key": "mode_scale",
+      "shape": "number",
+      "default": {
+        "literal": "1.29"
+      },
+      "appliesWhen": {
+        "any": [
+          {
+            "trainingKernel": "flux3_klein_lora"
+          },
+          {
+            "trainingKernel": "flux3_klein_edit_lora"
+          }
+        ]
+      },
+      "ui": {
+        "label": "mode_scale",
+        "renderer": "number"
+      }
+    },
+    {
+      "id": "training.advanced.flux3.max_grad_norm",
+      "location": "training.config.advanced.flux3",
+      "key": "max_grad_norm",
+      "shape": "number",
+      "default": {
+        "literal": "1"
+      },
+      "appliesWhen": {
+        "any": [
+          {
+            "trainingKernel": "flux3_klein_lora"
+          },
+          {
+            "trainingKernel": "flux3_klein_edit_lora"
+          }
+        ]
+      },
+      "ui": {
+        "label": "max_grad_norm",
+        "renderer": "number"
+      }
+    },
+    {
+      "id": "training.advanced.flux3.lr_scheduler",
+      "location": "training.config.advanced.flux3",
+      "key": "lr_scheduler",
+      "shape": "text",
+      "default": {
+        "inherit": "training.advanced.lrScheduler"
+      },
+      "appliesWhen": {
+        "any": [
+          {
+            "trainingKernel": "flux3_klein_lora"
+          },
+          {
+            "trainingKernel": "flux3_klein_edit_lora"
+          }
+        ]
+      },
+      "ui": {
+        "label": "lr_scheduler",
+        "renderer": "text"
+      }
+    },
+    {
+      "id": "training.advanced.flux3.lr_num_cycles",
+      "location": "training.config.advanced.flux3",
+      "key": "lr_num_cycles",
+      "shape": "integer",
+      "default": {
+        "literal": "1"
+      },
+      "appliesWhen": {
+        "any": [
+          {
+            "trainingKernel": "flux3_klein_lora"
+          },
+          {
+            "trainingKernel": "flux3_klein_edit_lora"
+          }
+        ]
+      },
+      "ui": {
+        "label": "lr_num_cycles",
+        "renderer": "number"
+      }
+    },
+    {
+      "id": "training.advanced.flux3.lr_power",
+      "location": "training.config.advanced.flux3",
+      "key": "lr_power",
+      "shape": "number",
+      "default": {
+        "literal": "1"
+      },
+      "appliesWhen": {
+        "any": [
+          {
+            "trainingKernel": "flux3_klein_lora"
+          },
+          {
+            "trainingKernel": "flux3_klein_edit_lora"
+          }
+        ]
+      },
+      "ui": {
+        "label": "lr_power",
+        "renderer": "number"
+      }
+    },
+    {
+      "id": "training.advanced.flux3.with_prior_preservation",
+      "location": "training.config.advanced.flux3",
+      "key": "with_prior_preservation",
+      "shape": "bool",
+      "default": {
+        "literal": "false"
+      },
+      "appliesWhen": {
+        "any": [
+          {
+            "trainingKernel": "flux3_klein_lora"
+          },
+          {
+            "trainingKernel": "flux3_klein_edit_lora"
+          }
+        ]
+      },
+      "ui": {
+        "label": "with_prior_preservation",
+        "renderer": "checkbox"
+      }
+    },
+    {
+      "id": "training.advanced.flux3.use_rslora",
+      "location": "training.config.advanced.flux3",
+      "key": "use_rslora",
+      "shape": "bool",
+      "default": {
+        "literal": "false"
+      },
+      "appliesWhen": {
+        "any": [
+          {
+            "trainingKernel": "flux3_klein_lora"
+          },
+          {
+            "trainingKernel": "flux3_klein_edit_lora"
+          }
+        ]
+      },
+      "ui": {
+        "label": "use_rslora",
+        "renderer": "checkbox"
+      }
+    },
+    {
+      "id": "training.advanced.flux3.use_dora",
+      "location": "training.config.advanced.flux3",
+      "key": "use_dora",
+      "shape": "bool",
+      "default": {
+        "literal": "false"
+      },
+      "appliesWhen": {
+        "any": [
+          {
+            "trainingKernel": "flux3_klein_lora"
+          },
+          {
+            "trainingKernel": "flux3_klein_edit_lora"
+          }
+        ]
+      },
+      "ui": {
+        "label": "use_dora",
+        "renderer": "checkbox"
+      }
+    },
+    {
+      "id": "training.advanced.flux3.lora_dropout",
+      "location": "training.config.advanced.flux3",
+      "key": "lora_dropout",
+      "shape": "number",
+      "default": {
+        "literal": "0"
+      },
+      "appliesWhen": {
+        "any": [
+          {
+            "trainingKernel": "flux3_klein_lora"
+          },
+          {
+            "trainingKernel": "flux3_klein_edit_lora"
+          }
+        ]
+      },
+      "ui": {
+        "label": "lora_dropout",
+        "renderer": "number"
+      }
+    },
+    {
+      "id": "training.advanced.flux3.rank_pattern",
+      "location": "training.config.advanced.flux3",
+      "key": "rank_pattern",
+      "shape": {
+        "object": "empty map"
+      },
+      "appliesWhen": {
+        "any": [
+          {
+            "trainingKernel": "flux3_klein_lora"
+          },
+          {
+            "trainingKernel": "flux3_klein_edit_lora"
+          }
+        ]
+      },
+      "ui": {
+        "label": "rank_pattern",
+        "renderer": "empty map"
+      }
+    },
+    {
+      "id": "training.advanced.flux3.alpha_pattern",
+      "location": "training.config.advanced.flux3",
+      "key": "alpha_pattern",
+      "shape": {
+        "object": "empty map"
+      },
+      "appliesWhen": {
+        "any": [
+          {
+            "trainingKernel": "flux3_klein_lora"
+          },
+          {
+            "trainingKernel": "flux3_klein_edit_lora"
+          }
+        ]
+      },
+      "ui": {
+        "label": "alpha_pattern",
+        "renderer": "empty map"
+      }
+    },
+    {
+      "id": "training.advanced.weightNoiseSigma",
+      "location": "training.config.advanced",
+      "key": "weightNoiseSigma",
+      "shape": "number",
+      "default": {
+        "target": "defaults.advanced.weightNoiseSigma"
+      },
+      "appliesWhen": {
+        "trainingTarget": "limits.supportsWeightNoise"
+      },
+      "ui": {
+        "label": "weightNoiseSigma",
+        "renderer": "number"
+      }
+    },
+    {
+      "id": "training.advanced.gradientNoiseEta",
+      "location": "training.config.advanced",
+      "key": "gradientNoiseEta",
+      "shape": "number",
+      "default": {
+        "target": "defaults.advanced.gradientNoiseEta"
+      },
+      "appliesWhen": {
+        "trainingTarget": "limits.supportsGradientNoise"
+      },
+      "ui": {
+        "label": "gradientNoiseEta",
+        "renderer": "number"
+      }
+    },
+    {
+      "id": "training.advanced.gradientNoiseGamma",
+      "location": "training.config.advanced",
+      "key": "gradientNoiseGamma",
+      "shape": "number",
+      "default": {
+        "target": "defaults.advanced.gradientNoiseGamma"
+      },
+      "appliesWhen": {
+        "trainingTarget": "limits.supportsGradientNoise"
+      },
+      "ui": {
+        "label": "gradientNoiseGamma",
+        "renderer": "number"
+      }
+    },
+    {
+      "id": "training.advanced.subjectMaskLoss",
+      "location": "training.config.advanced",
+      "key": "subjectMaskLoss",
+      "shape": "bool",
+      "default": {
+        "target": "defaults.advanced.subjectMaskLoss"
+      },
+      "appliesWhen": {
+        "trainingTarget": "limits.supportsSubjectMaskLoss"
+      },
+      "ui": {
+        "label": "subjectMaskLoss",
+        "renderer": "checkbox"
+      }
+    },
+    {
+      "id": "training.advanced.subjectMaskBackgroundWeight",
+      "location": "training.config.advanced",
+      "key": "subjectMaskBackgroundWeight",
+      "shape": "number",
+      "default": {
+        "target": "defaults.advanced.subjectMaskBackgroundWeight"
+      },
+      "appliesWhen": {
+        "trainingTarget": "limits.supportsSubjectMaskLoss"
+      },
+      "ui": {
+        "label": "subjectMaskBackgroundWeight",
+        "renderer": "number"
+      }
+    },
+    {
+      "id": "training.advanced.subjectMaskSubjectWeight",
+      "location": "training.config.advanced",
+      "key": "subjectMaskSubjectWeight",
+      "shape": "number",
+      "default": {
+        "target": "defaults.advanced.subjectMaskSubjectWeight"
+      },
+      "appliesWhen": {
+        "trainingTarget": "limits.supportsSubjectMaskLoss"
+      },
+      "ui": {
+        "label": "subjectMaskSubjectWeight",
+        "renderer": "number"
+      }
+    },
+    {
+      "id": "training.advanced.depthAnchoringWeight",
+      "location": "training.config.advanced",
+      "key": "depthAnchoringWeight",
+      "shape": "number",
+      "default": {
+        "target": "defaults.advanced.depthAnchoringWeight"
+      },
+      "appliesWhen": {
+        "trainingTarget": "limits.supportsDepthAnchoring"
+      },
+      "effects": [
+        {
+          "when": "0",
+          "action": "disable loss",
+          "target": "depth_anchoring"
+        }
+      ],
+      "ui": {
+        "label": "depthAnchoringWeight",
+        "renderer": "number"
+      }
+    },
+    {
+      "id": "training.advanced.depthAnchoringMinT",
+      "location": "training.config.advanced",
+      "key": "depthAnchoringMinT",
+      "shape": "number",
+      "default": {
+        "target": "defaults.advanced.depthAnchoringMinT"
+      },
+      "appliesWhen": {
+        "trainingTarget": "limits.supportsDepthAnchoring"
+      },
+      "ui": {
+        "label": "depthAnchoringMinT",
+        "renderer": "number"
+      }
+    },
+    {
+      "id": "training.advanced.depthAnchoringMaxT",
+      "location": "training.config.advanced",
+      "key": "depthAnchoringMaxT",
+      "shape": "number",
+      "default": {
+        "target": "defaults.advanced.depthAnchoringMaxT"
+      },
+      "appliesWhen": {
+        "trainingTarget": "limits.supportsDepthAnchoring"
+      },
+      "ui": {
+        "label": "depthAnchoringMaxT",
+        "renderer": "number"
+      }
+    },
+    {
+      "id": "training.advanced.depthAnchoringEvery",
+      "location": "training.config.advanced",
+      "key": "depthAnchoringEvery",
+      "shape": "integer",
+      "default": {
+        "target": "defaults.advanced.depthAnchoringEvery"
+      },
+      "appliesWhen": {
+        "trainingTarget": "limits.supportsDepthAnchoring"
+      },
+      "ui": {
+        "label": "depthAnchoringEvery",
+        "renderer": "number"
+      }
+    },
+    {
+      "id": "training.advanced.bodyProportionWeight",
+      "location": "training.config.advanced",
+      "key": "bodyProportionWeight",
+      "shape": "number",
+      "default": {
+        "target": "defaults.advanced.bodyProportionWeight"
+      },
+      "appliesWhen": {
+        "trainingTarget": "limits.supportsBodyProportionLoss"
+      },
+      "effects": [
+        {
+          "when": "0",
+          "action": "disable loss",
+          "target": "body_losses.proportion"
+        }
+      ],
+      "ui": {
+        "label": "bodyProportionWeight",
+        "renderer": "number"
+      }
+    },
+    {
+      "id": "training.advanced.bodyProportionMinT",
+      "location": "training.config.advanced",
+      "key": "bodyProportionMinT",
+      "shape": "number",
+      "default": {
+        "target": "defaults.advanced.bodyProportionMinT"
+      },
+      "appliesWhen": {
+        "trainingTarget": "limits.supportsBodyProportionLoss"
+      },
+      "ui": {
+        "label": "bodyProportionMinT",
+        "renderer": "number"
+      }
+    },
+    {
+      "id": "training.advanced.bodyProportionMaxT",
+      "location": "training.config.advanced",
+      "key": "bodyProportionMaxT",
+      "shape": "number",
+      "default": {
+        "target": "defaults.advanced.bodyProportionMaxT"
+      },
+      "appliesWhen": {
+        "trainingTarget": "limits.supportsBodyProportionLoss"
+      },
+      "ui": {
+        "label": "bodyProportionMaxT",
+        "renderer": "number"
+      }
+    },
+    {
+      "id": "training.advanced.bodyProportionEvery",
+      "location": "training.config.advanced",
+      "key": "bodyProportionEvery",
+      "shape": "integer",
+      "default": {
+        "target": "defaults.advanced.bodyProportionEvery"
+      },
+      "appliesWhen": {
+        "trainingTarget": "limits.supportsBodyProportionLoss"
+      },
+      "ui": {
+        "label": "bodyProportionEvery",
+        "renderer": "number"
+      }
+    },
+    {
+      "id": "training.advanced.bodyShapeWeight",
+      "location": "training.config.advanced",
+      "key": "bodyShapeWeight",
+      "shape": "number",
+      "default": {
+        "target": "defaults.advanced.bodyShapeWeight"
+      },
+      "appliesWhen": {
+        "trainingTarget": "limits.supportsBodyShapeLoss"
+      },
+      "effects": [
+        {
+          "when": "0",
+          "action": "disable loss",
+          "target": "body_losses.shape"
+        }
+      ],
+      "ui": {
+        "label": "bodyShapeWeight",
+        "renderer": "number"
+      }
+    },
+    {
+      "id": "training.advanced.bodyShapeMinT",
+      "location": "training.config.advanced",
+      "key": "bodyShapeMinT",
+      "shape": "number",
+      "default": {
+        "target": "defaults.advanced.bodyShapeMinT"
+      },
+      "appliesWhen": {
+        "trainingTarget": "limits.supportsBodyShapeLoss"
+      },
+      "ui": {
+        "label": "bodyShapeMinT",
+        "renderer": "number"
+      }
+    },
+    {
+      "id": "training.advanced.bodyShapeMaxT",
+      "location": "training.config.advanced",
+      "key": "bodyShapeMaxT",
+      "shape": "number",
+      "default": {
+        "target": "defaults.advanced.bodyShapeMaxT"
+      },
+      "appliesWhen": {
+        "trainingTarget": "limits.supportsBodyShapeLoss"
+      },
+      "ui": {
+        "label": "bodyShapeMaxT",
+        "renderer": "number"
+      }
+    },
+    {
+      "id": "training.advanced.bodyShapeEvery",
+      "location": "training.config.advanced",
+      "key": "bodyShapeEvery",
+      "shape": "integer",
+      "default": {
+        "target": "defaults.advanced.bodyShapeEvery"
+      },
+      "appliesWhen": {
+        "trainingTarget": "limits.supportsBodyShapeLoss"
+      },
+      "ui": {
+        "label": "bodyShapeEvery",
+        "renderer": "number"
+      }
+    },
+    {
+      "id": "training.advanced.normalWeight",
+      "location": "training.config.advanced",
+      "key": "normalWeight",
+      "shape": "number",
+      "default": {
+        "target": "defaults.advanced.normalWeight"
+      },
+      "appliesWhen": {
+        "trainingTarget": "limits.supportsNormalLoss"
+      },
+      "effects": [
+        {
+          "when": "0",
+          "action": "disable loss",
+          "target": "body_losses.normal"
+        }
+      ],
+      "ui": {
+        "label": "normalWeight",
+        "renderer": "number"
+      }
+    },
+    {
+      "id": "training.advanced.normalMinT",
+      "location": "training.config.advanced",
+      "key": "normalMinT",
+      "shape": "number",
+      "default": {
+        "target": "defaults.advanced.normalMinT"
+      },
+      "appliesWhen": {
+        "trainingTarget": "limits.supportsNormalLoss"
+      },
+      "ui": {
+        "label": "normalMinT",
+        "renderer": "number"
+      }
+    },
+    {
+      "id": "training.advanced.normalMaxT",
+      "location": "training.config.advanced",
+      "key": "normalMaxT",
+      "shape": "number",
+      "default": {
+        "target": "defaults.advanced.normalMaxT"
+      },
+      "appliesWhen": {
+        "trainingTarget": "limits.supportsNormalLoss"
+      },
+      "ui": {
+        "label": "normalMaxT",
+        "renderer": "number"
+      }
+    },
+    {
+      "id": "training.advanced.normalEvery",
+      "location": "training.config.advanced",
+      "key": "normalEvery",
+      "shape": "integer",
+      "default": {
+        "target": "defaults.advanced.normalEvery"
+      },
+      "appliesWhen": {
+        "trainingTarget": "limits.supportsNormalLoss"
+      },
+      "ui": {
+        "label": "normalEvery",
+        "renderer": "number"
+      }
+    },
+    {
+      "id": "training.advanced.identityLossWeight",
+      "location": "training.config.advanced",
+      "key": "identityLossWeight",
+      "shape": "number",
+      "default": {
+        "target": "defaults.advanced.identityLossWeight"
+      },
+      "appliesWhen": {
+        "trainingTarget": "limits.supportsIdentityLoss"
+      },
+      "effects": [
+        {
+          "when": "0",
+          "action": "disable loss",
+          "target": "identity_loss"
+        }
+      ],
+      "ui": {
+        "label": "identityLossWeight",
+        "renderer": "number"
+      }
+    },
+    {
+      "id": "training.advanced.identityLossMinT",
+      "location": "training.config.advanced",
+      "key": "identityLossMinT",
+      "shape": "number",
+      "default": {
+        "target": "defaults.advanced.identityLossMinT"
+      },
+      "appliesWhen": {
+        "trainingTarget": "limits.supportsIdentityLoss"
+      },
+      "ui": {
+        "label": "identityLossMinT",
+        "renderer": "number"
+      }
+    },
+    {
+      "id": "training.advanced.identityLossMaxT",
+      "location": "training.config.advanced",
+      "key": "identityLossMaxT",
+      "shape": "number",
+      "default": {
+        "target": "defaults.advanced.identityLossMaxT"
+      },
+      "appliesWhen": {
+        "trainingTarget": "limits.supportsIdentityLoss"
+      },
+      "ui": {
+        "label": "identityLossMaxT",
+        "renderer": "number"
+      }
+    },
+    {
+      "id": "training.advanced.identityLossEvery",
+      "location": "training.config.advanced",
+      "key": "identityLossEvery",
+      "shape": "integer",
+      "default": {
+        "target": "defaults.advanced.identityLossEvery"
+      },
+      "appliesWhen": {
+        "trainingTarget": "limits.supportsIdentityLoss"
+      },
+      "ui": {
+        "label": "identityLossEvery",
+        "renderer": "number"
+      }
+    },
+    {
+      "id": "training.advanced.faceLandmarkLossWeight",
+      "location": "training.config.advanced",
+      "key": "faceLandmarkLossWeight",
+      "shape": "number",
+      "default": {
+        "target": "defaults.advanced.faceLandmarkLossWeight"
+      },
+      "appliesWhen": {
+        "trainingTarget": "limits.supportsFaceLandmarkLoss"
+      },
+      "effects": [
+        {
+          "when": "0",
+          "action": "disable loss",
+          "target": "face_landmark_loss"
+        }
+      ],
+      "ui": {
+        "label": "faceLandmarkLossWeight",
+        "renderer": "number"
+      }
+    },
+    {
+      "id": "training.advanced.faceLandmarkLossMinT",
+      "location": "training.config.advanced",
+      "key": "faceLandmarkLossMinT",
+      "shape": "number",
+      "default": {
+        "target": "defaults.advanced.faceLandmarkLossMinT"
+      },
+      "appliesWhen": {
+        "trainingTarget": "limits.supportsFaceLandmarkLoss"
+      },
+      "ui": {
+        "label": "faceLandmarkLossMinT",
+        "renderer": "number"
+      }
+    },
+    {
+      "id": "training.advanced.faceLandmarkLossMaxT",
+      "location": "training.config.advanced",
+      "key": "faceLandmarkLossMaxT",
+      "shape": "number",
+      "default": {
+        "target": "defaults.advanced.faceLandmarkLossMaxT"
+      },
+      "appliesWhen": {
+        "trainingTarget": "limits.supportsFaceLandmarkLoss"
+      },
+      "ui": {
+        "label": "faceLandmarkLossMaxT",
+        "renderer": "number"
+      }
+    },
+    {
+      "id": "training.advanced.faceLandmarkLossEvery",
+      "location": "training.config.advanced",
+      "key": "faceLandmarkLossEvery",
+      "shape": "integer",
+      "default": {
+        "target": "defaults.advanced.faceLandmarkLossEvery"
+      },
+      "appliesWhen": {
+        "trainingTarget": "limits.supportsFaceLandmarkLoss"
+      },
+      "ui": {
+        "label": "faceLandmarkLossEvery",
+        "renderer": "number"
+      }
+    },
+    {
+      "id": "training.advanced.vaeAnchorWeight",
+      "location": "training.config.advanced",
+      "key": "vaeAnchorWeight",
+      "shape": "number",
+      "default": {
+        "target": "defaults.advanced.vaeAnchorWeight"
+      },
+      "appliesWhen": {
+        "trainingTarget": "limits.supportsVaeAnchorLoss"
+      },
+      "effects": [
+        {
+          "when": "0",
+          "action": "disable loss",
+          "target": "vae_anchor"
+        }
+      ],
+      "ui": {
+        "label": "vaeAnchorWeight",
+        "renderer": "number"
+      }
+    },
+    {
+      "id": "training.advanced.vaeAnchorMinT",
+      "location": "training.config.advanced",
+      "key": "vaeAnchorMinT",
+      "shape": "number",
+      "default": {
+        "target": "defaults.advanced.vaeAnchorMinT"
+      },
+      "appliesWhen": {
+        "trainingTarget": "limits.supportsVaeAnchorLoss"
+      },
+      "ui": {
+        "label": "vaeAnchorMinT",
+        "renderer": "number"
+      }
+    },
+    {
+      "id": "training.advanced.vaeAnchorMaxT",
+      "location": "training.config.advanced",
+      "key": "vaeAnchorMaxT",
+      "shape": "number",
+      "default": {
+        "target": "defaults.advanced.vaeAnchorMaxT"
+      },
+      "appliesWhen": {
+        "trainingTarget": "limits.supportsVaeAnchorLoss"
+      },
+      "ui": {
+        "label": "vaeAnchorMaxT",
+        "renderer": "number"
+      }
+    },
+    {
+      "id": "training.advanced.vaeAnchorEvery",
+      "location": "training.config.advanced",
+      "key": "vaeAnchorEvery",
+      "shape": "integer",
+      "default": {
+        "target": "defaults.advanced.vaeAnchorEvery"
+      },
+      "appliesWhen": {
+        "trainingTarget": "limits.supportsVaeAnchorLoss"
+      },
+      "ui": {
+        "label": "vaeAnchorEvery",
+        "renderer": "number"
+      }
+    },
+    {
+      "id": "training.advanced.latentLpipsWeight",
+      "location": "training.config.advanced",
+      "key": "latentLpipsWeight",
+      "shape": "number",
+      "default": {
+        "target": "defaults.advanced.latentLpipsWeight"
+      },
+      "appliesWhen": {
+        "trainingTarget": "limits.supportsLatentLpipsLoss"
+      },
+      "effects": [
+        {
+          "when": "0",
+          "action": "disable loss",
+          "target": "latent_lpips"
+        }
+      ],
+      "ui": {
+        "label": "latentLpipsWeight",
+        "renderer": "number"
+      }
+    },
+    {
+      "id": "training.advanced.latentLpipsMinT",
+      "location": "training.config.advanced",
+      "key": "latentLpipsMinT",
+      "shape": "number",
+      "default": {
+        "target": "defaults.advanced.latentLpipsMinT"
+      },
+      "appliesWhen": {
+        "trainingTarget": "limits.supportsLatentLpipsLoss"
+      },
+      "ui": {
+        "label": "latentLpipsMinT",
+        "renderer": "number"
+      }
+    },
+    {
+      "id": "training.advanced.latentLpipsMaxT",
+      "location": "training.config.advanced",
+      "key": "latentLpipsMaxT",
+      "shape": "number",
+      "default": {
+        "target": "defaults.advanced.latentLpipsMaxT"
+      },
+      "appliesWhen": {
+        "trainingTarget": "limits.supportsLatentLpipsLoss"
+      },
+      "ui": {
+        "label": "latentLpipsMaxT",
+        "renderer": "number"
+      }
+    },
+    {
+      "id": "training.advanced.latentLpipsEvery",
+      "location": "training.config.advanced",
+      "key": "latentLpipsEvery",
+      "shape": "integer",
+      "default": {
+        "target": "defaults.advanced.latentLpipsEvery"
+      },
+      "appliesWhen": {
+        "trainingTarget": "limits.supportsLatentLpipsLoss"
+      },
+      "ui": {
+        "label": "latentLpipsEvery",
+        "renderer": "number"
+      }
+    },
+    {
+      "id": "training.advanced.bodyProportionIncludeHead",
+      "location": "training.config.advanced",
+      "key": "bodyProportionIncludeHead",
+      "shape": "bool",
+      "default": {
+        "target": "defaults.advanced.bodyProportionIncludeHead"
+      },
+      "appliesWhen": {
+        "trainingTarget": "limits.supportsBodyProportionLoss"
+      },
+      "ui": {
+        "label": "bodyProportionIncludeHead",
+        "renderer": "checkbox"
+      }
+    },
+    {
+      "id": "training.advanced.bodyShapeMinCos",
+      "location": "training.config.advanced",
+      "key": "bodyShapeMinCos",
+      "shape": "number",
+      "default": {
+        "target": "defaults.advanced.bodyShapeMinCos"
+      },
+      "appliesWhen": {
+        "trainingTarget": "limits.supportsBodyShapeLoss"
+      },
+      "ui": {
+        "label": "bodyShapeMinCos",
+        "renderer": "number"
+      }
+    },
+    {
+      "id": "training.advanced.normalRestrictToSubject",
+      "location": "training.config.advanced",
+      "key": "normalRestrictToSubject",
+      "shape": "bool",
+      "default": {
+        "target": "defaults.advanced.normalRestrictToSubject"
+      },
+      "appliesWhen": {
+        "trainingTarget": "limits.supportsNormalLoss"
+      },
+      "ui": {
+        "label": "normalRestrictToSubject",
+        "renderer": "checkbox"
+      }
+    },
+    {
+      "id": "training.advanced.identityLossMinCos",
+      "location": "training.config.advanced",
+      "key": "identityLossMinCos",
+      "shape": "number",
+      "default": {
+        "target": "defaults.advanced.identityLossMinCos"
+      },
+      "appliesWhen": {
+        "trainingTarget": "limits.supportsIdentityLoss"
+      },
+      "ui": {
+        "label": "identityLossMinCos",
+        "renderer": "number"
+      }
+    },
+    {
+      "id": "training.advanced.identityLossReference",
+      "location": "training.config.advanced",
+      "key": "identityLossReference",
+      "shape": "text",
+      "default": {
+        "target": "defaults.advanced.identityLossReference"
+      },
+      "appliesWhen": {
+        "trainingTarget": "limits.supportsIdentityLoss"
+      },
+      "ui": {
+        "label": "identityLossReference",
+        "renderer": "text"
+      }
+    },
+    {
+      "id": "training.advanced.depthAnchoringModel",
+      "location": "training.config.advanced",
+      "key": "depthAnchoringModel",
+      "shape": "text",
+      "default": {
+        "target": "defaults.advanced.depthAnchoringModel"
+      },
+      "appliesWhen": {
+        "trainingTarget": "limits.supportsDepthAnchoring"
+      },
+      "ui": {
+        "label": "depthAnchoringModel",
+        "renderer": "text"
+      }
+    },
+    {
+      "id": "training.advanced.resolutionBuckets",
+      "location": "training.config.advanced",
+      "key": "resolutionBuckets",
+      "shape": {
+        "list": "ResolutionBucketConfig"
+      },
+      "appliesWhen": {
+        "trainingTarget": "limits.supportsResolutionBuckets"
+      },
+      "effects": [
+        {
+          "when": "both bucket lists present",
+          "action": "refuse ambiguous geometry",
+          "target": "TrainingConfig.aspect_ratio_buckets"
+        }
+      ],
+      "ui": {
+        "label": "resolutionBuckets",
+        "renderer": "ResolutionBucketConfig"
+      }
+    },
+    {
+      "id": "training.advanced.resolutionBuckets[].resolution",
+      "location": "training.config.advanced.resolutionBuckets[]",
+      "key": "resolution",
+      "shape": "integer",
+      "default": "required",
+      "appliesWhen": {
+        "trainingTarget": "limits.supportsResolutionBuckets"
+      },
+      "ui": {
+        "label": "resolution",
+        "renderer": "number"
+      }
+    },
+    {
+      "id": "training.advanced.resolutionBuckets[].width",
+      "location": "training.config.advanced.resolutionBuckets[]",
+      "key": "width",
+      "shape": "integer",
+      "default": "required",
+      "appliesWhen": {
+        "trainingTarget": "limits.supportsResolutionBuckets"
+      },
+      "ui": {
+        "label": "width",
+        "renderer": "number"
+      }
+    },
+    {
+      "id": "training.advanced.resolutionBuckets[].height",
+      "location": "training.config.advanced.resolutionBuckets[]",
+      "key": "height",
+      "shape": "integer",
+      "default": "required",
+      "appliesWhen": {
+        "trainingTarget": "limits.supportsResolutionBuckets"
+      },
+      "ui": {
+        "label": "height",
+        "renderer": "number"
+      }
+    },
+    {
+      "id": "training.advanced.resolutionBuckets[].repeats",
+      "location": "training.config.advanced.resolutionBuckets[]",
+      "key": "repeats",
+      "shape": "integer",
+      "default": "required",
+      "appliesWhen": {
+        "trainingTarget": "limits.supportsResolutionBuckets"
+      },
+      "ui": {
+        "label": "repeats",
+        "renderer": "number"
+      }
+    },
+    {
+      "id": "training.advanced.aspectRatioBuckets",
+      "location": "training.config.advanced",
+      "key": "aspectRatioBuckets",
+      "shape": {
+        "list": "AspectRatioBucket"
+      },
+      "appliesWhen": {
+        "trainingTarget": "limits.supportsResolutionBuckets"
+      },
+      "effects": [
+        {
+          "when": "both bucket lists present",
+          "action": "refuse ambiguous geometry",
+          "target": "TrainingConfig.aspect_ratio_buckets"
+        }
+      ],
+      "ui": {
+        "label": "aspectRatioBuckets",
+        "renderer": "AspectRatioBucket"
+      }
+    },
+    {
+      "id": "training.advanced.aspectRatioBuckets[].width",
+      "location": "training.config.advanced.aspectRatioBuckets[]",
+      "key": "width",
+      "shape": "integer",
+      "default": "required",
+      "appliesWhen": {
+        "trainingTarget": "limits.supportsResolutionBuckets"
+      },
+      "ui": {
+        "label": "width",
+        "renderer": "number"
+      }
+    },
+    {
+      "id": "training.advanced.aspectRatioBuckets[].height",
+      "location": "training.config.advanced.aspectRatioBuckets[]",
+      "key": "height",
+      "shape": "integer",
+      "default": "required",
+      "appliesWhen": {
+        "trainingTarget": "limits.supportsResolutionBuckets"
+      },
+      "ui": {
+        "label": "height",
+        "renderer": "number"
+      }
+    },
+    {
+      "id": "training.advanced.aspectRatioBuckets[].repeats",
+      "location": "training.config.advanced.aspectRatioBuckets[]",
+      "key": "repeats",
+      "shape": "integer",
+      "default": "required",
+      "appliesWhen": {
+        "trainingTarget": "limits.supportsResolutionBuckets"
+      },
+      "ui": {
+        "label": "repeats",
+        "renderer": "number"
+      }
+    },
+    {
+      "id": "training.advanced.trainingAdapterRepo",
+      "location": "training.config.advanced",
+      "key": "trainingAdapterRepo",
+      "shape": "text",
+      "appliesWhen": {
+        "trainingTarget": "limits.supportsTrainingAdapter"
+      },
+      "ui": {
+        "label": "trainingAdapterRepo",
+        "renderer": "text"
+      }
+    },
+    {
+      "id": "training.advanced.trainingAdapterVersion",
+      "location": "training.config.advanced",
+      "key": "trainingAdapterVersion",
+      "shape": "text",
+      "default": {
+        "inherit": "training_adapter::training_adapter_model (the repo's default version when a repo is selected)"
+      },
+      "appliesWhen": {
+        "trainingTarget": "limits.supportsTrainingAdapter"
+      },
+      "ui": {
+        "label": "trainingAdapterVersion",
+        "renderer": "text"
+      }
+    },
+    {
+      "id": "training.advanced.ltxWorkflow",
+      "location": "training.config.advanced",
+      "key": "ltxWorkflow",
+      "shape": "text",
+      "default": {
+        "target": "defaults.advanced.ltxWorkflow"
+      },
+      "appliesWhen": {
+        "trainingId": "ltx_2_5_video_lora"
+      },
+      "ui": {
+        "label": "ltxWorkflow",
+        "renderer": "text"
+      }
+    },
+    {
+      "id": "training.advanced.ltxVideo",
+      "location": "training.config.advanced",
+      "key": "ltxVideo",
+      "shape": {
+        "object": "LTX video modality"
+      },
+      "default": {
+        "inherit": "target.ui.ltxWorkflowPlans[ltxWorkflow].video"
+      },
+      "appliesWhen": {
+        "trainingId": "ltx_2_5_video_lora"
+      },
+      "ui": {
+        "label": "ltxVideo",
+        "renderer": "LTX video modality"
+      }
+    },
+    {
+      "id": "training.advanced.ltxAudio",
+      "location": "training.config.advanced",
+      "key": "ltxAudio",
+      "shape": {
+        "object": "LTX audio modality"
+      },
+      "default": {
+        "inherit": "target.ui.ltxWorkflowPlans[ltxWorkflow].audio"
+      },
+      "appliesWhen": {
+        "trainingId": "ltx_2_5_video_lora"
+      },
+      "ui": {
+        "label": "ltxAudio",
+        "renderer": "LTX audio modality"
+      }
+    },
+    {
+      "id": "training.advanced.ltxValidation",
+      "location": "training.config.advanced",
+      "key": "ltxValidation",
+      "shape": {
+        "object": "Ltx25ValidationConfig"
+      },
+      "default": {
+        "target": "defaults.advanced.ltxValidation"
+      },
+      "appliesWhen": {
+        "trainingId": "ltx_2_5_video_lora"
+      },
+      "intent": "context",
+      "ui": {
+        "label": "ltxValidation",
+        "renderer": "Ltx25ValidationConfig"
+      }
+    },
+    {
+      "id": "training.advanced.ltxVideo.isGenerated",
+      "location": "training.config.advanced.ltxVideo",
+      "key": "isGenerated",
+      "shape": "bool",
+      "default": {
+        "inherit": "target.ui.ltxWorkflowPlans[ltxWorkflow].video.isGenerated"
+      },
+      "appliesWhen": {
+        "trainingId": "ltx_2_5_video_lora"
+      },
+      "ui": {
+        "label": "isGenerated",
+        "renderer": "checkbox"
+      }
+    },
+    {
+      "id": "training.advanced.ltxVideo.conditions",
+      "location": "training.config.advanced.ltxVideo",
+      "key": "conditions",
+      "shape": {
+        "list": "LTX modality conditions"
+      },
+      "default": {
+        "inherit": "target.ui.ltxWorkflowPlans[ltxWorkflow].video.conditions"
+      },
+      "appliesWhen": {
+        "trainingId": "ltx_2_5_video_lora"
+      },
+      "ui": {
+        "label": "conditions",
+        "renderer": "LTX modality conditions"
+      }
+    },
+    {
+      "id": "training.advanced.ltxVideo.conditions[].type",
+      "location": "training.config.advanced.ltxVideo.conditions[]",
+      "key": "type",
+      "shape": "text",
+      "default": "required",
+      "appliesWhen": {
+        "trainingId": "ltx_2_5_video_lora"
+      },
+      "ui": {
+        "label": "type",
+        "renderer": "text"
+      }
+    },
+    {
+      "id": "training.advanced.ltxVideo.conditions[].probability",
+      "location": "training.config.advanced.ltxVideo.conditions[]",
+      "key": "probability",
+      "shape": "number",
+      "default": "required",
+      "appliesWhen": {
+        "trainingId": "ltx_2_5_video_lora"
+      },
+      "ui": {
+        "label": "probability",
+        "renderer": "number"
+      }
+    },
+    {
+      "id": "training.advanced.ltxVideo.conditions[].tensorKey",
+      "location": "training.config.advanced.ltxVideo.conditions[]",
+      "key": "tensorKey",
+      "shape": "text",
+      "appliesWhen": {
+        "trainingId": "ltx_2_5_video_lora"
+      },
+      "ui": {
+        "label": "tensorKey",
+        "renderer": "text"
+      }
+    },
+    {
+      "id": "training.advanced.ltxVideo.conditions[].temporalBoundary",
+      "location": "training.config.advanced.ltxVideo.conditions[]",
+      "key": "temporalBoundary",
+      "shape": "integer",
+      "appliesWhen": {
+        "trainingId": "ltx_2_5_video_lora"
+      },
+      "ui": {
+        "label": "temporalBoundary",
+        "renderer": "number"
+      }
+    },
+    {
+      "id": "training.advanced.ltxVideo.conditions[].spatialRegion",
+      "location": "training.config.advanced.ltxVideo.conditions[]",
+      "key": "spatialRegion",
+      "shape": "numbers",
+      "appliesWhen": {
+        "trainingId": "ltx_2_5_video_lora"
+      },
+      "ui": {
+        "label": "spatialRegion",
+        "renderer": "list"
+      }
+    },
+    {
+      "id": "training.advanced.ltxVideo.conditions[].spatialScaleFactor",
+      "location": "training.config.advanced.ltxVideo.conditions[]",
+      "key": "spatialScaleFactor",
+      "shape": "integer",
+      "appliesWhen": {
+        "trainingId": "ltx_2_5_video_lora"
+      },
+      "ui": {
+        "label": "spatialScaleFactor",
+        "renderer": "number"
+      }
+    },
+    {
+      "id": "training.advanced.ltxVideo.conditions[].temporalScaleFactor",
+      "location": "training.config.advanced.ltxVideo.conditions[]",
+      "key": "temporalScaleFactor",
+      "shape": "integer",
+      "appliesWhen": {
+        "trainingId": "ltx_2_5_video_lora"
+      },
+      "ui": {
+        "label": "temporalScaleFactor",
+        "renderer": "number"
+      }
+    },
+    {
+      "id": "training.advanced.ltxAudio.isGenerated",
+      "location": "training.config.advanced.ltxAudio",
+      "key": "isGenerated",
+      "shape": "bool",
+      "default": {
+        "inherit": "target.ui.ltxWorkflowPlans[ltxWorkflow].audio.isGenerated"
+      },
+      "appliesWhen": {
+        "trainingId": "ltx_2_5_video_lora"
+      },
+      "ui": {
+        "label": "isGenerated",
+        "renderer": "checkbox"
+      }
+    },
+    {
+      "id": "training.advanced.ltxAudio.conditions",
+      "location": "training.config.advanced.ltxAudio",
+      "key": "conditions",
+      "shape": {
+        "list": "LTX modality conditions"
+      },
+      "default": {
+        "inherit": "target.ui.ltxWorkflowPlans[ltxWorkflow].audio.conditions"
+      },
+      "appliesWhen": {
+        "trainingId": "ltx_2_5_video_lora"
+      },
+      "ui": {
+        "label": "conditions",
+        "renderer": "LTX modality conditions"
+      }
+    },
+    {
+      "id": "training.advanced.ltxAudio.conditions[].type",
+      "location": "training.config.advanced.ltxAudio.conditions[]",
+      "key": "type",
+      "shape": "text",
+      "default": "required",
+      "appliesWhen": {
+        "trainingId": "ltx_2_5_video_lora"
+      },
+      "ui": {
+        "label": "type",
+        "renderer": "text"
+      }
+    },
+    {
+      "id": "training.advanced.ltxAudio.conditions[].probability",
+      "location": "training.config.advanced.ltxAudio.conditions[]",
+      "key": "probability",
+      "shape": "number",
+      "default": "required",
+      "appliesWhen": {
+        "trainingId": "ltx_2_5_video_lora"
+      },
+      "ui": {
+        "label": "probability",
+        "renderer": "number"
+      }
+    },
+    {
+      "id": "training.advanced.ltxAudio.conditions[].tensorKey",
+      "location": "training.config.advanced.ltxAudio.conditions[]",
+      "key": "tensorKey",
+      "shape": "text",
+      "appliesWhen": {
+        "trainingId": "ltx_2_5_video_lora"
+      },
+      "ui": {
+        "label": "tensorKey",
+        "renderer": "text"
+      }
+    },
+    {
+      "id": "training.advanced.ltxAudio.conditions[].temporalBoundary",
+      "location": "training.config.advanced.ltxAudio.conditions[]",
+      "key": "temporalBoundary",
+      "shape": "integer",
+      "appliesWhen": {
+        "trainingId": "ltx_2_5_video_lora"
+      },
+      "ui": {
+        "label": "temporalBoundary",
+        "renderer": "number"
+      }
+    },
+    {
+      "id": "training.advanced.ltxAudio.conditions[].spatialRegion",
+      "location": "training.config.advanced.ltxAudio.conditions[]",
+      "key": "spatialRegion",
+      "shape": "numbers",
+      "appliesWhen": {
+        "trainingId": "ltx_2_5_video_lora"
+      },
+      "ui": {
+        "label": "spatialRegion",
+        "renderer": "list"
+      }
+    },
+    {
+      "id": "training.advanced.ltxAudio.conditions[].spatialScaleFactor",
+      "location": "training.config.advanced.ltxAudio.conditions[]",
+      "key": "spatialScaleFactor",
+      "shape": "integer",
+      "appliesWhen": {
+        "trainingId": "ltx_2_5_video_lora"
+      },
+      "ui": {
+        "label": "spatialScaleFactor",
+        "renderer": "number"
+      }
+    },
+    {
+      "id": "training.advanced.ltxAudio.conditions[].temporalScaleFactor",
+      "location": "training.config.advanced.ltxAudio.conditions[]",
+      "key": "temporalScaleFactor",
+      "shape": "integer",
+      "appliesWhen": {
+        "trainingId": "ltx_2_5_video_lora"
+      },
+      "ui": {
+        "label": "temporalScaleFactor",
+        "renderer": "number"
+      }
+    },
+    {
+      "id": "training.advanced.ltxValidation.width",
+      "location": "training.config.advanced.ltxValidation",
+      "key": "width",
+      "shape": "integer",
+      "default": {
+        "target": "defaults.advanced.ltxValidation.width"
+      },
+      "appliesWhen": {
+        "trainingId": "ltx_2_5_video_lora"
+      },
+      "intent": "context",
+      "ui": {
+        "label": "width",
+        "renderer": "number"
+      }
+    },
+    {
+      "id": "training.advanced.ltxValidation.height",
+      "location": "training.config.advanced.ltxValidation",
+      "key": "height",
+      "shape": "integer",
+      "default": {
+        "target": "defaults.advanced.ltxValidation.height"
+      },
+      "appliesWhen": {
+        "trainingId": "ltx_2_5_video_lora"
+      },
+      "intent": "context",
+      "ui": {
+        "label": "height",
+        "renderer": "number"
+      }
+    },
+    {
+      "id": "training.advanced.ltxValidation.frames",
+      "location": "training.config.advanced.ltxValidation",
+      "key": "frames",
+      "shape": "integer",
+      "default": {
+        "target": "defaults.advanced.ltxValidation.frames"
+      },
+      "appliesWhen": {
+        "trainingId": "ltx_2_5_video_lora"
+      },
+      "intent": "context",
+      "ui": {
+        "label": "frames",
+        "renderer": "number"
+      }
+    },
+    {
+      "id": "training.advanced.ltxValidation.fps",
+      "location": "training.config.advanced.ltxValidation",
+      "key": "fps",
+      "shape": "integer",
+      "default": {
+        "target": "defaults.advanced.ltxValidation.fps"
+      },
+      "appliesWhen": {
+        "trainingId": "ltx_2_5_video_lora"
+      },
+      "intent": "context",
+      "ui": {
+        "label": "fps",
+        "renderer": "number"
+      }
+    },
+    {
+      "id": "training.advanced.ltxValidation.steps",
+      "location": "training.config.advanced.ltxValidation",
+      "key": "steps",
+      "shape": "integer",
+      "default": {
+        "target": "defaults.advanced.ltxValidation.steps"
+      },
+      "appliesWhen": {
+        "trainingId": "ltx_2_5_video_lora"
+      },
+      "intent": "context",
+      "ui": {
+        "label": "steps",
+        "renderer": "number"
+      }
+    },
+    {
+      "id": "training.advanced.ltxValidation.videoCfgScale",
+      "location": "training.config.advanced.ltxValidation",
+      "key": "videoCfgScale",
+      "shape": "number",
+      "default": {
+        "target": "defaults.advanced.ltxValidation.videoCfgScale"
+      },
+      "appliesWhen": {
+        "trainingId": "ltx_2_5_video_lora"
+      },
+      "intent": "context",
+      "ui": {
+        "label": "videoCfgScale",
+        "renderer": "number"
+      }
+    },
+    {
+      "id": "training.advanced.ltxValidation.audioCfgScale",
+      "location": "training.config.advanced.ltxValidation",
+      "key": "audioCfgScale",
+      "shape": "number",
+      "default": {
+        "target": "defaults.advanced.ltxValidation.audioCfgScale"
+      },
+      "appliesWhen": {
+        "trainingId": "ltx_2_5_video_lora"
+      },
+      "intent": "context",
+      "ui": {
+        "label": "audioCfgScale",
+        "renderer": "number"
+      }
+    },
+    {
+      "id": "training.advanced.ltxValidation.videoStgScale",
+      "location": "training.config.advanced.ltxValidation",
+      "key": "videoStgScale",
+      "shape": "number",
+      "default": {
+        "target": "defaults.advanced.ltxValidation.videoStgScale"
+      },
+      "appliesWhen": {
+        "trainingId": "ltx_2_5_video_lora"
+      },
+      "intent": "context",
+      "ui": {
+        "label": "videoStgScale",
+        "renderer": "number"
+      }
+    },
+    {
+      "id": "training.advanced.ltxValidation.audioStgScale",
+      "location": "training.config.advanced.ltxValidation",
+      "key": "audioStgScale",
+      "shape": "number",
+      "default": {
+        "target": "defaults.advanced.ltxValidation.audioStgScale"
+      },
+      "appliesWhen": {
+        "trainingId": "ltx_2_5_video_lora"
+      },
+      "intent": "context",
+      "ui": {
+        "label": "audioStgScale",
+        "renderer": "number"
+      }
+    },
+    {
+      "id": "training.advanced.ltxValidation.stgBlocks",
+      "location": "training.config.advanced.ltxValidation",
+      "key": "stgBlocks",
+      "shape": "numbers",
+      "default": {
+        "target": "defaults.advanced.ltxValidation.stgBlocks"
+      },
+      "appliesWhen": {
+        "trainingId": "ltx_2_5_video_lora"
+      },
+      "intent": "context",
+      "ui": {
+        "label": "stgBlocks",
+        "renderer": "list"
+      }
+    },
+    {
+      "id": "training.advanced.ltxValidation.guidanceRescale",
+      "location": "training.config.advanced.ltxValidation",
+      "key": "guidanceRescale",
+      "shape": "number",
+      "default": {
+        "target": "defaults.advanced.ltxValidation.guidanceRescale"
+      },
+      "appliesWhen": {
+        "trainingId": "ltx_2_5_video_lora"
+      },
+      "intent": "context",
+      "ui": {
+        "label": "guidanceRescale",
+        "renderer": "number"
+      }
+    },
+    {
+      "id": "training.advanced.ltxValidation.videoModalityGuidanceScale",
+      "location": "training.config.advanced.ltxValidation",
+      "key": "videoModalityGuidanceScale",
+      "shape": "number",
+      "default": {
+        "target": "defaults.advanced.ltxValidation.videoModalityGuidanceScale"
+      },
+      "appliesWhen": {
+        "trainingId": "ltx_2_5_video_lora"
+      },
+      "intent": "context",
+      "ui": {
+        "label": "videoModalityGuidanceScale",
+        "renderer": "number"
+      }
+    },
+    {
+      "id": "training.advanced.ltxValidation.audioModalityGuidanceScale",
+      "location": "training.config.advanced.ltxValidation",
+      "key": "audioModalityGuidanceScale",
+      "shape": "number",
+      "default": {
+        "target": "defaults.advanced.ltxValidation.audioModalityGuidanceScale"
+      },
+      "appliesWhen": {
+        "trainingId": "ltx_2_5_video_lora"
+      },
+      "intent": "context",
+      "ui": {
+        "label": "audioModalityGuidanceScale",
+        "renderer": "number"
+      }
+    },
+    {
+      "id": "training.advanced.ltxValidation.generateAudio",
+      "location": "training.config.advanced.ltxValidation",
+      "key": "generateAudio",
+      "shape": "bool",
+      "default": {
+        "target": "defaults.advanced.ltxValidation.generateAudio"
+      },
+      "appliesWhen": {
+        "trainingId": "ltx_2_5_video_lora"
+      },
+      "intent": "context",
+      "ui": {
+        "label": "generateAudio",
+        "renderer": "checkbox"
+      }
+    },
+    {
+      "id": "training.advanced.iris",
+      "location": "training.config.advanced",
+      "key": "iris",
+      "shape": {
+        "object": "Iris generation or depth options"
+      },
+      "default": {
+        "target": "defaults.advanced.iris"
+      },
+      "appliesWhen": {
+        "any": [
+          {
+            "trainingId": "iris_3b_generation"
+          },
+          {
+            "trainingId": "iris_3b_depth"
+          }
+        ]
+      },
+      "ui": {
+        "label": "iris",
+        "renderer": "Iris generation or depth options"
+      }
+    },
+    {
+      "id": "training.advanced.iris_restore",
+      "location": "training.config.advanced",
+      "key": "iris_restore",
+      "shape": {
+        "object": "Iris restoration options"
+      },
+      "default": {
+        "target": "defaults.advanced.iris_restore"
+      },
+      "appliesWhen": {
+        "trainingId": "iris_3b_restore"
+      },
+      "ui": {
+        "label": "iris_restore",
+        "renderer": "Iris restoration options"
+      }
+    },
+    {
+      "id": "training.advanced.depthInit",
+      "location": "training.config.advanced",
+      "key": "depthInit",
+      "shape": "text",
+      "default": {
+        "target": "defaults.advanced.depthInit"
+      },
+      "appliesWhen": {
+        "trainingId": "iris_3b_depth"
+      },
+      "ui": {
+        "label": "depthInit",
+        "renderer": "text"
+      }
+    },
+    {
+      "id": "training.advanced.resumeFromJobId",
+      "location": "training.config.advanced",
+      "key": "resumeFromJobId",
+      "shape": "text",
+      "appliesWhen": {
+        "trainingKernel": "iris_train"
+      },
+      "intent": "context",
+      "ui": {
+        "label": "resumeFromJobId",
+        "renderer": "text"
+      }
+    },
+    {
+      "id": "training.advanced.loadFromJobId",
+      "location": "training.config.advanced",
+      "key": "loadFromJobId",
+      "shape": "text",
+      "appliesWhen": {
+        "any": [
+          {
+            "trainingId": "iris_3b_generation"
+          },
+          {
+            "trainingId": "iris_3b_depth"
+          }
+        ]
+      },
+      "ui": {
+        "label": "loadFromJobId",
+        "renderer": "text"
+      }
+    },
+    {
+      "id": "training.advanced.iris.init",
+      "location": "training.config.advanced.iris",
+      "key": "init",
+      "shape": "text",
+      "default": {
+        "target": "defaults.advanced.iris.init"
+      },
+      "appliesWhen": {
+        "trainingId": "iris_3b_generation"
+      },
+      "ui": {
+        "label": "Start from",
+        "renderer": "text"
+      }
+    },
+    {
+      "id": "training.advanced.iris.prediction",
+      "location": "training.config.advanced.iris",
+      "key": "prediction",
+      "shape": "text",
+      "default": {
+        "inherit": "Iris model config.flow.prediction"
+      },
+      "appliesWhen": {
+        "trainingId": "iris_3b_generation"
+      },
+      "ui": {
+        "label": "Prediction target",
+        "renderer": "text"
+      }
+    },
+    {
+      "id": "training.advanced.iris.flow_shift",
+      "location": "training.config.advanced.iris",
+      "key": "flow_shift",
+      "shape": "number",
+      "default": {
+        "inherit": "Iris model config.flow.shift"
+      },
+      "appliesWhen": {
+        "trainingId": "iris_3b_generation"
+      },
+      "ui": {
+        "label": "Flow shift",
+        "renderer": "number"
+      }
+    },
+    {
+      "id": "training.advanced.iris.shift_law",
+      "location": "training.config.advanced.iris",
+      "key": "shift_law",
+      "shape": "text",
+      "default": {
+        "inherit": "Iris model config.flow.shift_law"
+      },
+      "appliesWhen": {
+        "trainingId": "iris_3b_generation"
+      },
+      "ui": {
+        "label": "Shift law",
+        "renderer": "text"
+      }
+    },
+    {
+      "id": "training.advanced.iris.shift_base_tokens",
+      "location": "training.config.advanced.iris",
+      "key": "shift_base_tokens",
+      "shape": "integer",
+      "default": {
+        "provider": "gen_core_iris::IrisTrainPlan::resolve: flow_defaults.shift_base_tokens"
+      },
+      "appliesWhen": {
+        "trainingId": "iris_3b_generation"
+      },
+      "ui": {
+        "label": "Shift base tokens",
+        "renderer": "number"
+      }
+    },
+    {
+      "id": "training.advanced.iris.logit_mean",
+      "location": "training.config.advanced.iris",
+      "key": "logit_mean",
+      "shape": "number",
+      "default": {
+        "provider": "gen_core_iris::IrisTrainPlan::resolve: flow_defaults.logit_mean"
+      },
+      "appliesWhen": {
+        "trainingId": "iris_3b_generation"
+      },
+      "ui": {
+        "label": "Logit-normal mean",
+        "renderer": "number"
+      }
+    },
+    {
+      "id": "training.advanced.iris.logit_std",
+      "location": "training.config.advanced.iris",
+      "key": "logit_std",
+      "shape": "number",
+      "default": {
+        "provider": "gen_core_iris::IrisTrainPlan::resolve: flow_defaults.logit_std"
+      },
+      "appliesWhen": {
+        "trainingId": "iris_3b_generation"
+      },
+      "ui": {
+        "label": "Logit-normal std",
+        "renderer": "number"
+      }
+    },
+    {
+      "id": "training.advanced.iris.x_pred_sigma_min",
+      "location": "training.config.advanced.iris",
+      "key": "x_pred_sigma_min",
+      "shape": "number",
+      "default": {
+        "provider": "gen_core_iris::IrisTrainPlan::resolve: flow_defaults.x_pred_sigma_min"
+      },
+      "appliesWhen": {
+        "trainingId": "iris_3b_generation"
+      },
+      "ui": {
+        "label": "x-prediction sigma floor",
+        "renderer": "number"
+      }
+    },
+    {
+      "id": "training.advanced.iris.text_dropout",
+      "location": "training.config.advanced.iris",
+      "key": "text_dropout",
+      "shape": "number",
+      "default": {
+        "target": "defaults.advanced.iris.text_dropout"
+      },
+      "appliesWhen": {
+        "trainingId": "iris_3b_generation"
+      },
+      "ui": {
+        "label": "Caption dropout",
+        "renderer": "number"
+      }
+    },
+    {
+      "id": "training.advanced.iris.gradient_clip",
+      "location": "training.config.advanced.iris",
+      "key": "gradient_clip",
+      "shape": "number",
+      "default": {
+        "target": "defaults.advanced.iris.gradient_clip"
+      },
+      "appliesWhen": {
+        "any": [
+          {
+            "trainingId": "iris_3b_generation"
+          },
+          {
+            "trainingId": "iris_3b_depth"
+          }
+        ]
+      },
+      "ui": {
+        "label": "Gradient clip",
+        "renderer": "number"
+      }
+    },
+    {
+      "id": "training.advanced.iris.betas",
+      "location": "training.config.advanced.iris",
+      "key": "betas",
+      "shape": "numbers",
+      "default": {
+        "target": "defaults.advanced.iris.betas"
+      },
+      "appliesWhen": {
+        "any": [
+          {
+            "trainingId": "iris_3b_generation"
+          },
+          {
+            "trainingId": "iris_3b_depth"
+          }
+        ]
+      },
+      "ui": {
+        "label": "Betas",
+        "renderer": "list"
+      }
+    },
+    {
+      "id": "training.advanced.iris.muon_momentum",
+      "location": "training.config.advanced.iris",
+      "key": "muon_momentum",
+      "shape": "number",
+      "default": {
+        "literal": "0.95"
+      },
+      "appliesWhen": {
+        "any": [
+          {
+            "trainingId": "iris_3b_generation"
+          },
+          {
+            "trainingId": "iris_3b_depth"
+          }
+        ]
+      },
+      "ui": {
+        "label": "Muon momentum",
+        "renderer": "number"
+      }
+    },
+    {
+      "id": "training.advanced.iris.muon_nesterov",
+      "location": "training.config.advanced.iris",
+      "key": "muon_nesterov",
+      "shape": "bool",
+      "default": {
+        "literal": "true"
+      },
+      "appliesWhen": {
+        "any": [
+          {
+            "trainingId": "iris_3b_generation"
+          },
+          {
+            "trainingId": "iris_3b_depth"
+          }
+        ]
+      },
+      "ui": {
+        "label": "Muon Nesterov",
+        "renderer": "checkbox"
+      }
+    },
+    {
+      "id": "training.advanced.iris.muon_adjust_lr",
+      "location": "training.config.advanced.iris",
+      "key": "muon_adjust_lr",
+      "shape": "text",
+      "default": {
+        "literal": "\"rms_norm\""
+      },
+      "appliesWhen": {
+        "any": [
+          {
+            "trainingId": "iris_3b_generation"
+          },
+          {
+            "trainingId": "iris_3b_depth"
+          }
+        ]
+      },
+      "ui": {
+        "label": "Muon LR adjustment",
+        "renderer": "text"
+      }
+    },
+    {
+      "id": "training.advanced.iris.auto_lr",
+      "location": "training.config.advanced.iris",
+      "key": "auto_lr",
+      "shape": "text",
+      "default": {
+        "literal": "\"none\""
+      },
+      "appliesWhen": {
+        "any": [
+          {
+            "trainingId": "iris_3b_generation"
+          },
+          {
+            "trainingId": "iris_3b_depth"
+          }
+        ]
+      },
+      "ui": {
+        "label": "Auto LR scaling",
+        "renderer": "text"
+      }
+    },
+    {
+      "id": "training.advanced.iris.base_batch_size",
+      "location": "training.config.advanced.iris",
+      "key": "base_batch_size",
+      "shape": "integer",
+      "default": {
+        "literal": "256"
+      },
+      "appliesWhen": {
+        "any": [
+          {
+            "trainingId": "iris_3b_generation"
+          },
+          {
+            "trainingId": "iris_3b_depth"
+          }
+        ]
+      },
+      "ui": {
+        "label": "Base batch size",
+        "renderer": "number"
+      }
+    },
+    {
+      "id": "training.advanced.iris.ema_enabled",
+      "location": "training.config.advanced.iris",
+      "key": "ema_enabled",
+      "shape": "bool",
+      "default": {
+        "target": "defaults.advanced.iris.ema_enabled"
+      },
+      "appliesWhen": {
+        "any": [
+          {
+            "trainingId": "iris_3b_generation"
+          },
+          {
+            "trainingId": "iris_3b_depth"
+          }
+        ]
+      },
+      "ui": {
+        "label": "EMA",
+        "renderer": "checkbox"
+      }
+    },
+    {
+      "id": "training.advanced.iris.ema_decay",
+      "location": "training.config.advanced.iris",
+      "key": "ema_decay",
+      "shape": "number",
+      "default": {
+        "target": "defaults.advanced.iris.ema_decay"
+      },
+      "appliesWhen": {
+        "any": [
+          {
+            "trainingId": "iris_3b_generation"
+          },
+          {
+            "trainingId": "iris_3b_depth"
+          }
+        ]
+      },
+      "ui": {
+        "label": "EMA decay",
+        "renderer": "number"
+      }
+    },
+    {
+      "id": "training.advanced.iris.num_epochs",
+      "location": "training.config.advanced.iris",
+      "key": "num_epochs",
+      "shape": "integer",
+      "appliesWhen": {
+        "any": [
+          {
+            "trainingId": "iris_3b_generation"
+          },
+          {
+            "trainingId": "iris_3b_depth"
+          }
+        ]
+      },
+      "ui": {
+        "label": "Epochs",
+        "renderer": "number"
+      }
+    },
+    {
+      "id": "training.advanced.iris.nan_loss_tolerance",
+      "location": "training.config.advanced.iris",
+      "key": "nan_loss_tolerance",
+      "shape": "integer",
+      "default": {
+        "target": "defaults.advanced.iris.nan_loss_tolerance"
+      },
+      "appliesWhen": {
+        "any": [
+          {
+            "trainingId": "iris_3b_generation"
+          },
+          {
+            "trainingId": "iris_3b_depth"
+          }
+        ]
+      },
+      "intent": "context",
+      "ui": {
+        "label": "NaN-loss tolerance",
+        "renderer": "number"
+      }
+    },
+    {
+      "id": "training.advanced.iris.caption_field",
+      "location": "training.config.advanced.iris",
+      "key": "caption_field",
+      "shape": "text",
+      "default": {
+        "target": "defaults.advanced.iris.caption_field"
+      },
+      "appliesWhen": {
+        "trainingId": "iris_3b_generation"
+      },
+      "ui": {
+        "label": "Caption field",
+        "renderer": "text"
+      }
+    },
+    {
+      "id": "training.advanced.iris.caption_fields",
+      "location": "training.config.advanced.iris",
+      "key": "caption_fields",
+      "shape": "strings",
+      "default": {
+        "target": "defaults.advanced.iris.caption_fields"
+      },
+      "appliesWhen": {
+        "trainingId": "iris_3b_generation"
+      },
+      "ui": {
+        "label": "Caption fields",
+        "renderer": "list"
+      }
+    },
+    {
+      "id": "training.advanced.iris.on_caption_overflow",
+      "location": "training.config.advanced.iris",
+      "key": "on_caption_overflow",
+      "shape": "text",
+      "default": {
+        "target": "defaults.advanced.iris.on_caption_overflow"
+      },
+      "appliesWhen": {
+        "trainingId": "iris_3b_generation"
+      },
+      "ui": {
+        "label": "Caption overflow",
+        "renderer": "text"
+      }
+    },
+    {
+      "id": "training.advanced.iris.text_conditioning",
+      "location": "training.config.advanced.iris",
+      "key": "text_conditioning",
+      "shape": "text",
+      "default": {
+        "target": "defaults.advanced.iris.text_conditioning"
+      },
+      "appliesWhen": {
+        "trainingId": "iris_3b_generation"
+      },
+      "intent": "machineBudget",
+      "ui": {
+        "label": "Text conditioning",
+        "renderer": "text"
+      }
+    },
+    {
+      "id": "training.advanced.iris.keep_last_checkpoints",
+      "location": "training.config.advanced.iris",
+      "key": "keep_last_checkpoints",
+      "shape": "integer",
+      "default": {
+        "target": "defaults.advanced.iris.keep_last_checkpoints"
+      },
+      "appliesWhen": {
+        "any": [
+          {
+            "trainingId": "iris_3b_generation"
+          },
+          {
+            "trainingId": "iris_3b_depth"
+          }
+        ]
+      },
+      "intent": "context",
+      "ui": {
+        "label": "Keep last checkpoints",
+        "renderer": "number"
+      }
+    },
+    {
+      "id": "training.advanced.iris.milestone_steps",
+      "location": "training.config.advanced.iris",
+      "key": "milestone_steps",
+      "shape": "numbers",
+      "default": {
+        "target": "defaults.advanced.iris.milestone_steps"
+      },
+      "appliesWhen": {
+        "any": [
+          {
+            "trainingId": "iris_3b_generation"
+          },
+          {
+            "trainingId": "iris_3b_depth"
+          }
+        ]
+      },
+      "intent": "context",
+      "ui": {
+        "label": "Milestone steps",
+        "renderer": "list"
+      }
+    },
+    {
+      "id": "training.advanced.iris.resume_data_policy",
+      "location": "training.config.advanced.iris",
+      "key": "resume_data_policy",
+      "shape": "text",
+      "default": {
+        "literal": "\"exact\""
+      },
+      "appliesWhen": {
+        "any": [
+          {
+            "trainingId": "iris_3b_generation"
+          },
+          {
+            "trainingId": "iris_3b_depth"
+          }
+        ]
+      },
+      "intent": "context",
+      "ui": {
+        "label": "Resume data policy",
+        "renderer": "text"
+      }
+    },
+    {
+      "id": "training.advanced.iris.override_lr_on_resume",
+      "location": "training.config.advanced.iris",
+      "key": "override_lr_on_resume",
+      "shape": "bool",
+      "default": {
+        "literal": "false"
+      },
+      "appliesWhen": {
+        "any": [
+          {
+            "trainingId": "iris_3b_generation"
+          },
+          {
+            "trainingId": "iris_3b_depth"
+          }
+        ]
+      },
+      "ui": {
+        "label": "Override LR on resume",
+        "renderer": "checkbox"
+      }
+    },
+    {
+      "id": "training.advanced.iris.preview_weights",
+      "location": "training.config.advanced.iris",
+      "key": "preview_weights",
+      "shape": "text",
+      "default": {
+        "provider": "gen_core_iris::IrisTrainPlan::resolve / DepthTrainPlan::resolve: artifact and EMA selection"
+      },
+      "appliesWhen": {
+        "any": [
+          {
+            "trainingId": "iris_3b_generation"
+          },
+          {
+            "trainingId": "iris_3b_depth"
+          }
+        ]
+      },
+      "intent": "context",
+      "ui": {
+        "label": "Preview weights",
+        "renderer": "text"
+      }
+    },
+    {
+      "id": "training.advanced.iris.preview_negative_prompt",
+      "location": "training.config.advanced.iris",
+      "key": "preview_negative_prompt",
+      "shape": "text",
+      "default": {
+        "target": "defaults.advanced.iris.preview_negative_prompt"
+      },
+      "appliesWhen": {
+        "trainingId": "iris_3b_generation"
+      },
+      "intent": "context",
+      "ui": {
+        "label": "Preview negative prompt",
+        "renderer": "text"
+      }
+    },
+    {
+      "id": "training.advanced.iris.export_weights",
+      "location": "training.config.advanced.iris",
+      "key": "export_weights",
+      "shape": "text",
+      "default": {
+        "provider": "gen_core_iris::IrisTrainPlan::resolve / DepthTrainPlan::resolve: artifact and EMA selection"
+      },
+      "appliesWhen": {
+        "any": [
+          {
+            "trainingId": "iris_3b_generation"
+          },
+          {
+            "trainingId": "iris_3b_depth"
+          }
+        ]
+      },
+      "ui": {
+        "label": "Export weights",
+        "renderer": "text"
+      }
+    },
+    {
+      "id": "training.advanced.iris.export_dtype",
+      "location": "training.config.advanced.iris",
+      "key": "export_dtype",
+      "shape": "text",
+      "default": {
+        "target": "defaults.advanced.iris.export_dtype"
+      },
+      "appliesWhen": {
+        "trainingId": "iris_3b_generation"
+      },
+      "ui": {
+        "label": "Export precision",
+        "renderer": "text"
+      }
+    },
+    {
+      "id": "training.advanced.iris.upstream_validation_prompts",
+      "location": "training.config.advanced.iris",
+      "key": "upstream_validation_prompts",
+      "shape": {
+        "oneOf": "boolean or string list"
+      },
+      "default": {
+        "target": "defaults.advanced.iris.upstream_validation_prompts"
+      },
+      "appliesWhen": {
+        "trainingId": "iris_3b_generation"
+      },
+      "effects": [
+        {
+          "when": "enabled",
+          "action": "replace sample prompts and refuse a nonempty user prompt pool",
+          "target": "training.advanced.samplePrompts"
+        }
+      ],
+      "intent": "context",
+      "ui": {
+        "label": "upstream_validation_prompts",
+        "renderer": "select"
+      }
+    },
+    {
+      "id": "training.advanced.iris.depth_size",
+      "location": "training.config.advanced.iris",
+      "key": "depth_size",
+      "shape": "numbers",
+      "default": {
+        "target": "defaults.advanced.iris.depth_size"
+      },
+      "appliesWhen": {
+        "trainingId": "iris_3b_depth"
+      },
+      "effects": [
+        {
+          "when": "present",
+          "action": "require resolution to equal the larger side",
+          "target": "training.config.resolution"
+        }
+      ],
+      "ui": {
+        "label": "Training size",
+        "renderer": "list"
+      }
+    },
+    {
+      "id": "training.advanced.iris.resize",
+      "location": "training.config.advanced.iris",
+      "key": "resize",
+      "shape": "text",
+      "default": {
+        "target": "defaults.advanced.iris.resize"
+      },
+      "appliesWhen": {
+        "trainingId": "iris_3b_depth"
+      },
+      "ui": {
+        "label": "Resize",
+        "renderer": "text"
+      }
+    },
+    {
+      "id": "training.advanced.iris.crop",
+      "location": "training.config.advanced.iris",
+      "key": "crop",
+      "shape": "text",
+      "default": {
+        "target": "defaults.advanced.iris.crop"
+      },
+      "appliesWhen": {
+        "trainingId": "iris_3b_depth"
+      },
+      "ui": {
+        "label": "Crop",
+        "renderer": "text"
+      }
+    },
+    {
+      "id": "training.advanced.iris.hflip_prob",
+      "location": "training.config.advanced.iris",
+      "key": "hflip_prob",
+      "shape": "number",
+      "default": {
+        "target": "defaults.advanced.iris.hflip_prob"
+      },
+      "appliesWhen": {
+        "trainingId": "iris_3b_depth"
+      },
+      "ui": {
+        "label": "Horizontal flip probability",
+        "renderer": "number"
+      }
+    },
+    {
+      "id": "training.advanced.iris.gradient_weight",
+      "location": "training.config.advanced.iris",
+      "key": "gradient_weight",
+      "shape": "number",
+      "default": {
+        "target": "defaults.advanced.iris.gradient_weight"
+      },
+      "appliesWhen": {
+        "trainingId": "iris_3b_depth"
+      },
+      "ui": {
+        "label": "Gradient loss weight",
+        "renderer": "number"
+      }
+    },
+    {
+      "id": "training.advanced.iris.low_percentile",
+      "location": "training.config.advanced.iris",
+      "key": "low_percentile",
+      "shape": "number",
+      "default": {
+        "target": "defaults.advanced.iris.low_percentile"
+      },
+      "appliesWhen": {
+        "trainingId": "iris_3b_depth"
+      },
+      "ui": {
+        "label": "Low percentile",
+        "renderer": "number"
+      }
+    },
+    {
+      "id": "training.advanced.iris.high_percentile",
+      "location": "training.config.advanced.iris",
+      "key": "high_percentile",
+      "shape": "number",
+      "default": {
+        "target": "defaults.advanced.iris.high_percentile"
+      },
+      "appliesWhen": {
+        "trainingId": "iris_3b_depth"
+      },
+      "ui": {
+        "label": "High percentile",
+        "renderer": "number"
+      }
+    },
+    {
+      "id": "training.advanced.iris.clip_target",
+      "location": "training.config.advanced.iris",
+      "key": "clip_target",
+      "shape": "bool",
+      "default": {
+        "target": "defaults.advanced.iris.clip_target"
+      },
+      "appliesWhen": {
+        "trainingId": "iris_3b_depth"
+      },
+      "ui": {
+        "label": "Clip the target to the percentiles",
+        "renderer": "checkbox"
+      }
+    },
+    {
+      "id": "training.advanced.iris.loss_reduction",
+      "location": "training.config.advanced.iris",
+      "key": "loss_reduction",
+      "shape": "text",
+      "default": {
+        "target": "defaults.advanced.iris.loss_reduction"
+      },
+      "appliesWhen": {
+        "trainingId": "iris_3b_depth"
+      },
+      "ui": {
+        "label": "Loss reduction",
+        "renderer": "text"
+      }
+    },
+    {
+      "id": "training.advanced.iris.invalid_examples",
+      "location": "training.config.advanced.iris",
+      "key": "invalid_examples",
+      "shape": "text",
+      "default": {
+        "target": "defaults.advanced.iris.invalid_examples"
+      },
+      "appliesWhen": {
+        "trainingId": "iris_3b_depth"
+      },
+      "ui": {
+        "label": "Invalid examples",
+        "renderer": "text"
+      }
+    },
+    {
+      "id": "training.advanced.iris.min_valid_pixels",
+      "location": "training.config.advanced.iris",
+      "key": "min_valid_pixels",
+      "shape": "integer",
+      "default": {
+        "target": "defaults.advanced.iris.min_valid_pixels"
+      },
+      "appliesWhen": {
+        "trainingId": "iris_3b_depth"
+      },
+      "ui": {
+        "label": "Minimum valid pixels",
+        "renderer": "number"
+      }
+    },
+    {
+      "id": "training.advanced.iris.reducer_init",
+      "location": "training.config.advanced.iris",
+      "key": "reducer_init",
+      "shape": "text",
+      "default": {
+        "provider": "gen_core_iris::train::depth::DepthTrainPlan::resolve"
+      },
+      "appliesWhen": {
+        "trainingId": "iris_3b_depth"
+      },
+      "ui": {
+        "label": "Depth head init",
+        "renderer": "text"
+      }
+    },
+    {
+      "id": "training.advanced.iris.preview_items",
+      "location": "training.config.advanced.iris",
+      "key": "preview_items",
+      "shape": "integer",
+      "default": {
+        "target": "defaults.advanced.iris.preview_items"
+      },
+      "appliesWhen": {
+        "trainingId": "iris_3b_depth"
+      },
+      "intent": "context",
+      "ui": {
+        "label": "Preview items",
+        "renderer": "number"
+      }
+    },
+    {
+      "id": "training.advanced.iris.stage",
+      "location": "training.config.advanced.iris",
+      "key": "stage",
+      "shape": "text",
+      "appliesWhen": {
+        "trainingId": "iris_3b_generation"
+      },
+      "ui": {
+        "label": "Curriculum stage",
+        "renderer": "text"
+      }
+    },
+    {
+      "id": "training.advanced.iris.parent_stage",
+      "location": "training.config.advanced.iris",
+      "key": "parent_stage",
+      "shape": "text",
+      "default": {
+        "inherit": "gen_core_iris::train::upstream::stage_preset(stage).parent"
+      },
+      "appliesWhen": {
+        "trainingId": "iris_3b_generation"
+      },
+      "ui": {
+        "label": "Parent stage",
+        "renderer": "text"
+      }
+    },
+    {
+      "id": "training.advanced.iris.run_name",
+      "location": "training.config.advanced.iris",
+      "key": "run_name",
+      "shape": "text",
+      "appliesWhen": {
+        "trainingId": "iris_3b_generation"
+      },
+      "intent": "context",
+      "ui": {
+        "label": "Run name",
+        "renderer": "text"
+      }
+    },
+    {
+      "id": "training.advanced.iris.tracking",
+      "location": "training.config.advanced.iris",
+      "key": "tracking",
+      "shape": {
+        "object": "Iris tracking options"
+      },
+      "appliesWhen": {
+        "trainingId": "iris_3b_generation"
+      },
+      "intent": "context",
+      "ui": {
+        "label": "tracking",
+        "renderer": "Iris tracking options"
+      }
+    },
+    {
+      "id": "training.advanced.iris.shape_policy",
+      "location": "training.config.advanced.iris",
+      "key": "shape_policy",
+      "shape": "text",
+      "default": {
+        "provider": "gen_core_iris::IrisTrainPlan::resolve: fixed or translated stage shape"
+      },
+      "appliesWhen": {
+        "trainingId": "iris_3b_generation"
+      },
+      "ui": {
+        "label": "Shape policy",
+        "renderer": "text"
+      }
+    },
+    {
+      "id": "training.advanced.iris.aspect_ratio_bucket",
+      "location": "training.config.advanced.iris",
+      "key": "aspect_ratio_bucket",
+      "shape": "text",
+      "default": {
+        "literal": "\"shared21-512\""
+      },
+      "appliesWhen": {
+        "trainingId": "iris_3b_generation"
+      },
+      "ui": {
+        "label": "Aspect buckets",
+        "renderer": "text"
+      }
+    },
+    {
+      "id": "training.advanced.iris.shape_align",
+      "location": "training.config.advanced.iris",
+      "key": "shape_align",
+      "shape": "integer",
+      "default": {
+        "literal": "32"
+      },
+      "appliesWhen": {
+        "trainingId": "iris_3b_generation"
+      },
+      "intent": "machineBudget",
+      "ui": {
+        "label": "Shape alignment",
+        "renderer": "number"
+      }
+    },
+    {
+      "id": "training.advanced.iris.shape_max_ratio",
+      "location": "training.config.advanced.iris",
+      "key": "shape_max_ratio",
+      "shape": "number",
+      "default": {
+        "literal": "4"
+      },
+      "appliesWhen": {
+        "trainingId": "iris_3b_generation"
+      },
+      "ui": {
+        "label": "Max aspect ratio",
+        "renderer": "number"
+      }
+    },
+    {
+      "id": "training.advanced.iris.rope_aspect",
+      "location": "training.config.advanced.iris",
+      "key": "rope_aspect",
+      "shape": "text",
+      "default": {
+        "provider": "gen_core_iris::IrisTrainPlan::resolve: model rope configuration"
+      },
+      "appliesWhen": {
+        "trainingId": "iris_3b_generation"
+      },
+      "ui": {
+        "label": "RoPE law",
+        "renderer": "text"
+      }
+    },
+    {
+      "id": "training.advanced.iris.repa",
+      "location": "training.config.advanced.iris",
+      "key": "repa",
+      "shape": {
+        "object": "Iris repa options"
+      },
+      "appliesWhen": {
+        "trainingId": "iris_3b_generation"
+      },
+      "ui": {
+        "label": "repa",
+        "renderer": "Iris repa options"
+      }
+    },
+    {
+      "id": "training.advanced.iris.activation_checkpointing",
+      "location": "training.config.advanced.iris",
+      "key": "activation_checkpointing",
+      "shape": "text",
+      "default": {
+        "inherit": "training.advanced.gradientCheckpointing: full when true, none when false"
+      },
+      "appliesWhen": {
+        "trainingId": "iris_3b_generation"
+      },
+      "intent": "machineBudget",
+      "ui": {
+        "label": "Activation checkpointing",
+        "renderer": "text"
+      }
+    },
+    {
+      "id": "training.advanced.iris.ac_selective_every",
+      "location": "training.config.advanced.iris",
+      "key": "ac_selective_every",
+      "shape": "integer",
+      "default": {
+        "literal": "2"
+      },
+      "appliesWhen": {
+        "trainingId": "iris_3b_generation"
+      },
+      "intent": "machineBudget",
+      "ui": {
+        "label": "Checkpoint every Nth block",
+        "renderer": "number"
+      }
+    },
+    {
+      "id": "training.advanced.iris.expected_global_batch",
+      "location": "training.config.advanced.iris",
+      "key": "expected_global_batch",
+      "shape": "integer",
+      "appliesWhen": {
+        "trainingId": "iris_3b_generation"
+      },
+      "ui": {
+        "label": "Expected global batch",
+        "renderer": "number"
+      }
+    },
+    {
+      "id": "training.advanced.iris.scale_warmup_by_world",
+      "location": "training.config.advanced.iris",
+      "key": "scale_warmup_by_world",
+      "shape": "bool",
+      "default": {
+        "literal": "true"
+      },
+      "appliesWhen": {
+        "trainingId": "iris_3b_generation"
+      },
+      "ui": {
+        "label": "Scale warmup by rank count",
+        "renderer": "checkbox"
+      }
+    },
+    {
+      "id": "training.advanced.iris.dist",
+      "location": "training.config.advanced.iris",
+      "key": "dist",
+      "shape": {
+        "object": "Iris dist options"
+      },
+      "appliesWhen": {
+        "trainingId": "iris_3b_generation"
+      },
+      "intent": "machineBudget",
+      "ui": {
+        "label": "dist",
+        "renderer": "Iris dist options"
+      }
+    },
+    {
+      "id": "training.advanced.iris.resume_optimizer",
+      "location": "training.config.advanced.iris",
+      "key": "resume_optimizer",
+      "shape": "text",
+      "default": {
+        "literal": "\"full\""
+      },
+      "appliesWhen": {
+        "trainingId": "iris_3b_generation"
+      },
+      "ui": {
+        "label": "Resume optimizer state",
+        "renderer": "text"
+      }
+    },
+    {
+      "id": "training.advanced.iris.save_every_epochs",
+      "location": "training.config.advanced.iris",
+      "key": "save_every_epochs",
+      "shape": "integer",
+      "default": {
+        "literal": "0"
+      },
+      "appliesWhen": {
+        "trainingId": "iris_3b_generation"
+      },
+      "intent": "context",
+      "ui": {
+        "label": "Save every N epochs",
+        "renderer": "number"
+      }
+    },
+    {
+      "id": "training.advanced.iris.log_every",
+      "location": "training.config.advanced.iris",
+      "key": "log_every",
+      "shape": "integer",
+      "default": {
+        "literal": "20"
+      },
+      "appliesWhen": {
+        "trainingId": "iris_3b_generation"
+      },
+      "intent": "context",
+      "ui": {
+        "label": "Log every (optimizer steps)",
+        "renderer": "number"
+      }
+    },
+    {
+      "id": "training.advanced.iris.log_block_grad_norms",
+      "location": "training.config.advanced.iris",
+      "key": "log_block_grad_norms",
+      "shape": "bool",
+      "default": {
+        "literal": "false"
+      },
+      "appliesWhen": {
+        "trainingId": "iris_3b_generation"
+      },
+      "intent": "context",
+      "ui": {
+        "label": "Log per-block gradient norms",
+        "renderer": "checkbox"
+      }
+    },
+    {
+      "id": "training.advanced.iris.val_every_steps",
+      "location": "training.config.advanced.iris",
+      "key": "val_every_steps",
+      "shape": "integer",
+      "default": {
+        "literal": "0"
+      },
+      "appliesWhen": {
+        "trainingId": "iris_3b_generation"
+      },
+      "intent": "context",
+      "ui": {
+        "label": "Validate every (optimizer steps)",
+        "renderer": "number"
+      }
+    },
+    {
+      "id": "training.advanced.iris.val_samples",
+      "location": "training.config.advanced.iris",
+      "key": "val_samples",
+      "shape": "integer",
+      "default": {
+        "literal": "8192"
+      },
+      "appliesWhen": {
+        "trainingId": "iris_3b_generation"
+      },
+      "intent": "context",
+      "ui": {
+        "label": "Holdout samples per validation",
+        "renderer": "number"
+      }
+    },
+    {
+      "id": "training.advanced.iris.perf",
+      "location": "training.config.advanced.iris",
+      "key": "perf",
+      "shape": {
+        "object": "Iris perf options"
+      },
+      "appliesWhen": {
+        "trainingId": "iris_3b_generation"
+      },
+      "intent": "context",
+      "ui": {
+        "label": "perf",
+        "renderer": "Iris perf options"
+      }
+    },
+    {
+      "id": "training.advanced.iris.preview_at_step_one",
+      "location": "training.config.advanced.iris",
+      "key": "preview_at_step_one",
+      "shape": "bool",
+      "default": {
+        "literal": "false"
+      },
+      "appliesWhen": {
+        "trainingId": "iris_3b_generation"
+      },
+      "intent": "context",
+      "ui": {
+        "label": "Also preview at step 1",
+        "renderer": "checkbox"
+      }
+    },
+    {
+      "id": "training.advanced.iris.preview_order",
+      "location": "training.config.advanced.iris",
+      "key": "preview_order",
+      "shape": "integer",
+      "default": {
+        "literal": "2"
+      },
+      "appliesWhen": {
+        "trainingId": "iris_3b_generation"
+      },
+      "intent": "context",
+      "ui": {
+        "label": "Preview solver order",
+        "renderer": "number"
+      }
+    },
+    {
+      "id": "training.advanced.iris_restore.loss_l2",
+      "location": "training.config.advanced.iris_restore",
+      "key": "loss_l2",
+      "shape": "number",
+      "default": {
+        "target": "defaults.advanced.iris_restore.loss_l2"
+      },
+      "appliesWhen": {
+        "trainingId": "iris_3b_restore"
+      },
+      "ui": {
+        "label": "Pixel (L2) loss weight",
+        "renderer": "number"
+      }
+    },
+    {
+      "id": "training.advanced.iris_restore.loss_lpips",
+      "location": "training.config.advanced.iris_restore",
+      "key": "loss_lpips",
+      "shape": "number",
+      "default": {
+        "target": "defaults.advanced.iris_restore.loss_lpips"
+      },
+      "appliesWhen": {
+        "trainingId": "iris_3b_restore"
+      },
+      "ui": {
+        "label": "LPIPS loss weight",
+        "renderer": "number"
+      }
+    },
+    {
+      "id": "training.advanced.iris_restore.loss_gan",
+      "location": "training.config.advanced.iris_restore",
+      "key": "loss_gan",
+      "shape": "number",
+      "default": {
+        "target": "defaults.advanced.iris_restore.loss_gan"
+      },
+      "appliesWhen": {
+        "trainingId": "iris_3b_restore"
+      },
+      "ui": {
+        "label": "GAN loss weight",
+        "renderer": "number"
+      }
+    },
+    {
+      "id": "training.advanced.iris_restore.gan_real_label",
+      "location": "training.config.advanced.iris_restore",
+      "key": "gan_real_label",
+      "shape": "number",
+      "default": {
+        "target": "defaults.advanced.iris_restore.gan_real_label"
+      },
+      "appliesWhen": {
+        "trainingId": "iris_3b_restore"
+      },
+      "ui": {
+        "label": "GAN real label",
+        "renderer": "number"
+      }
+    },
+    {
+      "id": "training.advanced.iris_restore.lr_critic",
+      "location": "training.config.advanced.iris_restore",
+      "key": "lr_critic",
+      "shape": "number",
+      "default": {
+        "inherit": "training.config.learningRate"
+      },
+      "appliesWhen": {
+        "trainingId": "iris_3b_restore"
+      },
+      "ui": {
+        "label": "Critic learning rate",
+        "renderer": "number"
+      }
+    },
+    {
+      "id": "training.advanced.iris_restore.betas",
+      "location": "training.config.advanced.iris_restore",
+      "key": "betas",
+      "shape": "numbers",
+      "default": {
+        "target": "defaults.advanced.iris_restore.betas"
+      },
+      "appliesWhen": {
+        "trainingId": "iris_3b_restore"
+      },
+      "ui": {
+        "label": "Betas",
+        "renderer": "list"
+      }
+    },
+    {
+      "id": "training.advanced.iris_restore.critic_betas",
+      "location": "training.config.advanced.iris_restore",
+      "key": "critic_betas",
+      "shape": "numbers",
+      "default": {
+        "inherit": "training.advanced.iris_restore.betas"
+      },
+      "appliesWhen": {
+        "trainingId": "iris_3b_restore"
+      },
+      "ui": {
+        "label": "Critic betas",
+        "renderer": "list"
+      }
+    },
+    {
+      "id": "training.advanced.iris_restore.critic_weight_decay",
+      "location": "training.config.advanced.iris_restore",
+      "key": "critic_weight_decay",
+      "shape": "number",
+      "default": {
+        "inherit": "training.advanced.weightDecay"
+      },
+      "appliesWhen": {
+        "trainingId": "iris_3b_restore"
+      },
+      "ui": {
+        "label": "Critic weight decay",
+        "renderer": "number"
+      }
+    },
+    {
+      "id": "training.advanced.iris_restore.gradient_clip",
+      "location": "training.config.advanced.iris_restore",
+      "key": "gradient_clip",
+      "shape": "number",
+      "default": {
+        "target": "defaults.advanced.iris_restore.gradient_clip"
+      },
+      "appliesWhen": {
+        "trainingId": "iris_3b_restore"
+      },
+      "ui": {
+        "label": "Gradient clip",
+        "renderer": "number"
+      }
+    },
+    {
+      "id": "training.advanced.iris_restore.critic_gradient_clip",
+      "location": "training.config.advanced.iris_restore",
+      "key": "critic_gradient_clip",
+      "shape": "number",
+      "default": {
+        "target": "defaults.advanced.iris_restore.critic_gradient_clip"
+      },
+      "appliesWhen": {
+        "trainingId": "iris_3b_restore"
+      },
+      "ui": {
+        "label": "Critic gradient clip",
+        "renderer": "number"
+      }
+    },
+    {
+      "id": "training.advanced.iris_restore.ema_enabled",
+      "location": "training.config.advanced.iris_restore",
+      "key": "ema_enabled",
+      "shape": "bool",
+      "default": {
+        "target": "defaults.advanced.iris_restore.ema_enabled"
+      },
+      "appliesWhen": {
+        "trainingId": "iris_3b_restore"
+      },
+      "ui": {
+        "label": "EMA",
+        "renderer": "checkbox"
+      }
+    },
+    {
+      "id": "training.advanced.iris_restore.ema_decay",
+      "location": "training.config.advanced.iris_restore",
+      "key": "ema_decay",
+      "shape": "number",
+      "default": {
+        "target": "defaults.advanced.iris_restore.ema_decay"
+      },
+      "appliesWhen": {
+        "trainingId": "iris_3b_restore"
+      },
+      "ui": {
+        "label": "EMA decay",
+        "renderer": "number"
+      }
+    },
+    {
+      "id": "training.advanced.iris_restore.crop",
+      "location": "training.config.advanced.iris_restore",
+      "key": "crop",
+      "shape": "text",
+      "default": {
+        "target": "defaults.advanced.iris_restore.crop"
+      },
+      "appliesWhen": {
+        "trainingId": "iris_3b_restore"
+      },
+      "ui": {
+        "label": "Crop",
+        "renderer": "text"
+      }
+    },
+    {
+      "id": "training.advanced.iris_restore.degradation",
+      "location": "training.config.advanced.iris_restore",
+      "key": "degradation",
+      "shape": {
+        "object": "Iris degradation options"
+      },
+      "default": {
+        "provider": "gen_core_iris::degradation::DegradationConfig::default"
+      },
+      "appliesWhen": {
+        "trainingId": "iris_3b_restore"
+      },
+      "ui": {
+        "label": "degradation",
+        "renderer": "Iris degradation options"
+      }
+    },
+    {
+      "id": "training.advanced.iris_restore.critic_dtype",
+      "location": "training.config.advanced.iris_restore",
+      "key": "critic_dtype",
+      "shape": "text",
+      "default": {
+        "target": "defaults.advanced.iris_restore.critic_dtype"
+      },
+      "appliesWhen": {
+        "trainingId": "iris_3b_restore"
+      },
+      "intent": "machineBudget",
+      "ui": {
+        "label": "Critic precision",
+        "renderer": "text"
+      }
+    },
+    {
+      "id": "training.advanced.iris_restore.init",
+      "location": "training.config.advanced.iris_restore",
+      "key": "init",
+      "shape": "text",
+      "default": {
+        "target": "defaults.advanced.iris_restore.init"
+      },
+      "appliesWhen": {
+        "trainingId": "iris_3b_restore"
+      },
+      "ui": {
+        "label": "Start from",
+        "renderer": "text"
+      }
+    },
+    {
+      "id": "training.advanced.iris_restore.num_epochs",
+      "location": "training.config.advanced.iris_restore",
+      "key": "num_epochs",
+      "shape": "integer",
+      "appliesWhen": {
+        "trainingId": "iris_3b_restore"
+      },
+      "ui": {
+        "label": "Epochs",
+        "renderer": "number"
+      }
+    },
+    {
+      "id": "training.advanced.iris_restore.nan_loss_tolerance",
+      "location": "training.config.advanced.iris_restore",
+      "key": "nan_loss_tolerance",
+      "shape": "integer",
+      "default": {
+        "target": "defaults.advanced.iris_restore.nan_loss_tolerance"
+      },
+      "appliesWhen": {
+        "trainingId": "iris_3b_restore"
+      },
+      "intent": "context",
+      "ui": {
+        "label": "NaN-loss tolerance",
+        "renderer": "number"
+      }
+    },
+    {
+      "id": "training.advanced.iris_restore.keep_last_checkpoints",
+      "location": "training.config.advanced.iris_restore",
+      "key": "keep_last_checkpoints",
+      "shape": "integer",
+      "default": {
+        "target": "defaults.advanced.iris_restore.keep_last_checkpoints"
+      },
+      "appliesWhen": {
+        "trainingId": "iris_3b_restore"
+      },
+      "intent": "context",
+      "ui": {
+        "label": "Keep last checkpoints",
+        "renderer": "number"
+      }
+    },
+    {
+      "id": "training.advanced.iris_restore.milestone_steps",
+      "location": "training.config.advanced.iris_restore",
+      "key": "milestone_steps",
+      "shape": "numbers",
+      "default": {
+        "target": "defaults.advanced.iris_restore.milestone_steps"
+      },
+      "appliesWhen": {
+        "trainingId": "iris_3b_restore"
+      },
+      "intent": "context",
+      "ui": {
+        "label": "Milestone steps",
+        "renderer": "list"
+      }
+    },
+    {
+      "id": "training.advanced.iris_restore.resume_data_policy",
+      "location": "training.config.advanced.iris_restore",
+      "key": "resume_data_policy",
+      "shape": "text",
+      "default": {
+        "literal": "\"exact\""
+      },
+      "appliesWhen": {
+        "trainingId": "iris_3b_restore"
+      },
+      "intent": "context",
+      "ui": {
+        "label": "Resume data policy",
+        "renderer": "text"
+      }
+    },
+    {
+      "id": "training.advanced.iris_restore.export_weights",
+      "location": "training.config.advanced.iris_restore",
+      "key": "export_weights",
+      "shape": "text",
+      "default": {
+        "provider": "gen_core_iris::restoration_train::RestoreTrainPlan::resolve.export_weights"
+      },
+      "appliesWhen": {
+        "trainingId": "iris_3b_restore"
+      },
+      "ui": {
+        "label": "Export weights",
+        "renderer": "text"
+      }
+    },
+    {
+      "id": "training.advanced.iris_restore.export_dtype",
+      "location": "training.config.advanced.iris_restore",
+      "key": "export_dtype",
+      "shape": "text",
+      "default": {
+        "target": "defaults.advanced.iris_restore.export_dtype"
+      },
+      "appliesWhen": {
+        "trainingId": "iris_3b_restore"
+      },
+      "ui": {
+        "label": "Export precision",
+        "renderer": "text"
+      }
+    },
+    {
+      "id": "training.advanced.iris_restore.preview_weights",
+      "location": "training.config.advanced.iris_restore",
+      "key": "preview_weights",
+      "shape": "text",
+      "default": {
+        "provider": "gen_core_iris::restoration_train::RestoreTrainPlan::resolve.preview_weights"
+      },
+      "appliesWhen": {
+        "trainingId": "iris_3b_restore"
+      },
+      "intent": "context",
+      "ui": {
+        "label": "Preview weights",
+        "renderer": "text"
+      }
+    },
+    {
+      "id": "training.advanced.iris_restore.lora_init",
+      "location": "training.config.advanced.iris_restore",
+      "key": "lora_init",
+      "shape": "text",
+      "default": {
+        "provider": "gen_core_iris::restoration_train::RestoreTrainPlan::resolve.lora_init"
+      },
+      "appliesWhen": {
+        "trainingId": "iris_3b_restore"
+      },
+      "ui": {
+        "label": "Adapter init",
+        "renderer": "text"
+      }
+    },
+    {
+      "id": "training.advanced.iris.tracking.project",
+      "location": "training.config.advanced.iris.tracking",
+      "key": "project",
+      "shape": "text",
+      "appliesWhen": {
+        "trainingId": "iris_3b_generation"
+      },
+      "intent": "context",
+      "ui": {
+        "label": "Tracking project",
+        "renderer": "text"
+      }
+    },
+    {
+      "id": "training.advanced.iris.tracking.tags",
+      "location": "training.config.advanced.iris.tracking",
+      "key": "tags",
+      "shape": "strings",
+      "appliesWhen": {
+        "trainingId": "iris_3b_generation"
+      },
+      "intent": "context",
+      "ui": {
+        "label": "Tracking tags",
+        "renderer": "list"
+      }
+    },
+    {
+      "id": "training.advanced.iris.repa.weight",
+      "location": "training.config.advanced.iris.repa",
+      "key": "weight",
+      "shape": "number",
+      "default": {
+        "literal": "0"
+      },
+      "appliesWhen": {
+        "trainingId": "iris_3b_generation"
+      },
+      "ui": {
+        "label": "REPA weight",
+        "renderer": "number"
+      }
+    },
+    {
+      "id": "training.advanced.iris.repa.variant",
+      "location": "training.config.advanced.iris.repa",
+      "key": "variant",
+      "shape": "text",
+      "default": {
+        "literal": "\"repa\""
+      },
+      "appliesWhen": {
+        "trainingId": "iris_3b_generation"
+      },
+      "ui": {
+        "label": "REPA variant",
+        "renderer": "text"
+      }
+    },
+    {
+      "id": "training.advanced.iris.repa.spatial_norm_gamma",
+      "location": "training.config.advanced.iris.repa",
+      "key": "spatial_norm_gamma",
+      "shape": "number",
+      "default": {
+        "literal": "1"
+      },
+      "appliesWhen": {
+        "trainingId": "iris_3b_generation"
+      },
+      "ui": {
+        "label": "iREPA spatial-norm gamma",
+        "renderer": "number"
+      }
+    },
+    {
+      "id": "training.advanced.iris.repa.proj_hidden_dim",
+      "location": "training.config.advanced.iris.repa",
+      "key": "proj_hidden_dim",
+      "shape": "integer",
+      "default": {
+        "literal": "2048"
+      },
+      "appliesWhen": {
+        "trainingId": "iris_3b_generation"
+      },
+      "ui": {
+        "label": "Projector width",
+        "renderer": "number"
+      }
+    },
+    {
+      "id": "training.advanced.iris.repa.teacher_image_size",
+      "location": "training.config.advanced.iris.repa",
+      "key": "teacher_image_size",
+      "shape": "integer",
+      "default": {
+        "literal": "224"
+      },
+      "appliesWhen": {
+        "trainingId": "iris_3b_generation"
+      },
+      "ui": {
+        "label": "Teacher image size",
+        "renderer": "number"
+      }
+    },
+    {
+      "id": "training.advanced.iris.repa.teacher_match_student",
+      "location": "training.config.advanced.iris.repa",
+      "key": "teacher_match_student",
+      "shape": "bool",
+      "default": {
+        "literal": "false"
+      },
+      "appliesWhen": {
+        "trainingId": "iris_3b_generation"
+      },
+      "ui": {
+        "label": "Teacher sees the student's resolution",
+        "renderer": "checkbox"
+      }
+    },
+    {
+      "id": "training.advanced.iris.repa.layer",
+      "location": "training.config.advanced.iris.repa",
+      "key": "layer",
+      "shape": "integer",
+      "default": {
+        "provider": "gen_core_iris::train::repa::RepaPlan::parse: default layer"
+      },
+      "appliesWhen": {
+        "trainingId": "iris_3b_generation"
+      },
+      "ui": {
+        "label": "Aligned block",
+        "renderer": "number"
+      }
+    },
+    {
+      "id": "training.advanced.iris.perf.lazy_sync",
+      "location": "training.config.advanced.iris.perf",
+      "key": "lazy_sync",
+      "shape": "bool",
+      "default": {
+        "literal": "false"
+      },
+      "appliesWhen": {
+        "trainingId": "iris_3b_generation"
+      },
+      "intent": "machineBudget",
+      "ui": {
+        "label": "Lazy sync (non-finite guard on the clipped norm)",
+        "renderer": "checkbox"
+      }
+    },
+    {
+      "id": "training.advanced.iris.dist.strategy",
+      "location": "training.config.advanced.iris.dist",
+      "key": "strategy",
+      "shape": "text",
+      "default": {
+        "literal": "\"ddp\""
+      },
+      "appliesWhen": {
+        "trainingId": "iris_3b_generation"
+      },
+      "intent": "machineBudget",
+      "ui": {
+        "label": "Strategy",
+        "renderer": "text"
+      }
+    },
+    {
+      "id": "training.advanced.iris.dist.sharding",
+      "location": "training.config.advanced.iris.dist",
+      "key": "sharding",
+      "shape": "text",
+      "default": {
+        "literal": "\"full\""
+      },
+      "appliesWhen": {
+        "trainingId": "iris_3b_generation"
+      },
+      "intent": "machineBudget",
+      "ui": {
+        "label": "Sharding",
+        "renderer": "text"
+      }
+    },
+    {
+      "id": "training.advanced.iris.dist.mesh",
+      "location": "training.config.advanced.iris.dist",
+      "key": "mesh",
+      "shape": {
+        "object": "distributed mesh"
+      },
+      "default": {
+        "provider": "gen_core_iris::train::dist::parse_dist"
+      },
+      "appliesWhen": {
+        "trainingId": "iris_3b_generation"
+      },
+      "intent": "machineBudget",
+      "ui": {
+        "label": "mesh",
+        "renderer": "distributed mesh"
+      }
+    },
+    {
+      "id": "training.advanced.iris.dist.param_dtype",
+      "location": "training.config.advanced.iris.dist",
+      "key": "param_dtype",
+      "shape": "text",
+      "default": {
+        "literal": "\"bf16\""
+      },
+      "appliesWhen": {
+        "trainingId": "iris_3b_generation"
+      },
+      "intent": "machineBudget",
+      "ui": {
+        "label": "Gathered parameter precision",
+        "renderer": "text"
+      }
+    },
+    {
+      "id": "training.advanced.iris.dist.reduce_dtype",
+      "location": "training.config.advanced.iris.dist",
+      "key": "reduce_dtype",
+      "shape": "text",
+      "default": {
+        "literal": "\"fp32\""
+      },
+      "appliesWhen": {
+        "trainingId": "iris_3b_generation"
+      },
+      "intent": "machineBudget",
+      "ui": {
+        "label": "Reduction precision",
+        "renderer": "text"
+      }
+    },
+    {
+      "id": "training.advanced.iris.dist.reshard_after_forward",
+      "location": "training.config.advanced.iris.dist",
+      "key": "reshard_after_forward",
+      "shape": "bool",
+      "default": {
+        "literal": "true"
+      },
+      "appliesWhen": {
+        "trainingId": "iris_3b_generation"
+      },
+      "intent": "machineBudget",
+      "ui": {
+        "label": "Reshard after forward",
+        "renderer": "checkbox"
+      }
+    },
+    {
+      "id": "training.advanced.iris.dist.checkpoint_io",
+      "location": "training.config.advanced.iris.dist",
+      "key": "checkpoint_io",
+      "shape": "text",
+      "default": {
+        "literal": "\"auto\""
+      },
+      "appliesWhen": {
+        "trainingId": "iris_3b_generation"
+      },
+      "intent": "machineBudget",
+      "ui": {
+        "label": "Checkpoint writing",
+        "renderer": "text"
+      }
+    },
+    {
+      "id": "training.advanced.iris.dist.world",
+      "location": "training.config.advanced.iris.dist",
+      "key": "world",
+      "shape": {
+        "object": "distributed world"
+      },
+      "default": {
+        "provider": "gen_core_iris::train::dist::parse_dist"
+      },
+      "appliesWhen": {
+        "trainingId": "iris_3b_generation"
+      },
+      "intent": "machineBudget",
+      "ui": {
+        "label": "world",
+        "renderer": "distributed world"
+      }
+    },
+    {
+      "id": "training.advanced.iris.dist.world.world_size",
+      "location": "training.config.advanced.iris.dist.world",
+      "key": "world_size",
+      "shape": "integer",
+      "default": {
+        "provider": "gen_core_iris::train::dist::parse_dist"
+      },
+      "appliesWhen": {
+        "trainingId": "iris_3b_generation"
+      },
+      "intent": "machineBudget",
+      "ui": {
+        "label": "Ranks",
+        "renderer": "number"
+      }
+    },
+    {
+      "id": "training.advanced.iris.dist.world.share_device",
+      "location": "training.config.advanced.iris.dist.world",
+      "key": "share_device",
+      "shape": "bool",
+      "default": {
+        "literal": "false"
+      },
+      "appliesWhen": {
+        "trainingId": "iris_3b_generation"
+      },
+      "intent": "machineBudget",
+      "ui": {
+        "label": "Share one device between ranks",
+        "renderer": "checkbox"
+      }
+    },
+    {
+      "id": "training.advanced.iris.dist.world.timeout_secs",
+      "location": "training.config.advanced.iris.dist.world",
+      "key": "timeout_secs",
+      "shape": "integer",
+      "default": {
+        "literal": "5400"
+      },
+      "appliesWhen": {
+        "trainingId": "iris_3b_generation"
+      },
+      "intent": "machineBudget",
+      "ui": {
+        "label": "Rank timeout (s)",
+        "renderer": "number"
+      }
+    },
+    {
+      "id": "training.advanced.iris.dist.world.rendezvous_timeout_secs",
+      "location": "training.config.advanced.iris.dist.world",
+      "key": "rendezvous_timeout_secs",
+      "shape": "integer",
+      "default": {
+        "literal": "600"
+      },
+      "appliesWhen": {
+        "trainingId": "iris_3b_generation"
+      },
+      "intent": "machineBudget",
+      "ui": {
+        "label": "Rank start-up timeout (s)",
+        "renderer": "number"
+      }
+    },
+    {
+      "id": "training.advanced.iris.dist.world.cancel_grace_secs",
+      "location": "training.config.advanced.iris.dist.world",
+      "key": "cancel_grace_secs",
+      "shape": "integer",
+      "default": {
+        "literal": "120"
+      },
+      "appliesWhen": {
+        "trainingId": "iris_3b_generation"
+      },
+      "intent": "machineBudget",
+      "ui": {
+        "label": "Cancel grace (s)",
+        "renderer": "number"
+      }
+    },
+    {
+      "id": "training.advanced.iris.dist.mesh.dp_shard",
+      "location": "training.config.advanced.iris.dist.mesh",
+      "key": "dp_shard",
+      "shape": "integer",
+      "default": {
+        "literal": "0"
+      },
+      "appliesWhen": {
+        "trainingId": "iris_3b_generation"
+      },
+      "intent": "machineBudget",
+      "ui": {
+        "label": "Ranks per sharded copy",
+        "renderer": "number"
+      }
+    },
+    {
+      "id": "training.advanced.iris.dist.mesh.dp_replicate",
+      "location": "training.config.advanced.iris.dist.mesh",
+      "key": "dp_replicate",
+      "shape": "integer",
+      "default": {
+        "literal": "0"
+      },
+      "appliesWhen": {
+        "trainingId": "iris_3b_generation"
+      },
+      "intent": "machineBudget",
+      "ui": {
+        "label": "Replicated copies",
+        "renderer": "number"
+      }
+    },
+    {
+      "id": "training.advanced.iris_restore.degradation.final_sinc_prob",
+      "location": "training.config.advanced.iris_restore.degradation",
+      "key": "final_sinc_prob",
+      "shape": "number",
+      "default": {
+        "provider": "gen_core_iris::degradation::DegradationConfig::default (HYPIR sd2_train recipe)"
+      },
+      "appliesWhen": {
+        "trainingId": "iris_3b_restore"
+      },
+      "ui": {
+        "label": "final_sinc_prob",
+        "renderer": "number"
+      }
+    },
+    {
+      "id": "training.advanced.iris_restore.degradation.use_hflip",
+      "location": "training.config.advanced.iris_restore.degradation",
+      "key": "use_hflip",
+      "shape": "bool",
+      "default": {
+        "provider": "gen_core_iris::degradation::DegradationConfig::default (HYPIR sd2_train recipe)"
+      },
+      "appliesWhen": {
+        "trainingId": "iris_3b_restore"
+      },
+      "ui": {
+        "label": "use_hflip",
+        "renderer": "checkbox"
+      }
+    },
+    {
+      "id": "training.advanced.iris_restore.degradation.use_rot",
+      "location": "training.config.advanced.iris_restore.degradation",
+      "key": "use_rot",
+      "shape": "bool",
+      "default": {
+        "provider": "gen_core_iris::degradation::DegradationConfig::default (HYPIR sd2_train recipe)"
+      },
+      "appliesWhen": {
+        "trainingId": "iris_3b_restore"
+      },
+      "ui": {
+        "label": "use_rot",
+        "renderer": "checkbox"
+      }
+    },
+    {
+      "id": "training.advanced.iris_restore.degradation.use_sharpener",
+      "location": "training.config.advanced.iris_restore.degradation",
+      "key": "use_sharpener",
+      "shape": "bool",
+      "default": {
+        "provider": "gen_core_iris::degradation::DegradationConfig::default (HYPIR sd2_train recipe)"
+      },
+      "appliesWhen": {
+        "trainingId": "iris_3b_restore"
+      },
+      "ui": {
+        "label": "use_sharpener",
+        "renderer": "checkbox"
+      }
+    },
+    {
+      "id": "training.advanced.iris_restore.degradation.second_blur_prob",
+      "location": "training.config.advanced.iris_restore.degradation",
+      "key": "second_blur_prob",
+      "shape": "number",
+      "default": {
+        "provider": "gen_core_iris::degradation::DegradationConfig::default (HYPIR sd2_train recipe)"
+      },
+      "appliesWhen": {
+        "trainingId": "iris_3b_restore"
+      },
+      "ui": {
+        "label": "second_blur_prob",
+        "renderer": "number"
+      }
+    },
+    {
+      "id": "training.advanced.iris_restore.degradation.stage2_scale",
+      "location": "training.config.advanced.iris_restore.degradation",
+      "key": "stage2_scale",
+      "shape": "number",
+      "default": {
+        "provider": "gen_core_iris::degradation::DegradationConfig::default (HYPIR sd2_train recipe)"
+      },
+      "appliesWhen": {
+        "trainingId": "iris_3b_restore"
+      },
+      "ui": {
+        "label": "stage2_scale",
+        "renderer": "number"
+      }
+    },
+    {
+      "id": "training.advanced.iris_restore.degradation.resize_back",
+      "location": "training.config.advanced.iris_restore.degradation",
+      "key": "resize_back",
+      "shape": "bool",
+      "default": {
+        "provider": "gen_core_iris::degradation::DegradationConfig::default (HYPIR sd2_train recipe)"
+      },
+      "appliesWhen": {
+        "trainingId": "iris_3b_restore"
+      },
+      "ui": {
+        "label": "resize_back",
+        "renderer": "checkbox"
+      }
+    },
+    {
+      "id": "training.advanced.iris_restore.degradation.kernel_list",
+      "location": "training.config.advanced.iris_restore.degradation",
+      "key": "kernel_list",
+      "shape": "strings",
+      "default": {
+        "provider": "gen_core_iris::degradation::DegradationConfig::default (HYPIR sd2_train recipe)"
+      },
+      "appliesWhen": {
+        "trainingId": "iris_3b_restore"
+      },
+      "ui": {
+        "label": "kernel_list",
+        "renderer": "list"
+      }
+    },
+    {
+      "id": "training.advanced.iris_restore.degradation.kernel_prob",
+      "location": "training.config.advanced.iris_restore.degradation",
+      "key": "kernel_prob",
+      "shape": "numbers",
+      "default": {
+        "provider": "gen_core_iris::degradation::DegradationConfig::default (HYPIR sd2_train recipe)"
+      },
+      "appliesWhen": {
+        "trainingId": "iris_3b_restore"
+      },
+      "ui": {
+        "label": "kernel_prob",
+        "renderer": "list"
+      }
+    },
+    {
+      "id": "training.advanced.iris_restore.degradation.sinc_prob",
+      "location": "training.config.advanced.iris_restore.degradation",
+      "key": "sinc_prob",
+      "shape": "number",
+      "default": {
+        "provider": "gen_core_iris::degradation::DegradationConfig::default (HYPIR sd2_train recipe)"
+      },
+      "appliesWhen": {
+        "trainingId": "iris_3b_restore"
+      },
+      "ui": {
+        "label": "sinc_prob",
+        "renderer": "number"
+      }
+    },
+    {
+      "id": "training.advanced.iris_restore.degradation.blur_sigma",
+      "location": "training.config.advanced.iris_restore.degradation",
+      "key": "blur_sigma",
+      "shape": "numbers",
+      "default": {
+        "provider": "gen_core_iris::degradation::DegradationConfig::default (HYPIR sd2_train recipe)"
+      },
+      "appliesWhen": {
+        "trainingId": "iris_3b_restore"
+      },
+      "ui": {
+        "label": "blur_sigma",
+        "renderer": "list"
+      }
+    },
+    {
+      "id": "training.advanced.iris_restore.degradation.betag_range",
+      "location": "training.config.advanced.iris_restore.degradation",
+      "key": "betag_range",
+      "shape": "numbers",
+      "default": {
+        "provider": "gen_core_iris::degradation::DegradationConfig::default (HYPIR sd2_train recipe)"
+      },
+      "appliesWhen": {
+        "trainingId": "iris_3b_restore"
+      },
+      "ui": {
+        "label": "betag_range",
+        "renderer": "list"
+      }
+    },
+    {
+      "id": "training.advanced.iris_restore.degradation.betap_range",
+      "location": "training.config.advanced.iris_restore.degradation",
+      "key": "betap_range",
+      "shape": "numbers",
+      "default": {
+        "provider": "gen_core_iris::degradation::DegradationConfig::default (HYPIR sd2_train recipe)"
+      },
+      "appliesWhen": {
+        "trainingId": "iris_3b_restore"
+      },
+      "ui": {
+        "label": "betap_range",
+        "renderer": "list"
+      }
+    },
+    {
+      "id": "training.advanced.iris_restore.degradation.resize_prob",
+      "location": "training.config.advanced.iris_restore.degradation",
+      "key": "resize_prob",
+      "shape": "numbers",
+      "default": {
+        "provider": "gen_core_iris::degradation::DegradationConfig::default (HYPIR sd2_train recipe)"
+      },
+      "appliesWhen": {
+        "trainingId": "iris_3b_restore"
+      },
+      "ui": {
+        "label": "resize_prob",
+        "renderer": "list"
+      }
+    },
+    {
+      "id": "training.advanced.iris_restore.degradation.resize_range",
+      "location": "training.config.advanced.iris_restore.degradation",
+      "key": "resize_range",
+      "shape": "numbers",
+      "default": {
+        "provider": "gen_core_iris::degradation::DegradationConfig::default (HYPIR sd2_train recipe)"
+      },
+      "appliesWhen": {
+        "trainingId": "iris_3b_restore"
+      },
+      "ui": {
+        "label": "resize_range",
+        "renderer": "list"
+      }
+    },
+    {
+      "id": "training.advanced.iris_restore.degradation.gaussian_noise_prob",
+      "location": "training.config.advanced.iris_restore.degradation",
+      "key": "gaussian_noise_prob",
+      "shape": "number",
+      "default": {
+        "provider": "gen_core_iris::degradation::DegradationConfig::default (HYPIR sd2_train recipe)"
+      },
+      "appliesWhen": {
+        "trainingId": "iris_3b_restore"
+      },
+      "ui": {
+        "label": "gaussian_noise_prob",
+        "renderer": "number"
+      }
+    },
+    {
+      "id": "training.advanced.iris_restore.degradation.noise_range",
+      "location": "training.config.advanced.iris_restore.degradation",
+      "key": "noise_range",
+      "shape": "numbers",
+      "default": {
+        "provider": "gen_core_iris::degradation::DegradationConfig::default (HYPIR sd2_train recipe)"
+      },
+      "appliesWhen": {
+        "trainingId": "iris_3b_restore"
+      },
+      "ui": {
+        "label": "noise_range",
+        "renderer": "list"
+      }
+    },
+    {
+      "id": "training.advanced.iris_restore.degradation.poisson_scale_range",
+      "location": "training.config.advanced.iris_restore.degradation",
+      "key": "poisson_scale_range",
+      "shape": "numbers",
+      "default": {
+        "provider": "gen_core_iris::degradation::DegradationConfig::default (HYPIR sd2_train recipe)"
+      },
+      "appliesWhen": {
+        "trainingId": "iris_3b_restore"
+      },
+      "ui": {
+        "label": "poisson_scale_range",
+        "renderer": "list"
+      }
+    },
+    {
+      "id": "training.advanced.iris_restore.degradation.gray_noise_prob",
+      "location": "training.config.advanced.iris_restore.degradation",
+      "key": "gray_noise_prob",
+      "shape": "number",
+      "default": {
+        "provider": "gen_core_iris::degradation::DegradationConfig::default (HYPIR sd2_train recipe)"
+      },
+      "appliesWhen": {
+        "trainingId": "iris_3b_restore"
+      },
+      "ui": {
+        "label": "gray_noise_prob",
+        "renderer": "number"
+      }
+    },
+    {
+      "id": "training.advanced.iris_restore.degradation.jpeg_range",
+      "location": "training.config.advanced.iris_restore.degradation",
+      "key": "jpeg_range",
+      "shape": "numbers",
+      "default": {
+        "provider": "gen_core_iris::degradation::DegradationConfig::default (HYPIR sd2_train recipe)"
+      },
+      "appliesWhen": {
+        "trainingId": "iris_3b_restore"
+      },
+      "ui": {
+        "label": "jpeg_range",
+        "renderer": "list"
+      }
+    },
+    {
+      "id": "training.advanced.iris_restore.degradation.kernel_list2",
+      "location": "training.config.advanced.iris_restore.degradation",
+      "key": "kernel_list2",
+      "shape": "strings",
+      "default": {
+        "provider": "gen_core_iris::degradation::DegradationConfig::default (HYPIR sd2_train recipe)"
+      },
+      "appliesWhen": {
+        "trainingId": "iris_3b_restore"
+      },
+      "ui": {
+        "label": "kernel_list2",
+        "renderer": "list"
+      }
+    },
+    {
+      "id": "training.advanced.iris_restore.degradation.kernel_prob2",
+      "location": "training.config.advanced.iris_restore.degradation",
+      "key": "kernel_prob2",
+      "shape": "numbers",
+      "default": {
+        "provider": "gen_core_iris::degradation::DegradationConfig::default (HYPIR sd2_train recipe)"
+      },
+      "appliesWhen": {
+        "trainingId": "iris_3b_restore"
+      },
+      "ui": {
+        "label": "kernel_prob2",
+        "renderer": "list"
+      }
+    },
+    {
+      "id": "training.advanced.iris_restore.degradation.sinc_prob2",
+      "location": "training.config.advanced.iris_restore.degradation",
+      "key": "sinc_prob2",
+      "shape": "number",
+      "default": {
+        "provider": "gen_core_iris::degradation::DegradationConfig::default (HYPIR sd2_train recipe)"
+      },
+      "appliesWhen": {
+        "trainingId": "iris_3b_restore"
+      },
+      "ui": {
+        "label": "sinc_prob2",
+        "renderer": "number"
+      }
+    },
+    {
+      "id": "training.advanced.iris_restore.degradation.blur_sigma2",
+      "location": "training.config.advanced.iris_restore.degradation",
+      "key": "blur_sigma2",
+      "shape": "numbers",
+      "default": {
+        "provider": "gen_core_iris::degradation::DegradationConfig::default (HYPIR sd2_train recipe)"
+      },
+      "appliesWhen": {
+        "trainingId": "iris_3b_restore"
+      },
+      "ui": {
+        "label": "blur_sigma2",
+        "renderer": "list"
+      }
+    },
+    {
+      "id": "training.advanced.iris_restore.degradation.betag_range2",
+      "location": "training.config.advanced.iris_restore.degradation",
+      "key": "betag_range2",
+      "shape": "numbers",
+      "default": {
+        "provider": "gen_core_iris::degradation::DegradationConfig::default (HYPIR sd2_train recipe)"
+      },
+      "appliesWhen": {
+        "trainingId": "iris_3b_restore"
+      },
+      "ui": {
+        "label": "betag_range2",
+        "renderer": "list"
+      }
+    },
+    {
+      "id": "training.advanced.iris_restore.degradation.betap_range2",
+      "location": "training.config.advanced.iris_restore.degradation",
+      "key": "betap_range2",
+      "shape": "numbers",
+      "default": {
+        "provider": "gen_core_iris::degradation::DegradationConfig::default (HYPIR sd2_train recipe)"
+      },
+      "appliesWhen": {
+        "trainingId": "iris_3b_restore"
+      },
+      "ui": {
+        "label": "betap_range2",
+        "renderer": "list"
+      }
+    },
+    {
+      "id": "training.advanced.iris_restore.degradation.resize_prob2",
+      "location": "training.config.advanced.iris_restore.degradation",
+      "key": "resize_prob2",
+      "shape": "numbers",
+      "default": {
+        "provider": "gen_core_iris::degradation::DegradationConfig::default (HYPIR sd2_train recipe)"
+      },
+      "appliesWhen": {
+        "trainingId": "iris_3b_restore"
+      },
+      "ui": {
+        "label": "resize_prob2",
+        "renderer": "list"
+      }
+    },
+    {
+      "id": "training.advanced.iris_restore.degradation.resize_range2",
+      "location": "training.config.advanced.iris_restore.degradation",
+      "key": "resize_range2",
+      "shape": "numbers",
+      "default": {
+        "provider": "gen_core_iris::degradation::DegradationConfig::default (HYPIR sd2_train recipe)"
+      },
+      "appliesWhen": {
+        "trainingId": "iris_3b_restore"
+      },
+      "ui": {
+        "label": "resize_range2",
+        "renderer": "list"
+      }
+    },
+    {
+      "id": "training.advanced.iris_restore.degradation.gaussian_noise_prob2",
+      "location": "training.config.advanced.iris_restore.degradation",
+      "key": "gaussian_noise_prob2",
+      "shape": "number",
+      "default": {
+        "provider": "gen_core_iris::degradation::DegradationConfig::default (HYPIR sd2_train recipe)"
+      },
+      "appliesWhen": {
+        "trainingId": "iris_3b_restore"
+      },
+      "ui": {
+        "label": "gaussian_noise_prob2",
+        "renderer": "number"
+      }
+    },
+    {
+      "id": "training.advanced.iris_restore.degradation.noise_range2",
+      "location": "training.config.advanced.iris_restore.degradation",
+      "key": "noise_range2",
+      "shape": "numbers",
+      "default": {
+        "provider": "gen_core_iris::degradation::DegradationConfig::default (HYPIR sd2_train recipe)"
+      },
+      "appliesWhen": {
+        "trainingId": "iris_3b_restore"
+      },
+      "ui": {
+        "label": "noise_range2",
+        "renderer": "list"
+      }
+    },
+    {
+      "id": "training.advanced.iris_restore.degradation.poisson_scale_range2",
+      "location": "training.config.advanced.iris_restore.degradation",
+      "key": "poisson_scale_range2",
+      "shape": "numbers",
+      "default": {
+        "provider": "gen_core_iris::degradation::DegradationConfig::default (HYPIR sd2_train recipe)"
+      },
+      "appliesWhen": {
+        "trainingId": "iris_3b_restore"
+      },
+      "ui": {
+        "label": "poisson_scale_range2",
+        "renderer": "list"
+      }
+    },
+    {
+      "id": "training.advanced.iris_restore.degradation.gray_noise_prob2",
+      "location": "training.config.advanced.iris_restore.degradation",
+      "key": "gray_noise_prob2",
+      "shape": "number",
+      "default": {
+        "provider": "gen_core_iris::degradation::DegradationConfig::default (HYPIR sd2_train recipe)"
+      },
+      "appliesWhen": {
+        "trainingId": "iris_3b_restore"
+      },
+      "ui": {
+        "label": "gray_noise_prob2",
+        "renderer": "number"
+      }
+    },
+    {
+      "id": "training.advanced.iris_restore.degradation.jpeg_range2",
+      "location": "training.config.advanced.iris_restore.degradation",
+      "key": "jpeg_range2",
+      "shape": "numbers",
+      "default": {
+        "provider": "gen_core_iris::degradation::DegradationConfig::default (HYPIR sd2_train recipe)"
+      },
+      "appliesWhen": {
+        "trainingId": "iris_3b_restore"
+      },
+      "ui": {
+        "label": "jpeg_range2",
+        "renderer": "list"
+      }
+    }
+  ]
+}

@@ -9,7 +9,7 @@ import { AssetThumbnail } from "../components/assetMedia.jsx";
 import { DatasetAddDialog } from "../components/DatasetAddDialog.jsx";
 import { ModelAvailabilityGate } from "../components/ModelAvailabilityGate.jsx";
 import { useAppLive, useAppStatic } from "../context/AppContext.js";
-import { DEFAULT_MAC_CAPABILITIES, macFeatureBlock } from "../modelEligibility.js";
+import { DEFAULT_CAPABILITIES, featureBlock } from "../modelEligibility.js";
 import { POSE_DETECT_MODEL_ID } from "../constants.js";
 import { downloadOffersFor, modelInstallComplete, poseDetectModelUsable } from "../modelEligibility.js";
 import { deletePose, loadPoseAssets, purgePose, savePoses, setPoseStatus, setPoseTags, stagePoseSources } from "../poseLibrary.js";
@@ -133,7 +133,7 @@ function PoseCreatePanel({ hidden, categories, onSaved, existingPoses }) {
     characters = [],
     requestedGpu,
     models = [],
-    macCapabilities = DEFAULT_MAC_CAPABILITIES,
+    macCapabilities = DEFAULT_CAPABILITIES,
     createModelDownloadJob,
     jobAction,
     setActiveView,
@@ -481,10 +481,9 @@ function PoseCreatePanel({ hidden, categories, onSaved, existingPoses }) {
 }
 
 export function PoseLibraryScreen() {
-  const { token, macCapabilities = DEFAULT_MAC_CAPABILITIES } = useAppStatic();
-  // Mac UI gating (sc-3486): photo→skeleton pose detection runs on Python onnxruntime (DWPose),
-  // with no in-process Rust path yet (sc-3487), so the Create tab is disabled on a gated Mac.
-  const macPoseDetectBlock = macFeatureBlock(macCapabilities, "poseFromPhoto");
+  const { token, macCapabilities = DEFAULT_CAPABILITIES } = useAppStatic();
+  // Photo→skeleton pose detection surface gating from served capabilities.
+  const macPoseDetectBlock = featureBlock(macCapabilities, "poseFromPhoto");
   const [activeTab, setActiveTab] = useState("poses");
   const [poses, setPoses] = useState([]);
   const [loading, setLoading] = useState(true);

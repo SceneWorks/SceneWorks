@@ -1,9 +1,12 @@
 import React, { useState } from "react";
 
 import { errorMessage } from "../../errorMessage.js";
-import { invalidProps } from "../../validation/Validation.jsx";
 import { irisRunLabel } from "../../training/irisOptions.js";
 import { IRIS_TASK_SPECS, POLICY_TEXT, irisCheckSummary, irisTaskOptionInPlay } from "../../training/irisTaskOptions.js";
+import { GeneratedOptionControl, GeneratedOptionDisclosure } from "../../optionPanels/GeneratedOptionControl.jsx";
+import { TRAINING_OPTION_REGISTRY } from "../../optionPanels/trainingSchema.js";
+import { buildOptionContext } from "../../optionPanels/predicates.js";
+import { TRAINING_CUSTOM_RENDERERS } from "./trainingOptionRenderers.jsx";
 
 // Iris-3B depth (sc-25687) / restoration (sc-25688) training options. The run-defining choices (the
 // start, the depth training size, the invalid-example policy) and the dataset check sit in the
@@ -43,64 +46,97 @@ export function IrisTaskOptions({
   const emaOff = depth ? bag.ema_enabled !== true : bag.ema_enabled === false;
   const resuming = Boolean(String(configDraft.resumeFromJobId ?? "").trim());
   const summary = check?.report ? irisCheckSummary(check.report) : null;
+  const optionContext = buildOptionContext({ target: { kernel: "iris_train" } });
+  const prefix = depth ? "training.advanced.iris" : "training.advanced.iris_restore";
+
+  const optionSpecFor = (key) =>
+    TRAINING_OPTION_REGISTRY.byId(`${prefix}.${key}`) ??
+    TRAINING_OPTION_REGISTRY.require(`training.advanced.iris.${key}`);
 
   const field = (key, labelOverride) => {
     const spec = specs[key];
     if (!irisTaskOptionInPlay(objective, key, configDraft)) return null;
     const label = labelOverride ?? spec.label;
-    const invalid = invalidProps(configValidity, `irisTask.${key}`);
+    const optionSpec = optionSpecFor(key);
+    const validationField = `irisTask.${key}`;
+
     if (spec.kind === "bool") {
       return (
-        <label className="training-checkbox-field" key={key}>
-          <input checked={bag[key] === true} onChange={(event) => setBag(key, event.target.checked)} type="checkbox" />
-          {label}
-        </label>
+        <GeneratedOptionControl
+          binding={{
+            className: "training-checkbox-field",
+            label,
+            onChange: (checked) => setBag(key, checked),
+            renderer: "checkbox",
+            validationField,
+            value: bag[key] === true,
+          }}
+          ctx={optionContext}
+          key={key}
+          spec={optionSpec}
+          validationSummary={configValidity}
+        />
       );
     }
     if (spec.kind === "betas" || spec.kind === "size") {
-      const pair = Array.isArray(bag[key]) ? bag[key] : ["", ""];
       const names = spec.kind === "size" ? ["height", "width"] : ["1", "2"];
-      return names.map((name, index) => (
-        <label key={`${key}-${name}`}>
-          {label} {name}
-          <input
-            onChange={(event) => setBag(key, index ? [pair[0], event.target.value] : [event.target.value, pair[1]])}
-            step="any"
-            type="number"
-            value={pair[index]}
-            {...invalid}
-          />
-        </label>
-      ));
+      return (
+        <GeneratedOptionControl
+          binding={{
+            entries: names.map((name) => ({ key: `${key}-${name}`, label: `${label} ${name}`, step: "any" })),
+            onChange: (next) => setBag(key, next),
+            renderer: "numberPair",
+            validationField,
+            value: Array.isArray(bag[key]) ? bag[key] : ["", ""],
+          }}
+          ctx={optionContext}
+          customRenderers={TRAINING_CUSTOM_RENDERERS}
+          key={key}
+          spec={optionSpec}
+          validationSummary={configValidity}
+        />
+      );
     }
     if (spec.kind === "choice") {
       return (
-        <label key={key}>
-          {label}
-          <select onChange={(event) => setBag(key, event.target.value)} value={bag[key] ?? ""} {...invalid}>
-            <option value="">Trainer default</option>
-            {spec.values.map((value) => (
-              <option disabled={value === "ema" && emaOff} key={value} value={value}>
-                {value}
-              </option>
-            ))}
-          </select>
-        </label>
+        <GeneratedOptionControl
+          binding={{
+            label,
+            leadingOptions: <option value="">Trainer default</option>,
+            onChange: (value) => setBag(key, value),
+            options: spec.values.map((value) => ({
+              disabled: value === "ema" && emaOff,
+              label: value,
+              value,
+            })),
+            renderer: "select",
+            validationField,
+            value: bag[key] ?? "",
+          }}
+          ctx={optionContext}
+          key={key}
+          spec={optionSpec}
+          validationSummary={configValidity}
+        />
       );
     }
     const text = spec.kind === "ints";
     return (
-      <label key={key}>
-        {label}
-        <input
-          onChange={(event) => setBag(key, event.target.value)}
-          placeholder={spec.kind === "ints" ? "e.g. 1000, 5000" : undefined}
-          step={text ? undefined : "any"}
-          type={text ? "text" : "number"}
-          value={bag[key] ?? ""}
-          {...invalid}
-        />
-      </label>
+      <GeneratedOptionControl
+        binding={{
+          label,
+          onChange: (value) => setBag(key, value),
+          placeholder: text ? "e.g. 1000, 5000" : undefined,
+          renderer: text ? "text" : "number",
+          step: text ? undefined : "any",
+          validationField,
+          value: bag[key] ?? "",
+        }}
+        ctx={optionContext}
+        key={key}
+        spec={optionSpec}
+        validationSummary={configValidity}
+      />
     );
   };
 
@@ -118,13 +154,22 @@ export function IrisTaskOptions({
       <strong>{depth ? "Iris depth training" : "Iris restoration training"}</strong>
       <div className="training-advanced-grid">
         {depth ? (
-          <label>
-            Start from
-            <select onChange={(event) => updateConfigDraft("depthInit", event.target.value)} value={configDraft.depthInit ?? "export"}>
-              <option value="export">Iris 3B Depth export (fine-tune)</option>
-              <option value="parent">Generation backbone (paper start)</option>
-            </select>
-          </label>
+          <GeneratedOptionControl
+            binding={{
+              label: "Start from",
+              onChange: (value) => updateConfigDraft("depthInit", value),
+              options: [
+                { value: "export", label: "Iris 3B Depth export (fine-tune)" },
+                { value: "parent", label: "Generation backbone (paper start)" },
+              ],
+              renderer: "select",
+              validationField: "depthInit",
+              value: configDraft.depthInit ?? "export",
+            }}
+            ctx={optionContext}
+            spec={TRAINING_OPTION_REGISTRY.require("training.advanced.depthInit")}
+            validationSummary={configValidity}
+          />
         ) : (
           field("init", "Start from")
         )}
@@ -154,8 +199,7 @@ export function IrisTaskOptions({
         </div>
       ) : null}
 
-      <details className="training-iris-options">
-        <summary>Iris {objective} options</summary>
+      <GeneratedOptionDisclosure className="training-iris-options" summary={`Iris ${objective} options`}>
         {GROUPS[objective].map(([title, keys]) => (
           <React.Fragment key={title}>
             <p className="training-field-hint"><strong>{title}</strong></p>
@@ -163,48 +207,59 @@ export function IrisTaskOptions({
           </React.Fragment>
         ))}
         {depth ? null : (
-          <label className="training-sample-prompts">
-            {specs.degradation.label}
-            <textarea
-              onChange={(event) => setBag("degradation", event.target.value)}
-              placeholder='Optional JSON for clean-image datasets, e.g. {"use_hflip": true}'
-              rows={3}
-              value={bag.degradation ?? ""}
-              {...invalidProps(configValidity, "irisTask.degradation")}
-            />
-          </label>
+          <GeneratedOptionControl
+            binding={{
+              className: "training-sample-prompts",
+              inputProps: { rows: 3 },
+              label: specs.degradation.label,
+              onChange: (value) => setBag("degradation", value),
+              placeholder: 'Optional JSON for clean-image datasets, e.g. {"use_hflip": true}',
+              renderer: "textarea",
+              validationField: "irisTask.degradation",
+              value: bag.degradation ?? "",
+            }}
+            ctx={optionContext}
+            spec={TRAINING_OPTION_REGISTRY.require("training.advanced.iris_restore.degradation")}
+            validationSummary={configValidity}
+          />
         )}
         <p className="training-field-hint"><strong>Resume / continue</strong></p>
         <div className="training-advanced-grid">
-          <label>
-            Resume a previous run
-            <select onChange={(event) => updateConfigDraft("resumeFromJobId", event.target.value)} value={configDraft.resumeFromJobId ?? ""}>
-              <option value="">Start a new run</option>
-              {previousRuns.map((job) => (
-                <option key={job.id} value={job.id}>{irisRunLabel(job)}</option>
-              ))}
-            </select>
-          </label>
+          <GeneratedOptionControl
+            binding={{
+              label: "Resume a previous run",
+              leadingOptions: <option value="">Start a new run</option>,
+              onChange: (value) => updateConfigDraft("resumeFromJobId", value),
+              options: previousRuns.map((job) => ({ value: job.id, label: irisRunLabel(job) })),
+              renderer: "select",
+              validationField: "resumeFromJobId",
+              value: configDraft.resumeFromJobId ?? "",
+            }}
+            ctx={optionContext}
+            spec={TRAINING_OPTION_REGISTRY.require("training.advanced.resumeFromJobId")}
+            validationSummary={configValidity}
+          />
           {field("resume_data_policy")}
           {field("override_lr_on_resume", "Use this form's learning rate on resume")}
           {depth ? (
-            <label>
-              Start from a previous run's weights
-              <select
-                disabled={resuming || configDraft.depthInit === "parent"}
-                onChange={(event) => updateConfigDraft("loadFromJobId", event.target.value)}
-                value={configDraft.loadFromJobId ?? ""}
-                {...invalidProps(configValidity, "loadFromJobId")}
-              >
-                <option value="">The selected start</option>
-                {previousRuns.map((job) => (
-                  <option key={job.id} value={job.id}>{irisRunLabel(job)}</option>
-                ))}
-              </select>
-            </label>
+            <GeneratedOptionControl
+              binding={{
+                disabled: resuming || configDraft.depthInit === "parent",
+                label: "Start from a previous run's weights",
+                leadingOptions: <option value="">The selected start</option>,
+                onChange: (value) => updateConfigDraft("loadFromJobId", value),
+                options: previousRuns.map((job) => ({ value: job.id, label: irisRunLabel(job) })),
+                renderer: "select",
+                validationField: "loadFromJobId",
+                value: configDraft.loadFromJobId ?? "",
+              }}
+              ctx={optionContext}
+              spec={TRAINING_OPTION_REGISTRY.require("training.advanced.loadFromJobId")}
+              validationSummary={configValidity}
+            />
           ) : null}
         </div>
-      </details>
+      </GeneratedOptionDisclosure>
     </section>
   );
 }

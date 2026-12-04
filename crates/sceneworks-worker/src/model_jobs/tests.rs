@@ -236,6 +236,59 @@ mod hardlink_tests {
             "the blob itself must be untouched"
         );
     }
+
+    /// One worker process per GPU repairs the same snapshot at the same time: the entry is never
+    /// missing, ends as a plain file, and nothing staged is left behind.
+    #[test]
+    fn concurrent_snapshot_repairs_never_lose_the_entry() {
+        for _ in 0..20 {
+            let root = tempfile::tempdir().expect("tempdir");
+            let blobs = root.path().join("blobs");
+            let snapshot = root.path().join("snapshots").join("rev");
+            std::fs::create_dir_all(&blobs).expect("blobs dir");
+            std::fs::create_dir_all(&snapshot).expect("snapshot dir");
+            let blob = blobs.join("deadbeef");
+            std::fs::write(&blob, b"weights").expect("write blob");
+            let link = snapshot.join("lora.safetensors");
+            let target: PathBuf = ["..", "..", "blobs", "deadbeef"].iter().collect();
+            #[cfg(unix)]
+            let made = std::os::unix::fs::symlink(&target, &link).is_ok();
+            #[cfg(windows)]
+            let made = std::os::windows::fs::symlink_file(&target, &link).is_ok();
+            #[cfg(not(any(unix, windows)))]
+            let made = false;
+            if !made {
+                return; // no privilege to create a symlink — nothing to convert
+            }
+            let start = std::sync::Barrier::new(5);
+            let repairing = std::sync::atomic::AtomicUsize::new(4);
+            std::thread::scope(|scope| {
+                for _ in 0..4 {
+                    scope.spawn(|| {
+                        start.wait();
+                        materialize_snapshot_hardlinks(&snapshot);
+                        repairing.fetch_sub(1, std::sync::atomic::Ordering::SeqCst);
+                    });
+                }
+                start.wait();
+                while repairing.load(std::sync::atomic::Ordering::SeqCst) > 0 {
+                    if let Err(error) = std::fs::symlink_metadata(&link) {
+                        assert_ne!(
+                            error.kind(),
+                            std::io::ErrorKind::NotFound,
+                            "the entry went missing during a repair"
+                        );
+                    }
+                }
+            });
+            assert!(std::fs::symlink_metadata(&link).unwrap().is_file());
+            assert_eq!(std::fs::read(&link).unwrap(), b"weights");
+            assert_eq!(std::fs::read(&blob).unwrap(), b"weights");
+            for directory in [&blobs, &snapshot] {
+                assert_eq!(std::fs::read_dir(directory).unwrap().count(), 1);
+            }
+        }
+    }
 }
 
 #[cfg(test)]

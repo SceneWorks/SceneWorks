@@ -17,6 +17,7 @@ import { mergeFreshJobs } from "../appHelpers.js";
 import { applySuccessfulProjectRefresh, reconcileSelectedAssetId } from "../appStateHelpers.js";
 import { assetCatalogScopeForRoute, hydrationDomainsForRoute, hydrationLedgerKey, PROJECT_HYDRATION_DOMAINS, isProjectHydrationDomain } from "../appHydration.js";
 import { refreshFailure, refreshSuccess } from "../refreshResult.js";
+import { isValidCapabilitiesPayload } from "../modelEligibility.js";
 
 // F-189: extracted from App along its existing concern boundary.
 export function useShellHydration({
@@ -139,12 +140,7 @@ export function useShellHydration({
       if (signal?.aborted || macCapabilitiesRequestRef.current !== requestId) {
         return false;
       }
-      if (
-        !value ||
-        typeof value !== "object" ||
-        Array.isArray(value) ||
-        typeof value.macGatingActive !== "boolean"
-      ) {
+      if (!isValidCapabilitiesPayload(value)) {
         throw new Error("the API returned an invalid capability response");
       }
       setMacCapabilities(value);

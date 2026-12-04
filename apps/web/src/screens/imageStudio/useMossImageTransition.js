@@ -4,6 +4,7 @@ import { useEffect } from "react";
 // Extracted from ImageStudio along its existing concern boundary.
 export function useMossImageTransition({
   model,
+  selectedModel,
   mossEditTransition,
   mossEdit,
   mossImage,
@@ -34,7 +35,7 @@ export function useMossImageTransition({
       setResolution("512x512"); setStepsOverride(30); setGuidanceOverride(4); setSchedulerShift(5);
       setWidthOverride(""); setHeightOverride("");
       setMossImageEdit(mossEditDefaults());
-    } else if (transition.ordinary && isMossImage(model)) {
+    } else if (transition.ordinary && isMossImage(selectedModel ?? model)) {
       const ordinary = transition.ordinary;
       setMossImage(ordinary.mossImage); setResolution(ordinary.resolution);
       setStepsOverride(ordinary.stepsOverride); setGuidanceOverride(ordinary.guidanceOverride);

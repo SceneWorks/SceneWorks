@@ -14,7 +14,11 @@ import { isDesktop, isPageFullscreen, setViewerFullscreen } from "../runtime.js"
 import { usePreviewArrowNavigation } from "../hooks/usePreviewArrowNavigation.js";
 import { usePreviewImageVariant } from "../hooks/usePreviewImageVariant.js";
 import { useImageAiAnalysis } from "../hooks/useImageAiAnalysis.js";
-import { ImageAiAnalysisDialog } from "./ImageAiAnalysisDialog.jsx";
+
+// Modal-only dialog; keep out of eager studio route chunks.
+const ImageAiAnalysisDialog = React.lazy(() =>
+  import("./ImageAiAnalysisDialog.jsx").then((mod) => ({ default: mod.ImageAiAnalysisDialog })),
+);
 import {
   AssetMedia,
   AssetThumbnail,
@@ -1628,7 +1632,11 @@ function FullscreenPreviewComponent({
           </div>
         </footer>
     </Modal>
-    {analysisDialog ? <ImageAiAnalysisDialog {...analysisDialog} /> : null}
+    {analysisDialog ? (
+      <React.Suspense fallback={null}>
+        <ImageAiAnalysisDialog {...analysisDialog} />
+      </React.Suspense>
+    ) : null}
     </>
   );
 }

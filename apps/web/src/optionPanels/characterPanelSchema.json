@@ -1,0 +1,131 @@
+{
+  "schemaVersion": 1,
+  "customRenderers": [
+    "phaseEditor",
+    "poseEditor",
+    "layoutEditor",
+    "structuredPrompt",
+    "h3Veda",
+    "mossImage",
+    "mossImageEdit",
+    "mossImageAdvanced",
+    "mossOrdinary",
+    "mossTensor",
+    "promptBatch",
+    "sampleIndex",
+    "numberPair",
+    "yue2Lab",
+    "ideogramCaption",
+    "characterBuilder",
+    "appearanceMenu",
+    "aspectResolution",
+    "h3ImageSampler",
+    "irisRestore",
+    "lossyAttention",
+    "lowResStart",
+    "nag",
+    "pag"
+  ],
+  "character": [
+    {
+      "id": "characterTest.prompt",
+      "shape": "text",
+      "default": "required",
+      "appliesWhen": {
+        "modality": "image"
+      },
+      "ui": {
+        "label": "Prompt",
+        "renderer": "textarea"
+      }
+    },
+    {
+      "id": "characterTest.model",
+      "shape": "text",
+      "default": {
+        "literal": "\"z_image_turbo\""
+      },
+      "appliesWhen": {
+        "modality": "image"
+      },
+      "ui": {
+        "label": "Model",
+        "renderer": "select"
+      }
+    },
+    {
+      "id": "characterTest.count",
+      "shape": "integer",
+      "default": {
+        "literal": "4"
+      },
+      "appliesWhen": {
+        "modality": "image"
+      },
+      "ui": {
+        "label": "Count",
+        "renderer": "number",
+        "min": "1",
+        "max": "8"
+      }
+    },
+    {
+      "id": "characterTest.width",
+      "shape": "integer",
+      "default": {
+        "literal": "1024"
+      },
+      "appliesWhen": {
+        "modality": "image"
+      },
+      "ui": {
+        "label": "Width",
+        "renderer": "number",
+        "min": "256",
+        "max": "4096"
+      }
+    },
+    {
+      "id": "characterTest.height",
+      "shape": "integer",
+      "default": {
+        "literal": "1024"
+      },
+      "appliesWhen": {
+        "modality": "image"
+      },
+      "ui": {
+        "label": "Height",
+        "renderer": "number",
+        "min": "256",
+        "max": "4096"
+      }
+    },
+    {
+      "id": "characterTest.requestedGpu",
+      "shape": "text",
+      "default": {
+        "literal": "\"auto\""
+      },
+      "appliesWhen": {
+        "modality": "image"
+      },
+      "intent": "machineBudget",
+      "ui": {
+        "label": "GPU",
+        "renderer": "text"
+      }
+    },
+    {
+      "id": "characterTest.lookId",
+      "shape": "text",
+      "appliesWhen": {
+        "modality": "image"
+      },
+      "ui": {
+        "label": "Look",
+        "renderer": "select"
+      }
+    }
+  ]
+}

@@ -10,6 +10,8 @@ import {
   summarizeRestorePlans,
   trainedTaskModels,
 } from "../irisRestore.js";
+import { GeneratedOptionControl } from "../optionPanels/GeneratedOptionControl.jsx";
+import { IMAGE_OPTION_REGISTRY } from "../optionPanels/imageSchema.js";
 
 // The trained Iris model picker (sc-25687 depth / sc-25688 restoration): shown only when a Training
 // Studio run of `task` is installed (or a reopened setting names one). "" = the release export.
@@ -157,29 +159,30 @@ export function IrisRestoreControls({ value, onChange, planBody = null, token = 
           value={scaleText}
         />
       </div>
-      <div className="iris-restore-row" role="radiogroup" aria-label="Iris input sizing">
-        {IRIS_INPUT_SIZINGS.map((option) => (
-          <label className="checkline" key={option.key} title={option.hint}>
-            <input
-              checked={(value?.inputSizing ?? "budgeted") === option.key}
-              disabled={disabled}
-              name={`${idPrefix}-input-sizing`}
-              onChange={() => update({ inputSizing: option.key })}
-              type="radio"
-            />
-            {option.label}
-          </label>
-        ))}
-      </div>
-      <label className="checkline">
-        <input
-          checked={value?.colorFix !== false}
-          disabled={disabled}
-          onChange={(event) => update({ colorFix: event.target.checked })}
-          type="checkbox"
-        />
-        Colour correction
-      </label>
+      <GeneratedOptionControl
+        binding={{
+          ariaLabel: "Iris input sizing",
+          className: "iris-restore-row",
+          disabled,
+          name: `${idPrefix}-input-sizing`,
+          value: value?.inputSizing ?? "budgeted",
+          onChange: (inputSizing) => update({ inputSizing }),
+          options: IRIS_INPUT_SIZINGS.map((option) => ({
+            value: option.key,
+            label: option.label,
+            tooltip: option.hint,
+          })),
+        }}
+        spec={IMAGE_OPTION_REGISTRY.require("image.upscale.inputSizing")}
+      />
+      <GeneratedOptionControl
+        binding={{
+          disabled,
+          value: value?.colorFix !== false,
+          onChange: (colorFix) => update({ colorFix }),
+        }}
+        spec={IMAGE_OPTION_REGISTRY.require("image.upscale.colorFix")}
+      />
       <div className="iris-restore-preview" aria-live="polite" data-state={preview.state}>
         {preview.state === "loading" && preview.lines.length === 0 ? <span>Planning…</span> : null}
         {preview.lines.map((line, index) => (

@@ -18,6 +18,7 @@ import {
   licenseAcknowledgmentBlocked,
 } from "../licenseAcknowledgment.js";
 import { modelLoraFamilies } from "../presetUtils.js";
+import { servedBackend } from "../modelEligibility.js";
 import {
   endpointEstimate,
   installedTiers,
@@ -73,7 +74,7 @@ export function SimpleModelManager() {
   const captureConsentOwner = useConsentRequestOwner(token, models, loras, tab);
   // Which lane's memory evidence the rows quote. Same derivation as ImageStudio / SimpleImageStudio —
   // the memory numbers are per-backend and must not be crossed (see `needsLabel`).
-  const backend = macCapabilities?.macGatingActive ? "mlx" : "candle";
+  const backend = servedBackend(macCapabilities);
   const hostMemoryGb = hostMemoryGbForBackend(hostMemory, backend);
   const tierOptions = useMemo(() => ({ backend, hostMemoryGb }), [backend, hostMemoryGb]);
 

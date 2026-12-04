@@ -230,11 +230,11 @@ export function buildSimpleImageRequest({
   const height =
     Number.isFinite(heightOverride) && heightOverride > 0 ? heightOverride : size.height;
   const editing = mode === "edit_image";
-  const mossEdit = isMossEdit(model, mode);
+  const mossEdit = isMossEdit(selectedModel ?? model, mode);
   // Only claim img2img on the text path AND on a model that advertises it — the flag is
   // what makes buildImageJobAdvanced emit `advanced.strength`, so claiming it for a model
   // without the capability would send a knob the engine has no use for.
-  const armedReferenceId = simpleSentArmedReferenceId({ mode, model, supportsImg2img, referenceAssetId });
+  const armedReferenceId = simpleSentArmedReferenceId({ mode, model, selectedModel, supportsImg2img, referenceAssetId });
   const img2imgActive = !editing && armedReferenceId != null;
   // Krea-style managed image-edit LoRA (epic 10871, sc-11069). Krea 2's edit lane REJECTS a run
   // without an `image_edit`-role LoRA — "without it the source-image conditioning is inert" — so
@@ -395,12 +395,13 @@ export function simpleRewriteReferenceIds({
   referenceAssetId = null,
   mode = "text_to_image",
   model = "",
+  selectedModel = null,
   supportsImg2img = false,
 }) {
   if (supportsOrderedReferences && mode === "edit_image" && orderedReferenceIds.length) {
     return [...orderedReferenceIds];
   }
-  const armed = simpleSentArmedReferenceId({ mode, model, supportsImg2img, referenceAssetId });
+  const armed = simpleSentArmedReferenceId({ mode, model, selectedModel, supportsImg2img, referenceAssetId });
   return armed ? [armed] : [];
 }
 
@@ -408,9 +409,9 @@ export function simpleRewriteReferenceIds({
 // (except a MOSS edit, which sends its references as the ordered list), and on the text tab only
 // for a model that advertises img2img. Shared by the request builder and the rewriter's reference
 // list so the two cannot disagree about which picture the render conditions on.
-export function simpleSentArmedReferenceId({ mode, model, supportsImg2img = false, referenceAssetId = null }) {
+export function simpleSentArmedReferenceId({ mode, model, selectedModel = null, supportsImg2img = false, referenceAssetId = null }) {
   if (!referenceAssetId) return null;
-  if (mode === "edit_image") return isMossEdit(model, mode) ? null : referenceAssetId;
+  if (mode === "edit_image") return isMossEdit(selectedModel ?? model, mode) ? null : referenceAssetId;
   return supportsImg2img ? referenceAssetId : null;
 }
 

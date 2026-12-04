@@ -15,6 +15,7 @@
 import { issue } from "../validation/issues.js";
 import { asText, numberFromDraft, numericDraft } from "./drafts.js";
 import { terminalStatuses } from "../jobTypes.js";
+import { activeGatingBackend } from "../modelEligibility.js";
 import {
   IRIS_CURRICULA_SPECS,
   curriculaInPlay,
@@ -321,12 +322,10 @@ export function irisValidation(configDraft = {}) {
 
 // ---- Memory floors ------------------------------------------------------------------------
 
-// The capability switches name the active training lane: a gated Mac runs MLX, an off-Mac host
-// runs Candle. Neither set (capabilities not loaded, or a Mac in observe mode) is unknown.
+// The served capability switches name the active training lane ("mlx" | "candle"), or null when
+// capabilities have not loaded or gating is inert.
 export function trainingLaneFromCapabilities(caps) {
-  if (caps?.macGatingActive) return "mlx";
-  if (caps?.candleGatingActive) return "candle";
-  return null;
+  return activeGatingBackend(caps);
 }
 
 // The floor row(s) this run reads, `[{ lane, gib, provenance }]`, from the target's published
