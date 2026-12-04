@@ -148,6 +148,48 @@ pub(super) fn receipt_files_present(
             .unwrap_or(false)
 }
 
+/// Files a completed receipt records for the manifest-pinned snapshot that are no longer in it.
+///
+/// Several catalog cards can share one repository and revision, so a card's snapshot directory can
+/// exist because ANOTHER card filled it: after the model library was rebuilt, the SDXL tokenizer
+/// download recreated the CLIP embedder's snapshot with one of its twelve files. The payload check
+/// for a whole-repo download accepts that, but job admission verifies every receipted file and
+/// refuses. Judging the install by the same receipt keeps the card from reading installed, with no
+/// repair offered, over a model no job can use.
+///
+/// Empty when there is nothing to contradict: no pinned revision, no receipt for it, or no snapshot.
+fn receipted_files_missing_from_pin(
+    cache_path: Option<&FsPath>,
+    download: Option<&Value>,
+    files: &[String],
+    receipts: &[ReceiptFileSet],
+) -> Vec<String> {
+    let Some(revision) = download
+        .and_then(|download| download.get("revision"))
+        .and_then(Value::as_str)
+        .map(str::trim)
+        .filter(|revision| !revision.is_empty())
+    else {
+        return Vec::new();
+    };
+    let Some(snapshot) = cache_path
+        .map(|root| root.join("snapshots").join(revision))
+        .filter(|snapshot| snapshot.is_dir())
+    else {
+        return Vec::new();
+    };
+    receipts
+        .iter()
+        .filter(|receipt| receipt.revision.as_deref() == Some(revision))
+        .flat_map(|receipt| &receipt.files)
+        .filter(|file| allow_pattern_matches(file, files))
+        .filter(|file| !path_is_readable_file(&snapshot.join(file)))
+        .cloned()
+        .collect::<std::collections::BTreeSet<_>>()
+        .into_iter()
+        .collect()
+}
+
 // Catalog entries can share a Hugging Face repo. The catalog sweep probes entries concurrently,
 // so serialize only the final receipt recheck/write (not the expensive snapshot walk) to prevent
 // two first-seen entries from truncating the same backfill file at once.
@@ -682,7 +724,7 @@ pub(super) fn install_state_for(
         // perfectly good install. Single-variant models keep the default-tier contract below.
         let mut tier_dependencies_missing = false;
         let mut loop_snapshot_path = None;
-        let (cache_installed, cache_incomplete, mut missing_required_files) =
+        let (mut cache_installed, mut cache_incomplete, mut missing_required_files) =
             if model_has_variant_matrix(model) {
                 let variants = model_variant_states(model, data_dir);
                 tier_dependencies_missing =
@@ -772,6 +814,26 @@ pub(super) fn install_state_for(
             &download_context.repo,
             model.get("id").and_then(Value::as_str),
         );
+        // Matrix models judge each tier on its own, and the special-cased models above already
+        // resolve their exact pinned closure.
+        if cache_installed
+            && !model_has_variant_matrix(model)
+            && !is_flux3_runtime_model(model_id)
+            && model_id != sceneworks_core::image_ai_analysis::MODEL_ID
+            && model_id != sceneworks_core::loop_utility::MODEL_ID
+        {
+            let missing = receipted_files_missing_from_pin(
+                cache_path.as_deref(),
+                selected_download.as_ref(),
+                &download_context.files,
+                &receipt_file_sets,
+            );
+            if !missing.is_empty() {
+                cache_installed = false;
+                cache_incomplete = true;
+                missing_required_files = missing;
+            }
+        }
         let managed_installed = if is_flux3_runtime_model(model_id)
             || model_id == sceneworks_core::image_ai_analysis::MODEL_ID
         {

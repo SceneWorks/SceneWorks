@@ -1379,6 +1379,65 @@ fn catalog_distinguishes_usable_stale_from_torn_and_points_at_cache() {
     assert!(!torn.update_available);
 }
 
+/// The CLIP embedder after its model library was rebuilt: the SDXL tokenizer download shares the
+/// repository and revision, so it recreated the snapshot with a fraction of what CLIP's receipt
+/// records. Job admission refuses that install, so the catalog must offer the repair.
+#[test]
+fn whole_repo_install_missing_receipted_files_is_repairable_not_installed() {
+    let _env = isolate_hf_cache();
+    let temp = tempfile::tempdir().unwrap();
+    let data_dir = temp.path();
+    let repo = "openai/clip-vit-large-patch14";
+    let revision = "32bd64288804d66eefd0ccbe215aa642df71cc41";
+    let snapshot = huggingface_repo_cache_path(data_dir, repo)
+        .unwrap()
+        .join("snapshots")
+        .join(revision);
+    std::fs::create_dir_all(&snapshot).unwrap();
+    for file in ["model.safetensors", "tokenizer.json"] {
+        std::fs::write(snapshot.join(file), b"bytes").unwrap();
+    }
+    let managed = data_dir.join("models").join(safe_download_dir(repo));
+    std::fs::create_dir_all(&managed).unwrap();
+    let tokenizer_only = json!({"schemaVersion":2, "repo":repo, "modelId":"sdxl",
+        "variant":"default", "manifestFiles":["tokenizer.json"],
+        "resolvedFiles":["tokenizer.json"], "snapshotRevision":revision});
+    let mut receipt = tokenizer_only.clone();
+    receipt["receipts"] = json!([
+        {"schemaVersion":2, "repo":repo, "modelId":"clip_vit_l14", "variant":"default",
+         "manifestFiles":[], "backfilled":true, "snapshotRevision":revision,
+         "resolvedFiles":["config.json", "model.safetensors", "preprocessor_config.json",
+                          "tokenizer.json"]},
+        tokenizer_only,
+    ]);
+    std::fs::write(
+        managed.join(".sceneworks-download-complete.json"),
+        serde_json::to_vec(&receipt).unwrap(),
+    )
+    .unwrap();
+    let model = json!({"id":"clip_vit_l14", "downloads":[{
+        "provider":"huggingface", "repo":repo, "revision":revision, "files":[]
+    }]});
+    let state = || install_state_for(model_download_context(&model).unwrap(), &model, data_dir);
+
+    let torn = state();
+    assert!(!torn.installed);
+    assert!(torn.cache_incomplete, "the card must offer a repair");
+    assert_eq!(
+        torn.missing_required_files,
+        ["config.json", "preprocessor_config.json"]
+    );
+
+    // The repair download restores the recorded files.
+    for file in ["config.json", "preprocessor_config.json"] {
+        std::fs::write(snapshot.join(file), b"bytes").unwrap();
+    }
+    let repaired = state();
+    assert!(repaired.installed);
+    assert!(!repaired.cache_incomplete);
+    assert!(repaired.missing_required_files.is_empty());
+}
+
 #[test]
 fn breaking_and_corequisite_softness_matrix() {
     let _env = isolate_hf_cache(); // seed/resolve under the tempdir, never a dev's real HF cache (sc-13835)
