@@ -647,6 +647,10 @@ until you remove reference images or RefMods; the message names the RefMod that 
 fit. A RefMod at strength **0** takes no slots, and a request whose RefMods are all at 0
 is the same as text to image.
 
+**When likeness matters, use an encode RefMod.** In our tests with synthetic characters, an
+encode RefMod kept the likeness as well as the reference image itself. Refined kept less,
+and pooled little more than no reference at all. We have not measured human faces.
+
 RefMods need no reference image. The output size is always the one you set, never the
 RefMod's. RefMods combine with reference images and with MiniMax-H3-Image LoRAs.
 
