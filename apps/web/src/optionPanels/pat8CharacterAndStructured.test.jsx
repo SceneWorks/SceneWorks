@@ -66,7 +66,7 @@ import {
   PAT8_CHARACTER_STRUCTURED_BASE_COMMIT,
 } from "../testUtils/pat8/captureCharacterStructured.jsx";
 import { ENUMERATED_CUSTOM_RENDERERS, isEnumeratedCustomRenderer } from "./customRenderers.js";
-import { GeneratedOptionDisclosure } from "./GeneratedOptionControl.jsx";
+import { GeneratedOptionControl, GeneratedOptionDisclosure } from "./GeneratedOptionControl.jsx";
 import {
   createCharacterBuilderRenderer,
   createIrisRestoreRenderer,
@@ -136,10 +136,34 @@ describe("PAT-8 pre-SW-7042 baseline preservation for Character Studio and struc
       }
     }
 
+    expect(capturedCharacter["character:flux2_dev:linux"]?.controlScaleStructure).toEqual({
+      tagName: "div",
+      hasWeightRow: true,
+      rowLabelTag: "span",
+      rowLabelText: "Pose lock strength",
+      valueText: "0.75",
+      hintText:
+        "How strongly the ControlNet locks the pose. Lower values allow more variation; higher values follow the pose more closely.",
+      hintInsideLabel: false,
+      inputAriaLabel: "Pose lock strength",
+    });
+    expect(capturedCharacter["character:flux2_dev:linux"]?.posesPayload?.advanced?.controlScale).toBe(0.75);
+    expect(capturedCharacter["character:flux2_dev:linux"]?.posesMutatedControlScale).toEqual({
+      valueText: "1.15",
+      submittedValue: 1.15,
+    });
+
     const capturedStructured = await captureStructuredEditors();
     expect(capturedStructured.mossImageEdit.collapsedByDefault).toBe(true);
     expect(capturedStructured.controlPanel.collapsedByDefault).toBe(true);
     expect(capturedStructured.presetAdvanced.managerDisclosure.collapsedByDefault).toBe(true);
+    expect(capturedStructured.presetAdvanced.managerDisclosure.expandedAfterClick).toBe(true);
+    expect(capturedStructured.presetAdvanced.managerDisclosure.expandedFieldLabels).toEqual(
+      expect.arrayContaining(["Negative prompt", "Steps", "Sort order", "Derived modes"]),
+    );
+    expect(
+      capturedStructured.presetAdvanced.initialControls.find((c) => c.label === "Derived modes")?.value,
+    ).toBe("Text, Character");
     expect(capturedStructured.sampleIndex.notes.some((n) => n.includes("original output ordinal is 3"))).toBe(true);
 
     if (UPDATE) {
@@ -216,6 +240,230 @@ describe("PAT-8 pre-SW-7042 baseline preservation for Character Studio and struc
     expect(PRESET_OPTION_REGISTRY.byId("preset.order")?.ui?.label).toBe("Sort order");
     expect(IMAGE_OPTION_REGISTRY.byId("advanced.flux3_layout")?.ui?.renderer).toBe("layoutEditor");
     expect(IMAGE_OPTION_REGISTRY.byId("advanced.structuredPrompt")?.ui?.renderer).toBe("ideogramCaption");
+  });
+
+  it("renders every structuredRenderers.jsx factory through GeneratedOptionControl with prop forwarding and callbacks", async () => {
+    const received = {};
+    const callbacks = {
+      layout: vi.fn(),
+      structuredPrompt: vi.fn(),
+      ideogramCaption: vi.fn(),
+      promptBatch: vi.fn(),
+      phase: vi.fn(),
+      poseToggle: vi.fn(),
+      mossEdit: vi.fn(),
+      mossTensor: vi.fn(),
+      numberPair: vi.fn(),
+      irisRestore: vi.fn(),
+      characterBuilder: vi.fn(),
+    };
+
+    const FakeInfoTip = ({ label, children }) => (
+      <span className="fake-infotip" data-label={label}>
+        {children}
+      </span>
+    );
+    const makeSpyEditor = (name, triggerProp, payload) =>
+      function SpyEditor(props) {
+        received[name] = props;
+        return (
+          <button
+            data-testid={`spy-${name}`}
+            onClick={() => props[triggerProp]?.(payload)}
+            type="button"
+          >
+            {name}
+          </button>
+        );
+      };
+
+    const customRenderers = createStructuredRendererRegistry({
+      layoutEditor: createLayoutEditorRenderer(makeSpyEditor("layoutEditor", "onChange", { regions: 2 })),
+      structuredPrompt: createStructuredPromptRenderer(
+        makeSpyEditor("structuredPrompt", "onChange", { caption: "studio" }),
+      ),
+      ideogramCaption: createStructuredPromptRenderer(
+        makeSpyEditor("ideogramCaption", "onChange", { caption: "editorial" }),
+      ),
+      promptBatch: createPromptBatchRenderer(makeSpyEditor("promptBatch", "onSubmit", ["prompt-1"])),
+      phaseEditor: createPhaseEditorRenderer(
+        makeSpyEditor("phaseEditor", "onChange", [{ steps: 10 }]),
+        FakeInfoTip,
+      ),
+      poseEditor: createPoseEditorRenderer(makeSpyEditor("poseEditor", "onToggle", "standing_01")),
+      mossImageEdit: createMossImageEditRenderer(
+        makeSpyEditor("mossImageEdit", "onChange", { detail: 0.8 }),
+      ),
+      mossTensor: createMossTensorRenderer(
+        makeSpyEditor("mossTensor", "onChange", { output: "both" }),
+      ),
+      sampleIndex: createSampleIndexRenderer(),
+      numberPair: createNumberPairRenderer(FakeInfoTip),
+      irisRestore: createIrisRestoreRenderer(
+        makeSpyEditor("irisRestore", "onChange", { enabled: true }),
+      ),
+      characterBuilder: createCharacterBuilderRenderer(
+        makeSpyEditor("characterBuilder", "onSubmit", { name: "Hero" }),
+      ),
+    });
+
+    const container = document.createElement("div");
+    document.body.appendChild(container);
+    const root = createRoot(container);
+    try {
+      await act(async () => {
+        root.render(
+          <div>
+            <GeneratedOptionControl
+              binding={{ className: "layout-wrap", disabled: true, value: { regions: 1 }, onChange: callbacks.layout }}
+              customRenderers={customRenderers}
+              spec={{ id: "test.layout", key: "layout", ui: { label: "Layout", renderer: "layoutEditor" } }}
+            />
+            <GeneratedOptionControl
+              binding={{
+                className: "structured-wrap",
+                builderProps: { caption: "initial", onChange: callbacks.structuredPrompt },
+              }}
+              customRenderers={customRenderers}
+              spec={{ id: "test.sp", key: "sp", ui: { label: "Structured", renderer: "structuredPrompt" } }}
+            />
+            <GeneratedOptionControl
+              binding={{
+                className: "ideogram-wrap",
+                builderProps: { caption: "draft", onChange: callbacks.ideogramCaption },
+              }}
+              customRenderers={customRenderers}
+              spec={{ id: "test.ideo", key: "ideo", ui: { label: "Caption", renderer: "ideogramCaption" } }}
+            />
+            <GeneratedOptionControl
+              binding={{ batchProps: { prompts: ["a"], onSubmit: callbacks.promptBatch } }}
+              customRenderers={customRenderers}
+              spec={{ id: "test.batch", key: "batch", ui: { label: "Batch", renderer: "promptBatch" } }}
+            />
+            <GeneratedOptionControl
+              binding={{ phases: [{ steps: 6 }], onChange: callbacks.phase }}
+              customRenderers={customRenderers}
+              spec={{ id: "test.phases", key: "phases", ui: { label: "Multi-phase", renderer: "phaseEditor" } }}
+            />
+            <GeneratedOptionControl
+              binding={{ value: ["seated_01"], onToggle: callbacks.poseToggle }}
+              customRenderers={customRenderers}
+              spec={{ id: "test.poses", key: "poses", ui: { label: "Poses", renderer: "poseEditor" } }}
+            />
+            <GeneratedOptionControl
+              binding={{
+                className: "moss-wrap",
+                mossAdvanced: { mode: "edit" },
+                value: { steps: 12 },
+                onChange: callbacks.mossEdit,
+              }}
+              customRenderers={customRenderers}
+              spec={{ id: "test.mossEdit", key: "mossEdit", ui: { label: "MOSS Edit", renderer: "mossImageEdit" } }}
+            />
+            <GeneratedOptionControl
+              binding={{ value: { output: "images" }, onChange: callbacks.mossTensor }}
+              customRenderers={customRenderers}
+              spec={{ id: "test.mossTensor", key: "mossTensor", ui: { label: "MOSS Tensor", renderer: "mossTensor" } }}
+            />
+            <GeneratedOptionControl
+              binding={{ className: "custom-sample-note", batchCount: 4, value: 2 }}
+              customRenderers={customRenderers}
+              spec={{ id: "test.sampleIndex", key: "sampleIndex", ui: { label: "Sample", renderer: "sampleIndex" } }}
+            />
+            <GeneratedOptionControl
+              binding={{
+                value: "0.1, 0.9",
+                placeholder: "0, 1",
+                error: "Must be ordered",
+                onChange: callbacks.numberPair,
+              }}
+              customRenderers={customRenderers}
+              spec={{ id: "test.numberPair", key: "numberPair", ui: { label: "Guidance range", renderer: "numberPair" } }}
+            />
+            <GeneratedOptionControl
+              binding={{ wrapperClassName: "custom-iris-wrap", idPrefix: "test-iris", disabled: false, onChange: callbacks.irisRestore }}
+              customRenderers={customRenderers}
+              spec={{ id: "test.iris", key: "iris", ui: { label: "Iris", renderer: "irisRestore" } }}
+            />
+            <GeneratedOptionControl
+              binding={{ builderProps: { initialName: "Maya", onSubmit: callbacks.characterBuilder } }}
+              customRenderers={customRenderers}
+              spec={{ id: "test.builder", key: "builder", ui: { label: "Builder", renderer: "characterBuilder" } }}
+            />
+          </div>,
+        );
+      });
+
+      // Verify prop forwarding and wrappers
+      expect(container.querySelector(".layout-wrap [data-testid='spy-layoutEditor']")).toBeTruthy();
+      expect(received.layoutEditor.disabled).toBe(true);
+      expect(received.layoutEditor.value).toEqual({ regions: 1 });
+
+      expect(container.querySelector(".structured-wrap [data-testid='spy-structuredPrompt']")).toBeTruthy();
+      expect(received.structuredPrompt.caption).toBe("initial");
+
+      expect(container.querySelector(".ideogram-wrap [data-testid='spy-ideogramCaption']")).toBeTruthy();
+      expect(received.ideogramCaption.caption).toBe("draft");
+
+      expect(received.promptBatch.prompts).toEqual(["a"]);
+
+      expect(container.querySelector(".multiphase-section.span-full .badge")?.textContent).toBe("Experimental");
+      expect(container.querySelector('.multiphase-section .fake-infotip[data-label="About Multi-phase"]')).toBeTruthy();
+      expect(received.phaseEditor.phases).toEqual([{ steps: 6 }]);
+
+      expect(received.poseEditor.selectedIds).toEqual(["seated_01"]);
+
+      expect(container.querySelector(".moss-wrap [data-testid='spy-mossImageEdit']")).toBeTruthy();
+      expect(received.mossImageEdit.advanced).toEqual({ mode: "edit" });
+      expect(received.mossImageEdit.options).toEqual({ steps: 12 });
+
+      expect(received.mossTensor.value).toEqual({ output: "images" });
+
+      const sampleNote = container.querySelector("p.custom-sample-note");
+      expect(sampleNote?.textContent).toContain("count (4)");
+      expect(sampleNote?.textContent).toContain("original output ordinal is 3.");
+
+      expect(container.querySelector(".custom-iris-wrap [data-testid='spy-irisRestore']")).toBeTruthy();
+      expect(received.irisRestore.idPrefix).toBe("test-iris");
+
+      expect(received.characterBuilder.initialName).toBe("Maya");
+
+      // Trigger callbacks for every spy-backed factory
+      for (const name of [
+        "layoutEditor",
+        "structuredPrompt",
+        "ideogramCaption",
+        "promptBatch",
+        "phaseEditor",
+        "poseEditor",
+        "mossImageEdit",
+        "mossTensor",
+        "irisRestore",
+        "characterBuilder",
+      ]) {
+        await click(container.querySelector(`[data-testid="spy-${name}"]`));
+      }
+      expect(callbacks.layout).toHaveBeenCalledWith({ regions: 2 });
+      expect(callbacks.structuredPrompt).toHaveBeenCalledWith({ caption: "studio" });
+      expect(callbacks.ideogramCaption).toHaveBeenCalledWith({ caption: "editorial" });
+      expect(callbacks.promptBatch).toHaveBeenCalledWith(["prompt-1"]);
+      expect(callbacks.phase).toHaveBeenCalledWith([{ steps: 10 }]);
+      expect(callbacks.poseToggle).toHaveBeenCalledWith("standing_01");
+      expect(callbacks.mossEdit).toHaveBeenCalledWith({ detail: 0.8 });
+      expect(callbacks.mossTensor).toHaveBeenCalledWith({ output: "both" });
+      expect(callbacks.irisRestore).toHaveBeenCalledWith({ enabled: true });
+      expect(callbacks.characterBuilder).toHaveBeenCalledWith({ name: "Hero" });
+
+      // Trigger numberPair input change & verify error alert rendering
+      const numberPairInput = container.querySelector('input[placeholder="0, 1"]');
+      expect(numberPairInput?.value).toBe("0.1, 0.9");
+      expect(container.querySelector('[role="alert"]')?.textContent).toBe("Must be ordered");
+      await change(numberPairInput, "0.2, 0.8");
+      expect(callbacks.numberPair).toHaveBeenCalledWith("0.2, 0.8");
+    } finally {
+      await act(async () => root.unmount());
+      container.remove();
+    }
   });
 
   it("preserves Character Studio keyboard navigation, reference upload/import, and accessible names", async () => {

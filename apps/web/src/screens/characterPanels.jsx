@@ -1411,7 +1411,10 @@ function usePoseController({ activeModel, loraSelection, createLoraDownloadJob }
       skipPredicate: true,
       binding: {
         renderer: "range",
+        layout: "field",
         className: "control-scale-field",
+        rowClassName: "lora-weight-row",
+        valueClassName: "lora-weight-value",
         labelNode: <span>Pose lock strength</span>,
         ariaLabel: "Pose lock strength",
         min: scaleConfig?.min ?? 0.5,

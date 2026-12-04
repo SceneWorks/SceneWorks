@@ -258,7 +258,7 @@ export function GeneratedOptionControl({
         <label
           className={binding.optionClassName ?? "checkline"}
           key={String(optValue)}
-          title={typeof option === "object" ? option.tooltip : undefined}
+          title={typeof option === "object" && option !== null ? option.tooltip : undefined}
         >
           {input}
           {optLabel}
@@ -353,9 +353,10 @@ export function GeneratedOptionControl({
     const min = resolvedBound(binding.min, spec.ui?.min);
     const max = resolvedBound(binding.max, spec.ui?.max);
     const step = resolvedBound(binding.step, spec.ui?.step);
+    const ariaLabel = binding.ariaLabel ?? (binding.layout === "field" && !binding.id ? label : undefined);
     const input = (
       <input
-        aria-label={binding.ariaLabel}
+        aria-label={ariaLabel}
         className={binding.inputClassName}
         disabled={disabled}
         id={binding.id}
@@ -373,15 +374,49 @@ export function GeneratedOptionControl({
         {...binding.inputProps}
       />
     );
+    const valueNode =
+      binding.valueDisplay !== undefined ? (
+        <span className={binding.valueClassName}>{binding.valueDisplay}</span>
+      ) : null;
+
+    if (binding.layout === "field") {
+      const labelEl = binding.id ? (
+        <label htmlFor={binding.id}>{binding.labelNode ?? label}</label>
+      ) : (
+        binding.labelNode ?? <span>{label}</span>
+      );
+      return (
+        <>
+          <div className={binding.className ?? "su-field"} title={tooltip}>
+            {binding.rowClassName ? (
+              <div className={binding.rowClassName}>
+                {labelEl}
+                {input}
+                {valueNode}
+              </div>
+            ) : (
+              <>
+                {labelEl}
+                {input}
+                {valueNode}
+              </>
+            )}
+            {binding.hint ?? null}
+            {binding.error ? <span className="field-hint" role="alert">{binding.error}</span> : null}
+          </div>
+          {binding.after ?? null}
+        </>
+      );
+    }
+
     return (
       <>
         <label className={binding.className} title={tooltip}>
           {binding.labelNode ?? label}
           {input}
-          {binding.valueDisplay !== undefined ? (
-            <span>{binding.valueDisplay}</span>
-          ) : null}
+          {valueNode}
           {binding.hint ?? null}
+          {binding.error ? <span className="field-hint" role="alert">{binding.error}</span> : null}
         </label>
         {binding.after ?? null}
       </>

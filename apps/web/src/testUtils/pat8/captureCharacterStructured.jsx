@@ -42,6 +42,13 @@ export const CHARACTER_STUDIO_SURFACES = [
     model: "flux2_klein_9b",
     extraModels: ["qwen_image_edit_2511_lightning", "z_image_turbo"],
   },
+  {
+    id: "character:flux2_dev:linux",
+    platform: "linux",
+    studio: "character",
+    model: "flux2_dev",
+    extraModels: ["qwen_image_edit_2511_lightning", "z_image_turbo", "pid_flux2"],
+  },
 ];
 
 const clean = (value) => String(value ?? "").replace(/\s+/g, " ").trim();
@@ -222,12 +229,37 @@ export async function captureCharacterSurface(surface, catalog = currentCandidat
     }
     await click(posesToggle);
     const posesExpandedControls = fieldControls(posesPanel);
+    const controlScaleField = posesPanel.querySelector(".control-scale-field");
+    const controlScaleStructure = controlScaleField
+      ? {
+          tagName: controlScaleField.tagName.toLowerCase(),
+          hasWeightRow: Boolean(controlScaleField.querySelector(".lora-weight-row")),
+          rowLabelTag:
+            controlScaleField.querySelector(".lora-weight-row > :first-child")?.tagName?.toLowerCase() ?? null,
+          rowLabelText: clean(controlScaleField.querySelector(".lora-weight-row > :first-child")?.textContent),
+          valueText: clean(controlScaleField.querySelector(".lora-weight-value")?.textContent),
+          hintText: clean(controlScaleField.querySelector("p.field-hint")?.textContent),
+          hintInsideLabel: Boolean(controlScaleField.querySelector("label p.field-hint")),
+          inputAriaLabel: controlScaleField.querySelector('input[type="range"]')?.getAttribute("aria-label") ?? null,
+        }
+      : null;
     calls.length = 0;
     const generatePoseBtn = findButton(posesPanel, /^Generate 1 pose/);
     if (generatePoseBtn && !generatePoseBtn.disabled) {
       await click(generatePoseBtn);
     }
     const posesPayload = calls.length ? calls[0].payload : null;
+    let posesMutatedControlScale = null;
+    const controlScaleInput = controlScaleField?.querySelector('input[type="range"]');
+    if (controlScaleInput && generatePoseBtn && !generatePoseBtn.disabled) {
+      await change(controlScaleInput, "1.15");
+      calls.length = 0;
+      await click(generatePoseBtn);
+      posesMutatedControlScale = {
+        valueText: clean(controlScaleField.querySelector(".lora-weight-value")?.textContent),
+        submittedValue: calls.length ? (calls[0].payload?.advanced?.controlScale ?? null) : null,
+      };
+    }
 
     // 4. Test tab: controls + default & mutated characterTest submit
     await click(findTab(container, "Test"));
@@ -261,7 +293,9 @@ export async function captureCharacterSurface(surface, catalog = currentCandidat
       anglesMutatedPayload,
       posesCollapsedByDefault,
       posesExpandedControls,
+      controlScaleStructure,
       posesPayload,
+      posesMutatedControlScale,
       testControls,
       testDefaultPayload,
       testMutatedPayload,
@@ -777,7 +811,7 @@ export async function captureStructuredEditors() {
       });
       return (
         <PresetAdvancedSection
-          activeSegment={{ workflow: { textToImage: true, edit: false, character: false } }}
+          activeSegment={{ workflow: "text_to_image" }}
           editable
           form={form}
           samplerMenu={["euler", "dpmpp_2m"]}
@@ -831,14 +865,15 @@ export async function captureStructuredEditors() {
         const newBtn = findButton(container, /New preset/i);
         if (newBtn) await click(newBtn);
         const toggle = container.querySelector(".preset-form-section .advanced-section-toggle");
+        const advancedSection = toggle?.closest(".preset-form-section");
         const collapsedByDefault =
           toggle?.getAttribute("aria-expanded") === "false" &&
-          container.querySelector(".preset-form-section .advanced-section-body") === null;
+          (advancedSection?.querySelector(".advanced-section-body") ?? null) === null;
         if (toggle) await click(toggle);
-        const expandedFieldLabels = fieldControls(container.querySelector(".preset-form-section")).map(
-          (c) => c.label,
-        );
-        return { collapsedByDefault, expandedFieldLabels };
+        const expandedAfterClick = toggle?.getAttribute("aria-expanded") === "true";
+        const expandedBody = advancedSection?.querySelector(".advanced-section-body");
+        const expandedFieldLabels = expandedBody ? fieldControls(expandedBody).map((c) => c.label) : [];
+        return { collapsedByDefault, expandedAfterClick, expandedFieldLabels };
       },
     );
 

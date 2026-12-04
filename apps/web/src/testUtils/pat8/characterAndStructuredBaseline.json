@@ -401,6 +401,7 @@
           "disabledReason": "Decode this generation through NVIDIA's PiD pixel-diffusion decoder instead of the model's VAE: it decodes and super-resolves in one pass to 2K or 4K (pick the tier at right — sharper detail, but slower and more memory). Non-commercial use only — PiD output is licensed for research/evaluation, unlike the rest of the pipeline. Off = the model's native VAE at the selected resolution."
         }
       ],
+      "controlScaleStructure": null,
       "posesPayload": {
         "mode": "character_image",
         "model": "instantid_realvisxl",
@@ -431,6 +432,7 @@
           "controlnetConditioningScale": 0.8
         }
       },
+      "posesMutatedControlScale": null,
       "testControls": [
         {
           "role": "textbox",
@@ -989,6 +991,7 @@
           "disabled": false
         }
       ],
+      "controlScaleStructure": null,
       "posesPayload": {
         "mode": "character_image",
         "model": "flux2_klein_9b",
@@ -1019,6 +1022,7 @@
           "trueCfgScale": 4
         }
       },
+      "posesMutatedControlScale": null,
       "testControls": [
         {
           "role": "textbox",
@@ -1106,6 +1110,621 @@
       "testMutatedPayload": {
         "prompt": "A clean character reference portrait, consistent identity, studio lighting",
         "model": "flux2_klein_9b",
+        "count": 2,
+        "width": 1024,
+        "height": 1024,
+        "lookId": null
+      }
+    },
+    "character:flux2_dev:linux": {
+      "id": "character:flux2_dev:linux",
+      "platform": "linux",
+      "model": "flux2_dev",
+      "tabs": [
+        {
+          "label": "Character",
+          "selected": "true",
+          "tabIndex": "0"
+        },
+        {
+          "label": "Assets",
+          "selected": "false",
+          "tabIndex": "-1"
+        },
+        {
+          "label": "Angles",
+          "selected": "false",
+          "tabIndex": "-1"
+        },
+        {
+          "label": "Poses",
+          "selected": "false",
+          "tabIndex": "-1"
+        },
+        {
+          "label": "Test",
+          "selected": "false",
+          "tabIndex": "-1"
+        }
+      ],
+      "characterControls": [
+        {
+          "role": "text",
+          "label": "Name",
+          "value": "Baseline Character",
+          "disabled": false
+        },
+        {
+          "role": "combobox",
+          "label": "TypePersonCreatureObject",
+          "value": "person",
+          "disabled": false,
+          "options": [
+            {
+              "id": "person",
+              "label": "Person"
+            },
+            {
+              "id": "creature",
+              "label": "Creature"
+            },
+            {
+              "id": "object",
+              "label": "Object"
+            }
+          ]
+        },
+        {
+          "role": "textbox",
+          "label": "NotesWarm smile, dark jacket",
+          "value": "Warm smile, dark jacket",
+          "disabled": false
+        },
+        {
+          "role": "text",
+          "label": "Look name",
+          "value": "",
+          "disabled": false
+        },
+        {
+          "role": "text",
+          "label": "Look notes",
+          "value": "",
+          "disabled": false
+        },
+        {
+          "role": "checkbox",
+          "label": "Reference image",
+          "value": false,
+          "disabled": false
+        }
+      ],
+      "characterMutations": [
+        {
+          "kind": "updateCharacter",
+          "id": "baseline-character",
+          "patch": {
+            "name": "Elena Vance",
+            "type": "person",
+            "description": "Warm smile, dark jacket"
+          }
+        }
+      ],
+      "anglesCollapsedByDefault": true,
+      "anglesExpandedControls": [
+        {
+          "role": "combobox",
+          "label": "BackboneFLUX.2 [dev]Qwen Image Edit (2511) Lightning",
+          "value": "flux2_dev",
+          "disabled": false,
+          "options": [
+            {
+              "id": "flux2_dev",
+              "label": "FLUX.2 [dev]"
+            },
+            {
+              "id": "qwen_image_edit_2511_lightning",
+              "label": "Qwen Image Edit (2511) Lightning"
+            }
+          ]
+        },
+        {
+          "role": "textbox",
+          "label": "PromptWarm smile, dark jacket, head and shoulders, neutral expression, consistent outfit, plain grey background, face clearly visible, sharp focus, photorealistic",
+          "value": "Warm smile, dark jacket, head and shoulders, neutral expression, consistent outfit, plain grey background, face clearly visible, sharp focus, photorealistic",
+          "disabled": false
+        },
+        {
+          "role": "range",
+          "label": "Reference strength0.80",
+          "value": "0.8",
+          "disabled": false,
+          "min": "0",
+          "max": "1",
+          "step": "0.05"
+        },
+        {
+          "role": "range",
+          "label": "Prompt strength4.00",
+          "value": "4",
+          "disabled": false,
+          "min": "1",
+          "max": "10",
+          "step": "0.5"
+        },
+        {
+          "role": "number",
+          "label": "Guidance",
+          "value": "",
+          "disabled": false,
+          "step": "any"
+        },
+        {
+          "role": "number",
+          "label": "Steps",
+          "value": "",
+          "disabled": false,
+          "min": "1",
+          "max": "80"
+        },
+        {
+          "role": "combobox",
+          "label": "SamplerModel defaultEulerEuler ancestralHeun (2nd-order)DPM++ (2M)DPM++ SDEUniPCLCMDDIM",
+          "value": "default",
+          "disabled": false,
+          "options": [
+            {
+              "id": "default",
+              "label": "Model default"
+            },
+            {
+              "id": "euler",
+              "label": "Euler"
+            },
+            {
+              "id": "euler_ancestral",
+              "label": "Euler ancestral"
+            },
+            {
+              "id": "heun",
+              "label": "Heun (2nd-order)"
+            },
+            {
+              "id": "dpmpp_2m",
+              "label": "DPM++ (2M)"
+            },
+            {
+              "id": "dpmpp_sde",
+              "label": "DPM++ SDE"
+            },
+            {
+              "id": "uni_pc",
+              "label": "UniPC"
+            },
+            {
+              "id": "lcm",
+              "label": "LCM"
+            },
+            {
+              "id": "ddim",
+              "label": "DDIM"
+            }
+          ]
+        },
+        {
+          "role": "combobox",
+          "label": "SchedulerModel defaultNormalSimple (uniform)KarrasExponentialSGM uniformBetaDDIM uniform",
+          "value": "default",
+          "disabled": false,
+          "options": [
+            {
+              "id": "default",
+              "label": "Model default"
+            },
+            {
+              "id": "normal",
+              "label": "Normal"
+            },
+            {
+              "id": "simple",
+              "label": "Simple (uniform)"
+            },
+            {
+              "id": "karras",
+              "label": "Karras"
+            },
+            {
+              "id": "exponential",
+              "label": "Exponential"
+            },
+            {
+              "id": "sgm_uniform",
+              "label": "SGM uniform"
+            },
+            {
+              "id": "beta",
+              "label": "Beta"
+            },
+            {
+              "id": "ddim_uniform",
+              "label": "DDIM uniform"
+            }
+          ]
+        },
+        {
+          "role": "number",
+          "label": "Schedule shift",
+          "value": "",
+          "disabled": false,
+          "min": "0",
+          "step": "any"
+        },
+        {
+          "role": "number",
+          "label": "Seed",
+          "value": "",
+          "disabled": false
+        },
+        {
+          "role": "checkbox",
+          "label": "PiD decoder Non-Commercial",
+          "value": false,
+          "disabled": false,
+          "disabledReason": "Decode this generation through NVIDIA's PiD pixel-diffusion decoder instead of the model's VAE: it decodes and super-resolves in one pass to 2K or 4K (pick the tier at right — sharper detail, but slower and more memory). Non-commercial use only — PiD output is licensed for research/evaluation, unlike the rest of the pipeline. Off = the model's native VAE at the selected resolution."
+        }
+      ],
+      "anglesDefaultPayload": {
+        "mode": "character_image",
+        "model": "flux2_dev",
+        "characterId": "baseline-character",
+        "referenceAssetId": "baseline-image",
+        "prompt": "Warm smile, dark jacket, head and shoulders, neutral expression, consistent outfit, plain grey background, face clearly visible, sharp focus, photorealistic",
+        "negativePrompt": "",
+        "count": 1,
+        "seed": null,
+        "width": 1024,
+        "height": 1024,
+        "loras": [],
+        "advanced": {
+          "angleSet": true,
+          "ipAdapterScale": 0.8,
+          "trueCfgScale": 4
+        }
+      },
+      "anglesMutatedPayload": {
+        "mode": "character_image",
+        "model": "flux2_dev",
+        "characterId": "baseline-character",
+        "referenceAssetId": "baseline-image",
+        "prompt": "Warm smile, dark jacket, head and shoulders, neutral expression, consistent outfit, plain grey background, face clearly visible, sharp focus, photorealistic",
+        "negativePrompt": "",
+        "count": 1,
+        "seed": null,
+        "width": 1024,
+        "height": 1024,
+        "loras": [],
+        "advanced": {
+          "angleSet": true,
+          "ipAdapterScale": 0.8,
+          "trueCfgScale": 4,
+          "steps": 24,
+          "usePid": true
+        }
+      },
+      "posesCollapsedByDefault": true,
+      "posesExpandedControls": [
+        {
+          "role": "combobox",
+          "label": "BackboneFLUX.2 [dev]Qwen Image Edit (2511) LightningZ-Image-Turbo",
+          "value": "flux2_dev",
+          "disabled": false,
+          "options": [
+            {
+              "id": "flux2_dev",
+              "label": "FLUX.2 [dev]"
+            },
+            {
+              "id": "qwen_image_edit_2511_lightning",
+              "label": "Qwen Image Edit (2511) Lightning"
+            },
+            {
+              "id": "z_image_turbo",
+              "label": "Z-Image-Turbo"
+            }
+          ]
+        },
+        {
+          "role": "checkbox",
+          "label": "Restore face (sharper identity; off keeps the raw render — fewer blend artifacts)",
+          "value": false,
+          "disabled": false
+        },
+        {
+          "role": "range",
+          "label": "Pose lock strength",
+          "value": "0.75",
+          "disabled": false,
+          "min": "0",
+          "max": "2",
+          "step": "0.05"
+        },
+        {
+          "role": "textbox",
+          "label": "PromptWarm smile, dark jacket, consistent outfit and shoes, plain grey background, soft even lighting, sharp focus, photorealistic",
+          "value": "Warm smile, dark jacket, consistent outfit and shoes, plain grey background, soft even lighting, sharp focus, photorealistic",
+          "disabled": false
+        },
+        {
+          "role": "range",
+          "label": "Reference strength0.80",
+          "value": "0.8",
+          "disabled": false,
+          "min": "0",
+          "max": "1",
+          "step": "0.05"
+        },
+        {
+          "role": "range",
+          "label": "Prompt strength4.00",
+          "value": "4",
+          "disabled": false,
+          "min": "1",
+          "max": "10",
+          "step": "0.5"
+        },
+        {
+          "role": "number",
+          "label": "Guidance",
+          "value": "",
+          "disabled": false,
+          "step": "any"
+        },
+        {
+          "role": "number",
+          "label": "Steps",
+          "value": "",
+          "disabled": false,
+          "min": "1",
+          "max": "80"
+        },
+        {
+          "role": "combobox",
+          "label": "SamplerModel defaultEulerEuler ancestralHeun (2nd-order)DPM++ (2M)DPM++ SDEUniPCLCMDDIM",
+          "value": "default",
+          "disabled": false,
+          "options": [
+            {
+              "id": "default",
+              "label": "Model default"
+            },
+            {
+              "id": "euler",
+              "label": "Euler"
+            },
+            {
+              "id": "euler_ancestral",
+              "label": "Euler ancestral"
+            },
+            {
+              "id": "heun",
+              "label": "Heun (2nd-order)"
+            },
+            {
+              "id": "dpmpp_2m",
+              "label": "DPM++ (2M)"
+            },
+            {
+              "id": "dpmpp_sde",
+              "label": "DPM++ SDE"
+            },
+            {
+              "id": "uni_pc",
+              "label": "UniPC"
+            },
+            {
+              "id": "lcm",
+              "label": "LCM"
+            },
+            {
+              "id": "ddim",
+              "label": "DDIM"
+            }
+          ]
+        },
+        {
+          "role": "combobox",
+          "label": "SchedulerModel defaultNormalSimple (uniform)KarrasExponentialSGM uniformBetaDDIM uniform",
+          "value": "default",
+          "disabled": false,
+          "options": [
+            {
+              "id": "default",
+              "label": "Model default"
+            },
+            {
+              "id": "normal",
+              "label": "Normal"
+            },
+            {
+              "id": "simple",
+              "label": "Simple (uniform)"
+            },
+            {
+              "id": "karras",
+              "label": "Karras"
+            },
+            {
+              "id": "exponential",
+              "label": "Exponential"
+            },
+            {
+              "id": "sgm_uniform",
+              "label": "SGM uniform"
+            },
+            {
+              "id": "beta",
+              "label": "Beta"
+            },
+            {
+              "id": "ddim_uniform",
+              "label": "DDIM uniform"
+            }
+          ]
+        },
+        {
+          "role": "number",
+          "label": "Schedule shift",
+          "value": "",
+          "disabled": false,
+          "min": "0",
+          "step": "any"
+        },
+        {
+          "role": "number",
+          "label": "Seed",
+          "value": "",
+          "disabled": false
+        },
+        {
+          "role": "checkbox",
+          "label": "PiD decoder Non-Commercial",
+          "value": false,
+          "disabled": false,
+          "disabledReason": "Decode this generation through NVIDIA's PiD pixel-diffusion decoder instead of the model's VAE: it decodes and super-resolves in one pass to 2K or 4K (pick the tier at right — sharper detail, but slower and more memory). Non-commercial use only — PiD output is licensed for research/evaluation, unlike the rest of the pipeline. Off = the model's native VAE at the selected resolution."
+        }
+      ],
+      "controlScaleStructure": {
+        "tagName": "div",
+        "hasWeightRow": true,
+        "rowLabelTag": "span",
+        "rowLabelText": "Pose lock strength",
+        "valueText": "0.75",
+        "hintText": "How strongly the ControlNet locks the pose. Lower values allow more variation; higher values follow the pose more closely.",
+        "hintInsideLabel": false,
+        "inputAriaLabel": "Pose lock strength"
+      },
+      "posesPayload": {
+        "mode": "character_image",
+        "model": "flux2_dev",
+        "characterId": "baseline-character",
+        "referenceAssetId": "baseline-image",
+        "prompt": "Warm smile, dark jacket, consistent outfit and shoes, plain grey background, soft even lighting, sharp focus, photorealistic",
+        "negativePrompt": "",
+        "count": 1,
+        "seed": null,
+        "width": 1024,
+        "height": 1024,
+        "loras": [],
+        "advanced": {
+          "poses": [
+            {
+              "id": "standing_01",
+              "keypoints": [
+                [
+                  0.5,
+                  0.2,
+                  1
+                ]
+              ]
+            }
+          ],
+          "faceRestore": false,
+          "controlScale": 0.75,
+          "ipAdapterScale": 0.8,
+          "trueCfgScale": 4
+        }
+      },
+      "posesMutatedControlScale": {
+        "valueText": "1.15",
+        "submittedValue": 1.15
+      },
+      "testControls": [
+        {
+          "role": "textbox",
+          "label": "PromptA clean character reference portrait, consistent identity, studio lighting",
+          "value": "A clean character reference portrait, consistent identity, studio lighting",
+          "disabled": false
+        },
+        {
+          "role": "combobox",
+          "label": "LookCharacter defaultsStudio Look",
+          "value": "",
+          "disabled": false,
+          "options": [
+            {
+              "id": "",
+              "label": "Character defaults"
+            },
+            {
+              "id": "look-studio",
+              "label": "Studio Look"
+            }
+          ]
+        },
+        {
+          "role": "combobox",
+          "label": "ModelFLUX.2 [dev]Qwen Image Edit (2511) LightningZ-Image-Turbo",
+          "value": "flux2_dev",
+          "disabled": false,
+          "options": [
+            {
+              "id": "flux2_dev",
+              "label": "FLUX.2 [dev]"
+            },
+            {
+              "id": "qwen_image_edit_2511_lightning",
+              "label": "Qwen Image Edit (2511) Lightning"
+            },
+            {
+              "id": "z_image_turbo",
+              "label": "Z-Image-Turbo"
+            }
+          ]
+        },
+        {
+          "role": "number",
+          "label": "Count",
+          "value": "4",
+          "disabled": false,
+          "min": "1",
+          "max": "8"
+        },
+        {
+          "role": "combobox",
+          "label": "Resolution768 x 7681024 x 10241280 x 720720 x 1280",
+          "value": "1024x1024",
+          "disabled": false,
+          "options": [
+            {
+              "id": "768x768",
+              "label": "768 x 768"
+            },
+            {
+              "id": "1024x1024",
+              "label": "1024 x 1024"
+            },
+            {
+              "id": "1280x720",
+              "label": "1280 x 720"
+            },
+            {
+              "id": "720x1280",
+              "label": "720 x 1280"
+            }
+          ]
+        }
+      ],
+      "testDefaultPayload": {
+        "prompt": "A clean character reference portrait, consistent identity, studio lighting",
+        "model": "flux2_dev",
+        "count": 4,
+        "width": 1024,
+        "height": 1024,
+        "lookId": null
+      },
+      "testMutatedPayload": {
+        "prompt": "A clean character reference portrait, consistent identity, studio lighting",
+        "model": "flux2_dev",
         "count": 2,
         "width": 1024,
         "height": 1024,
@@ -1944,7 +2563,7 @@
         {
           "role": "text",
           "label": "Derived modes",
-          "value": "[object Object]",
+          "value": "Text, Character",
           "disabled": true
         }
       ],
@@ -1960,9 +2579,16 @@
       ],
       "managerDisclosure": {
         "collapsedByDefault": true,
+        "expandedAfterClick": true,
         "expandedFieldLabels": [
-          "Model preset",
-          "General preset"
+          "Negative prompt",
+          "Steps",
+          "Guidance",
+          "SamplerNo defaultModel defaultEulerEuler ancestralHeun (2nd-order)DPM++ (2M)DPM++ SDEUniPCLCMDDIM",
+          "SchedulerNo defaultModel defaultNormalSimple (uniform)KarrasExponentialSGM uniformBetaDDIM uniform",
+          "Schedule shift",
+          "Sort order",
+          "Derived modes"
         ]
       }
     }

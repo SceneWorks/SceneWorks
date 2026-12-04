@@ -6,7 +6,7 @@ import { applyOptionEffects, evaluateActiveEffects, isTargetExcluded } from "./e
 import { CORE_CUSTOM_RENDERERS, createCustomRendererRegistry, isEnumeratedCustomRenderer } from "./customRenderers.js";
 import { IMAGE_OPTION_REGISTRY } from "./imageSchema.js";
 import { SIMPLE_AUDIO_OPTION_REGISTRY, SIMPLE_VIDEO_OPTION_REGISTRY } from "./simpleSchema.js";
-import { GeneratedOptionDisclosure } from "./GeneratedOptionControl.jsx";
+import { GeneratedOptionControl, GeneratedOptionDisclosure } from "./GeneratedOptionControl.jsx";
 import { GeneratedOptionPanel } from "./GeneratedOptionPanel.jsx";
 import { issue, summarize } from "../validation/issues.js";
 
@@ -333,5 +333,76 @@ describe("GeneratedOptionPanel and GeneratedOptionDisclosure rendering", () => {
     expect(container.querySelector("#shift-default").getAttribute("placeholder")).toBe("Model default");
     expect(container.querySelector("#shift-suppressed").getAttribute("placeholder")).toBeNull();
     expect(container.querySelector("#shift-custom").getAttribute("placeholder")).toBe("Custom shift");
+  });
+
+  it("supports range field layout with hint outside label and guards null radioGroup options", async () => {
+    const onRangeChange = vi.fn();
+    await act(async () => {
+      root.render(
+        <div>
+          <GeneratedOptionControl
+            binding={{
+              renderer: "range",
+              layout: "field",
+              className: "control-scale-field",
+              rowClassName: "lora-weight-row",
+              valueClassName: "lora-weight-value",
+              labelNode: <span>Pose lock strength</span>,
+              ariaLabel: "Pose lock strength",
+              min: 0,
+              max: 2,
+              step: 0.05,
+              value: 0.75,
+              valueDisplay: "0.75",
+              onChange: onRangeChange,
+              hint: <p className="field-hint">Hint outside label</p>,
+              after: <div className="after-note">After</div>,
+            }}
+            spec={{ id: "advanced.controlScale", key: "controlScale", ui: { label: "Pose lock strength", renderer: "range" } }}
+          />
+          <GeneratedOptionControl
+            binding={{
+              renderer: "range",
+              layout: "field",
+              id: "labeled-range",
+              value: 1,
+              valueDisplay: "1.0",
+              onChange: onRangeChange,
+              hint: <p className="field-hint">Separate hint</p>,
+            }}
+            spec={{ id: "test.range", key: "range", ui: { label: "Strength", renderer: "range" } }}
+          />
+          <GeneratedOptionControl
+            binding={{
+              renderer: "radioGroup",
+              options: [null, { value: "a", label: "Option A", tooltip: "Tip A" }],
+              value: "a",
+              onChange: () => {},
+            }}
+            spec={{ id: "test.radio", key: "radio", ui: { label: "Choice", renderer: "radioGroup" } }}
+          />
+        </div>,
+      );
+    });
+
+    const field = container.querySelector(".control-scale-field");
+    expect(field?.tagName).toBe("DIV");
+    expect(field?.querySelector(".lora-weight-row > span:first-child")?.textContent).toBe("Pose lock strength");
+    expect(field?.querySelector(".lora-weight-row .lora-weight-value")?.textContent).toBe("0.75");
+    expect(field?.querySelector('input[type="range"]')?.getAttribute("aria-label")).toBe("Pose lock strength");
+    expect(field?.querySelector("p.field-hint")?.textContent).toBe("Hint outside label");
+    expect(field?.querySelector("label p.field-hint")).toBeNull();
+    expect(container.querySelector(".after-note")?.textContent).toBe("After");
+
+    const labeledRange = container.querySelector("#labeled-range");
+    const rangeLabel = container.querySelector('label[for="labeled-range"]');
+    expect(rangeLabel?.textContent).toBe("Strength");
+    expect(rangeLabel?.querySelector("p.field-hint")).toBeNull();
+    expect(labeledRange?.getAttribute("aria-label")).toBeNull();
+
+    const radios = [...container.querySelectorAll('input[type="radio"]')];
+    expect(radios).toHaveLength(2);
+    expect(radios[0].closest("label")?.getAttribute("title")).toBeNull();
+    expect(radios[1].closest("label")?.getAttribute("title")).toBe("Tip A");
   });
 });
