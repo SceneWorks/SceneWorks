@@ -112,7 +112,8 @@ export function useDeAiToolPanel({
   working,
   deAiSettings,
   deAiResolved,
-  deAiIdentity,
+  deAiNote,
+  deAiIdle,
   deAiReady,
   deAiApplying,
   setDeAiValue,
@@ -121,7 +122,7 @@ export function useDeAiToolPanel({
   actualSize
 }) {
   const actions = useEditorPanelActions({ setDeAiValue, resetDeAi, applyDeAi, actualSize });
-  return { working, deAiSettings, deAiResolved, deAiIdentity, deAiReady, deAiApplying, ...actions };
+  return { working, deAiSettings, deAiResolved, deAiNote, deAiIdle, deAiReady, deAiApplying, ...actions };
 }
 
 export function useCutoutToolPanel({

@@ -5,10 +5,10 @@ vi.mock("../../imageDimensions.js", () => ({
   blobToImage: vi.fn(async (blob) => ({ image: fakeImageFromPng(blob.__bytes), objectUrl: `blob:${(urls += 1)}` })),
 }));
 
-import { addLayer, createLayer, setLayerProps, singleLayerWorking } from "../../imageLayers.js";
+import { addLayer, createLayer, replaceLayerBitmap, setLayerProps, singleLayerWorking } from "../../imageLayers.js";
 import { mountRoot, unmountRoot } from "../../testUtils/dom.js";
 import { encodePng, fakeImage, fakeImageFromPng, makeCanvas } from "../../testUtils/rgbaCanvas.js";
-import { DE_AI_DEFAULTS } from "./deAiMath.js";
+import { DE_AI_DEFAULTS, deAiRows } from "./deAiMath.js";
 import { compositeWorkingToCanvas } from "./export.js";
 import { EditorDeAiPanel } from "./EditorDeAiPanel.jsx";
 import { DE_AI_SETTINGS_KEY, useDeAiTool } from "./useDeAiTool.js";
@@ -16,11 +16,11 @@ import { useEditorHistory } from "./useEditorHistory.js";
 
 let urls = 0;
 
-function bitmap(width, height, alpha = () => 255) {
+function bitmap(width, height, alpha = () => 255, shift = 0) {
   const data = new Uint8ClampedArray(width * height * 4);
   for (let i = 0; i < width * height; i += 1) {
     const x = i % width;
-    data.set([60 + x * 5, 110, x % 2 ? 90 : 140, alpha(x)], i * 4);
+    data.set([60 + shift + x * 5, 110, x % 2 ? 90 : 140 - shift, alpha(x)], i * 4);
   }
   const blob = new Blob(["png"]);
   blob.__bytes = encodePng(width, height, data);
@@ -34,9 +34,11 @@ describe("useDeAiTool", () => {
   let container;
   let root;
   let editor;
+  let renders;
 
   beforeEach(() => {
     global.IS_REACT_ACT_ENVIRONMENT = true;
+    renders = null;
     window.localStorage.clear();
     ({ container, root } = mountRoot());
     const createElement = document.createElement.bind(document);
@@ -72,9 +74,10 @@ describe("useDeAiTool", () => {
     });
     const deAi = useDeAiTool({
       working, workingRef: refs.workingRef, tool, checkpoint: history.checkpoint,
-      nextLayerId: () => `layer_${(refs.layerIdRef.current += 1)}`, setWorking, setTool, setEdits, setDirty, setStatus,
+      nextLayerId: () => `layer_${(refs.layerIdRef.current += 1)}`, isRestoringRef: history.isRestoringRef, setWorking, setTool, setEdits, setDirty, setStatus,
     });
     editor = { working, setWorking, tool, setTool, edits, dirty, status, history, deAi };
+    renders?.push({ layers: working.layers, ready: deAi.deAiReady, preview: deAi.deAiPreview });
     return tool === "deai" ? <EditorDeAiPanel actualSize={noop} working={working} {...deAi} /> : null;
   }
 
@@ -205,8 +208,11 @@ describe("useDeAiTool", () => {
   it("drops a finished preview when the layers change, then renders the new stack", async () => {
     await open(openDocument());
     await rendered();
+    const before = editor.working.layers;
+    renders = [];
     await act(async () => editor.setWorking((prev) => setLayerProps(prev, "layer_1", { opacity: 0.5 })));
-    expect(editor.deAi.deAiReady).toBe(false);
+    // The first render with the new layers; the next preview may already be finished by now.
+    expect(renders.find(({ layers }) => layers !== before)).toMatchObject({ ready: false, preview: null });
     await rendered();
     expect(editor.deAi.deAiPreview.blendMode).toBe("source-atop");
   });
@@ -225,5 +231,112 @@ describe("useDeAiTool", () => {
     expect(editor.working.layers).toHaveLength(1);
     expect(editor.history.historyFlags.canUndo).toBe(false);
     expect(URL.revokeObjectURL).toHaveBeenCalledWith("blob:late");
+  });
+
+  it("reads every visible layer with its own opacity and position", async () => {
+    let doc = openDocument();
+    doc = addLayer(doc, createLayer({
+      id: "over", name: "Over", ...bitmap(12, 8, undefined, 80), opacity: 0.5, transform: { x: 6, y: 4 },
+    }));
+    // Only a preset, so the result is the flattened document through a known curve.
+    window.localStorage.setItem(DE_AI_SETTINGS_KEY, JSON.stringify({ sharpening: 0, grain: 0, preset: "blackWhite" }));
+    await open(doc);
+    await rendered();
+    const flat = documentPixels();
+    const out = new Uint8ClampedArray(flat.length);
+    const rows = deAiRows(flat, 24, 16, editor.deAi.deAiResolved, { detail: null, seed: 1, out });
+    while (!rows.next().done);
+    expect(shownPixels()).toEqual(out);
+  });
+
+  it("never reuses a half-written or outdated high pass", async () => {
+    // Every clock reading ends the time slice, so a pass pauses after each row.
+    let clock = 0;
+    vi.spyOn(performance, "now").mockImplementation(() => (clock += 20));
+    vi.spyOn(Math, "random").mockReturnValue(0.25);
+    const strong = { sharpening: 1, grain: 0, radius: 10 };
+    const pause = () => act(async () => new Promise((resolve) => setTimeout(resolve, 12)));
+    window.localStorage.setItem(DE_AI_SETTINGS_KEY, JSON.stringify(strong));
+    // Few rows, but enough pixels for the scaled radius to reach about one pixel.
+    await open(openDocument(4000, 40));
+    await rendered();
+    const wide = shownPixels();
+
+    renders = [];
+    await change("High pass radius", 5);
+    await pause();
+    expect(editor.deAi.deAiReady).toBe(false);
+    await change("High pass radius", 10);
+    await rendered();
+    expect(shownPixels()).toEqual(wide);
+    // The cancelled pass must stop, not finish and flash its own result.
+    expect(renders.some(({ preview }) => preview?.settings.radius === 5)).toBe(false);
+
+    const other = bitmap(4000, 40, undefined, 70);
+    await act(async () => editor.setWorking((prev) => replaceLayerBitmap(prev, "layer_1", other)));
+    await rendered();
+    const reused = shownPixels();
+    await open(singleLayerWorking({ id: "layer_1", ...other, source: {} }));
+    await rendered();
+    expect(reused).toEqual(shownPixels());
+  });
+
+  const applyWhileDecoding = async (during) => {
+    const { blobToImage } = await import("../../imageDimensions.js");
+    let finish;
+    blobToImage.mockImplementationOnce((blob) => new Promise((resolve) => {
+      finish = () => resolve({ image: fakeImageFromPng(blob.__bytes), objectUrl: "blob:late" });
+    }));
+    await act(async () => button("Apply").click());
+    await during(blobToImage);
+    await act(async () => finish());
+    expect(URL.revokeObjectURL).toHaveBeenCalledWith("blob:late");
+    expect(editor.working.layers.some(({ deAi }) => deAi)).toBe(false);
+  };
+
+  it("adds nothing when a layer changes while the new one is being encoded", async () => {
+    await open(openDocument());
+    await rendered();
+    await applyWhileDecoding(() =>
+      act(async () => editor.setWorking((prev) => setLayerProps(prev, "layer_1", { opacity: 0.5 }))));
+    expect(editor.history.historyFlags.canUndo).toBe(false);
+  });
+
+  it("adds nothing when an undo is still restoring, and keeps Redo", async () => {
+    await open(openDocument());
+    await act(async () => {
+      editor.history.checkpoint();
+      editor.setWorking((prev) => replaceLayerBitmap(prev, "layer_1", bitmap(24, 16, undefined, 50)));
+    });
+    await rendered();
+    let restore;
+    let undoing;
+    await applyWhileDecoding((blobToImage) => {
+      blobToImage.mockImplementationOnce((blob) => new Promise((resolve) => {
+        restore = () => resolve({ image: fakeImageFromPng(blob.__bytes), objectUrl: "blob:undone" });
+      }));
+      return act(async () => { undoing = editor.history.undo(); });
+    });
+    await act(async () => {
+      restore();
+      await undoing;
+    });
+    expect(editor.history.historyFlags).toEqual({ canUndo: false, canRedo: true });
+  });
+
+  it("explains that a transparent image needs the layers beneath, and refuses to apply an empty result", async () => {
+    await open(openDocument(24, 16, (x) => (x < 12 ? 0 : 128)));
+    await change("Color preset", "faded");
+    await rendered();
+    expect(container.querySelector("[role=status]").textContent).toContain("keep the layers beneath");
+    await apply();
+    await act(async () => editor.setWorking((prev) => setLayerProps(prev, "layer_1", { visible: false })));
+    await act(async () => editor.setTool("deai"));
+    await vi.waitFor(async () => {
+      await act(async () => {});
+      expect(container.querySelector("[role=status]")?.textContent).toContain("Nothing is visible");
+    });
+    expect(button("Apply").disabled).toBe(true);
+    expect(editor.deAi.deAiPreview).toBeNull();
   });
 });

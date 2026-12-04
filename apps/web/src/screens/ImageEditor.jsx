@@ -871,6 +871,7 @@ export function ImageEditor() {
 
   const {
     historyFlags,
+    isRestoringRef,
     checkpoint,
     resetHistory,
     undo,
@@ -904,6 +905,7 @@ export function ImageEditor() {
     tool,
     checkpoint,
     nextLayerId,
+    isRestoringRef,
     setWorking,
     setTool,
     setEdits,

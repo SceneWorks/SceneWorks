@@ -389,7 +389,7 @@ export function maskCutoutCanvasForImage(image, maskCanvas, keepSelected) {
 
 export function canvasToPngBlob(canvas) {
   return new Promise((resolve, reject) => {
-    canvas.toBlob((blob) => (blob ? resolve(blob) : reject(new Error("Could not encode the cutout."))), "image/png");
+    canvas.toBlob((blob) => (blob ? resolve(blob) : reject(new Error("Could not encode the image."))), "image/png");
   });
 }
 

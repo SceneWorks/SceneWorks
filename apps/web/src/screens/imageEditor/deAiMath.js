@@ -48,6 +48,7 @@ export const DE_AI_PRESETS = [
     curves: {
       master: curve([0, 6], [64, 62], [128, 126], [192, 192], [255, 250]),
       r: curve([0, 0], [128, 121], [255, 248]),
+      g: curve([0, 0], [128, 125], [255, 250]),
       b: curve([0, 10], [128, 134], [255, 255]),
     },
   },
@@ -317,6 +318,11 @@ export function* deAiRows(src, width, height, resolved, { detail, seed, out }) {
     }
     yield;
   }
+}
+
+export function isEmpty(data) {
+  for (let i = 3; i < data.length; i += 4) if (data[i]) return false;
+  return true;
 }
 
 export function isOpaque(data) {

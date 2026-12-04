@@ -18,7 +18,8 @@ export function EditorDeAiPanel({
   working,
   deAiSettings,
   deAiResolved,
-  deAiIdentity,
+  deAiNote,
+  deAiIdle,
   deAiReady,
   deAiApplying,
   setDeAiValue,
@@ -84,11 +85,12 @@ export function EditorDeAiPanel({
         </button>
       </details>
       <div className="ie-section">
+        {deAiNote ? <p className="ie-note" role="status">{deAiNote}</p> : null}
         <button className="ie-btn block" disabled={deAiApplying} onClick={resetDeAi} type="button">
           Reset
         </button>
         <button className="ie-btn block primary" disabled={!deAiReady || deAiApplying} onClick={applyDeAi} type="button">
-          {deAiApplying ? "Applying…" : deAiReady || deAiIdentity ? "Apply" : "Updating preview…"}
+          {deAiApplying ? "Applying…" : deAiReady || deAiIdle ? "Apply" : "Updating preview…"}
         </button>
       </div>
     </>

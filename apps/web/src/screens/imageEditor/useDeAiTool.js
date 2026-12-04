@@ -6,6 +6,7 @@ import {
   DE_AI_DEFAULTS,
   deAiRows,
   highPassRows,
+  isEmpty,
   isIdentityDeAi,
   isOpaque,
   normalizeDeAiSettings,
@@ -50,7 +51,7 @@ async function runRows(rows, isCancelled) {
 // The De-AI tool (SW-7373). While it is active it renders the recipe over everything visible
 // into one document-sized canvas; the editor draws that canvas as the preview, and Apply
 // encodes the same canvas into a new layer, so what is applied is what was shown.
-export function useDeAiTool({ working, workingRef, tool, checkpoint, nextLayerId, setWorking, setTool, setEdits, setDirty, setStatus }) {
+export function useDeAiTool({ working, workingRef, tool, checkpoint, nextLayerId, isRestoringRef, setWorking, setTool, setEdits, setDirty, setStatus }) {
   const [settings, setSettings] = useState(readStoredDeAiSettings);
   // The finished render: { canvas, blendMode, replaced, layers, settings, resolved, seed }.
   const [preview, setPreview] = useState(null);
@@ -106,7 +107,11 @@ export function useDeAiTool({ working, workingRef, tool, checkpoint, nextLayerId
           buffers.detail = null;
           buffers.out = null;
         }
-        Object.assign(buffers, { layers, replaced, data, opaque: isOpaque(data), detailRadius: null });
+        Object.assign(buffers, { layers, replaced, data, empty: isEmpty(data), opaque: isOpaque(data), detailRadius: null });
+      }
+      if (buffers.empty) {
+        setPreview({ canvas: null, empty: true, replaced: [], layers, settings });
+        return;
       }
       const next = resolveDeAi(settings, width, height);
       if (sharpens(next) && buffers.detailRadius !== next.radius) {
@@ -150,7 +155,13 @@ export function useDeAiTool({ working, workingRef, tool, checkpoint, nextLayerId
 
   // A preview of an older layer stack must not cover the current one.
   const shown = active && preview?.layers === layers ? preview : null;
-  const ready = Boolean(shown) && shown.settings === settings;
+  const ready = Boolean(shown) && !shown.empty && shown.settings === settings;
+  // A transparent document's result takes its alpha from the layers below, so it needs them.
+  const note = shown?.empty
+    ? "Nothing is visible to work on. If a De-AI layer is showing, turn on the layers beneath it."
+    : shown?.blendMode === "source-atop"
+      ? "This image has transparency, so keep the layers beneath the De-AI layer visible."
+      : "";
 
   async function applyDeAi() {
     if (!ready || applying) return;
@@ -160,8 +171,9 @@ export function useDeAiTool({ working, workingRef, tool, checkpoint, nextLayerId
     try {
       const blob = await canvasToPngBlob(canvas);
       const { image, objectUrl } = await blobToImage(blob);
-      // The tool was closed or the document changed while the layer was being encoded.
-      if (buffersRef.current !== buffers || workingRef.current?.layers !== layers) {
+      // The tool was closed, the document changed, or an undo began while the layer was being
+      // encoded. An undo still decoding would overwrite the stack this is about to extend.
+      if (buffersRef.current !== buffers || workingRef.current?.layers !== layers || isRestoringRef.current) {
         URL.revokeObjectURL(objectUrl);
         return;
       }
@@ -182,8 +194,9 @@ export function useDeAiTool({ working, workingRef, tool, checkpoint, nextLayerId
   return {
     deAiSettings: settings,
     deAiResolved: resolved,
-    deAiPreview: shown,
-    deAiIdentity: identity,
+    deAiPreview: shown?.empty ? null : shown,
+    deAiNote: note,
+    deAiIdle: identity || Boolean(shown?.empty),
     deAiReady: ready,
     deAiApplying: applying,
     setDeAiValue,

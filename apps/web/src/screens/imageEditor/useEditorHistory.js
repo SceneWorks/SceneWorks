@@ -206,5 +206,5 @@ export function useEditorHistory({
       restore: restoreSnapshot,
     });
   }, [aiOpRef, captureSnapshot, restoreSnapshot, syncHistoryFlags, workingRef]);
-  return { historyFlags, checkpoint, resetHistory, undo, redo };
+  return { historyFlags, isRestoringRef, checkpoint, resetHistory, undo, redo };
 }
