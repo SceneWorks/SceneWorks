@@ -10088,6 +10088,11 @@ input.dataset-name-input.boxed:focus {
 .ie-section:last-child { border-bottom: none; }
 .ie-sec-title { font: 700 10.5px var(--font-ui); letter-spacing: 0.07em; text-transform: uppercase; color: var(--ie-faint); display: flex; align-items: center; justify-content: space-between; gap: 8px; }
 
+.ie-finetune { display: block; }
+.ie-finetune > summary { cursor: pointer; }
+.ie-finetune > summary ~ * { margin-top: 12px; }
+.ie-finetune[open] .ie-acc-chev { transform: rotate(180deg); }
+
 /* Field / slider */
 .ie-field { display: flex; flex-direction: column; gap: 7px; }
 .ie-field-top { display: flex; align-items: baseline; justify-content: space-between; gap: 10px; }

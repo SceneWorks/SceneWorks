@@ -20,6 +20,7 @@ import { COLOR_ADJUSTMENTS } from "./colorGradeMath.js";
 import { BOX_PALETTE, MAX_BOX_PALETTE, addPaletteColor, boxMetadataGaps, removePaletteColor } from "./boxGeometry.js";
 import { maskHasContent } from "./maskShared.js";
 import { EditorLoraPanel } from "./EditorLoraPanel.jsx";
+import { EditorDeAiPanel } from "./EditorDeAiPanel.jsx";
 
 let renderObserverForTests = null;
 export function setImageEditorToolPanelRenderObserverForTests(observer) { renderObserverForTests = observer; }
@@ -1503,6 +1504,7 @@ const toolPanels = {
   upscale: EditorUpscalePanel,
   detail: EditorDetailPanel,
   color: EditorColorPanel,
+  deai: EditorDeAiPanel,
   cutout: EditorCutoutPanel,
   edit: ImageEditorEditPanel,
   boxes: ImageEditorBoxesPanel
