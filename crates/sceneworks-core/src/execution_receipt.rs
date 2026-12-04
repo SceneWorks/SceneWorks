@@ -294,6 +294,45 @@ fn output_asset_ids(
     Ok(ids)
 }
 
+/// The provider report behind an output's rendered image: the first stage when an inline child
+/// transform followed the render, otherwise the output's own report. `None` when the report was
+/// hoisted to the receipt.
+fn render_report(output: &OutputExecutionBinding) -> Option<&Value> {
+    output
+        .stages
+        .first()
+        .filter(|stage| stage.stage == "base_render")
+        .map(|stage| &stage.execution)
+        .or(output.execution.as_ref())
+}
+
+/// How many outputs the provider call behind each output rendered.
+///
+/// A native batch that does not fit in memory is split into consecutive calls, so one report may
+/// cover several outputs without covering all of them. Such a report must be named by exactly the
+/// run of outputs it declares, from the first to the last, so no output can borrow another call's
+/// report and no call can claim an output it did not render.
+fn render_call_units(outputs: &[OutputExecutionBinding]) -> Result<Vec<usize>, ReplayUnavailable> {
+    let mut units = Vec::with_capacity(outputs.len());
+    while let Some(output) = outputs.get(units.len()) {
+        let report = render_report(output);
+        let covered = report
+            .and_then(|report| report.pointer("/identity/output_units"))
+            .and_then(Value::as_u64)
+            .and_then(|covered| usize::try_from(covered).ok())
+            .unwrap_or(1)
+            .max(1);
+        let start = units.len();
+        let call = start
+            .checked_add(covered)
+            .and_then(|end| outputs.get(start..end))
+            .filter(|call| call.iter().all(|output| render_report(output) == report))
+            .ok_or_else(|| ReplayUnavailable::new("invalid_execution_identity", "outputs"))?;
+        units.extend(std::iter::repeat_n(covered, call.len()));
+    }
+    Ok(units)
+}
+
 /// Validate the worker's output association against the terminal result. This
 /// does not make a worker-authored identity trusted by itself: the store must
 /// also check the private capability and current claim in the same transaction.
@@ -311,9 +350,10 @@ pub fn validate_worker_receipt(
         return Err(ReplayUnavailable::new("missing_outputs", "outputs"));
     }
     validate_execution_identity(&submitted.execution, submitted.outputs.len())?;
-    for output in &submitted.outputs {
+    let call_units = render_call_units(&submitted.outputs)?;
+    for (output, &call_units) in submitted.outputs.iter().zip(&call_units) {
         if let Some(execution) = &output.execution {
-            validate_execution_identity(execution, 1)?;
+            validate_execution_identity(execution, call_units)?;
         }
         let child_transform_stages = output.stages.len() == 2
             && output.stages[0].stage == "base_render"
@@ -337,37 +377,12 @@ pub fn validate_worker_receipt(
             ));
         }
         for stage in &output.stages {
-            let shared_base = stage.stage == "base_render"
-                && stage
-                    .execution
-                    .pointer("/identity/output_units")
-                    .and_then(Value::as_u64)
-                    == Some(submitted.outputs.len() as u64)
-                && submitted.outputs.len() > 1;
-            if shared_base
-                && !submitted.outputs.iter().all(|other| {
-                    other
-                        .stages
-                        .first()
-                        .filter(|first| first.stage == "base_render")
-                        .map(|first| &first.execution)
-                        .or(other.execution.as_ref())
-                        == Some(&stage.execution)
-                })
-            {
-                return Err(ReplayUnavailable::new(
-                    "invalid_execution_identity",
-                    "outputs.stages",
-                ));
-            }
-            validate_execution_identity(
-                &stage.execution,
-                if shared_base {
-                    submitted.outputs.len()
-                } else {
-                    1
-                },
-            )?;
+            let units = if stage.stage == "base_render" {
+                call_units
+            } else {
+                1
+            };
+            validate_execution_identity(&stage.execution, units)?;
         }
     }
     let voice_stages = submitted.stages.len() == 2
@@ -642,12 +657,13 @@ pub fn require_deterministic_scope(
             "stages",
         ));
     }
-    for output in &receipt.outputs {
+    let call_units = render_call_units(&receipt.outputs)?;
+    for (output, &call_units) in receipt.outputs.iter().zip(&call_units) {
         let execution = output.execution.as_ref().unwrap_or(&receipt.execution);
         let report = parse_execution_identity(
             execution,
             if output.execution.is_some() {
-                1
+                call_units
             } else {
                 receipt.outputs.len()
             },
@@ -713,12 +729,13 @@ pub fn require_provider_route_binding(
     if expected.operation != receipt.job_type {
         return Err(ReplayUnavailable::new("provider_route_changed", "source"));
     }
-    for output in &receipt.outputs {
+    let call_units = render_call_units(&receipt.outputs)?;
+    for (output, &call_units) in receipt.outputs.iter().zip(&call_units) {
         let execution = output.execution.as_ref().unwrap_or(&receipt.execution);
         let report = parse_execution_identity(
             execution,
             if output.execution.is_some() {
-                1
+                call_units
             } else {
                 receipt.outputs.len()
             },
@@ -1301,6 +1318,125 @@ mod tests {
         );
     }
 
+    /// A completed report of one provider call that rendered `units` outputs from `seed` on.
+    fn call_report(units: usize, seed: u64) -> Value {
+        let mut report = worker_receipt().execution;
+        report["identity"]["output_units"] = json!(units);
+        report["identity"]["randomness"]["draws"] = (0..units)
+            .map(|index| {
+                json!({"output_index":index,"purpose":"initial_noise",
+                    "seed":seed + index as u64,"noise_sha256":null})
+            })
+            .collect();
+        report
+    }
+
+    /// The receipt and terminal result of a batch rendered by consecutive calls of `chunks` sizes.
+    fn chunked_batch(chunks: &[usize]) -> (WorkerExecutionReceipt, Value) {
+        let mut receipt = worker_receipt();
+        receipt.execution =
+            serde_json::to_value(gen_core::generator::ExecutionIdentity::provider_default())
+                .unwrap();
+        receipt.outputs.clear();
+        let mut writes = Vec::new();
+        for &units in chunks {
+            let report = call_report(units, 41 + receipt.outputs.len() as u64);
+            for _ in 0..units {
+                let index = receipt.outputs.len();
+                let id = format!("image-{index}");
+                writes.push(json!({"assetId":id,"index":index,"workerExecutionReport":report}));
+                receipt.outputs.push(OutputExecutionBinding {
+                    output_index: index,
+                    execution: Some(report.clone()),
+                    artifact_ids: vec![id],
+                    artifact_sha256: vec!["a".repeat(64)],
+                    stages: Vec::new(),
+                });
+            }
+        }
+        let result = json!({"expectedCount":receipt.outputs.len(),"assetWrites":writes});
+        (receipt, result)
+    }
+
+    /// A native batch too large for memory renders as several provider calls, each covering more
+    /// than one output and fewer than all of them (MOSS: 5 images as 2 + 2 + 1).
+    #[test]
+    fn a_batch_split_into_several_provider_calls_is_accepted() {
+        for chunks in [&[2, 2][..], &[2, 2, 1], &[3, 3, 1], &[3, 3, 2], &[1, 2]] {
+            let (receipt, result) = chunked_batch(chunks);
+            validate_worker_receipt(&receipt, result.as_object().unwrap())
+                .unwrap_or_else(|error| panic!("{chunks:?}: {error:?}"));
+        }
+        // The same call behind an inline child transform of each output.
+        let (mut receipt, mut result) = chunked_batch(&[2, 1]);
+        let child =
+            serde_json::to_value(gen_core::generator::ExecutionIdentity::provider_default())
+                .unwrap();
+        let writes = result["assetWrites"].as_array_mut().unwrap();
+        for (index, output) in receipt.outputs.iter_mut().enumerate() {
+            let base = output.execution.take().unwrap();
+            let id = format!("child-{index}");
+            writes.push(
+                json!({"assetId":id,"index":index,"sourceAssetId":format!("image-{index}"),
+                "workerExecutionReport":base,"workerChildExecutionReport":child}),
+            );
+            output.artifact_ids.push(id);
+            output.artifact_sha256.push("b".repeat(64));
+            output.stages = vec![
+                ExecutionStageBinding {
+                    stage: "base_render".into(),
+                    execution: base,
+                },
+                ExecutionStageBinding {
+                    stage: "child_transform".into(),
+                    execution: child.clone(),
+                },
+            ];
+        }
+        result["expectedCount"] = json!(6);
+        validate_worker_receipt(&receipt, result.as_object().unwrap()).unwrap();
+    }
+
+    #[test]
+    fn a_call_report_must_be_named_by_exactly_the_outputs_it_rendered() {
+        let refused = |change: &dyn Fn(&mut WorkerExecutionReceipt)| {
+            let (mut receipt, _) = chunked_batch(&[2, 2]);
+            change(&mut receipt);
+            let writes = receipt
+                .outputs
+                .iter()
+                .map(|output| {
+                    json!({"assetId":output.artifact_ids[0],"index":output.output_index,
+                        "workerExecutionReport":output.execution})
+                })
+                .collect::<Vec<_>>();
+            let result = json!({"expectedCount":receipt.outputs.len(),"assetWrites":writes});
+            assert_eq!(
+                validate_worker_receipt(&receipt, result.as_object().unwrap())
+                    .unwrap_err()
+                    .reason,
+                "invalid_execution_identity"
+            );
+        };
+        // A two-output call named by one output, at either end of the batch.
+        refused(&|receipt| receipt.outputs[1].execution = Some(call_report(1, 42)));
+        refused(&|receipt| receipt.outputs.truncate(3));
+        // A two-output call named by three outputs.
+        refused(&|receipt| receipt.outputs[2].execution = receipt.outputs[0].execution.clone());
+        // Two calls interleaved instead of consecutive.
+        refused(&|receipt| {
+            let second = receipt.outputs[2].execution.clone();
+            receipt.outputs[2].execution = receipt.outputs[1].execution.clone();
+            receipt.outputs[1].execution = second;
+        });
+        // A call that declares more outputs than the job has.
+        refused(&|receipt| {
+            for output in &mut receipt.outputs {
+                output.execution = Some(call_report(5, 41));
+            }
+        });
+    }
+
     #[test]
     fn dataset_derivatives_require_each_ordered_output_without_gallery_assets() {
         let mut receipt = worker_receipt();
@@ -1589,6 +1725,13 @@ mod tests {
             low_res_start: None,
         };
         assert!(require_deterministic_scope(&receipt, "same-device").is_ok());
+        let (split, _) = chunked_batch(&[2, 2, 1]);
+        let split = TrustedExecutionReceipt {
+            execution: split.execution,
+            outputs: split.outputs,
+            ..receipt.clone()
+        };
+        assert!(require_deterministic_scope(&split, "same-device").is_ok());
         assert_eq!(
             require_deterministic_scope(&receipt, "other-device")
                 .unwrap_err()

@@ -1920,6 +1920,55 @@ fn completed_image_receipt_keeps_reports_with_their_outputs() {
         .all(|output| output.execution.is_none()));
 }
 
+/// A native batch split to fit in memory: each provider call's report stays with the outputs that
+/// call rendered, and the API accepts the completed job.
+#[cfg(test)]
+#[test]
+fn a_memory_split_batch_completes_with_each_calls_report() {
+    let project = tempfile::tempdir().unwrap();
+    let report = |units: usize, seed: usize| {
+        let fact = |value: Value| serde_json::json!({"state":"resolved","value":value});
+        let draws = (0..units)
+            .map(|index| {
+                serde_json::json!({"output_index":index,"purpose":"initial_noise",
+                    "seed":seed + index,"noise_sha256":null})
+            })
+            .collect::<Vec<_>>();
+        serde_json::json!({"state":"resolved","identity":{
+            "version":1,"provider_id":"moss_image_sft","backend":"candle","runtime_id":"fixture",
+            "output_units":units,
+            "sampling":fact(serde_json::json!({"sampler":"euler"})),
+            "schedule":fact(serde_json::json!({"steps":4})),
+            "estimator":{"state":"not_applicable","reason":"none"},
+            "randomness":{"kind":"draws","scheme":"cpu_std_rng","draws":draws},
+            "deterministic_replay":{"kind":"deterministic","scope":"same-device"},
+            "geometry":fact(serde_json::json!({"width":64,"height":64})),
+            "quality_policy":fact(serde_json::json!({"rung":"resident"})),
+            "output_policy":fact(serde_json::json!({"mime":"image/png"})),
+            "provider_choices":{}
+        }})
+    };
+    let reports = [report(2, 41), report(2, 43), report(1, 45)];
+    let facts = (0..5)
+        .map(|index| {
+            let name = format!("{index}.png");
+            std::fs::write(project.path().join(&name), name.as_bytes()).unwrap();
+            serde_json::json!({"assetId":format!("image-{index}"),"index":index,"mediaPath":name,
+                "workerExecutionReport":reports[index / 2]})
+        })
+        .collect::<Vec<_>>();
+    let receipt = fixture_image_execution_receipt(project.path(), &facts, 5).unwrap();
+    for (index, output) in receipt.outputs.iter().enumerate() {
+        assert_eq!(output.execution.as_ref(), Some(&reports[index / 2]));
+    }
+    let result = serde_json::json!({"expectedCount":5,"assetWrites":facts});
+    sceneworks_core::execution_receipt::validate_worker_receipt(
+        &receipt,
+        result.as_object().unwrap(),
+    )
+    .unwrap();
+}
+
 /// Procedural stub generation (sc-3020): a deterministic per-seed gradient per image.
 async fn generate_stub_stream(
     api: &ApiClient,
