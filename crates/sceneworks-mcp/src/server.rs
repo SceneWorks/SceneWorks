@@ -3522,12 +3522,14 @@ pub(crate) fn compact_models(models: &Value) -> Value {
                 out.insert(key.to_owned(), value.clone());
             }
         }
-        if model
-            .get("id")
+        // An imported checkpoint runs on the MOSS policy its entry names.
+        let policy_model = model
+            .get("policyModel")
+            .or_else(|| model.get("id"))
             .and_then(Value::as_str)
-            .is_some_and(sceneworks_core::moss_image::is_moss)
-        {
-            out.insert("mossImageControls".to_owned(), json!({"defaultAcceleration":"off","accelerationAvailable":model["id"] == "moss_image_sft","optionsSchema":sceneworks_core::moss_image::options_schema(),"conditionalPurposes":model.get("conditionalPurposes")}));
+            .unwrap_or_default();
+        if sceneworks_core::moss_image::is_moss(policy_model) {
+            out.insert("mossImageControls".to_owned(), json!({"defaultAcceleration":"off","accelerationAvailable":policy_model == "moss_image_sft","optionsSchema":sceneworks_core::moss_image::options_schema(),"conditionalPurposes":model.get("conditionalPurposes")}));
             out.insert("mossImageEditControls".to_owned(), json!({
                 "mode":"edit_image", "available":model["capabilities"].as_array().is_some_and(|modes| modes.iter().any(|mode| mode == "edit_image" || mode == "image_edit")), "maxReferenceAssets":model.pointer("/limits/maxReferenceAssets").cloned().unwrap_or(json!(1)), "optionsSchema":sceneworks_core::moss_image::edit_options_schema(),
                 "defaults":{"width":512,"height":512,"steps":30,"guidanceScale":4,"schedulerShift":5},

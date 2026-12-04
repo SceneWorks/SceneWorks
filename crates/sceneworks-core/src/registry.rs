@@ -381,31 +381,11 @@ pub fn project_option_route_facts(entry: &mut Value) {
         let attention_provider = if let Some(spec) = builtin_model_spec(&id) {
             Some(spec)
         } else if object.get("type").and_then(Value::as_str) == Some("image") {
-            let family = object
-                .get("family")
-                .and_then(Value::as_str)
-                .map(str::trim)
-                .unwrap_or_default();
-            let source = object
-                .get("importSourceShape")
-                .and_then(Value::as_str)
-                .map(str::trim)
-                .unwrap_or_default();
-            if matches!(
-                source,
-                "transformer_file" | "fused_checkpoint" | "transformer_directory"
-            ) && !family.is_empty()
-            {
-                ["mlx", "candle"]
-                    .into_iter()
-                    .flat_map(|backend| {
-                        crate::jobs_store::imported_provider_routes(backend, family)
-                    })
-                    .find(|route| route.source == source && route.operation == "generate")
-                    .and_then(|route| builtin_model_spec(&route.provider_id))
-            } else {
-                None
-            }
+            ["mlx", "candle"]
+                .into_iter()
+                .flat_map(|backend| crate::jobs_store::imported_entry_routes(backend, object))
+                .find(|route| route.source != "comfy_ui_tree" && route.operation == "generate")
+                .and_then(|route| builtin_model_spec(&route.provider_id))
         } else {
             None
         };

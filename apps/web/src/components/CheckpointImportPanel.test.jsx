@@ -398,6 +398,35 @@ describe("CheckpointImportPanel", () => {
     });
   });
 
+  const mossModels = [
+    { id: "moss_image_base", name: "MOSS-Image Base", family: "moss_image", type: "image" },
+    { id: "moss_image_sft", name: "MOSS-Image SFT", family: "moss_image", type: "image" },
+  ];
+
+  it("asks whether a linked MOSS-Image file is Base or SFT, and sends the answer", async () => {
+    const onImportModel = vi.fn(async () => ({ payload: { modelId: "linked-moss" } }));
+    const scan = readyScan({ candidates: [{
+      checkpointId: "linked/root-a/moss_int8.safetensors",
+      candidate: { relativePath: "moss_int8.safetensors", container: "safetensors", headerFamily: "moss-image" },
+      selectable: false,
+      status: null,
+    }] });
+    await render({ onImportModel, models: mossModels, library: libraryStub({ scan: vi.fn(async () => scan) }) });
+    await click(buttonNamed("Validate and use"));
+    expect(importStatus()).toContain("Choose MOSS-Image Base or SFT");
+    expect(onImportModel).not.toHaveBeenCalled();
+    await setSelect(labelled("MOSS-Image version"), "moss_image_sft");
+    await click(buttonNamed("Validate and use"));
+    expect(onImportModel).toHaveBeenCalledWith({
+      linkedRootId: "root-a",
+      linkedRelativePath: "moss_int8.safetensors",
+      name: "moss_int8.safetensors",
+      type: "image",
+      family: "moss-image",
+      baseModel: "moss_image_sft",
+    });
+  });
+
   it("keeps linked declarations candidate-local and names an incompatible base", async () => {
     const onImportModel = vi.fn();
     await render({ onImportModel, models: h3Models, library: libraryStub({ scan: vi.fn(async () => h3Scan(["first/transformer", "second/transformer"])) }) });

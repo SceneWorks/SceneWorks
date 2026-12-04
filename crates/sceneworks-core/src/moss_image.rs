@@ -85,6 +85,26 @@ pub fn selected_components(
 }
 pub const EDIT_COMPONENT: &str = gen_core::moss_image_edit::EDIT_COMPONENT;
 
+/// The step-mode rows of `base` an imported transformer can use: the unmerged low-rank modes, none
+/// of the FP32 ones and not the edit adapter, which loads beside the published base only.
+pub fn import_conditional_components(base: &JsonObject) -> Vec<Value> {
+    base.get("conditionalComponents")
+        .and_then(Value::as_array)
+        .into_iter()
+        .flatten()
+        .filter_map(|row| {
+            let mut row = row.clone();
+            let purposes = row.get_mut("requiredFor")?.as_array_mut()?;
+            purposes.retain(|purpose| {
+                purpose
+                    .as_str()
+                    .is_some_and(sceneworks_options::moss_validation::purpose_runs_on_import)
+            });
+            (!purposes.is_empty()).then_some(row)
+        })
+        .collect()
+}
+
 pub fn is_runtime_optional_component_id(id: &str) -> bool {
     id.starts_with("moss-dmd-") || id.starts_with("moss-turbo4-") || id == EDIT_COMPONENT
 }

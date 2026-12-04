@@ -4886,6 +4886,15 @@
         "defaultStop": 1.0,
         "recommendedScale": 2.5,
         "maxScale": 15.0
+      },
+      "lossyAttention": {
+        "int8": {
+          "served": true
+        },
+        "sol": {
+          "served": false,
+          "reason": "loses fine detail to square mosaics under Sol-Attn's block routing at the production 2304x1728 size"
+        }
       }
     },
     "moss_image_sft": {
@@ -5168,6 +5177,15 @@
         "defaultStop": 1.0,
         "recommendedScale": 2.5,
         "maxScale": 15.0
+      },
+      "lossyAttention": {
+        "int8": {
+          "served": true
+        },
+        "sol": {
+          "served": false,
+          "reason": "loses fine detail to square mosaics under Sol-Attn's block routing at the production 2304x1728 size"
+        }
       }
     },
     "supra2_img": {
