@@ -368,6 +368,39 @@ pub(crate) const SPECS: &[OptionSpec] = &[
         Effect { when: "non-empty FLUX.2 reference list", action: "prefer multi-reference list over sourceAssetId", target: "Conditioning::MultiReference" },
     ])
     .ui("Reference asset ids", "list"),
+    // crates/sceneworks-options/src/generation_contracts.rs ImageJobRequest::ref_mod_ids (SW-7367)
+    OptionSpec::new(
+        "image.refModIds",
+        "image",
+        "refModIds",
+        Shape::List("RefMod selection { id, strength }"),
+        DefaultRule::Literal("[]"),
+        IntentClass::WhatToMake,
+        "Conditioning::RefModLatent",
+    )
+    .limits(&[
+        "crates/sceneworks-options/src/ref_mods.rs: unique nonblank ids (payload-sanity ceiling 64); strength 0..=1 (default 1.0)",
+        "crates/sceneworks-options/src/ref_mods.rs: limits.maxRefMods (default 0); apps/rust-api/src/refmods.rs: catalog id + artifact validation; crates/sceneworks-core/src/refmod/image_slots.rs: one reference slot per latent frame per copy, after the native references, within gen_core::h3_image::MAX_REFERENCES",
+    ])
+    .applies(Predicate::Modality("image"))
+    .ui("RefMods", "list"),
+    // crates/sceneworks-options/src/generation_contracts.rs ImageJobRequest::ref_mod_composition
+    // (SW-7367)
+    OptionSpec::new(
+        "image.refModComposition",
+        "image",
+        "refModComposition",
+        Shape::Object("RefModComposition { retention, axes, scrambleSeed, stepCurve }"),
+        DefaultRule::Absent,
+        IntentClass::WhatToMake,
+        "H3Extension::refmods",
+    )
+    .limits(&[
+        "crates/sceneworks-options/src/ref_mods.rs: an object; limits.maxRefMods > 0 (H3 entries only)",
+        "crates/sceneworks-core/src/refmod/compose.rs: the engine RefModComposition type and resolver (retention 0..=1 or a preset name, <= 16 unique axes in -1..=1, scrambleSeed -1..=2147483647, stepCurve envelope)",
+    ])
+    .applies(Predicate::Modality("image"))
+    .ui("RefMod composition", "object"),
     // apps/rust-api/src/dto.rs:914
     OptionSpec::new(
         "image.strength",
@@ -1672,7 +1705,7 @@ pub(crate) const SPECS: &[OptionSpec] = &[
         "H3Extension::refmods",
     )
     .limits(&[
-        "crates/sceneworks-options/src/ref_mods.rs: an object; limits.maxRefMods > 0 (H3 video entries only)",
+        "crates/sceneworks-options/src/ref_mods.rs: an object; limits.maxRefMods > 0 (H3 entries only)",
         "crates/sceneworks-core/src/refmod/compose.rs: the engine RefModComposition type and resolver (retention 0..=1 or a preset name, <= 16 unique axes in -1..=1, scrambleSeed -1..=2147483647, stepCurve envelope)",
     ])
     .applies(Predicate::Modality("video"))

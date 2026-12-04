@@ -98,6 +98,14 @@ pub struct ImageJobRequest<A = Value, M = Value> {
     // (sc-6358). Mirrors VideoJobRequest.reference_asset_ids.
     #[serde(default)]
     pub reference_asset_ids: Vec<String>,
+    /// Saved RefMods on MiniMax-H3-Image (SW-7367): the same wire shape as
+    /// [`VideoJobRequest::ref_mod_ids`]. Omitted when empty, so no other image payload changes; a
+    /// model without `limits.maxRefMods` refuses them.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub ref_mod_ids: Vec<crate::ref_mods::RefModSelection>,
+    /// Request-level RefMod composition, as [`VideoJobRequest::ref_mod_composition`].
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub ref_mod_composition: Option<Value>,
     // Keep these carriers visible to family validation. FLUX.3 must refuse unsupported strength,
     // not let serde erase it and enqueue a different request (including an explicit 1.0).
     #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -519,6 +527,24 @@ pub struct InterleaveJobRequest {
     pub requested_gpu: String,
     #[serde(default)]
     pub advanced: JsonObject,
+    /// This route renders no RefMods. A request naming them is refused, not rendered without them.
+    #[serde(default, skip_serializing, deserialize_with = "refuse_ref_mods")]
+    pub ref_mod_ids: (),
+    #[serde(default, skip_serializing, deserialize_with = "refuse_ref_mods")]
+    pub ref_mod_composition: (),
+}
+
+/// `refModIds` / `refModComposition` on an image route that cannot render them: only absent, `null` or
+/// empty is accepted (SW-7367).
+fn refuse_ref_mods<'de, D: serde::Deserializer<'de>>(deserializer: D) -> Result<(), D::Error> {
+    match Value::deserialize(deserializer)? {
+        Value::Null => Ok(()),
+        Value::Array(entries) if entries.is_empty() => Ok(()),
+        _ => Err(serde::de::Error::custom(
+            "this route renders no RefMods; remove refModIds and refModComposition, or submit a \
+             MiniMax-H3-Image (minimax_h3_image) image job, which takes them",
+        )),
+    }
 }
 
 // A present null is authored data, distinct from an omitted carrier.
@@ -752,6 +778,11 @@ pub struct CharacterTestRequest {
     pub requested_gpu: String,
     #[serde(default)]
     pub look_id: Option<String>,
+    /// This route renders no RefMods. A request naming them is refused, not rendered without them.
+    #[serde(default, skip_serializing, deserialize_with = "refuse_ref_mods")]
+    pub ref_mod_ids: (),
+    #[serde(default, skip_serializing, deserialize_with = "refuse_ref_mods")]
+    pub ref_mod_composition: (),
 }
 
 #[derive(Debug, Clone, Deserialize, Serialize)]

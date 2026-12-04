@@ -486,6 +486,14 @@ pub(super) async fn generate_stream_using(
         edit_refs,
         edit_ref_alpha,
     ) = resolve_generic_lane_inputs(request, settings, project_path, has_reference)?;
+    // The RefMods and composition a MiniMax-H3-Image request conditions on (SW-7367, SW-7368), read
+    // and checked against the reference slots the native references leave before anything loads.
+    let (ref_mods, ref_mod_workspace_bytes) = crate::ref_mod_conditioning::load_image_ref_mods(
+        &settings.data_dir,
+        project_path,
+        request,
+        &edit_refs,
+    )?;
     // The S4 four-channel surface (sc-24113): the transparency toggle resolved against the engine's
     // own `supports_alpha_output` (refused by name when it cannot serve it) and assigned onto the
     // request, plus each ordered reference's alpha plane (`edit_ref_alpha`). Default — RGB, no
@@ -736,6 +744,9 @@ pub(super) async fn generate_stream_using(
                 edit_refs.len().max(flux3_reference_count).max(1)
             ));
         }
+        if let Some(ref_mods) = ref_mods.as_ref().filter(|ref_mods| ref_mods.slots > 0) {
+            memory_overlays.push(format!("ref_mods:{}", ref_mods.slots));
+        }
         if ideogram_edit_mask.is_some() {
             memory_overlays.push("mask".to_owned());
         }
@@ -808,6 +819,7 @@ pub(super) async fn generate_stream_using(
                     .as_ref()
                     .map_or(1, lane_controls::NativePromptBatch::images),
             ))
+            .saturating_add(ref_mod_workspace_bytes)
             .saturating_add({
                 let low_res_workspace_bytes =
                     crate::execution_planner::low_res_start_workspace_bytes_with_source(
@@ -1331,6 +1343,7 @@ pub(super) async fn generate_stream_using(
                                 nag_report: Some(&nag_report),
                                 low_res_start_report: Some(&low_res_start_report),
                                 source_image: None,
+                                ref_mods: None,
                                 prompt_batch: Some(batch),
                                 render_plan: render_plans.first().and_then(PreparedRender::pass),
                             },
@@ -1423,6 +1436,7 @@ pub(super) async fn generate_stream_using(
                             nag_report: Some(&nag_report),
                             low_res_start_report: Some(&low_res_start_report),
                             source_image: flux_source_image.as_ref(),
+                            ref_mods: ref_mods.as_ref(),
                             prompt_batch: None,
                             render_plan: render_plans.get(index).and_then(PreparedRender::pass),
                         };

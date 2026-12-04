@@ -2,8 +2,10 @@ import React, { useMemo, useRef, useState } from "react";
 import { useAppContext } from "../context/AppContext.js";
 import { refModCompositionApi } from "../api/refModCompositionResources.js";
 import { errorMessage } from "../errorMessage.js";
+import { refModDisplayName } from "../refMods.js";
 import { InfoTip } from "./InfoTip.jsx";
 import { RefModGuideLink } from "./RefModGuide.jsx";
+import { frameCurveUnsent, refModFrameCount, slotLabel } from "../imageRefModSlots.js";
 import {
   CURVE_DIRECTIONS,
   CURVE_SHAPES,
@@ -26,7 +28,7 @@ import {
   retentionValue,
 } from "../refModComposition.js";
 
-// MiniMax-H3 RefMod composition controls for the Video Studio (SW-6059): per-RefMod copies, signed
+// MiniMax-H3 RefMod composition controls for Video Studio (SW-6059) and Image Studio (SW-7368): per-RefMod copies, signed
 // A/B axis membership and reference-frame curve; request-level master retention, A/B axis values,
 // deterministic scrambling and the denoising-step curve; curve previews and portable curve presets;
 // the engine-resolved token total; and upstream's prompt hint, applied only when the user asks.
@@ -34,6 +36,9 @@ import {
 // Every number shown comes from the API's draft resolver (`preview`, which runs the engine
 // resolver), never from math in the browser. Rendered beside the RefMod picker, which still owns
 // adding, removing and per-RefMod strength.
+//
+// `imageReferences` (Image Studio) is how many native reference images the request carries. An image
+// counts reference slots, and shows them beside the picker, so its panel has no totals of its own.
 
 // Control help, consistent with docs/refmods.md ("Using RefMods in Video Studio"); each group's
 // Guide link opens that guide at the matching section.
@@ -55,6 +60,16 @@ const HELP = {
   tokens:
     "RefMod tokens after axes, copies, scramble and zero strengths, plus keyframes, guide clip and native references. This is what admission charges. RefMod tokens above 429,408 (copies included) are refused.",
   promptHint: "Upstream's concept: description text for the active RefMods. Never added automatically.",
+};
+
+// What differs on a still image, where every latent frame of every copy is one reference slot.
+const IMAGE_HELP = {
+  ...HELP,
+  copies: "Stacks this RefMod 1–10 times in a row to strengthen its pull. Each copy takes its slots and tokens again.",
+  frameCurve:
+    "Weights the slots of a RefMod with several latent frames, first frame to last: an envelope, x:y control points, or one multiplier per frame.",
+  stepCurve:
+    "At each denoising step, mixes every reference of this image between its saved form and a blurred one. That includes your reference images, not only the RefMods. Concept at end fades from full strength to none, and kept the likeness in our test renders. Concept at start does the reverse and lost most of it.",
 };
 
 const PREVIEW_W = 160;
@@ -219,7 +234,7 @@ const FRAME_CURVE_TYPES = [
 
 const sameJson = (a, b) => JSON.stringify(a) === JSON.stringify(b);
 
-function FrameCurveEditor({ curve, onChange, label, token, exportName }) {
+function FrameCurveEditor({ curve, onChange, label, token, exportName, help }) {
   const [pointsText, setPointsText] = useState(() => (curve?.type === "controlPoints" ? formatControlPoints(curve.points) : "0:0, 1:1"));
   const [valuesText, setValuesText] = useState(() => (curve?.type === "perFrame" ? curve.values.join(", ") : "1, 1, 1"));
   const [textError, setTextError] = useState("");
@@ -250,7 +265,7 @@ function FrameCurveEditor({ curve, onChange, label, token, exportName }) {
     <div className="refmod-frame-curve">
       <label>
         Frame curve
-        <InfoTip label="About Frame curve">{HELP.frameCurve}</InfoTip>
+        <InfoTip label="About Frame curve">{help}</InfoTip>
         <select aria-label={`${label} frame curve`} onChange={(event) => setType(event.target.value)} value={curve?.type ?? ""}>
           {FRAME_CURVE_TYPES.map(([value, text]) => (
             <option key={value} value={value}>
@@ -305,14 +320,16 @@ function FrameCurveEditor({ curve, onChange, label, token, exportName }) {
   );
 }
 
-function RefModRow({ entry, index, refMod, catalogReady, axes, preview, onOptions, onUnpin, token }) {
+function RefModRow({ entry, index, refMod, axes, preview, onOptions, token, image }) {
+  const help = image ? IMAGE_HELP : HELP;
   const options = entry.options ?? {};
-  const name = refMod?.name || entry.id;
+  const name = refModDisplayName(refMod, entry);
   const frameCurve = preview?.frameCurves?.find((curve) => curve.entry === index);
   const blocks = preview?.blocks?.filter((block) => block.entry === index) ?? [];
   const active = preview?.activeEntries?.includes(index);
-  const stale =
-    catalogReady && entry.artifactSha256 && refMod?.artifactSha256 && refMod.artifactSha256 !== entry.artifactSha256;
+  // On a still, a one-frame RefMod has no frame to weight, so no curve is offered.
+  const singleFrame = image && refModFrameCount(refMod) === 1;
+  const packed = image ? slotLabel(preview?.imageSlots?.perRefMod?.[index] ?? 0) : `${blocks.length} block${blocks.length === 1 ? "" : "s"} packed`;
   const update = (patch) => onOptions(editableRefModOptions({ ...options, ...patch }));
   // Membership is by axis index; an axis the composition does not define stays listed by name.
   const axisIndex = refModAxisIndex(options.axis, axes);
@@ -331,23 +348,13 @@ function RefModRow({ entry, index, refMod, catalogReady, axes, preview, onOption
         <strong>{name}</strong>
         {preview ? (
           <span className="muted">
-            {active ? `${blocks.length} block${blocks.length === 1 ? "" : "s"} packed` : "not packed (zero strength, or off its axis side)"}
+            {active ? packed : "not packed (zero strength, or off its axis side)"}
           </span>
         ) : null}
       </div>
-      {entry.artifactSha256 ? (
-        <p className={stale ? "inline-warning" : "muted"}>
-          {stale
-            ? "This RefMod was re-created since this request was made; the saved request names its earlier file and will be refused. "
-            : `Pinned to file ${entry.artifactSha256.slice(0, 12)}… from the saved request. `}
-          <button className="link-button" onClick={onUnpin} type="button">
-            Use its current file
-          </button>
-        </p>
-      ) : null}
       <label>
         Copies
-        <InfoTip label="About Copies">{HELP.copies}</InfoTip>
+        <InfoTip label="About Copies">{help.copies}</InfoTip>
         <input
           aria-label={`Copies of ${name}`}
           max={MAX_REF_MOD_COPIES}
@@ -388,14 +395,28 @@ function RefModRow({ entry, index, refMod, catalogReady, axes, preview, onOption
           </select>
         </label>
       ) : null}
-      <FrameCurveEditor
-        curve={options.frameCurve}
-        exportName={`${name}-frame-curve`}
-        label={name}
-        onChange={(frameCurve) => update({ frameCurve })}
-        token={token}
-      />
-      {frameCurve ? (
+      {singleFrame ? (
+        options.frameCurve ? (
+          <p className="muted">
+            {frameCurveUnsent(entry, refMod)
+              ? "Its frame curve isn't sent: this RefMod has one latent frame."
+              : "Its frame curve came with the saved request. This RefMod has one latent frame, so the curve only turns it off if it is zero everywhere."}{" "}
+            <button className="link-button" onClick={() => update({ frameCurve: undefined })} type="button">
+              Remove the curve
+            </button>
+          </p>
+        ) : null
+      ) : (
+        <FrameCurveEditor
+          curve={options.frameCurve}
+          exportName={`${name}-frame-curve`}
+          help={help.frameCurve}
+          label={name}
+          onChange={(frameCurve) => update({ frameCurve })}
+          token={token}
+        />
+      )}
+      {frameCurve && !singleFrame ? (
         frameCurve.applies ? (
           <CurvePreview label={`Frame curve preview for ${name}`} points={frameCurve.points} />
         ) : (
@@ -415,9 +436,11 @@ export function RefModCompositionPanel({
   onApplyPromptHint,
   catalog,
   notice = "",
+  imageReferences,
 }) {
+  const image = imageReferences !== undefined;
   const { token } = useAppContext();
-  const { refMods, status } = catalog;
+  const { refMods } = catalog;
   const byId = useMemo(() => new Map(refMods.map((refMod) => [refMod.id, refMod])), [refMods]);
   const current = composition ?? {};
   const axes = current.axes ?? [];
@@ -471,7 +494,7 @@ export function RefModCompositionPanel({
   const stepCurveFields = (
     <fieldset className="refmod-composition-request">
       <legend>
-        Denoising-step curve <InfoTip label="About the step curve">{HELP.stepCurve}</InfoTip>{" "}
+        Denoising-step curve <InfoTip label="About the step curve">{(image ? IMAGE_HELP : HELP).stepCurve}</InfoTip>{" "}
         <RefModGuideLink section="denoising-step-curve" />
       </legend>
       <label>
@@ -483,6 +506,7 @@ export function RefModCompositionPanel({
         />
         Re-mix every reference per denoising step
       </label>
+      {image ? <p className="muted">This also changes your reference images, not only the RefMods.</p> : null}
       {stepCurve ? (
         <>
           <EnvelopeEditor
@@ -493,6 +517,12 @@ export function RefModCompositionPanel({
             token={token}
           />
           <CurvePreview label="Step curve preview" points={resolved?.stepCurve} />
+          {resolved?.imageSlots?.stepMixes ? (
+            <p className="muted">
+              Strength at each of the {resolved.imageSlots.stepMixes.length} denoising steps:{" "}
+              {resolved.imageSlots.stepMixes.map((mix) => mix.toFixed(2)).join(", ")}
+            </p>
+          ) : null}
           {stepCurve.direction === FLAT_CURVE.direction && stepCurve.shape === FLAT_CURVE.shape && stepCurve.value >= 1 ? (
             <p className="muted">A flat curve at 1 leaves every step unchanged.</p>
           ) : null}
@@ -501,40 +531,57 @@ export function RefModCompositionPanel({
     </fieldset>
   );
 
-  if (!selections.length) {
-    // A step curve also re-mixes native references and keyframes, so one that is set (a replayed
-    // recipe, or RefMods since removed) stays visible and editable without any RefMod.
-    if (!stepCurve) return notice ? <p className="inline-warning refmod-preset-notice">{notice}</p> : null;
-    return (
-      <section aria-label="RefMod composition" className="refmod-composition">
-        {notice ? <p className="inline-warning refmod-preset-notice">{notice}</p> : null}
-        {stepCurveFields}
-      </section>
-    );
-  }
+  // Without a RefMod every setting that is set stays visible and can be reset: the step curve still
+  // re-mixes native references and keyframes, and the rest would act on the next RefMod added. On an
+  // image the step curve is also offered whenever there is a reference image to re-mix.
+  const any = selections.length > 0;
+  const showStepCurve = any || Boolean(stepCurve) || imageReferences > 0;
+  const scrambled = Number.isInteger(current.scrambleSeed);
+  const waiting = !any && (current.retention !== undefined || axes.length > 0 || scrambled);
+  if (!showStepCurve && !composition) return notice ? <p className="inline-warning refmod-preset-notice">{notice}</p> : null;
   return (
     <section aria-label="RefMod composition" className="refmod-composition">
       {notice ? <p className="inline-warning refmod-preset-notice">{notice}</p> : null}
       <h4>
-        RefMod composition <RefModGuideLink section="using-refmods-in-video-studio" />
+        RefMod composition{" "}
+        {image ? (
+          <RefModGuideLink section="using-refmods-in-image-studio" />
+        ) : (
+          <RefModGuideLink section="using-refmods-in-video-studio" />
+        )}
       </h4>
+      {composition || selections.some(({ options }) => options) ? (
+        <button
+          className="secondary-action"
+          onClick={() => {
+            onCompositionChange(null);
+            onSelectionsChange(selections.map(({ options: _options, ...entry }) => entry));
+          }}
+          type="button"
+        >
+          Reset composition
+        </button>
+      ) : null}
+      {waiting ? <p className="muted">Retention, axes and scramble are not sent without a RefMod.</p> : null}
+      {image && !any && !imageReferences && stepCurve ? (
+        <p className="muted">The step curve is not sent without a RefMod or a reference image.</p>
+      ) : null}
       <ul className="refmod-composition-rows">
         {selections.map((entry, index) => (
           <RefModRow
             axes={axes}
-            catalogReady={status === "ready"}
             entry={entry}
+            image={image}
             index={index}
             key={entry.id}
             onOptions={(options) => setEntry(index, { options })}
-            onUnpin={() => setEntry(index, { artifactSha256: undefined })}
             preview={resolved}
             refMod={byId.get(entry.id)}
             token={token}
           />
         ))}
       </ul>
-      <fieldset className="refmod-composition-request">
+      {any || current.retention !== undefined ? <fieldset className="refmod-composition-request">
         <legend>
           Master retention <InfoTip label="About Master retention">{HELP.retention}</InfoTip>{" "}
           <RefModGuideLink section="master-retention" />
@@ -565,8 +612,8 @@ export function RefModCompositionPanel({
         />
         <output>{retentionValue(composition).toFixed(2)}</output>
         <p className="muted">Multiplies every RefMod's strength; 0 removes them all.</p>
-      </fieldset>
-      <fieldset className="refmod-composition-request">
+      </fieldset> : null}
+      {any || axes.length ? <fieldset className="refmod-composition-request">
         <legend>
           A/B axes <InfoTip label="About A/B axes">{HELP.axes}</InfoTip> <RefModGuideLink section="ab-axes" />
         </legend>
@@ -615,21 +662,21 @@ export function RefModCompositionPanel({
           A RefMod on an axis is used only on the side the value points to: negative selects A, positive B; the
           magnitude scales its strength and 0 uses neither.
         </p>
-      </fieldset>
-      <fieldset className="refmod-composition-request">
+      </fieldset> : null}
+      {any || scrambled ? <fieldset className="refmod-composition-request">
         <legend>
           Scramble <InfoTip label="About Scramble">{HELP.scramble}</InfoTip> <RefModGuideLink section="scramble" />
         </legend>
         <label>
           <input
             aria-label="Scramble RefMods"
-            checked={Number.isInteger(current.scrambleSeed)}
+            checked={scrambled}
             onChange={(event) => setComposition({ scrambleSeed: event.target.checked ? 0 : undefined })}
             type="checkbox"
           />
           Shuffle the RefMods and keep a seeded subset
         </label>
-        {Number.isInteger(current.scrambleSeed) ? (
+        {scrambled ? (
           <label>
             Seed
             <input
@@ -647,10 +694,11 @@ export function RefModCompositionPanel({
           </label>
         ) : null}
         <p className="muted">The same seed always picks and orders the same RefMods.</p>
-      </fieldset>
-      {stepCurveFields}
-      <div aria-live="polite" className="refmod-composition-totals">
+      </fieldset> : null}
+      {showStepCurve ? stepCurveFields : null}
+      {image ? null : <div aria-live="polite" className="refmod-composition-totals">
         {preview.status === "error" ? <p className="inline-warning">{preview.error}</p> : null}
+        {preview.status === "unavailable" ? <p className="muted">{preview.error}</p> : null}
         {Array.isArray(resolved?.blocks) ? (
           <p>
             <strong>{Number(resolved.totalTokens).toLocaleString()} reference tokens</strong>
@@ -666,7 +714,7 @@ export function RefModCompositionPanel({
         ) : preview.status === "loading" ? (
           <p className="muted">Resolving the composition…</p>
         ) : null}
-      </div>
+      </div>}
       {resolved?.promptHint ? (
         <div className="refmod-prompt-hint">
           <p>

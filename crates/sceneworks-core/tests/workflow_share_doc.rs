@@ -374,6 +374,7 @@ fn fully_populated_envelope() -> WorkflowShare {
         // SW-6059: the video lane's RefMods, by content identity.
         ref_mods: vec![WorkflowRefMod {
             artifact_sha256: Some("ab".repeat(32)),
+            latent_sha256: Some("cd".repeat(32)),
             strength: 0.5,
             options: Some(json!({ "copies": 2 })),
         }],

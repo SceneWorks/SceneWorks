@@ -55,7 +55,8 @@ fn animated_gif(width: u32, height: u32) -> Vec<u8> {
     out
 }
 
-/// Validates artifacts that start with `RMOD`; never extracts (the API does not extract).
+/// Validates artifacts that start with `RMOD`, 13 latent frames for `RMOD-13f` and one otherwise;
+/// never extracts (the API does not extract).
 struct FakeValidator;
 
 impl RefModEngine for FakeValidator {
@@ -65,12 +66,17 @@ impl RefModEngine for FakeValidator {
 
     fn validate_artifact(&self, bytes: &[u8]) -> Result<RefModArtifactFacts, RefModEngineError> {
         if bytes.starts_with(b"RMOD") {
+            let frames = if bytes.starts_with(b"RMOD-13f") {
+                13
+            } else {
+                1
+            };
             Ok(RefModArtifactFacts {
                 kind: RefModKind::Image,
-                latent_t: 1,
+                latent_t: frames,
                 latent_h: 20,
                 latent_w: 20,
-                token_count: 100,
+                token_count: u64::from(frames) * 100,
                 mode: "encode".to_owned(),
                 concept_type: "identity".to_owned(),
                 name: "Ada".to_owned(),
@@ -124,7 +130,7 @@ fn unavailable_engine() -> Option<Arc<dyn RefModEngine>> {
 
 struct Fixture {
     _temp: tempfile::TempDir,
-    _hf: HfCacheEnvGuard,
+    _hf: Option<HfCacheEnvGuard>,
     app: axum::Router,
     state: crate::AppState,
     project_id: String,
@@ -134,7 +140,12 @@ struct Fixture {
 /// 1280x720 clip whose header a stand-in ffmpeg reports, an animated GIF, a mask image, an image
 /// whose header exceeds the source edge bound, and a media folder.
 async fn fixture() -> Fixture {
-    let hf = isolate_hf_cache();
+    install(Some(isolate_hf_cache())).await
+}
+
+/// [`fixture`]'s app on its own data dir. A test that needs a second install passes `None`: the
+/// first one holds the Hugging Face cache guard.
+async fn install(hf: Option<HfCacheEnvGuard>) -> Fixture {
     let temp = tempfile::tempdir().expect("temp dir");
     std::env::set_var("SCENEWORKS_DISABLE_MODEL_SIZE_ESTIMATE", "1");
     let settings = test_settings(&temp);
@@ -959,6 +970,15 @@ async fn completion_registers_a_verified_entry_idempotently() {
 /// file only when no queued or running render pinned it, and a failed swap keeps the earlier entry.
 #[tokio::test]
 async fn a_retried_creation_swaps_its_file_in_only_when_no_render_uses_it() {
+    a_staged_swap_waits_for_renders("minimax_h3_ref").await;
+}
+
+#[tokio::test]
+async fn a_retried_creation_swaps_its_file_in_only_when_no_image_render_uses_it() {
+    a_staged_swap_waits_for_renders("minimax_h3_image").await;
+}
+
+async fn a_staged_swap_waits_for_renders(render_model: &str) {
     let fixture = fixture().await;
     let (_, job) = create_job(
         &fixture,
@@ -1012,8 +1032,7 @@ async fn a_retried_creation_swaps_its_file_in_only_when_no_render_uses_it() {
     let disk_sha = || sceneworks_core::hashing::sha256_file(&artifact).unwrap();
 
     // A queued render pinned the current file.
-    let (status, render) =
-        submit_video(&fixture, "minimax_h3_ref", json!([{"id": ref_mod_id}])).await;
+    let (status, render) = submit_render(&fixture, render_model, json!([{"id": ref_mod_id}])).await;
     assert_eq!(status, StatusCode::CREATED, "{render}");
     let (retry, _) = retried(b"RMOD-second").await;
     let status = crate::refmods::register_completed_ref_mod(&fixture.state, &retry)
@@ -1061,10 +1080,19 @@ async fn a_retried_creation_swaps_its_file_in_only_when_no_render_uses_it() {
 /// replacement of their files, for a new render, a retry and a duplicate.
 #[tokio::test]
 async fn a_render_is_never_queued_while_its_ref_mod_is_being_changed() {
+    queuing_and_changing_exclude_each_other("minimax_h3_ref").await;
+}
+
+#[tokio::test]
+async fn an_image_render_is_never_queued_while_its_ref_mod_is_being_changed() {
+    queuing_and_changing_exclude_each_other("minimax_h3_image").await;
+}
+
+async fn queuing_and_changing_exclude_each_other(render_model: &str) {
     let fixture = fixture().await;
     let ref_mod_id = registered_ref_mod(&fixture, b"RMOD-first").await;
     let (status, earlier) =
-        submit_video(&fixture, "minimax_h3_ref", json!([{"id": ref_mod_id}])).await;
+        submit_render(&fixture, render_model, json!([{"id": ref_mod_id}])).await;
     assert_eq!(status, StatusCode::CREATED, "{earlier}");
     let earlier_id = earlier["id"].as_str().unwrap().to_owned();
     end_creation_job(&fixture, &earlier_id).await;
@@ -1085,9 +1113,9 @@ async fn a_render_is_never_queued_while_its_ref_mod_is_being_changed() {
 
     // A change is between its "no render uses this file" check and the file itself.
     let changing = crate::refmods::REFMOD_LOCK.lock().await;
-    let mut submit = Box::pin(submit_video(
+    let mut submit = Box::pin(submit_render(
         &fixture,
-        "minimax_h3_ref",
+        render_model,
         json!([{"id": ref_mod_id}]),
     ));
     let mut retry = Box::pin(replay("retry"));
@@ -1097,7 +1125,7 @@ async fn a_render_is_never_queued_while_its_ref_mod_is_being_changed() {
     assert!(tokio::time::timeout(wait, &mut duplicate).await.is_err());
     assert_eq!(renders(), 1, "nothing was queued meanwhile");
     // A render that selects no RefMod does not wait for it.
-    let plain = submit_video(&fixture, "minimax_h3_ref", json!([]));
+    let plain = submit_render(&fixture, render_model, json!([]));
     tokio::time::timeout(std::time::Duration::from_secs(30), plain)
         .await
         .expect("a render without RefMods takes no lock");
@@ -1234,6 +1262,30 @@ async fn submit_video(fixture: &Fixture, model: &str, ref_mods: Value) -> (Statu
     .await
 }
 
+/// A still-image render on MiniMax-H3-Image, with `extra` merged into the request (SW-7367). Its
+/// licence is accepted on first use.
+async fn submit_image(fixture: &Fixture, extra: Value) -> (StatusCode, Value) {
+    binding::accept_image_license(fixture);
+    let mut body = json!({
+        "projectId": fixture.project_id,
+        "model": "minimax_h3_image",
+        "prompt": "the subject stands in rain",
+        "width": 1024, "height": 768, "count": 1,
+    });
+    let object = body.as_object_mut().unwrap();
+    object.extend(extra.as_object().unwrap().clone());
+    request(fixture.app.clone(), "POST", "/api/v1/image/jobs", body).await
+}
+
+/// A render with `ref_mods` on whichever route serves `model`.
+async fn submit_render(fixture: &Fixture, model: &str, ref_mods: Value) -> (StatusCode, Value) {
+    if model == "minimax_h3_image" {
+        submit_image(fixture, json!({"refModIds": ref_mods})).await
+    } else {
+        submit_video(fixture, model, ref_mods).await
+    }
+}
+
 #[tokio::test]
 async fn video_submission_carries_ref_mods_and_rejects_unknown_or_invalid_ones() {
     let fixture = fixture().await;
@@ -1253,7 +1305,7 @@ async fn video_submission_carries_ref_mods_and_rejects_unknown_or_invalid_ones()
     let good_sha = sceneworks_core::hashing::sha256_bytes(b"RMOD-latent");
     assert_eq!(
         job["payload"]["refModIds"],
-        json!([{"id": good, "strength": 0.6, "artifactSha256": good_sha}])
+        json!([{"id": good, "strength": 0.6, "artifactSha256": good_sha, "name": "Ada"}])
     );
     let stored = fixture
         .state
@@ -1556,6 +1608,7 @@ async fn the_startup_sweep_keeps_catalogued_and_owned_refmods() {
 
 mod batch;
 mod binding;
+mod image_renders;
 mod portable;
 /// SW-6060: the API accepts and refuses exactly the MiniMax-H3 compositions the shared table does
 /// — the table the scheduler's claim predicates, the MCP tool, the worker and the Video Studio also
@@ -1975,7 +2028,7 @@ async fn video_submission_pins_artifacts_and_resolves_the_composition() {
     assert_eq!(status, StatusCode::CREATED, "{job}");
     assert_eq!(
         job["payload"]["refModIds"],
-        json!([{"id": good, "strength": 0.6, "artifactSha256": sha,
+        json!([{"id": good, "strength": 0.6, "artifactSha256": sha, "name": "Ada",
                 "options": {"copies": 2, "axis": {"axis": "mood", "side": "a"}}}])
     );
     assert_eq!(job["payload"]["refModComposition"], composition);
@@ -2195,9 +2248,15 @@ async fn compose_prices_keyframes_and_the_continuation_guide() {
 fn artifact_pins_are_stamped_by_id() {
     let selections: Vec<sceneworks_core::refmod::RefModSelection> =
         serde_json::from_value(json!([{"id": "refmod_b"}, {"id": "refmod_a"}])).unwrap();
-    let pins = vec!["b".repeat(64), "a".repeat(64)];
+    let pin = |digit: &str, name: Option<&str>| crate::refmods::RefModPin {
+        artifact_sha256: digit.repeat(64),
+        name: name.map(str::to_owned),
+        latent_sha256: name.map(|_| "c".repeat(64)),
+    };
+    let pins = vec![pin("b", None), pin("a", Some("Ada"))];
     let mut payload =
-        json!({"refModIds": [{"id": "refmod_a"}, {"id": "refmod_b", "strength": 0.5}]})
+        json!({"refModIds": [{"id": "refmod_a", "latentSha256": "d".repeat(64)},
+                              {"id": "refmod_b", "strength": 0.5, "name": "stale label", "latentSha256": "d".repeat(64)}]})
             .as_object()
             .cloned()
             .unwrap();
@@ -2210,6 +2269,14 @@ fn artifact_pins_are_stamped_by_id() {
         payload["refModIds"][1]["artifactSha256"],
         json!("b".repeat(64))
     );
+    // The recorded name and latent digest are the catalog's, never the caller's.
+    assert_eq!(payload["refModIds"][0]["name"], "Ada");
+    assert_eq!(payload["refModIds"][1].get("name"), None);
+    assert_eq!(
+        payload["refModIds"][0]["latentSha256"],
+        json!("c".repeat(64))
+    );
+    assert_eq!(payload["refModIds"][1].get("latentSha256"), None);
     let mut extra = json!({"refModIds": [{"id": "refmod_a"}, {"id": "refmod_b"}, "junk"]})
         .as_object()
         .cloned()
@@ -2228,7 +2295,7 @@ fn artifact_pins_are_stamped_by_id() {
 }
 
 /// SW-6059 E4: a Reference -> Video composition preset saves on the reference entry, keeps the
-/// RefMods by id (pins stripped), the composition and the H3 reference sizing, and refuses bad
+/// RefMods by id (what an accepted request records about them stripped), the composition and the H3 reference sizing, and refuses bad
 /// sizing.
 #[tokio::test]
 async fn reference_to_video_composition_presets_save_on_the_reference_entry() {
@@ -2242,6 +2309,7 @@ async fn reference_to_video_composition_presets_save_on_the_reference_entry() {
             "defaults": {
                 "mode": "reference_to_video",
                 "refModIds": [{"id": "refmod_a", "strength": 0.5, "artifactSha256": "ab".repeat(32),
+                               "name": "Ada", "latentSha256": "cd".repeat(32),
                                "options": {"copies": 2}}],
                 "refModComposition": {"retention": 0.7},
                 "referenceImageShortEdge": 1536, "referenceImageResizeMode": "max"

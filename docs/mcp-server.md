@@ -34,13 +34,13 @@ the existing `/api/v1/*` surface (no side-door into the engine or DB).
 | `list_projects` | read | Project ids/names — `projectId` for every other call |
 | `list_models` | read | Generation model catalog: id, family, type (image/video), capabilities, `installState`, defaults, the resolution/duration/fps menus, `minSteps`, the reference-media caps, `promptGuide`, any licence-required `attribution`, and a trained model's `trainedCheckpoint` `{task, engineModel, baseModel}` |
 | `list_loras` | read | LoRA adapter catalog (filter by `modelFamily` / `projectId`); an Iris adapter carries its `irisTask` / `baseModel` / `networkType` |
-| `list_ref_mods` | read | Saved MiniMax-H3 RefMods (SW-6056): `id` (for `submit_video_job` `refModIds`), `name`, `description`, `conceptType`, `tags`, `kind`, `mode`, `tokenCount`, `latentShape` (the extractor's actual record), `installState`, `baseModel` (always the constant `minimax_h3_ref` — informational only: both MiniMax-H3 entries, `minimax_h3` and `minimax_h3_ref`, accept every RefMod), `scope` (`global` / `project`), `projectId` (the owning project of a `project` RefMod; pass it to the item tools) and `artifactSha256` (the digest of the saved file, which an accepted video request pins). Lists the global library, plus `projectId`'s library when given (SW-6058). A catalog of its own — RefMods never appear in `list_loras` |
+| `list_ref_mods` | read | Saved MiniMax-H3 RefMods (SW-6056): `id` (for `submit_video_job` and `generate_image` `refModIds`), `name`, `description`, `conceptType`, `tags`, `kind`, `mode`, `tokenCount`, `latentShape` (the extractor's actual record), `installState`, `baseModel` (always the constant `minimax_h3_ref` — informational only: the video entries `minimax_h3` and `minimax_h3_ref` and the image model `minimax_h3_image` accept every RefMod), `scope` (`global` / `project`), `projectId` (the owning project of a `project` RefMod; pass it to the item tools) and `artifactSha256` (the digest of the saved file, which an accepted video request pins). Lists the global library, plus `projectId`'s library when given (SW-6058). A catalog of its own — RefMods never appear in `list_loras` |
 | `preview_ref_mod` | read | SW-6057: plans a RefMod without encoding anything — resolves the ordered `inputs`, lists excluded/unreadable sources and skipped folder entries with reasons, each source's frame and crop decisions, the latent shape and `estimatedTokens`. Same arguments as `create_ref_mod`; `name` optional |
 | `create_ref_mod` | non-blocking | Queues a `ref_mod_create` job that encodes an ordered mix of sources into a RefMod with the H3 video VAE (SW-6056/6057). `inputs`: `{kind:"asset",assetId}` (still, video or GIF), `{kind:"dataset",datasetId}` (a training dataset in item order) or `{kind:"folder",path}` (a project folder under `assets/` or `training/datasets/`, expanded like upstream's folder loader); optional `mask` (`broadcast` / `perSource` images, or `datasetSubjectMasks`: each dataset item's subject mask from the dataset editor, sources without one extracted unmasked and listed in the preview's `maskWarnings`) and `load` caps (`maxItems`, `maxFrames`, `maxEdge`, `gifFrames`). `recipe` takes every engine extraction field (mode `encode`/`training`, pool grid, refinement, canvas, crop, frame snap, repetition, token budget, dedup, background retention); omitted fields take the identity preset (encode, `shortEdge` 1024, `maxTokens` 8192, `conceptType` `identity`); `name` is required; `scope: "project"` saves it to the project's library instead of the global one (SW-6058). Validated with the same rules as the API before the call. Returns the job id, the new `refModId`, `estimatedTokens` and the excluded sources |
 | `preview_ref_mod_batch` | read | SW-6061: plans a batch of RefMods, one per training dataset, without encoding anything — each item's plan (the `preview_ref_mod` result for that dataset) or why it is refused. Same arguments as `create_ref_mod_batch` |
 | `create_ref_mod_batch` | non-blocking | SW-6061: queues one `ref_mod_batch_create` job that makes one RefMod per training dataset: `items` (1–64 `{datasetId, name?}`, each dataset once; a RefMod is named after its dataset unless named), and the `mask` (`datasetSubjectMasks` or `broadcast`; `perSource` is refused), `load`, `recipe` (its `name` is ignored) and `scope` every item shares. Every dataset must plan or nothing is queued; the same shape rules as the API are checked before the call. Returns the job id and each item's `refModId`; follow the items with `get_job_items`. Each finished item is registered in the catalog as it completes; a failed item does not stop the others, a cancel keeps the finished RefMods, and a retry re-creates only unfinished items or items whose dataset or recipe changed |
 | `get_job_items` | read | SW-6061: one page of a job's per-item results (`jobId`, `offset`, `limit` ≤ 500 → `{items, total, nextOffset}`): each RefMod batch item's `refModId`, `datasetId`, `name`, `status` (an unfinished item of a batch that is over reads `canceled` / `interrupted`), `progress`, `error`, and once succeeded its `artifactSha256` and geometry; each image of a dataset prompt batch |
-| `ref_mod_options` | read | SW-6057: RefMod creation options from the engine — concept categories with upstream's verbatim descriptions, the built-in presets (identity / pooled / refined), defaults and every recipe and load bound |
+| `ref_mod_options` | read | SW-6057: RefMod creation options from the engine — concept categories with upstream's verbatim descriptions, the built-in presets (identity / pooled / refined), defaults and every recipe and load bound; SW-7370: `encoder`, the model that supplies the VAE encoder creation loads, whether it is installed and whether its license must still be accepted |
 | `list_ref_mod_presets` / `get_ref_mod_preset` | read | SW-6057: built-in (read-only) and saved creation presets, each with its full recipe and load caps |
 | `import_ref_mods` | write | SW-6058: imports portable RefMods (upstream ComfyUI-MiniMaxH3Mod / community `.safetensors`) through `POST /api/v1/ref-mods/import`. `sources`: `{path}` (a file, or a folder whose top-level `.safetensors` are imported, inside `<data>/refmods` or a configured external model root; a legacy `<stem>.json` sidecar beside a file is read), `{fileName, contentBase64, sidecarBase64?}`, `{repo, revision?, files}` (explicit `.safetensors` files of a Hugging Face repo — whole-repo downloads are refused; `<stem>.json` sidecars are fetched automatically) or `{sourceUrl}` (a public URL), each with an optional `name`. Repo and URL sources are downloaded by one `ref_mod_import` job (the shared LoRA/model downloader: private hosts refused, size checked against the 32 MiB RefMod bound, resumable) that publishes each file and registers it on completion; the result carries that `job`. `scope` (`global` default / `project` + `projectId`) picks the library; `licenseAcknowledged` is the LoRA-import licence predicate for gated sources. Every file is validated by the inference reader before anything is written; a RefLoRA bundle, an unrelated safetensors, a wrong tensor/dtype/shape, non-finite values, metadata that disagrees with the latent, or an oversized file is refused with a typed `code`. Accepted files are copied (never moved) under fresh ids; a name already in the catalog becomes `name (2)`. Returns `{imported, rejected: [{fileName, code, error}], job?}` |
 | `inspect_ref_mod` | read | SW-6058: the catalog entry with `installState` (`installed`, `missing` — file removed or moved, `stale` — file changed since it was saved, with the remedy) and, for an installed file, every metadata field: concept (+ upstream description), description, tags, `mode` and the legacy `modeAlias` (`full`/`pooled`) as written, kind, `latentShape` `[1,24,T,H,W]`, dtype, tokens, the upstream `promptHint`, provenance, recipe and import records |
@@ -50,10 +50,10 @@ the existing `/api/v1/*` surface (no side-door into the engine or DB).
 | `create_ref_mod_preset` | write | SW-6062: saves a RefMod creation preset (`POST /api/v1/ref-mod-presets`): `name`, optional `recipe` (omitted fields take the identity preset) and `load` caps. Returns the preset with its `refmodpreset_…` id |
 | `update_ref_mod_preset` | write | SW-6062: updates a saved preset (`PATCH /api/v1/ref-mod-presets/:id`): `presetId`, and any of `name`, `recipe`, `load` (a name alone renames it). Built-in presets are refused |
 | `delete_ref_mod_preset` | write | SW-6062: deletes a saved preset (`DELETE /api/v1/ref-mod-presets/:id`): `presetId`. Built-in presets are refused |
-| `compose_ref_mods` | read | SW-6062: resolves a draft video request's RefMod composition without queueing anything (`POST /api/v1/video/ref-mods/compose`): `refModIds` (`[{id, strength?, options?, artifactSha256?}]`), optional `projectId`, `model`, `mode` (`submit_video_job`'s `generate` / `reference` / `extend`, sent to the API as `text_to_video` / `reference_to_video` / `extend_clip`, or an API mode name as is), `refModComposition`, `width`, `height`, `duration`, `fps`, `referenceAssetIds`, `sourceClipAssetIds`, `referenceImageShortEdge`, `referenceImageResizeMode`. Returns the packed `blocks`, the expanded `refModTokens` and `totalTokens` (copies included; native references counted once their size is known), frame- and step-curve samples and the upstream `promptHint`. It refuses what `submit_video_job` refuses — the model's RefMod cap, missing or changed files, a stale `artifactSha256`, the MiniMax-H3 composition rule, an invalid composition, and more than 429,408 expanded RefMod tokens |
+| `compose_ref_mods` | read | SW-6062: resolves a draft video or (SW-7368) `minimax_h3_image` request's RefMod composition without queueing anything (`POST /api/v1/video/ref-mods/compose`): `refModIds` (`[{id, strength?, options?, artifactSha256?}]`), optional `projectId`, `model`, `mode` (`submit_video_job`'s `generate` / `reference` / `extend`, sent to the API as `text_to_video` / `reference_to_video` / `extend_clip`, or an API mode name as is), `refModComposition`, `width`, `height`, `duration`, `fps`, `referenceAssetIds`, `sourceClipAssetIds`, `referenceImageShortEdge`, `referenceImageResizeMode`; for an image also `sourceAssetId`, `maskAssetId` and `scheduler`. Returns the packed `blocks`, the expanded `refModTokens` and `totalTokens` (copies included; native references counted once their size is known), frame- and step-curve samples and the upstream `promptHint`; for an image also `imageSlots` (see [RefMods](#refmods)). It refuses what `submit_video_job` refuses — the model's RefMod cap, missing or changed files, a stale `artifactSha256`, the MiniMax-H3 composition rule, an invalid composition, and more than 429,408 expanded RefMod tokens |
 | `import_ref_mod_curve` | read | SW-6062: parses an upstream graph preset (`POST /api/v1/video/ref-mods/curves/import`): either `data` (a base64 PNG whose `graph` text chunk holds the curve, or a legacy JSON preset) or `legacyName` (`flat`, `fade_in`, `fade_out`, `bump`, `dip`). Returns `{curve, source, presetJson}` — the envelope to use as a `frameCurve` or `stepCurve` |
 | `export_ref_mod_curve` | read | SW-6062: writes an envelope as an upstream graph preset (`POST /api/v1/video/ref-mods/curves/export`): `curve` (`{direction, shape, value}`), `format` `json` or `png`, optional `name`. Returns the file as an embedded resource plus `{fileName, mimeType, bytes}` |
-| `generate_image` | **blocking** | Submits an image job, relays progress notifications, returns the images inline as base64 (default `count` 1) |
+| `generate_image` | **blocking** | Submits an image job, relays progress notifications, returns the images inline as base64 (default `count` 1). `minimax_h3_image` also takes `refModIds` and `refModComposition` (SW-7367, see [RefMods](#refmods)) |
 | `submit_video_job` | non-blocking | Submits a video job (`generate` / `reference` / `extend` / `bridge` / `person_replace` / `video_to_video` / `reference_video_to_video` / `multi_video_to_video` / `ads2v` / `animate_character` — every mode the API admits, sc-19576) and returns the job id immediately |
 | `estimate_depth` | non-blocking | Submits an Iris-3B depth job for an image asset (`resolutionMode` `capped` (default, `maxSide` 1024) or `native`, sc-25682; `irisModel` = an installed trained depth model) and returns the job id; the result is a depth asset — raw float32 `.npy` plus a PNG preview |
 | `restore_image` | non-blocking | Submits an Iris-3B restoration (`image_upscale` on the `iris` engine) for an image asset — `scale` (default 4, any positive factor), `inputSizing` `budgeted` (default) / `original`, `colorFix`, `irisModel` = an installed trained restoration model — and returns the job id; the result is a new linked asset recording the actual processing and output size |
@@ -77,11 +77,11 @@ when given. Each entry carries `scope` (`global` / `project`), `projectId` for a
 project RefMod, and `artifactSha256`, the digest of the saved file. The item tools
 (`inspect_ref_mod`, `export_ref_mod`, `rename_ref_mod`, `delete_ref_mod`,
 `relink_ref_mod`) take that `projectId` for a project RefMod. `baseModel` is the
-constant `minimax_h3_ref` and informational only: both MiniMax-H3 entries accept
-every RefMod.
+constant `minimax_h3_ref` and informational only: `minimax_h3`, `minimax_h3_ref` and
+`minimax_h3_image` accept every RefMod.
 
-**`refModIds` on `submit_video_job`.** Each entry is `{id, strength, options?,
-artifactSha256?}`:
+**`refModIds` on `submit_video_job` and `generate_image`.** Each entry is `{id, strength, options?,
+artifactSha256?, name?, latentSha256?}`:
 
 | Field | Meaning |
 | --- | --- |
@@ -91,11 +91,34 @@ artifactSha256?}`:
 | `options.axis` | `{axis, side}`: membership of an axis declared in `refModComposition.axes`, on side `"a"` (used for negative values) or `"b"` (positive) |
 | `options.frameCurve` | A video RefMod's per-frame weighting: `{type: "envelope", direction, shape, value}`, `{type: "controlPoints", points: [[x, y], …]}` or `{type: "perFrame", values: [one per latent frame]}`. An image RefMod ignores it; a `perFrame` length that is not the RefMod's latent frame count is refused |
 | `artifactSha256` | Set by the API on an accepted request. A replayed request that carries one must match the current file, or it is refused ("changed since this request was saved"); drop the field to use the current file |
+| `name` | The RefMod's name, set by the API on an accepted request. A label only: a refusal uses it to name a RefMod that is no longer in the catalog |
+| `latentSha256` | The digest of the RefMod's latent, set by the API on an accepted request; a value you send is replaced. A shared workflow finds the RefMod by it on another install |
 
-Unknown fields are refused. A model takes up to its `limits.maxRefMods` (8 on both
-MiniMax-H3 entries).
+Unknown fields are refused. A model takes up to its `limits.maxRefMods` (`maxRefMods`
+in `list_models`: 8 on both MiniMax-H3 video entries, 16 on `minimax_h3_image`).
 
-**`refModComposition` on `submit_video_job`.** The request-level composition, passed to
+**`generate_image` on `minimax_h3_image`.** RefMods work in `generate` mode without a
+reference image, or beside `referenceAssetIds` and `loras`. Each contributing RefMod
+takes one reference slot per latent frame (`latent.t` in `list_ref_mods`), for each copy, after the
+native references; a RefMod that contributes nothing (strength 0, its axis's inactive side, dropped
+by scramble, a frame curve that is zero everywhere) takes none. References and RefMods together
+may use `maxReferenceAssets` (16) slots, and a larger request is refused with the name
+of the RefMod that does not fit. The output size comes from `width` and `height`. Every
+other image model refuses `refModIds` and `refModComposition`.
+
+Composition works as on video: `options` on each RefMod and every `refModComposition` field below. A
+`stepCurve` gives one mix per denoising step to every slot, native reference images included, and
+works with reference images and no RefMod. In our real-weight runs with a character RefMod, fading it
+1 to 0 (`concept_at_end`, `linear`) kept the likeness; 0 to 1 (`concept_at_start`) lost most of it. A
+`frameCurve` weights a RefMod's slots in frame order; a RefMod with one latent frame ignores it unless
+it is zero everywhere, which removes the RefMod.
+
+`compose_ref_mods` with `model: "minimax_h3_image"` adds `imageSlots`: `{total, cap, native,
+perRefMod, stepMixes}`, where `perRefMod` follows `refModIds` and `stepMixes` is the mix at each
+denoising step of the draft's `scheduler` (1 the saved reference, 0 its blur), or null without an
+effective curve. It refuses a draft with the words `generate_image` refuses it with.
+
+**`refModComposition` on `submit_video_job` and `generate_image`.** The request-level composition, passed to
 the API unchanged and resolved by the engine:
 
 | Field | Meaning |
@@ -128,7 +151,7 @@ retention). Audio alone, or audio beside only zero-strength RefMods, is refused;
 
 **Presets, composition previews and curve presets.** `create_ref_mod_preset`,
 `update_ref_mod_preset` and `delete_ref_mod_preset` manage saved creation presets;
-`compose_ref_mods` resolves a draft's composition exactly as `submit_video_job` would,
+`compose_ref_mods` resolves a draft's composition exactly as `submit_video_job` or `generate_image` would,
 without queueing; `import_ref_mod_curve` and `export_ref_mod_curve` read and write
 upstream graph presets. They are listed in the [Tools](#tools) table.
 

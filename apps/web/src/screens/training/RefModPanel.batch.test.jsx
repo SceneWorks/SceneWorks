@@ -48,6 +48,7 @@ function baseContext(overrides = {}) {
     createRefModJob: vi.fn(),
     createRefModBatchJob: vi.fn(async (body) => ({ id: "job_b", payload: { items: body.items } })),
     sendRefModToVideo: vi.fn(),
+    sendRefModToImage: vi.fn(),
     setPreviewAsset: vi.fn(),
     trainingDatasets: [
       { id: "ds_ada", name: "Ada set" },
@@ -165,7 +166,7 @@ describe("Training Studio RefMod batch mode (SW-6061)", () => {
     expect(button("Create 1 RefMod").disabled).toBe(false);
   });
 
-  it("follows each item and offers a created RefMod to Video Studio", async () => {
+  it("follows each item and offers a created RefMod to Video Studio and Image Studio", async () => {
     const job = {
       id: "job_b", type: "ref_mod_batch_create", status: "running", progress: 0.5, projectId: "project_1",
       payload: { items: [{ refModId: "refmod_ada", datasetName: "Ada set", recipe: { name: "Ada set" } }] },
@@ -189,6 +190,8 @@ describe("Training Studio RefMod batch mode (SW-6061)", () => {
     expect(state.calls.some((call) => call.path === "/api/v1/jobs/job_b/result-items?offset=0&limit=100")).toBe(true);
     await click(button("Use Ada set in Video Studio"));
     expect(context.sendRefModToVideo).toHaveBeenCalledWith(SAVED[0]);
+    await click(button("Use Ada set in Image Studio"));
+    expect(context.sendRefModToImage).toHaveBeenCalledWith(SAVED[0]);
     // Cancel goes through the shared job action.
     const cancel = [...container.querySelectorAll("button")].find((b) => /cancel/i.test(b.textContent));
     if (cancel) {

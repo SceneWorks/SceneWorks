@@ -693,6 +693,16 @@ fn explain_image_reference_error(payload: &JsonObject, error: WorkerError) -> Wo
     ))
 }
 
+/// The RefMod rules that need no artifact, for every image model (SW-7367): only MiniMax-H3-Image
+/// takes RefMods, so any other model refuses them here rather than rendering without them, whether
+/// the job came through the API, a replay or a raw queue write.
+pub(crate) fn ref_mod_preflight(request: &ImageRequest) -> WorkerResult<()> {
+    match sceneworks_core::refmod::RefModRequest::from(request).error() {
+        Some(message) => Err(WorkerError::InvalidPayload(message)),
+        None => Ok(()),
+    }
+}
+
 async fn run_image_generate_job_unexplained(
     api: &ApiClient,
     settings: &Settings,
@@ -747,6 +757,7 @@ async fn run_image_generate_job_unexplained(
     }
     validate_flux3_layout_request(&request)?;
     validate_hires_fix_request(&request)?;
+    ref_mod_preflight(&request)?;
     validate_prompt_enhancement_request(&request, settings)?;
     // sc-26241: a named precision tier is honored only on the model and lane that can load it;
     // raw queue writes and stored jobs never passed the API validator.
@@ -3166,6 +3177,14 @@ pub(crate) fn write_image_asset(
         fact.insert("parents".into(), json!(moss_input_parents(request)?));
         fact.insert("batchIndex".into(), json!(index));
     }
+    // SW-7367: the RefMods this image was made with (id, strength, options, pinned artifact) and
+    // their composition, in the video fact's shape. Absent when the request carried none.
+    if !request.ref_mod_ids.is_empty() {
+        fact.insert("refModIds".into(), json!(request.ref_mod_ids));
+    }
+    if let Some(composition) = &request.ref_mod_composition {
+        fact.insert("refModComposition".into(), json!(composition));
+    }
     Ok(fact)
 }
 
@@ -4223,6 +4242,9 @@ pub(crate) async fn run_image_detail_job(
 
 #[cfg(test)]
 mod tests;
+
+#[cfg(all(test, native_lane))]
+mod ref_mod_tests;
 
 #[cfg(target_os = "macos")]
 use tier_resolver::qwen_control_tier_subdir;

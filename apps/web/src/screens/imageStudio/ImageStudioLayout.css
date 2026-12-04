@@ -110,8 +110,10 @@
 }
 
 /* Try: suggestions stay on the footer's one line: they take the space between the tools and
-   Generate, and the ones that don't fit fade out rather than wrapping the footer onto more rows. */
+   Generate, and the ones that don't fit fade out rather than wrapping the footer onto more rows.
+   Inline-size containment keeps their full width out of the page's minimum width. */
 .image-studio .studio-prompt-suggestions {
+  contain: inline-size;
   flex: 1 1 0;
   flex-wrap: nowrap;
   gap: 6px;

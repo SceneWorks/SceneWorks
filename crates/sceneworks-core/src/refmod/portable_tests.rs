@@ -740,7 +740,15 @@ fn the_catalog_reports_installed_missing_and_stale_artifacts() {
     std::fs::remove_file(refmod_artifact_path(data.path(), "refmod_s").unwrap()).unwrap();
     let missing = refmod_artifact_state(data.path(), &entry);
     assert_eq!(missing.status, RefModArtifactStatus::Missing);
-    assert!(missing.message.unwrap().contains("removed or moved"));
+    let message = missing.message.unwrap();
+    assert!(message.contains("removed or moved"), "{message}");
+    // These messages reach the browser and MCP clients: the file's name, never this machine's path.
+    let local = data.path().to_string_lossy().into_owned();
+    assert!(
+        message.contains("refmod_s.safetensors does not exist"),
+        "{message}"
+    );
+    assert!(!message.contains(&local), "{message}");
     // A symlinked RefMod directory is never followed.
     #[cfg(unix)]
     {
@@ -750,10 +758,37 @@ fn the_catalog_reports_installed_missing_and_stale_artifacts() {
         std::fs::remove_dir_all(dir).unwrap();
         std::fs::write(elsewhere.path().join("refmod_s.safetensors"), &bytes).unwrap();
         std::os::unix::fs::symlink(elsewhere.path(), dir).unwrap();
-        assert_eq!(
-            refmod_artifact_state(data.path(), &entry).status,
-            RefModArtifactStatus::Missing
+        let linked = refmod_artifact_state(data.path(), &entry);
+        assert_eq!(linked.status, RefModArtifactStatus::Missing);
+        let refused = load_catalogued_refmod_artifact(
+            linked_refmod_engine().as_ref(),
+            data.path(),
+            "refmod_s",
+            "“S” (refmod_s)",
+            Some(&sha),
+        )
+        .unwrap_err();
+        for message in [linked.message.unwrap(), refused.to_string()] {
+            assert!(message.contains("symbolic link"), "{message}");
+            assert!(!message.contains(&local), "{message}");
+        }
+        // A file that is there but cannot be read (here, a directory in its place).
+        std::fs::remove_file(dir).unwrap();
+        std::fs::create_dir_all(dir.join("refmod_s.safetensors")).unwrap();
+        let unreadable = load_catalogued_refmod_artifact(
+            linked_refmod_engine().as_ref(),
+            data.path(),
+            "refmod_s",
+            "“S” (refmod_s)",
+            Some(&sha),
+        )
+        .unwrap_err()
+        .to_string();
+        assert!(
+            unreadable.contains("refmod_s.safetensors cannot be read"),
+            "{unreadable}"
         );
+        assert!(!unreadable.contains(&local), "{unreadable}");
     }
 }
 
@@ -783,6 +818,12 @@ fn the_catalogued_load_refuses_missing_stale_and_invalid_artifacts_against_the_p
     let missing = refuse("refmod_gone", "“Gone” (refmod_gone)", Some(&sha));
     assert_eq!(missing.code(), "refmod_missing");
     assert!(missing.to_string().contains("“Gone”"), "{missing}");
+    assert!(
+        !missing
+            .to_string()
+            .contains(&*data.path().to_string_lossy()),
+        "{missing}"
+    );
     let stale = refuse("refmod_g", "'refmod_g'", Some(&"0".repeat(64)));
     assert_eq!(stale.code(), "refmod_stale");
     assert!(stale.to_string().contains("changed on disk"));

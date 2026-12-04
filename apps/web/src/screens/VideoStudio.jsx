@@ -61,6 +61,7 @@ import { applyPromptHint, normalizeRefModComposition, outgoingRefModComposition 
 import { RefModCompositionPanel } from "../components/RefModCompositionPanel.jsx";
 import { useRefModCompositionPreview } from "../hooks/useRefModCompositionPreview.js";
 import { useRefModCatalog } from "../hooks/useRefModCatalog.js";
+import { useRefModPreset } from "../hooks/useRefModPreset.js";
 import { completedRefModJobsKey } from "../refMods.js";
 import { isMinimaxH3Entry } from "../minimaxH3ReferenceResize.js";
 import {
@@ -401,32 +402,18 @@ export function VideoStudio() {
   const [refModComposition, setRefModComposition] = useState(() =>
     normalizeRefModComposition(saved.refModComposition),
   );
-  // SW-6059: the RefMod catalog the composition panel and preset restore read, and the notice a
-  // restored preset leaves when it named RefMods the catalog no longer lists.
+  // SW-6059: the RefMod catalog the composition panel and preset restore read.
   // The global library plus the active project's (SW-6058), as the picker and the API see it.
   const refModCatalog = useRefModCatalog({
     token,
     refreshKey: completedRefModJobsKey(jobs),
     projectId: activeProject?.id ?? "",
   });
-  const [refModPresetNotice, setRefModPresetNotice] = useState("");
-  const [refModCatalogCheck, setRefModCatalogCheck] = useState(0);
-  const requestRefModCatalogCheck = useCallback(() => setRefModCatalogCheck((n) => n + 1), []);
-  // A restored preset keeps only RefMods the catalog lists, once the catalog has loaded.
-  useEffect(() => {
-    if (!refModCatalogCheck || refModCatalog.status !== "ready") return;
-    const listed = new Set(refModCatalog.refMods.map((refMod) => refMod.id));
-    setRefModSelections((current) => {
-      const dropped = current.filter((entry) => !listed.has(entry.id)).map((entry) => entry.id);
-      setRefModPresetNotice(
-        dropped.length
-          ? `This preset names RefMods that are not in your catalog, so they were left out: ${dropped.join(", ")}.`
-          : "",
-      );
-      return dropped.length ? current.filter((entry) => listed.has(entry.id)) : current;
-    });
-    setRefModCatalogCheck(0);
-  }, [refModCatalogCheck, refModCatalog.status, refModCatalog.refMods]);
+  const refModPreset = useRefModPreset({
+    catalog: refModCatalog,
+    setSelections: setRefModSelections,
+    setComposition: setRefModComposition,
+  });
   // SW-6060: a MiniMax-H3 continuation's guide length (`advanced.motionAnchorFrames`) and whether
   // its overlap is trimmed from the output (`advanced.trimOverlap`). Persisted and replayed.
   const [h3AnchorFrames, setH3AnchorFrames] = useState(
@@ -614,6 +601,7 @@ export function VideoStudio() {
     initialSelectedLoraIds: saved.selectedLoraIds ?? [],
     initialLoraWeights: saved.loraWeights ?? {},
     initialGeneralStackIds: saved.generalStackIds ?? [],
+    carryRefModPresets: true,
   });
   const loraIncompatibleCount = selectedLoraValidationResult.incompatible.length;
   useEffect(() => {
@@ -691,7 +679,6 @@ export function VideoStudio() {
   setReferenceAssetIds,
   setSourceClipAssetIds,
   setRefModSelections,
-  videoModels,
   personTracks,
   setPersonTrackId,
   selectedModel,
@@ -888,12 +875,9 @@ export function VideoStudio() {
   referenceAssetIds,
   referenceAudioAssetIds,
   refModSelections,
-  setRefModSelections,
   refModComposition,
-  setRefModComposition,
   showRefMods: referenceCaps(selectedModel).refMods > 0,
-  refModCap: referenceCaps(selectedModel).refMods,
-  requestRefModCatalogCheck,
+  refModPresetFields: refModPreset.fields,
   h3ReferenceResize: isMinimaxH3Entry(selectedModel) ? replayReferenceResize : null,
   setReplayReferenceResize,
   h3AnchorFrames,
@@ -1413,6 +1397,7 @@ export function VideoStudio() {
       showRefMods && outgoingRefModIds.length
         ? { ...refModPreviewRequest, projectId: activeProject?.id }
         : null,
+    refMods: refModCatalog.refMods,
     enabled: showRefMods,
   });
   useEffect(() => {
@@ -1600,7 +1585,7 @@ export function VideoStudio() {
                 onCompositionChange={setRefModComposition}
                 onSelectionsChange={setRefModSelections}
                 catalog={refModCatalog}
-                notice={refModPresetNotice}
+                notice={refModPreset.notice}
                 preview={refModCompositionPreview}
                 selections={refModSelections}
               />

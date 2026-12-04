@@ -204,6 +204,12 @@ pub fn validate_image_job<A: Serialize, M: Serialize>(
         validate_dimension_in(height, "height", shape_floor, SHAPE_MAX_IMAGE_DIMENSION)?;
     }
     payload.upscale.validate().map_err(ApiError::bad_request)?;
+    if let Some((field, message)) = crate::ref_mods::ref_mod_shape_error(
+        &payload.ref_mod_ids,
+        payload.ref_mod_composition.as_ref(),
+    ) {
+        return Err(ApiError::new(field, message));
+    }
 
     Ok(())
 }
@@ -291,18 +297,11 @@ pub fn validate_video_job<A>(payload: &VideoJobRequest<A>) -> Result<(), ApiErro
     }
     // SW-6056: saved RefMods. The shared rule (ids, uniqueness, strength range, blanket count)
     // lives in `crate::ref_mods`; the per-model admission is `limits.maxRefMods`.
-    if let Some(message) = crate::ref_mods::ref_mod_selections_error(&payload.ref_mod_ids) {
-        return Err(ApiError::new("refModIds", message));
-    }
-    if let Some(message) = payload
-        .ref_mod_composition
-        .as_ref()
-        .and_then(crate::ref_mods::raw_ref_mod_composition_error)
-    {
-        return Err(ApiError::new(
-            crate::ref_mods::REF_MOD_COMPOSITION_FIELD,
-            message,
-        ));
+    if let Some((field, message)) = crate::ref_mods::ref_mod_shape_error(
+        &payload.ref_mod_ids,
+        payload.ref_mod_composition.as_ref(),
+    ) {
+        return Err(ApiError::new(field, message));
     }
     // There is deliberately NO combined blanket here, only the three per-list ones above. 12 is
     // MiniMax-H3's number, not a product-wide truth: today's caps admit 8 images AND 8 clips on

@@ -9251,6 +9251,32 @@ fn a_video_sidecar_records_selected_ref_mods_for_replay() {
     );
 }
 
+/// SW-7367: a MiniMax-H3-Image recipe records its RefMods in the video recipe's shape, and an image
+/// that used none gains no RefMod keys.
+#[test]
+fn an_image_sidecar_records_the_ref_mods_it_used_for_replay() {
+    let mut fact =
+        json!({ "assetId": "asset_1", "model": "minimax_h3_image", "mode": "text_to_image" });
+    let (_, plain, _) = build_image_sidecar_parts("job-plain", &fact);
+    let plain = plain["normalizedSettings"].as_object().unwrap();
+    assert!(!plain.contains_key("refModIds") && !plain.contains_key("refModComposition"));
+
+    let selections = json!([{
+        "id": "refmod_a", "strength": 0.5, "artifactSha256": "ab".repeat(32),
+        "options": { "copies": 2 }
+    }]);
+    let composition = json!({ "retention": 0.7, "scrambleSeed": 12 });
+    fact["refModIds"] = selections.clone();
+    fact["refModComposition"] = composition.clone();
+    let (_, recipe, lineage) = build_image_sidecar_parts("job-refmod", &fact);
+    assert_eq!(recipe["normalizedSettings"]["refModIds"], selections);
+    assert_eq!(
+        recipe["normalizedSettings"]["refModComposition"],
+        composition
+    );
+    assert!(!lineage.to_string().contains("refmod_a"));
+}
+
 /// SW-6059: the replay record keeps every composition setting and the resolved artifact identity
 /// exactly as the job ran them.
 #[test]

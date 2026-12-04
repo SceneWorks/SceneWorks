@@ -4,7 +4,7 @@ import { findStyleById } from "../../data/styleCatalog.js";
 // The Image Studio settings tab strip (studio layout simplification): ids, the persisted-state
 // migration, and the one-line summaries each tab shows under its label.
 
-export const IMAGE_SETTINGS_TABS = ["model", "loras", "style", "sampling", "finish"];
+export const IMAGE_SETTINGS_TABS = ["model", "loras", "refmods", "style", "sampling", "finish"];
 export const DEFAULT_IMAGE_SETTINGS_TAB = "model";
 
 // The open tab from a saved workspace snapshot. `settingsTab` wins when present (null = the user

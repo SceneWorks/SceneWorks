@@ -3,6 +3,7 @@ import { useAppContext } from "../../context/AppContext.js";
 import { refModsApi } from "../../api/refModsResources.js";
 import { isAbortError } from "../../api.js";
 import { errorMessage } from "../../errorMessage.js";
+import { formatBytes } from "../../formatting.js";
 import { MediaSourcePickerField } from "../../components/AssetPicker.jsx";
 import { WorkPanel } from "../../components/WorkPanel.jsx";
 import { WorkerProgressCard } from "../../components/WorkerProgressCard.jsx";
@@ -89,6 +90,45 @@ const HELP = {
   gifFrames: "A GIF is a still (its first frame) or a video (every frame).",
 };
 
+// SW-7370: which model the job loads the H3 VAE encoder from. MiniMax-H3 References and
+// MiniMax-H3-Image install the same one, so creation needs either; with neither, the job downloads
+// the one the API chose before it encodes. The API refuses a job while the license of the model it
+// loads from is not accepted.
+function EncoderSource({ encoder, onOpenModels }) {
+  const chosen = encoder?.options?.find((option) => option.model === encoder.model);
+  if (!chosen) return null;
+  if (chosen.installed && chosen.licenseRequired) {
+    return (
+      <div className="inline-warning" aria-label="RefMod encoder" role="status">
+        <p>
+          {chosen.name} is installed and supplies the VAE, but its license is not accepted yet. Accept it in the Model Manager
+          before creating RefMods.
+        </p>
+        <button className="secondary-action" onClick={onOpenModels} type="button">Open Models</button>
+      </div>
+    );
+  }
+  if (chosen.installed) {
+    return (
+      <p className="training-field-hint" aria-label="RefMod encoder">
+        Encodes with the VAE installed by {chosen.name}. No other model is needed to create RefMods.{" "}
+        <RefModGuideLink section="which-model-you-need" />
+      </p>
+    );
+  }
+  const others = encoder.options.filter((option) => option !== chosen);
+  return (
+    <div className="inline-warning" aria-label="RefMod encoder" role="status">
+      <p>
+        RefMod creation needs the VAE from {encoder.options.map((option) => option.name).join(" or ")}, and none is installed.
+        Creating a RefMod now first downloads it from {chosen.name} ({formatBytes(chosen.sizeBytes, { fallback: "size unknown" })}).
+        {others.length ? ` To use ${others.map((option) => option.name).join(" or ")} instead, download it in the Model Manager first.` : ""}
+      </p>
+      <button className="secondary-action" onClick={onOpenModels} type="button">Open Models</button>
+    </div>
+  );
+}
+
 function NumberField({ label, field, draft, update, bounds, step, help }) {
   return (
     <label>
@@ -127,7 +167,9 @@ export function RefModPanel() {
     createRefModJob,
     createRefModBatchJob,
     sendRefModToVideo,
+    sendRefModToImage,
     setPreviewAsset,
+    setActiveView,
     trainingDatasets = [],
     trainingDatasetsProjectId,
   } = useAppContext();
@@ -151,6 +193,7 @@ export function RefModPanel() {
   const [saveScope, setSaveScope] = useState("global");
   const [concepts, setConcepts] = useState(REFMOD_CONCEPT_TYPES);
   const [bounds, setBounds] = useState(REFMOD_DEFAULT_BOUNDS);
+  const [encoder, setEncoder] = useState(null);
   const [presets, setPresets] = useState([]);
   const [presetId, setPresetId] = useState("builtin_identity");
   const [presetName, setPresetName] = useState("");
@@ -175,13 +218,15 @@ export function RefModPanel() {
   }, [projectId]);
 
   // Concept descriptions and every bound come from the engine through the API; the local copies
-  // render until then.
+  // render until then. A finished creation may have downloaded the VAE, so the encoder is read again.
+  const refreshKey = completedRefModJobsKey(jobs);
   useEffect(() => {
     const controller = new AbortController();
     refModsApi
       .options(token, { signal: controller.signal })
       .then((options) => {
         setBounds(refModBounds(options));
+        setEncoder(options?.encoder ?? null);
         if (!Array.isArray(options?.concepts)) return;
         setConcepts(
           options.concepts.map((concept) => ({
@@ -192,7 +237,7 @@ export function RefModPanel() {
       })
       .catch(() => {});
     return () => controller.abort();
-  }, [token]);
+  }, [token, refreshKey]);
 
   const loadPresets = useCallback(
     (signal) =>
@@ -290,7 +335,6 @@ export function RefModPanel() {
       terminalStatuses.has(job.status) &&
       (job.status !== "completed" || job.result?.refModRegistered === false || isRefModBatchJob(job)),
   );
-  const refreshKey = completedRefModJobsKey(jobs);
   const { refMods, status: catalogStatus, error: catalogError, reload } = useRefModCatalog({
     token,
     refreshKey,
@@ -849,6 +893,7 @@ export function RefModPanel() {
             ) : null}
           </section>
           )}
+          <EncoderSource encoder={encoder} onOpenModels={() => setActiveView("Models")} />
           {submitError ? <p className="inline-warning">{submitError}</p> : null}
           {submitMessage ? <p className="inline-success">{submitMessage}</p> : null}
           <div className="training-run-actions">
@@ -894,6 +939,7 @@ export function RefModPanel() {
                       job={job}
                       onCreated={reload}
                       onUse={sendRefModToVideo ? (refMod) => sendRefModToVideo(refMod) : undefined}
+                      onUseInImage={sendRefModToImage}
                       refMods={refMods}
                       token={token}
                     />
@@ -921,6 +967,7 @@ export function RefModPanel() {
             if (refMod.load) setLoad({ ...defaultLoadOptions(), ...refMod.load });
           }}
           onUse={sendRefModToVideo ? (refMod) => sendRefModToVideo(refMod) : undefined}
+          onUseInImage={sendRefModToImage}
           projectId={projectId ?? ""}
           refMods={refMods}
           reload={reload}

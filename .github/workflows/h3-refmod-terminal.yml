@@ -185,7 +185,8 @@ jobs:
           for (const value of [assetRoot, selectionPath, ...Object.values(loraFiles)]) for (const spelling of new Set([value, JSON.stringify(value).slice(1, -1)])) console.log(`::add-mask::${spelling}`);
           await stat(assetRoot).catch(() => { throw new Error(`the private asset root named by the config is missing on ${env.RUNNER_NAME}`); });
           const library = home(env.LIBRARY_INPUT || (win ? "E:\\huggingface" : "/Volumes/Models/huggingface"));
-          const work = home(env.WORK_INPUT || (win ? "C:\\sw-work\\sw6062-refmod-run" : "~/sw6062-refmod-campaign"));
+          if (win && !env.WORK_INPUT) assert.ok(env.DEV_HOST_ROOT, "Windows scratch goes under DEV_HOST_ROOT/t (AGENTS.md), and this runner does not set DEV_HOST_ROOT");
+          const work = home(env.WORK_INPUT || (win ? path.join(env.DEV_HOST_ROOT, "t", "sw-refmod") : "~/sw6062-refmod-campaign"));
           if (win) assert.ok(!/^e:/i.test(path.resolve(work)), "work_root must not be on the weights volume E:");
           assert.ok(!path.resolve(work).startsWith(path.resolve(library)), "work_root must not be inside the model library");
           // A fresh run directory per run; a baseline never shares the campaign's app state or work dir.

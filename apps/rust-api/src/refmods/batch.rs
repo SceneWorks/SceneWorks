@@ -220,16 +220,7 @@ pub(crate) async fn create_ref_mod_batch_job(
             refusals.join("; ")
         )));
     }
-    let model_entry = crate::models::resolve_model_manifest_entry(&state, REFMOD_MODEL_ID).await?;
-    let vae = refmod_vae_identity_from_manifest_entry(&model_entry).ok_or_else(|| {
-        ApiError::service_unavailable(
-            "refmod_vae_unavailable",
-            format!(
-                "The MiniMax-H3 video VAE is not declared in the model catalog ({REFMOD_MODEL_ID}); \
-                 RefMods cannot be created on this install"
-            ),
-        )
-    })?;
+    let encoders = refmod_encoders(&state).await?;
     let shared = recipe_from_value(request.recipe.as_ref())
         .and_then(|recipe| {
             preview_recipe(&RefModRecipe {
@@ -262,14 +253,13 @@ pub(crate) async fn create_ref_mod_batch_job(
     let mut payload = JsonObject::new();
     payload.insert("projectId".to_owned(), json!(project_id));
     payload.insert("scope".to_owned(), json!(library.scope.as_str()));
-    payload.insert("model".to_owned(), json!(REFMOD_MODEL_ID));
+    encoders.write_payload(&mut payload);
     payload.insert("items".to_owned(), Value::Array(items));
     if let Some(mask) = &request.mask {
         payload.insert("mask".to_owned(), json!(mask));
     }
     payload.insert("load".to_owned(), json!(request.load.unwrap_or_default()));
     payload.insert("recipe".to_owned(), json!(shared));
-    payload.insert("vae".to_owned(), json!(vae));
     let job = create_generation_job(
         state,
         JobType::RefModBatchCreate,

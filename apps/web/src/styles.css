@@ -19563,6 +19563,164 @@ pre.yue2-abc,
   justify-content: space-between;
 }
 
+/* One row — label and Guide, the picker, Manage — that wraps as whole controls when it's narrow. */
+.refmod-picker > .asset-picker-head {
+  flex-wrap: wrap;
+}
+
+.refmod-picker > .asset-picker-head > .asset-picker-label {
+  display: inline-flex;
+  flex: none;
+  gap: 8px;
+  align-items: center;
+}
+
+.refmod-picker > .asset-picker-head > select {
+  flex: 1 1 220px;
+  width: auto;
+  min-width: 0;
+}
+
+.refmod-picker > .asset-picker-head > button {
+  flex: none;
+  white-space: nowrap;
+}
+
+.refmod-picker > .field-hint {
+  margin: 0;
+}
+
+.refmod-slot-total strong {
+  color: var(--text);
+}
+
+/* SW-7368 — the composition controls of both studios. Each group's controls wrap as whole controls, so
+   the panel keeps its width on a narrow screen. */
+.refmod-composition {
+  display: grid;
+  gap: 12px;
+  min-width: 0;
+}
+
+.refmod-composition h4,
+.refmod-composition p {
+  margin: 0;
+}
+
+.refmod-composition-rows {
+  display: grid;
+  gap: 12px;
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+
+.refmod-composition-row,
+.refmod-composition-request {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px 16px;
+  align-items: center;
+  min-width: 0;
+  margin: 0;
+  padding: 10px 12px;
+  border: 1px solid var(--border);
+  border-radius: var(--r-md);
+}
+
+.refmod-composition-row-head,
+.refmod-composition-row > p,
+.refmod-composition-row > .refmod-frame-curve,
+.refmod-composition-request > p,
+.refmod-composition-request > .refmod-curve-editor {
+  flex: 1 1 100%;
+  min-width: 0;
+}
+
+.refmod-composition-row-head,
+.refmod-composition label,
+.refmod-axis,
+.refmod-curve-editor,
+.refmod-curve-presets,
+.refmod-frame-curve {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+  align-items: center;
+  min-width: 0;
+}
+
+.refmod-composition-row-head {
+  gap: 4px 10px;
+}
+
+.refmod-composition select,
+.refmod-composition input:not([type="checkbox"]) {
+  width: auto;
+  min-width: 0;
+  max-width: 100%;
+}
+
+.refmod-composition input[type="number"] {
+  width: 96px;
+}
+
+.refmod-composition input[type="checkbox"] {
+  flex: none;
+  width: auto;
+}
+
+.refmod-composition label:has(> input[type="checkbox"]) {
+  flex-wrap: nowrap;
+}
+
+.refmod-composition input[type="range"] {
+  padding: 0;
+}
+
+.refmod-composition .muted,
+.refmod-composition-disclosure > summary > .muted {
+  color: var(--text-muted);
+  font-size: 12px;
+}
+
+.refmod-composition .refmod-guide-link {
+  color: var(--accent);
+  font-size: 12px;
+  text-decoration: underline;
+}
+
+.refmod-prompt-hint {
+  display: grid;
+  gap: 8px;
+  justify-items: start;
+}
+
+.refmod-curve-preview {
+  flex: none;
+  max-width: 100%;
+  border: 1px solid var(--border);
+  border-radius: var(--r-sm);
+  color: var(--accent);
+}
+
+.refmod-composition-disclosure > summary {
+  cursor: pointer;
+}
+
+.refmod-composition-disclosure > summary > .muted {
+  margin-left: 8px;
+}
+
+.refmod-composition-disclosure > .refmod-composition {
+  margin-top: 12px;
+}
+
+.refmods-used {
+  color: var(--text-muted);
+  overflow-wrap: anywhere;
+}
+
 .refmod-strength {
   display: flex;
   gap: 8px;

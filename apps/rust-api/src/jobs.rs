@@ -2171,6 +2171,16 @@ async fn validate_and_canonicalize_merged_generation_payload(
                     return Err(ApiError::bad_request(message));
                 }
             }
+            // SW-7367: a replayed RefMod selection passes the gate a fresh image submission passes:
+            // its pinned file is checked, its reference slots are counted against the merged
+            // references, and a model switched in under a stored selection refuses it. The caller
+            // holds the RefMod lock (`lock_ref_mod_replay`).
+            let entry = merged
+                .get("modelManifestEntry")
+                .and_then(Value::as_object)
+                .cloned()
+                .unwrap_or_default();
+            crate::refmods::validate_image_ref_mods(state, &mut merged, &model_id, &entry).await?;
             validate_merged_job_loras(
                 state,
                 project_id.as_deref(),

@@ -23,12 +23,12 @@ use sceneworks_core::project_store::ProjectStore;
 use sceneworks_core::refmod::{
     discard_refmod_artifact, discard_staged_refmod_artifact, normalize_recipe, plan_refmod,
     plan_refmod_inputs, probe_refmod_entries, publish_refmod_artifact_staged, recipe_from_value,
-    refmod_masks_for_plan, resolve_refmod_inputs, resolve_refmod_masks, validate_refmod_id,
-    PublishedRefModArtifact, RefModDecodedMedia, RefModEngine, RefModEngineError, RefModEntryProbe,
-    RefModExtractHooks, RefModExtractMask, RefModExtractMaskImage, RefModExtractRequest,
-    RefModExtractSource, RefModProbeAbort, RefModProbeOptions, RefModPublishError, RefModRecipe,
-    RefModResolution, RefModResolvedEntry, RefModResolvedMask, RefModSourcesSpec,
-    RefModVaeIdentity,
+    refmod_encoder_from_payload, refmod_masks_for_plan, resolve_refmod_inputs,
+    resolve_refmod_masks, validate_refmod_id, PublishedRefModArtifact, RefModDecodedMedia,
+    RefModEncoder, RefModEngine, RefModEngineError, RefModEntryProbe, RefModExtractHooks,
+    RefModExtractMask, RefModExtractMaskImage, RefModExtractRequest, RefModExtractSource,
+    RefModProbeAbort, RefModProbeOptions, RefModPublishError, RefModRecipe, RefModResolution,
+    RefModResolvedEntry, RefModResolvedMask, RefModSourcesSpec, RefModVaeIdentity,
 };
 use serde_json::{json, Value};
 use std::path::Path;
@@ -43,7 +43,11 @@ pub(crate) struct RefModCreateJob {
     pub ref_mod_id: String,
     pub spec: RefModSourcesSpec,
     pub recipe: RefModRecipe,
+    /// The VAE the RefMod records: always the H3 video VAE.
     pub vae: RefModVaeIdentity,
+    /// The installed encoder the job loads: the H3 video VAE's, or MiniMax-H3-Image's byte-identical
+    /// one (SW-7370).
+    pub encoder: RefModEncoder,
     /// Whether the source guard froze and verified the job's model sources through its portable
     /// binding. Only the guard's own record says so; the payload never does.
     pub frozen_sources: bool,
@@ -87,12 +91,15 @@ pub(crate) fn parse_ref_mod_create_job(
         payload.get("vae").cloned().unwrap_or(Value::Null),
     )
     .map_err(|_| invalid("RefMod creation needs the H3 video VAE identity (vae)".to_owned()))?;
+    let encoder =
+        refmod_encoder_from_payload(payload, &vae).map_err(|error| invalid(error.message))?;
     Ok(RefModCreateJob {
         project_id,
         ref_mod_id,
         spec,
         recipe,
         vae,
+        encoder,
         frozen_sources,
     })
 }
@@ -196,36 +203,34 @@ pub(crate) struct PreparedRefMod {
     pub skipped: Vec<sceneworks_core::refmod::RefModSkippedEntry>,
 }
 
-/// The snapshot root holding the job's H3 video VAE. A bound job opens exactly the VAE its source
-/// guard verified, and is refused when the guard verified none for this identity — whether the
-/// payload names another VAE or the binding froze the VAE in a form that hands off no verified
+/// The snapshot root holding the job's H3 VAE encoder. A bound job opens exactly the encoder its
+/// source guard verified, and is refused when the guard verified none for this identity — whether
+/// the payload names another one or the binding froze it in a form that hands off no verified
 /// revision path. Only a job dispatched without a binding reads the pinned library snapshot.
 fn refmod_vae_snapshot_dir(
     settings: &Settings,
     request_job: &RefModCreateJob,
 ) -> WorkerResult<Option<std::path::PathBuf>> {
-    let vae = &request_job.vae;
-    if let Some(path) = settings.verified_revision_source(
-        sceneworks_core::refmod::REFMOD_MODEL_ID,
-        &vae.repo,
-        &vae.revision,
-    ) {
+    let encoder = &request_job.encoder;
+    if let Some(path) =
+        settings.verified_revision_source(&encoder.model, &encoder.repo, &encoder.revision)
+    {
         return Ok(Some(path.to_path_buf()));
     }
     if request_job.frozen_sources {
         return Err(WorkerError::InvalidPayload(format!(
-            "The RefMod's H3 video VAE ({}@{}) is not a source this job's model binding verified.",
-            vae.repo, vae.revision
+            "The RefMod's H3 VAE encoder ({}@{}) is not a source this job's model binding verified.",
+            encoder.repo, encoder.revision
         )));
     }
     Ok(crate::model_jobs::huggingface_pinned_snapshot_dir(
         &settings.data_dir,
-        &vae.repo,
-        &vae.revision,
+        &encoder.repo,
+        &encoder.revision,
     ))
 }
 
-/// The H3 video VAE root a claimed RefMod creation (single or batch) opens: this worker's route of
+/// The H3 VAE encoder root a claimed RefMod creation (single or batch) opens: this worker's route of
 /// the job's portable `binding`, judged by the pre-loader source guard `run_utility_job` runs before
 /// dispatch, then resolved exactly as [`prepare_ref_mod_request`] resolves it. No model is loaded.
 #[cfg(all(feature = "test-support", native_lane))]
@@ -275,7 +280,7 @@ pub(crate) fn guarded_ref_mod_vae_root(
         _ => parse_ref_mod_create_job(&dispatch_job, frozen_sources)?,
     };
     let snapshot = refmod_vae_snapshot_dir(&dispatch_settings, &request_job)?;
-    crate::refmod_engine::refmod_vae_root_for(&request_job.vae, snapshot.as_deref())
+    crate::refmod_engine::refmod_vae_root_for(&request_job.encoder, snapshot.as_deref())
         .map_err(|error| invalid(error.to_string()))
 }
 
@@ -346,6 +351,7 @@ pub(crate) async fn prepare_ref_mod_request(
             recipe: request_job.recipe.clone(),
             plan,
             vae: request_job.vae.clone(),
+            encoder: request_job.encoder.clone(),
             vae_snapshot_dir: refmod_vae_snapshot_dir(settings, request_job)?,
             backend: backend.to_owned(),
             // Stamped once the media is decoded (`ref_mod_provenance`).

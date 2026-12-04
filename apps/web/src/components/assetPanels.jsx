@@ -61,6 +61,19 @@ function AttentionExecutionNote({ asset }) {
   );
 }
 
+// SW-7367, SW-7368: the RefMods and composition an image or video was rendered with, fetched only for
+// assets that record either.
+const LazyRefModsUsed = React.lazy(() => import("./RefModsUsed.jsx"));
+function RefModsUsed({ asset }) {
+  const { refModIds, refModComposition } = asset?.recipe?.normalizedSettings ?? {};
+  if (!refModIds?.length && !refModComposition) return null;
+  return (
+    <React.Suspense fallback={null}>
+      <LazyRefModsUsed asset={asset} />
+    </React.Suspense>
+  );
+}
+
 // Zoom/pan model for the fullscreen image preview (sc-8728). Mirrors the Image
 // Editor canvas convention (`view = { scale, x, y }`, ImageEditor.jsx): `scale`
 // multiplies the image and `x`/`y` translate its top-left corner within the
@@ -817,6 +830,7 @@ export function AssetDetail({
           </div>
         ))}
       </dl>
+      <RefModsUsed asset={asset} />
       {vqaEnabled && asset.type === "image" ? (
         <VqaPanel asset={asset} entries={vqaEntries} pending={vqaPending} onAsk={createVqaJob} project={vqaProject} requestedGpu={vqaRequestedGpu} />
       ) : null}
@@ -1496,6 +1510,7 @@ function FullscreenPreviewComponent({
           </div>
           <AssetVedaOutcome asset={asset} />
           <AttentionExecutionNote asset={asset} />
+          <RefModsUsed asset={asset} />
           {hasUpscaleVariants ? (
             <div className="segmented-control compact-segment preview-variant-toggle" role="group" aria-label="Image variant">
               <button
