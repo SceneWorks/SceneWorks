@@ -25,10 +25,11 @@
 //! condenses the described fields with the product's condense step on the same loaded model. The
 //! evidence records one decode block per phase (proposer, draft, precision, verify, target passes,
 //! rows checked and accepted tokens per pass). Both phases send `speculative: auto`, checked
-//! linearly. The load names the draft only where `auto` prefers it (MLX q4/q8,
-//! SW-7200). `SCENEWORKS_QWEN38_BLOCK_DRAFT=on` requires linear checking in both phases; where
-//! `auto` prefers the draft it must run (block draft, the tier's draft precision, more than one
-//! accepted token per pass, no fallback), and elsewhere (CUDA, bf16) it must not run and the record
+//! linearly. The load names the draft only where `auto` prefers it (MLX q4/q8 and Candle/CUDA
+//! bf16, SW-7200 / SW-F391). `SCENEWORKS_QWEN38_BLOCK_DRAFT=on` requires linear checking in both
+//! phases; where `auto` prefers the draft it must run (block draft, the tier's draft precision,
+//! more than one accepted token per pass, no fallback), and elsewhere (CUDA q4/q8, MLX bf16) it
+//! must not run and the record
 //! must say why. `no_fit` caps the engine's load budget so the draft cannot fit beside the
 //! target and requires both phases to complete without it, the record saying why. The reply must
 //! be valid describer JSON either way (the strict parse below).

@@ -4138,3 +4138,728 @@ fn vision_describe_and_condense_propagate_cancellation_instead_of_coercing_to_it
         "Vision Captioner generation failed: boom"
     );
 }
+
+#[test]
+fn qwen38_describer_enables_multi_image_batch_chunking_while_other_models_stay_single() {
+    let qwen = VisionCaptionerDescriber::new(
+        DescribeModel::Qwen38,
+        PathBuf::from("/weights/qwen38"),
+        "job-qwen".to_owned(),
+    );
+    assert_eq!(qwen.batch_chunk_size(), BATCH_DESCRIBE_CHUNK_SIZE);
+    assert!((4..=8).contains(&qwen.batch_chunk_size()));
+
+    for model in [DescribeModel::VisionCaptioner, DescribeModel::Loop] {
+        let other = VisionCaptionerDescriber::new(
+            model,
+            PathBuf::from("/weights/other"),
+            "job-other".to_owned(),
+        );
+        assert_eq!(other.batch_chunk_size(), 1, "{model:?} stays sequential");
+    }
+    assert_eq!(NoDescriber.batch_chunk_size(), 1);
+}
+
+#[test]
+fn vision_batch_describe_and_condense_dispatch_generate_batch_with_content_guard_isolation_and_cancel(
+) {
+    use gen_core::core_llm::{
+        DecodeReport, Error as LlmError, FinishReason, ProposerKind, StreamEvent, TextLlm,
+        TextLlmCapabilities, TextLlmDescriptor, TextLlmOutput, TextLlmRequest, Usage,
+    };
+    use sceneworks_core::options::prompt_content::PromptExclusion;
+    use std::sync::OnceLock;
+
+    struct StubBatchTextLlm {
+        batch_sizes: Mutex<Vec<usize>>,
+        batch_outcomes: Mutex<VecDeque<Vec<gen_core::core_llm::Result<TextLlmOutput>>>>,
+        single_replies: Mutex<VecDeque<gen_core::core_llm::Result<TextLlmOutput>>>,
+    }
+
+    impl TextLlm for StubBatchTextLlm {
+        fn descriptor(&self) -> &TextLlmDescriptor {
+            static DESC: OnceLock<TextLlmDescriptor> = OnceLock::new();
+            DESC.get_or_init(|| TextLlmDescriptor {
+                id: "stub-batch".to_owned(),
+                family: "qwen3_5".to_owned(),
+                backend: "stub".to_owned(),
+                capabilities: TextLlmCapabilities::default(),
+            })
+        }
+
+        fn validate(&self, _req: &TextLlmRequest) -> gen_core::core_llm::Result<()> {
+            Ok(())
+        }
+
+        fn generate(
+            &self,
+            _req: &TextLlmRequest,
+            _on_event: &mut dyn FnMut(StreamEvent),
+        ) -> gen_core::core_llm::Result<TextLlmOutput> {
+            self.single_replies
+                .lock()
+                .unwrap()
+                .pop_front()
+                .expect("expected queued single generate reply")
+        }
+
+        fn generate_batch(
+            &self,
+            reqs: &[TextLlmRequest],
+            on_event: &mut dyn FnMut(usize, StreamEvent),
+        ) -> Vec<gen_core::core_llm::Result<TextLlmOutput>> {
+            self.batch_sizes.lock().unwrap().push(reqs.len());
+            for i in 0..reqs.len() {
+                on_event(
+                    i,
+                    StreamEvent::Token {
+                        id: 1,
+                        text: "tok".to_owned(),
+                        index: 0,
+                        channel: gen_core::core_llm::Channel::Content,
+                    },
+                );
+            }
+            self.batch_outcomes
+                .lock()
+                .unwrap()
+                .pop_front()
+                .expect("expected queued batch outcomes")
+        }
+    }
+
+    let ok_output = |text: &str, tokens: u32| {
+        Ok(TextLlmOutput {
+            text: text.to_owned(),
+            usage: Usage {
+                prompt_tokens: 10,
+                generated_tokens: tokens,
+            },
+            finish_reason: Some(FinishReason::Stop),
+            decode: Some(DecodeReport {
+                proposer: ProposerKind::None,
+                path: "continuous".to_owned(),
+                verify_steps: tokens as u64,
+                accepted_tokens: tokens as u64,
+                ..Default::default()
+            }),
+            ..Default::default()
+        })
+    };
+
+    let model = StubBatchTextLlm {
+        batch_sizes: Mutex::new(Vec::new()),
+        batch_outcomes: Mutex::new(VecDeque::from([
+            // Describe batch of 3: slot 0 clean, slot 1 has Style leak -> edited via single generate,
+            // slot 2 hits non-cancel engine error (isolated).
+            vec![
+                ok_output(&reply(&[("description", json!("clean sunset"))]), 12),
+                ok_output(
+                    &reply(&[("description", json!("high contrast portrait"))]),
+                    14,
+                ),
+                Err(LlmError::Msg("slot2 boom".to_owned())),
+            ],
+            // Condense batch of 2: both succeed cleanly.
+            vec![
+                ok_output("woman_1 stands on a rocky coast.", 9),
+                ok_output("a red house under a blue sky.", 8),
+            ],
+            // Cancel batch: slot 0 ok, slot 1 canceled -> whole call propagates WorkerError::Canceled
+            // with ZERO telemetry pollution or follow-up generate() calls even with active exclusions.
+            vec![
+                ok_output(&reply(&[("description", json!("ok"))]), 5),
+                Err(LlmError::Canceled),
+            ],
+            // Mid-batch continuous cancel (`FinishReason::Cancelled` on trailing slot).
+            vec![
+                ok_output(&reply(&[("description", json!("ok"))]), 5),
+                Ok(TextLlmOutput {
+                    text: String::new(),
+                    usage: Usage {
+                        prompt_tokens: 10,
+                        generated_tokens: 0,
+                    },
+                    finish_reason: Some(FinishReason::Cancelled),
+                    ..Default::default()
+                }),
+            ],
+            // Condense cancel batch (`FinishReason::Cancelled`).
+            vec![Ok(TextLlmOutput {
+                text: String::new(),
+                usage: Usage {
+                    prompt_tokens: 10,
+                    generated_tokens: 0,
+                },
+                finish_reason: Some(FinishReason::Cancelled),
+                ..Default::default()
+            })],
+        ])),
+        single_replies: Mutex::new(VecDeque::from([
+            // Content-guard text-only edit pass for slot 0 (exclusions active triggers 1 edit pass)
+            // and slot 1 (removes "high contrast").
+            ok_output(&reply(&[("description", json!("clean sunset edited"))]), 11),
+            ok_output(&reply(&[("description", json!("portrait edited"))]), 11),
+        ])),
+    };
+
+    let tally = crate::qwen38_block_draft::SharedDecodeTally::default();
+    let image = gen_core::core_llm::ImageRef {
+        width: 2,
+        height: 2,
+        pixels: vec![0; 2 * 2 * 3],
+    };
+    let mut describe_reqs: Vec<_> = (0..3)
+        .map(|i| {
+            describe_request(
+                Some(gen_core::core_llm::Speculative::Auto),
+                "sys".to_owned(),
+                format!("usr {i}"),
+                image.clone(),
+                false,
+                DescribeReviewMode::Fast,
+                CancelFlag::new(),
+                Default::default(),
+            )
+        })
+        .collect();
+    let desc_results = run_vision_describe_batch_on_model(
+        &model,
+        "Qwen3.8 27B describer",
+        "batch-job",
+        &mut describe_reqs,
+        &[PromptExclusion::Style],
+        false,
+        &tally,
+        None,
+    )
+    .expect("batch describe succeeds with isolated slot error");
+    assert_eq!(desc_results.len(), 3);
+    assert!(desc_results[0]
+        .as_ref()
+        .unwrap()
+        .contains("clean sunset edited"));
+    assert!(desc_results[1]
+        .as_ref()
+        .unwrap()
+        .contains("portrait edited"));
+    assert_eq!(
+        desc_results[2].as_ref().unwrap_err(),
+        "Qwen3.8 27B describer generation failed: slot2 boom"
+    );
+
+    let condense_items = vec![
+        CondenseBatchInput {
+            system: "condense sys".to_owned(),
+            user: "Description: woman_1".to_owned(),
+            source: "Description: woman_1".to_owned(),
+            exclusions: Vec::new(),
+        },
+        CondenseBatchInput {
+            system: "condense sys".to_owned(),
+            user: "Description: red house".to_owned(),
+            source: "Description: red house".to_owned(),
+            exclusions: Vec::new(),
+        },
+    ];
+    let mut condense_reqs: Vec<_> = condense_items
+        .iter()
+        .map(|item| {
+            condense_request(
+                Some(gen_core::core_llm::Speculative::Auto),
+                item.system.clone(),
+                item.user.clone(),
+                CancelFlag::new(),
+                Default::default(),
+            )
+        })
+        .collect();
+    let condense_results = run_vision_condense_batch_on_model(
+        &model,
+        "Qwen3.8 27B describer",
+        "batch-job",
+        &mut condense_reqs,
+        &condense_items,
+        &tally,
+        None,
+    )
+    .expect("batch condense succeeds");
+    assert_eq!(condense_results.len(), 2);
+    assert_eq!(
+        condense_results[0].as_ref().unwrap().text,
+        "woman_1 stands on a rocky coast."
+    );
+    assert_eq!(condense_results[0].as_ref().unwrap().generated_tokens, 9);
+    assert_eq!(
+        condense_results[1].as_ref().unwrap().text,
+        "a red house under a blue sky."
+    );
+
+    // Cancellation on any slot propagates as WorkerError::Canceled BEFORE telemetry or content-guard
+    // follow-up calls (both explicit `Error::Canceled` and mid-batch `FinishReason::Cancelled`).
+    for case in ["err_canceled", "finish_reason_cancelled"] {
+        let mut cancel_desc_reqs: Vec<_> = (0..2)
+            .map(|_| {
+                describe_request(
+                    None,
+                    "sys".to_owned(),
+                    "usr".to_owned(),
+                    image.clone(),
+                    false,
+                    DescribeReviewMode::Fast,
+                    CancelFlag::new(),
+                    Default::default(),
+                )
+            })
+            .collect();
+        let err = run_vision_describe_batch_on_model(
+            &model,
+            "Qwen3.8 27B describer",
+            "batch-job",
+            &mut cancel_desc_reqs,
+            // Active exclusions would trigger `model.generate` on slot 0 (panicking on empty
+            // `single_replies`) if full-batch cancel were not checked up front.
+            &[PromptExclusion::Style],
+            false,
+            &tally,
+            None,
+        )
+        .expect_err(&format!(
+            "{case}: slot cancel must propagate WorkerError::Canceled"
+        ));
+        assert!(matches!(err, WorkerError::Canceled(_)), "{case}: {err:?}");
+    }
+
+    let cancel_condense_items = vec![condense_items[0].clone()];
+    let mut cancel_condense_reqs = vec![condense_request(
+        None,
+        "sys".to_owned(),
+        "usr".to_owned(),
+        CancelFlag::new(),
+        Default::default(),
+    )];
+    let err = run_vision_condense_batch_on_model(
+        &model,
+        "Qwen3.8 27B describer",
+        "batch-job",
+        &mut cancel_condense_reqs,
+        &cancel_condense_items,
+        &tally,
+        None,
+    )
+    .expect_err("condense slot cancel must propagate WorkerError::Canceled");
+    assert!(matches!(err, WorkerError::Canceled(_)), "{err:?}");
+
+    assert_eq!(*model.batch_sizes.lock().unwrap(), vec![3, 2, 2, 2, 1]);
+    let record = tally.lock().unwrap().record();
+    // Exact count: 2 successful batch describes + 2 content-guard edits = 4 (0 from canceled batches).
+    assert_eq!(record["describe"]["generations"], 4);
+    assert_eq!(record["condense"]["generations"], 2);
+}
+
+#[tokio::test]
+async fn chunked_batch_describe_and_condense_preserves_order_retries_isolation_and_cancel() {
+    struct ChunkedStubDescriber {
+        chunk_size: usize,
+        describe_chunks: Mutex<Vec<usize>>,
+        condense_chunks: Mutex<Vec<usize>>,
+        fail_first_condense_slot: AtomicBool,
+        cancel_after_chunks: Option<usize>,
+        api_cancel: Option<Arc<AtomicBool>>,
+    }
+
+    impl BatchDescriber for ChunkedStubDescriber {
+        fn batch_chunk_size(&self) -> usize {
+            self.chunk_size
+        }
+
+        fn describe(
+            &self,
+            _: image::DynamicImage,
+            _: &DescribePrompt,
+            _: CancelFlag,
+        ) -> DescribeFuture {
+            panic!("chunked multi-image job must call describe_batch, not single describe")
+        }
+
+        fn describe_batch(
+            &self,
+            images: Vec<image::DynamicImage>,
+            _: &DescribePrompt,
+            _: CancelFlag,
+        ) -> DescribeBatchFuture {
+            let mut log = self.describe_chunks.lock().unwrap();
+            let base: usize = log.iter().sum();
+            log.push(images.len());
+            let chunks_seen = log.len();
+            if let (Some(limit), Some(flag)) = (self.cancel_after_chunks, &self.api_cancel) {
+                if chunks_seen >= limit {
+                    flag.store(true, Ordering::SeqCst);
+                }
+            }
+            let replies: Vec<Result<String, String>> = (0..images.len())
+                .map(|i| {
+                    Ok(reply(&[(
+                        "description",
+                        json!(format!("woman_1 scene {}", base + i)),
+                    )]))
+                })
+                .collect();
+            Box::pin(async move { Ok(replies) })
+        }
+
+        fn condenses(&self) -> bool {
+            true
+        }
+
+        fn condense_batch(
+            &self,
+            items: Vec<CondenseBatchInput>,
+            _: CancelFlag,
+        ) -> CondenseBatchFuture {
+            self.condense_chunks.lock().unwrap().push(items.len());
+            let mut replies: Vec<Result<CondenseReply, String>> = Vec::with_capacity(items.len());
+            for (idx, item) in items.into_iter().enumerate() {
+                if idx == 0 && self.fail_first_condense_slot.swap(false, Ordering::SeqCst) {
+                    // First item in chunk 1 returns a malformed preamble -> triggers 1-item retry batch.
+                    replies.push(Ok(CondenseReply {
+                        text: "Here is the prompt:\nwoman_1".to_owned(),
+                        generated_tokens: 12,
+                        cut_off: false,
+                    }));
+                } else {
+                    replies.push(Ok(CondenseReply {
+                        text: format!("woman_1 condensed ({})", item.source.len()),
+                        generated_tokens: 20,
+                        cut_off: false,
+                    }));
+                }
+            }
+            Box::pin(async move { Ok(replies) })
+        }
+    }
+
+    // 1. 20 images (with item_2 unreadable) run in chunks of 8 -> describe batches [7, 8, 4],
+    //    condense batches [7, 1 (retry only slot 0), 8, 4], exact order 0..20 preserved.
+    let (url, api) = spawn_stub_api().await;
+    let stage_dir = stage(url);
+    let good_img = stage_dir.dataset_root.join("images/item_1.png");
+    let bad_img = stage_dir.dataset_root.join("images/broken.png");
+    std::fs::write(&bad_img, b"not a valid png").unwrap();
+    let mut job_payload = fit_payload(&stage_dir, fit_entry(1024));
+    job_payload["items"] = Value::Array(
+        (0..20)
+            .map(|i| {
+                let path = if i == 2 { &bad_img } else { &good_img };
+                json!({
+                    "itemId": format!("item_{i}"),
+                    "imagePath": path.display().to_string(),
+                    "relativePath": format!("images/item_{i}.png"),
+                    "assetId": Value::Null,
+                })
+            })
+            .collect(),
+    );
+    let describer = ChunkedStubDescriber {
+        chunk_size: BATCH_DESCRIBE_CHUNK_SIZE,
+        describe_chunks: Mutex::new(Vec::new()),
+        condense_chunks: Mutex::new(Vec::new()),
+        fail_first_condense_slot: AtomicBool::new(true),
+        cancel_after_chunks: None,
+        api_cancel: None,
+    };
+    run_fit_job(&stage_dir, job_payload.clone(), &describer, None)
+        .await
+        .expect("20-image chunked describe + condense completes");
+
+    assert_eq!(*describer.describe_chunks.lock().unwrap(), vec![7, 8, 4]);
+    assert_eq!(*describer.condense_chunks.lock().unwrap(), vec![7, 1, 8, 4]);
+    let completed = terminal(&api, "completed");
+    assert_eq!(completed["result"]["processedCount"], 20);
+    assert_eq!(completed["result"]["describedCount"], 19);
+    assert_eq!(completed["result"]["failedCount"], 1);
+    let items = stored_items(&api);
+    assert_eq!(items.len(), 20);
+    for (i, item) in items.iter().enumerate() {
+        assert_eq!(item["itemId"], format!("item_{i}"));
+        if i == 2 {
+            assert_eq!(item["failed"], true);
+            assert!(item.get("condensed").is_none());
+        } else {
+            assert_eq!(item["failed"], false);
+            assert_eq!(item["condensed"]["failed"], false);
+            assert!(item["condensed"]["text"]
+                .as_str()
+                .unwrap()
+                .starts_with("woman_1 condensed"));
+        }
+    }
+
+    // 2. Cancel between chunk 1 (8 images) and chunk 2 stops cleanly with 8 processed items kept.
+    let (url2, api2) = spawn_stub_api().await;
+    let stage2 = stage(url2);
+    let good_img2 = stage2.dataset_root.join("images/item_1.png");
+    let mut payload2 = payload(&stage2, None);
+    payload2["items"] = Value::Array(
+        (0..16)
+            .map(|i| {
+                json!({
+                    "itemId": format!("item_{i}"),
+                    "imagePath": good_img2.display().to_string(),
+                    "relativePath": format!("images/item_{i}.png"),
+                    "assetId": Value::Null,
+                })
+            })
+            .collect(),
+    );
+    let canceling = ChunkedStubDescriber {
+        chunk_size: BATCH_DESCRIBE_CHUNK_SIZE,
+        describe_chunks: Mutex::new(Vec::new()),
+        condense_chunks: Mutex::new(Vec::new()),
+        fail_first_condense_slot: AtomicBool::new(false),
+        cancel_after_chunks: Some(1),
+        api_cancel: Some(Arc::clone(&api2.cancel)),
+    };
+    let err = run_job(&stage2, payload2, &canceling)
+        .await
+        .expect_err("canceled after chunk 1");
+    assert!(matches!(err, WorkerError::Canceled(_)), "{err:?}");
+    assert_eq!(*canceling.describe_chunks.lock().unwrap(), vec![8]);
+    assert_eq!(stored_items(&api2).len(), 8);
+
+    // 3. CondenseOnly through the chunked path isolates per-slot condense errors and applies the
+    //    exclusion-leak fallback (`sanitize_condensed`).
+    struct ChunkedCondenseOnlyDescriber {
+        condense_chunks: Mutex<Vec<usize>>,
+    }
+
+    impl BatchDescriber for ChunkedCondenseOnlyDescriber {
+        fn batch_chunk_size(&self) -> usize {
+            BATCH_DESCRIBE_CHUNK_SIZE
+        }
+        fn describe(
+            &self,
+            _: image::DynamicImage,
+            _: &DescribePrompt,
+            _: CancelFlag,
+        ) -> DescribeFuture {
+            panic!("condense-only must not describe")
+        }
+        fn condenses(&self) -> bool {
+            true
+        }
+        fn condense_batch(
+            &self,
+            items: Vec<CondenseBatchInput>,
+            _: CancelFlag,
+        ) -> CondenseBatchFuture {
+            self.condense_chunks.lock().unwrap().push(items.len());
+            let mut out = Vec::with_capacity(items.len());
+            for (idx, _) in items.into_iter().enumerate() {
+                match idx {
+                    0 => out.push(Ok(CondenseReply {
+                        text: "woman_1 clean prompt.".to_owned(),
+                        generated_tokens: 10,
+                        cut_off: false,
+                    })),
+                    1 => out.push(Err("condense slot error".to_owned())),
+                    _ => out.push(Ok(CondenseReply {
+                        text: "woman_1 kneels in boots.".to_owned(),
+                        generated_tokens: 10,
+                        cut_off: false,
+                    })),
+                }
+            }
+            Box::pin(async move { Ok(out) })
+        }
+    }
+
+    let (url3, api3) = spawn_stub_api().await;
+    let stage3 = stage(url3);
+    let mut payload3 = fit_payload(&stage3, fit_entry(1024));
+    payload3["condenseOnly"] = json!(true);
+    payload3["promptExclusions"] = json!(["clothingAndAccessories"]);
+    payload3["items"] = Value::Array(
+        (0..3)
+            .map(|i| {
+                json!({
+                    "itemId": format!("row_{i}"),
+                    "imagePath": stage3.dataset_root.join("images/item_1.png").display().to_string(),
+                    "relativePath": format!("images/row_{i}.png"),
+                    "assetId": Value::Null,
+                    "fields": { "description": format!("woman_1 row {i}") },
+                })
+            })
+            .collect(),
+    );
+    let condense_only = ChunkedCondenseOnlyDescriber {
+        condense_chunks: Mutex::new(Vec::new()),
+    };
+    run_fit_job(&stage3, payload3, &condense_only, None)
+        .await
+        .expect("chunked condense-only completes");
+    assert_eq!(*condense_only.condense_chunks.lock().unwrap(), vec![3]);
+    let stored3 = stored_items(&api3);
+    assert_eq!(stored3.len(), 3);
+    assert_eq!(stored3[0]["condensed"]["failed"], false);
+    assert_eq!(stored3[0]["condensed"]["text"], "woman_1 clean prompt.");
+    assert_eq!(stored3[1]["condensed"]["failed"], true);
+    assert!(stored3[1]["condensed"]["notice"]
+        .as_str()
+        .unwrap()
+        .contains("condense slot error"));
+    assert_eq!(stored3[2]["condensed"]["failed"], true);
+    assert!(stored3[2]["condensed"]["notice"]
+        .as_str()
+        .unwrap()
+        .contains("excluded content"));
+
+    // 4. Cancel during condense_fields_batch in RunMode::Describe with mixed ok/failed items keeps
+    //    described counts aligned with the provisionally stored chunk items.
+    struct CancelDuringCondenseDescriber;
+    impl BatchDescriber for CancelDuringCondenseDescriber {
+        fn batch_chunk_size(&self) -> usize {
+            BATCH_DESCRIBE_CHUNK_SIZE
+        }
+        fn describe(
+            &self,
+            _: image::DynamicImage,
+            _: &DescribePrompt,
+            _: CancelFlag,
+        ) -> DescribeFuture {
+            panic!("must use describe_batch")
+        }
+        fn describe_batch(
+            &self,
+            images: Vec<image::DynamicImage>,
+            _: &DescribePrompt,
+            _: CancelFlag,
+        ) -> DescribeBatchFuture {
+            let replies = (0..images.len())
+                .map(|i| Ok(reply(&[("description", json!(format!("woman_1 img {i}")))])))
+                .collect();
+            Box::pin(async move { Ok(replies) })
+        }
+        fn condenses(&self) -> bool {
+            true
+        }
+        fn condense_batch(&self, _: Vec<CondenseBatchInput>, _: CancelFlag) -> CondenseBatchFuture {
+            Box::pin(async { Err(WorkerError::Canceled(CANCEL_MESSAGE.to_owned())) })
+        }
+    }
+
+    let (url4, api4) = spawn_stub_api().await;
+    let stage4 = stage(url4);
+    let good4 = stage4.dataset_root.join("images/item_1.png");
+    let bad4 = stage4.dataset_root.join("images/broken4.png");
+    std::fs::write(&bad4, b"bad").unwrap();
+    let mut payload4 = fit_payload(&stage4, fit_entry(1024));
+    payload4["items"] = Value::Array(
+        (0..3)
+            .map(|i| {
+                let path = if i == 1 { &bad4 } else { &good4 };
+                json!({
+                    "itemId": format!("mix_{i}"),
+                    "imagePath": path.display().to_string(),
+                    "relativePath": format!("images/mix_{i}.png"),
+                    "assetId": Value::Null,
+                })
+            })
+            .collect(),
+    );
+    let err4 = run_fit_job(&stage4, payload4, &CancelDuringCondenseDescriber, None)
+        .await
+        .expect_err("canceled during batch condense");
+    assert!(matches!(err4, WorkerError::Canceled(_)), "{err4:?}");
+    let canceled4 = terminal(&api4, "canceled");
+    assert_eq!(canceled4["result"]["processedCount"], 3);
+    assert_eq!(canceled4["result"]["describedCount"], 2);
+    assert_eq!(canceled4["result"]["failedCount"], 1);
+    assert_eq!(stored_items(&api4).len(), 3);
+}
+
+#[tokio::test]
+async fn chunked_batch_describe_caps_high_resolution_images_before_retaining_chunk() {
+    struct SizeInspectingBatchDescriber {
+        observed_sizes: Mutex<Vec<(u32, u32)>>,
+    }
+
+    impl BatchDescriber for SizeInspectingBatchDescriber {
+        fn batch_chunk_size(&self) -> usize {
+            BATCH_DESCRIBE_CHUNK_SIZE
+        }
+
+        fn describe(
+            &self,
+            _: image::DynamicImage,
+            _: &DescribePrompt,
+            _: CancelFlag,
+        ) -> DescribeFuture {
+            panic!("multi-image high-res test must use describe_batch")
+        }
+
+        fn describe_batch(
+            &self,
+            images: Vec<image::DynamicImage>,
+            _: &DescribePrompt,
+            _: CancelFlag,
+        ) -> DescribeBatchFuture {
+            let mut sizes = self.observed_sizes.lock().unwrap();
+            let mut replies = Vec::with_capacity(images.len());
+            for img in images {
+                sizes.push((img.width(), img.height()));
+                replies.push(Ok(reply(&[("description", json!("high-res scene"))])));
+            }
+            Box::pin(async move { Ok(replies) })
+        }
+    }
+
+    let (url, api) = spawn_stub_api().await;
+    let stage_dir = stage(url);
+    let hires_path = stage_dir.dataset_root.join("images/hires.png");
+    let hires = image::RgbImage::from_pixel(2048, 1024, image::Rgb([12, 34, 56]));
+    hires.save(&hires_path).expect("save 2048x1024 fixture");
+
+    let mut job_payload = payload(&stage_dir, None);
+    job_payload["items"] = Value::Array(
+        (0..4)
+            .map(|i| {
+                json!({
+                    "itemId": format!("hires_{i}"),
+                    "imagePath": hires_path.display().to_string(),
+                    "relativePath": format!("images/hires_{i}.png"),
+                    "assetId": Value::Null,
+                })
+            })
+            .collect(),
+    );
+
+    let describer = SizeInspectingBatchDescriber {
+        observed_sizes: Mutex::new(Vec::new()),
+    };
+    run_job(&stage_dir, job_payload, &describer)
+        .await
+        .expect("high-res batch completes");
+
+    // Inputs handed to describe_batch are already downscaled within the 1,048,576-pixel budget.
+    let observed = describer.observed_sizes.lock().unwrap().clone();
+    assert_eq!(observed.len(), 4);
+    for (w, h) in observed {
+        assert!(
+            u64::from(w) * u64::from(h) <= 1_048_576,
+            "retained chunk image {w}x{h} exceeded pixel budget"
+        );
+        assert!(
+            w < 2048 && h < 1024,
+            "expected downscaled dimensions, got {w}x{h}"
+        );
+    }
+
+    // Stored dataset items preserve the exact original 2048x1024 dimensions.
+    let items = stored_items(&api);
+    assert_eq!(items.len(), 4);
+    for item in items {
+        assert_eq!(item["width"], 2048);
+        assert_eq!(item["height"], 1024);
+    }
+}

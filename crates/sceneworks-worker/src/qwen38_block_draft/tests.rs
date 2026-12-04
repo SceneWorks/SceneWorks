@@ -385,8 +385,9 @@ fn a_draft_auto_withdrew_for_the_requests_memory_is_recorded_with_the_engines_re
 }
 
 /// `auto_keeps_mtp` follows core-llm's recorded decision (`auto_block_draft_decision`): MLX
-/// prefers a DFlash2 draft on the q4 and q8 tiers; Candle/CUDA keeps MTP and says why; an
-/// unmeasured tier, an unnamed tier or a config naming no block-draft format keeps MTP too.
+/// prefers a DFlash2 draft on the q4 and q8 tiers; Candle/CUDA prefers DFlash2 on the unquantized
+/// `bf16` tier (SW-F391, run 47280977455) and keeps MTP on q4/q8 and DSpine; an unmeasured tier,
+/// an unnamed tier or a config naming no block-draft format keeps MTP too.
 #[test]
 fn auto_keeps_mtp_except_where_the_engine_recorded_the_draft_faster() {
     let dflash2 = Some(BlockDraftFormat::DFlash2);
@@ -400,6 +401,20 @@ fn auto_keeps_mtp_except_where_the_engine_recorded_the_draft_faster() {
     );
     let bf16 = auto_keeps_mtp(DecodeBackend::Mlx, dflash2, Some("bf16")).unwrap();
     assert!(bf16.contains("auto keeps MTP on Mlx bf16"), "{bf16}");
+    assert_eq!(
+        auto_keeps_mtp(DecodeBackend::CandleCuda, dflash2, Some("bf16")),
+        None
+    );
+    let cuda_bf16_dspine = auto_keeps_mtp(
+        DecodeBackend::CandleCuda,
+        Some(BlockDraftFormat::DSpine),
+        Some("bf16"),
+    )
+    .unwrap();
+    assert!(
+        cuda_bf16_dspine.contains("auto keeps MTP on CandleCuda bf16"),
+        "{cuda_bf16_dspine}"
+    );
     for tier in ["q4", "q8"] {
         let cuda = auto_keeps_mtp(DecodeBackend::CandleCuda, dflash2, Some(tier)).unwrap();
         assert!(
@@ -412,7 +427,7 @@ fn auto_keeps_mtp_except_where_the_engine_recorded_the_draft_faster() {
 }
 
 /// The installed draft carries `auto`'s decision for the backend, read from its config's format:
-/// MLX q4 names it at load; Candle/CUDA leaves it out and records why.
+/// MLX q4 and Candle/CUDA bf16 name it at load; Candle/CUDA q4 leaves it out and records why.
 #[test]
 fn the_installed_draft_carries_autos_decision_for_the_backend() {
     let (data, _guard) = isolated();
@@ -428,6 +443,19 @@ fn the_installed_draft_carries_autos_decision_for_the_backend() {
     assert_eq!(mlx.decided_for, "Mlx q4");
     let spec = with_block_draft(LoadSpec::default(), Some(&mlx));
     assert!(spec.draft_source.is_some());
+    let cuda_bf16 = installed_block_draft_on(
+        DecodeBackend::CandleCuda,
+        data.path(),
+        QWEN38_27B_DESCRIBER_MODEL_ID,
+        Some("bf16"),
+    )
+    .unwrap();
+    assert!(cuda_bf16.auto_runs());
+    assert_eq!(cuda_bf16.decided_for, "CandleCuda bf16");
+    assert_eq!(cuda_bf16.precision, "q8");
+    let cuda_bf16_spec = with_block_draft(LoadSpec::default(), Some(&cuda_bf16));
+    assert!(cuda_bf16_spec.draft_source.is_some());
+    assert_eq!(cuda_bf16_spec.draft_quantize, Some(Quantize::Q8));
     let cuda = installed_block_draft_on(
         DecodeBackend::CandleCuda,
         data.path(),
