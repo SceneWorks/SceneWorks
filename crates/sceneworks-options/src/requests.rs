@@ -380,7 +380,7 @@ pub(crate) const SPECS: &[OptionSpec] = &[
     )
     .limits(&[
         "crates/sceneworks-options/src/ref_mods.rs: unique nonblank ids (payload-sanity ceiling 64); strength 0..=1 (default 1.0)",
-        "crates/sceneworks-options/src/ref_mods.rs: limits.maxRefMods (default 0); apps/rust-api/src/refmods.rs: catalog id + artifact validation; crates/sceneworks-core/src/refmod/image_slots.rs: one reference slot per latent frame per copy, after the native references, within limits.maxReferenceAssets",
+        "crates/sceneworks-options/src/ref_mods.rs: limits.maxRefMods (default 0); apps/rust-api/src/refmods.rs: catalog id + artifact validation; crates/sceneworks-core/src/refmod/image_slots.rs: one reference slot per latent frame per copy, after the native references, within gen_core::h3_image::MAX_REFERENCES",
     ])
     .applies(Predicate::Modality("image"))
     .ui("RefMods", "list"),
@@ -398,7 +398,6 @@ pub(crate) const SPECS: &[OptionSpec] = &[
     .limits(&[
         "crates/sceneworks-options/src/ref_mods.rs: an object; limits.maxRefMods > 0 (H3 entries only)",
         "crates/sceneworks-core/src/refmod/compose.rs: the engine RefModComposition type and resolver (retention 0..=1 or a preset name, <= 16 unique axes in -1..=1, scrambleSeed -1..=2147483647, stepCurve envelope)",
-        "crates/sceneworks-core/src/refmod/image_slots.rs: a non-flat stepCurve is refused on H3-Image",
     ])
     .applies(Predicate::Modality("image"))
     .ui("RefMod composition", "object"),

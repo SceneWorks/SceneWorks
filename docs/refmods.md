@@ -640,7 +640,8 @@ MiniMax-H3-Image has **16 reference slots**, shared by two things:
 - each RefMod takes one slot per latent frame. A RefMod made from a still has one
   frame. A video RefMod has several, so a long one can fill every slot by itself.
 
-Each RefMod shows its slots, and the panel shows the total. Over 16, Generate is off
+Each RefMod shows its slots, and the panel shows the total with the reference tokens they
+pack. Over 16, Generate is off
 until you remove reference images or RefMods; the message names the RefMod that does not
 fit. A RefMod at strength **0** takes no slots, and a request whose RefMods are all at 0
 is the same as text to image.
@@ -649,11 +650,35 @@ RefMods need no reference image. The output size is always the one you set, neve
 RefMod's. RefMods combine with reference images and with MiniMax-H3-Image LoRAs.
 
 If you switch to another image model, the draft keeps your RefMods but does not send
-them; they return when you switch back. A saved image's details list the RefMods it used.
+them; they return when you switch back.
 
-The API and MCP also take `refModComposition` for still images (retention, copies, axes,
-scramble and frame curves). The denoising-step curve is refused on MiniMax-H3-Image
-unless it is flat.
+### Composition on a still image
+
+Open **Composition** under the RefMods for the controls Video Studio has: [copies](#copies),
+[A/B axes](#ab-axes), [master retention](#master-retention), [scramble](#scramble),
+[frame curves](#frame-curves), the [denoising-step curve](#denoising-step-curve) and
+[prompt hints](#prompt-hints). They work the same way, with these differences:
+
+- **Slots.** Each copy takes the RefMod's slots again. A RefMod that is off (strength 0,
+  the inactive side of its axis, dropped by scramble, retention 0, or a frame curve that
+  is zero everywhere) takes none. The slot count and tokens come from the same engine
+  code as the render.
+- **Frame curves** weight a video RefMod's slots, first frame to last. A RefMod with one
+  latent frame has no frame curve control, and one saved in a preset is not sent.
+- **The denoising-step curve also changes your reference images**, not only the RefMods:
+  every slot is mixed toward its blurred form by the same amount at each step. It
+  works with reference images and no RefMod, and the panel lists the strength of every
+  step. It never frees a slot.
+
+In our test renders with a character RefMod, a linear step curve that fades from 1 to 0
+(**Concept at end**) kept the likeness. The reverse, 0 to 1 (**Concept at start**), lost
+most of it.
+
+Presets carry over between the studios. Image Studio lists a Video Studio preset that has
+RefMods or a composition as "(RefMods only)", and the reverse: choosing it applies those
+and leaves the size, steps, prompt and LoRAs as they are.
+
+A saved image's or video's details list its RefMods and their composition.
 
 ## Tokens, capacity and refusals
 
@@ -703,7 +728,8 @@ admission refuses the render, reduce what it packs:
 The REST routes are under `/api/v1/ref-mods` (catalog, import, export, relink),
 `/api/v1/ref-mod-options` and `/api/v1/ref-mod-presets` (creation options and
 presets), `/api/v1/projects/:project_id/ref-mods/…` (preview, create, batch), and
-`/api/v1/video/ref-mods/…` (composition preview, curve import and export). A video
+`/api/v1/video/ref-mods/…` (composition preview, curve import and export). The preview
+takes a draft image request too, when its `model` is `minimax_h3_image`. A video
 request, and an image request on `minimax_h3_image`, carries `refModIds: [{id, strength, options?, artifactSha256?}]` and
 `refModComposition`. The MCP tools are described in [the MCP server
 guide](mcp-server.md#refmods).

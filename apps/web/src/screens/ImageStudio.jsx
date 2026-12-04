@@ -54,6 +54,7 @@ import { OrderedReferenceList } from "../components/OrderedReferenceList.jsx";
 
 import { orderedLayoutAssetIds, reconcileLayoutReferences, moveLayoutReference, bindLayoutReferenceIds } from "../flux3Layout.js";
 import { maxReferencesForModel, referencePromptToken } from "../imageReferenceLimits.js";
+import { applyPromptHint, normalizeRefModComposition } from "../refModComposition.js";
 import { normalizeRefModSelections } from "../videoModelLimits.js";
 import { usePromptTokenInsertion } from "../hooks/usePromptTokenInsertion.js";
 import { pidDecodeHeadsUp } from "../pidDecodeNotice.js";
@@ -155,6 +156,7 @@ import { ModelAvailabilityGate } from "../components/ModelAvailabilityGate.jsx";
 import { imageBatchValidation, imageGenerateValidation } from "../imageStudioValidation.js";
 import { useImageReferenceStatus } from "../hooks/useImageReferenceStatus.js";
 import { useImageRefMods } from "./imageStudio/useImageRefMods.js";
+import { jobPresetId } from "../hooks/useRefModPreset.js";
 import { useH3Expander } from "../minimaxH3ImageExpand.js";
 import { usePortableBatchFeedback, usePortableFeedback } from "../hooks/usePortableFeedback.js";
 import { portableFeedbackBlocks, portableFeedbackStatus } from "../portableFeedbackState.js";
@@ -1864,6 +1866,7 @@ export function ImageStudio() {
     initialSelectedLoraIds: saved.selectedLoraIds ?? [],
     initialLoraWeights: saved.loraWeights ?? {},
     initialGeneralStackIds: saved.generalStackIds ?? [],
+    carryRefModPresets: true,
   });
   const incompatibleLoraCount = selectedLoraValidationResult.incompatible.length;
   useEffect(() => {
@@ -2151,9 +2154,11 @@ export function ImageStudio() {
   const qwenRewriteReferenceIds = imageRewriteReferenceIds(jobReferences, mode);
   // SW-7367: saved RefMods share MiniMax-H3-Image's reference slots with the same emitted references.
   const refModState = useImageRefMods({
-    saved: saved.refModIds,
+    saved,
     model: selectedModel,
+    references: jobReferences,
     nativeCount: new Set(qwenRewriteReferenceIds).size,
+    scheduler,
     token,
     jobs,
     projectId: activeProject?.id ?? "",
@@ -2439,6 +2444,7 @@ export function ImageStudio() {
       ["hiresFixDenoisingStrength", setHiresFixDenoisingStrength],
       ["hiresFixUpscaleBy", setHiresFixUpscaleBy],
       ["hiresFixCfgScale", setHiresFixCfgScale],
+      ...refModState.presetFields,
     ],
     // Restore the saved sub-mode ("type"). Edit presets only surface in edit mode, so
     // this only ever flips between text/character within one workflow.
@@ -2511,6 +2517,7 @@ export function ImageStudio() {
       ...(mode === "character_image"
         ? { ipAdapterScale, controlnetScale, trueCfgScale, viewAngle }
         : {}),
+      ...refModState.presetDefaults,
     }),
   });
 
@@ -2579,6 +2586,7 @@ export function ImageStudio() {
     loraWeights,
     // SW-7367: kept in the draft whichever model is selected; sent only to one that takes RefMods.
     refModIds: normalizeRefModSelections(refModState.selections),
+    refModComposition: normalizeRefModComposition(refModState.composition),
     // Krea 2 multi-phase denoise (sc-13885): persist the editor toggle, phase list, and disclosure
     // state alongside the rest of the studio snapshot (LoRA refs are by stable id, so they survive
     // reload regardless of the selected-LoRA list's async hydration).
@@ -2790,7 +2798,7 @@ export function ImageStudio() {
       posePayload,
       width,
       height,
-      recipePresetId: selectedPreset?.id ?? null,
+      recipePresetId: jobPresetId(selectedPreset),
       // sc-13130: the selected Style Catalog entry's prompt text (or null for None). The pure
       // builder applies composeStyledPrompt as the LAST wrap — after the preset fold above has
       // produced `promptToSend` — so the style's `Style:` block wraps the already-preset-composed
@@ -2818,6 +2826,7 @@ export function ImageStudio() {
       imageReferenceDetails: imageReference.details,
       loras: buildLorasPayload(),
       refModIds: refModState.outgoing,
+      refModComposition: refModState.outgoingComposition,
       upscaleEnabled,
       upscaleFactor,
       upscaleEngine,
@@ -3852,12 +3861,15 @@ export function ImageStudio() {
                 id: "refmods",
                 label: "RefMods",
                 summary: refModState.summary,
-                changed: refModState.outgoing.length > 0,
+                changed: refModState.changed,
                 attention: Boolean(refModError),
                 attentionLabel: "RefMods need attention",
                 content: (
                   <React.Suspense fallback={<p className="muted">Loading RefMods…</p>}>
-                    <ImageRefModSettings {...refModState} />
+                    <ImageRefModSettings
+                      {...refModState}
+                      onApplyPromptHint={(hint) => setPromptFromUser(applyPromptHint(prompt, hint))}
+                    />
                   </React.Suspense>
                 ),
               } : null,

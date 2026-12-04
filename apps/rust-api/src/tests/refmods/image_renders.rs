@@ -165,11 +165,10 @@ async fn invalid_ref_mods_are_refused_before_an_image_job_is_queued() {
             json!({"refModIds": [{"id": good}], "refModComposition": {"retention": 4}}),
             "retention",
         ),
-        // The image engine has no denoising-step curve; a flat one is no curve.
         (
             json!({"refModIds": [{"id": good}], "refModComposition":
-                {"stepCurve": {"direction": "concept_at_start", "shape": "linear", "value": 1}}}),
-            "denoising-step curve",
+                {"stepCurve": {"direction": "concept_at_start", "shape": "linear", "value": 7}}}),
+            "the step curve value 7",
         ),
     ] {
         let (status, error) = submit_image(&fixture, body.clone()).await;
@@ -179,13 +178,18 @@ async fn invalid_ref_mods_are_refused_before_an_image_job_is_queued() {
         assert!(!error.to_string().contains(&*data_dir), "{body}: {error}");
     }
     assert_eq!(queued_images(&fixture), 0);
-    let (status, job) = submit_image(
-        &fixture,
-        json!({"refModIds": [{"id": good}], "refModComposition":
-            {"stepCurve": {"direction": "constant", "shape": "linear", "value": 1}}}),
-    )
-    .await;
-    assert_eq!(status, StatusCode::CREATED, "{job}");
+    // SW-7368: the denoising-step curve, beside a RefMod or native references alone.
+    let curve =
+        json!({"stepCurve": {"direction": "concept_at_end", "shape": "linear", "value": 1}});
+    for mut body in [
+        json!({"refModIds": [{"id": good}]}),
+        json!({"mode": "edit_image", "referenceAssetIds": ["img_a"]}),
+    ] {
+        body["refModComposition"] = curve.clone();
+        let (status, job) = submit_image(&fixture, body).await;
+        assert_eq!(status, StatusCode::CREATED, "{job}");
+        assert_eq!(job["payload"]["refModComposition"], curve);
+    }
 
     *fixture.state.test_hooks.refmod_engine_override.lock() = unavailable_engine();
     let (status, error) = submit_image(&fixture, json!({"refModIds": [{"id": good}]})).await;
@@ -376,4 +380,85 @@ async fn a_ref_mod_a_queued_image_render_uses_cannot_be_deleted() {
     end_creation_job(&fixture, job["id"].as_str().unwrap()).await;
     let (status, _) = request(fixture.app.clone(), "DELETE", &route, Value::Null).await;
     assert_eq!(status, StatusCode::NO_CONTENT);
+}
+
+/// SW-7368: the composition preview answers for an image draft with the slots the image packs, and
+/// refuses with the words submission refuses with.
+#[tokio::test]
+async fn the_preview_and_the_image_submission_agree() {
+    let (fixture, still, video) = image_fixture().await;
+    let draft = |extra: Value| {
+        let mut body = json!({
+            "projectId": fixture.project_id, "model": "minimax_h3_image", "prompt": "a fox",
+            "width": 1024, "height": 768,
+        });
+        body.as_object_mut()
+            .unwrap()
+            .extend(extra.as_object().unwrap().clone());
+        body
+    };
+    let curve = json!({"direction": "concept_at_end", "shape": "linear", "value": 1});
+    let (status, preview) = compose(
+        &fixture,
+        draft(json!({
+            "referenceAssetIds": ["img_a"],
+            "refModIds": [{"id": video}, {"id": still, "options": {"copies": 2}}],
+            "refModComposition": {"retention": 0.5, "stepCurve": curve},
+        })),
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK, "{preview}");
+    let slots = &preview["imageSlots"];
+    assert_eq!(
+        (&slots["total"], &slots["cap"], &slots["native"]),
+        (&json!(16), &json!(16), &json!(1))
+    );
+    assert_eq!(slots["perRefMod"], json!([13, 2]));
+    assert_eq!(slots["stepMixes"].as_array().unwrap().len(), 6);
+    let tokens = preview["refModTokens"].as_u64().unwrap();
+    // 13 frames of 20x20 latents, then two copies of the still.
+    assert!(tokens > 13 * 100, "{preview}");
+    // The reference records no size, like an upload: its file is measured.
+    let native = preview["nativeConditionTokens"].as_u64().unwrap();
+    assert!(native > 0, "{preview}");
+    assert_eq!(preview["totalTokens"].as_u64().unwrap(), tokens + native);
+
+    // A step curve over native references alone.
+    let (status, preview) = compose(
+        &fixture,
+        draft(json!({"sourceAssetId": "img_a", "refModComposition": {"stepCurve": curve}})),
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK, "{preview}");
+    assert_eq!(preview["imageSlots"]["total"], 1);
+    assert_eq!(
+        preview["imageSlots"]["stepMixes"].as_array().unwrap().len(),
+        6
+    );
+
+    for refused in [
+        json!({"mode": "edit_image", "referenceAssetIds": ["img_a", "img_b", "mask_m"],
+               "refModIds": [{"id": still}, {"id": video}]}),
+        json!({"refModIds": [{"id": video, "options": {"copies": 2}}]}),
+        json!({"refModIds": [{"id": still, "options": {"axis": {"axis": "look", "side": "a"}}}]}),
+        json!({"refModIds": [{"id": video, "options":
+            {"frameCurve": {"type": "perFrame", "values": [1, 0]}}}]}),
+        json!({"refModIds": [{"id": still}], "refModComposition": {"retention": 4}}),
+        json!({"refModIds": [{"id": "refmod_unknown"}]}),
+    ] {
+        let (status, submitted) = submit_image(&fixture, refused.clone()).await;
+        assert!(status.is_client_error(), "{refused}: {submitted}");
+        let (status, previewed) = compose(&fixture, draft(refused.clone())).await;
+        assert!(status.is_client_error(), "{refused}: {previewed}");
+        assert_eq!(previewed["detail"], submitted["detail"], "{refused}");
+    }
+    let (_, over) = compose(
+        &fixture,
+        draft(json!({"refModIds": [{"id": video, "options": {"copies": 2}}]})),
+    )
+    .await;
+    assert!(
+        over["detail"].as_str().unwrap().contains("Shaped"),
+        "{over}"
+    );
 }

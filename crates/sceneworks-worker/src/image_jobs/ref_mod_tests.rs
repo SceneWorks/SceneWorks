@@ -1,4 +1,4 @@
-//! SW-7367: the RefMods of a MiniMax-H3-Image request, from the job payload to the engine request,
+//! SW-7367, SW-7368: the RefMods and composition of a MiniMax-H3-Image request, from the job payload to the engine request,
 //! the memory charge and the saved fact. No generator runs.
 
 use super::render::{build_render_request, LaneRgbaSurface};
@@ -61,6 +61,18 @@ fn engine_request(natives: &[Image], surface: &LaneRgbaSurface<'_>) -> gen_core:
     .unwrap()
 }
 
+/// `count` native reference images of 1024x1024, 32 x 32 rows each.
+fn natives(count: usize) -> Vec<Image> {
+    vec![
+        Image {
+            width: 1024,
+            height: 1024,
+            pixels: vec![7; 1024 * 1024 * 3],
+        };
+        count
+    ]
+}
+
 fn message(result: WorkerResult<impl std::fmt::Debug>) -> String {
     match result.unwrap_err() {
         WorkerError::InvalidPayload(message) => message,
@@ -85,7 +97,7 @@ fn ref_mods_follow_the_native_references_and_carry_the_composition() {
     }));
     ref_mod_preflight(&request).unwrap();
     let (ref_mods, charged) =
-        load_image_ref_mods(data.path(), project.path(), &request, 2).unwrap();
+        load_image_ref_mods(data.path(), project.path(), &request, &natives(2)).unwrap();
     let ref_mods = ref_mods.expect("two RefMods contribute");
     // Three frames twice, then one; each 2x4 latent frame is two rows of 253,824 bytes.
     assert_eq!(ref_mods.slots, 7);
@@ -125,7 +137,7 @@ fn ref_mods_follow_the_native_references_and_carry_the_composition() {
     // The request keeps its own output size.
     assert_eq!((built.width, built.height), (1024, 768));
 
-    // The shared function both lanes use returns the same list, composition and charge.
+    // The shared function both lanes use returns the same list and composition.
     let shared = condition_on_ref_mods(
         vec![Conditioning::MultiReference { images: Vec::new() }],
         Some(&ref_mods),
@@ -139,7 +151,6 @@ fn ref_mods_follow_the_native_references_and_carry_the_composition() {
         ]
     ));
     assert_eq!(shared.composition.as_ref(), composition);
-    assert_eq!(shared.workspace_bytes, charged);
 
     // Without a native reference the RefMods stand alone.
     let alone = engine_request(
@@ -158,7 +169,7 @@ fn zero_strength_ref_mods_are_text_to_image() {
     let data = tempfile::tempdir().unwrap();
     let request = h3(json!({ "refModIds": [{ "id": "refmod_gone", "strength": 0 }] }));
     ref_mod_preflight(&request).unwrap();
-    let (ref_mods, charged) = load_image_ref_mods(data.path(), data.path(), &request, 0).unwrap();
+    let (ref_mods, charged) = load_image_ref_mods(data.path(), data.path(), &request, &[]).unwrap();
     assert!(ref_mods.is_none());
     assert_eq!(charged, 0);
     let built = engine_request(&[], &LaneRgbaSurface::default());
@@ -175,7 +186,7 @@ fn ref_mods_that_do_not_fit_or_changed_are_refused_before_a_load() {
     let pinned = pinned_ref_mod(data.path(), "refmod_long", None);
     let long = h3(json!({ "refModIds": [pinned] }));
     let load = |request: &ImageRequest, native| {
-        load_image_ref_mods(data.path(), data.path(), request, native)
+        load_image_ref_mods(data.path(), data.path(), request, &natives(native))
     };
     assert_eq!(load(&long, 3).unwrap().0.unwrap().slots, 13);
     let over = message(load(&long, 4));
@@ -213,7 +224,7 @@ fn ref_mods_that_do_not_fit_or_changed_are_refused_before_a_load() {
 
 /// The gate every image job passes, whichever path queued it.
 #[test]
-fn the_job_gate_refuses_other_models_and_the_step_curve() {
+fn the_job_gate_refuses_other_models_and_admits_the_step_curve() {
     let selection = json!([{ "id": "refmod_a" }]);
     for model in ["z_image_turbo", "qwen_image_edit", "flux2_dev"] {
         let refused = message(ref_mod_preflight(&request(
@@ -226,13 +237,68 @@ fn the_job_gate_refuses_other_models_and_the_step_curve() {
         );
         ref_mod_preflight(&request(model, json!({}))).unwrap();
     }
-    let curve = message(ref_mod_preflight(&h3(json!({
-        "refModIds": selection,
-        "refModComposition": { "stepCurve": {
-            "direction": "concept_at_start", "shape": "linear", "value": 1
-        } },
-    }))));
-    assert!(curve.contains("refModComposition.stepCurve"), "{curve}");
+    let curve = json!({ "stepCurve": {
+        "direction": "concept_at_start", "shape": "linear", "value": 1
+    } });
+    ref_mod_preflight(&h3(json!({ "refModComposition": curve }))).unwrap();
+    message(ref_mod_preflight(&request(
+        "flux2_dev",
+        json!({ "refModComposition": curve }),
+    )));
+}
+
+/// SW-7368: the step curve reaches the engine request beside RefMods and over native references
+/// alone, with the rows it holds charged; without a slot to re-mix it is text-to-image.
+#[test]
+fn the_step_curve_reaches_the_engine_with_or_without_ref_mods() {
+    let data = tempfile::tempdir().unwrap();
+    write_test_ref_mod(data.path(), "refmod_still", 1, 0.5);
+    let pinned = pinned_ref_mod(data.path(), "refmod_still", None);
+    let fade = |value: f64| {
+        json!({ "stepCurve": {
+            "direction": "concept_at_end", "shape": "linear", "value": value
+        } })
+    };
+    let load = |extra: Value, native| {
+        load_image_ref_mods(data.path(), data.path(), &h3(extra), &natives(native)).unwrap()
+    };
+    // Five f32 copies of every reference row, and one of the 64 x 64 generated rows the engine's
+    // canvas has, 96 values each.
+    let held = |rows: u64| (5 * rows + 64 * 64) * 96 * 4;
+
+    let (curve_only, charged) = load(json!({ "refModComposition": fade(1.0) }), 2);
+    let curve_only = curve_only.expect("the curve re-mixes the native references");
+    assert_eq!(curve_only.slots, 0);
+    assert_eq!(charged, held(2 * 1024));
+    let built = engine_request(
+        &natives(2),
+        &LaneRgbaSurface {
+            ref_mods: Some(&curve_only),
+            ..Default::default()
+        },
+    );
+    assert_eq!(built.conditioning.len(), 1);
+    let slots = gen_core_h3::h3_image_refmod::request_image_slots(&built).unwrap();
+    assert!(slots.step_curve().is_some() && slots.native() == 2);
+
+    let both = json!({ "refModIds": [pinned], "refModComposition": fade(1.0) });
+    let (ref_mods, charged) = load(both, 1);
+    assert_eq!(ref_mods.unwrap().slots, 1);
+    assert_eq!(charged, 2 * 253_824 + held(1024 + 2));
+
+    for (nothing, native) in [
+        (json!({ "refModComposition": fade(1.0) }), 0),
+        (
+            json!({ "refModComposition": { "stepCurve": {
+                "direction": "constant", "shape": "linear", "value": 1
+            } } }),
+            2,
+        ),
+        (json!({ "refModComposition": { "retention": 0.5 } }), 2),
+    ] {
+        let (ref_mods, charged) = load(nothing, native);
+        assert!(ref_mods.is_none() && charged == 0);
+    }
 }
 
 /// The saved fact records the RefMods and composition exactly as the job ran them, and an image

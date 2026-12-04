@@ -387,6 +387,17 @@ pub const DEFERRED_ADVANCED_BUILDERS: &[DeferredAdvancedBuilder] = &[
                  this helper feeding a job submission that reaches an embedding write seam; then, \
                  and only then, this entry moves into `ADVANCED_BUILDERS`.",
     },
+    DeferredAdvancedBuilder {
+        path: "apps/web/src/screens/imageStudio/useImageRefMods.js",
+        function: "useImageRefMods",
+        reason: "PERMANENT EXEMPTION: the draft Image Studio sends to the RefMod composition \
+                 preview (`POST /api/v1/video/ref-mods/compose`), whose `{ advanced: { scheduler } \
+                 }` sets the steps the preview reports. The route queues nothing and feeds no \
+                 embedding write seam (`scheduler` is already classified under the Studio \
+                 builder). What would have to change is this draft becoming a job submission that \
+                 reaches an embedding write seam; then, and only then, this entry moves into \
+                 `ADVANCED_BUILDERS`.",
+    },
 ];
 
 /// A (file, function) reference to one entry in [`ADVANCED_BUILDERS`] or

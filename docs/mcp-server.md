@@ -50,7 +50,7 @@ the existing `/api/v1/*` surface (no side-door into the engine or DB).
 | `create_ref_mod_preset` | write | SW-6062: saves a RefMod creation preset (`POST /api/v1/ref-mod-presets`): `name`, optional `recipe` (omitted fields take the identity preset) and `load` caps. Returns the preset with its `refmodpreset_…` id |
 | `update_ref_mod_preset` | write | SW-6062: updates a saved preset (`PATCH /api/v1/ref-mod-presets/:id`): `presetId`, and any of `name`, `recipe`, `load` (a name alone renames it). Built-in presets are refused |
 | `delete_ref_mod_preset` | write | SW-6062: deletes a saved preset (`DELETE /api/v1/ref-mod-presets/:id`): `presetId`. Built-in presets are refused |
-| `compose_ref_mods` | read | SW-6062: resolves a draft video request's RefMod composition without queueing anything (`POST /api/v1/video/ref-mods/compose`): `refModIds` (`[{id, strength?, options?, artifactSha256?}]`), optional `projectId`, `model`, `mode` (`submit_video_job`'s `generate` / `reference` / `extend`, sent to the API as `text_to_video` / `reference_to_video` / `extend_clip`, or an API mode name as is), `refModComposition`, `width`, `height`, `duration`, `fps`, `referenceAssetIds`, `sourceClipAssetIds`, `referenceImageShortEdge`, `referenceImageResizeMode`. Returns the packed `blocks`, the expanded `refModTokens` and `totalTokens` (copies included; native references counted once their size is known), frame- and step-curve samples and the upstream `promptHint`. It refuses what `submit_video_job` refuses — the model's RefMod cap, missing or changed files, a stale `artifactSha256`, the MiniMax-H3 composition rule, an invalid composition, and more than 429,408 expanded RefMod tokens |
+| `compose_ref_mods` | read | SW-6062: resolves a draft video or (SW-7368) `minimax_h3_image` request's RefMod composition without queueing anything (`POST /api/v1/video/ref-mods/compose`): `refModIds` (`[{id, strength?, options?, artifactSha256?}]`), optional `projectId`, `model`, `mode` (`submit_video_job`'s `generate` / `reference` / `extend`, sent to the API as `text_to_video` / `reference_to_video` / `extend_clip`, or an API mode name as is), `refModComposition`, `width`, `height`, `duration`, `fps`, `referenceAssetIds`, `sourceClipAssetIds`, `referenceImageShortEdge`, `referenceImageResizeMode`; for an image also `sourceAssetId`, `maskAssetId` and `scheduler`. Returns the packed `blocks`, the expanded `refModTokens` and `totalTokens` (copies included; native references counted once their size is known), frame- and step-curve samples and the upstream `promptHint`; for an image also `imageSlots` (see [RefMods](#refmods)). It refuses what `submit_video_job` refuses — the model's RefMod cap, missing or changed files, a stale `artifactSha256`, the MiniMax-H3 composition rule, an invalid composition, and more than 429,408 expanded RefMod tokens |
 | `import_ref_mod_curve` | read | SW-6062: parses an upstream graph preset (`POST /api/v1/video/ref-mods/curves/import`): either `data` (a base64 PNG whose `graph` text chunk holds the curve, or a legacy JSON preset) or `legacyName` (`flat`, `fade_in`, `fade_out`, `bump`, `dip`). Returns `{curve, source, presetJson}` — the envelope to use as a `frameCurve` or `stepCurve` |
 | `export_ref_mod_curve` | read | SW-6062: writes an envelope as an upstream graph preset (`POST /api/v1/video/ref-mods/curves/export`): `curve` (`{direction, shape, value}`), `format` `json` or `png`, optional `name`. Returns the file as an embedded resource plus `{fileName, mimeType, bytes}` |
 | `generate_image` | **blocking** | Submits an image job, relays progress notifications, returns the images inline as base64 (default `count` 1). `minimax_h3_image` also takes `refModIds` and `refModComposition` (SW-7367, see [RefMods](#refmods)) |
@@ -98,10 +98,23 @@ in `list_models`: 8 on both MiniMax-H3 video entries, 16 on `minimax_h3_image`).
 **`generate_image` on `minimax_h3_image`.** RefMods work in `generate` mode without a
 reference image, or beside `referenceAssetIds` and `loras`. Each contributing RefMod
 takes one reference slot per latent frame (`latent.t` in `list_ref_mods`), for each copy, after the
-native references; a RefMod at strength 0 takes none. References and RefMods together
+native references; a RefMod that contributes nothing (strength 0, its axis's inactive side, dropped
+by scramble, a frame curve that is zero everywhere) takes none. References and RefMods together
 may use `maxReferenceAssets` (16) slots, and a larger request is refused with the name
 of the RefMod that does not fit. The output size comes from `width` and `height`. Every
 other image model refuses `refModIds` and `refModComposition`.
+
+Composition works as on video: `options` on each RefMod and every `refModComposition` field below. A
+`stepCurve` gives one mix per denoising step to every slot, native reference images included, and
+works with reference images and no RefMod. In our real-weight runs with a character RefMod, fading it
+1 to 0 (`concept_at_end`, `linear`) kept the likeness; 0 to 1 (`concept_at_start`) lost most of it. A
+`frameCurve` weights a RefMod's slots in frame order; a RefMod with one latent frame ignores it unless
+it is zero everywhere, which removes the RefMod.
+
+`compose_ref_mods` with `model: "minimax_h3_image"` adds `imageSlots`: `{total, cap, native,
+perRefMod, stepMixes}`, where `perRefMod` follows `refModIds` and `stepMixes` is the mix at each
+denoising step of the draft's `scheduler` (1 the saved reference, 0 its blur), or null without an
+effective curve. It refuses a draft with the words `generate_image` refuses it with.
 
 **`refModComposition` on `submit_video_job` and `generate_image`.** The request-level composition, passed to
 the API unchanged and resolved by the engine:
@@ -111,7 +124,7 @@ the API unchanged and resolved by the engine:
 | `retention` | 0–1, multiplied into every RefMod's strength (0 removes them all), or a preset name: `fully_preserved` 1, `partially_preserved` 0.7, `attribute_transfer` 0.4, `weak_reference` 0.15 |
 | `axes` | Up to 16 `[{id, value}]`, value −1 to 1. A RefMod on an axis is used only on the side the value points to, its strength scaled by the size of the value; 0 (below 1e-6) uses neither side |
 | `scrambleSeed` | 0–2147483647: shuffles the expanded entries (copies included, after zero-strength and inactive-axis rows are dropped) and keeps a seeded subset of at least ⌊n/2⌋ (and at least one) up to all n of them, bit-exact with upstream. `-1` or omitted is off |
-| `stepCurve` | `{direction, shape, value}`: re-mixes every condition row — native references, keyframes and RefMods — per denoising step. `minimax_h3_image` refuses one that changes the strength between steps |
+| `stepCurve` | `{direction, shape, value}`: re-mixes every condition row — native references, keyframes and RefMods — per denoising step |
 
 Curve directions are `constant`, `concept_at_start`, `concept_at_middle`,
 `concept_at_end` and `concept_at_ends`; shapes are `linear`, `ease`, `sigmoid`,
@@ -136,7 +149,7 @@ retention). Audio alone, or audio beside only zero-strength RefMods, is refused;
 
 **Presets, composition previews and curve presets.** `create_ref_mod_preset`,
 `update_ref_mod_preset` and `delete_ref_mod_preset` manage saved creation presets;
-`compose_ref_mods` resolves a draft's composition exactly as `submit_video_job` would,
+`compose_ref_mods` resolves a draft's composition exactly as `submit_video_job` or `generate_image` would,
 without queueing; `import_ref_mod_curve` and `export_ref_mod_curve` read and write
 upstream graph presets. They are listed in the [Tools](#tools) table.
 

@@ -278,8 +278,9 @@ export function buildImageJobRequest(state) {
     // (Krea 2 Turbo, sc-8593), the reference picked in the "Start from an image" panel — sent so the
     // worker's krea arm routes it to img2img latent-init (advanced.strength below).
     loras: mossEdit ? [] : loras,
-    // SW-7367: the saved RefMods, only on a model that takes them (the caller sends none otherwise).
+    // SW-7367, SW-7368: the saved RefMods and their composition, only on a model that takes them (the caller sends none otherwise).
     ...(state.refModIds?.length ? { refModIds: state.refModIds } : {}),
+    ...(state.refModComposition ? { refModComposition: state.refModComposition } : {}),
     ...(upscaleEnabled
       ? {
           upscale: upscaleEngineIsRestoration(upscaleEngine)

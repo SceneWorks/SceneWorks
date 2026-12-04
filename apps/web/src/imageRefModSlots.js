@@ -1,12 +1,13 @@
-// The reference slots saved RefMods take on MiniMax-H3-Image (SW-7367). The image model packs its
-// native reference images first, one slot each, then one slot per RefMod latent frame for each copy,
-// within one combined cap (`limits.maxReferenceAssets`). A RefMod at strength 0 takes none.
+// The reference slots saved RefMods take on MiniMax-H3-Image (SW-7367, SW-7368). The image model packs
+// its native reference images first, one slot each, then one slot per RefMod latent frame for each
+// copy, within one combined cap.
 //
-// The API decides this from the files it validated (crates/sceneworks-core/src/refmod/image_slots.rs);
-// this mirrors the rule so Image Studio can show the count and explain a selection that won't fit.
+// The engine decides this, through the composition preview (POST /api/v1/video/ref-mods/compose).
+// Until the first preview answers, a RefMod is shown at its frames times its copies.
 
 import { maxReferencesForModel } from "./imageReferenceLimits.js";
 import { refModAvailability } from "./refMods.js";
+import { normalizeRefModOptions, outgoingRefModComposition } from "./refModComposition.js";
 
 // Latent frames of a catalog entry, or null when the entry does not record them.
 export function refModFrameCount(refMod) {
@@ -14,8 +15,8 @@ export function refModFrameCount(refMod) {
   return Number.isInteger(frames) && frames > 0 ? frames : null;
 }
 
-// The slots one selection takes, or null when its frame count isn't known (no longer catalogued).
-export function refModSlotCount(selection, refMod) {
+// One selection's slots before any preview, or null when its frame count isn't known.
+function expectedSlots(selection, refMod) {
   if (selection.strength === 0) return 0;
   const frames = refModFrameCount(refMod);
   return frames === null ? null : frames * (selection.options?.copies ?? 1);
@@ -23,31 +24,49 @@ export function refModSlotCount(selection, refMod) {
 
 export const slotLabel = (count) => `${count} slot${count === 1 ? "" : "s"}`;
 
-// What the selection takes beside `nativeCount` reference images: `{ byId, refMods, native, total,
-// cap, error }`. `error` names the first RefMod that goes over the cap, as the API's refusal does.
-export function imageRefModSlots({ model, selections, refMods, nativeCount }) {
+// What an image request sends for the edited `selections` (canonical) and `composition`. A setting
+// with nothing to act on is left out, whichever preset or recipe put it there: the frame curve of a
+// one-frame RefMod, everything but the step curve without a RefMod, and the step curve too without a
+// reference image.
+export function imageRefModRequest({ selections, composition, refMods, nativeCount }) {
   const catalog = new Map(refMods.map((refMod) => [refMod.id, refMod]));
-  const cap = maxReferencesForModel(model, null) ?? Infinity;
-  const byId = new Map();
-  let total = nativeCount;
-  let error = null;
-  for (const selection of selections) {
-    const refMod = catalog.get(selection.id);
-    const slots = refModSlotCount(selection, refMod);
-    byId.set(selection.id, slots);
-    if (!slots) continue;
-    if (!error && total + slots > cap) {
-      error =
-        `${refMod?.name || selection.id} needs ${slotLabel(slots)}, but ${total} of ${cap} are already taken. ` +
-        "Remove reference images or RefMods, or use a RefMod with fewer frames.";
-    }
-    total += slots;
-  }
-  return { byId, refMods: total - nativeCount, native: nativeCount, total, cap, error };
+  const outgoing = selections.map((selection) => {
+    if (!selection.options?.frameCurve || refModFrameCount(catalog.get(selection.id)) !== 1) return selection;
+    const { options: { frameCurve: _unused, ...rest }, ...bare } = selection;
+    const options = normalizeRefModOptions(rest);
+    return options ? { ...bare, options } : bare;
+  });
+  return {
+    outgoing,
+    outgoingComposition: outgoing.length || nativeCount ? outgoingRefModComposition(composition, outgoing.length) : null,
+  };
 }
 
-// Why the selected RefMods can't render on `model` as they are, or null.
-export function imageRefModError({ model, selections, refMods, status, maxRefMods, slots }) {
+// The slots `selections` take beside `nativeCount` reference images: `{ byId, refMods, native, total,
+// cap }`. `resolved` is the preview state (`{ preview, draft }`); its counts are the engine's.
+export function imageRefModSlots({ model, selections, refMods, nativeCount, resolved }) {
+  const catalog = new Map(refMods.map((refMod) => [refMod.id, refMod]));
+  const packed = resolved?.preview?.imageSlots;
+  const engine = new Map((packed ? resolved.draft.refModIds : []).map(({ id }, at) => [id, packed.perRefMod[at]]));
+  const byId = new Map(
+    selections.map((selection) => [
+      selection.id,
+      engine.get(selection.id) ?? expectedSlots(selection, catalog.get(selection.id)),
+    ]),
+  );
+  const taken = [...byId.values()].reduce((sum, slots) => sum + (slots ?? 0), 0);
+  return {
+    byId,
+    refMods: taken,
+    native: nativeCount,
+    total: nativeCount + taken,
+    cap: packed?.cap ?? maxReferencesForModel(model, null) ?? Infinity,
+  };
+}
+
+// Why the selected RefMods can't render on `model`, from the selection and the catalog, or null. The
+// preview reports what only the engine can tell, such as a RefMod that doesn't fit.
+export function imageRefModError({ model, selections, refMods, status, maxRefMods }) {
   if (selections.length > maxRefMods) {
     return `${model?.name ?? "This model"} takes up to ${maxRefMods} RefMods — remove ${selections.length - maxRefMods}.`;
   }
@@ -60,5 +79,5 @@ export function imageRefModError({ model, selections, refMods, status, maxRefMod
       if (!availability.usable) return `RefMod ${refMod.name || id}: ${availability.message}`;
     }
   }
-  return slots.error ? `RefMod ${slots.error}` : null;
+  return null;
 }

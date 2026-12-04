@@ -19,6 +19,7 @@ apps/rust-api/src/image_restoration.rs sceneworks_worker::iris_restore::PlanGeom
 apps/rust-api/src/image_restoration.rs sceneworks_worker::iris_restore::oriented_image_dimensions
 apps/rust-api/src/image_restoration.rs sceneworks_worker::iris_restore::preview_restore_plan_with
 apps/rust-api/src/image_restoration.rs sceneworks_worker::iris_restore::restore_plan_geometry
+apps/rust-api/src/refmod_composition.rs sceneworks_worker::iris_restore::oriented_image_dimensions
 apps/rust-api/src/iris_curricula.rs sceneworks_worker::IrisInstallRefusal
 apps/rust-api/src/iris_curricula.rs sceneworks_worker::installed_repa_teacher
 apps/rust-api/src/iris_curricula.rs sceneworks_worker::iris_checkpoint_root

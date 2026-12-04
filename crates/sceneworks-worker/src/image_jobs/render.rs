@@ -224,7 +224,7 @@ pub(crate) struct LaneRgbaSurface<'a> {
     /// output instead of reading mutable generator state after another render.
     pub(crate) execution_report: Option<&'a std::cell::RefCell<Option<WorkerExecutionReport>>>,
     /// The saved RefMods a MiniMax-H3-Image render conditions on (SW-7367), appended after every
-    /// native reference. `None` for a request without a contributing RefMod.
+    /// native reference, with the step curve that re-mixes both. `None` when neither applies.
     pub(crate) ref_mods: Option<&'a crate::ref_mod_conditioning::ImageRefMods>,
     /// A native prompt batch (sc-25681): the request carries `prompt_batch` + `count` instead of
     /// one prompt, and the engine returns every image of the batch. `None` everywhere else.

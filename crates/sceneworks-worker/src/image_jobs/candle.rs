@@ -726,13 +726,13 @@ async fn generate_candle_registry_stream_using(
     // — see `resolve_candle_lane_inputs`, which is also what the sc-24110 live-path test drives.
     let (edit_reference, edit_mask, edit_refs, edit_ref_alpha) =
         resolve_candle_lane_inputs(request, settings, project_path, is_ideogram)?;
-    // The RefMods a MiniMax-H3-Image request conditions on (SW-7367), read and checked against the
-    // reference slots the native references leave before anything loads.
+    // The RefMods and composition a MiniMax-H3-Image request conditions on (SW-7367, SW-7368), read
+    // and checked against the reference slots the native references leave before anything loads.
     let (ref_mods, ref_mod_workspace_bytes) = crate::ref_mod_conditioning::load_image_ref_mods(
         &settings.data_dir,
         project_path,
         request,
-        edit_refs.len(),
+        &edit_refs,
     )?;
     // The S4 four-channel surface (sc-24113): the transparency toggle resolved against the engine's
     // own `supports_alpha_output` (refused by name when it cannot serve it) and assigned onto the
