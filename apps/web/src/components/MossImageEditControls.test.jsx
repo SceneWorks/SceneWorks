@@ -2,6 +2,7 @@ import React, { act } from "react";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { mountRoot, unmountRoot, click } from "../testUtils/dom.js";
 import { MossImageEditControls } from "./MossImageEditControls.jsx";
+import { IMAGE_OPTION_REGISTRY } from "../optionPanels/imageSchema.js";
 import { apiFetch } from "../api.js";
 vi.mock("../api.js",()=>({apiFetch:vi.fn()}));
 let root,container;
@@ -34,6 +35,26 @@ describe("conditional MOSS edit package installation",()=>{
     const guidance = [...container.querySelectorAll("label")].find((label) => label.textContent === "Guidance");
     expect(guidance.querySelector("input").value).toBe("4");
     expect(guidance.closest("details").open).toBe(false);
+  });
+  it("drives reference_max_edge and use_kv_cache controls from native IMAGE_OPTION_REGISTRY specs", async () => {
+    ({root,container}=mountRoot());
+    const maxEdgeSpec = IMAGE_OPTION_REGISTRY.require("advanced.mossImageEdit.reference_max_edge");
+    const kvCacheSpec = IMAGE_OPTION_REGISTRY.require("advanced.mossImageEdit.use_kv_cache");
+    const onChange = vi.fn();
+    await act(async () => root.render(<MossImageEditControls
+      model={{id:"moss_image_base",conditionalPurposes:{moss_image_edit:{installState:"installed"}}}}
+      options={{reference_max_edge:512,use_kv_cache:true}} onChange={onChange}
+    />));
+    const labels = [...container.querySelectorAll("details label")];
+    const maxEdgeInput = labels.find((label) => label.textContent === maxEdgeSpec.ui.label)?.querySelector("input");
+    const kvCacheInput = labels.find((label) => label.textContent === kvCacheSpec.ui.label)?.querySelector("input");
+    expect(maxEdgeInput?.min).toBe(maxEdgeSpec.ui.min);
+    expect(maxEdgeInput?.max).toBe(maxEdgeSpec.ui.max);
+    expect(maxEdgeInput?.step).toBe(maxEdgeSpec.ui.step);
+    expect(kvCacheInput?.type).toBe("checkbox");
+    expect(kvCacheInput?.checked).toBe(true);
+    await click(kvCacheInput);
+    expect(onChange).toHaveBeenCalledWith({ reference_max_edge: 512, use_kv_cache: false });
   });
   it.each(["moss_image_base","moss_image_sft"])("installs the exact %s purpose with explicit source acknowledgment and actionable retries",async(id)=>{
     ({root,container}=mountRoot());

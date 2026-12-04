@@ -3084,7 +3084,7 @@ pub(crate) const SPECS: &[OptionSpec] = &[
         "crates/sceneworks-core/src/image_restoration.rs: Iris only; trim and lowercase",
     ])
     .applies(Predicate::Family("iris"))
-    .ui("Input sizing", "select"),
+    .ui("Iris input sizing", "radioGroup"),
     // crates/sceneworks-core/src/contracts.rs:833
     OptionSpec::new(
         "image.upscale.colorFix",
@@ -3100,7 +3100,7 @@ pub(crate) const SPECS: &[OptionSpec] = &[
         "crates/sceneworks-core/src/image_restoration.rs: Iris only",
     ])
     .applies(Predicate::Family("iris"))
-    .ui("Color fix", "toggle"),
+    .ui("Colour correction", "checkbox"),
     // crates/sceneworks-core/src/contracts.rs:833
     OptionSpec::new(
         "image.upscale.irisModel",

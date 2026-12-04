@@ -1,5 +1,5 @@
-import { existsSync, readFileSync, writeFileSync } from "node:fs";
-import { dirname, resolve } from "node:path";
+import { existsSync, readdirSync, readFileSync, writeFileSync } from "node:fs";
+import { dirname, relative, resolve } from "node:path";
 import process from "node:process";
 import { fileURLToPath } from "node:url";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
@@ -97,7 +97,160 @@ import { parseCaption } from "../ideogramCaption.js";
 import { MossTensorControls } from "../components/MossTensorControls.jsx";
 
 const HERE = dirname(fileURLToPath(import.meta.url));
+const WEB_SRC_DIR = resolve(HERE, "..");
 const BASELINE_PATH = resolve(HERE, "../testUtils/pat8/characterAndStructuredBaseline.json");
+
+function walkNonTestSourceFiles(dir) {
+  const files = [];
+  for (const entry of readdirSync(dir, { withFileTypes: true })) {
+    const fullPath = resolve(dir, entry.name);
+    if (entry.isDirectory()) {
+      if (entry.name === "testUtils" || entry.name === "__tests__") continue;
+      files.push(...walkNonTestSourceFiles(fullPath));
+    } else if (/\.(?:js|jsx|ts|tsx)$/.test(entry.name) && !/\.(?:test|spec)\./.test(entry.name)) {
+      files.push(fullPath);
+    }
+  }
+  return files;
+}
+
+/**
+ * Extracts `id` string literals from handwritten OptionSpec object literals
+ * (`{ ... id: "...", ... ui: { ... } ... }`) at any nesting depth, ignoring comments.
+ */
+function findHandwrittenOptionSpecIds(source) {
+  const ids = [];
+  const frames = [];
+  let inSingle = false;
+  let inDouble = false;
+  let inTemplate = false;
+  let inLineComment = false;
+  let inBlockComment = false;
+
+  const pushChar = (ch) => {
+    const top = frames[frames.length - 1];
+    if (top && top.subDepth === 0) top.direct += ch;
+  };
+
+  for (let i = 0; i < source.length; i += 1) {
+    const ch = source[i];
+    const next = source[i + 1];
+
+    if (inLineComment) {
+      if (ch === "\n") inLineComment = false;
+      continue;
+    }
+    if (inBlockComment) {
+      if (ch === "*" && next === "/") {
+        inBlockComment = false;
+        i += 1;
+      }
+      continue;
+    }
+    if (inSingle) {
+      pushChar(ch);
+      if (ch === "\\" && next !== undefined) {
+        pushChar(next);
+        i += 1;
+      } else if (ch === "'") {
+        inSingle = false;
+      }
+      continue;
+    }
+    if (inDouble) {
+      pushChar(ch);
+      if (ch === "\\" && next !== undefined) {
+        pushChar(next);
+        i += 1;
+      } else if (ch === '"') {
+        inDouble = false;
+      }
+      continue;
+    }
+    if (inTemplate) {
+      pushChar(ch);
+      if (ch === "\\" && next !== undefined) {
+        pushChar(next);
+        i += 1;
+      } else if (ch === "`") {
+        inTemplate = false;
+      }
+      continue;
+    }
+
+    if (ch === "/" && next === "/") {
+      inLineComment = true;
+      i += 1;
+      continue;
+    }
+    if (ch === "/" && next === "*") {
+      inBlockComment = true;
+      i += 1;
+      continue;
+    }
+    if (ch === "'") {
+      inSingle = true;
+      pushChar(ch);
+      continue;
+    }
+    if (ch === '"') {
+      inDouble = true;
+      pushChar(ch);
+      continue;
+    }
+    if (ch === "`") {
+      inTemplate = true;
+      pushChar(ch);
+      continue;
+    }
+
+    if (ch === "{") {
+      const parent = frames[frames.length - 1];
+      if (parent) {
+        if (parent.subDepth === 0) parent.direct += "{";
+        parent.subDepth += 1;
+      }
+      frames.push({ direct: "", subDepth: 0 });
+      continue;
+    }
+    if (ch === "}") {
+      const closed = frames.pop();
+      const parent = frames[frames.length - 1];
+      if (parent) {
+        parent.subDepth = Math.max(0, parent.subDepth - 1);
+        if (parent.subDepth === 0) parent.direct += "}";
+      }
+      if (closed) {
+        const hasUiObject = /(?:^|[,\s])ui\s*:\s*\{/.test(closed.direct);
+        if (hasUiObject) {
+          const idMatch = closed.direct.match(/(?:^|[,\s])id\s*:\s*(['"`])([^'"`\r\n]+)\1/);
+          if (idMatch) ids.push(idMatch[2]);
+        }
+      }
+      continue;
+    }
+    if (ch === "(" || ch === "[") {
+      const top = frames[frames.length - 1];
+      if (top) {
+        if (top.subDepth === 0) top.direct += ch;
+        top.subDepth += 1;
+      }
+      continue;
+    }
+    if (ch === ")" || ch === "]") {
+      const top = frames[frames.length - 1];
+      if (top) {
+        top.subDepth = Math.max(0, top.subDepth - 1);
+        if (top.subDepth === 0) top.direct += ch;
+      }
+      continue;
+    }
+
+    pushChar(ch);
+  }
+
+  return ids;
+}
 const UPDATE = process.env.UPDATE_PAT8_BASELINE === "1";
 
 function loadBaseline() {
@@ -278,6 +431,90 @@ describe("PAT-8 pre-SW-7042 baseline preservation for Character Studio and struc
         `UI-only spec "${spec.id}" duplicates a native OptionSpec in optionPanelSchema.json`,
       ).toBe(false);
     }
+  });
+
+  it("consumes native IMAGE_OPTION_REGISTRY specs in MossImageEditControls, ControlPanel, and IrisRestoreControls and forbids handwritten native spec redeclarations across apps/web/src", () => {
+    // Enriched native UiMeta arrives straight from generated imagePanelSchema.json / optionPanelSchema.json
+    expect(IMAGE_OPTION_REGISTRY.require("advanced.mossImageEdit.reference_max_edge").ui).toMatchObject({
+      label: "Reference maximum edge",
+      renderer: "number",
+      min: "16",
+      max: "4096",
+      step: "1",
+    });
+    expect(IMAGE_OPTION_REGISTRY.require("advanced.mossImageEdit.use_kv_cache").ui).toMatchObject({
+      label: "Cache reference K/V",
+      renderer: "checkbox",
+    });
+    expect(IMAGE_OPTION_REGISTRY.require("advanced.mossImageAdvanced").ui).toMatchObject({
+      label: "MOSS edit tensors",
+      renderer: "mossImageAdvanced",
+    });
+    expect(IMAGE_OPTION_REGISTRY.require("advanced.poses").ui).toMatchObject({
+      label: "Poses",
+      renderer: "poseEditor",
+    });
+    expect(IMAGE_OPTION_REGISTRY.require("advanced.controlScale").ui).toMatchObject({
+      label: "Control strength",
+      renderer: "range",
+      min: "0",
+      max: "2",
+      step: "0.05",
+    });
+    expect(IMAGE_OPTION_REGISTRY.require("image.upscale.inputSizing").ui).toMatchObject({
+      label: "Iris input sizing",
+      renderer: "radioGroup",
+    });
+    expect(IMAGE_OPTION_REGISTRY.require("image.upscale.colorFix").ui).toMatchObject({
+      label: "Colour correction",
+      renderer: "checkbox",
+    });
+
+    // Swept consumers import IMAGE_OPTION_REGISTRY and look up native specs without redeclaring them
+    const mossSrc = readFileSync(resolve(WEB_SRC_DIR, "components/MossImageEditControls.jsx"), "utf8");
+    expect(mossSrc).toContain("IMAGE_OPTION_REGISTRY");
+    expect(mossSrc).toContain('IMAGE_OPTION_REGISTRY.require("advanced.mossImageEdit.reference_max_edge")');
+    expect(mossSrc).toContain('IMAGE_OPTION_REGISTRY.require("advanced.mossImageEdit.use_kv_cache")');
+    expect(mossSrc).toContain('IMAGE_OPTION_REGISTRY.require("advanced.mossImageAdvanced")');
+    expect(mossSrc).toContain('IMAGE_OPTION_REGISTRY.require("image.negativePrompt")');
+    expect(findHandwrittenOptionSpecIds(mossSrc)).toEqual([]);
+
+    const controlPanelSrc = readFileSync(resolve(WEB_SRC_DIR, "components/ControlPanel.jsx"), "utf8");
+    expect(controlPanelSrc).toContain("IMAGE_OPTION_REGISTRY");
+    expect(controlPanelSrc).toContain('IMAGE_OPTION_REGISTRY.require("advanced.poses")');
+    expect(controlPanelSrc).toContain('IMAGE_OPTION_REGISTRY.require("advanced.controlScale")');
+    expect(findHandwrittenOptionSpecIds(controlPanelSrc)).toEqual(["control.passthrough"]);
+
+    const irisSrc = readFileSync(resolve(WEB_SRC_DIR, "components/IrisRestoreControls.jsx"), "utf8");
+    expect(irisSrc).toContain("IMAGE_OPTION_REGISTRY");
+    expect(irisSrc).toContain('IMAGE_OPTION_REGISTRY.require("image.upscale.inputSizing")');
+    expect(irisSrc).toContain('IMAGE_OPTION_REGISTRY.require("image.upscale.colorFix")');
+    expect(findHandwrittenOptionSpecIds(irisSrc)).toEqual([]);
+
+    // Sanity-check the scanner itself catches both single-line and multi-line handwritten specs
+    expect(
+      findHandwrittenOptionSpecIds(
+        'const A = { id: "advanced.mossImageEdit.reference_max_edge", ui: { label: "x", renderer: "number" } };\n' +
+          'const B = {\n  ui: { label: "y", renderer: "range" },\n  id: "advanced.controlScale",\n};',
+      ),
+    ).toEqual(["advanced.mossImageEdit.reference_max_edge", "advanced.controlScale"]);
+
+    // Repo-wide guard: zero non-test files in apps/web/src may handwrite a spec whose id exists in optionPanelSchema.json
+    const nativeOptionIds = new Set(
+      ["shared", "image", "video", "audio", "training", "character", "other"]
+        .flatMap((bucket) => fullOptionPanelSchema[bucket] ?? [])
+        .map((spec) => spec.id),
+    );
+    const duplicates = [];
+    for (const filePath of walkNonTestSourceFiles(WEB_SRC_DIR)) {
+      const source = readFileSync(filePath, "utf8");
+      for (const specId of findHandwrittenOptionSpecIds(source)) {
+        if (nativeOptionIds.has(specId)) {
+          duplicates.push(`${relative(WEB_SRC_DIR, filePath)}: ${specId}`);
+        }
+      }
+    }
+    expect(duplicates).toEqual([]);
   });
 
   it("renders every structuredRenderers.jsx factory through GeneratedOptionControl with prop forwarding and callbacks", async () => {

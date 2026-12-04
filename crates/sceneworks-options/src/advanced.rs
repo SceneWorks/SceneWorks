@@ -130,8 +130,14 @@ pub(crate) const SPECS: &[OptionSpec] = &[
     nested!("pag", "start", Number, Model("pag.defaultStart"), ModelField("pag"), WhatToMake, "PagConfig.start").limits(&["0 <= start <= stop <= 1"]),
     nested!("pag", "stop", Number, Model("pag.defaultStop"), ModelField("pag"), WhatToMake, "PagConfig.stop").limits(&["0 <= start <= stop <= 1"]),
     nested!("pag", "adaptiveScale", Number, Literal("0"), ModelField("pag"), WhatToMake, "PagConfig.adaptive_scale").aliases(&["adaptive_scale"]).limits(&["finite >= 0"]),
-    nested!("mossImageEdit", "reference_max_edge", Integer, Literal("512"), MOSS, WhatToMake, "MossImageEditInputs.reference_max_edge").limits(&["16..=4096"]),
-    nested!("mossImageEdit", "use_kv_cache", Bool, Literal("true"), MOSS, MachineBudget, "MossImageEditInputs.use_kv_cache"),
+    nested!("mossImageEdit", "reference_max_edge", Integer, Literal("512"), MOSS, WhatToMake, "MossImageEditInputs.reference_max_edge")
+        .limits(&["16..=4096"])
+        .ui("Reference maximum edge", "number")
+        .ui_group("sampling")
+        .ui_bounds(Some("16"), Some("4096"), Some("1")),
+    nested!("mossImageEdit", "use_kv_cache", Bool, Literal("true"), MOSS, MachineBudget, "MossImageEditInputs.use_kv_cache")
+        .ui("Cache reference K/V", "checkbox")
+        .ui_group("sampling"),
     nested!("veda", "enabled", Bool, Literal("false"), H3, WhatToMake, "H3VedaSettings.enabled"),
     nested!("veda", "generated", Text, Literal("\"90%\""), H3, WhatToMake, "H3VedaSettings.generated").limits(&["percentage [0,100) or positive u32 tiles"]),
     nested!("veda", "reference", Text, Literal("\"90%\""), H3, WhatToMake, "H3VedaSettings.reference").limits(&["percentage [0,100) or positive u32 tiles"]),
@@ -319,7 +325,10 @@ pub(crate) const SPECS: &[OptionSpec] = &[
     opt!("controlImage", Text, Absent, CONTROL, WhatToMake, "control conditioning project asset"),
     opt!("controlWeights", Object("overlayId plus resolved artifact identity"), Absent, CONTROL, WhatToMake, "trained ControlNet overlay"),
     opt!("controlScale", Number, Model("ui.controlScale.default"), CONTROL, WhatToMake, "ControlNet conditioning scale")
-        .limits(&["ui.controlScale.min","ui.controlScale.max"]).compat(NUMBER_INPUT),
+        .limits(&["ui.controlScale.min","ui.controlScale.max"])
+        .ui("Control strength", "range")
+        .ui_bounds(Some("0"), Some("2"), Some("0.05"))
+        .compat(NUMBER_INPUT),
     opt!("cnScale", Number, Literal("0.7"), DETAIL, WhatToMake, "DetailRequest.cn_scale").limits(&["clamp 0.1..=1.5"]).compat(NUMBER_INPUT),
     opt!("tile", Integer, Literal("1024"), DETAIL, MachineBudget, "DetailRequest.tile").limits(&["clamp 512..=1536"]).compat(NUMBER_INPUT),
     opt!("overlap", Integer, Literal("128"), DETAIL, WhatToMake, "DetailRequest.overlap").limits(&["clamp 0..=512"]).compat(NUMBER_INPUT),

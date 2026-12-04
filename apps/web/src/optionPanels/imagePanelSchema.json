@@ -1178,8 +1178,12 @@
         "family": "moss_image"
       },
       "ui": {
-        "label": "reference_max_edge",
-        "renderer": "number"
+        "label": "Reference maximum edge",
+        "renderer": "number",
+        "group": "sampling",
+        "min": "16",
+        "max": "4096",
+        "step": "1"
       }
     },
     {
@@ -1193,8 +1197,9 @@
       },
       "intent": "machineBudget",
       "ui": {
-        "label": "use_kv_cache",
-        "renderer": "checkbox"
+        "label": "Cache reference K/V",
+        "renderer": "checkbox",
+        "group": "sampling"
       }
     },
     {
@@ -2165,8 +2170,11 @@
         "modelField": "ui.controlModes"
       },
       "ui": {
-        "label": "controlScale",
-        "renderer": "number"
+        "label": "Control strength",
+        "renderer": "range",
+        "min": "0",
+        "max": "2",
+        "step": "0.05"
       }
     },
     {
@@ -3362,8 +3370,8 @@
         "family": "iris"
       },
       "ui": {
-        "label": "Input sizing",
-        "renderer": "select"
+        "label": "Iris input sizing",
+        "renderer": "radioGroup"
       }
     },
     {
@@ -3376,8 +3384,8 @@
         "family": "iris"
       },
       "ui": {
-        "label": "Color fix",
-        "renderer": "toggle"
+        "label": "Colour correction",
+        "renderer": "checkbox"
       }
     },
     {

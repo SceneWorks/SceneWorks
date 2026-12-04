@@ -6,6 +6,7 @@ import {
   GeneratedOptionControl,
   GeneratedOptionDisclosure,
 } from "../optionPanels/GeneratedOptionControl.jsx";
+import { IMAGE_OPTION_REGISTRY } from "../optionPanels/imageSchema.js";
 import {
   createPoseEditorRenderer,
   createStructuredRendererRegistry,
@@ -14,14 +15,11 @@ import {
 const CONTROL_PANEL_RENDERERS = /*#__PURE__*/ createStructuredRendererRegistry({
   poseEditor: createPoseEditorRenderer(PoseLibraryPicker),
 });
-const POSES_SPEC = { id: "advanced.poses", ui: { label: "Poses", renderer: "poseEditor" } };
+// UI-only carrier switch (chooses whether the uploaded asset populates `sourceAssetId`
+// or `advanced.controlImage`); has no OptionSpec in `crates/sceneworks-options`.
 const PASSTHROUGH_SPEC = {
   id: "control.passthrough",
   ui: { label: "Use this image as the control map directly (skip preprocessing)", renderer: "checkbox" },
-};
-const CONTROL_SCALE_SPEC = {
-  id: "advanced.controlScale",
-  ui: { label: "Control strength", renderer: "range", min: 0, max: 2, step: 0.05 },
 };
 
 // Strict-control panel for the text-to-image studios (epic 8236, sc-8245). One picker gated by the
@@ -154,7 +152,7 @@ export function ControlPanel({
                 selectedIds: selectedPoseIds,
               }}
               customRenderers={CONTROL_PANEL_RENDERERS}
-              spec={POSES_SPEC}
+              spec={IMAGE_OPTION_REGISTRY.require("advanced.poses")}
             />
             <p className="muted">
               Selecting poses generates one image per pose (overrides
@@ -196,16 +194,16 @@ export function ControlPanel({
       <GeneratedOptionControl
         binding={{
           className: "reference-strength control-scale",
-          label: scaleCfg.label ?? "Control strength",
-          min: scaleCfg.min ?? 0,
-          max: scaleCfg.max ?? 2,
-          step: scaleCfg.step ?? 0.05,
+          label: scaleCfg.label,
+          min: scaleCfg.min,
+          max: scaleCfg.max,
+          step: scaleCfg.step,
           parse: Number,
           value: controlScale,
           onChange: (value) => onControlScaleChange?.(value),
           valueDisplay: Number(controlScale).toFixed(2),
         }}
-        spec={CONTROL_SCALE_SPEC}
+        spec={IMAGE_OPTION_REGISTRY.require("advanced.controlScale")}
       />
     </>
   );

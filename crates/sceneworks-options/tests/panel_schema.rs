@@ -146,6 +146,32 @@ fn panel_schema_covers_all_user_settable_options_and_enforces_collapsed_disclosu
         .iter()
         .any(|effect| effect.when == "DMD" && effect.target == "image.negativePrompt"));
 
+    let moss_max_edge = find("advanced.mossImageEdit.reference_max_edge");
+    assert_eq!(moss_max_edge.ui.label, "Reference maximum edge");
+    assert_eq!(moss_max_edge.ui.renderer, "number");
+    assert_eq!(moss_max_edge.ui.min, Some("16"));
+    assert_eq!(moss_max_edge.ui.max, Some("4096"));
+    assert_eq!(moss_max_edge.ui.step, Some("1"));
+
+    let moss_kv_cache = find("advanced.mossImageEdit.use_kv_cache");
+    assert_eq!(moss_kv_cache.ui.label, "Cache reference K/V");
+    assert_eq!(moss_kv_cache.ui.renderer, "checkbox");
+
+    let control_scale = find("advanced.controlScale");
+    assert_eq!(control_scale.ui.label, "Control strength");
+    assert_eq!(control_scale.ui.renderer, "range");
+    assert_eq!(control_scale.ui.min, Some("0"));
+    assert_eq!(control_scale.ui.max, Some("2"));
+    assert_eq!(control_scale.ui.step, Some("0.05"));
+
+    let iris_input_sizing = find("image.upscale.inputSizing");
+    assert_eq!(iris_input_sizing.ui.label, "Iris input sizing");
+    assert_eq!(iris_input_sizing.ui.renderer, "radioGroup");
+
+    let iris_color_fix = find("image.upscale.colorFix");
+    assert_eq!(iris_color_fix.ui.label, "Colour correction");
+    assert_eq!(iris_color_fix.ui.renderer, "checkbox");
+
     let char_prompt = find("characterTest.prompt");
     assert_eq!(char_prompt.ui.label, "Prompt");
     assert_eq!(char_prompt.ui.renderer, "textarea");

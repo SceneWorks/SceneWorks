@@ -11,9 +11,7 @@ import {
   trainedTaskModels,
 } from "../irisRestore.js";
 import { GeneratedOptionControl } from "../optionPanels/GeneratedOptionControl.jsx";
-
-const INPUT_SIZING_SPEC = { id: "irisRestore.inputSizing", ui: { label: "Iris input sizing", renderer: "radioGroup" } };
-const COLOR_FIX_SPEC = { id: "irisRestore.colorFix", ui: { label: "Colour correction", renderer: "checkbox" } };
+import { IMAGE_OPTION_REGISTRY } from "../optionPanels/imageSchema.js";
 
 // The trained Iris model picker (sc-25687 depth / sc-25688 restoration): shown only when a Training
 // Studio run of `task` is installed (or a reopened setting names one). "" = the release export.
@@ -175,7 +173,7 @@ export function IrisRestoreControls({ value, onChange, planBody = null, token = 
             tooltip: option.hint,
           })),
         }}
-        spec={INPUT_SIZING_SPEC}
+        spec={IMAGE_OPTION_REGISTRY.require("image.upscale.inputSizing")}
       />
       <GeneratedOptionControl
         binding={{
@@ -183,7 +181,7 @@ export function IrisRestoreControls({ value, onChange, planBody = null, token = 
           value: value?.colorFix !== false,
           onChange: (colorFix) => update({ colorFix }),
         }}
-        spec={COLOR_FIX_SPEC}
+        spec={IMAGE_OPTION_REGISTRY.require("image.upscale.colorFix")}
       />
       <div className="iris-restore-preview" aria-live="polite" data-state={preview.state}>
         {preview.state === "loading" && preview.lines.length === 0 ? <span>Planning…</span> : null}
