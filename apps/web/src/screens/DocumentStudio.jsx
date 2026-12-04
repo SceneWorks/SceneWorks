@@ -28,6 +28,7 @@ import { portableFeedbackBlocks, portableFeedbackStatus } from "../portableFeedb
 import { DEFAULT_MAC_CAPABILITIES } from "../modelEligibility.js";
 import { documentModelUsable, downloadOffersFor } from "../modelEligibility.js";
 import { selectStackedJobs } from "../components/generationStudio.jsx";
+import { issue, summarize } from "../validation/issues.js";
 
 const MAX_IMAGES_DEFAULT = 6;
 const MAX_IMAGES_LIMIT = 10;
@@ -199,6 +200,7 @@ export function DocumentStudio() {
   const [maxImages, setMaxImages] = useState(saved.maxImages ?? MAX_IMAGES_DEFAULT);
   const [resolution, setResolution] = useState(saved.resolution ?? DEFAULT_INTERLEAVE_RESOLUTION);
   const [systemMessage, setSystemMessage] = useState(saved.systemMessage ?? DEFAULT_INTERLEAVE_SYSTEM_MESSAGE);
+  const [advancedOpen, setAdvancedOpen] = useState(false);
   const [pickerFrameId, setPickerFrameId] = useState(null);
   const [dragIndex, setDragIndex] = useState(null);
   const [dragOverIndex, setDragOverIndex] = useState(null);
@@ -247,6 +249,9 @@ export function DocumentStudio() {
   };
   const portableFeedback = usePortableFeedback("interleave", portableDraft, selectedModel, Boolean(selectedModel && prompt.trim()));
   const portableRefusal = portableFeedback?.state === "invalid" ? portableFeedback.refusal : null;
+  const validationSummary = portableRefusal?.field
+    ? summarize([issue.error(portableRefusal.field, portableRefusal.detail)])
+    : null;
 
   const referencedFrameCount = storyboardFrames.filter((frame) => frame.assetId).length;
   const pickerFrame = storyboardFrames.find((frame) => frame.id === pickerFrameId) ?? null;
@@ -581,6 +586,7 @@ export function DocumentStudio() {
               }}
               ctx={optionContext}
               spec={DOCUMENT_OPTION_REGISTRY.require("advanced.imageGuidanceScale")}
+              validationSummary={validationSummary}
             />
             <div className="doc-refguidance-ends">
               <span>Follow the prompt</span>
@@ -648,70 +654,66 @@ export function DocumentStudio() {
               },
             ]}
             registry={DOCUMENT_OPTION_REGISTRY}
+            validationSummary={validationSummary}
           />
         </div>
 
         {/* Advanced — GPU + system prompt, collapsed by default (OPT-5). */}
         <GeneratedOptionDisclosure
-          className="advanced-section"
-          summary={
-            <>
-              <span className="eyebrow advanced-section-label">Advanced</span>
-              <span className="advanced-section-hint">GPU · system prompt</span>
-            </>
-          }
-          summaryClassName="advanced-section-head"
+          hint="GPU · system prompt"
+          onToggle={() => setAdvancedOpen((v) => !v)}
+          open={advancedOpen}
+          variant="section"
         >
-          <div className="advanced-section-body">
-            <GeneratedOptionPanel
-              className="advanced-panel"
-              context={optionContext}
-              items={[
-                {
-                  id: "interleave.requestedGpu",
-                  skipPredicate: true,
-                  visible: Boolean(gpuOptions?.length),
-                  binding: {
-                    className: "doc-advanced-gpu",
-                    onChange: (value) => setRequestedGpu?.(value),
-                    options: (gpuOptions ?? []).map((option) => ({
-                      value: option,
-                      label: option === "auto" ? "Auto" : option,
-                    })),
-                    value: requestedGpu,
-                  },
+          <GeneratedOptionPanel
+            className="advanced-panel"
+            context={optionContext}
+            items={[
+              {
+                id: "interleave.requestedGpu",
+                skipPredicate: true,
+                visible: Boolean(gpuOptions?.length),
+                binding: {
+                  className: "doc-advanced-gpu",
+                  onChange: (value) => setRequestedGpu?.(value),
+                  options: (gpuOptions ?? []).map((option) => ({
+                    value: option,
+                    label: option === "auto" ? "Auto" : option,
+                  })),
+                  value: requestedGpu,
                 },
-                {
-                  id: "advanced.systemMessage",
-                  skipPredicate: true,
-                  binding: {
-                    className: "field document-system-prompt",
-                    inputProps: { rows: 6 },
-                    labelNode: (
-                      <>
-                        <span>System prompt</span>
-                        <small>
-                          Steers the model&apos;s think / no-think composition. Prefilled with the default — edit to change behavior.
-                        </small>
-                      </>
-                    ),
-                    onChange: setSystemMessage,
-                    value: systemMessage,
-                    hint: systemMessage !== DEFAULT_INTERLEAVE_SYSTEM_MESSAGE ? (
-                      <button
-                        className="secondary-action"
-                        onClick={() => setSystemMessage(DEFAULT_INTERLEAVE_SYSTEM_MESSAGE)}
-                        type="button"
-                      >
-                        Reset to default
-                      </button>
-                    ) : null,
-                  },
+              },
+              {
+                id: "advanced.systemMessage",
+                skipPredicate: true,
+                binding: {
+                  className: "field document-system-prompt",
+                  inputProps: { rows: 6 },
+                  labelNode: (
+                    <>
+                      <span>System prompt</span>
+                      <small>
+                        Steers the model&apos;s think / no-think composition. Prefilled with the default — edit to change behavior.
+                      </small>
+                    </>
+                  ),
+                  onChange: setSystemMessage,
+                  value: systemMessage,
+                  hint: systemMessage !== DEFAULT_INTERLEAVE_SYSTEM_MESSAGE ? (
+                    <button
+                      className="secondary-action"
+                      onClick={() => setSystemMessage(DEFAULT_INTERLEAVE_SYSTEM_MESSAGE)}
+                      type="button"
+                    >
+                      Reset to default
+                    </button>
+                  ) : null,
                 },
-              ]}
-              registry={DOCUMENT_OPTION_REGISTRY}
-            />
-          </div>
+              },
+            ]}
+            registry={DOCUMENT_OPTION_REGISTRY}
+            validationSummary={validationSummary}
+          />
         </GeneratedOptionDisclosure>
 
         {portableRefusal ? <p role="alert">{portableRefusal.detail}</p> : null}

@@ -220,7 +220,61 @@ describe("PAT-8 pre-SW-7041 baseline preservation for Video, Audio, YuE2, Traini
       await wanMounted.close();
     }
 
-    // Document Studio: collapsed GeneratedOptionDisclosure + omit-when-default systemMessage
+    // Document Studio: collapsed GeneratedOptionDisclosure (variant="section"), omit-when-default
+    // systemMessage, and portable refusal wiring (role="alert" + aria-invalid="true" + disabled submit)
+    const previousTestServer = globalThis.__sceneworksOptionsTestServer;
+    globalThis.__sceneworksOptionsTestServer = async (req) => {
+      if (req.kind === "interleave") {
+        return req.requests.map((payload) => {
+          if (payload.maxImages === 9) {
+            return {
+              state: "invalid",
+              refusal: {
+                code: "invalid_generation_option",
+                field: "maxImages",
+                detail: "[shared request validation] maxImages exceeds studio limit",
+                context: {},
+              },
+              metadataSource: "server",
+              liveChecks: "server",
+            };
+          }
+          if (payload.advanced?.systemMessage === "BAD_SYSTEM_PROMPT") {
+            return {
+              state: "invalid",
+              refusal: {
+                code: "invalid_generation_option",
+                field: "advanced.systemMessage",
+                detail: "[shared request validation] systemMessage refused",
+                context: {},
+              },
+              metadataSource: "server",
+              liveChecks: "server",
+            };
+          }
+          if (payload.advanced?.imageGuidanceScale === 2.4) {
+            return {
+              state: "invalid",
+              refusal: {
+                code: "invalid_generation_option",
+                field: "advanced.imageGuidanceScale",
+                detail: "[shared request validation] imageGuidanceScale refused",
+                context: {},
+              },
+              metadataSource: "server",
+              liveChecks: "server",
+            };
+          }
+          return { state: "valid", resolved: payload, metadataSource: "server", liveChecks: "server" };
+        });
+      }
+      return previousTestServer(req);
+    };
+
+    sessionStorage.setItem(
+      "sceneworks-page-draft:Document:baseline-project",
+      JSON.stringify({ storyboardFrames: [{ id: "frame-0", assetId: "baseline-image", caption: "" }] }),
+    );
     const docMounted = await mount(catalog, {
       platform: "linux",
       studio: "document",
@@ -228,25 +282,65 @@ describe("PAT-8 pre-SW-7041 baseline preservation for Video, Audio, YuE2, Traini
       mode: "interleave",
     }, { advancedOpen: false });
     try {
-      const disclosure = docMounted.container.querySelector("details.advanced-section");
-      expect(disclosure).toBeTruthy();
-      expect(disclosure.open).toBe(false);
+      const section = docMounted.container.querySelector("section.advanced-section");
+      const toggle = docMounted.container.querySelector(".advanced-section-toggle");
+      const caretBtn = docMounted.container.querySelector(".advanced-section-caret-btn");
+      expect(section).toBeTruthy();
+      expect(toggle).toBeTruthy();
+      expect(caretBtn).toBeTruthy();
+      expect(toggle.getAttribute("aria-expanded")).toBe("false");
+      expect(caretBtn.getAttribute("aria-expanded")).toBe("false");
+      expect(section.classList.contains("open")).toBe(false);
+      expect(section.querySelector(".advanced-section-body")).toBeNull();
 
       const promptBox = docMounted.container.querySelector("textarea");
       await change(promptBox, "A lighthouse storyboard");
       await click(submissionButton(docMounted.container, "document"));
       expect(docMounted.calls[0].payload.advanced.systemMessage).toBeUndefined();
 
-      await click(disclosure.querySelector("summary"));
-      expect(disclosure.open).toBe(true);
-      const systemBox = disclosure.querySelector("textarea");
+      await click(toggle);
+      expect(toggle.getAttribute("aria-expanded")).toBe("true");
+      expect(caretBtn.getAttribute("aria-expanded")).toBe("true");
+      expect(section.classList.contains("open")).toBe(true);
+      const systemBox = section.querySelector("textarea");
       expect(systemBox).toBeTruthy();
       await change(systemBox, "Custom concise system prompt");
       docMounted.calls.length = 0;
       await click(submissionButton(docMounted.container, "document"));
       expect(docMounted.calls[0].payload.advanced.systemMessage).toBe("Custom concise system prompt");
+
+      // Refusal on settings-bar GeneratedOptionPanel (interleave.maxImages)
+      const maxImagesInput = [...docMounted.container.querySelectorAll('input[type="number"]')].find((node) =>
+        node.closest("label")?.textContent?.trim().startsWith("Max images"),
+      );
+      expect(maxImagesInput).toBeTruthy();
+      await change(maxImagesInput, "9");
+      expect(maxImagesInput.getAttribute("aria-invalid")).toBe("true");
+      expect(docMounted.container.querySelector('[role="alert"]')?.textContent).toContain("maxImages exceeds studio limit");
+      expect(submissionButton(docMounted.container, "document")?.disabled).toBe(true);
+      await change(maxImagesInput, "6");
+      expect(maxImagesInput.getAttribute("aria-invalid")).toBeNull();
+      expect(submissionButton(docMounted.container, "document")?.disabled).toBe(false);
+
+      // Refusal on Advanced GeneratedOptionPanel (advanced.systemMessage)
+      await change(systemBox, "BAD_SYSTEM_PROMPT");
+      expect(systemBox.getAttribute("aria-invalid")).toBe("true");
+      expect(docMounted.container.querySelector('[role="alert"]')?.textContent).toContain("systemMessage refused");
+      expect(submissionButton(docMounted.container, "document")?.disabled).toBe(true);
+      await change(systemBox, "Custom concise system prompt");
+      expect(systemBox.getAttribute("aria-invalid")).toBeNull();
+
+      // Refusal on standalone GeneratedOptionControl (advanced.imageGuidanceScale)
+      const guidanceSlider = docMounted.container.querySelector('input[type="range"][aria-label="Reference guidance"]');
+      expect(guidanceSlider).toBeTruthy();
+      await change(guidanceSlider, "2.4");
+      expect(guidanceSlider.getAttribute("aria-invalid")).toBe("true");
+      expect(docMounted.container.querySelector('[role="alert"]')?.textContent).toContain("imageGuidanceScale refused");
+      expect(submissionButton(docMounted.container, "document")?.disabled).toBe(true);
     } finally {
+      globalThis.__sceneworksOptionsTestServer = previousTestServer;
       await docMounted.close();
+      sessionStorage.clear();
     }
   });
 });
