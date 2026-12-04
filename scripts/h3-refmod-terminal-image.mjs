@@ -847,7 +847,9 @@ export async function runImageCase(c, { app, captures, work, evidence, record, b
       const sources = [captures["image.subject"].asset_id, captures.asset.clip];
       for (const id of sources) {
         await app.must("DELETE", `/api/v1/projects/${projectId}/assets/${id}`);
-        await app.must("DELETE", `/api/v1/projects/${projectId}/assets/${id}/purge`);
+        // Permanent: the default moves the file to the OS trash, which on macOS asks Finder and hangs on a
+        // runner with no desktop session (run 47267835643).
+        await app.must("DELETE", `/api/v1/projects/${projectId}/assets/${id}/purge?permanent=true`);
       }
       assert.equal(await stat(captures["image.subject"].file).catch(() => null), null, "the source picture must be gone from the project");
       const left = new Set((await app.must("GET", `/api/v1/projects/${projectId}/assets`)).map((a) => a.id));
