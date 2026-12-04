@@ -4265,13 +4265,35 @@ fn vision_batch_describe_and_condense_dispatch_generate_batch_with_content_guard
                 ok_output("woman_1 stands on a rocky coast.", 9),
                 ok_output("a red house under a blue sky.", 8),
             ],
-            // Cancel batch: slot 0 ok, slot 1 canceled -> whole call propagates WorkerError::Canceled.
+            // Cancel batch: slot 0 ok, slot 1 canceled -> whole call propagates WorkerError::Canceled
+            // with ZERO telemetry pollution or follow-up generate() calls even with active exclusions.
             vec![
                 ok_output(&reply(&[("description", json!("ok"))]), 5),
                 Err(LlmError::Canceled),
             ],
-            // Condense cancel batch.
-            vec![Err(LlmError::Canceled)],
+            // Mid-batch continuous cancel (`FinishReason::Cancelled` on trailing slot).
+            vec![
+                ok_output(&reply(&[("description", json!("ok"))]), 5),
+                Ok(TextLlmOutput {
+                    text: String::new(),
+                    usage: Usage {
+                        prompt_tokens: 10,
+                        generated_tokens: 0,
+                    },
+                    finish_reason: Some(FinishReason::Cancelled),
+                    ..Default::default()
+                }),
+            ],
+            // Condense cancel batch (`FinishReason::Cancelled`).
+            vec![Ok(TextLlmOutput {
+                text: String::new(),
+                usage: Usage {
+                    prompt_tokens: 10,
+                    generated_tokens: 0,
+                },
+                finish_reason: Some(FinishReason::Cancelled),
+                ..Default::default()
+            })],
         ])),
         single_replies: Mutex::new(VecDeque::from([
             // Content-guard text-only edit pass for slot 0 (exclusions active triggers 1 edit pass)
@@ -4373,33 +4395,40 @@ fn vision_batch_describe_and_condense_dispatch_generate_batch_with_content_guard
         "a red house under a blue sky."
     );
 
-    // Cancellation on any slot propagates as WorkerError::Canceled (never coerced to item error).
-    let mut cancel_desc_reqs: Vec<_> = (0..2)
-        .map(|_| {
-            describe_request(
-                None,
-                "sys".to_owned(),
-                "usr".to_owned(),
-                image.clone(),
-                false,
-                DescribeReviewMode::Fast,
-                CancelFlag::new(),
-                Default::default(),
-            )
-        })
-        .collect();
-    let err = run_vision_describe_batch_on_model(
-        &model,
-        "Qwen3.8 27B describer",
-        "batch-job",
-        &mut cancel_desc_reqs,
-        &[],
-        false,
-        &tally,
-        None,
-    )
-    .expect_err("slot cancel must propagate WorkerError::Canceled");
-    assert!(matches!(err, WorkerError::Canceled(_)), "{err:?}");
+    // Cancellation on any slot propagates as WorkerError::Canceled BEFORE telemetry or content-guard
+    // follow-up calls (both explicit `Error::Canceled` and mid-batch `FinishReason::Cancelled`).
+    for case in ["err_canceled", "finish_reason_cancelled"] {
+        let mut cancel_desc_reqs: Vec<_> = (0..2)
+            .map(|_| {
+                describe_request(
+                    None,
+                    "sys".to_owned(),
+                    "usr".to_owned(),
+                    image.clone(),
+                    false,
+                    DescribeReviewMode::Fast,
+                    CancelFlag::new(),
+                    Default::default(),
+                )
+            })
+            .collect();
+        let err = run_vision_describe_batch_on_model(
+            &model,
+            "Qwen3.8 27B describer",
+            "batch-job",
+            &mut cancel_desc_reqs,
+            // Active exclusions would trigger `model.generate` on slot 0 (panicking on empty
+            // `single_replies`) if full-batch cancel were not checked up front.
+            &[PromptExclusion::Style],
+            false,
+            &tally,
+            None,
+        )
+        .expect_err(&format!(
+            "{case}: slot cancel must propagate WorkerError::Canceled"
+        ));
+        assert!(matches!(err, WorkerError::Canceled(_)), "{case}: {err:?}");
+    }
 
     let cancel_condense_items = vec![condense_items[0].clone()];
     let mut cancel_condense_reqs = vec![condense_request(
@@ -4421,9 +4450,10 @@ fn vision_batch_describe_and_condense_dispatch_generate_batch_with_content_guard
     .expect_err("condense slot cancel must propagate WorkerError::Canceled");
     assert!(matches!(err, WorkerError::Canceled(_)), "{err:?}");
 
-    assert_eq!(*model.batch_sizes.lock().unwrap(), vec![3, 2, 2, 1]);
+    assert_eq!(*model.batch_sizes.lock().unwrap(), vec![3, 2, 2, 2, 1]);
     let record = tally.lock().unwrap().record();
-    assert!(record["describe"]["generations"].as_u64().unwrap() >= 4);
+    // Exact count: 2 successful batch describes + 2 content-guard edits = 4 (0 from canceled batches).
+    assert_eq!(record["describe"]["generations"], 4);
     assert_eq!(record["condense"]["generations"], 2);
 }
 
@@ -4596,4 +4626,154 @@ async fn chunked_batch_describe_and_condense_preserves_order_retries_isolation_a
     assert!(matches!(err, WorkerError::Canceled(_)), "{err:?}");
     assert_eq!(*canceling.describe_chunks.lock().unwrap(), vec![8]);
     assert_eq!(stored_items(&api2).len(), 8);
+
+    // 3. CondenseOnly through the chunked path isolates per-slot condense errors and applies the
+    //    exclusion-leak fallback (`sanitize_condensed`).
+    struct ChunkedCondenseOnlyDescriber {
+        condense_chunks: Mutex<Vec<usize>>,
+    }
+
+    impl BatchDescriber for ChunkedCondenseOnlyDescriber {
+        fn batch_chunk_size(&self) -> usize {
+            BATCH_DESCRIBE_CHUNK_SIZE
+        }
+        fn describe(
+            &self,
+            _: image::DynamicImage,
+            _: &DescribePrompt,
+            _: CancelFlag,
+        ) -> DescribeFuture {
+            panic!("condense-only must not describe")
+        }
+        fn condenses(&self) -> bool {
+            true
+        }
+        fn condense_batch(
+            &self,
+            items: Vec<CondenseBatchInput>,
+            _: CancelFlag,
+        ) -> CondenseBatchFuture {
+            self.condense_chunks.lock().unwrap().push(items.len());
+            let mut out = Vec::with_capacity(items.len());
+            for (idx, _) in items.into_iter().enumerate() {
+                match idx {
+                    0 => out.push(Ok(CondenseReply {
+                        text: "woman_1 clean prompt.".to_owned(),
+                        generated_tokens: 10,
+                        cut_off: false,
+                    })),
+                    1 => out.push(Err("condense slot error".to_owned())),
+                    _ => out.push(Ok(CondenseReply {
+                        text: "woman_1 kneels in boots.".to_owned(),
+                        generated_tokens: 10,
+                        cut_off: false,
+                    })),
+                }
+            }
+            Box::pin(async move { Ok(out) })
+        }
+    }
+
+    let (url3, api3) = spawn_stub_api().await;
+    let stage3 = stage(url3);
+    let mut payload3 = fit_payload(&stage3, fit_entry(1024));
+    payload3["condenseOnly"] = json!(true);
+    payload3["promptExclusions"] = json!(["clothingAndAccessories"]);
+    payload3["items"] = Value::Array(
+        (0..3)
+            .map(|i| {
+                json!({
+                    "itemId": format!("row_{i}"),
+                    "imagePath": stage3.dataset_root.join("images/item_1.png").display().to_string(),
+                    "relativePath": format!("images/row_{i}.png"),
+                    "assetId": Value::Null,
+                    "fields": { "description": format!("woman_1 row {i}") },
+                })
+            })
+            .collect(),
+    );
+    let condense_only = ChunkedCondenseOnlyDescriber {
+        condense_chunks: Mutex::new(Vec::new()),
+    };
+    run_fit_job(&stage3, payload3, &condense_only, None)
+        .await
+        .expect("chunked condense-only completes");
+    assert_eq!(*condense_only.condense_chunks.lock().unwrap(), vec![3]);
+    let stored3 = stored_items(&api3);
+    assert_eq!(stored3.len(), 3);
+    assert_eq!(stored3[0]["condensed"]["failed"], false);
+    assert_eq!(stored3[0]["condensed"]["text"], "woman_1 clean prompt.");
+    assert_eq!(stored3[1]["condensed"]["failed"], true);
+    assert!(stored3[1]["condensed"]["notice"]
+        .as_str()
+        .unwrap()
+        .contains("condense slot error"));
+    assert_eq!(stored3[2]["condensed"]["failed"], true);
+    assert!(stored3[2]["condensed"]["notice"]
+        .as_str()
+        .unwrap()
+        .contains("excluded content"));
+
+    // 4. Cancel during condense_fields_batch in RunMode::Describe with mixed ok/failed items keeps
+    //    described counts aligned with the provisionally stored chunk items.
+    struct CancelDuringCondenseDescriber;
+    impl BatchDescriber for CancelDuringCondenseDescriber {
+        fn batch_chunk_size(&self) -> usize {
+            BATCH_DESCRIBE_CHUNK_SIZE
+        }
+        fn describe(
+            &self,
+            _: image::DynamicImage,
+            _: &DescribePrompt,
+            _: CancelFlag,
+        ) -> DescribeFuture {
+            panic!("must use describe_batch")
+        }
+        fn describe_batch(
+            &self,
+            images: Vec<image::DynamicImage>,
+            _: &DescribePrompt,
+            _: CancelFlag,
+        ) -> DescribeBatchFuture {
+            let replies = (0..images.len())
+                .map(|i| Ok(reply(&[("description", json!(format!("woman_1 img {i}")))])))
+                .collect();
+            Box::pin(async move { Ok(replies) })
+        }
+        fn condenses(&self) -> bool {
+            true
+        }
+        fn condense_batch(&self, _: Vec<CondenseBatchInput>, _: CancelFlag) -> CondenseBatchFuture {
+            Box::pin(async { Err(WorkerError::Canceled(CANCEL_MESSAGE.to_owned())) })
+        }
+    }
+
+    let (url4, api4) = spawn_stub_api().await;
+    let stage4 = stage(url4);
+    let good4 = stage4.dataset_root.join("images/item_1.png");
+    let bad4 = stage4.dataset_root.join("images/broken4.png");
+    std::fs::write(&bad4, b"bad").unwrap();
+    let mut payload4 = fit_payload(&stage4, fit_entry(1024));
+    payload4["items"] = Value::Array(
+        (0..3)
+            .map(|i| {
+                let path = if i == 1 { &bad4 } else { &good4 };
+                json!({
+                    "itemId": format!("mix_{i}"),
+                    "imagePath": path.display().to_string(),
+                    "relativePath": format!("images/mix_{i}.png"),
+                    "assetId": Value::Null,
+                })
+            })
+            .collect(),
+    );
+    let err4 = run_fit_job(&stage4, payload4, &CancelDuringCondenseDescriber, None)
+        .await
+        .expect_err("canceled during batch condense");
+    assert!(matches!(err4, WorkerError::Canceled(_)), "{err4:?}");
+    let canceled4 = terminal(&api4, "canceled");
+    assert_eq!(canceled4["result"]["processedCount"], 3);
+    assert_eq!(canceled4["result"]["describedCount"], 2);
+    assert_eq!(canceled4["result"]["failedCount"], 1);
+    assert_eq!(stored_items(&api4).len(), 3);
 }

@@ -1020,6 +1020,11 @@ pub(crate) fn generate_checked_with_initial(
     mut initial: Option<WorkerResult<TextLlmOutput>>,
     mut generate: impl FnMut(&TextLlmRequest) -> WorkerResult<TextLlmOutput>,
 ) -> WorkerResult<TextLlmOutput> {
+    if request.cancel.is_cancelled() {
+        return Err(WorkerError::Canceled(
+            "Prompt generation canceled.".to_owned(),
+        ));
+    }
     if exclusions.is_empty() && !review_pose {
         return initial.unwrap_or_else(|| generate(request));
     }

@@ -154,12 +154,13 @@ impl DescribeModel {
     }
 
     /// The speculative option this model's describe and condense requests carry. The Qwen3.8
-    /// 27B asks for `auto`: the engine runs a resident block draft on MLX's q4 and q8 tiers (where
-    /// SW-7200 measured it faster than MTP) and its native MTP head otherwise, and its monitor
-    /// demotes either to plain decoding when it measures slower (on CUDA the q8 tier keeps MTP —
-    /// t=0.4 + JSON 50.4 vs 39.4 tok/s plain — and the q4 tier drops it under the JSON
-    /// constraint). Loop also asks for `auto` with its admitted companion MTP head.
-    /// `None` keeps the backend's default for the other describers.
+    /// 27B asks for `auto`: the engine runs a resident block draft on MLX's q4 and q8 tiers and on
+    /// Candle/CUDA's unquantized bf16 tier (where SW-7200 and SW-F391 measured DFlash2 faster than
+    /// MTP) and its native MTP head otherwise, and its monitor demotes either to plain decoding
+    /// when it measures slower (on CUDA the q8 tier keeps MTP — t=0.4 + JSON 50.4 vs 39.4 tok/s
+    /// plain — and the q4 tier drops it under the JSON constraint). Loop also asks for `auto` with
+    /// its admitted companion MTP head. `None` keeps the backend's default for the other
+    /// describers.
     pub(crate) fn speculative(self) -> Option<gen_core::core_llm::Speculative> {
         match self {
             Self::Qwen38 | Self::Loop => Some(gen_core::core_llm::Speculative::Auto),
@@ -1470,6 +1471,22 @@ pub(crate) fn run_vision_describe_on_model(
 }
 
 #[cfg(native_lane)]
+fn batch_generation_canceled(
+    requests: &[gen_core::core_llm::TextLlmRequest],
+    outputs: &[gen_core::core_llm::Result<gen_core::core_llm::TextLlmOutput>],
+) -> bool {
+    use gen_core::core_llm::{Error as CoreError, FinishReason};
+    requests.iter().zip(outputs).any(|(req, res)| {
+        req.cancel.is_cancelled()
+            || matches!(res, Err(CoreError::Canceled))
+            || matches!(
+                res,
+                Ok(out) if out.finish_reason == Some(FinishReason::Cancelled)
+            )
+    })
+}
+
+#[cfg(native_lane)]
 #[allow(clippy::too_many_arguments)]
 pub(crate) fn run_vision_describe_batch_on_model(
     model: &dyn gen_core::core_llm::TextLlm,
@@ -1481,7 +1498,7 @@ pub(crate) fn run_vision_describe_batch_on_model(
     tally: &crate::qwen38_block_draft::SharedDecodeTally,
     block_draft: Option<&crate::qwen38_block_draft::BlockDraftChoice>,
 ) -> WorkerResult<Vec<Result<String, String>>> {
-    use gen_core::core_llm::StreamEvent;
+    use gen_core::core_llm::{FinishReason, StreamEvent};
     if requests.is_empty() {
         return Ok(Vec::new());
     }
@@ -1506,13 +1523,16 @@ pub(crate) fn run_vision_describe_batch_on_model(
             requests.len()
         )));
     }
+    // Check full-batch cancellation before recording telemetry or running per-slot content-guard
+    // passes so canceled/partial slots never pollute `SharedDecodeTally` or trigger extra model
+    // calls.
+    if batch_generation_canceled(requests, &batch_outputs) {
+        return Err(WorkerError::Canceled(CANCEL_MESSAGE.to_owned()));
+    }
     let mut results = Vec::with_capacity(requests.len());
     for (request, generation) in requests.iter_mut().zip(batch_outputs) {
         record_vision_generation_telemetry(model, request, &generation, &telemetry);
         let initial = generation.map_err(|error| map_text_generation_error(error, &request.cancel));
-        if matches!(&initial, Err(WorkerError::Canceled(_))) || request.cancel.is_cancelled() {
-            return Err(WorkerError::Canceled(CANCEL_MESSAGE.to_owned()));
-        }
         let checked = crate::prompt_content_guard::generate_checked_with_initial(
             request,
             exclusions,
@@ -1522,6 +1542,14 @@ pub(crate) fn run_vision_describe_batch_on_model(
             Some(initial),
             |request| run_vision_text_generation(model, request, &telemetry, &mut cache_bound),
         );
+        if request.cancel.is_cancelled()
+            || matches!(
+                &checked,
+                Ok(out) if out.finish_reason == Some(FinishReason::Cancelled)
+            )
+        {
+            return Err(WorkerError::Canceled(CANCEL_MESSAGE.to_owned()));
+        }
         results.push(map_checked_generation_result(name, checked, |output| {
             output.text
         })?);
@@ -1601,13 +1629,13 @@ pub(crate) fn run_vision_condense_batch_on_model(
             requests.len()
         )));
     }
+    if batch_generation_canceled(requests, &batch_outputs) {
+        return Err(WorkerError::Canceled(CANCEL_MESSAGE.to_owned()));
+    }
     let mut results = Vec::with_capacity(requests.len());
     for ((request, item), generation) in requests.iter_mut().zip(items).zip(batch_outputs) {
         record_vision_generation_telemetry(model, request, &generation, &telemetry);
         let initial = generation.map_err(|error| map_text_generation_error(error, &request.cancel));
-        if matches!(&initial, Err(WorkerError::Canceled(_))) || request.cancel.is_cancelled() {
-            return Err(WorkerError::Canceled(CANCEL_MESSAGE.to_owned()));
-        }
         let checked = crate::prompt_content_guard::generate_checked_with_initial(
             request,
             &item.exclusions,
@@ -1617,6 +1645,14 @@ pub(crate) fn run_vision_condense_batch_on_model(
             Some(initial),
             |request| run_vision_text_generation(model, request, &telemetry, &mut cache_bound),
         );
+        if request.cancel.is_cancelled()
+            || matches!(
+                &checked,
+                Ok(out) if out.finish_reason == Some(FinishReason::Cancelled)
+            )
+        {
+            return Err(WorkerError::Canceled(CANCEL_MESSAGE.to_owned()));
+        }
         results.push(map_checked_generation_result(name, checked, |output| {
             CondenseReply {
                 generated_tokens: output.usage.generated_tokens as usize,
@@ -2748,7 +2784,7 @@ async fn run_batch_describe(
                         fit,
                         &fields_refs,
                         &request.prompt.exclusions,
-                        (chunk_start, total),
+                        (chunk_start, chunk_end, total),
                     )
                     .await?
                     {
@@ -3062,7 +3098,7 @@ async fn describe_chunk(
                             if cancel_requested_peek(api, &job.id).await {
                                 return Ok(None);
                             }
-                            let Some(retried) = describe_with_retries(
+                            let Some(retried) = describe_with_retries_from(
                                 api,
                                 settings,
                                 job,
@@ -3070,6 +3106,7 @@ async fn describe_chunk(
                                 &request.prompt,
                                 retry_image.expect("retry image retained when retries > 0"),
                                 (chunk_start + offset, total),
+                                Some(raw),
                             )
                             .await?
                             else {
@@ -3161,34 +3198,56 @@ async fn describe_with_retries(
     describer: &dyn BatchDescriber,
     prompt: &DescribePrompt,
     image: image::DynamicImage,
+    position: (usize, usize),
+) -> WorkerResult<Option<Result<DescribedFields, String>>> {
+    describe_with_retries_from(api, settings, job, describer, prompt, image, position, None).await
+}
+
+/// Shared retry loop accepting an optional `initial_raw` reply already produced by attempt 0
+/// (e.g. from [`BatchDescriber::describe_batch`]), so total attempts never exceed `1 + retries`
+/// and retry progress messages keep exact attempt numbering.
+#[cfg(native_lane)]
+#[allow(clippy::too_many_arguments)]
+async fn describe_with_retries_from(
+    api: &ApiClient,
+    settings: &Settings,
+    job: &JobSnapshot,
+    describer: &dyn BatchDescriber,
+    prompt: &DescribePrompt,
+    image: image::DynamicImage,
     (index, total): (usize, usize),
+    mut initial_raw: Option<String>,
 ) -> WorkerResult<Option<Result<DescribedFields, String>>> {
     let retries = describer.parse_retries();
     let mut image = Some(image);
     let mut attempt = 0;
     loop {
-        // Keep a copy only while another attempt may need the image.
-        let input = if attempt < retries {
-            image.clone()
+        let raw = if attempt == 0 && initial_raw.is_some() {
+            initial_raw.take().expect("checked is_some")
         } else {
-            image.take()
-        }
-        .expect("the image is kept until the last attempt");
-        let cancel = CancelFlag::new();
-        let generation = describer.describe(input, prompt, cancel.clone());
-        let (was_canceled, reply) =
-            StreamSupervisor::new(cancel, generation, progress_report_interval(settings), None)
-                .wait(api, settings, &job.id)
-                .await?;
-        if let Some(fatal) = crate::process_fault(&reply) {
-            return Err(fatal);
-        }
-        if was_canceled || matches!(&reply, Err(WorkerError::Canceled(_))) {
-            return Ok(None);
-        }
-        let raw = match reply? {
-            Ok(raw) => raw,
-            Err(error) => return Ok(Some(Err(error))),
+            // Keep a copy only while another attempt may need the image.
+            let input = if attempt < retries {
+                image.clone()
+            } else {
+                image.take()
+            }
+            .expect("the image is kept until the last attempt");
+            let cancel = CancelFlag::new();
+            let generation = describer.describe(input, prompt, cancel.clone());
+            let (was_canceled, reply) =
+                StreamSupervisor::new(cancel, generation, progress_report_interval(settings), None)
+                    .wait(api, settings, &job.id)
+                    .await?;
+            if let Some(fatal) = crate::process_fault(&reply) {
+                return Err(fatal);
+            }
+            if was_canceled || matches!(&reply, Err(WorkerError::Canceled(_))) {
+                return Ok(None);
+            }
+            match reply? {
+                Ok(raw) => raw,
+                Err(error) => return Ok(Some(Err(error))),
+            }
         };
         match describer.parse(&raw) {
             Ok(fields) => return Ok(Some(check_described_exclusions(fields, &prompt.exclusions))),

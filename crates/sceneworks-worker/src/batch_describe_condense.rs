@@ -576,7 +576,7 @@ pub(crate) async fn condense_fields_batch(
     fit: &FitTarget,
     items: &[&[String; DESCRIBE_FIELDS.len()]],
     exclusions: &[sceneworks_core::options::prompt_content::PromptExclusion],
-    (chunk_start, total): (usize, usize),
+    (chunk_start, chunk_end, total): (usize, usize, usize),
 ) -> WorkerResult<Option<Vec<Condensed>>> {
     if items.is_empty() {
         return Ok(Some(Vec::new()));
@@ -635,7 +635,7 @@ pub(crate) async fn condense_fields_batch(
                     slot.words = retry.min(slot.words) * CONDENSE_RETRY_PERCENT / 100;
                 }
             }
-            let chunk_end = (chunk_start + items.len()).min(total);
+            let chunk_end = chunk_end.min(total);
             update_job(
                 api,
                 &job.id,
