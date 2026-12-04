@@ -451,8 +451,15 @@ fn lossy_attention_is_admitted_only_where_the_shared_routing_serves_it() {
     // Neither: 256-wide heads.
     let refused = resolve("ideogram_4", &int8).unwrap_err();
     assert!(refused.detail.contains("256-wide"), "{}", refused.detail);
+    // MOSS-Image: INT8 only, and only for text to image (edits run their own exact attention).
+    for model in ["moss_image_base", "moss_image_sft"] {
+        assert!(resolve(model, &int8).is_ok(), "{model}");
+        let refused = resolve(model, &sol).unwrap_err();
+        assert_eq!(refused.field, "advanced.lossyAttention.sol");
+        assert!(refused.detail.contains("mosaics"), "{}", refused.detail);
+    }
     // Bespoke attention: no capability is projected, so the option is refused.
-    for model in ["sana_1600m", "moss_image_base", "supra2_img"] {
+    for model in ["sana_1600m", "supra2_img"] {
         assert!(
             facts(model, "text_to_image")
                 .get("lossyAttention")

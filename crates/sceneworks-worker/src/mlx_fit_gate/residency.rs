@@ -998,7 +998,7 @@ pub(super) fn spec_component_bytes_with_provider_footprint_and_sizes(
     // replaces.
     let replaces_component = gen_core::CHECKPOINT_ADAPTERS.iter().any(|adapter| {
         adapter.loader_reuse.is_some_and(|reuse| {
-            reuse.provider_id == engine_id
+            reuse.provider_ids().any(|id| id == engine_id)
                 && spec.checkpoint_component(reuse.component_role).is_some()
         })
     });
