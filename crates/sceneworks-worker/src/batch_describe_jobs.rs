@@ -3034,8 +3034,14 @@ async fn describe_chunk(
 
     for (offset, item) in chunk.iter().enumerate() {
         let path = item.image_path.clone();
+        // Record the original pixel dimensions before immediately downscaling to the vision
+        // pixel budget so a multi-image chunk never retains full-resolution source buffers in RAM.
         let decoded = crate::load_progress::spawn_blocking(move || {
-            crate::image_decode::decode_image_any(&path)
+            crate::image_decode::decode_image_any(&path).map(|image| {
+                let size = (image.width(), image.height());
+                let capped = crate::prompt_refine_jobs::cap_vision_image_to_pixel_budget(image);
+                (size, capped)
+            })
         })
         .await
         .map_err(|error| task_join_error("batch describe image decode", error))?;
@@ -3048,9 +3054,9 @@ async fn describe_chunk(
                     condensed: None,
                 });
             }
-            Ok(image) => {
+            Ok((size, image)) => {
                 valid_indices.push(offset);
-                valid_sizes.push((image.width(), image.height()));
+                valid_sizes.push(size);
                 if retries > 0 {
                     retry_images.push(Some(image.clone()));
                 } else {

@@ -445,7 +445,8 @@ pub(crate) fn measure_edited(
 /// Condense one image's fields for `fit`: one generation, and one stricter retry when the reply
 /// is over a limit (counting the variable-value reserve), is not one plain prompt, or names a
 /// different set of person labels than the fields. Returns `None` when the job was canceled
-/// meanwhile.
+/// meanwhile. Shares its prompt construction, retry-budget math, acceptance checks, and failure
+/// fallback with [`condense_fields_batch`].
 #[allow(clippy::too_many_arguments)]
 pub(crate) async fn condense_fields(
     api: &ApiClient,
@@ -457,116 +458,25 @@ pub(crate) async fn condense_fields(
     exclusions: &[sceneworks_core::options::prompt_content::PromptExclusion],
     (index, total): (usize, usize),
 ) -> WorkerResult<Option<Condensed>> {
-    let labels = field_labels(fields);
-    let token_bound = condense_token_bound(fit.limit, fit.counter.is_some());
-    // Before any reply, expect about three mentions of each person.
-    let mut words = condense_word_target(token_bound, condense_char_bound(), labels.len() * 3);
-    let policy = sceneworks_core::options::prompt_content::exclusion_instruction(exclusions);
-    let source = condense_user(fields);
-    let user = if policy.is_empty() {
-        source.clone()
-    } else {
-        format!("{source}\n\n{policy}")
-    };
-    let mut last: Option<Measured> = None;
-    for attempt in 0..2 {
-        if let Some(previous) = &last {
-            // Honour a cancel before spending the retry.
-            if cancel_requested_peek(api, &job.id).await {
-                return Ok(None);
-            }
-            let retry = condense_word_target(
-                previous.token_bound,
-                condense_char_bound(),
-                previous.mentions.max(labels.len() * 3),
-            );
-            words = retry.min(words) * CONDENSE_RETRY_PERCENT / 100;
-            update_job(
-                api,
-                &job.id,
-                progress_payload_for_backend(
-                    JobStatus::Running,
-                    ProgressStage::Running,
-                    super::image_progress(index, total),
-                    &format!(
-                        "Condensing image {} of {total} for {} again (attempt {}): the first \
-                         prompt did not fit.",
-                        index + 1,
-                        fit.name,
-                        attempt + 1
-                    ),
-                    None,
-                    backend_label(&settings.gpu_id),
-                ),
-            )
-            .await?;
-        }
-        let cancel = CancelFlag::new();
-        let system = if policy.is_empty() {
-            condense_system(words)
-        } else {
-            format!("{}\n\n{policy}", condense_system(words))
-        };
-        let generation = describer.condense(
-            system,
-            user.clone(),
-            source.clone(),
-            cancel.clone(),
-            exclusions.to_vec(),
-        );
-        let (was_canceled, reply) =
-            StreamSupervisor::new(cancel, generation, progress_report_interval(settings), None)
-                .wait(api, settings, &job.id)
-                .await?;
-        if let Some(fatal) = crate::process_fault(&reply) {
-            return Err(fatal);
-        }
-        if was_canceled || matches!(&reply, Err(WorkerError::Canceled(_))) {
-            return Ok(None);
-        }
-        let reply = match reply? {
-            Ok(reply) => reply,
-            Err(error) => {
-                return Ok(Some(Condensed {
-                    target: fit.model_id.clone(),
-                    limit: fit.limit,
-                    text: String::new(),
-                    tokens: None,
-                    exact: fit.counter.is_some(),
-                    estimate_reason: fit.estimate_reason.clone(),
-                    characters: 0,
-                    mentions: 0,
-                    over: false,
-                    failed: true,
-                    notice: Some(super::bounded_error(&format!(
-                        "Condensing failed, so the seven fields are used: {error}"
-                    ))),
-                }))
-            }
-        };
-        let measured = measure(
-            fit,
-            &reply.text,
-            Some(reply.generated_tokens),
-            reply.cut_off,
-            &labels,
-        );
-        let done = measured.usable() && !measured.over();
-        last = Some(measured);
-        if done {
-            break;
-        }
-    }
-    Ok(Some(condensed_from(
+    Ok(condense_fields_batch(
+        api,
+        settings,
+        job,
+        describer,
         fit,
-        last.expect("at least one attempt ran"),
-        true,
-    )))
+        &[fields],
+        exclusions,
+        (index, index + 1, total),
+    )
+    .await?
+    .and_then(|mut results| results.pop()))
 }
 
-/// Condense a chunk of items in batch (`SW-7359`), using `BatchDescriber::condense_batch` for the
-/// initial pass and retrying only the items that failed shape, label, or length checks in a single
-/// smaller retry batch. Returns `None` when the job was canceled mid-chunk.
+/// Condense one or more items for `fit` (`SW-7359`): runs the initial generation and retries only
+/// the items that failed shape, label, or length checks with a stricter word target. Single-item
+/// calls on sequential describers dispatch through [`BatchDescriber::condense`]; batch-capable
+/// describers dispatch through [`BatchDescriber::condense_batch`]. Returns `None` when the job was
+/// canceled mid-chunk.
 #[allow(clippy::too_many_arguments)]
 pub(crate) async fn condense_fields_batch(
     api: &ApiClient,
@@ -597,6 +507,7 @@ pub(crate) async fn condense_fields_batch(
         .iter()
         .map(|fields| {
             let labels = field_labels(fields);
+            // Before any reply, expect about three mentions of each person.
             let words = condense_word_target(token_bound, condense_char_bound(), labels.len() * 3);
             let source = condense_user(fields);
             let user = if policy.is_empty() {
@@ -615,12 +526,14 @@ pub(crate) async fn condense_fields_batch(
         })
         .collect();
 
+    let single_item_span = chunk_end <= chunk_start + 1;
     let mut pending: Vec<usize> = (0..slots.len()).collect();
     for attempt in 0..2 {
         if pending.is_empty() {
             break;
         }
         if attempt > 0 {
+            // Honour a cancel before spending the retry.
             if cancel_requested_peek(api, &job.id).await {
                 return Ok(None);
             }
@@ -635,7 +548,23 @@ pub(crate) async fn condense_fields_batch(
                     slot.words = retry.min(slot.words) * CONDENSE_RETRY_PERCENT / 100;
                 }
             }
-            let chunk_end = chunk_end.min(total);
+            let bounded_end = chunk_end.min(total);
+            let retry_message = if single_item_span {
+                format!(
+                    "Condensing image {} of {total} for {} again (attempt {}): the first prompt did not fit.",
+                    chunk_start + 1,
+                    fit.name,
+                    attempt + 1
+                )
+            } else {
+                format!(
+                    "Condensing {} image(s) in {}–{bounded_end} of {total} for {} again (attempt {}): the first prompt did not fit.",
+                    pending.len(),
+                    chunk_start + 1,
+                    fit.name,
+                    attempt + 1
+                )
+            };
             update_job(
                 api,
                 &job.id,
@@ -643,13 +572,7 @@ pub(crate) async fn condense_fields_batch(
                     JobStatus::Running,
                     ProgressStage::Running,
                     super::image_progress(chunk_start, total),
-                    &format!(
-                        "Condensing {} image(s) in {}–{chunk_end} of {total} for {} again (attempt {}): the first prompt did not fit.",
-                        pending.len(),
-                        chunk_start + 1,
-                        fit.name,
-                        attempt + 1
-                    ),
+                    &retry_message,
                     None,
                     backend_label(&settings.gpu_id),
                 ),
@@ -657,7 +580,7 @@ pub(crate) async fn condense_fields_batch(
             .await?;
         }
 
-        let inputs: Vec<CondenseBatchInput> = pending
+        let mut inputs: Vec<CondenseBatchInput> = pending
             .iter()
             .map(|&idx| {
                 let slot = &slots[idx];
@@ -676,7 +599,20 @@ pub(crate) async fn condense_fields_batch(
             .collect();
 
         let cancel = CancelFlag::new();
-        let generation = describer.condense_batch(inputs, cancel.clone());
+        let generation: CondenseBatchFuture =
+            if inputs.len() == 1 && describer.batch_chunk_size() <= 1 {
+                let input = inputs.pop().expect("len == 1");
+                let single = describer.condense(
+                    input.system,
+                    input.user,
+                    input.source,
+                    cancel.clone(),
+                    input.exclusions,
+                );
+                Box::pin(async move { Ok(vec![single.await?]) })
+            } else {
+                describer.condense_batch(inputs, cancel.clone())
+            };
         let (was_canceled, replies) =
             StreamSupervisor::new(cancel, generation, progress_report_interval(settings), None)
                 .wait(api, settings, &job.id)

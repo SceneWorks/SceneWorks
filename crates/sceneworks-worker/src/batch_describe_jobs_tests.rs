@@ -4777,3 +4777,89 @@ async fn chunked_batch_describe_and_condense_preserves_order_retries_isolation_a
     assert_eq!(canceled4["result"]["failedCount"], 1);
     assert_eq!(stored_items(&api4).len(), 3);
 }
+
+#[tokio::test]
+async fn chunked_batch_describe_caps_high_resolution_images_before_retaining_chunk() {
+    struct SizeInspectingBatchDescriber {
+        observed_sizes: Mutex<Vec<(u32, u32)>>,
+    }
+
+    impl BatchDescriber for SizeInspectingBatchDescriber {
+        fn batch_chunk_size(&self) -> usize {
+            BATCH_DESCRIBE_CHUNK_SIZE
+        }
+
+        fn describe(
+            &self,
+            _: image::DynamicImage,
+            _: &DescribePrompt,
+            _: CancelFlag,
+        ) -> DescribeFuture {
+            panic!("multi-image high-res test must use describe_batch")
+        }
+
+        fn describe_batch(
+            &self,
+            images: Vec<image::DynamicImage>,
+            _: &DescribePrompt,
+            _: CancelFlag,
+        ) -> DescribeBatchFuture {
+            let mut sizes = self.observed_sizes.lock().unwrap();
+            let mut replies = Vec::with_capacity(images.len());
+            for img in images {
+                sizes.push((img.width(), img.height()));
+                replies.push(Ok(reply(&[("description", json!("high-res scene"))])));
+            }
+            Box::pin(async move { Ok(replies) })
+        }
+    }
+
+    let (url, api) = spawn_stub_api().await;
+    let stage_dir = stage(url);
+    let hires_path = stage_dir.dataset_root.join("images/hires.png");
+    let hires = image::RgbImage::from_pixel(2048, 1024, image::Rgb([12, 34, 56]));
+    hires.save(&hires_path).expect("save 2048x1024 fixture");
+
+    let mut job_payload = payload(&stage_dir, None);
+    job_payload["items"] = Value::Array(
+        (0..4)
+            .map(|i| {
+                json!({
+                    "itemId": format!("hires_{i}"),
+                    "imagePath": hires_path.display().to_string(),
+                    "relativePath": format!("images/hires_{i}.png"),
+                    "assetId": Value::Null,
+                })
+            })
+            .collect(),
+    );
+
+    let describer = SizeInspectingBatchDescriber {
+        observed_sizes: Mutex::new(Vec::new()),
+    };
+    run_job(&stage_dir, job_payload, &describer)
+        .await
+        .expect("high-res batch completes");
+
+    // Inputs handed to describe_batch are already downscaled within the 1,048,576-pixel budget.
+    let observed = describer.observed_sizes.lock().unwrap().clone();
+    assert_eq!(observed.len(), 4);
+    for (w, h) in observed {
+        assert!(
+            u64::from(w) * u64::from(h) <= 1_048_576,
+            "retained chunk image {w}x{h} exceeded pixel budget"
+        );
+        assert!(
+            w < 2048 && h < 1024,
+            "expected downscaled dimensions, got {w}x{h}"
+        );
+    }
+
+    // Stored dataset items preserve the exact original 2048x1024 dimensions.
+    let items = stored_items(&api);
+    assert_eq!(items.len(), 4);
+    for item in items {
+        assert_eq!(item["width"], 2048);
+        assert_eq!(item["height"], 1024);
+    }
+}
