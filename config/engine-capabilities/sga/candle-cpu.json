@@ -67497,7 +67497,8 @@
         "component_precision_floors": [],
         "conditioning": [
           "reference",
-          "multiReference"
+          "multiReference",
+          "refModLatent"
         ],
         "execution": {
           "cfg_batching": {
@@ -67552,6 +67553,7 @@
           "kind": "range_checked"
         },
         "supported_family_extensions": [
+          "h3_ref_mods",
           "h3_image_sampler"
         ],
         "supported_guidance_methods": [],
@@ -67605,7 +67607,8 @@
         "control_kinds": null,
         "kinds": [
           "reference",
-          "multiReference"
+          "multiReference",
+          "refModLatent"
         ],
         "low_res_start_forbids_reference_conditioning": false,
         "modules": [],
