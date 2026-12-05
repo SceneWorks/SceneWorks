@@ -22,8 +22,6 @@ use sceneworks_core::admission::{
 };
 
 use crate::fit_gate::{VramBudget, BYTES_PER_GIB};
-#[cfg(native_lane)]
-use crate::WorkerError;
 use crate::WorkerResult;
 
 /// Emulate a smaller Mac: force the total unified-memory budget (GiB).
@@ -1180,23 +1178,28 @@ pub(crate) fn mlx_working_set_ceiling_bytes() -> Option<u64> {
 pub(crate) fn probe_mlx_live_request_budget(
     engine_id: &str,
 ) -> WorkerResult<gen_core::MemoryBudget> {
+    let refusal_err = || {
+        super::refusal_to_worker_error(
+            sceneworks_core::admission::AdmissionRefusal::probe_unavailable(
+                engine_id,
+                AdmissionPhase::Run,
+                BudgetDomain::UnifiedMemory,
+                Vec::new(),
+                Vec::new(),
+                "MLX unified-memory budget is unavailable",
+            )
+            .with_message(
+                "MLX unified-memory budget is unavailable; refusing an unbounded request",
+            ),
+        )
+    };
     let snapshot = MlxBackendBudget::live_request(MemoryCacheState::Cold)
         .probe(AdmissionPhase::Run, engine_id)
-        .map_err(|_| {
-            WorkerError::InvalidPayload(
-                "MLX unified-memory budget is unavailable; refusing an unbounded request"
-                    .to_owned(),
-            )
-        })?;
+        .map_err(|_| refusal_err())?;
     snapshot
         .domain(BudgetDomain::UnifiedMemory)
         .map(DomainBudget::to_gen_core_budget)
-        .ok_or_else(|| {
-            WorkerError::InvalidPayload(
-                "MLX unified-memory budget is unavailable; refusing an unbounded request"
-                    .to_owned(),
-            )
-        })
+        .ok_or_else(refusal_err)
 }
 
 /// Cold MLX tier-probe budget via [`MlxBackendBudget::tier_probe`] on the serialized generator
@@ -1211,23 +1214,28 @@ pub(crate) async fn probe_mlx_tier_budget(
 /// Cold MLX tier-probe budget evaluated synchronously inside the serialized generator cache worker.
 #[cfg(target_os = "macos")]
 pub(crate) fn probe_mlx_tier_budget_sync(engine_id: &str) -> WorkerResult<gen_core::MemoryBudget> {
+    let refusal_err = || {
+        super::refusal_to_worker_error(
+            sceneworks_core::admission::AdmissionRefusal::probe_unavailable(
+                engine_id,
+                AdmissionPhase::Plan,
+                BudgetDomain::UnifiedMemory,
+                Vec::new(),
+                Vec::new(),
+                "MLX unified-memory budget is unavailable",
+            )
+            .with_message(
+                "MLX unified-memory budget is unavailable; refusing an unbounded request",
+            ),
+        )
+    };
     let snapshot = MlxBackendBudget::tier_probe()
         .probe(AdmissionPhase::Plan, engine_id)
-        .map_err(|_| {
-            WorkerError::InvalidPayload(
-                "MLX unified-memory budget is unavailable; refusing an unbounded request"
-                    .to_owned(),
-            )
-        })?;
+        .map_err(|_| refusal_err())?;
     snapshot
         .domain(BudgetDomain::UnifiedMemory)
         .map(DomainBudget::to_gen_core_budget)
-        .ok_or_else(|| {
-            WorkerError::InvalidPayload(
-                "MLX unified-memory budget is unavailable; refusing an unbounded request"
-                    .to_owned(),
-            )
-        })
+        .ok_or_else(refusal_err)
 }
 
 /// MLX working-set capacity in GiB for YuE admission (honors `SCENEWORKS_MLX_MEMORY_CAP_GB`).
@@ -1376,7 +1384,7 @@ pub(crate) fn probe_adapter_reconfiguration_budget(
     {
         let _ = engine_id;
         let (free, total) = probe_cuda_driver_mem_get_info().map_err(|error| {
-            WorkerError::Engine(format!(
+            crate::WorkerError::Engine(format!(
                 "CUDA VRAM snapshot around generator load failed: {error}"
             ))
         })?;
@@ -1436,7 +1444,7 @@ pub(crate) fn probe_video_runtime_memory_budget(
                 .domain(BudgetDomain::DeviceVram)
                 .map(DomainBudget::to_gen_core_budget)),
             Err(error) if error.reason_code == "invalid_driver_vram_reading" => Ok(None),
-            Err(error) => Err(WorkerError::Engine(format!(
+            Err(error) => Err(crate::WorkerError::Engine(format!(
                 "CUDA VRAM snapshot failed: {error}"
             ))),
         }
@@ -1487,8 +1495,18 @@ pub(crate) fn probe_moss_live_budget(gpu_id: &str) -> WorkerResult<gen_core::Mem
     #[cfg(all(not(target_os = "macos"), feature = "backend-candle"))]
     {
         let budget = probe_candle_vram_fresh_blocking(gpu_id).map_err(|_| {
-            WorkerError::InvalidPayload(
-                "MOSS-Image device memory budget unavailable; refusing an unbounded load".into(),
+            super::refusal_to_worker_error(
+                sceneworks_core::admission::AdmissionRefusal::probe_unavailable(
+                    "moss_image_sft",
+                    AdmissionPhase::Run,
+                    BudgetDomain::DeviceVram,
+                    Vec::new(),
+                    Vec::new(),
+                    "MOSS-Image device memory budget unavailable",
+                )
+                .with_message(
+                    "MOSS-Image device memory budget unavailable; refusing an unbounded load",
+                ),
             )
         })?;
         let bytes = |n: f64| (n * BYTES_PER_GIB).max(0.0) as u64;

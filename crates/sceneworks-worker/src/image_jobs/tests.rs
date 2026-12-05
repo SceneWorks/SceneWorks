@@ -29875,8 +29875,8 @@ fn sdxl_bespoke_routes_preserve_ordered_adapters_and_hires_context_identity() {
         "certification must reach admission as `additional_artifacts_certified`"
     );
     assert!(detail.contains("detail_memory_receipt.as_ref()"));
-    assert!(detail.contains("raw_adapter_settings[\"memoryStrategy\"]"));
-    assert!(detail.contains("raw_adapter_settings[\"memoryEvidenceRevision\"]"));
+    assert!(detail.contains("stamp_memory_strategy_rung("));
+    assert!(detail.contains("\"memoryEvidenceRevision\""));
     assert!(!detail.contains("packed/request-quantized detail is not supported"));
     assert!(render.contains("context.mode = if reference_count == 0"));
     let mode_call = base

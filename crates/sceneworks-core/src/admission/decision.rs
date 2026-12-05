@@ -33,6 +33,9 @@ pub struct AdmissionRequest {
     pub host_ram_probe_unavailable: Option<FailurePosture>,
     pub exact_replay: Option<ExactReplayPin>,
     pub candidates: Vec<CandidateFeature>,
+    /// Non-equivalent (`Recipe` / `Diagnostic`) features already excluded during generic registry
+    /// discovery (`PAT-2`, `MEM-4`, `DEC-8`).
+    pub skipped_non_equivalent: Vec<String>,
     /// When true and `candidates` is empty, return [`AdmissionDecision::NotRouted`] instead of
     /// refusing.
     pub allow_not_routed: bool,
@@ -57,6 +60,7 @@ impl AdmissionRequest {
             host_ram_probe_unavailable: None,
             exact_replay: None,
             candidates,
+            skipped_non_equivalent: Vec::new(),
             allow_not_routed: false,
         }
     }
@@ -92,6 +96,11 @@ impl AdmissionRequest {
         self
     }
 
+    pub fn with_skipped_non_equivalent(mut self, skipped: Vec<String>) -> Self {
+        self.skipped_non_equivalent = skipped;
+        self
+    }
+
     pub fn baseline_evidence_basis(&self) -> EvidenceBasis {
         self.candidates
             .iter()
@@ -123,6 +132,47 @@ pub struct AdmissionRefusal {
 }
 
 impl AdmissionRefusal {
+    /// Synthesize actionable, domain-aware typed suggestions when a caller did not supply
+    /// route-specific suggestions (`ADM-4`, `OPT-8`, `AC1`).
+    pub fn default_insufficient_memory_suggestions(
+        domain: BudgetDomain,
+        tier: &str,
+    ) -> Vec<String> {
+        let mut suggestions = Vec::new();
+        let lower_tier = tier.trim().to_ascii_lowercase();
+        let already_smallest_quant = matches!(
+            lower_tier.as_str(),
+            "q4" | "nvfp4" | "w4a8" | "int4" | "4bit"
+        );
+        match domain {
+            BudgetDomain::DeviceVram | BudgetDomain::UnifiedMemory => {
+                if !already_smallest_quant {
+                    suggestions.push(
+                        "Choose a smaller quantization tier (for example q4 or q8)".to_owned(),
+                    );
+                }
+                suggestions.push(
+                    "Lower output resolution, batch size, or frame count/duration".to_owned(),
+                );
+                suggestions.push("Reduce reference images or control overlays".to_owned());
+                suggestions.push(
+                    "Close other GPU-heavy apps or wait for cached models to evict".to_owned(),
+                );
+            }
+            BudgetDomain::HostRam => {
+                suggestions
+                    .push("Close other memory-heavy applications to free host RAM".to_owned());
+                suggestions.push(
+                    "Lower output resolution, frame count/duration, or batch size".to_owned(),
+                );
+                if !already_smallest_quant {
+                    suggestions.push("Choose a smaller quantization tier".to_owned());
+                }
+            }
+        }
+        suggestions
+    }
+
     #[allow(clippy::too_many_arguments)]
     pub fn insufficient_memory(
         route_id: &str,
@@ -137,6 +187,11 @@ impl AdmissionRefusal {
         suggestions: Vec<String>,
     ) -> Self {
         let binding_phase = binding_phase.into();
+        let suggestions = if suggestions.is_empty() {
+            Self::default_insufficient_memory_suggestions(domain, tier)
+        } else {
+            suggestions
+        };
         let message = Self::format_insufficient_message(
             route_id,
             tier,
@@ -172,6 +227,11 @@ impl AdmissionRefusal {
         suggestions: Vec<String>,
         message: impl Into<String>,
     ) -> Self {
+        let suggestions = if suggestions.is_empty() {
+            vec!["Use a calibrated model or tier, or disable the unpriced recipe option".to_owned()]
+        } else {
+            suggestions
+        };
         Self {
             binding_phase: binding_phase.into(),
             admission_phase,
@@ -196,6 +256,14 @@ impl AdmissionRefusal {
         detail: impl Into<String>,
     ) -> Self {
         let detail = detail.into();
+        let suggestions = if suggestions.is_empty() {
+            vec![format!(
+                "Verify {} telemetry is reachable on this host and retry",
+                domain.as_key()
+            )]
+        } else {
+            suggestions
+        };
         let message = format!(
             "{route_id}: {} admission refused because {} budget probe is unavailable: {detail}",
             admission_phase.as_key(),
@@ -242,7 +310,9 @@ impl AdmissionRefusal {
             available_bytes,
             reserve_bytes,
             tried_tiers,
-            suggestions: Vec::new(),
+            suggestions: vec![
+                "Use Regenerate (fresh generation) instead of Exact Replay so current admission can choose a fitting rung".to_owned(),
+            ],
             reason_code: "replay_unavailable".to_owned(),
             message,
             replay_unavailable: Some(replay),
@@ -288,7 +358,9 @@ impl AdmissionRefusal {
             available_bytes: 0,
             reserve_bytes: 0,
             tried_tiers: Vec::new(),
-            suggestions: Vec::new(),
+            suggestions: vec![
+                "Lower width/height, reduce reference images, or reduce batch size to stay within the model's declared geometry envelope".to_owned(),
+            ],
             reason_code: "geometry_envelope_exceeded".to_owned(),
             message: message.into(),
             replay_unavailable: None,
@@ -508,7 +580,42 @@ pub fn stamp_memory_decision(advanced: &mut JsonObject, admitted: &AdmittedPlan)
     if admitted.unpriced_legacy_admitted {
         obj.insert("unpricedLegacyAdmitted".to_owned(), Value::Bool(true));
     }
-    advanced.insert(MEMORY_STRATEGY_KEY.to_owned(), Value::Object(obj));
+    write_memory_strategy_value(advanced, Value::Object(obj));
+}
+
+/// Stamp a route-selected [`MemoryStrategy`] rung into `advanced.memoryStrategy` (or
+/// `rawAdapterSettings.memoryStrategy`) through the single canonical stamp writer (`ADM-5`,
+/// `OPT-8`).
+///
+/// Writes the canonical object shape `{ "rung": "<snake_case>", ... }` compatible with
+/// `sceneworks_options`, `resolved_options::RouteMemoryStrategy`, [`memory_decision_rung`], and
+/// `execution_receipt` exact-replay validation.
+pub fn stamp_memory_strategy_rung(
+    target: &mut JsonObject,
+    strategy: MemoryStrategy,
+    backend: &str,
+    tier: Option<&str>,
+    predicted_peak_bytes: Option<u64>,
+) {
+    let mut obj = JsonObject::new();
+    obj.insert(
+        "rung".to_owned(),
+        Value::String(strategy_rung_key(strategy).to_owned()),
+    );
+    obj.insert("backend".to_owned(), Value::String(backend.to_owned()));
+    if let Some(tier) = tier.map(str::trim).filter(|t| !t.is_empty()) {
+        obj.insert("tier".to_owned(), Value::String(tier.to_owned()));
+    }
+    if let Some(peak) = predicted_peak_bytes {
+        obj.insert("pricedPeakBytes".to_owned(), json!(peak));
+    }
+    write_memory_strategy_value(target, Value::Object(obj));
+}
+
+/// Single physical write site for [`MEMORY_STRATEGY_KEY`] (`"memoryStrategy"`) across the entire
+/// workspace (`ADM-5`, `OPT-8`).
+fn write_memory_strategy_value(target: &mut JsonObject, value: Value) {
+    target.insert(MEMORY_STRATEGY_KEY.to_owned(), value);
 }
 
 /// Read the canonical `rung` stamped inside `advanced.memoryStrategy` (accepting both the

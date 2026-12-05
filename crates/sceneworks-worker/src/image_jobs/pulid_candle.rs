@@ -602,9 +602,12 @@ pub(super) async fn generate_candle_pulid_stream(
         None
     };
     if let Some(evaluation) = &memory_evaluation {
-        raw_settings.insert(
-            "memoryStrategy".to_owned(),
-            Value::String(format!("{:?}", evaluation.context.selection.strategy)),
+        sceneworks_core::admission::stamp_memory_strategy_rung(
+            &mut raw_settings,
+            evaluation.context.selection.strategy,
+            "candle",
+            None,
+            Some(evaluation.context.predicted_peak_bytes),
         );
         raw_settings.insert(
             "memoryEvidenceRevision".to_owned(),

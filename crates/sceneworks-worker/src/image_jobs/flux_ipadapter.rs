@@ -537,9 +537,12 @@ pub(super) async fn generate_candle_flux_ipadapter_stream(
         .and_then(|evaluation| evaluation.memory)
         .unwrap_or_default();
     if let Some(evaluation) = &memory_evaluation {
-        raw_settings.insert(
-            "memoryStrategy".to_owned(),
-            Value::String(format!("{:?}", evaluation.context.selection.strategy)),
+        sceneworks_core::admission::stamp_memory_strategy_rung(
+            &mut raw_settings,
+            evaluation.context.selection.strategy,
+            "candle",
+            None,
+            Some(evaluation.context.predicted_peak_bytes),
         );
     }
     let memory_context = memory_evaluation.map(|evaluation| evaluation.context);

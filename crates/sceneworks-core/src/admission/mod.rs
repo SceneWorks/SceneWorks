@@ -26,10 +26,13 @@ pub use budget::{
     MarginPolicy, MemoryBudgetSnapshot,
 };
 pub use decision::{
-    memory_decision_rung, stamp_memory_decision, AdmissionDecision, AdmissionRefusal,
-    AdmissionRequest, AdmittedPlan, MEMORY_STRATEGY_KEY,
+    memory_decision_rung, stamp_memory_decision, stamp_memory_strategy_rung, AdmissionDecision,
+    AdmissionRefusal, AdmissionRequest, AdmittedPlan, MEMORY_STRATEGY_KEY,
 };
-pub use features::{parse_strategy_rung_key, strategy_rung_key, CandidateFeature, ExactReplayPin};
+pub use features::{
+    discover_equivalent_candidates, parse_strategy_rung_key, strategy_rung_key, CandidateFeature,
+    DiscoveredEquivalentCandidates, ExactReplayPin,
+};
 pub use pipeline::AdmissionPipeline;
 pub use posture::{
     route_admission_profile, AdmissionPhase, AdmissionRouteFamily, EvaluationOrder, EvidenceBasis,
@@ -37,5 +40,7 @@ pub use posture::{
 };
 pub use pricing::{PricedPlan, PricingError, PricingOutcome, PricingPlan};
 
+#[cfg(test)]
+mod decision_diff_tests;
 #[cfg(test)]
 mod tests;

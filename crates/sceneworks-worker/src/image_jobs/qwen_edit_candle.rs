@@ -1183,9 +1183,12 @@ pub(super) async fn generate_candle_qwen_edit_stream(
         let generation_memory = evaluation.memory;
         let memory_context = evaluation.context.clone();
         let provider_load_spec = strategy_spec.clone();
-        raw_settings.insert(
-            "memoryStrategy".to_owned(),
-            Value::String(format!("{:?}", evaluation.context.selection.strategy)),
+        sceneworks_core::admission::stamp_memory_strategy_rung(
+            &mut raw_settings,
+            evaluation.context.selection.strategy,
+            "candle",
+            None,
+            Some(evaluation.context.predicted_peak_bytes),
         );
         raw_settings.insert(
             "memoryEvidenceRevision".to_owned(),

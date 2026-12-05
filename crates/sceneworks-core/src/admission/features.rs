@@ -1,4 +1,8 @@
-use gen_core::{FeatureClass, MemoryStrategy, MemoryStrategyParameters};
+use gen_core::{
+    discover_equivalent_feature_measures, DiscoveredEquivalentMeasure, FeatureClass,
+    FeatureRegistry, FeatureRouteStructure, MemoryProviderContract, MemoryStrategy,
+    MemoryStrategyParameters, MemoryStrategySupport,
+};
 
 use super::PricingPlan;
 
@@ -124,5 +128,87 @@ impl ExactReplayPin {
             }
             None => true,
         }
+    }
+}
+
+/// Output of generic [`FeatureRegistry`]-driven equivalent-rung discovery (`PAT-2`, `MEM-4`,
+/// `DEC-8`, `SW-7055`).
+///
+/// Built purely from registered `FeatureClass::Equivalent` specs declaring an
+/// [`gen_core::EquivalentMemoryMeasureSpec`] — zero hard-coded rung lists or feature IDs.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct DiscoveredEquivalentCandidates {
+    /// Baseline candidate first (preserving `AP3` inertness when baseline fits), followed by
+    /// applicable, contract-permitted `FeatureClass::Equivalent` measure candidates.
+    pub candidates: Vec<CandidateFeature>,
+    /// Raw equivalent measures discovered via [`gen_core::discover_equivalent_feature_measures`].
+    pub discovered_measures: Vec<DiscoveredEquivalentMeasure>,
+    /// Sorted list of non-equivalent (`Recipe` / `Diagnostic`) feature IDs excluded unconditionally
+    /// per `MEM-4` / `DEC-8`.
+    pub skipped_non_equivalent: Vec<String>,
+}
+
+/// Discover and construct admission [`CandidateFeature`]s generically from a [`FeatureRegistry`]
+/// for `route` (`PAT-2`, `MEM-4`, `DEC-8`).
+///
+/// - Calls [`gen_core::discover_equivalent_feature_measures`] so registering a new
+///   `FeatureClass::Equivalent` spec with an [`gen_core::EquivalentMemoryMeasureSpec`] is picked up
+///   across every eligible route with ZERO route-table or admission edits.
+/// - Never invokes `build_measure_candidate` for `FeatureClass::Recipe` or
+///   `FeatureClass::Diagnostic` specs (`MEM-4` / `DEC-8`).
+/// - When `contract` is `Some(...)`, admits only measures whose bridged [`MemoryStrategy`] rung is
+///   [`MemoryStrategySupport::Implemented`] on `contract`.
+pub fn discover_equivalent_candidates<F>(
+    registry: &FeatureRegistry,
+    route: &FeatureRouteStructure,
+    baseline: CandidateFeature,
+    contract: Option<&MemoryProviderContract>,
+    mut build_measure_candidate: F,
+) -> DiscoveredEquivalentCandidates
+where
+    F: FnMut(
+        &DiscoveredEquivalentMeasure,
+    ) -> Option<(PricingPlan, MemoryStrategyParameters, String)>,
+{
+    let mut skipped_non_equivalent: Vec<String> = registry
+        .specs()
+        .iter()
+        .filter(|spec| spec.class() != FeatureClass::Equivalent)
+        .map(|spec| spec.id().to_owned())
+        .collect();
+    skipped_non_equivalent.sort_unstable();
+    skipped_non_equivalent.dedup();
+
+    let discovered_measures = discover_equivalent_feature_measures(registry, route);
+
+    let mut candidates = Vec::with_capacity(1 + discovered_measures.len());
+    candidates.push(baseline);
+
+    for entry in &discovered_measures {
+        if let Some(provider_contract) = contract {
+            let implemented = provider_contract
+                .capability(entry.measure.strategy)
+                .is_some_and(|cap| cap.support == MemoryStrategySupport::Implemented);
+            if !implemented {
+                continue;
+            }
+        }
+        let Some((pricing_plan, parameters, parameter_summary)) = build_measure_candidate(entry)
+        else {
+            continue;
+        };
+        candidates.push(CandidateFeature::equivalent(
+            Some(entry.feature_id.to_owned()),
+            entry.measure.strategy,
+            parameters,
+            pricing_plan,
+            parameter_summary,
+        ));
+    }
+
+    DiscoveredEquivalentCandidates {
+        candidates,
+        discovered_measures,
+        skipped_non_equivalent,
     }
 }

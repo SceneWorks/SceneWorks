@@ -210,7 +210,7 @@ pub fn exact_replay_pin_from_advanced(advanced: &JsonObject) -> Option<ExactRepl
 }
 
 fn refusal_to_worker_error(refusal: AdmissionRefusal) -> WorkerError {
-    if let Some(replay) = refusal.replay_unavailable {
+    if let Some(replay) = &refusal.replay_unavailable {
         tracing::warn!(
             event = "image_admission_replay_unavailable",
             reason = %replay.reason,
@@ -218,10 +218,8 @@ fn refusal_to_worker_error(refusal: AdmissionRefusal) -> WorkerError {
             detail = %refusal.message,
             "exact replay memory rung unavailable"
         );
-        WorkerError::ReplayUnavailable(replay)
-    } else {
-        WorkerError::InvalidPayload(refusal.message)
     }
+    super::refusal_to_worker_error(refusal)
 }
 
 fn generation_memory_for_strategy(
@@ -287,7 +285,15 @@ pub fn admit_image_plan(
             Ok(admitted)
         }
         AdmissionDecision::Refuse(refusal) => Err(refusal_to_worker_error(refusal)),
-        AdmissionDecision::NotRouted { reason, .. } => Err(WorkerError::InvalidPayload(reason)),
+        AdmissionDecision::NotRouted { route_id, reason } => Err(refusal_to_worker_error(
+            AdmissionRefusal::invalid_plan(
+                &route_id,
+                AdmissionPhase::Plan,
+                input.domain,
+                reason.clone(),
+            )
+            .with_message(reason),
+        )),
     }
 }
 
@@ -319,7 +325,15 @@ pub fn admit_image_run(
             Ok(admitted)
         }
         AdmissionDecision::Refuse(refusal) => Err(refusal_to_worker_error(refusal)),
-        AdmissionDecision::NotRouted { reason, .. } => Err(WorkerError::InvalidPayload(reason)),
+        AdmissionDecision::NotRouted { route_id, reason } => Err(refusal_to_worker_error(
+            AdmissionRefusal::invalid_plan(
+                &route_id,
+                AdmissionPhase::Run,
+                input.domain,
+                reason.clone(),
+            )
+            .with_message(reason),
+        )),
     }
 }
 
