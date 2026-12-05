@@ -1,0 +1,664 @@
+use std::collections::BTreeMap;
+
+use crate::execution_receipt::ReplayUnavailable;
+
+use super::{
+    AdmissionDecision, AdmissionPhase, AdmissionRefusal, AdmissionRequest, AdmittedPlan,
+    BackendBudget, BudgetDomain, CandidateFeature, FailurePosture, MemoryBudgetSnapshot,
+    PricingError, PricingOutcome,
+};
+
+/// Two-phase memory admission pipeline (`E1`, `ADM-1..8`, `MEM-3`, `MEM-4`, `DEC-8`, `OPT-6`).
+pub struct AdmissionPipeline;
+
+enum CandidateFit {
+    Fits(AdmittedPlan),
+    ExceedsBudget {
+        binding_phase: String,
+        domain: BudgetDomain,
+        needed_bytes: u64,
+        available_bytes: u64,
+        reserve_bytes: u64,
+    },
+    UnpricedRecipeRefusal(AdmissionRefusal),
+    InvalidPlanRefusal(AdmissionRefusal),
+}
+
+impl AdmissionPipeline {
+    /// Phase 1 (`Plan`): price and admit a request plan before loading model weights.
+    pub fn admit_plan(
+        request: &AdmissionRequest,
+        budget_provider: &dyn BackendBudget,
+    ) -> AdmissionDecision {
+        if request.candidates.is_empty() {
+            if request.allow_not_routed {
+                return AdmissionDecision::NotRouted {
+                    route_id: request.route_id.clone(),
+                    reason: "route supplied no admission candidates".to_owned(),
+                };
+            }
+            return AdmissionDecision::Refuse(AdmissionRefusal::invalid_plan(
+                &request.route_id,
+                AdmissionPhase::Plan,
+                request.default_domain,
+                "no admission candidates supplied",
+            ));
+        }
+
+        let baseline_basis = request.baseline_evidence_basis();
+        let snapshot = match budget_provider.probe(AdmissionPhase::Plan, &request.route_id) {
+            Ok(snapshot) => snapshot,
+            Err(unavailable) => {
+                return Self::handle_probe_unavailable(
+                    request,
+                    AdmissionPhase::Plan,
+                    baseline_basis,
+                    unavailable,
+                );
+            }
+        };
+
+        Self::evaluate_candidates(
+            request,
+            AdmissionPhase::Plan,
+            &snapshot,
+            budget_provider,
+            false,
+        )
+    }
+
+    /// Phase 2 (`Run`): recheck a `Plan`-admitted plan against live worker-local cache and budget
+    /// state immediately before execution.
+    ///
+    /// - If the `Plan`-admitted candidate still fits the live `Run` budget snapshot (accounting for
+    ///   warm/cold residency and reclaimable memory), returns the exact admitted plan with
+    ///   `phase = AdmissionPhase::Run`, `reselected_at_run = false`, and an unchanged `plan_digest`.
+    /// - If the `Plan`-admitted candidate no longer fits:
+    ///   - Exact replay (`request.exact_replay.is_some()`): refuses with typed `ReplayUnavailable`
+    ///     (`OPT-6`, never silently changes rung).
+    ///   - Fresh generation: attempts to reselect a fitting `FeatureClass::Equivalent` candidate
+    ///     (`MEM-4`/`DEC-8`), revalidating and re-pricing against the live `Run` snapshot before
+    ///     admitting with `reselected_at_run = true`, or refusing with `AdmissionPhase::Run` if no
+    ///     equivalent candidate fits.
+    pub fn admit_run(
+        plan_admitted: &AdmittedPlan,
+        request: &AdmissionRequest,
+        budget_provider: &dyn BackendBudget,
+    ) -> AdmissionDecision {
+        let snapshot = match budget_provider.probe(AdmissionPhase::Run, &request.route_id) {
+            Ok(snapshot) => snapshot,
+            Err(unavailable) => {
+                let posture = request
+                    .failure_policy
+                    .probe_unavailable_posture(&request.backend, plan_admitted.evidence_basis);
+                return match posture {
+                    FailurePosture::AdmitOnProbeUnavailable => {
+                        let mut carried = plan_admitted.clone();
+                        carried.phase = AdmissionPhase::Run;
+                        carried.budget_snapshot = None;
+                        carried.unpriced_legacy_admitted = true;
+                        carried.reselected_at_run = false;
+                        AdmissionDecision::Admit(carried)
+                    }
+                    _ => AdmissionDecision::Refuse(AdmissionRefusal::probe_unavailable(
+                        &request.route_id,
+                        AdmissionPhase::Run,
+                        unavailable.domain_kind(),
+                        request.tried_tiers.clone(),
+                        request.suggestions.clone(),
+                        unavailable.to_string(),
+                    )),
+                };
+            }
+        };
+
+        let skipped_non_equivalent = Self::collect_skipped_non_equivalent(request);
+
+        // First recheck precisely the Plan-admitted candidate against live Run state.
+        if let Some(plan_candidate) = request
+            .candidates
+            .iter()
+            .find(|c| c.is_admission_eligible() && plan_admitted.matches_candidate(c))
+        {
+            if let Some(pin) = &request.exact_replay {
+                if !pin.matches_candidate(plan_candidate) {
+                    return AdmissionDecision::Refuse(AdmissionRefusal::replay_unavailable(
+                        &request.route_id,
+                        AdmissionPhase::Run,
+                        &plan_admitted.binding_stage_id,
+                        plan_admitted.binding_domain,
+                        plan_admitted.priced_peak_bytes,
+                        snapshot
+                            .domain(plan_admitted.binding_domain)
+                            .map_or(0, |d| d.effective_bytes()),
+                        snapshot
+                            .domain(plan_admitted.binding_domain)
+                            .map_or(0, |d| d.reserve_bytes),
+                        request.tried_tiers.clone(),
+                        ReplayUnavailable::new(
+                            "quality_rung_unavailable",
+                            "advanced.memoryStrategy.rung",
+                        ),
+                        format!(
+                            "plan-admitted rung '{}' does not match exact replay pin '{}'",
+                            plan_admitted.rung_key(),
+                            pin.pinned_rung
+                        ),
+                    ));
+                }
+            }
+
+            match Self::evaluate_one_candidate(
+                request,
+                plan_candidate,
+                AdmissionPhase::Run,
+                &snapshot,
+                budget_provider,
+                skipped_non_equivalent.clone(),
+                false,
+            ) {
+                CandidateFit::Fits(admitted) => return AdmissionDecision::Admit(admitted),
+                CandidateFit::UnpricedRecipeRefusal(refusal)
+                | CandidateFit::InvalidPlanRefusal(refusal) => {
+                    return AdmissionDecision::Refuse(refusal);
+                }
+                CandidateFit::ExceedsBudget {
+                    binding_phase,
+                    domain,
+                    needed_bytes,
+                    available_bytes,
+                    reserve_bytes,
+                } => {
+                    if let Some(pin) = &request.exact_replay {
+                        return AdmissionDecision::Refuse(AdmissionRefusal::replay_unavailable(
+                            &request.route_id,
+                            AdmissionPhase::Run,
+                            binding_phase,
+                            domain,
+                            needed_bytes,
+                            available_bytes,
+                            reserve_bytes,
+                            request.tried_tiers.clone(),
+                            ReplayUnavailable::new(
+                                "quality_rung_unavailable",
+                                "advanced.memoryStrategy.rung",
+                            ),
+                            format!(
+                                "pinned rung '{}' requires {needed_bytes} B in {} but live Run budget has only {available_bytes} B available",
+                                pin.pinned_rung,
+                                domain.as_key()
+                            ),
+                        ));
+                    }
+                    // Fresh generation: fall through to reselect a fitting equivalent candidate
+                    // and re-price/revalidate against the live Run snapshot.
+                }
+            }
+        } else if plan_admitted.unpriced_legacy_admitted && request.exact_replay.is_none() {
+            let mut carried = plan_admitted.clone();
+            carried.phase = AdmissionPhase::Run;
+            carried.budget_snapshot = Some(snapshot);
+            carried.reselected_at_run = false;
+            return AdmissionDecision::Admit(carried);
+        }
+
+        // Fresh generation reselection (or exact-replay lookup when Plan candidate was absent).
+        Self::evaluate_candidates(
+            request,
+            AdmissionPhase::Run,
+            &snapshot,
+            budget_provider,
+            true,
+        )
+    }
+
+    fn collect_skipped_non_equivalent(request: &AdmissionRequest) -> Vec<String> {
+        request
+            .candidates
+            .iter()
+            .filter(|c| !c.is_admission_eligible())
+            .map(CandidateFeature::label)
+            .collect()
+    }
+
+    fn handle_probe_unavailable(
+        request: &AdmissionRequest,
+        phase: AdmissionPhase,
+        baseline_basis: super::EvidenceBasis,
+        unavailable: super::BudgetUnavailable,
+    ) -> AdmissionDecision {
+        let posture = request
+            .failure_policy
+            .probe_unavailable_posture(&request.backend, baseline_basis);
+        if posture == FailurePosture::AdmitOnProbeUnavailable {
+            let skipped_non_equivalent = Self::collect_skipped_non_equivalent(request);
+            let eligible = if let Some(pin) = &request.exact_replay {
+                request
+                    .candidates
+                    .iter()
+                    .find(|c| c.is_admission_eligible() && pin.matches_candidate(c))
+            } else {
+                request
+                    .candidates
+                    .iter()
+                    .find(|c| c.is_admission_eligible())
+            };
+            let Some(candidate) = eligible else {
+                if let Some(pin) = &request.exact_replay {
+                    return AdmissionDecision::Refuse(AdmissionRefusal::replay_unavailable(
+                        &request.route_id,
+                        phase,
+                        phase.as_key(),
+                        unavailable.domain_kind(),
+                        0,
+                        0,
+                        0,
+                        request.tried_tiers.clone(),
+                        ReplayUnavailable::new(
+                            "quality_rung_unavailable",
+                            "advanced.memoryStrategy.rung",
+                        ),
+                        format!(
+                            "pinned rung '{}' is not available on this host",
+                            pin.pinned_rung
+                        ),
+                    ));
+                }
+                return AdmissionDecision::Refuse(AdmissionRefusal::invalid_plan(
+                    &request.route_id,
+                    phase,
+                    unavailable.domain_kind(),
+                    "no equivalent admission candidates available",
+                ));
+            };
+            let domain_peaks = BTreeMap::new();
+            let plan_digest = AdmittedPlan::compute_plan_digest(
+                &request.route_id,
+                &request.backend,
+                &request.tier,
+                candidate.strategy,
+                &candidate.parameters,
+                candidate.feature_id.as_deref(),
+                candidate.pricing_plan.evidence_basis,
+                &domain_peaks,
+                true,
+            );
+            return AdmissionDecision::Admit(AdmittedPlan {
+                route_id: request.route_id.clone(),
+                backend: request.backend.clone(),
+                phase,
+                tier: request.tier.clone(),
+                strategy: candidate.strategy,
+                parameters: candidate.parameters,
+                selected_feature_id: candidate.feature_id.clone(),
+                parameter_summary: candidate.parameter_summary.clone(),
+                evidence_basis: candidate.pricing_plan.evidence_basis,
+                binding_domain: request.default_domain,
+                binding_stage_id: phase.as_key().to_owned(),
+                priced_peak_bytes: 0,
+                domain_peaks,
+                budget_snapshot: None,
+                unpriced_legacy_admitted: true,
+                reselected_at_run: false,
+                skipped_non_equivalent,
+                plan_digest,
+            });
+        }
+
+        AdmissionDecision::Refuse(AdmissionRefusal::probe_unavailable(
+            &request.route_id,
+            phase,
+            unavailable.domain_kind(),
+            request.tried_tiers.clone(),
+            request.suggestions.clone(),
+            unavailable.to_string(),
+        ))
+    }
+
+    fn evaluate_candidates(
+        request: &AdmissionRequest,
+        phase: AdmissionPhase,
+        snapshot: &MemoryBudgetSnapshot,
+        budget_provider: &dyn BackendBudget,
+        reselected_at_run: bool,
+    ) -> AdmissionDecision {
+        let skipped_non_equivalent = Self::collect_skipped_non_equivalent(request);
+
+        // OPT-6: exact replay pins the recorded rung and never substitutes another rung.
+        if let Some(pin) = &request.exact_replay {
+            let matching = request
+                .candidates
+                .iter()
+                .find(|c| c.is_admission_eligible() && pin.matches_candidate(c));
+            let Some(candidate) = matching else {
+                let avail = snapshot
+                    .domain(request.default_domain)
+                    .map_or(0, |d| d.effective_bytes());
+                let reserve = snapshot
+                    .domain(request.default_domain)
+                    .map_or(0, |d| d.reserve_bytes);
+                return AdmissionDecision::Refuse(AdmissionRefusal::replay_unavailable(
+                    &request.route_id,
+                    phase,
+                    phase.as_key(),
+                    request.default_domain,
+                    0,
+                    avail,
+                    reserve,
+                    request.tried_tiers.clone(),
+                    ReplayUnavailable::new(
+                        "quality_rung_unavailable",
+                        "advanced.memoryStrategy.rung",
+                    ),
+                    format!(
+                        "pinned rung '{}' is not available among equivalent candidates",
+                        pin.pinned_rung
+                    ),
+                ));
+            };
+            return match Self::evaluate_one_candidate(
+                request,
+                candidate,
+                phase,
+                snapshot,
+                budget_provider,
+                skipped_non_equivalent,
+                false,
+            ) {
+                CandidateFit::Fits(admitted) => AdmissionDecision::Admit(admitted),
+                CandidateFit::ExceedsBudget {
+                    binding_phase,
+                    domain,
+                    needed_bytes,
+                    available_bytes,
+                    reserve_bytes,
+                } => AdmissionDecision::Refuse(AdmissionRefusal::replay_unavailable(
+                    &request.route_id,
+                    phase,
+                    binding_phase,
+                    domain,
+                    needed_bytes,
+                    available_bytes,
+                    reserve_bytes,
+                    request.tried_tiers.clone(),
+                    ReplayUnavailable::new(
+                        "quality_rung_unavailable",
+                        "advanced.memoryStrategy.rung",
+                    ),
+                    format!(
+                        "pinned rung '{}' requires {needed_bytes} B in {} but only {available_bytes} B is available",
+                        pin.pinned_rung,
+                        domain.as_key()
+                    ),
+                )),
+                CandidateFit::UnpricedRecipeRefusal(refusal)
+                | CandidateFit::InvalidPlanRefusal(refusal) => AdmissionDecision::Refuse(refusal),
+            };
+        }
+
+        // Fresh generation: consider ONLY FeatureClass::Equivalent candidates that do not alter
+        // quantization tier (MEM-4 / DEC-8).
+        let eligible: Vec<&CandidateFeature> = request
+            .candidates
+            .iter()
+            .filter(|c| c.is_admission_eligible())
+            .collect();
+        if eligible.is_empty() {
+            return AdmissionDecision::Refuse(AdmissionRefusal::invalid_plan(
+                &request.route_id,
+                phase,
+                request.default_domain,
+                "no FeatureClass::Equivalent candidates available (Recipe/Diagnostic/quant-changing candidates excluded per MEM-4/DEC-8)",
+            ));
+        }
+
+        let mut best_shortfall: Option<(String, BudgetDomain, u64, u64, u64)> = None;
+        let mut first_unpriced_refusal: Option<AdmissionRefusal> = None;
+        let mut first_invalid_refusal: Option<AdmissionRefusal> = None;
+
+        for candidate in eligible {
+            match Self::evaluate_one_candidate(
+                request,
+                candidate,
+                phase,
+                snapshot,
+                budget_provider,
+                skipped_non_equivalent.clone(),
+                reselected_at_run,
+            ) {
+                CandidateFit::Fits(admitted) => return AdmissionDecision::Admit(admitted),
+                CandidateFit::ExceedsBudget {
+                    binding_phase,
+                    domain,
+                    needed_bytes,
+                    available_bytes,
+                    reserve_bytes,
+                } => {
+                    let replace = match &best_shortfall {
+                        None => true,
+                        Some((_, _, prev_needed, _, _)) => needed_bytes < *prev_needed,
+                    };
+                    if replace {
+                        best_shortfall = Some((
+                            binding_phase,
+                            domain,
+                            needed_bytes,
+                            available_bytes,
+                            reserve_bytes,
+                        ));
+                    }
+                }
+                CandidateFit::UnpricedRecipeRefusal(refusal) => {
+                    if first_unpriced_refusal.is_none() {
+                        first_unpriced_refusal = Some(refusal);
+                    }
+                }
+                CandidateFit::InvalidPlanRefusal(refusal) => {
+                    if first_invalid_refusal.is_none() {
+                        first_invalid_refusal = Some(refusal);
+                    }
+                }
+            }
+        }
+
+        if let Some(refusal) = first_unpriced_refusal {
+            return AdmissionDecision::Refuse(refusal);
+        }
+        if let Some((binding_phase, domain, needed_bytes, available_bytes, reserve_bytes)) =
+            best_shortfall
+        {
+            return AdmissionDecision::Refuse(AdmissionRefusal::insufficient_memory(
+                &request.route_id,
+                &request.tier,
+                phase,
+                binding_phase,
+                domain,
+                needed_bytes,
+                available_bytes,
+                reserve_bytes,
+                request.tried_tiers.clone(),
+                request.suggestions.clone(),
+            ));
+        }
+        if let Some(refusal) = first_invalid_refusal {
+            return AdmissionDecision::Refuse(refusal);
+        }
+
+        AdmissionDecision::Refuse(AdmissionRefusal::invalid_plan(
+            &request.route_id,
+            phase,
+            request.default_domain,
+            "unable to admit any candidate",
+        ))
+    }
+
+    fn evaluate_one_candidate(
+        request: &AdmissionRequest,
+        candidate: &CandidateFeature,
+        phase: AdmissionPhase,
+        snapshot: &MemoryBudgetSnapshot,
+        budget_provider: &dyn BackendBudget,
+        skipped_non_equivalent: Vec<String>,
+        reselected_at_run: bool,
+    ) -> CandidateFit {
+        let priced = match candidate.pricing_plan.price(
+            &request.route_id,
+            &request.backend,
+            request.default_domain,
+            &request.failure_policy,
+            |domain| budget_provider.margins(domain),
+        ) {
+            Ok(outcome) => outcome,
+            Err(PricingError::UnpricedRecipe {
+                domain,
+                stage_id,
+                reason,
+                ..
+            }) => {
+                return CandidateFit::UnpricedRecipeRefusal(AdmissionRefusal::unpriced_recipe(
+                    phase,
+                    stage_id,
+                    domain,
+                    request.tried_tiers.clone(),
+                    request.suggestions.clone(),
+                    reason,
+                ));
+            }
+            Err(PricingError::InvalidPlan { detail, .. }) => {
+                return CandidateFit::InvalidPlanRefusal(AdmissionRefusal::invalid_plan(
+                    &request.route_id,
+                    phase,
+                    request.default_domain,
+                    detail,
+                ));
+            }
+        };
+
+        match priced {
+            PricingOutcome::UnpricedAdmitted {
+                domain,
+                stage_id,
+                evidence_basis,
+            } => {
+                let domain_peaks = BTreeMap::new();
+                let plan_digest = AdmittedPlan::compute_plan_digest(
+                    &request.route_id,
+                    &request.backend,
+                    &request.tier,
+                    candidate.strategy,
+                    &candidate.parameters,
+                    candidate.feature_id.as_deref(),
+                    evidence_basis,
+                    &domain_peaks,
+                    true,
+                );
+                CandidateFit::Fits(AdmittedPlan {
+                    route_id: request.route_id.clone(),
+                    backend: request.backend.clone(),
+                    phase,
+                    tier: request.tier.clone(),
+                    strategy: candidate.strategy,
+                    parameters: candidate.parameters,
+                    selected_feature_id: candidate.feature_id.clone(),
+                    parameter_summary: candidate.parameter_summary.clone(),
+                    evidence_basis,
+                    binding_domain: domain,
+                    binding_stage_id: stage_id,
+                    priced_peak_bytes: 0,
+                    domain_peaks,
+                    budget_snapshot: Some(snapshot.clone()),
+                    unpriced_legacy_admitted: true,
+                    reselected_at_run,
+                    skipped_non_equivalent,
+                    plan_digest,
+                })
+            }
+            PricingOutcome::Priced(plan) => {
+                // Verify EVERY domain in the priced plan independently against its matching budget
+                // domain in `snapshot` (MEM-3: HostRam, DeviceVram, UnifiedMemory stay strictly
+                // separate).
+                for (&domain, &required_bytes) in &plan.effective_required_by_domain {
+                    if required_bytes == 0 {
+                        continue;
+                    }
+                    let Some(domain_budget) = snapshot.domain(domain) else {
+                        let posture = request
+                            .failure_policy
+                            .probe_unavailable_posture(&request.backend, plan.evidence_basis);
+                        if posture == FailurePosture::AdmitOnProbeUnavailable {
+                            continue;
+                        }
+                        return CandidateFit::InvalidPlanRefusal(
+                            AdmissionRefusal::probe_unavailable(
+                                &request.route_id,
+                                phase,
+                                domain,
+                                request.tried_tiers.clone(),
+                                request.suggestions.clone(),
+                                format!(
+                                    "snapshot omitted budget for required domain {}",
+                                    domain.as_key()
+                                ),
+                            ),
+                        );
+                    };
+
+                    let margin = budget_provider.margins(domain);
+                    let effective_budget =
+                        if domain_budget.reserve_bytes == 0 && margin.reserve_bytes > 0 {
+                            domain_budget.with_reserve_bytes(margin.reserve_bytes)
+                        } else {
+                            *domain_budget
+                        };
+
+                    if !effective_budget.fits(required_bytes) {
+                        let binding_phase = plan
+                            .domain_peaks
+                            .get(&domain)
+                            .map(|p| p.dominant_stage_id.clone())
+                            .unwrap_or_else(|| plan.binding_stage_id.clone());
+                        return CandidateFit::ExceedsBudget {
+                            binding_phase,
+                            domain,
+                            needed_bytes: required_bytes,
+                            available_bytes: effective_budget.effective_bytes(),
+                            reserve_bytes: effective_budget.reserve_bytes,
+                        };
+                    }
+                }
+
+                let plan_digest = AdmittedPlan::compute_plan_digest(
+                    &request.route_id,
+                    &request.backend,
+                    &request.tier,
+                    candidate.strategy,
+                    &candidate.parameters,
+                    candidate.feature_id.as_deref(),
+                    plan.evidence_basis,
+                    &plan.effective_required_by_domain,
+                    false,
+                );
+                CandidateFit::Fits(AdmittedPlan {
+                    route_id: request.route_id.clone(),
+                    backend: request.backend.clone(),
+                    phase,
+                    tier: request.tier.clone(),
+                    strategy: candidate.strategy,
+                    parameters: candidate.parameters,
+                    selected_feature_id: candidate.feature_id.clone(),
+                    parameter_summary: candidate.parameter_summary.clone(),
+                    evidence_basis: plan.evidence_basis,
+                    binding_domain: plan.binding_domain,
+                    binding_stage_id: plan.binding_stage_id,
+                    priced_peak_bytes: plan.binding_peak_bytes,
+                    domain_peaks: plan.effective_required_by_domain,
+                    budget_snapshot: Some(snapshot.clone()),
+                    unpriced_legacy_admitted: false,
+                    reselected_at_run,
+                    skipped_non_equivalent,
+                    plan_digest,
+                })
+            }
+        }
+    }
+}

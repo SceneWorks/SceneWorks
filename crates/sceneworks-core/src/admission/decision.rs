@@ -1,0 +1,479 @@
+use std::collections::BTreeMap;
+
+use gen_core::{MemoryStrategy, MemoryStrategyParameters};
+use serde::{Deserialize, Serialize};
+use serde_json::{json, Value};
+use sha2::{Digest, Sha256};
+
+use crate::contracts::JsonObject;
+use crate::execution_receipt::ReplayUnavailable;
+
+use super::{
+    strategy_rung_key, AdmissionPhase, BudgetDomain, BudgetDomainDto, CandidateFeature,
+    EvidenceBasis, ExactReplayPin, MemoryBudgetSnapshot, RouteFailurePolicy,
+};
+
+/// Canonical `advanced` key stamped by [`stamp_memory_decision`] (`ADM-5`, `OPT-8`).
+pub const MEMORY_STRATEGY_KEY: &str = "memoryStrategy";
+
+/// Input to [`super::AdmissionPipeline::admit_plan`] and [`super::AdmissionPipeline::admit_run`].
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct AdmissionRequest {
+    pub route_id: String,
+    pub backend: String,
+    pub tier: String,
+    pub default_domain: BudgetDomain,
+    pub tried_tiers: Vec<String>,
+    pub suggestions: Vec<String>,
+    pub failure_policy: RouteFailurePolicy,
+    pub exact_replay: Option<ExactReplayPin>,
+    pub candidates: Vec<CandidateFeature>,
+    /// When true and `candidates` is empty, return [`AdmissionDecision::NotRouted`] instead of
+    /// refusing.
+    pub allow_not_routed: bool,
+}
+
+impl AdmissionRequest {
+    pub fn new(
+        route_id: impl Into<String>,
+        backend: impl Into<String>,
+        tier: impl Into<String>,
+        default_domain: BudgetDomain,
+        candidates: Vec<CandidateFeature>,
+    ) -> Self {
+        Self {
+            route_id: route_id.into(),
+            backend: backend.into(),
+            tier: tier.into(),
+            default_domain,
+            tried_tiers: Vec::new(),
+            suggestions: Vec::new(),
+            failure_policy: RouteFailurePolicy::legacy_ordinary(),
+            exact_replay: None,
+            candidates,
+            allow_not_routed: false,
+        }
+    }
+
+    pub fn with_failure_policy(mut self, policy: RouteFailurePolicy) -> Self {
+        self.failure_policy = policy;
+        self
+    }
+
+    pub fn with_exact_replay(mut self, pin: ExactReplayPin) -> Self {
+        self.exact_replay = Some(pin);
+        self
+    }
+
+    pub fn with_tried_tiers(mut self, tiers: Vec<String>) -> Self {
+        self.tried_tiers = tiers;
+        self
+    }
+
+    pub fn with_suggestions(mut self, suggestions: Vec<String>) -> Self {
+        self.suggestions = suggestions;
+        self
+    }
+
+    pub fn baseline_evidence_basis(&self) -> EvidenceBasis {
+        self.candidates
+            .iter()
+            .find(|c| c.is_admission_eligible())
+            .map(|c| c.pricing_plan.evidence_basis)
+            .unwrap_or(EvidenceBasis::Unknown)
+    }
+}
+
+/// Typed admission refusal (`ADM-4`).
+///
+/// The human-readable `message` is formatted **once** at construction and carried verbatim through
+/// API/worker surfaces.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct AdmissionRefusal {
+    pub binding_phase: String,
+    pub admission_phase: AdmissionPhase,
+    pub domain: BudgetDomainDto,
+    pub needed_bytes: u64,
+    pub available_bytes: u64,
+    pub reserve_bytes: u64,
+    pub tried_tiers: Vec<String>,
+    pub suggestions: Vec<String>,
+    pub reason_code: String,
+    pub message: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub replay_unavailable: Option<ReplayUnavailable>,
+}
+
+impl AdmissionRefusal {
+    #[allow(clippy::too_many_arguments)]
+    pub fn insufficient_memory(
+        route_id: &str,
+        tier: &str,
+        admission_phase: AdmissionPhase,
+        binding_phase: impl Into<String>,
+        domain: BudgetDomain,
+        needed_bytes: u64,
+        available_bytes: u64,
+        reserve_bytes: u64,
+        tried_tiers: Vec<String>,
+        suggestions: Vec<String>,
+    ) -> Self {
+        let binding_phase = binding_phase.into();
+        let message = Self::format_insufficient_message(
+            route_id,
+            tier,
+            admission_phase,
+            &binding_phase,
+            domain,
+            needed_bytes,
+            available_bytes,
+            reserve_bytes,
+            &suggestions,
+        );
+        Self {
+            binding_phase,
+            admission_phase,
+            domain: domain.into(),
+            needed_bytes,
+            available_bytes,
+            reserve_bytes,
+            tried_tiers,
+            suggestions,
+            reason_code: "insufficient_memory".to_owned(),
+            message,
+            replay_unavailable: None,
+        }
+    }
+
+    #[allow(clippy::too_many_arguments)]
+    pub fn unpriced_recipe(
+        admission_phase: AdmissionPhase,
+        binding_phase: impl Into<String>,
+        domain: BudgetDomain,
+        tried_tiers: Vec<String>,
+        suggestions: Vec<String>,
+        message: impl Into<String>,
+    ) -> Self {
+        Self {
+            binding_phase: binding_phase.into(),
+            admission_phase,
+            domain: domain.into(),
+            needed_bytes: 0,
+            available_bytes: 0,
+            reserve_bytes: 0,
+            tried_tiers,
+            suggestions,
+            reason_code: "unpriced_recipe".to_owned(),
+            message: message.into(),
+            replay_unavailable: None,
+        }
+    }
+
+    pub fn probe_unavailable(
+        route_id: &str,
+        admission_phase: AdmissionPhase,
+        domain: BudgetDomain,
+        tried_tiers: Vec<String>,
+        suggestions: Vec<String>,
+        detail: impl Into<String>,
+    ) -> Self {
+        let detail = detail.into();
+        let message = format!(
+            "{route_id}: {} admission refused because {} budget probe is unavailable: {detail}",
+            admission_phase.as_key(),
+            domain.as_key(),
+        );
+        Self {
+            binding_phase: admission_phase.as_key().to_owned(),
+            admission_phase,
+            domain: domain.into(),
+            needed_bytes: 0,
+            available_bytes: 0,
+            reserve_bytes: 0,
+            tried_tiers,
+            suggestions,
+            reason_code: "budget_probe_unavailable".to_owned(),
+            message,
+            replay_unavailable: None,
+        }
+    }
+
+    #[allow(clippy::too_many_arguments)]
+    pub fn replay_unavailable(
+        route_id: &str,
+        admission_phase: AdmissionPhase,
+        binding_phase: impl Into<String>,
+        domain: BudgetDomain,
+        needed_bytes: u64,
+        available_bytes: u64,
+        reserve_bytes: u64,
+        tried_tiers: Vec<String>,
+        replay: ReplayUnavailable,
+        detail: impl Into<String>,
+    ) -> Self {
+        let detail = detail.into();
+        let message = format!(
+            "{route_id}: exact replay unavailable ({} on {}): {detail}",
+            replay.reason, replay.field
+        );
+        Self {
+            binding_phase: binding_phase.into(),
+            admission_phase,
+            domain: domain.into(),
+            needed_bytes,
+            available_bytes,
+            reserve_bytes,
+            tried_tiers,
+            suggestions: Vec::new(),
+            reason_code: "replay_unavailable".to_owned(),
+            message,
+            replay_unavailable: Some(replay),
+        }
+    }
+
+    pub fn invalid_plan(
+        route_id: &str,
+        admission_phase: AdmissionPhase,
+        domain: BudgetDomain,
+        detail: impl Into<String>,
+    ) -> Self {
+        let detail = detail.into();
+        let message = format!(
+            "{route_id}: {} admission failed due to invalid pricing plan: {detail}",
+            admission_phase.as_key()
+        );
+        Self {
+            binding_phase: admission_phase.as_key().to_owned(),
+            admission_phase,
+            domain: domain.into(),
+            needed_bytes: 0,
+            available_bytes: 0,
+            reserve_bytes: 0,
+            tried_tiers: Vec::new(),
+            suggestions: Vec::new(),
+            reason_code: "invalid_pricing_plan".to_owned(),
+            message,
+            replay_unavailable: None,
+        }
+    }
+
+    #[allow(clippy::too_many_arguments)]
+    fn format_insufficient_message(
+        route_id: &str,
+        tier: &str,
+        admission_phase: AdmissionPhase,
+        binding_phase: &str,
+        domain: BudgetDomain,
+        needed_bytes: u64,
+        available_bytes: u64,
+        reserve_bytes: u64,
+        suggestions: &[String],
+    ) -> String {
+        let needed_gib = needed_bytes as f64 / (1024.0 * 1024.0 * 1024.0);
+        let avail_gib = available_bytes as f64 / (1024.0 * 1024.0 * 1024.0);
+        let reserve_gib = reserve_bytes as f64 / (1024.0 * 1024.0 * 1024.0);
+        let base = format!(
+            "{route_id} ({tier}) refused at {} admission in {binding_phase} ({}): needs {needed_bytes} B ({needed_gib:.2} GiB) but only {available_bytes} B ({avail_gib:.2} GiB) is available after {reserve_bytes} B ({reserve_gib:.2} GiB) reserve",
+            admission_phase.as_key(),
+            domain.as_key(),
+        );
+        if suggestions.is_empty() {
+            base
+        } else {
+            format!("{base}. Suggestions: {}", suggestions.join("; "))
+        }
+    }
+
+    pub fn domain_kind(&self) -> BudgetDomain {
+        self.domain.into()
+    }
+}
+
+/// Complete admitted plan carried from `Plan` admission to `Run` admission and verbatim into
+/// execution (`E1`, `ADM-1`, `ADM-5`).
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct AdmittedPlan {
+    pub route_id: String,
+    pub backend: String,
+    pub phase: AdmissionPhase,
+    pub tier: String,
+    pub strategy: MemoryStrategy,
+    pub parameters: MemoryStrategyParameters,
+    pub selected_feature_id: Option<String>,
+    pub parameter_summary: String,
+    pub evidence_basis: EvidenceBasis,
+    pub binding_domain: BudgetDomain,
+    pub binding_stage_id: String,
+    pub priced_peak_bytes: u64,
+    pub domain_peaks: BTreeMap<BudgetDomain, u64>,
+    pub budget_snapshot: Option<MemoryBudgetSnapshot>,
+    pub unpriced_legacy_admitted: bool,
+    pub reselected_at_run: bool,
+    pub skipped_non_equivalent: Vec<String>,
+    pub plan_digest: String,
+}
+
+impl AdmittedPlan {
+    /// Deterministic SHA-256 fingerprint of the execution-governing plan identity.
+    ///
+    /// If `Run` admission validates the `Plan`-admitted plan without reselecting, its `plan_digest`
+    /// is identical to the `Plan` phase's digest, proving execution receives precisely the
+    /// admitted plan.
+    #[allow(clippy::too_many_arguments)]
+    pub fn compute_plan_digest(
+        route_id: &str,
+        backend: &str,
+        tier: &str,
+        strategy: MemoryStrategy,
+        parameters: &MemoryStrategyParameters,
+        selected_feature_id: Option<&str>,
+        evidence_basis: EvidenceBasis,
+        domain_peaks: &BTreeMap<BudgetDomain, u64>,
+        unpriced_legacy_admitted: bool,
+    ) -> String {
+        let mut hasher = Sha256::new();
+        hasher.update(route_id.as_bytes());
+        hasher.update([0]);
+        hasher.update(backend.as_bytes());
+        hasher.update([0]);
+        hasher.update(tier.as_bytes());
+        hasher.update([0]);
+        hasher.update(strategy_rung_key(strategy).as_bytes());
+        hasher.update([0]);
+        hasher.update(format!("{parameters:?}").as_bytes());
+        hasher.update([0]);
+        if let Some(feature_id) = selected_feature_id {
+            hasher.update(feature_id.as_bytes());
+        }
+        hasher.update([0]);
+        hasher.update(evidence_basis.as_key().as_bytes());
+        hasher.update([0]);
+        hasher.update([u8::from(unpriced_legacy_admitted)]);
+        for (domain, bytes) in domain_peaks {
+            hasher.update(domain.as_key().as_bytes());
+            hasher.update(bytes.to_le_bytes());
+        }
+        crate::hashing::hex(&hasher.finalize())
+    }
+
+    pub fn rung_key(&self) -> &'static str {
+        strategy_rung_key(self.strategy)
+    }
+
+    /// Whether `candidate` represents the exact same execution choice as this admitted plan.
+    pub fn matches_candidate(&self, candidate: &CandidateFeature) -> bool {
+        candidate.strategy == self.strategy
+            && candidate.parameters == self.parameters
+            && candidate.feature_id == self.selected_feature_id
+    }
+}
+
+/// Top-level admission pipeline outcome.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum AdmissionDecision {
+    Admit(AdmittedPlan),
+    Refuse(AdmissionRefusal),
+    NotRouted { route_id: String, reason: String },
+}
+
+impl AdmissionDecision {
+    pub fn admitted(&self) -> Option<&AdmittedPlan> {
+        match self {
+            Self::Admit(plan) => Some(plan),
+            _ => None,
+        }
+    }
+
+    pub fn refusal(&self) -> Option<&AdmissionRefusal> {
+        match self {
+            Self::Refuse(refusal) => Some(refusal),
+            _ => None,
+        }
+    }
+
+    pub fn into_result(self) -> Result<AdmittedPlan, Box<AdmissionRefusal>> {
+        match self {
+            Self::Admit(plan) => Ok(plan),
+            Self::Refuse(refusal) => Err(Box::new(refusal)),
+            Self::NotRouted { route_id, reason } => Err(Box::new(AdmissionRefusal::invalid_plan(
+                &route_id,
+                AdmissionPhase::Plan,
+                BudgetDomain::UnifiedMemory,
+                reason,
+            ))),
+        }
+    }
+}
+
+/// Canonical memory-decision receipt stamper (`ADM-5`, `OPT-8`).
+///
+/// Writes `advanced.memoryStrategy` as a structured JSON object whose `"rung"` field preserves full
+/// compatibility with `sceneworks_options`, `resolved_options::RouteMemoryStrategy`, and
+/// `execution_receipt` exact-replay validation.
+pub fn stamp_memory_decision(advanced: &mut JsonObject, admitted: &AdmittedPlan) {
+    let mut obj = JsonObject::new();
+    obj.insert(
+        "rung".to_owned(),
+        Value::String(admitted.rung_key().to_owned()),
+    );
+    obj.insert(
+        "phase".to_owned(),
+        Value::String(admitted.phase.as_key().to_owned()),
+    );
+    obj.insert(
+        "backend".to_owned(),
+        Value::String(admitted.backend.clone()),
+    );
+    obj.insert("tier".to_owned(), Value::String(admitted.tier.clone()));
+    obj.insert(
+        "evidenceBasis".to_owned(),
+        Value::String(admitted.evidence_basis.as_key().to_owned()),
+    );
+    obj.insert(
+        "bindingDomain".to_owned(),
+        Value::String(admitted.binding_domain.as_key().to_owned()),
+    );
+    obj.insert(
+        "bindingStage".to_owned(),
+        Value::String(admitted.binding_stage_id.clone()),
+    );
+    obj.insert(
+        "pricedPeakBytes".to_owned(),
+        json!(admitted.priced_peak_bytes),
+    );
+    obj.insert(
+        "planDigest".to_owned(),
+        Value::String(admitted.plan_digest.clone()),
+    );
+    if let Some(feature_id) = &admitted.selected_feature_id {
+        obj.insert(
+            "selectedFeatureId".to_owned(),
+            Value::String(feature_id.clone()),
+        );
+    }
+    if admitted.reselected_at_run {
+        obj.insert("reselectedAtRun".to_owned(), Value::Bool(true));
+    }
+    if admitted.unpriced_legacy_admitted {
+        obj.insert("unpricedLegacyAdmitted".to_owned(), Value::Bool(true));
+    }
+    advanced.insert(MEMORY_STRATEGY_KEY.to_owned(), Value::Object(obj));
+}
+
+/// Read the canonical `rung` stamped inside `advanced.memoryStrategy` (accepting both the
+/// canonical object form `{ "rung": "..." }` and legacy string spellings).
+pub fn memory_decision_rung(advanced: &JsonObject) -> Option<String> {
+    let value = advanced.get(MEMORY_STRATEGY_KEY)?;
+    match value {
+        Value::Object(map) => map
+            .get("rung")
+            .and_then(Value::as_str)
+            .map(str::trim)
+            .filter(|s| !s.is_empty())
+            .map(str::to_owned),
+        Value::String(raw) => super::parse_strategy_rung_key(raw)
+            .map(|strategy| strategy_rung_key(strategy).to_owned()),
+        _ => None,
+    }
+}

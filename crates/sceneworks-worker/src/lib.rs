@@ -432,6 +432,7 @@ mod gpu;
 // is the answer for macOS/MLX, CPU and the non-candle builds — a fact set that only existed where
 // the candle lane is linked would leave exactly the hosts that take the dense fallback unable to
 // say so.
+pub mod admission;
 mod checkpoint_weight_facts_host;
 pub mod memory_route_registry;
 use gpu::*;

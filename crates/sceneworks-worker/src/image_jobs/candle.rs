@@ -1796,7 +1796,14 @@ async fn generate_candle_registry_stream_using(
     let mut receipt_priced_selection: Option<gen_core::MemoryStrategy> = None;
     // What the admission decided about the prefix KV cache, recorded with each image (epic 25899).
     let mut prefix_kv_cache_plan: Option<crate::execution_planner::PrefixKvCachePlan> = None;
+    // Whether the peak carried into the shared admission pipeline already embeds the structural
+    // pad (`HEADROOM_GB`) under `ReserveCharge::ExceptPadCarrying` (legacy manifest rows and
+    // `EstimateFloor`). Device-delta candidates (measured, anchor-derived, Krea curves) charge
+    // `shared_reserve_gb` against the budget instead.
+    let mut candle_peak_includes_reserve = true;
     if let Some(evaluation) = shared_memory {
+        candle_peak_includes_reserve =
+            evaluation.basis == crate::memory_strategy::CandidateBasis::EstimateFloor;
         prefix_kv_cache_plan = evaluation.prefix_kv_cache;
         if receipt_priced_route {
             receipt_priced_selection = Some(evaluation.context.selection.strategy);
@@ -1936,6 +1943,7 @@ async fn generate_candle_registry_stream_using(
         },
     ) = shared_krea_fit
     {
+        candle_peak_includes_reserve = false;
         memory_strategy_selection = Some(selection);
         adapted_peak_gb = Some(peak_gb);
         tracing::info!(
@@ -2033,6 +2041,7 @@ async fn generate_candle_registry_stream_using(
                                 ..
                             },
                         ) => {
+                            candle_peak_includes_reserve = false;
                             memory_strategy_selection = Some(selection);
                             generation_memory = Some(memory);
                             // Reclaim accounting records allocations, not the admission threshold.
@@ -2383,6 +2392,33 @@ async fn generate_candle_registry_stream_using(
         // Ask the provider (candle FLUX) to load→use→drop each component in phase order (sc-10821).
         spec = spec.with_offload_policy(gen_core::OffloadPolicy::Sequential);
     }
+    // SW-7052 (APP-4): price and admit the resolved Candle image plan through the shared
+    // `AdmissionPipeline` (`Plan` phase) before loading weights, then recheck against worker-local
+    // cache/budget state (`Run` phase) inside the cache closure immediately before execution.
+    let exact_replay_pin =
+        crate::admission::image::exact_replay_pin_from_advanced(&request.advanced);
+    let plan_cache_state = if reclaimable_gb > 0.0 {
+        gen_core::MemoryCacheState::Warm
+    } else {
+        gen_core::MemoryCacheState::Cold
+    };
+    let candle_plan_admitted = crate::admission::image::admit_candle_image_plan(
+        &crate::admission::image::CandleImageAdmissionParams {
+            engine_id,
+            tier,
+            use_sequential,
+            generation_memory,
+            context: memory_strategy_context.as_ref(),
+            predicted_peak_gb: adapted_peak_gb.or(incurred_peak),
+            peak_includes_reserve: candle_peak_includes_reserve,
+            raw_budget,
+            credited_budget: budget,
+            reclaimable_gb,
+            reserve_gb: shared_reserve_gb,
+            cache_state: plan_cache_state,
+            exact_replay: exact_replay_pin.as_ref(),
+        },
+    )?;
     // Surface the decision before model execution, while the reason for a slow render is still clear,
     // then keep the same compact note on subsequent progress updates. The structured event is the
     // statistics trace; the tracing event remains useful in the worker log. Neither changes admission
@@ -2775,6 +2811,26 @@ async fn generate_candle_registry_stream_using(
                     crate::execution_planner::ServedAsIsReason::RouteHasNoRequestScopedMemory,
                 );
             }
+            // SW-7052 (APP-4): recheck the Plan-admitted plan against worker-local cache/budget
+            // state (`Run` phase) and hand precisely the admitted plan to execution.
+            let run_admitted_plan = crate::admission::image::admit_candle_image_run(
+                &candle_plan_admitted,
+                &crate::admission::image::CandleImageAdmissionParams {
+                    engine_id,
+                    tier,
+                    use_sequential,
+                    generation_memory,
+                    context: memory_strategy_context.as_ref(),
+                    predicted_peak_gb: adapted_peak_gb.or(incurred_peak),
+                    peak_includes_reserve: candle_peak_includes_reserve,
+                    raw_budget,
+                    credited_budget: budget,
+                    reclaimable_gb,
+                    reserve_gb: shared_reserve_gb,
+                    cache_state,
+                    exact_replay: exact_replay_pin.as_ref(),
+                },
+            )?;
             let scorer = match (&face_stack_dir, &likeness_source) {
                 (Some(dir), Some((source, _))) => {
                     crate::face_likeness::build_face_likeness_scorer(dir, source)?
@@ -2853,6 +2909,10 @@ async fn generate_candle_registry_stream_using(
                             ),
                         )
                         .unwrap_or_default();
+                        sceneworks_core::admission::stamp_memory_decision(
+                            &mut facts,
+                            &run_admitted_plan,
+                        );
                         if let Some(report) = execution_report.take() {
                             report.insert_image_facts(&mut facts)?;
                         }
@@ -3044,6 +3104,10 @@ async fn generate_candle_registry_stream_using(
                         ),
                     )
                     .unwrap_or_default();
+                    sceneworks_core::admission::stamp_memory_decision(
+                        &mut facts,
+                        &run_admitted_plan,
+                    );
                     if let Some(report) = execution_report.take() {
                         report.insert_image_facts(&mut facts)?;
                     }
