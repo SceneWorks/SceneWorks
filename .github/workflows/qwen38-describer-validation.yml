@@ -6,7 +6,7 @@ name: Qwen3.8 27B describer CUDA validation
 # memory. Fails if any field other than pose or camera is empty, or if the reply was cut off. `image_side: 1536` draws the same scene at 1536x1536 to
 # measure the peak of a large image; `default` keeps the 512x384 scene.
 #
-# `backend: mlx` runs qwen38-describer-mlx-validation.yml (nax-macos or nax-macos-2, per `mac_runner`)
+# `backend: mlx` runs qwen38-describer-mlx-validation.yml (on label `cv-validation`, nax-macos-2)
 # as a reusable workflow instead of the CUDA job. It is routed through this file because GitHub only
 # dispatches workflows present on the default branch, and this one is.
 #
@@ -90,7 +90,7 @@ on:
         options: [record, "on", no_fit]
         default: record
       backend:
-        description: cuda (Windows real-weights runner) or mlx (Mac runner named by mac_runner)
+        description: cuda (Windows real-weights runner) or mlx (Mac carrying label cv-validation)
         required: true
         type: choice
         options: [cuda, mlx]
@@ -101,11 +101,11 @@ on:
         type: string
         default: ""
       mac_runner:
-        description: Mac for backend=mlx (ignored for cuda). nax-macos-2 is the default; nax-macos is Michael's dev Mac, only on a loan he approved
+        description: Mac for backend=mlx (ignored for cuda). cv-validation (default; the label only nax-macos-2 carries) or the legacy nax-macos-2, which means the same. Michael's dev Mac is not selectable
         required: true
         type: choice
-        options: [nax-macos, nax-macos-2]
-        default: nax-macos-2
+        options: [cv-validation, nax-macos-2]
+        default: cv-validation
       tier:
         description: Candle tier to describe with (q4/q8 pre-quantised, bf16 full precision)
         required: true
