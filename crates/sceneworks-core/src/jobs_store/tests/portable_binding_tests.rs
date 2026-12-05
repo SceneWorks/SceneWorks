@@ -1298,8 +1298,9 @@ fn a_measure_only_describe_job_is_model_free_and_a_condense_only_one_is_not() {
         );
     }
     let queued = store.unbound_queued_model_jobs(8).unwrap();
+    // Recover sources in queue order, so the newest priority describe job goes first.
     assert_eq!(
         queued.iter().map(|job| &job.id).collect::<Vec<_>>(),
-        vec![&condense.id, &numeric.id]
+        vec![&numeric.id, &condense.id]
     );
 }

@@ -3282,19 +3282,25 @@ fn automatic_queue_priority_puts_image_editor_and_language_model_jobs_first() {
         .unwrap();
     let mut last_rank = promoted[0].extra["queueRank"].as_i64().unwrap();
 
-    for job_type in [
-        JobType::PromptRefine,
-        JobType::ImageVqa,
-        JobType::ImageInterleave,
-        JobType::VectorGenerate,
-        JobType::TrainingCaption,
-        JobType::DatasetBatchDescribe,
-        JobType::CatalogAnalysis,
+    for (job_type, payload) in [
+        (JobType::PromptRefine, json!({})),
+        (JobType::ImageVqa, json!({})),
+        (JobType::ImageInterleave, json!({})),
+        (JobType::VectorGenerate, json!({})),
+        (
+            JobType::TrainingCaption,
+            json!({"captioner": "joy_caption"}),
+        ),
+        (JobType::DatasetBatchDescribe, json!({"condenseOnly": true})),
+        (
+            JobType::CatalogAnalysis,
+            json!({"structuredAnalysisEnabled": true, "visionAnalysisEnabled": true}),
+        ),
     ] {
         let job = store
             .create_job(CreateJob {
                 job_type,
-                ..image_job(Map::new())
+                ..image_job(object(payload))
             })
             .unwrap();
         let rank = job.extra["queueRank"].as_i64().unwrap();
@@ -3306,13 +3312,27 @@ fn automatic_queue_priority_puts_image_editor_and_language_model_jobs_first() {
         last_rank = rank;
     }
 
-    let trigger_only = store
-        .create_job(CreateJob {
-            job_type: JobType::TrainingCaption,
-            ..image_job(object(json!({"mode": "triggerOnly"})))
-        })
-        .unwrap();
-    assert_eq!(trigger_only.extra["queueRank"], json!(0));
+    for (job_type, payload) in [
+        (JobType::TrainingCaption, json!({"mode": "triggerOnly"})),
+        (JobType::DatasetBatchDescribe, json!({"measureOnly": true})),
+        (
+            JobType::CatalogAnalysis,
+            json!({"structuredAnalysisEnabled": true, "visionAnalysisEnabled": false, "semanticEmbeddingsEnabled": true}),
+        ),
+    ] {
+        let job = store
+            .create_job(CreateJob {
+                job_type,
+                ..image_job(object(payload))
+            })
+            .unwrap();
+        assert_eq!(
+            job.extra["queueRank"],
+            json!(0),
+            "{}",
+            job.job_type.as_str()
+        );
+    }
     let editor = store
         .create_job_with_portable_binding_once(
             image_job(object(json!({ "model": "sdxl" }))),

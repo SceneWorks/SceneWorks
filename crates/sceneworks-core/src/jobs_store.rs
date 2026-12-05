@@ -8004,12 +8004,15 @@ fn is_language_model_job(job: &CreateJob) -> bool {
         JobType::PromptRefine
         | JobType::ImageVqa
         | JobType::ImageInterleave
-        | JobType::VectorGenerate
-        | JobType::DatasetBatchDescribe
-        | JobType::CatalogAnalysis => true,
-        // Trigger-only captioning writes existing trigger words without running a model.
-        JobType::TrainingCaption => {
-            job.payload.get("mode").and_then(Value::as_str) != Some("triggerOnly")
+        | JobType::VectorGenerate => true,
+        JobType::DatasetBatchDescribe | JobType::TrainingCaption => {
+            !crate::model_artifacts::portable_binding::model_free_job(&job.job_type, &job.payload)
+        }
+        JobType::CatalogAnalysis => {
+            job.payload
+                .get("visionAnalysisEnabled")
+                .and_then(Value::as_bool)
+                == Some(true)
         }
         _ => false,
     }
