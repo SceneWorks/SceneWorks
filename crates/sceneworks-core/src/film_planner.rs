@@ -762,6 +762,87 @@ pub struct PlannerDraft {
     pub shots: Vec<DraftShot>,
 }
 
+/// The decode schema of a planner reply (SW-7403): [`PlannerDraft`]'s fields in the order
+/// [`PLAN_JSON_CONTRACT`] shows them (a field the contract does not show sits where the struct
+/// declares it). A field is required exactly when serde requires it, and every object is closed,
+/// because the draft types deny unknown fields. `minLength: 1` marks the strings the plan check
+/// refuses when blank, a plan needs at least one shot, and `mode` is one of
+/// [`SHOT_CONDITIONING_MODES`]. Envelope-specific values (durations, resolutions, roles, LoRA ids)
+/// stay plain strings and numbers: the plan check reports them by name.
+pub fn planner_reply_schema() -> Value {
+    fn closed(properties: &[(&str, Value)], required: &[&str]) -> Value {
+        serde_json::json!({
+            "type": "object",
+            "properties": properties
+                .iter()
+                .map(|(key, schema)| ((*key).to_owned(), schema.clone()))
+                .collect::<Map<String, Value>>(),
+            "required": required,
+            "additionalProperties": false,
+        })
+    }
+    let text = || serde_json::json!({"type": "string"});
+    let filled = || serde_json::json!({"type": "string", "minLength": 1});
+    let texts = || serde_json::json!({"type": "array", "items": {"type": "string"}});
+    let conditioning = closed(
+        &[
+            (
+                "mode",
+                serde_json::json!({"type": "string", "enum": SHOT_CONDITIONING_MODES}),
+            ),
+            ("firstFrameRole", text()),
+            ("lastFrameRole", text()),
+            ("referenceRoles", texts()),
+            ("chainFromShotId", text()),
+        ],
+        &["mode"],
+    );
+    let shot = closed(
+        &[
+            ("id", filled()),
+            ("beatId", filled()),
+            ("beat", filled()),
+            ("framing", filled()),
+            ("prompt", filled()),
+            ("negativePrompt", text()),
+            (
+                "targetDurationSeconds",
+                serde_json::json!({"type": "number"}),
+            ),
+            ("resolution", text()),
+            ("startState", filled()),
+            ("endState", filled()),
+            ("audio", filled()),
+            ("dialogue", text()),
+            ("conditioning", conditioning),
+            ("seed", serde_json::json!({"type": "integer"})),
+            ("continuityRoles", texts()),
+        ],
+        &[
+            "id",
+            "beatId",
+            "beat",
+            "framing",
+            "prompt",
+            "targetDurationSeconds",
+            "startState",
+            "endState",
+            "audio",
+            "conditioning",
+        ],
+    );
+    closed(
+        &[
+            ("loras", texts()),
+            (
+                "shots",
+                serde_json::json!({"type": "array", "items": shot, "minItems": 1}),
+            ),
+        ],
+        &["shots"],
+    )
+}
+
 /// Isolate the outermost `{ … }` span of a model reply, normalise the shapes a local planner
 /// reliably gets slightly wrong, and parse the result strictly.
 ///
@@ -4690,5 +4771,95 @@ mod tests {
             .turbo_loras
             .iter()
             .any(|offer| offer.model_id == "minimax_h3_ref"));
+    }
+
+    /// SW-7403: the planner's decode schema names exactly the draft types' fields, at every level,
+    /// and requires exactly the fields serde requires.
+    #[test]
+    fn planner_reply_schema_matches_the_draft_types() {
+        fn names(schema: &Value) -> BTreeSet<String> {
+            schema["properties"]
+                .as_object()
+                .expect("an object schema")
+                .keys()
+                .cloned()
+                .collect()
+        }
+        fn required(schema: &Value) -> BTreeSet<String> {
+            schema["required"]
+                .as_array()
+                .expect("a required list")
+                .iter()
+                .map(|name| name.as_str().expect("a field name").to_owned())
+                .collect()
+        }
+        /// The fields a type cannot decode without, found by removing each from a full value.
+        fn serde_required<T: serde::de::DeserializeOwned>(full: &Value) -> BTreeSet<String> {
+            full.as_object()
+                .expect("an object")
+                .keys()
+                .filter(|key| {
+                    let mut value = full.clone();
+                    value.as_object_mut().expect("an object").remove(*key);
+                    serde_json::from_value::<T>(value).is_err()
+                })
+                .cloned()
+                .collect()
+        }
+        fn keys(value: &Value) -> BTreeSet<String> {
+            value
+                .as_object()
+                .expect("an object")
+                .keys()
+                .cloned()
+                .collect()
+        }
+        let conditioning = ShotConditioning {
+            mode: "first_last_frame".to_owned(),
+            first_frame_role: Some("a".to_owned()),
+            last_frame_role: Some("b".to_owned()),
+            reference_roles: vec!["c".to_owned()],
+            chain_from_shot_id: Some("SH000".to_owned()),
+        };
+        let shot = DraftShot {
+            id: "SH010".to_owned(),
+            beat_id: "arrival".to_owned(),
+            beat: "b".to_owned(),
+            framing: "f".to_owned(),
+            prompt: "p".to_owned(),
+            negative_prompt: Some("n".to_owned()),
+            target_duration_seconds: 6.0,
+            resolution: Some("576x320".to_owned()),
+            start_state: "s".to_owned(),
+            end_state: "e".to_owned(),
+            dialogue: Some("d".to_owned()),
+            audio: "a".to_owned(),
+            conditioning,
+            seed: Some(7),
+            continuity_roles: vec!["courier".to_owned()],
+        };
+        let draft = PlannerDraft {
+            loras: vec!["turbo".to_owned()],
+            shots: vec![shot],
+        };
+        let full = serde_json::to_value(&draft).expect("the draft serializes");
+        let full_shot = &full["shots"][0];
+        let full_conditioning = &full_shot["conditioning"];
+
+        let schema = planner_reply_schema();
+        let shot_schema = &schema["properties"]["shots"]["items"];
+        let conditioning_schema = &shot_schema["properties"]["conditioning"];
+        assert_eq!(names(&schema), keys(&full));
+        assert_eq!(names(shot_schema), keys(full_shot));
+        assert_eq!(names(conditioning_schema), keys(full_conditioning));
+        assert_eq!(required(&schema), serde_required::<PlannerDraft>(&full));
+        assert_eq!(
+            required(shot_schema),
+            serde_required::<DraftShot>(full_shot)
+        );
+        assert_eq!(
+            required(conditioning_schema),
+            serde_required::<ShotConditioning>(full_conditioning)
+        );
     }
 }

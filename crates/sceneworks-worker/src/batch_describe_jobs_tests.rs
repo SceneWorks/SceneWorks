@@ -884,10 +884,12 @@ fn the_describe_and_condense_requests_send_auto_checked_linearly() {
             describe.thinking,
             gen_core::core_llm::ThinkingMode::Disabled
         );
-        assert_eq!(
-            describe.constraint,
-            Some(gen_core::core_llm::Constraint::Json)
-        );
+        match &describe.constraint {
+            Some(gen_core::core_llm::Constraint::JsonSchema(schema)) => {
+                assert_eq!(schema.source(), &describer_reply_schema(), "{model:?}")
+            }
+            other => panic!("{model:?} describes under {other:?}"),
+        }
         assert_eq!(describe.max_new_tokens, DESCRIBE_MAX_NEW_TOKENS);
         let condense = condense_request(
             model.speculative(),
@@ -903,9 +905,7 @@ fn the_describe_and_condense_requests_send_auto_checked_linearly() {
 
 #[test]
 fn fast_batches_skip_reasoning_and_visual_review_but_keep_content_checks() {
-    use gen_core::core_llm::{
-        Constraint, ImageRef, KvCompressionPolicy, TextLlmOutput, ThinkingMode,
-    };
+    use gen_core::core_llm::{ImageRef, KvCompressionPolicy, TextLlmOutput, ThinkingMode};
     use sceneworks_core::options::prompt_content::PromptExclusion;
 
     for (mode, expected_calls) in [
@@ -938,7 +938,9 @@ fn fast_batches_skip_reasoning_and_visual_review_but_keep_content_checks() {
             );
             assert_eq!(
                 request.constraint,
-                (mode == DescribeReviewMode::Fast).then_some(Constraint::Json)
+                (mode == DescribeReviewMode::Fast).then(|| {
+                    crate::prompt_refine_jobs::reply_schema_constraint(&describer_reply_schema())
+                })
             );
             assert_eq!(
                 request.max_new_tokens,
@@ -5138,5 +5140,106 @@ async fn chunked_batch_describe_caps_high_resolution_images_before_retaining_chu
     for item in items {
         assert_eq!(item["width"], 2048);
         assert_eq!(item["height"], 1024);
+    }
+}
+
+/// SW-7403: the describer's decode schema names exactly the fields the parser reads, in the
+/// contract's order (pose last), and each pose entry names exactly `label` and the pose slots.
+#[test]
+fn describer_reply_schema_names_exactly_the_parsed_fields() {
+    let schema = describer_reply_schema();
+    let names = |schema: &Value| -> Vec<String> {
+        schema["properties"]
+            .as_object()
+            .expect("an object schema")
+            .keys()
+            .cloned()
+            .collect()
+    };
+    let fields = names(&schema);
+    let mut sorted_fields = fields.clone();
+    sorted_fields.sort();
+    let mut parsed: Vec<String> = DESCRIBE_FIELDS
+        .iter()
+        .map(|&name| name.to_owned())
+        .collect();
+    parsed.sort();
+    assert_eq!(sorted_fields, parsed);
+    assert_eq!(
+        fields,
+        [
+            "description",
+            "style",
+            "camera",
+            "composition",
+            "lighting",
+            "environment",
+            "pose"
+        ],
+        "the [OUTPUT] contract's order"
+    );
+    let entry = names(&schema["properties"]["pose"]["items"]);
+    let slots: Vec<String> = std::iter::once("label")
+        .chain(POSE_SLOTS.iter().map(|(slot, _)| *slot))
+        .map(str::to_owned)
+        .collect();
+    assert_eq!(entry, slots);
+    // The parser treats every field and slot as optional and ignores unknown keys.
+    assert_eq!(schema["required"], json!([]));
+    assert_eq!(schema["properties"]["pose"]["items"]["required"], json!([]));
+    assert_eq!(schema["additionalProperties"], json!(false));
+    assert_eq!(
+        schema["properties"]["pose"]["items"]["additionalProperties"],
+        json!(false)
+    );
+}
+
+/// SW-7403: the describer schema compiles at the pinned inference revision, accepts the reply the
+/// contract asks for (indented, pose entries per person) and an excluded empty field, and refuses
+/// the key the plain JSON grammar let Qwen4 open with a `", "` token.
+#[test]
+fn describer_reply_schema_accepts_the_contract_reply_and_refuses_a_stray_key() {
+    let schema = gen_core::core_llm::JsonSchema::compile(&describer_reply_schema())
+        .expect("the describer schema compiles");
+    let reply = r#"{
+  "description": "A woman, woman_1, sits at a desk and smiles at a dog.",
+  "style": "",
+  "camera": "Medium shot at eye level, background softly blurred.",
+  "composition": "woman_1 frame-left, the dog frame-right.",
+  "lighting": "Soft window light from frame-left.",
+  "environment": "A small office with a wooden desk.",
+  "pose": [
+    {
+      "label": "woman_1",
+      "body_line": "upright, hips on the chair",
+      "stance": "seated; both feet on the floor",
+      "facing": "chest toward the camera",
+      "torso": "slight forward lean",
+      "head": "turned toward frame-right",
+      "left_arm": "forearm resting on the desk",
+      "right_arm": "hidden",
+      "left_leg": "knee bent ninety degrees",
+      "right_leg": "knee bent ninety degrees",
+      "depth": "desk in front of her waist",
+      "placement": "frame-left, behind the desk"
+    },
+    {
+      "label": "",
+      "stance": "dog lying on the floor"
+    }
+  ]
+}"#;
+    assert!(schema.accepts(reply));
+    let fields = parse_described_fields(reply).expect("the parser reads the reply");
+    assert!(fields.fields[1].starts_with("woman_1 — Body line: upright"));
+    assert!(schema.accepts(r#"{"description":"An empty room.","pose":[]}"#));
+    for stray in [
+        r#"{"description": "A room", "mood": "calm"}"#,
+        r#"{"description": "A room", "": ""}"#,
+        r#"{"description": "A room", ", \"style\": \"photo": ""}"#,
+        r#"{"description": "A room", "description": "again"}"#,
+        r#"{"pose": [{"label": "man_1", "hands": "on hips"}]}"#,
+    ] {
+        assert!(!schema.accepts(stray), "{stray}");
     }
 }

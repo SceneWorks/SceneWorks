@@ -301,6 +301,41 @@ pub(crate) fn reply_excerpt(text: &str, limit: usize) -> String {
     format!("{head}…")
 }
 
+/// The rewrite the reply carries; [`parse_rewrite`] refuses it blank.
+pub(crate) const REWRITTEN_PROMPT: &str = "rewritten_prompt";
+/// The suggested aspect ratio (T2I, or an I2I reply that does not follow an input image).
+pub(crate) const WH_RATIO: &str = "wh_ratio";
+/// The input image whose resolution an I2I output follows.
+pub(crate) const RATIO_FOLLOW: &str = "ratio_follow";
+/// Every reply field, in the order both templates write them.
+pub(crate) const REPLY_FIELDS: [&str; 3] = [REWRITTEN_PROMPT, WH_RATIO, RATIO_FOLLOW];
+
+/// The decode schema of a rewriter reply (SW-7403), read by [`parse_rewrite`]: a non-empty
+/// `rewritten_prompt`, then optional `wh_ratio` and `ratio_follow`, of which at most one is
+/// non-empty (two closed variants, each forcing the other ratio field to `""` when written).
+pub(crate) fn reply_schema() -> Value {
+    let variant = |chosen: &str| {
+        let properties: Map<String, Value> = REPLY_FIELDS
+            .iter()
+            .map(|&field| {
+                let schema = match field {
+                    REWRITTEN_PROMPT => serde_json::json!({"type": "string", "minLength": 1}),
+                    _ if field == chosen => serde_json::json!({"type": "string"}),
+                    _ => serde_json::json!({"type": "string", "const": ""}),
+                };
+                (field.to_owned(), schema)
+            })
+            .collect();
+        serde_json::json!({
+            "type": "object",
+            "properties": properties,
+            "required": [REWRITTEN_PROMPT],
+            "additionalProperties": false,
+        })
+    };
+    serde_json::json!({"anyOf": [variant(WH_RATIO), variant(RATIO_FOLLOW)]})
+}
+
 /// Parse a rewriter reply into a suggestion.
 ///
 /// `text` is the RAW model reply: both checkpoints emit a reasoning block before the object, so the
@@ -321,12 +356,12 @@ pub(crate) fn parse_rewrite(text: &str) -> Result<RewriteSuggestion, String> {
         .as_object()
         .ok_or_else(|| "the rewriter returned JSON that is not an object".to_owned())?;
 
-    let rewritten_prompt = string_field(object, "rewritten_prompt");
+    let rewritten_prompt = string_field(object, REWRITTEN_PROMPT);
     if rewritten_prompt.is_empty() {
         return Err("the rewriter returned an empty `rewritten_prompt`".to_owned());
     }
-    let wh_ratio = string_field(object, "wh_ratio");
-    let ratio_follow = string_field(object, "ratio_follow");
+    let wh_ratio = string_field(object, WH_RATIO);
+    let ratio_follow = string_field(object, RATIO_FOLLOW);
     if !wh_ratio.is_empty() && !ratio_follow.is_empty() {
         return Err(format!(
             "the rewriter set both `wh_ratio` ({wh_ratio}) and `ratio_follow` ({ratio_follow}); \

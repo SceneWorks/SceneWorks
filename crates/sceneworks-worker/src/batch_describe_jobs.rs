@@ -574,6 +574,39 @@ pub(crate) const POSE_SLOTS: [(&str, &str); 11] = [
 #[cfg(native_lane)]
 pub(crate) const POSE_SLOT_NOT_STATED: &str = "not stated";
 
+/// The decode schema of a Vision Captioner-class describer reply (the asset's `[OUTPUT]` contract,
+/// SW-7403), built from what [`parse_described_fields`] reads: the [`DESCRIBE_FIELDS`] in the
+/// contract's order (pose last), each optional because a missing field parses as empty, and `pose`
+/// as a list of entries holding an optional `label` and the optional [`POSE_SLOTS`]. Every object
+/// is closed: the parser ignores any other key, so the grammar never opens one. Strings carry no
+/// minimum length, because an excluded field is written as `""`.
+#[cfg(native_lane)]
+pub(crate) fn describer_reply_schema() -> Value {
+    let closed = |properties: JsonObject| {
+        serde_json::json!({
+            "type": "object",
+            "properties": properties,
+            "required": [],
+            "additionalProperties": false,
+        })
+    };
+    let text = || serde_json::json!({"type": "string"});
+    let entry: JsonObject = std::iter::once("label")
+        .chain(POSE_SLOTS.iter().map(|(slot, _)| *slot))
+        .map(|key| (key.to_owned(), text()))
+        .collect();
+    let fields: JsonObject = DESCRIBE_FIELDS
+        .iter()
+        .filter(|&&name| name != "pose")
+        .map(|&name| (name.to_owned(), text()))
+        .chain(std::iter::once((
+            "pose".to_owned(),
+            serde_json::json!({"type": "array", "items": closed(entry)}),
+        )))
+        .collect();
+    closed(fields)
+}
+
 /// Parse a describer reply into the fields: the outermost JSON object (reasoning blocks and code
 /// fences stripped). A missing or `null` field is an empty string; `pose` may also be a list of
 /// per-person slot objects (see [`flatten_pose`]); a field of any other non-string type, a reply
@@ -1312,7 +1345,7 @@ impl VisionCaptionerDescriber {
     }
 }
 
-/// One image describe request: the system and user prompts with the image, the JSON constraint,
+/// One image describe request: the system and user prompts with the image, the reply schema,
 /// reasoning only in thorough mode, and the describer's speculative option (`product`; `auto` on
 /// the tiered describers and Loop), checked linearly (SW-7204). The engine selects an admitted
 /// proposer and can demote it to plain decoding.
@@ -1337,8 +1370,14 @@ pub(crate) fn describe_request(
     } else {
         ThinkingMode::Disabled
     };
-    let constraint =
-        crate::prompt_refine_jobs::json_decode_constraint(true, supports_thinking, thinking);
+    // SW-7403: the describer's reply schema, the same for every Vision Captioner-class model.
+    let constraint = crate::prompt_refine_jobs::json_decode_constraint(
+        Some(crate::prompt_refine_jobs::reply_schema_constraint(
+            &describer_reply_schema(),
+        )),
+        supports_thinking,
+        thinking,
+    );
     let (speculative, speculative_verify) = crate::block_draft::request_speculation(product);
     TextLlmRequest {
         progress: Some(crate::load_progress::text_observer()),
