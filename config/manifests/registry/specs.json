@@ -69198,7 +69198,7 @@
         },
         "provider": "huggingface",
         "repo": "SceneWorks/qwen4-35b-a3b-heretic-mlx",
-        "revision": "0000000000000000000000000000000000000000",
+        "revision": "ab4cede2ea28e899e0f369c916dbda8ebebee290",
         "variant": "q4"
       },
       {
@@ -69217,7 +69217,7 @@
         },
         "provider": "huggingface",
         "repo": "SceneWorks/qwen4-35b-a3b-heretic-mlx",
-        "revision": "0000000000000000000000000000000000000000",
+        "revision": "ab4cede2ea28e899e0f369c916dbda8ebebee290",
         "variant": "q8"
       },
       {
@@ -69235,7 +69235,7 @@
         },
         "provider": "huggingface",
         "repo": "SceneWorks/qwen4-35b-a3b-heretic-mlx",
-        "revision": "0000000000000000000000000000000000000000",
+        "revision": "ab4cede2ea28e899e0f369c916dbda8ebebee290",
         "variant": "bf16"
       }
     ],
@@ -69269,7 +69269,8 @@
       "defaults": {},
       "downloads": [
         {
-          "estimatedSizeBytes": 33713980920,
+          "default": true,
+          "estimatedSizeBytes": 33727793398,
           "files": [
             "q4/config.json",
             "q4/generation_config.json",
@@ -69281,20 +69282,19 @@
             "q4/ngram-table-*.safetensors"
           ],
           "footprint": {
-            "diskSizeBytes": 33713980920
+            "diskSizeBytes": 33727793398
           },
           "license": "Apache-2.0",
-          "pendingArtifact": true,
           "platforms": [
             "macos"
           ],
           "provider": "huggingface",
           "repo": "SceneWorks/qwen4-35b-a3b-heretic-mlx",
-          "revision": "0000000000000000000000000000000000000000",
+          "revision": "ab4cede2ea28e899e0f369c916dbda8ebebee290",
           "variant": "q4"
         },
         {
-          "estimatedSizeBytes": 61184935416,
+          "estimatedSizeBytes": 61198748155,
           "files": [
             "q8/config.json",
             "q8/generation_config.json",
@@ -69306,20 +69306,19 @@
             "q8/ngram-table-*.safetensors"
           ],
           "footprint": {
-            "diskSizeBytes": 61184935416
+            "diskSizeBytes": 61198748155
           },
           "license": "Apache-2.0",
-          "pendingArtifact": true,
           "platforms": [
             "macos"
           ],
           "provider": "huggingface",
           "repo": "SceneWorks/qwen4-35b-a3b-heretic-mlx",
-          "revision": "0000000000000000000000000000000000000000",
+          "revision": "ab4cede2ea28e899e0f369c916dbda8ebebee290",
           "variant": "q8"
         },
         {
-          "estimatedSizeBytes": 113646523896,
+          "estimatedSizeBytes": 113660189412,
           "files": [
             "bf16/config.json",
             "bf16/generation_config.json",
@@ -69330,20 +69329,20 @@
             "bf16/model-*.safetensors"
           ],
           "footprint": {
-            "diskSizeBytes": 113646523896
+            "diskSizeBytes": 113660189412
           },
           "license": "Apache-2.0",
-          "pendingArtifact": true,
           "platforms": [
             "macos"
           ],
           "provider": "huggingface",
           "repo": "SceneWorks/qwen4-35b-a3b-heretic-mlx",
-          "revision": "0000000000000000000000000000000000000000",
+          "revision": "ab4cede2ea28e899e0f369c916dbda8ebebee290",
           "variant": "bf16"
         },
         {
-          "estimatedSizeBytes": 33713980920,
+          "default": true,
+          "estimatedSizeBytes": 33727643961,
           "files": [
             "q4/config.json",
             "q4/generation_config.json",
@@ -69355,21 +69354,20 @@
             "q4/ngram-table-*.safetensors"
           ],
           "footprint": {
-            "diskSizeBytes": 33713980920
+            "diskSizeBytes": 33727643961
           },
           "license": "Apache-2.0",
-          "pendingArtifact": true,
           "platforms": [
             "windows",
             "linux"
           ],
           "provider": "huggingface",
           "repo": "SceneWorks/qwen4-35b-a3b-heretic-candle",
-          "revision": "0000000000000000000000000000000000000000",
+          "revision": "9a1d3dffbce02341d25fde2cd36f4ce930945864",
           "variant": "q4"
         },
         {
-          "estimatedSizeBytes": 61184935416,
+          "estimatedSizeBytes": 61198598575,
           "files": [
             "q8/config.json",
             "q8/generation_config.json",
@@ -69381,21 +69379,20 @@
             "q8/ngram-table-*.safetensors"
           ],
           "footprint": {
-            "diskSizeBytes": 61184935416
+            "diskSizeBytes": 61198598575
           },
           "license": "Apache-2.0",
-          "pendingArtifact": true,
           "platforms": [
             "windows",
             "linux"
           ],
           "provider": "huggingface",
           "repo": "SceneWorks/qwen4-35b-a3b-heretic-candle",
-          "revision": "0000000000000000000000000000000000000000",
+          "revision": "9a1d3dffbce02341d25fde2cd36f4ce930945864",
           "variant": "q8"
         },
         {
-          "estimatedSizeBytes": 113646523896,
+          "estimatedSizeBytes": 113660189412,
           "files": [
             "bf16/config.json",
             "bf16/generation_config.json",
@@ -69406,17 +69403,16 @@
             "bf16/model-*.safetensors"
           ],
           "footprint": {
-            "diskSizeBytes": 113646523896
+            "diskSizeBytes": 113660189412
           },
           "license": "Apache-2.0",
-          "pendingArtifact": true,
           "platforms": [
             "windows",
             "linux"
           ],
           "provider": "huggingface",
           "repo": "SceneWorks/qwen4-35b-a3b-heretic-candle",
-          "revision": "0000000000000000000000000000000000000000",
+          "revision": "9a1d3dffbce02341d25fde2cd36f4ce930945864",
           "variant": "bf16"
         },
         {
