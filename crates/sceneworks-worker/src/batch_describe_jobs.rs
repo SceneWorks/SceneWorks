@@ -607,6 +607,13 @@ pub(crate) fn describer_reply_schema() -> Value {
     closed(fields)
 }
 
+/// [`describer_reply_schema`] as the decode constraint every describe request and its content edit
+/// send (SW-7403).
+#[cfg(native_lane)]
+pub(crate) fn describer_reply_constraint() -> gen_core::core_llm::Constraint {
+    crate::prompt_refine_jobs::reply_schema_constraint(&describer_reply_schema())
+}
+
 /// Parse a describer reply into the fields: the outermost JSON object (reasoning blocks and code
 /// fences stripped). A missing or `null` field is an empty string; `pose` may also be a list of
 /// per-person slot objects (see [`flatten_pose`]); a field of any other non-string type, a reply
@@ -1372,9 +1379,7 @@ pub(crate) fn describe_request(
     };
     // SW-7403: the describer's reply schema, the same for every Vision Captioner-class model.
     let constraint = crate::prompt_refine_jobs::json_decode_constraint(
-        Some(crate::prompt_refine_jobs::reply_schema_constraint(
-            &describer_reply_schema(),
-        )),
+        Some(describer_reply_constraint()),
         supports_thinking,
         thinking,
     );
@@ -1536,11 +1541,13 @@ pub(crate) fn run_vision_describe_on_model(
         tally,
         block_draft,
     };
+    let reply = describer_reply_constraint();
     let checked = crate::prompt_content_guard::generate_checked(
         request,
         exclusions,
         job_id,
         review_pose,
+        Some(&reply),
         |request| run_vision_text_generation(model, request, &telemetry, &mut cache_bound),
     );
     map_checked_generation_result(name, checked, |output| output.text)
@@ -1605,6 +1612,7 @@ pub(crate) fn run_vision_describe_batch_on_model(
     if batch_generation_canceled(requests, &batch_outputs) {
         return Err(WorkerError::Canceled(CANCEL_MESSAGE.to_owned()));
     }
+    let reply = describer_reply_constraint();
     let mut results = Vec::with_capacity(requests.len());
     for (request, generation) in requests.iter_mut().zip(batch_outputs) {
         record_vision_generation_telemetry(model, request, &generation, &telemetry);
@@ -1614,6 +1622,7 @@ pub(crate) fn run_vision_describe_batch_on_model(
             exclusions,
             job_id,
             review_pose,
+            Some(&reply),
             None,
             Some(initial),
             |request| run_vision_text_generation(model, request, &telemetry, &mut cache_bound),
@@ -1659,6 +1668,7 @@ pub(crate) fn run_vision_condense_on_model(
         exclusions,
         job_id,
         false,
+        None,
         Some(source),
         |request| run_vision_text_generation(model, request, &telemetry, &mut cache_bound),
     );
@@ -1717,6 +1727,7 @@ pub(crate) fn run_vision_condense_batch_on_model(
             &item.exclusions,
             job_id,
             false,
+            None,
             Some(&item.source),
             Some(initial),
             |request| run_vision_text_generation(model, request, &telemetry, &mut cache_bound),

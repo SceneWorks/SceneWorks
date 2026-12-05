@@ -1334,6 +1334,7 @@ pub(crate) async fn run_prompt_refine_job(
                     &prompt_exclusions,
                     &job_id,
                     task == RefineTask::ImageDescribe && image_reference_count == 1,
+                    reply_constraint.as_ref(),
                     pose_source.as_deref(),
                     expansion_contract
                         .as_ref()
@@ -1604,11 +1605,13 @@ struct ExpansionContract<'a> {
 /// Recover an expansion's budget against its original request BEFORE the shared editor can
 /// replace the messages or finish reason. Ordinary refinements use the same checked path.
 #[cfg(any(test, native_lane))]
+#[allow(clippy::too_many_arguments)]
 fn generate_refine_checked(
     request: &mut gen_core::core_llm::TextLlmRequest,
     exclusions: &[sceneworks_core::options::prompt_content::PromptExclusion],
     job_id: &str,
     review_pose: bool,
+    reply: Option<&gen_core::core_llm::Constraint>,
     source: Option<&str>,
     mut expansion: Option<ExpansionContract<'_>>,
     mut generate: impl FnMut(
@@ -1627,6 +1630,7 @@ fn generate_refine_checked(
         exclusions,
         job_id,
         review_pose,
+        reply,
         source,
         |request| {
             let mut output = generate(request)?;

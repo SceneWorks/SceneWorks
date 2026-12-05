@@ -29,6 +29,7 @@ fn explicit_custom_observation_instructions_keep_their_detail_level() {
         &prompt.exclusions,
         "fixture",
         prompt.use_default_observation,
+        None,
         |_| {
             calls += 1;
             Ok(gen_core::core_llm::TextLlmOutput {
@@ -956,6 +957,7 @@ fn fast_batches_skip_reasoning_and_visual_review_but_keep_content_checks() {
                 &[],
                 "fixture",
                 prompt.reviews_pose(),
+                Some(&describer_reply_constraint()),
                 |_| {
                     calls += 1;
                     Ok(TextLlmOutput {
@@ -986,6 +988,7 @@ fn fast_batches_skip_reasoning_and_visual_review_but_keep_content_checks() {
         &[PromptExclusion::Style],
         "fixture",
         false,
+        Some(&describer_reply_constraint()),
         |request| {
             assert_eq!(request.thinking, ThinkingMode::Disabled);
             calls += 1;
@@ -5242,4 +5245,68 @@ fn describer_reply_schema_accepts_the_contract_reply_and_refuses_a_stray_key() {
     ] {
         assert!(!schema.accepts(stray), "{stray}");
     }
+}
+
+/// SW-7403: a Thorough describe decodes with reasoning and so without the reply schema; its
+/// text-only content edit of the JSON draft takes the describer schema back, never plain JSON.
+#[test]
+fn thorough_content_edit_carries_the_describer_reply_schema() {
+    use gen_core::core_llm::{
+        Constraint, ImageRef, KvCompressionPolicy, TextLlmOutput, ThinkingMode,
+    };
+    use sceneworks_core::options::prompt_content::PromptExclusion;
+
+    let mut request = describe_request(
+        None,
+        "system".to_owned(),
+        "user".to_owned(),
+        ImageRef::new(1, 1, vec![0; 3]).unwrap(),
+        true,
+        DescribeReviewMode::Thorough,
+        CancelFlag::new(),
+        KvCompressionPolicy::default(),
+    );
+    assert_eq!(request.thinking, ThinkingMode::Enabled);
+    assert_eq!(request.constraint, None);
+    let mut seen = Vec::new();
+    crate::prompt_content_guard::generate_checked(
+        &mut request,
+        &[PromptExclusion::Style],
+        "fixture",
+        false,
+        Some(&describer_reply_constraint()),
+        |request| {
+            seen.push((request.thinking, request.constraint.clone()));
+            Ok(TextLlmOutput {
+                text: if seen.len() == 1 {
+                    r#"{"description":"A room.","style":"oil painting","pose":[]}"#
+                } else {
+                    r#"{"description":"A room.","style":"","pose":[]}"#
+                }
+                .to_owned(),
+                ..Default::default()
+            })
+        },
+    )
+    .unwrap();
+    assert_eq!(seen.len(), 2, "one reasoning describe, one content edit");
+    assert_eq!(seen[0], (ThinkingMode::Enabled, None));
+    let (thinking, constraint) = &seen[1];
+    assert_eq!(*thinking, ThinkingMode::Disabled);
+    let Some(Constraint::JsonSchema(schema)) = constraint else {
+        panic!("the content edit decodes under {constraint:?}");
+    };
+    // The guard keeps the fields the draft wrote, each with the describer schema's own shape.
+    let full = describer_reply_schema();
+    let properties = schema.source()["properties"]
+        .as_object()
+        .expect("an object schema");
+    assert_eq!(
+        properties.keys().map(String::as_str).collect::<Vec<_>>(),
+        ["description", "style", "pose"]
+    );
+    for (name, field) in properties {
+        assert_eq!(field, &full["properties"][name], "{name}");
+    }
+    assert_eq!(schema.source()["additionalProperties"], json!(false));
 }

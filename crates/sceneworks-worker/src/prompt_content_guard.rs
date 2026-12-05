@@ -977,14 +977,25 @@ const SOURCE_POSE_EDIT: &str = "The source places an arm behind excluded equipme
 /// Image precision and selected exclusions get one text-only edit after any visual review. Moving the messages aside
 /// avoids both cloning image buffers and repeatedly drawing an excluded item back into the answer.
 /// At most one visual review, one content edit and two repairs (five generations total).
+/// `reply` is the constraint the reply decodes under when reasoning is off (the task's reply
+/// schema, SW-7403); the content edit of a JSON draft uses it when a thinking request dropped it.
 pub(crate) fn generate_checked(
     request: &mut TextLlmRequest,
     exclusions: &[PromptExclusion],
     job_id: &str,
     review_pose: bool,
+    reply: Option<&Constraint>,
     generate: impl FnMut(&TextLlmRequest) -> WorkerResult<TextLlmOutput>,
 ) -> WorkerResult<TextLlmOutput> {
-    generate_checked_with_source(request, exclusions, job_id, review_pose, None, generate)
+    generate_checked_with_source(
+        request,
+        exclusions,
+        job_id,
+        review_pose,
+        reply,
+        None,
+        generate,
+    )
 }
 
 /// Text rewrites/shortening may supply their original content separately from guides and
@@ -994,6 +1005,7 @@ pub(crate) fn generate_checked_with_source(
     exclusions: &[PromptExclusion],
     job_id: &str,
     review_pose: bool,
+    reply: Option<&Constraint>,
     source: Option<&str>,
     generate: impl FnMut(&TextLlmRequest) -> WorkerResult<TextLlmOutput>,
 ) -> WorkerResult<TextLlmOutput> {
@@ -1002,6 +1014,7 @@ pub(crate) fn generate_checked_with_source(
         exclusions,
         job_id,
         review_pose,
+        reply,
         source,
         None,
         generate,
@@ -1011,11 +1024,13 @@ pub(crate) fn generate_checked_with_source(
 /// Shared checked-generation loop that optionally consumes an already-computed `initial` output
 /// (e.g. from `TextLlm::generate_batch`) for attempt 0, running any required visual review,
 /// content edit, or repair passes through `generate`.
+#[allow(clippy::too_many_arguments)]
 pub(crate) fn generate_checked_with_initial(
     request: &mut TextLlmRequest,
     exclusions: &[PromptExclusion],
     job_id: &str,
     review_pose: bool,
+    reply: Option<&Constraint>,
     source: Option<&str>,
     mut initial: Option<WorkerResult<TextLlmOutput>>,
     mut generate: impl FnMut(&TextLlmRequest) -> WorkerResult<TextLlmOutput>,
@@ -1095,6 +1110,11 @@ pub(crate) fn generate_checked_with_initial(
                     "Preserve the text's existing prose, paragraph or tag structure. Do not introduce JSON, headings, labels or lists."
                 };
                 request.thinking = ThinkingMode::Disabled;
+                // SW-7403: a thinking request decoded without its reply constraint; the
+                // answer-only edit of a JSON draft takes it back.
+                if is_json && request.constraint.is_none() {
+                    request.constraint = reply.cloned();
+                }
                 if let (Some(Constraint::JsonSchema(schema)), Ok(value)) = (
                     &request.constraint,
                     serde_json::from_str::<serde_json::Value>(&draft),
@@ -1250,6 +1270,7 @@ mod tests {
                 &exclusions,
                 "fixture",
                 false,
+                None,
                 Some(original),
                 |r| {
                     calls += 1;
@@ -1437,7 +1458,7 @@ mod tests {
                 TextLlmRequest::new(vec![Message::user("Describe the visible scene.")], 512);
             let original = request.messages.clone();
             let mut calls = 0;
-            let output = generate_checked(&mut request, &[ALL[3]], "fixture", false, |_| {
+            let output = generate_checked(&mut request, &[ALL[3]], "fixture", false, None, |_| {
                 calls += 1;
                 assert!(calls <= 2, "valid literal action must not trigger repairs");
                 Ok(TextLlmOutput {
@@ -1511,23 +1532,24 @@ mod tests {
         for (review_pose, fixes_offset) in [(true, true), (true, false), (false, false)] {
             let mut request = image_request();
             let mut calls = 0;
-            let result = generate_checked(&mut request, &[ALL[3]], "fixture", review_pose, |r| {
-                calls += 1;
-                if calls == 4 && review_pose {
-                    let messages = format!("{:?}", r.messages);
-                    assert!(messages.contains("fine hand offset"));
-                    assert!(messages.contains(POSE_CONTENT_EDIT));
-                }
-                Ok(TextLlmOutput {
-                    text: if fixes_offset && calls == 4 {
-                        good
-                    } else {
-                        bad
+            let result =
+                generate_checked(&mut request, &[ALL[3]], "fixture", review_pose, None, |r| {
+                    calls += 1;
+                    if calls == 4 && review_pose {
+                        let messages = format!("{:?}", r.messages);
+                        assert!(messages.contains("fine hand offset"));
+                        assert!(messages.contains(POSE_CONTENT_EDIT));
                     }
-                    .to_owned(),
-                    ..Default::default()
-                })
-            });
+                    Ok(TextLlmOutput {
+                        text: if fixes_offset && calls == 4 {
+                            good
+                        } else {
+                            bad
+                        }
+                        .to_owned(),
+                        ..Default::default()
+                    })
+                });
             if review_pose && !fixes_offset {
                 assert!(result
                     .unwrap_err()
@@ -1603,7 +1625,7 @@ mod tests {
         let mixed = "One person's forearms are vertical. Another is resting on forearms.";
         let mut request = image_request();
         let mut calls = 0;
-        let output = generate_checked(&mut request, &[], "fixture", true, |r| {
+        let output = generate_checked(&mut request, &[], "fixture", true, None, |r| {
             calls += 1;
             assert_eq!(r.constraint, Some(gen_core::core_llm::Constraint::Json));
             assert_eq!(
@@ -1633,7 +1655,7 @@ mod tests {
             "Both arms extend down; hands on the bed near the hips.",
             "Both arms extend down; hands on the bed.",
         ]);
-        let output = generate_checked(&mut request, &[], "fixture", true, |_| {
+        let output = generate_checked(&mut request, &[], "fixture", true, None, |_| {
             Ok(TextLlmOutput {
                 text: answers.pop_front().unwrap().to_owned(),
                 ..Default::default()
@@ -1652,7 +1674,7 @@ mod tests {
             let draft =
                 "A person stands with one hand on the hip and the other held beside the face.";
             let mut calls = 0;
-            let output = generate_checked(&mut request, &exclusions, "fixture", true, |r| {
+            let output = generate_checked(&mut request, &exclusions, "fixture", true, None, |r| {
                 calls += 1;
                 if calls == 3 {
                     let system = format!("{:?}", r.messages[0]);
@@ -1689,7 +1711,7 @@ mod tests {
             "Both hands support the body.",
         ]);
         let mut calls = 0;
-        let output = generate_checked(&mut request, &[ALL[1]], "fixture", true, |_| {
+        let output = generate_checked(&mut request, &[ALL[1]], "fixture", true, None, |_| {
             calls += 1;
             Ok(TextLlmOutput {
                 text: answers.pop_front().unwrap().to_owned(),
@@ -1701,7 +1723,7 @@ mod tests {
         assert_eq!(output.text, "Both hands support the body.");
         let mut request = image_request();
         let mut calls = 0;
-        let result = generate_checked(&mut request, &[], "fixture", true, |r| {
+        let result = generate_checked(&mut request, &[], "fixture", true, None, |r| {
             calls += 1;
             r.cancel.cancel();
             Ok(TextLlmOutput {
@@ -1719,7 +1741,7 @@ mod tests {
         request.thinking = ThinkingMode::Enabled;
         let mut answers = VecDeque::from(["boots on the bed", "knees on the bed"]);
         let mut calls = 0;
-        let output = generate_checked(&mut request, &[ALL[1]], "fixture", false, |r| {
+        let output = generate_checked(&mut request, &[ALL[1]], "fixture", false, None, |r| {
             calls += 1;
             assert_eq!(r.constraint, Some(gen_core::core_llm::Constraint::Json));
             assert_eq!(
@@ -1756,7 +1778,7 @@ mod tests {
         let mut request = image_request();
         let mut calls = 0;
         assert!(
-            generate_checked(&mut request, &[ALL[1]], "fixture", false, |_| {
+            generate_checked(&mut request, &[ALL[1]], "fixture", false, None, |_| {
                 calls += 1;
                 Ok(TextLlmOutput {
                     text: "boots".to_owned(),
@@ -1771,7 +1793,7 @@ mod tests {
         let mut request = image_request();
         let mut calls = 0;
         assert!(
-            generate_checked(&mut request, &[ALL[1]], "fixture", false, |r| {
+            generate_checked(&mut request, &[ALL[1]], "fixture", false, None, |r| {
                 calls += 1;
                 r.cancel.cancel();
                 Ok(TextLlmOutput {
@@ -1790,7 +1812,7 @@ mod tests {
     fn text_edit_checks_semantics_even_without_a_keyword_and_restores_on_provider_error() {
         let mut request = image_request();
         let mut calls = 0;
-        let result = generate_checked(&mut request, &[ALL[1]], "fixture", false, |r| {
+        let result = generate_checked(&mut request, &[ALL[1]], "fixture", false, None, |r| {
             calls += 1;
             if calls == 1 {
                 return Ok(TextLlmOutput {
@@ -1815,7 +1837,7 @@ mod tests {
     fn reasoning_only_reply_reaches_the_existing_caller_recovery_without_editing() {
         let mut request = image_request();
         let mut calls = 0;
-        let output = generate_checked(&mut request, &ALL, "fixture", true, |_| {
+        let output = generate_checked(&mut request, &ALL, "fixture", true, None, |_| {
             calls += 1;
             Ok(TextLlmOutput {
                 text: "<think>Still analyzing.</think>".to_owned(),
@@ -1831,7 +1853,7 @@ mod tests {
     fn a_style_only_prose_edit_does_not_request_clothing_removal_or_json() {
         let mut request = image_request();
         let mut calls = 0;
-        generate_checked(&mut request, &[ALL[3]], "fixture", false, |r| {
+        generate_checked(&mut request, &[ALL[3]], "fixture", false, None, |r| {
             calls += 1;
             if calls == 2 {
                 let system = format!("{:?}", r.messages[0]);
@@ -1856,7 +1878,7 @@ mod tests {
         request.thinking = ThinkingMode::Enabled;
         request.constraint = None;
         let mut calls = 0;
-        generate_checked(&mut request, &[ALL[3]], "fixture", false, |r| {
+        generate_checked(&mut request, &[ALL[3]], "fixture", false, None, |r| {
             calls += 1;
             if calls == 2 {
                 assert_eq!(r.thinking, ThinkingMode::Disabled);
@@ -1879,7 +1901,7 @@ mod tests {
         request.thinking = ThinkingMode::Enabled;
         request.constraint = None;
         let mut calls = 0;
-        let output = generate_checked(&mut request, &[ALL[3]], "fixture", false, |r| {
+        let output = generate_checked(&mut request, &[ALL[3]], "fixture", false, None, |r| {
             calls += 1;
             if calls == 1 {
                 return Ok(TextLlmOutput {

@@ -3300,6 +3300,7 @@ fn expansion_budget_recovery_precedes_exclusion_editing_with_original_references
             "fixture",
             false,
             None,
+            None,
             Some(ExpansionContract {
                 workflow: Workflow::TextToImage,
                 allowed_ratios: &ratios,
@@ -3402,6 +3403,7 @@ fn expansion_cancellation_prevents_budget_retry_and_content_edit() {
         "fixture",
         false,
         None,
+        None,
         Some(ExpansionContract {
             workflow: Workflow::TextToImage,
             allowed_ratios: &[],
@@ -3437,6 +3439,7 @@ fn expansion_without_exclusions_keeps_the_existing_partial_sentence_path() {
         "fixture",
         false,
         None,
+        None,
         Some(ExpansionContract {
             workflow: Workflow::TextToImage,
             allowed_ratios: &[],
@@ -3470,6 +3473,7 @@ fn clothing_exclusion_rewrites_check_the_original_arm_relation() {
         &[ClothingAndAccessories],
         "fixture",
         false,
+        None,
         Some(source),
         None,
         |_| {
