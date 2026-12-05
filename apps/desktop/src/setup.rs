@@ -2466,6 +2466,10 @@ fn supervise_candle_worker(app: AppHandle) {
                 &crate::settings::load_settings().resolved_cache,
             )?;
             command = apply_candle_loader_env(ctx.app, command);
+            #[cfg(target_os = "windows")]
+            {
+                command = command.envs(crate::dlss5::worker_environment());
+            }
             // The worker muxes generated video with ffmpeg; point it at the bundled
             // binary when staged (else it falls back to PATH ffmpeg), as spawn_api does.
             if let Some(ffmpeg) = resolve_bundled_ffmpeg(ctx.app)? {

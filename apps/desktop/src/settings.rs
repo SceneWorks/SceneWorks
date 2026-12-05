@@ -264,6 +264,10 @@ pub struct AppSettings {
     /// default and the web never needs a fallback for it (SW-7032).
     #[serde(default)]
     pub gpu_memory_limit_fraction: Option<f32>,
+    /// The user's `video2dlssnr` folder (SW-F396). Written only by `dlss5::choose_dlss5_folder`,
+    /// after a native confirmation, and read only by the desktop shell.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub dlss5_dir: Option<String>,
     /// App-owned resolved-model hot-cache policy. Nested serde defaults preserve upgrades from
     /// settings files written before the cache existed. Disabled by default.
     #[serde(default)]
@@ -770,7 +774,7 @@ fn validate_remote_access_change(
 /// `window.__TAURI__` on the loopback origin cannot forge, pre-answer, or dismiss it, so it
 /// cannot silently bind the API to the LAN or plant a password it knows. `body` names the
 /// specific action so the user can make an informed choice.
-fn confirm_remote_access_action(app: &AppHandle, title: &str, body: &str) -> bool {
+pub(crate) fn confirm_native_action(app: &AppHandle, title: &str, body: &str) -> bool {
     app.dialog()
         .message(body)
         .title(title)
@@ -843,7 +847,7 @@ fn set_remote_access_blocking(
         stored_password.as_deref(),
     )?;
     if remote_access_change_needs_confirmation(enabled)
-        && !confirm_remote_access_action(
+        && !confirm_native_action(
             &app,
             "Enable remote access?",
             "This binds SceneWorks to your local network so other devices can reach it \
@@ -884,7 +888,7 @@ fn set_remote_access_password_blocking(
     set_remote_access_password_with(
         &password,
         || {
-            confirm_remote_access_action(
+            confirm_native_action(
                 &app,
                 "Set remote-access password?",
                 "This sets the password that protects LAN access to SceneWorks. Continue only if \
@@ -926,7 +930,7 @@ pub struct GpuInfo {
     wired_limit_mb: Option<u64>,
 }
 
-fn run_capture(program: &str, args: &[&str]) -> Option<String> {
+pub(crate) fn run_capture(program: &str, args: &[&str]) -> Option<String> {
     let mut command = Command::new(program);
     command.args(args);
     // Don't flash a console window when probing a CLI (e.g. nvidia-smi) from the GUI
@@ -1217,7 +1221,7 @@ fn save_storage_setup_blocking(
         data_dir.clone().unwrap_or_else(|| default_data_dir().to_string_lossy().into_owned()),
         hf_home.clone().unwrap_or_else(|| shared_huggingface_home().to_string_lossy().into_owned()));
     confirm_storage_action_with(|| {
-        confirm_remote_access_action(&app, "Change SceneWorks storage?", &body)
+        confirm_native_action(&app, "Change SceneWorks storage?", &body)
     })?;
     let _settings_guard = settings_update_lock()?;
     let mut settings = load_settings();
@@ -1264,7 +1268,7 @@ fn reset_setup_blocking() -> Result<(), String> {
 /// Generic folder picker for the splash storage step (workspace + HF cache
 /// pickers). Returns the chosen absolute path, or `None` if the dialog was
 /// dismissed.
-fn pick_folder(app: &AppHandle) -> Option<String> {
+pub(crate) fn pick_folder(app: &AppHandle) -> Option<String> {
     app.dialog()
         .file()
         .blocking_pick_folder()
@@ -1297,7 +1301,7 @@ fn set_data_dir_blocking(app: AppHandle, path: String) -> Result<AppSettings, St
         .unwrap_or_else(|| default_data_dir().to_string_lossy().into_owned());
     let body = format!("Workspace directory: {selected:?}\n\nThis changes where SceneWorks reads and writes files. Continue only if you started this change in SceneWorks.");
     confirm_storage_action_with(|| {
-        confirm_remote_access_action(&app, "Change SceneWorks storage?", &body)
+        confirm_native_action(&app, "Change SceneWorks storage?", &body)
     })?;
     let _settings_guard = settings_update_lock()?;
     let mut settings = load_settings();
@@ -1315,6 +1319,14 @@ pub async fn choose_data_dir(app: AppHandle) -> Option<String> {
 
 fn choose_data_dir_blocking(app: AppHandle) -> Option<String> {
     pick_folder(&app)
+}
+
+/// Save or forget the DLSS 5 tool folder. The caller has already asked the user.
+pub(crate) fn set_dlss5_dir(folder: Option<String>) -> Result<(), String> {
+    let _settings_guard = settings_update_lock()?;
+    let mut settings = load_settings();
+    settings.dlss5_dir = folder;
+    save_settings(&settings)
 }
 
 /// Persist a relocated model library (sc-19709).
@@ -1335,7 +1347,7 @@ fn set_model_library_blocking(app: AppHandle, path: String) -> Result<AppSetting
     let path = model_library_override_for(&path, cfg!(all(unix, not(target_os = "macos"))))?;
     let body = format!("Model cache home: {path:?}\n\nThis changes where SceneWorks reads and writes model files. Continue only if you started this change in SceneWorks.");
     confirm_storage_action_with(|| {
-        confirm_remote_access_action(&app, "Change SceneWorks storage?", &body)
+        confirm_native_action(&app, "Change SceneWorks storage?", &body)
     })?;
     let _settings_guard = settings_update_lock()?;
     let mut settings = load_settings();

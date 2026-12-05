@@ -5,6 +5,8 @@
 // and the MLX worker on macOS (sc-5891, sc-23730).
 mod cred_ipc;
 mod desktop_session;
+// The user's own DLSS 5 tool: its folder, its setup check and the worker's spawn environment (SW-F396).
+mod dlss5;
 // First-run CUDA/onnxruntime redist downloader (Windows candle build): the heavy GPU
 // runtime DLLs are no longer bundled (NSIS ~2 GB limit) — they're fetched on first
 // run into %APPDATA%\SceneWorks\gpu-runtime and resolved from there.
@@ -150,6 +152,10 @@ fn main() {
             settings::delete_credential,
             settings::restart_worker,
             settings::get_gpu_info,
+            dlss5::get_dlss5_status,
+            dlss5::choose_dlss5_folder,
+            dlss5::clear_dlss5_folder,
+            dlss5::check_dlss5,
             // GPU memory cap (epic 7819).
             settings::set_gpu_memory_limit,
             settings::set_resolved_cache_policy,

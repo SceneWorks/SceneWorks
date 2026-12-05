@@ -31,6 +31,11 @@ fn main() {
             "delete_credential",
             "restart_worker",
             "get_gpu_info",
+            // The user's own DLSS 5 tool (SW-F396).
+            "get_dlss5_status",
+            "choose_dlss5_folder",
+            "clear_dlss5_folder",
+            "check_dlss5",
             // GPU memory cap + live telemetry (epic 7819, sc-7825).
             "set_gpu_memory_limit",
             "set_resolved_cache_policy",

@@ -1,0 +1,11 @@
+# Automatically generated - DO NOT EDIT!
+
+[[permission]]
+identifier = "allow-choose-dlss5-folder"
+description = "Enables the choose_dlss5_folder command without any pre-configured scope."
+commands.allow = ["choose_dlss5_folder"]
+
+[[permission]]
+identifier = "deny-choose-dlss5-folder"
+description = "Denies the choose_dlss5_folder command without any pre-configured scope."
+commands.deny = ["choose_dlss5_folder"]
