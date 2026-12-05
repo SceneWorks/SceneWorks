@@ -1029,6 +1029,7 @@ where
             crate::generator_cache::ExecutionPolicy,
             crate::execution_planner::WarmPolicyProposal,
             u64,
+            u64,
             P,
             tokio::sync::mpsc::Sender<GenEvent>,
             CancelFlag,
@@ -1047,9 +1048,9 @@ where
             load: load_generator,
         },
         prepare,
-        move |generator, state, policy, warm, external, _resident, prepared, tx, cancel| {
+        move |generator, state, policy, warm, external, resident, prepared, tx, cancel| {
             drive(
-                generator, state, policy, warm, external, prepared, tx, cancel,
+                generator, state, policy, warm, external, resident, prepared, tx, cancel,
             )
         },
     )

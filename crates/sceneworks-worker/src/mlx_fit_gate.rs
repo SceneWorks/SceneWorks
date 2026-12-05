@@ -440,6 +440,22 @@ pub(crate) struct ReferencePricing<'a> {
     registry: &'a gen_core::ProviderRegistry,
 }
 
+/// One structurally admissible `FeatureClass::Equivalent` MLX rung alternative priced by the
+/// ladder for this exact request (`E1`/`MEM-4`/`OPT-6`).
+#[derive(Clone, Debug)]
+#[cfg_attr(not(target_os = "macos"), allow(dead_code))]
+pub(crate) struct MlxAdmissibleRungCandidate {
+    pub selection: MemorySelection,
+    pub memory: GenerationMemory,
+    pub predicted_peak_bytes: u64,
+    pub optimization_authority: MemoryOptimizationAuthority,
+    pub calibration_abi: u32,
+    pub calibration_fingerprint: String,
+    pub evidence_revision: String,
+    pub process_limit_bytes: Option<u64>,
+    pub reserved_headroom_bytes: u64,
+}
+
 #[derive(Clone, Debug)]
 #[cfg_attr(not(target_os = "macos"), allow(dead_code))]
 pub(crate) struct MlxRequestEvaluation {
@@ -455,6 +471,11 @@ pub(crate) struct MlxRequestEvaluation {
     /// every provider that prices none. A `Cached` plan is already written onto [`Self::memory`]
     /// and counted in `context.predicted_peak_bytes`.
     pub prefix_kv_cache: Option<crate::execution_planner::PrefixKvCachePlan>,
+    /// Additional structurally admissible `FeatureClass::Equivalent` rungs priced by the MLX
+    /// ladder for this exact request (excluding the primary `context.selection`). Consumed by the
+    /// shared `AdmissionPipeline` for fresh-generation `Run` tightening reselection and `OPT-6`
+    /// exact-replay rung locking, and synchronized verbatim into `memory`/`context` when admitted.
+    pub equivalent_candidates: Vec<MlxAdmissibleRungCandidate>,
 }
 
 /// Live hidden-width (3072) activation buffers of ONE FLUX3 `Block::forward` (pinned BFL

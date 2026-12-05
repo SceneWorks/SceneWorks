@@ -1925,6 +1925,7 @@ mod flux2_dev_admission_tests {
             decode_quality_decisions: Vec::new(),
             process_limit_bytes: None,
             prefix_kv_cache: None,
+            equivalent_candidates: Vec::new(),
         }
     }
 

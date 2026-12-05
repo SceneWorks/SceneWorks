@@ -96,7 +96,20 @@ impl AdmissionPipeline {
                         let mut carried = plan_admitted.clone();
                         carried.phase = AdmissionPhase::Run;
                         carried.budget_snapshot = None;
-                        carried.unpriced_legacy_admitted = true;
+                        if !carried.unpriced_legacy_admitted {
+                            carried.unpriced_legacy_admitted = true;
+                            carried.plan_digest = AdmittedPlan::compute_plan_digest(
+                                &carried.route_id,
+                                &carried.backend,
+                                &carried.tier,
+                                carried.strategy,
+                                &carried.parameters,
+                                carried.selected_feature_id.as_deref(),
+                                carried.evidence_basis,
+                                &carried.domain_peaks,
+                                carried.unpriced_legacy_admitted,
+                            );
+                        }
                         carried.reselected_at_run = false;
                         AdmissionDecision::Admit(carried)
                     }
@@ -194,7 +207,10 @@ impl AdmissionPipeline {
                     // and re-price/revalidate against the live Run snapshot.
                 }
             }
-        } else if plan_admitted.unpriced_legacy_admitted && request.exact_replay.is_none() {
+        } else if plan_admitted.unpriced_legacy_admitted
+            && request.exact_replay.is_none()
+            && request.candidates.is_empty()
+        {
             let mut carried = plan_admitted.clone();
             carried.phase = AdmissionPhase::Run;
             carried.budget_snapshot = Some(snapshot);

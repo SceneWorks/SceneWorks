@@ -5,18 +5,15 @@
 //! MLX (`mlx_fit_gate`) and Candle (`vram_gate` / `candle_memory_strategy`) image streams into the
 //! exact same [`AdmissionPipeline`] without adding unapproved refusals (`ADM-7`).
 
-#[cfg(native_lane)]
-use gen_core::MemoryCacheState;
 use gen_core::{
-    MemoryOptimizationAuthority, MemoryPhase, MemoryStrategy, MemoryStrategyParameters,
+    GenerationMemory, MemoryCacheState, MemoryOptimizationAuthority, MemoryPhase, MemoryRunContext,
+    MemoryStrategy, MemoryStrategyParameters,
 };
-#[cfg(native_lane)]
-use sceneworks_core::admission::DomainBudget;
 use sceneworks_core::admission::{
-    parse_strategy_rung_key, strategy_rung_key, AdmissionDecision, AdmissionPhase,
-    AdmissionPipeline, AdmissionRequest, AdmittedPlan, BackendBudget, BudgetDomain,
-    BudgetUnavailable, CandidateFeature, EvidenceBasis, EvidenceCoverage, ExactReplayPin,
-    MarginPolicy, MemoryBudgetSnapshot, PricingPlan, RouteFailurePolicy,
+    strategy_rung_key, AdmissionDecision, AdmissionPhase, AdmissionPipeline, AdmissionRefusal,
+    AdmissionRequest, AdmittedPlan, BackendBudget, BudgetDomain, BudgetUnavailable,
+    CandidateFeature, DomainBudget, EvidenceBasis, EvidenceCoverage, ExactReplayPin, MarginPolicy,
+    MemoryBudgetSnapshot, PricingPlan, RouteFailurePolicy,
 };
 
 use crate::{JsonObject, WorkerError, WorkerResult};
@@ -179,17 +176,90 @@ pub const fn evidence_basis_from_authority(
     }
 }
 
-/// Extract an `OPT-6` exact-replay rung lock from `advanced.memoryStrategy.rung` when the caller
-/// pinned a canonical memory strategy rung.
+/// Extract an `OPT-6` exact-replay rung lock from `advanced.memoryStrategy`.
+///
+/// Preserves unrecognized or legacy rung strings verbatim via [`ExactReplayPin::from_rung`] so
+/// `AdmissionPipeline` fails closed with typed `ReplayUnavailable` instead of silently disabling
+/// the lock, and preserves optional `"selectedFeatureId"` stamped by `stamp_memory_decision`.
 pub fn exact_replay_pin_from_advanced(advanced: &JsonObject) -> Option<ExactReplayPin> {
-    let rung = advanced
-        .get(sceneworks_core::admission::MEMORY_STRATEGY_KEY)
-        .and_then(|v| v.get("rung"))
-        .and_then(serde_json::Value::as_str)
-        .map(str::trim)
-        .filter(|s| !s.is_empty())?;
-    let strategy = parse_strategy_rung_key(rung)?;
-    Some(ExactReplayPin::for_strategy(strategy))
+    let value = advanced.get(sceneworks_core::admission::MEMORY_STRATEGY_KEY)?;
+    match value {
+        serde_json::Value::Object(map) => {
+            let rung = map
+                .get("rung")
+                .and_then(serde_json::Value::as_str)
+                .map(str::trim)
+                .filter(|s| !s.is_empty())?;
+            let mut pin = ExactReplayPin::from_rung(rung);
+            if let Some(feature_id) = map
+                .get("selectedFeatureId")
+                .and_then(serde_json::Value::as_str)
+                .map(str::trim)
+                .filter(|s| !s.is_empty())
+            {
+                pin = pin.with_feature_id(feature_id);
+            }
+            Some(pin)
+        }
+        serde_json::Value::String(raw) => {
+            let rung = raw.trim();
+            (!rung.is_empty()).then(|| ExactReplayPin::from_rung(rung))
+        }
+        _ => None,
+    }
+}
+
+fn refusal_to_worker_error(refusal: AdmissionRefusal) -> WorkerError {
+    if let Some(replay) = refusal.replay_unavailable {
+        tracing::warn!(
+            event = "image_admission_replay_unavailable",
+            reason = %replay.reason,
+            field = %replay.field,
+            detail = %refusal.message,
+            "exact replay memory rung unavailable"
+        );
+        WorkerError::ReplayUnavailable(replay)
+    } else {
+        WorkerError::InvalidPayload(refusal.message)
+    }
+}
+
+fn generation_memory_for_strategy(
+    strategy: MemoryStrategy,
+    parameters: MemoryStrategyParameters,
+) -> GenerationMemory {
+    let mut memory = GenerationMemory::default();
+    match strategy {
+        MemoryStrategy::Resident => {}
+        MemoryStrategy::StagedResidency => {
+            memory.stage_residency = true;
+        }
+        MemoryStrategy::BoundedDecode => {
+            memory.stage_residency = parameters.stage_residency.unwrap_or(true);
+            memory.tile_vae_decode = true;
+            memory.decode_tile_edge = parameters.decode_tile_edge;
+            memory.decode_overlap = parameters.decode_overlap;
+        }
+        MemoryStrategy::BoundedAttention => {
+            memory.stage_residency = parameters.stage_residency.unwrap_or(true);
+            memory.tile_vae_decode = true;
+            memory.decode_tile_edge = parameters.decode_tile_edge;
+            memory.decode_overlap = parameters.decode_overlap;
+            memory.chunk_attention = true;
+            memory.attention_chunk_size = parameters.attention_chunk_size;
+        }
+        MemoryStrategy::BoundedTransformerResidency => {
+            memory.stage_residency = parameters.stage_residency.unwrap_or(true);
+            memory.tile_vae_decode = true;
+            memory.decode_tile_edge = parameters.decode_tile_edge;
+            memory.decode_overlap = parameters.decode_overlap;
+            memory.chunk_attention = true;
+            memory.attention_chunk_size = parameters.attention_chunk_size;
+            memory.stream_transformer_blocks = true;
+            memory.transformer_window_size = parameters.transformer_window_size;
+        }
+    }
+    memory
 }
 
 /// Run `Plan`-phase admission before loading weights.
@@ -216,7 +286,7 @@ pub fn admit_image_plan(
             );
             Ok(admitted)
         }
-        AdmissionDecision::Refuse(refusal) => Err(WorkerError::InvalidPayload(refusal.message)),
+        AdmissionDecision::Refuse(refusal) => Err(refusal_to_worker_error(refusal)),
         AdmissionDecision::NotRouted { reason, .. } => Err(WorkerError::InvalidPayload(reason)),
     }
 }
@@ -248,14 +318,14 @@ pub fn admit_image_run(
             );
             Ok(admitted)
         }
-        AdmissionDecision::Refuse(refusal) => Err(WorkerError::InvalidPayload(refusal.message)),
+        AdmissionDecision::Refuse(refusal) => Err(refusal_to_worker_error(refusal)),
         AdmissionDecision::NotRouted { reason, .. } => Err(WorkerError::InvalidPayload(reason)),
     }
 }
 
 /// Execution payload returned by the MLX Run-phase admission bridge so generation consumes
 /// precisely the admitted plan.
-#[cfg(target_os = "macos")]
+#[cfg_attr(not(target_os = "macos"), allow(dead_code))]
 pub(crate) struct AdmittedMlxImageRun {
     pub(crate) evaluation: crate::mlx_fit_gate::MlxRequestEvaluation,
     pub(crate) admitted_plan: AdmittedPlan,
@@ -267,7 +337,7 @@ pub(crate) struct AdmittedMlxImageRun {
 /// `mlx_fit_gate` has already applied `ladder_margin_policy` and resolved foreign reserve into
 /// `evaluation.context.budget`, so `MarginPolicy::ZERO` is used here to avoid double-charging the
 /// estimate margin or reserve (`ADM-7`).
-#[cfg(target_os = "macos")]
+#[cfg_attr(not(target_os = "macos"), allow(dead_code))]
 fn mlx_admission_input_and_budget(
     engine_id: &str,
     tier: &str,
@@ -284,6 +354,37 @@ fn mlx_admission_input_and_budget(
         ctx.budget.reclaimable_bytes,
         MarginPolicy::ZERO,
     );
+    let fallback_candidates = evaluation
+        .equivalent_candidates
+        .iter()
+        .filter(|cand| {
+            !(cand.selection.strategy == ctx.selection.strategy
+                && cand.selection.parameters == ctx.selection.parameters)
+        })
+        .map(|cand| {
+            // Preserve any stricter per-candidate foreign reserve on the Evidence path so an
+            // alternative rung never under-charges its captured reserve relative to the primary
+            // snapshot's `reserved_headroom_bytes`.
+            let extra_reserve = cand
+                .reserved_headroom_bytes
+                .saturating_sub(ctx.budget.reserved_headroom_bytes);
+            let normalized_peak_bytes = cand.predicted_peak_bytes.saturating_add(extra_reserve);
+            CandidateFeature::equivalent(
+                None,
+                cand.selection.strategy,
+                cand.selection.parameters,
+                PricingPlan::single_stage(
+                    "image_request",
+                    MemoryPhase::Denoise,
+                    BudgetDomain::UnifiedMemory,
+                    normalized_peak_bytes,
+                    EvidenceCoverage::WHOLE_REQUEST_COPIED_TO_PHASES,
+                    evidence_basis_from_authority(cand.optimization_authority),
+                ),
+                strategy_rung_key(cand.selection.strategy),
+            )
+        })
+        .collect();
     let input = ImagePlanAdmissionInput {
         route_id: engine_id.to_owned(),
         backend: "mlx".to_owned(),
@@ -300,13 +401,62 @@ fn mlx_admission_input_and_budget(
         failure_policy: RouteFailurePolicy::legacy_ordinary(),
         tried_tiers: vec![tier.to_owned()],
         suggestions: Vec::new(),
-        fallback_candidates: Vec::new(),
+        fallback_candidates,
     };
     (input, budget)
 }
 
+#[cfg_attr(not(target_os = "macos"), allow(dead_code))]
+fn sync_mlx_evaluation_from_admitted_plan(
+    evaluation: &mut crate::mlx_fit_gate::MlxRequestEvaluation,
+    admitted_plan: &AdmittedPlan,
+    cache_state: MemoryCacheState,
+) {
+    evaluation.context.cache_state = cache_state;
+    if evaluation.context.selection.strategy == admitted_plan.strategy
+        && evaluation.context.selection.parameters == admitted_plan.parameters
+    {
+        return;
+    }
+
+    let matched = evaluation
+        .equivalent_candidates
+        .iter()
+        .find(|cand| {
+            cand.selection.strategy == admitted_plan.strategy
+                && cand.selection.parameters == admitted_plan.parameters
+        })
+        .or_else(|| {
+            evaluation
+                .equivalent_candidates
+                .iter()
+                .find(|cand| cand.selection.strategy == admitted_plan.strategy)
+        })
+        .cloned();
+
+    if let Some(cand) = matched {
+        evaluation.memory = cand.memory;
+        evaluation.context.selection = cand.selection;
+        evaluation.context.optimization_authority = cand.optimization_authority;
+        evaluation.context.calibration_abi = cand.calibration_abi;
+        evaluation.context.calibration_fingerprint = cand.calibration_fingerprint;
+        evaluation.context.predicted_peak_bytes = cand.predicted_peak_bytes;
+        evaluation.context.evidence_revision = cand.evidence_revision;
+        evaluation.context.budget.reserved_headroom_bytes = cand.reserved_headroom_bytes;
+        evaluation.process_limit_bytes = cand.process_limit_bytes;
+        evaluation.prefix_kv_cache = None;
+    } else {
+        evaluation.memory =
+            generation_memory_for_strategy(admitted_plan.strategy, admitted_plan.parameters);
+        evaluation.context.selection.strategy = admitted_plan.strategy;
+        evaluation.context.selection.parameters = admitted_plan.parameters;
+        evaluation.context.predicted_peak_bytes = admitted_plan.priced_peak_bytes;
+        evaluation.prefix_kv_cache = None;
+    }
+}
+
 /// Route MLX image pre-load (`Plan`) admission through [`AdmissionPipeline::admit_plan`].
-#[cfg(target_os = "macos")]
+#[cfg_attr(not(target_os = "macos"), allow(dead_code))]
 pub(crate) fn admit_mlx_image_plan(
     engine_id: &str,
     tier: &str,
@@ -325,47 +475,153 @@ pub(crate) fn admit_mlx_image_plan(
 
 /// Route MLX image in-cache (`Run`) admission through [`AdmissionPipeline::admit_run`], returning
 /// precisely the admitted execution controls and plan.
-#[cfg(target_os = "macos")]
+#[cfg_attr(not(target_os = "macos"), allow(dead_code))]
 pub(crate) fn admit_mlx_image_run(
     plan_admitted: &AdmittedPlan,
     engine_id: &str,
     tier: &str,
-    evaluation: crate::mlx_fit_gate::MlxRequestEvaluation,
+    mut evaluation: crate::mlx_fit_gate::MlxRequestEvaluation,
     cache_state: MemoryCacheState,
     exact_replay: Option<&ExactReplayPin>,
 ) -> WorkerResult<AdmittedMlxImageRun> {
     let (input, budget) =
         mlx_admission_input_and_budget(engine_id, tier, &evaluation, cache_state, exact_replay);
     let admitted_plan = admit_image_run(plan_admitted, &input, &budget)?;
+    sync_mlx_evaluation_from_admitted_plan(&mut evaluation, &admitted_plan, cache_state);
     Ok(AdmittedMlxImageRun {
         evaluation,
         admitted_plan,
     })
 }
 
+/// One contract-validated `FeatureClass::Equivalent` Candle rung alternative that `Plan` (for
+/// exact-replay rung locking) or `Run` (for fresh-generation tightening reselection) may admit and
+/// synchronize verbatim into execution controls.
+#[derive(Clone, Debug)]
+#[cfg_attr(
+    not(all(not(target_os = "macos"), feature = "backend-candle")),
+    allow(dead_code)
+)]
+pub(crate) struct CandleEquivalentCandidate {
+    pub(crate) strategy: MemoryStrategy,
+    pub(crate) parameters: MemoryStrategyParameters,
+    pub(crate) generation_memory: Option<GenerationMemory>,
+    pub(crate) context: Option<MemoryRunContext>,
+    pub(crate) predicted_peak_gb: f64,
+    pub(crate) evidence_basis: EvidenceBasis,
+    pub(crate) peak_includes_reserve: bool,
+    pub(crate) use_sequential: bool,
+}
+
+/// Execution payload returned by the Candle `Plan` / `Run` admission bridge so execution consumes
+/// precisely the admitted plan (`E1` / `ADM-1`).
+#[derive(Clone, Debug)]
+#[cfg_attr(
+    not(all(not(target_os = "macos"), feature = "backend-candle")),
+    allow(dead_code)
+)]
+pub(crate) struct AdmittedCandleImageExecution {
+    pub(crate) admitted_plan: AdmittedPlan,
+    pub(crate) generation_memory: Option<GenerationMemory>,
+    pub(crate) context: Option<MemoryRunContext>,
+    pub(crate) use_sequential: bool,
+    pub(crate) predicted_peak_gb: Option<f64>,
+    pub(crate) peak_includes_reserve: bool,
+}
+
+/// Live Candle `Run`-phase VRAM budget derived inside the cache closure from a fresh device probe
+/// plus the currently loaded generator's owned/retained VRAM credit.
+#[derive(Clone, Copy, Debug, PartialEq)]
+#[cfg_attr(
+    not(all(not(target_os = "macos"), feature = "backend-candle")),
+    allow(dead_code)
+)]
+pub(crate) struct ResolvedCandleRunBudget {
+    pub(crate) raw_budget: Option<crate::fit_gate::VramBudget>,
+    pub(crate) credited_budget: Option<crate::fit_gate::VramBudget>,
+    pub(crate) reclaimable_gb: f64,
+    pub(crate) reserve_gb: f64,
+}
+
+/// Resolve the live Candle `Run`-phase VRAM budget from a fresh device probe inside the cache
+/// closure (`vram_gate::live_capped_budget_fresh_blocking`), crediting only this loaded
+/// generator's owned/reclaimable VRAM so external tightening between `Plan` and `Run` is detected
+/// while preserving `ADM-7` parity on cold/warm runs and when the probe is unavailable (`None`).
+#[cfg_attr(
+    not(all(not(target_os = "macos"), feature = "backend-candle")),
+    allow(dead_code)
+)]
+pub(crate) fn resolve_candle_run_vram_budget(
+    live_raw_budget: Option<crate::fit_gate::VramBudget>,
+    cache_state: MemoryCacheState,
+    provider_resident_bytes: u64,
+    retained_weight_bytes: Option<u64>,
+    prior_reclaimable_gb: f64,
+    plan_reserve_gb: f64,
+) -> ResolvedCandleRunBudget {
+    let provider_resident_gb = provider_resident_bytes as f64 / crate::fit_gate::BYTES_PER_GIB;
+    let retained_gb = retained_weight_bytes.unwrap_or(0) as f64 / crate::fit_gate::BYTES_PER_GIB;
+    let self_credit_gb = match cache_state {
+        // On a Cold load this generator has not executed yet, so only weights actually allocated
+        // during load (measured CUDA delta or retained warm census) may be credited back — never
+        // unallocated activation headroom from `note_loaded_peak`.
+        MemoryCacheState::Cold => provider_resident_gb.max(retained_gb),
+        // On a Warm hit cudarc's caching pool may also hold reusable pages from prior renders up
+        // to the pre-job reclaimable high-water mark.
+        MemoryCacheState::Warm => provider_resident_gb
+            .max(retained_gb)
+            .max(prior_reclaimable_gb.max(0.0)),
+    };
+    let reclaimable_gb = live_raw_budget.map_or(0.0, |live| {
+        ((live.free_gb + self_credit_gb.max(0.0)).min(live.total_gb) - live.free_gb).max(0.0)
+    });
+    let credited_budget =
+        live_raw_budget.map(|live| crate::fit_gate::with_reclaimable(live, reclaimable_gb));
+    let reserve_gb = if live_raw_budget.is_some() {
+        plan_reserve_gb.max(0.0)
+    } else {
+        0.0
+    };
+    ResolvedCandleRunBudget {
+        raw_budget: live_raw_budget,
+        credited_budget,
+        reclaimable_gb,
+        reserve_gb,
+    }
+}
+
 /// Inputs describing a Candle image job's resolved plan and live VRAM budget state.
-#[cfg(all(not(target_os = "macos"), feature = "backend-candle"))]
+#[cfg_attr(
+    not(all(not(target_os = "macos"), feature = "backend-candle")),
+    allow(dead_code)
+)]
 pub(crate) struct CandleImageAdmissionParams<'a> {
     pub(crate) engine_id: &'a str,
     pub(crate) tier: &'a str,
     pub(crate) use_sequential: bool,
-    pub(crate) generation_memory: Option<gen_core::GenerationMemory>,
-    pub(crate) context: Option<&'a gen_core::MemoryRunContext>,
+    pub(crate) generation_memory: Option<GenerationMemory>,
+    pub(crate) context: Option<&'a MemoryRunContext>,
     /// Priced peak GiB (either from `adapted_peak_gb` or legacy `needed`/`incurred_peak`).
     pub(crate) predicted_peak_gb: Option<f64>,
     /// True when `predicted_peak_gb` already includes the structural pad (`HEADROOM_GB`) and was
     /// graded against the unreserved pool (`ReserveCharge::ExceptPadCarrying`), so reserve must not
     /// be subtracted a second time (`ADM-7`).
     pub(crate) peak_includes_reserve: bool,
-    pub(crate) raw_budget: Option<crate::vram_gate::VramBudget>,
-    pub(crate) credited_budget: Option<crate::vram_gate::VramBudget>,
+    pub(crate) raw_budget: Option<crate::fit_gate::VramBudget>,
+    pub(crate) credited_budget: Option<crate::fit_gate::VramBudget>,
     pub(crate) reclaimable_gb: f64,
     pub(crate) reserve_gb: f64,
     pub(crate) cache_state: MemoryCacheState,
     pub(crate) exact_replay: Option<&'a ExactReplayPin>,
+    /// Additional contract-validated `FeatureClass::Equivalent` rungs available for fresh-run
+    /// tightening reselection (`E1`/`MEM-4`) and exact-replay rung locking (`OPT-6`).
+    pub(crate) equivalent_candidates: &'a [CandleEquivalentCandidate],
 }
 
-#[cfg(all(not(target_os = "macos"), feature = "backend-candle"))]
+#[cfg_attr(
+    not(all(not(target_os = "macos"), feature = "backend-candle")),
+    allow(dead_code)
+)]
 fn gb_to_bytes(gb: f64) -> u64 {
     if !gb.is_finite() || gb <= 0.0 {
         return 0;
@@ -375,10 +631,13 @@ fn gb_to_bytes(gb: f64) -> u64 {
         .clamp(0.0, u64::MAX as f64) as u64
 }
 
-#[cfg(all(not(target_os = "macos"), feature = "backend-candle"))]
-fn candle_admission_input_and_budget(
+#[cfg_attr(
+    not(all(not(target_os = "macos"), feature = "backend-candle")),
+    allow(dead_code)
+)]
+fn candle_primary_strategy_and_params(
     params: &CandleImageAdmissionParams<'_>,
-) -> (ImagePlanAdmissionInput, SnapshotBackendBudget) {
+) -> (MemoryStrategy, MemoryStrategyParameters) {
     let strategy = params
         .context
         .map(|ctx| ctx.selection.strategy)
@@ -404,6 +663,17 @@ fn candle_admission_input_and_budget(
         .context
         .map(|ctx| ctx.selection.parameters)
         .unwrap_or_default();
+    (strategy, parameters)
+}
+
+#[cfg_attr(
+    not(all(not(target_os = "macos"), feature = "backend-candle")),
+    allow(dead_code)
+)]
+fn candle_admission_input_and_budget(
+    params: &CandleImageAdmissionParams<'_>,
+) -> (ImagePlanAdmissionInput, SnapshotBackendBudget) {
+    let (strategy, parameters) = candle_primary_strategy_and_params(params);
 
     let (predicted_peak_bytes, evidence_basis, evidence_coverage) =
         if let Some(ctx) = params.context {
@@ -429,10 +699,11 @@ fn candle_admission_input_and_budget(
             )
         };
 
+    let full_reserve_bytes = gb_to_bytes(params.reserve_gb);
     let reserve_bytes = if params.peak_includes_reserve {
         0
     } else {
-        gb_to_bytes(params.reserve_gb)
+        full_reserve_bytes
     };
     let probe = match (params.raw_budget, params.credited_budget) {
         (Some(_), Some(budget)) => {
@@ -458,6 +729,41 @@ fn candle_admission_input_and_budget(
         )),
     };
 
+    let fallback_candidates = params
+        .equivalent_candidates
+        .iter()
+        .filter(|cand| !(cand.strategy == strategy && cand.parameters == parameters))
+        .map(|cand| {
+            let raw_bytes = cand
+                .context
+                .as_ref()
+                .map(|ctx| ctx.predicted_peak_bytes)
+                .unwrap_or_else(|| gb_to_bytes(cand.predicted_peak_gb));
+            // Align mixed pad-carrying vs reserve-free candidates to the snapshot's single
+            // `reserve_bytes` domain so every candidate obeys `ReserveCharge::ExceptPadCarrying`.
+            let normalized_peak_bytes =
+                match (params.peak_includes_reserve, cand.peak_includes_reserve) {
+                    (true, false) => raw_bytes.saturating_add(full_reserve_bytes),
+                    (false, true) => raw_bytes.saturating_sub(full_reserve_bytes),
+                    _ => raw_bytes,
+                };
+            CandidateFeature::equivalent(
+                None,
+                cand.strategy,
+                cand.parameters,
+                PricingPlan::single_stage(
+                    "image_request",
+                    MemoryPhase::Denoise,
+                    BudgetDomain::DeviceVram,
+                    normalized_peak_bytes,
+                    EvidenceCoverage::WHOLE_REQUEST_COPIED_TO_PHASES,
+                    cand.evidence_basis,
+                ),
+                strategy_rung_key(cand.strategy),
+            )
+        })
+        .collect();
+
     let budget = SnapshotBackendBudget::single(
         "candle",
         probe,
@@ -480,27 +786,126 @@ fn candle_admission_input_and_budget(
         failure_policy: RouteFailurePolicy::legacy_ordinary(),
         tried_tiers: vec![params.tier.to_owned()],
         suggestions: Vec::new(),
-        fallback_candidates: Vec::new(),
+        fallback_candidates,
     };
     (input, budget)
 }
 
-/// Route Candle image pre-load (`Plan`) admission through [`AdmissionPipeline::admit_plan`].
-#[cfg(all(not(target_os = "macos"), feature = "backend-candle"))]
+#[cfg_attr(
+    not(all(not(target_os = "macos"), feature = "backend-candle")),
+    allow(dead_code)
+)]
+fn sync_candle_execution_from_admitted_plan(
+    params: &CandleImageAdmissionParams<'_>,
+    admitted_plan: AdmittedPlan,
+) -> AdmittedCandleImageExecution {
+    let (primary_strategy, primary_parameters) = candle_primary_strategy_and_params(params);
+    if admitted_plan.strategy == primary_strategy && admitted_plan.parameters == primary_parameters
+    {
+        let mut context = params.context.cloned();
+        if let Some(ctx) = context.as_mut() {
+            ctx.cache_state = params.cache_state;
+        }
+        return AdmittedCandleImageExecution {
+            admitted_plan,
+            generation_memory: params.generation_memory,
+            context,
+            use_sequential: params.use_sequential,
+            predicted_peak_gb: params.predicted_peak_gb,
+            peak_includes_reserve: params.peak_includes_reserve,
+        };
+    }
+
+    let matched = params
+        .equivalent_candidates
+        .iter()
+        .find(|cand| {
+            cand.strategy == admitted_plan.strategy && cand.parameters == admitted_plan.parameters
+        })
+        .or_else(|| {
+            params
+                .equivalent_candidates
+                .iter()
+                .find(|cand| cand.strategy == admitted_plan.strategy)
+        });
+
+    if let Some(cand) = matched {
+        let mut context = cand.context.clone();
+        if let Some(ctx) = context.as_mut() {
+            ctx.cache_state = params.cache_state;
+        }
+        AdmittedCandleImageExecution {
+            admitted_plan,
+            generation_memory: cand.generation_memory,
+            context,
+            use_sequential: cand.use_sequential,
+            predicted_peak_gb: Some(cand.predicted_peak_gb),
+            peak_includes_reserve: cand.peak_includes_reserve,
+        }
+    } else {
+        let derived_memory = if admitted_plan.strategy == MemoryStrategy::Resident {
+            None
+        } else {
+            Some(generation_memory_for_strategy(
+                admitted_plan.strategy,
+                admitted_plan.parameters,
+            ))
+        };
+        let mut context = params.context.cloned();
+        if let Some(ctx) = context.as_mut() {
+            ctx.selection.strategy = admitted_plan.strategy;
+            ctx.selection.parameters = admitted_plan.parameters;
+            ctx.predicted_peak_bytes = admitted_plan.priced_peak_bytes;
+            ctx.cache_state = params.cache_state;
+        }
+        let use_sequential = derived_memory.is_some_and(|m| m.stage_residency);
+        let predicted_peak_gb = if admitted_plan.priced_peak_bytes > 0 {
+            Some(admitted_plan.priced_peak_bytes as f64 / crate::fit_gate::BYTES_PER_GIB)
+        } else {
+            params.predicted_peak_gb
+        };
+        AdmittedCandleImageExecution {
+            admitted_plan,
+            generation_memory: derived_memory,
+            context,
+            use_sequential,
+            predicted_peak_gb,
+            peak_includes_reserve: params.peak_includes_reserve,
+        }
+    }
+}
+
+/// Route Candle image pre-load (`Plan`) admission through [`AdmissionPipeline::admit_plan`],
+/// returning synchronized execution controls for the Plan-admitted rung.
+#[cfg_attr(
+    not(all(not(target_os = "macos"), feature = "backend-candle")),
+    allow(dead_code)
+)]
 pub(crate) fn admit_candle_image_plan(
     params: &CandleImageAdmissionParams<'_>,
-) -> WorkerResult<AdmittedPlan> {
+) -> WorkerResult<AdmittedCandleImageExecution> {
     let (input, budget) = candle_admission_input_and_budget(params);
-    admit_image_plan(&input, &budget)
+    let admitted_plan = admit_image_plan(&input, &budget)?;
+    Ok(sync_candle_execution_from_admitted_plan(
+        params,
+        admitted_plan,
+    ))
 }
 
 /// Route Candle image in-cache (`Run`) admission through [`AdmissionPipeline::admit_run`],
 /// returning precisely the admitted execution controls and plan.
-#[cfg(all(not(target_os = "macos"), feature = "backend-candle"))]
+#[cfg_attr(
+    not(all(not(target_os = "macos"), feature = "backend-candle")),
+    allow(dead_code)
+)]
 pub(crate) fn admit_candle_image_run(
     plan_admitted: &AdmittedPlan,
     params: &CandleImageAdmissionParams<'_>,
-) -> WorkerResult<AdmittedPlan> {
+) -> WorkerResult<AdmittedCandleImageExecution> {
     let (input, budget) = candle_admission_input_and_budget(params);
-    admit_image_run(plan_admitted, &input, &budget)
+    let admitted_plan = admit_image_run(plan_admitted, &input, &budget)?;
+    Ok(sync_candle_execution_from_admitted_plan(
+        params,
+        admitted_plan,
+    ))
 }

@@ -142,12 +142,15 @@ impl PricingPlan {
         self
     }
 
-    fn has_unclassified_evidence(&self) -> Option<(BudgetDomain, String)> {
+    fn has_unclassified_evidence(
+        &self,
+        default_domain: BudgetDomain,
+    ) -> Option<(BudgetDomain, String)> {
         if matches!(self.evidence_coverage, Some(EvidenceCoverage::Unclassified)) {
             let first_op = self.live_set.operations.first();
             let domain = first_op
                 .and_then(|op| op.evidence_peak.map(|(d, _, _)| d))
-                .unwrap_or(BudgetDomain::UnifiedMemory);
+                .unwrap_or(default_domain);
             let stage_id = first_op
                 .map(|op| op.operation_id.clone())
                 .unwrap_or_else(|| "plan".to_owned());
@@ -171,7 +174,7 @@ impl PricingPlan {
         policy: &RouteFailurePolicy,
         margins_for_domain: impl Fn(BudgetDomain) -> MarginPolicy,
     ) -> Result<PricingOutcome, PricingError> {
-        let unclassified = self.has_unclassified_evidence();
+        let unclassified = self.has_unclassified_evidence(default_domain);
         if self.evidence_basis.is_unpriced_or_unknown() || unclassified.is_some() {
             let (domain, stage_id) =
                 unclassified.unwrap_or((default_domain, self.first_stage_id()));

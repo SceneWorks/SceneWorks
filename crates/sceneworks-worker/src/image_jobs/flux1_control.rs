@@ -635,6 +635,7 @@ pub(super) async fn generate_flux1_dev_control_stream(
               loaded_policy,
               warm_policy,
               external_committed_bytes,
+              _provider_resident_bytes,
               planned_poses,
               tx,
               cancel| {

@@ -1208,3 +1208,231 @@ fn adm5_opt8_stamp_memory_decision_preserves_route_options_and_replay_contract()
     assert_eq!(stamped["selectedFeatureId"], "tiled_vae_decode");
     assert_eq!(stamped["planDigest"], admitted.plan_digest);
 }
+
+#[test]
+fn unclassified_evidence_refusal_reports_caller_default_domain_not_hardcoded_unified() {
+    let op = empty_op("denoise", MemoryPhase::Denoise);
+    let plan = PricingPlan::from_live_set(
+        RequestLiveSetPlan {
+            operations: vec![op],
+            transitions: Vec::new(),
+        },
+        EvidenceBasis::Measured,
+    )
+    .with_evidence_coverage(EvidenceCoverage::Unclassified)
+    .with_new_recipe("low_res_start");
+
+    let err = plan
+        .price(
+            "flux1_dev",
+            "candle",
+            BudgetDomain::DeviceVram,
+            &RouteFailurePolicy::legacy_ordinary(),
+            |_| MarginPolicy::ZERO,
+        )
+        .expect_err("unclassified new recipe must fail closed");
+    match err {
+        PricingError::UnpricedRecipe {
+            domain, stage_id, ..
+        } => {
+            assert_eq!(domain, BudgetDomain::DeviceVram);
+            assert_eq!(stage_id, "denoise");
+        }
+        other => panic!("expected UnpricedRecipe on DeviceVram, got {other:?}"),
+    }
+
+    let budget = MockBackendBudget::uniform(
+        "candle",
+        MemoryBudgetSnapshot::single_domain(
+            DomainBudget::new(BudgetDomain::DeviceVram, 24 * GIB, 0, 0, 2 * GIB),
+            MemoryCacheState::Cold,
+        ),
+        MarginPolicy::ZERO,
+    );
+    let request = AdmissionRequest::new(
+        "flux1_dev",
+        "candle",
+        "q4",
+        BudgetDomain::DeviceVram,
+        vec![CandidateFeature::equivalent(
+            None,
+            MemoryStrategy::Resident,
+            MemoryStrategyParameters::default(),
+            plan,
+            "resident",
+        )],
+    );
+    let refusal = AdmissionPipeline::admit_plan(&request, &budget)
+        .refusal()
+        .cloned()
+        .expect("pipeline must refuse unclassified new recipe");
+    assert_eq!(refusal.reason_code, "unpriced_recipe");
+    assert_eq!(refusal.domain_kind(), BudgetDomain::DeviceVram);
+}
+
+#[test]
+fn admit_run_probe_unavailable_recomputes_plan_digest_when_unpriced_flag_flips() {
+    let request = AdmissionRequest::new(
+        "flux1_dev",
+        "candle",
+        "q4",
+        BudgetDomain::DeviceVram,
+        vec![CandidateFeature::equivalent(
+            None,
+            MemoryStrategy::Resident,
+            MemoryStrategyParameters::default(),
+            PricingPlan::single_stage(
+                "denoise",
+                MemoryPhase::Denoise,
+                BudgetDomain::DeviceVram,
+                10 * GIB,
+                EvidenceCoverage::WHOLE_REQUEST_COPIED_TO_PHASES,
+                EvidenceBasis::Measured,
+            ),
+            "resident",
+        )],
+    );
+    let budget = MockBackendBudget::plan_then_run(
+        "candle",
+        Ok(MemoryBudgetSnapshot::single_domain(
+            DomainBudget::new(BudgetDomain::DeviceVram, 24 * GIB, 0, 0, 2 * GIB),
+            MemoryCacheState::Cold,
+        )),
+        Err(BudgetUnavailable::new(
+            BudgetDomain::DeviceVram,
+            "vram_probe_unavailable",
+            "nvidia-smi timed out at Run",
+        )),
+        MarginPolicy::ZERO,
+    );
+
+    let plan_admitted = AdmissionPipeline::admit_plan(&request, &budget)
+        .admitted()
+        .cloned()
+        .expect("Plan admits with live probe");
+    assert!(!plan_admitted.unpriced_legacy_admitted);
+
+    let run_admitted = AdmissionPipeline::admit_run(&plan_admitted, &request, &budget)
+        .admitted()
+        .cloned()
+        .expect("ordinary Candle Run admits fail-open on BudgetUnavailable");
+    assert!(run_admitted.unpriced_legacy_admitted);
+
+    let expected_digest = AdmittedPlan::compute_plan_digest(
+        &run_admitted.route_id,
+        &run_admitted.backend,
+        &run_admitted.tier,
+        run_admitted.strategy,
+        &run_admitted.parameters,
+        run_admitted.selected_feature_id.as_deref(),
+        run_admitted.evidence_basis,
+        &run_admitted.domain_peaks,
+        run_admitted.unpriced_legacy_admitted,
+    );
+    assert_eq!(run_admitted.plan_digest, expected_digest);
+    assert_ne!(run_admitted.plan_digest, plan_admitted.plan_digest);
+}
+
+#[test]
+fn admit_run_prices_new_candidates_against_live_snapshot_after_unpriced_plan() {
+    let plan_request = AdmissionRequest::new(
+        "flux1_dev",
+        "candle",
+        "q4",
+        BudgetDomain::DeviceVram,
+        vec![CandidateFeature::equivalent(
+            None,
+            MemoryStrategy::Resident,
+            MemoryStrategyParameters::default(),
+            PricingPlan::single_stage(
+                "denoise",
+                MemoryPhase::Denoise,
+                BudgetDomain::DeviceVram,
+                16 * GIB,
+                EvidenceCoverage::WHOLE_REQUEST_COPIED_TO_PHASES,
+                EvidenceBasis::Measured,
+            ),
+            "resident",
+        )],
+    );
+    let budget = MockBackendBudget::plan_then_run(
+        "candle",
+        Err(BudgetUnavailable::new(
+            BudgetDomain::DeviceVram,
+            "vram_probe_unavailable",
+            "probe unavailable at Plan",
+        )),
+        Ok(MemoryBudgetSnapshot::single_domain(
+            DomainBudget::new(BudgetDomain::DeviceVram, 12 * GIB, 0, 0, 2 * GIB),
+            MemoryCacheState::Cold,
+        )),
+        MarginPolicy::ZERO,
+    );
+
+    let plan_admitted = AdmissionPipeline::admit_plan(&plan_request, &budget)
+        .admitted()
+        .cloned()
+        .expect("ordinary Plan admits fail-open on probe unavailable");
+    assert!(plan_admitted.unpriced_legacy_admitted);
+
+    // Run supplies a different candidate (StagedResidency at 14 GiB) that exceeds the live 10 GiB
+    // effective Run snapshot: must refuse instead of carrying stale unpriced Plan admission.
+    let too_big_run_request = AdmissionRequest::new(
+        "flux1_dev",
+        "candle",
+        "q4",
+        BudgetDomain::DeviceVram,
+        vec![CandidateFeature::equivalent(
+            None,
+            MemoryStrategy::StagedResidency,
+            MemoryStrategyParameters::default(),
+            PricingPlan::single_stage(
+                "denoise",
+                MemoryPhase::Denoise,
+                BudgetDomain::DeviceVram,
+                14 * GIB,
+                EvidenceCoverage::WHOLE_REQUEST_COPIED_TO_PHASES,
+                EvidenceBasis::Measured,
+            ),
+            "staged_residency",
+        )],
+    );
+    let refusal = AdmissionPipeline::admit_run(&plan_admitted, &too_big_run_request, &budget)
+        .refusal()
+        .cloned()
+        .expect("Run must price non-empty candidates against live snapshot and refuse");
+    assert_eq!(refusal.admission_phase, AdmissionPhase::Run);
+    assert_eq!(refusal.reason_code, "insufficient_memory");
+    assert_eq!(refusal.needed_bytes, 14 * GIB);
+    assert_eq!(refusal.available_bytes, 10 * GIB);
+
+    // When Run supplies a fitting candidate (8 GiB <= 10 GiB), Run prices and admits it cleanly.
+    let fitting_run_request = AdmissionRequest::new(
+        "flux1_dev",
+        "candle",
+        "q4",
+        BudgetDomain::DeviceVram,
+        vec![CandidateFeature::equivalent(
+            None,
+            MemoryStrategy::StagedResidency,
+            MemoryStrategyParameters::default(),
+            PricingPlan::single_stage(
+                "denoise",
+                MemoryPhase::Denoise,
+                BudgetDomain::DeviceVram,
+                8 * GIB,
+                EvidenceCoverage::WHOLE_REQUEST_COPIED_TO_PHASES,
+                EvidenceBasis::Measured,
+            ),
+            "staged_residency",
+        )],
+    );
+    let run_admitted = AdmissionPipeline::admit_run(&plan_admitted, &fitting_run_request, &budget)
+        .admitted()
+        .cloned()
+        .expect("fitting Run candidate must admit against live snapshot");
+    assert_eq!(run_admitted.strategy, MemoryStrategy::StagedResidency);
+    assert_eq!(run_admitted.priced_peak_bytes, 8 * GIB);
+    assert!(!run_admitted.unpriced_legacy_admitted);
+    assert!(run_admitted.reselected_at_run);
+}

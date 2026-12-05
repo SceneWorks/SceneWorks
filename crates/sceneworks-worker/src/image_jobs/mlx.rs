@@ -945,7 +945,14 @@ pub(super) async fn generate_stream_using(
         // sc-24806: a manifest BTR/staging row binds Sequential even when this request needs no
         // staging or block streaming. Re-prepare the same tier eager + Resident and keep it only if
         // it is admitted without staging and passes the load gate; otherwise keep the declared spec.
-        if prepared.has_resident_alternative && admission_needs_no_staging(&admission) {
+        let replay_pins_non_resident = exact_replay_pin.as_ref().is_some_and(|pin| {
+            sceneworks_core::admission::parse_strategy_rung_key(&pin.pinned_rung)
+                != Some(gen_core::MemoryStrategy::Resident)
+        });
+        if prepared.has_resident_alternative
+            && !replay_pins_non_resident
+            && admission_needs_no_staging(&admission)
+        {
             // A failed Resident probe keeps the admitted declared spec, as the shared helper does.
             let released = prepare(dir, true).ok().and_then(|resident| {
                 let resident_admission = crate::mlx_fit_gate::preflight_request(
@@ -998,7 +1005,24 @@ pub(super) async fn generate_stream_using(
                     Err(error) => MlxTierFit::TooBig(error),
                 }
             }
-            crate::mlx_fit_gate::MlxRequestAdmission::Rejected(error) => MlxTierFit::TooBig(error),
+            crate::mlx_fit_gate::MlxRequestAdmission::Rejected(error) => {
+                if exact_replay_pin.is_some() {
+                    tracing::warn!(
+                        event = "mlx_exact_replay_preflight_rejected",
+                        engine = engine_id,
+                        tier = %prepared.admitted_tier,
+                        %error,
+                        "refusing exact replay fail-closed instead of downgrading quantization tier"
+                    );
+                    return Err(WorkerError::ReplayUnavailable(
+                        sceneworks_core::execution_receipt::ReplayUnavailable::new(
+                            "quality_rung_unavailable",
+                            "advanced.memoryStrategy.rung",
+                        ),
+                    ));
+                }
+                MlxTierFit::TooBig(error)
+            }
         })
         }
     }).await?;
@@ -1258,6 +1282,7 @@ pub(super) async fn generate_stream_using(
               loaded_policy,
               warm_policy,
               external_committed_bytes,
+              _provider_resident_bytes,
               render_plans,
               tx,
               cancel| {

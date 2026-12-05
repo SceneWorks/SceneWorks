@@ -1,20 +1,93 @@
 //! Pure, cfg-free non-inference worker admission bridge tests (`SW-7052` / `APP-4`).
 //!
-//! Exercises the real worker image admission bridge (`admit_image_plan` → `admit_image_run`) with
-//! deterministic [`SnapshotBackendBudget`] fixtures — zero model weights, zero inference compute.
+//! Exercises the real worker image admission bridge (`admit_image_plan` → `admit_image_run`,
+//! MLX `admit_mlx_image_plan` / `admit_mlx_image_run`, and Candle `admit_candle_image_plan` /
+//! `admit_candle_image_run` / `resolve_candle_run_vram_budget`) with deterministic fixtures —
+//! zero model weights, zero inference compute.
 
-use gen_core::{MemoryCacheState, MemoryPhase, MemoryStrategy, MemoryStrategyParameters};
+use gen_core::{
+    GenerationMemory, LoadShape, MemoryBudget, MemoryCacheState, MemoryGeometry, MemoryMode,
+    MemoryNumericTier, MemoryOptimizationAuthority, MemoryPhase, MemoryRunContext, MemorySelection,
+    MemoryStrategy, MemoryStrategyParameters, Precision, Quant,
+};
 use serde_json::json;
 
-use crate::JsonObject;
+use crate::{JsonObject, WorkerError};
 
 use super::image::{
-    admit_image_plan, admit_image_run, exact_replay_pin_from_advanced, ImagePlanAdmissionInput,
-    SnapshotBackendBudget,
+    admit_candle_image_plan, admit_candle_image_run, admit_image_plan, admit_image_run,
+    admit_mlx_image_plan, admit_mlx_image_run, exact_replay_pin_from_advanced,
+    resolve_candle_run_vram_budget, CandleEquivalentCandidate, CandleImageAdmissionParams,
+    ImagePlanAdmissionInput, SnapshotBackendBudget,
 };
 use super::*;
 
 const GIB: u64 = 1024 * 1024 * 1024;
+
+fn sample_tier() -> MemoryNumericTier {
+    MemoryNumericTier {
+        precision: Precision::Bf16,
+        quant: Some(Quant::Q4),
+        component_precision_floors: &[],
+    }
+}
+
+#[allow(clippy::too_many_arguments)]
+fn sample_run_context(
+    strategy: MemoryStrategy,
+    parameters: MemoryStrategyParameters,
+    authority: MemoryOptimizationAuthority,
+    total_bytes: u64,
+    committed_bytes: u64,
+    reserved_headroom_bytes: u64,
+    predicted_peak_bytes: u64,
+    cache_state: MemoryCacheState,
+) -> MemoryRunContext {
+    MemoryRunContext {
+        selection: MemorySelection {
+            strategy,
+            parameters,
+            tier: sample_tier(),
+        },
+        optimization_authority: authority,
+        calibration_abi: gen_core::MEMORY_CALIBRATION_ABI,
+        calibration_fingerprint: "sw-7052-fixture".to_owned(),
+        load_shape: LoadShape::DeferredMaterialization,
+        mode: MemoryMode::TextToImage,
+        has_reference: false,
+        use_pid: false,
+        has_phases: false,
+        geometry: MemoryGeometry {
+            width: 1024,
+            height: 1024,
+            batch: 1,
+            frames: 1,
+            reference_count: 0,
+        },
+        reference_resources: None,
+        overlay: None,
+        budget: MemoryBudget {
+            total_bytes,
+            committed_bytes,
+            reclaimable_bytes: 0,
+            reserved_headroom_bytes,
+        },
+        predicted_peak_bytes,
+        cache_state,
+        evidence_revision: "sw-7052".to_owned(),
+        low_res_start: None,
+    }
+}
+
+fn assert_replay_unavailable_rung(err: WorkerError) {
+    match err {
+        WorkerError::ReplayUnavailable(reason) => {
+            assert_eq!(reason.reason, "quality_rung_unavailable");
+            assert_eq!(reason.field, "advanced.memoryStrategy.rung");
+        }
+        other => panic!("expected WorkerError::ReplayUnavailable, got: {other:?}"),
+    }
+}
 
 fn sample_image_input(
     backend: &str,
@@ -25,7 +98,7 @@ fn sample_image_input(
     let fallback_candidates = fallback_staged_bytes
         .map(|bytes| {
             vec![CandidateFeature::equivalent(
-                Some("staged_residency".to_owned()),
+                None,
                 MemoryStrategy::StagedResidency,
                 MemoryStrategyParameters::default(),
                 PricingPlan::single_stage(
@@ -65,9 +138,6 @@ fn sample_image_input(
 fn mlx_image_plan_before_load_and_run_warm_recheck_preserve_exact_admitted_plan() {
     let input = sample_image_input("mlx", BudgetDomain::UnifiedMemory, 10 * GIB, Some(6 * GIB));
 
-    // Plan sees a Cold 32 GiB unified pool (2 GiB reserve -> 30 GiB effective).
-    // Run sees a Warm 32 GiB pool where 10 GiB is already committed AND reclaimable/resident
-    // (effective still 30 GiB). Execution must receive the exact Plan-admitted plan.
     let budget = SnapshotBackendBudget::plan_then_run(
         "mlx",
         Ok(MemoryBudgetSnapshot::single_domain(
@@ -109,7 +179,6 @@ fn mlx_image_plan_before_load_and_run_warm_recheck_preserve_exact_admitted_plan(
         Some(MemoryCacheState::Warm)
     );
 
-    // Stamp canonical memoryStrategy receipt onto image provenance facts.
     let mut facts = JsonObject::new();
     stamp_memory_decision(&mut facts, &run_admitted);
     assert_eq!(memory_decision_rung(&facts).as_deref(), Some("resident"));
@@ -121,11 +190,9 @@ fn mlx_image_plan_before_load_and_run_warm_recheck_preserve_exact_admitted_plan(
 }
 
 #[test]
-fn image_run_tightening_reselects_equivalent_on_fresh_but_refuses_exact_replay() {
+fn image_run_tightening_reselects_equivalent_on_fresh_but_refuses_exact_replay_with_typed_error() {
     let mut input = sample_image_input("mlx", BudgetDomain::UnifiedMemory, 10 * GIB, Some(6 * GIB));
 
-    // Plan fits Resident (14 GiB effective), Run tightens to 8 GiB effective (e.g. concurrent
-    // external allocation before execution).
     let tightening_budget = SnapshotBackendBudget::plan_then_run(
         "mlx",
         Ok(MemoryBudgetSnapshot::single_domain(
@@ -148,7 +215,7 @@ fn image_run_tightening_reselects_equivalent_on_fresh_but_refuses_exact_replay()
     assert!(fresh_run.reselected_at_run);
     assert_ne!(fresh_run.plan_digest, plan_admitted.plan_digest);
 
-    // Now lock exact replay via advanced.memoryStrategy.rung = "resident" (OPT-6).
+    // Lock exact replay via advanced.memoryStrategy.rung = "resident" (OPT-6).
     let mut advanced = JsonObject::new();
     advanced.insert("memoryStrategy".to_owned(), json!({ "rung": "resident" }));
     input.exact_replay = exact_replay_pin_from_advanced(&advanced);
@@ -158,19 +225,497 @@ fn image_run_tightening_reselects_equivalent_on_fresh_but_refuses_exact_replay()
         admit_image_plan(&input, &tightening_budget).expect("Plan admits pinned Resident");
     let replay_err = admit_image_run(&replay_plan, &input, &tightening_budget)
         .expect_err("exact replay Run must refuse instead of switching to StagedResidency");
-    let message = replay_err.to_string();
-    assert!(
-        message.contains("exact replay unavailable"),
-        "expected typed replay refusal, got: {message}"
+    assert_replay_unavailable_rung(replay_err);
+}
+
+#[test]
+fn exact_replay_pin_preserves_unrecognized_rungs_and_feature_id_and_fails_closed() {
+    // Unrecognized legacy rung object must NOT silently become None.
+    let mut legacy_obj = JsonObject::new();
+    legacy_obj.insert("memoryStrategy".to_owned(), json!({ "rung": "tiled_vae" }));
+    let pin = exact_replay_pin_from_advanced(&legacy_obj)
+        .expect("unrecognized rung must still produce a fail-closed ExactReplayPin");
+    assert_eq!(pin.pinned_rung, "tiled_vae");
+    assert_eq!(pin.pinned_feature_id, None);
+
+    // Legacy string form must also produce a fail-closed pin.
+    let mut legacy_str = JsonObject::new();
+    legacy_str.insert("memoryStrategy".to_owned(), json!("q8_resident"));
+    let str_pin = exact_replay_pin_from_advanced(&legacy_str)
+        .expect("legacy string rung must produce ExactReplayPin");
+    assert_eq!(str_pin.pinned_rung, "q8_resident");
+    assert_eq!(str_pin.pinned_feature_id, None);
+
+    // Canonical object with selectedFeatureId preserves both rung and feature id.
+    let mut with_feature = JsonObject::new();
+    with_feature.insert(
+        "memoryStrategy".to_owned(),
+        json!({ "rung": "bounded_decode", "selectedFeatureId": "tiled_vae_v2" }),
     );
+    let feature_pin = exact_replay_pin_from_advanced(&with_feature).expect("feature pin");
+    assert_eq!(feature_pin.pinned_rung, "bounded_decode");
+    assert_eq!(
+        feature_pin.pinned_feature_id.as_deref(),
+        Some("tiled_vae_v2")
+    );
+
+    // Submitting unrecognized rung to generic, MLX, and Candle Plan admission must fail closed
+    // with WorkerError::ReplayUnavailable("quality_rung_unavailable", "advanced.memoryStrategy.rung").
+    let mut input = sample_image_input("mlx", BudgetDomain::UnifiedMemory, 10 * GIB, Some(6 * GIB));
+    input.exact_replay = Some(pin.clone());
+    let budget = SnapshotBackendBudget::single(
+        "mlx",
+        Ok(MemoryBudgetSnapshot::single_domain(
+            DomainBudget::new(BudgetDomain::UnifiedMemory, 32 * GIB, 0, 0, 2 * GIB),
+            MemoryCacheState::Cold,
+        )),
+        0,
+        MarginPolicy::ZERO,
+    );
+    assert_replay_unavailable_rung(
+        admit_image_plan(&input, &budget).expect_err("unknown rung must fail closed"),
+    );
+
+    let candle_ctx = sample_run_context(
+        MemoryStrategy::Resident,
+        MemoryStrategyParameters::default(),
+        MemoryOptimizationAuthority::Calibrated,
+        24 * GIB,
+        0,
+        2 * GIB,
+        10 * GIB,
+        MemoryCacheState::Cold,
+    );
+    let raw = crate::fit_gate::VramBudget {
+        free_gb: 22.0,
+        total_gb: 24.0,
+    };
+    let candle_err = admit_candle_image_plan(&CandleImageAdmissionParams {
+        engine_id: "flux1_dev",
+        tier: "q4",
+        use_sequential: false,
+        generation_memory: None,
+        context: Some(&candle_ctx),
+        predicted_peak_gb: Some(10.0),
+        peak_includes_reserve: true,
+        raw_budget: Some(raw),
+        credited_budget: Some(raw),
+        reclaimable_gb: 0.0,
+        reserve_gb: 2.0,
+        cache_state: MemoryCacheState::Cold,
+        exact_replay: Some(&pin),
+        equivalent_candidates: &[],
+    })
+    .expect_err("Candle Plan with unknown rung must fail closed");
+    assert_replay_unavailable_rung(candle_err);
+}
+
+#[test]
+fn candle_pad_carrying_measured_resident_within_reserve_admits_without_double_charging() {
+    // Finding 1 (ADM-7): non-SDXL Candle Resident selections carry `HEADROOM_GB` inside their
+    // predicted peak (`peak_includes_reserve == true`) even when `basis == Measured`
+    // (`MemoryOptimizationAuthority::Calibrated`). With 15.0 GiB free, 2.0 GiB reserve, and a
+    // 14.0 GiB peak (within reserve_gb of free_gb), admission MUST NOT subtract reserve_gb twice.
+    let ctx = sample_run_context(
+        MemoryStrategy::Resident,
+        MemoryStrategyParameters::default(),
+        MemoryOptimizationAuthority::Calibrated,
+        16 * GIB,
+        GIB,
+        2 * GIB,
+        14 * GIB,
+        MemoryCacheState::Cold,
+    );
+    let raw = crate::fit_gate::VramBudget {
+        free_gb: 15.0,
+        total_gb: 16.0,
+    };
+
+    let plan_exec = admit_candle_image_plan(&CandleImageAdmissionParams {
+        engine_id: "ideogram_4",
+        tier: "q4",
+        use_sequential: false,
+        generation_memory: None,
+        context: Some(&ctx),
+        predicted_peak_gb: Some(14.0),
+        peak_includes_reserve: true,
+        raw_budget: Some(raw),
+        credited_budget: Some(raw),
+        reclaimable_gb: 0.0,
+        reserve_gb: 2.0,
+        cache_state: MemoryCacheState::Cold,
+        exact_replay: None,
+        equivalent_candidates: &[],
+    })
+    .expect("pad-carrying Candle Measured Resident within reserve_gb of free_gb must admit");
+    assert_eq!(plan_exec.admitted_plan.strategy, MemoryStrategy::Resident);
+    assert_eq!(
+        plan_exec.admitted_plan.evidence_basis,
+        EvidenceBasis::Measured
+    );
+    assert!(plan_exec.peak_includes_reserve);
+
+    // Run phase with the same pad-carrying peak must also admit without double-charging reserve.
+    let run_exec = admit_candle_image_run(
+        &plan_exec.admitted_plan,
+        &CandleImageAdmissionParams {
+            engine_id: "ideogram_4",
+            tier: "q4",
+            use_sequential: false,
+            generation_memory: None,
+            context: Some(&ctx),
+            predicted_peak_gb: Some(14.0),
+            peak_includes_reserve: true,
+            raw_budget: Some(raw),
+            credited_budget: Some(raw),
+            reclaimable_gb: 0.0,
+            reserve_gb: 2.0,
+            cache_state: MemoryCacheState::Warm,
+            exact_replay: None,
+            equivalent_candidates: &[],
+        },
+    )
+    .expect("pad-carrying Candle Run must admit without double-charging reserve");
+    assert_eq!(
+        run_exec.admitted_plan.plan_digest,
+        plan_exec.admitted_plan.plan_digest
+    );
+
+    // Contrast: a reserve-free device-delta peak (`peak_includes_reserve == false`) of 14.0 GiB
+    // against 15.0 GiB free and 2.0 GiB reserve has only 13.0 GiB effective and MUST refuse.
+    let err = admit_candle_image_plan(&CandleImageAdmissionParams {
+        engine_id: "sdxl",
+        tier: "q4",
+        use_sequential: false,
+        generation_memory: Some(GenerationMemory::default()),
+        context: Some(&ctx),
+        predicted_peak_gb: Some(14.0),
+        peak_includes_reserve: false,
+        raw_budget: Some(raw),
+        credited_budget: Some(raw),
+        reclaimable_gb: 0.0,
+        reserve_gb: 2.0,
+        cache_state: MemoryCacheState::Cold,
+        exact_replay: None,
+        equivalent_candidates: &[],
+    })
+    .expect_err("non-pad-carrying Candle candidate exceeding free - reserve must refuse");
+    assert!(
+        err.to_string().contains("refused at plan admission"),
+        "expected insufficient_memory refusal, got: {err}"
+    );
+}
+
+#[test]
+fn candle_run_reprobes_live_budget_reselects_equivalent_and_syncs_execution_controls() {
+    let staged_mem = GenerationMemory {
+        stage_residency: true,
+        ..Default::default()
+    };
+    let decode_params = MemoryStrategyParameters {
+        stage_residency: Some(true),
+        decode_tile_edge: Some(512),
+        decode_overlap: Some(64),
+        ..Default::default()
+    };
+    let decode_mem = GenerationMemory {
+        stage_residency: true,
+        tile_vae_decode: true,
+        decode_tile_edge: Some(512),
+        decode_overlap: Some(64),
+        ..Default::default()
+    };
+
+    let resident_ctx = sample_run_context(
+        MemoryStrategy::Resident,
+        MemoryStrategyParameters::default(),
+        MemoryOptimizationAuthority::Calibrated,
+        24 * GIB,
+        2 * GIB,
+        2 * GIB,
+        16 * GIB,
+        MemoryCacheState::Cold,
+    );
+    let staged_ctx = sample_run_context(
+        MemoryStrategy::StagedResidency,
+        MemoryStrategyParameters::default(),
+        MemoryOptimizationAuthority::Estimated,
+        24 * GIB,
+        2 * GIB,
+        2 * GIB,
+        11 * GIB,
+        MemoryCacheState::Cold,
+    );
+    let decode_ctx = sample_run_context(
+        MemoryStrategy::BoundedDecode,
+        decode_params,
+        MemoryOptimizationAuthority::Estimated,
+        24 * GIB,
+        2 * GIB,
+        2 * GIB,
+        8 * GIB,
+        MemoryCacheState::Cold,
+    );
+    let equivalents = vec![
+        CandleEquivalentCandidate {
+            strategy: MemoryStrategy::StagedResidency,
+            parameters: MemoryStrategyParameters::default(),
+            generation_memory: Some(staged_mem),
+            context: Some(staged_ctx),
+            predicted_peak_gb: 11.0,
+            evidence_basis: EvidenceBasis::AnchorDerived,
+            peak_includes_reserve: true,
+            use_sequential: true,
+        },
+        CandleEquivalentCandidate {
+            strategy: MemoryStrategy::BoundedDecode,
+            parameters: decode_params,
+            generation_memory: Some(decode_mem),
+            context: Some(decode_ctx),
+            predicted_peak_gb: 8.0,
+            evidence_basis: EvidenceBasis::AnchorDerived,
+            peak_includes_reserve: false,
+            use_sequential: true,
+        },
+    ];
+
+    // Plan sees 24 GiB total, 22 GiB free -> admits Resident (16 GiB pad-carrying).
+    let plan_raw = crate::fit_gate::VramBudget {
+        free_gb: 22.0,
+        total_gb: 24.0,
+    };
+    let plan_exec = admit_candle_image_plan(&CandleImageAdmissionParams {
+        engine_id: "flux1_dev",
+        tier: "q4",
+        use_sequential: false,
+        generation_memory: None,
+        context: Some(&resident_ctx),
+        predicted_peak_gb: Some(16.0),
+        peak_includes_reserve: true,
+        raw_budget: Some(plan_raw),
+        credited_budget: Some(plan_raw),
+        reclaimable_gb: 0.0,
+        reserve_gb: 1.5,
+        cache_state: MemoryCacheState::Cold,
+        exact_replay: None,
+        equivalent_candidates: &equivalents,
+    })
+    .expect("Plan admits Resident");
+    assert_eq!(plan_exec.admitted_plan.strategy, MemoryStrategy::Resident);
+
+    // Case 1: Cold load allocates 10 GiB weights, NO external tightening -> live free = 12 GiB.
+    // Crediting owned 10 GiB restores 22 GiB effective -> Run preserves Resident verbatim.
+    let steady_budget = resolve_candle_run_vram_budget(
+        Some(crate::fit_gate::VramBudget {
+            free_gb: 12.0,
+            total_gb: 24.0,
+        }),
+        MemoryCacheState::Cold,
+        10 * GIB,
+        None,
+        0.0,
+        1.5,
+    );
+    assert_eq!(steady_budget.credited_budget.unwrap().free_gb, 22.0);
+    let steady_run = admit_candle_image_run(
+        &plan_exec.admitted_plan,
+        &CandleImageAdmissionParams {
+            engine_id: "flux1_dev",
+            tier: "q4",
+            use_sequential: false,
+            generation_memory: None,
+            context: Some(&resident_ctx),
+            predicted_peak_gb: Some(16.0),
+            peak_includes_reserve: true,
+            raw_budget: steady_budget.raw_budget,
+            credited_budget: steady_budget.credited_budget,
+            reclaimable_gb: steady_budget.reclaimable_gb,
+            reserve_gb: steady_budget.reserve_gb,
+            cache_state: MemoryCacheState::Cold,
+            exact_replay: None,
+            equivalent_candidates: &equivalents,
+        },
+    )
+    .expect("steady Cold Run preserves Resident");
+    assert_eq!(
+        steady_run.admitted_plan.plan_digest,
+        plan_exec.admitted_plan.plan_digest
+    );
+    assert!(!steady_run.admitted_plan.reselected_at_run);
+    assert_eq!(steady_run.generation_memory, None);
+
+    // Case 2: External process allocates 10 GiB between Plan and Run -> live free = 2 GiB.
+    // Cold Run credits only our 10 GiB loaded weights -> credited free = 12 GiB (< 16 GiB Resident,
+    // >= 11 GiB StagedResidency). Fresh Run must reselect StagedResidency and synchronize
+    // generation_memory + MemoryRunContext + use_sequential!
+    let tightened_budget = resolve_candle_run_vram_budget(
+        Some(crate::fit_gate::VramBudget {
+            free_gb: 2.0,
+            total_gb: 24.0,
+        }),
+        MemoryCacheState::Cold,
+        10 * GIB,
+        None,
+        16.0, // Cold Run MUST NOT credit unallocated note_loaded_peak high-water!
+        1.5,
+    );
+    assert_eq!(tightened_budget.credited_budget.unwrap().free_gb, 12.0);
+    let tightened_run = admit_candle_image_run(
+        &plan_exec.admitted_plan,
+        &CandleImageAdmissionParams {
+            engine_id: "flux1_dev",
+            tier: "q4",
+            use_sequential: false,
+            generation_memory: None,
+            context: Some(&resident_ctx),
+            predicted_peak_gb: Some(16.0),
+            peak_includes_reserve: true,
+            raw_budget: tightened_budget.raw_budget,
+            credited_budget: tightened_budget.credited_budget,
+            reclaimable_gb: tightened_budget.reclaimable_gb,
+            reserve_gb: tightened_budget.reserve_gb,
+            cache_state: MemoryCacheState::Cold,
+            exact_replay: None,
+            equivalent_candidates: &equivalents,
+        },
+    )
+    .expect("tightened fresh Run must reselect equivalent StagedResidency");
+    assert_eq!(
+        tightened_run.admitted_plan.strategy,
+        MemoryStrategy::StagedResidency
+    );
+    assert!(tightened_run.admitted_plan.reselected_at_run);
+    assert_eq!(tightened_run.generation_memory, Some(staged_mem));
+    assert!(tightened_run.use_sequential);
+    assert_eq!(
+        tightened_run.context.as_ref().map(|c| c.selection.strategy),
+        Some(MemoryStrategy::StagedResidency)
+    );
+
+    // Case 3: Tighter still -> credited free = 10.0 GiB (< 11 GiB Staged, >= 8.0 + 1.5 = 9.5 GiB
+    // non-pad-carrying BoundedDecode). Must reselect BoundedDecode and sync tile knobs!
+    let decode_budget = resolve_candle_run_vram_budget(
+        Some(crate::fit_gate::VramBudget {
+            free_gb: 0.0,
+            total_gb: 24.0,
+        }),
+        MemoryCacheState::Cold,
+        10 * GIB,
+        None,
+        0.0,
+        1.5,
+    );
+    assert_eq!(decode_budget.credited_budget.unwrap().free_gb, 10.0);
+    let decode_run = admit_candle_image_run(
+        &plan_exec.admitted_plan,
+        &CandleImageAdmissionParams {
+            engine_id: "flux1_dev",
+            tier: "q4",
+            use_sequential: false,
+            generation_memory: None,
+            context: Some(&resident_ctx),
+            predicted_peak_gb: Some(16.0),
+            peak_includes_reserve: true,
+            raw_budget: decode_budget.raw_budget,
+            credited_budget: decode_budget.credited_budget,
+            reclaimable_gb: decode_budget.reclaimable_gb,
+            reserve_gb: decode_budget.reserve_gb,
+            cache_state: MemoryCacheState::Cold,
+            exact_replay: None,
+            equivalent_candidates: &equivalents,
+        },
+    )
+    .expect("tighter fresh Run must reselect non-pad-carrying BoundedDecode");
+    assert_eq!(
+        decode_run.admitted_plan.strategy,
+        MemoryStrategy::BoundedDecode
+    );
+    assert!(decode_run.admitted_plan.reselected_at_run);
+    assert_eq!(decode_run.generation_memory, Some(decode_mem));
+    assert_eq!(
+        decode_run
+            .context
+            .as_ref()
+            .map(|c| (c.selection.strategy, c.selection.parameters)),
+        Some((MemoryStrategy::BoundedDecode, decode_params))
+    );
+
+    // Case 4: Exact replay pinned to non-default "bounded_decode" on spacious 22 GiB host MUST
+    // admit BoundedDecode and synchronize execution controls (OPT-6).
+    let pinned_decode = ExactReplayPin::for_strategy(MemoryStrategy::BoundedDecode);
+    let pinned_plan = admit_candle_image_plan(&CandleImageAdmissionParams {
+        engine_id: "flux1_dev",
+        tier: "q4",
+        use_sequential: false,
+        generation_memory: None,
+        context: Some(&resident_ctx),
+        predicted_peak_gb: Some(16.0),
+        peak_includes_reserve: true,
+        raw_budget: Some(plan_raw),
+        credited_budget: Some(plan_raw),
+        reclaimable_gb: 0.0,
+        reserve_gb: 1.5,
+        cache_state: MemoryCacheState::Cold,
+        exact_replay: Some(&pinned_decode),
+        equivalent_candidates: &equivalents,
+    })
+    .expect("exact replay pinned to valid non-default BoundedDecode must admit");
+    assert_eq!(
+        pinned_plan.admitted_plan.strategy,
+        MemoryStrategy::BoundedDecode
+    );
+    assert_eq!(pinned_plan.generation_memory, Some(decode_mem));
+    assert!(pinned_plan.use_sequential);
+
+    // Case 5: Exact replay pinned to "resident" under tightening MUST refuse fail-closed with
+    // WorkerError::ReplayUnavailable instead of silently switching to StagedResidency.
+    let pinned_resident = ExactReplayPin::for_strategy(MemoryStrategy::Resident);
+    let replay_err = admit_candle_image_run(
+        &plan_exec.admitted_plan,
+        &CandleImageAdmissionParams {
+            engine_id: "flux1_dev",
+            tier: "q4",
+            use_sequential: false,
+            generation_memory: None,
+            context: Some(&resident_ctx),
+            predicted_peak_gb: Some(16.0),
+            peak_includes_reserve: true,
+            raw_budget: tightened_budget.raw_budget,
+            credited_budget: tightened_budget.credited_budget,
+            reclaimable_gb: tightened_budget.reclaimable_gb,
+            reserve_gb: tightened_budget.reserve_gb,
+            cache_state: MemoryCacheState::Cold,
+            exact_replay: Some(&pinned_resident),
+            equivalent_candidates: &equivalents,
+        },
+    )
+    .expect_err("pinned Resident must refuse under tightened live Run VRAM");
+    assert_replay_unavailable_rung(replay_err);
+
+    // Case 6: Warm Run credits cudarc's prior reclaimable pool, and probe-unavailable admits
+    // fail-open per ADM-7 / ADM-8.
+    let warm_budget = resolve_candle_run_vram_budget(
+        Some(crate::fit_gate::VramBudget {
+            free_gb: 6.0,
+            total_gb: 24.0,
+        }),
+        MemoryCacheState::Warm,
+        10 * GIB,
+        None,
+        16.0,
+        1.5,
+    );
+    assert_eq!(warm_budget.credited_budget.unwrap().free_gb, 22.0);
+    let unavailable =
+        resolve_candle_run_vram_budget(None, MemoryCacheState::Warm, 10 * GIB, None, 16.0, 1.5);
+    assert_eq!(unavailable.raw_budget, None);
+    assert_eq!(unavailable.credited_budget, None);
 }
 
 #[test]
 fn candle_image_plan_and_run_handle_measured_vram_and_probe_unavailable_per_posture() {
     let input = sample_image_input("candle", BudgetDomain::DeviceVram, 14 * GIB, Some(9 * GIB));
 
-    // Measured VRAM budget: Plan (Cold 24 GiB, 2 GiB reserve) -> Run (Warm 24 GiB, 10 GiB
-    // committed & reclaimable).
     let budget = SnapshotBackendBudget::plan_then_run(
         "candle",
         Ok(MemoryBudgetSnapshot::single_domain(
@@ -224,15 +769,20 @@ fn candle_image_plan_and_run_handle_measured_vram_and_probe_unavailable_per_post
     );
 }
 
-#[cfg(target_os = "macos")]
 #[test]
-fn mlx_real_evaluation_seam_routes_plan_and_run_and_preserves_execution_controls() {
-    use gen_core::{
-        GenerationMemory, LoadShape, MemoryBudget, MemoryGeometry, MemoryMode, MemoryNumericTier,
-        MemoryOptimizationAuthority, MemoryRunContext, MemorySelection, Precision, Quant,
+fn mlx_real_evaluation_seam_reselects_equivalent_at_run_syncs_execution_and_honors_exact_replay() {
+    let resident_mem = GenerationMemory::default();
+    let staged_mem = GenerationMemory {
+        stage_residency: true,
+        ..Default::default()
     };
-
-    let memory = GenerationMemory {
+    let decode_params = MemoryStrategyParameters {
+        stage_residency: Some(true),
+        decode_tile_edge: Some(512),
+        decode_overlap: Some(64),
+        ..Default::default()
+    };
+    let decode_mem = GenerationMemory {
         stage_residency: true,
         tile_vae_decode: true,
         decode_tile_edge: Some(512),
@@ -240,100 +790,151 @@ fn mlx_real_evaluation_seam_routes_plan_and_run_and_preserves_execution_controls
         ..Default::default()
     };
 
-    let selection = MemorySelection {
-        strategy: MemoryStrategy::BoundedDecode,
-        parameters: MemoryStrategyParameters {
-            stage_residency: Some(true),
-            decode_tile_edge: Some(512),
-            decode_overlap: Some(64),
-            attention_chunk_size: None,
-            transformer_window_size: None,
-            transformer_window_component: None,
-        },
-        tier: MemoryNumericTier {
-            precision: Precision::Bf16,
-            quant: Some(Quant::Q4),
-            component_precision_floors: &[],
-        },
-    };
     let make_eval = |cache_state: MemoryCacheState, committed_bytes: u64| {
         crate::mlx_fit_gate::MlxRequestEvaluation {
-            memory,
+            memory: resident_mem,
             prefix_kv_cache: None,
             process_limit_bytes: Some(28 * GIB),
             decode_quality_decisions: Vec::new(),
-            context: MemoryRunContext {
-                selection,
-                optimization_authority: MemoryOptimizationAuthority::Calibrated,
-                calibration_abi: gen_core::MEMORY_CALIBRATION_ABI,
-                calibration_fingerprint: "sw-7052-fixture".to_owned(),
-                load_shape: LoadShape::DeferredMaterialization,
-                mode: MemoryMode::TextToImage,
-                has_reference: false,
-                use_pid: false,
-                has_phases: false,
-                geometry: MemoryGeometry {
-                    width: 1024,
-                    height: 1024,
-                    batch: 1,
-                    frames: 1,
-                    reference_count: 0,
-                },
-                reference_resources: None,
-                overlay: None,
-                budget: MemoryBudget {
-                    total_bytes: 32 * GIB,
-                    committed_bytes,
-                    reclaimable_bytes: 0,
+            equivalent_candidates: vec![
+                crate::mlx_fit_gate::MlxAdmissibleRungCandidate {
+                    selection: MemorySelection {
+                        strategy: MemoryStrategy::StagedResidency,
+                        parameters: MemoryStrategyParameters::default(),
+                        tier: sample_tier(),
+                    },
+                    memory: staged_mem,
+                    predicted_peak_bytes: 9 * GIB,
+                    optimization_authority: MemoryOptimizationAuthority::Estimated,
+                    calibration_abi: gen_core::MEMORY_CALIBRATION_ABI,
+                    calibration_fingerprint: "sw-7052-fixture".to_owned(),
+                    evidence_revision: "sw-7052-staged".to_owned(),
+                    process_limit_bytes: Some(26 * GIB),
                     reserved_headroom_bytes: 4 * GIB,
                 },
-                predicted_peak_bytes: 12 * GIB,
+                crate::mlx_fit_gate::MlxAdmissibleRungCandidate {
+                    selection: MemorySelection {
+                        strategy: MemoryStrategy::BoundedDecode,
+                        parameters: decode_params,
+                        tier: sample_tier(),
+                    },
+                    memory: decode_mem,
+                    predicted_peak_bytes: 7 * GIB,
+                    optimization_authority: MemoryOptimizationAuthority::Calibrated,
+                    calibration_abi: gen_core::MEMORY_CALIBRATION_ABI,
+                    calibration_fingerprint: "sw-7052-fixture".to_owned(),
+                    evidence_revision: "sw-7052-decode".to_owned(),
+                    process_limit_bytes: Some(24 * GIB),
+                    reserved_headroom_bytes: 4 * GIB,
+                },
+            ],
+            context: sample_run_context(
+                MemoryStrategy::Resident,
+                MemoryStrategyParameters::default(),
+                MemoryOptimizationAuthority::Calibrated,
+                32 * GIB,
+                committed_bytes,
+                4 * GIB,
+                14 * GIB,
                 cache_state,
-                evidence_revision: "sw-7052".to_owned(),
-                low_res_start: None,
-            },
+            ),
         }
     };
 
+    // Plan admits Resident (14 GiB <= 28 GiB effective).
     let plan_eval = make_eval(MemoryCacheState::Cold, 0);
-    let plan_admitted = super::image::admit_mlx_image_plan("flux1_dev", "q4", &plan_eval, None)
+    let plan_admitted = admit_mlx_image_plan("flux1_dev", "q4", &plan_eval, None)
         .expect("MLX Plan admission must succeed");
     assert_eq!(plan_admitted.phase, AdmissionPhase::Plan);
-    assert_eq!(plan_admitted.strategy, MemoryStrategy::BoundedDecode);
-    assert_eq!(plan_admitted.priced_peak_bytes, 12 * GIB);
+    assert_eq!(plan_admitted.strategy, MemoryStrategy::Resident);
+    assert_eq!(plan_admitted.priced_peak_bytes, 14 * GIB);
 
-    let run_eval = make_eval(MemoryCacheState::Warm, 2 * GIB);
-    let admitted_run = super::image::admit_mlx_image_run(
+    // Steady warm Run (2 GiB committed -> 26 GiB effective) keeps exact Plan-admitted Resident.
+    let steady_run = admit_mlx_image_run(
         &plan_admitted,
         "flux1_dev",
         "q4",
-        run_eval,
+        make_eval(MemoryCacheState::Warm, 2 * GIB),
         MemoryCacheState::Warm,
         None,
     )
-    .expect("MLX Run admission must recheck warm state and admit");
-    assert_eq!(admitted_run.admitted_plan.phase, AdmissionPhase::Run);
+    .expect("steady MLX Run preserves Resident");
     assert_eq!(
-        admitted_run.admitted_plan.plan_digest,
+        steady_run.admitted_plan.plan_digest,
         plan_admitted.plan_digest
     );
-    assert!(!admitted_run.admitted_plan.reselected_at_run);
-    assert_eq!(admitted_run.evaluation.memory, memory);
-    assert_eq!(admitted_run.evaluation.context.selection, selection);
-    assert_eq!(admitted_run.evaluation.process_limit_bytes, Some(28 * GIB));
+    assert!(!steady_run.admitted_plan.reselected_at_run);
+    assert_eq!(steady_run.evaluation.memory, resident_mem);
 
-    // Exact replay pin mismatch refuses fail-closed with typed replay refusal.
-    let wrong_pin = ExactReplayPin::for_strategy(MemoryStrategy::Resident);
-    let err = super::image::admit_mlx_image_plan("flux1_dev", "q4", &plan_eval, Some(&wrong_pin))
-        .expect_err("mismatched exact replay pin must refuse");
-    assert!(
-        err.to_string().contains("exact replay unavailable"),
-        "{err}"
+    // Tightened Run (18 GiB committed -> 10 GiB effective, < 14 GiB Resident, >= 9 GiB Staged):
+    // fresh Run MUST reselect StagedResidency and synchronize memory + context + process_limit!
+    let tightened_run = admit_mlx_image_run(
+        &plan_admitted,
+        "flux1_dev",
+        "q4",
+        make_eval(MemoryCacheState::Warm, 18 * GIB),
+        MemoryCacheState::Warm,
+        None,
+    )
+    .expect("tightened fresh MLX Run must reselect StagedResidency");
+    assert_eq!(
+        tightened_run.admitted_plan.strategy,
+        MemoryStrategy::StagedResidency
     );
+    assert!(tightened_run.admitted_plan.reselected_at_run);
+    assert_eq!(tightened_run.evaluation.memory, staged_mem);
+    assert_eq!(
+        tightened_run.evaluation.context.selection.strategy,
+        MemoryStrategy::StagedResidency
+    );
+    assert_eq!(
+        tightened_run.evaluation.context.predicted_peak_bytes,
+        9 * GIB
+    );
+    assert_eq!(tightened_run.evaluation.process_limit_bytes, Some(26 * GIB));
+
+    // OPT-6: exact replay pinned to valid non-default "bounded_decode" on spacious host MUST admit
+    // BoundedDecode at Plan & Run and synchronize decode tile knobs onto evaluation!
+    let pinned_decode = ExactReplayPin::for_strategy(MemoryStrategy::BoundedDecode);
+    let pinned_plan = admit_mlx_image_plan("flux1_dev", "q4", &plan_eval, Some(&pinned_decode))
+        .expect(
+            "exact replay pinned to valid non-default BoundedDecode must admit on spacious host",
+        );
+    assert_eq!(pinned_plan.strategy, MemoryStrategy::BoundedDecode);
+
+    let pinned_run = admit_mlx_image_run(
+        &pinned_plan,
+        "flux1_dev",
+        "q4",
+        make_eval(MemoryCacheState::Warm, 2 * GIB),
+        MemoryCacheState::Warm,
+        Some(&pinned_decode),
+    )
+    .expect("exact replay Run must keep pinned BoundedDecode");
+    assert_eq!(
+        pinned_run.admitted_plan.plan_digest,
+        pinned_plan.plan_digest
+    );
+    assert!(!pinned_run.admitted_plan.reselected_at_run);
+    assert_eq!(pinned_run.evaluation.memory, decode_mem);
+    assert_eq!(
+        pinned_run.evaluation.context.selection.strategy,
+        MemoryStrategy::BoundedDecode
+    );
+    assert_eq!(
+        pinned_run.evaluation.context.selection.parameters,
+        decode_params
+    );
+
+    // OPT-6: exact replay pinned to unsupported rung fails closed with ReplayUnavailable.
+    let unsupported_pin = ExactReplayPin::for_strategy(MemoryStrategy::BoundedAttention);
+    let err = admit_mlx_image_plan("flux1_dev", "q4", &plan_eval, Some(&unsupported_pin))
+        .expect_err("unsupported exact replay pin must refuse");
+    assert_replay_unavailable_rung(err);
 }
 
 #[test]
-fn real_mlx_and_candle_image_streams_route_through_plan_then_run_admission_before_execution() {
+fn real_mlx_and_candle_image_streams_wire_plan_run_live_reprobe_sync_and_post_admit_peak() {
     let mlx_src = include_str!("../image_jobs/mlx.rs");
     let mlx_plan = mlx_src
         .find("admit_mlx_image_plan(")
@@ -351,22 +952,46 @@ fn real_mlx_and_candle_image_streams_route_through_plan_then_run_admission_befor
         mlx_plan < mlx_cache && mlx_cache < mlx_run && mlx_run < mlx_stamp,
         "MLX image stream must order Plan -> load/cache -> Run -> stamp_memory_decision"
     );
+    assert!(
+        mlx_src.contains("WorkerError::ReplayUnavailable("),
+        "MLX preflight rejection under exact_replay_pin must fail closed with ReplayUnavailable"
+    );
 
     let candle_src = include_str!("../image_jobs/candle.rs");
     let candle_plan = candle_src
         .find("admit_candle_image_plan(")
         .expect("Candle image stream must run Plan admission before load");
+    let candle_w4a8 = candle_src
+        .find("refuse_w4a8_block_streaming(")
+        .expect("Candle image stream W4A8 check");
+    let candle_note_peak = candle_src
+        .find("vram_gate::note_loaded_peak(")
+        .expect("Candle image stream note_loaded_peak");
     let candle_cache = candle_src
         .find("start_cached_gen_stream_with_request_state_using_prepared(")
         .expect("Candle image stream cache entry");
+    let candle_live_probe = candle_src[candle_cache..]
+        .find("live_capped_budget_fresh_blocking(")
+        .map(|offset| candle_cache + offset)
+        .expect("Candle Run must re-probe live VRAM inside cache closure");
     let candle_run = candle_src
         .find("admit_candle_image_run(")
         .expect("Candle image stream must run Run admission inside cache closure");
+    let candle_sync = candle_src[candle_run..]
+        .find("generation_memory = admitted_run.generation_memory;")
+        .map(|offset| candle_run + offset)
+        .expect("Candle Run must synchronize generation_memory from admitted_run");
     let candle_stamp = candle_src
         .find("stamp_memory_decision(")
         .expect("Candle image stream must stamp canonical memoryStrategy receipt");
     assert!(
-        candle_plan < candle_cache && candle_cache < candle_run && candle_run < candle_stamp,
-        "Candle image stream must order Plan -> load/cache -> Run -> stamp_memory_decision"
+        candle_plan < candle_w4a8
+            && candle_w4a8 < candle_note_peak
+            && candle_note_peak < candle_cache
+            && candle_cache < candle_live_probe
+            && candle_live_probe < candle_run
+            && candle_run < candle_sync
+            && candle_sync < candle_stamp,
+        "Candle stream must order Plan -> w4a8 check -> note_loaded_peak -> cache -> live probe -> Run -> sync -> stamp"
     );
 }
