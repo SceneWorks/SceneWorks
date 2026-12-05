@@ -3033,7 +3033,7 @@ async fn prepare_training_submission(
             )
             .refusal()
             {
-                return Err(ApiError::bad_request(refusal.message.clone()));
+                return Err(ApiError::from(refusal.clone()));
             }
         }
     }

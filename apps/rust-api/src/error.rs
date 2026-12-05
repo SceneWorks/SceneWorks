@@ -382,6 +382,47 @@ impl From<sceneworks_core::request_validation::ValidationRefusal> for ApiError {
     }
 }
 
+impl From<sceneworks_core::admission::AdmissionRefusal> for ApiError {
+    fn from(refusal: sceneworks_core::admission::AdmissionRefusal) -> Self {
+        if let Some(replay) = refusal.replay_unavailable {
+            return Self::typed(
+                StatusCode::CONFLICT,
+                refusal.message,
+                "replay_unavailable",
+                json!({
+                    "reason": replay.reason,
+                    "field": replay.field,
+                    "reasonCode": refusal.reason_code,
+                    "admissionPhase": refusal.admission_phase,
+                    "bindingPhase": refusal.binding_phase,
+                    "domain": refusal.domain,
+                    "neededBytes": refusal.needed_bytes,
+                    "availableBytes": refusal.available_bytes,
+                    "reserveBytes": refusal.reserve_bytes,
+                    "triedTiers": refusal.tried_tiers,
+                    "suggestions": refusal.suggestions,
+                }),
+            );
+        }
+        Self::typed(
+            StatusCode::BAD_REQUEST,
+            refusal.message,
+            "admission_refused",
+            json!({
+                "reasonCode": refusal.reason_code,
+                "admissionPhase": refusal.admission_phase,
+                "bindingPhase": refusal.binding_phase,
+                "domain": refusal.domain,
+                "neededBytes": refusal.needed_bytes,
+                "availableBytes": refusal.available_bytes,
+                "reserveBytes": refusal.reserve_bytes,
+                "triedTiers": refusal.tried_tiers,
+                "suggestions": refusal.suggestions,
+            }),
+        )
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -414,5 +455,52 @@ mod tests {
         assert_eq!(error.status, StatusCode::SERVICE_UNAVAILABLE);
         assert_eq!(error.code, Some("other_service_unavailable"));
         assert_eq!(error.detail, "Retry later");
+    }
+
+    #[test]
+    fn admission_refusal_maps_to_typed_api_error_with_structured_context() {
+        let refusal = sceneworks_core::admission::AdmissionRefusal::insufficient_memory(
+            "flux1_dev",
+            "bf16",
+            sceneworks_core::admission::AdmissionPhase::Plan,
+            "denoise",
+            sceneworks_core::admission::BudgetDomain::UnifiedMemory,
+            18 * 1024 * 1024 * 1024,
+            12 * 1024 * 1024 * 1024,
+            2 * 1024 * 1024 * 1024,
+            vec!["resident".to_owned()],
+            Vec::new(),
+        );
+        let api_err = ApiError::from(refusal.clone());
+        assert_eq!(api_err.status, StatusCode::BAD_REQUEST);
+        assert_eq!(api_err.code, Some("admission_refused"));
+        assert_eq!(api_err.detail, refusal.message);
+        let ctx = api_err.context.expect("typed admission refusal context");
+        assert_eq!(ctx["reasonCode"], json!("insufficient_memory"));
+        assert_eq!(ctx["bindingPhase"], json!("denoise"));
+        assert_eq!(ctx["domain"], json!("unified_memory"));
+        assert!(ctx["suggestions"].as_array().is_some_and(|s| !s.is_empty()));
+
+        let replay_refusal = sceneworks_core::admission::AdmissionRefusal::replay_unavailable(
+            "flux1_dev",
+            sceneworks_core::admission::AdmissionPhase::Run,
+            "denoise",
+            sceneworks_core::admission::BudgetDomain::UnifiedMemory,
+            18 * 1024 * 1024 * 1024,
+            12 * 1024 * 1024 * 1024,
+            2 * 1024 * 1024 * 1024,
+            vec!["resident".to_owned()],
+            sceneworks_core::execution_receipt::ReplayUnavailable::new(
+                "quality_rung_unavailable",
+                "advanced.memoryStrategy.rung",
+            ),
+            "pinned rung does not fit",
+        );
+        let replay_err = ApiError::from(replay_refusal);
+        assert_eq!(replay_err.status, StatusCode::CONFLICT);
+        assert_eq!(replay_err.code, Some("replay_unavailable"));
+        let replay_ctx = replay_err.context.expect("replay context");
+        assert_eq!(replay_ctx["reason"], json!("quality_rung_unavailable"));
+        assert_eq!(replay_ctx["field"], json!("advanced.memoryStrategy.rung"));
     }
 }

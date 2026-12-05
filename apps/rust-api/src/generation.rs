@@ -635,7 +635,7 @@ pub(crate) async fn create_image_job(
                         domain,
                     )
                 {
-                    return Err(ApiError::bad_request(refusal.message));
+                    return Err(ApiError::from(refusal));
                 }
             }
         }

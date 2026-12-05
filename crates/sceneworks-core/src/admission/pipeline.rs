@@ -1,14 +1,18 @@
+use std::cmp::Reverse;
 use std::collections::BTreeMap;
 
-use gen_core::{MemoryStrategy, MemoryStrategyParameters};
+use gen_core::{
+    DiscoveredEquivalentMeasure, FeatureRegistry, FeatureRouteStructure, MemoryProviderContract,
+    MemoryStrategy, MemoryStrategyParameters,
+};
 
 use crate::contracts::JsonObject;
 use crate::execution_receipt::ReplayUnavailable;
 
 use super::{
-    AdmissionDecision, AdmissionPhase, AdmissionRefusal, AdmissionRequest, AdmittedPlan,
-    BackendBudget, BudgetDomain, CandidateFeature, EvidenceBasis, FailurePosture,
-    MemoryBudgetSnapshot, PricingError, PricingOutcome,
+    discover_equivalent_candidates, AdmissionDecision, AdmissionPhase, AdmissionRefusal,
+    AdmissionRequest, AdmittedPlan, BackendBudget, BudgetDomain, CandidateFeature, EvidenceBasis,
+    FailurePosture, MemoryBudgetSnapshot, PricingError, PricingOutcome, PricingPlan,
 };
 
 /// Two-phase memory admission pipeline (`E1`, `ADM-1..8`, `MEM-3`, `MEM-4`, `DEC-8`, `OPT-6`).
@@ -140,6 +144,215 @@ impl AdmissionPipeline {
             budget_provider,
             false,
         )
+    }
+
+    /// Generic `PAT-2` Plan admission backed by [`FeatureRegistry`] (`SW-7055`, `PAT-2`, `MEM-4`,
+    /// `DEC-8`, `AP3`).
+    ///
+    /// Discovers all applicable `FeatureClass::Equivalent` shared-layer measures for `route` via
+    /// [`discover_equivalent_candidates`] with ZERO hard-coded rung lists, excludes `Recipe` and
+    /// `Diagnostic` specs unconditionally, keeps `baseline` inert when it already fits (`AP3`),
+    /// and otherwise selects the minimal sufficient equivalent adjustment in least-cost rung order
+    /// (`(strategy, Reverse(priced_peak_bytes), feature_id)`).
+    #[allow(clippy::too_many_arguments)]
+    pub fn admit_plan_with_registry<F>(
+        base_request: &AdmissionRequest,
+        registry: &FeatureRegistry,
+        route: &FeatureRouteStructure,
+        baseline: CandidateFeature,
+        contract: Option<&MemoryProviderContract>,
+        budget_provider: &dyn BackendBudget,
+        build_measure_candidate: F,
+    ) -> AdmissionDecision
+    where
+        F: FnMut(
+            &DiscoveredEquivalentMeasure,
+        ) -> Option<(PricingPlan, MemoryStrategyParameters, String)>,
+    {
+        let discovered = discover_equivalent_candidates(
+            registry,
+            route,
+            baseline,
+            contract,
+            build_measure_candidate,
+        );
+        let mut request = base_request.clone();
+        request.candidates = discovered.candidates;
+        request.skipped_non_equivalent = Self::merge_skipped(
+            &base_request.skipped_non_equivalent,
+            &discovered.skipped_non_equivalent,
+        );
+        Self::admit_plan_ranked(&request, budget_provider)
+    }
+
+    fn admit_plan_ranked(
+        request: &AdmissionRequest,
+        budget_provider: &dyn BackendBudget,
+    ) -> AdmissionDecision {
+        // Exact replay pins one explicit rung/feature and uses standard exact-replay evaluation.
+        if request.exact_replay.is_some() || request.candidates.len() <= 1 {
+            return Self::admit_plan(request, budget_provider);
+        }
+
+        let baseline_basis = request.baseline_evidence_basis();
+        let snapshot = match budget_provider.probe(AdmissionPhase::Plan, &request.route_id) {
+            Ok(snapshot) => snapshot,
+            Err(unavailable) => {
+                return Self::handle_probe_unavailable(
+                    request,
+                    AdmissionPhase::Plan,
+                    baseline_basis,
+                    unavailable,
+                );
+            }
+        };
+
+        let skipped_non_equivalent = Self::collect_skipped_non_equivalent(request);
+        let eligible: Vec<&CandidateFeature> = request
+            .candidates
+            .iter()
+            .filter(|c| c.is_admission_eligible())
+            .collect();
+        if eligible.is_empty() {
+            return AdmissionDecision::Refuse(AdmissionRefusal::invalid_plan(
+                &request.route_id,
+                AdmissionPhase::Plan,
+                request.default_domain,
+                "no FeatureClass::Equivalent candidates available (Recipe/Diagnostic/quant-changing candidates excluded per MEM-4/DEC-8)",
+            ));
+        }
+
+        let mut best_shortfall: Option<(String, BudgetDomain, u64, u64, u64)> = None;
+        let mut first_unpriced_refusal: Option<AdmissionRefusal> = None;
+        let mut first_invalid_refusal: Option<AdmissionRefusal> = None;
+        let mut tried_labels: Vec<String> = Vec::with_capacity(eligible.len());
+
+        // AP3 inertness: evaluate baseline first; if baseline fits, activate no extra measure.
+        let baseline = eligible[0];
+        tried_labels.push(baseline.label());
+        match Self::evaluate_one_candidate(
+            request,
+            baseline,
+            AdmissionPhase::Plan,
+            &snapshot,
+            budget_provider,
+            skipped_non_equivalent.clone(),
+            false,
+        ) {
+            CandidateFit::Fits(admitted) => return AdmissionDecision::Admit(admitted),
+            CandidateFit::ExceedsBudget {
+                binding_phase,
+                domain,
+                needed_bytes,
+                available_bytes,
+                reserve_bytes,
+            } => {
+                best_shortfall = Some((
+                    binding_phase,
+                    domain,
+                    needed_bytes,
+                    available_bytes,
+                    reserve_bytes,
+                ));
+            }
+            CandidateFit::UnpricedRecipeRefusal(refusal) => {
+                first_unpriced_refusal = Some(refusal);
+            }
+            CandidateFit::InvalidPlanRefusal(refusal) => {
+                first_invalid_refusal = Some(refusal);
+            }
+        }
+
+        // Price every discovered equivalent measure and select the minimal sufficient intervention
+        // in least-cost rung order (`(strategy, Reverse(priced_peak_bytes), feature_id)`).
+        let mut fitting_measures: Vec<AdmittedPlan> = Vec::new();
+        for &candidate in &eligible[1..] {
+            tried_labels.push(candidate.label());
+            match Self::evaluate_one_candidate(
+                request,
+                candidate,
+                AdmissionPhase::Plan,
+                &snapshot,
+                budget_provider,
+                skipped_non_equivalent.clone(),
+                false,
+            ) {
+                CandidateFit::Fits(admitted) => fitting_measures.push(admitted),
+                CandidateFit::ExceedsBudget {
+                    binding_phase,
+                    domain,
+                    needed_bytes,
+                    available_bytes,
+                    reserve_bytes,
+                } => {
+                    let replace = match &best_shortfall {
+                        None => true,
+                        Some((_, _, prev_needed, _, _)) => needed_bytes < *prev_needed,
+                    };
+                    if replace {
+                        best_shortfall = Some((
+                            binding_phase,
+                            domain,
+                            needed_bytes,
+                            available_bytes,
+                            reserve_bytes,
+                        ));
+                    }
+                }
+                CandidateFit::UnpricedRecipeRefusal(refusal) => {
+                    if first_unpriced_refusal.is_none() {
+                        first_unpriced_refusal = Some(refusal);
+                    }
+                }
+                CandidateFit::InvalidPlanRefusal(refusal) => {
+                    if first_invalid_refusal.is_none() {
+                        first_invalid_refusal = Some(refusal);
+                    }
+                }
+            }
+        }
+
+        if !fitting_measures.is_empty() {
+            fitting_measures.sort_by_key(|plan| {
+                (
+                    plan.strategy,
+                    Reverse(plan.priced_peak_bytes),
+                    plan.selected_feature_id.clone().unwrap_or_default(),
+                )
+            });
+            return AdmissionDecision::Admit(fitting_measures.remove(0));
+        }
+
+        if let Some(refusal) = first_unpriced_refusal {
+            return AdmissionDecision::Refuse(refusal);
+        }
+        if let Some((binding_phase, domain, needed_bytes, available_bytes, reserve_bytes)) =
+            best_shortfall
+        {
+            let tried = Self::resolve_tried_tiers(&request.tried_tiers, &tried_labels);
+            return AdmissionDecision::Refuse(AdmissionRefusal::insufficient_memory(
+                &request.route_id,
+                &request.tier,
+                AdmissionPhase::Plan,
+                binding_phase,
+                domain,
+                needed_bytes,
+                available_bytes,
+                reserve_bytes,
+                tried,
+                request.suggestions.clone(),
+            ));
+        }
+        if let Some(refusal) = first_invalid_refusal {
+            return AdmissionDecision::Refuse(refusal);
+        }
+
+        AdmissionDecision::Refuse(AdmissionRefusal::invalid_plan(
+            &request.route_id,
+            AdmissionPhase::Plan,
+            request.default_domain,
+            "unable to admit any equivalent candidate",
+        ))
     }
 
     /// Phase 2 (`Run`): recheck a `Plan`-admitted plan against live worker-local cache and budget
@@ -313,12 +526,30 @@ impl AdmissionPipeline {
     }
 
     fn collect_skipped_non_equivalent(request: &AdmissionRequest) -> Vec<String> {
-        request
+        let from_candidates: Vec<String> = request
             .candidates
             .iter()
             .filter(|c| !c.is_admission_eligible())
             .map(CandidateFeature::label)
-            .collect()
+            .collect();
+        Self::merge_skipped(&request.skipped_non_equivalent, &from_candidates)
+    }
+
+    fn merge_skipped(existing: &[String], additional: &[String]) -> Vec<String> {
+        let mut merged = Vec::with_capacity(existing.len() + additional.len());
+        merged.extend(existing.iter().cloned());
+        merged.extend(additional.iter().cloned());
+        merged.sort_unstable();
+        merged.dedup();
+        merged
+    }
+
+    fn resolve_tried_tiers(request_tried: &[String], candidate_labels: &[String]) -> Vec<String> {
+        if request_tried.is_empty() {
+            candidate_labels.to_vec()
+        } else {
+            request_tried.to_vec()
+        }
     }
 
     fn handle_probe_unavailable(
@@ -523,8 +754,10 @@ impl AdmissionPipeline {
         let mut best_shortfall: Option<(String, BudgetDomain, u64, u64, u64)> = None;
         let mut first_unpriced_refusal: Option<AdmissionRefusal> = None;
         let mut first_invalid_refusal: Option<AdmissionRefusal> = None;
+        let mut tried_labels: Vec<String> = Vec::with_capacity(eligible.len());
 
         for candidate in eligible {
+            tried_labels.push(candidate.label());
             match Self::evaluate_one_candidate(
                 request,
                 candidate,
@@ -575,6 +808,7 @@ impl AdmissionPipeline {
         if let Some((binding_phase, domain, needed_bytes, available_bytes, reserve_bytes)) =
             best_shortfall
         {
+            let tried = Self::resolve_tried_tiers(&request.tried_tiers, &tried_labels);
             return AdmissionDecision::Refuse(AdmissionRefusal::insufficient_memory(
                 &request.route_id,
                 &request.tier,
@@ -584,7 +818,7 @@ impl AdmissionPipeline {
                 needed_bytes,
                 available_bytes,
                 reserve_bytes,
-                request.tried_tiers.clone(),
+                tried,
                 request.suggestions.clone(),
             ));
         }

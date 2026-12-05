@@ -2681,3 +2681,838 @@ fn b5_zero_retired_legacy_hires_symbols_in_worker_production_code() {
          crates/sceneworks-worker/src: {offenders:#?}"
     );
 }
+
+// ---------------------------------------------------------------------------
+// SW-7055 / APP-4 / DEC-6 / PAT-9: Narrow, self-verifying structural guards
+// for ADM-1, ADM-2, ADM-4, ADM-5, and ADM-6 / PAT-9
+// ---------------------------------------------------------------------------
+
+fn item_attrs(item: &syn::Item) -> &[syn::Attribute] {
+    match item {
+        syn::Item::Const(i) => &i.attrs,
+        syn::Item::Enum(i) => &i.attrs,
+        syn::Item::ExternCrate(i) => &i.attrs,
+        syn::Item::Fn(i) => &i.attrs,
+        syn::Item::ForeignMod(i) => &i.attrs,
+        syn::Item::Impl(i) => &i.attrs,
+        syn::Item::Macro(i) => &i.attrs,
+        syn::Item::Mod(i) => &i.attrs,
+        syn::Item::Static(i) => &i.attrs,
+        syn::Item::Struct(i) => &i.attrs,
+        syn::Item::Trait(i) => &i.attrs,
+        syn::Item::TraitAlias(i) => &i.attrs,
+        syn::Item::Type(i) => &i.attrs,
+        syn::Item::Union(i) => &i.attrs,
+        syn::Item::Use(i) => &i.attrs,
+        _ => &[],
+    }
+}
+
+/// True when an attribute list carries `#[cfg(test)]` or `#[cfg(all(test, ...))]`.
+fn has_any_cfg_test_attr(attrs: &[syn::Attribute]) -> bool {
+    attrs.iter().any(|attr| {
+        if !attr.path().is_ident("cfg") {
+            return false;
+        }
+        let mut is_test = false;
+        let _ = attr.parse_nested_meta(|meta| {
+            if meta.path.is_ident("test") {
+                is_test = true;
+            } else if meta.path.is_ident("all") {
+                let _ = meta.parse_nested_meta(|inner| {
+                    if inner.path.is_ident("test") {
+                        is_test = true;
+                    }
+                    Ok(())
+                });
+            }
+            Ok(())
+        });
+        is_test
+    })
+}
+
+const ADM1_FORBIDDEN_RAW_BUDGET_PROBES: &[&str] = &[
+    "nvidia_vram_budget_gb",
+    "nvidia_vram_budget_gb_fresh_blocking",
+    "total_unified_memory_gb",
+    "total_unified_memory_bytes",
+    "available_unified_memory_bytes",
+    "host_available_bytes",
+    "live_capped_budget",
+    "live_capped_budget_fresh_blocking",
+    "live_request_budget",
+    "mlx_tier_budget",
+];
+
+fn adm1_raw_budget_probe_calls(source: &str) -> Vec<String> {
+    struct ProbeCallVisitor {
+        offenders: BTreeSet<String>,
+    }
+    impl<'ast> Visit<'ast> for ProbeCallVisitor {
+        fn visit_item(&mut self, item: &'ast syn::Item) {
+            if has_any_cfg_test_attr(item_attrs(item)) {
+                return;
+            }
+            visit::visit_item(self, item);
+        }
+
+        fn visit_expr_call(&mut self, call: &'ast syn::ExprCall) {
+            if let Expr::Path(path) = call.func.as_ref() {
+                if let Some(last) = path.path.segments.last() {
+                    let name = last.ident.to_string();
+                    if ADM1_FORBIDDEN_RAW_BUDGET_PROBES.contains(&name.as_str()) {
+                        self.offenders.insert(name);
+                    }
+                }
+            }
+            visit::visit_expr_call(self, call);
+        }
+    }
+
+    let file = parse(source);
+    let mut visitor = ProbeCallVisitor {
+        offenders: BTreeSet::new(),
+    };
+    visitor.visit_file(&file);
+    visitor.offenders.into_iter().collect()
+}
+
+#[test]
+fn adm1_raw_budget_probe_guard_rejects_violations_and_accepts_unified_probes() {
+    for violating in [
+        "async fn check() { let _ = crate::gpu::nvidia_vram_budget_gb(\"0\").await; }",
+        "fn check() { let _ = crate::gpu::nvidia_vram_budget_gb_fresh_blocking(\"0\"); }",
+        "async fn check() { let _ = crate::gpu::total_unified_memory_gb().await; }",
+        "fn check() { let _ = total_unified_memory_bytes(); }",
+        "fn check() { let _ = available_unified_memory_bytes(); }",
+        "async fn check() { let _ = host_available_bytes().await; }",
+        "fn check() { let _ = crate::mlx_fit_gate::live_request_budget(\"flux\"); }",
+        "async fn check() { let _ = crate::generator_cache::mlx_tier_budget(\"flux\").await; }",
+    ] {
+        assert!(
+            !adm1_raw_budget_probe_calls(violating).is_empty(),
+            "ADM-1 guard must reject `{violating}`"
+        );
+    }
+
+    let clean = r#"
+        // crate::gpu::nvidia_vram_budget_gb("0") is documented in prose only.
+        async fn check() {
+            let _ = crate::admission::budget::probe_host_available_bytes().await;
+            let _ = crate::admission::budget::probe_mlx_tier_budget("flux").await;
+            let _ = "total_unified_memory_gb()";
+        }
+        #[cfg(test)]
+        mod tests {
+            async fn test_only() {
+                let _ = crate::gpu::nvidia_vram_budget_gb("0").await;
+            }
+        }
+    "#;
+    assert!(
+        adm1_raw_budget_probe_calls(clean).is_empty(),
+        "ADM-1 guard must accept unified admission::budget probes, comments, literals, and tests"
+    );
+}
+
+#[test]
+fn adm1_zero_raw_budget_probes_outside_admission_budget() {
+    let repo_root = root();
+    let allowlist = [
+        "crates/sceneworks-worker/src/admission/budget.rs",
+        "crates/sceneworks-worker/src/gpu.rs",
+        "crates/sceneworks-worker/src/job_metrics.rs",
+        "crates/sceneworks-worker/src/generator_cache.rs",
+    ];
+    let mut offenders = Vec::new();
+    for subtree in ["crates/sceneworks-worker/src", "apps/rust-api/src"] {
+        for path in rust_sources_excluding_build_dirs(&repo_root.join(subtree)) {
+            let rel = path
+                .strip_prefix(&repo_root)
+                .unwrap()
+                .to_string_lossy()
+                .replace('\\', "/");
+            if is_test_only_rust_path(&rel)
+                || rel.ends_with("_smoke.rs")
+                || allowlist.contains(&rel.as_str())
+            {
+                continue;
+            }
+            let source = std::fs::read_to_string(&path).unwrap();
+            let hits = adm1_raw_budget_probe_calls(&source);
+            if !hits.is_empty() {
+                offenders.push(format!("{rel}: {}", hits.join(", ")));
+            }
+        }
+    }
+    assert!(
+        offenders.is_empty(),
+        "ADM-1 violation: production admission code must probe exclusively via admission::budget:\n{offenders:#?}"
+    );
+}
+
+const ADM2_FORBIDDEN_BACKEND_IDENTS: &[&str] = &[
+    "mlx_rs",
+    "cudarc",
+    "runtime_macos",
+    "runtime_cuda",
+    "runtime_cpu",
+    "runtime_ios",
+];
+
+fn adm2_backend_conditional_violations(source: &str) -> Vec<String> {
+    fn scan_cfg_tokens(tokens: proc_macro2::TokenStream, offenders: &mut BTreeSet<String>) {
+        use proc_macro2::TokenTree;
+        for token in tokens {
+            match token {
+                TokenTree::Ident(ident) => {
+                    let s = ident.to_string();
+                    if matches!(
+                        s.as_str(),
+                        "target_os" | "target_arch" | "target_family" | "native_lane"
+                    ) {
+                        offenders.insert(format!("cfg({s})"));
+                    }
+                }
+                TokenTree::Literal(lit) => {
+                    let s = lit.to_string();
+                    if s.contains("macos")
+                        || s.contains("backend-candle")
+                        || s.contains("windows")
+                        || s.contains("linux")
+                    {
+                        offenders.insert(format!("cfg({s})"));
+                    }
+                }
+                TokenTree::Group(group) => scan_cfg_tokens(group.stream(), offenders),
+                _ => {}
+            }
+        }
+    }
+
+    fn scan_backend_idents(tokens: proc_macro2::TokenStream, offenders: &mut BTreeSet<String>) {
+        use proc_macro2::TokenTree;
+        for token in tokens {
+            match token {
+                TokenTree::Ident(ident) => {
+                    let raw = ident.to_string();
+                    let name = raw.strip_prefix("r#").unwrap_or(&raw);
+                    if ADM2_FORBIDDEN_BACKEND_IDENTS.contains(&name) {
+                        offenders.insert(name.to_owned());
+                    }
+                }
+                TokenTree::Group(group) => scan_backend_idents(group.stream(), offenders),
+                _ => {}
+            }
+        }
+    }
+
+    struct CoreAdmissionVisitor {
+        offenders: BTreeSet<String>,
+    }
+    impl<'ast> Visit<'ast> for CoreAdmissionVisitor {
+        fn visit_item(&mut self, item: &'ast syn::Item) {
+            if has_any_cfg_test_attr(item_attrs(item)) {
+                return;
+            }
+            scan_backend_idents(item.into_token_stream(), &mut self.offenders);
+            visit::visit_item(self, item);
+        }
+
+        fn visit_attribute(&mut self, attr: &'ast syn::Attribute) {
+            if attr.path().is_ident("cfg") || attr.path().is_ident("cfg_attr") {
+                if let syn::Meta::List(list) = &attr.meta {
+                    scan_cfg_tokens(list.tokens.clone(), &mut self.offenders);
+                }
+            }
+            visit::visit_attribute(self, attr);
+        }
+    }
+
+    let file = parse(source);
+    let mut visitor = CoreAdmissionVisitor {
+        offenders: BTreeSet::new(),
+    };
+    visitor.visit_file(&file);
+    visitor.offenders.into_iter().collect()
+}
+
+#[test]
+fn adm2_core_admission_cfg_guard_rejects_violations_and_accepts_pure_core() {
+    for violating in [
+        "#[cfg(target_os = \"macos\")] fn mac_only() {}",
+        "#[cfg(feature = \"backend-candle\")] fn candle_only() {}",
+        "#[cfg(native_lane)] fn native_only() {}",
+        "use mlx_rs::Array;",
+        "fn probe() { let _ = cudarc::driver::result::init(); }",
+        "use runtime_macos::catalog;",
+        "fn helper() { #[cfg(target_os = \"windows\")] let _ = 1; }",
+    ] {
+        assert!(
+            !adm2_backend_conditional_violations(violating).is_empty(),
+            "ADM-2 guard must reject `{violating}`"
+        );
+    }
+
+    let clean = r#"
+        // Zero #[cfg(target_os = "macos")] or backend-candle gates in core admission.
+        pub fn select(backend: &str) -> &'static str {
+            if backend == "mlx" { "unified_memory" } else { "device_vram" }
+        }
+        #[cfg(test)]
+        mod tests {
+            #[cfg(target_os = "macos")]
+            fn test_only() {}
+        }
+    "#;
+    assert!(
+        adm2_backend_conditional_violations(clean).is_empty(),
+        "ADM-2 guard must accept pure backend-neutral core code and #[cfg(test)] modules"
+    );
+}
+
+#[test]
+fn adm2_zero_backend_conditional_admission_code_in_core() {
+    let repo_root = root();
+    let core_admission = repo_root.join("crates/sceneworks-core/src/admission");
+    let sources = rust_sources_excluding_build_dirs(&core_admission);
+    assert!(
+        !sources.is_empty(),
+        "expected production files in crates/sceneworks-core/src/admission"
+    );
+    let mut offenders = Vec::new();
+    for path in sources {
+        let rel = path
+            .strip_prefix(&repo_root)
+            .unwrap()
+            .to_string_lossy()
+            .replace('\\', "/");
+        if is_test_only_rust_path(&rel) {
+            continue;
+        }
+        let source = std::fs::read_to_string(&path).unwrap();
+        let hits = adm2_backend_conditional_violations(&source);
+        if !hits.is_empty() {
+            offenders.push(format!("{rel}: {}", hits.join(", ")));
+        }
+    }
+    assert!(
+        offenders.is_empty(),
+        "ADM-2 violation: crates/sceneworks-core/src/admission must stay pure & cfg-free:\n{offenders:#?}"
+    );
+}
+
+const ADM4_RETIRED_BARE_REFUSAL_HELPERS: &[&str] =
+    &["iris_plan_memory_error", "full_finetune_memory_error"];
+
+fn adm4_bare_string_refusal_violations(
+    source: &str,
+    forbid_direct_invalid_payload: bool,
+) -> Vec<String> {
+    struct RefusalVisitor {
+        forbid_direct_invalid_payload: bool,
+        in_refusal_bridge: bool,
+        offenders: BTreeSet<String>,
+    }
+    impl<'ast> Visit<'ast> for RefusalVisitor {
+        fn visit_item(&mut self, item: &'ast syn::Item) {
+            if has_any_cfg_test_attr(item_attrs(item)) {
+                return;
+            }
+            visit::visit_item(self, item);
+        }
+
+        fn visit_item_fn(&mut self, func: &'ast syn::ItemFn) {
+            if has_any_cfg_test_attr(&func.attrs) {
+                return;
+            }
+            let fn_name = func.sig.ident.to_string();
+            if ADM4_RETIRED_BARE_REFUSAL_HELPERS.contains(&fn_name.as_str()) {
+                self.offenders.insert(format!("fn {fn_name}"));
+            }
+            let prev = self.in_refusal_bridge;
+            if fn_name == "refusal_to_worker_error" {
+                self.in_refusal_bridge = true;
+            }
+            visit::visit_item_fn(self, func);
+            self.in_refusal_bridge = prev;
+        }
+
+        fn visit_expr_call(&mut self, call: &'ast syn::ExprCall) {
+            if let Expr::Path(path) = call.func.as_ref() {
+                let segments: Vec<String> = path
+                    .path
+                    .segments
+                    .iter()
+                    .map(|s| s.ident.to_string())
+                    .collect();
+                if let Some(last) = segments.last() {
+                    if ADM4_RETIRED_BARE_REFUSAL_HELPERS.contains(&last.as_str()) {
+                        self.offenders.insert(last.clone());
+                    }
+                }
+                if self.forbid_direct_invalid_payload
+                    && !self.in_refusal_bridge
+                    && segments.len() >= 2
+                    && segments[segments.len() - 2] == "WorkerError"
+                    && segments[segments.len() - 1] == "InvalidPayload"
+                {
+                    self.offenders
+                        .insert("WorkerError::InvalidPayload".to_owned());
+                }
+            }
+            visit::visit_expr_call(self, call);
+        }
+    }
+
+    let file = parse(source);
+    let mut visitor = RefusalVisitor {
+        forbid_direct_invalid_payload,
+        in_refusal_bridge: false,
+        offenders: BTreeSet::new(),
+    };
+    visitor.visit_file(&file);
+    visitor.offenders.into_iter().collect()
+}
+
+#[test]
+fn adm4_bare_string_refusal_guard_rejects_violations_and_accepts_typed_refusals() {
+    for (snippet, strict) in [
+        ("pub fn iris_plan_memory_error() -> Option<String> { None }", false),
+        ("fn check() { let _ = full_finetune_memory_error(); }", false),
+        ("fn admit() -> Result<(), WorkerError> { Err(WorkerError::InvalidPayload(\"bare\".into())) }", true),
+    ] {
+        assert!(
+            !adm4_bare_string_refusal_violations(snippet, strict).is_empty(),
+            "ADM-4 guard must reject `{snippet}`"
+        );
+    }
+
+    let clean = r#"
+        pub(crate) fn refusal_to_worker_error(refusal: AdmissionRefusal) -> WorkerError {
+            WorkerError::InvalidPayload(refusal.message)
+        }
+        fn admit() -> Result<(), WorkerError> {
+            Err(refusal_to_worker_error(AdmissionRefusal::invalid_plan("r", AdmissionPhase::Plan, BudgetDomain::UnifiedMemory, "bad")))
+        }
+        #[cfg(test)]
+        mod tests {
+            fn test_only() {
+                let _ = WorkerError::InvalidPayload("ok in tests".into());
+            }
+        }
+    "#;
+    assert!(
+        adm4_bare_string_refusal_violations(clean, true).is_empty(),
+        "ADM-4 guard must accept typed AdmissionRefusal conversions and #[cfg(test)] items"
+    );
+}
+
+#[test]
+fn adm4_zero_bare_string_admission_refusal_helpers() {
+    let repo_root = root();
+    let mut offenders = Vec::new();
+    for subtree in ["crates/sceneworks-worker/src", "apps/rust-api/src"] {
+        for path in rust_sources_excluding_build_dirs(&repo_root.join(subtree)) {
+            let rel = path
+                .strip_prefix(&repo_root)
+                .unwrap()
+                .to_string_lossy()
+                .replace('\\', "/");
+            if is_test_only_rust_path(&rel) {
+                continue;
+            }
+            let strict = rel.starts_with("crates/sceneworks-worker/src/admission/");
+            let source = std::fs::read_to_string(&path).unwrap();
+            let hits = adm4_bare_string_refusal_violations(&source, strict);
+            if !hits.is_empty() {
+                offenders.push(format!("{rel}: {}", hits.join(", ")));
+            }
+        }
+    }
+    assert!(
+        offenders.is_empty(),
+        "ADM-4 violation: admission refusals must flow through typed AdmissionRefusal:\n{offenders:#?}"
+    );
+}
+
+fn adm5_memory_strategy_write_sites(source: &str) -> Vec<String> {
+    fn tokens_reference_memory_strategy_key(tokens: proc_macro2::TokenStream) -> bool {
+        use proc_macro2::TokenTree;
+        for token in tokens {
+            match token {
+                TokenTree::Literal(lit) if lit.to_string() == "\"memoryStrategy\"" => return true,
+                TokenTree::Ident(ident) if ident == "MEMORY_STRATEGY_KEY" => return true,
+                TokenTree::Group(group) if tokens_reference_memory_strategy_key(group.stream()) => {
+                    return true;
+                }
+                _ => {}
+            }
+        }
+        false
+    }
+
+    fn json_macro_writes_memory_strategy(tokens: proc_macro2::TokenStream) -> bool {
+        use proc_macro2::TokenTree;
+        let list: Vec<TokenTree> = tokens.into_iter().collect();
+        for pair in list.windows(2) {
+            if let [TokenTree::Literal(lit), TokenTree::Punct(punct)] = pair {
+                if lit.to_string() == "\"memoryStrategy\"" && punct.as_char() == ':' {
+                    return true;
+                }
+            }
+        }
+        for token in list {
+            if let TokenTree::Group(group) = token {
+                if json_macro_writes_memory_strategy(group.stream()) {
+                    return true;
+                }
+            }
+        }
+        false
+    }
+
+    struct WriteVisitor {
+        hits: BTreeSet<String>,
+    }
+    impl<'ast> Visit<'ast> for WriteVisitor {
+        fn visit_item(&mut self, item: &'ast syn::Item) {
+            if has_any_cfg_test_attr(item_attrs(item)) {
+                return;
+            }
+            visit::visit_item(self, item);
+        }
+
+        fn visit_expr_method_call(&mut self, call: &'ast syn::ExprMethodCall) {
+            let method = call.method.to_string();
+            if matches!(method.as_str(), "insert" | "entry") {
+                if let Some(first_arg) = call.args.first() {
+                    if tokens_reference_memory_strategy_key(first_arg.into_token_stream()) {
+                        self.hits.insert(format!(".{method}(memoryStrategy)"));
+                    }
+                }
+            }
+            visit::visit_expr_method_call(self, call);
+        }
+
+        fn visit_expr_assign(&mut self, assign: &'ast syn::ExprAssign) {
+            if let Expr::Index(index_expr) = assign.left.as_ref() {
+                if tokens_reference_memory_strategy_key(index_expr.index.to_token_stream()) {
+                    self.hits.insert("[\"memoryStrategy\"] =".to_owned());
+                }
+            }
+            visit::visit_expr_assign(self, assign);
+        }
+
+        fn visit_macro(&mut self, mac: &'ast syn::Macro) {
+            if mac
+                .path
+                .segments
+                .last()
+                .is_some_and(|seg| seg.ident == "json")
+                && json_macro_writes_memory_strategy(mac.tokens.clone())
+            {
+                self.hits
+                    .insert("json!({ \"memoryStrategy\": ... })".to_owned());
+            }
+            visit::visit_macro(self, mac);
+        }
+    }
+
+    let file = parse(source);
+    let mut visitor = WriteVisitor {
+        hits: BTreeSet::new(),
+    };
+    visitor.visit_file(&file);
+    visitor.hits.into_iter().collect()
+}
+
+#[test]
+fn adm5_single_memory_strategy_writer_guard_rejects_ad_hoc_writes_and_accepts_reads() {
+    for violating in [
+        "fn f(m: &mut Map) { m.insert(\"memoryStrategy\".to_owned(), val); }",
+        "fn f(m: &mut Map) { m.insert(MEMORY_STRATEGY_KEY.to_owned(), val); }",
+        "fn f(m: &mut Map) { m.entry(\"memoryStrategy\".to_owned()).or_insert(val); }",
+        "fn f(v: &mut Value) { v[\"memoryStrategy\"] = Value::String(\"Resident\".into()); }",
+        "fn f() -> Value { json!({ \"memoryStrategy\": { \"rung\": \"resident\" } }) }",
+    ] {
+        assert!(
+            !adm5_memory_strategy_write_sites(violating).is_empty(),
+            "ADM-5 guard must reject `{violating}`"
+        );
+    }
+
+    let clean = r#"
+        // m.insert("memoryStrategy", ...) in a comment is ignored.
+        context!("memoryStrategy", Object("memory strategy"), Always, "memory execution receipt");
+        fn read_and_strip(m: &mut Map) {
+            let _ = m.get("memoryStrategy");
+            m.remove("memoryStrategy");
+            sceneworks_core::admission::stamp_memory_decision(m, &plan);
+            sceneworks_core::admission::stamp_memory_strategy_rung(m, strategy, "candle", None, None);
+        }
+        #[cfg(test)]
+        mod tests {
+            fn fixture(m: &mut Map) {
+                m.insert("memoryStrategy".to_owned(), json!({ "rung": "resident" }));
+            }
+        }
+    "#;
+    assert!(
+        adm5_memory_strategy_write_sites(clean).is_empty(),
+        "ADM-5 guard must accept reads, removals, schema declarations, canonical stamper calls, and tests"
+    );
+}
+
+#[test]
+fn adm5_single_memory_strategy_stamp_writer_across_workspace() {
+    let repo_root = root();
+    let canonical_owner = "crates/sceneworks-core/src/admission/decision.rs";
+    let mut writers = Vec::new();
+    for subtree in ["crates", "apps"] {
+        for path in rust_sources_excluding_build_dirs(&repo_root.join(subtree)) {
+            let rel = path
+                .strip_prefix(&repo_root)
+                .unwrap()
+                .to_string_lossy()
+                .replace('\\', "/");
+            if is_test_only_rust_path(&rel) {
+                continue;
+            }
+            let source = std::fs::read_to_string(&path).unwrap();
+            let hits = adm5_memory_strategy_write_sites(&source);
+            if !hits.is_empty() {
+                writers.push((rel, hits));
+            }
+        }
+    }
+    assert_eq!(
+        writers
+            .iter()
+            .map(|(rel, _)| rel.as_str())
+            .collect::<Vec<_>>(),
+        vec![canonical_owner],
+        "ADM-5 violation: ONLY {canonical_owner} may write `memoryStrategy` in production Rust code; found: {writers:#?}"
+    );
+}
+
+fn rust_enum_variants(source: &str, enum_name: &str) -> BTreeSet<String> {
+    parse(source)
+        .items
+        .into_iter()
+        .find_map(|item| match item {
+            Item::Enum(e) if e.ident == enum_name => Some(
+                e.variants
+                    .into_iter()
+                    .map(|v| v.ident.to_string())
+                    .collect::<BTreeSet<_>>(),
+            ),
+            _ => None,
+        })
+        .unwrap_or_else(|| panic!("missing enum {enum_name}"))
+}
+
+fn collect_matched_enum_variants(
+    source: &str,
+    fn_name: &str,
+    enum_qualifier: &str,
+) -> BTreeSet<String> {
+    fn visit_pat(pat: &Pat, qualifier: &str, out: &mut BTreeSet<String>) {
+        match pat {
+            Pat::Path(p) => {
+                let parts: Vec<_> = p.path.segments.iter().collect();
+                if parts.len() >= 2 && parts[parts.len() - 2].ident == qualifier {
+                    out.insert(parts.last().unwrap().ident.to_string());
+                }
+            }
+            Pat::TupleStruct(ts) => {
+                let parts: Vec<_> = ts.path.segments.iter().collect();
+                if parts.len() >= 2 && parts[parts.len() - 2].ident == qualifier {
+                    out.insert(parts.last().unwrap().ident.to_string());
+                }
+            }
+            Pat::Struct(st) => {
+                let parts: Vec<_> = st.path.segments.iter().collect();
+                if parts.len() >= 2 && parts[parts.len() - 2].ident == qualifier {
+                    out.insert(parts.last().unwrap().ident.to_string());
+                }
+            }
+            Pat::Or(or) => {
+                for case in &or.cases {
+                    visit_pat(case, qualifier, out);
+                }
+            }
+            Pat::Paren(p) => visit_pat(&p.pat, qualifier, out),
+            _ => {}
+        }
+    }
+
+    struct MatchCollector<'a> {
+        qualifier: &'a str,
+        variants: BTreeSet<String>,
+    }
+    impl<'ast> Visit<'ast> for MatchCollector<'_> {
+        fn visit_arm(&mut self, arm: &'ast syn::Arm) {
+            visit_pat(&arm.pat, self.qualifier, &mut self.variants);
+            visit::visit_arm(self, arm);
+        }
+    }
+
+    let func = function(source, fn_name);
+    let mut collector = MatchCollector {
+        qualifier: enum_qualifier,
+        variants: BTreeSet::new(),
+    };
+    collector.visit_item_fn(&func);
+    collector.variants
+}
+
+fn missing_route_variants(
+    declared: &BTreeSet<String>,
+    classified: &BTreeSet<String>,
+) -> Vec<String> {
+    declared.difference(classified).cloned().collect()
+}
+
+#[test]
+fn adm6_pat9_route_inventory_guard_rejects_unclassified_variant_and_accepts_exhaustive_match() {
+    let enum_src = "enum DemoRoute { Alpha, Beta(u32), Gamma }";
+    let declared = rust_enum_variants(enum_src, "DemoRoute");
+
+    let incomplete_src = r#"
+        fn classify_demo(r: &DemoRoute) -> u8 {
+            use DemoRoute as R;
+            match r {
+                R::Alpha | R::Beta(_) => 1,
+                _ => 0,
+            }
+        }
+    "#;
+    let incomplete_matched = collect_matched_enum_variants(incomplete_src, "classify_demo", "R");
+    assert_eq!(
+        missing_route_variants(&declared, &incomplete_matched),
+        vec!["Gamma".to_owned()],
+        "ADM-6/PAT-9 guard must catch missing route variant `Gamma`"
+    );
+
+    let complete_src = r#"
+        fn classify_demo(r: &DemoRoute) -> u8 {
+            use DemoRoute as R;
+            match r {
+                R::Alpha | R::Beta(_) | R::Gamma => 1,
+            }
+        }
+    "#;
+    let complete_matched = collect_matched_enum_variants(complete_src, "classify_demo", "R");
+    assert!(
+        missing_route_variants(&declared, &complete_matched).is_empty(),
+        "ADM-6/PAT-9 guard must accept an exhaustive route match"
+    );
+}
+
+#[test]
+fn adm6_pat9_exhaustive_route_inventory_and_structural_coverage() {
+    let repo_root = root();
+    let posture_src =
+        std::fs::read_to_string(repo_root.join("crates/sceneworks-core/src/admission/posture.rs"))
+            .unwrap();
+    let admission_mod_src =
+        std::fs::read_to_string(repo_root.join("crates/sceneworks-worker/src/admission/mod.rs"))
+            .unwrap();
+    let image_routing_src = std::fs::read_to_string(
+        repo_root.join("crates/sceneworks-worker/src/image_jobs/routing.rs"),
+    )
+    .unwrap();
+    let video_mod_src =
+        std::fs::read_to_string(repo_root.join("crates/sceneworks-worker/src/video_jobs/mod.rs"))
+            .unwrap();
+    let contracts_src =
+        std::fs::read_to_string(repo_root.join("crates/sceneworks-core/src/contracts.rs")).unwrap();
+
+    // 1. CANONICAL_ROUTE_INVENTORY covers every AdmissionRouteFamily variant 1-to-1.
+    let declared_families = rust_enum_variants(&posture_src, "AdmissionRouteFamily");
+    assert_eq!(
+        declared_families.len(),
+        crate::admission::CANONICAL_ROUTE_INVENTORY.len(),
+        "CANONICAL_ROUTE_INVENTORY must cover every declared AdmissionRouteFamily"
+    );
+    let runtime_families: BTreeSet<String> = crate::admission::CANONICAL_ROUTE_INVENTORY
+        .iter()
+        .map(|(_, f)| format!("{f:?}"))
+        .collect();
+    assert_eq!(
+        missing_route_variants(&declared_families, &runtime_families),
+        Vec::<String>::new(),
+        "CANONICAL_ROUTE_INVENTORY is missing AdmissionRouteFamily variants"
+    );
+
+    // 2. All 4 backend route enums (ImageRoute, CandleImageRoute, VideoRoute, CandleVideoRoute)
+    //    are exhaustively classified even on platforms where the opposite backend is cfg'd out.
+    for (label, enum_src, enum_name, fn_name, qualifier) in [
+        (
+            "ImageRoute",
+            image_routing_src.as_str(),
+            "ImageRoute",
+            "classify_mlx_image_route_admission",
+            "R",
+        ),
+        (
+            "CandleImageRoute",
+            image_routing_src.as_str(),
+            "CandleImageRoute",
+            "classify_candle_image_route_admission",
+            "R",
+        ),
+        (
+            "VideoRoute",
+            video_mod_src.as_str(),
+            "VideoRoute",
+            "classify_mlx_video_route_admission",
+            "R",
+        ),
+        (
+            "CandleVideoRoute",
+            video_mod_src.as_str(),
+            "CandleVideoRoute",
+            "classify_candle_video_route_admission",
+            "R",
+        ),
+    ] {
+        let declared = rust_enum_variants(enum_src, enum_name);
+        assert!(
+            !declared.is_empty(),
+            "expected non-empty enum variants for {label}"
+        );
+        let classified = collect_matched_enum_variants(&admission_mod_src, fn_name, qualifier);
+        let missing = missing_route_variants(&declared, &classified);
+        assert!(
+            missing.is_empty(),
+            "ADM-6/PAT-9 violation: {fn_name} is missing {label} variants: {missing:?}"
+        );
+    }
+
+    // 3. JobType classifier covers every declared JobType variant + every JobType::known_values().
+    let declared_job_types: BTreeSet<String> = enum_variants(&contracts_src, "JobType")
+        .into_keys()
+        .collect();
+    let classified_job_types =
+        collect_matched_enum_variants(&admission_mod_src, "classify_job_type_admission", "JobType");
+    let missing_job_types = missing_route_variants(&declared_job_types, &classified_job_types);
+    assert!(
+        missing_job_types.is_empty(),
+        "ADM-6/PAT-9 violation: classify_job_type_admission is missing JobType variants: {missing_job_types:?}"
+    );
+    for &wire in sceneworks_core::contracts::JobType::known_values() {
+        let job_type: sceneworks_core::contracts::JobType =
+            serde_json::from_value(serde_json::Value::String(wire.to_owned()))
+                .unwrap_or_else(|err| panic!("failed to parse JobType {wire:?}: {err}"));
+        let disposition = crate::admission::classify_job_type_admission(&job_type);
+        if let crate::admission::RouteAdmissionDisposition::NotRouted { reason } = disposition {
+            assert_ne!(
+                reason, "future non-exhaustive job type",
+                "ADM-6 violation: JobType::{job_type:?} hit fallback arm"
+            );
+        }
+    }
+}

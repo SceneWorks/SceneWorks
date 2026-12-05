@@ -2686,6 +2686,15 @@ fn run_prepared_video_generation_with_receipts(
             adapter_apply_reports,
             veda_execution,
             execution_report: Some(completed.execution),
+            memory_decision: context.map(|ctx| super::VideoMemoryDecisionStamp {
+                strategy: ctx.selection.strategy,
+                backend: if cfg!(target_os = "macos") {
+                    "mlx"
+                } else {
+                    "candle"
+                },
+                predicted_peak_bytes: ctx.predicted_peak_bytes,
+            }),
         }),
         // Either channel count is the same contract violation. `ImagesRgba` (sc-24111) is
         // unreachable on this path — no video request sets `output_channels` — but the match
@@ -3744,8 +3753,19 @@ pub(super) async fn generate_video_using(
                 #[cfg(all(not(target_os = "macos"), feature = "backend-candle"))]
                 if engine_id == "minimax_h3" && outcome.refusal.is_none() {
                     if outcome.context.is_none() {
-                        return Err(WorkerError::InvalidPayload(
-                            "H3 CUDA source allocation facts or the current GPU budget are unavailable; refusing before tensor materialization.".into()));
+                        return Err(crate::admission::refusal_to_worker_error(
+                            sceneworks_core::admission::AdmissionRefusal::probe_unavailable(
+                                "minimax_h3",
+                                sceneworks_core::admission::AdmissionPhase::Run,
+                                sceneworks_core::admission::BudgetDomain::DeviceVram,
+                                Vec::new(),
+                                Vec::new(),
+                                "H3 CUDA source allocation facts or the current GPU budget are unavailable",
+                            )
+                            .with_message(
+                                "H3 CUDA source allocation facts or the current GPU budget are unavailable; refusing before tensor materialization.",
+                            ),
+                        ));
                     }
                     let host_bytes =
                         runtime_cuda::memory_helpers::minimax_h3::memory_strategy::host_peak_bytes(

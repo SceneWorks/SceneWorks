@@ -136,6 +136,16 @@ const CANCEL_MESSAGE: &str = "Video generation canceled by user.";
 /// are RGB8, `audio` is `Some` for LTX (a synchronized track) and `None` for Wan.
 /// The frames are held in memory (the engine returns them that way); the duration
 /// clamp (≤30s) in [`VideoRequest`] bounds the footprint.
+/// Canonical Run-phase memory decision captured by video admission so `video_jobs` stamps
+/// `rawAdapterSettings.memoryStrategy` through the single canonical stamp writer (`ADM-5`, `OPT-8`).
+#[cfg_attr(not(native_lane), allow(dead_code))]
+#[derive(Clone, Debug)]
+struct VideoMemoryDecisionStamp {
+    strategy: gen_core::MemoryStrategy,
+    backend: &'static str,
+    predicted_peak_bytes: u64,
+}
+
 struct DecodedVideo {
     frames: Vec<RgbFrame>,
     fps: u32,
@@ -147,6 +157,8 @@ struct DecodedVideo {
     /// Post-generation provider observations; never reconstructed from request controls.
     veda_execution: Option<Value>,
     execution_report: Option<gen_core::generator::ExecutionIdentity>,
+    /// Run-phase memory strategy decision selected by admission (stamped via `stamp_memory_strategy_rung`).
+    memory_decision: Option<VideoMemoryDecisionStamp>,
 }
 
 /// One RGB8 frame, row-major, `pixels.len() == width * height * 3` (the engine's
@@ -863,6 +875,7 @@ pub(crate) async fn run_video_generate_job(
     // once here is what makes "the sidecar can lie about clip length" structurally impossible rather
     // than merely fixed for today's models. `video_asset_fact` cannot be called without it.
     let raw_settings = record_veda_outcome(raw_settings, decoded.veda_execution.as_ref());
+    let raw_settings = record_video_memory_decision(raw_settings, decoded.memory_decision.as_ref());
     // SW-6132: a job that opted in to a lossy attention kernel records what the engine actually
     // ran beside the request (`rawAdapterSettings.attentionExecution`).
     #[cfg(all(not(target_os = "macos"), feature = "backend-candle"))]
@@ -1145,6 +1158,7 @@ fn generate_stub_video(request: &VideoRequest, seed: i64) -> DecodedVideo {
         adapter_apply_reports: Vec::new(),
         veda_execution: None,
         execution_report: None,
+        memory_decision: None,
     }
 }
 
@@ -1276,6 +1290,24 @@ fn record_veda_outcome(mut raw_settings: Value, outcome: Option<&Value>) -> Valu
         if let Some(outcome) = outcome {
             raw.insert("vedaExecution".into(), outcome.clone());
         }
+    }
+    raw_settings
+}
+
+/// Stamp the Run-phase video memory decision through the single canonical stamp writer (`ADM-5`,
+/// `OPT-8`).
+fn record_video_memory_decision(
+    mut raw_settings: Value,
+    decision: Option<&VideoMemoryDecisionStamp>,
+) -> Value {
+    if let (Some(raw), Some(stamp)) = (raw_settings.as_object_mut(), decision) {
+        sceneworks_core::admission::stamp_memory_strategy_rung(
+            raw,
+            stamp.strategy,
+            stamp.backend,
+            None,
+            Some(stamp.predicted_peak_bytes),
+        );
     }
     raw_settings
 }

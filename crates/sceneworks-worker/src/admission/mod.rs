@@ -13,11 +13,12 @@ pub mod utility;
 pub mod video;
 
 pub use sceneworks_core::admission::{
-    memory_decision_rung, parse_strategy_rung_key, route_admission_profile, stamp_memory_decision,
-    strategy_rung_key, AdmissionDecision, AdmissionPhase, AdmissionPipeline, AdmissionRefusal,
-    AdmissionRequest, AdmissionRouteFamily, AdmittedPlan, BackendBudget, BudgetDomain,
-    BudgetUnavailable, CandidateFeature, DomainBudget, EvaluationOrder, EvictionCredit,
-    EvidenceBasis, EvidenceCoverage, ExactReplayPin, FailurePosture, MarginPolicy,
+    discover_equivalent_candidates, memory_decision_rung, parse_strategy_rung_key,
+    route_admission_profile, stamp_memory_decision, stamp_memory_strategy_rung, strategy_rung_key,
+    AdmissionDecision, AdmissionPhase, AdmissionPipeline, AdmissionRefusal, AdmissionRequest,
+    AdmissionRouteFamily, AdmittedPlan, BackendBudget, BudgetDomain, BudgetUnavailable,
+    CandidateFeature, DiscoveredEquivalentCandidates, DomainBudget, EvaluationOrder,
+    EvictionCredit, EvidenceBasis, EvidenceCoverage, ExactReplayPin, FailurePosture, MarginPolicy,
     MemoryBudgetSnapshot, PricedPlan, PricingError, PricingOutcome, PricingPlan,
     RouteAdmissionProfile, RouteFailurePolicy, MEMORY_STRATEGY_KEY,
 };

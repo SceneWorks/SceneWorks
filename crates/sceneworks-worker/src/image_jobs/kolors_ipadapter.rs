@@ -419,17 +419,23 @@ pub(super) async fn generate_candle_kolors_ipadapter_stream(
         crate::candle_memory_strategy::KOLORS_REQUEST_EVIDENCE_REVISION,
     )?
     .ok_or_else(|| {
-        WorkerError::InvalidPayload(
-            "Kolors IP request has no exact authoritative memory candidate; refusing before load"
-                .into(),
+        crate::admission::refusal_to_worker_error(
+            sceneworks_core::admission::AdmissionRefusal::unpriced_recipe(
+                sceneworks_core::admission::AdmissionPhase::Plan,
+                "kolors_ipadapter",
+                sceneworks_core::admission::BudgetDomain::DeviceVram,
+                vec![tier.to_owned()],
+                Vec::new(),
+                "Kolors IP request has no exact authoritative memory candidate; refusing before load",
+            ),
         )
     })?;
-    raw_settings.insert(
-        "memoryStrategy".to_owned(),
-        Value::String(format!(
-            "{:?}",
-            memory_evaluation.context.selection.strategy
-        )),
+    sceneworks_core::admission::stamp_memory_strategy_rung(
+        &mut raw_settings,
+        memory_evaluation.context.selection.strategy,
+        "candle",
+        Some(tier),
+        Some(memory_evaluation.context.predicted_peak_bytes),
     );
     raw_settings.insert(
         "memoryEvidenceRevision".to_owned(),
