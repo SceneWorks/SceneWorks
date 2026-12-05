@@ -10071,6 +10071,7 @@ input.dataset-name-input.boxed:focus {
 .ie-busy-card { width: 300px; padding: 20px; background: var(--ie-surface); border: 1px solid var(--ie-border); border-radius: 14px; box-shadow: var(--ie-shadow-lg); text-align: center; }
 .ie-busy-title { font-weight: 600; margin: 0 0 4px; }
 .ie-busy-msg { font-size: 12.5px; color: var(--ie-muted); margin: 0 0 14px; }
+.ie-busy-card > .ie-btn { margin-top: 14px; }
 .ie-busy-track { height: 6px; border-radius: var(--r-pill); background: var(--ie-surface-hover); overflow: hidden; }
 .ie-busy-fill { height: 100%; border-radius: var(--r-pill); background: var(--ie-accent); animation: ie-busy 1.4s ease infinite; width: 40%; }
 .ie-busy-fill.determinate { animation: none; }

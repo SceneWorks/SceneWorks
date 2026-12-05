@@ -80,7 +80,7 @@ describe("DLSS 5 setup", () => {
     await render([worker("image_dlss5")]);
     answers.clear_dlss5_folder = UNSET;
     await press("Clear");
-    expect(container.textContent).toContain("Not set.");
+    expect(container.textContent).toContain("Not set");
     expect(button("Restart worker")).toBeTruthy();
     // Nothing to restart while the worker is away.
     await render([]);

@@ -1653,7 +1653,8 @@ impl JobsStore {
              and historical_source_retry_after <= ?2
              and type not in ('placeholder','frame_extract','timeline_export',
                               'dataset_parquet_import','model_import','lora_import',
-                              'model_download','lora_download','ref_mod_import')
+                              'model_download','lora_download','ref_mod_import',
+                              'image_dlss5')
              and not (type in ('lora_train','control_training')
                       and coalesce(json_type(payload_json, '$.dryRun'), '') = 'true')
              and not (type = 'training_caption'

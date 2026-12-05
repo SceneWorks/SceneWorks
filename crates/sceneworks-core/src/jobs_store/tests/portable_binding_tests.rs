@@ -228,6 +228,10 @@ fn historical_unbound_model_jobs_cannot_reach_versionless_claims() {
             .clone();
         store.create_job(preview).unwrap();
     }
+    // DLSS 5 runs the user's own program, so it has no model bytes either.
+    let mut dlss5 = request();
+    dlss5.job_type = JobType::ImageDlss5;
+    let dlss5 = store.create_job(dlss5).unwrap();
     let mut person_full = request();
     person_full.job_type = JobType::PersonTrack;
     person_full.payload = json!({"preview": false, "videoAssetId": "clip-1"})
@@ -263,6 +267,7 @@ fn historical_unbound_model_jobs_cannot_reach_versionless_claims() {
         (&numeric_preview, false),
         (&image, false),
         (&download, true),
+        (&dlss5, true),
     ] {
         assert_eq!(
             crate::model_artifacts::portable_binding::model_free_job(&job.job_type, &job.payload),

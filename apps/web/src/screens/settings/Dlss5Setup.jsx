@@ -50,9 +50,11 @@ export function Dlss5Setup({ restartWorker, visibleWorkers }) {
         <div>
           <div className="settings-row-title">video2dlssnr folder</div>
           <div className="settings-row-sub">
-            {status?.folder ? <span className="settings-mono">{status.folder}</span> : "Not set."} Adds
-            a DLSS 5 tool to the Image Editor. SceneWorks does not include the tool: the folder needs
-            your own video2dlssnr.exe, nvngx.dll_dlssnr.dll and nvngx_dlssnr.dll.
+            {status?.folder ? <span className="settings-mono">{status.folder}</span> : "Not set"}
+          </div>
+          <div className="settings-row-sub">
+            Adds a DLSS 5 tool to the Image Editor. SceneWorks does not include the tool: the folder
+            needs your own video2dlssnr.exe, nvngx.dll_dlssnr.dll and nvngx_dlssnr.dll.
           </div>
         </div>
         <button
