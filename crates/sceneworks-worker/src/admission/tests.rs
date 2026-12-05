@@ -1450,3 +1450,552 @@ fn sw7053_adm1_no_production_admission_module_bypasses_admission_budget() {
         violations.join("\n")
     );
 }
+
+// =============================================================================================
+// SW-7054: Remaining admission paths, ADM-6 route-inventory coverage, ADM-7 FloorFirst &
+// posture parity, ADM-8 BudgetUnavailable, and AP9/MIG-2 legacy deletion guards
+// =============================================================================================
+
+#[test]
+fn sw7054_adm6_canonical_route_inventory_covers_every_admission_route_family() {
+    use std::collections::BTreeSet;
+    let listed: BTreeSet<AdmissionRouteFamily> = CANONICAL_ROUTE_INVENTORY
+        .iter()
+        .map(|(_, family)| *family)
+        .collect();
+    let expected: BTreeSet<AdmissionRouteFamily> =
+        AdmissionRouteFamily::ALL.iter().copied().collect();
+    assert_eq!(
+        listed, expected,
+        "CANONICAL_ROUTE_INVENTORY must cover every AdmissionRouteFamily 1-to-1"
+    );
+    assert_eq!(
+        CANONICAL_ROUTE_INVENTORY.len(),
+        AdmissionRouteFamily::ALL.len(),
+        "CANONICAL_ROUTE_INVENTORY must not contain duplicate entries"
+    );
+    for &(key, family) in CANONICAL_ROUTE_INVENTORY {
+        assert_eq!(key, family.as_key());
+        let profile = route_admission_profile(family);
+        assert_eq!(profile.family, family);
+    }
+}
+
+#[test]
+fn sw7054_adm6_every_job_type_is_explicitly_classified() {
+    use sceneworks_core::contracts::JobType;
+    let known_values = JobType::known_values();
+    assert!(
+        !known_values.is_empty(),
+        "JobType::known_values() must list every declared JobType variant"
+    );
+    let mut routed_count = 0usize;
+    for &wire in known_values {
+        let job_type: JobType = serde_json::from_value(serde_json::Value::String(wire.to_owned()))
+            .unwrap_or_else(|err| {
+                panic!("failed to parse JobType::known_values() entry {wire:?}: {err}")
+            });
+        assert!(
+            !matches!(job_type, JobType::Unknown(_)),
+            "JobType::known_values() entry {wire:?} unexpectedly parsed as JobType::Unknown"
+        );
+        match classify_job_type_admission(&job_type) {
+            RouteAdmissionDisposition::Routed(family) => {
+                routed_count += 1;
+                let _ = route_admission_profile(family);
+            }
+            RouteAdmissionDisposition::NotRouted { reason } => {
+                assert!(
+                    !reason.trim().is_empty(),
+                    "NotRouted job type {job_type:?} must declare an explicit reason"
+                );
+                assert_ne!(
+                    reason, "future non-exhaustive job type",
+                    "declared JobType {job_type:?} ({wire:?}) fell through to the non-exhaustive fallback arm in classify_job_type_admission"
+                );
+            }
+        }
+    }
+    assert!(
+        routed_count >= 16,
+        "expected all memory-admitted JobTypes to be Routed, saw {routed_count}"
+    );
+}
+
+#[cfg(target_os = "macos")]
+#[test]
+fn sw7054_adm6_every_mlx_image_and_video_route_is_classified() {
+    use crate::image_jobs::ImageRoute;
+    use crate::video_jobs::VideoRoute;
+
+    let image_routes = [
+        ImageRoute::FluxIpAdapterPoseReject,
+        ImageRoute::ZImageControl,
+        ImageRoute::ZImageBaseControl,
+        ImageRoute::QwenControl,
+        ImageRoute::KolorsControl,
+        ImageRoute::KreaControl,
+        ImageRoute::Flux1DevControl,
+        ImageRoute::Flux2DevControl,
+        ImageRoute::Flux2Edit,
+        ImageRoute::QwenEdit,
+        ImageRoute::KreaEdit,
+        ImageRoute::KreaTurboOnRaw,
+        ImageRoute::KreaMultiPhase,
+        ImageRoute::CheckpointPlan,
+        ImageRoute::KreaImported,
+        ImageRoute::KreaImportedControl,
+        ImageRoute::SdxlImported,
+        ImageRoute::InstantId,
+        ImageRoute::SdxlControl,
+        ImageRoute::PulidFlux,
+        ImageRoute::SdxlAdvanced,
+        ImageRoute::SensenovaEdit,
+        ImageRoute::Bernini,
+        ImageRoute::PoseControlBaseMissing,
+        ImageRoute::PoseReject,
+        ImageRoute::Mlx,
+    ];
+    for route in &image_routes {
+        match classify_mlx_image_route_admission(route) {
+            RouteAdmissionDisposition::Routed(family) => {
+                let _ = route_admission_profile(family);
+            }
+            RouteAdmissionDisposition::NotRouted { reason } => {
+                assert!(!reason.is_empty());
+            }
+        }
+    }
+
+    let video_routes = [
+        VideoRoute::ReplacePersonScail2("scail2_14b"),
+        VideoRoute::ReplacePersonWanVaceFun,
+        VideoRoute::ReplacePersonWanVace,
+        VideoRoute::WanVaceExtendBridge,
+        VideoRoute::Wan("wan2_2_ti2v_5b"),
+        VideoRoute::Ltx("ltx_2_3"),
+        VideoRoute::Svd("svd_xt"),
+        VideoRoute::Bernini("bernini"),
+        VideoRoute::Scail2("scail2_14b"),
+        VideoRoute::KreaRealtime("krea_realtime_14b"),
+        VideoRoute::Mochi("mochi_1"),
+        VideoRoute::MiniMaxH3("minimax_h3"),
+        VideoRoute::NoPlanLane,
+        VideoRoute::Stub,
+    ];
+    for route in &video_routes {
+        match classify_mlx_video_route_admission(route) {
+            RouteAdmissionDisposition::Routed(family) => {
+                let _ = route_admission_profile(family);
+            }
+            RouteAdmissionDisposition::NotRouted { reason } => {
+                assert!(!reason.is_empty());
+            }
+        }
+    }
+}
+
+#[cfg(all(not(target_os = "macos"), feature = "backend-candle"))]
+#[test]
+fn sw7054_adm6_every_candle_image_and_video_route_is_classified() {
+    use crate::image_jobs::CandleImageRoute;
+    use crate::video_jobs::CandleVideoRoute;
+
+    let image_routes = [
+        CandleImageRoute::MossImageEdit,
+        CandleImageRoute::InstantId,
+        CandleImageRoute::SdxlControl,
+        CandleImageRoute::SdxlEdit,
+        CandleImageRoute::Flux2Edit,
+        CandleImageRoute::QwenEdit,
+        CandleImageRoute::SenseNovaEdit,
+        CandleImageRoute::ZimageEdit,
+        CandleImageRoute::QwenImage21Edit,
+        CandleImageRoute::MinimaxH3ImageEdit,
+        CandleImageRoute::Flux3Reference,
+        CandleImageRoute::KreaEdit,
+        CandleImageRoute::KreaTurboOnRaw,
+        CandleImageRoute::KreaMultiPhase,
+        CandleImageRoute::KreaImported,
+        CandleImageRoute::KreaImportedControl,
+        CandleImageRoute::CheckpointPlan,
+        CandleImageRoute::SdxlImported,
+        CandleImageRoute::SdxlIpAdapter,
+        CandleImageRoute::KolorsIpAdapter,
+        CandleImageRoute::FluxIpAdapter,
+        CandleImageRoute::FluxIpAdapterPoseReject,
+        CandleImageRoute::Pulid,
+        CandleImageRoute::QwenControl,
+        CandleImageRoute::KolorsControl,
+        CandleImageRoute::KolorsCompositeReject,
+        CandleImageRoute::KolorsEdit,
+        CandleImageRoute::ZimageControl,
+        CandleImageRoute::Flux2Control,
+        CandleImageRoute::Flux1Control,
+        CandleImageRoute::KreaControl,
+        CandleImageRoute::PoseReject,
+        CandleImageRoute::PoseControlBaseMissing,
+        CandleImageRoute::ZimageComfyui,
+        CandleImageRoute::QwenImageComfyui,
+        CandleImageRoute::Flux2Comfyui,
+        CandleImageRoute::Bernini,
+        CandleImageRoute::CandleTxt2Img,
+    ];
+    for route in &image_routes {
+        match classify_candle_image_route_admission(route) {
+            RouteAdmissionDisposition::Routed(family) => {
+                let _ = route_admission_profile(family);
+            }
+            RouteAdmissionDisposition::NotRouted { reason } => {
+                assert!(!reason.is_empty());
+            }
+        }
+    }
+
+    let video_routes = [
+        CandleVideoRoute::UnsupportedEros,
+        CandleVideoRoute::ReplacePersonScail2("scail2_14b"),
+        CandleVideoRoute::ReplacePersonWanVaceFun,
+        CandleVideoRoute::ReplacePersonWanVace,
+        CandleVideoRoute::AnimateScail2("scail2_14b"),
+        CandleVideoRoute::WanVaceExtendBridge,
+        CandleVideoRoute::Bernini("bernini"),
+        CandleVideoRoute::CandleVideo,
+        CandleVideoRoute::MiniMaxH3("minimax_h3"),
+        CandleVideoRoute::WanComfyui,
+        CandleVideoRoute::Stub,
+    ];
+    for route in &video_routes {
+        match classify_candle_video_route_admission(route) {
+            RouteAdmissionDisposition::Routed(family) => {
+                let _ = route_admission_profile(family);
+            }
+            RouteAdmissionDisposition::NotRouted { reason } => {
+                assert!(!reason.is_empty());
+            }
+        }
+    }
+}
+
+#[test]
+fn sw7054_remaining_image_admission_helpers_route_through_pipeline() {
+    // 1. MLX residency policy: Resident -> StagedResidency -> Refuse.
+    let res = image::admit_mlx_residency_policy("flux", Some(20.0), Some(14.0), true, Some(32.0));
+    assert_eq!(res.admitted().unwrap().strategy, MemoryStrategy::Resident);
+
+    let seq = image::admit_mlx_residency_policy("flux", Some(40.0), Some(22.0), true, Some(32.0));
+    assert_eq!(
+        seq.admitted().unwrap().strategy,
+        MemoryStrategy::StagedResidency
+    );
+
+    let rej = image::admit_mlx_residency_policy("flux", Some(40.0), Some(36.0), true, Some(32.0));
+    assert_eq!(rej.refusal().unwrap().reason_code, "insufficient_memory");
+
+    // 2. Candle Krea control explicitly preserves FloorFirst (ADM-7).
+    let floor_refusal = image::admit_candle_krea_control_floor_first(
+        "krea_2_turbo_control",
+        Some(30.0),
+        Some(12.0),
+        Some(24.0),
+    );
+    let refusal = floor_refusal
+        .refusal()
+        .expect("floor overflow must refuse BEFORE ladder even if ladder peak is smaller");
+    assert_eq!(refusal.binding_phase, "conditioning_weights_floor");
+    // Ensure clamping past `fit_gate::exceeds_budget`'s epsilon boundary refuses even at sub-ULP
+    // float boundaries.
+    for available_gb in [0.0_f64, 0.5, 16.0, 96.0] {
+        let refusal_peak_gb = (available_gb + f64::EPSILON).next_up();
+        let boundary_refusal = image::admit_candle_krea_control_floor_first(
+            "krea_2_turbo",
+            None,
+            Some(refusal_peak_gb),
+            Some(available_gb),
+        );
+        assert!(
+            boundary_refusal.refusal().is_some(),
+            "clamped Krea control peak {refusal_peak_gb} against {available_gb} GiB must refuse"
+        );
+    }
+
+    // 3. MOSS-Image batch auto-chunking uses AdmissionPipeline.
+    let budget = gen_core::MemoryBudget {
+        total_bytes: 24 * GIB,
+        committed_bytes: 4 * GIB,
+        reclaimable_bytes: 0,
+        reserved_headroom_bytes: 2 * GIB,
+    };
+    let peaks = [12 * GIB, 18 * GIB, 24 * GIB, 30 * GIB];
+    let batch = image::select_moss_fitting_batch("candle", &peaks, 4, 0, budget)
+        .expect("batch=2 (18 GiB <= 18 GiB effective) must fit");
+    assert_eq!(batch, 2);
+    let impossible = image::select_moss_fitting_batch("candle", &[25 * GIB], 1, 0, budget);
+    assert!(impossible.is_err());
+
+    // 4. InstantID: missing calibration refuses through AdmissionPipeline (preserving exact
+    //    message), over-budget refuses, and probe unavailable admits.
+    let no_cal = image::admit_instantid("mlx", "bf16", false, 10 * GIB, Some(32 * GIB));
+    let no_cal_refusal = no_cal
+        .refusal()
+        .expect("missing InstantID calibration must refuse via AdmissionPipeline");
+    assert_eq!(
+        no_cal_refusal.message,
+        "InstantID memory contract declares no calibration identity"
+    );
+    assert_eq!(no_cal_refusal.reason_code, "unpriced_recipe");
+    let over_budget = image::admit_instantid("mlx", "bf16", true, 33 * GIB, Some(32 * GIB));
+    assert!(over_budget.refusal().is_some());
+    let no_probe = image::admit_instantid("mlx", "bf16", true, 10 * GIB, None);
+    assert!(no_probe.admitted().is_some());
+
+    // 5. Imported warm workspace & phase host RAM.
+    assert!(
+        image::admit_imported_warm_workspace("krea", 4 * GIB, Some(8.0))
+            .admitted()
+            .is_some()
+    );
+    assert!(
+        image::admit_imported_warm_workspace("krea", 10 * GIB, Some(8.0))
+            .refusal()
+            .is_some()
+    );
+    assert!(image::admit_imported_phase_host_ram("krea", 4 * GIB, None)
+        .admitted()
+        .is_some());
+    assert!(
+        image::admit_imported_phase_host_ram("krea", 4 * GIB, Some(2 * GIB))
+            .refusal()
+            .is_some()
+    );
+
+    // 6. Candle bespoke base load & shared ladder.
+    let base_seq = image::admit_candle_base_load(
+        "krea_2_raw",
+        "q8",
+        Some(30.0),
+        Some(18.0),
+        true,
+        Some(24.0),
+        EvidenceBasis::Measured,
+    );
+    assert_eq!(
+        base_seq.admitted().unwrap().strategy,
+        MemoryStrategy::StagedResidency
+    );
+    let ladder_unpriced = image::admit_candle_bespoke_shared_ladder(
+        "sdxl",
+        "q8",
+        None,
+        Some(24 * GIB),
+        EvidenceBasis::Unpriced,
+    );
+    assert!(ladder_unpriced.refusal().is_some());
+}
+
+#[test]
+fn sw7054_video_audio_training_and_utility_admission_paths_flow_through_pipeline() {
+    // Video: fail-closed host RAM refuses on None or shortfall; SCAIL-2 plural checks both domains.
+    let host_unavail = video::admit_video_host_ram("minimax_h3", "h3_host", 8 * GIB, None);
+    assert_eq!(
+        host_unavail.refusal().unwrap().reason_code,
+        "budget_probe_unavailable"
+    );
+    let plural_host_short = video::admit_video_scail2_plural(
+        "candle",
+        BudgetDomain::DeviceVram,
+        "scail2_14b",
+        16 * GIB,
+        32 * GIB,
+        Some(24 * GIB),
+        Some(16 * GIB),
+    );
+    assert_eq!(
+        plural_host_short.refusal().unwrap().domain_kind(),
+        BudgetDomain::HostRam
+    );
+    let plural_host_unavail = video::admit_video_scail2_plural(
+        "candle",
+        BudgetDomain::DeviceVram,
+        "scail2_14b",
+        16 * GIB,
+        0,
+        Some(24 * GIB),
+        None,
+    );
+    assert_eq!(
+        plural_host_unavail.refusal().unwrap().reason_code,
+        "budget_probe_unavailable"
+    );
+
+    // Audio: YuE evict-to-reclaim credit, YuE2 separate DeviceVram+HostRam, transcription fail-closed.
+    let yue_evict = audio::admit_yue_plan(
+        "yue",
+        "q4",
+        "stage1",
+        10.0,
+        2.0,
+        Some(audio::YueBudgetInput::DedicatedVram {
+            free_gb: 8.0,
+            total_gb: 24.0,
+            reclaimable_gb: 6.0,
+        }),
+    );
+    assert!(matches!(
+        yue_evict,
+        audio::AudioPlanDecision::AdmitAfterEvict(_)
+    ));
+
+    let yue2_host_short = audio::admit_yue2_stage_bytes(
+        "yue2",
+        "candle",
+        "q8",
+        "load",
+        BudgetDomain::DeviceVram,
+        8 * GIB,
+        16 * GIB,
+        Some(24 * GIB),
+        Some(8 * GIB),
+    );
+    assert_eq!(
+        yue2_host_short.refusal().unwrap().domain_kind(),
+        BudgetDomain::HostRam
+    );
+
+    let yue2_trans_unavail = audio::admit_yue2_transcription(
+        "yue2",
+        "transcription",
+        BudgetDomain::HostRam,
+        4 * GIB,
+        None,
+    );
+    assert_eq!(
+        yue2_trans_unavail.refusal().unwrap().reason_code,
+        "budget_probe_unavailable"
+    );
+
+    // Utility: SenseNova divergent backend posture (MLX admits unpriced; Candle refuses unpriced).
+    assert!(
+        utility::admit_sensenova_direct("mlx", "q8", None, Some(64.0))
+            .admitted()
+            .is_some()
+    );
+    assert!(
+        utility::admit_sensenova_direct("candle", "q8", None, Some(64.0))
+            .refusal()
+            .is_some()
+    );
+    assert!(
+        utility::admit_sensenova_direct("candle", "q8", Some(16.0), None)
+            .admitted()
+            .is_some()
+    );
+
+    // Utility: Iris Restoration admits probe-unavailable; Iris Depth & StarVector fail closed.
+    assert!(utility::admit_iris_restoration("mlx", 12.0, 4.0, None)
+        .admitted()
+        .is_some());
+    assert_eq!(
+        utility::admit_iris_depth("mlx", 12.0, None)
+            .refusal()
+            .unwrap()
+            .reason_code,
+        "budget_probe_unavailable"
+    );
+    assert_eq!(
+        utility::admit_starvector_memory("starvector_1b", "mlx", 5 * GIB, None)
+            .refusal()
+            .unwrap()
+            .reason_code,
+        "budget_probe_unavailable"
+    );
+
+    // Utility: DLSS 5 & Batch Describe Qwen3.8 admit probe-unavailable and refuse over-budget.
+    assert!(utility::admit_dlss5(2.0, None).admitted().is_some());
+    assert!(utility::admit_dlss5(2.0, Some(1.0)).refusal().is_some());
+    assert!(
+        utility::admit_batch_describe_qwen38("mlx", "q4", None, Some(32.0))
+            .admitted()
+            .is_some()
+    );
+    assert!(
+        utility::admit_batch_describe_qwen38("mlx", "q4", Some(40.0), Some(32.0))
+            .refusal()
+            .is_some()
+    );
+
+    // Utility: RefMod separates HostRam and DeviceVram and fails closed on unavailable probes.
+    let refmod_host_short =
+        utility::admit_refmod_extraction(4 * GIB, 16 * GIB, false, Some(24.0), Some(8 * GIB));
+    assert_eq!(
+        refmod_host_short.refusal().unwrap().domain_kind(),
+        BudgetDomain::HostRam
+    );
+    let refmod_gpu_unavail =
+        utility::admit_refmod_extraction(4 * GIB, 0, false, None, Some(32 * GIB));
+    assert_eq!(
+        refmod_gpu_unavail.refusal().unwrap().reason_code,
+        "budget_probe_unavailable"
+    );
+
+    // Training: Iris worker floor fails closed on missing floor or unavailable capacity.
+    let iris_missing = training::admit_iris_training_floor(
+        AdmissionRouteFamily::TrainingIrisWorker,
+        "mlx",
+        "iris_3b",
+        "iris_floor",
+        None,
+        Some(64.0),
+        4.0,
+        || "no floor row".into(),
+        || "no capacity".into(),
+        |_, _, _| "short".into(),
+    );
+    assert_eq!(iris_missing.refusal().unwrap().message, "no floor row");
+    let iris_no_cap = training::admit_iris_training_floor(
+        AdmissionRouteFamily::TrainingIrisWorker,
+        "candle",
+        "iris_3b",
+        "iris_floor",
+        Some(24),
+        None,
+        0.0,
+        || "no floor row".into(),
+        || "no capacity".into(),
+        |_, _, _| "short".into(),
+    );
+    assert_eq!(iris_no_cap.refusal().unwrap().message, "no capacity");
+}
+
+#[test]
+fn sw7054_ap9_mig2_dead_full_finetune_deleted_and_api_uses_unified_admission() {
+    let manifest_dir = std::path::Path::new(env!("CARGO_MANIFEST_DIR"));
+    assert!(
+        !manifest_dir
+            .join("src/mlx_fit_gate/full_finetune.rs")
+            .exists(),
+        "AP9/MIG-2: dead legacy full_finetune.rs must be deleted"
+    );
+    let worker_lib = std::fs::read_to_string(manifest_dir.join("src/lib.rs")).unwrap();
+    assert!(
+        !worker_lib.contains("full_finetune_memory_error"),
+        "AP9/MIG-2: lib.rs must not re-export dead full_finetune_memory_error"
+    );
+    assert!(
+        !worker_lib.contains("iris_plan_memory_error"),
+        "AP9/MIG-2: lib.rs must not re-export legacy bare-string iris_plan_memory_error"
+    );
+    let repo_root = manifest_dir.parent().unwrap().parent().unwrap();
+    let api_gen =
+        std::fs::read_to_string(repo_root.join("apps/rust-api/src/generation.rs")).unwrap();
+    assert!(
+        api_gen.contains("AdmissionPipeline::admit_geometry_envelope"),
+        "apps/rust-api/src/generation.rs must route geometry envelope through AdmissionPipeline"
+    );
+    let api_train =
+        std::fs::read_to_string(repo_root.join("apps/rust-api/src/training.rs")).unwrap();
+    assert!(
+        api_train.contains("admission::training::admit_iris_training_api"),
+        "apps/rust-api/src/training.rs must route Iris training preflight through admission::training"
+    );
+}

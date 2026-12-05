@@ -174,7 +174,7 @@ pub(crate) struct AudioTrack {
 /// dual-expert Wan2.2 VACE-Fun, single-expert Wan-VACE — because each drives a different backend/checkpoint.
 #[cfg(target_os = "macos")]
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
-enum VideoRoute {
+pub(crate) enum VideoRoute {
     /// `replace_person` on a `scail2_*` model → SCAIL-2 cross-identity replacement (sc-5452). Carries the
     /// resolved engine id.
     ReplacePersonScail2(&'static str),
@@ -347,7 +347,7 @@ fn resolve_video_route_with(
 /// Wan TI2V-5B owns I2V/FLF; VACE-Fun owns its dedicated dual-expert replacement route.
 #[cfg(all(not(target_os = "macos"), feature = "backend-candle"))]
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
-enum CandleVideoRoute {
+pub(crate) enum CandleVideoRoute {
     /// `ltx_2_3_eros` is MLX-only after its undistilled Candle route failed exact-head CUDA
     /// acceptance (sc-18902). Keep a worker-side terminal backstop for replayed/legacy jobs that
     /// bypass the current scheduler refusal; they must never become procedural stub output.

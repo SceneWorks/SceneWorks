@@ -216,7 +216,25 @@ pub(super) async fn admit_candle_base(
     let (plan, budget) = gate_with_evict_reclaim(
         &settings.gpu_id,
         raw_budget,
-        |budget| crate::vram_gate::load_plan(needed, sequential_needed, budget, sequential_capable),
+        |budget| match crate::admission::image::admit_candle_base_load(
+            &request.model,
+            tier,
+            needed,
+            sequential_needed,
+            sequential_capable,
+            budget.map(|b| b.free_gb),
+            crate::admission::EvidenceBasis::Measured,
+        ) {
+            crate::admission::AdmissionDecision::Admit(admitted) => {
+                if admitted.strategy == gen_core::MemoryStrategy::StagedResidency {
+                    LoadPlan::Sequential
+                } else {
+                    LoadPlan::Resident
+                }
+            }
+            crate::admission::AdmissionDecision::Refuse(_) => LoadPlan::Reject,
+            crate::admission::AdmissionDecision::NotRouted { .. } => LoadPlan::Resident,
+        },
         |raw, reclaimed| raw != reclaimed,
     )
     .await?;
@@ -286,7 +304,18 @@ pub(super) async fn admit_candle_base_floor_with_resident_overlay(
     let (plan, budget) = gate_with_evict_reclaim(
         &settings.gpu_id,
         raw_budget,
-        |budget| crate::vram_gate::load_plan(needed, None, budget, false),
+        |budget| match crate::admission::image::admit_candle_base_load(
+            model,
+            "floor",
+            needed,
+            None,
+            false,
+            budget.map(|b| b.free_gb),
+            crate::admission::EvidenceBasis::Floor,
+        ) {
+            crate::admission::AdmissionDecision::Refuse(_) => LoadPlan::Reject,
+            _ => LoadPlan::Resident,
+        },
         |raw, reclaimed| raw != reclaimed,
     )
     .await?;
@@ -422,7 +451,19 @@ impl CachedCandleBaseFloorAdmission {
         let reclaimable_gb = resident_reclaimable_weight_bytes as f64 / BYTES_PER_GIB;
         let budget = cached_floor_budget(raw_budget, resident_reclaimable_weight_bytes);
         let needed = Some(floor_gb);
-        match crate::vram_gate::load_plan(needed, None, budget, false) {
+        let load_plan = match crate::admission::image::admit_candle_base_load(
+            &self.model,
+            "cached_floor",
+            needed,
+            None,
+            false,
+            budget.map(|b| b.free_gb),
+            crate::admission::EvidenceBasis::Floor,
+        ) {
+            crate::admission::AdmissionDecision::Refuse(_) => LoadPlan::Reject,
+            _ => LoadPlan::Resident,
+        };
+        match load_plan {
             LoadPlan::Resident => {
                 // Record this occupancy in the process-global reclaimable high-water (sc-11023).
                 // The single-slot cache evicts this entry before any later different-model load,

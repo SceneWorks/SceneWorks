@@ -49,10 +49,6 @@ mod video;
 #[cfg_attr(not(native_lane), allow(unused_imports))]
 pub(crate) use video::*;
 
-#[path = "mlx_fit_gate/full_finetune.rs"]
-mod full_finetune;
-pub use full_finetune::*;
-
 use std::borrow::Cow;
 use std::collections::BTreeMap;
 use std::path::{Path, PathBuf};
@@ -77,7 +73,9 @@ use sceneworks_core::memory_calibration::{
 use serde::Deserialize;
 use serde_json::{Map as JsonObject, Value};
 
+#[cfg(test)]
 use crate::fit_gate::resolve_offload;
+#[cfg(test)]
 pub(crate) use crate::fit_gate::FitDecision;
 use crate::memory_strategy::memory_mode_from_mode_key;
 use crate::model_jobs::ResolvedArtifactProvenance;

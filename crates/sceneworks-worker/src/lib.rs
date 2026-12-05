@@ -316,6 +316,7 @@ pub fn flux3_converted_bundle_check(root: &Path, package: &Path) -> Result<(), S
 /// Request-geometry admission against a model's declared `admissionGeometry` envelope (sc-24112).
 /// Backend-neutral: the envelope is a property of the engine's attention layout, which both lanes
 /// share, so a per-lane copy would be two declarations of one fact.
+#[cfg(test)]
 pub(crate) use sceneworks_core::admission_geometry;
 // Shared `advanced` knob accessors (sc-4281). The MLX image/video job paths are macOS-gated; the
 // candle InstantID lane (sc-5491) is the first off-Mac caller, so the module also compiles on the
@@ -458,17 +459,13 @@ mod mlx_fit_gate;
 mod mlx_phase_estimate;
 #[cfg_attr(not(native_lane), allow(dead_code))]
 mod video_admission;
-// The full base fine-tune memory-envelope gate (sc-14056) lives beside the generation MLX fit gate
-// (it reuses that module's byte-summing + unified-memory budget probe). Re-exported for the rust-api
-// training submit gate, which calls it alongside `training_base_model_status`/`training_disk_space_error`.
-pub use mlx_fit_gate::full_finetune_memory_error;
 // Iris-3B generation training seams (sc-25685/sc-25686): the trainer's data-walk report the API
-// surfaces before launch, and the declared memory-floor gate (the macOS submit-time twin is public).
+// surfaces before launch, and the checkpoint directories. Memory-floor admission runs through
+// `admission::training::{admit_iris_training_api, admit_iris_training_worker}` (`SW-7054`).
 #[cfg_attr(not(native_lane), allow(dead_code))]
 mod iris_training;
 pub use iris_training::{
-    iris_checkpoint_root, iris_data_walk_report, iris_plan_memory_error, iris_run_checkpoint_dirs,
-    iris_training_memory_error, IrisDataWalkReport,
+    iris_checkpoint_root, iris_data_walk_report, iris_run_checkpoint_dirs, IrisDataWalkReport,
 };
 // Iris-3B depth (sc-25687) / restoration (sc-25688) training seams: task items + load inputs for the
 // executor, and the pre-launch checks the API serves (install availability, sidecar format/alignment,

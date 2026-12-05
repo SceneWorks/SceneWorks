@@ -295,6 +295,7 @@ pub(crate) fn sequential_overflow_gb(
 ///
 /// Monotonic in the budget: a larger `free_gb` can only move the plan `Reject → Sequential → Resident`,
 /// never the other way — which is what makes "plan changed after reclaim ⇒ plan improved" sound.
+#[cfg(test)]
 pub(crate) fn load_plan(
     needed: Option<f64>,
     sequential_needed: Option<f64>,

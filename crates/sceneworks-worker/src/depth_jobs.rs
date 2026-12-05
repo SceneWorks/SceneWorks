@@ -594,23 +594,36 @@ pub(crate) fn admission_decision(
 ) -> WorkerResult<()> {
     let pixels = u64::from(plan.model_width) * u64::from(plan.model_height);
     let needed_gb = declaration.predicted_peak_gb(pixels);
-    let available_gb = available_gb.ok_or_else(|| {
-        typed(
-            MEMORY_ADMISSION,
-            "the GPU memory budget is unavailable; refusing an unbounded depth run",
-        )
-    })?;
-    if needed_gb > available_gb {
-        return Err(typed(
-            MEMORY_ADMISSION,
-            format!(
-                "depth at a {}x{} model input (source {}x{}) needs about {needed_gb:.1} GB, but \
-                 {available_gb:.1} GB is available. Choose a smaller max side.",
-                plan.model_width, plan.model_height, plan.source_width, plan.source_height
-            ),
-        ));
+    let backend = if cfg!(target_os = "macos") {
+        "mlx"
+    } else {
+        "candle"
+    };
+    let decision = crate::admission::utility::admit_iris_depth(backend, needed_gb, available_gb);
+    match decision {
+        crate::admission::AdmissionDecision::Refuse(refusal) => {
+            if refusal.reason_code == "budget_probe_unavailable" {
+                Err(typed(
+                    MEMORY_ADMISSION,
+                    "the GPU memory budget is unavailable; refusing an unbounded depth run",
+                ))
+            } else {
+                Err(typed(
+                    MEMORY_ADMISSION,
+                    format!(
+                        "depth at a {}x{} model input (source {}x{}) needs about {needed_gb:.1} GB, but \
+                         {:.1} GB is available. Choose a smaller max side.",
+                        plan.model_width,
+                        plan.model_height,
+                        plan.source_width,
+                        plan.source_height,
+                        available_gb.unwrap_or(0.0),
+                    ),
+                ))
+            }
+        }
+        _ => Ok(()),
     }
-    Ok(())
 }
 
 // ---- outputs -----------------------------------------------------------------------------------

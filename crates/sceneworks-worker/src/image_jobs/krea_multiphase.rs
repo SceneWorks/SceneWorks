@@ -455,12 +455,25 @@ pub(super) async fn candle_phase_adapter_memory(
 
 #[cfg(any(test, all(not(target_os = "macos"), feature = "backend-candle")))]
 fn check_candle_phase_host_memory(needed_bytes: u64, available: Option<u64>) -> WorkerResult<()> {
-    if let Some(available) = available.filter(|&bytes| bytes < needed_bytes) {
-        return Err(WorkerError::InvalidPayload(format!(
-            "Krea multi-phase adapters need {needed_bytes} host bytes, but only {available} are available"
-        )));
+    let decision = crate::admission::with_refusal_message(
+        crate::admission::image::admit_imported_phase_host_ram(
+            "krea_multiphase",
+            needed_bytes,
+            available,
+        ),
+        |refusal| {
+            format!(
+                "Krea multi-phase adapters need {needed_bytes} host bytes, but only {} are available",
+                refusal.available_bytes
+            )
+        },
+    );
+    match decision {
+        crate::admission::AdmissionDecision::Refuse(refusal) => {
+            Err(crate::admission::refusal_to_worker_error(refusal))
+        }
+        _ => Ok(()),
     }
-    Ok(())
 }
 
 /// An imported generator may be a warm hit, where its resident factors are already paid for but
@@ -488,13 +501,24 @@ fn check_warm_candle_krea_budget(
     needed_bytes: u64,
     budget: Option<crate::fit_gate::VramBudget>,
 ) -> WorkerResult<()> {
-    let needed_gib = needed_bytes as f64 / crate::fit_gate::BYTES_PER_GIB;
-    if budget.is_some_and(|budget| crate::fit_gate::exceeds_budget(needed_gib, budget.free_gb)) {
-        return Err(WorkerError::InvalidPayload(format!(
-            "{label} workspace needs {needed_bytes} additional device bytes on GPU {gpu_id}"
-        )));
+    let decision = crate::admission::with_refusal_message(
+        crate::admission::image::admit_imported_warm_workspace(
+            label,
+            needed_bytes,
+            budget.map(|b| b.free_gb),
+        ),
+        |_| {
+            format!(
+                "{label} workspace needs {needed_bytes} additional device bytes on GPU {gpu_id}"
+            )
+        },
+    );
+    match decision {
+        crate::admission::AdmissionDecision::Refuse(refusal) => {
+            Err(crate::admission::refusal_to_worker_error(refusal))
+        }
+        _ => Ok(()),
     }
-    Ok(())
 }
 
 #[cfg(test)]

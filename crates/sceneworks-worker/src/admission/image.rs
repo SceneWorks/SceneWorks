@@ -909,3 +909,652 @@ pub(crate) fn admit_candle_image_run(
         admitted_plan,
     ))
 }
+
+// ---------------------------------------------------------------------------------------------
+// SW-7054: Remaining image routes (geometry envelope, MLX residency/bespoke, Candle bespoke
+// shared-ladder & base/floor, conditioning overlay, Krea control FloorFirst, imported warm
+// workspace / phase host RAM, MOSS-Image batch chunking, InstantID)
+// ---------------------------------------------------------------------------------------------
+
+/// Admit a request against the manifest's declared request-geometry envelope through
+/// [`AdmissionPipeline::admit_geometry_envelope`].
+pub fn admit_image_geometry_envelope(
+    route_id: &str,
+    manifest_entry: &JsonObject,
+    width: u32,
+    height: u32,
+    reference_count: u32,
+    batch: u32,
+) -> AdmissionDecision {
+    let domain = if cfg!(target_os = "macos") {
+        BudgetDomain::UnifiedMemory
+    } else {
+        BudgetDomain::DeviceVram
+    };
+    AdmissionPipeline::admit_geometry_envelope(
+        route_id,
+        manifest_entry,
+        width,
+        height,
+        reference_count,
+        batch,
+        domain,
+    )
+}
+
+/// Evaluate MLX load-time residency policy (`Resident` -> `Sequential` -> `Refuse`) through
+/// [`AdmissionPipeline`] (`AdmissionRouteFamily::MlxImageResidencyPolicy`).
+///
+/// Preserves the exact two-candidate peak order (`Resident`, then `StagedResidency` when
+/// `sequential_capable`) and `AdmitUnpriced` / `AdmitOnProbeUnavailable` posture (`ADM-7`, `ADM-8`).
+pub fn admit_mlx_residency_policy(
+    route_id: &str,
+    resident_needed_gb: Option<f64>,
+    sequential_needed_gb: Option<f64>,
+    sequential_capable: bool,
+    available_total_gb: Option<f64>,
+) -> AdmissionDecision {
+    let profile = sceneworks_core::admission::route_admission_profile(
+        sceneworks_core::admission::AdmissionRouteFamily::MlxImageResidencyPolicy,
+    );
+    let probe = match available_total_gb {
+        Some(avail) => Ok(MemoryBudgetSnapshot::single_domain(
+            DomainBudget::new(
+                BudgetDomain::UnifiedMemory,
+                super::budget::gib_to_bytes_rounded(avail),
+                0,
+                0,
+                0,
+            ),
+            MemoryCacheState::Cold,
+        )),
+        None => Err(BudgetUnavailable::new(
+            BudgetDomain::UnifiedMemory,
+            "mlx_unified_total_unavailable",
+            "MLX unified memory total could not be read",
+        )),
+    };
+    let mut candidates = Vec::with_capacity(2);
+    let make_plan = |stage_id: &str, needed_gb: Option<f64>| match (needed_gb, available_total_gb) {
+        (Some(needed), Some(avail)) => {
+            let (need_b, _) = super::gib_pair_to_exact_bytes(needed, avail);
+            PricingPlan::single_stage(
+                stage_id,
+                MemoryPhase::Denoise,
+                BudgetDomain::UnifiedMemory,
+                need_b,
+                EvidenceCoverage::WHOLE_REQUEST_COPIED_TO_PHASES,
+                EvidenceBasis::Floor,
+            )
+        }
+        (Some(needed), None) => PricingPlan::single_stage(
+            stage_id,
+            MemoryPhase::Denoise,
+            BudgetDomain::UnifiedMemory,
+            super::budget::gib_to_bytes_rounded(needed),
+            EvidenceCoverage::WHOLE_REQUEST_COPIED_TO_PHASES,
+            EvidenceBasis::Floor,
+        ),
+        (None, _) => PricingPlan::unpriced(
+            stage_id,
+            MemoryPhase::Denoise,
+            BudgetDomain::UnifiedMemory,
+            EvidenceBasis::Unpriced,
+        ),
+    };
+    candidates.push(CandidateFeature::equivalent(
+        None,
+        MemoryStrategy::Resident,
+        MemoryStrategyParameters::default(),
+        make_plan("mlx_residency_resident", resident_needed_gb),
+        strategy_rung_key(MemoryStrategy::Resident),
+    ));
+    if sequential_capable {
+        candidates.push(CandidateFeature::equivalent(
+            None,
+            MemoryStrategy::StagedResidency,
+            MemoryStrategyParameters::default(),
+            make_plan("mlx_residency_sequential", sequential_needed_gb),
+            strategy_rung_key(MemoryStrategy::StagedResidency),
+        ));
+    }
+    let request = AdmissionRequest::new(
+        route_id,
+        "mlx",
+        "load_residency",
+        BudgetDomain::UnifiedMemory,
+        candidates,
+    )
+    .with_profile(&profile);
+    let budget = SnapshotBackendBudget::single("mlx", probe, 0, MarginPolicy::ZERO);
+    AdmissionPipeline::admit_plan(&request, &budget)
+}
+
+/// Evaluate Candle bespoke base/catalog or uncataloged floor admission (`Resident` -> `Sequential`
+/// -> `Refuse`) through [`AdmissionPipeline`] (`AdmissionRouteFamily::CandleBespokeBaseFloor`).
+#[allow(clippy::too_many_arguments)]
+pub fn admit_candle_base_load(
+    route_id: &str,
+    tier: &str,
+    resident_needed_gb: Option<f64>,
+    sequential_needed_gb: Option<f64>,
+    sequential_capable: bool,
+    free_vram_gb: Option<f64>,
+    evidence_basis: EvidenceBasis,
+) -> AdmissionDecision {
+    let profile = sceneworks_core::admission::route_admission_profile(
+        sceneworks_core::admission::AdmissionRouteFamily::CandleBespokeBaseFloor,
+    );
+    let probe = match free_vram_gb {
+        Some(free) => Ok(MemoryBudgetSnapshot::single_domain(
+            DomainBudget::new(
+                BudgetDomain::DeviceVram,
+                super::budget::gib_to_bytes_rounded(free),
+                0,
+                0,
+                0,
+            ),
+            MemoryCacheState::Cold,
+        )),
+        None => Err(BudgetUnavailable::new(
+            BudgetDomain::DeviceVram,
+            "vram_probe_unavailable",
+            format!("{route_id} CUDA VRAM budget is unavailable"),
+        )),
+    };
+    let make_plan = |stage_id: &str, needed_gb: Option<f64>| match (needed_gb, free_vram_gb) {
+        (Some(needed), Some(free)) => {
+            let (need_b, _) = super::gib_pair_to_exact_bytes(needed, free);
+            PricingPlan::single_stage(
+                stage_id,
+                MemoryPhase::Denoise,
+                BudgetDomain::DeviceVram,
+                need_b,
+                EvidenceCoverage::WHOLE_REQUEST_COPIED_TO_PHASES,
+                evidence_basis,
+            )
+        }
+        (Some(needed), None) => PricingPlan::single_stage(
+            stage_id,
+            MemoryPhase::Denoise,
+            BudgetDomain::DeviceVram,
+            super::budget::gib_to_bytes_rounded(needed),
+            EvidenceCoverage::WHOLE_REQUEST_COPIED_TO_PHASES,
+            evidence_basis,
+        ),
+        (None, _) => PricingPlan::unpriced(
+            stage_id,
+            MemoryPhase::Denoise,
+            BudgetDomain::DeviceVram,
+            EvidenceBasis::Unpriced,
+        ),
+    };
+    let mut candidates = Vec::with_capacity(2);
+    candidates.push(CandidateFeature::equivalent(
+        None,
+        MemoryStrategy::Resident,
+        MemoryStrategyParameters::default(),
+        make_plan("candle_base_resident", resident_needed_gb),
+        strategy_rung_key(MemoryStrategy::Resident),
+    ));
+    if sequential_capable {
+        candidates.push(CandidateFeature::equivalent(
+            None,
+            MemoryStrategy::StagedResidency,
+            MemoryStrategyParameters::default(),
+            make_plan("candle_base_sequential", sequential_needed_gb),
+            strategy_rung_key(MemoryStrategy::StagedResidency),
+        ));
+    }
+    let request = AdmissionRequest::new(
+        route_id,
+        "candle",
+        tier,
+        BudgetDomain::DeviceVram,
+        candidates,
+    )
+    .with_profile(&profile);
+    let budget = SnapshotBackendBudget::single("candle", probe, 0, MarginPolicy::ZERO);
+    AdmissionPipeline::admit_plan(&request, &budget)
+}
+
+/// Evaluate a Candle conditioning-overlay weights floor through [`AdmissionPipeline`]
+/// (`AdmissionRouteFamily::CandleConditioningGate`).
+pub fn admit_candle_conditioning_floor(
+    route_id: &str,
+    floor_gb: Option<f64>,
+    free_vram_gb: Option<f64>,
+) -> AdmissionDecision {
+    let (needed_bytes, evidence_basis, probe) = match (floor_gb, free_vram_gb) {
+        (Some(floor), Some(free)) => {
+            let (need_b, avail_b) = super::gib_pair_to_exact_bytes(floor, free);
+            (
+                Some(need_b),
+                EvidenceBasis::Floor,
+                Ok(MemoryBudgetSnapshot::single_domain(
+                    DomainBudget::new(BudgetDomain::DeviceVram, avail_b, 0, 0, 0),
+                    MemoryCacheState::Cold,
+                )),
+            )
+        }
+        (Some(floor), None) => (
+            Some(super::budget::gib_to_bytes_rounded(floor)),
+            EvidenceBasis::Floor,
+            Err(BudgetUnavailable::new(
+                BudgetDomain::DeviceVram,
+                "vram_probe_unavailable",
+                "CUDA VRAM budget unavailable for conditioning floor",
+            )),
+        ),
+        (None, Some(free)) => (
+            None,
+            EvidenceBasis::Unpriced,
+            Ok(MemoryBudgetSnapshot::single_domain(
+                DomainBudget::new(
+                    BudgetDomain::DeviceVram,
+                    super::budget::gib_to_bytes_rounded(free),
+                    0,
+                    0,
+                    0,
+                ),
+                MemoryCacheState::Cold,
+            )),
+        ),
+        (None, None) => (
+            None,
+            EvidenceBasis::Unpriced,
+            Err(BudgetUnavailable::new(
+                BudgetDomain::DeviceVram,
+                "vram_probe_unavailable",
+                "CUDA VRAM budget unavailable for conditioning floor",
+            )),
+        ),
+    };
+    let budget = SnapshotBackendBudget::single("candle", probe, 0, MarginPolicy::ZERO);
+    super::admit_single_stage_bytes(
+        sceneworks_core::admission::AdmissionRouteFamily::CandleConditioningGate,
+        AdmissionPhase::Plan,
+        route_id,
+        "candle",
+        "overlay_floor",
+        "conditioning_weights_floor",
+        BudgetDomain::DeviceVram,
+        needed_bytes,
+        evidence_basis,
+        MemoryStrategy::Resident,
+        &budget,
+    )
+}
+
+/// Evaluate Candle Krea pose-ControlNet admission (`AdmissionRouteFamily::CandleKreaControl`),
+/// explicitly asserting `EvaluationOrder::FloorFirst` (`ADM-7`) so the conditioning weights floor
+/// always runs before the `krea_control_fit` ladder and `note_loaded_peak`.
+pub fn admit_candle_krea_control_floor_first(
+    route_id: &str,
+    floor_gb: Option<f64>,
+    ladder_peak_gb: Option<f64>,
+    free_vram_gb: Option<f64>,
+) -> AdmissionDecision {
+    let profile = sceneworks_core::admission::route_admission_profile(
+        sceneworks_core::admission::AdmissionRouteFamily::CandleKreaControl,
+    );
+    debug_assert_eq!(
+        profile.evaluation_order,
+        sceneworks_core::admission::EvaluationOrder::FloorFirst,
+        "CandleKreaControl MUST preserve FloorFirst evaluation order per ADM-7"
+    );
+    // Step 1 (FloorFirst): check the conditioning weights floor before any ladder evaluation.
+    let floor_decision = admit_candle_conditioning_floor(route_id, floor_gb, free_vram_gb);
+    if floor_decision.refusal().is_some() {
+        return floor_decision;
+    }
+    // Step 2: evaluate the measured/estimated Krea control ladder peak through AdmissionPipeline.
+    let (needed_bytes, evidence_basis, probe) = match (ladder_peak_gb, free_vram_gb) {
+        (Some(peak), Some(free)) => {
+            let (need_b, avail_b) = super::gib_pair_to_exact_bytes(peak, free);
+            (
+                Some(need_b),
+                EvidenceBasis::Measured,
+                Ok(MemoryBudgetSnapshot::single_domain(
+                    DomainBudget::new(BudgetDomain::DeviceVram, avail_b, 0, 0, 0),
+                    MemoryCacheState::Cold,
+                )),
+            )
+        }
+        (Some(peak), None) => (
+            Some(super::budget::gib_to_bytes_rounded(peak)),
+            EvidenceBasis::Measured,
+            Err(BudgetUnavailable::new(
+                BudgetDomain::DeviceVram,
+                "vram_probe_unavailable",
+                "CUDA VRAM budget unavailable for Krea control ladder",
+            )),
+        ),
+        (None, Some(free)) => (
+            None,
+            EvidenceBasis::Unpriced,
+            Ok(MemoryBudgetSnapshot::single_domain(
+                DomainBudget::new(
+                    BudgetDomain::DeviceVram,
+                    super::budget::gib_to_bytes_rounded(free),
+                    0,
+                    0,
+                    0,
+                ),
+                MemoryCacheState::Cold,
+            )),
+        ),
+        (None, None) => (
+            None,
+            EvidenceBasis::Unpriced,
+            Err(BudgetUnavailable::new(
+                BudgetDomain::DeviceVram,
+                "vram_probe_unavailable",
+                "CUDA VRAM budget unavailable for Krea control ladder",
+            )),
+        ),
+    };
+    let budget = SnapshotBackendBudget::single("candle", probe, 0, MarginPolicy::ZERO);
+    super::admit_single_stage_bytes(
+        sceneworks_core::admission::AdmissionRouteFamily::CandleKreaControl,
+        AdmissionPhase::Plan,
+        route_id,
+        "candle",
+        "krea_control",
+        "krea_control_ladder",
+        BudgetDomain::DeviceVram,
+        needed_bytes,
+        evidence_basis,
+        MemoryStrategy::BoundedAttention,
+        &budget,
+    )
+}
+
+/// Admit imported/multiphase Candle warm workspace bytes against free VRAM through
+/// [`AdmissionPipeline`] (`AdmissionRouteFamily::ImportedCheckpointWarmWorkspace`).
+pub fn admit_imported_warm_workspace(
+    route_id: &str,
+    needed_bytes: u64,
+    free_vram_gb: Option<f64>,
+) -> AdmissionDecision {
+    let needed_gib = needed_bytes as f64 / crate::fit_gate::BYTES_PER_GIB;
+    let (need_b, probe) = match free_vram_gb {
+        Some(free) => {
+            let (need_b, avail_b) = super::gib_pair_to_exact_bytes(needed_gib, free);
+            (
+                need_b,
+                Ok(MemoryBudgetSnapshot::single_domain(
+                    DomainBudget::new(BudgetDomain::DeviceVram, avail_b, 0, 0, 0),
+                    MemoryCacheState::Warm,
+                )),
+            )
+        }
+        None => (
+            needed_bytes,
+            Err(BudgetUnavailable::new(
+                BudgetDomain::DeviceVram,
+                "vram_probe_unavailable",
+                "CUDA VRAM budget unavailable for imported warm workspace",
+            )),
+        ),
+    };
+    let budget = SnapshotBackendBudget::single("candle", probe, 0, MarginPolicy::ZERO);
+    super::admit_single_stage_bytes(
+        sceneworks_core::admission::AdmissionRouteFamily::ImportedCheckpointWarmWorkspace,
+        AdmissionPhase::Run,
+        route_id,
+        "candle",
+        "warm",
+        "imported_warm_workspace",
+        BudgetDomain::DeviceVram,
+        Some(need_b),
+        EvidenceBasis::Floor,
+        MemoryStrategy::Resident,
+        &budget,
+    )
+}
+
+/// Admit imported/multiphase Candle phase host RAM bytes through [`AdmissionPipeline`]
+/// (`AdmissionRouteFamily::ImportedCheckpointWarmWorkspace`, `BudgetDomain::HostRam`).
+pub fn admit_imported_phase_host_ram(
+    route_id: &str,
+    needed_bytes: u64,
+    available_bytes: Option<u64>,
+) -> AdmissionDecision {
+    let probe = match available_bytes {
+        Some(avail) => Ok(MemoryBudgetSnapshot::single_domain(
+            DomainBudget::new(BudgetDomain::HostRam, avail, 0, 0, 0),
+            MemoryCacheState::Cold,
+        )),
+        None => Err(BudgetUnavailable::new(
+            BudgetDomain::HostRam,
+            "host_ram_probe_unavailable",
+            "host RAM probe unavailable for multi-phase adapters",
+        )),
+    };
+    let budget = SnapshotBackendBudget::single("candle", probe, 0, MarginPolicy::ZERO);
+    super::admit_single_stage_bytes(
+        sceneworks_core::admission::AdmissionRouteFamily::ImportedCheckpointWarmWorkspace,
+        AdmissionPhase::Plan,
+        route_id,
+        "candle",
+        "host",
+        "imported_phase_host_ram",
+        BudgetDomain::HostRam,
+        Some(needed_bytes),
+        EvidenceBasis::Floor,
+        MemoryStrategy::Resident,
+        &budget,
+    )
+}
+
+/// Admit a MOSS-Image request (with exact cache-entry ownership credit) through
+/// [`AdmissionPipeline`] (`AdmissionRouteFamily::MossImage`).
+pub fn admit_moss_image(
+    backend: &'static str,
+    peak_bytes: u64,
+    owned_bytes: u64,
+    budget: gen_core::MemoryBudget,
+) -> AdmissionDecision {
+    let domain = if backend == "mlx" {
+        BudgetDomain::UnifiedMemory
+    } else {
+        BudgetDomain::DeviceVram
+    };
+    let resident = owned_bytes.min(budget.committed_bytes);
+    let incremental = peak_bytes.saturating_sub(resident);
+    let available = budget.effective_bytes();
+    let snapshot = MemoryBudgetSnapshot::single_domain(
+        DomainBudget::new(domain, available, 0, 0, 0),
+        if resident > 0 {
+            MemoryCacheState::Warm
+        } else {
+            MemoryCacheState::Cold
+        },
+    );
+    let probe = SnapshotBackendBudget::single(backend, Ok(snapshot), resident, MarginPolicy::ZERO);
+    let decision = super::admit_single_stage_bytes(
+        sceneworks_core::admission::AdmissionRouteFamily::MossImage,
+        AdmissionPhase::Run,
+        "moss_image",
+        backend,
+        "moss",
+        "moss_image_generation",
+        domain,
+        Some(incremental),
+        EvidenceBasis::Floor,
+        MemoryStrategy::Resident,
+        &probe,
+    );
+    super::with_refusal_message(decision, |_| {
+        format!(
+            "MOSS-Image selected precision/context/batch needs {incremental} additional bytes; \
+             {available} available after device headroom. Estimated total: {peak_bytes} bytes; \
+             {resident} bytes of this cached model already credited. Reduce dimensions, image \
+             count or context, select the smaller precision, or free device memory."
+        )
+    })
+}
+
+/// Choose the largest fitting MOSS-Image batch chunk (`1..=remaining`) using
+/// [`admit_moss_image`] (`AdmissionPipeline`), returning the largest admitted count or the typed
+/// single-image [`AdmissionRefusal`] if even 1 image does not fit.
+pub fn select_moss_fitting_batch(
+    backend: &'static str,
+    peaks: &[u64],
+    remaining: usize,
+    owned_bytes: u64,
+    budget: gen_core::MemoryBudget,
+) -> Result<usize, Box<AdmissionRefusal>> {
+    let limit = remaining.min(peaks.len());
+    for images in (1..=limit).rev() {
+        let decision = admit_moss_image(backend, peaks[images - 1], owned_bytes, budget);
+        if decision.admitted().is_some() {
+            return Ok(images);
+        }
+    }
+    let single_peak = peaks.first().copied().unwrap_or(0);
+    match admit_moss_image(backend, single_peak, owned_bytes, budget) {
+        AdmissionDecision::Refuse(refusal) => Err(Box::new(refusal)),
+        AdmissionDecision::Admit(_) | AdmissionDecision::NotRouted { .. } => {
+            Err(Box::new(AdmissionRefusal::invalid_plan(
+                "moss_image",
+                AdmissionPhase::Run,
+                if backend == "mlx" {
+                    BudgetDomain::UnifiedMemory
+                } else {
+                    BudgetDomain::DeviceVram
+                },
+                "MOSS-Image batch admission received an empty peak schedule",
+            )))
+        }
+    }
+}
+
+/// Admit InstantID (`AdmissionRouteFamily::InstantId`, MLX & Candle) through
+/// [`AdmissionPipeline`].
+///
+/// Preserves `AdmitOnProbeUnavailable` when device memory cannot be read, while refusing
+/// over-budget loads and missing calibration contracts.
+pub fn admit_instantid(
+    backend: &'static str,
+    tier: &str,
+    has_calibration: bool,
+    predicted_peak_bytes: u64,
+    available_bytes: Option<u64>,
+) -> AdmissionDecision {
+    let domain = if backend == "mlx" {
+        BudgetDomain::UnifiedMemory
+    } else {
+        BudgetDomain::DeviceVram
+    };
+    let probe = match available_bytes {
+        Some(avail) => Ok(MemoryBudgetSnapshot::single_domain(
+            DomainBudget::new(domain, avail, 0, 0, 0),
+            MemoryCacheState::Cold,
+        )),
+        None => Err(BudgetUnavailable::new(
+            domain,
+            "instantid_budget_unavailable",
+            format!("InstantID {backend} memory budget is unavailable"),
+        )),
+    };
+    let budget = SnapshotBackendBudget::single(backend, probe, 0, MarginPolicy::ZERO);
+    let decision = super::admit_single_stage_bytes(
+        sceneworks_core::admission::AdmissionRouteFamily::InstantId,
+        AdmissionPhase::Plan,
+        "instantid_realvisxl",
+        backend,
+        tier,
+        "instantid_load",
+        domain,
+        has_calibration.then_some(predicted_peak_bytes),
+        if has_calibration {
+            EvidenceBasis::Floor
+        } else {
+            EvidenceBasis::Unpriced
+        },
+        MemoryStrategy::Resident,
+        &budget,
+    );
+    if !has_calibration {
+        super::with_refusal_message(decision, |_| {
+            "InstantID memory contract declares no calibration identity".to_owned()
+        })
+    } else {
+        decision
+    }
+}
+
+/// Produce a typed [`AdmissionDecision::Refuse`] for Candle bespoke shared-ladder routes
+/// (`AdmissionRouteFamily::CandleBespokeSharedLadder`, e.g. SDXL bespoke edit / IP-Adapter /
+/// ControlNet / detail refine) when the shared ladder yields no fitting or exact strategy.
+pub fn admit_candle_bespoke_shared_ladder(
+    route_id: &str,
+    tier: &str,
+    needed_bytes: Option<u64>,
+    available_bytes: Option<u64>,
+    evidence_basis: EvidenceBasis,
+) -> AdmissionDecision {
+    let probe = match available_bytes {
+        Some(avail) => Ok(MemoryBudgetSnapshot::single_domain(
+            DomainBudget::new(BudgetDomain::DeviceVram, avail, 0, 0, 0),
+            MemoryCacheState::Cold,
+        )),
+        None => Err(BudgetUnavailable::new(
+            BudgetDomain::DeviceVram,
+            "vram_probe_unavailable",
+            format!("{route_id} CUDA VRAM budget is unavailable"),
+        )),
+    };
+    let budget = SnapshotBackendBudget::single("candle", probe, 0, MarginPolicy::ZERO);
+    super::admit_single_stage_bytes(
+        sceneworks_core::admission::AdmissionRouteFamily::CandleBespokeSharedLadder,
+        AdmissionPhase::Plan,
+        route_id,
+        "candle",
+        tier,
+        "candle_bespoke_shared_ladder",
+        BudgetDomain::DeviceVram,
+        needed_bytes,
+        evidence_basis,
+        MemoryStrategy::Resident,
+        &budget,
+    )
+}
+
+/// Produce a typed [`AdmissionDecision`] for MLX bespoke request/load routes
+/// (`AdmissionRouteFamily::MlxBespokeEditAndControl`) via [`AdmissionPipeline`].
+pub fn admit_mlx_bespoke_request(
+    route_id: &str,
+    tier: &str,
+    needed_bytes: Option<u64>,
+    available_bytes: Option<u64>,
+    evidence_basis: EvidenceBasis,
+) -> AdmissionDecision {
+    let probe = match available_bytes {
+        Some(avail) => Ok(MemoryBudgetSnapshot::single_domain(
+            DomainBudget::new(BudgetDomain::UnifiedMemory, avail, 0, 0, 0),
+            MemoryCacheState::Cold,
+        )),
+        None => Err(BudgetUnavailable::new(
+            BudgetDomain::UnifiedMemory,
+            "mlx_budget_unavailable",
+            format!("{route_id} MLX unified memory budget is unavailable"),
+        )),
+    };
+    let budget = SnapshotBackendBudget::single("mlx", probe, 0, MarginPolicy::ZERO);
+    super::admit_single_stage_bytes(
+        sceneworks_core::admission::AdmissionRouteFamily::MlxBespokeEditAndControl,
+        AdmissionPhase::Run,
+        route_id,
+        "mlx",
+        tier,
+        "mlx_bespoke_request",
+        BudgetDomain::UnifiedMemory,
+        needed_bytes,
+        evidence_basis,
+        MemoryStrategy::Resident,
+        &budget,
+    )
+}

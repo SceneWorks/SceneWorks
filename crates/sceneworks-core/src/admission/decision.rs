@@ -10,7 +10,8 @@ use crate::execution_receipt::ReplayUnavailable;
 
 use super::{
     strategy_rung_key, AdmissionPhase, BudgetDomain, BudgetDomainDto, CandidateFeature,
-    EvidenceBasis, ExactReplayPin, MemoryBudgetSnapshot, RouteFailurePolicy,
+    EvidenceBasis, ExactReplayPin, FailurePosture, MemoryBudgetSnapshot, RouteAdmissionProfile,
+    RouteFailurePolicy,
 };
 
 /// Canonical `advanced` key stamped by [`stamp_memory_decision`] (`ADM-5`, `OPT-8`).
@@ -26,6 +27,10 @@ pub struct AdmissionRequest {
     pub tried_tiers: Vec<String>,
     pub suggestions: Vec<String>,
     pub failure_policy: RouteFailurePolicy,
+    /// Optional explicit posture when a discrete-GPU request requires [`BudgetDomain::HostRam`]
+    /// and the live snapshot omits that domain (`E2`, `ADM-8`). Populated automatically by
+    /// [`Self::with_profile`].
+    pub host_ram_probe_unavailable: Option<FailurePosture>,
     pub exact_replay: Option<ExactReplayPin>,
     pub candidates: Vec<CandidateFeature>,
     /// When true and `candidates` is empty, return [`AdmissionDecision::NotRouted`] instead of
@@ -49,6 +54,7 @@ impl AdmissionRequest {
             tried_tiers: Vec::new(),
             suggestions: Vec::new(),
             failure_policy: RouteFailurePolicy::legacy_ordinary(),
+            host_ram_probe_unavailable: None,
             exact_replay: None,
             candidates,
             allow_not_routed: false,
@@ -57,6 +63,17 @@ impl AdmissionRequest {
 
     pub fn with_failure_policy(mut self, policy: RouteFailurePolicy) -> Self {
         self.failure_policy = policy;
+        self
+    }
+
+    /// Apply a declarative [`RouteAdmissionProfile`] (`ADM-2`, `ADM-8`), binding both the
+    /// per-`(backend × evidence basis)` [`RouteFailurePolicy`] and, when the profile separates
+    /// discrete device and host domains, its explicit `host_ram_probe_unavailable` posture.
+    pub fn with_profile(mut self, profile: &RouteAdmissionProfile) -> Self {
+        self.failure_policy = profile.failure_policy.clone();
+        self.host_ram_probe_unavailable = profile
+            .separates_host_and_device
+            .then_some(profile.host_ram_probe_unavailable);
         self
     }
 
@@ -256,6 +273,39 @@ impl AdmissionRefusal {
             message,
             replay_unavailable: None,
         }
+    }
+
+    pub fn geometry_envelope(
+        admission_phase: AdmissionPhase,
+        domain: BudgetDomain,
+        message: impl Into<String>,
+    ) -> Self {
+        Self {
+            binding_phase: "geometry_envelope".to_owned(),
+            admission_phase,
+            domain: domain.into(),
+            needed_bytes: 0,
+            available_bytes: 0,
+            reserve_bytes: 0,
+            tried_tiers: Vec::new(),
+            suggestions: Vec::new(),
+            reason_code: "geometry_envelope_exceeded".to_owned(),
+            message: message.into(),
+            replay_unavailable: None,
+        }
+    }
+
+    /// Preserve a route-specific user-facing message on a pipeline-produced [`AdmissionRefusal`]
+    /// while keeping all structured byte, domain, and phase fields intact (`ADM-4`).
+    pub fn with_message(mut self, message: impl Into<String>) -> Self {
+        self.message = message.into();
+        self
+    }
+
+    /// Preserve a route-specific typed reason code on a pipeline-produced [`AdmissionRefusal`].
+    pub fn with_reason_code(mut self, reason_code: impl Into<String>) -> Self {
+        self.reason_code = reason_code.into();
+        self
     }
 
     #[allow(clippy::too_many_arguments)]

@@ -771,15 +771,17 @@ async fn run_image_generate_job_unexplained(
     // satisfy every individual limit and still be outside what the engine can do. This refuses it
     // with the number; it never resizes the image, drops a reference or lowers the batch. Inert for
     // every model that declares no envelope, which is all of them but one.
-    if let Some(refusal) = crate::admission_geometry::refuse_over_envelope(
-        &request.model,
-        &request.model_manifest_entry,
-        request.width,
-        request.height,
-        reference_image_count(&request),
-        request.count,
-    ) {
-        return Err(WorkerError::InvalidPayload(refusal));
+    if let crate::admission::AdmissionDecision::Refuse(refusal) =
+        crate::admission::image::admit_image_geometry_envelope(
+            &request.model,
+            &request.model_manifest_entry,
+            request.width,
+            request.height,
+            reference_image_count(&request),
+            request.count,
+        )
+    {
+        return Err(crate::admission::refusal_to_worker_error(refusal));
     }
     if let Some(decoder_id) = requested_decoder_id(&request) {
         #[cfg(native_lane)]
@@ -4129,6 +4131,10 @@ mod quantization;
 mod render;
 #[cfg(native_lane)]
 mod routing;
+#[cfg(all(test, not(target_os = "macos"), feature = "backend-candle"))]
+pub(crate) use routing::CandleImageRoute;
+#[cfg(all(test, target_os = "macos"))]
+pub(crate) use routing::ImageRoute;
 #[cfg(native_lane)]
 mod sampling;
 // Per-generation PiD (pixel-diffusion) super-resolving decoder routing (epic 7840, sc-7849). The

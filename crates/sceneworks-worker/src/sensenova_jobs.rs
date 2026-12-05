@@ -189,12 +189,18 @@ async fn sensenova_direct_admission(
     let tier = sensenova_mlx_tier_key(request, weights_dir);
     let predicted_peak_gb = sensenova_manifest_peak_gb(&request.model_manifest_entry, "mlx", tier);
     let total_gb = crate::admission::budget::probe_mlx_total_unified_gib().ok();
-    if let (Some(predicted_peak_gb), Some(total_gb)) = (predicted_peak_gb, total_gb) {
-        if predicted_peak_gb > total_gb {
-            return Err(WorkerError::InvalidPayload(format!(
-                "SenseNova-U1 {tier} needs {predicted_peak_gb:.1} GB of unified memory including headroom, but this Mac has {total_gb:.1} GB"
-            )));
-        }
+    let decision = crate::admission::with_refusal_message(
+        crate::admission::utility::admit_sensenova_direct("mlx", tier, predicted_peak_gb, total_gb),
+        |_| {
+            format!(
+                "SenseNova-U1 {tier} needs {:.1} GB of unified memory including headroom, but this Mac has {:.1} GB",
+                predicted_peak_gb.unwrap_or(0.0),
+                total_gb.unwrap_or(0.0)
+            )
+        },
+    );
+    if let crate::admission::AdmissionDecision::Refuse(refusal) = decision {
+        return Err(crate::admission::refusal_to_worker_error(refusal));
     }
     Ok(Some(SenseNovaDirectAdmission {
         model_id: sensenova_model_id(request),
@@ -240,24 +246,40 @@ async fn sensenova_direct_admission(
 ) -> WorkerResult<Option<SenseNovaDirectAdmission>> {
     let tier = candle_resolved_tier_key(request, weights_dir, false);
     let predicted_peak_gb =
-        crate::vram_gate::predicted_peak_gb(&request.model_manifest_entry, tier).ok_or_else(
-            || {
-                WorkerError::InvalidPayload(format!(
-                    "SenseNova-U1 has no Candle memory declaration for its resolved {tier} tier"
-                ))
-            },
-        )?;
-    let budget = crate::admission::budget::probe_candle_vram_budget(&settings.gpu_id)
-        .await
-        .ok();
+        crate::vram_gate::predicted_peak_gb(&request.model_manifest_entry, tier);
+    let budget = if predicted_peak_gb.is_some() {
+        crate::admission::budget::probe_candle_vram_budget(&settings.gpu_id)
+            .await
+            .ok()
+    } else {
+        None
+    };
+    let decision = crate::admission::with_refusal_message(
+        crate::admission::utility::admit_sensenova_direct(
+            "candle",
+            tier,
+            predicted_peak_gb,
+            budget.map(|b| b.free_gb),
+        ),
+        |_| {
+            match predicted_peak_gb {
+            None => format!(
+                "SenseNova-U1 has no Candle memory declaration for its resolved {tier} tier"
+            ),
+            Some(peak) => format!(
+                "SenseNova-U1 {tier} needs {peak:.1} GB of free VRAM including headroom, but only {:.1} GB is available",
+                budget.map_or(peak, |b| b.free_gb)
+            ),
+        }
+        },
+    );
+    if let crate::admission::AdmissionDecision::Refuse(refusal) = decision {
+        return Err(crate::admission::refusal_to_worker_error(refusal));
+    }
+    let predicted_peak_gb = predicted_peak_gb.expect("Candle SenseNova refuses unpriced above");
     let (total_gb, free_gb) = budget
         .map(|budget| (budget.total_gb, budget.free_gb))
         .unwrap_or((predicted_peak_gb, predicted_peak_gb));
-    if predicted_peak_gb > free_gb {
-        return Err(WorkerError::InvalidPayload(format!(
-            "SenseNova-U1 {tier} needs {predicted_peak_gb:.1} GB of free VRAM including headroom, but only {free_gb:.1} GB is available"
-        )));
-    }
     Ok(Some(SenseNovaDirectAdmission {
         model_id: sensenova_model_id(request),
         tier,

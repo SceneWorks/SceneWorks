@@ -57,14 +57,17 @@ fn moss_live_budget(settings: &Settings) -> WorkerResult<gen_core::MemoryBudget>
     crate::admission::budget::probe_moss_live_budget(&settings.gpu_id)
 }
 fn moss_admit(peak: u64, owned: u64, budget: gen_core::MemoryBudget) -> WorkerResult<()> {
-    // Credit belongs only to this exact cache entry: measured load ownership or its actual
-    // retained native census, bounded by current committed bytes. Source estimates earn no credit.
-    let resident = owned.min(budget.committed_bytes);
-    let incremental = peak.saturating_sub(resident);
-    if incremental > budget.effective_bytes() {
-        return Err(WorkerError::InvalidPayload(format!("MOSS-Image selected precision/context/batch needs {incremental} additional bytes; {} available after device headroom. Estimated total: {peak} bytes; {resident} bytes of this cached model already credited. Reduce dimensions, image count or context, select the smaller precision, or free device memory.", budget.effective_bytes())));
+    let backend = if cfg!(target_os = "macos") {
+        "mlx"
+    } else {
+        "candle"
+    };
+    match crate::admission::image::admit_moss_image(backend, peak, owned, budget) {
+        crate::admission::AdmissionDecision::Refuse(refusal) => {
+            Err(crate::admission::refusal_to_worker_error(refusal))
+        }
+        _ => Ok(()),
     }
-    Ok(())
 }
 
 /// Slice the prompt-major output sequence, including chunks that cut across images per prompt.
@@ -98,11 +101,13 @@ fn moss_fitting_batch(
     owned: u64,
     budget: gen_core::MemoryBudget,
 ) -> WorkerResult<usize> {
-    let credit = owned.min(budget.committed_bytes);
-    (1..=remaining.min(peaks.len()))
-        .rev()
-        .find(|&images| peaks[images - 1].saturating_sub(credit) <= budget.effective_bytes())
-        .ok_or_else(|| moss_admit(peaks[0], owned, budget).unwrap_err())
+    let backend = if cfg!(target_os = "macos") {
+        "mlx"
+    } else {
+        "candle"
+    };
+    crate::admission::image::select_moss_fitting_batch(backend, peaks, remaining, owned, budget)
+        .map_err(|refusal| crate::admission::refusal_to_worker_error(*refusal))
 }
 /// The actual worker factory boundary: a cold estimate receives no residency credit and must
 /// pass before the provider is allowed to construct or materialize any weights.

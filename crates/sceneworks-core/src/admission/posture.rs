@@ -715,18 +715,19 @@ pub fn route_admission_profile(family: AdmissionRouteFamily) -> RouteAdmissionPr
             family,
             evaluation_order: EvaluationOrder::LadderFirst,
             separates_host_and_device: true,
-            // MiniMax-H3, SCAIL-2, Wan2.2 VACE-Fun fail closed on probe-unavailable and unpriced.
+            // MiniMax-H3, SCAIL-2, Wan2.2 VACE-Fun fail closed on probe-unavailable (device &
+            // required host preparation pools) and unpriced evidence.
             failure_policy: RouteFailurePolicy::fail_closed_new_recipe(),
-            host_ram_probe_unavailable: FailurePosture::AdmitOnProbeUnavailable,
+            host_ram_probe_unavailable: FailurePosture::RefuseOnProbeUnavailable,
         },
         AdmissionRouteFamily::VideoScail2Plural => RouteAdmissionProfile {
             family,
             evaluation_order: EvaluationOrder::LadderFirst,
             separates_host_and_device: true,
-            // SCAIL-2 plural fails closed on missing witness or accelerator budget; Linux omits
-            // cgroup-blind MemAvailable so secondary host probe absence is handled per host OS.
+            // SCAIL-2 plural fails closed on missing witness, accelerator budget, or physical host
+            // capacity (refuses when either pool cannot be verified).
             failure_policy: RouteFailurePolicy::fail_closed_new_recipe(),
-            host_ram_probe_unavailable: FailurePosture::AdmitOnProbeUnavailable,
+            host_ram_probe_unavailable: FailurePosture::RefuseOnProbeUnavailable,
         },
         AdmissionRouteFamily::AudioYueAndYue2 => RouteAdmissionProfile {
             family,
@@ -800,12 +801,10 @@ pub fn route_admission_profile(family: AdmissionRouteFamily) -> RouteAdmissionPr
             family,
             evaluation_order: EvaluationOrder::FloorFirst,
             separates_host_and_device: true,
-            // Pricing failure refuses (`RefuseUnpriced`); missing device/host probe admits.
-            failure_policy: RouteFailurePolicy::new(
-                FailurePosture::RefuseUnpriced,
-                FailurePosture::AdmitOnProbeUnavailable,
-            ),
-            host_ram_probe_unavailable: FailurePosture::AdmitOnProbeUnavailable,
+            // RefMod extraction fails closed on pricing errors, unavailable GPU budget, and
+            // unavailable host RAM (matching `refmod_engine::{admission_decision,host_admission_decision}`).
+            failure_policy: RouteFailurePolicy::fail_closed_new_recipe(),
+            host_ram_probe_unavailable: FailurePosture::RefuseOnProbeUnavailable,
         },
     }
 }

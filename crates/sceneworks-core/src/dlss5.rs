@@ -42,7 +42,7 @@ pub const MAX_PIXELS: u64 = 4096 * 4096;
 
 /// GPU memory one pass needs, in GiB. Measured on driver 621.47 as 0.27 GiB at 256², 0.54 at 1024²,
 /// 0.83 at 2048² and 1.99 at 4096², with some room added.
-fn required_vram_gb(width: u32, height: u32) -> f64 {
+pub fn required_vram_gb(width: u32, height: u32) -> f64 {
     0.6 + 0.1 * (f64::from(width) * f64::from(height) / 1_000_000.0)
 }
 

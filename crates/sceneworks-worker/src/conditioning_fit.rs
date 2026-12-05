@@ -275,16 +275,20 @@ pub(crate) fn decide(
     let Some(budget) = budget else {
         return ConditioningFit::NoBudget { floor_gb };
     };
-    if budget.free_gb + f64::EPSILON < floor_gb {
-        ConditioningFit::TooBig {
+    match crate::admission::image::admit_candle_conditioning_floor(
+        &footprint.model_label,
+        Some(floor_gb),
+        Some(budget.free_gb),
+    ) {
+        crate::admission::AdmissionDecision::Refuse(_) => ConditioningFit::TooBig {
             floor_gb,
             available_gb: budget.free_gb,
-        }
-    } else {
-        ConditioningFit::Fits {
+        },
+        crate::admission::AdmissionDecision::Admit(_)
+        | crate::admission::AdmissionDecision::NotRouted { .. } => ConditioningFit::Fits {
             floor_gb,
             available_gb: budget.free_gb,
-        }
+        },
     }
 }
 

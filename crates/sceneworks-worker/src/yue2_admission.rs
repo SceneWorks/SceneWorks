@@ -1469,8 +1469,23 @@ fn fit(estimate: &Yue2Estimate, budget: &Yue2Budget, other_live: u64) -> Fit {
             let base = capacity_bytes.saturating_sub(other_live);
             let available = base.saturating_sub(*resident_bytes);
             let reclaimed = base.saturating_sub(resident_bytes.saturating_sub(*reclaimable_bytes));
-            let short =
-                |available: u64| estimate.stages.iter().find(|s| s.total_bytes() > available);
+            let short = |avail: u64| {
+                estimate.stages.iter().find(|s| {
+                    crate::admission::audio::admit_yue2_stage_bytes(
+                        "yue2",
+                        "mlx",
+                        estimate.tier.key(),
+                        s.stage.label(),
+                        crate::admission::BudgetDomain::UnifiedMemory,
+                        s.device_bytes(),
+                        s.host_bytes(),
+                        Some(avail),
+                        None,
+                    )
+                    .refusal()
+                    .is_some()
+                })
+            };
             if short(available).is_none() {
                 Fit::Fits
             } else if short(reclaimed).is_none() {
@@ -1494,7 +1509,21 @@ fn fit(estimate: &Yue2Estimate, budget: &Yue2Budget, other_live: u64) -> Fit {
         } => {
             let reserve = dedicated_reserve_bytes();
             if let Some(host) = host_available_bytes {
-                if let Some(s) = estimate.stages.iter().find(|s| s.host_bytes() > *host) {
+                if let Some(s) = estimate.stages.iter().find(|s| {
+                    crate::admission::audio::admit_yue2_stage_bytes(
+                        "yue2",
+                        "candle",
+                        estimate.tier.key(),
+                        s.stage.label(),
+                        crate::admission::BudgetDomain::HostRam,
+                        0,
+                        s.host_bytes(),
+                        None,
+                        Some(*host),
+                    )
+                    .refusal()
+                    .is_some()
+                }) {
                     return Fit::Short {
                         stage: s.stage,
                         pool: Pool::Host,
@@ -1508,11 +1537,22 @@ fn fit(estimate: &Yue2Estimate, budget: &Yue2Budget, other_live: u64) -> Fit {
                 *total_bytes,
                 *reclaimable_bytes,
             );
-            let short = |available: u64| {
-                estimate
-                    .stages
-                    .iter()
-                    .find(|s| s.device_bytes() + reserve > available)
+            let short = |avail: u64| {
+                estimate.stages.iter().find(|s| {
+                    crate::admission::audio::admit_yue2_stage_bytes(
+                        "yue2",
+                        "candle",
+                        estimate.tier.key(),
+                        s.stage.label(),
+                        crate::admission::BudgetDomain::DeviceVram,
+                        s.device_bytes().saturating_add(reserve),
+                        0,
+                        Some(avail),
+                        *host_available_bytes,
+                    )
+                    .refusal()
+                    .is_some()
+                })
             };
             if short(*free_bytes).is_none() {
                 Fit::Fits
@@ -2167,23 +2207,36 @@ impl Drop for TranscriptionLease {
 }
 
 fn transcription_host_fit(needed: u64, budget: &Yue2Budget, other_live: u64) -> bool {
-    match budget {
+    let (domain, available) = match budget {
         Yue2Budget::Unified {
             capacity_bytes,
             resident_bytes,
             ..
-        } => {
-            needed
-                <= capacity_bytes
+        } => (
+            crate::admission::BudgetDomain::UnifiedMemory,
+            Some(
+                capacity_bytes
                     .saturating_sub(*resident_bytes)
-                    .saturating_sub(other_live)
-        }
+                    .saturating_sub(other_live),
+            ),
+        ),
         Yue2Budget::Dedicated {
             host_available_bytes,
             ..
-        } => host_available_bytes
-            .is_some_and(|available| needed <= available.saturating_sub(other_live)),
-    }
+        } => (
+            crate::admission::BudgetDomain::HostRam,
+            host_available_bytes.map(|avail| avail.saturating_sub(other_live)),
+        ),
+    };
+    crate::admission::audio::admit_yue2_transcription(
+        "yue2",
+        "transcription",
+        domain,
+        needed,
+        available,
+    )
+    .admitted()
+    .is_some()
 }
 
 /// The source pipeline retains the decoded WAV bytes while constructing the interleaved track,
