@@ -223,14 +223,17 @@ pub(super) async fn create_job(
     // rejection. Startup cleanup covers process termination during that transaction.
     tokio::spawn(async move {
         let retained = staged.keep();
-        let created = crate::generation::create_generation_job_with_binding_once(
+        let created = create_generation_job_with_binding(
             state.clone(),
             JobType::ImageAiAnalysis,
             Some(project_id.clone()),
             None,
             payload,
             "cpu".to_owned(),
-            (None, None, id.clone()),
+            GenerationJobAdmission {
+                job_id: id.clone(),
+                ..Default::default()
+            },
         )
         .await;
         match created {

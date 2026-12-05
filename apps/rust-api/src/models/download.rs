@@ -909,7 +909,10 @@ async fn queue_catalog_download(
         None,
         payload,
         requested_gpu,
-        (None, Some(binding)),
+        GenerationJobAdmission {
+            download_binding: Some(binding),
+            ..Default::default()
+        },
     )
     .await?;
     // Record the row's trusted pinned-file ledger now, while the hub is reachable, so a job that

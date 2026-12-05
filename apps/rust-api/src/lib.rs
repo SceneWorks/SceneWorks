@@ -198,7 +198,8 @@ mod generation;
 use generation::{
     create_audio_job, create_generation_job_with_binding, create_image_job, create_interleave_job,
     create_vector_job, create_vector_prompt_workflow, create_video_job, create_vqa_job,
-    parse_recipe_preset_resolution, typed_generation_route, JobCatalogSnapshot,
+    parse_recipe_preset_resolution, typed_generation_route, GenerationJobAdmission,
+    JobCatalogSnapshot,
 };
 #[cfg(test)]
 use generation::{validate_interleave_job, validate_vqa_job};
@@ -1797,14 +1798,14 @@ async fn create_generation_job(
     payload: JsonObject,
     requested_gpu: String,
 ) -> Result<JobSnapshot, ApiError> {
-    create_generation_job_with_status(
+    create_generation_job_with_binding(
         state,
         job_type,
         project_id,
         project_name,
         payload,
         requested_gpu,
-        None,
+        GenerationJobAdmission::default(),
     )
     .await
 }
@@ -1873,33 +1874,6 @@ pub(crate) fn ensure_expected_imported_model_reference(
         "Cannot verify imported replay identity: {error}. Reimport or relink the original checkpoint; no replacement weights were queued."
     )))?;
     validate_expected_imported_model_reference(payload, entry, provenance.as_ref())
-}
-
-/// Like [`create_generation_job`], but creates the job in an explicit initial status.
-/// `None` is the default `queued` (immediately claimable); `Some(JobStatus::PendingCaption)`
-/// creates the job NON-claimable so an API-side async pre-step can rewrite its payload and
-/// promote it to `queued` before any worker sees it (sc-9120, Ideogram 4 auto-caption). The
-/// job.updated/queue.updated events fire either way, so a `pending_caption` job appears in the
-/// queue view immediately.
-async fn create_generation_job_with_status(
-    state: AppState,
-    job_type: JobType,
-    project_id: Option<String>,
-    project_name: Option<String>,
-    payload: JsonObject,
-    requested_gpu: String,
-    initial_status: Option<JobStatus>,
-) -> Result<JobSnapshot, ApiError> {
-    create_generation_job_with_binding(
-        state,
-        job_type,
-        project_id,
-        project_name,
-        payload,
-        requested_gpu,
-        (initial_status, None),
-    )
-    .await
 }
 
 fn publish<T: Serialize>(state: &AppState, event: &str, data: &T) {

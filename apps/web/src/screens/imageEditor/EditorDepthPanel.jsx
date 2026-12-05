@@ -1,4 +1,4 @@
-import { submitJobRequest } from "../../api/jobs.js";
+import { submitImageEditorJob } from "../../api/jobs.js";
 import React, { useMemo, useState } from "react";
 
 import { terminalStatuses } from "../../constants.js";
@@ -82,7 +82,7 @@ export function EditorDepthPanel({ working, dirty }) {
         displayName: working?.source?.name ?? undefined,
         irisModel,
       });
-      const created = await submitJobRequest(DEPTH_ENDPOINT, token, { method: "POST", body: JSON.stringify(body) });
+      const created = await submitImageEditorJob(DEPTH_ENDPOINT, token, body);
       if (!created?.id) throw new Error("The job response did not include an id.");
       setJobId(created.id);
     } catch (error) {

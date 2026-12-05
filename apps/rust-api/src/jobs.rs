@@ -327,7 +327,7 @@ pub(crate) async fn create_job(
     })
     .transpose()?;
     let job = store_call(state.clone(), move |store, _timeout| {
-        store.create_job_with_portable_binding(
+        store.create_job_with_portable_binding_once(
             CreateJob {
                 job_type: payload.job_type,
                 project_id: payload.project_id,
@@ -342,6 +342,8 @@ pub(crate) async fn create_job(
             model_provenance.as_ref(),
             None,
             portable_binding.as_ref(),
+            None,
+            payload.from_image_editor.unwrap_or_default(),
         )
     })
     .await?;
