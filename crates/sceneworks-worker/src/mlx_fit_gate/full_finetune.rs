@@ -187,7 +187,9 @@ pub fn full_finetune_memory_error(
     model_label: &str,
 ) -> Option<String> {
     let dit_bytes = sum_safetensors_bytes(&base_model_dir.join("transformer"));
-    let budget = resolve_budget(probe_total_unified_memory_gib(), mlx_memory_cap_gb());
+    let budget = crate::admission::budget::probe_mlx_total_unified_gib()
+        .ok()
+        .map(|total_gb| MlxMemoryBudget { total_gb });
     full_finetune_fit_message(
         model_label,
         dit_bytes,

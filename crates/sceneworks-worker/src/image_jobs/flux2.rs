@@ -805,7 +805,7 @@ pub(super) async fn generate_flux2_edit_stream(
     // reference count (including the pose skeleton + identity-reference pair).
     let use_provider_memory_safety = flux2_edit_uses_provider_memory_safety(engine_id);
     let total_unified_memory_gb = if use_provider_memory_safety {
-        crate::gpu::total_unified_memory_gb().await
+        crate::admission::budget::probe_mlx_total_unified_gib().ok()
     } else {
         None
     };

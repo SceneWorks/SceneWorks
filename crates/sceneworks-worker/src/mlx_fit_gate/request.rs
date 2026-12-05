@@ -1792,33 +1792,6 @@ pub(crate) fn select_request_with_budget_using_bundle(
 }
 
 #[cfg(target_os = "macos")]
-#[cfg_attr(not(target_os = "macos"), allow(dead_code))]
-pub(crate) fn live_request_budget(_engine_id: &str) -> WorkerResult<MemoryBudget> {
-    // Reclaim only allocator-cache buffers from prior geometries; live arrays (the cached weights)
-    // remain committed. This makes A→B→A independent of B's freed scratch without reloading A.
-    mlx_rs::memory::clear_cache();
-    let committed_bytes = mlx_rs::memory::get_active_memory() as u64;
-    let reclaimable_bytes = mlx_rs::memory::get_cache_memory() as u64;
-    let total_gib = resolve_budget(probe_total_unified_memory_gib(), mlx_memory_cap_gb())
-        .ok_or_else(|| {
-            WorkerError::InvalidPayload(
-                "MLX unified-memory budget is unavailable; refusing an unbounded request"
-                    .to_owned(),
-            )
-        })?
-        .total_gb;
-    let total_bytes = gib_to_bytes(total_gib);
-    let reserved_headroom_bytes =
-        gib_to_bytes(crate::fit_gate::legacy_unified_reserve(total_gib).gb);
-    Ok(MemoryBudget {
-        total_bytes,
-        committed_bytes,
-        reclaimable_bytes,
-        reserved_headroom_bytes,
-    })
-}
-
-#[cfg(target_os = "macos")]
 pub(super) fn request_total_peak_bytes(plan: &MlxRequestPlan, geometry: MemoryGeometry) -> u64 {
     plan.generic_total_peak_bytes(geometry)
 }
@@ -1950,7 +1923,7 @@ pub(crate) fn evaluate_request(
         return Err(missing_reference_pricing(plan.engine_id));
     }
     let geometry = request_geometry(inputs);
-    let budget = live_request_budget(plan.engine_id)?;
+    let budget = crate::admission::budget::probe_mlx_live_request_budget(plan.engine_id)?;
     let total_peak_bytes = request_total_peak_bytes(plan, geometry);
     evaluate_request_with_budget_and_warm_policy(
         generator,
@@ -1982,7 +1955,7 @@ pub(crate) fn evaluate_request_with_reference_spec(
     reference_spec: &LoadSpec,
 ) -> WorkerResult<MlxRequestEvaluation> {
     let geometry = request_geometry(inputs);
-    let budget = live_request_budget(plan.engine_id)?;
+    let budget = crate::admission::budget::probe_mlx_live_request_budget(plan.engine_id)?;
     let total_peak_bytes = request_total_peak_bytes(plan, geometry);
     evaluate_request_with_budget_and_warm_policy(
         generator,

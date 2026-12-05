@@ -3770,7 +3770,8 @@ pub(super) async fn generate_video_using(
                         })?;
                     crate::video_admission::admit_h3_host_bytes(
                         host_bytes,
-                        host_probe_runtime.block_on(crate::yue2_admission::host_available_bytes()),
+                        host_probe_runtime
+                            .block_on(crate::admission::budget::probe_host_available_bytes()),
                     )?;
                 }
                 #[cfg(all(not(target_os = "macos"), feature = "backend-candle"))]
@@ -3778,7 +3779,7 @@ pub(super) async fn generate_video_using(
                     let needed = planned.reservation.additional_host_bytes;
                     if needed > 0 {
                         let available = host_probe_runtime
-                            .block_on(crate::yue2_admission::host_available_bytes());
+                            .block_on(crate::admission::budget::probe_host_available_bytes());
                         crate::video_admission::admit_video_host_bytes(needed, available)?;
                     }
                 }

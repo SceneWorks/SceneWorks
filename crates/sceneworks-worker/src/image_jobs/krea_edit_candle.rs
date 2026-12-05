@@ -464,7 +464,9 @@ pub(super) async fn generate_candle_krea_edit_stream(
     let raw_settings =
         krea_edit_candle_raw_settings(request, &repo, steps, guidance, references.len());
 
-    let raw_budget = crate::vram_gate::live_capped_budget(&settings.gpu_id).await;
+    let raw_budget = crate::admission::budget::probe_candle_vram_budget(&settings.gpu_id)
+        .await
+        .ok();
     let reclaimable_gb = crate::vram_gate::reclaimable_pool_gb(&settings.gpu_id);
     let budget =
         raw_budget.map(|budget| crate::vram_gate::with_reclaimable(budget, reclaimable_gb));

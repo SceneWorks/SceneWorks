@@ -4,15 +4,17 @@
 //! against live worker-local cache/budget state immediately before execution) so execution
 //! consumes precisely the admitted plan.
 
+pub mod budget;
 pub mod image;
 
 pub use sceneworks_core::admission::{
-    memory_decision_rung, parse_strategy_rung_key, stamp_memory_decision, strategy_rung_key,
-    AdmissionDecision, AdmissionPhase, AdmissionPipeline, AdmissionRefusal, AdmissionRequest,
-    AdmittedPlan, BackendBudget, BudgetDomain, BudgetUnavailable, CandidateFeature, DomainBudget,
+    memory_decision_rung, parse_strategy_rung_key, route_admission_profile, stamp_memory_decision,
+    strategy_rung_key, AdmissionDecision, AdmissionPhase, AdmissionPipeline, AdmissionRefusal,
+    AdmissionRequest, AdmissionRouteFamily, AdmittedPlan, BackendBudget, BudgetDomain,
+    BudgetUnavailable, CandidateFeature, DomainBudget, EvaluationOrder, EvictionCredit,
     EvidenceBasis, EvidenceCoverage, ExactReplayPin, FailurePosture, MarginPolicy,
     MemoryBudgetSnapshot, PricedPlan, PricingError, PricingOutcome, PricingPlan,
-    RouteFailurePolicy, MEMORY_STRATEGY_KEY,
+    RouteAdmissionProfile, RouteFailurePolicy, MEMORY_STRATEGY_KEY,
 };
 
 #[cfg(test)]

@@ -876,11 +876,13 @@ pub(crate) async fn read_extraction_budget(
     crate::generator_cache::evict_cached_generator().await?;
     crate::transform_cache::evict_resident_transform().await?;
     #[cfg(all(not(target_os = "macos"), feature = "backend-candle"))]
-    let host_available = crate::yue2_admission::host_available_bytes().await;
+    let host_available = crate::admission::budget::probe_host_available_bytes().await;
     #[cfg(target_os = "macos")]
     let host_available = None;
     Ok(ExtractionBudget {
-        available_gb: crate::fit_gate::lane_available_gb(&settings.gpu_id).await,
+        available_gb: crate::admission::budget::probe_lane_available_gb(&settings.gpu_id)
+            .await
+            .ok(),
         host_available,
         unified_memory: cfg!(target_os = "macos"),
     })

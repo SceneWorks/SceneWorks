@@ -88,7 +88,8 @@ pub(crate) fn engine_engages_staged_residency(engine_id: &str) -> bool {
 /// `SCENEWORKS_MLX_MEMORY_CAP_GB=16` to make the gate treat this machine as a 16 GB Mac, so a model
 /// that would OOM there is rejected (and, once Phase 1 lands, run under sequential residency) exactly
 /// as on real small hardware. Unset / non-positive ⇒ use the real `sysctl hw.memsize` total.
-pub(crate) const MLX_MEMORY_CAP_ENV: &str = "SCENEWORKS_MLX_MEMORY_CAP_GB";
+#[cfg_attr(not(test), allow(dead_code))]
+pub(crate) const MLX_MEMORY_CAP_ENV: &str = crate::admission::budget::MLX_MEMORY_CAP_ENV;
 
 /// Headroom (GiB) added on top of the summed on-disk component weights to cover the MLX Metal
 /// activation transient during denoise/decode plus the OS + other apps drawing from the same unified
@@ -190,21 +191,23 @@ pub(crate) fn spec_headroom_bytes(engine_id: &str, spec: &LoadSpec) -> u64 {
     gib_to_bytes(spec_component_bytes(engine_id, spec).2.total_gb)
 }
 
-/// Read the small-Mac cap from the environment. `Some(gb)` only for a positive number.
+/// Read the small-Mac cap from the environment via `admission::budget`.
+#[cfg(test)]
 #[cfg_attr(not(target_os = "macos"), allow(dead_code))]
 pub(crate) fn mlx_memory_cap_gb() -> Option<f64> {
-    parse_memory_cap(std::env::var(MLX_MEMORY_CAP_ENV).ok().as_deref())
+    crate::admission::budget::mlx_memory_cap_gb()
 }
 
 /// Parse the cap value: a positive, finite float (GB), else `None`.
+#[cfg(test)]
 #[cfg_attr(not(target_os = "macos"), allow(dead_code))]
 pub(crate) fn parse_memory_cap(raw: Option<&str>) -> Option<f64> {
-    let value = raw?.trim().parse::<f64>().ok()?;
-    (value.is_finite() && value > 0.0).then_some(value)
+    crate::admission::budget::parse_memory_cap(raw)
 }
 
 /// Resolve the budget: the emulation cap overrides the real probed total (emulating a smaller Mac);
 /// otherwise the real total. `None` from both ⇒ no budget ⇒ the gate no-ops (`Unknown`).
+#[cfg(test)]
 #[cfg_attr(not(target_os = "macos"), allow(dead_code))]
 pub(crate) fn resolve_budget(
     real_total_gb: Option<f64>,
@@ -553,25 +556,6 @@ pub(crate) fn sum_text_encoder_bytes(dir: &Path) -> u64 {
         }
     }
     total
-}
-
-/// Total unified memory (GiB) via the shared bounded physical-memory probe, cached process-wide (physical RAM
-/// never changes at runtime). The blocking sibling of `gpu::total_unified_memory_gb` — the gate runs
-/// on the generator-cache thread, which is already blocking on the weight load, so the bounded
-/// subprocess read does not require a Tokio runtime. `None` off macOS or on probe failure retains
-/// fail-open admission; failures are retried so a transient launch failure cannot disable the gate.
-#[cfg_attr(not(target_os = "macos"), allow(dead_code))]
-pub(crate) fn probe_total_unified_memory_gib() -> Option<f64> {
-    probe_total_unified_memory_bytes().map(|bytes| bytes as f64 / BYTES_PER_GIB)
-}
-
-/// Total unified memory (bytes) — the raw probe [`probe_total_unified_memory_gib`] scales. Cached
-/// process-wide after a successful bounded read, so the `sysctl` subprocess is shared however many
-/// callers ask. Also read by [`crate::generator_cache::apply_gpu_memory_limit`] at worker startup,
-/// which needs the byte figure rather than the GiB one.
-#[cfg_attr(not(target_os = "macos"), allow(dead_code))]
-pub(crate) fn probe_total_unified_memory_bytes() -> Option<u64> {
-    crate::gpu::total_unified_memory_bytes()
 }
 
 /// The pure residency decision: given the model's whole-model + text-encoder on-disk bytes, the
@@ -1244,7 +1228,9 @@ pub(super) fn packed_quant_bits(root: &std::path::Path, component: &str) -> Opti
 /// gate uses, so the seam's downtier choice and the cache's admission never disagree.
 #[cfg_attr(not(target_os = "macos"), allow(dead_code))]
 pub(crate) fn decide_residency_for_spec(engine_id: &str, spec: &LoadSpec) -> ResidencyOutcome {
-    let budget = resolve_budget(probe_total_unified_memory_gib(), mlx_memory_cap_gb());
+    let budget = crate::admission::budget::probe_mlx_total_unified_gib()
+        .ok()
+        .map(|total_gb| MlxMemoryBudget { total_gb });
     let (total_bytes, te_bytes, headroom) = spec_component_bytes(engine_id, spec);
     // The LOAD-time gate is resolution-blind, so it budgets the family's whole flat allowance and
     // has no use for the reserve split (sc-16195 changes only the request-scoped estimator).
@@ -1261,7 +1247,9 @@ pub(super) fn try_decide_residency_for_spec(
     engine_id: &str,
     spec: &LoadSpec,
 ) -> WorkerResult<ResidencyOutcome> {
-    let budget = resolve_budget(probe_total_unified_memory_gib(), mlx_memory_cap_gb());
+    let budget = crate::admission::budget::probe_mlx_total_unified_gib()
+        .ok()
+        .map(|total_gb| MlxMemoryBudget { total_gb });
     let (total_bytes, te_bytes, headroom) = spec_component_bytes_checked(engine_id, spec)?;
     Ok(decide_residency_with_headroom(
         total_bytes,

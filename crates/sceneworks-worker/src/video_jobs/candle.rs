@@ -950,13 +950,14 @@ fn vace_fun_cold_load_admission(
                 &model_dir,
                 adapter_stage_bytes,
             )?;
-            let budget = crate::vram_gate::live_capped_budget_fresh_blocking(&gpu_id)
-            .ok_or_else(|| {
-                WorkerError::InvalidPayload(
-                    "Wan2.2 VACE-Fun admission could not read free GPU VRAM from nvidia-smi; refusing the uncalibrated dual-expert load."
-                        .to_owned(),
-                )
-            })?;
+            let budget = crate::admission::budget::probe_candle_vram_fresh_blocking(&gpu_id)
+                .ok()
+                .ok_or_else(|| {
+                    WorkerError::InvalidPayload(
+                        "Wan2.2 VACE-Fun admission could not read free GPU VRAM from nvidia-smi; refusing the uncalibrated dual-expert load."
+                            .to_owned(),
+                    )
+                })?;
             match crate::vram_gate::video_weights_fit_error(
                 "wan2_2_vace_fun_14b",
                 weight_bytes,
@@ -1076,13 +1077,9 @@ async fn admit_candle_ltx(
 pub(crate) async fn candle_video_vram_budget(
     settings: &Settings,
 ) -> Option<crate::vram_gate::VramBudget> {
-    let budget = crate::vram_gate::live_capped_budget(&settings.gpu_id).await;
-    budget.map(|budget| {
-        crate::vram_gate::with_reclaimable(
-            budget,
-            crate::vram_gate::reclaimable_pool_gb(&settings.gpu_id),
-        )
-    })
+    crate::admission::budget::probe_candle_vram_with_reclaimable(&settings.gpu_id)
+        .await
+        .ok()
 }
 
 /// The SCAIL model directory and its one-shot cold-load admission travel together. Carrying both in
@@ -1112,7 +1109,7 @@ pub(super) fn scail2_cold_load_plan(
         // This executes on the dedicated cache OS thread, after a different resident has been
         // dropped. The helper owns a private bounded runtime, so it cannot deadlock the async worker
         // that is awaiting this cache job, and it deliberately bypasses the heartbeat's stale cache.
-        let budget = crate::vram_gate::live_capped_budget_fresh_blocking(&gpu_id);
+        let budget = crate::admission::budget::probe_candle_vram_fresh_blocking(&gpu_id).ok();
         match crate::vram_gate::scail2_video_fit_error_with_adapter_bytes(
             &manifest_entry,
             tier_key,

@@ -421,7 +421,9 @@ pub(super) async fn generate_candle_flux2_edit_stream(
         attach_manifest_text_encoder(unattached_strategy_spec, memory_provider, request, settings)?;
     let strategy_spec = attached_strategy_spec.into_load_spec();
     let mut generation_memory = gen_core::GenerationMemory::default();
-    let raw_budget = crate::vram_gate::live_capped_budget(&settings.gpu_id).await;
+    let raw_budget = crate::admission::budget::probe_candle_vram_budget(&settings.gpu_id)
+        .await
+        .ok();
     let predicted_peak = crate::vram_gate::predicted_peak_gb_with_adapter_bytes(
         &request.model_manifest_entry,
         tier,

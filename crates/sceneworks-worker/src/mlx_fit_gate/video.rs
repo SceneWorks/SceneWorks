@@ -228,7 +228,9 @@ pub(crate) fn mochi_fit_check(
     width: u32,
     height: u32,
 ) -> WorkerResult<()> {
-    let budget = resolve_budget(probe_total_unified_memory_gib(), mlx_memory_cap_gb());
+    let budget = crate::admission::budget::probe_mlx_total_unified_gib()
+        .ok()
+        .map(|total_gb| MlxMemoryBudget { total_gb });
     match mochi_fit_error(
         model_label,
         mochi_resident_bytes(tier_dir),

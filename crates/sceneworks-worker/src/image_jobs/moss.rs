@@ -54,28 +54,7 @@ use runtime_cuda::memory_helpers::moss_image::memory_strategy as moss_memory;
 use runtime_macos::memory_helpers::moss_image::memory_strategy as moss_memory;
 
 fn moss_live_budget(settings: &Settings) -> WorkerResult<gen_core::MemoryBudget> {
-    #[cfg(target_os = "macos")]
-    {
-        let _ = settings;
-        crate::mlx_fit_gate::live_request_budget("moss_image_sft")
-    }
-    #[cfg(all(not(target_os = "macos"), feature = "backend-candle"))]
-    {
-        let budget = crate::vram_gate::live_capped_budget_fresh_blocking(&settings.gpu_id)
-            .ok_or_else(|| {
-                WorkerError::InvalidPayload(
-                    "MOSS-Image device memory budget unavailable; refusing an unbounded load"
-                        .into(),
-                )
-            })?;
-        let bytes = |n: f64| (n * 1024.0 * 1024.0 * 1024.0).max(0.0) as u64;
-        Ok(gen_core::MemoryBudget {
-            total_bytes: bytes(budget.total_gb),
-            committed_bytes: bytes((budget.total_gb - budget.free_gb).max(0.0)),
-            reclaimable_bytes: 0,
-            reserved_headroom_bytes: bytes(crate::vram_gate::HEADROOM_GB),
-        })
-    }
+    crate::admission::budget::probe_moss_live_budget(&settings.gpu_id)
 }
 fn moss_admit(peak: u64, owned: u64, budget: gen_core::MemoryBudget) -> WorkerResult<()> {
     // Credit belongs only to this exact cache entry: measured load ownership or its actual

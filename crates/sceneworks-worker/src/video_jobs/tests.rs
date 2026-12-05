@@ -2898,10 +2898,10 @@ fn both_candle_scail2_arms_attach_the_atomic_cold_load_plan() {
 #[test]
 fn scail2_cold_admission_uses_a_fresh_bounded_probe_without_blocking_the_request_runtime() {
     const CANDLE: &str = include_str!("candle.rs");
+    const BUDGET: &str = include_str!("../admission/budget.rs");
     const GPU: &str = include_str!("../gpu.rs");
-    let vram = crate::source_tests::facade_source("vram_gate.rs");
-    assert!(CANDLE.contains("live_capped_budget_fresh_blocking(&gpu_id)"));
-    assert!(vram.contains("crate::gpu::nvidia_vram_budget_gb_fresh_blocking(gpu_id)"));
+    assert!(CANDLE.contains("probe_candle_vram_fresh_blocking(&gpu_id)"));
+    assert!(BUDGET.contains("crate::gpu::nvidia_vram_budget_gb_fresh_blocking(gpu_id)"));
     let helper = GPU
         .split_once("pub(crate) fn nvidia_vram_budget_gb_fresh_blocking(")
         .expect("fresh blocking NVIDIA helper")
@@ -9291,7 +9291,7 @@ fn candle_vace_fun_attaches_fail_closed_sequential_cold_admission() {
     assert!(arm.contains("vace_fun_cold_load_admission("));
     assert!(arm.contains("cold_load_admission,"));
     assert!(SOURCE.contains("wan_vace_fun_sequential_weight_bytes("));
-    assert!(SOURCE.contains("live_capped_budget_fresh_blocking(&gpu_id)"));
+    assert!(SOURCE.contains("probe_candle_vram_fresh_blocking(&gpu_id)"));
 }
 
 /// sc-10997 (epic 6562): the candle Bernini VIDEO lane routes t2v + every editing/reference/

@@ -1742,8 +1742,8 @@ mod tests {
             .find("crate::transform_cache::evict_resident_transform().await?")
             .expect("the candle arm evicts a resident transform");
         let probe = body
-            .find("crate::vram_gate::live_capped_budget(&settings.gpu_id).await")
-            .expect("the candle arm probes VRAM");
+            .find("crate::admission::budget::probe_candle_vram_budget(&settings.gpu_id)")
+            .expect("the candle arm probes VRAM via admission::budget");
         assert!(evict < probe, "evict before the probe");
     }
 

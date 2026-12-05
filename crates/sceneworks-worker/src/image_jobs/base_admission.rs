@@ -210,7 +210,9 @@ pub(super) async fn admit_candle_base(
         );
     }
 
-    let raw_budget = crate::vram_gate::live_capped_budget(&settings.gpu_id).await;
+    let raw_budget = crate::admission::budget::probe_candle_vram_budget(&settings.gpu_id)
+        .await
+        .ok();
     let (plan, budget) = gate_with_evict_reclaim(
         &settings.gpu_id,
         raw_budget,
@@ -278,7 +280,9 @@ pub(super) async fn admit_candle_base_floor_with_resident_overlay(
         );
         return Ok(());
     };
-    let raw_budget = crate::vram_gate::live_capped_budget(&settings.gpu_id).await;
+    let raw_budget = crate::admission::budget::probe_candle_vram_budget(&settings.gpu_id)
+        .await
+        .ok();
     let (plan, budget) = gate_with_evict_reclaim(
         &settings.gpu_id,
         raw_budget,
@@ -410,9 +414,11 @@ impl CachedCandleBaseFloorAdmission {
             );
             return Ok(());
         };
-        let raw_budget = self
-            .runtime
-            .block_on(crate::vram_gate::live_capped_budget(&self.gpu_id));
+        let raw_budget = self.runtime.block_on(async {
+            crate::admission::budget::probe_candle_vram_budget(&self.gpu_id)
+                .await
+                .ok()
+        });
         let reclaimable_gb = resident_reclaimable_weight_bytes as f64 / BYTES_PER_GIB;
         let budget = cached_floor_budget(raw_budget, resident_reclaimable_weight_bytes);
         let needed = Some(floor_gb);

@@ -339,14 +339,10 @@ pub(crate) fn working_set_capacity_gb(
     Some(cap.map_or(capacity, |cap| cap.min(capacity)))
 }
 
-/// Unified-memory total under the existing small-device emulation policy.
+/// Unified-memory total under the existing small-device emulation policy via `admission::budget`.
 #[cfg(target_os = "macos")]
 pub(crate) fn unified_total_gb() -> Option<f64> {
-    crate::mlx_fit_gate::resolve_budget(
-        crate::mlx_fit_gate::probe_total_unified_memory_gib(),
-        crate::mlx_fit_gate::mlx_memory_cap_gb(),
-    )
-    .map(|budget| budget.total_gb)
+    crate::admission::budget::probe_mlx_total_unified_gib().ok()
 }
 
 /// Reserve-adjusted unified capacity. Kept signed for legacy callers that refuse a tiny machine.
@@ -362,36 +358,6 @@ pub(crate) fn unified_available_bytes(total: u64) -> u64 {
     total.saturating_sub(reserve)
 }
 
-#[cfg(native_lane)]
-pub(crate) async fn lane_total_gb(gpu_id: &str) -> Option<f64> {
-    #[cfg(target_os = "macos")]
-    {
-        let _ = gpu_id;
-        unified_total_gb()
-    }
-    #[cfg(all(not(target_os = "macos"), feature = "backend-candle"))]
-    {
-        crate::vram_gate::live_capped_budget(gpu_id)
-            .await
-            .map(|budget| budget.total_gb)
-    }
-}
-
-#[cfg(native_lane)]
-pub(crate) async fn lane_available_gb(gpu_id: &str) -> Option<f64> {
-    #[cfg(target_os = "macos")]
-    {
-        let _ = gpu_id;
-        unified_total_gb().map(unified_available_gb)
-    }
-    #[cfg(all(not(target_os = "macos"), feature = "backend-candle"))]
-    {
-        crate::vram_gate::live_capped_budget(gpu_id)
-            .await
-            .map(|budget| budget.free_gb - dedicated_vram_reserve().gb)
-    }
-}
-
 #[cfg(any(test, target_os = "macos"))]
 pub(crate) fn working_set_capacity_bytes(
     working_set: Option<u64>,
@@ -400,11 +366,6 @@ pub(crate) fn working_set_capacity_bytes(
 ) -> Option<u64> {
     let capacity = working_set.or_else(fallback)?;
     Some(cap_gb.map_or(capacity, |cap| capacity.min((cap * BYTES_PER_GIB) as u64)))
-}
-
-#[cfg(target_os = "macos")]
-pub(crate) fn working_set_ceiling_bytes() -> Option<u64> {
-    Some(crate::generator_cache::device_wired_ceiling_bytes() as u64).filter(|&bytes| bytes > 0)
 }
 
 /// A live dedicated-memory reading; its total and allocatable free capacity are distinct.

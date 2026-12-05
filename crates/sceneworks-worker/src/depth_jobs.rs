@@ -194,7 +194,9 @@ where
     // them — and on CUDA the free-VRAM probe would count the departing model and refuse a run that
     // fits once it is gone.
     evict_resident_engines().await?;
-    let available_gb = crate::fit_gate::lane_available_gb(&settings.gpu_id).await;
+    let available_gb = crate::admission::budget::probe_lane_available_gb(&settings.gpu_id)
+        .await
+        .ok();
     let declaration = DepthAdmission::from_payload(&job.payload, ADMISSION_LANE)?;
     admission_decision(&declaration, &plan, available_gb)?;
 

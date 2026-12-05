@@ -2623,30 +2623,22 @@ async fn live_budget(gpu_id: &str) -> Option<Yue2Budget> {
 
 #[cfg(target_os = "macos")]
 async fn probe_budget(_gpu_id: &str) -> Option<Yue2Budget> {
-    let capacity_bytes = crate::fit_gate::working_set_capacity_bytes(
-        working_set_ceiling_bytes(),
-        || {
-            crate::mlx_fit_gate::probe_total_unified_memory_bytes()
-                .map(crate::fit_gate::unified_available_bytes)
-        },
-        crate::mlx_fit_gate::mlx_memory_cap_gb(),
-    )?;
-    // The rest of this process shares the working set: the MLX allocator's live and cached bytes —
-    // the image generator the cache keeps warm for 300 s after an image job, the refine model.
-    // Evicting the cached generator frees its own load's bytes; clearing the MLX cache frees the
-    // cached ones. Anything else MLX holds stays charged.
-    let active = mlx_rs::memory::get_active_memory() as u64;
-    let cached = mlx_rs::memory::get_cache_memory() as u64;
     let generator = crate::generator_cache::cached_generator_resident_bytes()
         .await
         .unwrap_or(None)
         .unwrap_or(0);
-    Some(unified_budget(capacity_bytes, active, cached, generator))
+    let domain = crate::admission::budget::probe_mlx_working_set_components(generator).ok()?;
+    Some(Yue2Budget::Unified {
+        backend: Yue2Backend::Metal,
+        capacity_bytes: domain.total_bytes,
+        resident_bytes: domain.committed_bytes,
+        reclaimable_bytes: domain.reclaimable_bytes,
+    })
 }
 
 /// A Metal budget from the working set and what the MLX allocator holds (`active`, `cached`), of
 /// which `cached_generator` bytes belong to the generator the cache keeps resident.
-#[cfg_attr(not(any(test, target_os = "macos")), allow(dead_code))]
+#[cfg(test)]
 pub(crate) fn unified_budget(
     capacity_bytes: u64,
     active: u64,
@@ -2662,16 +2654,11 @@ pub(crate) fn unified_budget(
     }
 }
 
-/// The GPU's recommended working set. Read in test builds too (the profile capture admits against
-/// the real ceiling); reading it runs no workload.
-#[cfg(target_os = "macos")]
-fn working_set_ceiling_bytes() -> Option<u64> {
-    crate::fit_gate::working_set_ceiling_bytes()
-}
-
 #[cfg(all(not(target_os = "macos"), feature = "backend-candle"))]
 async fn probe_budget(gpu_id: &str) -> Option<Yue2Budget> {
-    let budget = crate::vram_gate::live_capped_budget(gpu_id).await?;
+    let budget = crate::admission::budget::probe_candle_vram_budget(gpu_id)
+        .await
+        .ok()?;
     let bytes = |gib: f64| (gib.max(0.0) * BYTES_PER_GIB) as u64;
     let compute_cap = crate::gpu::cached_compute_cap();
     #[cfg(test)]
@@ -2679,8 +2666,8 @@ async fn probe_budget(gpu_id: &str) -> Option<Yue2Budget> {
     Some(Yue2Budget::Dedicated {
         free_bytes: bytes(budget.free_gb),
         total_bytes: bytes(budget.total_gb),
-        reclaimable_bytes: bytes(crate::vram_gate::reclaimable_pool_gb(gpu_id)),
-        host_available_bytes: host_available_bytes().await,
+        reclaimable_bytes: bytes(crate::admission::budget::reclaimable_pool_gb(gpu_id)),
+        host_available_bytes: crate::admission::budget::probe_host_available_bytes().await,
         gpu_id: gpu_id.to_owned(),
         compute_cap,
     })
@@ -2691,61 +2678,10 @@ async fn probe_budget(_gpu_id: &str) -> Option<Yue2Budget> {
     None
 }
 
-/// Host RAM available right now: `MemAvailable` on Linux, `FreePhysicalMemory` on Windows. `None`
-/// when it cannot be read (the host pool is then not checked).
-#[cfg(all(not(target_os = "macos"), feature = "backend-candle"))]
-pub(crate) async fn host_available_bytes() -> Option<u64> {
-    #[cfg(target_os = "linux")]
-    {
-        let meminfo = tokio::fs::read_to_string("/proc/meminfo").await.ok()?;
-        parse_meminfo_available(&meminfo)
-    }
-    #[cfg(windows)]
-    {
-        let output = tokio::time::timeout(
-            std::time::Duration::from_secs(10),
-            tokio::process::Command::new("powershell.exe")
-                .args([
-                    "-NoProfile",
-                    "-NonInteractive",
-                    "-Command",
-                    "(Get-CimInstance Win32_OperatingSystem).FreePhysicalMemory",
-                ])
-                .kill_on_drop(true)
-                .output(),
-        )
-        .await
-        .ok()?
-        .ok()?;
-        output
-            .status
-            .success()
-            .then(|| {
-                String::from_utf8_lossy(&output.stdout)
-                    .trim()
-                    .parse::<u64>()
-                    .ok()
-            })
-            .flatten()
-            .map(|kib| kib * 1024)
-    }
-    #[cfg(not(any(target_os = "linux", windows)))]
-    {
-        None
-    }
-}
-
-/// `MemAvailable` (kB) of a `/proc/meminfo` body, in bytes.
-#[cfg_attr(
-    not(all(target_os = "linux", feature = "backend-candle")),
-    allow(dead_code)
-)]
+/// `MemAvailable` (kB) of a `/proc/meminfo` body, in bytes (delegates to `admission::budget`).
+#[cfg(test)]
 fn parse_meminfo_available(meminfo: &str) -> Option<u64> {
-    meminfo.lines().find_map(|line| {
-        let rest = line.strip_prefix("MemAvailable:")?;
-        let kib: u64 = rest.trim().trim_end_matches("kB").trim().parse().ok()?;
-        Some(kib * 1024)
-    })
+    crate::admission::budget::parse_meminfo_available_bytes(meminfo)
 }
 
 /// A render the gate admitted: the controls to send and the lease that holds its residency.

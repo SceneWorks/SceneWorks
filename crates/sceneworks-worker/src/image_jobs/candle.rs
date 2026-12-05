@@ -896,7 +896,9 @@ async fn generate_candle_registry_stream_using(
             0.0
         }
     };
-    let raw_budget = crate::vram_gate::live_capped_budget(&settings.gpu_id).await;
+    let raw_budget = crate::admission::budget::probe_candle_vram_budget(&settings.gpu_id)
+        .await
+        .ok();
     // sc-11023: the single-slot generator cache evicts its current occupant BEFORE the incoming load.
     // This gate reads `free` while that occupant is still resident (so raw `free` still counts the model
     // it is about to replace); crediting the reclaimable pool predicts the `free` the imminent evict will
@@ -2906,7 +2908,8 @@ async fn generate_candle_registry_stream_using(
             }) {
                 candle_peak_includes_reserve = matched.peak_includes_reserve;
             }
-            let live_raw_budget = crate::vram_gate::live_capped_budget_fresh_blocking(&run_gpu_id);
+            let live_raw_budget =
+                crate::admission::budget::probe_candle_vram_fresh_blocking(&run_gpu_id).ok();
             let run_reserve_fallback = if shared_reserve_gb > 0.0 {
                 shared_reserve_gb
             } else {

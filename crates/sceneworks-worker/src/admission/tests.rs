@@ -971,9 +971,9 @@ fn real_mlx_and_candle_image_streams_wire_plan_run_live_reprobe_sync_and_post_ad
         .find("start_cached_gen_stream_with_request_state_using_prepared(")
         .expect("Candle image stream cache entry");
     let candle_live_probe = candle_src[candle_cache..]
-        .find("live_capped_budget_fresh_blocking(")
+        .find("probe_candle_vram_fresh_blocking(")
         .map(|offset| candle_cache + offset)
-        .expect("Candle Run must re-probe live VRAM inside cache closure");
+        .expect("Candle Run must re-probe live VRAM inside cache closure via admission::budget");
     let candle_run = candle_src
         .find("admit_candle_image_run(")
         .expect("Candle image stream must run Run admission inside cache closure");
@@ -993,5 +993,454 @@ fn real_mlx_and_candle_image_streams_wire_plan_run_live_reprobe_sync_and_post_ad
             && candle_run < candle_sync
             && candle_sync < candle_stamp,
         "Candle stream must order Plan -> w4a8 check -> note_loaded_peak -> cache -> live probe -> Run -> sync -> stamp"
+    );
+}
+
+#[test]
+fn sw7053_candle_budget_helpers_preserve_cap_clipping_host_separation_and_typed_unavailable() {
+    use super::budget::{
+        candle_driver_snapshot_from_total_free, candle_vram_snapshot_from_budget,
+        domain_budget_to_vram_budget, note_loaded_peak, reclaimable_pool_bytes,
+        reclaimable_pool_gb, resolve_emulated_vram_budget, retained_credit_gb,
+        vram_budget_to_domain_budget, CandleBackendBudget, CandleProbeMode,
+    };
+
+    // 1. Typed BudgetUnavailable distinguishes every CandleProbeMode source (ADM-8).
+    for (mode, expected_source) in [
+        (
+            CandleProbeMode::CachedNvidiaSmiPreflight,
+            "nvidia_smi:cached_preflight",
+        ),
+        (
+            CandleProbeMode::FreshBlockingNvidiaSmi,
+            "nvidia_smi:fresh_blocking",
+        ),
+        (
+            CandleProbeMode::LiveCudaDriverMemGetInfo,
+            "cudarc:cuMemGetInfo_v2",
+        ),
+    ] {
+        let err = resolve_emulated_vram_budget(None, None, mode, "0")
+            .expect_err("missing reading and no cap must return BudgetUnavailable");
+        assert_eq!(err.domain_kind(), BudgetDomain::DeviceVram);
+        assert_eq!(err.reason_code, "vram_probe_unavailable");
+        assert_eq!(err.source.as_deref(), Some(expected_source));
+    }
+
+    // 2. Emulation cap overrides missing reading cleanly and caps real free_gb.
+    let emulated = resolve_emulated_vram_budget(
+        None,
+        Some(16.0),
+        CandleProbeMode::CachedNvidiaSmiPreflight,
+        "0",
+    )
+    .expect("cap synthesizes deterministic budget");
+    assert_eq!(emulated.total_gb, 16.0);
+    assert_eq!(emulated.free_gb, 16.0);
+
+    let capped_real = resolve_emulated_vram_budget(
+        Some(crate::fit_gate::VramBudget {
+            free_gb: 20.0,
+            total_gb: 24.0,
+        }),
+        Some(12.0),
+        CandleProbeMode::FreshBlockingNvidiaSmi,
+        "0",
+    )
+    .expect("capped real reading");
+    assert_eq!(capped_real.total_gb, 12.0);
+    assert_eq!(capped_real.free_gb, 12.0);
+
+    // 3. CachedNvidiaSmiPreflight refuses sync probe rather than silently blocking/calling cuInit.
+    let sync_err = CandleBackendBudget::cached_preflight("0")
+        .probe(AdmissionPhase::Plan, "flux1_dev")
+        .expect_err("sync probe on cached preflight mode must return typed BudgetUnavailable");
+    assert_eq!(sync_err.reason_code, "async_probe_required");
+    assert_eq!(sync_err.domain_kind(), BudgetDomain::DeviceVram);
+
+    // 4. Discrete DeviceVram + HostRam snapshot keeps domains strictly separated (E2).
+    let snap = candle_vram_snapshot_from_budget(
+        crate::fit_gate::VramBudget {
+            free_gb: 10.0,
+            total_gb: 24.0,
+        },
+        6.0,
+        2.0,
+        MemoryCacheState::Warm,
+        Some(32 * GIB),
+    );
+    let dev = snap
+        .domain(BudgetDomain::DeviceVram)
+        .expect("DeviceVram present");
+    let host = snap.domain(BudgetDomain::HostRam).expect("HostRam present");
+    assert_eq!(dev.total_bytes, 24 * GIB);
+    assert_eq!(dev.committed_bytes, 14 * GIB);
+    assert_eq!(dev.reclaimable_bytes, 6 * GIB);
+    assert_eq!(dev.reserve_bytes, 2 * GIB);
+    assert_eq!(host.total_bytes, 32 * GIB);
+    assert_eq!(host.committed_bytes, 0);
+    assert_eq!(snap.domain(BudgetDomain::UnifiedMemory), None);
+
+    // 5. Driver snapshot cap clipping & non-double-counting of provider_resident_bytes.
+    let invalid = candle_driver_snapshot_from_total_free(
+        24 * GIB,
+        25 * GIB,
+        None,
+        None,
+        0,
+        2 * GIB,
+        MemoryCacheState::Cold,
+    )
+    .expect_err("free > total must return typed BudgetUnavailable");
+    assert_eq!(invalid.reason_code, "invalid_driver_vram_reading");
+
+    let clipped = candle_driver_snapshot_from_total_free(
+        96 * GIB,
+        46 * GIB,
+        Some(32 * GIB),
+        Some(20 * GIB),
+        0,
+        2 * GIB,
+        MemoryCacheState::Warm,
+    )
+    .expect("clipped driver snapshot");
+    let clipped_dev = clipped.domain(BudgetDomain::DeviceVram).unwrap();
+    assert_eq!(clipped_dev.total_bytes, 32 * GIB);
+    assert_eq!(clipped_dev.committed_bytes, 32 * GIB);
+    assert_eq!(clipped_dev.reclaimable_bytes, 2 * GIB);
+
+    let deduped = candle_driver_snapshot_from_total_free(
+        96 * GIB,
+        30 * GIB,
+        None,
+        Some(60 * GIB),
+        10 * GIB,
+        2 * GIB,
+        MemoryCacheState::Warm,
+    )
+    .expect("deduped driver snapshot");
+    assert_eq!(
+        deduped
+            .domain(BudgetDomain::DeviceVram)
+            .unwrap()
+            .reclaimable_bytes,
+        56 * GIB
+    );
+
+    // 6. VramBudget <-> DomainBudget round-trip and reclaimable pool / retained credit helpers.
+    let raw_vram = crate::fit_gate::VramBudget {
+        free_gb: 8.0,
+        total_gb: 24.0,
+    };
+    let domain = vram_budget_to_domain_budget(raw_vram, 2.0).with_additional_reclaimable(6 * GIB);
+    let back = domain_budget_to_vram_budget(domain);
+    assert!((back.total_gb - 24.0).abs() < 1e-6);
+    assert!((back.free_gb - 14.0).abs() < 1e-6);
+    assert!((retained_credit_gb(Some(raw_vram), 20.0) - 16.0).abs() < 1e-6);
+
+    let unique_gpu = "sw7053-test-gpu-unique";
+    note_loaded_peak(unique_gpu, 11.5);
+    note_loaded_peak(unique_gpu, 9.0);
+    assert_eq!(reclaimable_pool_gb(unique_gpu), 11.5);
+    assert_eq!(
+        reclaimable_pool_bytes(unique_gpu),
+        super::budget::gib_to_bytes_rounded(11.5)
+    );
+}
+
+#[test]
+fn sw7053_host_ram_parsers_and_budget_unavailable_on_unsupported_mode() {
+    use super::budget::{
+        parse_meminfo_available_bytes, parse_windows_commit_bounded_host_bytes, HostRamBudget,
+    };
+
+    let meminfo =
+        "MemTotal:       65536000 kB\nMemFree:         1000 kB\nMemAvailable:   32768000 kB\n";
+    assert_eq!(
+        parse_meminfo_available_bytes(meminfo),
+        Some(32_768_000 * 1024)
+    );
+    assert_eq!(parse_meminfo_available_bytes("MemTotal: 1000 kB\n"), None);
+
+    assert_eq!(
+        parse_windows_commit_bounded_host_bytes("40\n80\n20\n"),
+        Some(40)
+    );
+    assert_eq!(
+        parse_windows_commit_bounded_host_bytes("100\r\n80\r\n20\r\n"),
+        Some(60)
+    );
+    assert_eq!(parse_windows_commit_bounded_host_bytes("100\n0\n0\n"), None);
+
+    let rt = tokio::runtime::Builder::new_current_thread()
+        .enable_all()
+        .build()
+        .expect("current-thread runtime");
+    #[cfg(not(windows))]
+    {
+        let err = rt
+            .block_on(HostRamBudget::windows_commit_bounded().probe_available_bytes())
+            .expect_err(
+                "windows commit-bounded probe must return typed BudgetUnavailable off Windows",
+            );
+        assert_eq!(err.domain_kind(), BudgetDomain::HostRam);
+        assert_eq!(err.reason_code, "windows_commit_host_probe_unavailable");
+    }
+    #[cfg(target_os = "macos")]
+    {
+        let avail = rt
+            .block_on(HostRamBudget::available_physical().probe_available_bytes())
+            .expect("macOS HostRamBudget::available_physical should succeed");
+        assert!(avail > 0);
+    }
+}
+
+#[test]
+fn sw7053_probe_with_evict_reclaim_runs_evict_once_only_when_reclaim_improves_decision() {
+    use super::budget::probe_with_evict_reclaim;
+    use std::sync::atomic::{AtomicUsize, Ordering};
+    use std::sync::Arc;
+
+    #[derive(Clone, Copy, Debug, PartialEq, Eq)]
+    enum GateResult {
+        Reject,
+        Admit,
+    }
+
+    let rt = tokio::runtime::Builder::new_current_thread()
+        .enable_all()
+        .build()
+        .expect("runtime");
+
+    let needed = 12 * GIB;
+    let gate = |budget: Option<DomainBudget>| match budget {
+        Some(b) if b.fits(needed) => GateResult::Admit,
+        Some(_) => GateResult::Reject,
+        None => GateResult::Admit,
+    };
+    let improves = |raw: &GateResult, reclaimed: &GateResult| {
+        *raw == GateResult::Reject && *reclaimed == GateResult::Admit
+    };
+
+    // Case 1: Already fits on raw budget => skip eviction (0 evictions).
+    let evict_calls = Arc::new(AtomicUsize::new(0));
+    let evict_calls_c = evict_calls.clone();
+    let raw_fits =
+        DomainBudget::from_total_and_free(BudgetDomain::DeviceVram, 24 * GIB, 16 * GIB, 0, 2 * GIB);
+    let out = rt
+        .block_on(probe_with_evict_reclaim(
+            Some(raw_fits),
+            8 * GIB,
+            "pool",
+            gate,
+            improves,
+            move || {
+                evict_calls_c.fetch_add(1, Ordering::SeqCst);
+                async { Ok(true) }
+            },
+        ))
+        .expect("already fitting");
+    assert_eq!(out.decision, GateResult::Admit);
+    assert!(!out.evicted);
+    assert_eq!(out.reclaimed_bytes, 0);
+    assert_eq!(evict_calls.load(Ordering::SeqCst), 0);
+
+    // Case 2: Refused on raw (8 GiB free - 2 GiB reserve = 6 GiB < 12 GiB), fits after 8 GiB
+    // reclaim (14 GiB >= 12 GiB) => evicts ONCE and returns credited budget.
+    let evict_calls = Arc::new(AtomicUsize::new(0));
+    let evict_calls_c = evict_calls.clone();
+    let raw_tight =
+        DomainBudget::from_total_and_free(BudgetDomain::DeviceVram, 24 * GIB, 8 * GIB, 0, 2 * GIB);
+    let out = rt
+        .block_on(probe_with_evict_reclaim(
+            Some(raw_tight),
+            8 * GIB,
+            "pool",
+            gate,
+            improves,
+            move || {
+                evict_calls_c.fetch_add(1, Ordering::SeqCst);
+                async { Ok(true) }
+            },
+        ))
+        .expect("reclaim flips refusal to admit");
+    assert_eq!(out.decision, GateResult::Admit);
+    assert!(out.evicted);
+    assert_eq!(out.reclaimed_bytes, 8 * GIB);
+    assert_eq!(out.budget.unwrap().reclaimable_bytes, 8 * GIB);
+    assert_eq!(evict_calls.load(Ordering::SeqCst), 1);
+
+    // Case 3: Unrecoverable even with reclaim (4 GiB free + 4 GiB reclaim - 2 GiB reserve = 6 GiB
+    // < 12 GiB) => skips eviction (0 evictions) so warm cache is not pointlessly evicted.
+    let evict_calls = Arc::new(AtomicUsize::new(0));
+    let evict_calls_c = evict_calls.clone();
+    let raw_too_small =
+        DomainBudget::from_total_and_free(BudgetDomain::DeviceVram, 24 * GIB, 4 * GIB, 0, 2 * GIB);
+    let out = rt
+        .block_on(probe_with_evict_reclaim(
+            Some(raw_too_small),
+            4 * GIB,
+            "pool",
+            gate,
+            improves,
+            move || {
+                evict_calls_c.fetch_add(1, Ordering::SeqCst);
+                async { Ok(true) }
+            },
+        ))
+        .expect("unrecoverable stays rejected without evict");
+    assert_eq!(out.decision, GateResult::Reject);
+    assert!(!out.evicted);
+    assert_eq!(out.reclaimed_bytes, 0);
+    assert_eq!(evict_calls.load(Ordering::SeqCst), 0);
+
+    // Case 4: Full card (committed == 0) cannot invent capacity from reclaimable_bytes.
+    let evict_calls = Arc::new(AtomicUsize::new(0));
+    let evict_calls_c = evict_calls.clone();
+    let emulated_small =
+        DomainBudget::from_total_and_free(BudgetDomain::DeviceVram, 10 * GIB, 10 * GIB, 0, 2 * GIB);
+    let out = rt
+        .block_on(probe_with_evict_reclaim(
+            Some(emulated_small),
+            16 * GIB,
+            "pool",
+            gate,
+            improves,
+            move || {
+                evict_calls_c.fetch_add(1, Ordering::SeqCst);
+                async { Ok(true) }
+            },
+        ))
+        .expect("zero committed cannot invent capacity");
+    assert_eq!(out.decision, GateResult::Reject);
+    assert!(!out.evicted);
+    assert_eq!(evict_calls.load(Ordering::SeqCst), 0);
+}
+
+#[cfg(target_os = "macos")]
+#[test]
+fn sw7053_mlx_backend_budget_honors_emulation_cap_and_evict_hook_consistently() {
+    use super::budget::{
+        probe_lane_total_gb, probe_mlx_total_unified_bytes, probe_mlx_total_unified_gib,
+        MlxBackendBudget, MLX_MEMORY_CAP_ENV,
+    };
+    use std::sync::atomic::{AtomicU64, Ordering};
+    use std::sync::Arc;
+
+    let reclaimed_target = Arc::new(AtomicU64::new(0));
+    let reclaimed_target_c = reclaimed_target.clone();
+    let mlx = MlxBackendBudget::total_capacity().with_evict_hook(Arc::new(move |target| {
+        reclaimed_target_c.store(target, Ordering::SeqCst);
+        Ok(target)
+    }));
+    assert_eq!(mlx.backend_id(), "mlx");
+    assert_eq!(mlx.evict_to_reclaim(4 * GIB).expect("hook"), 4 * GIB);
+    assert_eq!(reclaimed_target.load(Ordering::SeqCst), 4 * GIB);
+
+    crate::test_env::temp_env_var(MLX_MEMORY_CAP_ENV, "12", || {
+        assert_eq!(probe_mlx_total_unified_gib().expect("capped gib"), 12.0);
+        assert_eq!(
+            probe_mlx_total_unified_bytes().expect("capped bytes"),
+            12 * GIB
+        );
+        let snap = mlx
+            .probe(AdmissionPhase::Plan, "sensenova_u1_8b")
+            .expect("capped MlxBackendBudget probe");
+        let domain = snap
+            .domain(BudgetDomain::UnifiedMemory)
+            .expect("UnifiedMemory domain");
+        assert_eq!(domain.total_bytes, 12 * GIB);
+
+        let rt = tokio::runtime::Builder::new_current_thread()
+            .enable_all()
+            .build()
+            .expect("rt");
+        let lane_total = rt
+            .block_on(probe_lane_total_gb("mlx"))
+            .expect("lane_total_gb");
+        assert_eq!(lane_total, 12.0);
+    });
+}
+
+#[test]
+fn sw7053_adm1_no_production_admission_module_bypasses_admission_budget() {
+    fn collect_rs_files(dir: &std::path::Path, out: &mut Vec<std::path::PathBuf>) {
+        let Ok(entries) = std::fs::read_dir(dir) else {
+            return;
+        };
+        for entry in entries.flatten() {
+            let path = entry.path();
+            let name = entry.file_name();
+            let name = name.to_string_lossy();
+            if path.is_dir() {
+                if name == "tests" {
+                    continue;
+                }
+                collect_rs_files(&path, out);
+            } else if name.ends_with(".rs")
+                && !name.ends_with("tests.rs")
+                && !name.ends_with("_smoke.rs")
+                && name != "architecture_tests.rs"
+                && name != "source_tests.rs"
+            {
+                out.push(path);
+            }
+        }
+    }
+
+    let src_root = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("src");
+    let mut files = Vec::new();
+    collect_rs_files(&src_root, &mut files);
+    assert!(!files.is_empty(), "expected worker source files");
+
+    let forbidden = [
+        "crate::gpu::nvidia_vram_budget_gb(",
+        "crate::gpu::nvidia_vram_budget_gb_fresh_blocking(",
+        "crate::gpu::total_unified_memory_gb(",
+        "crate::gpu::total_unified_memory_bytes(",
+        "crate::gpu::available_unified_memory_bytes(",
+        "crate::yue2_admission::host_available_bytes(",
+        "crate::vram_gate::live_capped_budget(",
+        "crate::vram_gate::live_capped_budget_fresh_blocking(",
+        "crate::mlx_fit_gate::live_request_budget(",
+        "crate::generator_cache::mlx_tier_budget(",
+    ];
+
+    let mut violations = Vec::new();
+    for path in files {
+        let rel = path
+            .strip_prefix(&src_root)
+            .unwrap()
+            .to_string_lossy()
+            .replace('\\', "/");
+        if matches!(
+            rel.as_str(),
+            "admission/budget.rs" | "gpu.rs" | "job_metrics.rs"
+        ) {
+            continue;
+        }
+        let raw = std::fs::read_to_string(&path).expect("read worker source file");
+        // Exclude inline `#[cfg(test)] mod tests` blocks at the bottom of production files.
+        let prod_slice = raw
+            .split("\n#[cfg(test)]\nmod tests")
+            .next()
+            .unwrap_or(&raw)
+            .split("\n#[cfg(test)]\npub(crate) mod tests")
+            .next()
+            .unwrap_or(&raw);
+        let code = crate::architecture_tests::code_without_comments_or_literals(prod_slice);
+        for token in forbidden {
+            if code.contains(token) {
+                violations.push(format!(
+                    "{rel}: contains forbidden direct probe call `{token}`"
+                ));
+            }
+        }
+    }
+
+    assert!(
+        violations.is_empty(),
+        "ADM-1 violation: production admission code must probe exclusively via admission::budget:\n{}",
+        violations.join("\n")
     );
 }

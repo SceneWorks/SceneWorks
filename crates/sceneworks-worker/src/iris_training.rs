@@ -382,7 +382,7 @@ pub fn iris_plan_memory_error(
 /// small-Mac emulation. `None` off macOS.
 #[cfg(target_os = "macos")]
 pub(crate) fn mlx_training_capacity_gb() -> Option<f64> {
-    crate::fit_gate::unified_total_gb()
+    crate::admission::budget::probe_mlx_total_unified_gib().ok()
 }
 
 /// The VRAM (GB) one rank can count on, on the NVIDIA card(s) this worker owns, honoring the
@@ -393,7 +393,9 @@ pub(crate) fn mlx_training_capacity_gb() -> Option<f64> {
 #[cfg(all(not(target_os = "macos"), feature = "backend-candle"))]
 pub(crate) async fn candle_training_capacity_gb(gpu_id: &str) -> Result<f64, String> {
     worker_card_capacity_gb(gpu_id, |id| async move {
-        crate::fit_gate::lane_total_gb(&id).await
+        crate::admission::budget::probe_lane_total_gb(&id)
+            .await
+            .ok()
     })
     .await
 }

@@ -271,7 +271,9 @@ async fn make_room(settings: &Settings, width: u32, height: u32) -> WorkerResult
     let free_gb = || async {
         let gpu_id = settings.gpu_id.clone();
         crate::load_progress::spawn_blocking(move || {
-            crate::gpu::nvidia_vram_budget_gb_fresh_blocking(&gpu_id).map(|budget| budget.free_gb)
+            crate::admission::budget::probe_candle_vram_fresh_blocking(&gpu_id)
+                .ok()
+                .map(|budget| budget.free_gb)
         })
         .await
         .ok()

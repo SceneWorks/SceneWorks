@@ -188,7 +188,7 @@ async fn sensenova_direct_admission(
 ) -> WorkerResult<Option<SenseNovaDirectAdmission>> {
     let tier = sensenova_mlx_tier_key(request, weights_dir);
     let predicted_peak_gb = sensenova_manifest_peak_gb(&request.model_manifest_entry, "mlx", tier);
-    let total_gb = crate::gpu::total_unified_memory_gb().await;
+    let total_gb = crate::admission::budget::probe_mlx_total_unified_gib().ok();
     if let (Some(predicted_peak_gb), Some(total_gb)) = (predicted_peak_gb, total_gb) {
         if predicted_peak_gb > total_gb {
             return Err(WorkerError::InvalidPayload(format!(
@@ -247,7 +247,9 @@ async fn sensenova_direct_admission(
                 ))
             },
         )?;
-    let budget = crate::vram_gate::live_capped_budget(&settings.gpu_id).await;
+    let budget = crate::admission::budget::probe_candle_vram_budget(&settings.gpu_id)
+        .await
+        .ok();
     let (total_gb, free_gb) = budget
         .map(|budget| (budget.total_gb, budget.free_gb))
         .unwrap_or((predicted_peak_gb, predicted_peak_gb));
