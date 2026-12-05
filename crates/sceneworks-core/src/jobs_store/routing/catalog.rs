@@ -1273,9 +1273,7 @@ pub(crate) fn plan_backed_minimax_h3_video_eligible(
     else {
         return false;
     };
-    // The imported partition keeps its audited pre-SW-6060 shape; the catalog compositions
-    // (continuation, keyframes beside references, RefMods on the base) are not part of an
-    // imported checkpoint's declared contract.
+    // Apply the declared partition's task limits and the shared H3 conditioning rules.
     sceneworks_options::video_eligibility::h3_imported_partition_shape(partition, payload)
         && super::candle::video_request_candle_eligible(partition, payload)
 }

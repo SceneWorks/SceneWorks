@@ -446,8 +446,10 @@ Expected failure modes: no/wrong token → `401` with
    is what a zero-strength comparison needs) — and on `extend`. Native
    image/video/audio references stay on `minimax_h3_ref`, where an audio
    reference needs an image, a clip or a contributing RefMod (strength above 0)
-   beside it. Every
-   other model refuses a non-empty list, and an unknown RefMod id or a file that
+   beside it. Imported FL2VA, Ref2VA and hybrid fine-tunes also take up to 8 RefMods
+   in their declared modes. Use the imported model's catalog ID. An imported Ref2VA
+   request needs a contributing visual reference, which can be a RefMod.
+   An unknown RefMod id or a file that
    fails artifact validation is refused before anything is queued. A RefMod
    whose file was removed or moved (`installState: "missing"`) or changed since
    it was saved (`"stale"`) is refused the same way; an accepted selection

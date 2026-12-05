@@ -69,6 +69,7 @@ import { useRefModPreset } from "../hooks/useRefModPreset.js";
 import { completedRefModJobsKey } from "../refMods.js";
 import { isMinimaxH3Entry } from "../minimaxH3ReferenceResize.js";
 import {
+  contributingRefModCount,
   isMinimaxH3CatalogModel,
   MINIMAX_H3_CONTINUATION_DEFAULT_ANCHOR_FRAMES,
   MINIMAX_H3_GUIDE_LENGTHS,
@@ -1010,9 +1011,7 @@ export function VideoStudio() {
   // Before this the payload sent the raw state, so a selection made on Ref2VA rode along into a
   // job for a model that declares no audio cap at all.
   const outgoingReferenceAudioAssetIds = refCaps.audio > 0 ? referenceAudioAssetIds : [];
-  // SW-6056 / SW-6060: RefMods ride on any mode of a model declaring `limits.maxRefMods` — both
-  // MiniMax-H3 entries, which keep their own checkpoint — the same model-fact gate as the audio
-  // references above.
+  // RefMods follow the selected model's declared limit, including imported H3 fine-tunes.
   const showRefMods = refCaps.refMods > 0;
   // The canonical wire form: the editing state's axis indexes and unnamed axes are dropped.
   const outgoingRefModIds = useMemo(
@@ -1139,7 +1138,10 @@ export function VideoStudio() {
     (mode === "reference_to_video" &&
       (referenceAssetIds.length > 0 ||
         outgoingSourceClipAssetIds.length > 0 ||
-        outgoingRefModIds.length > 0)) ||
+        contributingRefModCount({
+          refModIds: outgoingRefModIds,
+          refModComposition: outgoingRefModComposition,
+        }) > 0)) ||
     // SW-6060: the MiniMax-H3 reference entry renders text-only (and zero-strength RefMod)
     // requests on its own checkpoint; the composition rule above refuses an audio-only set.
     (mode === "reference_to_video" && h3ReferenceEntry) ||
@@ -1695,7 +1697,7 @@ export function VideoStudio() {
               },
               {
                 // Saved RefMods (SW-6056): their own catalog and picker, never the LoRA picker. Gated on
-                // the model's declared `limits.maxRefMods` — both MiniMax-H3 entries (SW-6060).
+                // the model's declared `limits.maxRefMods`.
                 id: "refmods",
                 label: "RefMods",
                 summary: refModTabSummary,

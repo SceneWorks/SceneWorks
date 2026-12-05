@@ -574,7 +574,6 @@ impl VideoRequest {
                     .map(|composition| Value::Object(composition.clone()))
                     .as_ref(),
             ),
-            ref_mod_entries: self.ref_mod_ids.len(),
             anchor_frames: options
                 .motion_anchor_frames
                 .as_ref()

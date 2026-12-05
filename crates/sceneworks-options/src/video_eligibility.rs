@@ -407,16 +407,17 @@ pub fn h3_base_shape(payload: &JsonObject) -> bool {
             "referenceAssetIds",
             "sourceClipAssetIds",
             "referenceAudioAssetIds",
-            "refModIds",
         ]
         .iter()
         .any(|key| present_or_malformed_array(payload, key))
+        && matches!(
+            payload.get("refModIds"),
+            None | Some(Value::Null | Value::Array(_))
+        )
 }
 
 /// The imported Ref2VA partition's claimable shape: `reference_to_video` with at least one
-/// reference and no keyframe or clip slot. Imported checkpoints keep the pre-SW-6060 shapes
-/// ([`h3_base_shape`] / this) because their declared-partition binding was audited for exactly
-/// those; the catalog entries compose through [`h3_catalog_shape`].
+/// reference and no keyframe or continuation slot.
 fn h3_imported_reference_shape(payload: &JsonObject) -> bool {
     payload.get("mode").and_then(Value::as_str) == Some("reference_to_video")
         && ![
@@ -733,9 +734,7 @@ pub fn imported_h3_eligible(
     } else {
         return false;
     };
-    // The imported partitions keep their audited pre-SW-6060 shapes; the catalog compositions
-    // (continuation, keyframes beside references, RefMods on the base) are not part of an
-    // imported checkpoint's declared contract.
+    // RefMods compose within the modes of the selected imported partition.
     if !h3_imported_partition_shape(route, payload) {
         return false;
     }

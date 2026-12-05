@@ -25552,13 +25552,15 @@ async fn minimax_h3_continuation_refuses_a_clip_whose_aspect_does_not_match_the_
     assert!(matches!(guide, Conditioning::GuideClip { ref frames, .. } if frames.len() == 22));
 }
 
-/// SW-6060 review: an IMPORTED Ref2VA checkpoint needs a contributing reference — a
-/// zero-strength-only RefMod set is refused before any load — and an imported base checkpoint
-/// takes no RefMods or continuation.
+/// The worker loads RefMods from the imported request and sends them to its declared checkpoint.
 #[cfg(native_lane)]
 #[test]
-fn imported_minimax_h3_partitions_keep_their_audited_compositions() {
-    use crate::video_jobs::minimax_h3::minimax_h3_validate_imported_partition;
+fn imported_minimax_h3_partitions_resolve_ref_mod_conditioning() {
+    use crate::video_jobs::minimax_h3::{
+        imported_minimax_h3_partition_request, load_minimax_h3_ref_mods,
+        minimax_h3_catalog_checkpoint, minimax_h3_ref_mod_composition, minimax_h3_task,
+        minimax_h3_task_name, minimax_h3_validate_imported_partition,
+    };
     let zero_only = minimax_h3_request(
         "minimax_h3_ref",
         json!({ "refModIds": [{ "id": "refmod_a", "strength": 0 }] }),
@@ -25570,12 +25572,71 @@ fn imported_minimax_h3_partitions_keep_their_audited_compositions() {
         message.contains("needs at least one reference"),
         "{message}"
     );
-    minimax_h3_validate_imported_partition(&minimax_h3_request(
-        "minimax_h3_ref",
-        json!({ "refModIds": [{ "id": "refmod_a", "strength": 0.5 }] }),
-    ))
-    .expect("a contributing RefMod is a reference");
-    let base_ref_mods =
-        minimax_h3_request("minimax_h3", json!({ "refModIds": [{ "id": "refmod_a" }] }));
-    assert!(minimax_h3_validate_imported_partition(&base_ref_mods).is_err());
+
+    let data = tempfile::tempdir().unwrap();
+    let latent = write_test_ref_mod(data.path(), "refmod_a", 1, 0.5);
+    let pin = pinned_ref_mod(data.path(), "refmod_a", Some(0.5));
+    for (partition, base, mode, checkpoint, task) in [
+        (
+            "fl2va",
+            "minimax_h3",
+            "text_to_video",
+            gen_core::H3Checkpoint::Base,
+            "t2va",
+        ),
+        (
+            "ref2va",
+            "minimax_h3_ref",
+            "reference_to_video",
+            gen_core::H3Checkpoint::Reference,
+            "ref2va",
+        ),
+        (
+            "hybrid",
+            "minimax_h3",
+            "text_to_video",
+            gen_core::H3Checkpoint::Base,
+            "t2va",
+        ),
+        (
+            "hybrid",
+            "minimax_h3",
+            "reference_to_video",
+            gen_core::H3Checkpoint::Reference,
+            "ref2va",
+        ),
+    ] {
+        let mut request = minimax_h3_request(
+            "imported_h3",
+            json!({
+                "mode": mode, "refModIds": [pin], "refModComposition": {"retention": 0.7}
+            }),
+        );
+        request.model_manifest_entry = json!({"baseModel":base,"minimaxH3Partition":partition})
+            .as_object()
+            .unwrap()
+            .clone();
+        sceneworks_core::minimax_h3_import::apply_minimax_h3_studio_surface_defaults(
+            &mut request.model_manifest_entry,
+        );
+        crate::video_jobs::ref_mod_preflight(&request).unwrap();
+        let semantics = imported_minimax_h3_partition_request(&request).unwrap();
+        minimax_h3_validate_imported_partition(&semantics).unwrap();
+        let conditioning = load_minimax_h3_ref_mods(data.path(), None, &semantics).unwrap();
+        assert!(
+            matches!(&conditioning[..], [Conditioning::RefModLatent { latent: actual, .. }] if actual == &latent)
+        );
+        let composition = minimax_h3_ref_mod_composition(&semantics).unwrap().unwrap();
+        assert_eq!(composition.retention, 0.7);
+        let resolution = minimax_h3_task(
+            &conditioning,
+            Some(&composition),
+            minimax_h3_catalog_checkpoint(&semantics.model),
+        )
+        .unwrap();
+        assert_eq!(resolution.checkpoint, checkpoint);
+        assert_eq!(minimax_h3_task_name(resolution.task), task);
+        assert!(resolution.is_composed());
+        assert_eq!(request.model, "imported_h3");
+    }
 }

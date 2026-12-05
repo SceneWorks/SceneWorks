@@ -377,11 +377,42 @@ fn explicit_ref_and_hybrid_imports_claim_only_their_declared_operations() {
             let expected =
                 partition == "hybrid" || (partition == "ref2va") == (mode == "reference_to_video");
             assert_eq!(
-                claimed_on_both(&payload(IMPORTED_ID, mode, extra, entry.clone())),
+                claimed_on_both(&payload(IMPORTED_ID, mode, extra.clone(), entry.clone())),
                 (expected, expected),
                 "{partition}/{mode}"
             );
+            let mut conditioned = object(extra);
+            conditioned.insert("refModIds".into(), json!([{"id":"refmod_a"}]));
+            conditioned.insert("refModComposition".into(), json!({"retention":0.7}));
+            let request = payload(IMPORTED_ID, mode, Value::Object(conditioned), entry.clone());
+            assert_eq!(
+                claimed_on_both(&request),
+                (expected, expected),
+                "{partition}/{mode} with RefMods"
+            );
+            assert_eq!(
+                sceneworks_options::video_eligibility::any_eligible(
+                    "video_generate",
+                    &request,
+                    &entry
+                ),
+                expected,
+                "{partition}/{mode} portable admission with RefMods"
+            );
         }
+        let reference = |strength| {
+            payload(
+                IMPORTED_ID,
+                "reference_to_video",
+                json!({"refModIds":[{"id":"refmod_a","strength":strength}]}),
+                entry.clone(),
+            )
+        };
+        assert_eq!(
+            claimed_on_both(&reference(1.0)),
+            (partition != "fl2va", partition != "fl2va")
+        );
+        assert_eq!(claimed_on_both(&reference(0.0)), (false, false));
         // Explicit hybrid is an operation union, never permission to drop keyframes or refs.
         assert_eq!(
             claimed_on_both(&payload(
