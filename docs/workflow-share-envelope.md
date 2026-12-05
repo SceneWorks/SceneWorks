@@ -396,6 +396,7 @@ smuggled under a scalar key.
 | Key | Shape | What it is |
 | --- | --- | --- |
 | `lowResStart` | `LowResStart` | Versioned `{version:1,k,scale}` recipe parameters. Active content requires outer schema v2; unavailable controls are disclosed on portable import. |
+| `chainedDenoisePasses` | `ChainedDenoisePasses` | Versioned `{version:1,passes:[...]}` chained denoise pass recipe (with decimal-string `u64` explicit seeds). Active content requires outer schema v2; unavailable controls are disclosed on portable import. |
 | `flux3_layout` | `Flux3Layout` | FLUX.3 caption-only soft spatial guidance: version, ordered labeled placement/source/target boxes, null removals, coordinate spaces and attachment-instance selection. Public row fields retain their original precision; unknown provenance fields are withheld. |
 | `flux3_reference_ids` | `StringList` | Up to ten unique attachment-instance identities in submitted reference order, including distinct slots for duplicate assets. Asset paths and identifiers remain separately withheld. |
 | `mossImage` | `MossImageOptions` | Requested MOSS mode, precision, context and author controls, validated through the native contract. |
@@ -597,6 +598,7 @@ of field names, sorted, with unknown entries stripped on read:
 | `inputs` | The input-image list. |
 | `advanced.poses` | The pose selection. |
 | `advanced.lowResStart` | Active low-res recipe parameters that could not be safely recorded. |
+| `advanced.chainedDenoisePasses` | Active chained denoise pass recipe parameters that could not be safely recorded or validated locally. |
 | `advanced.phases` | The multi-phase schedule. |
 | `advanced.phases[].loras` | A phase's own LoRA schedule. |
 | `refMods` | The RefMod list (an entry whose strength or options the engine refuses). |
@@ -1178,9 +1180,13 @@ remain submission checks; portable import explicitly reports this build's
 missing low-res control. The pinned actual v1 reader test demonstrates its
 version refusal rather than assuming an old reader understands new content.
 
-ENG-16 introduces chained passes after APP-2/3 and ENG-7. Its producer must add
-an approved nested schema/validator and v2 share classification before emitting
-an active recipe; no speculative chain schema is recognized here.
+ENG-16 (SW-7048) registers `advanced.chainedDenoisePasses` with frozen nested
+schema `{version:1,passes:[...]}` (decimal-string `u64` explicit seeds) and
+v2 share classification. Active `advanced.chainedDenoisePasses` emits outer
+`schemaVersion: 2`; absent recipes remain outer `schemaVersion: 1`. The reader
+rejects unknown nested versions/fields and active chained-pass recipes
+mislabeled v1; portable import revalidates route availability and records
+`advanced.chainedDenoisePasses` in `omitted` if unsupported locally.
 
 Local carriers use optional `optionsSchemaVersion` (current version 1), separate
 from existing film/training/share schema numbers. Absent means the historical

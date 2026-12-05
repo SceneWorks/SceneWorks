@@ -303,6 +303,8 @@ pub struct ImageAdvanced {
     /// SW-6132: the per-job lossy CUDA attention opt-in (`advanced.lossyAttention`).
     pub lossy_attention: Option<Bound<sceneworks_options::lossy_attention::LossyAttentionWire>>,
     pub low_res_start: Option<Bound<sceneworks_options::low_res_start::LowResStartWireConfig>>,
+    pub chained_denoise_passes:
+        Option<Bound<sceneworks_options::chained_denoise_passes::ChainedDenoisePassesWireConfig>>,
 }
 
 /// The `advanced.mlxQuantize` bit count of a standard tier name (`q4`, `q8`, `bf16`).
@@ -437,6 +439,7 @@ impl ImageAdvanced {
         put!(nag, "nag");
         put!(lossy_attention, "lossyAttention");
         put!(low_res_start, "lowResStart");
+        put!(chained_denoise_passes, "chainedDenoisePasses");
         wire
     }
 
@@ -518,6 +521,7 @@ impl ImageAdvanced {
             nag: input.structured("advanced", "nag")?,
             lossy_attention: input.structured("advanced", "lossyAttention")?,
             low_res_start: input.structured("advanced", "lowResStart")?,
+            chained_denoise_passes: input.structured("advanced", "chainedDenoisePasses")?,
         })
     }
 }
@@ -1259,6 +1263,78 @@ impl ImageRequest {
         {
             return Err(format!(
                 "{}: Low Res Start (advanced.lowResStart) is not supported on the {lane_label} lane",
+                self.model
+            ));
+        }
+        Ok(())
+    }
+
+    /// Return the resolved `advanced.chainedDenoisePasses` wire config when bound on this request.
+    pub fn resolved_chained_denoise_passes(
+        &self,
+    ) -> Option<sceneworks_options::chained_denoise_passes::ChainedDenoisePassesWireConfig> {
+        self.resolved_advanced
+            .as_ref()
+            .expect("image options must be resolved")
+            .chained_denoise_passes
+            .as_ref()
+            .map(|bound| bound.value.clone())
+    }
+
+    /// Lower validated `advanced.chainedDenoisePasses` directly into the engine's canonical
+    /// [`gen_core::ChainedDenoisePassesSpec`] without a parallel schema (`SW-7048`: `FEAT-2`,
+    /// `§6.15`, `OPT-6`).
+    pub fn resolved_chained_denoise_passes_spec(
+        &self,
+        supports_chained_denoise_passes: bool,
+    ) -> Result<Option<gen_core::ChainedDenoisePassesSpec>, String> {
+        let options = self
+            .resolved_advanced
+            .as_ref()
+            .expect("image options must be resolved");
+        let Some(bound) = options.chained_denoise_passes.as_ref() else {
+            return Ok(None);
+        };
+        if !supports_chained_denoise_passes {
+            return Err(format!(
+                "{}: The selected model route does not support chained denoise passes.",
+                self.model
+            ));
+        }
+        if options.phases.as_ref().is_some_and(|b| !b.value.is_empty()) {
+            return Err(format!(
+                "{}: Chained denoise passes cannot be combined with multi-phase sampling (advanced.phases).",
+                self.model
+            ));
+        }
+        bound
+            .value
+            .validate_structure()
+            .map_err(|error| format!("{}: {}", self.model, error.detail))?;
+        let raw = serde_json::to_value(&bound.value).map_err(|error| {
+            format!("{}: invalid chainedDenoisePasses wire: {error}", self.model)
+        })?;
+        let spec: gen_core::ChainedDenoisePassesSpec =
+            serde_json::from_value(raw).map_err(|error| {
+                format!("{}: invalid chainedDenoisePasses spec: {error}", self.model)
+            })?;
+        spec.validate_structure(&self.model)
+            .map_err(|error| error.to_string())?;
+        Ok(Some(spec))
+    }
+
+    /// Refuse active `advanced.chainedDenoisePasses` on bespoke lanes that do not run the shared
+    /// pass runner.
+    pub fn reject_chained_denoise_passes(&self, lane_label: &str) -> Result<(), String> {
+        if self
+            .resolved_advanced
+            .as_ref()
+            .expect("image options must be resolved")
+            .chained_denoise_passes
+            .is_some()
+        {
+            return Err(format!(
+                "{}: Chained denoise passes (advanced.chainedDenoisePasses) is not supported on the {lane_label} lane",
                 self.model
             ));
         }

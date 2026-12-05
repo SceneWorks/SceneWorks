@@ -31,6 +31,8 @@ const LazyPoseLibraryPicker = React.lazy(() =>
 import { StyleAxisRow } from "../../components/generationStudio.jsx";
 import { InfoTip } from "../../components/InfoTip.jsx";
 import {
+  CHAINED_DENOISE_PASSES_MAX_AUTHORED,
+  defaultChainedPassEntry,
   H3_IMAGE_LCM_FIELDS,
   H3_IMAGE_SAMPLER_LABELS,
   LOW_RES_START_MAX_SCALE,
@@ -145,6 +147,203 @@ function LowResStartRenderer({ label, tooltip, binding }) {
           >
             {lowResStartResolved?.error ||
               `Resolved grid: ${lowResStartResolved?.dimensions?.lowWidth ?? 0}×${lowResStartResolved?.dimensions?.lowHeight ?? 0} → ${lowResStartResolved?.dimensions?.fullWidth ?? 0}×${lowResStartResolved?.dimensions?.fullHeight ?? 0} (K=${lowResStartResolved?.effectiveK ?? 1} / M=${lowResStartResolved?.executedSteps ?? 0})`}
+          </span>
+        </div>
+      ) : null}
+    </div>
+  );
+}
+
+function ChainedDenoisePassesRenderer({ label, binding }) {
+  const {
+    value: chain,
+    onChange: setChain,
+    resolved: chainResolved,
+    samplerOptions = [],
+    schedulerOptions = [],
+  } = binding;
+  const passes = Array.isArray(chain?.passes) ? chain.passes : [];
+  const updatePass = (index, patch) => {
+    setChain((current) => ({
+      ...current,
+      passes: (current?.passes ?? []).map((entry, idx) => (idx === index ? { ...entry, ...patch } : entry)),
+    }));
+  };
+  const addPass = () => {
+    setChain((current) => {
+      const existing = Array.isArray(current?.passes) ? current.passes : [];
+      if (existing.length >= CHAINED_DENOISE_PASSES_MAX_AUTHORED) return current;
+      const usedRoles = new Set(existing.map((entry) => entry?.pass_role).filter(Boolean));
+      let nextRoleIdx = existing.length;
+      while (usedRoles.has(`user_pass_${nextRoleIdx}`)) {
+        nextRoleIdx += 1;
+      }
+      const nextPass = defaultChainedPassEntry(existing.length);
+      nextPass.pass_role = `user_pass_${nextRoleIdx}`;
+      return { ...current, passes: [...existing, nextPass] };
+    });
+  };
+  const removePass = (index) => {
+    setChain((current) => {
+      const existing = Array.isArray(current?.passes) ? current.passes : [];
+      if (existing.length <= 1) return current;
+      const next = existing.filter((_, idx) => idx !== index);
+      if (next.length > 0) {
+        next[0] = {
+          ...next[0],
+          transition: "start",
+          transition_params: null,
+          history: "reset",
+        };
+      }
+      return { ...current, passes: next };
+    });
+  };
+  return (
+    <div className="chained-denoise-passes-controls span-full">
+      <label className="checkline chained-denoise-passes-toggle">
+        <input
+          aria-label={label}
+          checked={Boolean(chain?.enabled)}
+          onChange={(event) =>
+            setChain((current) => ({ ...current, enabled: event.target.checked }))
+          }
+          type="checkbox"
+        />
+        {label}
+      </label>
+      {chain?.enabled ? (
+        <div className="chained-denoise-passes-list" data-testid="chained-denoise-passes-editor">
+          {passes.map((pass, index) => (
+            <div className="chained-denoise-pass-row" key={index}>
+              <div className="chained-denoise-pass-header">
+                <strong>{`Pass ${index + 1}`}</strong>
+                {passes.length > 1 ? (
+                  <button
+                    aria-label={`Remove pass ${index + 1}`}
+                    onClick={() => removePass(index)}
+                    type="button"
+                  >
+                    Remove
+                  </button>
+                ) : null}
+              </div>
+              <label>
+                Steps
+                <input
+                  aria-label={`Pass ${index + 1} steps`}
+                  min={1}
+                  onChange={(event) => updatePass(index, { steps: event.target.value })}
+                  placeholder="Inherit"
+                  step={1}
+                  type="number"
+                  value={pass.steps ?? ""}
+                />
+              </label>
+              <label>
+                Denoise
+                <input
+                  aria-label={`Pass ${index + 1} denoise`}
+                  max={1}
+                  min={0.0001}
+                  onChange={(event) => updatePass(index, { denoise: event.target.value })}
+                  step="any"
+                  type="number"
+                  value={pass.denoise ?? "1"}
+                />
+              </label>
+              {index > 0 ? (
+                <label>
+                  Transition
+                  <select
+                    aria-label={`Pass ${index + 1} transition`}
+                    onChange={(event) => {
+                      const nextTransition = event.target.value;
+                      const patch = {
+                        transition: nextTransition,
+                        transition_params: null,
+                      };
+                      if (nextTransition !== "continue") {
+                        patch.history = "reset";
+                      }
+                      updatePass(index, patch);
+                    }}
+                    value={pass.transition ?? "renoise"}
+                  >
+                    <option value="renoise">Re-noise</option>
+                    <option value="continue">Continue</option>
+                    {pass.transition &&
+                    pass.transition !== "renoise" &&
+                    pass.transition !== "continue" ? (
+                      <option value={pass.transition}>{pass.transition}</option>
+                    ) : null}
+                  </select>
+                </label>
+              ) : null}
+              <GeneratedOptionDisclosure summary={`Pass ${index + 1} overrides`}>
+                <label>
+                  Sampler
+                  <select
+                    aria-label={`Pass ${index + 1} sampler`}
+                    onChange={(event) => updatePass(index, { sampler: event.target.value })}
+                    value={pass.sampler ?? ""}
+                  >
+                    <option value="">Inherit</option>
+                    {samplerOptions.filter((s) => s !== "default").map((s) => (
+                      <option key={s} value={s}>{s}</option>
+                    ))}
+                  </select>
+                </label>
+                <label>
+                  Scheduler
+                  <select
+                    aria-label={`Pass ${index + 1} scheduler`}
+                    onChange={(event) => updatePass(index, { scheduler: event.target.value })}
+                    value={pass.scheduler ?? ""}
+                  >
+                    <option value="">Inherit</option>
+                    {schedulerOptions.filter((s) => s !== "default").map((s) => (
+                      <option key={s} value={s}>{s}</option>
+                    ))}
+                  </select>
+                </label>
+                <label>
+                  Guidance
+                  <input
+                    aria-label={`Pass ${index + 1} guidance`}
+                    onChange={(event) => updatePass(index, { guidance: event.target.value })}
+                    placeholder="Inherit"
+                    step="any"
+                    type="number"
+                    value={pass.guidance ?? ""}
+                  />
+                </label>
+                <label>
+                  Explicit seed
+                  <input
+                    aria-label={`Pass ${index + 1} explicit seed`}
+                    onChange={(event) => updatePass(index, { explicit_seed: event.target.value })}
+                    placeholder="Derived"
+                    type="text"
+                    value={pass.explicit_seed ?? ""}
+                  />
+                </label>
+              </GeneratedOptionDisclosure>
+            </div>
+          ))}
+          <button
+            disabled={passes.length >= CHAINED_DENOISE_PASSES_MAX_AUTHORED}
+            onClick={addPass}
+            type="button"
+          >
+            Add pass
+          </button>
+          <span
+            className="field-hint"
+            data-testid="chained-denoise-passes-status"
+            role={chainResolved?.error ? "alert" : "status"}
+          >
+            {chainResolved?.error || `${passes.length} chained pass${passes.length === 1 ? "" : "es"} active (v1)`}
           </span>
         </div>
       ) : null}
@@ -344,6 +543,7 @@ export const IMAGE_CUSTOM_RENDERERS = createStructuredRendererRegistry({
   lossyAttention: LossyAttentionRenderer,
   numberPair: createNumberPairRenderer(InfoTip),
   lowResStart: LowResStartRenderer,
+  chainedDenoisePasses: ChainedDenoisePassesRenderer,
   nag: NagRenderer,
   pag: PagRenderer,
   h3ImageSampler: H3ImageSamplerRenderer,

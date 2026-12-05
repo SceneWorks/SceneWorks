@@ -73,6 +73,10 @@ export function ImageSamplingSettings({
   lowResStart,
   setLowResStart,
   lowResStartResolved,
+  showChainedDenoisePasses,
+  chainedDenoisePasses,
+  setChainedDenoisePasses,
+  chainedDenoisePassesResolved,
   supportsTextStyle,
   textStyleGainConfig,
   setTextStyleGain,
@@ -404,6 +408,17 @@ export function ImageSamplingSettings({
         value: lowResStart,
         onChange: setLowResStart,
         resolved: lowResStartResolved,
+      },
+    },
+    {
+      id: "advanced.chainedDenoisePasses",
+      visible: Boolean(showChainedDenoisePasses),
+      binding: {
+        value: chainedDenoisePasses,
+        onChange: setChainedDenoisePasses,
+        resolved: chainedDenoisePassesResolved,
+        samplerOptions,
+        schedulerOptions,
       },
     },
     {

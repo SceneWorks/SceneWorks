@@ -11,7 +11,7 @@ import { quantizeTier, sourcePrecisionLabel } from "../../quantTier.js";
 import { lossyAttentionFromRecipe } from "../../lossyAttention.js";
 import { finiteRecipeNumber, recipeImageDimensionIntent, recipeLoraSelection, recipeResolution } from "../../recipeFields.js";
 import { irisControlsFromRecord } from "../../irisRestore.js";
-import { h3ImageSamplerFromRecipe, lowResStartFromRecipe, nagFromRecipe, pagFromRecipe } from "./samplingControls.js";
+import { chainedDenoisePassesFromRecipe, h3ImageSamplerFromRecipe, lowResStartFromRecipe, nagFromRecipe, pagFromRecipe } from "./samplingControls.js";
 
 // Pure launch normalization: absence stays absent; repeated writes resolve in their
 // original order (ordinary MOSS settings intentionally override generic knobs).
@@ -175,6 +175,7 @@ export function recipeToStudioPatch(launchRequest, { model, models = [], recipeM
   values.pag = pagFromRecipe(rawSettings.pag ?? nestedMossPag ?? nestedOrdinaryPag);
   values.nag = nagFromRecipe(rawSettings.nag);
   values.lowResStart = lowResStartFromRecipe(rawSettings.lowResStart);
+  values.chainedDenoisePasses = chainedDenoisePassesFromRecipe(rawSettings.chainedDenoisePasses);
   // sc-25681: an image of a native prompt batch reopens the whole batch.
   const batch = replayPromptBatch;
   const replayBatch = !(replayMossEdit && rawSettings.mossImageAdvanced) && Array.isArray(batch) && batch.length > 1;

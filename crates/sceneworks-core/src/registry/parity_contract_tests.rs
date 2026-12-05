@@ -8,7 +8,7 @@ use std::collections::{BTreeMap, BTreeSet};
 fn exported_route_to_generator_json(route: &ExportedRouteV2) -> Value {
     let mut features = serde_json::Map::new();
     for feature in &route.features {
-        if feature.feature_id == "low_res_start" && feature.applicable {
+        if feature.applicable {
             features.insert(
                 feature.feature_id.clone(),
                 serde_json::to_value(feature).unwrap(),

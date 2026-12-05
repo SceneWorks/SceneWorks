@@ -1210,6 +1210,16 @@ async fn run_image_generate_job_unexplained(
     Ok(())
 }
 
+/// Extract a [`sceneworks_core::execution_receipt::ChainedDenoisePassesReceipt`] from a
+/// completed image fact (`serde_json::Value`) or job result map (`SW-7048`).
+pub(crate) fn extract_chained_denoise_passes_receipt_value(
+    fact: &serde_json::Value,
+) -> Option<serde_json::Value> {
+    fact.get(lane_controls::CHAINED_DENOISE_PASSES_RECEIPT_KEY)
+        .or_else(|| fact.pointer("/rawAdapterSettings/workerChainedDenoisePassesReceipt"))
+        .cloned()
+}
+
 /// Extract or convert a [`sceneworks_core::execution_receipt::LowResStartReceipt`] from a
 /// completed image fact (`serde_json::Value`) or job result map.
 pub(crate) fn extract_low_res_start_receipt_value(
@@ -1430,6 +1440,12 @@ fn image_execution_receipt(
         low_res_start: asset_writes
             .first()
             .and_then(extract_low_res_start_receipt_value)
+            .map(serde_json::from_value)
+            .transpose()
+            .map_err(WorkerError::Json)?,
+        chained_denoise_passes: asset_writes
+            .first()
+            .and_then(extract_chained_denoise_passes_receipt_value)
             .map(serde_json::from_value)
             .transpose()
             .map_err(WorkerError::Json)?,
@@ -1702,6 +1718,7 @@ fn completed_image_receipt_hashes_written_bytes_and_rejects_escape() {
         outputs: low_res_receipt.outputs.clone(),
         stages: low_res_receipt.stages.clone(),
         low_res_start: low_res_receipt.low_res_start.clone(),
+        chained_denoise_passes: low_res_receipt.chained_denoise_passes.clone(),
     };
     let replay_payload = serde_json::json!({
         "model": "flux_dev",
@@ -3913,7 +3930,7 @@ pub(crate) mod minimax_h3_image;
 // caption-overflow policy, CFG-bound negative prompt) and the per-image provenance facts (engine
 // warnings, adapter apply reports), resolved identically by both arms (sc-25681).
 #[cfg(native_lane)]
-mod lane_controls;
+pub(crate) mod lane_controls;
 // The Candle shared-ladder selector reads the declared activation term so it never prices the same
 // batch and area twice (sc-25690, `candle_memory_strategy::law_geometry`).
 #[cfg(all(not(target_os = "macos"), feature = "backend-candle"))]

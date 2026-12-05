@@ -46,6 +46,9 @@ export function buildImageJobAdvanced(state) {
     // SW-6942: Two-phase low-resolution start recipe (`{ version: 1, k, scale }`), already resolved
     // by the studio (`null` / `undefined` when off or unsupported).
     lowResStart,
+    // SW-7048: Versioned chained denoise pass specification (`{ version: 1, passes: [...] }`),
+    // already resolved by the studio (`null` / `undefined` when off or unsupported).
+    chainedDenoisePasses,
     // Step / guidance overrides.
     stepsOverride,
     guidanceOverride,
@@ -135,6 +138,7 @@ export function buildImageJobAdvanced(state) {
     ...(!flowTurbo && pag ? { pag } : {}),
     ...(nag ? { nag } : {}),
     ...(lowResStart ? { lowResStart } : {}),
+    ...(chainedDenoisePasses ? { chainedDenoisePasses } : {}),
     ...(mossEdit ? {
       resolution,
       mossImage: editAdvanced.mossImage,

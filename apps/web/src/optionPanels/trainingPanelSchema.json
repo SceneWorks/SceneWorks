@@ -19,6 +19,7 @@
     "characterBuilder",
     "appearanceMenu",
     "aspectResolution",
+    "chainedDenoisePasses",
     "h3ImageSampler",
     "irisRestore",
     "lossyAttention",

@@ -152,5 +152,15 @@
   "transforms": {
     "audio": {},
     "image": {}
+  },
+  "whole_job_work_limits": {
+    "max_authored_passes": 16,
+    "max_endpoint_evaluations": 1024,
+    "max_executed_outer_steps": 16384,
+    "max_expanded_passes": 256,
+    "max_retained_output_bytes": 4294967296,
+    "max_solver_evaluations": 65536,
+    "max_total_passes_per_sample": 32,
+    "version": 1
   }
 }

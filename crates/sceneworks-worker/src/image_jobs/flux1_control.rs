@@ -410,6 +410,9 @@ pub(super) async fn generate_flux1_dev_control_stream(
     request
         .reject_low_res_start("FLUX.1-dev strict-control")
         .map_err(WorkerError::InvalidPayload)?;
+    request
+        .reject_chained_denoise_passes("FLUX.1-dev strict-control")
+        .map_err(WorkerError::InvalidPayload)?;
     let _ = super::sampling::resolve_bespoke_pag(request)?;
     let sampling = super::sampling::explicit_sampling_request(request);
 

@@ -224,6 +224,8 @@ pub struct RouteOptionFacts {
     pub conv_rot: RouteField<bool>,
     pub angle_set: RouteField<bool>,
     pub low_res_start: RouteField<RouteLowResStart>,
+    pub chained_denoise_passes:
+        RouteField<sceneworks_options::chained_denoise_passes::ChainedDenoisePassesWireConfig>,
     pub memory_strategy: RouteField<RouteMemoryStrategy>,
     /// The job's top-level `variant` (trimmed; blank is absent): the tier selection admission
     /// ranks above `advanced.quantTier` and `advanced.mlxQuantize`.
@@ -407,6 +409,9 @@ impl RouteOptionFacts {
                 } else {
                     serde_json::from_value(value.clone()).ok()
                 }
+            }),
+            chained_denoise_passes: field(advanced, "chainedDenoisePasses", |value| {
+                serde_json::from_value(value.clone()).ok()
             }),
             memory_strategy: field(advanced, "memoryStrategy", |value| {
                 serde_json::from_value(value.clone()).ok()

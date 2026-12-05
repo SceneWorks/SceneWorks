@@ -1375,6 +1375,20 @@ pub(super) async fn generate_stream_using(
                             &mut facts,
                             low_res_start_report.take().as_ref(),
                         );
+                        lane_controls::record_chained_denoise_passes_receipt(
+                            &mut facts,
+                            lane_controls.chained_denoise_passes.as_ref(),
+                            seeds[0] as u64,
+                            0,
+                            steps,
+                            sampler.as_deref().unwrap_or("default"),
+                            scheduler.as_deref().unwrap_or("default"),
+                            guidance,
+                            "mlx",
+                            Some(generator.descriptor().id.to_owned()),
+                            &adapter_identities,
+                            None,
+                        );
                         Ok((images, (!facts.is_empty()).then_some(facts)))
                     },
                 );
@@ -1568,6 +1582,20 @@ pub(super) async fn generate_stream_using(
                     lane_controls::record_low_res_start_execution_report(
                         &mut facts,
                         low_res_start_report.take().as_ref(),
+                    );
+                    lane_controls::record_chained_denoise_passes_receipt(
+                        &mut facts,
+                        lane_controls.chained_denoise_passes.as_ref(),
+                        seed as u64,
+                        index as u32,
+                        steps,
+                        sampler.as_deref().unwrap_or("default"),
+                        scheduler.as_deref().unwrap_or("default"),
+                        guidance,
+                        "mlx",
+                        Some(generator.descriptor().id.to_owned()),
+                        &adapter_identities,
+                        None,
                     );
                     if let Some(references) = flux3_references.as_ref() {
                         facts.insert(

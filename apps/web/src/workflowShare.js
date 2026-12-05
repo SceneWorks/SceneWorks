@@ -32,16 +32,21 @@ export const WORKFLOW_STATUS_NO_WORKFLOW = "no_workflow";
 export const WORKFLOW_SHARE_SCHEMA_VERSION = 2;
 export const WORKFLOW_SHARE_LEGACY_VERSION = 1;
 export const OMITTED_LOW_RES_START = "advanced.lowResStart";
+export const OMITTED_CHAINED_DENOISE_PASSES = "advanced.chainedDenoisePasses";
 
 export function isLowResStartActive(lowResStart) {
   return lowResStart !== undefined && lowResStart !== null && lowResStart !== false;
 }
 
+export function isChainedDenoisePassesActive(chained) {
+  return chained !== undefined && chained !== null && chained !== false;
+}
+
 export function workflowShareSchemaVersion(shareOrOptions) {
-  const lowRes = shareOrOptions?.advanced !== undefined
-    ? shareOrOptions.advanced?.lowResStart
-    : shareOrOptions?.lowResStart;
-  return isLowResStartActive(lowRes)
+  const advanced = shareOrOptions?.advanced !== undefined
+    ? shareOrOptions.advanced
+    : shareOrOptions;
+  return (isLowResStartActive(advanced?.lowResStart) || isChainedDenoisePassesActive(advanced?.chainedDenoisePasses))
     ? WORKFLOW_SHARE_SCHEMA_VERSION
     : WORKFLOW_SHARE_LEGACY_VERSION;
 }
@@ -107,16 +112,392 @@ export function validateLowResStartShare(share) {
   return { ok: true, schemaVersion };
 }
 
+const CHAINED_PASS_ALLOWED_KEYS = new Set([
+  "pass_role",
+  "steps",
+  "sampler",
+  "scheduler",
+  "denoise",
+  "guidance",
+  "guidance_operator",
+  "adapters",
+  "transition",
+  "estimate_source",
+  "history",
+  "seed_policy",
+  "target_streams",
+]);
+
+function isValidU64DecimalString(value) {
+  if (typeof value !== "string" || !/^\d+$/.test(value)) return false;
+  try {
+    const parsed = BigInt(value);
+    return parsed >= 0n && parsed <= 18446744073709551615n;
+  } catch {
+    return false;
+  }
+}
+
+const CHAINED_TRANSITION_KINDS = new Set([
+  "start",
+  "continue",
+  "renoise",
+  "latent_resample",
+  "pixel_round_trip",
+  "route_supplied",
+]);
+const CHAINED_SEED_POLICY_KINDS = new Set([
+  "absolute_domain_separated",
+  "legacy_pass_seed",
+  "explicit",
+]);
+const WHOLE_JOB_LIMITS_V1 = {
+  max_authored_passes: 16,
+  max_total_passes_per_sample: 32,
+  max_expanded_passes: 256,
+  max_executed_outer_steps: 16384,
+  max_solver_evaluations: 65536,
+  max_endpoint_evaluations: 1024,
+  max_retained_output_bytes: 4 * 1024 * 1024 * 1024,
+  max_fresh_schedule_steps: 16384,
+};
+
+function validateChainedPassTransition(transition, passIndex) {
+  const field = `advanced.chainedDenoisePasses.passes[${passIndex}].transition`;
+  if (transition === undefined || transition === null) {
+    return { ok: true, kind: passIndex === 0 ? "start" : "renoise" };
+  }
+  if (typeof transition !== "object" || Array.isArray(transition)) {
+    return { ok: false, code: "Malformed", field };
+  }
+  const kind = transition.kind;
+  if (typeof kind !== "string" || !CHAINED_TRANSITION_KINDS.has(kind)) {
+    return { ok: false, code: "Malformed", field };
+  }
+  const keys = Object.keys(transition);
+  if (kind === "start" || kind === "continue" || kind === "renoise") {
+    if (keys.some((k) => k !== "kind")) {
+      return { ok: false, code: "Malformed", field };
+    }
+    if (passIndex === 0 && kind === "continue") {
+      return { ok: false, code: "Malformed", field };
+    }
+    if (passIndex > 0 && kind === "start") {
+      return { ok: false, code: "Malformed", field };
+    }
+  } else if (kind === "latent_resample") {
+    if (keys.some((k) => k !== "kind" && k !== "spatial_factor" && k !== "temporal_factor")) {
+      return { ok: false, code: "Malformed", field };
+    }
+    const sf = transition.spatial_factor;
+    const tf = transition.temporal_factor;
+    if (
+      !Array.isArray(sf) ||
+      sf.length !== 2 ||
+      !Number.isInteger(sf[0]) ||
+      !Number.isInteger(sf[1]) ||
+      sf[0] < 1 ||
+      sf[0] > 65535 ||
+      sf[1] < 1 ||
+      sf[1] > 65535 ||
+      !Number.isInteger(tf) ||
+      tf < 1 ||
+      tf > 65535
+    ) {
+      return { ok: false, code: "Malformed", field };
+    }
+  } else if (kind === "pixel_round_trip") {
+    if (keys.some((k) => k !== "kind" && k !== "width" && k !== "height")) {
+      return { ok: false, code: "Malformed", field };
+    }
+    const w = transition.width;
+    const h = transition.height;
+    if (
+      !Number.isInteger(w) ||
+      !Number.isInteger(h) ||
+      w < 1 ||
+      w > 4294967295 ||
+      h < 1 ||
+      h > 4294967295
+    ) {
+      return { ok: false, code: "Malformed", field };
+    }
+  } else if (kind === "route_supplied") {
+    if (keys.some((k) => k !== "kind" && k !== "route_key")) {
+      return { ok: false, code: "Malformed", field };
+    }
+    if (typeof transition.route_key !== "string" || !transition.route_key.trim()) {
+      return { ok: false, code: "Malformed", field };
+    }
+  }
+  return { ok: true, kind };
+}
+
+function chainedSolverStages(sampler) {
+  switch (String(sampler || "euler").trim().toLowerCase()) {
+    case "rk4":
+      return 4;
+    case "heun":
+    case "heunpp2":
+    case "dpmpp_sde":
+    case "dpmpp_2s":
+    case "dpmpp_2s_ancestral":
+    case "midpoint":
+      return 2;
+    default:
+      return 1;
+  }
+}
+
+function chainedPassWithinWholeJobLimits(share, chained, modelEntry) {
+  const rawLimits =
+    modelEntry?.feature_details?.chained_denoise_passes?.parameter_schema?.passes?.whole_job_limits ??
+    modelEntry?.whole_job_work_limits ??
+    null;
+  const limits = { ...WHOLE_JOB_LIMITS_V1 };
+  if (rawLimits && typeof rawLimits === "object") {
+    if (rawLimits.version !== 1) return false;
+    for (const key of Object.keys(WHOLE_JOB_LIMITS_V1)) {
+      if (typeof rawLimits[key] === "number" && Number.isFinite(rawLimits[key])) {
+        limits[key] = rawLimits[key];
+      }
+    }
+  }
+  const passes = chained.passes;
+  if (passes.length > limits.max_authored_passes) return false;
+  const batchLen = Array.isArray(share.prompts) && share.prompts.length > 0 ? share.prompts.length : 1;
+  const count = Number.isInteger(share.count) && share.count > 0 ? share.count : 1;
+  const sampleCount = batchLen * count;
+  const totalPasses = passes.length;
+  if (totalPasses > limits.max_total_passes_per_sample) return false;
+  if (sampleCount * totalPasses > limits.max_expanded_passes) return false;
+
+  const defaultSteps = Number(modelEntry?.defaults?.steps ?? 28) || 28;
+  const requestSteps = Number(share.advanced?.steps);
+  const reqSteps = Number.isInteger(requestSteps) && requestSteps > 0 ? requestSteps : null;
+  const defaultSampler =
+    typeof modelEntry?.defaults?.sampler === "string" &&
+    modelEntry.defaults.sampler.trim() &&
+    modelEntry.defaults.sampler !== "default"
+      ? modelEntry.defaults.sampler.trim()
+      : "euler";
+  const requestSampler =
+    typeof share.advanced?.sampler === "string" &&
+    share.advanced.sampler.trim() &&
+    share.advanced.sampler !== "default"
+      ? share.advanced.sampler.trim()
+      : null;
+  const explicitSg =
+    share.sceneworksWorkflow === "audio"
+      ? modelEntry?.audio?.supportsGuidance
+      : modelEntry?.image?.supportsGuidance;
+  const supportsGuidance =
+    typeof explicitSg === "boolean"
+      ? explicitSg
+      : Number(modelEntry?.defaults?.guidanceScale ?? 0) > 0 ||
+        modelEntry?.limits?.guidanceScale != null;
+  const pagActive = Number(share.advanced?.pag?.scale ?? 0) > 0;
+  const reqGuidance =
+    typeof share.advanced?.guidanceScale === "number" && Number.isFinite(share.advanced.guidanceScale)
+      ? share.advanced.guidanceScale
+      : null;
+
+  let perSampleSteps = 0;
+  let perSampleEvals = 0;
+  let perSampleEndpoints = 0;
+  let curW = Number.isInteger(share.width) && share.width > 0 ? share.width : 1024;
+  let curH = Number.isInteger(share.height) && share.height > 0 ? share.height : 1024;
+
+  for (let i = 0; i < passes.length; i += 1) {
+    const pass = passes[i];
+    const steps = pass.steps ?? reqSteps ?? defaultSteps;
+    const denoise = pass.denoise ?? 1.0;
+    if (denoise <= 0.9999) {
+      const expandedSchedule = Math.floor(steps / denoise);
+      if (!Number.isFinite(expandedSchedule) || expandedSchedule > limits.max_fresh_schedule_steps) {
+        return false;
+      }
+    }
+    const sampler = pass.sampler || requestSampler || defaultSampler;
+    const guidance = pass.guidance ?? reqGuidance;
+    let guidanceMult = 1;
+    if (supportsGuidance) {
+      const cfgActive = guidance == null || guidance > 1.0;
+      if (pagActive || pass.guidance_operator === "pag") {
+        guidanceMult = cfgActive ? 3 : 2;
+      } else if (pass.guidance_operator === "cfg_pp") {
+        guidanceMult = 2;
+      } else {
+        guidanceMult = cfgActive ? 2 : 1;
+      }
+    }
+    const evalsPerStep = chainedSolverStages(sampler) * guidanceMult;
+    perSampleSteps += steps;
+    perSampleEvals += steps * evalsPerStep;
+
+    const t = pass.transition;
+    if (t?.kind === "pixel_round_trip") {
+      curW = t.width;
+      curH = t.height;
+    } else if (t?.kind === "latent_resample") {
+      curW *= t.spatial_factor[0];
+      curH *= t.spatial_factor[1];
+    }
+    const next = passes[i + 1];
+    if (next) {
+      const nextKind = next.transition?.kind ?? "renoise";
+      if (nextKind === "renoise" || nextKind === "latent_resample" || nextKind === "pixel_round_trip") {
+        if (next.estimate_source !== "previous_evaluation") {
+          perSampleEndpoints += 1;
+        }
+      }
+    }
+  }
+  if (sampleCount * perSampleSteps > limits.max_executed_outer_steps) return false;
+  if (sampleCount * perSampleEndpoints > limits.max_endpoint_evaluations) return false;
+  if (sampleCount * (perSampleEvals + perSampleEndpoints) > limits.max_solver_evaluations) return false;
+  if (share.sceneworksWorkflow !== "audio") {
+    const channels = share.advanced?.transparentBackground ? 4 : 3;
+    const retainedBytes = sampleCount * curW * curH * channels;
+    if (!Number.isFinite(retainedBytes) || retainedBytes > limits.max_retained_output_bytes) {
+      return false;
+    }
+  }
+  return true;
+}
+
+export function validateChainedDenoisePassesShare(share) {
+  if (!share || typeof share !== "object" || Array.isArray(share)) {
+    return { ok: false, code: "NotAnObject", field: "workflow" };
+  }
+  const schemaVersion = share.schemaVersion;
+  if (schemaVersion === undefined || schemaVersion === null) {
+    return { ok: false, code: "MissingSchemaVersion", field: "schemaVersion" };
+  }
+  if (!Number.isInteger(schemaVersion) || schemaVersion < 1) {
+    return { ok: false, code: "Malformed", field: "schemaVersion" };
+  }
+  if (schemaVersion > WORKFLOW_SHARE_SCHEMA_VERSION) {
+    return {
+      ok: false,
+      code: "UnsupportedSchemaVersion",
+      field: "schemaVersion",
+      file: schemaVersion,
+      supported: WORKFLOW_SHARE_SCHEMA_VERSION,
+    };
+  }
+  const chained = share.advanced?.chainedDenoisePasses;
+  if (!isChainedDenoisePassesActive(chained)) {
+    return { ok: true, schemaVersion };
+  }
+  if (typeof chained !== "object" || Array.isArray(chained)) {
+    return { ok: false, code: "Malformed", field: "advanced.chainedDenoisePasses" };
+  }
+  if (chained.version === undefined || chained.version === null) {
+    return { ok: false, code: "MissingRecipeVersion", field: "advanced.chainedDenoisePasses.version" };
+  }
+  if (chained.version !== 1) {
+    return {
+      ok: false,
+      code: "UnsupportedSchemaVersion",
+      field: "advanced.chainedDenoisePasses.version",
+      version: chained.version,
+      supported: 1,
+    };
+  }
+  if (schemaVersion < WORKFLOW_SHARE_SCHEMA_VERSION) {
+    return {
+      ok: false,
+      code: "Malformed",
+      field: "schemaVersion",
+      detail: "active chainedDenoisePasses requires schemaVersion 2",
+    };
+  }
+  for (const key of Object.keys(chained)) {
+    if (key !== "version" && key !== "passes") {
+      return { ok: false, code: "Malformed", field: `advanced.chainedDenoisePasses.${key}` };
+    }
+  }
+  if (!Array.isArray(chained.passes) || chained.passes.length === 0 || chained.passes.length > 16) {
+    return { ok: false, code: "Malformed", field: "advanced.chainedDenoisePasses.passes" };
+  }
+  const seenRoles = new Set();
+  for (let i = 0; i < chained.passes.length; i += 1) {
+    const pass = chained.passes[i];
+    if (!pass || typeof pass !== "object" || Array.isArray(pass)) {
+      return { ok: false, code: "Malformed", field: `advanced.chainedDenoisePasses.passes[${i}]` };
+    }
+    for (const key of Object.keys(pass)) {
+      if (!CHAINED_PASS_ALLOWED_KEYS.has(key)) {
+        return { ok: false, code: "Malformed", field: `advanced.chainedDenoisePasses.passes[${i}].${key}` };
+      }
+    }
+    if (pass.pass_role !== undefined && pass.pass_role !== null) {
+      if (typeof pass.pass_role !== "string" || !pass.pass_role.trim()) {
+        return { ok: false, code: "Malformed", field: `advanced.chainedDenoisePasses.passes[${i}].pass_role` };
+      }
+    }
+    const effectiveRole =
+      typeof pass.pass_role === "string" && pass.pass_role.trim()
+        ? pass.pass_role.trim()
+        : `user_pass_${i}`;
+    if (seenRoles.has(effectiveRole)) {
+      return { ok: false, code: "Malformed", field: `advanced.chainedDenoisePasses.passes[${i}].pass_role` };
+    }
+    seenRoles.add(effectiveRole);
+    if (pass.steps !== undefined && pass.steps !== null) {
+      if (!Number.isInteger(pass.steps) || pass.steps < 1) {
+        return { ok: false, code: "Malformed", field: `advanced.chainedDenoisePasses.passes[${i}].steps` };
+      }
+    }
+    if (pass.denoise !== undefined && pass.denoise !== null) {
+      if (typeof pass.denoise !== "number" || !Number.isFinite(pass.denoise) || pass.denoise <= 0 || pass.denoise > 1) {
+        return { ok: false, code: "Malformed", field: `advanced.chainedDenoisePasses.passes[${i}].denoise` };
+      }
+    }
+    const transitionCheck = validateChainedPassTransition(pass.transition, i);
+    if (!transitionCheck.ok) {
+      return transitionCheck;
+    }
+    if (pass.history !== undefined && pass.history !== null) {
+      if (pass.history !== "reset" && pass.history !== "carry") {
+        return { ok: false, code: "Malformed", field: `advanced.chainedDenoisePasses.passes[${i}].history` };
+      }
+      if (pass.history === "carry" && (i === 0 || transitionCheck.kind !== "continue")) {
+        return { ok: false, code: "Malformed", field: `advanced.chainedDenoisePasses.passes[${i}].history` };
+      }
+    }
+    if (pass.seed_policy !== undefined && pass.seed_policy !== null) {
+      if (typeof pass.seed_policy !== "object" || Array.isArray(pass.seed_policy)) {
+        return { ok: false, code: "Malformed", field: `advanced.chainedDenoisePasses.passes[${i}].seed_policy` };
+      }
+      const spKind = pass.seed_policy.kind;
+      if (typeof spKind !== "string" || !CHAINED_SEED_POLICY_KINDS.has(spKind)) {
+        return { ok: false, code: "Malformed", field: `advanced.chainedDenoisePasses.passes[${i}].seed_policy` };
+      }
+      const spKeys = Object.keys(pass.seed_policy);
+      if (spKind === "explicit") {
+        if (spKeys.some((k) => k !== "kind" && k !== "seed") || !isValidU64DecimalString(pass.seed_policy.seed)) {
+          return { ok: false, code: "Malformed", field: `advanced.chainedDenoisePasses.passes[${i}].seed_policy.seed` };
+        }
+      } else if (spKeys.some((k) => k !== "kind")) {
+        return { ok: false, code: "Malformed", field: `advanced.chainedDenoisePasses.passes[${i}].seed_policy` };
+      }
+    }
+  }
+  return { ok: true, schemaVersion };
+}
+
 const BUILTIN_LOW_RES_START_MODELS = {
   flux_schnell: {
     id: "flux_schnell",
-    features: { low_res_start: true },
+    features: { low_res_start: true, chained_denoise_passes: true },
     defaults: { steps: 4 },
     resolution: { multipleOf: 16, minDimension: 256 },
   },
   flux_dev: {
     id: "flux_dev",
-    features: { low_res_start: true },
+    features: { low_res_start: true, chained_denoise_passes: true },
     defaults: { steps: 28 },
     resolution: { multipleOf: 16, minDimension: 256 },
   },
@@ -134,63 +515,79 @@ function resolveLowResStartTargetModel(share, report = null, options = null) {
     fromCatalog ??
     BUILTIN_LOW_RES_START_MODELS[modelId] ?? {
       id: modelId,
-      features: { low_res_start: false },
+      features: { low_res_start: false, chained_denoise_passes: false },
     }
   );
 }
 
 export function revalidatePortableWorkflowShare(share, modelEntry = null) {
   if (!share || typeof share !== "object") return share;
-  const lowRes = share.advanced?.lowResStart;
-  if (!isLowResStartActive(lowRes)) {
-    const nextShare = structuredClone(share);
-    nextShare.schemaVersion = WORKFLOW_SHARE_LEGACY_VERSION;
-    if (nextShare.advanced && typeof nextShare.advanced === "object") {
-      delete nextShare.advanced.lowResStart;
-    }
-    return nextShare;
-  }
+  const nextShare = structuredClone(share);
   const effectiveModelEntry = modelEntry ?? resolveLowResStartTargetModel(share);
-  const check = validateLowResStartShare({
-    ...share,
-    schemaVersion: share.schemaVersion ?? WORKFLOW_SHARE_SCHEMA_VERSION,
-  });
-  const workflowOk = !share.sceneworksWorkflow || share.sceneworksWorkflow === "image";
-  const modeOk = !share.mode || share.mode === "text_to_image";
-  const supportsRoute = effectiveModelEntry?.features?.low_res_start === true;
-  const steps = Number(share.advanced?.steps ?? effectiveModelEntry?.defaults?.steps ?? 0);
-  const stepsOk = !(Number.isFinite(steps) && steps > 0) || lowRes.k < steps;
-  const hasPhases = Array.isArray(share.advanced?.phases) && share.advanced.phases.length > 0;
-  let dimsOk = true;
-  if (Number.isFinite(share.width) && Number.isFinite(share.height)) {
-    const quantum = Number(effectiveModelEntry?.resolution?.multipleOf ?? 16) || 16;
-    const minDim = Number(effectiveModelEntry?.resolution?.minDimension ?? 256) || 256;
-    const scale32 = Math.fround(lowRes.scale);
-    const lowW = Math.floor((share.width * scale32) / quantum) * quantum;
-    const lowH = Math.floor((share.height * scale32) / quantum) * quantum;
-    dimsOk =
-      share.width % quantum === 0 &&
-      share.height % quantum === 0 &&
-      lowW >= minDim &&
-      lowH >= minDim &&
-      lowW < share.width &&
-      lowH < share.height;
-  }
-  if (!check.ok || !workflowOk || !modeOk || !supportsRoute || !stepsOk || hasPhases || !dimsOk) {
-    const nextShare = structuredClone(share);
-    nextShare.schemaVersion = WORKFLOW_SHARE_LEGACY_VERSION;
-    if (nextShare.advanced && typeof nextShare.advanced === "object") {
-      delete nextShare.advanced.lowResStart;
+  const omittedSet = new Set(Array.isArray(share.omitted) ? share.omitted : []);
+
+  const lowRes = nextShare.advanced?.lowResStart;
+  if (isLowResStartActive(lowRes)) {
+    const check = validateLowResStartShare({
+      ...share,
+      schemaVersion: share.schemaVersion ?? WORKFLOW_SHARE_SCHEMA_VERSION,
+    });
+    const workflowOk = !share.sceneworksWorkflow || share.sceneworksWorkflow === "image";
+    const modeOk = !share.mode || share.mode === "text_to_image";
+    const supportsRoute = effectiveModelEntry?.features?.low_res_start === true;
+    const steps = Number(share.advanced?.steps ?? effectiveModelEntry?.defaults?.steps ?? 0);
+    const stepsOk = !(Number.isFinite(steps) && steps > 0) || lowRes.k < steps;
+    const hasPhases = Array.isArray(share.advanced?.phases) && share.advanced.phases.length > 0;
+    let dimsOk = true;
+    if (Number.isFinite(share.width) && Number.isFinite(share.height)) {
+      const quantum = Number(effectiveModelEntry?.resolution?.multipleOf ?? 16) || 16;
+      const minDim = Number(effectiveModelEntry?.resolution?.minDimension ?? 256) || 256;
+      const scale32 = Math.fround(lowRes.scale);
+      const lowW = Math.floor((share.width * scale32) / quantum) * quantum;
+      const lowH = Math.floor((share.height * scale32) / quantum) * quantum;
+      dimsOk =
+        share.width % quantum === 0 &&
+        share.height % quantum === 0 &&
+        lowW >= minDim &&
+        lowH >= minDim &&
+        lowW < share.width &&
+        lowH < share.height;
     }
-    nextShare.omitted = Array.from(
-      new Set([...(Array.isArray(share.omitted) ? share.omitted : []), OMITTED_LOW_RES_START]),
-    ).sort();
-    return nextShare;
+    if (!check.ok || !workflowOk || !modeOk || !supportsRoute || !stepsOk || hasPhases || !dimsOk) {
+      if (nextShare.advanced && typeof nextShare.advanced === "object") {
+        delete nextShare.advanced.lowResStart;
+      }
+      omittedSet.add(OMITTED_LOW_RES_START);
+    }
+  } else if (nextShare.advanced && typeof nextShare.advanced === "object") {
+    delete nextShare.advanced.lowResStart;
   }
-  return {
-    ...share,
-    schemaVersion: WORKFLOW_SHARE_SCHEMA_VERSION,
-  };
+
+  const chained = nextShare.advanced?.chainedDenoisePasses;
+  if (isChainedDenoisePassesActive(chained)) {
+    const check = validateChainedDenoisePassesShare({
+      ...share,
+      schemaVersion: share.schemaVersion ?? WORKFLOW_SHARE_SCHEMA_VERSION,
+    });
+    const workflowOk = !share.sceneworksWorkflow || share.sceneworksWorkflow === "image" || share.sceneworksWorkflow === "audio";
+    const supportsRoute = effectiveModelEntry?.features?.chained_denoise_passes === true;
+    const hasPhases = Array.isArray(share.advanced?.phases) && share.advanced.phases.length > 0;
+    const withinLimits = check.ok && chainedPassWithinWholeJobLimits(share, chained, effectiveModelEntry);
+    if (!check.ok || !workflowOk || !supportsRoute || hasPhases || !withinLimits) {
+      if (nextShare.advanced && typeof nextShare.advanced === "object") {
+        delete nextShare.advanced.chainedDenoisePasses;
+      }
+      omittedSet.add(OMITTED_CHAINED_DENOISE_PASSES);
+    }
+  } else if (nextShare.advanced && typeof nextShare.advanced === "object") {
+    delete nextShare.advanced.chainedDenoisePasses;
+  }
+
+  if (omittedSet.size > 0 || Array.isArray(share.omitted)) {
+    nextShare.omitted = Array.from(omittedSet).sort();
+  }
+  nextShare.schemaVersion = workflowShareSchemaVersion(nextShare);
+  return nextShare;
 }
 
 // The first eight bytes of every PNG (the signature the endpoint's own `NotPng` check reads).
@@ -422,6 +819,7 @@ export const PREFILL_NONE = "none"; // it travels, and this studio has nowhere t
 // quietly disappears".
 export const ADVANCED_PREFILL = {
   lowResStart: { label: "Low-resolution start", prefill: PREFILL_CONTROL },
+  chainedDenoisePasses: { label: "Chained denoise passes", prefill: PREFILL_CONTROL },
   mossImage: { label: "MOSS controls", prefill: PREFILL_CONTROL },
   mossImageEdit: { label: "MOSS edit controls", prefill: PREFILL_CONTROL },
   mossImageAdvanced: { label: "Native edit tensors and output", prefill: PREFILL_CONTROL },
@@ -650,9 +1048,19 @@ function canRestoreLowResStart(share, report = null, options = null) {
   return isLowResStartActive(revalidated?.advanced?.lowResStart);
 }
 
+function canRestoreChainedDenoisePasses(share, report = null, options = null) {
+  if (!isChainedDenoisePassesActive(share?.advanced?.chainedDenoisePasses)) return false;
+  const targetModel = resolveLowResStartTargetModel(share, report, options);
+  const revalidated = revalidatePortableWorkflowShare(share, targetModel);
+  return isChainedDenoisePassesActive(revalidated?.advanced?.chainedDenoisePasses);
+}
+
 function prefillDisposition(key, share, report = null, options = null) {
   if (key === "lowResStart") {
     return canRestoreLowResStart(share, report, options) ? PREFILL_CONTROL : PREFILL_NONE;
+  }
+  if (key === "chainedDenoisePasses") {
+    return canRestoreChainedDenoisePasses(share, report, options) ? PREFILL_CONTROL : PREFILL_NONE;
   }
   if ((key === "flux3_layout" || key === "flux3_reference_ids") &&
       (share.sceneworksWorkflow !== "image" || !/^flux3(?:_|$)/.test(share.model ?? ""))) return PREFILL_NONE;
@@ -737,9 +1145,11 @@ export function recipeFromWorkflowShare(
   }
   const lowResOptions = { substituteModelId, models };
   const targetLowResModel = resolveLowResStartTargetModel(share, report, lowResOptions);
-  const validatedShare = isLowResStartActive(share.advanced?.lowResStart)
-    ? revalidatePortableWorkflowShare(share, targetLowResModel)
-    : share;
+  const validatedShare =
+    isLowResStartActive(share.advanced?.lowResStart) ||
+    isChainedDenoisePassesActive(share.advanced?.chainedDenoisePasses)
+      ? revalidatePortableWorkflowShare(share, targetLowResModel)
+      : share;
   // The studio-facing copy of the envelope's settings: exactly the keys `ADVANCED_PREFILL` says
   // the replay effect reads, and nothing else. Filtered rather than copied wholesale so the recipe
   // cannot carry a key the studio ignores while the panel presents it as restored — the two now
@@ -1003,7 +1413,9 @@ export function workflowSettingRows(share, report = null, options = null) {
               ? "Video Studio only."
               : row.key === "lowResStart" && !restored
                 ? "This recipe requires low-resolution start support on the selected model and backend. This build cannot restore it."
-                : (ADVANCED_PREFILL[row.key]?.detail ?? "This build has no control for this setting."),
+                : row.key === "chainedDenoisePasses" && !restored
+                  ? "This recipe requires chained denoise passes support on the selected model and backend. This build cannot restore it."
+                  : (ADVANCED_PREFILL[row.key]?.detail ?? "This build has no control for this setting."),
       };
     });
 }

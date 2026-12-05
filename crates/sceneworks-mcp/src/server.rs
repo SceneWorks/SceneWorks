@@ -4336,6 +4336,44 @@ mod tests {
     }
 
     #[test]
+    fn image_tool_uses_shared_shape_refusals_for_chained_denoise_passes() {
+        for payload in [
+            json!({
+                "projectId": "p",
+                "model": "flux_dev",
+                "prompt": "a lighthouse",
+                "advanced": {
+                    "chainedDenoisePasses": {
+                        "version": 1,
+                        "passes": [{ "steps": 4, "sampler": "default" }]
+                    }
+                }
+            }),
+            json!({
+                "projectId": "p",
+                "model": "flux_dev",
+                "prompt": "a lighthouse",
+                "advanced": {
+                    "chainedDenoisePasses": {
+                        "version": 1,
+                        "passes": (0..17).map(|i| json!({ "pass_role": format!("p_{i}"), "steps": 4 })).collect::<Vec<_>>()
+                    }
+                }
+            }),
+        ] {
+            let expected = sceneworks_core::request_validation::validate_shape(
+                "image",
+                payload.as_object().unwrap(),
+            )
+            .unwrap_err();
+            let input: GenerateImageInput = serde_json::from_value(payload).unwrap();
+            let error = input.decode().unwrap_err();
+            assert_eq!(error.message.as_ref(), expected.detail);
+            assert_eq!(error.data, Some(serde_json::to_value(expected).unwrap()));
+        }
+    }
+
+    #[test]
     fn image_tool_discovery_publishes_advanced_and_model_specific_nag_capabilities() {
         let schema = serde_json::to_value(schemars::schema_for!(GenerateImageInput)).unwrap();
         let description = schema["properties"]["advanced"]["description"]
