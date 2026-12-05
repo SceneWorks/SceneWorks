@@ -768,6 +768,7 @@
         "block_residency": true,
         "bounded_attention": true,
         "bounded_decode": true,
+        "cfg_zero_star": true,
         "chained_denoise_passes": true,
         "head_chunked_attention": true,
         "inert_phase_split": true,
@@ -900,6 +901,44 @@
             "conflicts_with_features": [],
             "requires_capabilities": [
               "tiling_law"
+            ],
+            "requires_features": []
+          },
+          "version": 1
+        },
+        "cfg_zero_star": {
+          "applicable": true,
+          "class": "recipe",
+          "feature_id": "cfg_zero_star",
+          "hook_points": [
+            "guidance_predictor"
+          ],
+          "memory_effect": {
+            "extra_resident_weight_bytes": 0,
+            "introduces_denoise_phase_boundary": false,
+            "introduces_pass_boundary": false,
+            "retains_single_pass_schedule": true,
+            "transition_residency": "none"
+          },
+          "parameter_schema": {
+            "version": 1
+          },
+          "reasons": [],
+          "relations": {
+            "after": [
+              "chained_denoise_passes",
+              "hires_fix",
+              "low_res_start"
+            ],
+            "before": [
+              "trajectory_observer"
+            ],
+            "conflicts_with_axes": [],
+            "conflicts_with_features": [],
+            "requires_capabilities": [
+              "render_plan",
+              "diffusion_or_flow_denoiser",
+              "guidance"
             ],
             "requires_features": []
           },
@@ -1697,6 +1736,7 @@
         "block_residency": true,
         "bounded_attention": true,
         "bounded_decode": true,
+        "cfg_zero_star": true,
         "chained_denoise_passes": true,
         "head_chunked_attention": true,
         "inert_phase_split": true,
@@ -1829,6 +1869,44 @@
             "conflicts_with_features": [],
             "requires_capabilities": [
               "tiling_law"
+            ],
+            "requires_features": []
+          },
+          "version": 1
+        },
+        "cfg_zero_star": {
+          "applicable": true,
+          "class": "recipe",
+          "feature_id": "cfg_zero_star",
+          "hook_points": [
+            "guidance_predictor"
+          ],
+          "memory_effect": {
+            "extra_resident_weight_bytes": 0,
+            "introduces_denoise_phase_boundary": false,
+            "introduces_pass_boundary": false,
+            "retains_single_pass_schedule": true,
+            "transition_residency": "none"
+          },
+          "parameter_schema": {
+            "version": 1
+          },
+          "reasons": [],
+          "relations": {
+            "after": [
+              "chained_denoise_passes",
+              "hires_fix",
+              "low_res_start"
+            ],
+            "before": [
+              "trajectory_observer"
+            ],
+            "conflicts_with_axes": [],
+            "conflicts_with_features": [],
+            "requires_capabilities": [
+              "render_plan",
+              "diffusion_or_flow_denoiser",
+              "guidance"
             ],
             "requires_features": []
           },
@@ -2626,6 +2704,7 @@
         "block_residency": true,
         "bounded_attention": true,
         "bounded_decode": true,
+        "cfg_zero_star": true,
         "chained_denoise_passes": true,
         "head_chunked_attention": true,
         "inert_phase_split": true,
@@ -2758,6 +2837,44 @@
             "conflicts_with_features": [],
             "requires_capabilities": [
               "tiling_law"
+            ],
+            "requires_features": []
+          },
+          "version": 1
+        },
+        "cfg_zero_star": {
+          "applicable": true,
+          "class": "recipe",
+          "feature_id": "cfg_zero_star",
+          "hook_points": [
+            "guidance_predictor"
+          ],
+          "memory_effect": {
+            "extra_resident_weight_bytes": 0,
+            "introduces_denoise_phase_boundary": false,
+            "introduces_pass_boundary": false,
+            "retains_single_pass_schedule": true,
+            "transition_residency": "none"
+          },
+          "parameter_schema": {
+            "version": 1
+          },
+          "reasons": [],
+          "relations": {
+            "after": [
+              "chained_denoise_passes",
+              "hires_fix",
+              "low_res_start"
+            ],
+            "before": [
+              "trajectory_observer"
+            ],
+            "conflicts_with_axes": [],
+            "conflicts_with_features": [],
+            "requires_capabilities": [
+              "render_plan",
+              "diffusion_or_flow_denoiser",
+              "guidance"
             ],
             "requires_features": []
           },
@@ -11145,6 +11262,7 @@
         "block_residency": true,
         "bounded_attention": true,
         "bounded_decode": true,
+        "cfg_zero_star": true,
         "chained_denoise_passes": true,
         "head_chunked_attention": true,
         "inert_phase_split": true,
@@ -11278,6 +11396,44 @@
             "conflicts_with_features": [],
             "requires_capabilities": [
               "tiling_law"
+            ],
+            "requires_features": []
+          },
+          "version": 1
+        },
+        "cfg_zero_star": {
+          "applicable": true,
+          "class": "recipe",
+          "feature_id": "cfg_zero_star",
+          "hook_points": [
+            "guidance_predictor"
+          ],
+          "memory_effect": {
+            "extra_resident_weight_bytes": 0,
+            "introduces_denoise_phase_boundary": false,
+            "introduces_pass_boundary": false,
+            "retains_single_pass_schedule": true,
+            "transition_residency": "none"
+          },
+          "parameter_schema": {
+            "version": 1
+          },
+          "reasons": [],
+          "relations": {
+            "after": [
+              "chained_denoise_passes",
+              "hires_fix",
+              "low_res_start"
+            ],
+            "before": [
+              "trajectory_observer"
+            ],
+            "conflicts_with_axes": [],
+            "conflicts_with_features": [],
+            "requires_capabilities": [
+              "render_plan",
+              "diffusion_or_flow_denoiser",
+              "guidance"
             ],
             "requires_features": []
           },
@@ -12951,6 +13107,7 @@
         "block_residency": true,
         "bounded_attention": true,
         "bounded_decode": true,
+        "cfg_zero_star": true,
         "chained_denoise_passes": true,
         "head_chunked_attention": true,
         "inert_phase_split": true,
@@ -13084,6 +13241,44 @@
             "conflicts_with_features": [],
             "requires_capabilities": [
               "tiling_law"
+            ],
+            "requires_features": []
+          },
+          "version": 1
+        },
+        "cfg_zero_star": {
+          "applicable": true,
+          "class": "recipe",
+          "feature_id": "cfg_zero_star",
+          "hook_points": [
+            "guidance_predictor"
+          ],
+          "memory_effect": {
+            "extra_resident_weight_bytes": 0,
+            "introduces_denoise_phase_boundary": false,
+            "introduces_pass_boundary": false,
+            "retains_single_pass_schedule": true,
+            "transition_residency": "none"
+          },
+          "parameter_schema": {
+            "version": 1
+          },
+          "reasons": [],
+          "relations": {
+            "after": [
+              "chained_denoise_passes",
+              "hires_fix",
+              "low_res_start"
+            ],
+            "before": [
+              "trajectory_observer"
+            ],
+            "conflicts_with_axes": [],
+            "conflicts_with_features": [],
+            "requires_capabilities": [
+              "render_plan",
+              "diffusion_or_flow_denoiser",
+              "guidance"
             ],
             "requires_features": []
           },
@@ -14654,6 +14849,7 @@
         "block_residency": true,
         "bounded_attention": true,
         "bounded_decode": true,
+        "cfg_zero_star": true,
         "chained_denoise_passes": true,
         "head_chunked_attention": true,
         "inert_phase_split": true,
@@ -14787,6 +14983,44 @@
             "conflicts_with_features": [],
             "requires_capabilities": [
               "tiling_law"
+            ],
+            "requires_features": []
+          },
+          "version": 1
+        },
+        "cfg_zero_star": {
+          "applicable": true,
+          "class": "recipe",
+          "feature_id": "cfg_zero_star",
+          "hook_points": [
+            "guidance_predictor"
+          ],
+          "memory_effect": {
+            "extra_resident_weight_bytes": 0,
+            "introduces_denoise_phase_boundary": false,
+            "introduces_pass_boundary": false,
+            "retains_single_pass_schedule": true,
+            "transition_residency": "none"
+          },
+          "parameter_schema": {
+            "version": 1
+          },
+          "reasons": [],
+          "relations": {
+            "after": [
+              "chained_denoise_passes",
+              "hires_fix",
+              "low_res_start"
+            ],
+            "before": [
+              "trajectory_observer"
+            ],
+            "conflicts_with_axes": [],
+            "conflicts_with_features": [],
+            "requires_capabilities": [
+              "render_plan",
+              "diffusion_or_flow_denoiser",
+              "guidance"
             ],
             "requires_features": []
           },
@@ -16257,6 +16491,7 @@
         "block_residency": true,
         "bounded_attention": true,
         "bounded_decode": true,
+        "cfg_zero_star": true,
         "chained_denoise_passes": true,
         "head_chunked_attention": true,
         "inert_phase_split": true,
@@ -16390,6 +16625,44 @@
             "conflicts_with_features": [],
             "requires_capabilities": [
               "tiling_law"
+            ],
+            "requires_features": []
+          },
+          "version": 1
+        },
+        "cfg_zero_star": {
+          "applicable": true,
+          "class": "recipe",
+          "feature_id": "cfg_zero_star",
+          "hook_points": [
+            "guidance_predictor"
+          ],
+          "memory_effect": {
+            "extra_resident_weight_bytes": 0,
+            "introduces_denoise_phase_boundary": false,
+            "introduces_pass_boundary": false,
+            "retains_single_pass_schedule": true,
+            "transition_residency": "none"
+          },
+          "parameter_schema": {
+            "version": 1
+          },
+          "reasons": [],
+          "relations": {
+            "after": [
+              "chained_denoise_passes",
+              "hires_fix",
+              "low_res_start"
+            ],
+            "before": [
+              "trajectory_observer"
+            ],
+            "conflicts_with_axes": [],
+            "conflicts_with_features": [],
+            "requires_capabilities": [
+              "render_plan",
+              "diffusion_or_flow_denoiser",
+              "guidance"
             ],
             "requires_features": []
           },
@@ -19691,6 +19964,7 @@
         "block_residency": true,
         "bounded_attention": true,
         "bounded_decode": true,
+        "cfg_zero_star": true,
         "chained_denoise_passes": true,
         "head_chunked_attention": true,
         "inert_phase_split": true,
@@ -20220,6 +20494,160 @@
             "conflicts_with_features": [],
             "requires_capabilities": [
               "tiling_law"
+            ],
+            "requires_features": []
+          },
+          "version": 1
+        },
+        "cfg_zero_star": {
+          "applicable": true,
+          "class": "recipe",
+          "conditioned_routes": {
+            "flux1_dev_control": {
+              "applicable": true,
+              "class": "recipe",
+              "feature_id": "cfg_zero_star",
+              "hook_points": [
+                "guidance_predictor"
+              ],
+              "memory_effect": {
+                "extra_resident_weight_bytes": 0,
+                "introduces_denoise_phase_boundary": false,
+                "introduces_pass_boundary": false,
+                "retains_single_pass_schedule": true,
+                "transition_residency": "none"
+              },
+              "parameter_schema": {
+                "version": 1
+              },
+              "reasons": [],
+              "relations": {
+                "after": [
+                  "chained_denoise_passes",
+                  "hires_fix",
+                  "low_res_start"
+                ],
+                "before": [
+                  "trajectory_observer"
+                ],
+                "conflicts_with_axes": [],
+                "conflicts_with_features": [],
+                "requires_capabilities": [
+                  "render_plan",
+                  "diffusion_or_flow_denoiser",
+                  "guidance"
+                ],
+                "requires_features": []
+              },
+              "version": 1
+            },
+            "flux1_dev_ip_adapter": {
+              "applicable": true,
+              "class": "recipe",
+              "feature_id": "cfg_zero_star",
+              "hook_points": [
+                "guidance_predictor"
+              ],
+              "memory_effect": {
+                "extra_resident_weight_bytes": 0,
+                "introduces_denoise_phase_boundary": false,
+                "introduces_pass_boundary": false,
+                "retains_single_pass_schedule": true,
+                "transition_residency": "none"
+              },
+              "parameter_schema": {
+                "version": 1
+              },
+              "reasons": [],
+              "relations": {
+                "after": [
+                  "chained_denoise_passes",
+                  "hires_fix",
+                  "low_res_start"
+                ],
+                "before": [
+                  "trajectory_observer"
+                ],
+                "conflicts_with_axes": [],
+                "conflicts_with_features": [],
+                "requires_capabilities": [
+                  "render_plan",
+                  "diffusion_or_flow_denoiser",
+                  "guidance"
+                ],
+                "requires_features": []
+              },
+              "version": 1
+            },
+            "flux1_dev_pulid": {
+              "applicable": true,
+              "class": "recipe",
+              "feature_id": "cfg_zero_star",
+              "hook_points": [
+                "guidance_predictor"
+              ],
+              "memory_effect": {
+                "extra_resident_weight_bytes": 0,
+                "introduces_denoise_phase_boundary": false,
+                "introduces_pass_boundary": false,
+                "retains_single_pass_schedule": true,
+                "transition_residency": "none"
+              },
+              "parameter_schema": {
+                "version": 1
+              },
+              "reasons": [],
+              "relations": {
+                "after": [
+                  "chained_denoise_passes",
+                  "hires_fix",
+                  "low_res_start"
+                ],
+                "before": [
+                  "trajectory_observer"
+                ],
+                "conflicts_with_axes": [],
+                "conflicts_with_features": [],
+                "requires_capabilities": [
+                  "render_plan",
+                  "diffusion_or_flow_denoiser",
+                  "guidance"
+                ],
+                "requires_features": []
+              },
+              "version": 1
+            }
+          },
+          "feature_id": "cfg_zero_star",
+          "hook_points": [
+            "guidance_predictor"
+          ],
+          "memory_effect": {
+            "extra_resident_weight_bytes": 0,
+            "introduces_denoise_phase_boundary": false,
+            "introduces_pass_boundary": false,
+            "retains_single_pass_schedule": true,
+            "transition_residency": "none"
+          },
+          "parameter_schema": {
+            "version": 1
+          },
+          "reasons": [],
+          "relations": {
+            "after": [
+              "chained_denoise_passes",
+              "hires_fix",
+              "low_res_start"
+            ],
+            "before": [
+              "trajectory_observer"
+            ],
+            "conflicts_with_axes": [],
+            "conflicts_with_features": [],
+            "requires_capabilities": [
+              "render_plan",
+              "diffusion_or_flow_denoiser",
+              "guidance"
             ],
             "requires_features": []
           },
@@ -34826,6 +35254,7 @@
       "features": {
         "bounded_attention": true,
         "bounded_decode": true,
+        "cfg_zero_star": true,
         "chained_denoise_passes": true,
         "head_chunked_attention": true,
         "inert_phase_split": true,
@@ -34917,6 +35346,44 @@
             "conflicts_with_features": [],
             "requires_capabilities": [
               "tiling_law"
+            ],
+            "requires_features": []
+          },
+          "version": 1
+        },
+        "cfg_zero_star": {
+          "applicable": true,
+          "class": "recipe",
+          "feature_id": "cfg_zero_star",
+          "hook_points": [
+            "guidance_predictor"
+          ],
+          "memory_effect": {
+            "extra_resident_weight_bytes": 0,
+            "introduces_denoise_phase_boundary": false,
+            "introduces_pass_boundary": false,
+            "retains_single_pass_schedule": true,
+            "transition_residency": "none"
+          },
+          "parameter_schema": {
+            "version": 1
+          },
+          "reasons": [],
+          "relations": {
+            "after": [
+              "chained_denoise_passes",
+              "hires_fix",
+              "low_res_start"
+            ],
+            "before": [
+              "trajectory_observer"
+            ],
+            "conflicts_with_axes": [],
+            "conflicts_with_features": [],
+            "requires_capabilities": [
+              "render_plan",
+              "diffusion_or_flow_denoiser",
+              "guidance"
             ],
             "requires_features": []
           },
@@ -36574,6 +37041,7 @@
       "features": {
         "bounded_attention": true,
         "bounded_decode": true,
+        "cfg_zero_star": true,
         "chained_denoise_passes": true,
         "head_chunked_attention": true,
         "inert_phase_split": true,
@@ -36665,6 +37133,44 @@
             "conflicts_with_features": [],
             "requires_capabilities": [
               "tiling_law"
+            ],
+            "requires_features": []
+          },
+          "version": 1
+        },
+        "cfg_zero_star": {
+          "applicable": true,
+          "class": "recipe",
+          "feature_id": "cfg_zero_star",
+          "hook_points": [
+            "guidance_predictor"
+          ],
+          "memory_effect": {
+            "extra_resident_weight_bytes": 0,
+            "introduces_denoise_phase_boundary": false,
+            "introduces_pass_boundary": false,
+            "retains_single_pass_schedule": true,
+            "transition_residency": "none"
+          },
+          "parameter_schema": {
+            "version": 1
+          },
+          "reasons": [],
+          "relations": {
+            "after": [
+              "chained_denoise_passes",
+              "hires_fix",
+              "low_res_start"
+            ],
+            "before": [
+              "trajectory_observer"
+            ],
+            "conflicts_with_axes": [],
+            "conflicts_with_features": [],
+            "requires_capabilities": [
+              "render_plan",
+              "diffusion_or_flow_denoiser",
+              "guidance"
             ],
             "requires_features": []
           },
@@ -40215,6 +40721,7 @@
       "features": {
         "bounded_attention": true,
         "bounded_decode": true,
+        "cfg_zero_star": true,
         "chained_denoise_passes": true,
         "head_chunked_attention": true,
         "hires_fix": true,
@@ -40307,6 +40814,44 @@
             "conflicts_with_features": [],
             "requires_capabilities": [
               "tiling_law"
+            ],
+            "requires_features": []
+          },
+          "version": 1
+        },
+        "cfg_zero_star": {
+          "applicable": true,
+          "class": "recipe",
+          "feature_id": "cfg_zero_star",
+          "hook_points": [
+            "guidance_predictor"
+          ],
+          "memory_effect": {
+            "extra_resident_weight_bytes": 0,
+            "introduces_denoise_phase_boundary": false,
+            "introduces_pass_boundary": false,
+            "retains_single_pass_schedule": true,
+            "transition_residency": "none"
+          },
+          "parameter_schema": {
+            "version": 1
+          },
+          "reasons": [],
+          "relations": {
+            "after": [
+              "chained_denoise_passes",
+              "hires_fix",
+              "low_res_start"
+            ],
+            "before": [
+              "trajectory_observer"
+            ],
+            "conflicts_with_axes": [],
+            "conflicts_with_features": [],
+            "requires_capabilities": [
+              "render_plan",
+              "diffusion_or_flow_denoiser",
+              "guidance"
             ],
             "requires_features": []
           },
@@ -42757,6 +43302,7 @@
         "block_residency": true,
         "bounded_attention": true,
         "bounded_decode": true,
+        "cfg_zero_star": true,
         "chained_denoise_passes": true,
         "head_chunked_attention": true,
         "krea_multiphase": true,
@@ -42889,6 +43435,44 @@
             "conflicts_with_features": [],
             "requires_capabilities": [
               "tiling_law"
+            ],
+            "requires_features": []
+          },
+          "version": 1
+        },
+        "cfg_zero_star": {
+          "applicable": true,
+          "class": "recipe",
+          "feature_id": "cfg_zero_star",
+          "hook_points": [
+            "guidance_predictor"
+          ],
+          "memory_effect": {
+            "extra_resident_weight_bytes": 0,
+            "introduces_denoise_phase_boundary": false,
+            "introduces_pass_boundary": false,
+            "retains_single_pass_schedule": true,
+            "transition_residency": "none"
+          },
+          "parameter_schema": {
+            "version": 1
+          },
+          "reasons": [],
+          "relations": {
+            "after": [
+              "chained_denoise_passes",
+              "hires_fix",
+              "low_res_start"
+            ],
+            "before": [
+              "trajectory_observer"
+            ],
+            "conflicts_with_axes": [],
+            "conflicts_with_features": [],
+            "requires_capabilities": [
+              "render_plan",
+              "diffusion_or_flow_denoiser",
+              "guidance"
             ],
             "requires_features": []
           },
@@ -46066,6 +46650,7 @@
         "block_residency": true,
         "bounded_attention": true,
         "bounded_decode": true,
+        "cfg_zero_star": true,
         "chained_denoise_passes": true,
         "head_chunked_attention": true,
         "hires_fix": true,
@@ -46199,6 +46784,44 @@
             "conflicts_with_features": [],
             "requires_capabilities": [
               "tiling_law"
+            ],
+            "requires_features": []
+          },
+          "version": 1
+        },
+        "cfg_zero_star": {
+          "applicable": true,
+          "class": "recipe",
+          "feature_id": "cfg_zero_star",
+          "hook_points": [
+            "guidance_predictor"
+          ],
+          "memory_effect": {
+            "extra_resident_weight_bytes": 0,
+            "introduces_denoise_phase_boundary": false,
+            "introduces_pass_boundary": false,
+            "retains_single_pass_schedule": true,
+            "transition_residency": "none"
+          },
+          "parameter_schema": {
+            "version": 1
+          },
+          "reasons": [],
+          "relations": {
+            "after": [
+              "chained_denoise_passes",
+              "hires_fix",
+              "low_res_start"
+            ],
+            "before": [
+              "trajectory_observer"
+            ],
+            "conflicts_with_axes": [],
+            "conflicts_with_features": [],
+            "requires_capabilities": [
+              "render_plan",
+              "diffusion_or_flow_denoiser",
+              "guidance"
             ],
             "requires_features": []
           },
@@ -51969,10 +52592,49 @@
         "candleVideoLora": false
       },
       "features": {
+        "cfg_zero_star": true,
         "chained_denoise_passes": true,
         "trajectory_observer": true
       },
       "feature_details": {
+        "cfg_zero_star": {
+          "applicable": true,
+          "class": "recipe",
+          "feature_id": "cfg_zero_star",
+          "hook_points": [
+            "guidance_predictor"
+          ],
+          "memory_effect": {
+            "extra_resident_weight_bytes": 0,
+            "introduces_denoise_phase_boundary": false,
+            "introduces_pass_boundary": false,
+            "retains_single_pass_schedule": true,
+            "transition_residency": "none"
+          },
+          "parameter_schema": {
+            "version": 1
+          },
+          "reasons": [],
+          "relations": {
+            "after": [
+              "chained_denoise_passes",
+              "hires_fix",
+              "low_res_start"
+            ],
+            "before": [
+              "trajectory_observer"
+            ],
+            "conflicts_with_axes": [],
+            "conflicts_with_features": [],
+            "requires_capabilities": [
+              "render_plan",
+              "diffusion_or_flow_denoiser",
+              "guidance"
+            ],
+            "requires_features": []
+          },
+          "version": 1
+        },
         "chained_denoise_passes": {
           "applicable": true,
           "class": "recipe",
@@ -52281,10 +52943,49 @@
         "candleVideoLora": false
       },
       "features": {
+        "cfg_zero_star": true,
         "chained_denoise_passes": true,
         "trajectory_observer": true
       },
       "feature_details": {
+        "cfg_zero_star": {
+          "applicable": true,
+          "class": "recipe",
+          "feature_id": "cfg_zero_star",
+          "hook_points": [
+            "guidance_predictor"
+          ],
+          "memory_effect": {
+            "extra_resident_weight_bytes": 0,
+            "introduces_denoise_phase_boundary": false,
+            "introduces_pass_boundary": false,
+            "retains_single_pass_schedule": true,
+            "transition_residency": "none"
+          },
+          "parameter_schema": {
+            "version": 1
+          },
+          "reasons": [],
+          "relations": {
+            "after": [
+              "chained_denoise_passes",
+              "hires_fix",
+              "low_res_start"
+            ],
+            "before": [
+              "trajectory_observer"
+            ],
+            "conflicts_with_axes": [],
+            "conflicts_with_features": [],
+            "requires_capabilities": [
+              "render_plan",
+              "diffusion_or_flow_denoiser",
+              "guidance"
+            ],
+            "requires_features": []
+          },
+          "version": 1
+        },
         "chained_denoise_passes": {
           "applicable": true,
           "class": "recipe",
@@ -53472,10 +54173,49 @@
         "candleVideoLora": false
       },
       "features": {
+        "cfg_zero_star": true,
         "chained_denoise_passes": true,
         "trajectory_observer": true
       },
       "feature_details": {
+        "cfg_zero_star": {
+          "applicable": true,
+          "class": "recipe",
+          "feature_id": "cfg_zero_star",
+          "hook_points": [
+            "guidance_predictor"
+          ],
+          "memory_effect": {
+            "extra_resident_weight_bytes": 0,
+            "introduces_denoise_phase_boundary": false,
+            "introduces_pass_boundary": false,
+            "retains_single_pass_schedule": true,
+            "transition_residency": "none"
+          },
+          "parameter_schema": {
+            "version": 1
+          },
+          "reasons": [],
+          "relations": {
+            "after": [
+              "chained_denoise_passes",
+              "hires_fix",
+              "low_res_start"
+            ],
+            "before": [
+              "trajectory_observer"
+            ],
+            "conflicts_with_axes": [],
+            "conflicts_with_features": [],
+            "requires_capabilities": [
+              "render_plan",
+              "diffusion_or_flow_denoiser",
+              "guidance"
+            ],
+            "requires_features": []
+          },
+          "version": 1
+        },
         "chained_denoise_passes": {
           "applicable": true,
           "class": "recipe",
@@ -56383,6 +57123,7 @@
         "block_residency": true,
         "bounded_attention": true,
         "bounded_decode": true,
+        "cfg_zero_star": true,
         "chained_denoise_passes": true,
         "head_chunked_attention": true,
         "inert_phase_split": true,
@@ -56516,6 +57257,44 @@
             "conflicts_with_features": [],
             "requires_capabilities": [
               "tiling_law"
+            ],
+            "requires_features": []
+          },
+          "version": 1
+        },
+        "cfg_zero_star": {
+          "applicable": true,
+          "class": "recipe",
+          "feature_id": "cfg_zero_star",
+          "hook_points": [
+            "guidance_predictor"
+          ],
+          "memory_effect": {
+            "extra_resident_weight_bytes": 0,
+            "introduces_denoise_phase_boundary": false,
+            "introduces_pass_boundary": false,
+            "retains_single_pass_schedule": true,
+            "transition_residency": "none"
+          },
+          "parameter_schema": {
+            "version": 1
+          },
+          "reasons": [],
+          "relations": {
+            "after": [
+              "chained_denoise_passes",
+              "hires_fix",
+              "low_res_start"
+            ],
+            "before": [
+              "trajectory_observer"
+            ],
+            "conflicts_with_axes": [],
+            "conflicts_with_features": [],
+            "requires_capabilities": [
+              "render_plan",
+              "diffusion_or_flow_denoiser",
+              "guidance"
             ],
             "requires_features": []
           },
@@ -57826,6 +58605,7 @@
       "features": {
         "bounded_attention": true,
         "bounded_decode": true,
+        "cfg_zero_star": true,
         "chained_denoise_passes": true,
         "head_chunked_attention": true,
         "hires_fix": true,
@@ -57919,6 +58699,44 @@
             "conflicts_with_features": [],
             "requires_capabilities": [
               "tiling_law"
+            ],
+            "requires_features": []
+          },
+          "version": 1
+        },
+        "cfg_zero_star": {
+          "applicable": true,
+          "class": "recipe",
+          "feature_id": "cfg_zero_star",
+          "hook_points": [
+            "guidance_predictor"
+          ],
+          "memory_effect": {
+            "extra_resident_weight_bytes": 0,
+            "introduces_denoise_phase_boundary": false,
+            "introduces_pass_boundary": false,
+            "retains_single_pass_schedule": true,
+            "transition_residency": "none"
+          },
+          "parameter_schema": {
+            "version": 1
+          },
+          "reasons": [],
+          "relations": {
+            "after": [
+              "chained_denoise_passes",
+              "hires_fix",
+              "low_res_start"
+            ],
+            "before": [
+              "trajectory_observer"
+            ],
+            "conflicts_with_axes": [],
+            "conflicts_with_features": [],
+            "requires_capabilities": [
+              "render_plan",
+              "diffusion_or_flow_denoiser",
+              "guidance"
             ],
             "requires_features": []
           },
@@ -59540,6 +60358,7 @@
       "features": {
         "bounded_attention": true,
         "bounded_decode": true,
+        "cfg_zero_star": true,
         "chained_denoise_passes": true,
         "head_chunked_attention": true,
         "hires_fix": true,
@@ -59633,6 +60452,44 @@
             "conflicts_with_features": [],
             "requires_capabilities": [
               "tiling_law"
+            ],
+            "requires_features": []
+          },
+          "version": 1
+        },
+        "cfg_zero_star": {
+          "applicable": true,
+          "class": "recipe",
+          "feature_id": "cfg_zero_star",
+          "hook_points": [
+            "guidance_predictor"
+          ],
+          "memory_effect": {
+            "extra_resident_weight_bytes": 0,
+            "introduces_denoise_phase_boundary": false,
+            "introduces_pass_boundary": false,
+            "retains_single_pass_schedule": true,
+            "transition_residency": "none"
+          },
+          "parameter_schema": {
+            "version": 1
+          },
+          "reasons": [],
+          "relations": {
+            "after": [
+              "chained_denoise_passes",
+              "hires_fix",
+              "low_res_start"
+            ],
+            "before": [
+              "trajectory_observer"
+            ],
+            "conflicts_with_axes": [],
+            "conflicts_with_features": [],
+            "requires_capabilities": [
+              "render_plan",
+              "diffusion_or_flow_denoiser",
+              "guidance"
             ],
             "requires_features": []
           },
@@ -61259,6 +62116,7 @@
         "block_residency": true,
         "bounded_attention": true,
         "bounded_decode": true,
+        "cfg_zero_star": true,
         "chained_denoise_passes": true,
         "head_chunked_attention": true,
         "hires_fix": true,
@@ -61392,6 +62250,44 @@
             "conflicts_with_features": [],
             "requires_capabilities": [
               "tiling_law"
+            ],
+            "requires_features": []
+          },
+          "version": 1
+        },
+        "cfg_zero_star": {
+          "applicable": true,
+          "class": "recipe",
+          "feature_id": "cfg_zero_star",
+          "hook_points": [
+            "guidance_predictor"
+          ],
+          "memory_effect": {
+            "extra_resident_weight_bytes": 0,
+            "introduces_denoise_phase_boundary": false,
+            "introduces_pass_boundary": false,
+            "retains_single_pass_schedule": true,
+            "transition_residency": "none"
+          },
+          "parameter_schema": {
+            "version": 1
+          },
+          "reasons": [],
+          "relations": {
+            "after": [
+              "chained_denoise_passes",
+              "hires_fix",
+              "low_res_start"
+            ],
+            "before": [
+              "trajectory_observer"
+            ],
+            "conflicts_with_axes": [],
+            "conflicts_with_features": [],
+            "requires_capabilities": [
+              "render_plan",
+              "diffusion_or_flow_denoiser",
+              "guidance"
             ],
             "requires_features": []
           },
@@ -62587,6 +63483,7 @@
         "block_residency": true,
         "bounded_attention": true,
         "bounded_decode": true,
+        "cfg_zero_star": true,
         "chained_denoise_passes": true,
         "head_chunked_attention": true,
         "hires_fix": true,
@@ -62720,6 +63617,44 @@
             "conflicts_with_features": [],
             "requires_capabilities": [
               "tiling_law"
+            ],
+            "requires_features": []
+          },
+          "version": 1
+        },
+        "cfg_zero_star": {
+          "applicable": true,
+          "class": "recipe",
+          "feature_id": "cfg_zero_star",
+          "hook_points": [
+            "guidance_predictor"
+          ],
+          "memory_effect": {
+            "extra_resident_weight_bytes": 0,
+            "introduces_denoise_phase_boundary": false,
+            "introduces_pass_boundary": false,
+            "retains_single_pass_schedule": true,
+            "transition_residency": "none"
+          },
+          "parameter_schema": {
+            "version": 1
+          },
+          "reasons": [],
+          "relations": {
+            "after": [
+              "chained_denoise_passes",
+              "hires_fix",
+              "low_res_start"
+            ],
+            "before": [
+              "trajectory_observer"
+            ],
+            "conflicts_with_axes": [],
+            "conflicts_with_features": [],
+            "requires_capabilities": [
+              "render_plan",
+              "diffusion_or_flow_denoiser",
+              "guidance"
             ],
             "requires_features": []
           },
@@ -64705,6 +65640,7 @@
       "features": {
         "bounded_attention": true,
         "bounded_decode": true,
+        "cfg_zero_star": true,
         "chained_denoise_passes": true,
         "head_chunked_attention": true,
         "inert_phase_split": true,
@@ -64796,6 +65732,44 @@
             "conflicts_with_features": [],
             "requires_capabilities": [
               "tiling_law"
+            ],
+            "requires_features": []
+          },
+          "version": 1
+        },
+        "cfg_zero_star": {
+          "applicable": true,
+          "class": "recipe",
+          "feature_id": "cfg_zero_star",
+          "hook_points": [
+            "guidance_predictor"
+          ],
+          "memory_effect": {
+            "extra_resident_weight_bytes": 0,
+            "introduces_denoise_phase_boundary": false,
+            "introduces_pass_boundary": false,
+            "retains_single_pass_schedule": true,
+            "transition_residency": "none"
+          },
+          "parameter_schema": {
+            "version": 1
+          },
+          "reasons": [],
+          "relations": {
+            "after": [
+              "chained_denoise_passes",
+              "hires_fix",
+              "low_res_start"
+            ],
+            "before": [
+              "trajectory_observer"
+            ],
+            "conflicts_with_axes": [],
+            "conflicts_with_features": [],
+            "requires_capabilities": [
+              "render_plan",
+              "diffusion_or_flow_denoiser",
+              "guidance"
             ],
             "requires_features": []
           },
@@ -66415,6 +67389,7 @@
       "features": {
         "bounded_attention": true,
         "bounded_decode": true,
+        "cfg_zero_star": true,
         "chained_denoise_passes": true,
         "head_chunked_attention": true,
         "inert_phase_split": true,
@@ -66506,6 +67481,44 @@
             "conflicts_with_features": [],
             "requires_capabilities": [
               "tiling_law"
+            ],
+            "requires_features": []
+          },
+          "version": 1
+        },
+        "cfg_zero_star": {
+          "applicable": true,
+          "class": "recipe",
+          "feature_id": "cfg_zero_star",
+          "hook_points": [
+            "guidance_predictor"
+          ],
+          "memory_effect": {
+            "extra_resident_weight_bytes": 0,
+            "introduces_denoise_phase_boundary": false,
+            "introduces_pass_boundary": false,
+            "retains_single_pass_schedule": true,
+            "transition_residency": "none"
+          },
+          "parameter_schema": {
+            "version": 1
+          },
+          "reasons": [],
+          "relations": {
+            "after": [
+              "chained_denoise_passes",
+              "hires_fix",
+              "low_res_start"
+            ],
+            "before": [
+              "trajectory_observer"
+            ],
+            "conflicts_with_axes": [],
+            "conflicts_with_features": [],
+            "requires_capabilities": [
+              "render_plan",
+              "diffusion_or_flow_denoiser",
+              "guidance"
             ],
             "requires_features": []
           },
@@ -67664,6 +68677,7 @@
       "features": {
         "bounded_attention": true,
         "bounded_decode": true,
+        "cfg_zero_star": true,
         "chained_denoise_passes": true,
         "head_chunked_attention": true,
         "hires_fix": true,
@@ -67756,6 +68770,44 @@
             "conflicts_with_features": [],
             "requires_capabilities": [
               "tiling_law"
+            ],
+            "requires_features": []
+          },
+          "version": 1
+        },
+        "cfg_zero_star": {
+          "applicable": true,
+          "class": "recipe",
+          "feature_id": "cfg_zero_star",
+          "hook_points": [
+            "guidance_predictor"
+          ],
+          "memory_effect": {
+            "extra_resident_weight_bytes": 0,
+            "introduces_denoise_phase_boundary": false,
+            "introduces_pass_boundary": false,
+            "retains_single_pass_schedule": true,
+            "transition_residency": "none"
+          },
+          "parameter_schema": {
+            "version": 1
+          },
+          "reasons": [],
+          "relations": {
+            "after": [
+              "chained_denoise_passes",
+              "hires_fix",
+              "low_res_start"
+            ],
+            "before": [
+              "trajectory_observer"
+            ],
+            "conflicts_with_axes": [],
+            "conflicts_with_features": [],
+            "requires_capabilities": [
+              "render_plan",
+              "diffusion_or_flow_denoiser",
+              "guidance"
             ],
             "requires_features": []
           },
@@ -70045,6 +71097,7 @@
       "features": {
         "bounded_attention": true,
         "bounded_decode": true,
+        "cfg_zero_star": true,
         "chained_denoise_passes": true,
         "head_chunked_attention": true,
         "hires_fix": true,
@@ -70137,6 +71190,44 @@
             "conflicts_with_features": [],
             "requires_capabilities": [
               "tiling_law"
+            ],
+            "requires_features": []
+          },
+          "version": 1
+        },
+        "cfg_zero_star": {
+          "applicable": true,
+          "class": "recipe",
+          "feature_id": "cfg_zero_star",
+          "hook_points": [
+            "guidance_predictor"
+          ],
+          "memory_effect": {
+            "extra_resident_weight_bytes": 0,
+            "introduces_denoise_phase_boundary": false,
+            "introduces_pass_boundary": false,
+            "retains_single_pass_schedule": true,
+            "transition_residency": "none"
+          },
+          "parameter_schema": {
+            "version": 1
+          },
+          "reasons": [],
+          "relations": {
+            "after": [
+              "chained_denoise_passes",
+              "hires_fix",
+              "low_res_start"
+            ],
+            "before": [
+              "trajectory_observer"
+            ],
+            "conflicts_with_axes": [],
+            "conflicts_with_features": [],
+            "requires_capabilities": [
+              "render_plan",
+              "diffusion_or_flow_denoiser",
+              "guidance"
             ],
             "requires_features": []
           },
@@ -71020,6 +72111,7 @@
       "features": {
         "bounded_attention": true,
         "bounded_decode": true,
+        "cfg_zero_star": true,
         "chained_denoise_passes": true,
         "head_chunked_attention": true,
         "hires_fix": true,
@@ -71112,6 +72204,44 @@
             "conflicts_with_features": [],
             "requires_capabilities": [
               "tiling_law"
+            ],
+            "requires_features": []
+          },
+          "version": 1
+        },
+        "cfg_zero_star": {
+          "applicable": true,
+          "class": "recipe",
+          "feature_id": "cfg_zero_star",
+          "hook_points": [
+            "guidance_predictor"
+          ],
+          "memory_effect": {
+            "extra_resident_weight_bytes": 0,
+            "introduces_denoise_phase_boundary": false,
+            "introduces_pass_boundary": false,
+            "retains_single_pass_schedule": true,
+            "transition_residency": "none"
+          },
+          "parameter_schema": {
+            "version": 1
+          },
+          "reasons": [],
+          "relations": {
+            "after": [
+              "chained_denoise_passes",
+              "hires_fix",
+              "low_res_start"
+            ],
+            "before": [
+              "trajectory_observer"
+            ],
+            "conflicts_with_axes": [],
+            "conflicts_with_features": [],
+            "requires_capabilities": [
+              "render_plan",
+              "diffusion_or_flow_denoiser",
+              "guidance"
             ],
             "requires_features": []
           },
@@ -71993,6 +73123,7 @@
       "features": {
         "bounded_attention": true,
         "bounded_decode": true,
+        "cfg_zero_star": true,
         "chained_denoise_passes": true,
         "head_chunked_attention": true,
         "hires_fix": true,
@@ -72085,6 +73216,44 @@
             "conflicts_with_features": [],
             "requires_capabilities": [
               "tiling_law"
+            ],
+            "requires_features": []
+          },
+          "version": 1
+        },
+        "cfg_zero_star": {
+          "applicable": true,
+          "class": "recipe",
+          "feature_id": "cfg_zero_star",
+          "hook_points": [
+            "guidance_predictor"
+          ],
+          "memory_effect": {
+            "extra_resident_weight_bytes": 0,
+            "introduces_denoise_phase_boundary": false,
+            "introduces_pass_boundary": false,
+            "retains_single_pass_schedule": true,
+            "transition_residency": "none"
+          },
+          "parameter_schema": {
+            "version": 1
+          },
+          "reasons": [],
+          "relations": {
+            "after": [
+              "chained_denoise_passes",
+              "hires_fix",
+              "low_res_start"
+            ],
+            "before": [
+              "trajectory_observer"
+            ],
+            "conflicts_with_axes": [],
+            "conflicts_with_features": [],
+            "requires_capabilities": [
+              "render_plan",
+              "diffusion_or_flow_denoiser",
+              "guidance"
             ],
             "requires_features": []
           },
@@ -74046,6 +75215,7 @@
       "features": {
         "bounded_attention": true,
         "bounded_decode": true,
+        "cfg_zero_star": true,
         "chained_denoise_passes": true,
         "head_chunked_attention": true,
         "inert_phase_split": true,
@@ -74137,6 +75307,44 @@
             "conflicts_with_features": [],
             "requires_capabilities": [
               "tiling_law"
+            ],
+            "requires_features": []
+          },
+          "version": 1
+        },
+        "cfg_zero_star": {
+          "applicable": true,
+          "class": "recipe",
+          "feature_id": "cfg_zero_star",
+          "hook_points": [
+            "guidance_predictor"
+          ],
+          "memory_effect": {
+            "extra_resident_weight_bytes": 0,
+            "introduces_denoise_phase_boundary": false,
+            "introduces_pass_boundary": false,
+            "retains_single_pass_schedule": true,
+            "transition_residency": "none"
+          },
+          "parameter_schema": {
+            "version": 1
+          },
+          "reasons": [],
+          "relations": {
+            "after": [
+              "chained_denoise_passes",
+              "hires_fix",
+              "low_res_start"
+            ],
+            "before": [
+              "trajectory_observer"
+            ],
+            "conflicts_with_axes": [],
+            "conflicts_with_features": [],
+            "requires_capabilities": [
+              "render_plan",
+              "diffusion_or_flow_denoiser",
+              "guidance"
             ],
             "requires_features": []
           },
@@ -85947,6 +87155,7 @@
         "block_residency": true,
         "bounded_attention": true,
         "bounded_decode": true,
+        "cfg_zero_star": true,
         "chained_denoise_passes": true,
         "head_chunked_attention": true,
         "hires_fix": true,
@@ -86217,6 +87426,84 @@
             "conflicts_with_features": [],
             "requires_capabilities": [
               "tiling_law"
+            ],
+            "requires_features": []
+          },
+          "version": 1
+        },
+        "cfg_zero_star": {
+          "applicable": true,
+          "class": "recipe",
+          "conditioned_routes": {
+            "z_image_control": {
+              "applicable": true,
+              "class": "recipe",
+              "feature_id": "cfg_zero_star",
+              "hook_points": [
+                "guidance_predictor"
+              ],
+              "memory_effect": {
+                "extra_resident_weight_bytes": 0,
+                "introduces_denoise_phase_boundary": false,
+                "introduces_pass_boundary": false,
+                "retains_single_pass_schedule": true,
+                "transition_residency": "none"
+              },
+              "parameter_schema": {
+                "version": 1
+              },
+              "reasons": [],
+              "relations": {
+                "after": [
+                  "chained_denoise_passes",
+                  "hires_fix",
+                  "low_res_start"
+                ],
+                "before": [
+                  "trajectory_observer"
+                ],
+                "conflicts_with_axes": [],
+                "conflicts_with_features": [],
+                "requires_capabilities": [
+                  "render_plan",
+                  "diffusion_or_flow_denoiser",
+                  "guidance"
+                ],
+                "requires_features": []
+              },
+              "version": 1
+            }
+          },
+          "feature_id": "cfg_zero_star",
+          "hook_points": [
+            "guidance_predictor"
+          ],
+          "memory_effect": {
+            "extra_resident_weight_bytes": 0,
+            "introduces_denoise_phase_boundary": false,
+            "introduces_pass_boundary": false,
+            "retains_single_pass_schedule": true,
+            "transition_residency": "none"
+          },
+          "parameter_schema": {
+            "version": 1
+          },
+          "reasons": [],
+          "relations": {
+            "after": [
+              "chained_denoise_passes",
+              "hires_fix",
+              "low_res_start"
+            ],
+            "before": [
+              "trajectory_observer"
+            ],
+            "conflicts_with_axes": [],
+            "conflicts_with_features": [],
+            "requires_capabilities": [
+              "render_plan",
+              "diffusion_or_flow_denoiser",
+              "guidance"
             ],
             "requires_features": []
           },
@@ -87394,6 +88681,7 @@
         "block_residency": true,
         "bounded_attention": true,
         "bounded_decode": true,
+        "cfg_zero_star": true,
         "chained_denoise_passes": true,
         "head_chunked_attention": true,
         "hires_fix": true,
@@ -87664,6 +88952,84 @@
             "conflicts_with_features": [],
             "requires_capabilities": [
               "tiling_law"
+            ],
+            "requires_features": []
+          },
+          "version": 1
+        },
+        "cfg_zero_star": {
+          "applicable": true,
+          "class": "recipe",
+          "conditioned_routes": {
+            "z_image_turbo_control": {
+              "applicable": true,
+              "class": "recipe",
+              "feature_id": "cfg_zero_star",
+              "hook_points": [
+                "guidance_predictor"
+              ],
+              "memory_effect": {
+                "extra_resident_weight_bytes": 0,
+                "introduces_denoise_phase_boundary": false,
+                "introduces_pass_boundary": false,
+                "retains_single_pass_schedule": true,
+                "transition_residency": "none"
+              },
+              "parameter_schema": {
+                "version": 1
+              },
+              "reasons": [],
+              "relations": {
+                "after": [
+                  "chained_denoise_passes",
+                  "hires_fix",
+                  "low_res_start"
+                ],
+                "before": [
+                  "trajectory_observer"
+                ],
+                "conflicts_with_axes": [],
+                "conflicts_with_features": [],
+                "requires_capabilities": [
+                  "render_plan",
+                  "diffusion_or_flow_denoiser",
+                  "guidance"
+                ],
+                "requires_features": []
+              },
+              "version": 1
+            }
+          },
+          "feature_id": "cfg_zero_star",
+          "hook_points": [
+            "guidance_predictor"
+          ],
+          "memory_effect": {
+            "extra_resident_weight_bytes": 0,
+            "introduces_denoise_phase_boundary": false,
+            "introduces_pass_boundary": false,
+            "retains_single_pass_schedule": true,
+            "transition_residency": "none"
+          },
+          "parameter_schema": {
+            "version": 1
+          },
+          "reasons": [],
+          "relations": {
+            "after": [
+              "chained_denoise_passes",
+              "hires_fix",
+              "low_res_start"
+            ],
+            "before": [
+              "trajectory_observer"
+            ],
+            "conflicts_with_axes": [],
+            "conflicts_with_features": [],
+            "requires_capabilities": [
+              "render_plan",
+              "diffusion_or_flow_denoiser",
+              "guidance"
             ],
             "requires_features": []
           },
@@ -89567,6 +90933,7 @@
         "block_residency": true,
         "bounded_attention": true,
         "bounded_decode": true,
+        "cfg_zero_star": true,
         "chained_denoise_passes": true,
         "head_chunked_attention": true,
         "hires_fix": true,
@@ -89837,6 +91204,84 @@
             "conflicts_with_features": [],
             "requires_capabilities": [
               "tiling_law"
+            ],
+            "requires_features": []
+          },
+          "version": 1
+        },
+        "cfg_zero_star": {
+          "applicable": true,
+          "class": "recipe",
+          "conditioned_routes": {
+            "z_image_turbo_control": {
+              "applicable": true,
+              "class": "recipe",
+              "feature_id": "cfg_zero_star",
+              "hook_points": [
+                "guidance_predictor"
+              ],
+              "memory_effect": {
+                "extra_resident_weight_bytes": 0,
+                "introduces_denoise_phase_boundary": false,
+                "introduces_pass_boundary": false,
+                "retains_single_pass_schedule": true,
+                "transition_residency": "none"
+              },
+              "parameter_schema": {
+                "version": 1
+              },
+              "reasons": [],
+              "relations": {
+                "after": [
+                  "chained_denoise_passes",
+                  "hires_fix",
+                  "low_res_start"
+                ],
+                "before": [
+                  "trajectory_observer"
+                ],
+                "conflicts_with_axes": [],
+                "conflicts_with_features": [],
+                "requires_capabilities": [
+                  "render_plan",
+                  "diffusion_or_flow_denoiser",
+                  "guidance"
+                ],
+                "requires_features": []
+              },
+              "version": 1
+            }
+          },
+          "feature_id": "cfg_zero_star",
+          "hook_points": [
+            "guidance_predictor"
+          ],
+          "memory_effect": {
+            "extra_resident_weight_bytes": 0,
+            "introduces_denoise_phase_boundary": false,
+            "introduces_pass_boundary": false,
+            "retains_single_pass_schedule": true,
+            "transition_residency": "none"
+          },
+          "parameter_schema": {
+            "version": 1
+          },
+          "reasons": [],
+          "relations": {
+            "after": [
+              "chained_denoise_passes",
+              "hires_fix",
+              "low_res_start"
+            ],
+            "before": [
+              "trajectory_observer"
+            ],
+            "conflicts_with_axes": [],
+            "conflicts_with_features": [],
+            "requires_capabilities": [
+              "render_plan",
+              "diffusion_or_flow_denoiser",
+              "guidance"
             ],
             "requires_features": []
           },

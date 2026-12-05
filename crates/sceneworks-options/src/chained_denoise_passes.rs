@@ -2408,6 +2408,11 @@ pub fn requested_chained_denoise_passes(
 
     for (index, pass) in spec.passes.iter().enumerate() {
         let prefix = format!("advanced.{CHAINED_DENOISE_PASSES_KEY}.passes[{index}]");
+        if let Some(pass_steps) = pass.steps {
+            if let Some(message) = crate::limits::steps_limit_error(model, pass_steps, entry) {
+                return Err(ValidationRefusal::new(format!("{prefix}.steps"), message));
+            }
+        }
         if !supports_guidance && pass.guidance.is_some() {
             return Err(ValidationRefusal::new(
                 format!("{prefix}.guidance"),
@@ -3404,5 +3409,91 @@ mod tests {
         )
         .unwrap_err();
         assert_eq!(err.code, "whole_job_executed_steps_exceeded");
+    }
+
+    #[test]
+    fn per_pass_steps_respects_route_step_limits_and_exact_menus() {
+        let range_entry = json!({
+            "id": "mmaudio_small_16k",
+            "features": { "chained_denoise_passes": true },
+            "limits": { "hardMinSteps": 4, "hardMaxSteps": 500 },
+            "defaults": { "steps": 25 }
+        });
+        let over_max = json!({
+            "advanced": {
+                "chainedDenoisePasses": {
+                    "version": 1,
+                    "passes": [{ "steps": 600 }]
+                }
+            }
+        });
+        let err = requested_chained_denoise_passes(
+            "audio",
+            "mmaudio_small_16k",
+            over_max.as_object().unwrap(),
+            over_max["advanced"].as_object().unwrap(),
+            range_entry.as_object().unwrap(),
+        )
+        .unwrap_err();
+        assert_eq!(err.field, "advanced.chainedDenoisePasses.passes[0].steps");
+
+        let under_min = json!({
+            "advanced": {
+                "chainedDenoisePasses": {
+                    "version": 1,
+                    "passes": [{ "steps": 2 }]
+                }
+            }
+        });
+        let err = requested_chained_denoise_passes(
+            "audio",
+            "mmaudio_small_16k",
+            under_min.as_object().unwrap(),
+            under_min["advanced"].as_object().unwrap(),
+            range_entry.as_object().unwrap(),
+        )
+        .unwrap_err();
+        assert_eq!(err.field, "advanced.chainedDenoisePasses.passes[0].steps");
+
+        let exact_entry = json!({
+            "id": "distilled_exact",
+            "features": { "chained_denoise_passes": true },
+            "limits": { "steps": [4, 8] },
+            "defaults": { "steps": 4 }
+        });
+        let bad_menu = json!({
+            "advanced": {
+                "chainedDenoisePasses": {
+                    "version": 1,
+                    "passes": [{ "steps": 6 }]
+                }
+            }
+        });
+        let err = requested_chained_denoise_passes(
+            "image",
+            "distilled_exact",
+            bad_menu.as_object().unwrap(),
+            bad_menu["advanced"].as_object().unwrap(),
+            exact_entry.as_object().unwrap(),
+        )
+        .unwrap_err();
+        assert_eq!(err.field, "advanced.chainedDenoisePasses.passes[0].steps");
+
+        let good_menu = json!({
+            "advanced": {
+                "chainedDenoisePasses": {
+                    "version": 1,
+                    "passes": [{ "steps": 8 }]
+                }
+            }
+        });
+        requested_chained_denoise_passes(
+            "image",
+            "distilled_exact",
+            good_menu.as_object().unwrap(),
+            good_menu["advanced"].as_object().unwrap(),
+            exact_entry.as_object().unwrap(),
+        )
+        .expect("allowed exact step count must pass");
     }
 }

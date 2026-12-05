@@ -211,6 +211,7 @@ export const WORKFLOW_FIELDS_IN_FILE = Object.freeze([
   ["advanced.angleSet", L_ANGLE],
   ["advanced.poses", L_POSES],
   ["advanced.phases", L_PHASES],
+  ["advanced.chainedDenoisePasses", L_PHASES],
   ["advanced.flux3_layout", L_LAYOUT],
   ["advanced.flux3_reference_ids", L_LAYOUT],
   ["inputs[].kind", L_INPUTS],
