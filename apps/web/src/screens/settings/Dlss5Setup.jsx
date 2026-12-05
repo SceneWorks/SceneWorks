@@ -5,7 +5,7 @@ import { tauriInvoke as invoke } from "../../runtime.js";
 // Settings → Device → DLSS 5 (SW-F396), in the desktop app on Windows only. The user points
 // SceneWorks at their own copy of video2dlssnr. The shell shows the folder picker and its
 // confirmation, and no path is ever sent from here.
-export function Dlss5Setup({ restartWorker, visibleWorkers }) {
+export function Dlss5Setup({ restarts, restartWorker, visibleWorkers }) {
   const [status, setStatus] = useState(null);
   const [busy, setBusy] = useState("");
   const [error, setError] = useState("");
@@ -22,6 +22,8 @@ export function Dlss5Setup({ restartWorker, visibleWorkers }) {
     }
   }
 
+  const offered = hasReadyWorker(visibleWorkers, "image_dlss5");
+  // Read again after a restart, and when a worker starts or stops offering DLSS 5.
   useEffect(() => {
     let current = true;
     invoke("get_dlss5_status").then(
@@ -31,17 +33,16 @@ export function Dlss5Setup({ restartWorker, visibleWorkers }) {
     return () => {
       current = false;
     };
-  }, []);
+  }, [offered, restarts]);
 
   if (!status?.supported && !error) return null;
 
-  // A worker reads the folder when it starts, so a new or cleared folder needs a restart. While the
+  // A worker reads the folder when it starts, so a new, changed or cleared folder needs a restart. While the
   // worker is already starting there is nothing to restart.
   const running = visibleWorkers.some(
     (worker) => canWorkerTakeWork(worker) && hasCapability(worker, "gpu"),
   );
-  const offered = hasReadyWorker(visibleWorkers, "image_dlss5");
-  const needsRestart = running && (offered ? status && !status.folder : status?.ready);
+  const needsRestart = running && (offered ? status?.workerOutdated : status?.ready);
   return (
     <>
       <div className="work-panel-divider" />

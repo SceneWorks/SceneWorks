@@ -27,6 +27,28 @@ pub struct Dlss5Status {
     folder: Option<String>,
     ready: bool,
     message: String,
+    /// The running worker uses another folder than the saved one.
+    worker_outdated: bool,
+}
+
+/// The folder the running worker was started with. None without a worker, or when it got none.
+#[cfg(windows)]
+static WORKER_FOLDER: std::sync::Mutex<Option<String>> = std::sync::Mutex::new(None);
+
+#[cfg(windows)]
+fn set_worker_folder(folder: Option<String>) {
+    *WORKER_FOLDER.lock().expect("DLSS 5 worker folder lock") = folder;
+}
+
+/// The worker is being stopped, so the folder it used no longer matters.
+pub fn worker_stopping() {
+    #[cfg(windows)]
+    set_worker_folder(None);
+}
+
+#[cfg(any(windows, test))]
+fn worker_is_outdated(worker: Option<&str>, saved: Option<&str>) -> bool {
+    worker.is_some() && worker != saved
 }
 
 /// A card's place on the PCI bus, the one identity `nvidia-smi` and Direct3D share. Two identical
@@ -194,6 +216,7 @@ pub fn worker_environment() -> [(&'static str, String); 2] {
     if let (Some(_), Err(problem)) = (&folder, &ready) {
         tracing::warn!(event = "dlss5_not_ready", %problem, "DLSS 5 is off for this worker");
     }
+    set_worker_folder(folder.clone().filter(|_| ready.is_ok()));
     environment(folder.as_deref(), &ready)
 }
 
@@ -212,8 +235,13 @@ fn status(folder: Option<String>) -> (Dlss5Status, BTreeMap<String, u32>) {
             }
         }
     };
+    let worker = WORKER_FOLDER
+        .lock()
+        .expect("DLSS 5 worker folder lock")
+        .clone();
     let status = Dlss5Status {
         supported: true,
+        worker_outdated: worker_is_outdated(worker.as_deref(), folder.as_deref()),
         folder,
         ready: !ready.is_empty(),
         message,
@@ -616,6 +644,15 @@ mod tests {
         let mut facts = ready_facts();
         facts.gpus[0].compute_cap = 8.9;
         assert_eq!(evaluate(&facts), Ok(BTreeMap::from([("1".into(), 1)])));
+    }
+
+    #[test]
+    fn a_worker_is_outdated_once_its_folder_is_changed_or_cleared() {
+        assert!(worker_is_outdated(Some("D:/old"), Some("D:/new")));
+        assert!(worker_is_outdated(Some("D:/old"), None));
+        assert!(!worker_is_outdated(Some("D:/old"), Some("D:/old")));
+        // A worker without DLSS 5, or none at all, is not using an old folder.
+        assert!(!worker_is_outdated(None, Some("D:/new")));
     }
 
     #[test]

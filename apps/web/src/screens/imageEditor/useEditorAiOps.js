@@ -1,6 +1,6 @@
 import { editReferenceIds } from "./references.js";
 import { editOutputDims } from "./geometry.js";
-import { workingToPngFile, blobToEditorImage, imageIsOpaque } from "./export.js";
+import { workingToPngFile, blobToEditorImage, resultAsTopLayer } from "./export.js";
 import { JOB_PATHS, submitJobRequest } from "../../api/jobs.js";
 import { mediaResponseWithTicketRetry } from "../../api/media.js";
 import { useInsertionEffect, useCallback, useEffect } from "react";
@@ -8,7 +8,7 @@ import { nonCanvasJobOutputs } from "../../editorScratch.js";
 import { terminalStatuses } from "../../jobTypes.js";
 import { assetUrl } from "../../components/assetMedia.jsx";
 import { effectiveFitMode } from "../../components/FitModeControl.jsx";
-import { DEFAULT_BLEND_MODE, activeLayerOf, addLayer, createLayer, layerById } from "../../imageLayers.js";
+import { activeLayerOf, addLayer, createLayer, layerById } from "../../imageLayers.js";
 import { buildDetailJobBody, buildDlss5JobBody, buildEditJobBody, buildUpscaleJobBody, upscaleEngineHasSoftness, upscaleEngineIsRestoration, upscaleFactorsForEngine } from "../../imageJobs.js";
 import { irisRestoreControls } from "../../irisRestore.js";
 import { maskHasContent } from "./maskShared.js";
@@ -362,15 +362,12 @@ export function useEditorAiOps({
         const res = await mediaResponseWithTicketRetry(() => assetUrl(resultAsset));
         if (!res.ok) throw new Error(`Failed to load result (${res.status})`);
         const blob = await res.blob();
-        const prepared = await blobToEditorImage(blob);
+        let prepared = await blobToEditorImage(blob);
+        if (writeBack === "newLayer") prepared = await resultAsTopLayer(prepared);
         if (!mountedRef.current) {
           URL.revokeObjectURL(prepared.objectUrl);
           return;
         }
-        // A result made from everything visible has the document's own transparency. Drawn on top as
-        // a normal layer it would add to the alpha below, so it takes that alpha instead.
-        const blendMode =
-          writeBack !== "newLayer" || imageIsOpaque(prepared.image) ? DEFAULT_BLEND_MODE : "source-atop";
         checkpoint();
         // Active-layer op (same-size edit / detail) → write the result back into the
         // target layer, preserving the rest of the stack; document op (upscale /
@@ -383,8 +380,8 @@ export function useEditorAiOps({
             prepared.blob,
           );
         } else if (writeBack === "newLayer") {
-          const { image, objectUrl } = prepared;
-          const layer = createLayer({ id: nextLayerId(), name: newLayer, image, objectUrl, blob: prepared.blob, blendMode });
+          const { image, objectUrl, blob: layerBlob, blendMode } = prepared;
+          const layer = createLayer({ id: nextLayerId(), name: newLayer, image, objectUrl, blob: layerBlob, blendMode });
           setWorking((prev) => addLayer(prev, layer));
         } else {
           const preparedSource = prepared.downscaled

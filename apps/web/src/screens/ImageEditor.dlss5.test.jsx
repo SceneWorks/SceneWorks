@@ -25,7 +25,7 @@ vi.mock("../imageDimensions.js", async (load) => ({
 
 import { AppContext } from "../context/AppContext.js";
 import { mountRoot, unmountRoot } from "../testUtils/dom.js";
-import { encodePng, fakeImageFromPng, makeCanvas } from "../testUtils/rgbaCanvas.js";
+import { blobBytes, decodePng, encodePng, fakeImageFromPng, makeCanvas } from "../testUtils/rgbaCanvas.js";
 import { ImageEditor } from "./ImageEditor.jsx";
 
 // The canvas stand-in draws every pixel in JavaScript, and the tool needs a picture of 256 px or more.
@@ -41,9 +41,13 @@ let root;
 let context;
 let submitted;
 
-function png(width, height, alpha) {
+const ORIGINAL = [40, 120, 200];
+const RESULT = [200, 60, 20];
+
+// Every other pixel has the given alpha, the rest are opaque.
+function png(width, height, alpha, color) {
   const pixels = new Uint8ClampedArray(width * height * 4);
-  for (let i = 0; i < pixels.length; i += 4) pixels.set([40, 120, 200, i % 8 ? 255 : alpha], i);
+  for (let i = 0; i < pixels.length; i += 4) pixels.set([...color, i % 8 ? 255 : alpha], i);
   const blob = new Blob(["png"], { type: "image/png" });
   blob.__bytes = encodePng(width, height, pixels);
   return blob;
@@ -101,12 +105,13 @@ const render = (changes = {}) => {
 };
 
 async function open({ alpha = 255, width = WIDTH, height = HEIGHT, ...changes } = {}) {
-  const blob = png(width, height, alpha);
+  const original = png(width, height, alpha, ORIGINAL);
+  const result = png(width, height, alpha, RESULT);
   vi.stubGlobal("fetch", vi.fn(async (url, options) => {
     if (options?.method === "POST") submitted.push({ url: String(url), body: JSON.parse(options.body) });
     return {
       ok: true, status: 200, headers: new Headers({ "content-type": "application/json" }),
-      blob: async () => blob, json: async () => ({ id: "job" }), text: async () => JSON.stringify({ id: "job" }),
+      blob: async () => (String(url).includes("result") ? result : original), json: async () => ({ id: "job" }), text: async () => JSON.stringify({ id: "job" }),
     };
   }));
   await render(changes);
@@ -135,7 +140,7 @@ it("adds the result on top as one undoable layer and records the settings", asyn
   });
   expect(container.textContent).toContain("Applying DLSS 5…");
 
-  await finish({ status: "completed", result: { assets: [{ ...asset, id: "result" }] } });
+  await finish({ status: "completed", result: { assets: [{ ...asset, id: "result", file: { ...asset.file, path: "result.png" } }] } });
   await until(() => expect(layers()).toHaveLength(2));
   // The opened picture is still there, untouched. The result takes its transparency from it.
   expect(layers()[0]).toMatchObject({ image: before.image, visible: true, globalCompositeOperation: "source-over" });
@@ -146,6 +151,8 @@ it("adds the result on top as one undoable layer and records the settings", asyn
   context.importAsset.mockClear();
   await press("Save");
   await until(() => expect(context.importAsset).toHaveBeenCalledOnce());
+  const { data } = decodePng(await blobBytes(context.importAsset.mock.calls[0][0]));
+  expect([...data.slice(0, 8)]).toEqual([...RESULT, 128, ...RESULT, 255]);
   expect(JSON.stringify(context.importAsset.mock.calls[0][1])).toContain(
     JSON.stringify({ op: "dlss5", ...settings }),
   );
@@ -159,7 +166,7 @@ it("sends the plain defaults and draws an opaque result normally", async () => {
   await press("Apply DLSS 5");
   await until(() => expect(jobPosts()).toHaveLength(1));
   expect(jobPosts()[0].body.payload.settings).toEqual({ style: "default", strength: 1, structure: 1, tone: 1 });
-  await finish({ status: "completed", result: { assets: [{ ...asset, id: "result" }] } });
+  await finish({ status: "completed", result: { assets: [{ ...asset, id: "result", file: { ...asset.file, path: "result.png" } }] } });
   await until(() => expect(layers()).toHaveLength(2));
   expect(layers()[1].globalCompositeOperation).toBe("source-over");
 });

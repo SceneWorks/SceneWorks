@@ -1,4 +1,4 @@
-import React from "react";
+import React, { useState } from "react";
 import { isDesktop } from "../../runtime.js";
 import { Dlss5Setup } from "./Dlss5Setup.jsx";
 
@@ -13,12 +13,17 @@ export function DeviceTab({
   gpuTelemetry,
   macGpuMemory,
   rerunSetupWizard,
-  restartWorker,
+  restartWorker: requestRestart,
   setGpuLimitPercent,
   telemetryGibLabel,
   unifiedGb,
   visibleWorkers,
 }) {
+  const [restarts, setRestarts] = useState(0);
+  async function restartWorker() {
+    await requestRestart();
+    setRestarts((count) => count + 1);
+  }
   return (
 <div className="settings-tab-body">
             <div className="settings-group-title">This machine</div>
@@ -121,7 +126,7 @@ export function DeviceTab({
             ) : null}
 
             {isDesktop && gpu?.platform === "windows" ? (
-              <Dlss5Setup restartWorker={restartWorker} visibleWorkers={visibleWorkers} />
+              <Dlss5Setup restarts={restarts} restartWorker={restartWorker} visibleWorkers={visibleWorkers} />
             ) : null}
 
             <div className="work-panel-divider" />

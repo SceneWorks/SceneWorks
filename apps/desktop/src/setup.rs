@@ -1770,6 +1770,8 @@ pub fn restart_gpu_worker(app: &AppHandle) {
         app.state::<Managed>()
             .expected_worker_restart
             .store(true, Ordering::SeqCst);
+        // Before the kill: the respawn records the new worker's folder.
+        crate::dlss5::worker_stopping();
         // macOS runs a single MLX worker process — CommandChild::kill() (TerminateProcess
         // on Windows / a plain kill here) reaps it fully. Off-Mac runs the candle `auto`
         // supervisor, which spawns one child per GPU plus a CPU child, each inheriting

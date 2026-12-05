@@ -34,9 +34,11 @@ describe("DLSS 5 setup", () => {
     delete window.__TAURI__;
   });
 
-  const render = (visibleWorkers) =>
+  const render = (visibleWorkers, restarts = 0) =>
     act(async () =>
-      root.render(<Dlss5Setup restartWorker={restartWorker} visibleWorkers={visibleWorkers} />),
+      root.render(
+        <Dlss5Setup restarts={restarts} restartWorker={restartWorker} visibleWorkers={visibleWorkers} />,
+      ),
     );
   const button = (label) =>
     [...container.querySelectorAll("button")].find((item) => item.textContent.trim() === label);
@@ -75,10 +77,25 @@ describe("DLSS 5 setup", () => {
     expect(container.querySelector('[role="alert"]').textContent).toBe("The settings file is corrupt.");
   });
 
+  it("asks for a restart after one working folder is swapped for another", async () => {
+    answers.get_dlss5_status = READY;
+    await render([worker("image_dlss5")]);
+    expect(button("Restart worker")).toBeUndefined();
+    answers.choose_dlss5_folder = { ...READY, folder: "D:/tools/other", workerOutdated: true };
+    await press("Choose…");
+    expect(container.textContent).toContain("D:/tools/other");
+    expect(button("Restart worker")).toBeTruthy();
+    // The new worker can register before the old one is seen to leave.
+    answers.get_dlss5_status = { ...READY, folder: "D:/tools/other" };
+    await render([worker("image_dlss5")], 1);
+    expect(button("Restart worker")).toBeUndefined();
+  });
+
   it("asks for a restart after the folder is cleared, until the worker stops offering it", async () => {
     answers.get_dlss5_status = READY;
     await render([worker("image_dlss5")]);
-    answers.clear_dlss5_folder = UNSET;
+    answers.clear_dlss5_folder = { ...UNSET, workerOutdated: true };
+    answers.get_dlss5_status = UNSET;
     await press("Clear");
     expect(container.textContent).toContain("Not set");
     expect(button("Restart worker")).toBeTruthy();
