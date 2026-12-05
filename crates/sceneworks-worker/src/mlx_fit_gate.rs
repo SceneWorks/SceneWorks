@@ -446,6 +446,10 @@ pub(crate) struct MlxAdmissibleRungCandidate {
     pub selection: MemorySelection,
     pub memory: GenerationMemory,
     pub predicted_peak_bytes: u64,
+    /// Exact allowance-charged demand (`raw + policy allowance`) graded by the shared selector for
+    /// this candidate, carried into `AdmissionPipeline` so Plan/Run admission preserves the
+    /// selector's uncertainty headroom.
+    pub admitted_peak_bytes: u64,
     pub optimization_authority: MemoryOptimizationAuthority,
     pub calibration_abi: u32,
     pub calibration_fingerprint: String,
@@ -459,6 +463,10 @@ pub(crate) struct MlxAdmissibleRungCandidate {
 pub(crate) struct MlxRequestEvaluation {
     pub memory: GenerationMemory,
     pub context: MemoryRunContext,
+    /// Exact allowance-charged demand (`raw + policy allowance`) graded by the shared selector for
+    /// the primary selected candidate, carried into `AdmissionPipeline` so Plan/Run admission
+    /// preserves the selector's uncertainty headroom.
+    pub admitted_peak_bytes: u64,
     /// Typed semantic-decode admissions and refusals considered for this exact request. Kept
     /// separate from memory evidence so no quality receipt can be mistaken for a measurement.
     pub decode_quality_decisions: Vec<DecodeQualityRequestDecision>,

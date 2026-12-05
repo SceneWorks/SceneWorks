@@ -109,6 +109,10 @@ pub(crate) struct CandleMemoryEvaluation {
     /// under `ReserveCharge::ExceptPadCarrying` (manifest-padded Resident or `EstimateFloor`),
     /// so the shared `AdmissionPipeline` must not subtract `reserve_gb` a second time (`ADM-7`).
     pub peak_includes_reserve: bool,
+    /// Exact allowance-charged demand (`raw + policy allowance`) graded by the shared selector for
+    /// the primary selected candidate, carried into `AdmissionPipeline` so Plan/Run admission
+    /// preserves the selector's uncertainty headroom without a parallel formula.
+    pub admitted_peak_bytes: u64,
     /// Additional structurally admissible `FeatureClass::Equivalent` rungs priced by the Candle
     /// ladder for this exact request (excluding the primary `context.selection`).
     pub equivalent_candidates: Vec<crate::admission::image::CandleEquivalentCandidate>,

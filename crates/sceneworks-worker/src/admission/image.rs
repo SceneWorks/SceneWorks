@@ -339,6 +339,7 @@ pub fn admit_image_run(
 
 /// Execution payload returned by the MLX Run-phase admission bridge so generation consumes
 /// precisely the admitted plan.
+#[derive(Debug)]
 #[cfg_attr(not(target_os = "macos"), allow(dead_code))]
 pub(crate) struct AdmittedMlxImageRun {
     pub(crate) evaluation: crate::mlx_fit_gate::MlxRequestEvaluation,
@@ -348,9 +349,12 @@ pub(crate) struct AdmittedMlxImageRun {
 /// Build the MLX [`ImagePlanAdmissionInput`] and [`SnapshotBackendBudget`] from an
 /// [`MlxRequestEvaluation`].
 ///
-/// `mlx_fit_gate` has already applied `ladder_margin_policy` and resolved foreign reserve into
+/// `mlx_fit_gate` has already applied `ladder_margin_policy` (via
+/// `memory_strategy::candidate_admitted_peak_bytes`, stored on `evaluation.admitted_peak_bytes`
+/// and each equivalent candidate's `admitted_peak_bytes`) and resolved foreign reserve into
 /// `evaluation.context.budget`, so `MarginPolicy::ZERO` is used here to avoid double-charging the
-/// estimate margin or reserve (`ADM-7`).
+/// estimate margin or reserve (`ADM-7`) while preserving the shared selector's exact allowance on
+/// every primary and fallback rung.
 #[cfg_attr(not(target_os = "macos"), allow(dead_code))]
 fn mlx_admission_input_and_budget(
     engine_id: &str,
@@ -376,13 +380,19 @@ fn mlx_admission_input_and_budget(
                 && cand.selection.parameters == ctx.selection.parameters)
         })
         .map(|cand| {
-            // Preserve any stricter per-candidate foreign reserve on the Evidence path so an
-            // alternative rung never under-charges its captured reserve relative to the primary
-            // snapshot's `reserved_headroom_bytes`.
+            // Preserve the shared selector's allowance-charged demand (`admitted_peak_bytes`) and
+            // any stricter per-candidate foreign reserve on the Evidence path so an alternative
+            // rung never under-charges its uncertainty headroom or captured reserve relative to
+            // the primary snapshot's `reserved_headroom_bytes`.
             let extra_reserve = cand
                 .reserved_headroom_bytes
                 .saturating_sub(ctx.budget.reserved_headroom_bytes);
-            let normalized_peak_bytes = cand.predicted_peak_bytes.saturating_add(extra_reserve);
+            let admitted_bytes = if cand.admitted_peak_bytes > 0 {
+                cand.admitted_peak_bytes
+            } else {
+                cand.predicted_peak_bytes
+            };
+            let normalized_peak_bytes = admitted_bytes.saturating_add(extra_reserve);
             CandidateFeature::equivalent(
                 None,
                 cand.selection.strategy,
@@ -399,6 +409,11 @@ fn mlx_admission_input_and_budget(
             )
         })
         .collect();
+    let primary_admitted_bytes = if evaluation.admitted_peak_bytes > 0 {
+        evaluation.admitted_peak_bytes
+    } else {
+        ctx.predicted_peak_bytes
+    };
     let input = ImagePlanAdmissionInput {
         route_id: engine_id.to_owned(),
         backend: "mlx".to_owned(),
@@ -406,7 +421,7 @@ fn mlx_admission_input_and_budget(
         domain: BudgetDomain::UnifiedMemory,
         strategy: ctx.selection.strategy,
         parameters: ctx.selection.parameters,
-        predicted_peak_bytes: Some(ctx.predicted_peak_bytes),
+        predicted_peak_bytes: Some(primary_admitted_bytes),
         evidence_basis: evidence_basis_from_authority(ctx.optimization_authority),
         evidence_coverage: EvidenceCoverage::WHOLE_REQUEST_COPIED_TO_PHASES,
         is_new_recipe: false,
@@ -455,6 +470,7 @@ fn sync_mlx_evaluation_from_admitted_plan(
         evaluation.context.calibration_abi = cand.calibration_abi;
         evaluation.context.calibration_fingerprint = cand.calibration_fingerprint;
         evaluation.context.predicted_peak_bytes = cand.predicted_peak_bytes;
+        evaluation.admitted_peak_bytes = cand.admitted_peak_bytes;
         evaluation.context.evidence_revision = cand.evidence_revision;
         evaluation.context.budget.reserved_headroom_bytes = cand.reserved_headroom_bytes;
         evaluation.process_limit_bytes = cand.process_limit_bytes;
@@ -465,6 +481,7 @@ fn sync_mlx_evaluation_from_admitted_plan(
         evaluation.context.selection.strategy = admitted_plan.strategy;
         evaluation.context.selection.parameters = admitted_plan.parameters;
         evaluation.context.predicted_peak_bytes = admitted_plan.priced_peak_bytes;
+        evaluation.admitted_peak_bytes = admitted_plan.priced_peak_bytes;
         evaluation.prefix_kv_cache = None;
     }
 }
@@ -522,6 +539,9 @@ pub(crate) struct CandleEquivalentCandidate {
     pub(crate) generation_memory: Option<GenerationMemory>,
     pub(crate) context: Option<MemoryRunContext>,
     pub(crate) predicted_peak_gb: f64,
+    /// Exact allowance-charged demand (`raw + policy allowance`) graded by the shared selector for
+    /// this candidate (or raw floor bytes for legacy manifest rows that have no selector margin).
+    pub(crate) admitted_peak_bytes: u64,
     pub(crate) evidence_basis: EvidenceBasis,
     pub(crate) peak_includes_reserve: bool,
     pub(crate) use_sequential: bool,
@@ -540,6 +560,7 @@ pub(crate) struct AdmittedCandleImageExecution {
     pub(crate) context: Option<MemoryRunContext>,
     pub(crate) use_sequential: bool,
     pub(crate) predicted_peak_gb: Option<f64>,
+    pub(crate) admitted_peak_bytes: Option<u64>,
     pub(crate) peak_includes_reserve: bool,
 }
 
@@ -617,6 +638,10 @@ pub(crate) struct CandleImageAdmissionParams<'a> {
     pub(crate) context: Option<&'a MemoryRunContext>,
     /// Priced peak GiB (either from `adapted_peak_gb` or legacy `needed`/`incurred_peak`).
     pub(crate) predicted_peak_gb: Option<f64>,
+    /// Exact allowance-charged demand (`raw + policy allowance`) graded by the shared selector for
+    /// the primary candidate, when priced through `candle_memory_strategy` or `KreaTurboFit`.
+    /// When `None`, `context.predicted_peak_bytes` or `predicted_peak_gb` is used directly.
+    pub(crate) admitted_peak_bytes: Option<u64>,
     /// True when `predicted_peak_gb` already includes the structural pad (`HEADROOM_GB`) and was
     /// graded against the unreserved pool (`ReserveCharge::ExceptPadCarrying`), so reserve must not
     /// be subtracted a second time (`ADM-7`).
@@ -692,8 +717,19 @@ fn candle_admission_input_and_budget(
     let (predicted_peak_bytes, evidence_basis, evidence_coverage) =
         if let Some(ctx) = params.context {
             (
-                Some(ctx.predicted_peak_bytes),
+                Some(
+                    params
+                        .admitted_peak_bytes
+                        .filter(|v| *v > 0)
+                        .unwrap_or(ctx.predicted_peak_bytes),
+                ),
                 evidence_basis_from_authority(ctx.optimization_authority),
+                EvidenceCoverage::WHOLE_REQUEST_COPIED_TO_PHASES,
+            )
+        } else if let Some(admitted_bytes) = params.admitted_peak_bytes.filter(|v| *v > 0) {
+            (
+                Some(admitted_bytes),
+                EvidenceBasis::Floor,
                 EvidenceCoverage::WHOLE_REQUEST_COPIED_TO_PHASES,
             )
         } else if let Some(peak_gb) = params
@@ -748,18 +784,24 @@ fn candle_admission_input_and_budget(
         .iter()
         .filter(|cand| !(cand.strategy == strategy && cand.parameters == parameters))
         .map(|cand| {
-            let raw_bytes = cand
-                .context
-                .as_ref()
-                .map(|ctx| ctx.predicted_peak_bytes)
-                .unwrap_or_else(|| gb_to_bytes(cand.predicted_peak_gb));
+            // Preserve the shared selector's allowance-charged demand (`admitted_peak_bytes`) so
+            // estimate-backed fallback rungs never lose their uncertainty headroom on Plan/Run
+            // reselection.
+            let demand_bytes = if cand.admitted_peak_bytes > 0 {
+                cand.admitted_peak_bytes
+            } else {
+                cand.context
+                    .as_ref()
+                    .map(|ctx| ctx.predicted_peak_bytes)
+                    .unwrap_or_else(|| gb_to_bytes(cand.predicted_peak_gb))
+            };
             // Align mixed pad-carrying vs reserve-free candidates to the snapshot's single
             // `reserve_bytes` domain so every candidate obeys `ReserveCharge::ExceptPadCarrying`.
             let normalized_peak_bytes =
                 match (params.peak_includes_reserve, cand.peak_includes_reserve) {
-                    (true, false) => raw_bytes.saturating_add(full_reserve_bytes),
-                    (false, true) => raw_bytes.saturating_sub(full_reserve_bytes),
-                    _ => raw_bytes,
+                    (true, false) => demand_bytes.saturating_add(full_reserve_bytes),
+                    (false, true) => demand_bytes.saturating_sub(full_reserve_bytes),
+                    _ => demand_bytes,
                 };
             CandidateFeature::equivalent(
                 None,
@@ -826,6 +868,7 @@ fn sync_candle_execution_from_admitted_plan(
             context,
             use_sequential: params.use_sequential,
             predicted_peak_gb: params.predicted_peak_gb,
+            admitted_peak_bytes: params.admitted_peak_bytes,
             peak_includes_reserve: params.peak_includes_reserve,
         };
     }
@@ -854,6 +897,7 @@ fn sync_candle_execution_from_admitted_plan(
             context,
             use_sequential: cand.use_sequential,
             predicted_peak_gb: Some(cand.predicted_peak_gb),
+            admitted_peak_bytes: (cand.admitted_peak_bytes > 0).then_some(cand.admitted_peak_bytes),
             peak_includes_reserve: cand.peak_includes_reserve,
         }
     } else {
@@ -878,12 +922,15 @@ fn sync_candle_execution_from_admitted_plan(
         } else {
             params.predicted_peak_gb
         };
+        let admitted_peak_bytes =
+            (admitted_plan.priced_peak_bytes > 0).then_some(admitted_plan.priced_peak_bytes);
         AdmittedCandleImageExecution {
             admitted_plan,
             generation_memory: derived_memory,
             context,
             use_sequential,
             predicted_peak_gb,
+            admitted_peak_bytes,
             peak_includes_reserve: params.peak_includes_reserve,
         }
     }

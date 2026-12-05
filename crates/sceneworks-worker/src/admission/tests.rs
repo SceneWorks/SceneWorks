@@ -297,6 +297,7 @@ fn exact_replay_pin_preserves_unrecognized_rungs_and_feature_id_and_fails_closed
         generation_memory: None,
         context: Some(&candle_ctx),
         predicted_peak_gb: Some(10.0),
+        admitted_peak_bytes: Some(10 * GIB),
         peak_includes_reserve: true,
         raw_budget: Some(raw),
         credited_budget: Some(raw),
@@ -338,6 +339,7 @@ fn candle_pad_carrying_measured_resident_within_reserve_admits_without_double_ch
         generation_memory: None,
         context: Some(&ctx),
         predicted_peak_gb: Some(14.0),
+        admitted_peak_bytes: Some(14 * GIB),
         peak_includes_reserve: true,
         raw_budget: Some(raw),
         credited_budget: Some(raw),
@@ -365,6 +367,7 @@ fn candle_pad_carrying_measured_resident_within_reserve_admits_without_double_ch
             generation_memory: None,
             context: Some(&ctx),
             predicted_peak_gb: Some(14.0),
+            admitted_peak_bytes: Some(14 * GIB),
             peak_includes_reserve: true,
             raw_budget: Some(raw),
             credited_budget: Some(raw),
@@ -390,6 +393,7 @@ fn candle_pad_carrying_measured_resident_within_reserve_admits_without_double_ch
         generation_memory: Some(GenerationMemory::default()),
         context: Some(&ctx),
         predicted_peak_gb: Some(14.0),
+        admitted_peak_bytes: Some(14 * GIB),
         peak_includes_reserve: false,
         raw_budget: Some(raw),
         credited_budget: Some(raw),
@@ -463,6 +467,7 @@ fn candle_run_reprobes_live_budget_reselects_equivalent_and_syncs_execution_cont
             generation_memory: Some(staged_mem),
             context: Some(staged_ctx),
             predicted_peak_gb: 11.0,
+            admitted_peak_bytes: 11 * GIB,
             evidence_basis: EvidenceBasis::AnchorDerived,
             peak_includes_reserve: true,
             use_sequential: true,
@@ -473,6 +478,7 @@ fn candle_run_reprobes_live_budget_reselects_equivalent_and_syncs_execution_cont
             generation_memory: Some(decode_mem),
             context: Some(decode_ctx),
             predicted_peak_gb: 8.0,
+            admitted_peak_bytes: 8 * GIB,
             evidence_basis: EvidenceBasis::AnchorDerived,
             peak_includes_reserve: false,
             use_sequential: true,
@@ -491,6 +497,7 @@ fn candle_run_reprobes_live_budget_reselects_equivalent_and_syncs_execution_cont
         generation_memory: None,
         context: Some(&resident_ctx),
         predicted_peak_gb: Some(16.0),
+        admitted_peak_bytes: Some(16 * GIB),
         peak_includes_reserve: true,
         raw_budget: Some(plan_raw),
         credited_budget: Some(plan_raw),
@@ -526,6 +533,7 @@ fn candle_run_reprobes_live_budget_reselects_equivalent_and_syncs_execution_cont
             generation_memory: None,
             context: Some(&resident_ctx),
             predicted_peak_gb: Some(16.0),
+            admitted_peak_bytes: Some(16 * GIB),
             peak_includes_reserve: true,
             raw_budget: steady_budget.raw_budget,
             credited_budget: steady_budget.credited_budget,
@@ -569,6 +577,7 @@ fn candle_run_reprobes_live_budget_reselects_equivalent_and_syncs_execution_cont
             generation_memory: None,
             context: Some(&resident_ctx),
             predicted_peak_gb: Some(16.0),
+            admitted_peak_bytes: Some(16 * GIB),
             peak_includes_reserve: true,
             raw_budget: tightened_budget.raw_budget,
             credited_budget: tightened_budget.credited_budget,
@@ -615,6 +624,7 @@ fn candle_run_reprobes_live_budget_reselects_equivalent_and_syncs_execution_cont
             generation_memory: None,
             context: Some(&resident_ctx),
             predicted_peak_gb: Some(16.0),
+            admitted_peak_bytes: Some(16 * GIB),
             peak_includes_reserve: true,
             raw_budget: decode_budget.raw_budget,
             credited_budget: decode_budget.credited_budget,
@@ -650,6 +660,7 @@ fn candle_run_reprobes_live_budget_reselects_equivalent_and_syncs_execution_cont
         generation_memory: None,
         context: Some(&resident_ctx),
         predicted_peak_gb: Some(16.0),
+        admitted_peak_bytes: Some(16 * GIB),
         peak_includes_reserve: true,
         raw_budget: Some(plan_raw),
         credited_budget: Some(plan_raw),
@@ -679,6 +690,7 @@ fn candle_run_reprobes_live_budget_reselects_equivalent_and_syncs_execution_cont
             generation_memory: None,
             context: Some(&resident_ctx),
             predicted_peak_gb: Some(16.0),
+            admitted_peak_bytes: Some(16 * GIB),
             peak_includes_reserve: true,
             raw_budget: tightened_budget.raw_budget,
             credited_budget: tightened_budget.credited_budget,
@@ -793,6 +805,7 @@ fn mlx_real_evaluation_seam_reselects_equivalent_at_run_syncs_execution_and_hono
     let make_eval = |cache_state: MemoryCacheState, committed_bytes: u64| {
         crate::mlx_fit_gate::MlxRequestEvaluation {
             memory: resident_mem,
+            admitted_peak_bytes: 14 * GIB,
             prefix_kv_cache: None,
             process_limit_bytes: Some(28 * GIB),
             decode_quality_decisions: Vec::new(),
@@ -805,6 +818,7 @@ fn mlx_real_evaluation_seam_reselects_equivalent_at_run_syncs_execution_and_hono
                     },
                     memory: staged_mem,
                     predicted_peak_bytes: 9 * GIB,
+                    admitted_peak_bytes: 9 * GIB,
                     optimization_authority: MemoryOptimizationAuthority::Estimated,
                     calibration_abi: gen_core::MEMORY_CALIBRATION_ABI,
                     calibration_fingerprint: "sw-7052-fixture".to_owned(),
@@ -820,6 +834,7 @@ fn mlx_real_evaluation_seam_reselects_equivalent_at_run_syncs_execution_and_hono
                     },
                     memory: decode_mem,
                     predicted_peak_bytes: 7 * GIB,
+                    admitted_peak_bytes: 7 * GIB,
                     optimization_authority: MemoryOptimizationAuthority::Calibrated,
                     calibration_abi: gen_core::MEMORY_CALIBRATION_ABI,
                     calibration_fingerprint: "sw-7052-fixture".to_owned(),
@@ -931,6 +946,571 @@ fn mlx_real_evaluation_seam_reselects_equivalent_at_run_syncs_execution_and_hono
     let err = admit_mlx_image_plan("flux1_dev", "q4", &plan_eval, Some(&unsupported_pin))
         .expect_err("unsupported exact replay pin must refuse");
     assert_replay_unavailable_rung(err);
+}
+
+fn sample_estimate_evidence(
+    backend: gen_core::MemoryBackend,
+    strategy: MemoryStrategy,
+    parameters: MemoryStrategyParameters,
+    predicted_peak_bytes: u64,
+) -> gen_core::MemoryEvidence {
+    gen_core::MemoryEvidence {
+        key: gen_core::MemoryEvidenceKey {
+            model_family: "flux1_dev".to_owned(),
+            resolved_route: "flux1_dev".to_owned(),
+            backend,
+            tier: sample_tier(),
+            load_shape: LoadShape::DeferredMaterialization,
+            mode: MemoryMode::TextToImage,
+            reference_shape: gen_core::MemoryReferenceShape::None,
+            overlay: None,
+            geometry: MemoryGeometry {
+                width: 1024,
+                height: 1024,
+                batch: 1,
+                frames: 1,
+                reference_count: 0,
+            },
+            frames_per_second: None,
+            strategy,
+            engaged_composition: Vec::new(),
+            parameters,
+        },
+        conformance: gen_core::MemoryConformanceState::Verified,
+        dimensions: gen_core::MemoryEvidenceDimensions::VERIFIED,
+        calibration_abi: gen_core::MEMORY_CALIBRATION_ABI,
+        calibration_fingerprint: "sw-7056-allowance-fixture".to_owned(),
+        sceneworks_revision: "sw-7056-test".to_owned(),
+        inference_revision: "sw-7056-test".to_owned(),
+        harness_version: "sw-7056-test".to_owned(),
+        predicted_peak_bytes,
+        observed_peak_bytes: None,
+        parity: gen_core::MemoryParityContract::Exact,
+        parity_result: gen_core::MemoryParityResult::Passed,
+    }
+}
+
+#[test]
+fn candle_run_tightening_preserves_selector_allowance_for_estimate_backed_rungs() {
+    // Regression test for PR #3608 Codex P2: when Run admission reselects an estimate-backed
+    // Candle rung, it must price the shared selector's allowance-adjusted `admitted_peak_bytes`
+    // (NOT the raw `predicted_peak_bytes` under `MarginPolicy::ZERO`).
+    let staged_raw = 10 * GIB;
+    let decode_raw = 8 * GIB;
+    let decode_params = MemoryStrategyParameters {
+        stage_residency: Some(true),
+        decode_tile_edge: Some(512),
+        decode_overlap: Some(64),
+        ..Default::default()
+    };
+    let staged_evidence = sample_estimate_evidence(
+        gen_core::MemoryBackend::Candle,
+        MemoryStrategy::StagedResidency,
+        MemoryStrategyParameters::default(),
+        staged_raw,
+    );
+    let decode_evidence = sample_estimate_evidence(
+        gen_core::MemoryBackend::Candle,
+        MemoryStrategy::BoundedDecode,
+        decode_params,
+        decode_raw,
+    );
+    let staged_admitted = crate::memory_strategy::candidate_admitted_peak_bytes(
+        gen_core::MemoryBackend::Candle,
+        &crate::memory_strategy::Candidate {
+            selection: MemorySelection {
+                strategy: MemoryStrategy::StagedResidency,
+                parameters: MemoryStrategyParameters::default(),
+                tier: sample_tier(),
+            },
+            evidence: &staged_evidence,
+            basis: crate::memory_strategy::CandidateBasis::EstimateAnchorDerived {
+                lane: crate::memory_strategy::AnchorDerivationLane::Image,
+            },
+            unmodeled_activation_bytes: None,
+        },
+        0,
+        0,
+    );
+    let decode_admitted = crate::memory_strategy::candidate_admitted_peak_bytes(
+        gen_core::MemoryBackend::Candle,
+        &crate::memory_strategy::Candidate {
+            selection: MemorySelection {
+                strategy: MemoryStrategy::BoundedDecode,
+                parameters: decode_params,
+                tier: sample_tier(),
+            },
+            evidence: &decode_evidence,
+            basis: crate::memory_strategy::CandidateBasis::EstimateAnchorDerived {
+                lane: crate::memory_strategy::AnchorDerivationLane::Image,
+            },
+            unmodeled_activation_bytes: None,
+        },
+        0,
+        0,
+    );
+    // Anchor-derived Candle candidates carry the 2% recapture allowance (10 GiB -> 10.2 GiB).
+    assert!(
+        staged_admitted > staged_raw,
+        "expected Candle anchor-derived allowance above raw peak: raw={staged_raw}, admitted={staged_admitted}"
+    );
+    assert!(
+        decode_admitted > decode_raw,
+        "expected Candle BoundedDecode allowance above raw peak: raw={decode_raw}, admitted={decode_admitted}"
+    );
+
+    let staged_mem = GenerationMemory {
+        stage_residency: true,
+        ..Default::default()
+    };
+    let decode_mem = GenerationMemory {
+        stage_residency: true,
+        tile_vae_decode: true,
+        decode_tile_edge: Some(512),
+        decode_overlap: Some(64),
+        ..Default::default()
+    };
+    let resident_ctx = sample_run_context(
+        MemoryStrategy::Resident,
+        MemoryStrategyParameters::default(),
+        MemoryOptimizationAuthority::Calibrated,
+        24 * GIB,
+        2 * GIB,
+        2 * GIB,
+        16 * GIB,
+        MemoryCacheState::Cold,
+    );
+    let staged_ctx = sample_run_context(
+        MemoryStrategy::StagedResidency,
+        MemoryStrategyParameters::default(),
+        MemoryOptimizationAuthority::Estimated,
+        24 * GIB,
+        2 * GIB,
+        2 * GIB,
+        staged_raw,
+        MemoryCacheState::Cold,
+    );
+    let decode_ctx = sample_run_context(
+        MemoryStrategy::BoundedDecode,
+        decode_params,
+        MemoryOptimizationAuthority::Estimated,
+        24 * GIB,
+        2 * GIB,
+        2 * GIB,
+        decode_raw,
+        MemoryCacheState::Cold,
+    );
+    let staged_candidate = CandleEquivalentCandidate {
+        strategy: MemoryStrategy::StagedResidency,
+        parameters: MemoryStrategyParameters::default(),
+        generation_memory: Some(staged_mem),
+        context: Some(staged_ctx.clone()),
+        predicted_peak_gb: 10.0,
+        admitted_peak_bytes: staged_admitted,
+        evidence_basis: EvidenceBasis::AnchorDerived,
+        peak_includes_reserve: false,
+        use_sequential: true,
+    };
+    let decode_candidate = CandleEquivalentCandidate {
+        strategy: MemoryStrategy::BoundedDecode,
+        parameters: decode_params,
+        generation_memory: Some(decode_mem),
+        context: Some(decode_ctx),
+        predicted_peak_gb: 8.0,
+        admitted_peak_bytes: decode_admitted,
+        evidence_basis: EvidenceBasis::AnchorDerived,
+        peak_includes_reserve: false,
+        use_sequential: true,
+    };
+    let equivalents = vec![staged_candidate.clone(), decode_candidate];
+
+    // Plan admits Resident on a spacious 22 GiB free / 24 GiB total GPU.
+    let plan_raw = crate::fit_gate::VramBudget {
+        free_gb: 22.0,
+        total_gb: 24.0,
+    };
+    let plan_exec = admit_candle_image_plan(&CandleImageAdmissionParams {
+        engine_id: "flux1_dev",
+        tier: "q4",
+        use_sequential: false,
+        generation_memory: None,
+        context: Some(&resident_ctx),
+        predicted_peak_gb: Some(16.0),
+        admitted_peak_bytes: Some(16 * GIB),
+        peak_includes_reserve: true,
+        raw_budget: Some(plan_raw),
+        credited_budget: Some(plan_raw),
+        reclaimable_gb: 0.0,
+        reserve_gb: 2.0,
+        cache_state: MemoryCacheState::Cold,
+        exact_replay: None,
+        equivalent_candidates: &equivalents,
+    })
+    .expect("Plan admits Resident");
+    assert_eq!(plan_exec.admitted_plan.strategy, MemoryStrategy::Resident);
+
+    // Tighten Run available VRAM so reserve-free effective VRAM is strictly between raw (10.0 GiB)
+    // and allowance-adjusted `staged_admitted` (10.2 GiB): 12.1 GiB free - 2.0 GiB reserve = 10.1 GiB.
+    let midpoint_available_bytes = staged_raw + (staged_admitted - staged_raw) / 2;
+    assert!(midpoint_available_bytes > staged_raw && midpoint_available_bytes < staged_admitted);
+    let midpoint_available_gb = midpoint_available_bytes as f64 / crate::fit_gate::BYTES_PER_GIB;
+    let tightened_vram = crate::fit_gate::VramBudget {
+        free_gb: midpoint_available_gb + 2.0,
+        total_gb: 24.0,
+    };
+
+    // Case 1: Run MUST NOT falsely admit StagedResidency (lacks its 2% uncertainty allowance)
+    // and MUST instead reselect BoundedDecode (whose allowance-adjusted peak fits).
+    let reselected = admit_candle_image_run(
+        &plan_exec.admitted_plan,
+        &CandleImageAdmissionParams {
+            engine_id: "flux1_dev",
+            tier: "q4",
+            use_sequential: false,
+            generation_memory: None,
+            context: Some(&resident_ctx),
+            predicted_peak_gb: Some(16.0),
+            admitted_peak_bytes: Some(16 * GIB),
+            peak_includes_reserve: true,
+            raw_budget: Some(tightened_vram),
+            credited_budget: Some(tightened_vram),
+            reclaimable_gb: 0.0,
+            reserve_gb: 2.0,
+            cache_state: MemoryCacheState::Cold,
+            exact_replay: None,
+            equivalent_candidates: &equivalents,
+        },
+    )
+    .expect("Run must skip under-margined StagedResidency and reselect BoundedDecode");
+    assert_eq!(
+        reselected.admitted_plan.strategy,
+        MemoryStrategy::BoundedDecode
+    );
+    assert!(reselected.admitted_plan.reselected_at_run);
+    assert_eq!(reselected.generation_memory, Some(decode_mem));
+    assert_eq!(
+        reselected.context.as_ref().map(|c| c.predicted_peak_bytes),
+        Some(decode_raw)
+    );
+    assert_eq!(reselected.admitted_peak_bytes, Some(decode_admitted));
+
+    // Case 2: With only StagedResidency as fallback at the same 10.1 GiB effective VRAM, Run MUST
+    // refuse cleanly rather than admitting StagedResidency without its uncertainty allowance.
+    let only_staged = [staged_candidate];
+    let refused = admit_candle_image_run(
+        &plan_exec.admitted_plan,
+        &CandleImageAdmissionParams {
+            engine_id: "flux1_dev",
+            tier: "q4",
+            use_sequential: false,
+            generation_memory: None,
+            context: Some(&resident_ctx),
+            predicted_peak_gb: Some(16.0),
+            admitted_peak_bytes: Some(16 * GIB),
+            peak_includes_reserve: true,
+            raw_budget: Some(tightened_vram),
+            credited_budget: Some(tightened_vram),
+            reclaimable_gb: 0.0,
+            reserve_gb: 2.0,
+            cache_state: MemoryCacheState::Cold,
+            exact_replay: None,
+            equivalent_candidates: &only_staged,
+        },
+    )
+    .expect_err(
+        "Run must refuse when only StagedResidency exists and available < admitted_peak_bytes",
+    );
+    assert!(
+        refused.to_string().contains("refused at run admission"),
+        "expected run admission refusal, got: {refused}"
+    );
+
+    // Case 3: When the primary Plan-admitted rung itself is estimate-backed (StagedResidency at
+    // 10 GiB raw / 10.2 GiB admitted), tightening Run into the (10.0, 10.2) GiB band must NOT
+    // retain StagedResidency and must reselect BoundedDecode.
+    let primary_plan = admit_candle_image_plan(&CandleImageAdmissionParams {
+        engine_id: "flux1_dev",
+        tier: "q4",
+        use_sequential: true,
+        generation_memory: Some(staged_mem),
+        context: Some(&staged_ctx),
+        predicted_peak_gb: Some(10.0),
+        admitted_peak_bytes: Some(staged_admitted),
+        peak_includes_reserve: false,
+        raw_budget: Some(plan_raw),
+        credited_budget: Some(plan_raw),
+        reclaimable_gb: 0.0,
+        reserve_gb: 2.0,
+        cache_state: MemoryCacheState::Cold,
+        exact_replay: None,
+        equivalent_candidates: &equivalents,
+    })
+    .expect("Plan admits estimate-backed StagedResidency on spacious GPU");
+    assert_eq!(
+        primary_plan.admitted_plan.strategy,
+        MemoryStrategy::StagedResidency
+    );
+    let primary_tightened = admit_candle_image_run(
+        &primary_plan.admitted_plan,
+        &CandleImageAdmissionParams {
+            engine_id: "flux1_dev",
+            tier: "q4",
+            use_sequential: true,
+            generation_memory: Some(staged_mem),
+            context: Some(&staged_ctx),
+            predicted_peak_gb: Some(10.0),
+            admitted_peak_bytes: Some(staged_admitted),
+            peak_includes_reserve: false,
+            raw_budget: Some(tightened_vram),
+            credited_budget: Some(tightened_vram),
+            reclaimable_gb: 0.0,
+            reserve_gb: 2.0,
+            cache_state: MemoryCacheState::Cold,
+            exact_replay: None,
+            equivalent_candidates: &equivalents,
+        },
+    )
+    .expect("Run must reselect BoundedDecode when primary StagedResidency loses its allowance");
+    assert_eq!(
+        primary_tightened.admitted_plan.strategy,
+        MemoryStrategy::BoundedDecode
+    );
+    assert!(primary_tightened.admitted_plan.reselected_at_run);
+}
+
+#[test]
+fn mlx_run_tightening_preserves_selector_allowance_for_estimate_backed_rungs() {
+    // Regression test for PR #3608 Codex P2: when MLX Run admission reselects an estimate-backed
+    // rung, it must preserve the shared selector's allowance-adjusted `admitted_peak_bytes`
+    // rather than repricing raw `predicted_peak_bytes` with `MarginPolicy::ZERO`.
+    let staged_raw = 10 * GIB;
+    let decode_raw = 8 * GIB;
+    let decode_params = MemoryStrategyParameters {
+        stage_residency: Some(true),
+        decode_tile_edge: Some(512),
+        decode_overlap: Some(64),
+        ..Default::default()
+    };
+    let staged_evidence = sample_estimate_evidence(
+        gen_core::MemoryBackend::Mlx,
+        MemoryStrategy::StagedResidency,
+        MemoryStrategyParameters::default(),
+        staged_raw,
+    );
+    let decode_evidence = sample_estimate_evidence(
+        gen_core::MemoryBackend::Mlx,
+        MemoryStrategy::BoundedDecode,
+        decode_params,
+        decode_raw,
+    );
+    // EstimateFloor with a declared 4 GiB unmodeled activation slice (matching mlx_fit_gate's
+    // synthesized floor allowance via `candidate_admitted_peak_bytes`).
+    let staged_admitted = crate::memory_strategy::candidate_admitted_peak_bytes(
+        gen_core::MemoryBackend::Mlx,
+        &crate::memory_strategy::Candidate {
+            selection: MemorySelection {
+                strategy: MemoryStrategy::StagedResidency,
+                parameters: MemoryStrategyParameters::default(),
+                tier: sample_tier(),
+            },
+            evidence: &staged_evidence,
+            basis: crate::memory_strategy::CandidateBasis::EstimateFloor,
+            unmodeled_activation_bytes: Some(4 * GIB),
+        },
+        0,
+        0,
+    );
+    let decode_admitted = crate::memory_strategy::candidate_admitted_peak_bytes(
+        gen_core::MemoryBackend::Mlx,
+        &crate::memory_strategy::Candidate {
+            selection: MemorySelection {
+                strategy: MemoryStrategy::BoundedDecode,
+                parameters: decode_params,
+                tier: sample_tier(),
+            },
+            evidence: &decode_evidence,
+            basis: crate::memory_strategy::CandidateBasis::EstimateFloor,
+            unmodeled_activation_bytes: Some(2 * GIB),
+        },
+        0,
+        0,
+    );
+    assert!(
+        staged_admitted > staged_raw,
+        "expected MLX floor allowance above raw peak: raw={staged_raw}, admitted={staged_admitted}"
+    );
+    assert!(
+        decode_admitted > decode_raw,
+        "expected MLX BoundedDecode allowance above raw peak: raw={decode_raw}, admitted={decode_admitted}"
+    );
+
+    let resident_mem = GenerationMemory::default();
+    let staged_mem = GenerationMemory {
+        stage_residency: true,
+        ..Default::default()
+    };
+    let decode_mem = GenerationMemory {
+        stage_residency: true,
+        tile_vae_decode: true,
+        decode_tile_edge: Some(512),
+        decode_overlap: Some(64),
+        ..Default::default()
+    };
+    let staged_cand = crate::mlx_fit_gate::MlxAdmissibleRungCandidate {
+        selection: MemorySelection {
+            strategy: MemoryStrategy::StagedResidency,
+            parameters: MemoryStrategyParameters::default(),
+            tier: sample_tier(),
+        },
+        memory: staged_mem,
+        predicted_peak_bytes: staged_raw,
+        admitted_peak_bytes: staged_admitted,
+        optimization_authority: MemoryOptimizationAuthority::Estimated,
+        calibration_abi: gen_core::MEMORY_CALIBRATION_ABI,
+        calibration_fingerprint: "sw-7056-fixture".to_owned(),
+        evidence_revision: "sw-7056-staged".to_owned(),
+        process_limit_bytes: Some(28 * GIB),
+        reserved_headroom_bytes: 4 * GIB,
+    };
+    let decode_cand = crate::mlx_fit_gate::MlxAdmissibleRungCandidate {
+        selection: MemorySelection {
+            strategy: MemoryStrategy::BoundedDecode,
+            parameters: decode_params,
+            tier: sample_tier(),
+        },
+        memory: decode_mem,
+        predicted_peak_bytes: decode_raw,
+        admitted_peak_bytes: decode_admitted,
+        optimization_authority: MemoryOptimizationAuthority::Estimated,
+        calibration_abi: gen_core::MEMORY_CALIBRATION_ABI,
+        calibration_fingerprint: "sw-7056-fixture".to_owned(),
+        evidence_revision: "sw-7056-decode".to_owned(),
+        process_limit_bytes: Some(28 * GIB),
+        reserved_headroom_bytes: 4 * GIB,
+    };
+
+    let total_bytes = 32 * GIB;
+    let reserve_bytes = 4 * GIB;
+    let make_resident_eval =
+        |committed_bytes: u64,
+         equivalents: Vec<crate::mlx_fit_gate::MlxAdmissibleRungCandidate>| {
+            crate::mlx_fit_gate::MlxRequestEvaluation {
+                memory: resident_mem,
+                admitted_peak_bytes: 14 * GIB,
+                prefix_kv_cache: None,
+                process_limit_bytes: Some(28 * GIB),
+                decode_quality_decisions: Vec::new(),
+                equivalent_candidates: equivalents,
+                context: sample_run_context(
+                    MemoryStrategy::Resident,
+                    MemoryStrategyParameters::default(),
+                    MemoryOptimizationAuthority::Calibrated,
+                    total_bytes,
+                    committed_bytes,
+                    reserve_bytes,
+                    14 * GIB,
+                    MemoryCacheState::Warm,
+                ),
+            }
+        };
+
+    // Plan admits Resident (14 GiB <= 28 GiB effective).
+    let plan_eval = make_resident_eval(0, vec![staged_cand.clone(), decode_cand.clone()]);
+    let plan_admitted = admit_mlx_image_plan("flux1_dev", "q4", &plan_eval, None)
+        .expect("MLX Plan admits Resident");
+    assert_eq!(plan_admitted.strategy, MemoryStrategy::Resident);
+
+    // Tighten Run effective unified memory strictly between `staged_raw` and `staged_admitted`.
+    let midpoint_effective = staged_raw + (staged_admitted - staged_raw) / 2;
+    assert!(midpoint_effective > staged_raw && midpoint_effective < staged_admitted);
+    let tightened_committed = total_bytes - reserve_bytes - midpoint_effective;
+
+    // Case 1: Run MUST skip StagedResidency (lacking its allowance) and reselect BoundedDecode.
+    let reselected = admit_mlx_image_run(
+        &plan_admitted,
+        "flux1_dev",
+        "q4",
+        make_resident_eval(
+            tightened_committed,
+            vec![staged_cand.clone(), decode_cand.clone()],
+        ),
+        MemoryCacheState::Warm,
+        None,
+    )
+    .expect("MLX Run must skip under-margined StagedResidency and reselect BoundedDecode");
+    assert_eq!(
+        reselected.admitted_plan.strategy,
+        MemoryStrategy::BoundedDecode
+    );
+    assert!(reselected.admitted_plan.reselected_at_run);
+    assert_eq!(reselected.evaluation.memory, decode_mem);
+    assert_eq!(
+        reselected.evaluation.context.predicted_peak_bytes,
+        decode_raw
+    );
+    assert_eq!(reselected.evaluation.admitted_peak_bytes, decode_admitted);
+
+    // Case 2: With only StagedResidency available at `midpoint_effective`, Run MUST refuse cleanly.
+    let refused = admit_mlx_image_run(
+        &plan_admitted,
+        "flux1_dev",
+        "q4",
+        make_resident_eval(tightened_committed, vec![staged_cand]),
+        MemoryCacheState::Warm,
+        None,
+    )
+    .expect_err(
+        "MLX Run must refuse when only StagedResidency exists and available < admitted_peak_bytes",
+    );
+    assert!(
+        refused.to_string().contains("refused at run admission"),
+        "expected MLX run admission refusal, got: {refused}"
+    );
+
+    // Case 3: When the primary Plan-admitted rung itself is estimate-backed (StagedResidency),
+    // tightening Run into `(staged_raw, staged_admitted)` must NOT retain StagedResidency and
+    // must reselect BoundedDecode.
+    let make_staged_primary = |committed_bytes: u64| crate::mlx_fit_gate::MlxRequestEvaluation {
+        memory: staged_mem,
+        admitted_peak_bytes: staged_admitted,
+        prefix_kv_cache: None,
+        process_limit_bytes: Some(28 * GIB),
+        decode_quality_decisions: Vec::new(),
+        equivalent_candidates: vec![decode_cand.clone()],
+        context: sample_run_context(
+            MemoryStrategy::StagedResidency,
+            MemoryStrategyParameters::default(),
+            MemoryOptimizationAuthority::Estimated,
+            total_bytes,
+            committed_bytes,
+            reserve_bytes,
+            staged_raw,
+            MemoryCacheState::Warm,
+        ),
+    };
+    let primary_plan = admit_mlx_image_plan("flux1_dev", "q4", &make_staged_primary(0), None)
+        .expect("MLX Plan admits estimate-backed StagedResidency on spacious Mac");
+    assert_eq!(primary_plan.strategy, MemoryStrategy::StagedResidency);
+    assert_eq!(primary_plan.priced_peak_bytes, staged_admitted);
+
+    let primary_tightened = admit_mlx_image_run(
+        &primary_plan,
+        "flux1_dev",
+        "q4",
+        make_staged_primary(tightened_committed),
+        MemoryCacheState::Warm,
+        None,
+    )
+    .expect("MLX Run must reselect BoundedDecode when primary StagedResidency loses its allowance");
+    assert_eq!(
+        primary_tightened.admitted_plan.strategy,
+        MemoryStrategy::BoundedDecode
+    );
+    assert!(primary_tightened.admitted_plan.reselected_at_run);
+    assert_eq!(
+        primary_tightened.evaluation.admitted_peak_bytes,
+        decode_admitted
+    );
 }
 
 #[test]

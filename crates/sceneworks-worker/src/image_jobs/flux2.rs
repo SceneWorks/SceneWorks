@@ -1919,9 +1919,11 @@ mod flux2_dev_admission_tests {
     fn declared_evaluation(
         context: gen_core::MemoryRunContext,
     ) -> crate::mlx_fit_gate::MlxRequestEvaluation {
+        let admitted_peak_bytes = context.predicted_peak_bytes;
         crate::mlx_fit_gate::MlxRequestEvaluation {
             memory: gen_core::GenerationMemory::default(),
             context,
+            admitted_peak_bytes,
             decode_quality_decisions: Vec::new(),
             process_limit_bytes: None,
             prefix_kv_cache: None,

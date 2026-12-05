@@ -1598,16 +1598,31 @@ pub(crate) fn select_request_with_budget_using_bundle(
             return Err(crate::admission::refusal_to_worker_error(refusal));
         }
     };
-    let selected_basis = candidates
+    let backend_kind = contract.backend.backend_kind();
+    let selected_candidate = candidates
         .iter()
-        .find(|candidate| candidate.selection == selection)
-        .map(|candidate| candidate.basis)
+        .find(|candidate| {
+            candidate.selection == selection
+                && crate::memory_strategy::candidate_is_eligible(request_scope, contract, candidate)
+        })
+        .or_else(|| {
+            candidates
+                .iter()
+                .find(|candidate| candidate.selection == selection)
+        })
         .ok_or_else(|| {
             WorkerError::InvalidPayload(format!(
                 "{} selected a strategy with no candidate provenance",
                 plan.engine_id
             ))
         })?;
+    let selected_basis = selected_candidate.basis;
+    let selected_admitted_peak_bytes = crate::memory_strategy::candidate_admitted_peak_bytes(
+        backend_kind,
+        selected_candidate,
+        resident_allowance_credit,
+        prefix_kv_cache_extra,
+    );
     let optimization_authority = if !selection.strategy.is_optimized() {
         MemoryOptimizationAuthority::Resident
     } else if selected_basis.is_estimate() {
@@ -1720,7 +1735,7 @@ pub(crate) fn select_request_with_budget_using_bundle(
         if seen_equivalent.contains(&key) {
             continue;
         }
-        if contract.validate_selection(&candidate.selection).is_err() {
+        if !crate::memory_strategy::candidate_is_eligible(request_scope, contract, candidate) {
             continue;
         }
         let cand_authority = if !candidate.selection.strategy.is_optimized() {
@@ -1767,11 +1782,18 @@ pub(crate) fn select_request_with_budget_using_bundle(
                     .unwrap_or_else(|| REQUEST_EVIDENCE_REVISION.to_owned()),
             )
         };
+        let cand_admitted_peak_bytes = crate::memory_strategy::candidate_admitted_peak_bytes(
+            backend_kind,
+            candidate,
+            resident_allowance_credit,
+            0,
+        );
         seen_equivalent.push(key);
         equivalent_candidates.push(MlxAdmissibleRungCandidate {
             selection: candidate.selection,
             memory: memory_for_selection(contract, candidate.selection),
             predicted_peak_bytes: cand_predicted_peak_bytes,
+            admitted_peak_bytes: cand_admitted_peak_bytes,
             optimization_authority: cand_authority,
             calibration_abi,
             calibration_fingerprint: calibration_fingerprint.unwrap_or_default().to_owned(),
@@ -1782,6 +1804,7 @@ pub(crate) fn select_request_with_budget_using_bundle(
     }
     let evaluation = MlxRequestEvaluation {
         memory,
+        admitted_peak_bytes: selected_admitted_peak_bytes,
         prefix_kv_cache,
         process_limit_bytes,
         decode_quality_decisions: synthesized_ladder.decode_quality_decisions,

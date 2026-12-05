@@ -1803,25 +1803,10 @@ async fn generate_candle_registry_stream_using(
     // and `EstimateFloor`). Device-delta candidates (measured endpoints, anchor-derived, Krea
     // curves) charge `shared_reserve_gb` against the budget instead.
     let mut candle_peak_includes_reserve = true;
+    let mut candle_admitted_peak_bytes: Option<u64> = None;
     let mut candle_equivalent_candidates: Vec<crate::admission::image::CandleEquivalentCandidate> =
         Vec::new();
     if let Some(evaluation) = shared_memory {
-        candle_peak_includes_reserve = evaluation.peak_includes_reserve;
-        candle_equivalent_candidates = evaluation
-            .equivalent_candidates
-            .into_iter()
-            .map(|mut candidate| {
-                if sdxl_request_tier_admission
-                    && candidate.strategy == gen_core::MemoryStrategy::Resident
-                {
-                    candidate.generation_memory = Some(gen_core::GenerationMemory::default());
-                } else if let Some(ctx) = candidate.context.take() {
-                    candidate.context = optimized_shared_memory_context(engine_id, ctx);
-                }
-                candidate
-            })
-            .collect();
-        prefix_kv_cache_plan = evaluation.prefix_kv_cache;
         if receipt_priced_route {
             receipt_priced_selection = Some(evaluation.context.selection.strategy);
         } else {
@@ -1852,6 +1837,23 @@ async fn generate_candle_registry_stream_using(
             );
             emit_event("image_memory_strategy_selected", telemetry);
         }
+        candle_peak_includes_reserve = evaluation.peak_includes_reserve;
+        candle_admitted_peak_bytes = Some(evaluation.admitted_peak_bytes);
+        prefix_kv_cache_plan = evaluation.prefix_kv_cache;
+        candle_equivalent_candidates = evaluation
+            .equivalent_candidates
+            .into_iter()
+            .map(|mut candidate| {
+                if sdxl_request_tier_admission
+                    && candidate.strategy == gen_core::MemoryStrategy::Resident
+                {
+                    candidate.generation_memory = Some(gen_core::GenerationMemory::default());
+                } else if let Some(ctx) = candidate.context.take() {
+                    candidate.context = optimized_shared_memory_context(engine_id, ctx);
+                }
+                candidate
+            })
+            .collect();
         memory_strategy_selection = Some(evaluation.context.selection);
         generation_memory = evaluation.memory;
         if sdxl_request_tier_admission
@@ -1956,11 +1958,14 @@ async fn generate_candle_registry_stream_using(
             peak_gb,
             needed_gb,
             selection,
-            ..
+            admitted,
         },
     ) = shared_krea_fit
     {
         candle_peak_includes_reserve = false;
+        candle_admitted_peak_bytes = Some(crate::admission::budget::gib_to_bytes_rounded(
+            admitted.needed_gb,
+        ));
         memory_strategy_selection = Some(selection);
         adapted_peak_gb = Some(peak_gb);
         tracing::info!(
@@ -2050,6 +2055,7 @@ async fn generate_candle_registry_stream_using(
                                 needed_gb,
                                 selection,
                                 memory,
+                                admitted,
                                 // `estimate_scoped` is deliberately not read here (sc-18097):
                                 // the selected rung and its knobs are what this lane acts on,
                                 // and both are already graded. The flag exists for refusal
@@ -2059,6 +2065,9 @@ async fn generate_candle_registry_stream_using(
                             },
                         ) => {
                             candle_peak_includes_reserve = false;
+                            candle_admitted_peak_bytes = Some(
+                                crate::admission::budget::gib_to_bytes_rounded(admitted.needed_gb),
+                            );
                             memory_strategy_selection = Some(selection);
                             generation_memory = Some(memory);
                             // Reclaim accounting records allocations, not the admission threshold.
@@ -2405,6 +2414,7 @@ async fn generate_candle_registry_stream_using(
                 }),
                 context: None,
                 predicted_peak_gb: seq_gb,
+                admitted_peak_bytes: crate::admission::budget::gib_to_bytes_rounded(seq_gb),
                 evidence_basis: sceneworks_core::admission::EvidenceBasis::Floor,
                 peak_includes_reserve: true,
                 use_sequential: true,
@@ -2421,6 +2431,7 @@ async fn generate_candle_registry_stream_using(
                 generation_memory: None,
                 context: None,
                 predicted_peak_gb: res_gb,
+                admitted_peak_bytes: crate::admission::budget::gib_to_bytes_rounded(res_gb),
                 evidence_basis: sceneworks_core::admission::EvidenceBasis::Floor,
                 peak_includes_reserve: true,
                 use_sequential: false,
@@ -2454,6 +2465,7 @@ async fn generate_candle_registry_stream_using(
             generation_memory,
             context: memory_strategy_context.as_ref(),
             predicted_peak_gb: adapted_peak_gb.or(incurred_peak),
+            admitted_peak_bytes: candle_admitted_peak_bytes,
             peak_includes_reserve: candle_peak_includes_reserve,
             raw_budget,
             credited_budget: budget,
@@ -2469,6 +2481,7 @@ async fn generate_candle_registry_stream_using(
     memory_strategy_context = candle_plan_execution.context;
     use_sequential = candle_plan_execution.use_sequential;
     adapted_peak_gb = candle_plan_execution.predicted_peak_gb;
+    candle_admitted_peak_bytes = candle_plan_execution.admitted_peak_bytes;
     candle_peak_includes_reserve = candle_plan_execution.peak_includes_reserve;
     if let Some(peak_gb) = adapted_peak_gb {
         incurred_peak = Some(peak_gb);
@@ -2907,6 +2920,7 @@ async fn generate_candle_registry_stream_using(
                 })
             }) {
                 candle_peak_includes_reserve = matched.peak_includes_reserve;
+                candle_admitted_peak_bytes = Some(matched.admitted_peak_bytes);
             }
             let live_raw_budget =
                 crate::admission::budget::probe_candle_vram_fresh_blocking(&run_gpu_id).ok();
@@ -2940,6 +2954,7 @@ async fn generate_candle_registry_stream_using(
                     generation_memory,
                     context: memory_strategy_context.as_ref(),
                     predicted_peak_gb: adapted_peak_gb.or(incurred_peak),
+                    admitted_peak_bytes: candle_admitted_peak_bytes,
                     peak_includes_reserve: candle_peak_includes_reserve,
                     raw_budget: run_budget.raw_budget,
                     credited_budget: run_budget.credited_budget,

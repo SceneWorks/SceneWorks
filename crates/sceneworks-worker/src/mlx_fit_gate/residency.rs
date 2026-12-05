@@ -88,7 +88,7 @@ pub(crate) fn engine_engages_staged_residency(engine_id: &str) -> bool {
 /// `SCENEWORKS_MLX_MEMORY_CAP_GB=16` to make the gate treat this machine as a 16 GB Mac, so a model
 /// that would OOM there is rejected (and, once Phase 1 lands, run under sequential residency) exactly
 /// as on real small hardware. Unset / non-positive ⇒ use the real `sysctl hw.memsize` total.
-#[cfg_attr(not(test), allow(dead_code))]
+#[cfg_attr(not(all(target_os = "macos", test, native_lane)), allow(dead_code))]
 pub(crate) const MLX_MEMORY_CAP_ENV: &str = crate::admission::budget::MLX_MEMORY_CAP_ENV;
 
 /// Headroom (GiB) added on top of the summed on-disk component weights to cover the MLX Metal
