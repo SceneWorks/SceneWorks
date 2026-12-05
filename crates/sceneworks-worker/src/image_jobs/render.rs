@@ -541,6 +541,7 @@ pub(super) fn build_render_request(
     request.features.nag = surface.controls.nag.clone();
     request.features.low_res_start = surface.controls.low_res_start;
     request.features.chained_denoise_passes = surface.controls.chained_denoise_passes.clone();
+    super::apply_cfg_zero_star_to_features(&mut request.features, surface.controls.cfg_zero_star);
     if let Some(gain) = text_style_gain {
         request.extensions.krea_mut().text_style_gain = Some(gain);
     }

@@ -3496,4 +3496,80 @@ mod tests {
         )
         .expect("allowed exact step count must pass");
     }
+
+    #[test]
+    fn low_res_start_validates_against_first_chained_pass_steps() {
+        let entry = json!({
+            "id": "flux_dev",
+            "type": "image",
+            "family": "flux",
+            "features": {
+                "chained_denoise_passes": true,
+                "low_res_start": true
+            },
+            "defaults": { "steps": 28, "resolution": "1024x1024" },
+            "limits": {
+                "minDimension": 256,
+                "maxDimension": 2048,
+                "requiresDimensionsMultipleOf": 16,
+                "hardMinSteps": 1,
+                "hardMaxSteps": 100
+            }
+        });
+        // Request-level steps=4, but pass 0 overrides steps=16 -> k=8 must be accepted.
+        let longer_first_pass = json!({
+            "projectId": "p",
+            "model": "flux_dev",
+            "mode": "text_to_image",
+            "prompt": "portrait",
+            "width": 1024,
+            "height": 1024,
+            "advanced": {
+                "steps": 4,
+                "lowResStart": { "version": 1, "k": 8, "scale": 0.5 },
+                "chainedDenoisePasses": {
+                    "version": 1,
+                    "passes": [
+                        { "steps": 16, "denoise": 1.0 },
+                        { "steps": 6, "denoise": 0.5, "transition": { "kind": "renoise" } }
+                    ]
+                }
+            }
+        });
+        crate::request_validation::validate(
+            "image",
+            longer_first_pass.as_object().unwrap(),
+            entry.as_object().unwrap(),
+        )
+        .expect(
+            "lowResStart k=8 must validate against pass 0 steps=16 rather than request steps=4",
+        );
+
+        // Request-level steps=28, but pass 0 overrides steps=6 -> k=8 must be refused.
+        let shorter_first_pass = json!({
+            "projectId": "p",
+            "model": "flux_dev",
+            "mode": "text_to_image",
+            "prompt": "portrait",
+            "width": 1024,
+            "height": 1024,
+            "advanced": {
+                "steps": 28,
+                "lowResStart": { "version": 1, "k": 8, "scale": 0.5 },
+                "chainedDenoisePasses": {
+                    "version": 1,
+                    "passes": [
+                        { "steps": 6, "denoise": 1.0 }
+                    ]
+                }
+            }
+        });
+        let err = crate::request_validation::validate(
+            "image",
+            shorter_first_pass.as_object().unwrap(),
+            entry.as_object().unwrap(),
+        )
+        .expect_err("lowResStart k=8 must be refused against pass 0 steps=6");
+        assert_eq!(err.field, "advanced.lowResStart.k");
+    }
 }

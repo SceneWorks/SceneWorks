@@ -140,6 +140,7 @@ struct AudioRequest {
     chained_denoise_passes: sceneworks_core::resolved_options::RouteField<
         sceneworks_core::options::chained_denoise_passes::ChainedDenoisePassesWireConfig,
     >,
+    cfg_zero_star: sceneworks_core::resolved_options::RouteField<bool>,
 }
 
 /// Parse a `script` payload value into a multi-speaker dialogue script (sc-13676). The wire shape is
@@ -309,6 +310,9 @@ impl AudioRequest {
             chained_denoise_passes:
                 sceneworks_core::resolved_options::RouteOptionFacts::from_payload_syntax(payload)
                     .chained_denoise_passes,
+            cfg_zero_star:
+                sceneworks_core::resolved_options::RouteOptionFacts::from_payload_syntax(payload)
+                    .cfg_zero_star,
         }
     }
 
@@ -437,20 +441,85 @@ fn reject_unsupported_audio_chained_denoise_passes(
 ) -> WorkerResult<()> {
     match &request.chained_denoise_passes {
         sceneworks_core::resolved_options::RouteField::Absent
-        | sceneworks_core::resolved_options::RouteField::Null => Ok(()),
+        | sceneworks_core::resolved_options::RouteField::Null => {}
+        sceneworks_core::resolved_options::RouteField::Invalid => {
+            return Err(WorkerError::InvalidPayload(format!(
+                "{}: malformed or unsupported-version advanced.chainedDenoisePasses",
+                request.model
+            )));
+        }
+        sceneworks_core::resolved_options::RouteField::Valid(_) => {
+            return Err(WorkerError::InvalidPayload(format!(
+                "{}: Chained denoise passes (advanced.chainedDenoisePasses) is not supported on the {lane_label} lane",
+                request.model
+            )));
+        }
+    }
+    match &request.cfg_zero_star {
+        sceneworks_core::resolved_options::RouteField::Absent
+        | sceneworks_core::resolved_options::RouteField::Null
+        | sceneworks_core::resolved_options::RouteField::Valid(false) => Ok(()),
         sceneworks_core::resolved_options::RouteField::Invalid => {
             Err(WorkerError::InvalidPayload(format!(
-                "{}: malformed or unsupported-version advanced.chainedDenoisePasses",
+                "{}: malformed advanced.cfgZeroStar",
                 request.model
             )))
         }
-        sceneworks_core::resolved_options::RouteField::Valid(_) => {
+        sceneworks_core::resolved_options::RouteField::Valid(true) => {
             Err(WorkerError::InvalidPayload(format!(
-                "{}: Chained denoise passes (advanced.chainedDenoisePasses) is not supported on the {lane_label} lane",
+                "{}: CFG-Zero* guidance (advanced.cfgZeroStar) is not supported on the {lane_label} lane",
                 request.model
             )))
         }
     }
+}
+
+/// Resolve and validate `advanced.cfgZeroStar` for a single-generator audio job, failing closed
+/// on malformed values, unsupported routes, or conflicting explicit pass `guidance_operator`.
+fn resolve_audio_cfg_zero_star(
+    request: &AudioRequest,
+    chained_denoise_passes: Option<&gen_core::ChainedDenoisePassesSpec>,
+) -> WorkerResult<bool> {
+    let enabled = match &request.cfg_zero_star {
+        sceneworks_core::resolved_options::RouteField::Absent
+        | sceneworks_core::resolved_options::RouteField::Null => return Ok(false),
+        sceneworks_core::resolved_options::RouteField::Invalid => {
+            return Err(WorkerError::InvalidPayload(format!(
+                "{}: malformed advanced.cfgZeroStar",
+                request.model
+            )));
+        }
+        sceneworks_core::resolved_options::RouteField::Valid(v) => *v,
+    };
+    if !enabled {
+        return Ok(false);
+    }
+    let supports = request
+        .model_manifest_entry
+        .get("features")
+        .and_then(|f| f.get("cfg_zero_star"))
+        .and_then(Value::as_bool)
+        .unwrap_or(false);
+    if !supports {
+        return Err(WorkerError::InvalidPayload(format!(
+            "{}: The selected audio route does not support CFG-Zero* guidance (advanced.cfgZeroStar).",
+            request.model
+        )));
+    }
+    if let Some(spec) = chained_denoise_passes {
+        for (index, pass) in spec.passes.iter().enumerate() {
+            if let Some(op) = pass.guidance_operator {
+                if op != gen_core::guidance::GuidanceOperator::CfgZeroStar {
+                    return Err(WorkerError::InvalidPayload(format!(
+                        "{}: advanced.cfgZeroStar conflicts with explicit pass {index} guidance_operator '{}'",
+                        request.model,
+                        op.name()
+                    )));
+                }
+            }
+        }
+    }
+    Ok(true)
 }
 
 /// Resolve and pre-load validate `advanced.chainedDenoisePasses` for a single-generator audio job,
@@ -486,10 +555,7 @@ fn resolve_audio_chained_denoise_passes(
         )));
     }
     let limits = match request.model_manifest_entry.as_object() {
-        Some(obj) => crate::image_jobs::lane_controls::whole_job_work_limits_for_manifest(
-            &request.model,
-            obj,
-        )?,
+        Some(obj) => crate::image_jobs::whole_job_work_limits_for_manifest(&request.model, obj)?,
         None => gen_core::WholeJobWorkLimits::v1(),
     };
     let raw = serde_json::to_value(wire).map_err(WorkerError::Json)?;
@@ -1887,6 +1953,7 @@ async fn run_audio_synthesis_with_completed(
     }
     let chained_denoise_passes =
         resolve_audio_chained_denoise_passes(request, steps, guidance, target_duration)?;
+    let cfg_zero_star = resolve_audio_cfg_zero_star(request, chained_denoise_passes.as_ref())?;
     let mut req = GenerationRequest {
         prompt,
         negative_prompt,
@@ -1918,6 +1985,7 @@ async fn run_audio_synthesis_with_completed(
         ..Default::default()
     };
     req.features.chained_denoise_passes = chained_denoise_passes;
+    crate::image_jobs::apply_cfg_zero_star_to_features(&mut req.features, cfg_zero_star);
     let quantize = tier.and_then(|tier| tier.quantize);
     let handle = {
         crate::load_progress::spawn_blocking(move || -> WorkerResult<(gen_core::AudioTrack, gen_core::generator::ExecutionIdentity)> {

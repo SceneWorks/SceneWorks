@@ -1210,12 +1210,78 @@ async fn run_image_generate_job_unexplained(
     Ok(())
 }
 
+/// `rawAdapterSettings` key of the completed Chained Denoise Passes execution receipt (SW-7048).
+pub(crate) const CHAINED_DENOISE_PASSES_RECEIPT_KEY: &str = "workerChainedDenoisePassesReceipt";
+
+/// Extract [`gen_core::WholeJobWorkLimits`] from a model manifest entry, failing closed on any
+/// malformed or unsupported-version `whole_job_limits` block instead of silently falling back to
+/// `WholeJobWorkLimits::v1()`.
+pub(crate) fn whole_job_work_limits_for_manifest(
+    model: &str,
+    entry: &JsonObject,
+) -> WorkerResult<gen_core::WholeJobWorkLimits> {
+    let raw = entry
+        .get("feature_details")
+        .and_then(|d| d.pointer("/chained_denoise_passes/parameter_schema/passes/whole_job_limits"))
+        .or_else(|| entry.get("whole_job_work_limits"));
+    match raw {
+        None | Some(Value::Null) => Ok(gen_core::WholeJobWorkLimits::v1()),
+        Some(value) => {
+            let limits: gen_core::WholeJobWorkLimits = serde_json::from_value(value.clone())
+                .map_err(|err| {
+                    WorkerError::InvalidPayload(format!(
+                        "{model}: invalid whole_job_limits in model manifest: {err}"
+                    ))
+                })?;
+            limits
+                .validate_version()
+                .map_err(|err| WorkerError::InvalidPayload(format!("{model}: {err}")))?;
+            Ok(limits)
+        }
+    }
+}
+
+/// Forward validated `advanced.cfgZeroStar = true` into `gen_core::FeatureParams` so shared
+/// MLX/Candle image and audio pass runners actually dispatch `GuidanceOperator::CfgZeroStar`
+/// (in both single-pass and user-authored chained-pass requests) while preserving the
+/// `features.extra["cfg_zero_star"] = true` feature marker (`SW-7050`, `PAT-1`).
+pub(crate) fn apply_cfg_zero_star_to_features(
+    features: &mut gen_core::FeatureParams,
+    cfg_zero_star: bool,
+) {
+    if !cfg_zero_star {
+        return;
+    }
+    features.extra.insert(
+        gen_core::CfgZeroStarFeature::ID.to_owned(),
+        Value::Bool(true),
+    );
+    match features.chained_denoise_passes.as_mut() {
+        Some(spec) => {
+            for pass in &mut spec.passes {
+                if pass.guidance_operator.is_none() {
+                    pass.guidance_operator =
+                        Some(gen_core::guidance::GuidanceOperator::CfgZeroStar);
+                }
+            }
+        }
+        None => {
+            features.chained_denoise_passes = Some(gen_core::ChainedDenoisePassesSpec::new(vec![
+                gen_core::ChainedDenoisePassEntry {
+                    guidance_operator: Some(gen_core::guidance::GuidanceOperator::CfgZeroStar),
+                    ..Default::default()
+                },
+            ]));
+        }
+    }
+}
+
 /// Extract a [`sceneworks_core::execution_receipt::ChainedDenoisePassesReceipt`] from a
 /// completed image fact (`serde_json::Value`) or job result map (`SW-7048`).
 pub(crate) fn extract_chained_denoise_passes_receipt_value(
     fact: &serde_json::Value,
 ) -> Option<serde_json::Value> {
-    fact.get(lane_controls::CHAINED_DENOISE_PASSES_RECEIPT_KEY)
+    fact.get(CHAINED_DENOISE_PASSES_RECEIPT_KEY)
         .or_else(|| fact.pointer("/rawAdapterSettings/workerChainedDenoisePassesReceipt"))
         .cloned()
 }

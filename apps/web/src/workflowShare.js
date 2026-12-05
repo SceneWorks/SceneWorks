@@ -520,7 +520,56 @@ function resolveLowResStartTargetModel(share, report = null, options = null) {
   );
 }
 
-export function revalidatePortableWorkflowShare(share, modelEntry = null) {
+function concreteAllowed(entry, key) {
+  const raw = entry?.limits?.[key];
+  if (!Array.isArray(raw)) return null;
+  const set = new Set(raw.map((s) => (typeof s === "string" ? s.trim() : "")).filter((s) => s && s !== "default"));
+  return set.size ? set : null;
+}
+
+function chainedPassCompatibleWithModel(share, chained, entry) {
+  const kind = share.sceneworksWorkflow === "audio" ? "audio" : "image";
+  const samplers = concreteAllowed(entry, "samplers");
+  const schedulers = concreteAllowed(entry, "schedulers");
+  const methods = concreteAllowed(entry, "guidanceMethods");
+  const limits = entry?.limits;
+  const stepMenu = Array.isArray(limits?.steps) ? limits.steps.filter((v) => Number.isInteger(v) && v > 0) : [];
+  const explicitSg = kind === "audio" ? entry?.audio?.supportsGuidance : entry?.image?.supportsGuidance;
+  const hasGuidance = typeof explicitSg === "boolean"
+    ? explicitSg
+    : Number(entry?.defaults?.guidanceScale ?? 0) > 0 || limits?.guidanceScale != null;
+  const hasPag = Boolean(entry?.pag && typeof entry.pag === "object");
+  const czs = share.advanced?.cfgZeroStar === true;
+  for (const pass of chained?.passes ?? []) {
+    if (pass.steps != null) {
+      if (stepMenu.length ? !stepMenu.includes(pass.steps)
+        : (limits?.hardMinSteps > 0 && pass.steps < limits.hardMinSteps) || (limits?.hardMaxSteps > 0 && pass.steps > limits.hardMaxSteps)) {
+        return false;
+      }
+    }
+    if (!hasGuidance && pass.guidance != null) return false;
+    if (pass.sampler && samplers && !samplers.has(pass.sampler.trim())) return false;
+    if (pass.scheduler && schedulers && !schedulers.has(pass.scheduler.trim())) return false;
+    if (pass.guidance_operator) {
+      const op = pass.guidance_operator.trim();
+      if (!hasGuidance || (op === "pag" && !hasPag) || (czs && op !== "cfg_zero_star")) return false;
+      if ((op === "apg" || op === "cfg_pp") && methods && !methods.has(op)) return false;
+    }
+    if (kind === "audio" && pass.transition) {
+      if (pass.transition.kind === "pixel_round_trip") return false;
+      if (pass.transition.kind === "latent_resample" && (pass.transition.spatial_factor?.[0] !== 1 || pass.transition.spatial_factor?.[1] !== 1)) return false;
+    }
+  }
+  return true;
+}
+
+function chainedValidationRefusesChainedPasses(v) {
+  if (v?.state !== "invalid") return false;
+  const f = String(v.refusal?.field ?? "");
+  return !f || f === "advanced.chainedDenoisePasses" || f.startsWith("advanced.chainedDenoisePasses.") || f === "advanced.cfgZeroStar";
+}
+
+export function revalidatePortableWorkflowShare(share, modelEntry = null, options = null) {
   if (!share || typeof share !== "object") return share;
   const nextShare = structuredClone(share);
   const effectiveModelEntry = modelEntry ?? resolveLowResStartTargetModel(share);
@@ -535,7 +584,11 @@ export function revalidatePortableWorkflowShare(share, modelEntry = null) {
     const workflowOk = !share.sceneworksWorkflow || share.sceneworksWorkflow === "image";
     const modeOk = !share.mode || share.mode === "text_to_image";
     const supportsRoute = effectiveModelEntry?.features?.low_res_start === true;
-    const steps = Number(share.advanced?.steps ?? effectiveModelEntry?.defaults?.steps ?? 0);
+    const firstPassSteps = Number(share.advanced?.chainedDenoisePasses?.passes?.[0]?.steps);
+    const steps =
+      Number.isInteger(firstPassSteps) && firstPassSteps > 0
+        ? firstPassSteps
+        : Number(share.advanced?.steps ?? effectiveModelEntry?.defaults?.steps ?? 0);
     const stepsOk = !(Number.isFinite(steps) && steps > 0) || lowRes.k < steps;
     const hasPhases = Array.isArray(share.advanced?.phases) && share.advanced.phases.length > 0;
     let dimsOk = true;
@@ -572,8 +625,18 @@ export function revalidatePortableWorkflowShare(share, modelEntry = null) {
     const workflowOk = !share.sceneworksWorkflow || share.sceneworksWorkflow === "image" || share.sceneworksWorkflow === "audio";
     const supportsRoute = effectiveModelEntry?.features?.chained_denoise_passes === true;
     const hasPhases = Array.isArray(share.advanced?.phases) && share.advanced.phases.length > 0;
+    const modelCompatible = check.ok && chainedPassCompatibleWithModel(share, chained, effectiveModelEntry);
     const withinLimits = check.ok && chainedPassWithinWholeJobLimits(share, chained, effectiveModelEntry);
-    if (!check.ok || !workflowOk || !supportsRoute || hasPhases || !withinLimits) {
+    const refusedBySharedValidator = chainedValidationRefusesChainedPasses(options?.chainedValidation);
+    if (
+      !check.ok ||
+      !workflowOk ||
+      !supportsRoute ||
+      hasPhases ||
+      !modelCompatible ||
+      !withinLimits ||
+      refusedBySharedValidator
+    ) {
       if (nextShare.advanced && typeof nextShare.advanced === "object") {
         delete nextShare.advanced.chainedDenoisePasses;
       }
@@ -1051,7 +1114,7 @@ function canRestoreLowResStart(share, report = null, options = null) {
 function canRestoreChainedDenoisePasses(share, report = null, options = null) {
   if (!isChainedDenoisePassesActive(share?.advanced?.chainedDenoisePasses)) return false;
   const targetModel = resolveLowResStartTargetModel(share, report, options);
-  const revalidated = revalidatePortableWorkflowShare(share, targetModel);
+  const revalidated = revalidatePortableWorkflowShare(share, targetModel, options);
   return isChainedDenoisePassesActive(revalidated?.advanced?.chainedDenoisePasses);
 }
 
@@ -1138,17 +1201,25 @@ function workflowRefMods(report) {
 export function recipeFromWorkflowShare(
   share,
   report = null,
-  { substituteModelId = null, referenceAssetIds = [], sourceAssetId = null, tensorPicks = {}, assets = [], models = [] } = {},
+  {
+    substituteModelId = null,
+    referenceAssetIds = [],
+    sourceAssetId = null,
+    tensorPicks = {},
+    assets = [],
+    models = [],
+    chainedValidation = null,
+  } = {},
 ) {
   if (!share) {
     return null;
   }
-  const lowResOptions = { substituteModelId, models };
+  const lowResOptions = { substituteModelId, models, chainedValidation };
   const targetLowResModel = resolveLowResStartTargetModel(share, report, lowResOptions);
   const validatedShare =
     isLowResStartActive(share.advanced?.lowResStart) ||
     isChainedDenoisePassesActive(share.advanced?.chainedDenoisePasses)
-      ? revalidatePortableWorkflowShare(share, targetLowResModel)
+      ? revalidatePortableWorkflowShare(share, targetLowResModel, lowResOptions)
       : share;
   // The studio-facing copy of the envelope's settings: exactly the keys `ADVANCED_PREFILL` says
   // the replay effect reads, and nothing else. Filtered rather than copied wholesale so the recipe
@@ -1191,6 +1262,15 @@ export function recipeFromWorkflowShare(
     rawSettings.phases = phases;
   } else {
     delete rawSettings.phases;
+  }
+  // Chained denoise pass adapter overrides, reindexed onto the same compacted LoRA stack.
+  if (rawSettings.chainedDenoisePasses) {
+    const chainedPasses = workflowChainedDenoisePasses(validatedShare, report);
+    if (chainedPasses) {
+      rawSettings.chainedDenoisePasses = chainedPasses;
+    } else {
+      delete rawSettings.chainedDenoisePasses;
+    }
   }
   if (share.upscale) {
     rawSettings.upscale = { ...share.upscale };
@@ -1285,11 +1365,7 @@ export function recipeFromWorkflowShare(
 // The output stays in the index shape the recorded-recipe path also uses, so `ImageStudio`'s
 // replay effect has ONE thing to deserialize (`imageMultiPhase.deserializePhases`) rather than a
 // share-shaped branch beside a recipe-shaped one.
-export function workflowPhases(share, report = null) {
-  const phases = share?.advanced?.phases;
-  if (!Array.isArray(phases) || phases.length === 0) {
-    return null;
-  }
+function compactedLoraIndexMap(report = null) {
   const requirements = Array.isArray(report?.loras) ? report.loras : [];
   const compacted = new Map();
   let position = 0;
@@ -1299,6 +1375,15 @@ export function workflowPhases(share, report = null) {
       position += 1;
     }
   });
+  return compacted;
+}
+
+export function workflowPhases(share, report = null) {
+  const phases = share?.advanced?.phases;
+  if (!Array.isArray(phases) || phases.length === 0) {
+    return null;
+  }
+  const compacted = compactedLoraIndexMap(report);
   return phases.map((phase) => {
     const steps = Math.trunc(Number(phase?.steps));
     const out = { steps: Number.isFinite(steps) ? steps : 0 };
@@ -1320,6 +1405,46 @@ export function workflowPhases(share, report = null) {
     });
     return out;
   });
+}
+
+// Chained denoise passes with per-pass adapter indices reindexed onto the restored LoRA stack,
+// reusing `compactedLoraIndexMap` so unresolved LoRAs are dropped instead of silently shifting
+// overrides onto neighboring adapters (SW-7048 / PR #3604).
+export function workflowChainedDenoisePasses(share, report = null) {
+  const chained = share?.advanced?.chainedDenoisePasses;
+  if (!isChainedDenoisePassesActive(chained)) {
+    return null;
+  }
+  const cloned = structuredClone(chained);
+  if (!report || !Array.isArray(cloned.passes)) {
+    return cloned;
+  }
+  const compacted = compactedLoraIndexMap(report);
+  cloned.passes = cloned.passes.map((pass) => {
+    if (!pass || typeof pass !== "object" || !Array.isArray(pass.adapters)) {
+      return pass;
+    }
+    const remapped = pass.adapters.flatMap((ref) => {
+      const adapter = compacted.get(Number(ref?.adapter));
+      if (adapter === undefined) {
+        return [];
+      }
+      const entry = { adapter };
+      const weight = Number(ref?.weight);
+      if (ref?.weight != null && ref.weight !== "" && Number.isFinite(weight)) {
+        entry.weight = weight;
+      }
+      return [entry];
+    });
+    const nextPass = { ...pass };
+    if (remapped.length > 0) {
+      nextPass.adapters = remapped;
+    } else {
+      delete nextPass.adapters;
+    }
+    return nextPass;
+  });
+  return cloned;
 }
 
 // ---- Display ------------------------------------------------------------------------------

@@ -607,7 +607,7 @@ function transitionRequiresCleanEstimate(kind) {
   );
 }
 
-export function chainedDenoisePassesFromRecipe(recorded) {
+export function chainedDenoisePassesFromRecipe(recorded, { adapterIndexMap = null } = {}) {
   const defaults = chainedDenoisePassesDefaults();
   if (!recorded || typeof recorded !== "object" || !Array.isArray(recorded.passes) || recorded.passes.length === 0) {
     return defaults;
@@ -663,7 +663,16 @@ export function chainedDenoisePassesFromRecipe(recorded) {
       hydrated.guidance_operator = entry.guidance_operator;
     }
     if (Array.isArray(entry?.adapters) && entry.adapters.length > 0) {
-      hydrated.adapters = structuredClone(entry.adapters);
+      const remapped = adapterIndexMap instanceof Map
+        ? entry.adapters.flatMap((ref) => {
+            const nextAdapter = adapterIndexMap.get(Number(ref?.adapter));
+            if (nextAdapter === undefined) return [];
+            return [{ ...structuredClone(ref), adapter: nextAdapter }];
+          })
+        : structuredClone(entry.adapters);
+      if (remapped.length > 0) {
+        hydrated.adapters = remapped;
+      }
     }
     if (Array.isArray(entry?.target_streams) && entry.target_streams.length > 0) {
       hydrated.target_streams = structuredClone(entry.target_streams);

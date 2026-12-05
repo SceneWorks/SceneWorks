@@ -426,10 +426,10 @@ pub fn validate(
             .and_then(Value::as_str)
             .or(default_model.as_deref())
             .unwrap_or_default();
-        crate::low_res_start::requested_low_res_start(model, payload, advanced, entry)?;
         crate::chained_denoise_passes::requested_chained_denoise_passes(
             kind, model, payload, advanced, entry,
         )?;
+        crate::low_res_start::requested_low_res_start(model, payload, advanced, entry)?;
         validate_feature_bool_options(model, advanced, entry)?;
         crate::pag::requested_pag(model, advanced, entry)?;
         crate::nag::requested_nag(model,payload,advanced,entry)?;
@@ -778,6 +778,16 @@ fn validate_feature_bool_options(
                                 "{} is not supported by route '{model}' (requires exported feature '{feature_id}')",
                                 spec.id
                             ),
+                        ));
+                    }
+                    if key == "cfgZeroStar"
+                        && advanced.get("phases").is_some_and(|v| {
+                            !v.is_null() && v.as_array().is_none_or(|a| !a.is_empty())
+                        })
+                    {
+                        return Err(ValidationRefusal::new(
+                            spec.id,
+                            "CFG-Zero* guidance (advanced.cfgZeroStar) cannot be combined with multi-phase sampling (advanced.phases).",
                         ));
                     }
                 }

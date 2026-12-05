@@ -12,6 +12,7 @@ import {
   workflowSubstituteModels,
 } from "../workflowReplayValidation.js";
 import {
+  isChainedDenoisePassesActive,
   looksLikeWorkflowCandidate,
   recipeFromWorkflowShare,
   workflowReplaySeed,
@@ -533,6 +534,38 @@ export function useWorkflowDrop({
     [fixes.installing, queued, installModel, installLora, catalogModels, catalogLoras, token],
   );
 
+  const [chainedValidation, setChainedValidation] = useState(null);
+  const keptSubModelId = keptSubstituteModelId(fixes.substituteModelId, substituteModels);
+  useEffect(() => {
+    const share = offer?.share;
+    if (!share || !isChainedDenoisePassesActive(share.advanced?.chainedDenoisePasses)) {
+      setChainedValidation(null);
+      return undefined;
+    }
+    const controller = typeof AbortController === "function" ? new AbortController() : null;
+    let active = true;
+    import("../workflowChainedImportValidation.js")
+      .then(({ validateChainedDenoiseImport }) =>
+        validateChainedDenoiseImport(share, {
+          report: offer?.report ?? null,
+          substituteModelId: keptSubModelId || null,
+          models,
+          token,
+          signal: controller?.signal,
+        }),
+      )
+      .then((result) => {
+        if (active) setChainedValidation(result);
+      })
+      .catch(() => {
+        if (active) setChainedValidation(null);
+      });
+    return () => {
+      active = false;
+      controller?.abort();
+    };
+  }, [offer?.share, offer?.report, keptSubModelId, models, token]);
+
   // "Use this workflow" — build the recipe and hand it to the SAME launch the viewer's
   // "Use this recipe" uses.
   //
@@ -568,6 +601,25 @@ export function useWorkflowDrop({
       );
       return;
     }
+    let activeChainedValidation = chainedValidation;
+    if (
+      !activeChainedValidation &&
+      isChainedDenoisePassesActive(current.share.advanced?.chainedDenoisePasses)
+    ) {
+      try {
+        const { validateChainedDenoiseImport } = await import(
+          "../workflowChainedImportValidation.js"
+        );
+        activeChainedValidation = await validateChainedDenoiseImport(current.share, {
+          report: current.report,
+          substituteModelId: keptSubstituteModelId(fixes.substituteModelId, substituteModels) || null,
+          models,
+          token,
+        });
+      } catch {
+        activeChainedValidation = null;
+      }
+    }
     const recipe = recipeFromWorkflowShare(current.share, current.report, {
       // Re-checked here as well as in the panel: the catalog can change between the pick and the
       // click, and a substitute the studio's list no longer offers would seed a blank control.
@@ -578,6 +630,7 @@ export function useWorkflowDrop({
       tensorPicks: fixes.inputPicks,
       assets,
       models,
+      chainedValidation: activeChainedValidation,
     });
     const outcome = await launchRecipe({
       recipe,
@@ -605,6 +658,8 @@ export function useWorkflowDrop({
     models,
     assets,
     macCapabilities,
+    chainedValidation,
+    token,
   ]);
 
   // "Import the image too" — the ordinary upload path, which is what records
@@ -642,6 +697,7 @@ export function useWorkflowDrop({
       onSubstituteModel: chooseSubstituteModel,
       inputPicks: fixes.inputPicks,
       onPickInput: pickInput,
+      chainedValidation,
     }),
     [
       substituteModels,
@@ -654,7 +710,7 @@ export function useWorkflowDrop({
       poseSubstituteRequired,
       poseSubstituteDetail,
       poseReplay.issue,
-      offer, models, assets, macCapabilities,
+      offer, models, assets, macCapabilities, chainedValidation,
     ],
   );
 

@@ -34,7 +34,7 @@ pub(crate) const PAG_EXECUTION_REPORT_KEY: &str = sceneworks_core::options::pag:
 pub(crate) const LOW_RES_START_EXECUTION_REPORT_KEY: &str =
     sceneworks_core::options::low_res_start::LOW_RES_START_REPORT_KEY;
 /// `rawAdapterSettings` key of the completed Chained Denoise Passes execution receipt (SW-7048).
-pub(crate) const CHAINED_DENOISE_PASSES_RECEIPT_KEY: &str = "workerChainedDenoisePassesReceipt";
+pub(crate) use super::{whole_job_work_limits_for_manifest, CHAINED_DENOISE_PASSES_RECEIPT_KEY};
 
 /// The resolved request controls one generic-lane render carries onto its `GenerationRequest`.
 /// `Default` is "the engine's own" for every field — what every model that declares none sends.
@@ -52,6 +52,8 @@ pub(crate) struct LaneRequestControls {
     /// Versioned user-authored Chained Denoise Passes policy (SW-7048 / ENG-16), from
     /// `advanced.chainedDenoisePasses`.
     pub(crate) chained_denoise_passes: Option<gen_core::ChainedDenoisePassesSpec>,
+    /// CFG-Zero* optimal-projection guidance opt-in (SW-7050 / PAT-1), from `advanced.cfgZeroStar`.
+    pub(crate) cfg_zero_star: bool,
 }
 
 pub(crate) fn record_nag_execution_report(
@@ -248,34 +250,6 @@ pub(crate) fn record_chained_denoise_passes_receipt(
     }
 }
 
-/// Extract [`gen_core::WholeJobWorkLimits`] from a model manifest entry, failing closed on any
-/// malformed or unsupported-version `whole_job_limits` block instead of silently falling back to
-/// `WholeJobWorkLimits::v1()`.
-pub(crate) fn whole_job_work_limits_for_manifest(
-    model: &str,
-    entry: &JsonObject,
-) -> WorkerResult<gen_core::WholeJobWorkLimits> {
-    let raw = entry
-        .get("feature_details")
-        .and_then(|d| d.pointer("/chained_denoise_passes/parameter_schema/passes/whole_job_limits"))
-        .or_else(|| entry.get("whole_job_work_limits"));
-    match raw {
-        None | Some(Value::Null) => Ok(gen_core::WholeJobWorkLimits::v1()),
-        Some(value) => {
-            let limits: gen_core::WholeJobWorkLimits = serde_json::from_value(value.clone())
-                .map_err(|err| {
-                    WorkerError::InvalidPayload(format!(
-                        "{model}: invalid whole_job_limits in model manifest: {err}"
-                    ))
-                })?;
-            limits
-                .validate_version()
-                .map_err(|err| WorkerError::InvalidPayload(format!("{model}: {err}")))?;
-            Ok(limits)
-        }
-    }
-}
-
 /// Record the sampler the render ACTUALLY runs under `advanced.h3ImageSampler` (SW-7106), even when
 /// the request omitted the block or sent a partial one, so "use this recipe" replays the same
 /// image. The key is worker-owned here: a request's own block, already validated, is replaced by
@@ -459,6 +433,40 @@ pub(crate) fn resolve_lane_request_controls_with_pid(
         .advanced_i64("steps")
         .and_then(|s| u32::try_from(s).ok())
         .unwrap_or(default_steps);
+    let chained_denoise_passes_supported = request
+        .model_manifest_entry
+        .get("features")
+        .and_then(|f| f.get("chained_denoise_passes"))
+        .and_then(Value::as_bool)
+        .unwrap_or(false);
+    let chained_denoise_passes = request
+        .resolved_chained_denoise_passes_spec(chained_denoise_passes_supported)
+        .map_err(WorkerError::InvalidPayload)?;
+    let cfg_zero_star_supported = caps.supports_guidance
+        && request
+            .model_manifest_entry
+            .get("features")
+            .and_then(|f| f.get("cfg_zero_star"))
+            .and_then(Value::as_bool)
+            .unwrap_or(false);
+    let cfg_zero_star = request
+        .resolved_cfg_zero_star(cfg_zero_star_supported)
+        .map_err(WorkerError::InvalidPayload)?;
+    if cfg_zero_star {
+        if let Some(ref spec) = chained_denoise_passes {
+            for (index, pass) in spec.passes.iter().enumerate() {
+                if let Some(op) = pass.guidance_operator {
+                    if op != gen_core::guidance::GuidanceOperator::CfgZeroStar {
+                        return Err(WorkerError::InvalidPayload(format!(
+                            "{}: advanced.cfgZeroStar conflicts with explicit pass {index} guidance_operator '{}'",
+                            request.model,
+                            op.name()
+                        )));
+                    }
+                }
+            }
+        }
+    }
     let low_res_start_supported = !caps.supports_phases
         && (caps.supports_low_res_start
             || caps.conditioning != [gen_core::ConditioningKind::Control])
@@ -470,17 +478,19 @@ pub(crate) fn resolve_lane_request_controls_with_pid(
             .unwrap_or_else(|| {
                 crate::execution_planner::eng2_low_res_architecture_params(&request.model).is_some()
             });
+    // When chained_denoise_passes is active, Low Res Start targets pass 0 rather than the
+    // request-level step count (`SW-7048` / PR #3604).
+    let low_res_start_steps = chained_denoise_passes
+        .as_ref()
+        .and_then(|spec| spec.passes.first())
+        .and_then(|pass| pass.steps)
+        .unwrap_or(resolved_steps);
     let low_res_start = request
-        .resolved_low_res_start_spec_with_pid(low_res_start_supported, resolved_steps, pid_active)
-        .map_err(WorkerError::InvalidPayload)?;
-    let chained_denoise_passes_supported = request
-        .model_manifest_entry
-        .get("features")
-        .and_then(|f| f.get("chained_denoise_passes"))
-        .and_then(Value::as_bool)
-        .unwrap_or(false);
-    let chained_denoise_passes = request
-        .resolved_chained_denoise_passes_spec(chained_denoise_passes_supported)
+        .resolved_low_res_start_spec_with_pid(
+            low_res_start_supported,
+            low_res_start_steps,
+            pid_active,
+        )
         .map_err(WorkerError::InvalidPayload)?;
     if let Some(ref spec) = chained_denoise_passes {
         let limits =
@@ -648,6 +658,7 @@ pub(crate) fn resolve_lane_request_controls_with_pid(
         nag,
         low_res_start,
         chained_denoise_passes,
+        cfg_zero_star,
     })
 }
 
@@ -1069,6 +1080,7 @@ mod tests {
                 nag: None,
                 low_res_start: None,
                 chained_denoise_passes: None,
+                cfg_zero_star: false,
             }
         );
         let none = resolve_lane_request_controls(
@@ -2505,5 +2517,168 @@ mod tests {
         clean_req
             .reject_chained_denoise_passes("PuLID-FLUX")
             .expect("bespoke lane accepts requests without chainedDenoisePasses");
+    }
+
+    #[test]
+    fn cfg_zero_star_reaches_engine_request_and_low_res_start_uses_pass_zero_steps() {
+        let mut caps = honouring();
+        caps.supports_guidance = true;
+        caps.supports_low_res_start = true;
+        let entry = json!({
+            "id": "flux_dev",
+            "defaults": { "steps": 28, "sampler": "euler" },
+            "features": {
+                "chained_denoise_passes": true,
+                "cfg_zero_star": true,
+                "low_res_start": true
+            }
+        });
+        // 1. Standalone cfgZeroStar=true resolves into LaneRequestControls and reaches
+        // GenerationRequest.features through build_render_request.
+        let standalone = json!({
+            "projectId": "p",
+            "model": "flux_dev",
+            "mode": "text_to_image",
+            "prompt": "portrait",
+            "width": 1024,
+            "height": 1024,
+            "advanced": { "cfgZeroStar": true },
+            "modelManifestEntry": entry.clone()
+        });
+        let req = ImageRequest::from_resolved(
+            standalone.as_object().unwrap(),
+            standalone.as_object().unwrap(),
+        )
+        .unwrap();
+        let controls =
+            resolve_lane_request_controls(&req, &caps, Some(3.5), None).expect("cfgZeroStar valid");
+        assert!(controls.cfg_zero_star);
+        assert!(
+            controls.chained_denoise_passes.is_none(),
+            "controls keep user-authored chained_denoise_passes separate from cfgZeroStar"
+        );
+        let surface = super::super::render::LaneRgbaSurface {
+            controls: controls.clone(),
+            ..Default::default()
+        };
+        let cancel = gen_core::CancelFlag::new();
+        let engine_req = super::super::render::build_render_request(
+            "portrait",
+            1024,
+            1024,
+            42,
+            20,
+            Some(3.5),
+            None,
+            None,
+            &[],
+            None,
+            None,
+            Some("euler"),
+            Some("simple"),
+            None,
+            None,
+            false,
+            None,
+            None,
+            &super::super::PromptEnhance::default(),
+            gen_core::PromptEnhancementSink::default(),
+            gen_core::PreviewSink::default(),
+            &surface,
+            &cancel,
+        )
+        .expect("build_render_request must succeed");
+        assert_eq!(
+            engine_req
+                .features
+                .extra
+                .get(gen_core::CfgZeroStarFeature::ID),
+            Some(&json!(true))
+        );
+        let passes = &engine_req
+            .features
+            .chained_denoise_passes
+            .as_ref()
+            .expect("single-pass CfgZeroStar dispatch must populate pass guidance_operator")
+            .passes;
+        assert_eq!(passes.len(), 1);
+        assert_eq!(
+            passes[0].guidance_operator,
+            Some(gen_core::guidance::GuidanceOperator::CfgZeroStar)
+        );
+
+        // 2. Unsupported route fails closed.
+        let unsupported = json!({
+            "projectId": "p",
+            "model": "flux_schnell",
+            "mode": "text_to_image",
+            "prompt": "portrait",
+            "width": 1024,
+            "height": 1024,
+            "advanced": { "cfgZeroStar": true },
+            "modelManifestEntry": { "id": "flux_schnell", "features": { "cfg_zero_star": false } }
+        });
+        let unsup_req = ImageRequest::from_resolved(
+            unsupported.as_object().unwrap(),
+            unsupported.as_object().unwrap(),
+        )
+        .unwrap();
+        resolve_lane_request_controls(&unsup_req, &caps, None, None)
+            .expect_err("unsupported route must refuse cfgZeroStar=true");
+
+        // 3. Low Res Start validates against first chained pass steps rather than request steps.
+        let longer_pass0 = json!({
+            "projectId": "p",
+            "model": "flux_dev",
+            "mode": "text_to_image",
+            "prompt": "portrait",
+            "width": 1024,
+            "height": 1024,
+            "advanced": {
+                "steps": 4,
+                "lowResStart": { "version": 1, "k": 8, "scale": 0.5 },
+                "chainedDenoisePasses": {
+                    "version": 1,
+                    "passes": [
+                        { "steps": 16, "denoise": 1.0 },
+                        { "steps": 6, "denoise": 0.5, "transition": { "kind": "renoise" } }
+                    ]
+                }
+            },
+            "modelManifestEntry": entry.clone()
+        });
+        let longer_req = ImageRequest::from_resolved(
+            longer_pass0.as_object().unwrap(),
+            longer_pass0.as_object().unwrap(),
+        )
+        .unwrap();
+        let resolved_longer = resolve_lane_request_controls(&longer_req, &caps, Some(3.5), None)
+            .expect("pass 0 steps=16 must admit lowResStart k=8 even when request steps=4");
+        assert!(resolved_longer.low_res_start.is_some());
+
+        let shorter_pass0 = json!({
+            "projectId": "p",
+            "model": "flux_dev",
+            "mode": "text_to_image",
+            "prompt": "portrait",
+            "width": 1024,
+            "height": 1024,
+            "advanced": {
+                "steps": 28,
+                "lowResStart": { "version": 1, "k": 8, "scale": 0.5 },
+                "chainedDenoisePasses": {
+                    "version": 1,
+                    "passes": [{ "steps": 6, "denoise": 1.0 }]
+                }
+            },
+            "modelManifestEntry": entry
+        });
+        let shorter_req = ImageRequest::from_resolved(
+            shorter_pass0.as_object().unwrap(),
+            shorter_pass0.as_object().unwrap(),
+        )
+        .unwrap();
+        resolve_lane_request_controls(&shorter_req, &caps, Some(3.5), None)
+            .expect_err("pass 0 steps=6 must refuse lowResStart k=8 even when request steps=28");
     }
 }

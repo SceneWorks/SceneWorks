@@ -234,6 +234,7 @@ pub struct ImageAdvanced {
     pub steps: Option<Bound<i64>>,
     pub guidance_scale: Option<Bound<f64>>,
     pub guidance_method: Option<Bound<String>>,
+    pub cfg_zero_star: Option<Bound<bool>>,
     pub cfg_interval: Option<Bound<Vec<f64>>>,
     pub caption_overflow: Option<Bound<String>>,
     pub num_inference_steps: Option<Bound<i64>>,
@@ -440,6 +441,7 @@ impl ImageAdvanced {
         put!(lossy_attention, "lossyAttention");
         put!(low_res_start, "lowResStart");
         put!(chained_denoise_passes, "chainedDenoisePasses");
+        put!(cfg_zero_star, "cfgZeroStar");
         wire
     }
 
@@ -454,6 +456,7 @@ impl ImageAdvanced {
             steps: input.integer("advanced", "steps")?,
             guidance_scale: input.number("advanced", "guidanceScale")?,
             guidance_method: input.text("advanced", "guidanceMethod")?,
+            cfg_zero_star: input.boolean("advanced", "cfgZeroStar")?,
             cfg_interval: input.structured("advanced", "cfgInterval")?,
             caption_overflow: input.text("advanced", "captionOverflow")?,
             num_inference_steps: input.integer("advanced", "numInferenceSteps")?,
@@ -1323,18 +1326,51 @@ impl ImageRequest {
         Ok(Some(spec))
     }
 
-    /// Refuse active `advanced.chainedDenoisePasses` on bespoke lanes that do not run the shared
-    /// pass runner.
-    pub fn reject_chained_denoise_passes(&self, lane_label: &str) -> Result<(), String> {
-        if self
+    /// Resolve `advanced.cfgZeroStar` against route capability (`features.cfg_zero_star`),
+    /// failing closed when enabled on an unsupported route or combined with `advanced.phases`.
+    pub fn resolved_cfg_zero_star(&self, supports_cfg_zero_star: bool) -> Result<bool, String> {
+        let options = self
             .resolved_advanced
             .as_ref()
-            .expect("image options must be resolved")
-            .chained_denoise_passes
-            .is_some()
-        {
+            .expect("image options must be resolved");
+        let enabled = options
+            .cfg_zero_star
+            .as_ref()
+            .is_some_and(|bound| bound.value);
+        if !enabled {
+            return Ok(false);
+        }
+        if !supports_cfg_zero_star {
+            return Err(format!(
+                "{}: The selected model route does not support CFG-Zero* guidance (advanced.cfgZeroStar).",
+                self.model
+            ));
+        }
+        if options.phases.as_ref().is_some_and(|b| !b.value.is_empty()) {
+            return Err(format!(
+                "{}: CFG-Zero* guidance (advanced.cfgZeroStar) cannot be combined with multi-phase sampling (advanced.phases).",
+                self.model
+            ));
+        }
+        Ok(true)
+    }
+
+    /// Refuse active `advanced.chainedDenoisePasses` (and `advanced.cfgZeroStar`) on bespoke lanes
+    /// that do not run the shared pass runner.
+    pub fn reject_chained_denoise_passes(&self, lane_label: &str) -> Result<(), String> {
+        let options = self
+            .resolved_advanced
+            .as_ref()
+            .expect("image options must be resolved");
+        if options.chained_denoise_passes.is_some() {
             return Err(format!(
                 "{}: Chained denoise passes (advanced.chainedDenoisePasses) is not supported on the {lane_label} lane",
+                self.model
+            ));
+        }
+        if options.cfg_zero_star.as_ref().is_some_and(|b| b.value) {
+            return Err(format!(
+                "{}: CFG-Zero* guidance (advanced.cfgZeroStar) is not supported on the {lane_label} lane",
                 self.model
             ));
         }
