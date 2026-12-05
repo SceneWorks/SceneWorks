@@ -1172,12 +1172,18 @@ fn sw7053_host_ram_parsers_and_budget_unavailable_on_unsupported_mode() {
     );
     assert_eq!(parse_windows_commit_bounded_host_bytes("100\n0\n0\n"), None);
 
-    let rt = tokio::runtime::Builder::new_current_thread()
-        .enable_all()
-        .build()
-        .expect("current-thread runtime");
+    let sync_err = HostRamBudget::windows_commit_bounded()
+        .probe(AdmissionPhase::Plan, "scail2")
+        .expect_err("sync BackendBudget::probe on windows_commit_bounded must report typed BudgetUnavailable");
+    assert_eq!(sync_err.domain_kind(), BudgetDomain::HostRam);
+    assert_eq!(sync_err.reason_code, "sync_host_ram_probe_unavailable");
+
     #[cfg(not(windows))]
     {
+        let rt = tokio::runtime::Builder::new_current_thread()
+            .enable_all()
+            .build()
+            .expect("current-thread runtime");
         let err = rt
             .block_on(HostRamBudget::windows_commit_bounded().probe_available_bytes())
             .expect_err(
@@ -1185,13 +1191,13 @@ fn sw7053_host_ram_parsers_and_budget_unavailable_on_unsupported_mode() {
             );
         assert_eq!(err.domain_kind(), BudgetDomain::HostRam);
         assert_eq!(err.reason_code, "windows_commit_host_probe_unavailable");
-    }
-    #[cfg(target_os = "macos")]
-    {
-        let avail = rt
-            .block_on(HostRamBudget::available_physical().probe_available_bytes())
-            .expect("macOS HostRamBudget::available_physical should succeed");
-        assert!(avail > 0);
+        #[cfg(target_os = "macos")]
+        {
+            let avail = rt
+                .block_on(HostRamBudget::available_physical().probe_available_bytes())
+                .expect("macOS HostRamBudget::available_physical should succeed");
+            assert!(avail > 0);
+        }
     }
 }
 

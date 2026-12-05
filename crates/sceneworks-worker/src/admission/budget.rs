@@ -22,7 +22,7 @@ use sceneworks_core::admission::{
 };
 
 use crate::fit_gate::{VramBudget, BYTES_PER_GIB};
-#[cfg_attr(not(native_lane), allow(dead_code))]
+#[cfg(native_lane)]
 use crate::WorkerError;
 use crate::WorkerResult;
 
@@ -1411,6 +1411,7 @@ pub(crate) fn probe_adapter_reconfiguration_budget(
 }
 
 /// Live video runtime memory budget for `video_admission::live_video_runtime_state`.
+#[cfg_attr(not(native_lane), allow(dead_code))]
 pub(crate) fn probe_video_runtime_memory_budget(
     engine_id: &str,
     cache_state: MemoryCacheState,

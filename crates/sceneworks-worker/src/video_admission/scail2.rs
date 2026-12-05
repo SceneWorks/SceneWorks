@@ -235,7 +235,7 @@ mod plural {
         Ok(())
     }
 
-    #[cfg(any(windows, test))]
+    #[cfg(test)]
     fn windows_available_host_bytes(text: &str) -> Option<u64> {
         crate::admission::budget::parse_windows_commit_bounded_host_bytes(text)
     }
