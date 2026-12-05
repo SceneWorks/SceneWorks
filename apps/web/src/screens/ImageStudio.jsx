@@ -134,6 +134,8 @@ import { useGenerationStudio, useQuantTierPicker, useSavePreset } from "../compo
 import { useAppContext } from "../context/AppContext.js";
 import { useBatchPromptState } from "./imageStudio/useBatchPromptState.js";
 import {
+  chainedDenoisePassesDefaults,
+  chainedDenoisePassesFromRecipe,
   h3ImageSamplerDefaults,
   h3ImageSamplerFromRecipe,
   lowResStartDefaults,
@@ -144,11 +146,13 @@ import {
   pagDefaults,
   pagFromRecipe,
   resolveCfgInterval,
+  resolveChainedDenoisePasses,
   resolveH3ImageSampler,
   resolveLowResStart,
   resolveLowResStartExecutedSteps,
   resolveNag,
   resolvePag,
+  supportsChainedDenoisePasses,
   supportsH3ImageSampler,
   supportsLowResStart,
   supportsPag,
@@ -634,6 +638,8 @@ export function ImageStudio() {
   const [nag, setNag] = useState(() => ({ ...nagDefaults(), ...saved.nag }));
   // SW-6942: Two-phase low-resolution start controls, capability-gated per selectedModel.features?.low_res_start.
   const [lowResStart, setLowResStart] = useState(() => ({ ...lowResStartDefaults(), ...saved.lowResStart }));
+  // SW-7048: User-configurable chained denoise passes, capability-gated per selectedModel.features?.chained_denoise_passes.
+  const [chainedDenoisePasses, setChainedDenoisePasses] = useState(() => ({ ...chainedDenoisePassesDefaults(), ...saved.chainedDenoisePasses }));
   // Guidance method (epic 7434). "cfg" is the engine-standard no-op default; the
   // picker only surfaces alternatives a model advertises on the active backend
   // (CFG++ on the SDXL family / MLX). Rides `advanced.guidanceMethod`.
@@ -1719,6 +1725,7 @@ export function ImageStudio() {
     setPag(pagDefaults());
     setNag(nagDefaults());
     setLowResStart(lowResStartDefaults());
+    setChainedDenoisePasses(chainedDenoisePassesDefaults());
     setGuidanceMethod(
       preferredOption(guidanceMethodDefaultFromModel(selectedModel), guidanceMethodOptions, [], { empty: "default" }),
     );
@@ -2083,6 +2090,7 @@ export function ImageStudio() {
   setPag,
   setNag,
   setLowResStart,
+  setChainedDenoisePasses,
   setBatchMode,
   setBatchPromptsText,
   setGuidanceMethod,
@@ -2275,6 +2283,17 @@ export function ImageStudio() {
     dimensionIntent: activeDimensionIntent,
   });
   const { width, height, constraints: dimensionConstraints } = dimensionEval;
+  const showChainedDenoisePasses = supportsChainedDenoisePasses(selectedModel, {
+    multiPhaseActive,
+  });
+  const chainedDenoisePassesResolved = resolveChainedDenoisePasses({
+    supported: showChainedDenoisePasses,
+    options: chainedDenoisePasses,
+  });
+  const {
+    block: outgoingChainedDenoisePasses,
+    error: chainedDenoisePassesError,
+  } = chainedDenoisePassesResolved;
   const showLowResStart = supportsLowResStart(selectedModel, {
     mode,
     multiPhaseActive,
@@ -2288,6 +2307,8 @@ export function ImageStudio() {
     stepsOverride: stepsFixed ? "" : stepsOverride,
     img2imgActive: lowResStartImg2imgActive,
     img2imgStrength,
+    chainedPassesActive: Boolean(outgoingChainedDenoisePasses),
+    firstChainedPassSteps: outgoingChainedDenoisePasses?.passes?.[0]?.steps ?? null,
   });
   const lowResStartResolved = resolveLowResStart({
     supported: showLowResStart,
@@ -2360,6 +2381,7 @@ export function ImageStudio() {
     const hasTopPag = Object.hasOwn(defaults, "pag");
     const hasNestedMossPag = Boolean(defaults.mossImage && Object.hasOwn(defaults.mossImage, "pag"));
     const hasLowResStart = Object.hasOwn(defaults, "lowResStart");
+    const hasChainedDenoisePasses = Object.hasOwn(defaults, "chainedDenoisePasses");
     const { pag: nestedMossPag, ...restMossImage } = defaults.mossImage ?? {};
     return {
       ...base,
@@ -2372,6 +2394,9 @@ export function ImageStudio() {
           : {}),
         ...(hasLowResStart
           ? { lowResStart: lowResStartFromRecipe(base.defaults.lowResStart) }
+          : {}),
+        ...(hasChainedDenoisePasses
+          ? { chainedDenoisePasses: chainedDenoisePassesFromRecipe(base.defaults.chainedDenoisePasses) }
           : {}),
       },
     };
@@ -2426,6 +2451,7 @@ export function ImageStudio() {
       ["pag", setPag],
       ["nag", setNag],
       ["lowResStart", setLowResStart],
+      ["chainedDenoisePasses", setChainedDenoisePasses],
       ["guidanceMethod", setGuidanceMethod],
       ["textEncoderModel", setTextEncoderModel],
       ["ipAdapterScale", setIpAdapterScale],
@@ -2497,6 +2523,7 @@ export function ImageStudio() {
       ...(outgoingPag ? { pag: outgoingPag } : {}),
       ...(presetNag ? { nag: presetNag } : {}),
       ...(outgoingLowResStart ? { lowResStart: outgoingLowResStart } : {}),
+      ...(outgoingChainedDenoisePasses ? { chainedDenoisePasses: outgoingChainedDenoisePasses } : {}),
       guidanceMethod,
       ...(supportsTextEncoderSelection &&
       selectedTextEncoderModel !== defaultTextEncoderId
@@ -2611,6 +2638,7 @@ export function ImageStudio() {
     pag,
     nag,
     lowResStart,
+    chainedDenoisePasses,
     guidanceMethod,
     steps: stepsOverride,
     guidanceScale: guidanceOverride,
@@ -2665,6 +2693,7 @@ export function ImageStudio() {
     if (pagError) return pagError;
     if (lossyAttentionError) return lossyAttentionError;
     if (lowResStartError) return lowResStartError;
+    if (chainedDenoisePassesError) return chainedDenoisePassesError;
     if (macActiveModeBlock) return macActiveModeBlock.text;
     const validity = kind === "batch" ? batchValidity : generateValidity;
     if (!validity.ready) return validity.surfaced[0]?.message || "Complete the required fields before generating.";
@@ -2847,6 +2876,7 @@ export function ImageStudio() {
       pag: outgoingPag,
       nag: outgoingNag,
       lowResStart: outgoingLowResStart,
+      chainedDenoisePasses: outgoingChainedDenoisePasses,
       stepsOverride: stepsFixed ? "" : stepsOverride,
       // Same rule for the guidance axis (sc-15299): a CFG-free engine never receives a scale, so
       // the override is blanked before it reaches the builder and `advanced.guidanceScale` is
@@ -4022,6 +4052,10 @@ export function ImageStudio() {
                     lowResStart={lowResStart}
                     setLowResStart={setLowResStart}
                     lowResStartResolved={lowResStartResolved}
+                    showChainedDenoisePasses={showChainedDenoisePasses}
+                    chainedDenoisePasses={chainedDenoisePasses}
+                    setChainedDenoisePasses={setChainedDenoisePasses}
+                    chainedDenoisePassesResolved={chainedDenoisePassesResolved}
                     supportsTextStyle={supportsTextStyle}
                     textStyleGainConfig={textStyleGainConfig}
                     setTextStyleGain={setTextStyleGain}

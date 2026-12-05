@@ -145,3 +145,138 @@ it("checkExactReplayHostSupport validates active lowResStart receipt, estimator,
     ),
   ).toMatchObject({ ok: false, reason: "unsupported_low_res_recipe_version" });
 });
+
+it("SW-7048 exact replay checks chainedDenoisePasses capability, version, passes, explicit seed, and quality rung", () => {
+  const payload = {
+    advanced: {
+      chainedDenoisePasses: {
+        version: 1,
+        passes: [
+          {
+            pass_role: "pass_0",
+            steps: 10,
+            sampler: "euler",
+            scheduler: "simple",
+            denoise: 1.0,
+            transition: { kind: "start" },
+            history: "reset",
+            seed_policy: { kind: "explicit", seed: "18446744073709551615" },
+          },
+          {
+            pass_role: "pass_1",
+            steps: 6,
+            sampler: "heun",
+            scheduler: "karras",
+            denoise: 0.45,
+            transition: { kind: "renoise" },
+            history: "reset",
+          },
+        ],
+      },
+    },
+  };
+  const receipt = {
+    acceptedBackend: "mlx",
+    execution: { identity: { quality_policy: { value: { rung: "resident" } } } },
+    chainedDenoisePasses: {
+      version: 1,
+      backend: "mlx",
+      selectedRung: "resident",
+      passes: [
+        {
+          passRole: "pass_0",
+          steps: 10,
+          sampler: "euler",
+          scheduler: "simple",
+          denoise: 1.0,
+          transition: "start",
+          history: "reset",
+          passSeed: "18446744073709551615",
+        },
+        {
+          passRole: "pass_1",
+          steps: 6,
+          sampler: "heun",
+          scheduler: "karras",
+          denoise: 0.45,
+          transition: "renoise",
+          history: "reset",
+          passSeed: "42",
+        },
+      ],
+    },
+  };
+  const host = {
+    backend: "mlx",
+    supportsChainedDenoisePasses: true,
+    availableQualityRungs: ["resident"],
+  };
+  expect(checkExactReplayHostSupport(payload, { receipt, host })).toEqual({ ok: true });
+
+  expect(
+    checkExactReplayHostSupport(payload, {
+      receipt,
+      host: { ...host, supportsChainedDenoisePasses: false },
+    }),
+  ).toMatchObject({ ok: false, reason: "chained_denoise_passes_unavailable" });
+
+  expect(
+    checkExactReplayHostSupport(payload, {
+      receipt,
+      host: { ...host, availableQualityRungs: ["tiled_vae"] },
+    }),
+  ).toMatchObject({ ok: false, reason: "quality_rung_unavailable" });
+
+  expect(
+    checkExactReplayHostSupport(
+      { advanced: { chainedDenoisePasses: { version: 2, passes: payload.advanced.chainedDenoisePasses.passes } } },
+      { receipt, host },
+    ),
+  ).toMatchObject({ ok: false, reason: "unsupported_chained_denoise_recipe_version" });
+
+  expect(
+    checkExactReplayHostSupport(payload, {
+      receipt: { ...receipt, chainedDenoisePasses: null },
+      host,
+    }),
+  ).toMatchObject({ ok: false, reason: "chained_denoise_receipt_missing" });
+
+  expect(
+    checkExactReplayHostSupport(
+      {
+        advanced: {
+          chainedDenoisePasses: {
+            version: 1,
+            passes: [
+              { pass_role: "pass_0", steps: 10, denoise: 1.0, seed_policy: { kind: "explicit", seed: "99" } },
+              { pass_role: "pass_1", steps: 6, denoise: 0.45 },
+            ],
+          },
+        },
+      },
+      { receipt, host },
+    ),
+  ).toMatchObject({ ok: false, reason: "chained_denoise_recipe_changed" });
+
+  // Per-pass sampler, scheduler, transition, and history mismatches must refuse exact replay.
+  for (const mutatedPass1 of [
+    { ...payload.advanced.chainedDenoisePasses.passes[1], sampler: "dpmpp_2m" },
+    { ...payload.advanced.chainedDenoisePasses.passes[1], scheduler: "beta" },
+    { ...payload.advanced.chainedDenoisePasses.passes[1], transition: { kind: "continue" } },
+    { ...payload.advanced.chainedDenoisePasses.passes[1], history: "carry" },
+  ]) {
+    expect(
+      checkExactReplayHostSupport(
+        {
+          advanced: {
+            chainedDenoisePasses: {
+              version: 1,
+              passes: [payload.advanced.chainedDenoisePasses.passes[0], mutatedPass1],
+            },
+          },
+        },
+        { receipt, host },
+      ),
+    ).toMatchObject({ ok: false, reason: "chained_denoise_recipe_changed" });
+  }
+});

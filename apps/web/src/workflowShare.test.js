@@ -9,22 +9,27 @@ import { composeImageJobPrompt } from "./imageJobRequest.js";
 import { composeNegativePrompt } from "./data/appearanceCatalog.js";
 import { styleTextForId } from "./data/styleCatalog.js";
 import { recipeToStudioPatch } from "./screens/imageStudio/recipeToStudioPatch.js";
+import { validateChainedDenoiseImport } from "./workflowChainedImportValidation.js";
 
 import {
   ADVANCED_PREFILL,
   assetImportedWorkflow,
+  isChainedDenoisePassesActive,
   isLowResStartActive,
   looksLikeWorkflowCandidate,
   MAX_WORKFLOW_INSPECT_BYTES,
+  OMITTED_CHAINED_DENOISE_PASSES,
   OMITTED_LOW_RES_START,
   PREFILL_CONTROL,
   PREFILL_NONE,
   PREFILL_PROMPT,
   recipeFromWorkflowShare,
   revalidatePortableWorkflowShare,
+  validateChainedDenoisePassesShare,
   validateLowResStartShare,
   WORKFLOW_SHARE_LEGACY_VERSION,
   WORKFLOW_SHARE_SCHEMA_VERSION,
+  workflowChainedDenoisePasses,
   workflowHasMissingInputs,
   workflowInputSlots,
   workflowInstallable,
@@ -708,6 +713,7 @@ describe("ADVANCED_PREFILL is the source of truth for both the prefill and the p
       "autoDurationMaxSeconds",
       "autoDurationMinSeconds",
       "bridgeRightVideoConditioningStrength",
+      "chainedDenoisePasses",
       "cnScale",
       "distilledVariant",
       "flux3_layout",
@@ -1322,5 +1328,334 @@ describe("shared RefMods (SW-7369)", () => {
     const { normalizedSettings } = recipeFromWorkflowShare(share(), report());
     expect(normalizedSettings).not.toHaveProperty("refModIds");
     expect(normalizedSettings).not.toHaveProperty("refModComposition");
+  });
+});
+
+describe("SW-7048 · chainedDenoisePasses share v2, decimal u64 seed, and portable revalidation", () => {
+  const activePasses = {
+    version: 1,
+    passes: [
+      {
+        pass_role: "pass_0",
+        steps: 10,
+        denoise: 1.0,
+        seed_policy: { kind: "explicit", seed: "18446744073709551615" },
+      },
+      {
+        pass_role: "pass_1",
+        steps: 6,
+        denoise: 0.45,
+        transition: { kind: "renoise" },
+      },
+    ],
+  };
+
+  it("emits schemaVersion 2 only when active and validates decimal u64 seeds and version bounds", () => {
+    expect(isChainedDenoisePassesActive(null)).toBe(false);
+    expect(isChainedDenoisePassesActive(false)).toBe(false);
+    expect(isChainedDenoisePassesActive(activePasses)).toBe(true);
+    expect(workflowShareSchemaVersion({ advanced: {} })).toBe(WORKFLOW_SHARE_LEGACY_VERSION);
+    expect(workflowShareSchemaVersion({ advanced: { chainedDenoisePasses: activePasses } })).toBe(
+      WORKFLOW_SHARE_SCHEMA_VERSION,
+    );
+
+    const v2Share = share({
+      schemaVersion: WORKFLOW_SHARE_SCHEMA_VERSION,
+      model: "flux_dev",
+      advanced: { chainedDenoisePasses: activePasses },
+    });
+    expect(validateChainedDenoisePassesShare(v2Share)).toMatchObject({ ok: true, schemaVersion: 2 });
+
+    // Active under schemaVersion 1 is refused.
+    expect(
+      validateChainedDenoisePassesShare({ ...v2Share, schemaVersion: 1 }),
+    ).toMatchObject({ ok: false, code: "Malformed", field: "schemaVersion" });
+
+    // Unknown nested version is refused.
+    expect(
+      validateChainedDenoisePassesShare({
+        ...v2Share,
+        advanced: { chainedDenoisePasses: { ...activePasses, version: 2 } },
+      }),
+    ).toMatchObject({ ok: false, code: "UnsupportedSchemaVersion", field: "advanced.chainedDenoisePasses.version" });
+
+    // Invalid decimal u64 seed is refused.
+    expect(
+      validateChainedDenoisePassesShare({
+        ...v2Share,
+        advanced: {
+          chainedDenoisePasses: {
+            version: 1,
+            passes: [{ pass_role: "pass_0", steps: 10, denoise: 1.0, seed_policy: { kind: "explicit", seed: "18446744073709551616" } }],
+          },
+        },
+      }),
+    ).toMatchObject({ ok: false, code: "Malformed" });
+  });
+
+  it("revalidates portable import onto supported vs unsupported routes and restores into ImageStudio patch", () => {
+    const v2Share = share({
+      schemaVersion: WORKFLOW_SHARE_SCHEMA_VERSION,
+      model: "flux_dev",
+      advanced: { chainedDenoisePasses: activePasses },
+    });
+
+    const supported = revalidatePortableWorkflowShare(v2Share, {
+      id: "flux_dev",
+      features: { chained_denoise_passes: true },
+    });
+    expect(supported.schemaVersion).toBe(WORKFLOW_SHARE_SCHEMA_VERSION);
+    expect(supported.advanced.chainedDenoisePasses).toEqual(activePasses);
+
+    const unsupported = revalidatePortableWorkflowShare(v2Share, {
+      id: "flux3_klein",
+      features: { chained_denoise_passes: false },
+    });
+    expect(unsupported.schemaVersion).toBe(WORKFLOW_SHARE_LEGACY_VERSION);
+    expect(unsupported.advanced.chainedDenoisePasses).toBeUndefined();
+    expect(unsupported.omitted).toContain(OMITTED_CHAINED_DENOISE_PASSES);
+
+    const recipe = recipeFromWorkflowShare(
+      v2Share,
+      report({ model: { state: "resolved", catalogId: "flux_dev", detail: "ok" } }),
+    );
+    expect(recipe.rawAdapterSettings.chainedDenoisePasses).toEqual(activePasses);
+
+    const patch = recipeToStudioPatch(
+      { view: "Image", recipe },
+      {
+        model: "flux_dev",
+        advancedDefaultsModel: "flux_dev",
+        mossEditActive: false,
+        recipeMode: (r) => r.mode,
+      },
+    );
+    expect(patch.values.chainedDenoisePasses.enabled).toBe(true);
+    expect(patch.values.chainedDenoisePasses.passes[0].explicit_seed).toBe("18446744073709551615");
+  });
+
+  it("validates pass transitions, history, seed_policy kinds, phases exclusion, and whole-job limits", () => {
+    const mkShare = (passes, extraAdvanced = {}, extraShare = {}) =>
+      share({
+        schemaVersion: WORKFLOW_SHARE_SCHEMA_VERSION,
+        model: "flux_dev",
+        ...extraShare,
+        advanced: {
+          chainedDenoisePasses: { version: 1, passes },
+          ...extraAdvanced,
+        },
+      });
+
+    // Pass 0 cannot use continue; pass > 0 cannot use start.
+    expect(
+      validateChainedDenoisePassesShare(mkShare([{ transition: { kind: "continue" } }])),
+    ).toMatchObject({ ok: false, code: "Malformed", field: "advanced.chainedDenoisePasses.passes[0].transition" });
+    expect(
+      validateChainedDenoisePassesShare(
+        mkShare([{ transition: { kind: "start" } }, { transition: { kind: "start" } }]),
+      ),
+    ).toMatchObject({ ok: false, code: "Malformed", field: "advanced.chainedDenoisePasses.passes[1].transition" });
+
+    // Unknown transition kind, unknown key, zero factors/dims are refused.
+    expect(
+      validateChainedDenoisePassesShare(mkShare([{ transition: { kind: "bogus" } }])),
+    ).toMatchObject({ ok: false, code: "Malformed" });
+    expect(
+      validateChainedDenoisePassesShare(mkShare([{ transition: { kind: "start", extra: 1 } }])),
+    ).toMatchObject({ ok: false, code: "Malformed" });
+    expect(
+      validateChainedDenoisePassesShare(
+        mkShare([
+          { transition: { kind: "start" } },
+          { transition: { kind: "latent_resample", spatial_factor: [0, 2], temporal_factor: 1 } },
+        ]),
+      ),
+    ).toMatchObject({ ok: false, code: "Malformed" });
+    expect(
+      validateChainedDenoisePassesShare(
+        mkShare([
+          { transition: { kind: "start" } },
+          { transition: { kind: "pixel_round_trip", width: 0, height: 1024 } },
+        ]),
+      ),
+    ).toMatchObject({ ok: false, code: "Malformed" });
+
+    // history="carry" refused on pass 0 and across non-continue transitions; allowed on continue.
+    expect(
+      validateChainedDenoisePassesShare(mkShare([{ history: "carry" }])),
+    ).toMatchObject({ ok: false, code: "Malformed", field: "advanced.chainedDenoisePasses.passes[0].history" });
+    expect(
+      validateChainedDenoisePassesShare(
+        mkShare([{ transition: { kind: "start" } }, { transition: { kind: "renoise" }, history: "carry" }]),
+      ),
+    ).toMatchObject({ ok: false, code: "Malformed", field: "advanced.chainedDenoisePasses.passes[1].history" });
+    expect(
+      validateChainedDenoisePassesShare(
+        mkShare([{ transition: { kind: "start" } }, { transition: { kind: "continue" }, history: "carry" }]),
+      ),
+    ).toMatchObject({ ok: true });
+
+    // Invalid seed_policy kind is refused; valid kinds pass.
+    expect(
+      validateChainedDenoisePassesShare(mkShare([{ seed_policy: { kind: "random_junk" } }])),
+    ).toMatchObject({ ok: false, code: "Malformed", field: "advanced.chainedDenoisePasses.passes[0].seed_policy" });
+    expect(
+      validateChainedDenoisePassesShare(mkShare([{ seed_policy: { kind: "absolute_domain_separated" } }])),
+    ).toMatchObject({ ok: true });
+
+    // revalidatePortableWorkflowShare strips chainedDenoisePasses when combined with active phases.
+    const withPhases = mkShare(activePasses.passes, { phases: [{ steps: 10 }] });
+    const revalPhases = revalidatePortableWorkflowShare(withPhases, {
+      id: "krea_2_raw",
+      features: { chained_denoise_passes: true },
+    });
+    expect(revalPhases.advanced.chainedDenoisePasses).toBeUndefined();
+    expect(revalPhases.omitted).toContain(OMITTED_CHAINED_DENOISE_PASSES);
+
+    // revalidatePortableWorkflowShare strips chainedDenoisePasses when exceeding whole-job limits.
+    const heavyPasses = Array.from({ length: 16 }, (_, i) => ({
+      pass_role: `p_${i}`,
+      steps: 180,
+      denoise: 1.0,
+      sampler: "heun",
+      guidance: 7.0,
+      guidance_operator: "pag",
+    }));
+    const overLimits = mkShare(heavyPasses, {}, { count: 4 });
+    const revalOver = revalidatePortableWorkflowShare(overLimits, {
+      id: "flux_dev",
+      defaults: { steps: 28, guidanceScale: 3.5 },
+      features: { chained_denoise_passes: true },
+    });
+    expect(revalOver.advanced.chainedDenoisePasses).toBeUndefined();
+    expect(revalOver.omitted).toContain(OMITTED_CHAINED_DENOISE_PASSES);
+  });
+
+  it("refuses incompatible per-pass sampler/PAG and honors authoritative shared validation on import", async () => {
+    const shareWithSampler = {
+      sceneworksWorkflow: "image",
+      schemaVersion: 2,
+      model: "flux_dev",
+      mode: "text_to_image",
+      prompt: "studio portrait",
+      width: 1024,
+      height: 1024,
+      advanced: {
+        chainedDenoisePasses: {
+          version: 1,
+          passes: [{ pass_role: "base", steps: 12, sampler: "dpmpp_2m", denoise: 1.0 }],
+        },
+      },
+    };
+    const eulerOnlyModel = {
+      id: "flux_dev",
+      features: { chained_denoise_passes: true },
+      defaults: { steps: 20, sampler: "euler", guidanceScale: 3.5 },
+      limits: { samplers: ["euler"] },
+    };
+    const strippedSampler = revalidatePortableWorkflowShare(shareWithSampler, eulerOnlyModel);
+    expect(strippedSampler.advanced.chainedDenoisePasses).toBeUndefined();
+    expect(strippedSampler.omitted).toContain(OMITTED_CHAINED_DENOISE_PASSES);
+
+    const rowsSampler = workflowSettingRows(shareWithSampler, null, { models: [eulerOnlyModel] });
+    expect(rowsSampler.find((row) => row.key === "chainedDenoisePasses")?.restored).toBe(false);
+
+    // PAG guidance_operator on a target without PAG support is stripped.
+    const shareWithPag = {
+      ...shareWithSampler,
+      advanced: {
+        chainedDenoisePasses: {
+          version: 1,
+          passes: [{ pass_role: "base", steps: 12, guidance_operator: "pag", denoise: 1.0 }],
+        },
+      },
+    };
+    const strippedPag = revalidatePortableWorkflowShare(shareWithPag, eulerOnlyModel);
+    expect(strippedPag.advanced.chainedDenoisePasses).toBeUndefined();
+    expect(strippedPag.omitted).toContain(OMITTED_CHAINED_DENOISE_PASSES);
+
+    // Authoritative shared request-validation transport (`validateChainedDenoiseImport`) refusal
+    // strips chainedDenoisePasses and marks the setting as not restored.
+    const previousTestServer = globalThis.__sceneworksOptionsTestServer;
+    globalThis.__sceneworksOptionsTestServer = async ({ requests }) =>
+      requests.map(() => ({
+        state: "invalid",
+        refusal: {
+          field: "advanced.chainedDenoisePasses.passes[0].sampler",
+          detail: "pass 0 sampler 'dpmpp_2m' is not supported by 'flux_dev'",
+        },
+        metadataSource: "server",
+        liveChecks: "server",
+      }));
+    try {
+      const serverResult = await validateChainedDenoiseImport(shareWithSampler, {
+        modelEntry: { id: "flux_dev", features: { chained_denoise_passes: true } },
+      });
+      expect(serverResult).toMatchObject({ state: "invalid" });
+      const rowsFromServer = workflowSettingRows(shareWithSampler, null, {
+        models: [{ id: "flux_dev", features: { chained_denoise_passes: true } }],
+        chainedValidation: serverResult,
+      });
+      expect(rowsFromServer.find((row) => row.key === "chainedDenoisePasses")?.restored).toBe(false);
+    } finally {
+      globalThis.__sceneworksOptionsTestServer = previousTestServer;
+    }
+  });
+
+  it("reindexes chained-pass adapter overrides onto the compacted restored LoRA stack", () => {
+    const shareWithAdapters = {
+      sceneworksWorkflow: "image",
+      schemaVersion: 2,
+      model: "flux_dev",
+      mode: "text_to_image",
+      prompt: "editorial portrait",
+      width: 1024,
+      height: 1024,
+      advanced: {
+        chainedDenoisePasses: {
+          version: 1,
+          passes: [
+            {
+              pass_role: "base",
+              steps: 10,
+              denoise: 1.0,
+              adapters: [
+                { adapter: 0, weight: 0.5 },
+                { adapter: 1, weight: 0.2 },
+              ],
+            },
+            {
+              pass_role: "refine",
+              steps: 6,
+              denoise: 0.4,
+              transition: { kind: "renoise" },
+              adapters: [{ adapter: 2, weight: 0.8 }],
+            },
+          ],
+        },
+      },
+    };
+    // Original LoRA stack [A, B, C] where A (index 0) is missing, leaving [B -> 0, C -> 1].
+    const report = {
+      model: { state: "resolved", catalogId: "flux_dev", name: "FLUX.1 [dev]" },
+      loras: [
+        { state: "missing", name: "A" },
+        { state: "resolved", catalogId: "lora-b", name: "B" },
+        { state: "resolved", catalogId: "lora-c", name: "C" },
+      ],
+    };
+    const reindexed = workflowChainedDenoisePasses(shareWithAdapters, report);
+    expect(reindexed.passes[0].adapters).toEqual([{ adapter: 0, weight: 0.2 }]);
+    expect(reindexed.passes[1].adapters).toEqual([{ adapter: 1, weight: 0.8 }]);
+
+    const recipe = recipeFromWorkflowShare(shareWithAdapters, report, {
+      models: [{ id: "flux_dev", features: { chained_denoise_passes: true } }],
+    });
+    expect(recipe.rawAdapterSettings.chainedDenoisePasses.passes[0].adapters).toEqual([
+      { adapter: 0, weight: 0.2 },
+    ]);
+    expect(recipe.rawAdapterSettings.chainedDenoisePasses.passes[1].adapters).toEqual([
+      { adapter: 1, weight: 0.8 },
+    ]);
   });
 });

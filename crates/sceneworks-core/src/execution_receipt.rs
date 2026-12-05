@@ -16,6 +16,112 @@ pub const LOW_RES_START_TRANSITION_ARITHMETIC_V1: &str =
     "unpack_f32_bilinear_half_pixel_clamp_renoise_repack_v1";
 pub const LOW_RES_START_TRANSITION_SEED_SCHEME_V1: &str = "low_res_start_transition_v1";
 pub const LOW_RES_START_SCHEDULE_POLICY_V1: &str = "full_pass_full_resolution_invariant_v1";
+pub const CHAINED_DENOISE_PASSES_RECIPE_VERSION: u32 =
+    sceneworks_options::chained_denoise_passes::CHAINED_DENOISE_PASSES_VERSION;
+
+/// One resolved pass recorded in [`ChainedDenoisePassesReceipt`] (`OPT-6`, `ADM-3`, `FEAT-2`).
+/// Explicit and derived 64-bit seeds are persisted as base-10 decimal strings so `u64` values
+/// above `2^53 - 1` survive JSON/JS round trips losslessly.
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub struct ChainedDenoisePassReceiptEntry {
+    pub pass_role: String,
+    pub steps: u32,
+    pub sampler: String,
+    pub scheduler: String,
+    pub denoise: f64,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub guidance: Option<f64>,
+    pub transition: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub estimate_source: Option<String>,
+    pub history: String,
+    pub pass_seed: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub renoise_seed: Option<String>,
+}
+
+fn is_valid_u64_decimal(value: &str) -> bool {
+    !value.is_empty() && value.bytes().all(|b| b.is_ascii_digit()) && value.parse::<u64>().is_ok()
+}
+
+/// Resolved `advanced.chainedDenoisePasses` recipe and execution provenance persisted in the
+/// trusted execution receipt (`SW-7048` / `ENG-16`: `OPT-6`, `ADM-3`, `FEAT-2`, `M2`).
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub struct ChainedDenoisePassesReceipt {
+    pub version: u32,
+    pub passes: Vec<ChainedDenoisePassReceiptEntry>,
+    pub backend: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub source_identity: Option<String>,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub adapter_identities: Vec<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub selected_rung: Option<String>,
+}
+
+impl ChainedDenoisePassesReceipt {
+    pub fn validate(&self) -> Result<(), ReplayUnavailable> {
+        if self.version != CHAINED_DENOISE_PASSES_RECIPE_VERSION {
+            return Err(ReplayUnavailable::new(
+                "unsupported_chained_denoise_recipe_version",
+                "chainedDenoisePasses.version",
+            ));
+        }
+        if self.passes.is_empty() {
+            return Err(ReplayUnavailable::new(
+                "invalid_chained_denoise_recipe",
+                "chainedDenoisePasses.passes",
+            ));
+        }
+        if self.backend.trim().is_empty() {
+            return Err(ReplayUnavailable::new(
+                "invalid_chained_denoise_recipe",
+                "chainedDenoisePasses.backend",
+            ));
+        }
+        if self
+            .selected_rung
+            .as_deref()
+            .is_some_and(|rung| rung.trim().is_empty())
+        {
+            return Err(ReplayUnavailable::new(
+                "invalid_quality_rung",
+                "chainedDenoisePasses.selectedRung",
+            ));
+        }
+        let mut seen_roles = BTreeSet::new();
+        for pass in &self.passes {
+            if pass.pass_role.trim().is_empty() || !seen_roles.insert(pass.pass_role.as_str()) {
+                return Err(ReplayUnavailable::new(
+                    "invalid_chained_denoise_recipe",
+                    "chainedDenoisePasses.passes.passRole",
+                ));
+            }
+            if pass.steps == 0
+                || !pass.denoise.is_finite()
+                || pass.denoise <= 0.0
+                || pass.denoise > 1.0
+                || pass.sampler.trim().is_empty()
+                || pass.scheduler.trim().is_empty()
+                || pass.transition.trim().is_empty()
+                || !matches!(pass.history.as_str(), "reset" | "carry")
+                || !is_valid_u64_decimal(&pass.pass_seed)
+                || pass
+                    .renoise_seed
+                    .as_deref()
+                    .is_some_and(|s| !is_valid_u64_decimal(s))
+            {
+                return Err(ReplayUnavailable::new(
+                    "invalid_chained_denoise_recipe",
+                    "chainedDenoisePasses.passes",
+                ));
+            }
+        }
+        Ok(())
+    }
+}
 
 /// Resolved `advanced.lowResStart` recipe and estimator provenance persisted in the trusted
 /// execution receipt (`OPT-6`, `ADM-3`, `FEAT-1`, `M2`, `E6`).
@@ -177,6 +283,8 @@ pub struct WorkerExecutionReceipt {
     pub stages: Vec<ExecutionStageBinding>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub low_res_start: Option<LowResStartReceipt>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub chained_denoise_passes: Option<ChainedDenoisePassesReceipt>,
 }
 
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
@@ -214,6 +322,8 @@ pub struct TrustedExecutionReceipt {
     pub stages: Vec<ExecutionStageBinding>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub low_res_start: Option<LowResStartReceipt>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub chained_denoise_passes: Option<ChainedDenoisePassesReceipt>,
 }
 
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
@@ -354,6 +464,9 @@ pub fn validate_worker_receipt(
     }
     if let Some(low_res) = &submitted.low_res_start {
         low_res.validate()?;
+    }
+    if let Some(chained) = &submitted.chained_denoise_passes {
+        chained.validate()?;
     }
     if submitted.outputs.is_empty() {
         return Err(ReplayUnavailable::new("missing_outputs", "outputs"));
@@ -896,17 +1009,211 @@ pub fn require_low_res_start_replay_binding(
     Ok(())
 }
 
+/// Verify that a trusted receipt's `chained_denoise_passes` provenance, resolved passes, backend,
+/// and quality-affecting rung match the accepted payload (`SW-7048`: `OPT-6`, `ADM-3`, `FEAT-2`, `M2`).
+pub fn require_chained_denoise_passes_replay_binding(
+    receipt: &TrustedExecutionReceipt,
+    payload: &Map<String, Value>,
+) -> Result<(), ReplayUnavailable> {
+    use crate::resolved_options::{RouteField, RouteOptionFacts};
+    use sceneworks_options::chained_denoise_passes::{
+        ChainedDenoiseHistoryPolicyWire, ChainedDenoiseSeedPolicyWire,
+        ChainedDenoiseTransitionModeWire,
+    };
+
+    use sceneworks_options::chained_denoise_passes::ChainedDenoiseVersionProbe;
+    match sceneworks_options::chained_denoise_passes::inspect_payload_chained_denoise_version(
+        payload,
+    ) {
+        ChainedDenoiseVersionProbe::MissingVersion => {
+            return Err(ReplayUnavailable::new(
+                "missing_chained_denoise_recipe_version",
+                "advanced.chainedDenoisePasses.version",
+            ));
+        }
+        ChainedDenoiseVersionProbe::Version(version)
+            if version != u64::from(CHAINED_DENOISE_PASSES_RECIPE_VERSION) =>
+        {
+            return Err(ReplayUnavailable::new(
+                "unsupported_chained_denoise_recipe_version",
+                "advanced.chainedDenoisePasses.version",
+            ));
+        }
+        ChainedDenoiseVersionProbe::Absent | ChainedDenoiseVersionProbe::Version(_) => {}
+    }
+
+    let facts = RouteOptionFacts::from_payload_syntax(payload);
+    let requested = match &facts.chained_denoise_passes {
+        RouteField::Absent | RouteField::Null => None,
+        RouteField::Valid(cfg) => Some(cfg),
+        RouteField::Invalid => {
+            return Err(ReplayUnavailable::new(
+                "invalid_chained_denoise_recipe",
+                "advanced.chainedDenoisePasses",
+            ));
+        }
+    };
+    let Some(requested) = requested else {
+        if receipt.chained_denoise_passes.is_some() {
+            return Err(ReplayUnavailable::new(
+                "chained_denoise_recipe_changed",
+                "advanced.chainedDenoisePasses",
+            ));
+        }
+        return Ok(());
+    };
+    if requested.version != CHAINED_DENOISE_PASSES_RECIPE_VERSION {
+        return Err(ReplayUnavailable::new(
+            "unsupported_chained_denoise_recipe_version",
+            "advanced.chainedDenoisePasses.version",
+        ));
+    }
+    if payload
+        .get("modelManifestEntry")
+        .and_then(|entry| entry.get("features"))
+        .and_then(|features| features.get("chained_denoise_passes"))
+        == Some(&Value::Bool(false))
+    {
+        return Err(ReplayUnavailable::new(
+            "chained_denoise_passes_unavailable",
+            "advanced.chainedDenoisePasses",
+        ));
+    }
+    let Some(recorded) = &receipt.chained_denoise_passes else {
+        return Err(ReplayUnavailable::new(
+            "chained_denoise_receipt_missing",
+            "executionReceipt.chainedDenoisePasses",
+        ));
+    };
+    recorded.validate()?;
+    if recorded.backend != receipt.accepted_backend {
+        return Err(ReplayUnavailable::new(
+            "backend_changed",
+            "chainedDenoisePasses.backend",
+        ));
+    }
+    if recorded.version != requested.version || recorded.passes.len() != requested.passes.len() {
+        return Err(ReplayUnavailable::new(
+            "chained_denoise_recipe_changed",
+            "executionReceipt.chainedDenoisePasses",
+        ));
+    }
+    for (idx, (req_pass, rec_pass)) in requested.passes.iter().zip(&recorded.passes).enumerate() {
+        if req_pass.resolved_role(idx) != rec_pass.pass_role {
+            return Err(ReplayUnavailable::new(
+                "chained_denoise_recipe_changed",
+                "executionReceipt.chainedDenoisePasses",
+            ));
+        }
+        if let Some(steps) = req_pass.steps {
+            if rec_pass.steps != steps {
+                return Err(ReplayUnavailable::new(
+                    "chained_denoise_recipe_changed",
+                    "executionReceipt.chainedDenoisePasses",
+                ));
+            }
+        }
+        if let Some(denoise) = req_pass.denoise {
+            if !low_res_start_scales_match(rec_pass.denoise, f64::from(denoise)) {
+                return Err(ReplayUnavailable::new(
+                    "chained_denoise_recipe_changed",
+                    "executionReceipt.chainedDenoisePasses",
+                ));
+            }
+        }
+        if let Some(ref sampler) = req_pass.sampler {
+            if sampler != "default" && rec_pass.sampler != *sampler {
+                return Err(ReplayUnavailable::new(
+                    "chained_denoise_recipe_changed",
+                    "executionReceipt.chainedDenoisePasses",
+                ));
+            }
+        }
+        if let Some(ref scheduler) = req_pass.scheduler {
+            if scheduler != "default" && rec_pass.scheduler != *scheduler {
+                return Err(ReplayUnavailable::new(
+                    "chained_denoise_recipe_changed",
+                    "executionReceipt.chainedDenoisePasses",
+                ));
+            }
+        }
+        let expected_transition = match req_pass.resolved_transition(idx) {
+            ChainedDenoiseTransitionModeWire::Start => "start",
+            ChainedDenoiseTransitionModeWire::Continue => "continue",
+            ChainedDenoiseTransitionModeWire::Renoise => "renoise",
+            ChainedDenoiseTransitionModeWire::LatentResample { .. } => "latent_resample",
+            ChainedDenoiseTransitionModeWire::PixelRoundTrip { .. } => "pixel_round_trip",
+            ChainedDenoiseTransitionModeWire::RouteSupplied { .. } => "route_supplied",
+        };
+        if rec_pass.transition != expected_transition {
+            return Err(ReplayUnavailable::new(
+                "chained_denoise_recipe_changed",
+                "executionReceipt.chainedDenoisePasses",
+            ));
+        }
+        let expected_history = match req_pass
+            .history
+            .unwrap_or(ChainedDenoiseHistoryPolicyWire::Reset)
+        {
+            ChainedDenoiseHistoryPolicyWire::Reset => "reset",
+            ChainedDenoiseHistoryPolicyWire::Carry => "carry",
+        };
+        if rec_pass.history != expected_history {
+            return Err(ReplayUnavailable::new(
+                "chained_denoise_recipe_changed",
+                "executionReceipt.chainedDenoisePasses",
+            ));
+        }
+        if let Some(ChainedDenoiseSeedPolicyWire::Explicit { seed }) = req_pass.seed_policy {
+            if rec_pass.pass_seed != seed.to_string() {
+                return Err(ReplayUnavailable::new(
+                    "chained_denoise_recipe_changed",
+                    "executionReceipt.chainedDenoisePasses",
+                ));
+            }
+        }
+    }
+    if let RouteField::Valid(strategy) = &facts.memory_strategy {
+        if let Some(requested_rung) = strategy.rung.as_deref() {
+            if recorded.selected_rung.as_deref() != Some(requested_rung) {
+                return Err(ReplayUnavailable::new(
+                    "quality_rung_changed",
+                    "execution.quality_policy",
+                ));
+            }
+        }
+    }
+    for output in &receipt.outputs {
+        let execution = output.execution.as_ref().unwrap_or(&receipt.execution);
+        if let Some(identity_rung) = execution
+            .pointer("/identity/quality_policy/value/rung")
+            .and_then(Value::as_str)
+        {
+            if let Some(recorded_rung) = recorded.selected_rung.as_deref() {
+                if recorded_rung != identity_rung {
+                    return Err(ReplayUnavailable::new(
+                        "quality_rung_changed",
+                        "execution.quality_policy",
+                    ));
+                }
+            }
+        }
+    }
+    Ok(())
+}
+
 /// Capabilities of the executing host checked before or during an Exact Replay attempt.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct ReplayHostCapabilities {
     pub backend: String,
     pub supports_low_res_start: bool,
+    pub supports_chained_denoise_passes: bool,
     pub available_estimators: BTreeSet<String>,
     pub available_quality_rungs: BTreeSet<String>,
 }
 
 /// Verify that the executing host supports every pinned recipe, estimator, backend, and
-/// quality-affecting rung required by the trusted execution receipt (`OPT-6`, `ADM-3`, `FEAT-1`, `E6`).
+/// quality-affecting rung required by the trusted execution receipt (`OPT-6`, `ADM-3`, `FEAT-1`, `FEAT-2`, `E6`).
 /// Never silently downgrades or substitutes an unavailable quality-affecting rung or estimator.
 pub fn require_exact_replay_host_support(
     receipt: &TrustedExecutionReceipt,
@@ -917,6 +1224,7 @@ pub fn require_exact_replay_host_support(
         return Err(ReplayUnavailable::new("backend_changed", "backend"));
     }
     require_low_res_start_replay_binding(receipt, payload)?;
+    require_chained_denoise_passes_replay_binding(receipt, payload)?;
     for output in &receipt.outputs {
         let execution = output.execution.as_ref().unwrap_or(&receipt.execution);
         if let Some(rung) = execution
@@ -949,6 +1257,28 @@ pub fn require_exact_replay_host_support(
                 return Err(ReplayUnavailable::new(
                     "quality_rung_unavailable",
                     "lowResStart.selectedRung",
+                ));
+            }
+        }
+    }
+    if let Some(chained) = &receipt.chained_denoise_passes {
+        if !host.supports_chained_denoise_passes {
+            return Err(ReplayUnavailable::new(
+                "chained_denoise_passes_unavailable",
+                "advanced.chainedDenoisePasses",
+            ));
+        }
+        if chained.backend != host.backend {
+            return Err(ReplayUnavailable::new(
+                "backend_changed",
+                "chainedDenoisePasses.backend",
+            ));
+        }
+        if let Some(rung) = chained.selected_rung.as_deref() {
+            if !host.available_quality_rungs.contains(rung) {
+                return Err(ReplayUnavailable::new(
+                    "quality_rung_unavailable",
+                    "chainedDenoisePasses.selectedRung",
                 ));
             }
         }
@@ -1019,6 +1349,50 @@ pub fn verify_completed_exact_replay(
         }
         (None, None) => {}
     }
+    match (
+        &expected.chained_denoise_passes,
+        &actual.chained_denoise_passes,
+    ) {
+        (Some(exp), Some(act)) => {
+            if exp.version != act.version {
+                return Err(ReplayUnavailable::new(
+                    "unsupported_chained_denoise_recipe_version",
+                    "chainedDenoisePasses.version",
+                ));
+            }
+            if exp.backend != act.backend {
+                return Err(ReplayUnavailable::new(
+                    "backend_changed",
+                    "chainedDenoisePasses.backend",
+                ));
+            }
+            if exp.selected_rung != act.selected_rung {
+                return Err(ReplayUnavailable::new(
+                    "quality_rung_changed",
+                    "chainedDenoisePasses.selectedRung",
+                ));
+            }
+            if exp != act {
+                return Err(ReplayUnavailable::new(
+                    "chained_denoise_recipe_changed",
+                    "chainedDenoisePasses",
+                ));
+            }
+        }
+        (Some(_), None) => {
+            return Err(ReplayUnavailable::new(
+                "chained_denoise_receipt_missing",
+                "executionReceipt.chainedDenoisePasses",
+            ));
+        }
+        (None, Some(_)) => {
+            return Err(ReplayUnavailable::new(
+                "chained_denoise_recipe_changed",
+                "executionReceipt.chainedDenoisePasses",
+            ));
+        }
+        (None, None) => {}
+    }
     let exp_rung = expected
         .execution
         .pointer("/identity/quality_policy/value/rung");
@@ -1061,6 +1435,7 @@ pub fn require_image_seed_binding(
     payload: &Map<String, Value>,
 ) -> Result<(), ReplayUnavailable> {
     require_low_res_start_replay_binding(receipt, payload)?;
+    require_chained_denoise_passes_replay_binding(receipt, payload)?;
     let count = receipt.outputs.len();
     if payload.get("count").and_then(Value::as_u64).unwrap_or(1) as usize != count {
         return Err(ReplayUnavailable::new(
@@ -1743,6 +2118,7 @@ mod tests {
             outputs: input.outputs,
             stages: Vec::new(),
             low_res_start: None,
+            chained_denoise_passes: None,
         };
         assert!(require_deterministic_scope(&receipt, "same-device").is_ok());
         let (split, _) = chunked_batch(&[2, 2, 1]);
@@ -1821,6 +2197,7 @@ mod tests {
             outputs: worker.outputs,
             stages: Vec::new(),
             low_res_start: None,
+            chained_denoise_passes: None,
         };
         let files = vec![PortableArtifactFile {
             relative_path: "model.safetensors".into(),
@@ -1937,6 +2314,7 @@ mod tests {
             outputs: input.outputs,
             stages: Vec::new(),
             low_res_start: None,
+            chained_denoise_passes: None,
         };
         receipt.execution["identity"]["randomness"] = json!({
             "kind":"draws", "scheme":"cpu_std_rng", "draws":[
@@ -1984,6 +2362,7 @@ mod tests {
             outputs: input.outputs,
             stages: Vec::new(),
             low_res_start: None,
+            chained_denoise_passes: None,
         };
         receipt.execution["identity"]["provider_id"] = json!("sdxl");
         receipt.execution["identity"]["randomness"] = json!({
@@ -2147,6 +2526,7 @@ mod tests {
             outputs: worker.outputs.clone(),
             stages: Vec::new(),
             low_res_start: worker.low_res_start.clone(),
+            chained_denoise_passes: worker.chained_denoise_passes.clone(),
         };
         let payload = json!({
             "model": "z_image_turbo",
@@ -2169,6 +2549,7 @@ mod tests {
         let host = ReplayHostCapabilities {
             backend: "mlx".into(),
             supports_low_res_start: true,
+            supports_chained_denoise_passes: true,
             available_estimators: BTreeSet::from([LOW_RES_START_ESTIMATOR_ENDPOINT_V1.into()]),
             available_quality_rungs: BTreeSet::from(["resident".into()]),
         };
@@ -2247,6 +2628,216 @@ mod tests {
                 .unwrap_err()
                 .reason,
             "estimator_changed"
+        );
+    }
+
+    #[test]
+    fn chained_denoise_passes_receipt_validates_and_enforces_exact_replay_refusals() {
+        let mut worker = worker_receipt();
+        worker.outputs.truncate(1);
+        worker.execution["identity"]["output_units"] = json!(1);
+        worker.execution["identity"]["randomness"]["draws"] = json!([
+            {"output_index": 0, "purpose": "initial_noise", "seed": 41, "noise_sha256": null}
+        ]);
+        worker.chained_denoise_passes = Some(ChainedDenoisePassesReceipt {
+            version: CHAINED_DENOISE_PASSES_RECIPE_VERSION,
+            backend: "mlx".into(),
+            source_identity: Some("flux1_dev".into()),
+            adapter_identities: vec![],
+            selected_rung: Some("resident".into()),
+            passes: vec![
+                ChainedDenoisePassReceiptEntry {
+                    pass_role: "pass_0".into(),
+                    steps: 10,
+                    denoise: 1.0,
+                    sampler: "euler".into(),
+                    scheduler: "simple".into(),
+                    guidance: Some(3.5),
+                    transition: "start".into(),
+                    estimate_source: None,
+                    history: "reset".into(),
+                    pass_seed: "18446744073709551615".into(),
+                    renoise_seed: None,
+                },
+                ChainedDenoisePassReceiptEntry {
+                    pass_role: "pass_1".into(),
+                    steps: 6,
+                    denoise: 0.45,
+                    sampler: "euler".into(),
+                    scheduler: "simple".into(),
+                    guidance: Some(3.5),
+                    transition: "renoise".into(),
+                    estimate_source: Some("endpoint_evaluation".into()),
+                    history: "reset".into(),
+                    pass_seed: "42".into(),
+                    renoise_seed: Some("9001".into()),
+                },
+            ],
+        });
+        let result = json!({
+            "expectedCount": 1,
+            "assetWrites": [{
+                "assetId": "a",
+                "index": 0,
+                "workerExecutionReport": worker.execution
+            }]
+        });
+        validate_worker_receipt(&worker, result.as_object().unwrap())
+            .expect("valid chained_denoise_passes receipt passes validation");
+
+        let trusted = TrustedExecutionReceipt {
+            version: EXECUTION_RECEIPT_VERSION,
+            job_id: "job-chained".into(),
+            job_type: "image_generate".into(),
+            worker_id: "worker-1".into(),
+            attempt_id: "f".repeat(64),
+            accepted_backend: "mlx".into(),
+            accepted_device: "mlx".into(),
+            accepted_source_route: None,
+            inference_revision: "b".repeat(40),
+            accepted_binding_sha256: "c".repeat(64),
+            accepted_result_sha256: "d".repeat(64),
+            execution: worker.execution.clone(),
+            outputs: worker.outputs.clone(),
+            stages: vec![],
+            low_res_start: None,
+            chained_denoise_passes: worker.chained_denoise_passes.clone(),
+        };
+
+        let payload = json!({
+            "model": "flux_dev",
+            "mode": "text_to_image",
+            "seed": 41,
+            "width": 1024,
+            "height": 1024,
+            "modelManifestEntry": {
+                "id": "flux_dev",
+                "features": { "chained_denoise_passes": true }
+            },
+            "advanced": {
+                "chainedDenoisePasses": {
+                    "version": 1,
+                    "passes": [
+                        {
+                            "pass_role": "pass_0",
+                            "steps": 10,
+                            "denoise": 1.0,
+                            "seed_policy": { "kind": "explicit", "seed": "18446744073709551615" }
+                        },
+                        {
+                            "pass_role": "pass_1",
+                            "steps": 6,
+                            "denoise": 0.45,
+                            "transition": { "kind": "renoise" },
+                            "history": "reset"
+                        }
+                    ]
+                },
+                "memoryStrategy": { "rung": "resident" }
+            }
+        });
+
+        let host = ReplayHostCapabilities {
+            backend: "mlx".into(),
+            supports_low_res_start: true,
+            supports_chained_denoise_passes: true,
+            available_estimators: BTreeSet::from([LOW_RES_START_ESTIMATOR_ENDPOINT_V1.into()]),
+            available_quality_rungs: BTreeSet::from(["resident".into()]),
+        };
+
+        // Matching receipt & host pass.
+        assert!(
+            require_exact_replay_host_support(&trusted, payload.as_object().unwrap(), &host)
+                .is_ok()
+        );
+        assert!(verify_completed_exact_replay(&trusted, &trusted).is_ok());
+
+        // Host lacking chained_denoise_passes capability refuses exact replay.
+        let mut unsupported_host = host.clone();
+        unsupported_host.supports_chained_denoise_passes = false;
+        assert_eq!(
+            require_exact_replay_host_support(
+                &trusted,
+                payload.as_object().unwrap(),
+                &unsupported_host
+            )
+            .unwrap_err()
+            .reason,
+            "chained_denoise_passes_unavailable"
+        );
+
+        // Unavailable quality-affecting rung refuses exact replay.
+        let mut downgraded_host = host.clone();
+        downgraded_host.available_quality_rungs = BTreeSet::from(["tiled_vae".into()]);
+        assert_eq!(
+            require_exact_replay_host_support(
+                &trusted,
+                payload.as_object().unwrap(),
+                &downgraded_host
+            )
+            .unwrap_err()
+            .reason,
+            "quality_rung_unavailable"
+        );
+
+        // Changed backend refuses exact replay.
+        let mut candle_host = host.clone();
+        candle_host.backend = "candle".into();
+        assert_eq!(
+            require_exact_replay_host_support(&trusted, payload.as_object().unwrap(), &candle_host)
+                .unwrap_err()
+                .reason,
+            "backend_changed"
+        );
+
+        // Mutated explicit seed refuses exact replay.
+        let mut mutated_seed_payload = payload.clone();
+        mutated_seed_payload["advanced"]["chainedDenoisePasses"]["passes"][0]["seed_policy"]
+            ["seed"] = json!("99");
+        assert_eq!(
+            require_chained_denoise_passes_replay_binding(
+                &trusted,
+                mutated_seed_payload.as_object().unwrap()
+            )
+            .unwrap_err()
+            .reason,
+            "chained_denoise_recipe_changed"
+        );
+
+        // Future version refuses exact replay.
+        let mut future_payload = payload.clone();
+        future_payload["advanced"]["chainedDenoisePasses"]["version"] = json!(2);
+        assert_eq!(
+            require_chained_denoise_passes_replay_binding(
+                &trusted,
+                future_payload.as_object().unwrap()
+            )
+            .unwrap_err()
+            .reason,
+            "unsupported_chained_denoise_recipe_version"
+        );
+
+        // Missing receipt refuses exact replay.
+        let mut no_receipt = trusted.clone();
+        no_receipt.chained_denoise_passes = None;
+        assert_eq!(
+            require_chained_denoise_passes_replay_binding(
+                &no_receipt,
+                payload.as_object().unwrap()
+            )
+            .unwrap_err()
+            .reason,
+            "chained_denoise_receipt_missing"
+        );
+
+        // Completed replay with drifted pass steps refuses exact replay.
+        let mut drifted = trusted.clone();
+        drifted.chained_denoise_passes.as_mut().unwrap().passes[1].steps = 7;
+        assert_eq!(
+            verify_completed_exact_replay(&trusted, &drifted)
+                .unwrap_err()
+                .reason,
+            "chained_denoise_recipe_changed"
         );
     }
 }

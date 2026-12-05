@@ -28,6 +28,23 @@ impl ValidationRefusal {
             context: Box::new(json!({})),
         }
     }
+    pub fn with_code(
+        code: &'static str,
+        field: impl Into<String>,
+        detail: impl Into<String>,
+        context: Value,
+    ) -> Self {
+        Self {
+            code,
+            field: field.into(),
+            detail: detail.into(),
+            context: Box::new(if context.is_object() {
+                context
+            } else {
+                json!({})
+            }),
+        }
+    }
     // Existing source-owned compound rules retain their human-readable wording. The stable
     // machine field identifies a mentioned declaration, or the whole request for compound rules.
     pub fn bad_request(detail: impl Into<String>) -> Self {
@@ -181,6 +198,8 @@ pub fn validate_shape(kind: &str, payload: &JsonObject) -> Result<(), Validation
         {
             crate::low_res_start::parse_low_res_start_wire_value(raw_low_res)?;
         }
+        crate::chained_denoise_passes::validate_chained_denoise_passes_shape(payload)?;
+        validate_feature_bool_options_shape(payload)?;
         match kind {
             "image" => shape::validate_image_job(&decode::<ImageJobRequest>(payload)?),
             "video" => shape::validate_video_job(&decode::<VideoJobRequest>(payload)?),
@@ -407,7 +426,11 @@ pub fn validate(
             .and_then(Value::as_str)
             .or(default_model.as_deref())
             .unwrap_or_default();
+        crate::chained_denoise_passes::requested_chained_denoise_passes(
+            kind, model, payload, advanced, entry,
+        )?;
         crate::low_res_start::requested_low_res_start(model, payload, advanced, entry)?;
+        validate_feature_bool_options(model, advanced, entry)?;
         crate::pag::requested_pag(model, advanced, entry)?;
         crate::nag::requested_nag(model,payload,advanced,entry)?;
         // SW-6132: a generation job is admitted against its model's catalog capability. A
@@ -671,6 +694,9 @@ pub fn validate(
             )?,
             _ => {}
         }
+        crate::chained_denoise_passes::validate_non_chained_whole_job_work(
+            kind, model, payload, advanced, entry,
+        )?;
         Ok(())
     })()
     .map_err(|error: ValidationRefusal| error.with_request(kind, payload))
@@ -703,6 +729,72 @@ fn validate_yue2(kind: &str, payload: &JsonObject) -> Result<(), ValidationRefus
         detail: error.message,
         context: Box::new(json!({})),
     })
+}
+
+fn validate_feature_bool_options_shape(payload: &JsonObject) -> Result<(), ValidationRefusal> {
+    let Some(advanced) = payload.get("advanced").and_then(Value::as_object) else {
+        return Ok(());
+    };
+    for (key, raw) in advanced {
+        if raw.is_null() {
+            continue;
+        }
+        if let Some(spec) = crate::by_wire("advanced", key) {
+            if spec.shape == crate::Shape::Bool
+                && matches!(spec.applies_when, crate::Predicate::Feature(_))
+                && !raw.is_boolean()
+            {
+                return Err(ValidationRefusal::new(
+                    spec.id,
+                    format!("{} must be a boolean", spec.id),
+                ));
+            }
+        }
+    }
+    Ok(())
+}
+
+fn validate_feature_bool_options(
+    model: &str,
+    advanced: &JsonObject,
+    entry: &JsonObject,
+) -> Result<(), ValidationRefusal> {
+    let features = entry.get("features").unwrap_or(&Value::Null);
+    for (key, raw) in advanced {
+        if raw != &Value::Bool(true) {
+            continue;
+        }
+        if let Some(spec) = crate::by_wire("advanced", key) {
+            if spec.shape == crate::Shape::Bool {
+                if let crate::Predicate::Feature(feature_id) = spec.applies_when {
+                    let supported = features
+                        .get(feature_id)
+                        .and_then(Value::as_bool)
+                        .unwrap_or(false);
+                    if !supported {
+                        return Err(ValidationRefusal::new(
+                            spec.id,
+                            format!(
+                                "{} is not supported by route '{model}' (requires exported feature '{feature_id}')",
+                                spec.id
+                            ),
+                        ));
+                    }
+                    if key == "cfgZeroStar"
+                        && advanced.get("phases").is_some_and(|v| {
+                            !v.is_null() && v.as_array().is_none_or(|a| !a.is_empty())
+                        })
+                    {
+                        return Err(ValidationRefusal::new(
+                            spec.id,
+                            "CFG-Zero* guidance (advanced.cfgZeroStar) cannot be combined with multi-phase sampling (advanced.phases).",
+                        ));
+                    }
+                }
+            }
+        }
+    }
+    Ok(())
 }
 
 #[cfg(test)]

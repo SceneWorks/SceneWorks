@@ -1159,6 +1159,9 @@ pub(super) async fn generate_instantid_stream(
         backend,
     } = target;
     let request = &plan.request;
+    request
+        .reject_chained_denoise_passes("InstantID")
+        .map_err(WorkerError::InvalidPayload)?;
     let sdxl_base = resolve_instantid_sdxl_base(request, settings)?.ok_or_else(|| {
         WorkerError::InvalidPayload("InstantID base (RealVisXL) not found".to_owned())
     })?;

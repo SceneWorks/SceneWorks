@@ -117,6 +117,17 @@ pub(super) async fn execute_mlx_image_route(
         backend,
     };
     Ok(if let Some(route) = route {
+        if !matches!(
+            route.kind(),
+            ImageRoute::Mlx
+                | ImageRoute::FluxIpAdapterPoseReject
+                | ImageRoute::PoseControlBaseMissing
+                | ImageRoute::PoseReject
+        ) {
+            plan.request
+                .reject_chained_denoise_passes(&format!("{:?}", route.kind()))
+                .map_err(WorkerError::InvalidPayload)?;
+        }
         match route.kind() {
             ImageRoute::ZImageControl => {
                 // Z-Image strict-pose (advanced.poses) → Fun-Controlnet-Union, one image per pose.
@@ -497,6 +508,25 @@ pub(super) async fn execute_candle_image_route(
     };
     Ok(match route {
         Some(route) => {
+            if !matches!(
+                route.kind(),
+                CandleImageRoute::ZimageEdit
+                    | CandleImageRoute::MossImageEdit
+                    | CandleImageRoute::QwenImage21Edit
+                    | CandleImageRoute::MinimaxH3ImageEdit
+                    | CandleImageRoute::Flux3Reference
+                    | CandleImageRoute::SenseNovaEdit
+                    | CandleImageRoute::KolorsEdit
+                    | CandleImageRoute::CandleTxt2Img
+                    | CandleImageRoute::KolorsCompositeReject
+                    | CandleImageRoute::PoseReject
+                    | CandleImageRoute::FluxIpAdapterPoseReject
+                    | CandleImageRoute::PoseControlBaseMissing
+            ) {
+                plan.request
+                    .reject_chained_denoise_passes(&format!("{:?}", route.kind()))
+                    .map_err(WorkerError::InvalidPayload)?;
+            }
             match route.kind() {
                 // InstantID (sc-5491, epic 5480): the candle InstantID provider's bespoke path (the
                 // off-Mac sibling of the macOS `ImageRoute::InstantId` arm).

@@ -219,3 +219,103 @@ fn portable_import_revalidates_route_support_and_records_omitted_low_res_start()
         vec![OMITTED_LOW_RES_START.to_owned()]
     );
 }
+
+#[test]
+fn chained_denoise_passes_share_v2_old_reader_rejection_decimal_seed_and_portable_revalidation() {
+    use crate::workflow_share::{
+        revalidate_portable_import, OMITTED_CHAINED_DENOISE_PASSES, WORKFLOW_SHARE_LEGACY_VERSION,
+        WORKFLOW_SHARE_SCHEMA_VERSION,
+    };
+
+    // Absent or disabled keeps outer schemaVersion: 1 accepted by old v1 reader.
+    for disabled in [Value::Null, json!(false)] {
+        let legacy = share(json!({"steps": 9, "chainedDenoisePasses": disabled}));
+        assert_eq!(legacy["schemaVersion"], WORKFLOW_SHARE_LEGACY_VERSION);
+        assert!(old_reader::parse_workflow_share(&legacy).is_ok());
+        assert!(parse_workflow_share(&legacy).is_ok());
+    }
+
+    // Active recipe with decimal-string u64::MAX explicit seed emits outer schemaVersion: 2.
+    let active_recipe = json!({
+        "version": 1,
+        "passes": [
+            {
+                "pass_role": "pass_0",
+                "steps": 12,
+                "denoise": 1.0,
+                "seed_policy": { "kind": "explicit", "seed": "18446744073709551615" }
+            },
+            {
+                "pass_role": "pass_1",
+                "steps": 6,
+                "denoise": 0.45,
+                "transition": { "kind": "renoise" },
+                "history": "reset"
+            }
+        ]
+    });
+    let active = share(json!({ "chainedDenoisePasses": active_recipe }));
+    assert_eq!(active["schemaVersion"], WORKFLOW_SHARE_SCHEMA_VERSION);
+    assert_eq!(
+        active["advanced"]["chainedDenoisePasses"]["passes"][0]["seed_policy"]["seed"],
+        json!("18446744073709551615")
+    );
+
+    // Pinned released v1 reader rejects active v2 chained-pass share with UnsupportedSchemaVersion { file: 2, supported: 1 }.
+    assert!(matches!(
+        old_reader::parse_workflow_share(&active),
+        Err(old_reader::WorkflowShareError::UnsupportedSchemaVersion {
+            file: 2,
+            supported: 1
+        })
+    ));
+
+    // Current reader accepts active v2 and preserves exact decimal-string seed.
+    let parsed = parse_workflow_share(&active).expect("current reader accepts active v2");
+    assert_eq!(parsed.schema_version, WORKFLOW_SHARE_SCHEMA_VERSION);
+    assert_eq!(
+        parsed.advanced["chainedDenoisePasses"]["passes"][0]["seed_policy"]["seed"],
+        json!("18446744073709551615")
+    );
+
+    // Active chainedDenoisePasses mislabeled under schemaVersion 1 is refused.
+    let mut falsely_v1 = active.clone();
+    falsely_v1["schemaVersion"] = json!(1);
+    assert!(parse_workflow_share(&falsely_v1).is_err());
+
+    // Unknown nested version and unknown nested field are refused without modifying input.
+    let mut future_version = active.clone();
+    future_version["advanced"]["chainedDenoisePasses"]["version"] = json!(2);
+    assert!(parse_workflow_share(&future_version).is_err());
+
+    let mut unknown_field = active.clone();
+    unknown_field["advanced"]["chainedDenoisePasses"]["unknownKey"] = json!(true);
+    assert!(parse_workflow_share(&unknown_field).is_err());
+
+    // Portable import onto a supporting route keeps active chainedDenoisePasses and v2.
+    let supported_entry = json!({
+        "id": "z_image_turbo",
+        "defaults": { "steps": 9 },
+        "features": { "chained_denoise_passes": true }
+    });
+    let preserved = revalidate_portable_import(&parsed, supported_entry.as_object().unwrap());
+    assert_eq!(preserved.schema_version, WORKFLOW_SHARE_SCHEMA_VERSION);
+    assert!(preserved.advanced.contains_key("chainedDenoisePasses"));
+    assert!(preserved.omitted.is_empty());
+
+    // Portable import onto an unsupported route strips chainedDenoisePasses, records
+    // OMITTED_CHAINED_DENOISE_PASSES, and downgrades to v1 accepted by the old v1 reader.
+    let unsupported_entry = json!({
+        "id": "flux3_klein",
+        "defaults": { "steps": 4 },
+        "features": {}
+    });
+    let stripped = revalidate_portable_import(&parsed, unsupported_entry.as_object().unwrap());
+    assert_eq!(stripped.schema_version, WORKFLOW_SHARE_LEGACY_VERSION);
+    assert!(!stripped.advanced.contains_key("chainedDenoisePasses"));
+    assert_eq!(
+        stripped.omitted,
+        vec![OMITTED_CHAINED_DENOISE_PASSES.to_owned()]
+    );
+    assert!(old_reader::parse_workflow_share(&serde_json::to_value(&stripped).unwrap()).is_ok());
+}

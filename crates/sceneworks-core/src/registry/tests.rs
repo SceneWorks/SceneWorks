@@ -913,16 +913,24 @@ fn hook4_low_res_start_feature_projects_from_runtime_snapshot_and_flips_when_pre
 
         let projected = spec.project(Some(&json!({
             "features": { "low_res_start": false, "forged": true },
-            "feature_details": { "low_res_start": { "applicable": false } }
+            "feature_details": { "low_res_start": { "applicable": false }, "forged": { "applicable": true } }
         })));
         assert_eq!(
-            projected["features"],
-            json!({ "low_res_start": true }),
+            projected["features"]["low_res_start"],
+            json!(true),
             "{id} projected features must ignore user overrides"
+        );
+        assert!(
+            projected["features"].get("forged").is_none(),
+            "{id} projected features must scrub forged user flags"
         );
         assert_eq!(
             projected["feature_details"]["low_res_start"]["applicable"],
             json!(true)
+        );
+        assert!(
+            projected["feature_details"].get("forged").is_none(),
+            "{id} projected feature_details must scrub forged user entries"
         );
 
         for backend in ["mlx", "candle"] {
@@ -950,16 +958,29 @@ fn hook4_low_res_start_feature_projects_from_runtime_snapshot_and_flips_when_pre
             "{unsupported} must not advertise low_res_start"
         );
         let projected = spec.project(Some(&json!({
-            "features": { "low_res_start": true },
-            "feature_details": { "low_res_start": { "applicable": true } }
+            "features": { "low_res_start": true, "forged": true },
+            "feature_details": { "low_res_start": { "applicable": true }, "forged": { "applicable": true } }
         })));
         assert!(
-            projected.get("features").is_none(),
+            projected
+                .get("features")
+                .and_then(|f| f.get("low_res_start"))
+                .is_none(),
+            "{unsupported} must scrub forged low_res_start feature"
+        );
+        assert!(
+            projected
+                .get("features")
+                .and_then(|f| f.get("forged"))
+                .is_none(),
             "{unsupported} must scrub forged features"
         );
         assert!(
-            projected.get("feature_details").is_none(),
-            "{unsupported} must scrub forged feature_details"
+            projected
+                .get("feature_details")
+                .and_then(|f| f.get("low_res_start"))
+                .is_none(),
+            "{unsupported} must scrub forged low_res_start feature_details"
         );
         let facts = crate::options_context::for_model(spec, "mlx", "text_to_image", None);
         assert!(
@@ -997,8 +1018,12 @@ fn hook4_low_res_start_feature_projects_from_runtime_snapshot_and_flips_when_pre
         "removing a structural precondition in the snapshot must withdraw features.low_res_start without table edits"
     );
     assert!(
-        flipped_dev.project(None).get("features").is_none(),
-        "catalog projection must withdraw features when precondition is removed"
+        flipped_dev
+            .project(None)
+            .get("features")
+            .and_then(|f| f.get("low_res_start"))
+            .is_none(),
+        "catalog projection must withdraw features.low_res_start when precondition is removed"
     );
     let flipped_facts =
         crate::options_context::for_model(flipped_dev, "mlx", "text_to_image", None);
@@ -1068,4 +1093,161 @@ fn nag_projection_drops_untrusted_capabilities_and_uses_the_linked_import_provid
             builtin_model_spec(&route.provider_id).and_then(ModelSpec::nag_value)
         );
     }
+}
+
+/// SW-7048 (`HOOK-4` + `PAT-1` foundation): exported features (`chained_denoise_passes` and any
+/// future feature id) propagate generically from `sga.capabilities/2` snapshots across image and
+/// audio routes, flip validation & panel predicate availability when removed with zero table edits,
+/// and require zero SceneWorks edits to project a brand-new feature id.
+#[test]
+fn hook4_chained_denoise_passes_and_generic_features_propagate_and_flip_without_table_edits() {
+    use sceneworks_options::Predicate;
+
+    let chained_option = crate::options::by_wire("advanced", "chainedDenoisePasses")
+        .expect("advanced.chainedDenoisePasses must be registered in sceneworks-options");
+
+    // 1. Live shipped catalog projects `chained_denoise_passes` across participating image, audio,
+    //    and utility-typed audio diffusion routes (including `mmaudio_large_44k` and
+    //    `mmaudio_small_16k`), and withholds it from non-participating routes.
+    for participating in [
+        "flux_dev",
+        "flux_schnell",
+        "sdxl",
+        "z_image_turbo",
+        "acestep_v15_turbo",
+        "moss_sfx_v2",
+        "mmaudio_large_44k",
+        "mmaudio_small_16k",
+    ] {
+        let spec = builtin_model_spec(participating)
+            .unwrap_or_else(|| panic!("{participating} must exist in builtin catalog"));
+        assert_eq!(
+            spec.features.get("chained_denoise_passes"),
+            Some(&true),
+            "{participating} must project features.chained_denoise_passes"
+        );
+    }
+    // Every model whose provider_routes all export `chained_denoise_passes: applicable=true`
+    // must surface it on `ModelSpec::features` regardless of `product.model_type`.
+    for spec in builtin_model_specs() {
+        let provider_gens: Vec<_> = spec
+            .provider_routes
+            .values()
+            .flat_map(|providers| providers.iter())
+            .filter_map(|p| p.generator.as_ref())
+            .collect();
+        if !provider_gens.is_empty()
+            && provider_gens.iter().all(|g| {
+                g.features
+                    .get("chained_denoise_passes")
+                    .and_then(|d| d.get("applicable"))
+                    .and_then(Value::as_bool)
+                    .unwrap_or(false)
+            })
+        {
+            assert_eq!(
+                spec.features.get("chained_denoise_passes"),
+                Some(&true),
+                "{} (type={}) has applicable provider_routes chained_denoise_passes and must project it",
+                spec.product.id,
+                spec.product.model_type
+            );
+        }
+    }
+    for non_participating in ["flux3_klein", "ideogram_4", "supra2_img", "kokoro_82m"] {
+        let spec = builtin_model_spec(non_participating)
+            .unwrap_or_else(|| panic!("{non_participating} must exist in builtin catalog"));
+        assert!(
+            spec.features.get("chained_denoise_passes") != Some(&true),
+            "{non_participating} must NOT project features.chained_denoise_passes"
+        );
+    }
+
+    // 2. HOOK-4: Removing `chained_denoise_passes` from flux1_dev's exported features in the snapshot
+    //    flips ModelSpec, Predicate::Feature, and shared request validation with zero table edits,
+    //    while injecting a brand-new synthetic feature propagates generically (PAT-1 foundation).
+    let mut mlx: Value = serde_json::from_str(MLX).unwrap();
+    let mut candle: Value = serde_json::from_str(CANDLE).unwrap();
+    for doc in [&mut mlx, &mut candle] {
+        let features = doc["routes"]["flux1_dev"]["features"]
+            .as_array_mut()
+            .expect("flux1_dev features array");
+        let chained = features
+            .iter_mut()
+            .find(|feature| feature["feature_id"] == "chained_denoise_passes")
+            .expect("chained_denoise_passes feature entry");
+        let mut synthetic = chained.clone();
+        synthetic["feature_id"] = json!("pat1_synthetic_feature");
+        synthetic["applicable"] = json!(true);
+        chained["applicable"] = json!(false);
+        features.push(synthetic);
+    }
+
+    let reassembled = assemble::assemble(
+        &product_json(),
+        EVIDENCE,
+        POLICY,
+        &preview_json(),
+        &[("mlx", &mlx.to_string()), ("candle", &candle.to_string())],
+    )
+    .unwrap();
+    let flipped_dev = &reassembled["flux_dev"];
+    assert!(
+        !flipped_dev.features.contains_key("chained_denoise_passes"),
+        "removing chained_denoise_passes in snapshot must withdraw it without table edits"
+    );
+    assert_eq!(
+        flipped_dev.features.get("pat1_synthetic_feature"),
+        Some(&true),
+        "new exported feature ids must propagate generically with zero SceneWorks code edits"
+    );
+    assert!(
+        flipped_dev
+            .feature_details
+            .contains_key("pat1_synthetic_feature"),
+        "new exported feature_details must propagate generically"
+    );
+
+    let flipped_facts =
+        crate::options_context::for_model(flipped_dev, "mlx", "text_to_image", None);
+    assert!(
+        !chained_option
+            .applies_when
+            .matches(&flipped_facts.context()),
+        "Predicate::Feature(\"chained_denoise_passes\") must flip to false when removed"
+    );
+    assert!(
+        Predicate::Feature("pat1_synthetic_feature").matches(&flipped_facts.context()),
+        "Predicate::Feature for any new exported feature id must evaluate true automatically"
+    );
+
+    // Shared validator refuses chainedDenoisePasses on the flipped route immediately.
+    let payload = json!({
+        "projectId": "p",
+        "model": "flux_dev",
+        "prompt": "a fox",
+        "advanced": {
+            "chainedDenoisePasses": {
+                "version": 1,
+                "passes": [
+                    { "pass_role": "pass_0", "steps": 8, "denoise": 1.0 }
+                ]
+            }
+        }
+    });
+    let refusal = crate::request_validation::validate(
+        "image",
+        payload.as_object().unwrap(),
+        flipped_facts.model.as_object().unwrap(),
+    )
+    .expect_err("flipped route must refuse chainedDenoisePasses in shared validation");
+    assert_eq!(refusal.field, "advanced.chainedDenoisePasses");
+
+    // Sibling route flux_schnell remains true.
+    assert_eq!(
+        reassembled["flux_schnell"]
+            .features
+            .get("chained_denoise_passes"),
+        Some(&true)
+    );
 }

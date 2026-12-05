@@ -126,7 +126,11 @@ export function WorkflowDropPanel({
   }
 
   const resolutionLabel = workflowResolutionLabel(share);
-  const settings = workflowSettingRows(share, report).map((row) =>
+  const settings = workflowSettingRows(share, report, {
+    models: missing.models,
+    substituteModelId: missing.substituteModelId,
+    chainedValidation: missing.chainedValidation,
+  }).map((row) =>
     row.key === "poses" && poseReplayIssue
       ? {
           ...row,

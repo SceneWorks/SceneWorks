@@ -586,3 +586,344 @@ fn moss_modes_and_sampling_choices_resolve_through_the_full_public_gate() {
     )
     .is_err());
 }
+
+#[test]
+fn chained_denoise_passes_parity_with_gen_core_and_m10_witness_across_all_boundaries() {
+    use sceneworks_options::chained_denoise_passes::{
+        ChainedDenoisePassesWireConfig, WholeJobWorkIssueCode as OptCode,
+        WholeJobWorkLimits as OptLimits,
+    };
+
+    // 1. Exact v1 limits parity between portable sceneworks-options and native gen-core.
+    let opt_limits = OptLimits::v1();
+    let core_limits = gen_core::WholeJobWorkLimits::v1();
+    assert_eq!(opt_limits.version, core_limits.version);
+    assert_eq!(
+        opt_limits.max_authored_passes,
+        core_limits.max_authored_passes
+    );
+    assert_eq!(
+        opt_limits.max_total_passes_per_sample,
+        core_limits.max_total_passes_per_sample
+    );
+    assert_eq!(
+        opt_limits.max_expanded_passes,
+        core_limits.max_expanded_passes
+    );
+    assert_eq!(
+        opt_limits.max_executed_outer_steps,
+        core_limits.max_executed_outer_steps
+    );
+    assert_eq!(
+        opt_limits.max_solver_evaluations,
+        core_limits.max_solver_evaluations
+    );
+    assert_eq!(
+        opt_limits.max_endpoint_evaluations,
+        core_limits.max_endpoint_evaluations
+    );
+    assert_eq!(
+        opt_limits.max_retained_output_bytes,
+        core_limits.max_retained_output_bytes
+    );
+
+    // 2. Exact typed issue code string parity across all 8 whole-job refusal codes.
+    let pairs = [
+        (
+            OptCode::WholeJobWorkOverflow,
+            gen_core::WholeJobWorkIssueCode::WholeJobWorkOverflow,
+        ),
+        (
+            OptCode::WholeJobAuthoredPassesExceeded,
+            gen_core::WholeJobWorkIssueCode::WholeJobAuthoredPassesExceeded,
+        ),
+        (
+            OptCode::WholeJobTotalPassesExceeded,
+            gen_core::WholeJobWorkIssueCode::WholeJobTotalPassesExceeded,
+        ),
+        (
+            OptCode::WholeJobExpandedPassesExceeded,
+            gen_core::WholeJobWorkIssueCode::WholeJobExpandedPassesExceeded,
+        ),
+        (
+            OptCode::WholeJobExecutedStepsExceeded,
+            gen_core::WholeJobWorkIssueCode::WholeJobExecutedStepsExceeded,
+        ),
+        (
+            OptCode::WholeJobSolverEvaluationsExceeded,
+            gen_core::WholeJobWorkIssueCode::WholeJobSolverEvaluationsExceeded,
+        ),
+        (
+            OptCode::WholeJobEndpointEvaluationsExceeded,
+            gen_core::WholeJobWorkIssueCode::WholeJobEndpointEvaluationsExceeded,
+        ),
+        (
+            OptCode::WholeJobRetainedOutputBytesExceeded,
+            gen_core::WholeJobWorkIssueCode::WholeJobRetainedOutputBytesExceeded,
+        ),
+    ];
+    for (opt_code, core_code) in pairs {
+        assert_eq!(opt_code.as_str(), core_code.as_str());
+    }
+
+    // 3. Exact serde wire round-trip parity between ChainedDenoisePassesWireConfig and
+    //    gen_core::ChainedDenoisePassesSpec, including u64::MAX decimal-string explicit seed.
+    let wire_json = json!({
+        "version": 1,
+        "passes": [
+            {
+                "pass_role": "pass_0",
+                "steps": 12,
+                "denoise": 1.0,
+                "sampler": "euler",
+                "scheduler": "simple",
+                "seed_policy": { "kind": "explicit", "seed": "18446744073709551615" },
+                "history": "reset"
+            },
+            {
+                "pass_role": "pass_1",
+                "steps": 8,
+                "denoise": 0.45,
+                "sampler": "heun",
+                "transition": { "kind": "continue" },
+                "history": "carry"
+            }
+        ]
+    });
+    let opt_wire: ChainedDenoisePassesWireConfig =
+        serde_json::from_value(wire_json.clone()).expect("decodes in sceneworks-options");
+    let core_spec: gen_core::ChainedDenoisePassesSpec = serde_json::from_value(
+        serde_json::to_value(&opt_wire).unwrap(),
+    )
+    .expect("lowers directly into gen_core::ChainedDenoisePassesSpec with zero parallel schema");
+    assert_eq!(core_spec.version, 1);
+    assert_eq!(core_spec.passes.len(), 2);
+    assert_eq!(
+        core_spec.passes[0].seed_policy,
+        Some(gen_core::ChainedDenoiseSeedPolicy::Explicit { seed: u64::MAX })
+    );
+
+    // 4. Shared validation & M10 witness consistency across portable (WASM), HTTP, shape/MCP,
+    //    and native gen_core worker validator.
+    let flux_entry = facts("flux_dev", "text_to_image");
+    let valid_payload = json!({
+        "projectId": "p",
+        "model": "flux_dev",
+        "prompt": "a lighthouse",
+        "advanced": { "chainedDenoisePasses": wire_json }
+    });
+    compare("image", valid_payload, flux_entry.clone())
+        .expect("flux_dev accepts valid chainedDenoisePasses");
+
+    // Non-participating route refuses.
+    let unsupported_payload = json!({
+        "projectId": "p",
+        "model": "flux3_klein",
+        "prompt": "a lighthouse",
+        "advanced": { "chainedDenoisePasses": wire_json }
+    });
+    let unsupported_err = compare(
+        "image",
+        unsupported_payload,
+        facts("flux3_klein", "text_to_image"),
+    )
+    .expect_err("flux3_klein must refuse chainedDenoisePasses");
+    assert_eq!(unsupported_err.field, "advanced.chainedDenoisePasses");
+
+    // 17 authored passes -> whole_job_authored_passes_exceeded across shape/MCP, portable/WASM, HTTP, and gen_core!
+    let seventeen_passes: Vec<Value> = (0..17)
+        .map(|i| json!({ "pass_role": format!("pass_{i}"), "steps": 4, "denoise": 0.5 }))
+        .collect();
+    let over_authored = json!({
+        "projectId": "p",
+        "model": "flux_dev",
+        "prompt": "a lighthouse",
+        "advanced": {
+            "chainedDenoisePasses": { "version": 1, "passes": seventeen_passes }
+        }
+    });
+    let shape_err = request_validation::validate_shape("image", over_authored.as_object().unwrap())
+        .expect_err("shape gate must refuse >16 authored passes");
+    assert_eq!(shape_err.code, "whole_job_authored_passes_exceeded");
+    let full_err = compare("image", over_authored, flux_entry.clone())
+        .expect_err("full validation must refuse >16 authored passes");
+    assert_eq!(full_err.code, "whole_job_authored_passes_exceeded");
+
+    // Solver evaluations exceeded (4 samples * 16 passes * 180 steps * 2 heun stages * 3 PAG+CFG
+    // = 69,120 + endpoint evals > 65,536, while expanded_passes = 64 <= 256 and
+    // executed_outer_steps = 11,520 <= 16,384) must produce the EXACT same typed refusal code in
+    // portable/WASM, HTTP, and gen_core worker validation!
+    let heavy_passes: Vec<Value> = (0..16)
+        .map(|i| {
+            json!({
+                "pass_role": format!("pass_{i}"),
+                "steps": 180,
+                "denoise": 1.0,
+                "sampler": "heun",
+                "guidance": 7.0,
+                "guidance_operator": "pag"
+            })
+        })
+        .collect();
+    let heavy_chained = json!({ "version": 1, "passes": heavy_passes });
+    let heavy_payload = json!({
+        "projectId": "p",
+        "model": "flux_dev",
+        "prompt": "a lighthouse",
+        "count": 4,
+        "advanced": { "chainedDenoisePasses": heavy_chained }
+    });
+    let heavy_err = compare("image", heavy_payload, flux_entry.clone())
+        .expect_err("exceeding 65,536 solver evaluations must be refused");
+    assert_eq!(heavy_err.code, "whole_job_solver_evaluations_exceeded");
+
+    let heavy_core_spec: gen_core::ChainedDenoisePassesSpec =
+        serde_json::from_value(heavy_chained).unwrap();
+    let core_err = gen_core::validate_chained_denoise_spec_work(
+        &heavy_core_spec,
+        4,
+        None,
+        None,
+        None,
+        28,
+        "euler",
+        Some(3.5),
+        true,
+        false,
+        Some((1024, 1024)),
+        gen_core::OutputChannels::Rgb,
+        false,
+        1,
+        &[],
+        &core_limits,
+    )
+    .expect_err("gen_core must refuse the same solver-eval breach");
+    assert_eq!(core_err.code.as_str(), heavy_err.code);
+
+    // Per-pass guidance & guidance_operator refused on flux_schnell (`image.supportsGuidance: false`),
+    // matching gen_core::Capabilities::validate_request.
+    let schnell_entry = facts("flux_schnell", "text_to_image");
+    let schnell_bad_guidance = json!({
+        "projectId": "p",
+        "model": "flux_schnell",
+        "prompt": "a lighthouse",
+        "advanced": {
+            "chainedDenoisePasses": {
+                "version": 1,
+                "passes": [{ "steps": 4, "guidance": 3.5 }]
+            }
+        }
+    });
+    let schnell_err = compare("image", schnell_bad_guidance, schnell_entry.clone())
+        .expect_err("flux_schnell must refuse per-pass guidance");
+    assert_eq!(
+        schnell_err.field,
+        "advanced.chainedDenoisePasses.passes[0].guidance"
+    );
+
+    let schnell_bad_op = json!({
+        "projectId": "p",
+        "model": "flux_schnell",
+        "prompt": "a lighthouse",
+        "advanced": {
+            "chainedDenoisePasses": {
+                "version": 1,
+                "passes": [{ "steps": 4, "guidance_operator": "plain_cfg" }]
+            }
+        }
+    });
+    let schnell_op_err = compare("image", schnell_bad_op, schnell_entry)
+        .expect_err("flux_schnell must refuse per-pass guidance_operator");
+    assert_eq!(
+        schnell_op_err.field,
+        "advanced.chainedDenoisePasses.passes[0].guidance_operator"
+    );
+
+    // Unsupported route-specific guidance_operator refused on sdxl.
+    let sdxl_entry = facts("sdxl", "text_to_image");
+    let sdxl_bad_op = json!({
+        "projectId": "p",
+        "model": "sdxl",
+        "prompt": "a lighthouse",
+        "advanced": {
+            "chainedDenoisePasses": {
+                "version": 1,
+                "passes": [{ "steps": 8, "guidance_operator": "qwen_channel_l2_norm_rescale" }]
+            }
+        }
+    });
+    let sdxl_op_err = compare("image", sdxl_bad_op, sdxl_entry)
+        .expect_err("sdxl must refuse qwen_channel_l2_norm_rescale");
+    assert_eq!(
+        sdxl_op_err.field,
+        "advanced.chainedDenoisePasses.passes[0].guidance_operator"
+    );
+
+    // `pass.sampler == "default"` refused at shape & full validation to match gen_core.
+    let default_sampler_payload = json!({
+        "projectId": "p",
+        "model": "flux_dev",
+        "prompt": "a lighthouse",
+        "advanced": {
+            "chainedDenoisePasses": {
+                "version": 1,
+                "passes": [{ "steps": 4, "sampler": "default" }]
+            }
+        }
+    });
+    let default_sampler_err = compare("image", default_sampler_payload, flux_entry.clone())
+        .expect_err("pass.sampler == 'default' must be refused");
+    assert_eq!(
+        default_sampler_err.field,
+        "advanced.chainedDenoisePasses.passes[0].sampler"
+    );
+
+    // Audio chained request reads top-level steps/guidance, targetDurationSecs, and audio.sampleRates.
+    let moss_sfx_entry = options_context::for_model(
+        builtin_model_spec("moss_sfx_v2").expect("shipped model"),
+        "candle",
+        "text_to_audio",
+        None,
+    )
+    .model;
+    let audio_chained = json!({
+        "projectId": "p",
+        "model": "moss_sfx_v2",
+        "prompt": "thunderclap",
+        "steps": 12,
+        "guidance": 4.0,
+        "targetDurationSecs": 5.0,
+        "advanced": {
+            "chainedDenoisePasses": {
+                "version": 1,
+                "passes": [{ "denoise": 1.0 }]
+            }
+        }
+    });
+    compare("audio", audio_chained, moss_sfx_entry)
+        .expect("moss_sfx_v2 accepts valid audio chained request");
+
+    // Non-chained WholeJobWorkLimits parity on image requests (`request_validation::validate`).
+    let mut tight_flux = flux_entry;
+    tight_flux["feature_details"]["chained_denoise_passes"]["parameter_schema"]["passes"]
+        ["whole_job_limits"] = json!({
+        "version": 1,
+        "max_authored_passes": 16,
+        "max_total_passes_per_sample": 32,
+        "max_expanded_passes": 256,
+        "max_executed_outer_steps": 10,
+        "max_solver_evaluations": 65536,
+        "max_endpoint_evaluations": 1024,
+        "max_retained_output_bytes": 4294967296u64
+    });
+    let non_chained_over = json!({
+        "projectId": "p",
+        "model": "flux_dev",
+        "prompt": "a lighthouse",
+        "count": 2,
+        "advanced": { "steps": 8 }
+    });
+    let non_chained_err = compare("image", non_chained_over, tight_flux)
+        .expect_err("non-chained 2 × 8 = 16 steps > 10 must be refused");
+    assert_eq!(non_chained_err.code, "whole_job_executed_steps_exceeded");
+}

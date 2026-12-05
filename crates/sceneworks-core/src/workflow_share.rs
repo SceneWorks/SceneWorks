@@ -378,6 +378,8 @@ pub struct WorkflowShare {
 
 /// `advanced.lowResStart`, dropped when invalid or unsupported on the target route.
 pub const OMITTED_LOW_RES_START: &str = "advanced.lowResStart";
+/// `advanced.chainedDenoisePasses`, dropped when invalid or unsupported on the target route.
+pub const OMITTED_CHAINED_DENOISE_PASSES: &str = "advanced.chainedDenoisePasses";
 /// `loras`, dropped or thinned.
 pub const OMITTED_LORAS: &str = "loras";
 /// `inputs`, dropped or thinned.
@@ -425,6 +427,7 @@ pub use sceneworks_options::image_sampling_controls::sanitize_share_low_res_star
 /// named LoRAs and the envelope records none of them.
 pub const OMITTED_FIELDS: &[&str] = &[
     OMITTED_LOW_RES_START,
+    OMITTED_CHAINED_DENOISE_PASSES,
     OMITTED_LORAS,
     OMITTED_INPUTS,
     OMITTED_POSES,
@@ -640,6 +643,8 @@ impl AdvancedKeySource {
 pub enum AdvancedShape {
     /// Frozen low-res recipe v1 params, never a runtime receipt.
     LowResStart,
+    /// Frozen versioned chained denoise pass specification (`ChainedDenoisePassesSpec`, v1).
+    ChainedDenoisePasses,
     /// Public catalog recipe IDs, without arbitrary nested metadata.
     Appearance,
     /// String, number or bool. Path-shaped strings are dropped (see [`is_path_shaped`]).
@@ -767,6 +772,7 @@ const fn deny_server(key: &'static str, reason: &'static str) -> AdvancedKeyRule
 /// or **what this machine can afford to make it with** (does not)?
 pub const ADVANCED_KEY_RULES: &[AdvancedKeyRule] = &[
     allow("lowResStart", AdvancedShape::LowResStart, "Versioned low-res recipe params; requires outer share v2. Execution availability is checked separately."),
+    allow("chainedDenoisePasses", AdvancedShape::ChainedDenoisePasses, "Versioned chained denoise pass specification (ChainedDenoisePassesSpec v1); requires outer share v2. Execution availability and WholeJobWorkLimits::v1 are checked separately."),
     allow("flux3_layout", AdvancedShape::Flux3Layout, "Authored FLUX.3 soft-guidance boxes; public row fields only, never worker provenance."),
     allow("flux3_reference_ids", AdvancedShape::StringList, "Ordered attachment-instance identities for FLUX.3 layout replay; not asset paths."),
     allow("mossImageEdit", AdvancedShape::MossImageEditOptions, "Authored native edit reference edge and cache policy, emitted and restored by Studio."),
@@ -1810,7 +1816,7 @@ fn build_share_of_kind(
     }
     reduce_workflow_share(WorkflowShare {
         kind: kind.to_owned(),
-        schema_version: if low_res_active(advanced.get("lowResStart")) {
+        schema_version: if requires_share_v2(&advanced) {
             WORKFLOW_SHARE_SCHEMA_VERSION
         } else {
             WORKFLOW_SHARE_LEGACY_VERSION
@@ -2361,9 +2367,14 @@ fn reduce_workflow_share(share: WorkflowShare) -> WorkflowShare {
     {
         lost.push(OMITTED_LOW_RES_START.to_owned());
     }
-    let schema_version = if low_res_active(sanitized_advanced.get("lowResStart")) {
+    if chained_denoise_passes_active(advanced.get("chainedDenoisePasses"))
+        && !sanitized_advanced.contains_key("chainedDenoisePasses")
+    {
+        lost.push(OMITTED_CHAINED_DENOISE_PASSES.to_owned());
+    }
+    let schema_version = if requires_share_v2(&sanitized_advanced) {
         WORKFLOW_SHARE_SCHEMA_VERSION
-    } else if low_res_active(advanced.get("lowResStart")) {
+    } else if requires_share_v2(&advanced) {
         WORKFLOW_SHARE_LEGACY_VERSION
     } else {
         schema_version
@@ -2660,6 +2671,26 @@ fn low_res_active(value: Option<&Value>) -> bool {
     value.is_some_and(|value| !value.is_null() && value != &Value::Bool(false))
 }
 
+#[must_use]
+fn chained_denoise_passes_active(value: Option<&Value>) -> bool {
+    value.is_some_and(|value| !value.is_null() && value != &Value::Bool(false))
+}
+
+#[must_use]
+fn requires_share_v2(advanced: &JsonObject) -> bool {
+    low_res_active(advanced.get("lowResStart"))
+        || chained_denoise_passes_active(advanced.get("chainedDenoisePasses"))
+}
+
+fn validate_chained_denoise_passes(value: &Value) -> Result<(), String> {
+    if value.is_null() || value == &Value::Bool(false) {
+        return Ok(());
+    }
+    sceneworks_options::chained_denoise_passes::parse_chained_denoise_passes_wire_value(value)
+        .map(|_| ())
+        .map_err(|err| err.detail)
+}
+
 /// Frozen SGA §6.1 params. No arbitrary extension bag: additional recipe identity belongs
 /// to its versioned contract. ENG-16 owns the future chained-pass schema after APP-2.
 fn validate_low_res_start(value: &Value) -> Result<(), String> {
@@ -2715,6 +2746,11 @@ pub fn sanitize_advanced(advanced: &JsonObject) -> JsonObject {
         }
         let sanitized = match rule.shape {
             AdvancedShape::LowResStart => sanitize_share_low_res_start(value),
+            AdvancedShape::ChainedDenoisePasses => {
+                sceneworks_options::chained_denoise_passes::sanitize_share_chained_denoise_passes(
+                    value,
+                )
+            }
             AdvancedShape::Scalar => sanitize_scalar(key, value),
             AdvancedShape::StructuredPrompt => sanitize_structured_prompt(value),
             AdvancedShape::Appearance => sanitize_appearance(value),
@@ -3199,6 +3235,23 @@ pub fn parse_workflow_share(value: &Value) -> Result<WorkflowShare, WorkflowShar
             });
         }
     }
+    if let Some(recipe) = object
+        .get("advanced")
+        .and_then(|a| a.get("chainedDenoisePasses"))
+    {
+        validate_chained_denoise_passes(recipe).map_err(|detail| {
+            WorkflowShareError::Malformed {
+                field: "advanced.chainedDenoisePasses".to_owned(),
+                detail,
+            }
+        })?;
+        if chained_denoise_passes_active(Some(recipe)) && schema_version < 2 {
+            return Err(WorkflowShareError::Malformed {
+                field: "schemaVersion".to_owned(),
+                detail: "active chainedDenoisePasses requires schemaVersion 2".to_owned(),
+            });
+        }
+    }
     let share: WorkflowShare =
         serde_json::from_value(value).map_err(|error| WorkflowShareError::Malformed {
             field: field_from_serde_error(&error),
@@ -3229,7 +3282,6 @@ pub fn revalidate_portable_import(
     model_entry: &JsonObject,
 ) -> WorkflowShare {
     let WorkflowShare {
-        mut schema_version,
         width,
         height,
         advanced: mut share_options,
@@ -3284,13 +3336,48 @@ pub fn revalidate_portable_import(
             share_options.remove("lowResStart");
             omitted.push(OMITTED_LOW_RES_START.to_owned());
             omitted = reduce_omitted(omitted);
-            schema_version = WORKFLOW_SHARE_LEGACY_VERSION;
-        } else {
-            schema_version = WORKFLOW_SHARE_SCHEMA_VERSION;
         }
-    } else if share_options.remove("lowResStart").is_some() {
-        schema_version = WORKFLOW_SHARE_LEGACY_VERSION;
+    } else {
+        share_options.remove("lowResStart");
     }
+
+    if chained_denoise_passes_active(share_options.get("chainedDenoisePasses")) {
+        let mut validation_payload = JsonObject::new();
+        validation_payload.insert("model".to_owned(), Value::String(share.model.clone()));
+        validation_payload.insert("mode".to_owned(), Value::String(share.mode.clone()));
+        if let Some(w) = width {
+            validation_payload.insert("width".to_owned(), Value::from(w));
+        }
+        if let Some(h) = height {
+            validation_payload.insert("height".to_owned(), Value::from(h));
+        }
+        if let Some(count) = share.count {
+            validation_payload.insert("count".to_owned(), Value::from(count));
+        }
+        validation_payload.insert("advanced".to_owned(), Value::Object(share_options.clone()));
+        let chained_valid =
+            sceneworks_options::chained_denoise_passes::requested_chained_denoise_passes(
+                &share.kind,
+                &share.model,
+                &validation_payload,
+                &share_options,
+                model_entry,
+            )
+            .is_ok();
+        if !chained_valid {
+            share_options.remove("chainedDenoisePasses");
+            omitted.push(OMITTED_CHAINED_DENOISE_PASSES.to_owned());
+            omitted = reduce_omitted(omitted);
+        }
+    } else {
+        share_options.remove("chainedDenoisePasses");
+    }
+
+    let schema_version = if requires_share_v2(&share_options) {
+        WORKFLOW_SHARE_SCHEMA_VERSION
+    } else {
+        WORKFLOW_SHARE_LEGACY_VERSION
+    };
 
     WorkflowShare {
         schema_version,

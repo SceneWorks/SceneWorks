@@ -78,16 +78,33 @@ async fn supra2_accepts_the_published_controls_and_refuses_the_rest_before_enque
         "/api/v1/image/jobs",
         job(json!({
             "width": 256, "height": 256, "count": 8, "seed": 7,
-            "advanced": { "steps": 100_000, "guidanceScale": 1.0 }
+            "advanced": { "steps": 2_048, "guidanceScale": 1.0 }
         })),
     )
     .await;
     assert_eq!(status, StatusCode::CREATED, "{full}");
     assert_eq!(full["payload"]["count"], 8, "{full}");
     assert_eq!(full["payload"]["seed"], 7, "{full}");
-    // The declared ceiling (gen-core's sanity cap) is accepted as-is, never clamped to 80.
-    assert_eq!(full["payload"]["advanced"]["steps"], 100_000, "{full}");
+    // Whole-job work ceiling (8 * 2_048 = 16_384 outer steps) is accepted as-is, never clamped to 80.
+    assert_eq!(full["payload"]["advanced"]["steps"], 2_048, "{full}");
     assert_eq!(full["payload"]["advanced"]["guidanceScale"], 1.0, "{full}");
+
+    // Above WholeJobWorkLimits::v1 (8 * 100_000 > 16_384) fails closed with typed work refusal.
+    let (status, over_work) = request(
+        app.clone(),
+        "POST",
+        "/api/v1/image/jobs",
+        job(json!({
+            "width": 256, "height": 256, "count": 8, "seed": 7,
+            "advanced": { "steps": 100_000, "guidanceScale": 1.0 }
+        })),
+    )
+    .await;
+    assert_eq!(status, StatusCode::BAD_REQUEST, "{over_work}");
+    assert_eq!(
+        over_work["code"], "whole_job_executed_steps_exceeded",
+        "{over_work}"
+    );
 
     for (extra, needle) in [
         (json!({ "width": 512, "height": 512 }), "256"),

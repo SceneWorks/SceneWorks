@@ -1740,6 +1740,287 @@
               ],
               "family": "sdxl",
               "feature_details": {
+                "bounded_attention": {
+                  "applicable": true,
+                  "class": "equivalent",
+                  "feature_id": "bounded_attention",
+                  "hook_points": [
+                    "attention_block"
+                  ],
+                  "memory_effect": {
+                    "extra_resident_weight_bytes": 0,
+                    "introduces_denoise_phase_boundary": false,
+                    "introduces_pass_boundary": false,
+                    "retains_single_pass_schedule": true,
+                    "transition_residency": "none"
+                  },
+                  "parameter_schema": {
+                    "max_score_elements": {
+                      "default": 67108864,
+                      "max": 4294967295,
+                      "min": 1,
+                      "required": true,
+                      "type": "integer_range"
+                    },
+                    "version": 1
+                  },
+                  "reasons": [],
+                  "relations": {
+                    "after": [
+                      "hires_fix"
+                    ],
+                    "before": [
+                      "trajectory_observer"
+                    ],
+                    "conflicts_with_axes": [],
+                    "conflicts_with_features": [],
+                    "requires_capabilities": [
+                      "attention_op"
+                    ],
+                    "requires_features": []
+                  },
+                  "version": 1
+                },
+                "bounded_decode": {
+                  "applicable": true,
+                  "class": "equivalent",
+                  "feature_id": "bounded_decode",
+                  "hook_points": [
+                    "phase_transition"
+                  ],
+                  "memory_effect": {
+                    "extra_resident_weight_bytes": 0,
+                    "introduces_denoise_phase_boundary": false,
+                    "introduces_pass_boundary": false,
+                    "retains_single_pass_schedule": true,
+                    "transition_residency": "none"
+                  },
+                  "parameter_schema": {
+                    "overlap": {
+                      "default": 0,
+                      "max": 4095,
+                      "min": 0,
+                      "required": true,
+                      "type": "integer_range"
+                    },
+                    "tile_edge": {
+                      "default": 512,
+                      "max": 4096,
+                      "min": 8,
+                      "required": true,
+                      "type": "integer_range"
+                    },
+                    "version": 1
+                  },
+                  "reasons": [],
+                  "relations": {
+                    "after": [
+                      "hires_fix"
+                    ],
+                    "before": [
+                      "trajectory_observer"
+                    ],
+                    "conflicts_with_axes": [],
+                    "conflicts_with_features": [],
+                    "requires_capabilities": [
+                      "tiling_law"
+                    ],
+                    "requires_features": []
+                  },
+                  "version": 1
+                },
+                "cfg_zero_star": {
+                  "applicable": true,
+                  "class": "recipe",
+                  "feature_id": "cfg_zero_star",
+                  "hook_points": [
+                    "guidance_predictor"
+                  ],
+                  "memory_effect": {
+                    "extra_resident_weight_bytes": 0,
+                    "introduces_denoise_phase_boundary": false,
+                    "introduces_pass_boundary": false,
+                    "retains_single_pass_schedule": true,
+                    "transition_residency": "none"
+                  },
+                  "parameter_schema": {
+                    "version": 1
+                  },
+                  "reasons": [],
+                  "relations": {
+                    "after": [
+                      "chained_denoise_passes",
+                      "hires_fix",
+                      "low_res_start"
+                    ],
+                    "before": [
+                      "trajectory_observer"
+                    ],
+                    "conflicts_with_axes": [],
+                    "conflicts_with_features": [],
+                    "requires_capabilities": [
+                      "render_plan",
+                      "diffusion_or_flow_denoiser",
+                      "guidance"
+                    ],
+                    "requires_features": []
+                  },
+                  "version": 1
+                },
+                "chained_denoise_passes": {
+                  "applicable": true,
+                  "class": "recipe",
+                  "feature_id": "chained_denoise_passes",
+                  "hook_points": [
+                    "schedule_transform",
+                    "phase_transition"
+                  ],
+                  "memory_effect": {
+                    "extra_resident_weight_bytes": 0,
+                    "introduces_denoise_phase_boundary": false,
+                    "introduces_pass_boundary": true,
+                    "retains_single_pass_schedule": false,
+                    "transition_residency": "in_device_latent_renoise"
+                  },
+                  "parameter_schema": {
+                    "passes": {
+                      "denoise_max_inclusive": 1.0,
+                      "denoise_min_exclusive": 0.0,
+                      "min_passes": 1,
+                      "min_steps_per_pass": 1,
+                      "required": true,
+                      "type": "pass_chain",
+                      "whole_job_limits": {
+                        "max_authored_passes": 16,
+                        "max_endpoint_evaluations": 1024,
+                        "max_executed_outer_steps": 16384,
+                        "max_expanded_passes": 256,
+                        "max_retained_output_bytes": 4294967296,
+                        "max_solver_evaluations": 65536,
+                        "max_total_passes_per_sample": 32,
+                        "version": 1
+                      }
+                    },
+                    "version": 1
+                  },
+                  "reasons": [],
+                  "relations": {
+                    "after": [],
+                    "before": [
+                      "low_res_start",
+                      "wan_expert_switch",
+                      "pag",
+                      "inert_phase_split",
+                      "hires_fix",
+                      "bounded_decode",
+                      "bounded_attention",
+                      "head_chunked_attention",
+                      "block_residency",
+                      "trajectory_observer"
+                    ],
+                    "conflicts_with_axes": [
+                      "phases"
+                    ],
+                    "conflicts_with_features": [
+                      "krea_multiphase"
+                    ],
+                    "requires_capabilities": [
+                      "render_plan",
+                      "diffusion_or_flow_denoiser"
+                    ],
+                    "requires_features": []
+                  },
+                  "version": 1
+                },
+                "head_chunked_attention": {
+                  "applicable": true,
+                  "class": "equivalent",
+                  "feature_id": "head_chunked_attention",
+                  "hook_points": [
+                    "attention_block"
+                  ],
+                  "memory_effect": {
+                    "extra_resident_weight_bytes": 0,
+                    "introduces_denoise_phase_boundary": false,
+                    "introduces_pass_boundary": false,
+                    "retains_single_pass_schedule": true,
+                    "transition_residency": "none"
+                  },
+                  "parameter_schema": {
+                    "head_chunk_size": {
+                      "default": 8,
+                      "max": 256,
+                      "min": 1,
+                      "required": true,
+                      "type": "integer_range"
+                    },
+                    "version": 1
+                  },
+                  "reasons": [],
+                  "relations": {
+                    "after": [
+                      "hires_fix"
+                    ],
+                    "before": [
+                      "trajectory_observer"
+                    ],
+                    "conflicts_with_axes": [],
+                    "conflicts_with_features": [],
+                    "requires_capabilities": [
+                      "attention_op"
+                    ],
+                    "requires_features": []
+                  },
+                  "version": 1
+                },
+                "inert_phase_split": {
+                  "applicable": true,
+                  "class": "equivalent",
+                  "feature_id": "inert_phase_split",
+                  "hook_points": [
+                    "phase_transition"
+                  ],
+                  "memory_effect": {
+                    "extra_resident_weight_bytes": 0,
+                    "introduces_denoise_phase_boundary": true,
+                    "introduces_pass_boundary": false,
+                    "retains_single_pass_schedule": true,
+                    "transition_residency": "none"
+                  },
+                  "parameter_schema": {
+                    "step": {
+                      "default_executed_steps": 30,
+                      "max": 29,
+                      "max_exclusive": "executed_steps",
+                      "min": 1,
+                      "range": "1..executed_steps",
+                      "required": true,
+                      "type": "step_index"
+                    },
+                    "version": 1
+                  },
+                  "reasons": [],
+                  "relations": {
+                    "after": [
+                      "low_res_start",
+                      "wan_expert_switch"
+                    ],
+                    "before": [
+                      "hires_fix",
+                      "trajectory_observer"
+                    ],
+                    "conflicts_with_axes": [],
+                    "conflicts_with_features": [
+                      "krea_multiphase"
+                    ],
+                    "requires_capabilities": [
+                      "render_plan",
+                      "packed_image_trajectory"
+                    ],
+                    "requires_features": []
+                  },
+                  "version": 1
+                },
                 "low_res_start": {
                   "applicable": true,
                   "class": "recipe",
@@ -1803,10 +2084,60 @@
                     "requires_features": []
                   },
                   "version": 1
+                },
+                "trajectory_observer": {
+                  "applicable": true,
+                  "class": "diagnostic",
+                  "feature_id": "trajectory_observer",
+                  "hook_points": [
+                    "attention_block",
+                    "phase_transition"
+                  ],
+                  "memory_effect": {
+                    "extra_resident_weight_bytes": 0,
+                    "introduces_denoise_phase_boundary": false,
+                    "introduces_pass_boundary": false,
+                    "retains_single_pass_schedule": true,
+                    "transition_residency": "none"
+                  },
+                  "parameter_schema": {
+                    "version": 1
+                  },
+                  "reasons": [],
+                  "relations": {
+                    "after": [
+                      "chained_denoise_passes",
+                      "low_res_start",
+                      "wan_expert_switch",
+                      "krea_multiphase",
+                      "hires_fix",
+                      "pag",
+                      "inert_phase_split",
+                      "bounded_decode",
+                      "bounded_attention",
+                      "head_chunked_attention",
+                      "block_residency"
+                    ],
+                    "before": [],
+                    "conflicts_with_axes": [],
+                    "conflicts_with_features": [],
+                    "requires_capabilities": [
+                      "render_plan"
+                    ],
+                    "requires_features": []
+                  },
+                  "version": 1
                 }
               },
               "features": {
-                "low_res_start": true
+                "bounded_attention": true,
+                "bounded_decode": true,
+                "cfg_zero_star": true,
+                "chained_denoise_passes": true,
+                "head_chunked_attention": true,
+                "inert_phase_split": true,
+                "low_res_start": true,
+                "trajectory_observer": true
               },
               "gated": false,
               "id": "realvisxl",
@@ -2380,6 +2711,772 @@
           ],
           "family": "z-image",
           "feature_details": {
+            "block_residency": {
+              "applicable": true,
+              "class": "equivalent",
+              "conditioned_routes": {
+                "z_image_turbo_control": {
+                  "applicable": true,
+                  "class": "equivalent",
+                  "feature_id": "block_residency",
+                  "hook_points": [
+                    "attention_block"
+                  ],
+                  "memory_effect": {
+                    "extra_resident_weight_bytes": 0,
+                    "introduces_denoise_phase_boundary": false,
+                    "introduces_pass_boundary": false,
+                    "retains_single_pass_schedule": true,
+                    "transition_residency": "none"
+                  },
+                  "parameter_schema": {
+                    "version": 1,
+                    "window_size": {
+                      "default": 1,
+                      "max": 36,
+                      "min": 1,
+                      "required": true,
+                      "type": "integer_range"
+                    }
+                  },
+                  "reasons": [],
+                  "relations": {
+                    "after": [
+                      "hires_fix"
+                    ],
+                    "before": [
+                      "trajectory_observer"
+                    ],
+                    "conflicts_with_axes": [],
+                    "conflicts_with_features": [],
+                    "requires_capabilities": [
+                      "streamable_block_layout"
+                    ],
+                    "requires_features": []
+                  },
+                  "version": 1
+                }
+              },
+              "feature_id": "block_residency",
+              "hook_points": [
+                "attention_block"
+              ],
+              "memory_effect": {
+                "extra_resident_weight_bytes": 0,
+                "introduces_denoise_phase_boundary": false,
+                "introduces_pass_boundary": false,
+                "retains_single_pass_schedule": true,
+                "transition_residency": "none"
+              },
+              "parameter_schema": {
+                "version": 1,
+                "window_size": {
+                  "default": 1,
+                  "max": 36,
+                  "min": 1,
+                  "required": true,
+                  "type": "integer_range"
+                }
+              },
+              "reasons": [],
+              "relations": {
+                "after": [
+                  "hires_fix"
+                ],
+                "before": [
+                  "trajectory_observer"
+                ],
+                "conflicts_with_axes": [],
+                "conflicts_with_features": [],
+                "requires_capabilities": [
+                  "streamable_block_layout"
+                ],
+                "requires_features": []
+              },
+              "version": 1
+            },
+            "bounded_attention": {
+              "applicable": true,
+              "class": "equivalent",
+              "conditioned_routes": {
+                "z_image_turbo_control": {
+                  "applicable": true,
+                  "class": "equivalent",
+                  "feature_id": "bounded_attention",
+                  "hook_points": [
+                    "attention_block"
+                  ],
+                  "memory_effect": {
+                    "extra_resident_weight_bytes": 0,
+                    "introduces_denoise_phase_boundary": false,
+                    "introduces_pass_boundary": false,
+                    "retains_single_pass_schedule": true,
+                    "transition_residency": "none"
+                  },
+                  "parameter_schema": {
+                    "max_score_elements": {
+                      "default": 67108864,
+                      "max": 4294967295,
+                      "min": 1,
+                      "required": true,
+                      "type": "integer_range"
+                    },
+                    "version": 1
+                  },
+                  "reasons": [],
+                  "relations": {
+                    "after": [
+                      "hires_fix"
+                    ],
+                    "before": [
+                      "trajectory_observer"
+                    ],
+                    "conflicts_with_axes": [],
+                    "conflicts_with_features": [],
+                    "requires_capabilities": [
+                      "attention_op"
+                    ],
+                    "requires_features": []
+                  },
+                  "version": 1
+                }
+              },
+              "feature_id": "bounded_attention",
+              "hook_points": [
+                "attention_block"
+              ],
+              "memory_effect": {
+                "extra_resident_weight_bytes": 0,
+                "introduces_denoise_phase_boundary": false,
+                "introduces_pass_boundary": false,
+                "retains_single_pass_schedule": true,
+                "transition_residency": "none"
+              },
+              "parameter_schema": {
+                "max_score_elements": {
+                  "default": 67108864,
+                  "max": 4294967295,
+                  "min": 1,
+                  "required": true,
+                  "type": "integer_range"
+                },
+                "version": 1
+              },
+              "reasons": [],
+              "relations": {
+                "after": [
+                  "hires_fix"
+                ],
+                "before": [
+                  "trajectory_observer"
+                ],
+                "conflicts_with_axes": [],
+                "conflicts_with_features": [],
+                "requires_capabilities": [
+                  "attention_op"
+                ],
+                "requires_features": []
+              },
+              "version": 1
+            },
+            "bounded_decode": {
+              "applicable": true,
+              "class": "equivalent",
+              "conditioned_routes": {
+                "z_image_turbo_control": {
+                  "applicable": true,
+                  "class": "equivalent",
+                  "feature_id": "bounded_decode",
+                  "hook_points": [
+                    "phase_transition"
+                  ],
+                  "memory_effect": {
+                    "extra_resident_weight_bytes": 0,
+                    "introduces_denoise_phase_boundary": false,
+                    "introduces_pass_boundary": false,
+                    "retains_single_pass_schedule": true,
+                    "transition_residency": "none"
+                  },
+                  "parameter_schema": {
+                    "overlap": {
+                      "default": 0,
+                      "max": 4095,
+                      "min": 0,
+                      "required": true,
+                      "type": "integer_range"
+                    },
+                    "tile_edge": {
+                      "default": 512,
+                      "max": 4096,
+                      "min": 8,
+                      "required": true,
+                      "type": "integer_range"
+                    },
+                    "version": 1
+                  },
+                  "reasons": [],
+                  "relations": {
+                    "after": [
+                      "hires_fix"
+                    ],
+                    "before": [
+                      "trajectory_observer"
+                    ],
+                    "conflicts_with_axes": [],
+                    "conflicts_with_features": [],
+                    "requires_capabilities": [
+                      "tiling_law"
+                    ],
+                    "requires_features": []
+                  },
+                  "version": 1
+                }
+              },
+              "feature_id": "bounded_decode",
+              "hook_points": [
+                "phase_transition"
+              ],
+              "memory_effect": {
+                "extra_resident_weight_bytes": 0,
+                "introduces_denoise_phase_boundary": false,
+                "introduces_pass_boundary": false,
+                "retains_single_pass_schedule": true,
+                "transition_residency": "none"
+              },
+              "parameter_schema": {
+                "overlap": {
+                  "default": 0,
+                  "max": 4095,
+                  "min": 0,
+                  "required": true,
+                  "type": "integer_range"
+                },
+                "tile_edge": {
+                  "default": 512,
+                  "max": 4096,
+                  "min": 8,
+                  "required": true,
+                  "type": "integer_range"
+                },
+                "version": 1
+              },
+              "reasons": [],
+              "relations": {
+                "after": [
+                  "hires_fix"
+                ],
+                "before": [
+                  "trajectory_observer"
+                ],
+                "conflicts_with_axes": [],
+                "conflicts_with_features": [],
+                "requires_capabilities": [
+                  "tiling_law"
+                ],
+                "requires_features": []
+              },
+              "version": 1
+            },
+            "cfg_zero_star": {
+              "applicable": true,
+              "class": "recipe",
+              "conditioned_routes": {
+                "z_image_turbo_control": {
+                  "applicable": true,
+                  "class": "recipe",
+                  "feature_id": "cfg_zero_star",
+                  "hook_points": [
+                    "guidance_predictor"
+                  ],
+                  "memory_effect": {
+                    "extra_resident_weight_bytes": 0,
+                    "introduces_denoise_phase_boundary": false,
+                    "introduces_pass_boundary": false,
+                    "retains_single_pass_schedule": true,
+                    "transition_residency": "none"
+                  },
+                  "parameter_schema": {
+                    "version": 1
+                  },
+                  "reasons": [],
+                  "relations": {
+                    "after": [
+                      "chained_denoise_passes",
+                      "hires_fix",
+                      "low_res_start"
+                    ],
+                    "before": [
+                      "trajectory_observer"
+                    ],
+                    "conflicts_with_axes": [],
+                    "conflicts_with_features": [],
+                    "requires_capabilities": [
+                      "render_plan",
+                      "diffusion_or_flow_denoiser",
+                      "guidance"
+                    ],
+                    "requires_features": []
+                  },
+                  "version": 1
+                }
+              },
+              "feature_id": "cfg_zero_star",
+              "hook_points": [
+                "guidance_predictor"
+              ],
+              "memory_effect": {
+                "extra_resident_weight_bytes": 0,
+                "introduces_denoise_phase_boundary": false,
+                "introduces_pass_boundary": false,
+                "retains_single_pass_schedule": true,
+                "transition_residency": "none"
+              },
+              "parameter_schema": {
+                "version": 1
+              },
+              "reasons": [],
+              "relations": {
+                "after": [
+                  "chained_denoise_passes",
+                  "hires_fix",
+                  "low_res_start"
+                ],
+                "before": [
+                  "trajectory_observer"
+                ],
+                "conflicts_with_axes": [],
+                "conflicts_with_features": [],
+                "requires_capabilities": [
+                  "render_plan",
+                  "diffusion_or_flow_denoiser",
+                  "guidance"
+                ],
+                "requires_features": []
+              },
+              "version": 1
+            },
+            "chained_denoise_passes": {
+              "applicable": true,
+              "class": "recipe",
+              "conditioned_routes": {
+                "z_image_turbo_control": {
+                  "applicable": true,
+                  "class": "recipe",
+                  "feature_id": "chained_denoise_passes",
+                  "hook_points": [
+                    "schedule_transform",
+                    "phase_transition"
+                  ],
+                  "memory_effect": {
+                    "extra_resident_weight_bytes": 0,
+                    "introduces_denoise_phase_boundary": false,
+                    "introduces_pass_boundary": true,
+                    "retains_single_pass_schedule": false,
+                    "transition_residency": "in_device_latent_renoise"
+                  },
+                  "parameter_schema": {
+                    "passes": {
+                      "denoise_max_inclusive": 1.0,
+                      "denoise_min_exclusive": 0.0,
+                      "min_passes": 1,
+                      "min_steps_per_pass": 1,
+                      "required": true,
+                      "type": "pass_chain",
+                      "whole_job_limits": {
+                        "max_authored_passes": 16,
+                        "max_endpoint_evaluations": 1024,
+                        "max_executed_outer_steps": 16384,
+                        "max_expanded_passes": 256,
+                        "max_retained_output_bytes": 4294967296,
+                        "max_solver_evaluations": 65536,
+                        "max_total_passes_per_sample": 32,
+                        "version": 1
+                      }
+                    },
+                    "version": 1
+                  },
+                  "reasons": [],
+                  "relations": {
+                    "after": [],
+                    "before": [
+                      "low_res_start",
+                      "wan_expert_switch",
+                      "pag",
+                      "inert_phase_split",
+                      "hires_fix",
+                      "bounded_decode",
+                      "bounded_attention",
+                      "head_chunked_attention",
+                      "block_residency",
+                      "trajectory_observer"
+                    ],
+                    "conflicts_with_axes": [
+                      "phases"
+                    ],
+                    "conflicts_with_features": [
+                      "krea_multiphase"
+                    ],
+                    "requires_capabilities": [
+                      "render_plan",
+                      "diffusion_or_flow_denoiser"
+                    ],
+                    "requires_features": []
+                  },
+                  "version": 1
+                }
+              },
+              "feature_id": "chained_denoise_passes",
+              "hook_points": [
+                "schedule_transform",
+                "phase_transition"
+              ],
+              "memory_effect": {
+                "extra_resident_weight_bytes": 0,
+                "introduces_denoise_phase_boundary": false,
+                "introduces_pass_boundary": true,
+                "retains_single_pass_schedule": false,
+                "transition_residency": "in_device_latent_renoise"
+              },
+              "parameter_schema": {
+                "passes": {
+                  "denoise_max_inclusive": 1.0,
+                  "denoise_min_exclusive": 0.0,
+                  "min_passes": 1,
+                  "min_steps_per_pass": 1,
+                  "required": true,
+                  "type": "pass_chain",
+                  "whole_job_limits": {
+                    "max_authored_passes": 16,
+                    "max_endpoint_evaluations": 1024,
+                    "max_executed_outer_steps": 16384,
+                    "max_expanded_passes": 256,
+                    "max_retained_output_bytes": 4294967296,
+                    "max_solver_evaluations": 65536,
+                    "max_total_passes_per_sample": 32,
+                    "version": 1
+                  }
+                },
+                "version": 1
+              },
+              "reasons": [],
+              "relations": {
+                "after": [],
+                "before": [
+                  "low_res_start",
+                  "wan_expert_switch",
+                  "pag",
+                  "inert_phase_split",
+                  "hires_fix",
+                  "bounded_decode",
+                  "bounded_attention",
+                  "head_chunked_attention",
+                  "block_residency",
+                  "trajectory_observer"
+                ],
+                "conflicts_with_axes": [
+                  "phases"
+                ],
+                "conflicts_with_features": [
+                  "krea_multiphase"
+                ],
+                "requires_capabilities": [
+                  "render_plan",
+                  "diffusion_or_flow_denoiser"
+                ],
+                "requires_features": []
+              },
+              "version": 1
+            },
+            "head_chunked_attention": {
+              "applicable": true,
+              "class": "equivalent",
+              "conditioned_routes": {
+                "z_image_turbo_control": {
+                  "applicable": true,
+                  "class": "equivalent",
+                  "feature_id": "head_chunked_attention",
+                  "hook_points": [
+                    "attention_block"
+                  ],
+                  "memory_effect": {
+                    "extra_resident_weight_bytes": 0,
+                    "introduces_denoise_phase_boundary": false,
+                    "introduces_pass_boundary": false,
+                    "retains_single_pass_schedule": true,
+                    "transition_residency": "none"
+                  },
+                  "parameter_schema": {
+                    "head_chunk_size": {
+                      "default": 8,
+                      "max": 256,
+                      "min": 1,
+                      "required": true,
+                      "type": "integer_range"
+                    },
+                    "version": 1
+                  },
+                  "reasons": [],
+                  "relations": {
+                    "after": [
+                      "hires_fix"
+                    ],
+                    "before": [
+                      "trajectory_observer"
+                    ],
+                    "conflicts_with_axes": [],
+                    "conflicts_with_features": [],
+                    "requires_capabilities": [
+                      "attention_op"
+                    ],
+                    "requires_features": []
+                  },
+                  "version": 1
+                }
+              },
+              "feature_id": "head_chunked_attention",
+              "hook_points": [
+                "attention_block"
+              ],
+              "memory_effect": {
+                "extra_resident_weight_bytes": 0,
+                "introduces_denoise_phase_boundary": false,
+                "introduces_pass_boundary": false,
+                "retains_single_pass_schedule": true,
+                "transition_residency": "none"
+              },
+              "parameter_schema": {
+                "head_chunk_size": {
+                  "default": 8,
+                  "max": 256,
+                  "min": 1,
+                  "required": true,
+                  "type": "integer_range"
+                },
+                "version": 1
+              },
+              "reasons": [],
+              "relations": {
+                "after": [
+                  "hires_fix"
+                ],
+                "before": [
+                  "trajectory_observer"
+                ],
+                "conflicts_with_axes": [],
+                "conflicts_with_features": [],
+                "requires_capabilities": [
+                  "attention_op"
+                ],
+                "requires_features": []
+              },
+              "version": 1
+            },
+            "hires_fix": {
+              "applicable": true,
+              "class": "recipe",
+              "conditioned_routes": {
+                "z_image_turbo_control": {
+                  "applicable": true,
+                  "class": "recipe",
+                  "feature_id": "hires_fix",
+                  "hook_points": [
+                    "conditioning_slot",
+                    "phase_transition"
+                  ],
+                  "memory_effect": {
+                    "extra_resident_weight_bytes": 0,
+                    "introduces_denoise_phase_boundary": false,
+                    "introduces_pass_boundary": true,
+                    "retains_single_pass_schedule": false,
+                    "transition_residency": "pixel_round_trip_produced_reference"
+                  },
+                  "parameter_schema": {
+                    "steps": {
+                      "default": 12,
+                      "max": 1000,
+                      "min": 1,
+                      "required": true,
+                      "type": "integer_range"
+                    },
+                    "strength": {
+                      "default": 0.3,
+                      "inclusive": true,
+                      "max": 1.0,
+                      "min": 0.0,
+                      "required": false,
+                      "type": "float_range"
+                    },
+                    "version": 1
+                  },
+                  "reasons": [],
+                  "relations": {
+                    "after": [
+                      "low_res_start",
+                      "wan_expert_switch"
+                    ],
+                    "before": [
+                      "trajectory_observer"
+                    ],
+                    "conflicts_with_axes": [],
+                    "conflicts_with_features": [],
+                    "requires_capabilities": [
+                      "render_plan",
+                      "packed_image_trajectory",
+                      "produced_reference_multipass"
+                    ],
+                    "requires_features": []
+                  },
+                  "version": 1
+                }
+              },
+              "feature_id": "hires_fix",
+              "hook_points": [
+                "conditioning_slot",
+                "phase_transition"
+              ],
+              "memory_effect": {
+                "extra_resident_weight_bytes": 0,
+                "introduces_denoise_phase_boundary": false,
+                "introduces_pass_boundary": true,
+                "retains_single_pass_schedule": false,
+                "transition_residency": "pixel_round_trip_produced_reference"
+              },
+              "parameter_schema": {
+                "steps": {
+                  "default": 12,
+                  "max": 1000,
+                  "min": 1,
+                  "required": true,
+                  "type": "integer_range"
+                },
+                "strength": {
+                  "default": 0.3,
+                  "inclusive": true,
+                  "max": 1.0,
+                  "min": 0.0,
+                  "required": false,
+                  "type": "float_range"
+                },
+                "version": 1
+              },
+              "reasons": [],
+              "relations": {
+                "after": [
+                  "low_res_start",
+                  "wan_expert_switch"
+                ],
+                "before": [
+                  "trajectory_observer"
+                ],
+                "conflicts_with_axes": [],
+                "conflicts_with_features": [],
+                "requires_capabilities": [
+                  "render_plan",
+                  "packed_image_trajectory",
+                  "produced_reference_multipass"
+                ],
+                "requires_features": []
+              },
+              "version": 1
+            },
+            "inert_phase_split": {
+              "applicable": true,
+              "class": "equivalent",
+              "conditioned_routes": {
+                "z_image_turbo_control": {
+                  "applicable": true,
+                  "class": "equivalent",
+                  "feature_id": "inert_phase_split",
+                  "hook_points": [
+                    "phase_transition"
+                  ],
+                  "memory_effect": {
+                    "extra_resident_weight_bytes": 0,
+                    "introduces_denoise_phase_boundary": true,
+                    "introduces_pass_boundary": false,
+                    "retains_single_pass_schedule": true,
+                    "transition_residency": "none"
+                  },
+                  "parameter_schema": {
+                    "step": {
+                      "default_executed_steps": 4,
+                      "max": 3,
+                      "max_exclusive": "executed_steps",
+                      "min": 1,
+                      "range": "1..executed_steps",
+                      "required": true,
+                      "type": "step_index"
+                    },
+                    "version": 1
+                  },
+                  "reasons": [],
+                  "relations": {
+                    "after": [
+                      "low_res_start",
+                      "wan_expert_switch"
+                    ],
+                    "before": [
+                      "hires_fix",
+                      "trajectory_observer"
+                    ],
+                    "conflicts_with_axes": [],
+                    "conflicts_with_features": [
+                      "krea_multiphase"
+                    ],
+                    "requires_capabilities": [
+                      "render_plan",
+                      "packed_image_trajectory"
+                    ],
+                    "requires_features": []
+                  },
+                  "version": 1
+                }
+              },
+              "feature_id": "inert_phase_split",
+              "hook_points": [
+                "phase_transition"
+              ],
+              "memory_effect": {
+                "extra_resident_weight_bytes": 0,
+                "introduces_denoise_phase_boundary": true,
+                "introduces_pass_boundary": false,
+                "retains_single_pass_schedule": true,
+                "transition_residency": "none"
+              },
+              "parameter_schema": {
+                "step": {
+                  "default_executed_steps": 4,
+                  "max": 3,
+                  "max_exclusive": "executed_steps",
+                  "min": 1,
+                  "range": "1..executed_steps",
+                  "required": true,
+                  "type": "step_index"
+                },
+                "version": 1
+              },
+              "reasons": [],
+              "relations": {
+                "after": [
+                  "low_res_start",
+                  "wan_expert_switch"
+                ],
+                "before": [
+                  "hires_fix",
+                  "trajectory_observer"
+                ],
+                "conflicts_with_axes": [],
+                "conflicts_with_features": [
+                  "krea_multiphase"
+                ],
+                "requires_capabilities": [
+                  "render_plan",
+                  "packed_image_trajectory"
+                ],
+                "requires_features": []
+              },
+              "version": 1
+            },
             "low_res_start": {
               "applicable": true,
               "class": "recipe",
@@ -2518,10 +3615,196 @@
                 "requires_features": []
               },
               "version": 1
+            },
+            "pag": {
+              "applicable": true,
+              "class": "recipe",
+              "conditioned_routes": {
+                "z_image_turbo_control": {
+                  "applicable": true,
+                  "class": "recipe",
+                  "feature_id": "pag",
+                  "hook_points": [
+                    "attention_block",
+                    "guidance_predictor"
+                  ],
+                  "memory_effect": {
+                    "extra_resident_weight_bytes": 0,
+                    "introduces_denoise_phase_boundary": false,
+                    "introduces_pass_boundary": false,
+                    "retains_single_pass_schedule": true,
+                    "transition_residency": "none"
+                  },
+                  "parameter_schema": {
+                    "scale": {
+                      "default": 1.5,
+                      "inclusive": true,
+                      "max": 15.0,
+                      "min": 0.0,
+                      "required": true,
+                      "type": "float_range"
+                    },
+                    "version": 1
+                  },
+                  "reasons": [],
+                  "relations": {
+                    "after": [
+                      "low_res_start"
+                    ],
+                    "before": [
+                      "trajectory_observer"
+                    ],
+                    "conflicts_with_axes": [],
+                    "conflicts_with_features": [],
+                    "requires_capabilities": [
+                      "pag"
+                    ],
+                    "requires_features": []
+                  },
+                  "version": 1
+                }
+              },
+              "feature_id": "pag",
+              "hook_points": [
+                "attention_block",
+                "guidance_predictor"
+              ],
+              "memory_effect": {
+                "extra_resident_weight_bytes": 0,
+                "introduces_denoise_phase_boundary": false,
+                "introduces_pass_boundary": false,
+                "retains_single_pass_schedule": true,
+                "transition_residency": "none"
+              },
+              "parameter_schema": {
+                "scale": {
+                  "default": 1.5,
+                  "inclusive": true,
+                  "max": 15.0,
+                  "min": 0.0,
+                  "required": true,
+                  "type": "float_range"
+                },
+                "version": 1
+              },
+              "reasons": [],
+              "relations": {
+                "after": [
+                  "low_res_start"
+                ],
+                "before": [
+                  "trajectory_observer"
+                ],
+                "conflicts_with_axes": [],
+                "conflicts_with_features": [],
+                "requires_capabilities": [
+                  "pag"
+                ],
+                "requires_features": []
+              },
+              "version": 1
+            },
+            "trajectory_observer": {
+              "applicable": true,
+              "class": "diagnostic",
+              "conditioned_routes": {
+                "z_image_turbo_control": {
+                  "applicable": true,
+                  "class": "diagnostic",
+                  "feature_id": "trajectory_observer",
+                  "hook_points": [
+                    "attention_block",
+                    "phase_transition"
+                  ],
+                  "memory_effect": {
+                    "extra_resident_weight_bytes": 0,
+                    "introduces_denoise_phase_boundary": false,
+                    "introduces_pass_boundary": false,
+                    "retains_single_pass_schedule": true,
+                    "transition_residency": "none"
+                  },
+                  "parameter_schema": {
+                    "version": 1
+                  },
+                  "reasons": [],
+                  "relations": {
+                    "after": [
+                      "chained_denoise_passes",
+                      "low_res_start",
+                      "wan_expert_switch",
+                      "krea_multiphase",
+                      "hires_fix",
+                      "pag",
+                      "inert_phase_split",
+                      "bounded_decode",
+                      "bounded_attention",
+                      "head_chunked_attention",
+                      "block_residency"
+                    ],
+                    "before": [],
+                    "conflicts_with_axes": [],
+                    "conflicts_with_features": [],
+                    "requires_capabilities": [
+                      "render_plan"
+                    ],
+                    "requires_features": []
+                  },
+                  "version": 1
+                }
+              },
+              "feature_id": "trajectory_observer",
+              "hook_points": [
+                "attention_block",
+                "phase_transition"
+              ],
+              "memory_effect": {
+                "extra_resident_weight_bytes": 0,
+                "introduces_denoise_phase_boundary": false,
+                "introduces_pass_boundary": false,
+                "retains_single_pass_schedule": true,
+                "transition_residency": "none"
+              },
+              "parameter_schema": {
+                "version": 1
+              },
+              "reasons": [],
+              "relations": {
+                "after": [
+                  "chained_denoise_passes",
+                  "low_res_start",
+                  "wan_expert_switch",
+                  "krea_multiphase",
+                  "hires_fix",
+                  "pag",
+                  "inert_phase_split",
+                  "bounded_decode",
+                  "bounded_attention",
+                  "head_chunked_attention",
+                  "block_residency"
+                ],
+                "before": [],
+                "conflicts_with_axes": [],
+                "conflicts_with_features": [],
+                "requires_capabilities": [
+                  "render_plan"
+                ],
+                "requires_features": []
+              },
+              "version": 1
             }
           },
           "features": {
-            "low_res_start": true
+            "block_residency": true,
+            "bounded_attention": true,
+            "bounded_decode": true,
+            "cfg_zero_star": true,
+            "chained_denoise_passes": true,
+            "head_chunked_attention": true,
+            "hires_fix": true,
+            "inert_phase_split": true,
+            "low_res_start": true,
+            "pag": true,
+            "trajectory_observer": true
           },
           "gated": false,
           "id": "z_image_turbo",
@@ -3238,6 +4521,772 @@
       ],
       "family": "z-image",
       "feature_details": {
+        "block_residency": {
+          "applicable": true,
+          "class": "equivalent",
+          "conditioned_routes": {
+            "z_image_turbo_control": {
+              "applicable": true,
+              "class": "equivalent",
+              "feature_id": "block_residency",
+              "hook_points": [
+                "attention_block"
+              ],
+              "memory_effect": {
+                "extra_resident_weight_bytes": 0,
+                "introduces_denoise_phase_boundary": false,
+                "introduces_pass_boundary": false,
+                "retains_single_pass_schedule": true,
+                "transition_residency": "none"
+              },
+              "parameter_schema": {
+                "version": 1,
+                "window_size": {
+                  "default": 1,
+                  "max": 36,
+                  "min": 1,
+                  "required": true,
+                  "type": "integer_range"
+                }
+              },
+              "reasons": [],
+              "relations": {
+                "after": [
+                  "hires_fix"
+                ],
+                "before": [
+                  "trajectory_observer"
+                ],
+                "conflicts_with_axes": [],
+                "conflicts_with_features": [],
+                "requires_capabilities": [
+                  "streamable_block_layout"
+                ],
+                "requires_features": []
+              },
+              "version": 1
+            }
+          },
+          "feature_id": "block_residency",
+          "hook_points": [
+            "attention_block"
+          ],
+          "memory_effect": {
+            "extra_resident_weight_bytes": 0,
+            "introduces_denoise_phase_boundary": false,
+            "introduces_pass_boundary": false,
+            "retains_single_pass_schedule": true,
+            "transition_residency": "none"
+          },
+          "parameter_schema": {
+            "version": 1,
+            "window_size": {
+              "default": 1,
+              "max": 36,
+              "min": 1,
+              "required": true,
+              "type": "integer_range"
+            }
+          },
+          "reasons": [],
+          "relations": {
+            "after": [
+              "hires_fix"
+            ],
+            "before": [
+              "trajectory_observer"
+            ],
+            "conflicts_with_axes": [],
+            "conflicts_with_features": [],
+            "requires_capabilities": [
+              "streamable_block_layout"
+            ],
+            "requires_features": []
+          },
+          "version": 1
+        },
+        "bounded_attention": {
+          "applicable": true,
+          "class": "equivalent",
+          "conditioned_routes": {
+            "z_image_turbo_control": {
+              "applicable": true,
+              "class": "equivalent",
+              "feature_id": "bounded_attention",
+              "hook_points": [
+                "attention_block"
+              ],
+              "memory_effect": {
+                "extra_resident_weight_bytes": 0,
+                "introduces_denoise_phase_boundary": false,
+                "introduces_pass_boundary": false,
+                "retains_single_pass_schedule": true,
+                "transition_residency": "none"
+              },
+              "parameter_schema": {
+                "max_score_elements": {
+                  "default": 67108864,
+                  "max": 4294967295,
+                  "min": 1,
+                  "required": true,
+                  "type": "integer_range"
+                },
+                "version": 1
+              },
+              "reasons": [],
+              "relations": {
+                "after": [
+                  "hires_fix"
+                ],
+                "before": [
+                  "trajectory_observer"
+                ],
+                "conflicts_with_axes": [],
+                "conflicts_with_features": [],
+                "requires_capabilities": [
+                  "attention_op"
+                ],
+                "requires_features": []
+              },
+              "version": 1
+            }
+          },
+          "feature_id": "bounded_attention",
+          "hook_points": [
+            "attention_block"
+          ],
+          "memory_effect": {
+            "extra_resident_weight_bytes": 0,
+            "introduces_denoise_phase_boundary": false,
+            "introduces_pass_boundary": false,
+            "retains_single_pass_schedule": true,
+            "transition_residency": "none"
+          },
+          "parameter_schema": {
+            "max_score_elements": {
+              "default": 67108864,
+              "max": 4294967295,
+              "min": 1,
+              "required": true,
+              "type": "integer_range"
+            },
+            "version": 1
+          },
+          "reasons": [],
+          "relations": {
+            "after": [
+              "hires_fix"
+            ],
+            "before": [
+              "trajectory_observer"
+            ],
+            "conflicts_with_axes": [],
+            "conflicts_with_features": [],
+            "requires_capabilities": [
+              "attention_op"
+            ],
+            "requires_features": []
+          },
+          "version": 1
+        },
+        "bounded_decode": {
+          "applicable": true,
+          "class": "equivalent",
+          "conditioned_routes": {
+            "z_image_turbo_control": {
+              "applicable": true,
+              "class": "equivalent",
+              "feature_id": "bounded_decode",
+              "hook_points": [
+                "phase_transition"
+              ],
+              "memory_effect": {
+                "extra_resident_weight_bytes": 0,
+                "introduces_denoise_phase_boundary": false,
+                "introduces_pass_boundary": false,
+                "retains_single_pass_schedule": true,
+                "transition_residency": "none"
+              },
+              "parameter_schema": {
+                "overlap": {
+                  "default": 0,
+                  "max": 4095,
+                  "min": 0,
+                  "required": true,
+                  "type": "integer_range"
+                },
+                "tile_edge": {
+                  "default": 512,
+                  "max": 4096,
+                  "min": 8,
+                  "required": true,
+                  "type": "integer_range"
+                },
+                "version": 1
+              },
+              "reasons": [],
+              "relations": {
+                "after": [
+                  "hires_fix"
+                ],
+                "before": [
+                  "trajectory_observer"
+                ],
+                "conflicts_with_axes": [],
+                "conflicts_with_features": [],
+                "requires_capabilities": [
+                  "tiling_law"
+                ],
+                "requires_features": []
+              },
+              "version": 1
+            }
+          },
+          "feature_id": "bounded_decode",
+          "hook_points": [
+            "phase_transition"
+          ],
+          "memory_effect": {
+            "extra_resident_weight_bytes": 0,
+            "introduces_denoise_phase_boundary": false,
+            "introduces_pass_boundary": false,
+            "retains_single_pass_schedule": true,
+            "transition_residency": "none"
+          },
+          "parameter_schema": {
+            "overlap": {
+              "default": 0,
+              "max": 4095,
+              "min": 0,
+              "required": true,
+              "type": "integer_range"
+            },
+            "tile_edge": {
+              "default": 512,
+              "max": 4096,
+              "min": 8,
+              "required": true,
+              "type": "integer_range"
+            },
+            "version": 1
+          },
+          "reasons": [],
+          "relations": {
+            "after": [
+              "hires_fix"
+            ],
+            "before": [
+              "trajectory_observer"
+            ],
+            "conflicts_with_axes": [],
+            "conflicts_with_features": [],
+            "requires_capabilities": [
+              "tiling_law"
+            ],
+            "requires_features": []
+          },
+          "version": 1
+        },
+        "cfg_zero_star": {
+          "applicable": true,
+          "class": "recipe",
+          "conditioned_routes": {
+            "z_image_turbo_control": {
+              "applicable": true,
+              "class": "recipe",
+              "feature_id": "cfg_zero_star",
+              "hook_points": [
+                "guidance_predictor"
+              ],
+              "memory_effect": {
+                "extra_resident_weight_bytes": 0,
+                "introduces_denoise_phase_boundary": false,
+                "introduces_pass_boundary": false,
+                "retains_single_pass_schedule": true,
+                "transition_residency": "none"
+              },
+              "parameter_schema": {
+                "version": 1
+              },
+              "reasons": [],
+              "relations": {
+                "after": [
+                  "chained_denoise_passes",
+                  "hires_fix",
+                  "low_res_start"
+                ],
+                "before": [
+                  "trajectory_observer"
+                ],
+                "conflicts_with_axes": [],
+                "conflicts_with_features": [],
+                "requires_capabilities": [
+                  "render_plan",
+                  "diffusion_or_flow_denoiser",
+                  "guidance"
+                ],
+                "requires_features": []
+              },
+              "version": 1
+            }
+          },
+          "feature_id": "cfg_zero_star",
+          "hook_points": [
+            "guidance_predictor"
+          ],
+          "memory_effect": {
+            "extra_resident_weight_bytes": 0,
+            "introduces_denoise_phase_boundary": false,
+            "introduces_pass_boundary": false,
+            "retains_single_pass_schedule": true,
+            "transition_residency": "none"
+          },
+          "parameter_schema": {
+            "version": 1
+          },
+          "reasons": [],
+          "relations": {
+            "after": [
+              "chained_denoise_passes",
+              "hires_fix",
+              "low_res_start"
+            ],
+            "before": [
+              "trajectory_observer"
+            ],
+            "conflicts_with_axes": [],
+            "conflicts_with_features": [],
+            "requires_capabilities": [
+              "render_plan",
+              "diffusion_or_flow_denoiser",
+              "guidance"
+            ],
+            "requires_features": []
+          },
+          "version": 1
+        },
+        "chained_denoise_passes": {
+          "applicable": true,
+          "class": "recipe",
+          "conditioned_routes": {
+            "z_image_turbo_control": {
+              "applicable": true,
+              "class": "recipe",
+              "feature_id": "chained_denoise_passes",
+              "hook_points": [
+                "schedule_transform",
+                "phase_transition"
+              ],
+              "memory_effect": {
+                "extra_resident_weight_bytes": 0,
+                "introduces_denoise_phase_boundary": false,
+                "introduces_pass_boundary": true,
+                "retains_single_pass_schedule": false,
+                "transition_residency": "in_device_latent_renoise"
+              },
+              "parameter_schema": {
+                "passes": {
+                  "denoise_max_inclusive": 1.0,
+                  "denoise_min_exclusive": 0.0,
+                  "min_passes": 1,
+                  "min_steps_per_pass": 1,
+                  "required": true,
+                  "type": "pass_chain",
+                  "whole_job_limits": {
+                    "max_authored_passes": 16,
+                    "max_endpoint_evaluations": 1024,
+                    "max_executed_outer_steps": 16384,
+                    "max_expanded_passes": 256,
+                    "max_retained_output_bytes": 4294967296,
+                    "max_solver_evaluations": 65536,
+                    "max_total_passes_per_sample": 32,
+                    "version": 1
+                  }
+                },
+                "version": 1
+              },
+              "reasons": [],
+              "relations": {
+                "after": [],
+                "before": [
+                  "low_res_start",
+                  "wan_expert_switch",
+                  "pag",
+                  "inert_phase_split",
+                  "hires_fix",
+                  "bounded_decode",
+                  "bounded_attention",
+                  "head_chunked_attention",
+                  "block_residency",
+                  "trajectory_observer"
+                ],
+                "conflicts_with_axes": [
+                  "phases"
+                ],
+                "conflicts_with_features": [
+                  "krea_multiphase"
+                ],
+                "requires_capabilities": [
+                  "render_plan",
+                  "diffusion_or_flow_denoiser"
+                ],
+                "requires_features": []
+              },
+              "version": 1
+            }
+          },
+          "feature_id": "chained_denoise_passes",
+          "hook_points": [
+            "schedule_transform",
+            "phase_transition"
+          ],
+          "memory_effect": {
+            "extra_resident_weight_bytes": 0,
+            "introduces_denoise_phase_boundary": false,
+            "introduces_pass_boundary": true,
+            "retains_single_pass_schedule": false,
+            "transition_residency": "in_device_latent_renoise"
+          },
+          "parameter_schema": {
+            "passes": {
+              "denoise_max_inclusive": 1.0,
+              "denoise_min_exclusive": 0.0,
+              "min_passes": 1,
+              "min_steps_per_pass": 1,
+              "required": true,
+              "type": "pass_chain",
+              "whole_job_limits": {
+                "max_authored_passes": 16,
+                "max_endpoint_evaluations": 1024,
+                "max_executed_outer_steps": 16384,
+                "max_expanded_passes": 256,
+                "max_retained_output_bytes": 4294967296,
+                "max_solver_evaluations": 65536,
+                "max_total_passes_per_sample": 32,
+                "version": 1
+              }
+            },
+            "version": 1
+          },
+          "reasons": [],
+          "relations": {
+            "after": [],
+            "before": [
+              "low_res_start",
+              "wan_expert_switch",
+              "pag",
+              "inert_phase_split",
+              "hires_fix",
+              "bounded_decode",
+              "bounded_attention",
+              "head_chunked_attention",
+              "block_residency",
+              "trajectory_observer"
+            ],
+            "conflicts_with_axes": [
+              "phases"
+            ],
+            "conflicts_with_features": [
+              "krea_multiphase"
+            ],
+            "requires_capabilities": [
+              "render_plan",
+              "diffusion_or_flow_denoiser"
+            ],
+            "requires_features": []
+          },
+          "version": 1
+        },
+        "head_chunked_attention": {
+          "applicable": true,
+          "class": "equivalent",
+          "conditioned_routes": {
+            "z_image_turbo_control": {
+              "applicable": true,
+              "class": "equivalent",
+              "feature_id": "head_chunked_attention",
+              "hook_points": [
+                "attention_block"
+              ],
+              "memory_effect": {
+                "extra_resident_weight_bytes": 0,
+                "introduces_denoise_phase_boundary": false,
+                "introduces_pass_boundary": false,
+                "retains_single_pass_schedule": true,
+                "transition_residency": "none"
+              },
+              "parameter_schema": {
+                "head_chunk_size": {
+                  "default": 8,
+                  "max": 256,
+                  "min": 1,
+                  "required": true,
+                  "type": "integer_range"
+                },
+                "version": 1
+              },
+              "reasons": [],
+              "relations": {
+                "after": [
+                  "hires_fix"
+                ],
+                "before": [
+                  "trajectory_observer"
+                ],
+                "conflicts_with_axes": [],
+                "conflicts_with_features": [],
+                "requires_capabilities": [
+                  "attention_op"
+                ],
+                "requires_features": []
+              },
+              "version": 1
+            }
+          },
+          "feature_id": "head_chunked_attention",
+          "hook_points": [
+            "attention_block"
+          ],
+          "memory_effect": {
+            "extra_resident_weight_bytes": 0,
+            "introduces_denoise_phase_boundary": false,
+            "introduces_pass_boundary": false,
+            "retains_single_pass_schedule": true,
+            "transition_residency": "none"
+          },
+          "parameter_schema": {
+            "head_chunk_size": {
+              "default": 8,
+              "max": 256,
+              "min": 1,
+              "required": true,
+              "type": "integer_range"
+            },
+            "version": 1
+          },
+          "reasons": [],
+          "relations": {
+            "after": [
+              "hires_fix"
+            ],
+            "before": [
+              "trajectory_observer"
+            ],
+            "conflicts_with_axes": [],
+            "conflicts_with_features": [],
+            "requires_capabilities": [
+              "attention_op"
+            ],
+            "requires_features": []
+          },
+          "version": 1
+        },
+        "hires_fix": {
+          "applicable": true,
+          "class": "recipe",
+          "conditioned_routes": {
+            "z_image_turbo_control": {
+              "applicable": true,
+              "class": "recipe",
+              "feature_id": "hires_fix",
+              "hook_points": [
+                "conditioning_slot",
+                "phase_transition"
+              ],
+              "memory_effect": {
+                "extra_resident_weight_bytes": 0,
+                "introduces_denoise_phase_boundary": false,
+                "introduces_pass_boundary": true,
+                "retains_single_pass_schedule": false,
+                "transition_residency": "pixel_round_trip_produced_reference"
+              },
+              "parameter_schema": {
+                "steps": {
+                  "default": 12,
+                  "max": 1000,
+                  "min": 1,
+                  "required": true,
+                  "type": "integer_range"
+                },
+                "strength": {
+                  "default": 0.3,
+                  "inclusive": true,
+                  "max": 1.0,
+                  "min": 0.0,
+                  "required": false,
+                  "type": "float_range"
+                },
+                "version": 1
+              },
+              "reasons": [],
+              "relations": {
+                "after": [
+                  "low_res_start",
+                  "wan_expert_switch"
+                ],
+                "before": [
+                  "trajectory_observer"
+                ],
+                "conflicts_with_axes": [],
+                "conflicts_with_features": [],
+                "requires_capabilities": [
+                  "render_plan",
+                  "packed_image_trajectory",
+                  "produced_reference_multipass"
+                ],
+                "requires_features": []
+              },
+              "version": 1
+            }
+          },
+          "feature_id": "hires_fix",
+          "hook_points": [
+            "conditioning_slot",
+            "phase_transition"
+          ],
+          "memory_effect": {
+            "extra_resident_weight_bytes": 0,
+            "introduces_denoise_phase_boundary": false,
+            "introduces_pass_boundary": true,
+            "retains_single_pass_schedule": false,
+            "transition_residency": "pixel_round_trip_produced_reference"
+          },
+          "parameter_schema": {
+            "steps": {
+              "default": 12,
+              "max": 1000,
+              "min": 1,
+              "required": true,
+              "type": "integer_range"
+            },
+            "strength": {
+              "default": 0.3,
+              "inclusive": true,
+              "max": 1.0,
+              "min": 0.0,
+              "required": false,
+              "type": "float_range"
+            },
+            "version": 1
+          },
+          "reasons": [],
+          "relations": {
+            "after": [
+              "low_res_start",
+              "wan_expert_switch"
+            ],
+            "before": [
+              "trajectory_observer"
+            ],
+            "conflicts_with_axes": [],
+            "conflicts_with_features": [],
+            "requires_capabilities": [
+              "render_plan",
+              "packed_image_trajectory",
+              "produced_reference_multipass"
+            ],
+            "requires_features": []
+          },
+          "version": 1
+        },
+        "inert_phase_split": {
+          "applicable": true,
+          "class": "equivalent",
+          "conditioned_routes": {
+            "z_image_turbo_control": {
+              "applicable": true,
+              "class": "equivalent",
+              "feature_id": "inert_phase_split",
+              "hook_points": [
+                "phase_transition"
+              ],
+              "memory_effect": {
+                "extra_resident_weight_bytes": 0,
+                "introduces_denoise_phase_boundary": true,
+                "introduces_pass_boundary": false,
+                "retains_single_pass_schedule": true,
+                "transition_residency": "none"
+              },
+              "parameter_schema": {
+                "step": {
+                  "default_executed_steps": 4,
+                  "max": 3,
+                  "max_exclusive": "executed_steps",
+                  "min": 1,
+                  "range": "1..executed_steps",
+                  "required": true,
+                  "type": "step_index"
+                },
+                "version": 1
+              },
+              "reasons": [],
+              "relations": {
+                "after": [
+                  "low_res_start",
+                  "wan_expert_switch"
+                ],
+                "before": [
+                  "hires_fix",
+                  "trajectory_observer"
+                ],
+                "conflicts_with_axes": [],
+                "conflicts_with_features": [
+                  "krea_multiphase"
+                ],
+                "requires_capabilities": [
+                  "render_plan",
+                  "packed_image_trajectory"
+                ],
+                "requires_features": []
+              },
+              "version": 1
+            }
+          },
+          "feature_id": "inert_phase_split",
+          "hook_points": [
+            "phase_transition"
+          ],
+          "memory_effect": {
+            "extra_resident_weight_bytes": 0,
+            "introduces_denoise_phase_boundary": true,
+            "introduces_pass_boundary": false,
+            "retains_single_pass_schedule": true,
+            "transition_residency": "none"
+          },
+          "parameter_schema": {
+            "step": {
+              "default_executed_steps": 4,
+              "max": 3,
+              "max_exclusive": "executed_steps",
+              "min": 1,
+              "range": "1..executed_steps",
+              "required": true,
+              "type": "step_index"
+            },
+            "version": 1
+          },
+          "reasons": [],
+          "relations": {
+            "after": [
+              "low_res_start",
+              "wan_expert_switch"
+            ],
+            "before": [
+              "hires_fix",
+              "trajectory_observer"
+            ],
+            "conflicts_with_axes": [],
+            "conflicts_with_features": [
+              "krea_multiphase"
+            ],
+            "requires_capabilities": [
+              "render_plan",
+              "packed_image_trajectory"
+            ],
+            "requires_features": []
+          },
+          "version": 1
+        },
         "low_res_start": {
           "applicable": true,
           "class": "recipe",
@@ -3376,10 +5425,196 @@
             "requires_features": []
           },
           "version": 1
+        },
+        "pag": {
+          "applicable": true,
+          "class": "recipe",
+          "conditioned_routes": {
+            "z_image_turbo_control": {
+              "applicable": true,
+              "class": "recipe",
+              "feature_id": "pag",
+              "hook_points": [
+                "attention_block",
+                "guidance_predictor"
+              ],
+              "memory_effect": {
+                "extra_resident_weight_bytes": 0,
+                "introduces_denoise_phase_boundary": false,
+                "introduces_pass_boundary": false,
+                "retains_single_pass_schedule": true,
+                "transition_residency": "none"
+              },
+              "parameter_schema": {
+                "scale": {
+                  "default": 1.5,
+                  "inclusive": true,
+                  "max": 15.0,
+                  "min": 0.0,
+                  "required": true,
+                  "type": "float_range"
+                },
+                "version": 1
+              },
+              "reasons": [],
+              "relations": {
+                "after": [
+                  "low_res_start"
+                ],
+                "before": [
+                  "trajectory_observer"
+                ],
+                "conflicts_with_axes": [],
+                "conflicts_with_features": [],
+                "requires_capabilities": [
+                  "pag"
+                ],
+                "requires_features": []
+              },
+              "version": 1
+            }
+          },
+          "feature_id": "pag",
+          "hook_points": [
+            "attention_block",
+            "guidance_predictor"
+          ],
+          "memory_effect": {
+            "extra_resident_weight_bytes": 0,
+            "introduces_denoise_phase_boundary": false,
+            "introduces_pass_boundary": false,
+            "retains_single_pass_schedule": true,
+            "transition_residency": "none"
+          },
+          "parameter_schema": {
+            "scale": {
+              "default": 1.5,
+              "inclusive": true,
+              "max": 15.0,
+              "min": 0.0,
+              "required": true,
+              "type": "float_range"
+            },
+            "version": 1
+          },
+          "reasons": [],
+          "relations": {
+            "after": [
+              "low_res_start"
+            ],
+            "before": [
+              "trajectory_observer"
+            ],
+            "conflicts_with_axes": [],
+            "conflicts_with_features": [],
+            "requires_capabilities": [
+              "pag"
+            ],
+            "requires_features": []
+          },
+          "version": 1
+        },
+        "trajectory_observer": {
+          "applicable": true,
+          "class": "diagnostic",
+          "conditioned_routes": {
+            "z_image_turbo_control": {
+              "applicable": true,
+              "class": "diagnostic",
+              "feature_id": "trajectory_observer",
+              "hook_points": [
+                "attention_block",
+                "phase_transition"
+              ],
+              "memory_effect": {
+                "extra_resident_weight_bytes": 0,
+                "introduces_denoise_phase_boundary": false,
+                "introduces_pass_boundary": false,
+                "retains_single_pass_schedule": true,
+                "transition_residency": "none"
+              },
+              "parameter_schema": {
+                "version": 1
+              },
+              "reasons": [],
+              "relations": {
+                "after": [
+                  "chained_denoise_passes",
+                  "low_res_start",
+                  "wan_expert_switch",
+                  "krea_multiphase",
+                  "hires_fix",
+                  "pag",
+                  "inert_phase_split",
+                  "bounded_decode",
+                  "bounded_attention",
+                  "head_chunked_attention",
+                  "block_residency"
+                ],
+                "before": [],
+                "conflicts_with_axes": [],
+                "conflicts_with_features": [],
+                "requires_capabilities": [
+                  "render_plan"
+                ],
+                "requires_features": []
+              },
+              "version": 1
+            }
+          },
+          "feature_id": "trajectory_observer",
+          "hook_points": [
+            "attention_block",
+            "phase_transition"
+          ],
+          "memory_effect": {
+            "extra_resident_weight_bytes": 0,
+            "introduces_denoise_phase_boundary": false,
+            "introduces_pass_boundary": false,
+            "retains_single_pass_schedule": true,
+            "transition_residency": "none"
+          },
+          "parameter_schema": {
+            "version": 1
+          },
+          "reasons": [],
+          "relations": {
+            "after": [
+              "chained_denoise_passes",
+              "low_res_start",
+              "wan_expert_switch",
+              "krea_multiphase",
+              "hires_fix",
+              "pag",
+              "inert_phase_split",
+              "bounded_decode",
+              "bounded_attention",
+              "head_chunked_attention",
+              "block_residency"
+            ],
+            "before": [],
+            "conflicts_with_axes": [],
+            "conflicts_with_features": [],
+            "requires_capabilities": [
+              "render_plan"
+            ],
+            "requires_features": []
+          },
+          "version": 1
         }
       },
       "features": {
-        "low_res_start": true
+        "block_residency": true,
+        "bounded_attention": true,
+        "bounded_decode": true,
+        "cfg_zero_star": true,
+        "chained_denoise_passes": true,
+        "head_chunked_attention": true,
+        "hires_fix": true,
+        "inert_phase_split": true,
+        "low_res_start": true,
+        "pag": true,
+        "trajectory_observer": true
       },
       "gated": false,
       "hasVariantMatrix": true,
@@ -4352,6 +6587,185 @@
           }
         ],
         "family": "wan-video",
+        "feature_details": {
+          "block_residency": {
+            "applicable": true,
+            "class": "equivalent",
+            "feature_id": "block_residency",
+            "hook_points": [
+              "attention_block"
+            ],
+            "memory_effect": {
+              "extra_resident_weight_bytes": 0,
+              "introduces_denoise_phase_boundary": false,
+              "introduces_pass_boundary": false,
+              "retains_single_pass_schedule": true,
+              "transition_residency": "none"
+            },
+            "parameter_schema": {
+              "version": 1,
+              "window_size": {
+                "default": 1,
+                "max": 30,
+                "min": 1,
+                "required": true,
+                "type": "integer_range"
+              }
+            },
+            "reasons": [],
+            "relations": {
+              "after": [
+                "hires_fix"
+              ],
+              "before": [
+                "trajectory_observer"
+              ],
+              "conflicts_with_axes": [],
+              "conflicts_with_features": [],
+              "requires_capabilities": [
+                "streamable_block_layout"
+              ],
+              "requires_features": []
+            },
+            "version": 1
+          },
+          "bounded_attention": {
+            "applicable": true,
+            "class": "equivalent",
+            "feature_id": "bounded_attention",
+            "hook_points": [
+              "attention_block"
+            ],
+            "memory_effect": {
+              "extra_resident_weight_bytes": 0,
+              "introduces_denoise_phase_boundary": false,
+              "introduces_pass_boundary": false,
+              "retains_single_pass_schedule": true,
+              "transition_residency": "none"
+            },
+            "parameter_schema": {
+              "max_score_elements": {
+                "default": 67108864,
+                "max": 4294967295,
+                "min": 1,
+                "required": true,
+                "type": "integer_range"
+              },
+              "version": 1
+            },
+            "reasons": [],
+            "relations": {
+              "after": [
+                "hires_fix"
+              ],
+              "before": [
+                "trajectory_observer"
+              ],
+              "conflicts_with_axes": [],
+              "conflicts_with_features": [],
+              "requires_capabilities": [
+                "attention_op"
+              ],
+              "requires_features": []
+            },
+            "version": 1
+          },
+          "bounded_decode": {
+            "applicable": true,
+            "class": "equivalent",
+            "feature_id": "bounded_decode",
+            "hook_points": [
+              "phase_transition"
+            ],
+            "memory_effect": {
+              "extra_resident_weight_bytes": 0,
+              "introduces_denoise_phase_boundary": false,
+              "introduces_pass_boundary": false,
+              "retains_single_pass_schedule": true,
+              "transition_residency": "none"
+            },
+            "parameter_schema": {
+              "overlap": {
+                "default": 16,
+                "max": 4095,
+                "min": 16,
+                "required": true,
+                "type": "integer_range"
+              },
+              "tile_edge": {
+                "default": 512,
+                "max": 4096,
+                "min": 16,
+                "required": true,
+                "type": "integer_range"
+              },
+              "version": 1
+            },
+            "reasons": [],
+            "relations": {
+              "after": [
+                "hires_fix"
+              ],
+              "before": [
+                "trajectory_observer"
+              ],
+              "conflicts_with_axes": [],
+              "conflicts_with_features": [],
+              "requires_capabilities": [
+                "tiling_law"
+              ],
+              "requires_features": []
+            },
+            "version": 1
+          },
+          "head_chunked_attention": {
+            "applicable": true,
+            "class": "equivalent",
+            "feature_id": "head_chunked_attention",
+            "hook_points": [
+              "attention_block"
+            ],
+            "memory_effect": {
+              "extra_resident_weight_bytes": 0,
+              "introduces_denoise_phase_boundary": false,
+              "introduces_pass_boundary": false,
+              "retains_single_pass_schedule": true,
+              "transition_residency": "none"
+            },
+            "parameter_schema": {
+              "head_chunk_size": {
+                "default": 8,
+                "max": 256,
+                "min": 1,
+                "required": true,
+                "type": "integer_range"
+              },
+              "version": 1
+            },
+            "reasons": [],
+            "relations": {
+              "after": [
+                "hires_fix"
+              ],
+              "before": [
+                "trajectory_observer"
+              ],
+              "conflicts_with_axes": [],
+              "conflicts_with_features": [],
+              "requires_capabilities": [
+                "attention_op"
+              ],
+              "requires_features": []
+            },
+            "version": 1
+          }
+        },
+        "features": {
+          "block_residency": true,
+          "bounded_attention": true,
+          "bounded_decode": true,
+          "head_chunked_attention": true
+        },
         "id": "wan_2_2",
         "limits": {
           "durations": [

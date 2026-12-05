@@ -1421,6 +1421,7 @@ fn portable_owner_module(file: &str) -> bool {
             | "crates/sceneworks-options/src/image_request/flux3.rs"
             | "crates/sceneworks-options/src/image_sampling_controls.rs"
             | "crates/sceneworks-options/src/limits.rs"
+            | "crates/sceneworks-options/src/chained_denoise_passes.rs"
             | "crates/sceneworks-options/src/low_res_start.rs"
             // SW-6132: the shared `advanced.lossyAttention` shape/model rule and its routing probe.
             | "crates/sceneworks-options/src/lossy_attention.rs"
@@ -1651,11 +1652,14 @@ fn production_execution_has_no_raw_advanced_reads() {
                 ) | (
                     "crates/sceneworks-core/src/workflow_share.rs",
                     "build_share_of_kind",
-                    "mossImageAdvanced" | "mossImageEditExecutionReport" | "lowResStart"
+                    "mossImageAdvanced"
+                        | "mossImageEditExecutionReport"
+                        | "lowResStart"
+                        | "chainedDenoisePasses"
                 ) | (
                     "crates/sceneworks-core/src/workflow_share.rs",
-                    "parse_workflow_share" | "reduce_workflow_share",
-                    "lowResStart"
+                    "parse_workflow_share" | "reduce_workflow_share" | "requires_share_v2",
+                    "lowResStart" | "chainedDenoisePasses"
                 )
             )
     };

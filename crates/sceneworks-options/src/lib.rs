@@ -438,6 +438,7 @@ pub use effective_values::{legacy_image_flag, legacy_integer, legacy_number};
 
 pub mod supra2;
 
+pub mod chained_denoise_passes;
 pub mod lossy_attention;
 pub mod low_res_start;
 pub mod moss_advanced;

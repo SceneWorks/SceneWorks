@@ -88,6 +88,28 @@ pub(crate) const SPECS: &[OptionSpec] = &[
     nested!("lowResStart", "version", Integer, Required, Feature("low_res_start"), Context, "low-res recipe version").limits(&["1"]),
     nested!("lowResStart", "k", Integer, Required, Feature("low_res_start"), WhatToMake, "completed low-res steps").limits(&["1 <= k < executed steps"]),
     nested!("lowResStart", "scale", Number, Required, Feature("low_res_start"), WhatToMake, "spatial scale").limits(&["0.25..=0.9"]),
+    opt!("chainedDenoisePasses", Object("ChainedDenoisePassesV1"), Absent, Feature("chained_denoise_passes"), WhatToMake, "GenerationRequest.features.chained_denoise_passes")
+        .limits(&["WholeJobWorkLimits::v1; version 1; 1..=16 passes; denoise in (0, 1]; steps >= 1"])
+        .effects(&[effect("present", "exclude", "advanced.phases")])
+        .ui("Chained denoise passes", "chainedDenoisePasses")
+        .ui_group("sampling")
+        .ui_tooltip("Run an ordered chain of denoise passes with per-pass steps, sampler, scheduler, denoise fraction, guidance, and boundary transitions.")
+        .compat("Active recipe requires outer workflow share v2. Execution requires exported chained_denoise_passes support and checked WholeJobWorkLimits::v1."),
+    nested!("chainedDenoisePasses", "version", Integer, Required, Feature("chained_denoise_passes"), Context, "ChainedDenoisePassesSpec.version").limits(&["1"]),
+    nested!("chainedDenoisePasses", "passes", List("ChainedDenoisePassEntry"), Required, Feature("chained_denoise_passes"), WhatToMake, "ChainedDenoisePassesSpec.passes").limits(&["1..=16 authored passes; whole-job expanded work limits"]),
+    nested!("chainedDenoisePasses.passes[]", "pass_role", Text, Absent, Feature("chained_denoise_passes"), Context, "ChainedDenoisePassEntry.pass_role").limits(&["unique non-empty pass role"]),
+    nested!("chainedDenoisePasses.passes[]", "steps", Integer, Inherit("request steps"), Feature("chained_denoise_passes"), WhatToMake, "ChainedDenoisePassEntry.steps").limits(&[">= 1"]),
+    nested!("chainedDenoisePasses.passes[]", "sampler", Text, Inherit("request sampler"), Feature("chained_denoise_passes"), WhatToMake, "ChainedDenoisePassEntry.sampler"),
+    nested!("chainedDenoisePasses.passes[]", "scheduler", Text, Inherit("request scheduler"), Feature("chained_denoise_passes"), WhatToMake, "ChainedDenoisePassEntry.scheduler"),
+    nested!("chainedDenoisePasses.passes[]", "denoise", Number, Literal("1"), Feature("chained_denoise_passes"), WhatToMake, "ChainedDenoisePassEntry.denoise").limits(&["(0.0, 1.0]"]),
+    nested!("chainedDenoisePasses.passes[]", "guidance", Number, Inherit("request guidance"), Feature("chained_denoise_passes"), WhatToMake, "ChainedDenoisePassEntry.guidance").limits(&["finite"]),
+    nested!("chainedDenoisePasses.passes[]", "guidance_operator", OneOf("plain_cfg | cfg_rescale | qwen_channel_l2_norm_rescale | boogu_residual_cfg_negated | apg | cfg_pp | pag | cfg_zero_star"), Absent, Feature("chained_denoise_passes"), WhatToMake, "ChainedDenoisePassEntry.guidance_operator"),
+    nested!("chainedDenoisePasses.passes[]", "adapters", List("adapter,weight"), Literal("[]"), Feature("chained_denoise_passes"), WhatToMake, "ChainedDenoisePassEntry.adapters"),
+    nested!("chainedDenoisePasses.passes[]", "transition", Object("ChainedDenoiseTransitionMode"), Absent, Feature("chained_denoise_passes"), WhatToMake, "ChainedDenoisePassEntry.transition"),
+    nested!("chainedDenoisePasses.passes[]", "estimate_source", OneOf("endpoint_evaluation | previous_evaluation"), Literal("\"endpoint_evaluation\""), Feature("chained_denoise_passes"), WhatToMake, "ChainedDenoisePassEntry.estimate_source"),
+    nested!("chainedDenoisePasses.passes[]", "history", OneOf("reset | carry"), Literal("\"reset\""), Feature("chained_denoise_passes"), WhatToMake, "ChainedDenoisePassEntry.history"),
+    nested!("chainedDenoisePasses.passes[]", "seed_policy", Object("ChainedDenoiseSeedPolicy"), Absent, Feature("chained_denoise_passes"), WhatToMake, "ChainedDenoisePassEntry.seed_policy").compat("Explicit seeds serialize as decimal strings for >2^53 u64 precision."),
+    nested!("chainedDenoisePasses.passes[]", "target_streams", Strings, Literal("[]"), Feature("chained_denoise_passes"), WhatToMake, "ChainedDenoisePassEntry.target_streams"),
 
     nested!("mossImage", "acceleration", OneOf("off | unmerged_bf16 | full_fp32 | turbo4_bf16 | turbo4_fp32 | turbo8_bf16 | turbo8_fp32"), Literal("\"off\""), MOSS, WhatToMake, "MossImageOptions.acceleration")
         .effects(&[effect("DMD", "exclude", "advanced.sampler"),effect("DMD", "exclude", "advanced.scheduler"),effect("DMD", "exclude", "advanced.schedulerShift"),effect("DMD", "exclude", "advanced.mossImage.training_shift"),effect("DMD", "exclude", "image.negativePrompt"),effect("DMD", "override", "advanced.steps"),effect("DMD", "override", "advanced.guidanceScale")])
@@ -265,6 +287,11 @@ pub(crate) const SPECS: &[OptionSpec] = &[
         .ui("Guidance method", "select")
         .ui_group("sampling")
         .compat("Empty/default use native method; CFG is the studio default."),
+    opt!("cfgZeroStar", Bool, Literal("false"), Feature("cfg_zero_star"), WhatToMake, "GenerationRequest.features.cfg_zero_star")
+        .ui("CFG-Zero* guidance", "checkbox")
+        .ui_group("sampling")
+        .ui_tooltip("Scale the unconditional prediction by its optimal projection onto the conditional prediction (CFG-Zero*, Fan et al. 2025) before applying guidance.")
+        .compat("Omitted when false so schemaVersion: 1 and default payloads stay unchanged. Requires exported cfg_zero_star support."),
     opt!("numInferenceSteps", Integer, Literal("50"), INTERLEAVE, WhatToMake, "InterleaveParams.steps")
         .limits(&["clamp 1..=100"])
         .ui("Steps", "number")
