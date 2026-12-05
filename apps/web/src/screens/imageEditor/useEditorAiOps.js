@@ -1,6 +1,6 @@
 import { editReferenceIds } from "./references.js";
 import { editOutputDims } from "./geometry.js";
-import { workingToPngFile, blobToEditorImage } from "./export.js";
+import { workingToPngFile, blobToEditorImage, imageIsOpaque } from "./export.js";
 import { JOB_PATHS, submitJobRequest } from "../../api/jobs.js";
 import { mediaResponseWithTicketRetry } from "../../api/media.js";
 import { useInsertionEffect, useCallback, useEffect } from "react";
@@ -8,8 +8,8 @@ import { nonCanvasJobOutputs } from "../../editorScratch.js";
 import { terminalStatuses } from "../../jobTypes.js";
 import { assetUrl } from "../../components/assetMedia.jsx";
 import { effectiveFitMode } from "../../components/FitModeControl.jsx";
-import { activeLayerOf, layerById } from "../../imageLayers.js";
-import { buildDetailJobBody, buildEditJobBody, buildUpscaleJobBody, upscaleEngineHasSoftness, upscaleEngineIsRestoration, upscaleFactorsForEngine } from "../../imageJobs.js";
+import { DEFAULT_BLEND_MODE, activeLayerOf, addLayer, createLayer, layerById } from "../../imageLayers.js";
+import { buildDetailJobBody, buildDlss5JobBody, buildEditJobBody, buildUpscaleJobBody, upscaleEngineHasSoftness, upscaleEngineIsRestoration, upscaleFactorsForEngine } from "../../imageJobs.js";
 import { irisRestoreControls } from "../../irisRestore.js";
 import { maskHasContent } from "./maskShared.js";
 
@@ -69,6 +69,8 @@ export function useEditorAiOps({
   workingRef,
   replaceLayerImage,
   installWorkingImage,
+  setWorking,
+  nextLayerId,
   setEdits,
   setDirty,
   releaseEditorScratchOp
@@ -97,11 +99,14 @@ export function useEditorAiOps({
       // layer and write the result back to it (dims unchanged); "composite" ops
       // stage the flattened document and the result becomes a single new base layer.
       layerSource = "activeLayer",
+      // Name of the layer to add the result as. The rest of the stack stays as it is.
+      newLayer = null,
     }) => {
       if (!working || aiOp || !activeProject) return false;
       // A composite-source writeback flattens the stack. Read-only consumers such
-      // as Smart Select may stage the composite without changing the document.
-      if (layerSource === "composite" && !onComplete && !(await confirmFlatten())) return false;
+      // as Smart Select may stage the composite without changing the document, and
+      // a new-layer op only adds to it.
+      if (layerSource === "composite" && !onComplete && !newLayer && !(await confirmFlatten())) return false;
       setStatus({ loading: false, error: "" });
       const targetLayerId = activeLayerOf(working)?.id ?? null;
       // Stage the source (and, for a masked edit, the mask) as scratch assets. An
@@ -143,8 +148,10 @@ export function useEditorAiOps({
           edit,
           onComplete,
           // How the watcher writes the result back: active-layer ops replace the
-          // target layer's bitmap; composite ops flatten the stack to one layer.
-          writeBack: onComplete ? null : layerSource === "composite" ? "document" : "activeLayer",
+          // target layer's bitmap; composite ops flatten the stack to one layer;
+          // new-layer ops add one on top.
+          writeBack: onComplete ? null : newLayer ? "newLayer" : layerSource === "composite" ? "document" : "activeLayer",
+          newLayer,
           targetLayerId,
         });
         setTool("move");
@@ -229,6 +236,24 @@ export function useEditorAiOps({
     });
   }
 
+  function runDlss5(settings) {
+    const { skin, ...rest } = settings;
+    runAiOp({
+      label: "DLSS 5",
+      layerSource: "composite",
+      newLayer: "DLSS 5",
+      edit: { op: "dlss5", ...rest, ...(skin === null ? {} : { skin }) },
+      buildBody: (scratch) =>
+        buildDlss5JobBody({
+          project: activeProject,
+          requestedGpu,
+          sourceAssetId: scratch.id,
+          settings,
+          displayName: working?.source?.name,
+        }),
+    });
+  }
+
   async function runEdit() {
     const prompt = mossEdit ? editPrompt : editPrompt.trim();
     if ((!prompt && !(mossEdit && mossEditSettings.mossImageAdvanced?.positive)) || !editModel || !working) return;
@@ -308,7 +333,7 @@ export function useEditorAiOps({
     if (!aiOp?.jobId) return;
     const job = jobs?.find((item) => item.id === aiOp.jobId);
     if (!job || !terminalStatuses.has(job.status)) return;
-    const { jobId, source, edit, onComplete, writeBack, targetLayerId } = aiOp;
+    const { jobId, source, edit, onComplete, writeBack, targetLayerId, newLayer } = aiOp;
     setAiOp(null); // stop tracking immediately so this can't re-enter on the next jobs tick
     const resultAsset = job.status === "completed" ? job.result?.assets?.[0] ?? null : null;
     (async () => {
@@ -342,6 +367,10 @@ export function useEditorAiOps({
           URL.revokeObjectURL(prepared.objectUrl);
           return;
         }
+        // A result made from everything visible has the document's own transparency. Drawn on top as
+        // a normal layer it would add to the alpha below, so it takes that alpha instead.
+        const blendMode =
+          writeBack !== "newLayer" || imageIsOpaque(prepared.image) ? DEFAULT_BLEND_MODE : "source-atop";
         checkpoint();
         // Active-layer op (same-size edit / detail) → write the result back into the
         // target layer, preserving the rest of the stack; document op (upscale /
@@ -353,6 +382,10 @@ export function useEditorAiOps({
             prepared.objectUrl,
             prepared.blob,
           );
+        } else if (writeBack === "newLayer") {
+          const { image, objectUrl } = prepared;
+          const layer = createLayer({ id: nextLayerId(), name: newLayer, image, objectUrl, blob: prepared.blob, blendMode });
+          setWorking((prev) => addLayer(prev, layer));
         } else {
           const preparedSource = prepared.downscaled
             ? { ...source, editorDownscaled: prepared.downscaled }
@@ -378,6 +411,6 @@ export function useEditorAiOps({
         releaseEditorScratchOp?.(jobId, job);
       }
     })();
-  }, [aiOp, jobs, installWorkingImage, replaceLayerImage, releaseEditorScratchOp, checkpoint, setAiOp, setNativeEditResults, mountedRef, workingRef, setEdits, setDirty, setStatus]);
-  return { workingImageToFile, runAiOp, runUpscale, runDetail, runEdit };
+  }, [aiOp, jobs, installWorkingImage, replaceLayerImage, setWorking, nextLayerId, releaseEditorScratchOp, checkpoint, setAiOp, setNativeEditResults, mountedRef, workingRef, setEdits, setDirty, setStatus]);
+  return { workingImageToFile, runAiOp, runUpscale, runDetail, runDlss5, runEdit };
 }

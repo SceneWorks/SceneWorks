@@ -7,6 +7,7 @@ import { SAVE_WITHOUT_WORKFLOW_LABEL } from "../../workflowEmbedPreferences.js";
 import { DEFAULT_BLEND_MODE, compositeLayersToCanvas, identityTransform } from "../../imageLayers.js";
 import { maskAlphaFromRgba } from "../../maskRefine.js";
 import { applyMaskSelectionToRgba, colorKeySelectionMaskRgba } from "./colorKeyMath.js";
+import { isOpaque } from "./deAiMath.js";
 
 // A conservative cross-WebKit ceiling. WebKitGTK builds and GPU drivers vary in
 // their exact canvas allocation limit; keeping both the longest side and total
@@ -58,6 +59,18 @@ export function compositeWorkingToCanvas(work, { documentRef = globalThis.docume
   // transparent pixel onto black before the encode can see it.
   compositeLayersToCanvas(canvas.getContext("2d"), work.layers, { visibleOnly: true });
   return canvas;
+}
+
+// Whether a decoded image has no transparent pixel.
+export function imageIsOpaque(image, { documentRef = globalThis.document } = {}) {
+  const canvas = documentRef.createElement("canvas");
+  canvas.width = image.naturalWidth;
+  canvas.height = image.naturalHeight;
+  const context = canvas.getContext("2d", { willReadFrequently: true });
+  context.drawImage(image, 0, 0);
+  const { data } = context.getImageData(0, 0, canvas.width, canvas.height);
+  canvas.width = canvas.height = 0;
+  return isOpaque(data);
 }
 
 // The working document as one PNG File. Behind BOTH Save (which imports it as a Library asset) and

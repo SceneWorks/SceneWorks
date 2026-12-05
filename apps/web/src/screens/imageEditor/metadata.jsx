@@ -32,7 +32,7 @@ export function readStoredEditorLayout() {
 }
 
 // Tool identity for the rail / accordion headers / inspector header (epic 10243).
-export const EDITOR_TOOL_ORDER = ["move", "transform", "crop", "upscale", "detail", "color", "deai", "cutout", "edit", "boxes", "depth"];
+export const EDITOR_TOOL_ORDER = ["move", "transform", "crop", "upscale", "detail", "color", "dlss5", "deai", "cutout", "edit", "boxes", "depth"];
 
 export const EDITOR_TOOL_META = {
   move: { label: "Move", desc: "Pan and inspect the canvas" },
@@ -41,6 +41,7 @@ export const EDITOR_TOOL_META = {
   upscale: { label: "Upscale", desc: "Increase resolution with AI" },
   detail: { label: "Detail", desc: "Refine texture with tile ControlNet" },
   color: { label: "Color grade", desc: "Adjust tone, levels & curves" },
+  dlss5: { label: "DLSS 5", desc: "Add neural lighting & detail (experimental)" },
   deai: { label: "De-AI", desc: "Add natural texture, grain & color" },
   cutout: { label: "Cutout", desc: "Remove a color-keyed background" },
   edit: { label: "AI Edit", desc: "Prompt-driven edit & inpaint" },
@@ -78,6 +79,10 @@ export const EDITOR_TOOL_ICONS = {
   ]),
   color: strokeSvg({ key: "color" }, [
     <circle key="a" cx="12" cy="12" r="9" />, <path key="b" d="M12 3a9 9 0 0 1 0 18z" fill="currentColor" stroke="none" />,
+  ]),
+  dlss5: strokeSvg({ key: "dlss5" }, [
+    <circle key="a" cx="12" cy="12" r="4" />,
+    <path key="b" d="M12 2v3M12 19v3M2 12h3M19 12h3M4.9 4.9l2.1 2.1M17 17l2.1 2.1M4.9 19.1L7 17M17 7l2.1-2.1" />,
   ]),
   deai: strokeSvg({ key: "deai" }, [
     <circle key="a" cx="12" cy="12" r="9" />,
