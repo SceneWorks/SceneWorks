@@ -574,6 +574,58 @@ pub(crate) const POSE_SLOTS: [(&str, &str); 11] = [
 #[cfg(native_lane)]
 pub(crate) const POSE_SLOT_NOT_STATED: &str = "not stated";
 
+/// The decode schema of a Vision Captioner-class describer reply (the asset's `[OUTPUT]` contract,
+/// SW-7403), built from what [`parse_described_fields`] reads: the [`DESCRIBE_FIELDS`] in the
+/// contract's order (pose last), each optional because a missing field parses as empty, and `pose`
+/// as a list of entries holding an optional `label` and the optional [`POSE_SLOTS`]. Every object
+/// is closed: the parser ignores any other key, so the grammar never opens one. Strings carry no
+/// minimum length, because an excluded field is written as `""`.
+#[cfg(native_lane)]
+pub(crate) fn describer_reply_schema() -> Value {
+    let closed = |properties: JsonObject| {
+        serde_json::json!({
+            "type": "object",
+            "properties": properties,
+            "required": [],
+            "additionalProperties": false,
+        })
+    };
+    let text = || serde_json::json!({"type": "string"});
+    let entry: JsonObject = std::iter::once("label")
+        .chain(POSE_SLOTS.iter().map(|(slot, _)| *slot))
+        .map(|key| (key.to_owned(), text()))
+        .collect();
+    let fields: JsonObject = DESCRIBE_FIELDS
+        .iter()
+        .filter(|&&name| name != "pose")
+        .map(|&name| (name.to_owned(), text()))
+        .chain(std::iter::once((
+            "pose".to_owned(),
+            serde_json::json!({"type": "array", "items": closed(entry)}),
+        )))
+        .collect();
+    closed(fields)
+}
+
+/// [`describer_reply_schema`] as the decode constraint every describe request and its content edit
+/// send (SW-7403).
+#[cfg(native_lane)]
+pub(crate) fn describer_reply_constraint() -> gen_core::core_llm::Constraint {
+    crate::prompt_refine_jobs::reply_schema_constraint(&describer_reply_schema())
+}
+
+/// The describer reply constraint `model` enforces, for its content edit: the reply schema, or
+/// plain JSON on a model without schema enforcement.
+#[cfg(native_lane)]
+fn describer_supported_reply(
+    model: &dyn gen_core::core_llm::TextLlm,
+) -> Option<gen_core::core_llm::Constraint> {
+    crate::prompt_refine_jobs::supported_reply_constraint(
+        Some(describer_reply_constraint()),
+        &model.descriptor().capabilities,
+    )
+}
+
 /// Parse a describer reply into the fields: the outermost JSON object (reasoning blocks and code
 /// fences stripped). A missing or `null` field is an empty string; `pose` may also be a list of
 /// per-person slot objects (see [`flatten_pose`]); a field of any other non-string type, a reply
@@ -1312,7 +1364,7 @@ impl VisionCaptionerDescriber {
     }
 }
 
-/// One image describe request: the system and user prompts with the image, the JSON constraint,
+/// One image describe request: the system and user prompts with the image, the reply schema,
 /// reasoning only in thorough mode, and the describer's speculative option (`product`; `auto` on
 /// the tiered describers and Loop), checked linearly (SW-7204). The engine selects an admitted
 /// proposer and can demote it to plain decoding.
@@ -1323,7 +1375,7 @@ pub(crate) fn describe_request(
     system: String,
     user: String,
     image: gen_core::core_llm::ImageRef,
-    supports_thinking: bool,
+    capabilities: &gen_core::core_llm::TextLlmCapabilities,
     review_mode: DescribeReviewMode,
     cancel: CancelFlag,
     kv_compression: gen_core::core_llm::KvCompressionPolicy,
@@ -1331,14 +1383,18 @@ pub(crate) fn describe_request(
     use gen_core::core_llm::{Content, Message, Role, Sampling, TextLlmRequest, ThinkingMode};
     // Bulk work stays answer-only and JSON-constrained unless the user chooses thorough review.
     // The optional reasoning and final answer share a larger budget only in that mode.
-    let reasoning = supports_thinking && review_mode == DescribeReviewMode::Thorough;
+    let reasoning = capabilities.supports_thinking && review_mode == DescribeReviewMode::Thorough;
     let thinking = if reasoning {
         ThinkingMode::Enabled
     } else {
         ThinkingMode::Disabled
     };
-    let constraint =
-        crate::prompt_refine_jobs::json_decode_constraint(true, supports_thinking, thinking);
+    // SW-7403: the describer's reply schema, the same for every Vision Captioner-class model.
+    let constraint = crate::prompt_refine_jobs::json_decode_constraint(
+        Some(describer_reply_constraint()),
+        capabilities,
+        thinking,
+    );
     let (speculative, speculative_verify) = crate::block_draft::request_speculation(product);
     TextLlmRequest {
         progress: Some(crate::load_progress::text_observer()),
@@ -1497,11 +1553,13 @@ pub(crate) fn run_vision_describe_on_model(
         tally,
         block_draft,
     };
+    let reply = describer_supported_reply(model);
     let checked = crate::prompt_content_guard::generate_checked(
         request,
         exclusions,
         job_id,
         review_pose,
+        reply.as_ref(),
         |request| run_vision_text_generation(model, request, &telemetry, &mut cache_bound),
     );
     map_checked_generation_result(name, checked, |output| output.text)
@@ -1566,6 +1624,7 @@ pub(crate) fn run_vision_describe_batch_on_model(
     if batch_generation_canceled(requests, &batch_outputs) {
         return Err(WorkerError::Canceled(CANCEL_MESSAGE.to_owned()));
     }
+    let reply = describer_supported_reply(model);
     let mut results = Vec::with_capacity(requests.len());
     for (request, generation) in requests.iter_mut().zip(batch_outputs) {
         record_vision_generation_telemetry(model, request, &generation, &telemetry);
@@ -1575,6 +1634,7 @@ pub(crate) fn run_vision_describe_batch_on_model(
             exclusions,
             job_id,
             review_pose,
+            reply.as_ref(),
             None,
             Some(initial),
             |request| run_vision_text_generation(model, request, &telemetry, &mut cache_bound),
@@ -1620,6 +1680,7 @@ pub(crate) fn run_vision_condense_on_model(
         exclusions,
         job_id,
         false,
+        None,
         Some(source),
         |request| run_vision_text_generation(model, request, &telemetry, &mut cache_bound),
     );
@@ -1678,6 +1739,7 @@ pub(crate) fn run_vision_condense_batch_on_model(
             &item.exclusions,
             job_id,
             false,
+            None,
             Some(&item.source),
             Some(initial),
             |request| run_vision_text_generation(model, request, &telemetry, &mut cache_bound),
@@ -1738,7 +1800,7 @@ impl BatchDescriber for VisionCaptionerDescriber {
                     system,
                     user,
                     image,
-                    model.descriptor().capabilities.supports_thinking,
+                    &model.descriptor().capabilities,
                     review_mode,
                     cancel,
                     kv_compression,
@@ -1792,7 +1854,7 @@ impl BatchDescriber for VisionCaptionerDescriber {
             requirements,
             format!("{name} load failed"),
             move |model| -> WorkerResult<Vec<Result<String, String>>> {
-                let supports_thinking = model.descriptor().capabilities.supports_thinking;
+                let capabilities = &model.descriptor().capabilities;
                 let mut outcomes: Vec<Option<Result<String, String>>> = vec![None; images.len()];
                 let mut request_slots = Vec::with_capacity(images.len());
                 let mut requests = Vec::with_capacity(images.len());
@@ -1805,7 +1867,7 @@ impl BatchDescriber for VisionCaptionerDescriber {
                                 system.clone(),
                                 user.clone(),
                                 image_ref,
-                                supports_thinking,
+                                capabilities,
                                 review_mode,
                                 cancel.clone(),
                                 kv_compression,

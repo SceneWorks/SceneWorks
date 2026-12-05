@@ -136,24 +136,55 @@ pub(crate) fn prepare_expansion_request(
     request
 }
 
-/// Apply the JSON grammar only when it cannot capture a reasoning model inside its thinking
-/// channel. Qwen3.6 opens `<think>` in the rendered generation prompt for both `Enabled` and
-/// `Auto`; a JSON mask then rejects the `</think>` marker, so the complete JSON value lands in
+/// Apply the reply's JSON constraint only when it cannot capture a reasoning model inside its
+/// thinking channel. Qwen3.6 opens `<think>` in the rendered generation prompt for both `Enabled`
+/// and `Auto`; a JSON mask then rejects the `</think>` marker, so the complete JSON value lands in
 /// `TextLlmOutput::thinking` and the final-answer text is empty. A no-think request renders a closed
 /// reasoning block before generation and remains safe to constrain. Models without a thinking mode
-/// (including the default Anubis refiner) also keep the existing JSON constraint in every mode.
+/// (including the default Anubis refiner) also keep the reply constraint in every mode. `reply` is
+/// the task's constraint: its reply schema (SW-7403), or `None` for a prose task. It is first
+/// narrowed to what the model enforces ([`supported_reply_constraint`]).
 #[cfg(any(test, native_lane))]
 pub(crate) fn json_decode_constraint(
-    emits_json: bool,
-    supports_thinking: bool,
+    reply: Option<gen_core::core_llm::Constraint>,
+    capabilities: &gen_core::core_llm::TextLlmCapabilities,
     thinking_mode: gen_core::core_llm::ThinkingMode,
 ) -> Option<gen_core::core_llm::Constraint> {
-    use gen_core::core_llm::{Constraint, ThinkingMode};
+    use gen_core::core_llm::ThinkingMode;
 
-    (emits_json
-        && !(supports_thinking
-            && matches!(thinking_mode, ThinkingMode::Enabled | ThinkingMode::Auto)))
-    .then_some(Constraint::Json)
+    supported_reply_constraint(reply, capabilities).filter(|_| {
+        !(capabilities.supports_thinking
+            && matches!(thinking_mode, ThinkingMode::Enabled | ThinkingMode::Auto))
+    })
+}
+
+/// The reply constraint this model can enforce (SW-7403). Model selection requires only plain
+/// JSON, so a reply schema on a model that does not advertise schema enforcement falls back to
+/// `Constraint::Json` rather than being refused; the parsers still check every reply.
+#[cfg(any(test, native_lane))]
+pub(crate) fn supported_reply_constraint(
+    reply: Option<gen_core::core_llm::Constraint>,
+    capabilities: &gen_core::core_llm::TextLlmCapabilities,
+) -> Option<gen_core::core_llm::Constraint> {
+    use gen_core::core_llm::Constraint;
+
+    match reply {
+        Some(schema @ Constraint::JsonSchema(_)) if !capabilities.supports_constraint(&schema) => {
+            Some(Constraint::Json)
+        }
+        reply => reply,
+    }
+}
+
+/// A reply schema as a decode constraint (SW-7403). Every schema SceneWorks sends is compiled at
+/// the pinned inference revision by `reply_schemas_compile_and_accept_a_realistic_reply`, so a
+/// failure here is a programming error, not a model or user error.
+#[cfg(any(test, native_lane))]
+pub(crate) fn reply_schema_constraint(schema: &Value) -> gen_core::core_llm::Constraint {
+    gen_core::core_llm::Constraint::JsonSchema(
+        gen_core::core_llm::JsonSchema::compile(schema)
+            .unwrap_or_else(|error| panic!("a SceneWorks reply schema must compile: {error}")),
+    )
 }
 
 /// The `prompt_refine` job multiplexed FOUR tasks through five scattered booleans
@@ -249,6 +280,23 @@ impl RefineTask {
                     | RefineTask::QwenImageRewrite
                     | RefineTask::MiniMaxH3ImageExpand
             )
+    }
+
+    /// The constraint the task's reply decodes under (SW-7403): its reply schema, so a key can only
+    /// be one the parser reads. The MiniMax-H3 expansion runs the engine's own request and schema;
+    /// it keeps plain JSON here. The prose tasks are unconstrained. Every JSON task has one
+    /// (`emits_json`), and a thinking request still drops it ([`json_decode_constraint`]).
+    pub(crate) fn reply_constraint(self) -> Option<gen_core::core_llm::Constraint> {
+        use sceneworks_core::{film_planner, ideogram_caption};
+        let schema = match self {
+            RefineTask::MagicPrompt => ideogram_caption::magic_prompt_reply_schema(),
+            RefineTask::ImageCaption => ideogram_caption::caption_reply_schema(),
+            RefineTask::FilmPlan => film_planner::planner_reply_schema(),
+            RefineTask::QwenImageRewrite => crate::qwen_prompt_rewrite::reply_schema(),
+            RefineTask::MiniMaxH3ImageExpand => return Some(gen_core::core_llm::Constraint::Json),
+            RefineTask::Rewrite | RefineTask::ImageDescribe => return None,
+        };
+        Some(reply_schema_constraint(&schema))
     }
 
     /// Sampling temperature: the caption tasks and the prose describe sample cool for a faithful,
@@ -1052,6 +1100,8 @@ pub(crate) async fn run_prompt_refine_job(
     // `RefineTask` into plain bools so the blocking closure below names no enum, keeping its capture
     // set minimal.
     let emits_json = task.emits_json();
+    // The reply's decode constraint (SW-7403): the task's reply schema, built once per job.
+    let reply_constraint = task.reply_constraint();
     let is_h3_expand = h3_expand_reply.is_some();
     let expansion_contract = h3_expand_reply.as_ref().map(|reply| {
         (
@@ -1147,6 +1197,11 @@ pub(crate) async fn run_prompt_refine_job(
             // tasks carry no image, so their `from_request` reqs never set the vision filter anyway.)
             let output = {
                 use gen_core::core_llm::{Content, Message, Role, Sampling, StreamEvent};
+                // The reply constraint this refiner enforces, for the decode and the content edit.
+                let reply_constraint = supported_reply_constraint(
+                    reply_constraint,
+                    &refiner.descriptor().capabilities,
+                );
                 // SW-7102: the engine-built expansion request keeps its messages, sampling recipe,
                 // budget, reasoning knobs and reply schema; it gains this job's cancel flag,
                 // progress observer and KV opt-in, and (SW-7204) `auto` checked linearly.
@@ -1212,20 +1267,17 @@ pub(crate) async fn run_prompt_refine_job(
                     // sc-22713 joins it: a shot plan is parsed field by field, so an unparseable reply
                     // costs a whole repair round this prevents outright.
                     //
-                    // `Constraint::Json` guarantees VALIDITY ONLY — that the emitted text parses as
-                    // JSON — and says nothing about the object's shape (core-llm has no schema or
-                    // grammar variant; `Json` is the only one). So a well-formed reply with a field
-                    // of the wrong type is exactly what this cannot prevent, and the sc-22713 smoke
-                    // duly produced one: `startState` as an object on every shot. The plan schema is
-                    // enforced after the decode by `film_planner::parse_planner_output`, which is the
-                    // only guarantee — if a schema-shaped constraint ever lands in core-llm, this is
-                    // where the FilmPlan task should take it.
+                    // SW-7403: each JSON task decodes under its reply schema
+                    // (`RefineTask::reply_constraint`), so a key can only be one its parser reads
+                    // and a value only the type it expects — plain `Constraint::Json` allowed any
+                    // key, and the sc-22713 smoke produced `startState` as an object on every shot.
+                    // The parsers still check every reply after the decode.
                     // A reasoning-capable model must be allowed to close its `<think>` block before
                     // emitting the answer. Its final answer is still parsed and validated strictly,
                     // and the planner's existing bounded repair loop handles malformed plans.
                     let constraint = json_decode_constraint(
-                        emits_json,
-                        refiner.descriptor().capabilities.supports_thinking,
+                        reply_constraint.clone(),
+                        &refiner.descriptor().capabilities,
                         thinking_mode,
                     );
                     let request = refine_text_request(
@@ -1307,6 +1359,7 @@ pub(crate) async fn run_prompt_refine_job(
                     &prompt_exclusions,
                     &job_id,
                     task == RefineTask::ImageDescribe && image_reference_count == 1,
+                    reply_constraint.as_ref(),
                     pose_source.as_deref(),
                     expansion_contract
                         .as_ref()
@@ -1577,11 +1630,13 @@ struct ExpansionContract<'a> {
 /// Recover an expansion's budget against its original request BEFORE the shared editor can
 /// replace the messages or finish reason. Ordinary refinements use the same checked path.
 #[cfg(any(test, native_lane))]
+#[allow(clippy::too_many_arguments)]
 fn generate_refine_checked(
     request: &mut gen_core::core_llm::TextLlmRequest,
     exclusions: &[sceneworks_core::options::prompt_content::PromptExclusion],
     job_id: &str,
     review_pose: bool,
+    reply: Option<&gen_core::core_llm::Constraint>,
     source: Option<&str>,
     mut expansion: Option<ExpansionContract<'_>>,
     mut generate: impl FnMut(
@@ -1600,6 +1655,7 @@ fn generate_refine_checked(
         exclusions,
         job_id,
         review_pose,
+        reply,
         source,
         |request| {
             let mut output = generate(request)?;
@@ -1830,4 +1886,4 @@ fn refine_failure_result(
 
 #[cfg(test)]
 #[path = "prompt_refine_jobs_tests.rs"]
-mod tests;
+pub(crate) mod tests;

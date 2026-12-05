@@ -490,7 +490,8 @@ fn bench_model() -> &'static str {
 
 /// Decode-path breakdown on one tier: the same text-only prompt decoded greedy without a
 /// constraint (on-device sampling), with the describer's temperature and no constraint, and with
-/// the describer's temperature under the JSON constraint. Comparing the three
+/// the describer's temperature under the describer's reply schema, the constraint production
+/// describe requests send (SW-7403). Comparing the three
 /// `describe_generation_stats` lines separates the model step from sampling and constraint cost.
 #[cfg(not(target_os = "macos"))]
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
@@ -498,6 +499,7 @@ fn bench_model() -> &'static str {
 async fn qwen38_decode_paths_on_cuda() {
     use gen_core::core_llm::{Constraint, Message, Sampling, TextLlmRequest, ThinkingMode};
     sceneworks_core::observability::init_logging();
+    let reply_schema = crate::batch_describe_jobs::describer_reply_constraint();
     let tier = std::env::var(TIER_ENV).unwrap_or_else(|_| panic!("set ${TIER_ENV}"));
     let tier = tier.trim().to_owned();
     let temp = tempfile::tempdir().expect("bench tempdir creates");
@@ -525,30 +527,36 @@ async fn qwen38_decode_paths_on_cuda() {
             .unwrap_or_else(|error| panic!("the {tier} tier resolves from HF_HUB_CACHE: {error}"));
         crate::batch_describe_jobs::vision_describer_load(&weights_dir, None)
     };
-    let user = "Describe, as a JSON object with the keys \"subject\", \"setting\", \"lighting\", \
-                \"mood\" and \"details\", an old lighthouse on a rocky coast at dusk during a storm. \
-                Each value is a long paragraph of at least eighty words.";
+    // The describer's own output contract, so the schema cases constrain the reply it asks for.
+    let (prompt, _) =
+        DescribePrompt::for_instruction(DescribeModel::Tiered(&QWEN38_27B_DESCRIBER), None);
+    let user = format!(
+        "Describe an old lighthouse on a rocky coast at dusk during a storm, with no people or \
+         animals. Each text value is a long paragraph of at least eighty words.\n\n{}",
+        prompt.output_contract
+    );
     use gen_core::core_llm::{Speculative, SpeculativeProposer};
     let mtp = Some(Speculative::proposer(SpeculativeProposer::Mtp, 3));
     let cases: [(&str, f32, Option<Constraint>, Option<Speculative>); 8] = [
         ("warmup", 0.0, None, None),
         ("greedy_free", 0.0, None, None),
         ("t0.4_free", 0.4, None, None),
-        ("t0.4_json", 0.4, Some(Constraint::Json), None),
+        ("t0.4_schema", 0.4, Some(reply_schema.clone()), None),
         ("greedy_free_mtp", 0.0, None, mtp),
         ("t0.4_free_mtp", 0.4, None, mtp),
         ("t0.4_free_auto", 0.4, None, Some(Speculative::Auto)),
-        ("t0.4_json_mtp", 0.4, Some(Constraint::Json), mtp),
+        ("t0.4_schema_mtp", 0.4, Some(reply_schema), mtp),
     ];
     for (label, temperature, constraint, speculative) in cases {
         let started = std::time::Instant::now();
+        let user = user.clone();
         let output = crate::refine_model_cache::with_cached_refiner(
             bench_spec.clone(),
             bench_requirements.clone(),
             "bench load failed",
             move |model| {
                 let request = TextLlmRequest {
-                    messages: vec![Message::user(user.to_owned())],
+                    messages: vec![Message::user(user)],
                     sampling: Sampling {
                         temperature,
                         top_p: if temperature > 0.0 { 0.9 } else { 1.0 },
